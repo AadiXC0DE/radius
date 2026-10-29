@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 @MainActor
 struct RadiusNativeURLBarSurfaceSnapshot {
@@ -46,6 +47,14 @@ final class RadiusNativeURLBarSurfaceCoordinator {
       guard let surface = surfaces[target] else { continue }
       surface.frame = frame.offsetBy(dx: offset.x, dy: offset.y)
       if hidden { surface.isHidden = true }
+    }
+  }
+
+  func translateSidebarForSpaceCreation(_ x: CGFloat, interactive: Bool) {
+    for target in sidebarFrames.keys {
+      guard let surface = surfaces[target] else { continue }
+      surface.layer?.transform = CATransform3DMakeTranslation(x, 0, 0)
+      surface.acceptsSpaceInput = interactive
     }
   }
 

@@ -7,6 +7,7 @@ import QuartzCore
 final class RadiusNativeSpacePageView: NSView {
   weak var transitionOwner: RadiusNativeSpaceTransition?
   var onRestore: (() -> Void)?
+  var onCreationTranslation: ((CGFloat) -> Void)?
   var onInputEligibilityChanged: ((Bool) -> Void)?
   var acceptsSpaceInput = true {
     didSet {

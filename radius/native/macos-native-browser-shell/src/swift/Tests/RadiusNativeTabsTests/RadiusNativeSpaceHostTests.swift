@@ -321,6 +321,8 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     let left = RadiusNativeSpacePageView(frame: home.bounds)
     let last = RadiusNativeSpacePageView(frame: home.bounds)
     let draft = RadiusNativeSpacePageView(frame: home.bounds)
+    var headerX: CGFloat = 0
+    last.onCreationTranslation = { headerX = $0 }
     let spaces = ["left", "last"].map {
       RadiusNativeSpace(id: $0, name: $0, color: "#7788aa", active: $0 == "last")
     }
@@ -341,6 +343,7 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
       allowsSpaceCreation: true)
     XCTAssertEqual(excess, 22.5, accuracy: 0.00001)
     XCTAssertEqual(host.position * 260, excess, accuracy: 0.00001)
+    XCTAssertEqual(headerX, -excess, accuracy: 0.00001, "Search header follows the elastic page exactly")
     XCTAssertFalse(host.creationEdge.isHidden)
     XCTAssertNil(host.creationEdge.hitTest(.init(x: 20, y: 20)), "The cue cannot intercept controls")
     XCTAssertTrue(draft.isHidden, "Dragging reveals an affordance without opening the draft")
@@ -375,13 +378,37 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
 
     host.trackSwipe(from: last, spaces: spaces, translation: -180, allowsSpaceCreation: true)
     let releasePosition = host.position
-    XCTAssertTrue(host.select(draft, direction: 1, animated: true, targetSlot: 1))
+    var arrived = false
+    XCTAssertTrue(host.select(draft, direction: 1, animated: true, targetSlot: 1, motion: .creation,
+      onFinish: { arrived = true }))
     XCTAssertEqual(host.position, releasePosition, "The draft continues from the visible release position")
-    now += 0.1; clock.advance()
+    XCTAssertFalse(host.creationEdge.isHidden, "The released cue must not disappear on the first frame")
+    now += 0.08; clock.advance()
+    XCTAssertTrue(host.isAnimating, "Full-page creation has a longer settling tail than short feedback")
+    XCTAssertFalse(arrived, "Focus/completion waits until the page lands")
+    XCTAssertGreaterThan(host.position, releasePosition)
+    XCTAssertLessThan(host.position, 1)
+    XCTAssertEqual(headerX, -host.position * 260, accuracy: 0.00001, "Header and page share the release clock")
+    XCTAssertGreaterThan(host.creationEdge.alphaValue, 0)
+    XCTAssertLessThan(host.creationEdge.alphaValue, 1)
+    now += 0.2; clock.advance()
+    XCTAssertTrue(arrived)
     XCTAssertEqual(host.position, 1, "The draft occupies the immediately adjacent slot")
     XCTAssertFalse(draft.isHidden)
     XCTAssertTrue(last.isHidden)
     XCTAssertTrue(host.creationEdge.isHidden)
+    XCTAssertFalse(host.isAnimating)
+    XCTAssertTrue(host.select(last, direction: -1, animated: true, motion: .creation))
+    now += 0.04; clock.advance()
+    let reversingPosition = host.position
+    XCTAssertTrue(host.select(draft, direction: 1, animated: true, motion: .creation))
+    XCTAssertEqual(host.position, reversingPosition, "Reopening interrupts dismissal without a jump")
+    now += 0.3; clock.advance()
+    var immediate = false
+    XCTAssertTrue(host.select(last, direction: -1, animated: false, motion: .creation,
+      onFinish: { immediate = true }))
+    XCTAssertTrue(immediate, "Reduced Motion completes and focuses immediately")
+    XCTAssertEqual(headerX, 0, "Restored search header has no lingering transform")
     XCTAssertFalse(host.isAnimating)
     XCTAssertFalse(window.isVisible)
   }

@@ -37,6 +37,20 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     .init(id: "work", name: "Default"), .init(id: "personal", name: "Personal"),
   ])
 
+  func testDraftCanPrepareWithoutInstallingAFieldEditorDuringTheSlide() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 320, height: 700),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let form = RadiusNativeSpaceCreationView(frame: try XCTUnwrap(window.contentView).bounds)
+    window.contentView?.addSubview(form)
+    form.begin(options: options, dark: false, focusNameField: false)
+    XCTAssertNil(form.nameField.currentEditor())
+    XCTAssertTrue(window.makeFirstResponder(form.nameField))
+    XCTAssertNotNil(form.nameField.currentEditor())
+  }
+
   func testDraftControlsHaveBoundedHoverFeedbackAfterSlidesAndStateUpdates() throws {
     _ = NSApplication.shared
     let window = HoverWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 900),

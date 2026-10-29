@@ -434,6 +434,7 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
       NSMutableDictionary* details = [@{ @"label": control.accessibilityLabel ?: @"",
         @"hidden": @(control.isHiddenOrHasHiddenAncestor),
         @"alpha": @(control.alphaValue),
+        @"translationX": @(control.layer.transform.m41),
         @"x": @(rect.origin.x), @"y": @(rect.origin.y),
         @"interactive": @([control hitTest:NSMakePoint(1, 1)] != nil),
         @"width": @(rect.size.width), @"height": @(rect.size.height) } mutableCopy];

@@ -341,6 +341,11 @@ public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
   /// Default for short interaction animations; keep in sync with AGENTS.md.
   public static let interactionDurationMilliseconds: Double = 80
 
+  // The requested create-Space page entrance traverses nearly a full sidebar
+  // after elastic overdrag. Give that navigation a readable deceleration tail;
+  // short feedback and ordinary Space swipes still use 80 ms.
+  static let spaceCreationDurationMilliseconds: Double = 240
+
   // Arc hover-reference capture: ~1.5% overshoot, settled within 200–225 ms.
   // This requested drawer reveal is the exception to short interaction timing.
   static let sidebarRevealDurationMilliseconds: Double = 220

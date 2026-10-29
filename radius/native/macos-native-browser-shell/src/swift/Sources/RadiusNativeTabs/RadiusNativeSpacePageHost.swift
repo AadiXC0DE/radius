@@ -6,6 +6,14 @@ import QuartzCore
 /// dense NSTextField tree in the input, display-tick, or completion path.
 @MainActor
 final class RadiusNativeSpacePageHost {
+  enum Motion {
+    case interaction, creation
+    var duration: Double {
+      (self == .creation ? RadiusNativeMotionConfiguration.spaceCreationDurationMilliseconds
+        : RadiusNativeMotionConfiguration.interactionDurationMilliseconds) / 1_000
+    }
+  }
+
   final class Surface: NSView {
     private final class Track: NSView {
       override var isFlipped: Bool { true }
@@ -82,6 +90,8 @@ final class RadiusNativeSpacePageHost {
   private var from: CGFloat = 0
   private var target: CGFloat = 0
   private var elapsed: Double = 0
+  private var motion: Motion = .interaction
+  private var departingCreationEdge = false
   private var progress: ((CGFloat) -> Void)?
   private var finish: (() -> Void)?
   private(set) var position: CGFloat = 0
@@ -165,7 +175,7 @@ final class RadiusNativeSpacePageHost {
   }
 
   @discardableResult
-  func select(_ page: RadiusNativeSpacePageView, direction: Int, animated: Bool, targetSlot: CGFloat? = nil,
+  func select(_ page: RadiusNativeSpacePageView, direction: Int, animated: Bool, targetSlot: CGFloat? = nil, motion: Motion = .interaction,
     onProgress: ((CGFloat) -> Void)? = nil, onFinish: (() -> Void)? = nil) -> Bool {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
@@ -178,7 +188,10 @@ final class RadiusNativeSpacePageHost {
       if let outgoing { entries[outgoing]?.slot = 0 }
     }
     clock.stop(self)
+    self.motion = motion
     isInteracting = false
+    departingCreationEdge = motion == .creation && creationEdgeEnabled && !creationEdge.isHidden
+    if !departingCreationEdge { creationEdge.alphaValue = 1 }
     creationEdgeEnabled = false
     updateCreationEdge(excess: 0)
     finish?(); finish = nil; progress = nil
@@ -274,6 +287,9 @@ final class RadiusNativeSpacePageHost {
   }
 
   private func updateCreationEdge(excess: CGFloat) {
+    // Keep the released cue in its last geometry while the draft takes over.
+    // Recomputing it from the full-page slide would expand it or erase it.
+    guard !departingCreationEdge else { return }
     guard let container = surface.superview, let selected,
       let home = entries[selected]?.home else { creationEdge.isHidden = true; return }
     if creationEdge.superview == nil {
@@ -297,6 +313,7 @@ final class RadiusNativeSpacePageHost {
   func cancelSwipe(from page: RadiusNativeSpacePageView, animated: Bool) {
     guard isInteracting, selected == ObjectIdentifier(page) else { return }
     isInteracting = false
+    motion = .interaction
     from = position; target = entries[ObjectIdentifier(page)]?.slot ?? 0; elapsed = 0
     if animated, position != target,
       clock.start(self, view: surface, tick: { [weak self] in self?.advance(by: $0) }) {
@@ -319,11 +336,15 @@ final class RadiusNativeSpacePageHost {
     defer { CATransaction.commit() }
     clock.stop(self)
     isInteracting = false
+    departingCreationEdge = false
+    creationEdge.alphaValue = 1
     creationEdgeEnabled = false
     updateCreationEdge(excess: 0)
     swipeSlots = [:]
     updateSpaceIndicators()
     position = target
+    motion = .interaction
+    for entry in entries.values { entry.page.onCreationTranslation?(0) }
     commitPosition()
     visible = selected.map { [$0] } ?? []
     surface.identifier = .init("radius.space.page-host")
@@ -351,6 +372,11 @@ final class RadiusNativeSpacePageHost {
 
   private func setPosition(_ value: CGFloat) {
     position = value
+    let carriesHeader = motion == .creation || (creationEdgeEnabled && value > 0)
+    for (id, entry) in entries {
+      entry.page.onCreationTranslation?(carriesHeader && visible.contains(id)
+        ? (entry.slot - value) * surface.bounds.width : 0)
+    }
     updateSpaceIndicators()
     updateCreationEdge(excess: max(0, value * surface.bounds.width))
     // Moving NSView geometry walks every descendant's AppKit tracking areas
@@ -390,9 +416,10 @@ final class RadiusNativeSpacePageHost {
   private func advance(by delta: Double) {
     guard !surface.isHidden, surface.window != nil else { settle(); return }
     elapsed += delta
-    let fraction = min(1, elapsed / RadiusNativeSpaceTransition.duration)
+    let fraction = min(1, elapsed / motion.duration)
     let eased = CGFloat(1 - pow(1 - fraction, 3))
     setPosition(from + (target - from) * eased)
+    if departingCreationEdge { creationEdge.alphaValue = 1 - eased }
     progress?(eased)
     if fraction >= 1 { settle() }
   }
@@ -400,6 +427,7 @@ final class RadiusNativeSpacePageHost {
   func unregister(_ page: RadiusNativeSpacePageView) {
     let id = ObjectIdentifier(page)
     guard let entry = entries.removeValue(forKey: id) else { return }
+    page.onCreationTranslation?(0)
     entry.spacesView?.setSelectionPresentation(nil)
     if selected == id || (isAnimating && visible.contains(id)) { settle() }
     visible.remove(id)

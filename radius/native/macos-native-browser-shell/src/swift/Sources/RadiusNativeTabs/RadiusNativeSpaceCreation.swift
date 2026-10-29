@@ -507,7 +507,8 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     dismissProfileInfo()
   }
 
-  func begin(options: RadiusNativeSpaceCreationOptions, dark: Bool, sourceColor: String = "blue") {
+  func begin(options: RadiusNativeSpaceCreationOptions, dark: Bool, sourceColor: String = "blue",
+    focusNameField: Bool = true) {
     dismissProfileInfo()
     // Projected Space colors are hex values; creation intents use palette ids.
     // Seed once per draft so profile changes and state echoes cannot reset it.
@@ -521,7 +522,7 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     bodyScroll.contentView.scroll(to: .zero)
     needsLayout = true
     layoutSubtreeIfNeeded()
-    window?.makeFirstResponder(nameField)
+    if focusNameField { window?.makeFirstResponder(nameField) }
   }
 
   func update(options: RadiusNativeSpaceCreationOptions, dark: Bool, resetProfile: Bool = false) {
