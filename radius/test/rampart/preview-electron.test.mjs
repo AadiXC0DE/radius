@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process'
 import process from 'node:process'
 import { setTimeout, clearTimeout } from 'node:timers'
 
-test('real Rampart preview, lifecycle regressions, and model integrity on native tabs', { timeout: 240000 }, async context => {
+test(process.env.RAMPART_LOADING_PROBE ? 'document-start streaming and frame probe' : process.env.RAMPART_LIVE_SITES ? 'real Rampart on live websites on a virtual display' : 'real Rampart preview, lifecycle regressions, and model integrity on native tabs', { timeout: 240000 }, async context => {
   const root = resolve(import.meta.dirname, '../..')
   const require = createRequire(join(root, 'package.json'))
   // Native coverage is mandatory when this suite is invoked. The default is
@@ -37,11 +37,15 @@ test('real Rampart preview, lifecycle regressions, and model integrity on native
   }
   await build({ stdin: { resolveDir: root, contents: `export { RampartPreviewService } from './src/main/features/rampart/preview-service'; export { RampartModelService } from './src/main/features/rampart/model-service';` },
     bundle: true, platform: 'node', format: 'cjs', external: ['electron'], outfile: join(dir, 'controller.cjs') })
+  if (process.env.RAMPART_LOADING_PROBE) await build({ entryPoints: [join(import.meta.dirname, 'fixtures/loading-preload.ts')],
+    bundle: true, platform: 'node', format: 'cjs', external: ['electron'], outfile: join(dir, 'loading-preload.cjs') })
+  if (process.env.RAMPART_COMPARE_PROVIDERS) await build({ entryPoints: [join(root, 'src/main/features/rampart/model-worker.ts')],
+    bundle: true, platform: 'node', format: 'cjs', packages: 'external', define: { 'process.platform': '"darwin"', 'process.arch': '"x64"' }, outfile: join(dir, 'wasm-model.cjs') })
   const env = { ...process.env, RAMPART_TEST_DIR: dir, RAMPART_MODEL_DIR: modelDirectory, RAMPART_TEST_WORKER_PATH: workerPath,
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([{ scheme: 'radius', privileges: { standard: true, secure: true } }]) }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.NODE_PATH
-  const child = spawn(resolve(executable), [join(import.meta.dirname, 'fixtures/preview-electron.cjs'), '--use-mock-keychain', '--disable-background-networking'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(resolve(executable), [join(import.meta.dirname, process.env.RAMPART_LOADING_PROBE ? 'fixtures/loading-electron.cjs' : process.env.RAMPART_LIVE_SITES ? 'fixtures/live-sites-electron.cjs' : 'fixtures/preview-electron.cjs'), '--use-mock-keychain', '--disable-background-networking'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { output += chunk })

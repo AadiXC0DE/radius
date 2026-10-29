@@ -3,7 +3,9 @@ import type { GateDecision } from '@nationaldesignstudio/rampart-edge'
 export function browserSpans(text: string, decision: GateDecision) {
   if (!decision?.model || !Array.isArray(decision.spans)) throw Error('Full model result unavailable')
   const spans: { start: number; end: number }[] = decision.spans.map(span => ({ start: span.start, end: span.end }))
-  if (decision.verdict === 'BLOCK' && !decision.spans.some(span => span.source === 'model') && text.length) {
+  // Validators already supply exact offsets. A validator-only localized result
+  // must not turn an email/SSN into a mask over the surrounding paragraph.
+  if (decision.verdict === 'BLOCK' && decision.spans.length === 0 && text.length) {
     spans.push({ start: 0, end: text.length })
   }
   for (const pattern of [/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, /\b(?:sk-[A-Za-z0-9_-]{16,}|AKIA[A-Z0-9]{16}|ghp_[A-Za-z0-9]{24,})\b/g]) {

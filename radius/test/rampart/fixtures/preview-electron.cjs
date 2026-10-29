@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Isolated Electron runtime fixture. */
 /* global require, process, setTimeout, clearTimeout */
-const { app, BrowserWindow, webContents, nativeTheme } = require('electron')
+const { app, BrowserWindow, webContents, nativeTheme, screen } = require('electron')
 const assert = require('node:assert/strict')
 const http = require('node:http')
 const { join } = require('node:path')
@@ -62,16 +62,30 @@ async function run() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${server.address().port}/`
   stage('creating-window')
-  window = new BrowserWindow({ show: false, width: 1200, height: 800, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  const display = process.env.CODEX_VIRTUAL_DISPLAY_ID ? screen.getAllDisplays().find(display => display.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID)) : null
+  if (process.env.CODEX_VIRTUAL_DISPLAY_ID) {
+    assert(display, 'exact leased virtual display exists')
+    assert.equal(display.bounds.x, Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_X))
+    assert.equal(display.bounds.y, Number(process.env.CODEX_VIRTUAL_DISPLAY_BOUNDS_Y))
+    assert(display.displayFrequency >= 100, 'virtual display advertises 100 Hz')
+    result.display = { id: display.id, bounds: display.bounds, scaleFactor: display.scaleFactor, refresh: display.displayFrequency }
+  }
+  window = new BrowserWindow({ ...(display ? {x:display.bounds.x+20,y:display.bounds.y+20} : {}), show: false, width: 1200, height: 800, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
     browserTabSessionWindow: { version: 3, tabs: [{ id: 'one', url }, { id: 'two', url }], groups: [], activeTabId: 'one' },
     browserTabSessionOptions: { maxTabs: 2 } })
+  if (display) {
+    const bounds = window.getBounds()
+    assert(bounds.x >= display.bounds.x && bounds.y >= display.bounds.y && bounds.x+bounds.width <= display.bounds.x+display.bounds.width && bounds.y+bounds.height <= display.bounds.y+display.bounds.height, 'window contained before first show')
+  }
+  // Exercise native tab viewports in a presented window, including in Tart.
+  window.showInactive()
   await window.loadURL('data:text/html,<title>Owned preview host</title>')
   const [first, second] = window.getBrowserTabs()
   assert(window.setBrowserTabViewports([first, second].map((tab, index) => ({
     webContentsHandleId: tab.webContentsHandleId, bounds: { x: index * 800, y: 0, width: index ? 400 : 800, height: 760 }, visible: true,
   }))))
-  first.webContents.setBackgroundThrottling(false)
-  second.webContents.setBackgroundThrottling(false)
+  // Retain normal visibility lifecycle handling when navigation puts the old
+  // document in BFCache; disabling background throttling forces it visible.
   stage('window-created')
   const contents = webContents.fromId(first.webContentsHandleId)
   assert.equal(contents.id, first.webContents.id, 'shortcut handle resolves the actual native page')
@@ -135,6 +149,18 @@ async function run() {
     }
   }
   result.cases.push('real model particle masks; original DOM and line geometry retained; private glyph pixels absent; fields inert; other tab unchanged')
+  // Replacing CharacterData with the identical value collapses existing live
+  // Ranges in Chromium. The geometry cache must rebuild despite equal text.
+  await evaluate(contents, `document.querySelector('#customer b').firstChild.data='Elena Marquez';undefined`)
+  await until(async () => await masked('#customer') === 'Elena Marquez', 'same-value text reset remains concealed')
+  const resetInk = await evaluate(contents, `(() => {
+    const r=document.querySelector('#customer b').getBoundingClientRect();
+    const canvas=document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('canvas'),ratio=canvas.width/innerWidth;
+    const pixels=canvas.getContext('2d').getImageData(Math.floor(r.x*ratio),Math.floor(r.y*ratio),Math.ceil(r.width*ratio),Math.ceil(r.height*ratio)).data;
+    return pixels.some((value,index)=>index%4===3&&value>0);
+  })()`)
+  assert(resetInk, 'same-value CharacterData replacement retains particle geometry')
+
   const clickAt = (x, y) => {
     contents.sendInputEvent({ type: 'mouseMove', x, y })
     contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
@@ -211,7 +237,9 @@ async function run() {
   await service.toggle(contents)
   assert.equal(await evaluate(contents, 'document.adoptedStyleSheets.length'), adoptedBefore, 'toggle-off interrupts the fade and removes its stylesheet immediately')
   assert.equal(await evaluate(contents, 'CSS.highlights.size', 12345), 0, 'toggle-off removes in-flight reveal highlights')
-  assert(redPixels(await capture('ink-reveal-cancelled')) > 100, 'toggle-off restores rendered text during a reveal')
+  // DOM cleanup precedes submission of the replacement compositor surface.
+  // capturePage can still return the preceding submitted frame at this point.
+  await until(async () => redPixels(await capture('ink-reveal-cancelled')) > 100, 'toggle-off restores rendered text during a reveal')
   result.cases.push('toggle-off during reveal immediately restores text and removes pending particle and glyph effects')
 
   let resolveInference
@@ -241,6 +269,8 @@ async function run() {
   assert.equal(await masked('#customer'), 'Customer: Elena Marquez', 'unchecked text cannot be revealed by hover or click')
   assert.equal(redPixels((await capture('pending-noninteractive')).crop(nameRect)), 0)
   assert.equal(await evaluate(contents, `document.querySelector('[data-radius-rampart]').shadowRoot.querySelectorAll('[aria-label="Reveal protected detail"]').length`), 0, 'unchecked details have no keyboard reveal affordance')
+  assert.equal(await evaluate(contents, `document.querySelector('[data-radius-rampart]').shadowRoot.querySelectorAll('.mask').length`), 0, 'pending checks create no particle or hit-target surfaces')
+  assert.equal(await evaluate(contents, `Number(document.querySelector('[data-radius-rampart]').shadowRoot.querySelector('canvas').dataset.particles)`), 0, 'pending loading has no dots')
   finishPending(pendingTexts.map(text => {
     const start = text.indexOf('Elena Marquez')
     return { spans: start < 0 ? [] : [{start,end:start+13}] }
@@ -306,6 +336,27 @@ async function run() {
   await service.toggle(contents)
   assert.equal(await text('#customer'), 'Customer: Elena Marquez')
   result.cases.push('cached row retains original DOM through removal, reinsertion, and disabling')
+
+  // Reproduce GitHub's layered search input and a blank comment editor with
+  // the real classifier. ARIA-hidden mirror text is still visually sensitive.
+  await contents.loadURL(url + '?field-policy')
+  await evaluate(contents, `document.body.innerHTML='<style>body{padding:40px;background:white;font:24px system-ui}.search{position:relative;height:40px;width:440px}.mirror{position:absolute;inset:0;color:#d00038}.search input{position:absolute;inset:0;background:transparent;color:transparent;width:440px}textarea{display:block;width:440px;height:100px}</style><div class="search"><div id="mirror" class="mirror" aria-hidden="true"><span>is:issue </span><b>state:open</b></div><input id="query" value="is:issue state:open"></div><textarea id="empty" placeholder="Add a comment"></textarea><div id="editor" contenteditable></div>';undefined`)
+  service = new RampartPreviewService(new RampartModelService({workerPath,modelDirectory:process.env.RAMPART_MODEL_DIR}))
+  await service.toggle(contents)
+  await until(async () => !/Checking/.test(await badge()), 'public form check')
+  assert.equal(await masked('#mirror'), '')
+  assert.equal(await evaluate(contents, 'document.querySelector("#query").inert || document.querySelector("#empty").inert || document.querySelector("#editor").inert'), false)
+  assert.equal(await evaluate(contents, `document.querySelector('[data-radius-rampart]').shadowRoot.querySelectorAll('.mask').length`), 0)
+  assert(redPixels(await capture('public-search-empty-comment')) > 50, 'public query glyphs remain visibly readable without particles')
+  await evaluate(contents, `document.querySelector('#query').value='fictional@example.net';document.querySelector('#mirror').textContent='fictional@example.net';document.querySelector('#query').dispatchEvent(new Event('input',{bubbles:true}));undefined`)
+  await until(async () => !/Checking/.test(await badge()) && await masked('#mirror') === 'fictional@example.net', 'sensitive mirror and value check')
+  assert.equal(await evaluate(contents, 'document.querySelector("#query").inert'), true)
+  assert.equal(redPixels(await capture('sensitive-search-mirror')), 0, 'the visible mirror glyphs are suppressed, not just the transparent input')
+  assert.equal(await evaluate(contents, 'document.querySelector("#empty").inert'), false)
+  await evaluate(contents, `document.querySelector('#query').value='';document.querySelector('#mirror').textContent='';undefined`)
+  await until(async () => !(await evaluate(contents, 'document.querySelector("#query").inert')), 'clearing a classified field removes its mask')
+  await service.toggle(contents)
+  result.cases.push('real model leaves public search and empty comment editable and dot-free; sensitive input and aria-hidden mirror both concealed; clearing restores control')
 
   // Geometry and motion use a deterministic full-cover model so failures are
   // renderer regressions, independent of changes to model classification.
@@ -395,7 +446,7 @@ async function run() {
   assert.equal(await evaluate(contents, 'document.querySelector("#ordinary").hasAttribute("inert")'), false)
   assert.equal(await evaluate(contents, 'CSS.highlights.size', 12345), 0)
   assert.equal(await badge(), undefined)
-  result.cases.push('Reduced Motion stops drift and re-covers after five seconds without a fade; native touch reveals a field without reading or changing its value; source attribution and dark palette survive serialization; toggle restores prior field interactivity')
+  result.cases.push('Reduced Motion stops drift and re-covers after five seconds without a fade; native touch reveals a classified field without changing its value; source attribution and dark palette survive serialization; toggle restores prior field interactivity')
 
   // Same target approached from different edges: verify actual canvas movement
   // and glyph opacity, not just a reported direction vector or a fired event.
@@ -543,8 +594,8 @@ async function run() {
   // opened after the overlay and modal order that differs from DOM order.
   const dialogHtml = `<style>body{margin:0;padding:24px;background:white;font:20px system-ui}.secret{color:#d00038}dialog{width:460px;padding:24px;background:white;transform:translateX(8px);overflow:hidden}input{width:220px;font:20px system-ui}</style>
     <p id="outside" class="secret">Secret outside</p>
-    <dialog id="second"><p id="secondSecret" class="secret">Secret second</p><input id="secondField" value="fictional"><button>Close second</button></dialog>
-    <dialog id="first"><p id="firstSecret" class="secret">Secret first</p><p id="firstAgain" class="secret">Secret remaining</p><input id="firstField" value="fictional"><button>Close first</button></dialog>`
+    <dialog id="second"><p id="secondSecret" class="secret">Secret second</p><input id="secondField" value="Secret field"><button>Close second</button></dialog>
+    <dialog id="first"><p id="firstSecret" class="secret">Secret first</p><p id="firstAgain" class="secret">Secret remaining</p><input id="firstField" value="Secret field"><button>Close first</button></dialog>`
   const hitMask = selector => evaluate(contents, `(() => {
     const node=document.querySelector(${JSON.stringify(selector)}),range=document.createRange();range.selectNodeContents(node);
     const r=node.matches('input')?node.getBoundingClientRect():range.getBoundingClientRect(),root=document.querySelector('[data-radius-rampart]')?.shadowRoot;
@@ -578,6 +629,7 @@ async function run() {
       await contents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
     } finally { await pinMotion() }
     await until(async () => !(await evaluate(contents,'document.querySelector("#firstField").inert')), 'touch reveals modal field')
+    await until(async () => !/Checking/.test(await badge()), 'newly visible modal text finishes classification')
     const focused = await evaluate(contents, `(() => {
       const r=document.querySelector('#firstSecret').getBoundingClientRect(),root=document.querySelector('[data-radius-rampart]').shadowRoot;
       const mask=root.elementFromPoint(r.x+4,r.y+r.height/2);mask.focus();return root.activeElement===mask;
@@ -622,6 +674,54 @@ async function run() {
   await service.toggle(contents)
   result.cases.push('modal particle compositing and touch/click/keyboard reveal before and after enabling; stacked modal order, Escape, removal, and cleanup')
 
+  // Regression for a real PR/article page: hundreds of blocks, hidden markup,
+  // indentation, an oversized paragraph, and live updates during inference.
+  await contents.loadURL(url + '?large-live-page-shape')
+  service.stop()
+  const localModel = new RampartModelService({ workerPath, modelDirectory: process.env.RAMPART_MODEL_DIR })
+  let liveBatches = 0
+  service = new RampartPreviewService({
+    async classify(texts) {
+      liveBatches++
+      assert(texts.length <= 24)
+      if (liveBatches <= 3) await evaluate(contents, `document.querySelector('#clock').textContent='Live update ${liveBatches}';undefined`)
+      return localModel.classify(texts)
+    },
+    stop() { localModel.stop() },
+  })
+  const responsiveWidth = await evaluate(contents, 'innerWidth')
+  const liveHtml = `<style>#responsive{display:none}@media(min-width:${responsiveWidth+20}px){#responsive{display:block}}body{margin:20px;font:16px system-ui}.hidden{display:none}</style>
+    <p id="responsive">Contact: responsive@example.net</p><p id="live-name">Customer: Elena Marquez</p><p id="live-email">Email: elena.marquez@example.net</p><p id="clock">Live update</p>
+    <div class="hidden">${'<p>Hidden content</p>'.repeat(250)}</div>
+    ${'<div> \n </div>'.repeat(2100)}
+    ${Array.from({length:180}, (_,i) => `<p class="public">Engineering update ${i}: the dashboard is ready.</p>`).join('')}
+    <p id="long">${'The engineering team shipped the dashboard. '.repeat(350)}Contact: <b id="tail">tail@example.net</b></p>`
+  await evaluate(contents, `document.body.innerHTML=${JSON.stringify(liveHtml)};undefined`)
+  await service.toggle(contents)
+  for (let attempt=0; attempt<600; attempt++) {
+    if (!/Checking/.test(await badge())) break
+    await delay(50)
+  }
+  assert.match(await badge(), /details covered/)
+  assert.doesNotMatch(await badge(), /Checking|unavailable|exceeds/)
+  assert.match(await masked('#live-name'), /Elena Marquez/)
+  assert.match(await masked('#live-email'), /elena.marquez@example.net/)
+  assert.match(await masked('#tail'), /tail@example.net/)
+  assert.equal(await masked('.public'), '')
+  assert(liveBatches > 1)
+  result.livePageShape = { batches: liveBatches, status: await badge() }
+  await capture('large-page-ready')
+  assert.equal(await masked('#responsive'), '')
+  const beforeResponsiveBatch = liveBatches
+  assert(window.setBrowserTabViewports([{webContentsHandleId:first.webContentsHandleId,bounds:{x:0,y:0,width:responsiveWidth+40,height:760},visible:true}]))
+  await until(async () => (await masked('#responsive')).includes('responsive@example.net'), 'media-query reveal is covered on resize')
+  await until(async () => !/Checking/.test(await badge()), 'responsive text is classified')
+  assert(liveBatches > beforeResponsiveBatch, 'newly visible text reached the real model')
+  assert.match(await masked('#responsive'), /responsive@example\.net/)
+  assert.match(await badge(), /details covered/)
+  await service.toggle(contents)
+  result.cases.push('real model drains a large changing page with hidden markup, 2100 blank nodes, 180 public rows, and a private long-paragraph tail')
+
   const corrupt = mkdtempSync(join(dir, 'corrupt-model-'))
   cpSync(process.env.RAMPART_MODEL_DIR, corrupt, { recursive: true })
   writeFileSync(join(corrupt, 'vocab.txt'), 'corrupt fixture vocabulary')
@@ -633,17 +733,22 @@ async function run() {
   finally { missingModel.stop() }
   result.cases.push('corrupt and missing packaged model assets reject inference')
   if (process.env.RAMPART_PACKAGED_RESOURCES) {
-    const wasm = join(dir, 'packaged/app.asar.unpacked/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm')
+    const runtime = join(dir, 'packaged/app.asar.unpacked/node_modules', process.platform === 'darwin' && process.arch === 'x64'
+      ? 'onnxruntime-web/dist/ort-wasm-simd-threaded.wasm'
+      : `onnxruntime-node/bin/napi-v6/${process.platform}/${process.arch}/onnxruntime_binding.node`)
     const unavailableRuntime = new RampartModelService({ workerPath, modelDirectory: process.env.RAMPART_MODEL_DIR })
-    renameSync(wasm, wasm + '.test-hidden')
+    renameSync(runtime, runtime + '.test-hidden')
     try { await assert.rejects(unavailableRuntime.classify(['Customer: Elena Marquez']), /Model unavailable/) }
-    finally { unavailableRuntime.stop(); renameSync(wasm + '.test-hidden', wasm) }
-    result.cases.push('missing packaged WASM fails without workspace or network fallback')
+    finally { unavailableRuntime.stop(); renameSync(runtime + '.test-hidden', runtime) }
+    result.cases.push('missing selected packaged runtime fails without workspace or network fallback')
   }
   result.passed = true
 }
 app.whenReady().then(run).catch(error => { result.error = error.stack }).finally(async () => {
+  // Keep the original assertion if native window teardown also fails.
+  writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2))
   stage('cleanup')
+  await delay(0)
   service?.stop()
   window?.destroy()
   if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) }

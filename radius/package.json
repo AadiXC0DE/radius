@@ -122,7 +122,9 @@
     "test:passwords": "tsx --test test/passwords/*.test.ts",
     "test:rampart": "pnpm test:rampart:unit && pnpm test:rampart:runtime",
     "test:rampart:unit": "tsx --tsconfig test/rampart/tsconfig.json --test test/rampart/*.test.ts",
+    "test:rampart:live": "RAMPART_LIVE_SITES=1 node --test test/rampart/preview-electron.test.mjs",
     "test:rampart:runtime": "node --test test/rampart/preview-electron.test.mjs",
+    "test:rampart:loading": "RAMPART_LOADING_PROBE=1 node --test test/rampart/preview-electron.test.mjs",
     "verify:packaged-rampart": "node scripts/verify-packaged-rampart.mjs",
     "test:pip": "tsx --test test/pip/*.test.ts",
     "test:profiles": "tsx --tsconfig tsconfig.test.json --test test/profiles/*.test.ts",
@@ -207,7 +209,8 @@
     "tailwind-merge": "^3.4.0",
     "tesseract.js": "^7.0.0",
     "ws": "^8.20.0",
-    "zod": "4.3.6"
+    "zod": "4.3.6",
+    "onnxruntime-node": "1.30.0"
   },
   "optionalDependencies": {
     "@img/sharp-darwin-arm64": "0.34.5",
@@ -224,7 +227,7 @@
     "@openai/codex": "0.164.0",
     "@sandbox-technologies/release-kit": "workspace:*",
     "@sandbox-technologies/radius-cli": "workspace:0.1.63",
-    "@sandbox-technologies/electron": "44.2.0-sandbox.2.0.25",
+    "@sandbox-technologies/electron": "44.2.0-sandbox.2.0.26",
     "@sentry/cli": "2.58.5",
     "@sentry/vite-plugin": "^5.1.1",
     "@tailwindcss/vite": "^4.0.0",
@@ -234,7 +237,7 @@
     "@types/react-dom": "^19.2.3",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^5.2.0",
-    "electron": "npm:@sandbox-technologies/electron@44.2.0-sandbox.2.0.25",
+    "electron": "npm:@sandbox-technologies/electron@44.2.0-sandbox.2.0.26",
     "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
     "eslint": "^9.39.4",

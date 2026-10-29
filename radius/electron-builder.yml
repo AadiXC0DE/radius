@@ -60,6 +60,12 @@ files:
   - '!node_modules/onnxruntime-web/dist/!(ort.node.min.js|ort.node.min.mjs|ort-wasm-simd-threaded.mjs|ort-wasm-simd-threaded.wasm)'
   - '!node_modules/onnxruntime-web/lib/**'
   - '!node_modules/onnxruntime-web/types/**'
+  # Native CPU provider (Apple Silicon). The x64 Mac worker uses WASM because
+  # ORT 1.30 has no darwin/x64 binary. afterPack prunes the other architectures.
+  - '!node_modules/onnxruntime-node/bin/napi-v6/{win32,linux}/**'
+  # Byte-identical duplicate; the N-API binding links libonnxruntime.1.dylib.
+  - '!node_modules/onnxruntime-node/bin/napi-v6/darwin/*/libonnxruntime.1.30.0.dylib'
+  - '!node_modules/onnxruntime-node/{lib,script}/**'
 extraResources:
   - from: resources/rampart
     to: rampart
@@ -125,6 +131,7 @@ extraResources:
   - from: resources/agent-binaries.yaml
     to: agent-runtimes/manifest.yaml
 asarUnpack:
+  - 'node_modules/onnxruntime-node/**'
   - 'node_modules/onnxruntime-web/**'
   - 'node_modules/onnxruntime-common/**'
   - 'node_modules/@sentry-internal/node-cpu-profiler/**'
