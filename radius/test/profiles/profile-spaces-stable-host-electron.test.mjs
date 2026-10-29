@@ -19,6 +19,7 @@ test('retained native spaces page within one visible host without profile window
   const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild')
   for (const [entry, name] of [
     ['src/main/features/profiles/window-manager/profile-spaces-controller.ts', 'controller'],
+    ['src/main/features/profiles/window-manager/profile-space-shortcuts.ts', 'shortcuts'],
     ['src/main/features/native-shell/native-space-command-router.ts', 'commands'],
   ]) await esbuild.build({ entryPoints: [join(radius, entry)], bundle: true, platform: 'node', format: 'cjs',
     outfile: join(dir, `${name}.cjs`), external: ['electron'], tsconfig: join(radius, 'tsconfig.test.json') })
@@ -52,12 +53,20 @@ test('retained native spaces page within one visible host without profile window
   assert.equal(report.windowMutationsDuringSwitch, 0)
   assert.equal(report.personalDataAccessed, false)
   assert(report.switches.length >= 8)
+  assert.equal(report.inactiveHoverChecks.length, 8)
+  for (const check of report.inactiveHoverChecks) {
+    assert.equal(check.shown, false)
+    assert.equal(check.appActive, false)
+    assert.equal(check.windowKey, false)
+    assert.equal(check.visibleCards, 0)
+  }
   if (process.env.RADIUS_SPACES_CAPTURE) {
     const manifest = JSON.parse(await readFile(join(dir, 'capture/manifest.json'), 'utf8'))
     assert.equal(manifest.valid, true, JSON.stringify(manifest.failureReasons))
     assert.equal(manifest.privacyMode, 'desktop-independent-window-exact-sidebar-source-rect')
     assert.equal(manifest.targetWindowID, report.geometry.windowID)
-    const start = BigInt(report.motionEvent.receivedMonotonicNs)
+    // SCK displayTime uses the absolute clock; continuous time includes sleep.
+    const start = BigInt(report.motionEvent.receivedAbsoluteNs)
     const frames = (await readFile(join(dir, 'capture/frames.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
       .filter(frame => frame.status === 'complete' && BigInt(frame.displayTimeNs) >= start)
     assert(new Set(frames.map(frame => frame.contentHash)).size >= 4, 'Require actual delivered intermediate frames')

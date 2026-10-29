@@ -291,7 +291,7 @@ private final class RadiusNativeProjectsHeaderView: NSView {
   }
 }
 
-private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveView {
+private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveView, RadiusNativeSidebarPointerTarget {
   var item: RadiusSidebarChromeItem {
     didSet {
       if item.id != oldValue.id || item.kind != oldValue.kind {
@@ -326,11 +326,38 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
   private var projectButton: RadiusNativeAddProjectButton?
   private let boundaryView = RadiusNativeDecorativeView()
   private var trackingAreaRef: NSTrackingArea?
-  private var hovered = false
+  private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
   private var keyboardFocused = false
   private var secondaryFocused = false
   private var menuFocused = false
   private lazy var projectHover = RadiusNativeProjectHeaderHover(title: titleLabel, icon: iconView, background: backgroundView)
+  private var spaceInputEnabled = true
+
+
+  private var pointerHoverRect: CGRect {
+    guard spaceInputEnabled, !isHiddenOrHasHiddenAncestor else { return .zero }
+    let rect = RadiusNativeSidebarPointer.hoverRect(for: self)
+    return rect.isEmpty ? .zero : rect
+  }
+
+  func reconcileSidebarPointerHover(at point: NSPoint?) {
+    let next = point.map { pointerHoverRect.contains(convert($0, from: nil)) } ?? false
+    guard hovered != next else { return }
+    hovered = next
+    updatePresentation(animated: true)
+  }
+
+  func setSpaceInputEnabled(_ enabled: Bool) {
+    guard spaceInputEnabled != enabled else { return }
+    spaceInputEnabled = enabled
+    actionButton.pointerHoverEnabled = enabled
+    menuButton.pointerHoverEnabled = enabled
+    projectButton?.pointerHoverEnabled = enabled
+    // Retained pages do not leave their window while swiping. Clear at the
+    // ownership boundary, then restore only the actual settled pointer/focus.
+    projectHoverEnvironmentChanged()
+    updateTrackingAreas()
+  }
 
   init(item: RadiusSidebarChromeItem) {
     self.item = item
@@ -416,18 +443,24 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
   override func updateTrackingAreas() {
     if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
     let area = NSTrackingArea(
-      rect: bounds,
-      options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+      rect: pointerHoverRect,
+      options: [.mouseEnteredAndExited, .activeAlways],
       owner: self,
       userInfo: nil
     )
     addTrackingArea(area)
     trackingAreaRef = area
     super.updateTrackingAreas()
+    // Layout can move a header under a stationary pointer without a fresh
+    // enter event. Pointer feedback must not require activating the window.
+    let next = window.map {
+      pointerHoverRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil))
+    } ?? false
+    if hovered != next { hovered = next; updatePresentation() }
   }
 
   override func mouseEntered(with event: NSEvent) {
-    hovered = true
+    hovered = pointerHoverRect.contains(convert(event.locationInWindow, from: nil))
     updatePresentation(animated: true)
   }
 
@@ -471,12 +504,14 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
   }
 
   @objc private func projectHoverEnvironmentChanged() {
-    hovered = window?.isKeyWindow == true && !isHiddenOrHasHiddenAncestor &&
-      (window.map { visibleRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
-    keyboardFocused = window?.isKeyWindow == true && window?.firstResponder === self
-    secondaryFocused = window?.isKeyWindow == true && window?.firstResponder === actionButton
-    menuFocused = window?.isKeyWindow == true && window?.firstResponder === menuButton
-    projectHover.reset(); updatePresentation()
+    hovered =
+      (window.map { pointerHoverRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
+    let enabled = spaceInputEnabled && !isHiddenOrHasHiddenAncestor && window?.isKeyWindow == true
+    keyboardFocused = enabled && window?.firstResponder === self
+    secondaryFocused = enabled && window?.firstResponder === actionButton
+    menuFocused = enabled && window?.firstResponder === menuButton
+    if item.kind == .sectionHeader { projectHover.reset() }
+    updatePresentation()
   }
 
   override func mouseUp(with event: NSEvent) {
@@ -550,7 +585,7 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
   }
 
   private var projectHoverActive: Bool {
-    hovered || keyboardFocused || secondaryFocused || menuFocused
+    spaceInputEnabled && (hovered || keyboardFocused || secondaryFocused || menuFocused)
   }
 
   private func updateProjectHover(animated: Bool) {
@@ -1887,6 +1922,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let intentDelivery: RadiusNativeIntentDelivery
   private let geometryHandler: RadiusNativeGeometryHandler
   private let sidebarPreferenceStore: RadiusNativeSidebarPreferenceStore
+  private let applicationIsActive: () -> Bool
 
   private let rootView = RadiusNativeShellRootView(frame: .zero)
   private let sidebarView = RadiusNativeShellMaterialView(frame: .zero)
@@ -1902,6 +1938,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let sidebarRevealEdge = RadiusNativeSidebarRevealEdge(frame: .zero)
   private var sidebarOverlayEventMonitor: Any?
   private var spaceSwipe = RadiusNativeSpaceSwipe()
+  private var spaceCreationOverdrag = RadiusNativeSpaceCreationOverdrag()
+  private var spaceSwipeGeometry: (rootBounds: CGRect, sidebarFrame: CGRect)?
   private var sidebarChromeWasFloating = false
   private var sidebarNavigationFrame: CGRect = .zero
   private var sidebarCopyFrame: CGRect = .zero
@@ -2263,6 +2301,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     updateNativeWindowChrome()
     publishSpaceSidebarPresentation(collapsedChanged: collapsedChanged)
     performanceTrace.finishSpan(.spaceVisibility, startedAt: visibilityStart, nativeRevision: state.nativeRevision)
+    // Reduced Motion can finish the pager before this shell becomes presented.
+    reconcileTabPointerHover()
     return true
   }
 
@@ -2314,6 +2354,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     rootView.setAccessibilityHidden(!presented || state.contentFullscreen)
     updateSpaceOverlayPresentation()
     if presented { updateNativeWindowChrome(); layoutChrome(animated: false) }
+    reconcileTabPointerHover()
     return true
   }
 
@@ -2321,7 +2362,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard spacePageHost == nil, let window = parentWindow else { return }
     let host = RadiusNativeSpacePageHost.forWindow(window)
     spacePageHost = host
-    host.register(sidebarPageView, in: sidebarView, presented: presented ?? isSpacePresented)
+    host.register(sidebarPageView, in: sidebarView, presented: presented ?? isSpacePresented, spacesView: spacesView)
     host.register(spaceCreationPage, in: sidebarView, presented: false)
     updateSpacePageEligibility()
     // Keep native interaction surfaces above the permanently mounted pages.
@@ -2343,7 +2384,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   private func updateSpacePageEligibility() {
-    spacePageHost?.update(sidebarPageView, eligible: !state.contentFullscreen)
+    spacePageHost?.update(sidebarPageView, eligible: !state.contentFullscreen,
+      spaceId: state.spaces.first(where: \.active)?.id)
     spacePageHost?.update(spaceCreationPage, eligible: !state.contentFullscreen)
   }
 
@@ -2928,6 +2970,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     if action == .selectSpace {
       spacesView.pendingSpaceID = pendingCommandOrder.reversed().compactMap { pendingSpaceTargets[$0] }.first
       spacesView.layoutSubtreeIfNeeded()
+      if !isCommandPending(.selectSpace) {
+        spacePageHost?.cancelSwipe(from: sidebarPageView, animated: !reducedMotion)
+      }
     }
     if action == .runAppUpdate { layoutSidebarFooter() }
     if action == .addProject {
@@ -3001,10 +3046,12 @@ final class RadiusNativeBrowserShellController: NSObject {
     state: RadiusNativeBrowserShellState,
     intentHandler: @escaping RadiusNativeIntentHandler,
     geometryHandler: @escaping RadiusNativeGeometryHandler = { _ in },
-    sidebarPreferenceStore: RadiusNativeSidebarPreferenceStore = .standard
+    sidebarPreferenceStore: RadiusNativeSidebarPreferenceStore = .standard,
+    applicationIsActive: @escaping () -> Bool = { NSApplication.shared.isActive }
   ) {
     self.init(sourceView: sourceView, state: state, intentDelivery: .legacyJSON(intentHandler),
-      geometryHandler: geometryHandler, sidebarPreferenceStore: sidebarPreferenceStore)
+      geometryHandler: geometryHandler, sidebarPreferenceStore: sidebarPreferenceStore,
+      applicationIsActive: applicationIsActive)
   }
 
   init(
@@ -3014,7 +3061,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     geometryHandler: @escaping RadiusNativeGeometryHandler = { _ in },
     sidebarPreferenceStore: RadiusNativeSidebarPreferenceStore = .standard,
     motionCoordinator: RadiusTabMotionCoordinator? = nil,
-    selectionAnimationClock: RadiusRowAnimationClock? = nil
+    selectionAnimationClock: RadiusRowAnimationClock? = nil,
+    applicationIsActive: @escaping () -> Bool = { NSApplication.shared.isActive }
   ) {
     let style = RadiusNativeTabStyle.sidebarBrowser
     let metrics = style.metrics(sidebarWidth: state.sidebarWidth)
@@ -3025,6 +3073,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     self.intentDelivery = intentDelivery
     self.geometryHandler = geometryHandler
     self.sidebarPreferenceStore = sidebarPreferenceStore
+    self.applicationIsActive = applicationIsActive
     self.sidebarLayoutReservationRelay = RadiusNativeSidebarLayoutReservationRelay(
       initialWidth: state.sidebarWidth
     )
@@ -3080,7 +3129,14 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
       self.layoutChrome(animated: false)
     }
-    container.addSubview(rootView, positioned: .above, relativeTo: nil)
+    // CALayer zPosition controls paint, but AppKit hit testing uses NSView
+    // sibling order. A newly retained shell must stay below the shared pages
+    // or its sidebar material swallows their mouse/hover events after a switch.
+    if let pages = container.subviews.first(where: { $0 is RadiusNativeSpacePageHost.Surface }) {
+      container.addSubview(rootView, positioned: .below, relativeTo: pages)
+    } else {
+      container.addSubview(rootView, positioned: .above, relativeTo: nil)
+    }
     paneBackingView.attach(to: container)
     let windowAccessibilityChildren = window.accessibilityChildren() ?? []
     if !windowAccessibilityChildren.contains(where: { ($0 as AnyObject) === rootView }) {
@@ -3132,6 +3188,15 @@ final class RadiusNativeBrowserShellController: NSObject {
       // -headerHeight, not the sidebar's zero. Let layoutChrome size the page
       // for its owner; resetting it here would count the header twice.
       self.layoutChrome(animated: false)
+    }
+    sidebarPageView.onInputEligibilityChanged = { [weak self] enabled in
+      guard let self else { return }
+      for view in self.chromeViews.values { view.setSpaceInputEnabled(enabled) }
+      if enabled { self.reconcileTabPointerHover() }
+      else {
+        self.clearTabPointerHover()
+        self.onNativeHoverInvalidated?()
+      }
     }
     sidebarView.addSubview(sidebarPageView)
     floatingSidebarBackdrop.layer?.zPosition = RadiusNativeChromeLayer.floatingSidebarBackdrop
@@ -3453,6 +3518,12 @@ final class RadiusNativeBrowserShellController: NSObject {
       selector: #selector(parentWindowDidResignKey),
       name: NSWindow.didResignKeyNotification,
       object: window
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(applicationDidResignActive),
+      name: NSApplication.didResignActiveNotification,
+      object: NSApplication.shared
     )
     NotificationCenter.default.addObserver(
       self,
@@ -3847,7 +3918,14 @@ final class RadiusNativeBrowserShellController: NSObject {
       guard let self else { return event }
       if event.type == .scrollWheel { return self.handleSpaceSwipeEvent(event) }
       // A click or key command interrupts an in-progress swipe.
-      if event.type != .mouseMoved { self.spaceSwipe.reset() }
+      if event.type != .mouseMoved {
+        self.spaceSwipe.reset()
+        self.spacePageHost?.cancelSwipe(from: self.sidebarPageView, animated: !self.reducedMotion)
+      }
+      if event.type == .mouseMoved, self.isSpacePresented,
+        event.window === self.parentWindow, self.parentWindow?.isKeyWindow != true {
+        self.reconcileSidebarChromePointerHover(at: event.locationInWindow)
+      }
       guard self.isSpacePresented, self.parentWindow?.isKeyWindow == true else { return event }
       return self.handleSidebarOverlayEvent(event)
     }
@@ -3857,17 +3935,87 @@ final class RadiusNativeBrowserShellController: NSObject {
   /// beginning in this window's visible sidebar participate; webpage history,
   /// page scrolling, vertical tab scrolling, and the dot-strip wheel stay native.
   func handleSpaceSwipeEvent(_ event: NSEvent) -> NSEvent? {
+    RadiusNativeSpaceSwipeTrace.record([
+      "route": "monitor", "phase": event.phase.rawValue, "momentum": event.momentumPhase.rawValue,
+      "timestamp": event.timestamp,
+      "dx": event.scrollingDeltaX, "dy": event.scrollingDeltaY,
+      "precise": event.hasPreciseScrollingDeltas, "modifiers": event.modifierFlags.rawValue,
+      "eventWindow": event.windowNumber, "parentWindow": parentWindow?.windowNumber ?? -1,
+      "key": parentWindow?.isKeyWindow == true, "attached": isAttached, "presented": isSpacePresented,
+      "sidebar": sidebarPresented, "fullscreen": state.contentFullscreen,
+      "interaction": sidebarOverlayInteractionInProgress, "creation": spaceCreationActive,
+      "spaces": state.spaces.count, "active": state.spaces.firstIndex(where: \.active) ?? -1,
+      "pending": isCommandPending(.selectSpace),
+      "point": NSStringFromPoint(sidebarView.convert(event.locationInWindow, from: nil)),
+      "visible": NSStringFromRect(sidebarView.visibleRect),
+      "position": spacePageHost?.position ?? 0
+    ])
     guard isAttached, isSpacePresented, event.window === parentWindow,
-      parentWindow?.isKeyWindow == true, sidebarPresented, !state.contentFullscreen,
-      !sidebarOverlayInteractionInProgress, !spaceCreationActive else {
-      spaceSwipe.reset(); return event
+      parentWindow?.isVisible == true, sidebarPresented, !state.contentFullscreen,
+      !sidebarOverlayInteractionInProgress else {
+      spaceSwipe.reset()
+      spaceCreationOverdrag.reset()
+      spaceSwipeGeometry = nil
+      spacePageHost?.cancelSwipe(from: sidebarPageView, animated: !reducedMotion)
+      return event
     }
+    // Opening the draft on release must not hand that gesture's momentum to
+    // its scroll view. A new physical gesture starts fresh in the draft.
+    if spaceCreationActive {
+      if !event.momentumPhase.isEmpty {
+        return spaceSwipe.handle(event, canStart: false, spaces: state.spaces).consumed ? nil : event
+      }
+      spaceSwipe.reset(); spaceCreationOverdrag.reset()
+      return event
+    }
+    if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+      spaceCreationOverdrag.reset()
+      spaceSwipeGeometry = (rootView.bounds, sidebarView.frame)
+    } else if let geometry = spaceSwipeGeometry,
+      geometry.rootBounds != rootView.bounds || geometry.sidebarFrame != sidebarView.frame {
+      // A resize settles the pager. Do not reinterpret the previous raw drag
+      // in its new geometry or let a formerly armed hold open a draft on release.
+      spaceSwipe.reset(); spaceCreationOverdrag.reset(); spaceSwipeGeometry = nil
+      spacePageHost?.cancelSwipe(from: sidebarPageView, animated: !reducedMotion)
+      return event
+    }
+    let canCreate = !state.spaceCreation.profiles.isEmpty && !spaceCreationView.pending
     let point = sidebarView.convert(event.locationInWindow, from: nil)
     let result = spaceSwipe.handle(event,
       canStart: sidebarView.bounds.intersection(sidebarView.visibleRect).contains(point)
         && !isCommandPending(.selectSpace),
-      spaces: state.spaces)
-    if let id = result.spaceId { emit(.selectSpace(spaceId: id)) }
+      spaces: state.spaces, allowsSpaceCreation: canCreate)
+    RadiusNativeSpaceSwipeTrace.record(["route": "recognizer", "consumed": result.consumed,
+      "ended": result.ended, "translation": result.translation as Any? ?? NSNull(),
+      "velocity": result.velocity])
+    if let translation = result.translation {
+      prepareSpacePageHost()
+      spacePageHost?.configureCreationEdge(dark: state.dark,
+        accent: NSColor.radiusHex(state.accentColor, fallback: .controlAccentColor),
+        trailingGutter: sidebarCollapsed ? 0 : RadiusNativeBrowserGeometryEngine.outerInset)
+      let excess = spacePageHost?.trackSwipe(from: sidebarPageView, spaces: state.spaces,
+        translation: translation, allowsSpaceCreation: canCreate, reducedMotion: reducedMotion) ?? 0
+      let cue = spaceCreationOverdrag.update(excess: excess, timestamp: event.timestamp)
+      if cue.armedChanged { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+    }
+    let releaseTranslation = !reducedMotion && spacePageHost?.isInteracting == true
+      ? -(spacePageHost?.position ?? 0) * sidebarView.bounds.width : result.translation
+    // An interrupted settle contributes to the visual offset, but must not
+    // turn a tiny new finger movement into a qualified flick.
+    let releaseVelocity = abs(result.translation ?? 0) >= RadiusNativeSpaceSwipe.minimumFlickDistance
+      ? result.velocity : 0
+    if result.ended, result.translation != nil, canCreate, state.spaces.last?.active == true,
+      spaceCreationOverdrag.finish(timestamp: event.timestamp) {
+      beginSpaceCreation(fromOverdrag: true)
+    } else if result.ended, result.translation != nil, let translation = releaseTranslation,
+      let id = RadiusNativeSpaceSwipe.destination(translation: translation,
+        width: sidebarView.bounds.width, spaces: state.spaces, velocity: releaseVelocity) {
+      emit(.selectSpace(spaceId: id))
+    } else if result.ended || !result.consumed {
+      spaceCreationOverdrag.reset()
+      spacePageHost?.cancelSwipe(from: sidebarPageView, animated: !reducedMotion)
+    }
+    if result.ended { spaceSwipeGeometry = nil }
     return result.consumed ? nil : event
   }
 
@@ -3879,7 +4027,10 @@ final class RadiusNativeBrowserShellController: NSObject {
   func handleSidebarOverlayEvent(_ event: NSEvent) -> NSEvent? {
     guard isAttached, isSpacePresented, event.window === parentWindow,
       !state.contentFullscreen else { return event }
-    if event.type == .mouseMoved { reconcileTabPointerHover() }
+    if event.type == .mouseMoved {
+      reconcileTabPointerHover()
+      reconcileSidebarChromePointerHover(at: event.locationInWindow)
+    }
     guard sidebarCollapsed else { return event }
     let point = rootView.convert(event.locationInWindow, from: nil)
     guard point.x.isFinite, point.y.isFinite else { return event }
@@ -3922,6 +4073,7 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   func detach() {
     spaceSwipe.reset()
+    sidebarPageView.onInputEligibilityChanged = nil
     spaceCreationView.dismissProfileInfo()
     sidebarView.onPresentationGeometryChanged = nil
     spaceCreationActive = false
@@ -4254,9 +4406,11 @@ final class RadiusNativeBrowserShellController: NSObject {
       spaceCreationPage.isHidden = !creatingSpace
     }
     updateSpacePageEligibility()
-    // Align the artwork with the pager's top clip; keep the dock stationary.
+    // Center the form in the visible sidebar, including the gutter before
+    // the browser card. Keep the title at the top and actions above the dock.
     let creationTop = RadiusNativeSidebarBrowserGeometry.headerHeight - RadiusNativeSpaceCreationLayout.topInset
-    spaceCreationView.frame = CGRect(x: 0, y: creationTop, width: sidebarWidth,
+    spaceCreationView.frame = CGRect(x: 0, y: creationTop,
+      width: sidebarWidth + RadiusNativeBrowserGeometryEngine.outerInset,
       height: max(0, sidebarView.bounds.height - creationTop - RadiusNativeSidebarBrowserGeometry.footerHeight))
     let accent = NSColor.radiusHex(creatingSpace ? spaceCreationView.colorHex : state.accentColor,
       fallback: .controlAccentColor)
@@ -6522,13 +6676,19 @@ final class RadiusNativeBrowserShellController: NSObject {
     return hidden
   }
 
+  private var canPresentTabHoverCard: Bool {
+    isAttached && isSpacePresented && sidebarPageView.acceptsSpaceInput && !state.contentFullscreen
+      && !omniboxEditorView.isSessionActive && applicationIsActive() && parentWindow?.isKeyWindow == true
+  }
+
   func showTabHoverCard(
     promptId: String,
     request: RadiusNativeTabHoverCardRequest,
     eventHandler: @escaping (RadiusNativeTabHoverCardEvent) -> Void
   ) -> Bool {
-    guard isAttached, isSpacePresented, !state.contentFullscreen, !omniboxEditorView.isSessionActive,
-      rootView.window != nil else { return false }
+    // Both the renderer and native providers can finish after focus has left.
+    // Recheck at presentation, including replacement of an existing prompt.
+    guard canPresentTabHoverCard, rootView.window != nil else { return false }
     if let session = hoverCardSession, session.promptId == promptId {
       return session.replace(with: request, eventHandler: eventHandler)
     }
@@ -6550,14 +6710,13 @@ final class RadiusNativeBrowserShellController: NSObject {
     promptId: String,
     update: RadiusNativeTabHoverCardUpdate
   ) -> Bool {
-    guard !omniboxEditorView.isSessionActive,
+    guard canPresentTabHoverCard,
       hoverCardSession?.promptId == promptId else { return false }
     return hoverCardSession?.update(update) ?? false
   }
 
   func nativeHoverAnchor(for tabID: Int32) -> CGRect? {
-    guard isAttached, !state.contentFullscreen, !sidebarCollapsed,
-      !omniboxEditorView.isSessionActive,
+    guard canPresentTabHoverCard, !sidebarCollapsed,
       dragPresentation == nil, rootView.window?.isVisible == true else { return nil }
     guard let view = presentationItems.lazy.compactMap({ item -> NSView? in
       guard item.kind == .tab || item.kind == .pinnedTab,
@@ -7238,6 +7397,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         }
       }
       view.item = item
+      view.setSpaceInputEnabled(sidebarPageView.acceptsSpaceInput)
       view.addingProject = item.kind == .projectsEmpty && isCommandPending(.addProject)
       view.dark = renderState.dark
       view.visualStyle = style.appearance
@@ -7415,7 +7575,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       let row = rowViews[active.id] {
       selectionRow = row
       row.layoutSubtreeIfNeeded()
-      selectionGlide.select(id: active.id, frame: row.selectionFrame(in: sidebarView),
+      selectionGlide.select(id: active.id, frame: row.selectionFrame(in: sidebarPageView),
         pinned: active.kind == .pinnedTab,
         cornerRadius: CGFloat(active.kind == .pinnedTab ? metrics.pinnedTileCornerRadius : metrics.rowCornerRadius),
         dark: dark, appearance: style.appearance, animated: animated, reducedMotion: reducedMotion)
@@ -7427,7 +7587,7 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   private func refreshSelectionGlideGeometry() {
     guard !reconcilingSelectionGeometry, let row = selectionRow, row.superview != nil else { return }
-    selectionGlide.track(frame: row.selectionFrame(in: sidebarView))
+    selectionGlide.track(frame: row.selectionFrame(in: sidebarPageView))
   }
 
   private func refreshSelectionFillOcclusion() {
@@ -7456,8 +7616,13 @@ final class RadiusNativeBrowserShellController: NSObject {
     refreshSelectionFillOcclusion()
   }
 
+  private func reconcileSidebarChromePointerHover(at point: NSPoint) {
+    guard isAttached, isSpacePresented, let window = parentWindow else { return }
+    RadiusNativeSidebarPointer.reconcile(in: window, at: point)
+  }
+
   private func reconcileTabPointerHover() {
-    guard isAttached, !state.contentFullscreen,
+    guard isAttached, isSpacePresented, sidebarPageView.acceptsSpaceInput, applicationIsActive(), !state.contentFullscreen,
       !sidebarCollapsed || floatingSidebarPresented,
       draggedItemID == nil, let window = parentWindow,
       window.isKeyWindow, let container = window.contentView else {
@@ -7517,7 +7682,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   private func updateHover(tabId: Int, view: NSView, hovered: Bool) {
-    if hovered && !omniboxEditorView.isSessionActive {
+    if hovered && canPresentTabHoverCard {
       emit(.hoverTab(tabId: tabId, anchorRect: view.convert(view.bounds, to: rootView)))
     } else {
       emit(.leaveTab(tabId: tabId))
@@ -9030,9 +9195,21 @@ final class RadiusNativeBrowserShellController: NSObject {
     dismissWindowInteraction(preservingSidebar: outgoingSpacePage)
   }
 
-  private func dismissWindowInteraction(preservingSidebar: Bool) {
+  @objc private func applicationDidResignActive() {
+    dismissTabHoverForFocusLoss()
+  }
+
+  private func dismissTabHoverForFocusLoss() {
     clearTabPointerHover()
     onNativeHoverInvalidated?()
+    // The legacy renderer-owned path has no native invalidation callback.
+    // Remove its panel synchronously instead of waiting for a leave reply.
+    hoverCardSession?.dismiss()
+    hoverCardSession = nil
+  }
+
+  private func dismissWindowInteraction(preservingSidebar: Bool) {
+    dismissTabHoverForFocusLoss()
     cancelPendingSplitResize(sendIntent: true, relayout: true)
     cancelActiveTabDrag()
     if !preservingSidebar && !sidebarOverlayInteractionInProgress { _ = hideCollapsedSidebarOverlay() }
@@ -9048,6 +9225,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   @objc private func tabScrollBoundsDidChange() {
+    if let window = parentWindow { RadiusNativeSidebarPointer.reconcile(in: window) }
     refreshSelectionGlideGeometry()
     onNativeHoverInvalidated?()
     reconcileTabPointerHover()
@@ -9073,7 +9251,7 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   private var pendingSpaceTargets: [String: String] = [:]
 
-  private func beginSpaceCreation() {
+  private func beginSpaceCreation(fromOverdrag: Bool = false) {
     guard !spaceCreationActive, !state.spaceCreation.profiles.isEmpty,
       isSpacePresented, !state.contentFullscreen else { return }
     omniboxEditorView.dismissActiveSession()
@@ -9087,7 +9265,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     // fixed + button's position in the footer.
     // Reuse the native 80 ms pager, including reversal and Reduced Motion.
     _ = spacePageHost?.select(spaceCreationPage, direction: 1,
-      animated: !reducedMotion && sidebarPresented)
+      animated: !reducedMotion && sidebarPresented, targetSlot: fromOverdrag ? 1 : nil)
     sourceView?.window?.makeFirstResponder(spaceCreationView.nameField)
   }
 

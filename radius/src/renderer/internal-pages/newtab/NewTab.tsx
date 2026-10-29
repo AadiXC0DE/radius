@@ -1362,6 +1362,7 @@ export default function NewTab() {
                   <ChevronDown size={14} strokeWidth={1.8} />
                 </button>
                 <ProjectDropdown
+                  placement="above"
                   isOpen={activeMenu === 'project'}
                   triggerRef={projectTriggerRef}
                   recentProjects={recentProjects}

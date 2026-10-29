@@ -7,6 +7,15 @@ import QuartzCore
 final class RadiusNativeSpacePageView: NSView {
   weak var transitionOwner: RadiusNativeSpaceTransition?
   var onRestore: (() -> Void)?
+  var onInputEligibilityChanged: ((Bool) -> Void)?
+  var acceptsSpaceInput = true {
+    didSet {
+      if acceptsSpaceInput != oldValue {
+        onInputEligibilityChanged?(acceptsSpaceInput)
+        if let window { RadiusNativeSidebarPointer.reconcile(in: window) }
+      }
+    }
+  }
   private let clip = CAShapeLayer()
   override var isFlipped: Bool { true }
   override var mouseDownCanMoveWindow: Bool { false }
@@ -29,7 +38,7 @@ final class RadiusNativeSpacePageView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     // Moving presentation pages cannot send a click to another profile. Fixed
     // controls and selected web/chat/file/terminal content stay interactive.
-    guard transitionOwner == nil,
+    guard acceptsSpaceInput, transitionOwner == nil,
       RadiusNativeSpaceTransition.region(in: bounds).contains(convert(point, from: superview)) else { return nil }
     let hit = super.hitTest(point)
     // Blank page chrome belongs to the sidebar's background drag/hover owner.
@@ -71,6 +80,7 @@ final class RadiusNativeSpaceTransition {
     weak var home: NSView?
     let frame: CGRect
     let autoresizingMask: NSView.AutoresizingMask
+    let acceptsSpaceInput: Bool
     let index: Int
     var slot: CGFloat
     private let parking = NSView()
@@ -80,7 +90,11 @@ final class RadiusNativeSpaceTransition {
       self.page = page; self.slot = slot
       home = page.superview; frame = page.frame
       autoresizingMask = page.autoresizingMask
+      acceptsSpaceInput = page.acceptsSpaceInput
       index = page.superview?.subviews.firstIndex(of: page) ?? 0
+      // Tracking callbacks do not go through hitTest. Suppress hover before
+      // any parking/reparenting, and keep it suppressed across lease transfers.
+      page.acceptsSpaceInput = false
       // Keep offscreen rows in their original NSWindow. Reparenting all 200+
       // rows through a different window invalidates every text backing store,
       // even though only about 20 rows can contribute pixels to this flight.
@@ -124,6 +138,9 @@ final class RadiusNativeSpaceTransition {
       }
       parked = []; parking.removeFromSuperview()
       container.removeFromSuperview()
+    }
+    func restoreInputEligibility() {
+      page.acceptsSpaceInput = acceptsSpaceInput
     }
   }
 
@@ -215,6 +232,7 @@ final class RadiusNativeSpaceTransition {
     }
     for lease in released { lease.restore() }
     for lease in released { lease.page.onRestore?() }
+    for lease in released { lease.restoreInputEligibility() }
     self.sidebar = sidebar; sidebarBounds = sidebar.bounds
     didStart = onStart; didProgress = onProgress; didFinish = onFinish
     elapsed = 0; motionReady = false; hasPresented = false; isCompositing = false
@@ -315,5 +333,6 @@ final class RadiusNativeSpaceTransition {
     CATransaction.commit()
     finish?()
     for lease in released { lease.page.onRestore?() }
+    for lease in released { lease.restoreInputEligibility() }
   }
 }

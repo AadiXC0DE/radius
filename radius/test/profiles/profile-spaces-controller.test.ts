@@ -11,8 +11,8 @@ class Window {
   isDestroyed() { return this.destroyed }
 }
 
-function fixture(prewarming = false) {
-  const profiles = new Set(['a', 'b', 'c'])
+function fixture(prewarming = false, order = ['a', 'b', 'c']) {
+  const profiles = new Set(order)
   const windows = [new Window(1, 'a')]
   windows[0].visible = true
   const waits = new Map<string, Promise<void>>()
@@ -27,7 +27,10 @@ function fixture(prewarming = false) {
     hasSpace: id => profiles.has(id),
     create,
     ...(prewarming ? { prewarm: {
-      candidates: () => [...profiles], create,
+      candidates: (source: Window) => {
+        const ids = [...profiles], index = ids.indexOf(source.profile)
+        return [ids[index - 1], ids[index + 1]].filter((id): id is string => Boolean(id))
+      }, create,
       schedule: (work: () => void) => { idle.add(work); return () => { idle.delete(work) } },
       discard: (window: Window) => { window.destroyed = true; discarded.push(window.id) },
       claimed: (window: Window) => { claimed.push(window.id) },
@@ -67,6 +70,24 @@ test('idle prewarm is bounded, hidden, unselected and reused by an actual switch
   f.controller.forget(b.id)
   assert.deepEqual(f.discarded, [f.windows[2].id])
   assert.equal(a.destroyed, false, 'previously visited runtimes are never disposable')
+})
+
+test('both actual neighbours are prepared without selecting; obsolete unvisited pages are discarded', async () => {
+  const f = fixture(true, ['b', 'a', 'c', 'd']), a = f.windows[0]
+  f.controller.schedulePrewarm(a); await f.runIdle()
+  assert.deepEqual(f.windows.map(w => w.profile), ['a', 'b', 'c'])
+  assert.deepEqual(f.selected, [])
+  assert.deepEqual(f.presentations, [])
+  assert.equal(f.windows.filter(w => w.visible).length, 1)
+  f.controller.schedulePrewarm(a); await f.runIdle()
+  assert.equal(f.windows.length, 3, 'bounded by two actual neighbours')
+  const c = f.windows[2]
+  assert.equal((await f.controller.switchTo(a, 'c')).window, c)
+  await f.runIdle()
+  assert(f.windows[1].destroyed, 'unvisited b is no longer adjacent')
+  assert(!a.destroyed && !c.destroyed, 'visited pages retain tabs and drafts')
+  assert.deepEqual(f.windows.filter(w => !w.destroyed).map(w => w.profile), ['a', 'c', 'd'])
+  assert.deepEqual(f.claimed, [c.id])
 })
 
 test('close invalidation cancels a pending switch without presenting a cold runtime', async () => {

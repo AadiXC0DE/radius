@@ -3,11 +3,14 @@ import QuartzCore
 
 /// Real NSButton interaction/AX/keyboard semantics with native path and hover
 /// painting. Only this control's layers animate; no timer or renderer is used.
-final class RadiusNativeTabChromeButton: NSButton {
+final class RadiusNativeTabChromeButton: NSButton, RadiusNativeSidebarPointerTarget {
   private let glyphLayer = CAShapeLayer()
   private var tracking: NSTrackingArea?
   private var keyObservers: [NSObjectProtocol] = []
-  private var hovered = false { didSet { if hovered != oldValue { onHoverChanged?(hovered) } } }
+  private var hovered = false { didSet {
+    RadiusNativeSidebarPointer.record(self, hovered: hovered)
+    if hovered != oldValue { onHoverChanged?(hovered) }
+  } }
   private var paint: RadiusNativeTabChromeControlPaint?
   var kind: RadiusNativeTabChromeControlKind = .closeTab
   var tabActive = false
@@ -113,15 +116,20 @@ final class RadiusNativeTabChromeButton: NSButton {
     CATransaction.commit()
   }
 
+  func reconcileSidebarPointerHover(at point: NSPoint?) {
+    let next = RadiusNativeSidebarPointer.contains(point, in: self)
+    guard next != hovered else { return }
+    hovered = next; updatePaint(animated: true)
+  }
   override func updateTrackingAreas() {
     if let tracking { removeTrackingArea(tracking) }
-    let next = NSTrackingArea(rect:.zero,
-      options:[.mouseEnteredAndExited,.activeInKeyWindow,.inVisibleRect,.enabledDuringMouseDrag],
+    let next = NSTrackingArea(rect:RadiusNativeSidebarPointer.hoverRect(for: self),
+      options:[.mouseEnteredAndExited,.activeAlways,.enabledDuringMouseDrag],
       owner:self,userInfo:nil)
     addTrackingArea(next); tracking = next
     super.updateTrackingAreas(); refreshPointer()
   }
-  override func mouseEntered(with event:NSEvent) { hovered = true; updatePaint(animated:true) }
+  override func mouseEntered(with event:NSEvent) { hovered = !RadiusNativeSidebarPointer.hoverRect(for: self).isEmpty; updatePaint(animated:true) }
   override func mouseExited(with event:NSEvent) { hovered = false; updatePaint(animated:true) }
   override func mouseDown(with event:NSEvent) {
     // NSButton retains responsibility for inside-release, drag-out and keyboard
@@ -148,8 +156,7 @@ final class RadiusNativeTabChromeButton: NSButton {
     refreshPointer(); needsLayout = true
   }
   private func refreshPointer() {
-    hovered = !isHidden && isEnabled && window?.isKeyWindow == true &&
-      (window.map { visibleRect.contains(convert($0.mouseLocationOutsideOfEventStream,from:nil)) } ?? false)
+    hovered = RadiusNativeSidebarPointer.contains(window?.mouseLocationOutsideOfEventStream, in: self)
     updatePaint(animated:false)
   }
   private func updatePaint(animated:Bool) {

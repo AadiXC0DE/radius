@@ -1699,11 +1699,12 @@ const profileSpaces = createProfileSpaces({
       if (appQuitRequested || profileSpaceIsClosing(source) || !profileSpaceHost(source).isVisible() || getWindowContext(source).mode !== 'browser') return []
       const current = spaceForWindow(source)
       if (!current) return []
-      // Stay inside the current cookie/profile partition; do not boot every
-      // account's extensions and pages merely because its dot is visible.
-      const spaces = spaceRegistry.list().filter(space => space.profileId === current.profileId)
+      // Match the actual neighbouring dots, including profile boundaries.
+      // Only the two neighbours are prepared; their partitions remain separate.
+      const spaces = spaceRegistry.list()
       const index = spaces.findIndex(space => space.id === current.id)
-      return [...spaces.slice(index + 1), ...spaces.slice(0, index)].map(space => space.id)
+      return index < 0 ? [] : [spaces[index - 1], spaces[index + 1]]
+        .filter((space): space is BrowserShellSpace => Boolean(space)).map(space => space.id)
     },
     create: (id, source) => createSpaceRuntime(id, source, true),
     claimed: window => { speculativeSpaceWindows.delete(window.id) },

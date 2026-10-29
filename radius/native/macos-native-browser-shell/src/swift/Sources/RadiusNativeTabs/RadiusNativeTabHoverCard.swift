@@ -374,6 +374,7 @@ private final class RadiusNativeTabHoverCardTooltip {
       anchorWindow.addChildWindow(panel, ordered: .above)
       parentWindow = anchorWindow
     }
+    panel.hidesOnDeactivate = true
     panel.orderFront(nil)
     panel.invalidateShadow()
   }
@@ -398,7 +399,7 @@ private final class RadiusNativeTabHoverCardTooltip {
     panel.hasShadow = true
     panel.isMovable = false
     panel.becomesKeyOnlyIfNeeded = true
-    panel.hidesOnDeactivate = false
+    panel.hidesOnDeactivate = true
     panel.isReleasedWhenClosed = false
     panel.level = .popUpMenu
     panel.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
@@ -1060,7 +1061,7 @@ final class RadiusNativeTabHoverCardSession {
     // key browser window can keep updating the live page beneath this preview.
     panel.acceptsMouseMovedEvents = true
     panel.becomesKeyOnlyIfNeeded = true
-    panel.hidesOnDeactivate = false
+    panel.hidesOnDeactivate = true
     panel.isReleasedWhenClosed = false
     panel.level = .popUpMenu
     panel.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
@@ -1080,6 +1081,8 @@ final class RadiusNativeTabHoverCardSession {
     self.scrollView = scroll
     reposition(panel: panel, contentView: contentView, parentWindow: parentWindow)
     parentWindow.addChildWindow(panel, ordered: .above)
+    // Attaching a child inherits the parent's deactivation policy.
+    panel.hidesOnDeactivate = true
     panel.orderFront(nil)
     panel.invalidateShadow()
     return true

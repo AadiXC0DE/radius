@@ -5,6 +5,21 @@ import XCTest
 
 @MainActor
 final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
+  private final class PointerWindow: NSWindow {
+    var pointer = CGPoint(x: -1000, y: -1000)
+    var key = true
+    override var isKeyWindow: Bool { key }
+    override var mouseLocationOutsideOfEventStream: NSPoint { pointer }
+  }
+
+  private func hoverEvent(for view: NSView, entered: Bool = true, point: CGPoint? = nil) throws -> NSEvent {
+    let location = point ?? view.convert(entered ? .init(x: view.bounds.midX, y: view.bounds.midY)
+      : .init(x: view.bounds.minX - 1, y: view.bounds.minY - 1), to: nil)
+    return try XCTUnwrap(NSEvent.enterExitEvent(with: entered ? .mouseEntered : .mouseExited,
+      location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+  }
+
   private final class Canvas: NSView {
     var dark = false
     override var isFlipped: Bool { true }
@@ -54,7 +69,7 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
       let rest = title.frame
       let action = try XCTUnwrap(header.subviews.compactMap { $0 as? NSButton }.first)
       let actionFrame = action.frame
-      header.mouseEntered(with: NSEvent())
+      header.mouseEntered(with: try hoverEvent(for: header))
       header.layoutSubtreeIfNeeded()
       XCTAssertEqual(title.frame.minX-rest.minX, 20)
       XCTAssertNotNil(icon.image)
@@ -66,13 +81,162 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
       XCTAssertEqual(fill.duration, slide.duration)
       XCTAssertEqual(action.frame, actionFrame)
       XCTAssertTrue(header.hitTest(action.convert(.init(x: action.bounds.midX, y: action.bounds.midY), to: header.superview)) === action)
-      header.mouseExited(with: NSEvent())
+      header.mouseExited(with: try hoverEvent(for: header, entered: false))
       header.layoutSubtreeIfNeeded()
       XCTAssertEqual(title.frame, rest)
       XCTAssertNotNil(icon.image, "Keep the glyph alive for its fade-out")
       XCTAssertEqual(icon.layer?.opacity, 0)
       XCTAssertNotNil(title.layer?.animation(forKey: "radius.project-hover.position"))
     }
+  }
+
+  func testRetainedSpaceHeadersClearHoverWhilePagingAndReconcileOnlyTheStationaryHit() throws {
+    _ = NSApplication.shared
+    let window = PointerWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 700),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let canvas = NSView(frame: .init(x: 0, y: 0, width: 900, height: 700))
+    window.contentView = canvas
+    let sources = (0..<2).map { _ in NSView(frame: canvas.bounds) }
+    sources.forEach { canvas.addSubview($0) }
+    let suite = "ProjectHeaderSpaceHoverTests.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    func state(_ index: Int) -> RadiusNativeBrowserShellState {
+      .init(shellId: "header-space-\(index)",
+        spaces: (0..<2).map { .init(id: "s\($0)", name: "Space \($0)", color: "#7788aa", active: $0 == index) },
+        sidebarWidth: 300,
+        tabGroups: (0..<2).map { .init(id: "g\(index)-\($0)", name: "Folder", tabIds: [], projectId: "p\(index)-\($0)") },
+        tabSections: (0..<2).map {
+          .init(id: "p\(index)-\($0)", title: "Project \($0)", groupIds: ["g\(index)-\($0)"])
+        })
+    }
+    let controllers = sources.indices.map { index in
+      RadiusNativeBrowserShellController(sourceView: sources[index], state: state(index),
+        intentHandler: { _ in }, sidebarPreferenceStore: .init(defaults: defaults))
+    }
+    for controller in controllers {
+      // Finish initial row insertion before exercising real window hit tests.
+      controller.debugSetReducedMotion(true)
+      XCTAssertTrue(controller.attach())
+      controller.debugSetReducedMotion(false)
+    }
+    defer { controllers.reversed().forEach { $0.detach() } }
+    XCTAssertTrue(controllers[1].setSpacePresented(false))
+    canvas.layoutSubtreeIfNeeded()
+    let host = RadiusNativeSpacePageHost.forWindow(window)
+    func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    let allViews = descendants(canvas)
+    let headers: [[NSView]] = try (0..<2).map { index in
+      try (0..<2).map { project in
+        try XCTUnwrap(allViews.first {
+          $0.accessibilityIdentifier() == "radius.native-shell.section.section:p\(index)-\(project)"
+        })
+      }
+    }
+    let allHeaders = headers.flatMap { $0 }
+    let parents = allHeaders.map(\.superview)
+    func assertHover(_ expected: NSView? = nil, file: StaticString = #filePath, line: UInt = #line) throws {
+      for header in allHeaders {
+        let hovered = header === expected
+        let title = try XCTUnwrap(header.subviews.first { $0 is RadiusNativeTabLabel })
+        let icon = try XCTUnwrap(header.subviews.compactMap { $0 as? NSImageView }.first)
+        let background = try XCTUnwrap(header.subviews.first)
+        XCTAssertEqual(title.frame.minX, hovered ? 28 : 8, file: file, line: line)
+        XCTAssertEqual(icon.layer?.opacity, hovered ? 1 : 0, file: file, line: line)
+        XCTAssertEqual(background.layer?.backgroundColor?.alpha ?? -1, hovered ? 0.06 : 0,
+          accuracy: 0.001, file: file, line: line)
+      }
+    }
+    for header in headers[0] {
+      header.updateTrackingAreas()
+      let area = try XCTUnwrap(header.trackingAreas.first { $0.owner as AnyObject? === header })
+      XCTAssertFalse(area.options.contains(.inVisibleRect), "Unclipped page geometry must not enlarge header hover")
+      XCTAssertTrue(area.options.contains(.activeAlways), "Hover must not require a click to activate the window")
+      XCTAssertEqual(area.rect, header.bounds.intersection(header.visibleRect))
+    }
+    window.pointer = headers[0][0].convert(.init(x: 50, y: 17), to: nil)
+    headers[0][0].mouseEntered(with: try hoverEvent(for: headers[0][0]))
+    try assertHover(headers[0][0])
+    XCTAssertTrue(controllers[1].presentSpace(from: controllers[0], direction: 1))
+    try assertHover()
+    window.pointer = canvas.convert(.init(x: 700, y: 400), to: nil)
+    host.settle()
+    try assertHover()
+
+    // A keyboard-style return has no mouse exit/entry. Neither header may
+    // retain a fill when the pointer is in blank sidebar space.
+    window.pointer = canvas.convert(.init(x: 150, y: 600), to: nil)
+    XCTAssertTrue(controllers[0].presentSpace(from: controllers[1], direction: -1))
+    for header in allHeaders { header.mouseEntered(with: try hoverEvent(for: header)) }
+    try assertHover()
+    host.settle()
+    try assertHover()
+
+    // Identical row geometry brings just the second incoming header under a
+    // stationary pointer. The retained pages must reconcile at the input gate.
+    window.pointer = headers[0][1].convert(.init(x: 50, y: 17), to: nil)
+    XCTAssertTrue(controllers[1].presentSpace(from: controllers[0], direction: 1))
+    host.settle()
+    XCTAssertTrue(headers[1][1].bounds.contains(headers[1][1].convert(window.pointer, from: nil)))
+    try assertHover(headers[1][1])
+    headers[1][0].mouseEntered(with: try hoverEvent(for: headers[1][0],
+      point: canvas.convert(.init(x: 700, y: 400), to: nil)))
+    try assertHover(headers[1][1])
+
+    var ancestor = headers[1][0].superview
+    while ancestor != nil && !(ancestor is RadiusNativeSpacePageView) { ancestor = ancestor?.superview }
+    let page = try XCTUnwrap(ancestor as? RadiusNativeSpacePageView)
+    host.trackSwipe(from: page, spaces: state(1).spaces, translation: 100)
+    for header in allHeaders { header.mouseEntered(with: try hoverEvent(for: header)) }
+    try assertHover()
+    host.cancelSwipe(from: page, animated: false)
+    try assertHover(headers[1][1])
+
+    // Pointer feedback remains live before a click activates this window,
+    // including a stationary pointer when tracking areas are rebuilt.
+    window.key = false
+    NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+    try assertHover(headers[1][1])
+    window.pointer = headers[1][0].convert(.init(x: 50, y: 17), to: nil)
+    for header in allHeaders { header.updateTrackingAreas() }
+    try assertHover(headers[1][0])
+    host.trackSwipe(from: page, spaces: state(1).spaces, translation: 100)
+    for header in allHeaders { header.mouseEntered(with: try hoverEvent(for: header)) }
+    try assertHover()
+    host.cancelSwipe(from: page, animated: false)
+    try assertHover(headers[1][0])
+    window.pointer = canvas.convert(.init(x: 700, y: 400), to: nil)
+    for header in allHeaders { header.updateTrackingAreas() }
+    try assertHover()
+
+    // Replay the captured failure: AppKit delivers mouseMoved to the correct
+    // retained header but emits neither mouseEntered nor mouseExited.
+    func moveWithoutTrackingEvents(to point: NSPoint, expected: NSView?) throws {
+      window.pointer = point
+      if let expected {
+        XCTAssertTrue(canvas.hitTest(canvas.convert(point, from: nil)) === expected,
+          "Replay must hit the actual header through the native window hierarchy")
+      }
+      let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: point,
+        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
+      _ = controllers[1].handleSidebarOverlayEvent(event)
+      try assertHover(expected)
+    }
+    for key in [true, false] {
+      window.key = key
+      try moveWithoutTrackingEvents(to: headers[1][0].convert(.init(x: 50, y: 17), to: nil), expected: headers[1][0])
+      try moveWithoutTrackingEvents(to: headers[1][1].convert(.init(x: 50, y: 17), to: nil), expected: headers[1][1])
+      try moveWithoutTrackingEvents(to: canvas.convert(.init(x: 700, y: 400), to: nil), expected: nil)
+    }
+    host.trackSwipe(from: page, spaces: state(1).spaces, translation: 100)
+    try moveWithoutTrackingEvents(to: headers[1][0].convert(.init(x: 50, y: 17), to: nil), expected: nil)
+    host.cancelSwipe(from: page, animated: false)
+    try assertHover(headers[1][0])
+    XCTAssertEqual(allHeaders.map(\.superview), parents, "The fixture exercises retained pages without reparent cleanup")
+    XCTAssertFalse(window.isVisible, "Hover regression uses no global pointer or foreground changes")
   }
 
   func testProjectHeaderTitleAndControlsKeepThemeContrastOnHoverAndKeyboardFocus() throws {
@@ -85,7 +249,7 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
         let font = title.font
         for keyboard in [false, true] {
           if keyboard { XCTAssertTrue(window.makeFirstResponder(header)) }
-          else { header.mouseEntered(with: NSEvent()) }
+          else { header.mouseEntered(with: try hoverEvent(for: header)) }
           header.layoutSubtreeIfNeeded()
           let foreground = try XCTUnwrap(title.textColor.usingColorSpace(.sRGB))
           XCTAssertGreaterThan(foreground.alphaComponent, rest.alphaComponent,
@@ -102,7 +266,7 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
           XCTAssertEqual(title.font, font)
           XCTAssertEqual(buttons.map(\.frame), controlFrames)
           if keyboard { XCTAssertTrue(window.makeFirstResponder(nil)) }
-          else { header.mouseExited(with: NSEvent()) }
+          else { header.mouseExited(with: try hoverEvent(for: header, entered: false)) }
           XCTAssertEqual(title.textColor.usingColorSpace(.sRGB), rest)
         }
       }
@@ -135,7 +299,7 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
       add.performClick(nil)
       XCTAssertEqual(intents.last?["action"] as? String, "new-worktree-in-section")
       XCTAssertEqual(intents.count, 2)
-      header.mouseExited(with: NSEvent())
+      header.mouseExited(with: try hoverEvent(for: header, entered: false))
       XCTAssertFalse(menu.isHidden)
       XCTAssertEqual(menu.frame, frame)
     }
@@ -155,8 +319,8 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
           XCTAssertEqual(glyph.midY, bounds.midY)
         }
         for hovered in [false, true] {
-          if hovered { button.mouseEntered(with: NSEvent()) }
-          else { button.mouseExited(with: NSEvent()) }
+          if hovered { button.mouseEntered(with: try hoverEvent(for: button)) }
+          else { button.mouseExited(with: try hoverEvent(for: button, entered: false)) }
           // Isolate the glyph from the translucent hover wash for pixel bounds.
           button.contentTintColor = dark ? .white : .black
           for scale in [1, 2] {
@@ -193,11 +357,11 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
 
   func testRelayoutDoesNotRestartHoverAndResizeSettlesToCurrentGeometry() throws {
     try withHeader { header, title, icon, _, _ in
-      header.mouseEntered(with: NSEvent()); header.layoutSubtreeIfNeeded()
+      header.mouseEntered(with: try hoverEvent(for: header)); header.layoutSubtreeIfNeeded()
       let start = try XCTUnwrap(title.layer?.animation(forKey: "radius.project-hover.position")).beginTime
       for _ in 0..<4 {
         header.needsLayout = true; header.layoutSubtreeIfNeeded()
-        header.mouseEntered(with: NSEvent())
+        header.mouseEntered(with: try hoverEvent(for: header))
         XCTAssertEqual(title.layer?.animation(forKey: "radius.project-hover.position")?.beginTime, start)
       }
       header.setFrameSize(.init(width: 180, height: 34)); header.layoutSubtreeIfNeeded()
@@ -211,13 +375,13 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
 
   func testWindowDeactivationAndRemovalClearHoverAnimations() throws {
     try withHeader { header, title, icon, background, window in
-      header.mouseEntered(with: NSEvent())
+      header.mouseEntered(with: try hoverEvent(for: header))
       NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
       XCTAssertEqual(title.frame.minX, 8)
       XCTAssertEqual(icon.layer?.opacity, 0)
       XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0)
       XCTAssertNil(title.layer?.animation(forKey: "radius.project-hover.position"))
-      header.mouseEntered(with: NSEvent())
+      header.mouseEntered(with: try hoverEvent(for: header))
       header.removeFromSuperview()
       XCTAssertNil(title.layer?.animation(forKey: "radius.project-hover.position"))
       XCTAssertNil(icon.layer?.animation(forKey: "radius.project-hover.opacity"))
@@ -274,8 +438,8 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
         try withHeader(dark: dark, collapsed: collapsed) { header, title, icon, background, window in
           XCTAssertEqual(header.accessibilityValue() as? String, collapsed ? "Collapsed" : "Expanded")
           for hovered in [false, true] {
-            if hovered { header.mouseEntered(with: NSEvent()) }
-            else { header.mouseExited(with: NSEvent()) }
+            if hovered { header.mouseEntered(with: try hoverEvent(for: header)) }
+            else { header.mouseExited(with: try hoverEvent(for: header, entered: false)) }
             header.layoutSubtreeIfNeeded()
             XCTAssertEqual(title.frame.minX, hovered ? 28 : 8)
             XCTAssertEqual(icon.layer?.opacity, hovered ? 1 : 0)

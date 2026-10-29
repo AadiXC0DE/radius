@@ -174,6 +174,11 @@ final class RadiusNativeShellClipView: NSClipView {
 @MainActor
 final class RadiusNativeShellScrollView: NSScrollView {
   var onBackgroundMouseDown: RadiusNativeSidebarWindowDrag.Handler?
+  // This scroller shares phased input with a MainActor-owned space pager.
+  // AppKit's concurrent responsive-scrolling path must not claim that stream
+  // independently. Declare the contract explicitly rather than relying on a
+  // scrollWheel override to disable responsive scrolling as a side effect.
+  override class var isCompatibleWithResponsiveScrolling: Bool { false }
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool { true }

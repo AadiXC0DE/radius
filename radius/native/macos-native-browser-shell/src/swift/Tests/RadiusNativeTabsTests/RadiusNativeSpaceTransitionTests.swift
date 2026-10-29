@@ -70,6 +70,35 @@ final class RadiusNativeSpaceTransitionTests: XCTestCase {
     }
   }
 
+  func testLegacyLeasesSuppressHoverUntilRestoredGeometryAndPreservePriorEligibility() {
+    fixture { transition, _, clock, a, b, pa, pb in
+      pb.acceptsSpaceInput = false
+      var eligibilityChanges: [Bool] = []
+      var restored = false
+      pa.onInputEligibilityChanged = { enabled in
+        eligibilityChanges.append(enabled)
+        if enabled {
+          XCTAssertTrue(restored)
+          XCTAssertTrue(pa.superview === a); XCTAssertTrue(pb.superview === b)
+          XCTAssertEqual(pa.frame, a.bounds); XCTAssertEqual(pb.frame, b.bounds)
+        }
+      }
+      pa.onRestore = {
+        XCTAssertFalse(pa.acceptsSpaceInput)
+        restored = true
+      }
+      XCTAssertTrue(transition.start(in: b, outgoing: pa, incoming: pb, direction: 1, reducedMotion: false))
+      XCTAssertFalse(pa.acceptsSpaceInput); XCTAssertFalse(pb.acceptsSpaceInput)
+      let reverse = RadiusNativeSpaceTransition(clock: clock, isPresented: { _ in true })
+      XCTAssertTrue(reverse.start(in: a, outgoing: pb, incoming: pa, direction: -1, reducedMotion: false))
+      XCTAssertEqual(eligibilityChanges, [false], "Reversal must not briefly re-enable tracking")
+      reverse.cancel()
+      XCTAssertEqual(eligibilityChanges, [false, true])
+      XCTAssertFalse(pb.acceptsSpaceInput, "A previously inactive page stays inactive")
+      pa.onInputEligibilityChanged = nil; pa.onRestore = nil
+    }
+  }
+
   func testReversalTransfersTheFlightAndRetracesItsVisiblePosition() {
     fixture { transition, time, clock, a, b, pa, pb in
       transition.start(in: b, outgoing: pa, incoming: pb, direction: 1, reducedMotion: false)

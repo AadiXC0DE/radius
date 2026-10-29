@@ -30,6 +30,7 @@
             "src/swift/Sources/RadiusNativeTabs/RadiusNativePopoverPlacement.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeProjectHeaderHover.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeSidebarActionButton.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeSidebarPointer.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeSidebarReconciliationKey.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeWindowBackdrop.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeGlassEffectView.swift",

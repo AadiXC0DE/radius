@@ -10,7 +10,7 @@ final class RadiusNativeTabHoverActivationTests: XCTestCase {
 
   func testMouseDownDismissesPreviewBeforeDispatchForActivePinnedAndSplitTabs() throws {
     _ = NSApplication.shared
-    let window = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 1100, height: 700),
+    let window = RadiusNativeHoverTestWindow(contentRect: .init(x: -12000, y: -12000, width: 1100, height: 700),
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let canvas = try XCTUnwrap(window.contentView)
@@ -36,7 +36,7 @@ final class RadiusNativeTabHoverActivationTests: XCTestCase {
         XCTAssertFalse(panel?.isVisible ?? true, "Dismiss before the renderer receives activation")
         XCTAssertNil(panel?.parent)
         if let tabId = intent["tabId"] as? Int { activations.append(tabId) }
-      }, sidebarPreferenceStore: .init(defaults: defaults))
+      }, sidebarPreferenceStore: .init(defaults: defaults), applicationIsActive: { true })
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     defer { controller.detach(); window.close(); defaults.removePersistentDomain(forName: suite) }

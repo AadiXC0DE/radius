@@ -3988,6 +3988,7 @@ function ChatInternalPage({
           </button>
           <ProjectDropdown
             key={activeMenu === 'greeting-project' ? 'greeting-project' : 'project'}
+            placement={activeMenu === 'greeting-project' ? 'below' : 'above'}
             isOpen={activeMenu === 'project' || activeMenu === 'greeting-project'}
             triggerRef={activeMenu === 'greeting-project' ? greetingProjectTriggerRef : projectTriggerRef}
             recentProjects={recentProjects}

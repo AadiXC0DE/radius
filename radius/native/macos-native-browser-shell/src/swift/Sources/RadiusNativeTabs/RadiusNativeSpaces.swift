@@ -97,17 +97,18 @@ final class RadiusNativeAddSpaceButton: RadiusNativeSidebarActionButton {
 }
 
 @MainActor
-final class RadiusNativeSpaceButton: NSButton {
+final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget {
   var onStep: ((Int) -> Void)?
   var onManage: (() -> Void)?
   let dot = CALayer()
   private var tracking: NSTrackingArea?
-  private var hovered = false
+  private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
   private var pressed = false
   private var keyboardFocused = false
   private var dark = false
   private var pending = false
   private var highContrast = false
+  private var selectionWeight: CGFloat?
   private(set) var space: RadiusNativeSpace?
 
   override init(frame: NSRect) {
@@ -144,24 +145,40 @@ final class RadiusNativeSpaceButton: NSButton {
     needsLayout = true
   }
 
+  /// Presentation only: the pager owns this value until it settles. Keep
+  /// selection, accessibility and button hit targets tied to committed state.
+  func setSelectionWeight(_ weight: CGFloat?) {
+    guard selectionWeight != weight else { return }
+    selectionWeight = weight
+    refreshDot(animated: false)
+    layoutDot()
+  }
+
+  private var presentedSelectionWeight: CGFloat { selectionWeight ?? (space?.active == true ? 1 : 0) }
+
   private func refreshDot(animated: Bool = true) {
     guard let space else { return }
     let previous = dot.presentation()?.backgroundColor ?? dot.backgroundColor
     let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     let active = isEnabled && (hovered || pressed || keyboardFocused)
     let neutral = NSColor(calibratedWhite: dark ? (highContrast ? 0.88 : 0.68) : (highContrast ? 0.25 : 0.48), alpha: 1)
-    let base = space.active ? NSColor.radiusHex(space.color, fallback: .controlAccentColor) : neutral
+    let accent = NSColor.radiusHex(space.color, fallback: .controlAccentColor)
+    let weight = presentedSelectionWeight
+    let base = weight == 0 ? neutral : weight == 1 ? accent
+      : neutral.blended(withFraction: weight, of: accent) ?? accent
     let color = active ? base.blended(withFraction: pressed ? 0.28 : 0.18, of: .black) ?? base : base
     let next = color.withAlphaComponent(isEnabled ? 1 : 0.4).cgColor
     let changed = dot.backgroundColor != next
+    // Pending feedback must not replace the finger-driven fill at release.
+    let showPending = pending && selectionWeight == nil
     CATransaction.begin(); CATransaction.setDisableActions(true)
-    dot.backgroundColor = pending ? NSColor.clear.cgColor : next
-    dot.borderWidth = pending ? 1.5 : 0
-    dot.borderColor = NSColor.radiusHex(space.color, fallback: .controlAccentColor).cgColor
+    dot.backgroundColor = showPending ? NSColor.clear.cgColor : next
+    dot.borderWidth = showPending ? 1.5 : 0
+    dot.borderColor = accent.cgColor
     CATransaction.commit()
     let reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    if !animated || reducedMotion || pending { dot.removeAnimation(forKey: "fill") }
-    else if changed && !pending {
+    if !animated || reducedMotion || showPending || selectionWeight != nil { dot.removeAnimation(forKey: "fill") }
+    else if changed {
       dot.removeAnimation(forKey: "fill")
       guard let previous, window != nil else { return }
       let animation = CABasicAnimation(keyPath: "backgroundColor")
@@ -173,7 +190,12 @@ final class RadiusNativeSpaceButton: NSButton {
   }
   override func layout() {
     super.layout()
-    let diameter = space?.active == true ? RadiusNativeSpacesLayout.selectedDotDiameter : RadiusNativeSpacesLayout.dotDiameter
+    layoutDot()
+  }
+
+  private func layoutDot() {
+    let diameter = RadiusNativeSpacesLayout.dotDiameter + presentedSelectionWeight
+      * (RadiusNativeSpacesLayout.selectedDotDiameter - RadiusNativeSpacesLayout.dotDiameter)
     let scale = window?.backingScaleFactor ?? 2
     let centerX = (bounds.midX * scale).rounded() / scale
     let centerY = (bounds.midY * scale).rounded() / scale
@@ -183,16 +205,21 @@ final class RadiusNativeSpaceButton: NSButton {
     CATransaction.commit()
   }
 
-  override func updateTrackingAreas() {
-    if let tracking { removeTrackingArea(tracking) }
-    let next = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
-    addTrackingArea(next); tracking = next
-    super.updateTrackingAreas()
-    hovered = window?.isKeyWindow == true &&
-      (window.map { visibleRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
+  func reconcileSidebarPointerHover(at point: NSPoint?) {
+    let next = RadiusNativeSidebarPointer.contains(point, in: self)
+    guard next != hovered else { return }
+    hovered = next
     refreshDot()
   }
-  override func mouseEntered(with event: NSEvent) { hovered = true; refreshDot() }
+  override func updateTrackingAreas() {
+    if let tracking { removeTrackingArea(tracking) }
+    let next = NSTrackingArea(rect: RadiusNativeSidebarPointer.hoverRect(for: self), options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
+    addTrackingArea(next); tracking = next
+    super.updateTrackingAreas()
+    hovered = RadiusNativeSidebarPointer.contains(window?.mouseLocationOutsideOfEventStream, in: self)
+    refreshDot()
+  }
+  override func mouseEntered(with event: NSEvent) { hovered = !RadiusNativeSidebarPointer.hoverRect(for: self).isEmpty; refreshDot() }
   override func mouseExited(with event: NSEvent) { hovered = false; refreshDot() }
   override func highlight(_ flag: Bool) { super.highlight(flag); pressed = flag; refreshDot() }
   override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -241,6 +268,7 @@ final class RadiusNativeSpacesView: NSView {
   var onManage: (() -> Void)?
   private var spaces: [RadiusNativeSpace] = []
   private var buttons: [String: RadiusNativeSpaceButton] = [:]
+  private var selectionPresentation: [String: CGFloat]?
   private var dark = false
   private var configured = false
   private var lastContrast = false
@@ -266,6 +294,14 @@ final class RadiusNativeSpacesView: NSView {
     addSubview(scroll)
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  func setSelectionPresentation(_ weights: [String: CGFloat]?) {
+    guard selectionPresentation != weights else { return }
+    selectionPresentation = weights
+    // Only the changing dot layers repaint; the strip never relayouts or
+    // scrolls on a gesture sample, including in retained hidden footers.
+    for (id, button) in buttons { button.setSelectionWeight(weights.map { $0[id] ?? 0 }) }
+  }
 
   func update(spaces: [RadiusNativeSpace], dark: Bool) {
     let normalized = RadiusNativeSpace.normalized(spaces)
@@ -301,6 +337,7 @@ final class RadiusNativeSpacesView: NSView {
       let frame = CGRect(x: startX + CGFloat(offset) * RadiusNativeSpacesLayout.targetWidth,
         y: 0, width: RadiusNativeSpacesLayout.targetWidth, height: bounds.height)
       if button.frame != frame { button.frame = frame }
+      button.setSelectionWeight(selectionPresentation.map { $0[space.id] ?? 0 })
       button.configure(space, dark: dark, pending: pendingSpaceID == space.id)
       button.target = self; button.action = #selector(selectSpace(_:))
       button.onManage = { [weak self] in self?.onManage?() }

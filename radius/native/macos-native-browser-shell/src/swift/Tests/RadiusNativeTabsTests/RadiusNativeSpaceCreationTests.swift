@@ -6,13 +6,32 @@ import XCTest
 final class RadiusNativeSpaceCreationTests: XCTestCase {
   private final class HoverWindow: NSWindow {
     var pointer = NSPoint(x: -100, y: -100)
-    override var isKeyWindow: Bool { true }
+    var simulatedKeyWindow = true
+    override var isKeyWindow: Bool { simulatedKeyWindow }
     override var mouseLocationOutsideOfEventStream: NSPoint { pointer }
   }
 
   private final class MenuObservation {
     var items: [String] = []
     var timer: Timer?
+  }
+  private final class CreationScroll: NSEvent {
+    var dx: CGFloat = 0
+    var scrollPhase: NSEvent.Phase = .began
+    var momentum: NSEvent.Phase = []
+    var eventTime: TimeInterval = 0
+    var point = CGPoint.zero
+    weak var targetWindow: NSWindow?
+    override var type: NSEvent.EventType { .scrollWheel }
+    override var scrollingDeltaX: CGFloat { dx }
+    override var scrollingDeltaY: CGFloat { 0 }
+    override var hasPreciseScrollingDeltas: Bool { true }
+    override var modifierFlags: NSEvent.ModifierFlags { [] }
+    override var phase: NSEvent.Phase { scrollPhase }
+    override var momentumPhase: NSEvent.Phase { momentum }
+    override var timestamp: TimeInterval { eventTime }
+    override var locationInWindow: NSPoint { point }
+    override var window: NSWindow? { targetWindow }
   }
   private let options = RadiusNativeSpaceCreationOptions(profileId: "work", profiles: [
     .init(id: "work", name: "Default"), .init(id: "personal", name: "Personal"),
@@ -38,6 +57,7 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
       form.createButton, form.cancelButton]
 
     for (dark, animated) in [(false, true), (true, true), (false, false)] {
+      window.simulatedKeyWindow = !dark
       form.begin(options: options, dark: dark, sourceColor: "purple")
       form.nameField.stringValue = "Hover test"
       form.controlTextDidChange(.init(name: NSControl.textDidChangeNotification))
@@ -59,23 +79,26 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
           XCTAssertEqual(area.rect, control.bounds.intersection(control.visibleRect))
         }
         window.pointer = control.convert(.init(x: control.bounds.maxX + 2, y: control.bounds.midY), to: nil)
-        control.updateTrackingAreas()
+        RadiusNativeSidebarPointer.reconcile(in: window)
         XCTAssertEqual(control.layer?.backgroundColor, rest, "Neighboring whitespace is not part of \(label)")
         XCTAssertEqual(control.attributedTitle, title)
         window.pointer = control.convert(.init(x: control.bounds.midX, y: control.bounds.midY), to: nil)
         XCTAssertTrue(canvas.hitTest(canvas.convert(window.pointer, from: nil)) === control)
-        // Reconcile the real tracking geometry, including a stationary pointer
-        // when the slide/scroll brings a control underneath it.
-        control.updateTrackingAreas()
+        // No enter/exit or tracking-area rebuild: replay the actual missing
+        // AppKit notification through the common window pointer coordinator.
+        RadiusNativeSidebarPointer.reconcile(in: window)
         XCTAssertTrue(control.layer?.backgroundColor != rest || !control.attributedTitle.isEqual(to: title),
           "\(label) must visibly respond to hover")
+        if control === form.cancelButton {
+          XCTAssertNotEqual(control.layer?.backgroundColor, rest, "Cancel needs a hover background")
+        }
         let hoveredBackground = control.layer?.backgroundColor
         let hoveredTitle = control.attributedTitle
         form.update(options: options, dark: dark)
         XCTAssertEqual(control.layer?.backgroundColor, hoveredBackground, "State echoes must not erase hover")
         XCTAssertEqual(control.attributedTitle, hoveredTitle)
         window.pointer = .init(x: -100, y: -100)
-        control.updateTrackingAreas()
+        RadiusNativeSidebarPointer.reconcile(in: window)
         XCTAssertEqual(control.layer?.backgroundColor, rest)
         XCTAssertEqual(control.attributedTitle, title)
         XCTAssertEqual(control.frame, frame, "Feedback cannot move the control")
@@ -84,6 +107,41 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
       now += 0.1; clock.advance()
     }
     XCTAssertFalse(window.isVisible, "No global pointer or foreground-window changes")
+  }
+
+  func testCancelHoverDoesNotRequireWindowActivationOrClick() throws {
+    _ = NSApplication.shared
+    let window = HoverWindow(contentRect: .init(x: 0, y: 0, width: 320, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.simulatedKeyWindow = false
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let form = RadiusNativeSpaceCreationView(frame: window.contentView!.bounds)
+    window.contentView?.addSubview(form)
+    for dark in [false, true] {
+      form.begin(options: options, dark: dark)
+      form.layoutSubtreeIfNeeded()
+      let cancel = form.cancelButton
+      window.pointer = .init(x: -100, y: -100)
+      cancel.updateTrackingAreas()
+      let rest = cancel.layer?.backgroundColor
+      let area = try XCTUnwrap(cancel.trackingAreas.first { $0.owner as AnyObject? === cancel })
+      XCTAssertTrue(area.options.contains(.activeAlways), "Hover must be delivered before window activation")
+      XCTAssertFalse(area.options.contains(.activeInKeyWindow))
+      let entered = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered,
+        location: cancel.convert(.init(x: cancel.bounds.midX, y: cancel.bounds.midY), to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+      cancel.mouseEntered(with: entered)
+      XCTAssertNotEqual(cancel.layer?.backgroundColor, rest, "Mouse entry alone paints the background")
+      window.pointer = entered.locationInWindow
+      cancel.updateTrackingAreas()
+      form.update(options: options, dark: dark)
+      XCTAssertNotEqual(cancel.layer?.backgroundColor, rest, "Inactive-window reconciliation preserves hover")
+      cancel.mouseExited(with: entered)
+      XCTAssertEqual(cancel.layer?.backgroundColor, rest)
+      XCTAssertFalse(window.isKeyWindow)
+    }
   }
 
   func testPickerHoverUsesSharedTimingAndStopsImmediatelyWhenDisabledOrReducedMotion() throws {
@@ -210,6 +268,7 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
         XCTAssertTrue(view.bounds.contains(view.cancelButton.frame))
         XCTAssertEqual(view.createButton.frame.minX, width - view.createButton.frame.maxX)
         XCTAssertEqual(view.createButton.frame.width, view.cancelButton.frame.width)
+        XCTAssertEqual(view.bounds.maxY - view.cancelButton.frame.maxY, 14, "Actions stay anchored above the dock")
         XCTAssertFalse(view.createButton.frame.intersects(view.cancelButton.frame))
         XCTAssertLessThanOrEqual(view.bodyScroll.frame.maxY, view.createButton.frame.minY - 48)
         let body = view.bodyScroll.documentView!
@@ -313,6 +372,146 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     let item = view.profilePicker.selectedItem
     view.update(options: choices, dark: true)
     XCTAssertTrue(view.profilePicker.selectedItem === item, "Unrelated shell updates do not rebuild an open picker")
+  }
+
+  func testOverdragOpensDraftOnlyAfterHeldReleaseAndConsumesItsMomentum() throws {
+    guard let displayID = ProcessInfo.processInfo.environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init) else {
+      throw XCTSkip("Run under macos-virtual-display-lab for native overdrag routing")
+    }
+    let screen = try XCTUnwrap(NSScreen.screens.first {
+      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+    })
+    let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let window = NSPanel(contentRect: .init(x: screen.frame.minX + 40, y: screen.frame.minY + 40,
+      width: 900, height: 700), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let canvas = try XCTUnwrap(window.contentView)
+    let source = NSView(frame: canvas.bounds); canvas.addSubview(source)
+    let state = RadiusNativeBrowserShellState(shellId: "creation-overdrag",
+      spaces: [.init(id: "only", name: "Default", color: "#7DAFEF", active: true)],
+      spaceCreation: options, sidebarWidth: 260)
+    var intents: [[String: Any]] = []
+    var geometries: [RadiusNativeBrowserGeometry] = []
+    let suite = "RadiusNativeSpaceCreationOverdragTests.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
+      intentHandler: { intents.append($0) }, geometryHandler: { geometries.append($0) },
+      sidebarPreferenceStore: .init(defaults: defaults))
+    XCTAssertTrue(controller.attach())
+    controller.debugSetReducedMotion(false)
+    defer { controller.detach() }
+    window.orderFront(nil); canvas.layoutSubtreeIfNeeded()
+    XCTAssertTrue(screen.frame.contains(window.frame))
+    XCTAssertFalse(window.isKeyWindow)
+    func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+      if let result = view as? T { return result }
+      return view.subviews.lazy.compactMap { find(type, in: $0) }.first
+    }
+    let form = try XCTUnwrap(find(RadiusNativeSpaceCreationView.self, in: canvas))
+    let footer = try XCTUnwrap(find(RadiusNativeSpacesView.self, in: canvas))
+    let pager = RadiusNativeSpacePageHost.forWindow(window)
+    @discardableResult
+    func send(_ dx: CGFloat = 0, phase: NSEvent.Phase = .began,
+      momentum: NSEvent.Phase = [], time: TimeInterval) -> NSEvent? {
+      let event = CreationScroll()
+      event.dx = dx; event.scrollPhase = phase; event.momentum = momentum; event.eventTime = time
+      event.targetWindow = window; event.point = canvas.convert(.init(x: 120, y: 300), to: nil)
+      return controller.handleSpaceSwipeEvent(event)
+    }
+    func assertSavedSpaceUnchanged(file: StaticString = #filePath, line: UInt = #line) {
+      let dots = (footer.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
+      XCTAssertEqual(dots.count, 1, file: file, line: line)
+      XCTAssertTrue(intents.isEmpty, "Peeking and opening a draft cannot persist a Space", file: file, line: line)
+    }
+    func captureSidebar(_ name: String) throws {
+      guard let directory = ProcessInfo.processInfo.environment["RADIUS_OVERDRAG_TEST_CAPTURE"] else { return }
+      let output = URL(fileURLWithPath: directory, isDirectory: true)
+      try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+      canvas.layoutSubtreeIfNeeded(); canvas.displayIfNeeded()
+      let rect = CGRect(x: 0, y: 0, width: 266, height: canvas.bounds.height)
+      let bitmap = try XCTUnwrap(canvas.bitmapImageRepForCachingDisplay(in: rect))
+      canvas.cacheDisplay(in: rect, to: bitmap)
+      let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+      try png.write(to: output.appendingPathComponent(name + ".png"))
+    }
+
+    XCTAssertNil(send(-80, time: 1))
+    XCTAssertFalse(pager.creationEdge.isHidden)
+    XCTAssertTrue(form.isHidden)
+    XCTAssertNil(send(phase: .ended, time: 2))
+    pager.settle()
+    XCTAssertTrue(form.isHidden, "A long hold below the distance threshold is insufficient")
+    XCTAssertTrue(pager.creationEdge.isHidden)
+    assertSavedSpaceUnchanged()
+
+    XCTAssertNil(send(-180, time: 3))
+    XCTAssertNil(send(phase: .ended, time: 3.05))
+    pager.settle()
+    XCTAssertTrue(form.isHidden, "Crossing the threshold alone cannot open the draft")
+    XCTAssertNil(send(-180, time: 4))
+    XCTAssertNil(send(180, phase: .changed, time: 4.2))
+    XCTAssertTrue(pager.creationEdge.isHidden)
+    XCTAssertNil(send(phase: .ended, time: 4.4))
+    pager.settle()
+    XCTAssertTrue(form.isHidden, "Reversing disarms even after a sufficiently long hold")
+    XCTAssertNil(send(-180, time: 5))
+    XCTAssertNil(send(phase: .cancelled, time: 5.3))
+    pager.settle()
+    XCTAssertTrue(form.isHidden, "A cancelled event never creates a draft")
+
+    XCTAssertNil(send(-180, time: 5.4))
+    let originalSize = canvas.bounds.size
+    let originalPagerSize = pager.surface.bounds.size
+    window.setContentSize(.init(width: originalSize.width + 40, height: originalSize.height + 40))
+    source.frame = canvas.bounds
+    controller.update(state: state, animated: false)
+    canvas.layoutSubtreeIfNeeded()
+    XCTAssertNotEqual(pager.surface.bounds.size, originalPagerSize, "The fixture must change live gesture geometry")
+    send(phase: .ended, time: 5.8)
+    XCTAssertTrue(form.isHidden, "Resizing invalidates an armed overdrag before release")
+    if !form.isHidden { form.cancelButton.sendAction(form.cancelButton.action!, to: form.cancelButton.target) }
+    pager.settle()
+    window.setContentSize(originalSize); source.frame = canvas.bounds
+    controller.update(state: state, animated: false)
+    canvas.layoutSubtreeIfNeeded()
+
+    XCTAssertNil(send(-180, time: 6))
+    let releasePosition = pager.position
+    XCTAssertTrue(form.isHidden)
+    let edgeFrame = pager.creationEdge.convert(pager.creationEdge.bounds, to: canvas)
+    let cardFrame = try XCTUnwrap(geometries.last?.browserCardFrame?.cgRect)
+    XCTAssertEqual(edgeFrame.maxX, cardFrame.minX, accuracy: 0.001,
+      "The glow reaches the page boundary, including the sidebar's trailing gutter")
+    try captureSidebar("armed-edge")
+    XCTAssertNil(send(phase: .ended, time: 6.2))
+    XCTAssertFalse(form.isHidden, "Release includes stationary hold time without changed samples")
+    XCTAssertEqual(geometries.last?.spaceCreationActive, true)
+    XCTAssertEqual(pager.position, releasePosition, "Opening continues from the finger's release position")
+    let draftID = form.draftId
+    for (phase, time) in [(NSEvent.Phase.began, 6.21), (.changed, 6.3), (.ended, 6.4)] {
+      XCTAssertNil(send(-200, phase: [], momentum: phase, time: time))
+      XCTAssertEqual(form.draftId, draftID)
+    }
+    pager.settle()
+    XCTAssertEqual(pager.position, 1)
+    try captureSidebar("created-draft")
+    assertSavedSpaceUnchanged()
+    form.cancelButton.sendAction(form.cancelButton.action!, to: form.cancelButton.target)
+    pager.settle()
+    XCTAssertTrue(form.isHidden)
+    XCTAssertEqual(geometries.last?.spaceCreationActive, false)
+
+    controller.debugSetReducedMotion(true)
+    XCTAssertNil(send(-180, time: 7))
+    XCTAssertEqual(pager.position, 0, "Reduced Motion preserves the cue without moving the sidebar")
+    XCTAssertFalse(pager.creationEdge.isHidden)
+    XCTAssertNil(send(phase: .ended, time: 7.2))
+    XCTAssertFalse(form.isHidden)
+    XCTAssertFalse(pager.isAnimating)
+    assertSavedSpaceUnchanged()
+    XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
   }
 
   func testLeadingPlusOpensOneDraftWithoutAppendingDotsAndPreservesCancelSubmitAndMenuEntry() throws {
@@ -427,6 +626,12 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     plus.sendAction(plus.action!, to: plus.target)
     pager.settle()
     XCTAssertEqual(pager.position, 1, "Creation advances to the draft on the right")
+    form.layoutSubtreeIfNeeded()
+    let formInRoot = form.convert(form.bounds, to: canvas.superview)
+    let createInRoot = form.createButton.convert(form.createButton.bounds, to: canvas.superview)
+    XCTAssertEqual(formInRoot.minX, 0, accuracy: 0.5)
+    XCTAssertEqual(createInRoot.minX, canvas.frame.minX - createInRoot.maxX, accuracy: 0.5,
+      "Center the form between the window edge and browser card, including its gutter")
     for picker in [form.profilePicker, form.themePicker] {
       let point = picker.convert(CGPoint(x: picker.bounds.midX, y: picker.bounds.midY), to: window.contentView)
       let receiver = window.contentView!.hitTest(point)
@@ -540,7 +745,9 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     form.cancelButton.sendAction(form.cancelButton.action!, to: form.cancelButton.target)
     XCTAssertNil(form.profileInfoPopover, "Leaving the draft closes help before the exit animation")
     XCTAssertTrue(pager.isAnimating)
-    XCTAssertEqual(sourcePage.frame.minX, -pager.surface.bounds.width, "Cancel returns toward the original Space on the left")
+    XCTAssertEqual((sourcePage.layer?.sublayerTransform.m41 ?? 0)
+      + (pager.surface.track.layer?.sublayerTransform.m41 ?? 0), -pager.surface.bounds.width,
+      "Cancel returns toward the original Space on the left")
     XCTAssertFalse(form.isHidden, "The outgoing form remains mounted while sliding away")
     let cancelledDraft = form.draftId
     plus.sendAction(plus.action!, to: plus.target)
@@ -548,7 +755,7 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     pager.settle()
     XCTAssertFalse(form.isHidden, "An interrupted exit must not hide the reopened draft")
     XCTAssertTrue(form.superview === draftPage)
-    XCTAssertTrue(draftPage.superview === pager.surface.track)
+    XCTAssertTrue(draftPage.isDescendant(of: pager.surface.track))
     form.cancelButton.sendAction(form.cancelButton.action!, to: form.cancelButton.target)
     controller.debugSetReducedMotion(true)
     XCTAssertFalse(pager.isAnimating, "Reduced Motion settles in-flight creation without delayed cleanup")
