@@ -135,6 +135,12 @@ test('Corona shim exposes chrome.corona and does not install chrome.radius', asy
   try {
     installRadiusCoreSurfaceBrowserShellShim()
     const corona = installedChromeCorona()
+    const agent = corona.agent as { getSubagents: (request: unknown) => Promise<unknown> }
+    const subagentsPromise = agent.getSubagents({ conversationId: 'own', threadId: 'child' })
+    const subagentsRequest = await findApiRequest(page, 'agent.getSubagents')
+    assert.deepEqual(subagentsRequest.args, [{ conversationId: 'own', threadId: 'child' }])
+    page.dispatch(RADIUS_CORE_API_RESPONSE_CHANNEL, { requestId: subagentsRequest.requestId, success: true, result: { ok: true, agents: [] } })
+    assert.deepEqual(await subagentsPromise, { ok: true, agents: [] })
 
     for (const key of [
       'ready',
@@ -592,7 +598,7 @@ test('Corona terminal API preserves direct contentview preload terminal on Radiu
   try {
     let directTerminalSubscribeCount = 0
     const directTerminal = {
-      onData: (_terminalId: string, _callback: (payload: unknown) => void) => {
+      onData: () => {
         directTerminalSubscribeCount += 1
         return () => {}
       },

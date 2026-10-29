@@ -29,8 +29,10 @@ bool RadiusNativeTabsOpenTabSearch(
 bool RadiusNativeTabsRequestSidebarToggle(void* controller);
 bool RadiusNativeTabsTransitionSpace(void* source, void* target, int32_t direction);
 bool RadiusNativeTabsSetSpacePresented(void* controller, bool presented);
+bool RadiusNativeTabsRehost(void* controller, void* source_view);
 bool RadiusNativeTabsPresentSpace(void* source, void* target, int32_t direction);
 bool RadiusNativeTabsRequestSplitMenu(void* controller);
+bool RadiusNativeTabsFocusAgentControls(void* controller, int64_t tab_id);
 bool RadiusNativeTabsPerformTabDragForTest(void* controller,
   int64_t source_tab_id,
   int64_t target_tab_id,
@@ -755,6 +757,18 @@ napi_value SetNativeBrowserShellSpacePresented(napi_env env, napi_callback_info 
   return BooleanValue(env, RadiusNativeTabsSetSpacePresented(found->second->swift_controller, presented));
 }
 
+napi_value RehostNativeBrowserShell(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 2) return BooleanValue(env, false);
+  auto found = Shells().find(StringArgument(env, args[0]));
+  void* source_view = SourceViewFromHandleBuffer(env, args[1]);
+  if (!source_view || found == Shells().end() || !found->second->swift_controller)
+    return BooleanValue(env, false);
+  return BooleanValue(env, RadiusNativeTabsRehost(found->second->swift_controller, source_view));
+}
+
 napi_value PresentNativeBrowserShellSpace(napi_env env, napi_callback_info info) {
   size_t argc = 3;
   napi_value args[3];
@@ -769,6 +783,19 @@ napi_value PresentNativeBrowserShellSpace(napi_env env, napi_callback_info info)
       !target->second->swift_controller) return BooleanValue(env, false);
   return BooleanValue(env, RadiusNativeTabsPresentSpace(
     source->second->swift_controller, target->second->swift_controller, direction));
+}
+
+napi_value FocusNativeBrowserShellAgentControls(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  int64_t tab_id = 0;
+  if (argc < 2 || napi_get_value_int64(env, args[1], &tab_id) != napi_ok || tab_id <= 0)
+    return BooleanValue(env, false);
+  auto found = Shells().find(StringArgument(env, args[0]));
+  if (found == Shells().end() || !found->second->swift_controller)
+    return BooleanValue(env, false);
+  return BooleanValue(env, RadiusNativeTabsFocusAgentControls(found->second->swift_controller, tab_id));
 }
 
 napi_value RequestNativeBrowserShellSplitMenu(
@@ -1805,6 +1832,11 @@ napi_value Init(napi_env env, napi_value exports) {
       nullptr, nullptr, nullptr, napi_default, nullptr},
     {"presentNativeBrowserShellSpace", nullptr, PresentNativeBrowserShellSpace,
       nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"rehostNativeBrowserShell", nullptr, RehostNativeBrowserShell,
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"focusNativeBrowserShellAgentControls", nullptr,
+      FocusNativeBrowserShellAgentControls, nullptr, nullptr, nullptr,
+      napi_default, nullptr},
     {"requestNativeBrowserShellSplitMenu", nullptr,
       RequestNativeBrowserShellSplitMenu, nullptr, nullptr, nullptr,
       napi_default, nullptr},

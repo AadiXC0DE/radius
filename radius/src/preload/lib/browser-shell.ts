@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import { CHAT_VISUALIZATION_LOAD, CHAT_VISUALIZATION_SAVE_STATE, CHAT_VISUALIZATION_PREPARE_FRAME, CHAT_VISUALIZATION_RELEASE_FRAME, type ChatVisualizationApi } from '@shared/chat/visualization-contracts'
 import {
   SENTRY_DIAGNOSTICS_CHANGED_EVENT,
   SENTRY_DIAGNOSTICS_GET_STATE_CHANNEL,
@@ -350,12 +351,10 @@ import {
   type OpenUrlInTabRequest,
 } from '@shared/tabs/open-url-in-tab'
 import {
-  PAGE_POPUP_COMPLETED_EVENT,
   PAGE_POPUP_OPEN_TEST_BROWSER_WINDOW_CHANNEL,
   PAGE_POPUP_OPEN_WINDOW_CHANNEL,
   type BrowserShellOpenPagePopupWindowRequest,
   type BrowserShellOpenPagePopupWindowResponse,
-  type BrowserShellPagePopupCompletedEvent,
 } from '@shared/tabs/page-popup'
 import {
   DOWNLOADS_CANCEL_CHANNEL,
@@ -413,6 +412,9 @@ import {
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
+  CHAT_SUBAGENTS_GET_CHANNEL,
+  type BrowserShellChatSubagentsGetRequest,
+  type SubagentsResponse,
   CHAT_BACKGROUND_TASKS_GET_CHANNEL,
   CHAT_BACKGROUND_TASK_STOP_CHANNEL,
   CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
@@ -1526,6 +1528,12 @@ const captureProductAnalyticsEvent: ProductAnalyticsCapture = (
 }
 
 export const browserShell = {
+  visualizations: {
+    load: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_LOAD, request),
+    saveState: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_SAVE_STATE, request),
+    prepareFrame: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_PREPARE_FRAME, request),
+    releaseFrame: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_RELEASE_FRAME, request),
+  } satisfies ChatVisualizationApi,
   automation: {
     onRequest: (callback: (request: RadiusAutomationRendererRequest) => void) => {
       const listener = (_event: IpcRendererEvent, request: RadiusAutomationRendererRequest) => {
@@ -1582,15 +1590,6 @@ export const browserShell = {
     return ipcRenderer.invoke(
       PAGE_POPUP_OPEN_TEST_BROWSER_WINDOW_CHANNEL,
     ) as Promise<BrowserShellOpenPagePopupWindowResponse>
-  },
-  onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => {
-    const handler = (_event: IpcRendererEvent, payload: BrowserShellPagePopupCompletedEvent) => {
-      callback(payload)
-    }
-    ipcRenderer.on(PAGE_POPUP_COMPLETED_EVENT, handler)
-    return () => {
-      ipcRenderer.removeListener(PAGE_POPUP_COMPLETED_EVENT, handler)
-    }
   },
   hasPendingTabTearOut: () => {
     return pendingTabTearOutCache.hasPending()
@@ -3053,6 +3052,9 @@ export const browserShell = {
   },
   chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL, request) as Promise<BrowserShellChatResumeWarningDismissResponse>
+  },
+  chatSubagentsGet: (request: BrowserShellChatSubagentsGetRequest) => {
+    return ipcRenderer.invoke(CHAT_SUBAGENTS_GET_CHANNEL, request) as Promise<SubagentsResponse>
   },
   chatBackgroundTasksGet: (request: BrowserShellChatBackgroundTasksGetRequest) => {
     return ipcRenderer.invoke(CHAT_BACKGROUND_TASKS_GET_CHANNEL, request) as Promise<BrowserShellChatBackgroundTasksGetResponse>

@@ -59,6 +59,9 @@ test('Codex harness extension owns the model catalog consumed by runtime UI', ()
   assert.deepEqual(catalog?.composerControls, { intelligence: true, speed: true })
   assert.deepEqual(catalog?.models.map((model) => model.id), [
     'codex-bridge/gpt-6-astra',
+    'codex-bridge/gpt-6.1-sol',
+    'codex-bridge/gpt-6.1-terra',
+    'codex-bridge/gpt-6-luna',
     'codex-bridge/gpt-5.6-sol',
     'codex-bridge/gpt-5.6-terra',
     'codex-bridge/gpt-5.6-luna',
@@ -73,17 +76,20 @@ test('Codex harness extension owns the model catalog consumed by runtime UI', ()
   assert.equal(catalog?.models[1]?.providerDefault, true)
   assert.equal(catalog?.models.some((model) => model.label === 'Use config.toml model'), false)
   assert.ok(catalog?.models.every((model) => model.credentialSource === CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE))
-  assert.ok(catalog?.models.slice(1).every((model) => model.supportedThinkingLevels?.includes('off')))
+  assert.ok(catalog?.models.slice(4).every((model) => model.supportedThinkingLevels?.includes('off')))
   assert.ok(catalog?.models.every((model) => !model.supportedThinkingLevels?.includes('minimal')))
   assert.deepEqual(catalog?.models[0]?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+  assert.deepEqual(catalog?.models[2]?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+  assert.deepEqual(catalog?.models[3]?.supportedThinkingLevels, ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.equal(catalog?.models.some((model) => model.runtimeModelId === 'gpt-6.1-luna'), false)
   assert.deepEqual(agentHarnessModelPresentationPolicy(CODEX_BRIDGE_PROVIDER_ID), {
     maxPrimaryModels: 3,
     primaryCanonicalModelIds: [],
   })
   assert.deepEqual(catalog?.models.slice(0, 3).map((model) => model.canonicalModelId), [
     'gpt-6-astra',
-    'gpt-5.6-sol',
-    'gpt-5.6-terra',
+    'gpt-6.1-sol',
+    'gpt-6.1-terra',
   ])
 })
 
@@ -94,6 +100,10 @@ test('Codex fast mode follows the supported model catalog', () => {
   )
 
   for (const modelId of [
+    'codex-bridge/gpt-6.1-sol',
+    'codex-bridge/gpt-6.1-terra',
+    'codex-bridge/gpt-6-sol',
+    'codex-bridge/gpt-6-luna',
     'codex-bridge/gpt-5.6-sol',
     'codex-bridge/gpt-5.6-terra',
     'codex-bridge/gpt-5.6-luna',
@@ -128,6 +138,9 @@ test('Codex harness model catalog follows the active CLI or API-key setup lane',
   })
   assert.deepEqual(apiKeyCatalog.models.map((model) => model.id), [
     'codex-bridge/gpt-6-astra',
+    'codex-bridge/gpt-6.1-sol',
+    'codex-bridge/gpt-6.1-terra',
+    'codex-bridge/gpt-6-luna',
     'codex-bridge/gpt-5.6-sol',
     'codex-bridge/gpt-5.6-terra',
     'codex-bridge/gpt-5.6-luna',
@@ -141,23 +154,23 @@ test('Codex harness model catalog follows the active CLI or API-key setup lane',
 })
 
 test('Codex harness reasoning levels treat minimal as thinking off', () => {
-  for (const model of ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra']) {
+  for (const model of ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-5.6-sol', 'gpt-5.6-terra']) {
     assert.equal(clampCodexBridgeIntelligenceLevelForRuntimeModel(`codex-bridge/${model}`, 'ultra'), 'ultra')
     assert.ok(intelligenceOptionsForCodexBridgeRuntimeModel(`codex-bridge/${model}`).some((option) => option.id === 'ultra'))
   }
-  for (const model of ['gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini']) {
+  for (const model of ['gpt-6-luna', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini']) {
     assert.ok(!intelligenceOptionsForCodexBridgeRuntimeModel(`codex-bridge/${model}`).some((option) => option.id === 'ultra'))
   }
   assert.equal(codexReasoningEffortFromIntelligenceLevel('ultra'), 'ultra')
   assert.deepEqual(
     intelligenceOptionsForCodexBridgeRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
       .map((option) => option.id),
-    ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   )
   assert.equal(codexReasoningEffortFromIntelligenceLevel('off'), null)
   assert.equal(codexReasoningEffortFromIntelligenceLevel('minimal'), null)
   assert.equal(
-    clampCodexBridgeIntelligenceLevelForRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, 'minimal'),
+    clampCodexBridgeIntelligenceLevelForRuntimeModel('codex-bridge/gpt-5.6-sol', 'minimal'),
     'off',
   )
   assert.equal(

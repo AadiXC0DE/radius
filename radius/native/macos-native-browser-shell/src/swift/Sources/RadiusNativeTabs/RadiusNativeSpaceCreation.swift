@@ -102,14 +102,14 @@ private final class RadiusNativeSpacePickerCell: NSPopUpButtonCell {
   }
 }
 
-final class RadiusNativeSpacePicker: NSPopUpButton {
+final class RadiusNativeSpacePicker: NSPopUpButton, RadiusNativeSidebarPointerTarget {
   let text = RadiusNativeSplitTitleLabel(labelWithString: "")
   let symbol = NSImageView()
   let disclosure = NSImageView()
   var foreground: NSColor = .labelColor
   private var dark = false
   private var tracking: NSTrackingArea?
-  private var hovered = false
+  private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
   var interactionReducedMotion = false { didSet { refreshBackground() } }
   override var isEnabled: Bool { didSet { refreshBackground() } }
   override class var cellClass: AnyClass? {
@@ -143,19 +143,24 @@ final class RadiusNativeSpacePicker: NSPopUpButton {
     refreshBackground()
     needsLayout = true; needsDisplay = true
   }
+  func reconcileSidebarPointerHover(at point: NSPoint?) {
+    let next = RadiusNativeSidebarPointer.contains(point, in: self)
+    guard next != hovered else { return }
+    hovered = next
+    refreshBackground()
+  }
   override func updateTrackingAreas() {
     if let tracking { removeTrackingArea(tracking) }
-    let visible = isHiddenOrHasHiddenAncestor ? .zero : bounds.intersection(visibleRect)
+    let visible = RadiusNativeSidebarPointer.hoverRect(for: self)
     let rect = visible.isEmpty ? .zero : visible
-    let next = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeInKeyWindow],
+    let next = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways],
       owner: self, userInfo: nil)
     addTrackingArea(next); tracking = next
     super.updateTrackingAreas()
-    hovered = window?.isKeyWindow == true &&
-      (window.map { rect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
+    hovered = (window.map { rect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
     refreshBackground()
   }
-  override func mouseEntered(with event: NSEvent) { hovered = true; refreshBackground() }
+  override func mouseEntered(with event: NSEvent) { hovered = !RadiusNativeSidebarPointer.hoverRect(for: self).isEmpty; refreshBackground() }
   override func mouseExited(with event: NSEvent) { hovered = false; refreshBackground() }
   override func viewWillMove(toWindow newWindow: NSWindow?) {
     hovered = false
@@ -412,6 +417,7 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     createButton.setAccessibilityIdentifier("radius.native-shell.create-space")
     cancelButton.isBordered = false; cancelButton.target = self; cancelButton.action = #selector(cancel)
     cancelButton.font = .systemFont(ofSize: 13)
+    (cancelButton.cell as? NSButtonCell)?.highlightsBy = []
     cancelButton.setAccessibilityIdentifier("radius.native-shell.cancel-space")
     errorLabel.font = .systemFont(ofSize: 12); errorLabel.textColor = .systemRed
     errorLabel.setAccessibilityRole(.staticText)
@@ -501,7 +507,8 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     dismissProfileInfo()
   }
 
-  func begin(options: RadiusNativeSpaceCreationOptions, dark: Bool, sourceColor: String = "blue") {
+  func begin(options: RadiusNativeSpaceCreationOptions, dark: Bool, sourceColor: String = "blue",
+    focusNameField: Bool = true) {
     dismissProfileInfo()
     // Projected Space colors are hex values; creation intents use palette ids.
     // Seed once per draft so profile changes and state echoes cannot reset it.
@@ -515,7 +522,7 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     bodyScroll.contentView.scroll(to: .zero)
     needsLayout = true
     layoutSubtreeIfNeeded()
-    window?.makeFirstResponder(nameField)
+    if focusNameField { window?.makeFirstResponder(nameField) }
   }
 
   func update(options: RadiusNativeSpaceCreationOptions, dark: Bool, resetProfile: Bool = false) {
@@ -547,7 +554,7 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     profileInfoPopover?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     let rowColor = foreground.withAlphaComponent(dark ? 0.09 : 0.055)
     profileRow.layer?.backgroundColor = rowColor.cgColor
-    refreshControls(); needsLayout = true
+    refreshControls()
   }
 
   func complete(error: String?) {
@@ -603,7 +610,10 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     profilePicker.refreshPresentation(foreground: foreground, dark: dark)
     themePicker.refreshPresentation(foreground: foreground, dark: dark)
     cancelButton.isEnabled = !pending
-    cancelButton.update(dark: dark, surface: .text)
+    cancelButton.attributedTitle = NSAttributedString(string: "Cancel", attributes: [
+      .font: NSFont.systemFont(ofSize: 13),
+      .foregroundColor: pending ? NSColor.disabledControlTextColor : NSColor.secondaryLabelColor])
+    cancelButton.update(dark: dark, surface: .toolbar)
   }
   func controlTextDidChange(_ notification: Notification) { refreshControls() }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -611,7 +621,7 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     if commandSelector == #selector(cancelOperation(_:)) { cancel(); return true }
     return false
   }
-  @objc private func profileChanged() { refreshControls(); needsLayout = true }
+  @objc private func profileChanged() { refreshControls() }
   @objc private func themeChanged() {
     guard let selected = themePicker.selectedItem?.representedObject as? String,
       let theme = Self.themes.first(where: { $0.id == selected }) else { return }

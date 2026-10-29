@@ -10,7 +10,7 @@ import {
   evaluateFindElementsInWebContents,
   evaluateSearchPageInWebContents,
 } from '../../operations/page-query.ts'
-import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
+import type { BrowserRunActionReview, BrowserRunActionTraceRecorder } from '../action-trace.ts'
 
 /** Fold string/RegExp plus options into the parser's object contract. */
 export function normalizeQueryInput(input: unknown, extra?: unknown): unknown {
@@ -53,32 +53,35 @@ export type BrowserRunQueryFacadeOptions = {
 }
 
 export function createBrowserRunQueryFacade(options: BrowserRunQueryFacadeOptions): Record<string, unknown> {
-  const recordQuery = async (action: string, target: string): Promise<void> => {
+  // `review` (match count, where each match sat, whether it was on screen) is
+  // reviewer-only: the model-visible trace entry stays action/source/ok/target.
+  const recordQuery = async (action: string, target: string, review: BrowserRunActionReview): Promise<void> => {
     await options.recordAction?.({
       action: 'QUERY',
       source: `tab.query.${action}`,
       ok: true,
       target,
+      review,
     })
   }
 
   return {
     searchPage: async (input: unknown, extra?: unknown) => {
       const parsed = parseBrowserSearchPageInput(normalizeQueryInput(input, extra))
-      const result = await evaluateSearchPageInWebContents(options.wc, parsed, 'tab.query.searchPage')
-      await recordQuery('searchPage', parsed.pattern)
+      const { result, review } = await evaluateSearchPageInWebContents(options.wc, parsed, 'tab.query.searchPage')
+      await recordQuery('searchPage', parsed.pattern, review)
       return result
     },
     findText: async (input: unknown, extra?: unknown) => {
       const parsed = parseBrowserFindTextInput(normalizeQueryInput(input, extra))
-      const result = await evaluateSearchPageInWebContents(options.wc, parsed, 'tab.query.findText')
-      await recordQuery('findText', parsed.pattern)
+      const { result, review } = await evaluateSearchPageInWebContents(options.wc, parsed, 'tab.query.findText')
+      await recordQuery('findText', parsed.pattern, review)
       return result
     },
     findElements: async (input: unknown) => {
       const parsed = parseBrowserFindElementsInput(input)
-      const result = await evaluateFindElementsInWebContents(options.wc, parsed)
-      await recordQuery('findElements', parsed.selector)
+      const { result, review } = await evaluateFindElementsInWebContents(options.wc, parsed)
+      await recordQuery('findElements', parsed.selector, review)
       return elementsResult(result)
     },
   }

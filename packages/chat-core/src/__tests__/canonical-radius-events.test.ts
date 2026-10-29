@@ -49,6 +49,65 @@ function event(
 }
 
 describe('canonical Radius agent events', () => {
+  it.each([
+    ['permission.resolved', 'allow_once', 'completed', 'Approved MCP request'],
+    ['permission.resolved', 'deny', 'cancelled', 'Skipped MCP request'],
+    ['permission.cancelled', undefined, 'cancelled', 'Skipped MCP request'],
+  ] as const)('settles MCP prompts on %s / %s without leaving an orphan running row', (kind, decision, status, label) => {
+    const request = {
+      permissionId: 'mcp-permission', requestId: 'request', provider: 'codex', summary: 'Run search_notes?',
+      details: { mcp: { serverName: 'fixture', arguments: { query: 'synthetic' } } },
+      decisions: [{ id: 'allow_once', label: 'Run' }, { id: 'deny', label: 'Skip' }],
+    }
+    const events = [
+      event(1, 'permission.requested', {
+        permissionId: request.permissionId, toolId: 'mcp-permission', toolName: 'CodexMcpApproval', request,
+        tool: { kind: 'unknown', protocol: 'mcp', isExploreLike: false, mcp: { serverId: 'fixture', toolName: 'approval' } },
+      }),
+      // Turn teardown only includes the request and toolId; metadata must survive.
+      event(2, kind, { permissionId: request.permissionId, toolId: 'mcp-permission', request, decision }),
+    ]
+    const state = new RadiusAgentEventReducer().apply(events)
+    const item = findToolItem(state.agentItems, 'mcp-permission')
+    expect(item).toMatchObject({ status, label, tool: { protocol: 'mcp' } })
+    expect(item?.permissionRequest).toBeUndefined()
+    const replay = new RadiusAgentEventReducer().apply(JSON.parse(JSON.stringify(events)))
+    expect(findToolItem(replay.agentItems, 'mcp-permission')).toMatchObject({ status, label })
+  })
+
+  it('keeps an approved Claude MCP call running until its real result arrives', () => {
+    const toolId = 'claude-tool-use-1'
+    const toolName = 'mcp__fixture__search_notes'
+    const tool = { kind: 'unknown', protocol: 'mcp', isExploreLike: false, mcp: { serverId: 'fixture', toolName: 'search_notes' } }
+    const request = {
+      permissionId: 'claude-permission-1', requestId: 'request', provider: 'claude-code',
+      summary: 'Allow the fixture MCP server to run search_notes?',
+      details: { mcp: { serverName: 'fixture', arguments: { query: 'synthetic' } } },
+      decisions: [{ id: 'allow_once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }],
+    }
+    const events = [
+      event(1, 'tool.started', { toolId, toolName, label: 'Search notes', tool }),
+      event(2, 'permission.requested', { toolId, toolName, tool, request }),
+      event(3, 'permission.resolved', { toolId, toolName, tool, request, decision: 'allow_once' }),
+      // Claude may re-emit the start after permission; this cannot finish or rename the call.
+      event(4, 'tool.started', { toolId, toolName, label: 'Search notes', tool }),
+    ]
+    const reducer = new RadiusAgentEventReducer()
+    const approved = findToolItem(reducer.apply(events.slice(0, 3)).agentItems, toolId)
+    expect(approved).toMatchObject({ status: 'started', toolName })
+    expect(approved?.label).not.toBe('Approved MCP request')
+    const running = findToolItem(reducer.apply(events.slice(3)).agentItems, toolId)
+    expect(running).toMatchObject({ status: 'started', toolName, label: 'Search notes' })
+    expect(running?.permissionRequest).toBeUndefined()
+    const completed = event(5, 'tool.completed', {
+      toolId, toolName, label: 'Search notes', tool,
+      result: { content: [{ type: 'text', text: 'Found notes' }] },
+    })
+    expect(findToolItem(reducer.apply([completed]).agentItems, toolId)).toMatchObject({ status: 'completed', toolName, label: 'Search notes' })
+    const replay = new RadiusAgentEventReducer().apply(JSON.parse(JSON.stringify([...events, completed])))
+    expect(findToolItem(replay.agentItems, toolId)).toMatchObject({ status: 'completed', toolName, label: 'Search notes' })
+  })
+
   it('validates required million-user-grade stream fields', () => {
     const value = event(1, 'turn.started')
     expect(isCanonicalRadiusAgentEvent(value)).toBe(true)
@@ -74,6 +133,49 @@ describe('canonical Radius agent events', () => {
 
     expect(projected.map((item) => item.type)).toEqual(['thinking', 'thinking', 'assistant', 'result'])
     expect(projected.every((item) => item.__adapter === 'pi')).toBe(true)
+  })
+
+  it('preserves final-answer timing through projection and replay without ending the turn', () => {
+    const events = [
+      event(1, 'turn.started', {}, 1_000),
+      event(2, 'message.completed', { itemId: 'commentary', text: 'Checking.', phase: 'commentary' }, 2_000),
+      event(3, 'message.completed', { itemId: 'question', text: 'Which?', phase: 'final_answer', delivery: 'async' }, 3_000),
+      event(4, 'message.delta', { itemId: 'answer', text: 'Done.', phase: 'final_answer', startedAtMs: 4_000 }, 4_050),
+      event(5, 'message.completed', { itemId: 'answer', text: 'Done.', phase: 'final_answer', startedAtMs: 4_000 }, 5_000),
+    ]
+    const reducer = new RadiusAgentEventReducer()
+    const state = reducer.apply(events)
+    expect(state.terminalStatus).toBe('running')
+    expect(state.agentItems.filter((item) => item.kind === 'assistant')).toMatchObject([
+      { phase: 'commentary', isFinal: true },
+      { phase: 'final_answer', delivery: 'async' },
+      { phase: 'final_answer', startedAtMs: 4_000, isFinal: true, text: 'Done.' },
+    ])
+    const replay = new RadiusAgentEventReducer().apply(JSON.parse(JSON.stringify(events)))
+    expect(replay.agentItems).toEqual(state.agentItems)
+    const [projected] = projectCanonicalRadiusEventsToAgentEvents([events[3]])
+    const [roundTrip] = agentEventToCanonicalRadiusEvents(projected, {
+      conversationId: 'conversation-1', turnId: 'turn-1', nextSeq: () => 4,
+    })
+    expect(roundTrip.payload).toMatchObject({ phase: 'final_answer', startedAtMs: 4_000 })
+    expect(reducer.apply([event(6, 'turn.completed', {}, 26_000)]).terminalStatus).toBe('completed')
+  })
+
+  it('preserves partial answers through projection and replay without completing the turn', () => {
+    const partial = event(2, 'message.completed', {
+      itemId: 'partial', text: 'The first result.', phase: 'partial_answer', startedAtMs: 2_000,
+    }, 3_000)
+    const reducer = new RadiusAgentEventReducer()
+    const state = reducer.apply([event(1, 'turn.started', {}, 1_000), partial])
+    expect(state.terminalStatus).toBe('running')
+    expect(state.agentItems.filter((item) => item.kind === 'assistant')).toMatchObject([
+      { text: 'The first result.', phase: 'partial_answer', isFinal: true, startedAtMs: 2_000 },
+    ])
+    const projected = projectCanonicalRadiusEventsToAgentEvents([partial])[0]
+    const [replayed] = agentEventToCanonicalRadiusEvents(projected, {
+      conversationId: 'conversation-1', turnId: 'turn-1', nextSeq: () => 3,
+    })
+    expect(replayed.payload).toMatchObject({ phase: 'partial_answer', text: 'The first result.' })
   })
 
   it('settles answered questions as completed question rows instead of terminal commands', () => {

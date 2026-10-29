@@ -5,9 +5,13 @@ import XCTest
 @MainActor
 final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
   private final class Time { var value = 0.0 }
+  private final class PointerWindow: NSWindow {
+    var pointerLocation: CGPoint = .zero
+    override var mouseLocationOutsideOfEventStream: NSPoint { pointerLocation }
+  }
 
   @MainActor private final class Fixture {
-    let window: NSWindow
+    let window: PointerWindow
     let controller: RadiusNativeBrowserShellController
     let clock: RadiusRowAnimationClock
     let time = Time()
@@ -17,11 +21,13 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     var geometries: [RadiusNativeBrowserGeometry] = []
     var intents: [[String: Any]] = []
 
-    init(collapsed: Bool = false, automaticallyDriven: Bool = false) throws {
+    init(collapsed: Bool = false, automaticallyDriven: Bool = false, windowControls: Bool = false) throws {
       _ = NSApplication.shared
-      window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 720),
-        styleMask: [.borderless], backing: .buffered, defer: false)
+      window = PointerWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 720),
+        styleMask: windowControls ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+          : [.borderless], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
+      window.titleVisibility = .hidden; window.titlebarAppearsTransparent = true
       defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
       let source = NSView(frame: .init(x: 0, y: 0, width: 1000, height: 720))
       window.contentView = source
@@ -50,6 +56,9 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     }
 
     var duration: Double { RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1000 }
+    var dismissDuration: Double { RadiusNativeMotionConfiguration.sidebarDismissDurationMilliseconds / 1000 }
+    var revealDuration: Double { RadiusNativeMotionConfiguration.sidebarRevealDurationMilliseconds / 1000 }
+    func settle() { advance(revealDuration + 0.001) }
     func advance(_ elapsed: Double) { time.value += elapsed; clock.advance() }
     func refresh() { controller.update(state: state, animated: false) }
     func view(_ identifier: String) throws -> NSView {
@@ -59,6 +68,16 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       return try XCTUnwrap(descendants(try XCTUnwrap(window.contentView)).first {
         $0.accessibilityIdentifier() == identifier
       })
+    }
+    @discardableResult
+    func mouse(_ type: NSEvent.EventType = .mouseMoved, at point: CGPoint) throws -> NSEvent? {
+      let root = try view("radius.native-shell.root")
+      window.pointerLocation = root.convert(point, to: nil)
+      let event = try XCTUnwrap(NSEvent.mouseEvent(with: type,
+        location: window.pointerLocation, modifierFlags: [], timestamp: time.value,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+        clickCount: type == .leftMouseDown ? 1 : 0, pressure: 0))
+      return controller.handleSidebarOverlayEvent(event)
     }
     func close() {
       controller.detach()
@@ -87,12 +106,12 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       XCTAssertLessThan(moving.minX, 0)
       XCTAssertGreaterThan(moving.maxX, 0)
       XCTAssertGreaterThan(opacity, 0)
-      XCTAssertLessThan(opacity, 1)
+      XCTAssertEqual(opacity, 1, "The drawer must slide away without fading its contents")
       f.refresh()
       XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving,
         "A metadata/acknowledgement layout must not finish an active toggle")
       XCTAssertEqual(f.controller.debugSidebarOpacity, opacity)
-      f.advance(f.duration)
+      f.settle()
       XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, collapsed ? -296 : 0, accuracy: 0.001)
       XCTAssertEqual(f.controller.debugSidebarOpacity, collapsed ? 0 : 1)
       XCTAssertEqual(f.clock.activeCount, 0)
@@ -119,7 +138,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
       XCTAssertEqual(backdrop.frame, moving)
       XCTAssertEqual(backdrop.alphaValue, opacity)
-      f.advance(f.duration)
+      f.settle()
       XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, shown ? 6 : -296, accuracy: 0.001)
       XCTAssertEqual(f.controller.debugSidebarOpacity, shown ? 1 : 0)
       XCTAssertEqual(f.geometries.last, geometry, "Temporary presentation must not resize Chromium")
@@ -128,20 +147,213 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     XCTAssertTrue(f.intents.isEmpty)
   }
 
+  func testRevealHasSmallOvershootAndHeaderTracksEveryFrame() throws {
+    let f = try Fixture(collapsed: true)
+    defer { f.close() }
+    let root = try f.view("radius.native-shell.root")
+    let address = try f.view("radius.toolbar.url-surface.1:n")
+    let copy = try f.view("radius.sidebar.copy-link")
+    let toggle = try f.view("radius.toolbar.toggle-sidebar")
+    let navigation = try XCTUnwrap(toggle.superview)
+    let backdrop = try f.view("radius.native-shell.floating-sidebar-backdrop")
+    XCTAssertTrue(f.controller.revealCollapsedSidebarOverlay())
+    let start = f.controller.debugSidebarFrameInRoot
+    let addressOffset = address.convert(address.bounds, to: root).minX - start.minX
+    let copyOffset = copy.convert(copy.bounds, to: root).minX - start.minX
+    let navOffset = navigation.frame.minX - start.minX
+    var peak: CGFloat = 6
+    for _ in 0..<44 {
+      f.advance(0.005)
+      let frame = f.controller.debugSidebarFrameInRoot
+      peak = max(peak, frame.minX)
+      XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
+      XCTAssertFalse(address.isHidden)
+      XCTAssertFalse(copy.isHidden)
+      XCTAssertFalse(navigation.isHidden)
+      XCTAssertEqual(address.convert(address.bounds, to: root).minX - frame.minX, addressOffset, accuracy: 0.001)
+      XCTAssertEqual(copy.convert(copy.bounds, to: root).minX - frame.minX, copyOffset, accuracy: 0.001)
+      XCTAssertEqual(navigation.frame.minX - frame.minX, navOffset, accuracy: 0.001)
+      XCTAssertEqual(backdrop.frame, frame)
+      f.refresh()
+    }
+    XCTAssertGreaterThan(peak - 6, 3, "The reveal should have a visible but subtle spring overshoot")
+    XCTAssertLessThan(peak - 6, 6)
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, 6)
+    XCTAssertEqual(f.clock.activeCount, 0)
+  }
+
+  func testHoverDismissalAndFocusModeKeepHeaderVisibleUntilOffscreen() throws {
+    for floating in [false, true] {
+      let f = try Fixture(collapsed: floating)
+      defer { f.close() }
+      if floating { XCTAssertTrue(f.controller.revealCollapsedSidebarOverlay()); f.settle() }
+      let root = try f.view("radius.native-shell.root")
+      let address = try f.view("radius.toolbar.url-surface.1:n")
+      let copy = try f.view("radius.sidebar.copy-link")
+      let navigation = try XCTUnwrap(try f.view("radius.toolbar.toggle-sidebar").superview)
+      if floating { XCTAssertTrue(f.controller.hideCollapsedSidebarOverlay()) }
+      else { XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut()) }
+      XCTAssertFalse(address.isHidden, "Dismissal must not remove the address bar before the first frame")
+      XCTAssertFalse(navigation.isHidden)
+      let start = f.controller.debugSidebarFrameInRoot
+      let addressOffset = address.convert(address.bounds, to: root).minX - start.minX
+      for _ in 0..<7 {
+        f.advance(f.dismissDuration / 8)
+        let frame = f.controller.debugSidebarFrameInRoot
+        XCTAssertGreaterThan(frame.maxX, 0)
+        XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
+        XCTAssertFalse(address.isHidden)
+        XCTAssertFalse(copy.isHidden)
+        XCTAssertFalse(navigation.isHidden)
+        XCTAssertEqual(address.convert(address.bounds, to: root).minX - frame.minX, addressOffset, accuracy: 0.001)
+        f.refresh()
+      }
+      f.advance(f.dismissDuration / 8 + 0.000001)
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot.maxX, 0)
+      XCTAssertEqual(f.controller.debugSidebarOpacity, 0)
+      XCTAssertTrue(address.isHidden)
+      XCTAssertTrue(copy.isHidden)
+      XCTAssertTrue(navigation.isHidden)
+      XCTAssertEqual(f.clock.activeCount, 0)
+    }
+  }
+
+  func testNativeTrafficLightsFollowHeaderAndStayUnclippedUntilDismissalFinishes() throws {
+    let f = try Fixture(windowControls: true)
+    defer { f.close() }
+    let root = try f.view("radius.native-shell.root")
+    let toggle = try f.view("radius.toolbar.toggle-sidebar")
+    let close = try XCTUnwrap(f.window.standardWindowButton(.closeButton))
+    let originalTarget = close.target
+    let originalAction = close.action
+    for collapsed in [true, false] {
+      XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+      let steps = Int((collapsed ? f.dismissDuration : f.revealDuration) / 0.01)
+      for _ in 0..<(steps - 1) {
+        f.advance(0.01)
+        f.window.contentView?.layoutSubtreeIfNeeded()
+        f.refresh()
+        let toggleFrame = toggle.convert(toggle.bounds, to: root)
+        let frame = close.convert(close.bounds, to: root)
+        XCTAssertEqual(frame.midY, toggleFrame.midY, accuracy: 0.001)
+        XCTAssertEqual(frame.minX - toggleFrame.minX, 16 - 78, accuracy: 0.001)
+        XCTAssertFalse(close.isHidden)
+        XCTAssertLessThanOrEqual(close.visibleRect.minY, close.bounds.minY)
+        XCTAssertGreaterThanOrEqual(close.visibleRect.maxY, close.bounds.maxY,
+          "The native titlebar must not clip the bottom of the relocated control")
+        XCTAssertTrue(close.target === originalTarget)
+        XCTAssertEqual(close.action, originalAction)
+      }
+      f.settle()
+      XCTAssertEqual(close.isHidden, collapsed)
+    }
+  }
+
+  func testTrafficLightsKeepSystemTitlebarAncestryThroughFullscreenAndDetach() throws {
+    let f = try Fixture(windowControls: true)
+    let close = try XCTUnwrap(f.window.standardWindowButton(.closeButton))
+    let host = try XCTUnwrap(close.superview)
+    NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: f.window)
+    XCTAssertTrue(close.superview === host)
+    XCTAssertFalse(close.isHidden)
+    NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: f.window)
+    XCTAssertTrue(close.superview === host)
+    f.close()
+    XCTAssertTrue(close.superview === host)
+  }
+
+  func testHoverRegionDoesNotShrinkToTheAnimatedSidebarFrame() throws {
+    let f = try Fixture(collapsed: true)
+    defer { f.close() }
+    try f.mouse(at: .init(x: 2, y: 160))
+    XCTAssertTrue(f.controller.debugCollapsedSidebarOverlayVisible)
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.maxX, 0)
+    for point in [CGPoint(x: 2, y: 160), CGPoint(x: 5, y: 160), CGPoint(x: 200, y: 160)] {
+      XCTAssertFalse(f.controller.hideCollapsedSidebarOverlayIfPointerOutside(point),
+        "The pointer is entering the revealed sidebar even before the first display tick")
+    }
+    f.settle()
+    XCTAssertTrue(f.controller.debugCollapsedSidebarOverlayVisible)
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, 6)
+  }
+
+  func testPointerReentryReversesHoverDismissalFromTheCurrentFrame() throws {
+    let f = try Fixture(collapsed: true)
+    defer { f.close() }
+    let geometry = f.geometries.last
+    let backdrop = try f.view("radius.native-shell.floating-sidebar-backdrop")
+    try f.mouse(at: .init(x: 2, y: 160))
+    f.settle()
+    for _ in 0..<3 {
+      XCTAssertTrue(f.controller.hideCollapsedSidebarOverlayIfPointerOutside(.init(x: 600, y: 160)))
+      f.advance(f.duration / 4)
+      let moving = f.controller.debugSidebarFrameInRoot
+      let opacity = f.controller.debugSidebarOpacity
+      XCTAssertGreaterThan(moving.maxX, 8)
+      try f.mouse(at: .init(x: moving.maxX / 2, y: 160))
+      XCTAssertTrue(f.controller.debugCollapsedSidebarOverlayVisible,
+        "Reentering the still-visible card must reverse its pointer-exit dismissal")
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
+      XCTAssertEqual(f.controller.debugSidebarOpacity, opacity)
+      f.refresh()
+      f.advance(f.duration / 4)
+      XCTAssertGreaterThan(f.controller.debugSidebarFrameInRoot.minX, moving.minX)
+      XCTAssertEqual(backdrop.frame, f.controller.debugSidebarFrameInRoot)
+      XCTAssertEqual(backdrop.alphaValue, f.controller.debugSidebarOpacity)
+      f.settle()
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, 6)
+      XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
+      XCTAssertEqual(f.clock.activeCount, 0)
+    }
+    XCTAssertEqual(f.geometries.last, geometry)
+    XCTAssertTrue(f.intents.isEmpty)
+  }
+
+  func testFinishedHoverDismissalRequiresTheRevealEdgeAgain() throws {
+    let f = try Fixture(collapsed: true)
+    defer { f.close() }
+    try f.mouse(at: .init(x: 2, y: 160))
+    f.settle()
+    XCTAssertTrue(f.controller.hideCollapsedSidebarOverlayIfPointerOutside(.init(x: 600, y: 160)))
+    f.settle()
+    try f.mouse(at: .init(x: 30, y: 160))
+    XCTAssertFalse(f.controller.debugCollapsedSidebarOverlayVisible)
+    XCTAssertEqual(f.clock.activeCount, 0)
+    try f.mouse(at: .init(x: 2, y: 160))
+    XCTAssertTrue(f.controller.debugCollapsedSidebarOverlayVisible)
+  }
+
+  func testExplicitDismissalDoesNotReopenOnTheDepartingCard() throws {
+    let f = try Fixture(collapsed: true)
+    defer { f.close() }
+    try f.mouse(at: .init(x: 2, y: 160))
+    f.settle()
+    XCTAssertNotNil(try f.mouse(.leftMouseDown, at: .init(x: 600, y: 160)))
+    f.advance(f.duration / 4)
+    try f.mouse(at: .init(x: f.controller.debugSidebarFrameInRoot.maxX / 2, y: 160))
+    XCTAssertFalse(f.controller.debugCollapsedSidebarOverlayVisible)
+    f.settle()
+    XCTAssertEqual(f.controller.debugSidebarOpacity, 0)
+  }
+
   func testButtonUnpinAndPinKeepAnimatingAcrossMetadataRefresh() throws {
     let f = try Fixture()
     defer { f.close() }
     let toggle = try XCTUnwrap(try f.view("radius.toolbar.toggle-sidebar") as? NSButton)
+    let root = try f.view("radius.native-shell.root")
+    let toggleFrame = toggle.convert(toggle.bounds, to: root)
     for collapsed in [true, false] {
       toggle.performClick(nil)
+      XCTAssertEqual(toggle.convert(toggle.bounds, to: root), toggleFrame)
       XCTAssertEqual(f.controller.debugSidebarCollapsed, collapsed)
       f.advance(f.duration / 4)
       let moving = f.controller.debugSidebarFrameInRoot
       XCTAssertGreaterThan(moving.minY, 0)
       XCTAssertLessThan(moving.minY, 6)
+      XCTAssertEqual(toggle.convert(toggle.bounds, to: root), toggleFrame)
       f.refresh()
       XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
-      f.advance(f.duration)
+      f.settle()
       XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minY, collapsed ? 6 : 0, accuracy: 0.001)
       XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
       XCTAssertEqual(f.clock.activeCount, 0)
@@ -163,7 +375,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
     f.advance(f.duration / 4)
     XCTAssertGreaterThan(f.controller.debugSidebarFrameInRoot.minX, moving.minX)
-    f.advance(f.duration)
+    f.settle()
     XCTAssertEqual(f.controller.debugSidebarFrameInRoot, CGRect(x: 0, y: 0, width: 290, height: 720))
     XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
     XCTAssertEqual(f.clock.activeCount, 0)
@@ -171,22 +383,23 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, 0)
   }
 
-  func testRepeatedRefreshesDoNotExtendTheSharedInteractionDuration() throws {
+  func testRepeatedRefreshesDoNotExtendTheDrawerDeadline() throws {
     let f = try Fixture()
     defer { f.close() }
     for collapsed in [true, false, true, false] {
       XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+      let duration = collapsed ? f.dismissDuration : f.revealDuration
       for _ in 0..<3 {
-        f.advance(f.duration / 4)
+        f.advance(duration / 4)
         let frame = f.controller.debugSidebarFrameInRoot
         XCTAssertGreaterThan(f.clock.activeCount, 0)
         f.refresh()
         XCTAssertEqual(f.controller.debugSidebarFrameInRoot, frame)
       }
-      f.advance(f.duration / 4 + 0.000001)
+      f.advance(duration / 4 + 0.000001)
       XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, collapsed ? -296 : 0)
       XCTAssertEqual(f.controller.debugSidebarOpacity, collapsed ? 0 : 1)
-      XCTAssertEqual(f.clock.activeCount, 0, "Refreshes must not restart the 80 ms deadline")
+      XCTAssertEqual(f.clock.activeCount, 0, "Refreshes must not restart the animation deadline")
     }
   }
 
@@ -209,7 +422,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     f.window.setContentSize(.init(width: 1100, height: 800))
     f.window.contentView?.layoutSubtreeIfNeeded()
     XCTAssertEqual(f.controller.debugSidebarFrameInRoot.height, 788)
-    f.advance(f.duration)
+    f.settle()
     XCTAssertEqual(f.controller.debugSidebarFrameInRoot.height, 788)
     XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, -296)
   }
@@ -238,7 +451,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       height: try XCTUnwrap(Double(env["CODEX_VIRTUAL_DISPLAY_POINT_BOUNDS_HEIGHT"] ?? "")))
     guard screen.frame == bounds else { return XCTFail("Live screen does not match the independent display lease") }
     let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    let f = try Fixture(automaticallyDriven: true)
+    let f = try Fixture(automaticallyDriven: true, windowControls: true)
     defer { f.window.orderOut(nil); f.close() }
     let frame = CGRect(x: bounds.minX + 40, y: bounds.minY + 40, width: 1000, height: 720)
     guard bounds.contains(frame) else { return XCTFail("Owned window must fit entirely on the virtual display") }
@@ -250,8 +463,35 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.04))
     XCTAssertTrue(f.window.isVisible)
     XCTAssertEqual(f.window.screen, screen)
+    // Optional window-only ScreenCaptureKit helper for visual verification. It
+    // receives the exact owned window; no desktop capture or global input.
+    let capture = Process()
+    let capturePath = env["RADIUS_SIDEBAR_CAPTURE_OUTPUT"]
+    if let tool = env["RADIUS_SIDEBAR_CAPTURE_TOOL"], let capturePath {
+      capture.executableURL = URL(fileURLWithPath: tool)
+      capture.arguments = [String(f.window.windowNumber), capturePath]
+      try capture.run()
+      let ready = Date(timeIntervalSinceNow: 5)
+      while !FileManager.default.fileExists(atPath: capturePath + ".ready") && Date() < ready && capture.isRunning {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+      }
+      XCTAssertTrue(FileManager.default.fileExists(atPath: capturePath + ".ready"))
+    }
+    defer {
+      if capture.isRunning, let capturePath {
+        try? Data().write(to: URL(fileURLWithPath: capturePath + ".stop"))
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while capture.isRunning && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        if capture.isRunning { capture.terminate() }
+      }
+    }
+    func capturePause() {
+      if capture.isRunning { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3)) }
+    }
+    var testBecameFrontmost = false
     var samples: [[String: Any]] = []
     for collapsed in [true, false, true, false] {
+      capturePause()
       let start = f.controller.debugSidebarFrameInRoot
       XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
       var intermediate = false
@@ -259,6 +499,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       let deadline = Date(timeIntervalSinceNow: 0.25)
       repeat {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
+        testBecameFrontmost = testBecameFrontmost || NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
         let current = f.controller.debugSidebarFrameInRoot
         let opacity = f.controller.debugSidebarOpacity
         if current.minX > -296 && current.minX < 0 { intermediate = true }
@@ -273,11 +514,58 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       XCTAssertEqual(f.clock.activeCount, 0)
       XCTAssertTrue(bounds.contains(f.window.frame))
     }
-    XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmost,
-      "The isolated check must not activate itself")
+    func settleMotion() {
+      let deadline = Date(timeIntervalSinceNow: 0.25)
+      while f.clock.activeCount > 0 && Date() < deadline {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
+      }
+      XCTAssertEqual(f.clock.activeCount, 0)
+    }
+    XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+    settleMotion()
+    let geometry = f.geometries.last
+    for y: CGFloat in [10, 160, 710] {
+      try f.mouse(at: .init(x: 2, y: y))
+      settleMotion()
+      XCTAssertTrue(f.controller.debugCollapsedSidebarOverlayVisible)
+      let revealed = f.controller.debugSidebarFrameInRoot
+      capturePause()
+      try f.mouse(at: .init(x: 600, y: y))
+      let deadline = Date(timeIntervalSinceNow: 0.5)
+      repeat {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
+      } while Date() < deadline && (f.controller.debugCollapsedSidebarOverlayVisible
+        || f.controller.debugSidebarFrameInRoot == revealed)
+      let moving = f.controller.debugSidebarFrameInRoot
+      let opacity = f.controller.debugSidebarOpacity
+      XCTAssertFalse(f.controller.debugCollapsedSidebarOverlayVisible)
+      XCTAssertGreaterThan(moving.maxX, 8, "Reentry must land on a still-visible part of the card")
+      XCTAssertLessThan(moving.minX, revealed.minX)
+      try f.mouse(at: .init(x: moving.maxX / 2, y: y))
+      XCTAssertTrue(f.controller.debugCollapsedSidebarOverlayVisible)
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
+      XCTAssertEqual(f.controller.debugSidebarOpacity, opacity)
+      settleMotion()
+      XCTAssertEqual(f.controller.debugSidebarFrameInRoot, revealed)
+      XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
+      // Native row motion can publish a new tear-out target/sequence while
+      // Chromium's committed viewport reservation stays unchanged.
+      XCTAssertEqual(f.geometries.last?.viewportRect, geometry?.viewportRect)
+      XCTAssertEqual(f.geometries.last?.browserCardFrame, geometry?.browserCardFrame)
+      XCTAssertEqual(f.geometries.last?.splitViewports, geometry?.splitViewports)
+      XCTAssertNil(f.geometries.last?.sidebarFrame)
+      samples.append(["hoverY": y, "reentryX": moving.maxX / 2,
+        "closingX": moving.minX, "closingOpacity": opacity,
+        "finalX": f.controller.debugSidebarFrameInRoot.minX])
+      XCTAssertTrue(f.controller.hideCollapsedSidebarOverlay())
+      settleMotion()
+    }
+    testBecameFrontmost = testBecameFrontmost || NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+    XCTAssertFalse(testBecameFrontmost, "The isolated check must not activate itself; the user may switch their own apps")
     if let path = env["RADIUS_SIDEBAR_MOTION_TRACE"] {
       let trace: [String: Any] = ["displayID": displayID, "samples": samples,
         "frontmostUnchanged": NSWorkspace.shared.frontmostApplication?.processIdentifier == frontmost,
+        "testBecameFrontmost": testBecameFrontmost,
         "windowContained": bounds.contains(f.window.frame), "physicalPointerUsed": false]
       try JSONSerialization.data(withJSONObject: trace, options: [.prettyPrinted, .sortedKeys])
         .write(to: URL(fileURLWithPath: path))

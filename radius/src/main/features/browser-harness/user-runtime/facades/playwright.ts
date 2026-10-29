@@ -32,7 +32,8 @@ import {
   roleStateFromOptions,
   type BrowserRunLocatorOptions,
 } from '../locators/descriptors.ts'
-import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
+import type { BrowserRunActionTraceRecorder, BrowserRunReviewRecorder } from '../action-trace.ts'
+import type { PageReadSummary } from '../../page-session/page-eval-facade.ts'
 import type { CellGuard } from '../cell-guard.ts'
 import { ensureBrowserRunCommandAllowed } from '../security/command-guard.ts'
 import { isRegExpLike } from '../locators/descriptors.ts'
@@ -42,6 +43,7 @@ export type PlaywrightFacadeOptions = {
   cursor?: { move: BrowserRunCursorMove }
   getVisibleDom: (maxChars: number) => Promise<Record<string, unknown>>
   recordAction?: BrowserRunActionTraceRecorder
+  recordReview?: BrowserRunReviewRecorder
   // The issuing cell's guard; waits clamp to its remaining budget so a wait
   // can never run past the cell that issued it.
   cellGuard?: Pick<CellGuard, 'remainingMs'>
@@ -185,7 +187,7 @@ function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<s
     const button = type === 'mousePressed' ? parseMouseButtonOption(input) : (pointer.pressed ?? parseMouseButtonOption(input))
     const label = type === 'mousePressed' ? 'tab.playwright.mouse.down' : 'tab.playwright.mouse.up'
     await withInputTimeout(
-      getBrowserPageSession(wc).dispatchMouseButton({ type, x: pointer.x, y: pointer.y, button, clickCount: 1 }),
+      () => getBrowserPageSession(wc).dispatchMouseButton({ type, x: pointer.x, y: pointer.y, button, clickCount: 1 }),
       BROWSER_RUN_INPUT_TIMEOUT_MS,
       label,
     )
@@ -208,7 +210,7 @@ function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<s
       const parsed = parseBrowserRunClickInput(input, ...rest)
       pointer.x = parsed.x
       pointer.y = parsed.y
-      await withInputTimeout(sendDoubleClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.dblclick')
+      await withInputTimeout(() => sendDoubleClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.dblclick')
       await options.recordAction?.({
         action: 'DOUBLE_CLICK',
         source: 'tab.playwright.mouse.dblclick',
@@ -224,10 +226,10 @@ function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<s
       const parsed = parseBrowserRunMoveInput(input, ...rest)
       pointer.x = parsed.x
       pointer.y = parsed.y
-      await withInputTimeout((async () => {
+      await withInputTimeout(async () => {
         await showBrowserRunCursor(options.cursor?.move, { action: 'move', x: parsed.x, y: parsed.y })
         await getBrowserPageSession(wc).dispatchMouseMove({ x: parsed.x, y: parsed.y }, undefined, pointer.pressed ?? undefined)
-      })(), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.move')
+      }, BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.move')
       await options.recordAction?.({
         action: 'MOVE',
         source: 'tab.playwright.mouse.move',
@@ -242,7 +244,7 @@ function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<s
       const parsed = parseBrowserRunClickInput(input, ...rest)
       pointer.x = parsed.x
       pointer.y = parsed.y
-      await withInputTimeout(sendClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.click')
+      await withInputTimeout(() => sendClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.click')
       await options.recordAction?.({
         action: 'CLICK',
         source: 'tab.playwright.mouse.click',
@@ -258,7 +260,7 @@ function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<s
     wheel: async (input: unknown, ...rest: unknown[]) => {
       const parsed = parseBrowserRunScrollInput(input, ...rest)
       const scrolled = await withInputTimeout(
-        sendScrollToWebContents(wc, parsed, options.cursor?.move, 'scroll'),
+        () => sendScrollToWebContents(wc, parsed, options.cursor?.move, 'scroll'),
         BROWSER_RUN_INPUT_TIMEOUT_MS,
         'tab.playwright.mouse.wheel',
       )
@@ -274,9 +276,17 @@ function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<s
   }
 }
 
+function serializedLength(value: unknown): number | undefined {
+  try {
+    return JSON.stringify(value)?.length
+  } catch {
+    return undefined
+  }
+}
+
 export function createPlaywrightFacade(options: PlaywrightFacadeOptions): Record<string, unknown> {
   const { wc } = options
-  const trace = { source: 'tab.playwright', recordAction: options.recordAction }
+  const trace = { source: 'tab.playwright', recordAction: options.recordAction, recordReview: options.recordReview, cursor: options.cursor }
   const locator = (selector: string) => createBrowserRunLocator(wc, parseBrowserRunLocatorSelector(selector), trace)
   // Every wait below is bounded twice: by what the model asked for (capped at
   // BROWSER_RUN_WAIT_TIMEOUT_MS) and by the issuing cell's remaining budget.
@@ -311,7 +321,49 @@ export function createPlaywrightFacade(options: PlaywrightFacadeOptions): Record
         currentUrl: wc.getURL(),
       })
       await waitForEvaluableDocument(wc)
-      return getBrowserPageSession(wc).evaluatePageFunction(source, args)
+      if (!options.recordReview) return getBrowserPageSession(wc).evaluatePageFunction(source, args)
+      const sourceText = typeof source === 'function' ? source.toString() : String(source)
+      const script = { chars: sourceText.length, preview: sourceText.replace(/\s+/g, ' ').slice(0, 200) }
+      const startedAtMs = Date.now()
+      let value: unknown
+      let reads: PageReadSummary | undefined
+      try {
+        value = await getBrowserPageSession(wc).evaluatePageFunction(source, args, {
+          onReads: (summary) => { reads = summary },
+        })
+      } catch (error) {
+        options.recordReview({
+          action: 'SCRIPT',
+          source: 'tab.playwright.evaluate',
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          startedAtMs,
+          review: { script },
+        })
+        throw error
+      }
+      options.recordReview({
+        action: 'SCRIPT',
+        source: 'tab.playwright.evaluate',
+        ok: true,
+        startedAtMs,
+        review: {
+          script: {
+            ...script,
+            resultChars: serializedLength(value),
+            ...(reads
+              ? { reads: { nodes: reads.nodes, wholePage: reads.wholePage, kinds: reads.kinds, queries: reads.queries, moreQueries: reads.moreQueries } }
+              : {}),
+          },
+          ...(reads
+            ? {
+                viewport: reads.viewport,
+                read: { total: reads.nodes, counted: reads.counted, counts: reads.counts, matches: reads.matches },
+              }
+            : {}),
+        },
+      })
+      return value
     },
     locator,
     mouse: createPlaywrightMouseFacade(options),

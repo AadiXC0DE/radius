@@ -1,6 +1,10 @@
 'use client';
 import * as React from 'react';
-import { ArrowUp, Check, ChevronDown, Folder, Lightbulb, X, Zap, } from 'lucide-react';
+import '../styles/composer.css';
+import '../styles/t3-picker.css';
+import { defaultComposerKeybindings } from '@inspector/chat-core/composer-keybindings';
+import { T3RuntimePicker } from './t3-picker/T3RuntimePicker';
+import { ArrowUp, Folder, Lightbulb, X, Zap, } from 'lucide-react';
 import { Button, Claude, Cursor, OpenAI, Radius, ZLM, cn, } from '@inspector/ui';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
 import { FileAttachmentCard } from '../components/FileAttachmentCard';
@@ -18,8 +22,6 @@ import { ReviewActionsPanel } from '../components/ReviewActionsPanel';
 import { getEditorTextWithMarkdownLinks } from './pastedLinks';
 import { resolvePromptHistoryNavigation } from './promptHistoryNavigation';
 import { TipTapEditor } from './TipTapEditor';
-import thinkingLevelIndicator from '@inspector/chat-core/thinking-level-indicator';
-const { isThinkingOffValue, thinkingLevelIndicatorState, } = thinkingLevelIndicator;
 function getProviderIcon(provider) {
     switch (provider) {
         case 'Cursor Agent':
@@ -43,23 +45,6 @@ function renderToolbarAction(action) {
     return (<Button key={action.ariaLabel} variant="ghost" size="icon" className="size-8 rounded-full text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] active:bg-[var(--chat-surface-muted)]" disabled={action.disabled || !action.onClick} onClick={action.onClick} aria-label={action.ariaLabel} title={action.title}>
       {action.icon}
     </Button>);
-}
-function isThinkingLevelShortcut(event) {
-    return (!event.defaultPrevented
-        && !event.isComposing
-        && event.altKey
-        && !event.metaKey
-        && !event.ctrlKey
-        && (event.code === 'KeyT' || event.key.toLowerCase() === 't'));
-}
-function isSpeedShortcut(event) {
-    return (!event.defaultPrevented
-        && !event.isComposing
-        && event.altKey
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.shiftKey
-        && (event.code === 'KeyF' || event.key.toLowerCase() === 'f'));
 }
 function isUndoShortcut(event) {
     return (!event.defaultPrevented
@@ -91,20 +76,6 @@ function isPromptHistoryCaretBoundary(editor, key) {
         return false;
     }
 }
-function ThinkingLevelIndicatorIcon({ filledBars, totalBars, className, }) {
-    const normalizedTotalBars = Math.max(1, Math.floor(totalBars));
-    const normalizedFilledBars = Math.max(0, Math.min(normalizedTotalBars, filledBars));
-    const indicatorWidth = normalizedTotalBars * 3 + (normalizedTotalBars - 1) * 2 + 4;
-    return (<span aria-hidden="true" className={cn('inline-flex h-4 items-end justify-center gap-[2px]', className)} style={{ width: `${indicatorWidth}px` }}>
-      {Array.from({ length: normalizedTotalBars }).map((_, index) => (<span key={index} className={cn('w-[3px] rounded-full transition-[background-color,opacity] duration-150 ease-out', index < normalizedFilledBars
-                ? 'bg-[var(--chat-input-send-bg)] opacity-100'
-                : 'bg-[var(--chat-toolbar-icon)] opacity-25')} style={{
-                height: `${normalizedTotalBars === 1
-                    ? 14
-                    : Math.round(5 + (index * 9) / (normalizedTotalBars - 1))}px`,
-            }}/>))}
-    </span>);
-}
 function nextSpeedToggleValue(value, options) {
     const enabledOptions = options.filter((option) => !option.disabled);
     const fastOption = enabledOptions.find((option) => option.id === 'fast');
@@ -130,44 +101,6 @@ function useFeatureMirroredValue(syncKey, next) {
     }
     return [value, setValue];
 }
-function RuntimeCycleLabel({ value, label, }) {
-    const [current, setCurrent] = React.useState({ value, label });
-    const [exiting, setExiting] = React.useState(null);
-    // Derive the exiting label during render (not in an effect) so the old
-    // label's exit span and the new label's enter span land in the same
-    // commit. The enter animation starts at opacity 0, so an effect-driven
-    // exit painted one frame late reads as: blank slot, then the PREVIOUS
-    // value popping back at full opacity before rolling out.
-    if (current.value !== value) {
-        // Render-phase state adjustment; React re-renders before committing.
-        setExiting(current);
-        setCurrent({ value, label });
-    }
-    else if (current.label !== label) {
-        setCurrent({ value, label });
-    }
-    const exitingLabel = exiting?.label ?? null;
-    const isTransitioning = exiting !== null;
-    React.useEffect(() => {
-        if (!exiting)
-            return undefined;
-        const timeoutId = window.setTimeout(() => setExiting(null), 190);
-        return () => window.clearTimeout(timeoutId);
-    }, [exiting]);
-    return (<span className="chat-input-thinking-level-label-slot">
-      <span className="chat-input-thinking-level-label-sizer" aria-hidden="true">
-        {label}
-      </span>
-      {exitingLabel ? (<span key={`exit-${exitingLabel}`} aria-hidden="true" className="chat-input-thinking-level-label-exit">
-          {exitingLabel}
-        </span>) : null}
-      <span key={`enter-${value}`} className={isTransitioning
-            ? 'chat-input-thinking-level-label-enter'
-            : 'chat-input-thinking-level-label-current'}>
-        {label}
-      </span>
-    </span>);
-}
 function RuntimeControlTooltip({ id, title, shortcut, className, shortcutClassName, }) {
     return (<div id={id} role="tooltip" className={cn('chat-input-runtime-tooltip pointer-events-none absolute bottom-full left-1/2 z-[1000] mb-1.5 inline-flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-md border border-white/10 bg-black/90 px-2 py-1 text-[11px] font-medium leading-[14px] text-white opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-sm group-focus-within:opacity-100 group-hover:opacity-100', className)}>
       <span>{title}</span>
@@ -176,88 +109,7 @@ function RuntimeControlTooltip({ id, title, shortcut, className, shortcutClassNa
         </span>) : null}
     </div>);
 }
-function RuntimeOptionSelector({ value, options, icon, title, disabled, compact, presentation = 'default', interaction = 'menu', shortcut, onChange, }) {
-    const [open, setOpen] = React.useState(false);
-    const ref = React.useRef(null);
-    const enabledOptions = options.filter((option) => !option.disabled);
-    const selected = options.find((option) => option.id === value) ?? options[0];
-    const hasChoices = enabledOptions.length > 1;
-    const indicatorPresentation = presentation === 'indicator';
-    const cycleInteraction = interaction === 'cycle';
-    const tooltipId = React.useId();
-    const hideSelectedLabel = cycleInteraction && indicatorPresentation && isThinkingOffValue(selected?.id ?? value);
-    const showIcon = Boolean(icon);
-    const showSelectedLabel = !compact && !hideSelectedLabel;
-    React.useEffect(() => {
-        if (!open || cycleInteraction)
-            return undefined;
-        const handlePointerDown = (event) => {
-            if (!ref.current?.contains(event.target)) {
-                setOpen(false);
-            }
-        };
-        const handleKeyDown = (event) => {
-            if (event.key === 'Escape')
-                setOpen(false);
-        };
-        document.addEventListener('mousedown', handlePointerDown);
-        document.addEventListener('keydown', handleKeyDown);
-        return () => {
-            document.removeEventListener('mousedown', handlePointerDown);
-            document.removeEventListener('keydown', handleKeyDown);
-        };
-    }, [open, cycleInteraction]);
-    if (!selected || !hasChoices)
-        return null;
-    const handleButtonClick = () => {
-        if (cycleInteraction) {
-            const currentIndex = enabledOptions.findIndex((option) => option.id === selected.id);
-            const nextOption = enabledOptions[(currentIndex + 1) % enabledOptions.length] ?? enabledOptions[0];
-            if (nextOption && nextOption.id !== selected.id) {
-                onChange?.(nextOption.id);
-            }
-            return;
-        }
-        setOpen((current) => !current);
-    };
-    const button = (<button type="button" disabled={disabled} onClick={handleButtonClick} style={cycleInteraction ? { backgroundColor: 'transparent' } : undefined} className={cn('inline-flex max-w-full min-w-0 items-center font-normal transition-colors focus-visible:outline-none', cycleInteraction
-            ? 'h-8 gap-2 rounded-none bg-transparent px-1 text-[13px] leading-[18px] text-[var(--chat-toolbar-icon)] hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent dark:hover:bg-transparent dark:active:bg-transparent'
-            : 'h-8 gap-1.5 rounded-full px-2 text-[13px] leading-[18px] text-neutral-700 hover:bg-[var(--chat-surface-muted)] active:bg-[var(--chat-surface-muted)] dark:text-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-800', open && !cycleInteraction && 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800', disabled && 'cursor-not-allowed opacity-50')} aria-haspopup={cycleInteraction ? undefined : 'menu'} aria-expanded={cycleInteraction ? undefined : open} aria-label={cycleInteraction ? `${title}: ${selected.label}` : title} aria-describedby={cycleInteraction ? tooltipId : undefined} title={cycleInteraction ? undefined : title}>
-      <span className={cn('inline-flex min-w-0 items-center', showIcon && showSelectedLabel && (cycleInteraction ? 'gap-2' : 'gap-1.5'))}>
-        {showIcon ? (<span className={cn('flex shrink-0 items-center justify-center', indicatorPresentation
-                ? 'h-4 text-current opacity-75'
-                : 'size-3.5 text-neutral-400 dark:text-neutral-500')}>
-            {icon}
-          </span>) : null}
-        {showSelectedLabel && cycleInteraction ? (<RuntimeCycleLabel value={selected.id} label={selected.label}/>) : showSelectedLabel ? (<span className="truncate">{selected.label}</span>) : null}
-      </span>
-      {!indicatorPresentation ? (<ChevronDown className="size-3 shrink-0 text-neutral-400 dark:text-neutral-500"/>) : null}
-    </button>);
-    return (<div ref={ref} className="group relative shrink-0">
-      {cycleInteraction ? (<>
-          {button}
-          <RuntimeControlTooltip id={tooltipId} title={title} shortcut={shortcut} className="chat-input-thinking-level-tooltip" shortcutClassName="chat-input-thinking-level-tooltip-shortcut"/>
-        </>) : (button)}
-
-      {open ? (<div role="menu" tabIndex={-1} className="absolute bottom-full right-0 z-50 mb-1 w-48 rounded-xl border border-neutral-200/80 bg-white p-1.5 shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900">
-          {options.map((option) => (<button key={option.id} type="button" role="menuitem" disabled={option.disabled} onClick={() => {
-                    if (option.disabled)
-                        return;
-                    onChange?.(option.id);
-                    setOpen(false);
-                }} className={cn('flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-[5px] text-left text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800', option.disabled && 'cursor-not-allowed text-neutral-400 dark:text-neutral-500')}>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[13px] leading-[18px]">{option.label}</span>
-                {option.description ? (<span className="mt-0.5 block text-[12px] leading-snug text-neutral-400 dark:text-neutral-500">
-                    {option.description}
-                  </span>) : null}
-              </span>
-              {option.id === value ? (<Check className="mt-1 size-3.5 shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
-            </button>))}
-        </div>) : null}
-    </div>);
-}
-function RuntimeSpeedToggle({ value, options, disabled, onToggle, }) {
+function RuntimeSpeedToggle({ shortcut, value, options, disabled, onToggle, }) {
     const tooltipId = React.useId();
     const enabledOptions = options.filter((option) => !option.disabled);
     const fastOption = enabledOptions.find((option) => option.id === 'fast');
@@ -276,8 +128,8 @@ function RuntimeSpeedToggle({ value, options, disabled, onToggle, }) {
             if (disabled)
                 return;
             onToggle?.();
-        }} style={{ backgroundColor: 'transparent' }} className={cn('relative inline-flex h-8 items-center justify-start overflow-hidden rounded-none bg-transparent p-0 text-[var(--chat-toolbar-icon)] transition-[color,width,min-width] duration-150 ease-out hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent focus-visible:outline-none dark:hover:bg-transparent dark:active:bg-transparent', fastEnabled ? 'min-w-8' : 'min-w-5 w-5', disabled && 'cursor-not-allowed opacity-50')} aria-label="Fast" aria-pressed={fastEnabled} aria-describedby={tooltipId} title={undefined}>
-        <span key={fastEnabled ? 'fast-on' : 'fast-off'} data-animate={animateIcon ? 'true' : 'false'} className="chat-input-speed-toggle-icon inline-flex h-8 w-5 shrink-0 items-center justify-center">
+        }} className={cn('t3-composer-control t3-speed-trigger', disabled && 'cursor-not-allowed opacity-50')} aria-label="Fast" aria-pressed={fastEnabled} aria-describedby={tooltipId} title={undefined}>
+        <span key={fastEnabled ? 'fast-on' : 'fast-off'} data-animate={animateIcon ? 'true' : 'false'} className="chat-input-speed-toggle-icon inline-flex size-4 shrink-0 items-center justify-center">
           <Zap className={cn('size-3.5 transition-[color,fill,stroke] duration-150 ease-out', fastEnabled
             ? 'fill-[var(--chat-input-send-bg)] text-[var(--chat-input-send-bg)]'
             : 'fill-transparent text-[var(--chat-toolbar-icon)] group-hover:text-[var(--chat-toolbar-icon-hover)]')} strokeWidth={2}/>
@@ -286,7 +138,7 @@ function RuntimeSpeedToggle({ value, options, disabled, onToggle, }) {
           Fast
         </span>
       </button>
-      <RuntimeControlTooltip id={tooltipId} title="Adjust speed (fast costs 2x)" shortcut="⌥F" className="chat-input-speed-toggle-tooltip"/>
+      <RuntimeControlTooltip id={tooltipId} title="Adjust speed (fast costs 2x)" shortcut={shortcut ?? undefined} className="chat-input-speed-toggle-tooltip"/>
     </div>);
 }
 const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
@@ -301,6 +153,9 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
     const providerPresentation = providerFeature?.presentation ?? 'dropdown';
     const permissionFeature = permissions || undefined;
     const modelFeature = models || undefined;
+    const keybindings = modelFeature?.keybindings ?? defaultComposerKeybindings();
+    const keybindingsRef = React.useRef(keybindings);
+    React.useLayoutEffect(() => { keybindingsRef.current = keybindings; }, [keybindings]);
     const intelligenceFeature = intelligence || undefined;
     const speedFeature = speed || undefined;
     const contextUsageFeature = contextUsage || undefined;
@@ -351,9 +206,6 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
         ? intelligenceFeature.value ?? intelligenceFeature.defaultValue ?? intelligenceFeature.options[0]?.id ?? ''
         : null);
     const [speedValue, setSpeedValue] = useFeatureMirroredValue(speedFeature, speedFeature ? speedFeature.value ?? speedFeature.defaultValue ?? speedFeature.options[0]?.id ?? '' : null);
-    const thinkingLevelIndicator = intelligenceFeature
-        ? thinkingLevelIndicatorState(intelligenceValue, intelligenceFeature.options)
-        : null;
     const [isEditorFocused, setIsEditorFocused] = React.useState(false);
     const [shortProviderText, setShortProviderText] = React.useState(true);
     const [hideElementPicker, setHideElementPicker] = React.useState(false);
@@ -405,27 +257,34 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
     const nextQueuedMessageId = queuedMessages[0]?.id;
     const isDragOver = attachmentFeature?.isDragOver ?? false;
     const canSend = value.trim().length > 0 || hasSubmitAttachments;
-    const canSteerQueuedMessage = Boolean(nextQueuedMessageId && queueFeature?.onSteer);
+    const canSteerQueuedMessage = Boolean(nextQueuedMessageId && queueFeature?.onSteer && !queuedMessages[0]?.steerBlockedReason);
     // While streaming, the send button and plain Enter share one default action
     // (queue or steer, per the Advanced → Chat setting); ⌘Enter is the other one.
     const streamingDefaultHandler = enterDuringTurn === 'steer'
         ? editor?.onSteerWithContent
         : editor?.onQueueWithContent;
     const actionSubmitsWhileStreaming = isStreaming && canSend && typeof streamingDefaultHandler === 'function';
-    const actionIsStop = isStreaming && !actionSubmitsWhileStreaming && typeof onStop === 'function';
-    const actionDisabled = actionIsStop ? false : disabled || sendDisabled || !canSend;
+    // A locally submitted run can precede its cancellable host turn. Show the
+    // running control immediately, enabling Stop once that turn is available.
+    const actionIsRunning = isStreaming && !actionSubmitsWhileStreaming;
+    const actionIsStop = actionIsRunning && typeof onStop === 'function';
+    const actionDisabled = actionIsRunning ? !actionIsStop : disabled || sendDisabled || !canSend;
     const actionLabel = actionIsStop
         ? 'Stop run'
-        : actionSubmitsWhileStreaming
-            ? enterDuringTurn === 'steer' ? 'Steer message' : 'Queue message'
-            : 'Send message';
+        : actionIsRunning
+            ? 'Starting run'
+            : actionSubmitsWhileStreaming
+                ? enterDuringTurn === 'steer' ? 'Steer message' : 'Queue message'
+                : 'Send message';
     const actionHint = actionIsStop
         ? 'Stop run'
-        : actionSubmitsWhileStreaming
-            ? enterDuringTurn === 'steer'
-                ? 'Enter to steer now · ⌘ Enter to queue for later'
-                : 'Enter to queue for later · ⌘ Enter to steer now'
-            : 'Enter to send';
+        : actionIsRunning
+            ? 'Starting run'
+            : actionSubmitsWhileStreaming
+                ? enterDuringTurn === 'steer'
+                    ? `Enter to steer now · ${keybindings.isMac ? '⌘' : 'Ctrl+'} Enter to queue for later`
+                    : `Enter to queue for later · ${keybindings.isMac ? '⌘' : 'Ctrl+'} Enter to steer now`
+                : 'Enter to send';
     const planProviderOption = providerOptions.find((option) => option.id === 'plan' && !option.hidden);
     const agentProviderOption = providerOptions.find((option) => option.id === 'agent' && !option.hidden);
     const canTogglePlanMode = providerPresentation === 'plan-toggle'
@@ -482,7 +341,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
         setPermissionValue(nextPermissionMode);
         permissionFeature?.onChange?.(nextPermissionMode);
     }, [permissionFeature]);
-    const handleModelChange = React.useCallback((nextModel, selection) => {
+    const handleModelChange = React.useCallback((nextModel, selection, focusEditor = true) => {
         const nextSelection = {
             model: nextModel,
             ...(selection?.provider ? { provider: selection.provider } : {}),
@@ -492,30 +351,15 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
         modelSelectionRef.current = nextSelection;
         setModelValue(nextModel);
         modelFeature?.onChange?.(nextModel, nextSelection);
-        editorRef.current?.commands.focus();
+        if (focusEditor)
+            editorRef.current?.commands.focus();
     }, [modelFeature]);
-    const handleIntelligenceChange = React.useCallback((nextLevel) => {
+    const handleIntelligenceChange = React.useCallback((nextLevel, focusEditor = true) => {
         setIntelligenceValue(nextLevel);
         intelligenceFeature?.onChange?.(nextLevel);
-        editorRef.current?.commands.focus();
+        if (focusEditor)
+            editorRef.current?.commands.focus();
     }, [intelligenceFeature]);
-    const cycleIntelligenceLevel = React.useCallback((direction = 1) => {
-        if (disabled || !groupedModelPicker || !intelligenceFeature)
-            return false;
-        const enabledOptions = intelligenceFeature.options.filter((option) => !option.disabled);
-        if (enabledOptions.length <= 1)
-            return false;
-        const currentIndex = enabledOptions.findIndex((option) => option.id === intelligenceValue);
-        const fallbackIndex = direction === 1 ? -1 : enabledOptions.length;
-        const normalizedIndex = currentIndex >= 0 ? currentIndex : fallbackIndex;
-        const nextOption = enabledOptions[(normalizedIndex + direction + enabledOptions.length) % enabledOptions.length];
-        if (!nextOption || nextOption.id === intelligenceValue)
-            return false;
-        handleIntelligenceChange(nextOption.id);
-        return true;
-    }, [disabled, groupedModelPicker, handleIntelligenceChange, intelligenceFeature, intelligenceValue]);
-    const cycleIntelligenceLevelRef = React.useRef(cycleIntelligenceLevel);
-    cycleIntelligenceLevelRef.current = cycleIntelligenceLevel;
     const enableRuntimeShortcuts = modelFeature?.enableShortcut ?? isEditorFocused;
     const handleSpeedChange = React.useCallback((nextSpeed) => {
         setSpeedValue(nextSpeed);
@@ -539,13 +383,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
         if (!enableRuntimeShortcuts)
             return undefined;
         const handleKeyDown = (event) => {
-            if (isThinkingLevelShortcut(event)) {
-                if (!cycleIntelligenceLevelRef.current(event.shiftKey ? -1 : 1))
-                    return;
-                event.preventDefault();
-                return;
-            }
-            if (isSpeedShortcut(event)) {
+            if (keybindingsRef.current.matches(event, 'speed-toggle')) {
                 if (!toggleSpeedRef.current())
                     return;
                 event.preventDefault();
@@ -582,9 +420,12 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
             : undefined;
         const modelSelection = explicitSelection ?? visibleSelection;
         const currentEditor = editorRef.current;
+        const text = currentEditor ? getEditorTextWithMarkdownLinks(currentEditor) : value;
+        const plainText = currentEditor?.getText() ?? value;
         return {
-            text: currentEditor ? getEditorTextWithMarkdownLinks(currentEditor) : value,
+            text,
             html: currentEditor?.getHTML() ?? '',
+            ...(plainText !== text ? { plainText } : {}),
             ...(modelSelection ? { modelSelection } : {}),
         };
     };
@@ -702,7 +543,9 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
         return handler();
     }, [attachmentFeature, canEditorHistory]);
     const handleEditorKeyDown = (event) => {
-        if (event.key === 'c' && event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && isStreaming && onStop) {
+        if (event.isComposing)
+            return false;
+        if (event.key === 'c' && event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && isStreaming && onStop && (keybindings.isMac || editorRef.current?.state.selection.empty !== false)) {
             event.preventDefault();
             onStop();
             return true;
@@ -721,14 +564,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
             event.stopPropagation();
             return true;
         }
-        if (isThinkingLevelShortcut(event)) {
-            if (!cycleIntelligenceLevel(event.shiftKey ? -1 : 1))
-                return false;
-            event.preventDefault();
-            event.stopPropagation();
-            return true;
-        }
-        if (isSpeedShortcut(event)) {
+        if (keybindingsRef.current.matches(event, 'speed-toggle')) {
             if (!toggleSpeed())
                 return false;
             event.preventDefault();
@@ -779,7 +615,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
             // Plain Enter performs the configured default; ⌘Enter the opposite.
             // Ctrl/Alt-modified Enter stays untouched for the editor.
             const plainEnter = !event.metaKey && !event.ctrlKey && !event.altKey;
-            const metaEnter = event.metaKey && !event.ctrlKey && !event.altKey;
+            const metaEnter = !event.altKey && (keybindings.isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
             const steers = enterDuringTurn === 'steer' ? plainEnter : metaEnter;
             const queues = enterDuringTurn === 'steer' ? metaEnter : plainEnter;
             if (steers) {
@@ -790,7 +626,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
                     editor.onSteerWithContent(getCurrentEditorContent());
                     return true;
                 }
-                if (!canSend && nextQueuedMessageId && queueFeature?.onSteer) {
+                if (!canSend && canSteerQueuedMessage && nextQueuedMessageId && queueFeature?.onSteer) {
                     event.preventDefault();
                     resetQueuedMessageEdit();
                     queueFeature.onSteer(nextQueuedMessageId);
@@ -839,9 +675,11 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
     const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments);
     const containerClasses = minimal
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
-        : 'rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-1 pb-2 shadow-[var(--chat-input-shadow)] transition-all duration-150';
+        : 'chat-input-card rounded-[28px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-2 pb-2 shadow-[var(--chat-input-shadow)] transition-colors duration-[var(--interaction-duration,80ms)]';
     const runtimeControls = (<>
-      {modelFeature && modelFeature.options.length >= 1 ? (<div className="min-w-0 shrink">
+      {groupedModelPicker && speedFeature ? (<RuntimeSpeedToggle shortcut={keybindings.label('speed-toggle')} value={speedValue} options={speedFeature.options} disabled={disabled} onToggle={toggleSpeed}/>) : null}
+      {modelFeature && modelFeature.options.length >= 1 ? groupedModelPicker ? (<T3RuntimePicker keybindings={keybindings} onToggleSpeed={toggleSpeed} value={modelValue} groups={modelFeature.groups} defaultModel={modelFeature.defaultModel} favorites={modelFeature.favorites} effort={intelligenceFeature ? { ...intelligenceFeature, value: intelligenceValue,
+                onChange: (level) => handleIntelligenceChange(level, false) } : undefined} disabled={disabled} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} openDirection={modelFeature.openDirection} onActivate={modelFeature.onActivate} onChange={(model, selection) => handleModelChange(model, selection, false)} onDefaultModelChange={modelFeature.onDefaultModelChange} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} onModelSelected={() => editorRef.current?.commands.focus()}/>) : (<div className="min-w-0 shrink">
           <ModelSelector value={modelValue} options={modelFeature.options} groups={modelFeature.groups} presentationPolicy={modelFeature.presentationPolicy} defaultModel={modelFeature.defaultModel} intelligence={intelligenceFeature && !groupedModelPicker
                 ? {
                     value: intelligenceValue,
@@ -854,13 +692,11 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
                     options: speedFeature.options,
                     onChange: handleSpeedChange,
                 }
-                : undefined} disabled={disabled} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} openDirection={modelFeature.openDirection} menuBoundarySelector={modelFeature.menuBoundarySelector} onActivate={modelFeature.onActivate} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} compact={compactRuntimeControls} onChange={handleModelChange} onDefaultModelChange={modelFeature.onDefaultModelChange} onModelSelected={() => editorRef.current?.commands.focus()}/>
+                : undefined} disabled={disabled} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} openDirection={modelFeature.openDirection} menuBoundarySelector={modelFeature.menuBoundarySelector} onActivate={modelFeature.onActivate} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} compact={compactRuntimeControls} onChange={(model, selection) => handleModelChange(model, selection, !groupedModelPicker)} onDefaultModelChange={modelFeature.onDefaultModelChange} onModelSelected={() => editorRef.current?.commands.focus()}/>
         </div>) : null}
-      {groupedModelPicker && speedFeature ? (<RuntimeSpeedToggle value={speedValue} options={speedFeature.options} disabled={disabled} onToggle={toggleSpeed}/>) : null}
-      {groupedModelPicker && intelligenceFeature ? (<RuntimeOptionSelector value={intelligenceValue} options={intelligenceFeature.options} icon={(<ThinkingLevelIndicatorIcon filledBars={thinkingLevelIndicator?.filledBars ?? 0} totalBars={thinkingLevelIndicator?.totalBars ?? 1}/>)} title="Adjust thinking level" shortcut="⌥T / ⇧⌥T" disabled={disabled} compact={compactRuntimeControls} presentation="indicator" interaction="cycle" onChange={handleIntelligenceChange}/>) : null}
       {contextUsageFeature ? (<ContextUsageIndicatorMini contextState={contextUsageFeature.contextState} className="shrink-0"/>) : null}
     </>);
-    return (<div data-chat-input-drop-zone="" onDragEnter={attachmentFeature?.onDragEnter} onDragOver={attachmentFeature?.onDragOver} onDragLeave={attachmentFeature?.onDragLeave} onDrop={attachmentFeature?.onDrop} className={cn('pointer-events-none relative overflow-visible px-2 transition-all duration-120 ease-in-out', minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5')}>
+    return (<div data-chat-input-drop-zone="" onDragEnter={attachmentFeature?.onDragEnter} onDragOver={attachmentFeature?.onDragOver} onDragLeave={attachmentFeature?.onDragLeave} onDrop={attachmentFeature?.onDrop} className={cn('pointer-events-none relative overflow-visible px-2 transition-all duration-[var(--interaction-duration,80ms)] ease-in-out', minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5')}>
       {hasAboveComposerContent ? (<div data-chat-above-composer-stack="" className="pointer-events-none relative z-40 -mx-2">
           <div className="flex flex-col">
             {activityContent ? (<div data-chat-composer-activity="">
@@ -899,7 +735,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
         <div ref={containerRef} data-chat-input-shell="" className={cn('pointer-events-auto relative z-30 mt-0 w-full self-start transition-colors', containerClasses, isDragOver && 'border-[rgb(96_165_250)] dark:border-[rgb(96_165_250)]', shellClassName)} data-chat-input-drop-active={isDragOver ? 'true' : undefined}>
           <div className="flex flex-col">
             <div className="flex flex-col gap-1">
-            {attachmentItems.length > 0 ? (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible rounded-t-2xl px-1 pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {attachmentItems.length > 0 ? (<div className="-mx-1 flex flex-row items-start gap-2 overflow-x-auto overflow-y-visible rounded-t-2xl px-1 pb-2 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {attachmentItems.map((attachmentItem) => {
                 const removeHandler = attachmentFeature?.onRemove
                     ? () => { attachmentFeature.onRemove?.(attachmentItem.id); }
@@ -940,9 +776,10 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
             </div>
           </div>
 
-          <div className={`overflow-visible transition-all duration-120 ease-in-out ${minimal && !value && !hasAttachments ? 'mt-0 max-h-0 opacity-0' : 'mt-1.5 max-h-10 opacity-100'}`}>
-            <div className="flex items-center justify-between gap-3 px-0.5">
-              <div className="flex min-w-0 items-center gap-2">
+          <div className={`overflow-visible transition-all duration-[var(--interaction-duration,80ms)] ease-in-out ${minimal && !value && !hasAttachments ? 'mt-0 max-h-0 opacity-0' : 'mt-1.5 max-h-10 opacity-100'}`}>
+            <div className="chat-input-toolbar flex items-center justify-between gap-3 px-0.5">
+              <div className="chat-input-toolbar-leading flex min-w-0 items-center gap-2">
+                {renderToolbarAction(attachmentFeature?.imagePicker)}
                 {projectContextFeature?.item ? (<div className="flex h-8 min-w-0 max-w-[220px] items-center gap-1.5 rounded-md border border-[var(--chat-input-border)] bg-[var(--chat-surface-muted)] px-2 text-[13px] text-[var(--chat-toolbar-icon-hover)]" title={projectContextFeature.item.path}>
                     <Folder className="size-3.5 shrink-0 text-[var(--chat-toolbar-icon)]"/>
                     <span className="truncate">{projectContextFeature.item.label}</span>
@@ -953,10 +790,8 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
                     {renderToolbarAction(projectContextFeature.picker)}
                   </div>) : null}
 
-                {runtimeControls}
-
                 {permissionFeature ? (<div className="-ml-1 min-w-0 shrink-0">
-                    <PermissionSelector value={permissionValue} options={permissionFeature.options} disabled={disabled || permissionFeature.disabled} hideText={permissionFeature.hideText ?? hideAgentText} hideChevron={permissionFeature.hideText ?? hideAgentText} revealTextOnHover={permissionFeature.revealTextOnHover} shortText={permissionFeature.shortText ?? shortProviderText} openDirection={permissionFeature.openDirection} isActive={permissionFeature.isActive} onActivate={permissionFeature.onActivate} onChange={handlePermissionChange}/>
+                    <PermissionSelector value={permissionValue} options={permissionFeature.options} disabled={disabled || permissionFeature.disabled} hideText={permissionFeature.hideText ?? hideAgentText} hideChevron revealTextOnHover={permissionFeature.revealTextOnHover} shortText={permissionFeature.shortText ?? shortProviderText} openDirection={permissionFeature.openDirection} isActive={permissionFeature.isActive} onActivate={permissionFeature.onActivate} onChange={handlePermissionChange}/>
                   </div>) : null}
 
                 {providerFeature && (providerPresentation !== 'plan-toggle' || showPlanToggle) ? (<div className="shrink-0">
@@ -965,7 +800,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
 
               </div>
 
-              <div className="flex shrink-0 items-center justify-end gap-1">
+              <div data-chat-runtime-effort={groupedModelPicker && intelligenceFeature && intelligenceFeature.options.filter((option) => !option.disabled).length > 1 ? 'true' : undefined} className="chat-input-toolbar-trailing flex min-w-0 items-center justify-end gap-1">
                 {renderToolbarAction(actions?.elementPicker
             ? { ...actions.elementPicker, hidden: actions.elementPicker.hidden ?? hideElementPicker }
             : undefined)}
@@ -975,9 +810,9 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
                 {renderToolbarAction(actions?.screenshot
             ? { ...actions.screenshot, hidden: actions.screenshot.hidden ?? hideScreenshot }
             : undefined)}
-                {renderToolbarAction(attachmentFeature?.imagePicker)}
-                <Button size="icon" className="size-8 rounded-full bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] hover:bg-[var(--chat-input-send-bg-hover)] transition-none" disabled={actionDisabled} onClick={handleActionClick} aria-label={actionLabel} title={actionHint}>
-                  {actionIsStop ? (<span aria-hidden="true" className="block size-2.5 shrink-0 rounded-[2px] bg-current"/>) : (<ArrowUp className="size-5 stroke-[2.5]"/>)}
+                {runtimeControls}
+                <Button size="icon" className="chat-input-send size-8 shrink-0 rounded-full bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] hover:bg-[var(--chat-input-send-bg-hover)] transition-none" disabled={actionDisabled} onClick={handleActionClick} aria-label={actionLabel} title={actionHint}>
+                  {actionIsRunning ? (<span aria-hidden="true" className="block size-2.5 shrink-0 rounded-[2px] bg-current"/>) : (<ArrowUp className="size-5 stroke-[1.8]"/>)}
                 </Button>
               </div>
             </div>

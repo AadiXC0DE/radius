@@ -47,6 +47,9 @@ import type {
   RuntimeAgentTurnSink,
 } from '@main/lib/agent-runtime/extensions/types.ts'
 import { ClaudeCodeCanonicalEventNormalizer } from './claude-code-canonical-events.ts'
+import { ClaudeSubagentTracker } from './subagent-tracker.ts'
+import { ClaudeTaskRuns } from './task-runs.ts'
+import type { SubagentStore } from '../chat/subagent-store.ts'
 import { createClaudeCodeRuntimeConfiguration } from './runtime-extension.ts'
 import { getClaudeCodeSessionStore, type ClaudeCodePromptRecord } from './session-map.ts'
 import { forkClaudeSessionBeforePrompt } from './refusal-retry.ts'
@@ -140,6 +143,8 @@ interface ClaudeCodeSession {
   fingerprint: string
   client: ClaudeCodeSdkClientLike
   normalizer: ClaudeCodeCanonicalEventNormalizer
+  subagents: ClaudeSubagentTracker
+  taskRuns: ClaudeTaskRuns
   pump: Promise<void>
   currentTurn: AttachedTurn | null
   pendingTurns: AttachedTurn[]
@@ -200,6 +205,7 @@ export interface ClaudeCodeSdkClientLike {
 
 /** Test seams; production uses the defaults. */
 export interface ClaudeCodeSessionManagerHooks {
+  subagentStore?: SubagentStore
   createClient?: (options: ClaudeCodeSdkClientOptions) => ClaudeCodeSdkClientLike
   resolveNativeConfig?: typeof resolveClaudeCodeNativeConfigForRequest
   sessionStore?: () => Pick<
@@ -898,7 +904,7 @@ export class ClaudeCodeSessionManager {
       entry.status = 'stopped'
       running.push(entry.taskId)
     }
-    const events = session.normalizer.cancelRunningBackgroundTasks()
+    const events = [...session.normalizer.cancelRunningBackgroundTasks(), ...session.subagents.stop()]
     if (events.length > 0) emitCanonicalEvents(turn.sink, events, turn.modelId)
     if (running.length > 0) this.emitBackgroundTasksChanged(session.conversationId)
     for (const taskId of running) void session.client.stopTask(taskId)
@@ -986,6 +992,9 @@ export class ClaudeCodeSessionManager {
       })
     }
     const turn = session.currentTurn
+    const subagentEvents = session.subagents.stop()
+    if (turn && subagentEvents.length) emitCanonicalEvents(turn.sink, subagentEvents, turn.modelId)
+    session.subagents.close()
     if (turn) {
       cancelClaudeCodePlanResponsesForRequest(turn.requestId)
       this.finishTurn(session, turn, { ok: false, reason: 'aborted' })
@@ -1304,6 +1313,7 @@ export class ClaudeCodeSessionManager {
         // Emit fine-grained stream_event messages so assistant text and reasoning
         // render token-by-token instead of one completed block at a time.
         includePartialMessages: true,
+        forwardSubagentText: true,
         mcpServers: { [CLAUDE_CODE_BROWSER_MCP_SERVER]: browserMcpServer },
         canUseTool: canUseTool as never,
         ...(existingSessionId ? { resume: existingSessionId } : {}),
@@ -1317,6 +1327,8 @@ export class ClaudeCodeSessionManager {
       fingerprint,
       client,
       normalizer: new ClaudeCodeCanonicalEventNormalizer(`claude-run-${randomUUID()}`, true, args.cwd),
+      subagents: new ClaudeSubagentTracker(args.conversationId, args.cwd, this.hooks.subagentStore),
+      taskRuns: new ClaudeTaskRuns(),
       pump: Promise.resolve(),
       currentTurn: null,
       pendingTurns: [],
@@ -1452,6 +1464,7 @@ export class ClaudeCodeSessionManager {
         const messageText = error instanceof Error ? error.message : String(error)
         const turn = session.currentTurn
         if (turn) {
+          emitCanonicalEvents(turn.sink, session.subagents.stop(), turn.modelId)
           if (/ENOENT|not found/i.test(messageText)) {
             turn.sink.authFallback('Bundled Claude Code CLI binary was not found. Reinstall or repair Radius.')
           }
@@ -1483,6 +1496,13 @@ export class ClaudeCodeSessionManager {
   }
 
   private async handleMessage(session: ClaudeCodeSession, message: SDKMessage): Promise<void> {
+    const taskRun = session.taskRuns.accept(message)
+    if (!taskRun.accepted) return
+    for (const taskId of taskRun.restarted) {
+      session.backgroundTasks.delete(taskId)
+      session.snapshotPendingTaskIds?.delete(taskId)
+      session.liveTaskIds?.add(taskId)
+    }
     const claudeSessionId = claudeSessionIdFromMessage(message)
     if (claudeSessionId) {
       this.store().setClaudeSessionId(session.conversationId, claudeSessionId)
@@ -1504,7 +1524,8 @@ export class ClaudeCodeSessionManager {
 
     // Normalize exactly once per message (the normalizer carries cross-turn tool
     // state); emit only when a turn is attached to receive the events.
-    const events = session.normalizer.normalize(message)
+    const events = session.subagents.observe(message, session.normalizer.normalize(message),
+      session.currentTurn?.requestId ?? session.lastStartRequest.requestId)
     if (message.type === 'system' && (message.subtype === 'model_refusal_fallback' || message.subtype === 'model_refusal_no_fallback')) {
       const uuid = message.refused_user_message_uuid
       const prompt = uuid ? this.getPrompt(session.conversationId, uuid) : null
@@ -1821,6 +1842,9 @@ export class ClaudeCodeSessionManager {
   }
 
   private disposeSession(session: ClaudeCodeSession): void {
+    const stopped = session.subagents.stop()
+    if (session.currentTurn) emitCanonicalEvents(session.currentTurn.sink, stopped, session.currentTurn.modelId)
+    session.subagents.close()
     session.closed = true
     this.clearIdleTimer(session)
     this.clearAbortWatchdog(session)

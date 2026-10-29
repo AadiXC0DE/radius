@@ -173,6 +173,11 @@ export class SecureJsonStore<T> {
   private cached: T | null = null
   private cacheLoaded = false
   private loadPromise: Promise<T | null> | null = null
+  // save() and clear() apply strictly in call order. An atomic save renames
+  // its temporary file into place LAST, so an unordered clear() that unlinks
+  // the destination first would be undone when the rename lands — a WorkOS
+  // refresh racing sign-out would put the cleared session back on disk.
+  private writeQueue: Promise<void> = Promise.resolve()
   private readonly runtime: SecureJsonStoreRuntime
 
   constructor(
@@ -352,7 +357,22 @@ export class SecureJsonStore<T> {
     return this.cached
   }
 
-  async save(value: T): Promise<void> {
+  private enqueueWrite<R>(operation: () => Promise<R>): Promise<R> {
+    const run = this.writeQueue.then(operation)
+    // A failed write must not poison the queue for later operations.
+    this.writeQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  save(value: T): Promise<void> {
+    return this.enqueueWrite(() => this.saveNow(value))
+  }
+
+  clear(): Promise<void> {
+    return this.enqueueWrite(() => this.clearNow())
+  }
+
+  private async saveNow(value: T): Promise<void> {
     await this.waitForAppReady()
     const plaintext = JSON.stringify(value)
     const filePath = this.filePath()
@@ -377,7 +397,7 @@ export class SecureJsonStore<T> {
     this.cacheLoaded = true
   }
 
-  async clear(): Promise<void> {
+  private async clearNow(): Promise<void> {
     await this.waitForAppReady()
     try {
       await fs.unlink(this.filePath())

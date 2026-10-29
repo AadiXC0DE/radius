@@ -14,7 +14,7 @@ final class RadiusNativeTabHoverAnchorTests: XCTestCase {
       RadiusNativeTabRowView, () -> [[String: Any]]) throws -> Void
   ) throws {
     _ = NSApplication.shared
-    let window = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 1100, height: 700),
+    let window = RadiusNativeHoverTestWindow(contentRect: .init(x: -12000, y: -12000, width: 1100, height: 700),
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let canvas = try XCTUnwrap(window.contentView)
@@ -34,7 +34,7 @@ final class RadiusNativeTabHoverAnchorTests: XCTestCase {
         }, activeSlotId: "split", focusedCellId: "one"))
     var intents: [[String: Any]] = []
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
-      intentHandler: { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults))
+      intentHandler: { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults), applicationIsActive: { true })
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     canvas.layoutSubtreeIfNeeded()

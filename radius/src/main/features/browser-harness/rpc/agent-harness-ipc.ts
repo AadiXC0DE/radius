@@ -1,10 +1,13 @@
-import { ipcMain, type WebContents } from 'electron'
+import { ipcMain, webContents, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { SubagentStore } from '@main/lib/chat/subagent-store.ts'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import {
   AGENT_HARNESS_CREATE_SESSION_CHANNEL,
   AGENT_HARNESS_RELEASE_SESSION_CHANNEL,
+  AGENT_HARNESS_RECORDING_GEOMETRY_CHANNEL,
+  AGENT_HARNESS_RECORDING_TRANSPORT_CHANNEL,
   BROWSER_HARNESS_CONVERSATION_DISPOSED_CHANNEL,
   type AgentHarnessCreateSessionRequest,
   type AgentHarnessCreateSessionResponse,
@@ -14,6 +17,7 @@ import {
 } from '@shared/browser-harness/agent-harness-contracts'
 
 import { browserSessions } from '../session/index.ts'
+import { getBrowserPageSession } from '../page-session/index.ts'
 
 import {
   createBrowserHarnessControlLease,
@@ -74,6 +78,16 @@ export function releaseAgentHarnessSession(
 }
 
 export function registerAgentHarnessIpcHandlers(): void {
+  ipcMain.handle(AGENT_HARNESS_RECORDING_TRANSPORT_CHANNEL, () => {
+    if (!isAgentHarnessIpcEnabled()) throw new Error('Recording transport is disabled.')
+    return browserHarnessRpcServer.ensureStarted()
+  })
+  ipcMain.handle(AGENT_HARNESS_RECORDING_GEOMETRY_CHANNEL, (_event, targetId: unknown) => {
+    if (!isAgentHarnessIpcEnabled() || typeof targetId !== 'string' || !targetId) return null
+    const target = webContents.fromDevToolsTargetId(targetId)
+    if (!target || target.isDestroyed()) return null
+    return getBrowserPageSession(target).recordingGeometry
+  })
   ipcMain.handle(
     AGENT_HARNESS_CREATE_SESSION_CHANNEL,
     (event, request: AgentHarnessCreateSessionRequest = {}) => createAgentHarnessSession(request, event.sender),
@@ -95,6 +109,10 @@ export function registerAgentHarnessIpcHandlers(): void {
       // Deleting a conversation kills its persistent Claude Code session and any
       // background tasks; merely closing the tab keeps them running.
       if (reason === 'conversation-deleted') {
+        try { new SubagentStore().deleteConversation(payload.conversationId) } catch { /* Best-effort disk cleanup. */ }
+        void import('@main/lib/codex/command-output-store.ts')
+          .then(({ CodexCommandOutputStore }) => new CodexCommandOutputStore().deleteConversation(payload.conversationId))
+          .catch(() => {})
         void import('@main/lib/claude-code/session-manager.ts')
           .then(({ stopClaudeCodeSessionForConversation }) =>
             stopClaudeCodeSessionForConversation(payload.conversationId, reason))

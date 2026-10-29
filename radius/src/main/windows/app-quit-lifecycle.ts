@@ -1,0 +1,96 @@
+import type { BrowserWindow } from 'electron'
+import type { EventEmitter } from 'node:events'
+import { setImmediate } from 'node:timers'
+
+type QuitEvent = { preventDefault(): void }
+type QuitPhase = 'idle' | 'preparing' | 'voting' | 'cleaning' | 'ready'
+
+/** Save while renderers exist; tear down services only after native unload
+ * decisions have accepted every window. A veto must leave the app usable. */
+export class AppQuitLifecycle {
+  phase: QuitPhase = 'idle'
+  private generation = 0
+
+  constructor(private readonly actions: {
+    prepare(): Promise<void>
+    cleanup(): Promise<void>
+    requestQuit(): void
+    requested(): void
+    cancelled(): void
+    failed(error: unknown, phase: 'preparing' | 'cleaning'): void
+  }) {}
+
+  beforeQuit(event: QuitEvent): void {
+    this.actions.requested()
+    if (this.phase === 'ready' || this.phase === 'voting') return
+    event.preventDefault()
+    if (this.phase !== 'idle') return
+    this.phase = 'preparing'
+    const generation = ++this.generation
+    void Promise.resolve().then(() => this.actions.prepare()).then(() => {
+      if (generation !== this.generation) return
+      this.phase = 'voting'
+      this.scheduleQuit(generation)
+    }).catch(error => {
+      if (generation !== this.generation) return
+      this.phase = 'idle'
+      this.actions.cancelled()
+      this.actions.failed(error, 'preparing')
+    })
+  }
+
+  cancel(): boolean {
+    if (this.phase !== 'voting') return false
+    ++this.generation
+    this.phase = 'idle'
+    this.actions.cancelled()
+    return true
+  }
+
+  willQuit(event: QuitEvent): void {
+    if (this.phase === 'ready') return
+    event.preventDefault()
+    if (this.phase === 'cleaning') return
+    this.phase = 'cleaning'
+    const generation = ++this.generation
+    void Promise.resolve().then(() => this.actions.cleanup()).then(() => {
+      if (generation !== this.generation) return
+      this.phase = 'ready'
+      this.scheduleQuit(generation)
+    }).catch(error => this.actions.failed(error, 'cleaning'))
+  }
+
+  private scheduleQuit(generation: number): void {
+    // Promise microtasks can run before Electron has returned from its native
+    // before/will-quit callback and cleared the cancelled quit attempt.
+    setImmediate(() => {
+      if (generation === this.generation) this.actions.requestQuit()
+    })
+  }
+}
+
+/** Observe the final veto, including Electron's guest preflight result.
+ * will-prevent-unload.preventDefault means allow, so inspect it after dispatch. */
+export function observeWindowQuitCancellation(window: BrowserWindow, cancelled: () => void): void {
+  const contents = window.webContents
+  const events: EventEmitter = window
+  const notify = (event?: { defaultPrevented: boolean }): void => {
+    queueMicrotask(() => {
+      if (!window.isDestroyed() && !event?.defaultPrevented) cancelled()
+    })
+  }
+  const guestCancelled = (): void => notify()
+  const closeCancelled = (event: { defaultPrevented: boolean }): void => {
+    queueMicrotask(() => {
+      if (!window.isDestroyed() && event.defaultPrevented) cancelled()
+    })
+  }
+  contents.on('will-prevent-unload', notify)
+  events.on('browser-window-close-cancelled', guestCancelled)
+  window.on('close', closeCancelled)
+  window.once('closed', () => {
+    contents.removeListener('will-prevent-unload', notify)
+    events.removeListener('browser-window-close-cancelled', guestCancelled)
+    window.removeListener('close', closeCancelled)
+  })
+}

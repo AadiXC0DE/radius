@@ -305,6 +305,7 @@ test('intelligence level maps to SDK effort, off disables thinking', () => {
   assert.equal(claudeCodeEffortFromIntelligenceLevel('high'), 'high')
   assert.equal(claudeCodeEffortFromIntelligenceLevel('xhigh'), 'xhigh')
   assert.equal(claudeCodeEffortFromIntelligenceLevel('max'), 'max')
+  assert.equal(claudeCodeEffortFromIntelligenceLevel('ultra'), 'max')
 })
 
 test('model catalog exposes concrete fallback models for the CLI lane', () => {

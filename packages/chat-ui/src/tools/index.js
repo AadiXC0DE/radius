@@ -1,4 +1,5 @@
 export { ToolEventRenderer } from './ToolEventRenderer';
+export { SubagentWorkspace } from './Subagent/SubagentWorkspace';
 export { PermissionApprovalCard } from './PermissionApproval';
 export { QuestionPromptCard, QuestionPrompt } from './QuestionPrompt';
 export { AsyncQuestionChip, AsyncQuestionProvider } from './AsyncQuestionChip';
@@ -29,3 +30,4 @@ export { WebFetchTool, WebFetchView, WebFetchToolPresentation, WebFetchToolView,
 export { WebSearchTool, WebSearchView, WebSearchToolPresentation, WebSearchToolView, } from './WebSearch';
 export { WriteTool, WriteView, WriteToolPresentation, WriteToolView, } from './Write';
 export { detectToolType, detectToolTypeForItem, extractMcpResultContent, extractSearchPattern, extractWrappedMcpToolInfo, findMatchingPendingMcpToolCall, getCodexCommandViewKind, getDirectoryName, getDirectoryPath, getFileName, getSkillDisplayName, hasEditableContent, isBashExploreCommand, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isCodexFindCommand, isCodexLsCommand, isCodexReadCommand, isCodexSearchCommand, isExploreTask, isGenericFileWrite, isImageProcessingEdit, isMcpTool, isPlanTool, isQuestionTool, isSkillTool, isSubagentTool, isCompactionTool, isTaskTool, parseMcpToolName, parseScreenshotRef, } from './helpers';
+export { SubagentWorkspace as CodexSubagentWorkspace } from './Subagent/SubagentWorkspace';

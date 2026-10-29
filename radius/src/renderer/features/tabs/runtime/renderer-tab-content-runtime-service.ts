@@ -123,10 +123,6 @@ import {
 import { RendererTabMetadataSyncService } from './renderer-tab-metadata-sync-service'
 import { rendererJavaScriptDialogFocusService, type RendererJavaScriptDialogFocusService } from './renderer-javascript-dialog-focus-service'
 import {
-  rendererPagePopupFocusService,
-  type RendererPagePopupFocusService,
-} from './renderer-page-popup-focus-service'
-import {
   rendererTabDisplayMetadataService,
   type RendererTabDisplayMetadataBinding,
   type RendererTabDisplayMetadataService,
@@ -956,10 +952,6 @@ export class RendererTabContentRuntimeService {
       RendererTabMetadataSyncService,
       'bind' | 'release'
     > = new RendererTabMetadataSyncService({ isClosing: tabClose.isClosing }),
-    private readonly pagePopupFocus: Pick<
-      RendererPagePopupFocusService,
-      'bind' | 'release'
-    > = rendererPagePopupFocusService,
     private readonly tabDisplayMetadata: Pick<
       RendererTabDisplayMetadataService,
       'bind' | 'release'
@@ -1184,7 +1176,6 @@ export class RendererTabContentRuntimeService {
     this.projectGitDiffLiveTurn.bind(owner, binding.source)
     this.projectGitBridge.bind(owner, binding.source)
     this.projectGitDiffTabStats.bind(owner, binding.source)
-    this.pagePopupFocus.bind(owner, binding.source)
     this.javaScriptDialogFocus.bind(owner, binding.source)
     this.internalPageShortcutForwarding.bind(owner, binding.source)
     if (binding.contentFetch) {
@@ -1265,7 +1256,6 @@ export class RendererTabContentRuntimeService {
     this.savedProjectGroups.release(owner)
     this.tabMetadataSync.release(owner)
     this.tabSessionPersistence.release(owner)
-    this.pagePopupFocus.release(owner)
     this.javaScriptDialogFocus.release(owner)
     this.internalPageShortcutForwarding.release(owner)
     this.contentFetch.release(owner)
@@ -1597,7 +1587,7 @@ export class RendererTabContentRuntimeService {
   private async createProjectTab(
     owner: object,
     rawValue: string,
-    options: { placement?: BrowserShellElectronWebContentsPlacement } = {},
+    options: { placement?: BrowserShellElectronWebContentsPlacement; metadata?: unknown } = {},
   ): Promise<number | null> {
     const binding = this.currentBinding(owner)
     if (!binding?.canCreateTabs || !rawValue.trim()) return null
@@ -1605,6 +1595,7 @@ export class RendererTabContentRuntimeService {
     return binding.tabManager.open(rawValue, {
       active: false,
       placement: options.placement,
+      metadata: options.metadata,
     }).id
   }
 }

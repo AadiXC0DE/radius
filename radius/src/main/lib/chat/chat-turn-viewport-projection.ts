@@ -33,7 +33,7 @@ export interface ChatTurnViewportProjection {
 // question answers. Retain explicit sources in compact geometry so legacy
 // answer-bubble fallback cannot override an ordinary steer. The divider remains
 // part of the completed Worked section.
-export const CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION = 12
+export const CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION = 13
 
 export function parseChatTurnViewportProjection(value: string): ChatTurnViewportProjection | null {
   try {

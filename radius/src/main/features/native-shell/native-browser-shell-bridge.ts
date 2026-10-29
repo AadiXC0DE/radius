@@ -120,6 +120,7 @@ interface NativeBrowserShellModule {
     onGeometry: (geometryJson: string) => void,
   ) => boolean
   updateNativeBrowserShell: (shellId: string, payloadJson: string) => boolean
+  focusNativeBrowserShellAgentControls?: (shellId: string, tabId: number) => boolean
   updateNativeBrowserShellAppUpdate?: (shellId: string, payloadJson: string) => boolean
   updateNativeBrowserShellTearOutTarget?: (
     shellId: string,
@@ -131,6 +132,9 @@ interface NativeBrowserShellModule {
   ) => boolean
   requestNativeBrowserShellSidebarToggle?: (shellId: string) => boolean
   transitionNativeBrowserShellSpace?: (sourceId: string, targetId: string, direction: -1 | 1) => boolean
+  setNativeBrowserShellSpacePresented?: (shellId: string, presented: boolean) => boolean
+  rehostNativeBrowserShell?: (shellId: string, handle: Buffer) => boolean
+  presentNativeBrowserShellSpace?: (sourceId: string, targetId: string, direction: -1 | 1) => boolean
   requestNativeBrowserShellSplitMenu?: (shellId: string) => boolean
   acknowledgeNativeBrowserShellCommand: (shellId: string, payloadJson: string) => boolean
   hideNativeBrowserShell: (shellId: string) => boolean
@@ -282,7 +286,11 @@ export interface NativeBrowserShellBridge {
   openTabSearch: (shellId: string, allowCollapsedSidebarReveal: boolean) => boolean
   requestSidebarToggle: (shellId: string) => boolean
   transitionSpace: (sourceId: string, targetId: string, direction: -1 | 1) => boolean
+  setSpacePresented: (shellId: string, presented: boolean) => boolean
+  rehost: (shellId: string, handle: Buffer) => boolean
+  presentSpace: (sourceId: string, targetId: string, direction: -1 | 1) => boolean
   requestSplitMenu: (shellId: string) => boolean
+  focusAgentControls: (shellId: string, tabId: number) => boolean
   acknowledgeCommand: (shellId: string, result: NativeBrowserShellCommandResult) => boolean
   hide: (shellId: string) => boolean
   isOmniboxAvailable: () => boolean
@@ -689,6 +697,14 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
         return false
       }
     },
+    setSpacePresented: (shellId, presented) =>
+      moduleRef?.setNativeBrowserShellSpacePresented?.(shellId, presented) ?? false,
+    rehost: (shellId, handle) => moduleRef?.rehostNativeBrowserShell?.(shellId, handle) ?? false,
+    presentSpace: (sourceId, targetId, direction) =>
+      moduleRef?.presentNativeBrowserShellSpace?.(sourceId, targetId, direction) ?? false,
+    focusAgentControls: (shellId, tabId) => (
+      moduleRef?.focusNativeBrowserShellAgentControls?.(shellId, tabId) ?? false
+    ),
     requestSplitMenu: (shellId) => {
       try {
         return moduleRef?.requestNativeBrowserShellSplitMenu?.(shellId) ?? false

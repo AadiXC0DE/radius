@@ -3,16 +3,23 @@ import QuartzCore
 
 /// Native Clear/section actions keep a stable hit target while providing the
 /// same light/dark hover feedback as the surrounding Radius sidebar controls.
-class RadiusNativeSidebarActionButton: NSButton {
+class RadiusNativeSidebarActionButton: NSButton, RadiusNativeSidebarPointerTarget {
   enum Surface { case plain, raised, tile, toolbar, text, placeholder, accent }
   private var tracking: NSTrackingArea?
-  private var hovered = false
+  private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
   private var pressed = false
   private var keyboardFocused = false
   private var dark = false
   private var menuOpen = false
   private var surface: Surface = .plain
   var onFocusChanged: ((Bool) -> Void)?
+  var pointerHoverEnabled = true {
+    didSet {
+      guard pointerHoverEnabled != oldValue else { return }
+      hovered = false
+      updateTrackingAreas()
+    }
+  }
   var interactionReducedMotion = false { didSet { refreshPaint() } }
   var accentColor = NSColor(srgbRed: 10 / 255, green: 132 / 255, blue: 1, alpha: 1) {
     didSet { if surface == .accent { refreshPaint() } }
@@ -65,21 +72,28 @@ class RadiusNativeSidebarActionButton: NSButton {
     return accepted
   }
 
+  func reconcileSidebarPointerHover(at point: NSPoint?) {
+    let next = pointerHoverEnabled && RadiusNativeSidebarPointer.contains(point, in: self)
+    guard next != hovered else { return }
+    hovered = next
+    refreshPaint()
+  }
   override func updateTrackingAreas() {
     if let tracking { removeTrackingArea(tracking) }
     // Unclipped AppKit controls can inherit a visibleRect larger than their
     // own bounds. Never let a shadow/animation container enlarge hover input.
-    let visible = isHiddenOrHasHiddenAncestor ? .zero : bounds.intersection(visibleRect)
+    let visible = pointerHoverEnabled ? RadiusNativeSidebarPointer.hoverRect(for: self) : .zero
     let rect = visible.isEmpty ? .zero : visible
     let next = NSTrackingArea(rect: rect,
-      options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self, userInfo: nil)
+      options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
     addTrackingArea(next); tracking = next
     super.updateTrackingAreas()
-    hovered = window?.isKeyWindow == true &&
-      (window.map { rect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
+    // Sidebar controls accept pointer feedback before a click activates the
+    // window. Keep stationary-pointer reconciliation consistent with tracking.
+    hovered = window.map { rect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
     refreshPaint()
   }
-  override func mouseEntered(with event: NSEvent) { hovered = true; refreshPaint() }
+  override func mouseEntered(with event: NSEvent) { hovered = pointerHoverEnabled && !RadiusNativeSidebarPointer.hoverRect(for: self).isEmpty; refreshPaint() }
   override func mouseExited(with event: NSEvent) { hovered = false; refreshPaint() }
   override func mouseDown(with event: NSEvent) {
     pressed = true; refreshPaint()
@@ -198,7 +212,7 @@ class RadiusNativeSidebarActionButton: NSButton {
         let animation = CABasicAnimation(keyPath: "backgroundColor")
         animation.fromValue = previousBackground
         animation.toValue = background.cgColor
-        animation.duration = 0.075
+        animation.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
         animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(animation, forKey: "toolbar-hover")
       }

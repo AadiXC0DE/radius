@@ -232,7 +232,8 @@ final class RadiusNativeSpaceSidebarPresentationTests: XCTestCase {
     a.controller.debugSetReducedMotion(false); b.controller.debugSetReducedMotion(false)
     XCTAssertTrue(b.controller.hideCollapsedSidebarOverlay())
     b.time.value += 0.02; b.clock.advance()
-    XCTAssertLessThan(b.controller.debugSidebarOpacity, 1)
+    XCTAssertEqual(b.controller.debugSidebarOpacity, 1)
+    XCTAssertLessThan(b.controller.debugSidebarFrameInRoot.minX, 0)
     XCTAssertTrue(b.controller.transitionSpace(from: a.controller, direction: 1))
     let frame = a.controller.debugSidebarFrameInRoot
     b.time.value += 0.1; b.clock.advance()

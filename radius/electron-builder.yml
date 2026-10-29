@@ -52,7 +52,25 @@ files:
   - '!internal-pages.vite.config.{js,ts,mjs,cjs}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.test.json}'
+  # Dependency source maps add ~13 MiB to the unpacked agent runtimes. Keep
+  # runtime JS/WASM and our own build maps, but omit dependency debugging data.
+  - '!**/node_modules/**/*.{js,mjs,cjs,ts}.map'
+  # The preview uses ONNX's Node entry and standard WASM provider. Shipping the
+  # other browser/GPU builds would exceed the existing unpacked-size budget.
+  - '!node_modules/onnxruntime-web/dist/!(ort.node.min.js|ort.node.min.mjs|ort-wasm-simd-threaded.mjs|ort-wasm-simd-threaded.wasm)'
+  - '!node_modules/onnxruntime-web/lib/**'
+  - '!node_modules/onnxruntime-web/types/**'
+  # Native CPU provider (Apple Silicon). The x64 Mac worker uses WASM because
+  # ORT 1.30 has no darwin/x64 binary. afterPack prunes the other architectures.
+  - '!node_modules/onnxruntime-node/bin/napi-v6/{win32,linux}/**'
+  # Byte-identical duplicate; the N-API binding links libonnxruntime.1.dylib.
+  - '!node_modules/onnxruntime-node/bin/napi-v6/darwin/*/libonnxruntime.1.30.0.dylib'
+  - '!node_modules/onnxruntime-node/{lib,script}/**'
 extraResources:
+  - from: resources/rampart
+    to: rampart
+    filter:
+      - '**/*'
   - from: resources/licenses
     to: licenses
     filter:
@@ -113,6 +131,9 @@ extraResources:
   - from: resources/agent-binaries.yaml
     to: agent-runtimes/manifest.yaml
 asarUnpack:
+  - 'node_modules/onnxruntime-node/**'
+  - 'node_modules/onnxruntime-web/**'
+  - 'node_modules/onnxruntime-common/**'
   - 'node_modules/@sentry-internal/node-cpu-profiler/**'
   - 'node_modules/@cursor/sdk/**'
   - 'node_modules/@cursor/sdk-*/**'

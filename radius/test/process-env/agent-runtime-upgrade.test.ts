@@ -83,7 +83,7 @@ ${'// pinned executable fixture\n'.repeat(50)}`)
   writeFileSync(manifestPath, JSON.stringify({
     schemaVersion: 1,
     agents: { codex: {
-      version: '0.159.2',
+      version: '0.164.0',
       platforms: { 'linux-x64': { chmod: ['package/bin/codex'], download: {
         url: 'https://registry.npmjs.org/@fixture/codex/-/codex.tgz',
         integrity: sri(archive),

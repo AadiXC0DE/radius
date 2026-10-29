@@ -226,16 +226,16 @@ public enum RadiusNativeFaviconFallbackResolver {
     containerSize: Double,
     appearance: RadiusNativeTabAppearance = .radiusDefaults
   ) -> RadiusNativeFaviconFallbackStyle {
-    let foreground = active
-      ? appearance.activeText(dark: dark)
-      : appearance.inactiveText(dark: dark)
+    // Selection belongs to the row. Keep the translucent placeholder identical
+    // across hover/selection so its chip cannot change before the rim arrives.
+    let foreground = appearance.inactiveText(dark: dark)
     return RadiusNativeFaviconFallbackStyle(
       containerSize: containerSize,
       cornerRadius: 4,
       dotDiameter: 9.6,
       backgroundColor: dark
-        ? .white.withAlpha(active ? 0.10 : 0.08)
-        : .black.withAlpha(active ? 0.08 : 0.06),
+        ? .white.withAlpha(0.08)
+        : .black.withAlpha(0.06),
       dotColor: foreground.withAlpha(foreground.alpha * 0.30)
     )
   }
@@ -341,6 +341,20 @@ public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
   /// Default for short interaction animations; keep in sync with AGENTS.md.
   public static let interactionDurationMilliseconds: Double = 80
 
+  // The requested create-Space page entrance traverses nearly a full sidebar
+  // after elastic overdrag. Give that navigation a readable deceleration tail;
+  // short feedback and ordinary Space swipes still use 80 ms.
+  static let spaceCreationDurationMilliseconds: Double = 240
+
+  // Arc hover-reference capture: ~1.5% overshoot, settled within 200–225 ms.
+  // This requested drawer reveal is the exception to short interaction timing.
+  static let sidebarRevealDurationMilliseconds: Double = 220
+  // Requested softer full-drawer dismissal: give the easing tail time to settle.
+  // This is motion duration, not an input delay or hover debounce.
+  static let sidebarDismissDurationMilliseconds: Double = 160
+  static let sidebarSpringResponse: Double = 0.16
+  static let sidebarSpringDampingRatio: Double = 0.80
+
   public let rowDurationMilliseconds: Double
   public let fastDurationMilliseconds: Double
   public let collapseDurationMilliseconds: Double
@@ -357,7 +371,7 @@ public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
     fastDurationMilliseconds: interactionDurationMilliseconds,
     collapseDurationMilliseconds: 220,
     dragProjectionDurationMilliseconds: 150,
-    dragLandingDurationMilliseconds: 180,
+    dragLandingDurationMilliseconds: interactionDurationMilliseconds,
     springResponse: 0.30,
     springDampingRatio: 0.82,
     dragLiftScale: 1.015,

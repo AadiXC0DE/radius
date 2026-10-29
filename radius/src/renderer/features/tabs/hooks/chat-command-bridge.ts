@@ -65,10 +65,8 @@ import {
   enqueuePageChatMessage,
   type QueuedConversationMessage,
 } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
-import {
-  chatSteerBlockReason,
-  nativeSteerImageAttachments,
-} from '@renderer/features/chat/host/chat-steer-policy'
+import { chatSteerBlockReason } from '@renderer/features/chat/host/chat-steer-policy'
+import { chatSteerAttachments, chatSteerFileAttachments } from '@shared/chat/steer-attachments'
 import { browserShellRadiusTurnStore } from '@renderer/features/chat/host/browser-shell-radius-turn-store'
 import {
   hydrateBrowserShellChatTurnJournal,
@@ -916,7 +914,13 @@ export function installChatCommandBridge(
     const radiusTurnSnapshot = context
       ? browserShellRadiusTurnStore.getSnapshot(context.identity.scopeId, context.identity.sessionId)
       : null
-    const isStreaming = sessionState?.isStreaming ?? radiusTurnSnapshot?.isStreaming ?? storedFaviconStatus === 'streaming'
+    // Git/queue/route refreshes have no explicit session state. Consult the
+    // live session too: the turn store stays idle until turn-start returns.
+    const sessionIsStreaming = sessionState?.isStreaming ?? (context
+      ? BrowserShellStreamingSessionService.isStreaming(context.identity.scopeId, context.identity.sessionId)
+      : false)
+    const isStreaming = sessionIsStreaming || radiusTurnSnapshot?.isStreaming === true
+      || (!context && storedFaviconStatus === 'streaming')
     const faviconStatus = syncConversationFaviconStatus(chatId, isStreaming, storedFaviconStatus)
     const endMessage =
       radiusTurnSnapshot?.end && !radiusTurnSnapshot.end.ok
@@ -991,6 +995,8 @@ export function installChatCommandBridge(
                       .map((entry) => ({
                         id: entry.id,
                         text: entry.text,
+                        steerBlockedReason: chatSteerBlockReason(entry.prepared.body) ?? undefined,
+                        steerError: entry.steerError,
                         inputText: entry.inputText,
                         html: entry.html,
                         imageAttachments: queuedEditImageAttachments(entry),
@@ -1629,9 +1635,9 @@ export function installChatCommandBridge(
         fallbackQueuedMessage.conversationId,
       )
     }
-    const restoreFallbackQueuedMessage = (): void => {
+    const restoreFallbackQueuedMessage = (reason?: string): void => {
       if (!fallbackQueuedMessage) return
-      browserShellQueuedMessagesStore.requeueFront(fallbackQueuedMessage)
+      browserShellQueuedMessagesStore.requeueFront({ ...fallbackQueuedMessage, ...(reason ? { steerError: reason } : {}) })
       settleQueueSteerReservation()
     }
     // The bridge receives each chat:command twice (internalPages.onMessage +
@@ -1679,21 +1685,27 @@ export function installChatCommandBridge(
         reason,
       })
       if (fallbackQueuedMessage) {
-        restoreFallbackQueuedMessage()
-        return { handled: true }
+        restoreFallbackQueuedMessage(reason)
+      } else {
+        enqueuePageChatMessage(session.context, {
+          clientMessageId: command.clientMessageId,
+          text: trimmed,
+          steerError: reason,
+          displayText: trimmed,
+          inputText: trimmed,
+          htmlContent: command.htmlContent,
+          mentionContexts: command.mentionContexts,
+          imageAttachments: command.imageAttachments,
+          quoteAttachments: command.quoteAttachments,
+          tabAttachments: command.tabAttachments,
+          ...(command.runtime ? { runtime: session.context.runtime } : {}),
+        })
       }
-      enqueuePageChatMessage(session.context, {
-        clientMessageId: command.clientMessageId,
-        text: trimmed,
-        displayText: trimmed,
-        inputText: trimmed,
-        htmlContent: command.htmlContent,
-        mentionContexts: command.mentionContexts,
-        imageAttachments: command.imageAttachments,
-        quoteAttachments: command.quoteAttachments,
-        tabAttachments: command.tabAttachments,
-        ...(command.runtime ? { runtime: session.context.runtime } : {}),
-      })
+      if (command.clientMessageId) {
+        fanOutInternalPageMessage(wc, 'chat:command-result', {
+          clientMessageId: command.clientMessageId, ok: false, queued: true, error: reason,
+        } satisfies ChatPageCommandResult)
+      }
       return { handled: true }
     }
     const blockReason = chatSteerBlockReason({
@@ -1715,11 +1727,14 @@ export function installChatCommandBridge(
       .map(toSteerImage)
       .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
     const imageAttachmentMetadata = stripTransientAttachmentData(command.imageAttachments ?? [])
+    const attachments = chatSteerFileAttachments({ imageAttachments: command.imageAttachments })
     void window.browserShell.chatTurnSteer({
       turnId: activeTurnId,
       requestId: activeRequestId,
       message: trimmed,
+      clientMessageId: command.clientMessageId,
       ...(images.length ? { images } : {}),
+      ...(attachments.length ? { attachments } : {}),
     }).then((response) => {
       if (!response?.ok) {
         // The service reported the steer as not delivered (turn.steer
@@ -2215,15 +2230,19 @@ export function installChatCommandBridge(
       session.identity.conversation.id,
       queued.id,
     )
+    // A restored queue entry is an explicit retry. Keep ordinary command IDs
+    // deduped after fallback so duplicate bridge events cannot enqueue twice.
+    const clientMessageId = `queue-steer-${queued.id}`
+    handledClientMessageIds.delete(clientMessageId)
     try {
       return handleSteerCommand({
         type: 'steer',
         chatId: command.chatId,
-        clientMessageId: `queue-steer-${queued.id}-${Date.now()}`,
+        clientMessageId,
         ...(queued.prepared.runtime ? { runtime: queued.prepared.runtime } : {}),
         text: queued.prepared.text,
         ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
-        imageAttachments: nativeSteerImageAttachments(queued.prepared.body),
+        imageAttachments: chatSteerAttachments(queued.prepared.body),
         quoteAttachments: queued.quoteAttachments,
       }, queued)
     } catch (error) {

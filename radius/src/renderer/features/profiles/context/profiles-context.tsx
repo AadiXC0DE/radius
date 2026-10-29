@@ -9,6 +9,7 @@ type ProfilesContextValue = {
   profiles: BrowserShellProfileRecord[]
   refreshProfiles: () => Promise<void>
   openProfileWindow: (profileId: string) => Promise<void>
+  switchProfile: (profileId: string) => Promise<void>
   createAndOpenProfile: (name?: string) => Promise<BrowserShellProfileRecord | null>
 }
 
@@ -28,6 +29,7 @@ export function ProfilesProvider({ children }: { children: React.ReactNode }) {
       profiles: [...snapshot.profiles],
       refreshProfiles: rendererProfilesStore.refreshProfiles,
       openProfileWindow: rendererProfilesStore.openProfileWindow,
+      switchProfile: rendererProfilesStore.switchProfile,
       createAndOpenProfile: rendererProfilesStore.createAndOpenProfile,
     }),
     [snapshot],

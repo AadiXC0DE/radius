@@ -140,6 +140,18 @@ function removeDirectoryChildren(root, relativeDirectory, shouldKeep, removed) {
 
 function prunePlatformBundles(unpackedPath, targetArch) {
   const removed = [];
+  removeDirectoryChildren(
+    unpackedPath,
+    "node_modules/onnxruntime-node/bin/napi-v6",
+    (name) => name === "darwin",
+    removed,
+  );
+  removeDirectoryChildren(
+    unpackedPath,
+    "node_modules/onnxruntime-node/bin/napi-v6/darwin",
+    (name) => !targetArch || name === targetArch,
+    removed,
+  );
 
   const keepDarwinNodePty = (name) => {
     if (!name.startsWith("darwin-")) return false;

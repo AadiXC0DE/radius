@@ -682,16 +682,11 @@ import {
   type OpenUrlInTabRequest,
 } from '@shared/tabs/open-url-in-tab'
 import {
-  PAGE_POPUP_COMPLETED_EVENT,
-  PAGE_POPUP_COMPLETION_CLOSE_DELAY_MS,
   PAGE_POPUP_OPEN_TEST_BROWSER_WINDOW_CHANNEL,
   PAGE_POPUP_OPEN_WINDOW_CHANNEL,
-  isPagePopupCompletionUrl,
-  pagePopupCompletionTargetForUrl,
   pagePopupTitleForUrl,
   type BrowserShellOpenPagePopupWindowRequest,
   type BrowserShellOpenPagePopupWindowResponse,
-  type BrowserShellPagePopupCompletedEvent,
   type BrowserShellPagePopupWindowFeatures,
 } from '@shared/tabs/page-popup'
 import {
@@ -923,6 +918,9 @@ import {
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
+  CHAT_SUBAGENTS_GET_CHANNEL,
+  type BrowserShellChatSubagentsGetRequest,
+  type SubagentsResponse,
   CHAT_BACKGROUND_TASKS_GET_CHANNEL,
   CHAT_BACKGROUND_TASK_STOP_CHANNEL,
   CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
@@ -989,12 +987,14 @@ import {
 } from '@shared/chat/history-contracts'
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
+import { registerChatVisualizationHandlers } from '@main/lib/chat/chat-visualization-ipc'
 import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { createBrowserShellFilePreviewUrl } from '@main/lib/files/file-preview-stream'
 import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
 import { registerWebAuthnAccountSelectionForAllProfiles } from '@main/features/profiles/session/webauthn-accounts'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
+import { toggleRampartPreview } from '@main/features/rampart/preview-service'
 import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/browser-extensions/extensions'
 import {
   registerExtensionActionHandlers,
@@ -1093,6 +1093,7 @@ import {
 import { createBrowserShellWindowOpenHandler } from '@main/windows/browser-shell-window-open-policy'
 import { createBrowserWindow } from '@main/windows/create-browser-window'
 import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
+import { AppQuitLifecycle, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
 import {
   applyTrafficLightPositionForPagePopup,
   applyTrafficLightPositionForLayout,
@@ -1177,7 +1178,13 @@ import {
 import { closeBrowserImportSourceWindow } from '@main/features/profiles/import/browser-import-source-window'
 import { browserImportWindowRestore } from '@main/features/profiles/import/browser-import-window-restore'
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
-import { createProfileSpaces, readLastActiveSpace } from '@main/features/profiles/window-manager/profile-spaces'
+import { createProfileSpaces, readLastActiveSpace, waitForSpaceWindow } from '@main/features/profiles/window-manager/profile-spaces'
+import {
+  activeProfileSpaceWindow, attachProfileSpacePresentation, configureProfileSpacePresentation,
+  forgetProfileSpacePresentation, presentProfileSpace, profileSpaceHost, stableProfileWindowEnabled,
+  installProfileSurfaceCloseHandler, profileSpaceIsClosing,
+} from '@main/features/profiles/window-manager/profile-space-presentation'
+import { presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/features/native-shell/native-browser-shell'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { getProfileColorDefinition } from '@shared/profiles/palette'
 import type { BrowserShellSpace, CreateSpaceInput } from '@shared/profiles/spaces'
@@ -1185,6 +1192,7 @@ import { createProfileSpaceShortcutHandlers } from '@main/features/profiles/wind
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
 import {
+  cancelBrowserShellUpdateRestart,
   getBrowserShellDevUpdateButtonOverride,
   getBrowserShellUpdateState,
   onBrowserShellUpdateStateChanged,
@@ -1626,7 +1634,11 @@ function createSpaceRuntime(spaceId: string, source: BrowserWindow, prewarmSpace
   const saved = readTabSessionWindows(profileId).find(window => !assigned.has(window.id)
     && spaceRegistry.spaceForSession(profileId, window.id)?.id === spaceId)
   return createAndRegisterManagedWindow({
-    profileId, spaceId, prewarmSpace, show: false, bounds: source.getNormalBounds(),
+    profileId, spaceId, prewarmSpace, show: false, bounds: profileSpaceHost(source).getNormalBounds(),
+    beforeLoad: window => {
+      try { attachProfileSpacePresentation(source, window) }
+      catch (error) { window.destroy(); throw error }
+    },
     ...(saved ? {
       tabSessionWindowId: saved.id,
       browserTabSessionWindow: { version: 3, tabs: saved.tabs, groups: saved.groups,
@@ -1634,7 +1646,38 @@ function createSpaceRuntime(spaceId: string, source: BrowserWindow, prewarmSpace
     } : {}),
   })
 }
+configureProfileSpacePresentation({
+  present: (source, target) => {
+    refreshNativeProfileSpaces()
+    const spaces = spaceRegistry.list()
+    const from = spaces.findIndex(space => space.id === spaceForWindow(source)?.id)
+    const to = spaces.findIndex(space => space.id === spaceForWindow(target)?.id)
+    return presentNativeBrowserShellSpace(source.webContents, target.webContents, to < from ? -1 : 1)
+  },
+  focus: target => {
+    const tab = target.getBrowserTabs().find(tab => tab.active)
+    const handleId = (tab as (typeof tab & { webContentsHandleId?: number }))?.webContentsHandleId
+    if (typeof handleId !== 'number') return
+    try {
+      target.focusBrowserTabViewport(handleId, { preserveWindowActivation: true })
+    } catch (error) { console.warn('[spaces] Could not focus the selected Space', error) }
+  },
+}, {
+  cancelSwitches: window => profileSpaces.cancelPending(window.id),
+  ready: async window => {
+    await waitForSpaceWindow(window)
+    await waitForNativeBrowserShell(window.webContents)
+  },
+  selected: (window, persistSelection) => { profileSpaces.activate(window, { persistSelection }) },
+  rehost: window => {
+    if (!rehostNativeBrowserShell(window.webContents)) throw new Error('Could not reattach retained Space chrome.')
+  },
+  reportError: error => console.error('[spaces] Surface lifecycle failed', error),
+})
 const profileSpaces = createProfileSpaces({
+  ...(stableProfileWindowEnabled ? { present: async (source: BrowserWindow, target: BrowserWindow) => {
+    presentProfileSpace(source, target)
+  } } : {}),
   spaceId: window => spaceForWindow(window)?.id ?? null,
   hasSpace: id => Boolean(spaceRegistry.get(id)),
   ready: window => waitForNativeBrowserShell(window.webContents),
@@ -1646,27 +1689,12 @@ const profileSpaces = createProfileSpaces({
     transitionNativeBrowserShellSpace(source.webContents, target.webContents, to < from ? -1 : 1)
   },
   create: createSpaceRuntime,
-  prewarm: {
-    candidates: source => {
-      if (appQuitRequested || !source.isVisible() || getWindowContext(source).mode !== 'browser') return []
-      const current = spaceForWindow(source)
-      if (!current) return []
-      // Stay inside the current cookie/profile partition; do not boot every
-      // account's extensions and pages merely because its dot is visible.
-      const spaces = spaceRegistry.list().filter(space => space.profileId === current.profileId)
-      const index = spaces.findIndex(space => space.id === current.id)
-      return [...spaces.slice(index + 1), ...spaces.slice(0, index)].map(space => space.id)
-    },
+  collection: {
+    ids: () => spaceRegistry.list().map(space => space.id),
     create: (id, source) => createSpaceRuntime(id, source, true),
     claimed: window => { speculativeSpaceWindows.delete(window.id) },
     discard: window => { window.destroy() },
-    schedule: work => {
-      // One second of Space-navigation quiet is an idle grace period, not an
-      // input debounce or animation duration. Foreground switches cancel it.
-      const timer = setTimeout(work, 1_000)
-      timer.unref()
-      return () => clearTimeout(timer)
-    },
+    changed: () => publishNativeProfileSpaces(),
   },
   selected: spaceId => {
     const space = spaceRegistry.get(spaceId)
@@ -1676,6 +1704,7 @@ const profileSpaces = createProfileSpaces({
 })
 
 async function selectBrowserSpace(source: BrowserWindow, spaceId: string): Promise<OpenProfileWindowResult> {
+  if (profileSpaceIsClosing(source)) throw new Error('The browser surface is closing.')
   if (getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in browser windows.')
   const space = spaceRegistry.get(spaceId)
   const profile = space && profileRegistry.getProfile(space.profileId)
@@ -1695,6 +1724,7 @@ async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput
     createdSpaceDrafts.set(key, draft)
     refreshNativeProfileSpaces()
   }
+  await profileSpaces.prepareCollection(source)
   await selectBrowserSpace(source, draft.space.id)
   return draft.space
 }
@@ -1709,8 +1739,18 @@ let applicationMenuChatConversationIndex: SqliteChatConversationIndexStore | nul
 let refreshExtensionActionSessionListeners: RefreshExtensionActionSessionListeners = () => {}
 let refreshNewtabOverrideSessionListeners: () => void = () => {}
 let appQuitRequested = false
-let appQuitCleanupStarted = false
-let appQuitCleanupCompleted = false
+const appQuitLifecycle = new AppQuitLifecycle({
+  prepare: prepareAppQuit,
+  cleanup: runAppQuitCleanup,
+  requestQuit: () => app.quit(),
+  requested: () => { appQuitRequested = true },
+  cancelled: () => { appQuitRequested = false },
+  failed: (error, phase) => {
+    console.error(`[browser-shell] quit ${phase} failed`, error)
+    // Only final cleanup runs after all native unload decisions accepted.
+    if (phase === 'cleaning') app.exit(0)
+  },
+})
 let updateRestartWindowCloseGuarded = false
 let startupNativeNuxInProgress = false
 let startupNativeNuxCloseRequestedAsCompletion = false
@@ -1976,11 +2016,11 @@ function isBrowserTabShortcutTerminalFocused(windowId: number): boolean {
 
 function focusedBrowserShellWindowForShortcut(options: { targetWindow?: BrowserWindow }): BrowserWindow | null {
   if (options.targetWindow && !options.targetWindow.isDestroyed()) {
-    return options.targetWindow
+    return activeProfileSpaceWindow(options.targetWindow)
   }
   const focused = BrowserWindow.getFocusedWindow()
   if (focused && !focused.isDestroyed() && profileWindowManager.getWindowProfileId(focused.id)) {
-    return focused
+    return activeProfileSpaceWindow(focused)
   }
   return findHostBrowserShellWindow()
 }
@@ -2455,7 +2495,20 @@ async function loadIncognitoOptInExtensionsForPrivateProfile(
   }
 }
 
-let refreshNativeProfileSpaces = () => {}
+let publishNativeProfileSpaces = () => {}
+function refreshNativeProfileSpaces(): void {
+  publishNativeProfileSpaces()
+  if (appQuitRequested) return
+  const surfaces = new Set(BrowserWindow.getAllWindows().filter(window =>
+    !window.isDestroyed() && spaceForWindow(window) && getWindowContext(window).mode === 'browser')
+    .map(window => profileSpaces.activeWindowFor(window)))
+  for (const source of surfaces) {
+    if (profileSpaceIsClosing(source)) continue
+    void profileSpaces.prepareCollection(source).catch(error => {
+      console.error('[spaces] Could not prepare the complete Space collection', error)
+    })
+  }
+}
 function broadcastProfilesUpdated(): void {
   refreshNativeProfileSpaces()
   for (const window of BrowserWindow.getAllWindows()) {
@@ -3827,7 +3880,10 @@ function refreshApplicationMenu(): void {
       })
     },
     openProfileWindow: (profileId) => {
-      openProfileWindow(profileId)
+      const source = focusedBrowserShellWindowForShortcut({})
+      if (source && spaceForWindow(source)) {
+        void selectBrowserSpace(source, profileId).catch(error => console.error('[spaces] Profile switch failed', error))
+      } else openProfileWindow(profileId)
     },
     createSpace: () => {
       const focused = focusedBrowserShellWindowForShortcut({})
@@ -3943,12 +3999,28 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
     partition: profile?.partition,
     profileId,
     show: options.show,
+    beforeShow: options.prewarmSpace ? undefined : window => profileSpaces.prepareCollection(window),
     tabSessionWindowId: options.tabSessionWindowId,
     beforeLoad: (createdWindow) => {
       installBrowserShellWindowOpenRouting(createdWindow, profileId)
+      installProfileSurfaceCloseHandler(createdWindow,
+        () => !appQuitRequested && !updateRestartWindowCloseGuarded,
+        error => console.error('[spaces] Close failed', error))
+      observeWindowQuitCancellation(createdWindow, () => {
+        const cancelledQuit = appQuitLifecycle.cancel()
+        if (!cancelledQuit && !updateRestartWindowCloseGuarded) return
+        if (updateRestartWindowCloseGuarded) cancelBrowserShellUpdateRestart()
+        // Native app quit may have already closed the physical host before a
+        // retained profile vetoes. Its leases/chrome have returned home.
+        const host = profileSpaceHost(createdWindow)
+        if (host.isDestroyed()) return
+        profileSpaces.activate(createdWindow)
+        if (!host.isVisible()) showWindowRespectingActivationMode(host)
+      })
       options.beforeLoad?.(createdWindow)
     },
     onClosed: (windowId, details) => {
+      const presentation = forgetProfileSpacePresentation(windowId)
       const closedProfileId = profileWindowManager.getWindowProfileId(windowId) ?? profileId
       const speculative = speculativeSpaceWindows.delete(windowId)
       if (!speculative && !appQuitRequested && !updateRestartWindowCloseGuarded && details.tabSessionWindowId) {
@@ -3964,7 +4036,8 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
       spaceIdsByWindow.delete(windowId)
       spaceCreationRequests.delete(windowId)
       for (const key of createdSpaceDrafts.keys()) if (key.startsWith(`${windowId}:`)) createdSpaceDrafts.delete(key)
-      profileSpaces.forget(windowId)
+      profileSpaces.forget(windowId, { activeWindow: presentation?.active, dissolve: presentation?.hostClosed,
+        persistSelection: !presentation?.closing })
       refreshApplicationMenu()
     },
   })
@@ -4023,10 +4096,18 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
     currentUrl: window.webContents.getURL(),
   })
   window.on('focus', () => {
+    if (stableProfileWindowEnabled) {
+      profileSpaces.schedulePrewarm(activeProfileSpaceWindow(window))
+      return
+    }
     for (const sibling of profileSpaces.activate(window)) sibling.hide()
     profileSpaces.schedulePrewarm(window)
   })
-  if (options.show !== false) window.once('ready-to-show', () => profileSpaces.schedulePrewarm(window))
+  if (!options.prewarmSpace) {
+    void profileSpaces.prepareCollection(window).catch(error => {
+      console.error('[spaces] Could not initialize the complete Space collection', error)
+    })
+  }
   return window
 }
 
@@ -4806,192 +4887,6 @@ function openWorkOSAuthPagePopup(
   })
 }
 
-function installPagePopupCompletionMonitor({
-  completionTarget,
-  popupWindow,
-  sourceTabId,
-  sourceWindowId,
-  targetWebContentsId,
-}: {
-  completionTarget: string | null
-  popupWindow: BrowserWindow
-  sourceTabId?: number
-  sourceWindowId: number | null
-  targetWebContentsId: number
-}): void {
-  if (!completionTarget) return
-  const targetWebContents = webContentsModule.fromId(targetWebContentsId)
-  if (!targetWebContents || targetWebContents.isDestroyed()) return
-
-  const targetEvents: Pick<NodeJS.EventEmitter, 'on' | 'once' | 'removeListener'> =
-    targetWebContents
-  const popupEvents = popupWindow as BrowserWindow & Pick<
-    NodeJS.EventEmitter,
-    'on' | 'removeListener'
-  >
-  const nativePopupWindow = popupWindow as BrowserWindowWithNativeTabs
-  const getLiveTargetWebContents = () => webContentsModule.fromId(targetWebContentsId)
-  let completed = false
-  let closeTimer: ReturnType<typeof setTimeout> | null = null
-  let completionPollTimer: ReturnType<typeof setInterval> | null = null
-
-  const removeNavigationListeners = () => {
-    targetEvents.removeListener('did-finish-load', handleDidFinishLoad)
-    targetEvents.removeListener('did-stop-loading', handleDidStopLoading)
-    targetEvents.removeListener('did-navigate', handleDidNavigate)
-    targetEvents.removeListener('did-navigate-in-page', handleDidNavigateInPage)
-    targetEvents.removeListener('did-fail-load', handleDidFailLoad)
-    popupEvents.removeListener('browser-tab-loading-changed', handleNativeTabLoadingChanged)
-    popupEvents.removeListener('browser-tab-navigated', handleNativeTabNavigated)
-    popupEvents.removeListener('browser-tab-updated', handleNativeTabUpdated)
-    popupEvents.removeListener('browser-tabs-changed', handleNativeTabsChanged)
-  }
-
-  const cleanup = () => {
-    removeNavigationListeners()
-    if (closeTimer !== null) {
-      clearTimeout(closeTimer)
-      closeTimer = null
-    }
-    if (completionPollTimer !== null) {
-      clearInterval(completionPollTimer)
-      completionPollTimer = null
-    }
-  }
-
-  const complete = (completionUrl: string, reason: string) => {
-    if (completed || !isPagePopupCompletionUrl(completionUrl, completionTarget)) return
-    completed = true
-    removeNavigationListeners()
-    if (completionPollTimer !== null) {
-      clearInterval(completionPollTimer)
-      completionPollTimer = null
-    }
-
-    const payload: BrowserShellPagePopupCompletedEvent = {
-      completionTarget,
-      popupWindowId: popupWindow.id,
-      ...(typeof sourceTabId === 'number' ? { sourceTabId } : {}),
-      url: completionUrl,
-    }
-    const sourceWindow = sourceWindowId === null ? null : BrowserWindow.fromId(sourceWindowId)
-    if (sourceWindow && !sourceWindow.isDestroyed()) {
-      sourceWindow.webContents.send(PAGE_POPUP_COMPLETED_EVENT, payload)
-    }
-    startupDebug('page-popup:completion-detected', {
-      completionTarget,
-      popupWindowId: popupWindow.id,
-      reason,
-      sourceTabId,
-      sourceWindowId,
-      targetWebContentsId,
-      url: completionUrl,
-    })
-
-    closeTimer = setTimeout(() => {
-      focusPagePopupSourceWindow(sourceWindowId)
-      const liveTargetWebContents = getLiveTargetWebContents()
-      if (liveTargetWebContents && !liveTargetWebContents.isDestroyed()) {
-        liveTargetWebContents.close({ waitForBeforeUnload: false })
-      }
-      if (!popupWindow.isDestroyed()) {
-        popupWindow.destroy()
-      }
-      cleanup()
-    }, PAGE_POPUP_COMPLETION_CLOSE_DELAY_MS)
-  }
-
-  const completeFromCurrentUrl = (reason: string) => {
-    const liveTargetWebContents = getLiveTargetWebContents()
-    if (!liveTargetWebContents || liveTargetWebContents.isDestroyed()) return
-    complete(liveTargetWebContents.getURL(), reason)
-  }
-
-  const completeFromNativeTabState = (
-    reason: string,
-    rawTab?: BrowserWindowNativeTabSnapshot,
-  ) => {
-    const nativeTabs = nativePopupWindow.getBrowserTabs?.() ?? []
-    const tab = [
-      ...(rawTab ? [rawTab] : []),
-      ...nativeTabs,
-    ].find((candidate) => nativeTabHandleId(candidate) === targetWebContentsId) ??
-      rawTab ??
-      nativeTabs[0]
-    complete(tab?.url ?? getLiveTargetWebContents()?.getURL() ?? '', reason)
-  }
-
-  function handleDidFinishLoad() {
-    completeFromCurrentUrl('did-finish-load')
-  }
-
-  function handleDidStopLoading() {
-    completeFromCurrentUrl('did-stop-loading')
-  }
-
-  function handleDidNavigate(...args: unknown[]) {
-    const rawUrl = typeof args[1] === 'string' ? args[1] : targetWebContents.getURL()
-    complete(rawUrl, 'did-navigate')
-  }
-
-  function handleDidNavigateInPage(...args: unknown[]) {
-    const rawUrl = typeof args[1] === 'string' ? args[1] : ''
-    const isMainFrame = typeof args[2] === 'boolean' ? args[2] : true
-    if (isMainFrame) complete(rawUrl, 'did-navigate-in-page')
-  }
-
-  function handleDidFailLoad(...args: unknown[]) {
-    const rawUrl = typeof args[3] === 'string' ? args[3] : targetWebContents.getURL()
-    const isMainFrame = typeof args[4] === 'boolean' ? args[4] : true
-    if (isMainFrame) complete(rawUrl, 'did-fail-load')
-  }
-
-  function nativeTabFromArgs(args: unknown[]): BrowserWindowNativeTabSnapshot | undefined {
-    return args.find((value): value is BrowserWindowNativeTabSnapshot =>
-      Boolean(value) && typeof value === 'object' && (
-        'id' in value ||
-        'url' in value ||
-        'webContentsHandleId' in value
-      ))
-  }
-
-  function handleNativeTabLoadingChanged(...args: unknown[]) {
-    completeFromNativeTabState('browser-tab-loading-changed', nativeTabFromArgs(args))
-  }
-
-  function handleNativeTabNavigated(...args: unknown[]) {
-    completeFromNativeTabState('browser-tab-navigated', nativeTabFromArgs(args))
-  }
-
-  function handleNativeTabUpdated(...args: unknown[]) {
-    completeFromNativeTabState('browser-tab-updated', nativeTabFromArgs(args))
-  }
-
-  function handleNativeTabsChanged() {
-    completeFromNativeTabState('browser-tabs-changed')
-  }
-
-  targetEvents.on('did-finish-load', handleDidFinishLoad)
-  targetEvents.on('did-stop-loading', handleDidStopLoading)
-  targetEvents.on('did-navigate', handleDidNavigate)
-  targetEvents.on('did-navigate-in-page', handleDidNavigateInPage)
-  targetEvents.on('did-fail-load', handleDidFailLoad)
-  popupEvents.on('browser-tab-loading-changed', handleNativeTabLoadingChanged)
-  popupEvents.on('browser-tab-navigated', handleNativeTabNavigated)
-  popupEvents.on('browser-tab-updated', handleNativeTabUpdated)
-  popupEvents.on('browser-tabs-changed', handleNativeTabsChanged)
-  targetEvents.once('destroyed', cleanup)
-  popupWindow.once('closed', cleanup)
-  completeFromNativeTabState('monitor-installed-native-tab')
-  completeFromCurrentUrl('monitor-installed')
-  if (!completed) {
-    completionPollTimer = setInterval(() => {
-      completeFromNativeTabState('native-tab-poll')
-      completeFromCurrentUrl('webcontents-poll')
-    }, 100)
-  }
-}
-
 function installPagePopupTitleMonitor({
   fallbackTitle,
   popupWindow,
@@ -5107,7 +5002,6 @@ function openPagePopupWindow(
     : null
   const browserWindowPresentation = request.presentation === 'browser-window'
   const popupTitle = pagePopupTitleForUrl(url)
-  const completionTarget = pagePopupCompletionTargetForUrl(url)
   const popupBounds = getPagePopupWindowBounds(sourceWindow, request.windowFeatures)
   const pendingAdoption = {
     transferToken: `${browserWindowPresentation ? 'new-window' : 'page-popup'}:${webContentsId}:${Date.now()}`,
@@ -5126,13 +5020,6 @@ function openPagePopupWindow(
   const installPagePopupMonitors = (createdWindow: BrowserWindow) => {
     if (browserWindowPresentation || pagePopupMonitorsInstalled) return
     pagePopupMonitorsInstalled = true
-    installPagePopupCompletionMonitor({
-      completionTarget,
-      popupWindow: createdWindow,
-      sourceTabId: normalizedSourceTabId,
-      sourceWindowId,
-      targetWebContentsId: webContentsId,
-    })
     installPagePopupTitleMonitor({
       fallbackTitle: popupTitle,
       popupWindow: createdWindow,
@@ -5147,7 +5034,6 @@ function openPagePopupWindow(
     beforeLoad: (createdWindow) => {
       if (!browserWindowPresentation) {
         pwaWindowContexts.set(createdWindow.id, {
-          completionTarget: completionTarget ?? undefined,
           mode: 'page-popup',
           openerTabId: normalizedSourceTabId,
           openerWindowId: sourceWindowId ?? undefined,
@@ -5486,6 +5372,7 @@ async function restoreInitialBrowserWindows(
 
 async function flushTabSessionForWindow(window: BrowserWindow): Promise<boolean> {
   if (window.isDestroyed() || window.webContents.isDestroyed()) return false
+  const contents = window.webContents
   const requestId = `update-restart-${window.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
   return new Promise((resolve) => {
@@ -5498,7 +5385,7 @@ async function flushTabSessionForWindow(window: BrowserWindow): Promise<boolean>
       resolve(ok)
     }
     const onFlushComplete = (event: IpcMainEvent, payload: unknown): void => {
-      if (event.sender !== window.webContents) return
+      if (event.sender !== contents) return
       if (!payload || typeof payload !== 'object') return
       const record = payload as { requestId?: unknown; ok?: unknown }
       if (record.requestId !== requestId) return
@@ -5507,7 +5394,7 @@ async function flushTabSessionForWindow(window: BrowserWindow): Promise<boolean>
     const timeout = setTimeout(() => finish(false), 1_000)
     ipcMain.on(TAB_SESSION_FLUSH_COMPLETE_CHANNEL, onFlushComplete)
     try {
-      window.webContents.send(TAB_SESSION_FLUSH_REQUEST_EVENT, requestId)
+      contents.send(TAB_SESSION_FLUSH_REQUEST_EVENT, requestId)
     } catch {
       finish(false)
     }
@@ -5638,8 +5525,8 @@ async function importFromAnotherBrowser(options: {
 }
 
 async function createProfileFromPrompt(name: string, sourceWindowId?: number): Promise<string> {
-  const source = Number.isSafeInteger(sourceWindowId)
-    ? BrowserWindow.fromId(sourceWindowId!) : focusedBrowserShellWindowForShortcut({})
+  const source = typeof sourceWindowId === 'number' && Number.isSafeInteger(sourceWindowId)
+    ? BrowserWindow.fromId(sourceWindowId) : focusedBrowserShellWindowForShortcut({})
   const profile = createProfile({
     name,
   })
@@ -5650,6 +5537,7 @@ async function createProfileFromPrompt(name: string, sourceWindowId?: number): P
   const sourceProfile = activeSource && !activeSource.isDestroyed()
     ? profileWindowManager.getWindowProfileId(activeSource.id) : null
   if (activeSource && sourceProfile && profileRegistry.getProfile(sourceProfile)) {
+    await profileSpaces.prepareCollection(activeSource)
     await profileSpaces.switchTo(activeSource, profile.id)
   } else openProfileWindow(profile.id)
   refreshApplicationMenu()
@@ -6153,13 +6041,15 @@ function registerExtensionInstallHandlers(): void {
 
 function registerWindowControlHandlers(): void {
   ipcMain.handle(WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL, (event) => {
-    return BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    return owner ? profileSpaceHost(owner).isFullScreen() : false
   })
 
   ipcMain.handle(WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL, (event, visible) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window) return false
-    setTrafficLightVisibility(window, visible !== false)
+    if (activeProfileSpaceWindow(window) !== window) return false
+    setTrafficLightVisibility(profileSpaceHost(window), visible !== false)
     return true
   })
 
@@ -6548,7 +6438,15 @@ app.whenReady().then(async () => {
   registerNavigationHistoryMenuHandlers()
   registerSiteMenuHandlers()
   registerSidebarOverlayHandlers()
-  refreshNativeProfileSpaces = registerNativeBrowserShellHandlers({
+  publishNativeProfileSpaces = registerNativeBrowserShellHandlers({
+    pageReadinessChanged: (window, ready) => {
+      if (!ready) profileSpaces.invalidatePage(window)
+      else if (!appQuitRequested && !profileSpaceIsClosing(window)) {
+        void profileSpaces.prepareCollection(window).catch(error => {
+          console.error('[spaces] Could not prepare reattached Space pages', error)
+        })
+      }
+    },
     updates: {
       getState: getBrowserShellUpdateState,
       subscribe: onBrowserShellUpdateStateChanged,
@@ -6558,7 +6456,11 @@ app.whenReady().then(async () => {
     createSpace: async (source, input, draftId) => { await createBrowserSpace(source, input, draftId) },
     spacesForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
-      return spaceRegistry.project(window ? spaceForWindow(window)?.id ?? null : null)
+      const activeId = window ? spaceForWindow(window)?.id ?? null : null
+      const published = window ? profileSpaces.publishedSpaceIds(window) : new Set<string>()
+      // Hidden shells need their own identity while constructing native pages.
+      // Every other exposed dot must belong to the prepared collection.
+      return spaceRegistry.project(activeId).filter(space => space.id === activeId || published.has(space.id))
     },
     spaceCreationForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
@@ -6575,6 +6477,7 @@ app.whenReady().then(async () => {
   })
   registerBookmarkHandlers()
   const chatDatabase = openAgentChatDatabase()
+  registerChatVisualizationHandlers(chatDatabase)
   const chatConversationIndex = new SqliteChatConversationIndexStore(chatDatabase)
   applicationMenuChatConversationIndex = chatConversationIndex
   // Chat history saves fire frequently during an active turn, and each one
@@ -6613,7 +6516,7 @@ app.whenReady().then(async () => {
   // recent-workspaces output but originate outside the recent-workspaces store.
   setWorktreeMetadataChangeListener(broadcastRecentWorkspacesChanged)
   registerTerminalHandlers()
-  registerBrowserHarnessFeature()
+  registerBrowserHarnessFeature((request) => chatTurnService.cancelTurn(request))
   startupDebug('main:feature-ipc-registered')
   installContentFetchIpcBridge()
   installPDFJSBackend()
@@ -6893,6 +6796,41 @@ app.whenReady().then(async () => {
     },
   )
   ipcMain.handle(
+    CHAT_SUBAGENTS_GET_CHANNEL,
+    async (_event, request: BrowserShellChatSubagentsGetRequest): Promise<SubagentsResponse> => {
+      if (typeof request?.conversationId !== 'string' || !request.conversationId.trim()
+        || (request.threadId !== undefined && typeof request.threadId !== 'string')) {
+        return { ok: false, agents: [], error: 'Missing conversation or invalid subagent id.' }
+      }
+      try {
+        const { SubagentStore } = await import('./lib/chat/subagent-store.ts')
+        return await new SubagentStore().readWithFallback(request.conversationId, request.threadId, async (threadId) => {
+          if (threadId.startsWith('claude:')) {
+            const { getClaudeCodeSessionStore } = await import('./lib/claude-code/session-map.ts')
+            const parentId = getClaudeCodeSessionStore().getClaudeSessionId(request.conversationId)
+            if (!parentId) return undefined
+            const { readExistingClaudeSubagent } = await import('./lib/claude-code/subagent-history.ts')
+            return readExistingClaudeSubagent(parentId, threadId)
+          }
+          const { getCodexBridgeThreadStore } = await import('./lib/codex/thread-map.ts')
+          const parentId = getCodexBridgeThreadStore().getCodexThreadId(request.conversationId)
+          if (!parentId) return undefined
+          const { CodexAppServerClient } = await import('./lib/codex/app-server-client.ts')
+          const { readExistingSubagent } = await import('./lib/codex/subagent-tracker.ts')
+          const client = new CodexAppServerClient()
+          // Initialization/read promises report failures through the IPC response.
+          client.on('error', () => {})
+          try {
+            await client.initialize()
+            return await readExistingSubagent(client, parentId, threadId)
+          } finally { client.close() }
+        })
+      } catch (error) {
+        return { ok: false, agents: [], error: error instanceof Error ? error.message : 'Could not load subagents.' }
+      }
+    },
+  )
+  ipcMain.handle(
     CHAT_BACKGROUND_TASKS_GET_CHANNEL,
     async (_event, request: BrowserShellChatBackgroundTasksGetRequest): Promise<BrowserShellChatBackgroundTasksGetResponse> => {
       try {
@@ -7075,6 +7013,13 @@ app.whenReady().then(async () => {
   registerTooltipHandlers()
   registerBrowserShortcuts({
     mainHandlers: {
+      'dev-tools.toggle-rampart-preview': (options) => {
+        const window = focusedBrowserShellWindowForShortcut(options)
+        if (!window || isBrowserTabShortcutTerminalFocused(window.id)) return
+        const active = nativeActiveTabForClose(nativeTabsForCloseShortcut(window as BrowserWindowWithNativeTabs))
+        const contents = active ? webContentsModule.fromId(nativeTabHandleId(active)) : undefined
+        if (contents && !contents.isDestroyed()) void toggleRampartPreview(contents)
+      },
       ...createProfileSpaceShortcutHandlers({
         resolveWindow: options => options.targetWindow
           ?? (options.source === 'menu' ? focusedBrowserShellWindowForShortcut(options) : null),
@@ -7237,7 +7182,7 @@ app.on('window-all-closed', () => {
   app.quit()
 })
 
-async function runAppQuitCleanup(): Promise<void> {
+async function prepareAppQuit(): Promise<void> {
   // Drain the existing native-session acknowledgement before any teardown can
   // destroy the renderer or cancel its debounced final tab/layout save.
   await flushBrowserSessionsBeforeQuit(BrowserWindow.getAllWindows(), {
@@ -7257,6 +7202,11 @@ async function runAppQuitCleanup(): Promise<void> {
   // Renderer localStorage commits are batched for seconds; a quit that later
   // falls through to app.exit() would drop them. Flush first, synchronously.
   flushSessionsStorage(liveWindowSessions())
+}
+
+async function runAppQuitCleanup(): Promise<void> {
+  browserShellTerminalService.stopAll()
+  shutdownProjectSettingsWatchers()
   const cleanup = Promise.allSettled([
     Promise.resolve().then(() => stopRadiusAutomationServer()),
     browserShellWorktreeSetupService.stopAll(),
@@ -7294,29 +7244,11 @@ async function runAppQuitCleanup(): Promise<void> {
 app.on('before-quit', (event) => {
   startupDebug('main:before-quit', {
     appQuitRequestedBeforeEvent: appQuitRequested,
-    appQuitCleanupCompleted,
-    appQuitCleanupStarted,
+    quitPhase: appQuitLifecycle.phase,
     defaultPrevented: event.defaultPrevented,
     windows: startupWindowLifecycleSnapshot(),
   })
-  appQuitRequested = true
-  browserShellTerminalService.stopAll()
-  shutdownProjectSettingsWatchers()
-
-  if (appQuitCleanupCompleted) return
-  event.preventDefault()
-  if (appQuitCleanupStarted) return
-  appQuitCleanupStarted = true
-
-  void runAppQuitCleanup()
-    .then(() => {
-      appQuitCleanupCompleted = true
-      app.quit()
-    })
-    .catch((error) => {
-      console.error('[browser-shell] quit cleanup timed out; forcing exit', error)
-      app.exit(0)
-    })
+  appQuitLifecycle.beforeQuit(event)
 })
 
 app.on('will-quit', (event) => {
@@ -7325,6 +7257,7 @@ app.on('will-quit', (event) => {
     defaultPrevented: event.defaultPrevented,
     windows: startupWindowLifecycleSnapshot(),
   })
+  appQuitLifecycle.willQuit(event)
 })
 
 app.on('quit', (_event, exitCode) => {

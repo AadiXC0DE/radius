@@ -6,7 +6,30 @@ import {
   resolveSurfaceWorktreeStatus,
   workspaceGroupLabelForStatus,
   workspaceTabDescriptorForProjectPath,
+  workspaceTabExtras,
 } from '../../src/renderer/features/tabs/lib/workspace-tab-descriptor.ts'
+
+test('prepared worktree metadata includes its identity and creating status before attachment', () => {
+  const extras = workspaceTabExtras({
+    id: 'workspace-42',
+    rootPath: '/repo/.worktrees/feature/',
+    label: '  Feature branch  ',
+    kind: 'worktree',
+    sourceProjectPath: '/repo',
+    worktree: { status: 'creating' },
+  })
+  assert.deepEqual(extras, {
+    projectPath: '/repo/.worktrees/feature',
+    projectLabel: 'Feature branch',
+    persistenceRootPath: '/repo/.worktrees/feature',
+    workspaceKind: 'worktree',
+    workspaceId: 'workspace-42',
+    sourceProjectPath: '/repo',
+    worktreeStatus: 'creating',
+    worktreeError: undefined,
+    worktreeRetrying: undefined,
+  })
+})
 
 test('workspace descriptor preserves managed worktree identity', () => {
   const descriptor = workspaceTabDescriptorForProjectPath('/repo/.worktrees/feature/', {

@@ -19,6 +19,7 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
   public let audible: Bool
   public let muted: Bool
   public let favicons: [String]
+  public let agentControlId: String?
   public let faviconStatus: RadiusNativeTabFaviconStatus?
 
   public init(
@@ -33,7 +34,8 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     audible: Bool = false,
     muted: Bool = false,
     favicons: [String] = [],
-    faviconStatus: RadiusNativeTabFaviconStatus? = nil
+    faviconStatus: RadiusNativeTabFaviconStatus? = nil,
+    agentControlId: String? = nil
   ) {
     self.tabId = tabId
     self.title = title
@@ -47,6 +49,7 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     self.muted = muted
     self.favicons = favicons
     self.faviconStatus = faviconStatus
+    self.agentControlId = agentControlId
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -62,6 +65,7 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     case muted
     case favicons
     case faviconStatus
+    case agentControlId
   }
 
   public init(from decoder: Decoder) throws {
@@ -77,6 +81,7 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     audible = try values.decodeIfPresent(Bool.self, forKey: .audible) ?? false
     muted = try values.decodeIfPresent(Bool.self, forKey: .muted) ?? false
     favicons = try values.decodeIfPresent([String].self, forKey: .favicons) ?? []
+    agentControlId = try values.decodeIfPresent(String.self, forKey: .agentControlId)
     faviconStatus = try values.decodeIfPresent(RadiusNativeTabFaviconStatus.self, forKey: .faviconStatus)
   }
 }

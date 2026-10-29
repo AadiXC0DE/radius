@@ -1,0 +1,67 @@
+import type { BrowserWindow } from 'electron'
+import { StableProfileSpacePresentation, type StableSpaceWindow } from './stable-profile-space-presentation'
+import { requestProfileWindowClose } from './request-profile-window-close'
+
+// The pinned Electron release provides the validated native presentation API.
+// Keep an explicit opt-out for diagnosis; never emulate a missing engine API.
+export const stableProfileWindowEnabled = process.platform === 'darwin'
+  && process.env.RADIUS_SPACES_STABLE_HOST !== '0'
+
+export type SpacePresentationWindow = BrowserWindow & StableSpaceWindow
+let presentation: StableProfileSpacePresentation<SpacePresentationWindow> | null = null
+
+export function configureProfileSpacePresentation(
+  chrome: ConstructorParameters<typeof StableProfileSpacePresentation<SpacePresentationWindow>>[0],
+  lifecycle: Omit<NonNullable<ConstructorParameters<typeof StableProfileSpacePresentation<SpacePresentationWindow>>[1]>, 'requestClose'>,
+): void {
+  if (stableProfileWindowEnabled) presentation = new StableProfileSpacePresentation<SpacePresentationWindow>(chrome,
+    { ...lifecycle, requestClose: requestProfileWindowClose })
+}
+
+export function profileSpaceIsClosing(window: BrowserWindow): boolean {
+  return presentation?.isClosing(window as SpacePresentationWindow) ?? false
+}
+
+export function installProfileSurfaceCloseHandler(
+  window: BrowserWindow,
+  shouldCoordinate: () => boolean,
+  reportError: (error: unknown) => void,
+): void {
+  if (!presentation) return
+  window.on('close', event => {
+    // app.quit/update restart already coordinate all windows natively.
+    if (!shouldCoordinate() || event.defaultPrevented || !presentation?.interceptClose(window as SpacePresentationWindow)) return
+    event.preventDefault()
+    void presentation.close(window as SpacePresentationWindow).catch(reportError)
+  })
+}
+
+export function attachProfileSpacePresentation(source: BrowserWindow, target: BrowserWindow): void {
+  if (!presentation) return
+  const window = target as SpacePresentationWindow
+  if (typeof window.setBrowserWindowPresentationHost !== 'function') {
+    throw new Error('Same-window Spaces require the Electron full-window presentation API.')
+  }
+  presentation.attach(source as SpacePresentationWindow, window)
+}
+
+export function profileSpaceHost(window: BrowserWindow): BrowserWindow {
+  return presentation?.host(window as SpacePresentationWindow) ?? window
+}
+
+export function activeProfileSpaceWindow(window: BrowserWindow): BrowserWindow {
+  return presentation?.active(window as SpacePresentationWindow) ?? window
+}
+
+export function onProfileSpaceDeactivated(window: BrowserWindow, listener: () => void): () => void {
+  return presentation?.onDeactivated(window as SpacePresentationWindow, listener) ?? (() => {})
+}
+
+export function presentProfileSpace(source: BrowserWindow, target: BrowserWindow): void {
+  if (!presentation) throw new Error('Same-window Spaces are not enabled.')
+  presentation.present(source as SpacePresentationWindow, target as SpacePresentationWindow)
+}
+
+export function forgetProfileSpacePresentation(windowId: number) {
+  return presentation?.closed(windowId) ?? null
+}

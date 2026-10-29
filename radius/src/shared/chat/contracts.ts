@@ -47,6 +47,10 @@ export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.tur
 export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-advice'
 export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
 export const CHAT_CONVERSATION_TITLE_UPDATED_EVENT = 'browser-shell:chat.conversation.title-updated'
+export const CHAT_SUBAGENTS_GET_CHANNEL = 'browser-shell:chat.codex-subagents.get'
+export type { SubagentsResponse, SubagentSummary, SubagentDetail } from '@inspector/chat-core'
+export type BrowserShellChatSubagentsGetRequest = { conversationId: string; threadId?: string }
+
 export const CHAT_BACKGROUND_TASKS_GET_CHANNEL = 'browser-shell:chat.background-tasks.get'
 export const CHAT_BACKGROUND_TASKS_CHANGED_EVENT = 'browser-shell:chat.background-tasks.changed'
 export const CHAT_BACKGROUND_TASK_STOP_CHANNEL = 'browser-shell:chat.background-task.stop'
@@ -578,11 +582,11 @@ export interface BrowserShellChatTurnSteerRequest {
   turnId: string
   requestId: string
   message: string
-  /**
-   * Native steer input is text plus images. Files, mentions, and page context
-   * stay in the host queue and are delivered by the next normal turn.
-   */
+  /** Stable user-message identity for concurrent/retried delivery to this turn. */
+  clientMessageId?: string
   images?: Array<{ type: 'image'; data: string; mimeType: string }>
+  /** Non-image files are prepared as readable references before harness delivery. */
+  attachments?: ChatAttachment[]
 }
 
 export interface BrowserShellChatTurnSteerResponse {

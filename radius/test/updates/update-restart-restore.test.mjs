@@ -39,6 +39,19 @@ function mainFunction(name) {
   return compile(declaration.getText(main))
 }
 
+function nativeCloseCancellationCallback() {
+  let callback
+  const visit = node => {
+    if (ts.isCallExpression(node) && node.expression.getText(main) === 'observeWindowQuitCancellation') {
+      callback = node.arguments[1]
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(main)
+  assert.ok(callback, 'Production must observe native window-close cancellation')
+  return compile(`(${callback.getText(main)})()`)
+}
+
 const oldVersion = '0.1.92-nightly.4'
 const nextVersion = '0.1.92-nightly.5'
 const snapshot = { version: 3, tabs: [{ id: 'tab-1', url: 'https://example.test/' }], groups: [], activeTabId: 'tab-1' }
@@ -154,6 +167,15 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
   if (realSdk && ready) emit('update-downloaded', { version: nextVersion })
   return {
     controller, restore, publish, select, intentPath, context, updates, emit,
+    vetoRestart() {
+      vm.runInNewContext(nativeCloseCancellationCallback(), {
+        appQuitLifecycle: { cancel: () => false },
+        updateRestartWindowCloseGuarded: guarded,
+        cancelBrowserShellUpdateRestart: controller.cancelBrowserShellUpdateRestart,
+        createdWindow: window, profileSpaceHost: () => ({ isDestroyed: () => false, isVisible: () => true }),
+        profileSpaces: { activate() {} }, showWindowRespectingActivationMode() {},
+      })
+    },
     get guarded() { return guarded }, get prepareCount() { return prepareCount }, get installCount() { return installCount },
     async restart(asVersion = oldVersion) {
       version = asVersion
@@ -365,4 +387,36 @@ test('native updater failure after quitAndInstall clears the snapshot', async t 
   assert.equal(h.guarded, false)
   h.select('work')
   assert.deepEqual(await h.restart(), ['work'])
+})
+
+test('native window veto disarms update restart, preserves download and allows an explicit retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = harness(t, { ready: true, realSdk: true })
+  await h.controller.installBrowserShellUpdate()
+  t.mock.timers.tick(250)
+  assert.equal(h.installCount, 1)
+  h.vetoRestart()
+  assert.equal(h.guarded, false, 'Native veto must release the Radius restart-close guard')
+  assert.equal(existsSync(h.intentPath), false)
+  assert.equal(h.updates.getState().installInProgress, false)
+  assert.equal(h.updates.getState().canInstall, true, 'A veto must not discard the verified download')
+  h.select('work')
+  await h.controller.installBrowserShellUpdate()
+  assert.equal(h.prepareCount, 2, 'Retry must save the currently selected profile again')
+  t.mock.timers.tick(250)
+  assert.equal(h.installCount, 2)
+  assert.equal(h.guarded, true)
+})
+
+test('a native veto before delayed install fires cancels the old timer and ordinary close is a no-op', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = harness(t, { ready: true, realSdk: true })
+  h.vetoRestart()
+  assert.equal(h.updates.getState().canInstall, true)
+  await h.controller.installBrowserShellUpdate()
+  h.vetoRestart()
+  t.mock.timers.tick(250)
+  assert.equal(h.installCount, 0)
+  assert.equal(h.guarded, false)
+  assert.equal(existsSync(h.intentPath), false)
 })

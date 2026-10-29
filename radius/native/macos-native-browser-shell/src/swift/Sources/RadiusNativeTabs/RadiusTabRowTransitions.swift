@@ -28,6 +28,9 @@ final class RadiusTabRowTransitions {
 
   var pendingRemovalCount: Int { removals.count }
 
+  /// A replacement can reuse an ID without inheriting the old view's exit.
+  func isRemoving(_ row: NSView, id: String) -> Bool { removals[id]?.row === row }
+
   init(driver: RadiusTabRowMotionDriving) { self.driver = driver }
 
   func cancelAll() { removals.removeAll() }

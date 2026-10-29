@@ -5,6 +5,8 @@ struct RadiusNativeNavigationChromeGeometry {
   static let controlInset: CGFloat = 6
   static let buttonSize = CGFloat(RadiusNativeShellProtocol.navigationControlsHeight)
   static let gap: CGFloat = 6
+  static let downloadsLeadingGap: CGFloat = 10
+  static let downloadsTrailingGap: CGFloat = 6
   static let buttonCount: CGFloat = 4
   static let pageActionButtonCount: CGFloat = 3
 
@@ -139,7 +141,7 @@ struct RadiusNativePermissionPromptPresentationGate {
   }
 }
 
-private final class RadiusNativeNavigationButton: NSButton {
+final class RadiusNativeNavigationButton: NSButton {
   var dark = false { didSet { updatePresentation() } }
   private var hovered = false
   private var trackingAreaRef: NSTrackingArea?
@@ -202,6 +204,13 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   /// Extra width for inset-mode alignment, not extra space for sizing buttons.
   var sidebarTrailingExtension: CGFloat = 0 { didSet { needsLayout = true } }
   var compactSplit = false { didSet { needsLayout = true } }
+  var downloadsControlView: RadiusNativeDownloadsControlView? {
+    didSet {
+      oldValue?.removeFromSuperview()
+      if let downloadsControlView { addSubview(downloadsControlView) }
+      needsLayout = true
+    }
+  }
   var onToggleSidebar: (() -> Void)?
   var onNavigateBack: (() -> Void)?
   var onNavigateForward: (() -> Void)?
@@ -270,12 +279,28 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     }
     if sidebarLayout {
       sidebarButton.frame = CGRect(x: 0, y: 0, width: size, height: size)
+      let showsDownloads = downloadsControlView?.isHidden == false
+      let downloadsX = size + RadiusNativeNavigationChromeGeometry.downloadsLeadingGap
+      let leadingWidth = showsDownloads ? downloadsX + size : size
+      let clusterGap = showsDownloads ? RadiusNativeNavigationChromeGeometry.downloadsTrailingGap : 2
+      downloadsControlView?.frame = CGRect(x: downloadsX, y: 0, width: size, height: size)
       let layoutWidth = max(0, bounds.width - sidebarTrailingExtension)
-      let compactSize = min(size, max(18, (layoutWidth - size - 2) / 3))
-      let navigationX = max(size + 2, layoutWidth - 3 * compactSize) + sidebarTrailingExtension
-      for (index, button) in [backButton, forwardButton, reloadButton].enumerated() {
+      let availableWidth = max(0, layoutWidth - leadingWidth - clusterGap)
+      // At the minimum sidebar width, retain Downloads and Reload without
+      // overlapping hit targets. Restore Back, then Forward as room returns.
+      let navigationButtons = availableWidth >= 54 ? [backButton, forwardButton, reloadButton]
+        : availableWidth >= 36 ? [backButton, reloadButton] : [reloadButton]
+      backButton.isHidden = !navigationButtons.contains(backButton)
+      forwardButton.isHidden = !navigationButtons.contains(forwardButton)
+      reloadButton.isHidden = false
+      let compactSize = min(size, availableWidth / CGFloat(navigationButtons.count))
+      let navigationX = layoutWidth - CGFloat(navigationButtons.count) * compactSize + sidebarTrailingExtension
+      for (index, button) in navigationButtons.enumerated() {
         button.frame = CGRect(x: navigationX + CGFloat(index) * compactSize, y: 0, width: compactSize, height: size)
       }
+    } else {
+      backButton.isHidden = false
+      forwardButton.isHidden = false
     }
   }
 
@@ -316,6 +341,10 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   var debugReloadAccessibilityLabel: String? { reloadButton.accessibilityLabel() }
   var debugSidebarHidden: Bool { sidebarButton.isHidden }
   var debugBackFrame: CGRect { backButton.frame }
+  var debugSidebarFrame: CGRect { sidebarButton.frame }
+  var debugVisiblePageActionFrames: [CGRect] {
+    [backButton, forwardButton, reloadButton].filter { !$0.isHidden }.map(\.frame)
+  }
   var debugBackAccessibilityIdentifier: String? { backButton.accessibilityIdentifier() }
 
   func debugPerformToggleSidebar() { sidebarButton.performClick(nil) }

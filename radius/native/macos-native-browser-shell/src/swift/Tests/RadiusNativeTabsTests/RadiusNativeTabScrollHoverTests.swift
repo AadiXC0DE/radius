@@ -15,7 +15,20 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
     view.subviews.flatMap { [$0] + descendants($0) }
   }
 
-  private func withShell(_ body: (RadiusNativeBrowserShellController, HoverWindow,
+  private func state(shellId: String, pinnedCount: Int = 0, grouped: Bool = false,
+    active: Int = 1, dark: Bool = false, revision: Int = 0) -> RadiusNativeBrowserShellState {
+    .init(revision: revision, shellId: shellId, dark: dark, activeTabId: active,
+      sidebarWidth: 340, singlePaneLayout: .init(enabled: true, targetWebContentsId: active),
+      tabs: (1...60).map { .init(tabId: $0, title: "Test tab \($0)",
+        url: "https://example.test/\($0)", active: $0 == active, pinned: $0 <= pinnedCount) },
+      tabGroups: grouped ? [.init(id: "group", name: "Group", tabIds: [2, 3])] : [],
+      splitLayout: .init(slots: (1...60).map { .init(id: "slot-\($0)", root:
+        .leaf(id: "cell-\($0)", tabId: $0)) }, activeSlotId: "slot-\(active)", focusedCellId: "cell-\(active)"))
+  }
+
+  private func withShell(pinnedCount: Int = 0, grouped: Bool = false,
+    selectionAnimationClock: RadiusRowAnimationClock? = nil,
+    _ body: (RadiusNativeBrowserShellController, HoverWindow,
     NSView, NSScrollView, [RadiusNativeTabRowView], () -> [[String: Any]]) throws -> Void) throws {
     _ = NSApplication.shared
     let window = HoverWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 640),
@@ -26,22 +39,19 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
     canvas.addSubview(source)
     let suite = "TabScrollHover.\(UUID().uuidString)"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    let state = RadiusNativeBrowserShellState(shellId: suite, activeTabId: 1,
-      sidebarWidth: 340, singlePaneLayout: .init(enabled: true, targetWebContentsId: 1),
-      tabs: (1...60).map { .init(tabId: $0, title: "Test tab \($0)",
-        url: "https://example.test/\($0)", active: $0 == 1) },
-      splitLayout: .init(slots: (1...60).map { .init(id: "slot-\($0)", root:
-        .leaf(id: "cell-\($0)", tabId: $0)) }, activeSlotId: "slot-1", focusedCellId: "cell-1"))
+    let state = state(shellId: suite, pinnedCount: pinnedCount, grouped: grouped)
     var intents: [[String: Any]] = []
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
-      intentHandler: { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults))
+      intentDelivery: .legacyJSON { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults),
+      selectionAnimationClock: selectionAnimationClock, applicationIsActive: { true })
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     canvas.layoutSubtreeIfNeeded()
     let rows = descendants(canvas).compactMap { $0 as? RadiusNativeTabRowView }
-      .filter { $0.item.kind == .tab }.sorted { $0.item.tabIds[0] < $1.item.tabIds[0] }
+      .filter { $0.item.kind == .tab || $0.item.kind == .pinnedTab }
+      .sorted { $0.item.tabIds[0] < $1.item.tabIds[0] }
     XCTAssertEqual(rows.count, 60)
-    let scroll = try XCTUnwrap(rows[1].enclosingScrollView)
+    let scroll = try XCTUnwrap(rows.first { $0.item.kind == .tab }?.enclosingScrollView)
     defer {
       controller.detach(); window.close(); defaults.removePersistentDomain(forName: suite)
     }
@@ -85,7 +95,7 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
         scroll.contentView.scroll(to: .init(x: 0, y: offset))
         scroll.reflectScrolledClipView(scroll.contentView)
         let expected = rows.filter {
-          $0.bounds.intersection($0.visibleRect).contains($0.convert(pointer, from: nil))
+          $0.visiblePointerHitRect.contains($0.convert(pointer, from: nil))
         }
         let hovered = try rows.filter { try closeVisible($0) }
         XCTAssertEqual(hovered.map(\.item.id), expected.map(\.item.id), "Scroll offset \(offset)")
@@ -106,7 +116,7 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
     }
   }
 
-  func testTrackingAreasAreBoundedToEachRowEvenWhenShadowsDoNotClip() throws {
+  func testTrackingAreasIncludeOnlyHalfTheSpacingAndStayClippedToTheViewport() throws {
     try withShell { _, _, _, scroll, rows, _ in
       for offset in [0.0, 100, 500] {
         scroll.contentView.scroll(to: .init(x: 0, y: offset))
@@ -114,11 +124,254 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
           row.updateTrackingAreas()
           let area = try XCTUnwrap(row.trackingAreas.first { $0.owner as AnyObject? === row })
           XCTAssertFalse(area.options.contains(.inVisibleRect))
-          let expected = row.bounds.intersection(row.visibleRect)
+          let expected = row.visiblePointerHitRect
           XCTAssertEqual(area.rect, expected.isEmpty ? .zero : expected)
-          XCTAssertLessThanOrEqual(area.rect.height, row.bounds.height)
+          XCTAssertLessThanOrEqual(area.rect.height, row.bounds.height + row.metrics.rowSpacing)
         }
       }
+    }
+  }
+
+  private func move(_ point: CGPoint, controller: RadiusNativeBrowserShellController,
+    window: HoverWindow) throws {
+    window.pointer = point
+    let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: point,
+      modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+      eventNumber: 1, clickCount: 0, pressure: 0))
+    XCTAssertTrue(controller.handleSidebarOverlayEvent(event) === event)
+  }
+
+  func testEveryPointBetweenRowsHighlightsAndHitsTheNearestTabImmediately() throws {
+    for grouped in [false, true] {
+      try withShell(grouped: grouped) { controller, window, canvas, _, rows, intents in
+        controller.debugSetReducedMotion(false)
+        let first = rows[1], second = rows[2]
+        let document = try XCTUnwrap(first.superview)
+        let midpoint = (first.frame.maxY + second.frame.minY) / 2
+        XCTAssertGreaterThan(second.frame.minY, first.frame.maxY)
+        // Exercise both directions, including the exact midpoint and positions
+        // which never cross a row's painted bounds or tracking events.
+        let positions = stride(from: first.frame.maxY - 1, through: second.frame.minY + 1, by: 0.25)
+        for y in Array(positions) + Array(positions).reversed() {
+          let expected = y < midpoint ? first : second
+          let point = document.convert(.init(x: first.frame.midX, y: y), to: nil)
+          try move(point, controller: controller, window: window)
+          XCTAssertEqual(rows.filter(\.debugIsPointerHovered).map(\.item.id), [expected.item.id])
+          XCTAssertEqual(expected.debugBackgroundOpacity, 1, "Hover must not wait for an opacity animation")
+          XCTAssertTrue(canvas.hitTest(canvas.convert(point, from: nil)) === expected)
+        }
+        let point = document.convert(.init(x: first.frame.midX, y: midpoint + 0.5), to: nil)
+        try move(point, controller: controller, window: window)
+        let target = try XCTUnwrap(canvas.hitTest(canvas.convert(point, from: nil)))
+        let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point,
+          modifierFlags: [], timestamp: 2, windowNumber: window.windowNumber, context: nil,
+          eventNumber: 2, clickCount: 1, pressure: 1))
+        target.mouseDown(with: down)
+        XCTAssertEqual(intents().last?["action"] as? String, "activate-tab")
+        XCTAssertEqual(intents().last?["tabId"] as? Int, 3)
+        XCTAssertEqual(second.debugBackgroundOpacity, 1, "Keep hover paint while activation is pending")
+        XCTAssertEqual(controller.state.activeTabId, 1, "Selection remains native-authoritative")
+      }
+    }
+  }
+
+  func testPinnedTileGapsHaveExactlyOneHoverAndClickTarget() throws {
+    try withShell(pinnedCount: 8) { controller, window, canvas, _, rows, _ in
+      let pinned = rows.filter { $0.item.kind == .pinnedTab }
+      let first = pinned[0]
+      let right = pinned[1]
+      let below = try XCTUnwrap(pinned.first { $0.frame.minY > first.frame.minY })
+      let parent = try XCTUnwrap(first.superview)
+      for (a, b, horizontal) in [(first, right, true), (first, below, false)] {
+        let start = horizontal ? a.frame.maxX : a.frame.maxY
+        let end = horizontal ? b.frame.minX : b.frame.minY
+        let midpoint = (start + end) / 2
+        for position in stride(from: start, through: end, by: 0.25) {
+          let local = horizontal ? CGPoint(x: position, y: a.frame.midY)
+            : CGPoint(x: a.frame.midX, y: position)
+          let point = parent.convert(local, to: nil)
+          let expected = position < midpoint ? a : b
+          try move(point, controller: controller, window: window)
+          XCTAssertEqual(rows.filter(\.debugIsPointerHovered).map(\.item.id), [expected.item.id])
+          XCTAssertTrue(canvas.hitTest(canvas.convert(point, from: nil)) === expected)
+        }
+      }
+    }
+  }
+
+  func testGapHoverRespectsOverlaysAndDoesNotExtendIntoPageOrBlankSidebar() throws {
+    try withShell { controller, window, canvas, _, rows, _ in
+      let row = rows[1]
+      let gapPoint = row.convert(.init(x: row.bounds.midX, y: row.bounds.maxY + 1), to: nil)
+      try move(gapPoint, controller: controller, window: window)
+      XCTAssertTrue(row.debugIsPointerHovered)
+      let canvasPoint = canvas.convert(gapPoint, from: nil)
+      let overlay = NSView(frame: .init(x: canvasPoint.x - 4, y: canvasPoint.y - 4, width: 8, height: 8))
+      canvas.addSubview(overlay, positioned: .above, relativeTo: nil)
+      try move(gapPoint, controller: controller, window: window)
+      XCTAssertFalse(rows.contains(where: \.debugIsPointerHovered))
+      overlay.removeFromSuperview()
+      for point in [canvas.convert(.init(x: 700, y: 300), to: nil),
+        row.convert(.init(x: -5, y: row.bounds.midY), to: nil)] {
+        try move(point, controller: controller, window: window)
+        XCTAssertFalse(rows.contains(where: \.debugIsPointerHovered))
+      }
+    }
+  }
+
+  func testAnimatedSelectionPreservesHoverForNormalAndPinnedTabs() throws {
+    for pinnedCount in [0, 6] {
+      for dark in [false, true] {
+        for reducedMotion in [false, true] {
+          var now: Double = 0
+          let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
+          try withShell(pinnedCount: pinnedCount, selectionAnimationClock: clock) {
+            controller, window, _, _, rows, _ in
+            controller.debugSetReducedMotion(reducedMotion)
+            controller.update(state: state(shellId: controller.state.shellId,
+              pinnedCount: pinnedCount, dark: dark, revision: 1), animated: false)
+            let row = rows[1]
+            try move(row.convert(.init(x: row.bounds.midX, y: row.bounds.midY), to: nil),
+              controller: controller, window: window)
+            let hover = try XCTUnwrap(row.debugBackgroundFillColors)
+            XCTAssertTrue(hover.allSatisfy { $0.alpha > 0 })
+            controller.update(state: state(shellId: controller.state.shellId,
+              pinnedCount: pinnedCount, active: 2, dark: dark, revision: 2), animated: true)
+            XCTAssertEqual(row.isAccessibilitySelected(), true)
+            XCTAssertEqual(controller.debugSelectionGlideAnimating, !reducedMotion)
+            if reducedMotion {
+              XCTAssertEqual(row.debugBackgroundFillColors, hover)
+              return
+            }
+            XCTAssertEqual(row.debugBackgroundFillColors, hover)
+            now = 0.04; clock.advance()
+            XCTAssertEqual(row.debugBackgroundFillColors, hover,
+              "Partial overlap must not start fading the destination")
+
+            // A second click during the glide must immediately transfer the
+            // retained hover to its new destination without restarting at A.
+            let midway = controller.debugSelectionGlideFrame
+            let next = rows[2]
+            try move(next.convert(.init(x: next.bounds.midX, y: next.bounds.midY), to: nil),
+              controller: controller, window: window)
+            let nextHover = next.debugBackgroundFillColors
+            controller.update(state: state(shellId: controller.state.shellId,
+              pinnedCount: pinnedCount, active: 3, dark: dark, revision: 3), animated: true)
+            XCTAssertEqual(controller.debugSelectionGlideFrame, midway)
+            XCTAssertEqual(next.debugBackgroundFillColors, nextHover)
+            XCTAssertNil(row.debugBackgroundFillColors)
+            now = 0.12; clock.advance()
+            XCTAssertFalse(controller.debugSelectionGlideAnimating)
+            XCTAssertEqual(next.debugBackgroundFillColors, nextHover)
+            XCTAssertEqual(clock.activeCount, 0)
+          }
+        }
+      }
+    }
+  }
+
+  func testLiveGapHoverAndClickSelectionStayPainted() throws {
+    let environment = ProcessInfo.processInfo.environment
+    guard let text = environment["CODEX_VIRTUAL_DISPLAY_ID"], let displayID = UInt32(text),
+      let output = environment["RADIUS_SIDEBAR_GAP_ARTIFACTS"] else {
+      throw XCTSkip("Requires an owned virtual display and output directory")
+    }
+    let screen = try XCTUnwrap(NSScreen.screens.first {
+      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+    })
+    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    var now: Double = 0
+    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
+    try withShell(selectionAnimationClock: clock) { controller, window, canvas, _, rows, _ in
+      window.setFrameOrigin(.init(x: screen.frame.minX + 80, y: screen.frame.minY + 80))
+      XCTAssertTrue(screen.frame.contains(window.frame))
+      window.orderFront(nil)
+      defer { window.orderOut(nil) }
+      controller.debugSetReducedMotion(false)
+      let row = rows[2]
+      let captureRect = CGRect(x: 0, y: 0, width: 350, height: canvas.bounds.height)
+      try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+      @discardableResult @MainActor func capture(_ name: String) throws -> NSBitmapImageRep {
+        canvas.layoutSubtreeIfNeeded()
+        canvas.displayIfNeeded()
+        CATransaction.flush()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+        // NSView's cacheDisplay misses sibling CALayer z-order. Capture the
+        // actual compositor so shadow-over-fill regressions are visible.
+        let temporary = URL(fileURLWithPath: output).appendingPathComponent("window.png")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        capture.arguments = ["-x", "-o", "-l", String(window.windowNumber), temporary.path]
+        try capture.run(); capture.waitUntilExit()
+        XCTAssertEqual(capture.terminationStatus, 0)
+        let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: temporary))?.cgImage)
+        let scale = CGFloat(image.width) / canvas.bounds.width
+        let cropped = try XCTUnwrap(image.cropping(to: .init(x: captureRect.minX * scale,
+          y: captureRect.minY * scale, width: captureRect.width * scale, height: captureRect.height * scale)))
+        let bitmap = NSBitmapImageRep(cgImage: cropped)
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to:
+          URL(fileURLWithPath: output).appendingPathComponent(name + ".png"))
+        return bitmap
+      }
+      for (index, dark) in [false, true].enumerated() {
+        let theme = dark ? "dark" : "light"
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        controller.update(state: state(shellId: controller.state.shellId,
+          dark: dark, revision: index * 2 + 1), animated: false)
+        let point = row.convert(.init(x: row.bounds.midX, y: -0.5), to: nil)
+        try move(point, controller: controller, window: window)
+        XCTAssertEqual(rows.filter(\.debugIsPointerHovered).map(\.item.id), [row.item.id])
+        XCTAssertEqual(row.debugBackgroundOpacity, 1)
+        let hoverFill = row.debugBackgroundFillColors
+        try capture("\(theme)-gap-hover")
+        let target = try XCTUnwrap(canvas.hitTest(canvas.convert(point, from: nil)))
+        XCTAssertTrue(target === row)
+        let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point,
+          modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+          eventNumber: 1, clickCount: 1, pressure: 1))
+        target.mouseDown(with: down)
+        XCTAssertEqual(controller.state.activeTabId, 1)
+        XCTAssertEqual(row.debugBackgroundOpacity, 1)
+        let before = try capture("\(theme)-click-pending")
+        let sourceSample = rows[0].convert(.init(x: rows[0].bounds.width * 0.65,
+          y: rows[0].bounds.midY), to: canvas)
+        let scale = CGFloat(before.pixelsWide) / captureRect.width
+        let sampleX = Int(sourceSample.x * scale)
+        let sampleY = Int((canvas.isFlipped ? sourceSample.y : canvas.bounds.height - sourceSample.y) * scale)
+        let sourceColor = try XCTUnwrap(before.colorAt(x: sampleX, y: sampleY)?.usingColorSpace(.sRGB))
+        controller.update(state: state(shellId: controller.state.shellId,
+          active: 3, dark: dark, revision: index * 2 + 2), animated: true)
+        let selection = try XCTUnwrap(descendants(canvas).first {
+          $0.identifier?.rawValue == "radius.tab.selection-glide.document"
+        })
+        XCTAssertTrue(controller.debugSelectionGlideAnimating)
+        XCTAssertFalse(selection.isHidden)
+        XCTAssertEqual(selection.alphaValue, 1)
+        let start = now
+        for milliseconds in [0, 10, 20, 30, 40, 60, 80] {
+          now = start + Double(milliseconds) / 1_000
+          clock.advance()
+          XCTAssertEqual(row.debugBackgroundFillColors, hoverFill)
+          let bitmap = try capture("\(theme)-glide-\(milliseconds)ms")
+          if milliseconds == 0 {
+            let actual = try XCTUnwrap(bitmap.colorAt(x: sampleX, y: sampleY)?.usingColorSpace(.sRGB))
+            XCTAssertEqual(actual.redComponent, sourceColor.redComponent, accuracy: 2.0/255,
+              "The source selection must not become a bare gray shadow on click")
+            XCTAssertEqual(actual.greenComponent, sourceColor.greenComponent, accuracy: 2.0/255)
+            XCTAssertEqual(actual.blueComponent, sourceColor.blueComponent, accuracy: 2.0/255)
+          }
+        }
+        XCTAssertEqual(selection.frame, row.selectionFrame(in: try XCTUnwrap(selection.superview)))
+        XCTAssertFalse(controller.debugSelectionGlideAnimating)
+        XCTAssertEqual(row.debugBackgroundFillColors, hoverFill)
+        try capture("\(theme)-selected")
+        let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: point,
+          modifierFlags: [], timestamp: 2, windowNumber: window.windowNumber, context: nil,
+          eventNumber: 2, clickCount: 1, pressure: 0))
+        target.mouseUp(with: up)
+      }
+      XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmost)
     }
   }
 

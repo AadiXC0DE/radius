@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { EventEmitter } from 'node:events'
+import type { BrowserWindow } from 'electron'
+import { AppQuitLifecycle, observeWindowQuitCancellation } from '../../src/main/windows/app-quit-lifecycle'
+
+const tick = async () => {
+  await new Promise<void>(resolve => setImmediate(resolve))
+  await new Promise<void>(resolve => setImmediate(resolve))
+}
+const event = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true } })
+
+function fixture(overrides: Partial<ConstructorParameters<typeof AppQuitLifecycle>[0]> = {}) {
+  const calls: string[] = []
+  const lifecycle = new AppQuitLifecycle({
+    prepare: async () => { calls.push('save') },
+    cleanup: async () => { calls.push('cleanup') },
+    requestQuit: () => { calls.push('quit') },
+    requested: () => { calls.push('requested') },
+    cancelled: () => { calls.push('cancelled') },
+    failed: (_error, phase) => { calls.push(`failed:${phase}`) },
+    ...overrides,
+  })
+  return { lifecycle, calls }
+}
+
+test('quit saves before native voting but leaves services running on veto and retries preparation', async () => {
+  const { lifecycle, calls } = fixture()
+  const first = event()
+  lifecycle.beforeQuit(first)
+  assert(first.defaultPrevented)
+  await tick()
+  assert.equal(lifecycle.phase, 'voting')
+  const vote = event()
+  lifecycle.beforeQuit(vote)
+  assert.equal(vote.defaultPrevented, false)
+  assert.equal(lifecycle.cancel(), true)
+  assert.equal(lifecycle.phase, 'idle')
+  assert(!calls.includes('cleanup'))
+  lifecycle.beforeQuit(event())
+  await tick()
+  assert.equal(calls.filter(call => call === 'save').length, 2)
+})
+
+test('final cleanup occurs once after accepted native voting and gates final exit', async () => {
+  let release: () => void = () => {}
+  const { lifecycle, calls } = fixture({ cleanup: () => new Promise<void>(resolve => { release = resolve }) })
+  lifecycle.beforeQuit(event())
+  lifecycle.beforeQuit(event())
+  await tick()
+  assert.equal(calls.filter(call => call === 'save').length, 1)
+  const final = event()
+  lifecycle.willQuit(final)
+  lifecycle.willQuit(event())
+  await tick()
+  assert(final.defaultPrevented)
+  assert.equal(lifecycle.phase, 'cleaning')
+  assert.equal(lifecycle.cancel(), false)
+  const duringCleanup = event()
+  lifecycle.beforeQuit(duringCleanup)
+  assert(duringCleanup.defaultPrevented)
+  release()
+  await tick()
+  assert.equal(lifecycle.phase, 'ready')
+  const finished = event()
+  lifecycle.beforeQuit(finished)
+  lifecycle.willQuit(finished)
+  assert.equal(finished.defaultPrevented, false)
+  assert.equal(calls.filter(call => call === 'quit').length, 2)
+})
+
+test('preparation failure cancels quit without service teardown or forced exit', async () => {
+  const { lifecycle, calls } = fixture({ prepare: async () => { throw new Error('save failed') } })
+  lifecycle.beforeQuit(event())
+  await tick()
+  assert.equal(lifecycle.phase, 'idle')
+  assert.deepEqual(calls, ['requested', 'cancelled', 'failed:preparing'])
+})
+
+test('window cancellation observes final shell veto, native guest veto and destroyed-emitter cleanup', async () => {
+  const contents = new EventEmitter()
+  let destroyed = false
+  const window = Object.assign(new EventEmitter(), { isDestroyed: () => destroyed })
+  Object.defineProperty(window, 'webContents', { get() {
+    if (destroyed) throw new Error('destroyed window access')
+    return contents
+  } })
+  let cancelled = 0
+  observeWindowQuitCancellation(window as unknown as BrowserWindow, () => { cancelled++ })
+  const allowed = event()
+  contents.emit('will-prevent-unload', allowed)
+  allowed.preventDefault()
+  await tick()
+  assert.equal(cancelled, 0)
+  contents.emit('will-prevent-unload', event())
+  await tick()
+  assert.equal(cancelled, 1)
+  window.emit('browser-window-close-cancelled')
+  await tick()
+  assert.equal(cancelled, 2)
+  const close = event()
+  window.emit('close', close)
+  close.preventDefault()
+  await tick()
+  assert.equal(cancelled, 3)
+  window.emit('browser-window-close-cancelled')
+  destroyed = true
+  window.emit('closed')
+  await tick()
+  assert.equal(cancelled, 3)
+  assert.equal(contents.listenerCount('will-prevent-unload'), 0)
+  assert.equal(window.listenerCount('browser-window-close-cancelled'), 0)
+  assert.equal(window.listenerCount('close'), 0)
+})

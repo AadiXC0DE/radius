@@ -128,7 +128,6 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
       },
       capabilities: {
         experimentalApi: true,
-        mcpServerOpenaiFormElicitation: true,
       },
     })
     this.notify('initialized', {})

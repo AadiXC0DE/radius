@@ -20,13 +20,34 @@ type Attempt = {
   onResult?: (result: NewtabStartChatResult) => void
   startedAt?: number
   sends?: number
+  turnObserved?: boolean
 }
 
 /** Page-local outbox. A timeout is unknown acceptance, so retries keep the ID. */
 export class FirstChatSubmit {
   private attempt: Attempt | null = null
+  private starting = false
+  private readonly listeners = new Set<() => void>()
 
   constructor(private readonly retryMs = 1_000, private readonly timeoutMs = 30_000) {}
+
+  readonly getIsStarting = (): boolean => this.starting
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  /** Queue acceptance is not yet a live surface. Keep startup busy across it. */
+  finishStarting(): void {
+    if (this.attempt) this.attempt.turnObserved = true
+    this.setStarting(false)
+  }
+
+  private setStarting(starting: boolean): void {
+    if (this.starting === starting) return
+    this.starting = starting
+    for (const listener of this.listeners) listener()
+  }
 
   get pendingClientMessageId(): string | undefined { return this.attempt?.payload.clientMessageId }
 
@@ -51,6 +72,7 @@ export class FirstChatSubmit {
     payload: NewtabStartChatPayload & { clientMessageId: string },
     post: (payload: NewtabStartChatPayload) => void,
     onResult?: (result: NewtabStartChatResult) => void,
+    onHandoff?: () => void,
   ): Promise<NewtabStartChatResult> {
     const signature = this.signature(payload)
     if (this.attempt?.rejected && this.attempt.signature !== signature) this.attempt = null
@@ -67,8 +89,15 @@ export class FirstChatSubmit {
     attempt.startedAt = startedAt
     attempt.sends = 0
     recordChatDeliveryDiagnostic('submit.started', { clientMessageId: attempt.payload.clientMessageId })
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
       attempt.resolve = resolve
+      // Release the submitted composer only on handoff. Retries replay the
+      // saved payload without touching input entered since that handoff.
+      try { onHandoff?.() } catch (error) {
+        attempt.resolve = undefined
+        reject(error)
+        return
+      }
       const send = () => {
         attempt.sends = (attempt.sends ?? 0) + 1
         if (attempt.sends === 2) recordChatDeliveryDiagnostic('submit.retry', {
@@ -81,6 +110,7 @@ export class FirstChatSubmit {
       attempt.timeout = setTimeout(() => {
         this.clearTimers(attempt)
         attempt.resolve = undefined
+        this.setStarting(false)
         recordChatDeliveryDiagnostic('submit.ack_timeout', {
           clientMessageId: attempt.payload.clientMessageId, attempt: attempt.sends,
           elapsedMs: Date.now() - startedAt,
@@ -89,6 +119,7 @@ export class FirstChatSubmit {
           error: 'Chat has not acknowledged this message yet. Retry to check the same request.' }
         try { attempt.onResult?.(result) } finally { resolve(result) }
       }, this.timeoutMs)
+      this.setStarting(!attempt.turnObserved)
       send()
     })
   }
@@ -104,6 +135,7 @@ export class FirstChatSubmit {
     })
     // An explicit failure permits editing, but unchanged retries reuse the
     // same host transaction (including a conversation created before failure).
+    this.setStarting(result.ok && !attempt.turnObserved)
     if (result.ok) this.attempt = null
     else attempt.rejected = true
     const resolve = attempt.resolve
@@ -113,6 +145,7 @@ export class FirstChatSubmit {
   }
 
   dispose(): void {
+    this.setStarting(false)
     const attempt = this.attempt
     if (!attempt) return
     this.clearTimers(attempt)

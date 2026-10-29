@@ -62,8 +62,10 @@ final class RadiusFrameEase {
   private var fromFrame: CGRect
   private var toFrame: CGRect
   private var completion: (() -> Void)?
+  private var onProgress: ((Double) -> Void)?
   private let clock: RadiusRowAnimationClock
   private let tracksVerticalPointer: Bool
+  private let tracksPointerCenter: Bool
 
   func owns(_ view: NSView) -> Bool { self.view === view }
 
@@ -71,10 +73,16 @@ final class RadiusFrameEase {
     clock.contains(self) && toFrame.equalTo(motionFrame(frame))
   }
 
-  init(view: NSView, clock: RadiusRowAnimationClock? = nil, tracksVerticalPointer: Bool = false) {
+  func usesPointerTracking(vertical: Bool, center: Bool) -> Bool {
+    tracksVerticalPointer == vertical && tracksPointerCenter == center
+  }
+
+  init(view: NSView, clock: RadiusRowAnimationClock? = nil, tracksVerticalPointer: Bool = false,
+       tracksPointerCenter: Bool = false) {
     self.view = view
     self.clock = clock ?? RadiusRowAnimationClock()
     self.tracksVerticalPointer = tracksVerticalPointer
+    self.tracksPointerCenter = tracksPointerCenter
     fromFrame = view.frame
     toFrame = view.frame
     animation = BasicAnimation(
@@ -87,27 +95,35 @@ final class RadiusFrameEase {
     animation.onValueChanged(disableActions: true) { [weak self] progress in
       guard let self, let view = self.view else { return }
       let fraction = CGFloat(progress)
+      let width = self.fromFrame.width + (self.toFrame.width - self.fromFrame.width) * fraction
+      let height = self.fromFrame.height + (self.toFrame.height - self.fromFrame.height) * fraction
       view.frame = CGRect(
-        x: self.fromFrame.origin.x + (self.toFrame.origin.x - self.fromFrame.origin.x) * fraction,
-        y: self.tracksVerticalPointer ? view.frame.minY
+        x: self.tracksPointerCenter ? view.frame.midX - width / 2
+          : self.fromFrame.origin.x + (self.toFrame.origin.x - self.fromFrame.origin.x) * fraction,
+        y: self.tracksPointerCenter ? view.frame.midY - height / 2
+          : self.tracksVerticalPointer ? view.frame.minY
           : self.fromFrame.origin.y + (self.toFrame.origin.y - self.fromFrame.origin.y) * fraction,
-        width: self.fromFrame.width + (self.toFrame.width - self.fromFrame.width) * fraction,
-        height: self.fromFrame.height + (self.toFrame.height - self.fromFrame.height) * fraction
+        width: width,
+        height: height
       )
+      self.onProgress?(progress)
     }
     animation.completion = { [weak self] in self?.finish() }
   }
 
   private func motionFrame(_ frame: CGRect) -> CGRect {
     var frame = frame
-    if tracksVerticalPointer { frame.origin.y = 0 }
+    if tracksPointerCenter { frame.origin = .zero }
+    else if tracksVerticalPointer { frame.origin.y = 0 }
     return frame
   }
 
   private func applyFrame(_ frame: CGRect) {
     guard let view else { return }
     var frame = frame
-    if tracksVerticalPointer { frame.origin.y = view.frame.minY }
+    if tracksPointerCenter {
+      frame.origin = CGPoint(x: view.frame.midX - frame.width / 2, y: view.frame.midY - frame.height / 2)
+    } else if tracksVerticalPointer { frame.origin.y = view.frame.minY }
     view.frame = frame
   }
 
@@ -115,11 +131,13 @@ final class RadiusFrameEase {
     to frame: CGRect,
     durationMilliseconds: Double,
     reducedMotion: Bool,
+    onProgress: ((Double) -> Void)? = nil,
     completion: (() -> Void)? = nil
   ) {
     guard let view else { return }
     let frame = motionFrame(frame)
     self.completion = completion
+    self.onProgress = onProgress
     if reducedMotion || view.window == nil {
       clock.stop(self)
       fromFrame = frame
@@ -132,7 +150,9 @@ final class RadiusFrameEase {
     if toFrame.equalTo(frame), clock.contains(self) {
       return
     }
-    if toFrame.equalTo(frame), motionFrame(view.frame).equalTo(frame) {
+    // A replica can already be aligned while its lift/shadow still needs to
+    // settle. Appearance progress must receive the same bounded clock run.
+    if onProgress == nil, toFrame.equalTo(frame), motionFrame(view.frame).equalTo(frame) {
       finish()
       return
     }
@@ -157,6 +177,8 @@ final class RadiusFrameEase {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     applyFrame(toFrame)
+    onProgress?(1)
+    onProgress = nil
     CATransaction.commit()
     let callback = completion
     completion = nil
@@ -165,6 +187,7 @@ final class RadiusFrameEase {
 
   func stop(at frame: CGRect? = nil) {
     completion = nil
+    onProgress = nil
     clock.stop(self)
     if let frame {
       fromFrame = motionFrame(frame)
@@ -298,6 +321,7 @@ final class RadiusTabMotionCoordinator {
   private let rowClock: RadiusRowAnimationClock
   private var frameSprings: [String: RadiusFrameSpring] = [:]
   private var frameEasings: [String: RadiusFrameEase] = [:]
+  private var drawerMotions: [String: RadiusSidebarDrawerMotion] = [:]
   private var opacitySprings: [String: RadiusScalarSpring] = [:]
   private var rowOpacityEasings: [String: RadiusRowOpacityEase] = [:]
 
@@ -359,9 +383,12 @@ final class RadiusTabMotionCoordinator {
     initialFrame: CGRect? = nil,
     preserveActiveAnimation: Bool = false,
     tracksVerticalPointer: Bool = false,
+    tracksPointerCenter: Bool = false,
+    onProgress: ((Double) -> Void)? = nil,
     completion: (() -> Void)? = nil
   ) {
-    if frameEasings[key]?.owns(view) == false {
+    if frameEasings[key]?.owns(view) == false
+      || frameEasings[key]?.usesPointerTracking(vertical: tracksVerticalPointer, center: tracksPointerCenter) == false {
       frameEasings.removeValue(forKey: key)?.stop()
     }
     // A layout "hold" is not a request to finish the animation. Metadata and
@@ -375,22 +402,34 @@ final class RadiusTabMotionCoordinator {
     guard animated && !configuration.reducedMotion && view.window != nil else {
       frameEasings[key]?.stop(at: frame)
       view.frame = frame
+      onProgress?(1)
       completion?()
       return
     }
     let easing = frameEasings[key] ?? RadiusFrameEase(view: view, clock: rowClock,
-      tracksVerticalPointer: tracksVerticalPointer)
+      tracksVerticalPointer: tracksVerticalPointer, tracksPointerCenter: tracksPointerCenter)
     frameEasings[key] = easing
     easing.retarget(
       to: frame,
       durationMilliseconds: durationMilliseconds,
       reducedMotion: configuration.reducedMotion,
+      onProgress: onProgress,
       completion: completion
     )
   }
 
+  func setSidebarFrame(_ frame: CGRect, for view: NSView, key: String, animated: Bool,
+    configuration: RadiusNativeMotionConfiguration, preserveActiveAnimation: Bool,
+    completion: (() -> Void)? = nil) {
+    if drawerMotions[key]?.owns(view) == false { drawerMotions.removeValue(forKey: key)?.stop() }
+    let drawer = drawerMotions[key] ?? RadiusSidebarDrawerMotion(view: view, clock: rowClock)
+    drawerMotions[key] = drawer
+    drawer.retarget(to: frame, animated: animated, preserveActiveAnimation: preserveActiveAnimation,
+      configuration: configuration, completion: completion)
+  }
+
   func hasFrameAnimation(key: String) -> Bool {
-    frameEasings[key].map { rowClock.contains($0) } ?? false
+    (drawerMotions[key]?.isAnimating ?? false) || (frameEasings[key].map { rowClock.contains($0) } ?? false)
   }
 
   func setOpacity(
@@ -433,6 +472,7 @@ final class RadiusTabMotionCoordinator {
   func renameKey(from: String, to: String) {
     guard from != to else { return }
     remove(key: to)
+    drawerMotions[to] = drawerMotions.removeValue(forKey: from)
     frameSprings[to] = frameSprings.removeValue(forKey: from)
     frameEasings[to] = frameEasings.removeValue(forKey: from)
     opacitySprings[to] = opacitySprings.removeValue(forKey: from)
@@ -440,6 +480,7 @@ final class RadiusTabMotionCoordinator {
   }
 
   func remove(key: String) {
+    drawerMotions.removeValue(forKey: key)?.stop()
     rowOpacityEasings.removeValue(forKey: key)?.stop()
     frameSprings.removeValue(forKey: key)?.stop()
     frameEasings.removeValue(forKey: key)?.stop()
@@ -447,11 +488,14 @@ final class RadiusTabMotionCoordinator {
   }
 
   func stopFrame(key: String, at frame: CGRect? = nil) {
+    drawerMotions[key]?.stop(at: frame)
     frameSprings[key]?.stop(at: frame)
     frameEasings[key]?.stop(at: frame)
   }
 
   func removeAll() {
+    for drawer in drawerMotions.values { drawer.stop() }
+    drawerMotions.removeAll()
     for easing in rowOpacityEasings.values { easing.stop() }
     rowOpacityEasings.removeAll()
     for spring in frameSprings.values { spring.stop() }

@@ -67,13 +67,15 @@ export function GeneratingIndicator({
             Review
           </button>
         ) : null}
-        <button
-          onClick={onStop}
-          className="flex min-w-[52px] cursor-pointer items-center justify-center gap-1.5 rounded-md border-none bg-transparent py-0.5 pl-1.5 pr-0 text-xs font-normal text-neutral-500 transition-colors hover:font-medium hover:text-neutral-700 dark:text-white/70 dark:hover:text-white/90"
-        >
-          Stop
-          <span className="text-[11px] opacity-50">^C</span>
-        </button>
+        {onStop ? (
+          <button
+            onClick={onStop}
+            className="flex min-w-[52px] cursor-pointer items-center justify-center gap-1.5 rounded-md border-none bg-transparent py-0.5 pl-1.5 pr-0 text-xs font-normal text-neutral-500 transition-colors hover:font-medium hover:text-neutral-700 dark:text-white/70 dark:hover:text-white/90"
+          >
+            Stop
+            <span className="text-[11px] opacity-50">^C</span>
+          </button>
+        ) : null}
       </div>
     </div>
   )

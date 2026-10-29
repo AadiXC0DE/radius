@@ -498,7 +498,12 @@ function normalizeYamlScalar(value) {
 
 function isPackageExcluded(pattern, packageName) {
   const normalizedPattern = normalizePackagePattern(pattern)
-  return normalizedPattern.startsWith('!') && hasPackagePattern([normalizedPattern], packageName)
+  if (!normalizedPattern.startsWith('!')) return false
+  const excluded = normalizedPattern.slice(1).replace(/^\*\*\//, '')
+  const packagePath = `node_modules/${packageName}`
+  // Excluding docs, source maps, or unused execution providers does not remove
+  // the runtime package. Its remaining load path is checked by runtime smoke tests.
+  return ['', '/', '/*', '/**', '/**/*'].some(suffix => excluded === packagePath + suffix)
 }
 
 function hasPackagePattern(patterns, packageName) {

@@ -16,7 +16,7 @@ import type { WorkspaceTabDescriptor } from '@renderer/features/tabs/lib/workspa
 import {
   workspaceIdForTabDescriptor,
   workspaceLabelForTabDescriptor,
-  worktreeStatusForTabDescriptor,
+  workspaceTabExtras,
 } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import {
   projectCommandErrorMessage,
@@ -27,6 +27,7 @@ import {
   rendererProjectTabBindingService,
   type ProjectTabBindingPublisher,
 } from './project-tab-binding-service'
+import { isNativeTabRevisionConflict } from '../workspace/native-tab-transaction-errors'
 
 export interface ProjectAttachmentPlacement {
   pinned: boolean
@@ -66,6 +67,23 @@ export class RendererProjectTabAttachmentService {
     tabId: number
     workspace: WorkspaceTabDescriptor
   }): Promise<ProjectWorkspaceCommandResult<AttachedProjectTabCommandValue>> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await this.attachAttempt(input)
+      } catch (error) {
+        if (!isNativeTabRevisionConflict(error) || attempt >= 3) throw error
+        // A rejected transaction publishes the newer native snapshot. Re-read
+        // the tab and its metadata before retrying; never publish a rejected binding.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      }
+    }
+  }
+
+  private async attachAttempt(input: {
+    placement?: ProjectAttachmentPlacement
+    tabId: number
+    workspace: WorkspaceTabDescriptor
+  }): Promise<ProjectWorkspaceCommandResult<AttachedProjectTabCommandValue>> {
     const context = this.getContext()
     const tab = context.tabs.find((candidate) => candidate.tabId === input.tabId)
     if (!tab) return { status: 'rejected', message: 'The project tab no longer exists.' }
@@ -78,15 +96,7 @@ export class RendererProjectTabAttachmentService {
     const currentExtras = browserShellTabExtrasStore.getExtras(input.tabId) ?? {}
     const nextExtras: BrowserShellTabExtras = {
       ...currentExtras,
-      projectPath: rootPath,
-      projectLabel: label,
-      persistenceRootPath: rootPath,
-      workspaceKind: input.workspace.kind,
-      workspaceId,
-      sourceProjectPath: input.workspace.sourceProjectPath,
-      worktreeStatus: worktreeStatusForTabDescriptor(input.workspace),
-      worktreeError: undefined,
-      worktreeRetrying: undefined,
+      ...workspaceTabExtras(input.workspace),
     }
     const existingGroup = context.tabGroups.find((group) =>
       group.kind === 'project-chat' && group.projectId === projectId

@@ -29,6 +29,7 @@ import { useDropdownLifecycle } from './use-dropdown-lifecycle'
 
 interface ProjectDropdownProps {
   isOpen: boolean
+  placement?: 'above' | 'below'
   triggerRef: React.RefObject<HTMLButtonElement | null>
   recentProjects: ReadonlyArray<NewtabRecentProject>
   archivedProjects: ReadonlyArray<NewtabArchivedProject>
@@ -108,7 +109,7 @@ function logPointerEvent(label: string, event: React.PointerEvent | React.MouseE
 }
 
 /**
- * The recent-projects dropdown that anchors below the project pill on the
+ * The recent-projects dropdown that anchors to the project pill on the
  * newtab card. Renders through a portal to escape the project strip's
  * stacking context — otherwise the chat input's drop shadow (painted at a
  * higher z-index than `.newtab-controls`) covers the top of the panel and
@@ -116,6 +117,7 @@ function logPointerEvent(label: string, event: React.PointerEvent | React.MouseE
  */
 export function ProjectDropdown({
   isOpen,
+  placement = 'below',
   triggerRef,
   recentProjects,
   archivedProjects,
@@ -297,6 +299,14 @@ export function ProjectDropdown({
 
   if (!isOpen || !position || typeof document === 'undefined') return null
 
+  const opensAbove = placement === 'above'
+  const menuTop = opensAbove
+    ? (triggerRef.current?.getBoundingClientRect().top ?? position.top) - DROPDOWN_VERTICAL_GAP
+    : position.top
+  const availableHeight = opensAbove
+    ? menuTop - VIEWPORT_PADDING
+    : window.innerHeight - menuTop - VIEWPORT_PADDING
+
   return createPortal(
     <>
       <div
@@ -307,11 +317,12 @@ export function ProjectDropdown({
         data-newtab-menu-owner={portalOwnerId}
         style={{
           position: 'fixed',
-          top: position.top,
+          top: menuTop,
           left: position.left,
           width: DROPDOWN_WIDTH,
-          maxHeight: Math.max(72, window.innerHeight - position.top - VIEWPORT_PADDING),
+          maxHeight: Math.max(72, availableHeight),
           overflowY: 'auto',
+          transform: opensAbove ? 'translateY(-100%)' : undefined,
         }}
       >
       <div className="newtab-project-dropdown-search">

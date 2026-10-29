@@ -22,6 +22,7 @@ import '@renderer/shared/styles/browser-shell.css'
 import {
   hasInitialChatComposerFocus,
   parseChatPageUrl,
+  parseSubagentPageUrl,
   stripInitialChatComposerFocus,
 } from '@shared/chat/chat-url'
 import {
@@ -37,6 +38,7 @@ import {
 import { applyInternalPagePrivateState } from '@renderer/lib/internal-pages/theme'
 
 import { mountChatBootShell } from './boot-shell'
+import { initialProjectAttachmentSource, parseProjectAttachmentFromQuery } from '../newtab/project-attachment-seed'
 import { chatBootstrapSnapshot } from './bootstrap-snapshot'
 import { chatPageContextBootstrap } from './page-context-bootstrap'
 import { pageContextForChat } from '@shared/chat/chat-page-context'
@@ -144,13 +146,16 @@ function isChatRenderBenchmarkUrl(): boolean {
   }
 }
 
-if (isChatRenderBenchmarkUrl()) {
+// Child pages never mount a composer, including during the initial bundle load.
+const isSubagentPage = parseSubagentPageUrl(window.location.href) !== null
+if (isChatRenderBenchmarkUrl() || isSubagentPage) {
   dismissPrelaunchBootShell()
 } else {
   // A new page-chat split already has an id, but its birth seed identifies it
   // as a pristine start surface. Only existing conversations wait at the
   // bottom for their transcript; boot and React must make the same decision.
   mountChatBootShell({
+    projectAttachment: parseProjectAttachmentFromQuery(initialProjectAttachmentSource(null, window.location.search)),
     initialComposerFocus,
     startSurface: chatPageContextBootstrap.read().fresh || parseChatPageUrl(window.location.href) === null,
     presentationSeed,
@@ -165,8 +170,10 @@ const connectBootstrapSnapshot = () => chatBootstrapSnapshot.connect(
   parseChatPageUrl(window.location.href),
   presentationSeed?.generation ?? null,
 )
-window.addEventListener('electron-contentview-page-ready', connectBootstrapSnapshot, { once: true })
-connectBootstrapSnapshot()
+if (!isSubagentPage) {
+  window.addEventListener('electron-contentview-page-ready', connectBootstrapSnapshot, { once: true })
+  connectBootstrapSnapshot()
+}
 
 // Start fetching/parsing the app immediately behind first paint. The build
 // also emits a <link rel="modulepreload"> for this chunk so the fetch begins

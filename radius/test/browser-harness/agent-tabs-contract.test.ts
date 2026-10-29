@@ -301,8 +301,8 @@ test('renderer agent tabs service resolves before marking borrowed tabs claimed'
   assert.match(tabsBar, /data-agent-claimed=/)
   assert.match(sidebarTab, /data-agent-claimed=/)
   assert.match(sidebarPinned, /data-agent-claimed=/)
-  assert.match(css, /data-collapsed='true'\]\[data-agent-claimed='true'\]/)
-  assert.match(css, /agent-tab-claimed-glow-pulse/)
+  assert.doesNotMatch(css, /data-agent-claimed='true'/)
+  assert.doesNotMatch(css, /agent-tab-claimed-glow-pulse/)
 })
 
 test('renderer agent tabs service keeps renderer tabId separate from native browserTabId', async () => {

@@ -446,9 +446,8 @@ export function useChatSend(options: UseChatSendOptions): {
 
   const handleSteerPrepared = React.useCallback(
     async (prepared: PreparedChatSend): Promise<boolean> => {
-      // Files, mentions, and page snapshots cannot be added safely to an
-      // already-running native harness turn. Report "not steered" so the
-      // caller keeps the complete prepared payload in the host queue.
+      // Explicit context still needs normal-turn preparation. Files travel
+      // through the steer service as references without changing permissions.
       if (chatSteerBlockReason(prepared.body)) return false
       const opts = optionsRef.current
       const {

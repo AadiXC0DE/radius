@@ -1685,6 +1685,8 @@ test('Electron keeps extension session and lifecycle edge parity fork-owned', ()
     'bool ContentsViewHost::UnfreezeTabForActivation(',
   )
   assertIncludes(contentViewApplyFreeze, 'wc->WasHidden();')
+  assertIncludes(contentViewApplyFreeze, 'ElectronPerformanceManager::CreateFreezingVote(wc)')
+  assertIncludes(contentViewApplyFreeze, 'tab_freezing_votes_.erase(entry.tab_id);')
   assertIncludes(contentViewApplyFreeze, 'wc->SetPageFrozen(false);')
   assertIncludes(contentViewApplyFreeze, 'entry.frozen = frozen;')
   assertIncludes(contentViewApplyFreeze, 'if (active_visible && !frozen)')
@@ -1710,7 +1712,14 @@ test('Electron keeps extension session and lifecycle edge parity fork-owned', ()
   assertIncludes(holderLifecycle, 'const bool should_show_after_unfreeze =')
   assertIncludes(holderLifecycle, 'CaptureLastFramePreview();')
   assertIncludes(holderLifecycle, 'web_contents_->WasHidden();')
-  assertIncludes(holderLifecycle, 'web_contents_->SetPageFrozen(false);')
+  // A retained holder no longer freezes or thaws the page itself. It casts a
+  // freezing vote that Chromium's FreezingPolicy honours once the page is
+  // hidden and no Chrome freeze opt-out applies, and releases the vote when
+  // it leaves the retained state (electron#149).
+  assertIncludes(holderLifecycle, 'AcquireFreezingVote();')
+  assertIncludes(holderLifecycle, 'ReleaseFreezingVote();')
+  assertIncludes(holderLifecycle, 'ElectronPerformanceManager::CreateFreezingVote(web_contents_.get());')
+  assertNotIncludes(holderLifecycle, 'web_contents_->SetPageFrozen(true);')
   assertIncludes(holderLifecycle, 'web_contents_->WasShown();')
   assertIncludes(holderLifecycle, 'PushBrowserTabState();')
   assertIncludes(holderLifecycle, 'NotifyTabUpdated(')

@@ -51,6 +51,7 @@ import {
   resolvePermissionReply,
 } from '../../src/main/lib/agent-runtime/permission-router.ts'
 import {
+  abortCodexBridgeRun,
   buildCodexTurnInput,
   codexSkillExtraRoots,
   handleCodexUserInputRequest,
@@ -1063,6 +1064,26 @@ test('codex structured user input honors native auto-resolution deadlines', asyn
   assert.deepEqual(eventKinds, ['permission.requested', 'permission.expired'])
 })
 
+test('Codex partial-answer phase survives item start, streamed deltas, and completion', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-partial-answer')
+  assert.deepEqual(normalizer.normalize({
+    method: 'item/started',
+    params: { item: { id: 'partial', type: 'agentMessage', phase: 'partial_answer', text: '' } },
+  }), [])
+  const [delta] = normalizer.normalize({
+    method: 'item/agentMessage/delta', params: { itemId: 'partial', delta: 'First result.' },
+  })
+  assert.equal(delta.kind, 'message.delta')
+  assert.equal(delta.payload.phase, 'partial_answer')
+  const [completed] = normalizer.normalize({
+    method: 'item/completed',
+    params: { item: { id: 'partial', type: 'agentMessage', text: 'First result.' } },
+  })
+  assert.equal(completed.kind, 'message.completed')
+  assert.equal(completed.payload.phase, 'partial_answer')
+  assert.equal(completed.payload.startedAtMs, delta.payload.startedAtMs)
+})
+
 test('codex app-server notifications normalize directly to canonical Radius events', () => {
   const normalizer = new CodexCanonicalEventNormalizer('codex-run-test')
 
@@ -1804,15 +1825,15 @@ test('codex bridge thread store persists conversation to Codex thread mapping', 
 })
 
 test('codex bridge runtime model defaults to a visible harness model and preserves overrides', () => {
-  assert.equal(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, 'codex-bridge/gpt-5.6-sol')
-  assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), 'gpt-5.6-sol')
+  assert.equal(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, 'codex-bridge/gpt-6.1-sol')
+  assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), 'gpt-6.1-sol')
   assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.1-codex'), 'gpt-5.1-codex')
   assert.equal(codexModelFromRuntimeModel('gpt-5.1-codex'), 'gpt-5.1-codex')
   assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.6-radius'), 'gpt-5.6-sol')
   assert.equal(codexModelFromRuntimeModel('gpt-5.6-radius'), 'gpt-5.6-sol')
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/default'), {
     credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
-    modelId: 'gpt-5.6-sol',
+    modelId: 'gpt-6.1-sol',
     runtimeModelId: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   })
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/openai/gpt-5.5'), {
@@ -2170,8 +2191,8 @@ test('codex runtime extension sends the default harness model with sandbox confi
     },
   })
 
-  assert.equal(config.thread.model, 'gpt-5.6-sol')
-  assert.equal(config.turn.model, 'gpt-5.6-sol')
+  assert.equal(config.thread.model, 'gpt-6.1-sol')
+  assert.equal(config.turn.model, 'gpt-6.1-sol')
   assert.equal('modelProvider' in config.thread, false)
   assert.deepEqual(config.thread.config, {
     sandbox_mode: 'workspace-write',
@@ -2217,8 +2238,8 @@ test('codex runtime extension falls back to the default app-server model for tur
     },
   })
 
-  assert.equal(config.thread.model, 'gpt-5.6-sol')
-  assert.equal(config.turn.model, 'gpt-5.6-sol')
+  assert.equal(config.thread.model, 'gpt-6.1-sol')
+  assert.equal(config.turn.model, 'gpt-6.1-sol')
 })
 
 test('codex runtime extension maps auto-approve to native auto-review', () => {
@@ -2676,6 +2697,73 @@ test(`codex bridge reports ${status} turns (${reason}) from turn/completed`, asy
   }
 })
 }
+
+test('codex stop interrupts the active app-server turn and finishes as aborted', { timeout: 10_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-codex-stop-'))
+  const receiptPath = join(dir, 'interrupt.json')
+  const codexHomePath = join(dir, 'codex-home')
+  await mkdir(codexHomePath, { recursive: true })
+  const runtime = await writeFakeBundledCodex(dir, `
+    import readline from 'node:readline'
+    import { writeFileSync } from 'node:fs'
+    const send = message => process.stdout.write(JSON.stringify(message) + '\\n')
+    readline.createInterface({ input: process.stdin }).on('line', line => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') send({ id: message.id, result: {} })
+      if (message.method === 'thread/start') send({ id: message.id, result: { thread: { id: 'thread-stop' } } })
+      if (message.method === 'turn/start') {
+        send({ id: message.id, result: { turn: { id: 'turn-stop', status: 'running' } } })
+        send({ method: 'turn/started', params: { threadId: 'thread-stop', turnId: 'turn-stop' } })
+        send({ method: 'item/agentMessage/delta', params: { threadId: 'thread-stop', turnId: 'turn-stop', itemId: 'message-stop', delta: 'Working' } })
+      }
+      if (message.method === 'turn/interrupt') {
+        writeFileSync(${JSON.stringify(receiptPath)}, JSON.stringify(message.params))
+        send({ id: message.id, result: {} })
+        send({ method: 'turn/completed', params: { threadId: 'thread-stop', turn: { id: 'turn-stop', status: 'interrupted', items: [], error: null } } })
+      }
+    })
+  `)
+  const restoreResourcesPath = useProcessResourcesPath(runtime.resourcesPath)
+  const requestId = 'request-native-stop'
+  const endPayloads: unknown[] = []
+  let stopped = false
+  try {
+    await runCodexBridgeChat({
+      requestId, chatId: 'chat-native-stop', cwd: dir,
+      environment: { CODEX_HOME: codexHomePath },
+      request: {
+        requestId, conversationId: `conversation-native-stop-${Date.now()}`, sessionId: 'chat-native-stop',
+        context: {
+          identity: { browserTabId: 1, conversationId: 'conversation-native-stop', sessionId: 'chat-native-stop',
+            scopeId: 'scope-native-stop', projectPath: dir, persistenceRootPath: join(dir, 'persist') },
+          runtime: { provider: 'codex-bridge', model: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+            intelligenceLevel: 'medium', speed: 'standard', agentExecutionMode: 'project', permissionMode: 'ask' },
+          openBrowserTabs: [],
+        },
+        request: { scopeId: 'scope-native-stop', messages: [
+          { id: 'user-stop', role: 'user', parts: [{ type: 'text', text: 'Wait until stopped.' }] },
+        ] },
+      },
+      sink: {
+        emitCanonicalEvents: events => {
+          if (!stopped && events.some(event => event.kind === 'message.delta')) {
+            stopped = true
+            abortCodexBridgeRun(requestId)
+          }
+        },
+        authFallback: message => assert.fail(message),
+        end: payload => { endPayloads.push(payload) },
+      },
+    })
+    assert.equal(stopped, true, 'Stop must be exercised while the run is streaming')
+    assert.deepEqual(JSON.parse(await readFile(receiptPath, 'utf8')), { threadId: 'thread-stop', turnId: 'turn-stop' })
+    assert.deepEqual(endPayloads, [{ ok: false, reason: 'aborted', message: undefined }])
+  } finally {
+    abortCodexBridgeRun(requestId)
+    restoreResourcesPath()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('codex bridge steer rejects when there is no active run', async () => {
   // The app-server has no queue: turn/steer only lands on the in-flight turn.

@@ -4,7 +4,7 @@ import type { RadiusAgentHostBrowserHarnessControlLease } from '@shared/agent-ru
 
 export const BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS = 20_000
 
-export type BrowserHarnessControlLeaseState = 'active' | 'stale'
+export type BrowserHarnessControlLeaseState = 'active' | 'stale' | 'user-takeover'
 
 type BrowserHarnessControlLeaseRecord = {
   requestId: string
@@ -12,6 +12,7 @@ type BrowserHarnessControlLeaseRecord = {
   token: string
   lastRefreshAt: number
   state: BrowserHarnessControlLeaseState
+  provider?: string
 }
 
 // A stale lease remains addressable while its turn is active so an authorized
@@ -40,6 +41,7 @@ export function createBrowserHarnessControlLease(input: {
   requestId: string
   turnId: string
   now?: number
+  provider?: string
 }): RadiusAgentHostBrowserHarnessControlLease {
   const now = input.now ?? Date.now()
   const lease: RadiusAgentHostBrowserHarnessControlLease = {
@@ -51,6 +53,7 @@ export function createBrowserHarnessControlLease(input: {
     ...lease,
     lastRefreshAt: now,
     state: 'active',
+    provider: input.provider,
   })
   return lease
 }
@@ -76,7 +79,7 @@ export function reactivateBrowserHarnessControlLease(
   now = Date.now(),
 ): boolean {
   const record = getLeaseRecord(lease)
-  if (!record) return false
+  if (!record || record.state === 'user-takeover') return false
   record.state = 'active'
   record.lastRefreshAt = now
   return true
@@ -86,8 +89,18 @@ export function deactivateBrowserHarnessControlLease(
   lease: RadiusAgentHostBrowserHarnessControlLease | undefined,
 ): boolean {
   const record = getLeaseRecord(lease)
-  if (!record) return false
+  if (!record || record.state === 'user-takeover') return false
   record.state = 'stale'
+  return true
+}
+
+/** Sticky until turn disposal: reconnect/refresh cannot undo a user's takeover. */
+export function takeOverBrowserHarnessControlLease(
+  lease: RadiusAgentHostBrowserHarnessControlLease | undefined,
+): boolean {
+  const record = getLeaseRecord(lease)
+  if (!record) return false
+  record.state = 'user-takeover'
   return true
 }
 
@@ -114,6 +127,9 @@ export function assertBrowserHarnessControlLeaseActive(
   now = Date.now(),
 ): void {
   if (isBrowserHarnessControlLeaseActive(lease, now)) return
+  if (getLeaseRecord(lease)?.state === 'user-takeover') {
+    throw new Error('The user took control of the browser. Browser interaction is disabled for this turn. Stop interacting with the page and wait for the user to resume the task.')
+  }
   throw new Error(
     `${method} requires an active visible chat connection. Reopen the chat so Radius can resume the turn before continuing browser actions.`,
   )
@@ -123,4 +139,24 @@ export function forgetBrowserHarnessControlLeaseForTest(
   lease: RadiusAgentHostBrowserHarnessControlLease,
 ): void {
   leasesByKey.delete(leaseKey(lease))
+}
+
+/** True when this Radius process is an eval-harness worker (INSPECTOR_AGENT_HARNESS=1). */
+export function isAgentHarnessMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.INSPECTOR_AGENT_HARNESS === '1'
+}
+
+/**
+ * Whether a heartbeat timeout should keep the lease alive instead of expiring
+ * it. In harness mode there is no human whose closed chat the timeout would be
+ * protecting; a missed heartbeat means the renderer was starved. Holding is
+ * bounded by the host window: once it is gone, the lease expires as usual.
+ */
+export function shouldHoldBrowserControlOnHeartbeatTimeout(input: { harnessMode: boolean; hostAlive: boolean }): boolean {
+  return input.harnessMode && input.hostAlive
+}
+
+/** Read trusted host metadata, never an agent-supplied provider field. */
+export function browserHarnessLeaseProvider(lease: RadiusAgentHostBrowserHarnessControlLease | undefined): string | undefined {
+  return getLeaseRecord(lease)?.provider
 }

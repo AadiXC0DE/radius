@@ -132,6 +132,10 @@ export function BrowserShellChatErrorBanner({
 
   const classified = React.useMemo<ClassifiedChatError | null>(() => {
     if (!error) return null
+    // Codex renders this terminal condition, its reason, and Continue guidance
+    // in the transcript. A generic reconnect/retry popup would contradict it
+    // and could replay the original prompt through the retry shortcut.
+    if (/Incomplete response returned, reason:\s*[^\s,]+/iu.test(error.message)) return null
     return classifyChatError(error)
   }, [error])
 
@@ -153,7 +157,7 @@ export function BrowserShellChatErrorBanner({
   }, [])
 
   const handlePrimaryAction = React.useCallback(async () => {
-    if (!error || actionInFlightErrorRef.current === error) return
+    if (!error || !classified || actionInFlightErrorRef.current === error) return
 
     resetRetryState()
     if (classified?.category !== 'claude_code_beta_headers') {
@@ -183,7 +187,7 @@ export function BrowserShellChatErrorBanner({
         actionInFlightErrorRef.current = null
       }
     }
-  }, [classified?.category, error, resetRetryState])
+  }, [classified, error, resetRetryState])
 
   const handlePrimaryActionRef = React.useRef(handlePrimaryAction)
 
@@ -214,7 +218,7 @@ export function BrowserShellChatErrorBanner({
   }, [classified, error])
 
   React.useEffect(() => {
-    if (!error) return
+    if (!error || !classified) return
     const handler = (event: KeyboardEvent) => {
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
@@ -223,7 +227,7 @@ export function BrowserShellChatErrorBanner({
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [error])
+  }, [classified, error])
 
   const propagatedProviderMessage = getPropagatedProviderErrorMessage(error?.message)
 

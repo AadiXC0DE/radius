@@ -88,10 +88,9 @@ export const McpTool = ({ item, payload, showIcon = true }) => {
       </>);
     }
     return (<>
-      <McpToolPresentation status={viewStatus} displayName={displayName} argsKeys={args ? Object.keys(args) : []} resultText={resultText} images={resultImages} hasError={Boolean(isError)} showIcon={showIcon} approvalMode={approvalMode} shimmerStyle={shimmerStyle} onApprove={approveTool ? () => approveTool(item.callId, item.runId) : undefined} onSkip={skipTool ? () => skipTool(item.callId, item.runId) : undefined} onApproveAll={approveAllTools ? () => approveAllTools(item.runId) : undefined} onSetApprovalMode={(mode) => {
-            if (setApprovalMode)
-                setApprovalMode(mode);
-        }} onImageClick={handlePreviewImage}/>
+      <McpToolPresentation key={`${item.runId}:${item.callId}`} status={viewStatus} displayName={displayName} serverName={actualServerName} toolName={actualToolName} args={isCodexWrapper && args
+            ? Object.fromEntries(Object.entries(args).filter(([name]) => name !== 'server' && name !== 'name'))
+            : args} resultText={resultText} images={resultImages} hasError={Boolean(isError)} showIcon={showIcon} approvalMode={approvalMode} shimmerStyle={shimmerStyle} onApprove={approveTool ? () => approveTool(item.callId, item.runId) : undefined} onSkip={skipTool ? () => skipTool(item.callId, item.runId) : undefined} onApproveAll={approveAllTools ? () => approveAllTools(item.runId) : undefined} onSetApprovalMode={setApprovalMode} onImageClick={handlePreviewImage}/>
       {previewModal}
     </>);
 };

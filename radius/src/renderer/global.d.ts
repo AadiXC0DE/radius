@@ -7,6 +7,7 @@ import type { LiveBrowserTabIdsResponse } from '@shared/tabs/live-browser-tab-id
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import type { DialogPlaygroundRequest, DialogPlaygroundResult } from '@shared/dialogs/playground'
+import type { ChatVisualizationApi } from '@shared/chat/visualization-contracts'
 
 declare module '*?worker&url' {
   const workerUrl: string
@@ -66,7 +67,6 @@ import type {
 import type {
   BrowserShellOpenPagePopupWindowRequest,
   BrowserShellOpenPagePopupWindowResponse,
-  BrowserShellPagePopupCompletedEvent,
 } from '@shared/tabs/page-popup'
 import type {
   DeepPartial,
@@ -274,6 +274,8 @@ import type {
   BrowserShellChatTurnHydrateResponse,
   BrowserShellChatResumeAdviceRequest,
   BrowserShellChatResumeAdviceResponse,
+  BrowserShellChatSubagentsGetRequest,
+  SubagentsResponse,
   BrowserShellChatBackgroundTasksGetRequest,
   BrowserShellChatBackgroundTasksGetResponse,
   BrowserShellChatBackgroundTasksSnapshot,
@@ -2162,7 +2164,6 @@ declare global {
         request: BrowserShellOpenPagePopupWindowRequest,
       ) => Promise<BrowserShellOpenPagePopupWindowResponse>
       openBrowserWindowForTest: () => Promise<BrowserShellOpenPagePopupWindowResponse>
-      onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => () => void
       hasPendingTabTearOut: () => boolean
       cancelTabTearOutPreview: (request: CancelTearOutPreviewRequest) => Promise<void>
       getTabTearOutSplitIntent: (request: GetTearOutSplitIntentRequest) => Promise<'left' | 'right' | null>
@@ -2673,6 +2674,7 @@ declare global {
       }
 
       agentTabs: {
+        control: (request: import('@shared/tabs/agent-tabs').AgentTabUserControlRequest) => Promise<import('@shared/tabs/agent-tabs').AgentTabUserControlResponse>
         onCommand: (
           handler: (command: AgentTabsCommand) => Promise<AgentTabsResponse> | AgentTabsResponse,
         ) => () => void
@@ -2697,6 +2699,7 @@ declare global {
       writeClipboardText: (text: string) => Promise<boolean>
       saveTextFile: (request: BrowserShellSaveTextFileRequest) => Promise<BrowserShellSaveTextFileResponse>
       readTextFile: (request: BrowserShellReadTextFileRequest) => Promise<BrowserShellReadTextFileResponse>
+      visualizations: ChatVisualizationApi
       writeTextFile: (request: BrowserShellWriteTextFileRequest) => Promise<BrowserShellWriteTextFileResponse>
       listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => Promise<BrowserShellListWorkspaceFilesResponse>
       loadChatHistory: (request: ChatHistoryLoadRequest) => Promise<BrowserShellPersistedChatSession>
@@ -2722,6 +2725,7 @@ declare global {
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
       chatTurnResumeAdvice: (request: BrowserShellChatResumeAdviceRequest) => Promise<BrowserShellChatResumeAdviceResponse>
       chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => Promise<BrowserShellChatResumeWarningDismissResponse>
+      chatSubagentsGet: (request: BrowserShellChatSubagentsGetRequest) => Promise<SubagentsResponse>
       chatBackgroundTasksGet: (request: BrowserShellChatBackgroundTasksGetRequest) => Promise<BrowserShellChatBackgroundTasksGetResponse>
       chatBackgroundTaskStop: (request: BrowserShellChatBackgroundTaskStopRequest) => Promise<BrowserShellChatBackgroundTaskStopResponse>
       getChatBlob: (request: BrowserShellChatBlobGetRequest) => Promise<BrowserShellChatBlobGetResponse>

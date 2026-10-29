@@ -138,7 +138,6 @@ final class RadiusNativeTabHoverCardTests: XCTestCase {
       promptId: "hover-card",
       request: request,
       sourceView: sourceView,
-      reducedMotion: { true },
       onEvent: { _ in }
     )
 

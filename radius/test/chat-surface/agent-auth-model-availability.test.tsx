@@ -104,6 +104,17 @@ async function harness() {
   }
 }
 
+it('exposes group connection state without disabling provider navigation', () => {
+  const groups = [{ id: 'cursor', label: 'Cursor', options: [{ id: 'auto', label: 'Auto' }] }]
+  const disconnected = modelGroupsWithProviderConnectionStatus(groups, { cursor: false })
+  expect(disconnected[0].connected).toBe(false)
+  expect(disconnected[0].disabled).not.toBe(true)
+  expect(disconnected[0].options[0].disabled).toBe(true)
+  expect(modelGroupsWithProviderConnectionStatus(groups, { cursor: true })[0].connected).not.toBe(false)
+  expect(modelGroupsWithProviderConnectionStatus(groups, {})[0].connected).not.toBe(false)
+  expect(modelGroupsWithProviderConnectionStatus([{ ...groups[0], options: [] }], { cursor: false })[0].connected).toBe(false)
+})
+
 it('revalidates stale disconnected auth when discovery delivers a catalog and enables the open menu', async () => {
   const h = await harness()
   try {

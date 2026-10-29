@@ -57,6 +57,7 @@ export type QueuedConversationMessage = {
   origin: 'composer' | 'page'
   /** Display text for the composer's queue chips. */
   text: string
+  steerError?: string
   /** Raw composer input, restored on "edit". */
   inputText: string
   html: string
@@ -78,6 +79,7 @@ export type QueuedConversationMessage = {
 export interface PageChatMessageEnvelope {
   clientMessageId?: string
   text: string
+  steerError?: string
   displayText: string
   inputText?: string
   htmlContent?: string
@@ -373,6 +375,7 @@ export function enqueuePageChatMessage(
     conversationId: context.identity.conversationId,
     origin: 'page',
     text: message.displayText,
+    ...(message.steerError ? { steerError: message.steerError } : {}),
     inputText: message.inputText ?? message.displayText,
     html: message.htmlContent ?? '',
     quoteAttachments: message.quoteAttachments ?? [],

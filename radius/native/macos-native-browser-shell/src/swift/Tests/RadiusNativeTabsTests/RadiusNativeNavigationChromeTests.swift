@@ -5,6 +5,52 @@ import XCTest
 
 @MainActor
 final class RadiusNativeNavigationChromeTests: XCTestCase {
+  func testDownloadsSitsImmediatelyAfterSidebarToggleWithoutOverlappingNavigation() {
+    let controls = RadiusNativeNavigationControlsView(frame: .zero)
+    let downloads = RadiusNativeDownloadsControlView(frame: .zero)
+    controls.sidebarLayout = true
+    controls.downloadsControlView = downloads
+    downloads.update(presentation: .init(visible: true), dark: false)
+
+    for width: CGFloat in [180, 200, 220, 280, 360] {
+      for inset: CGFloat in [0, 10] {
+        var frame = RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: width)
+        frame.size.width += inset
+        controls.frame = frame
+        controls.sidebarTrailingExtension = inset
+        controls.update(activeTab: nil, sidebarCollapsed: inset > 0, dark: false)
+        controls.layoutSubtreeIfNeeded()
+
+        XCTAssertTrue(downloads.superview === controls)
+        XCTAssertEqual(downloads.frame.minX, controls.debugSidebarFrame.maxX + RadiusNativeNavigationChromeGeometry.downloadsLeadingGap)
+        XCTAssertEqual(downloads.frame.midY, controls.debugSidebarFrame.midY)
+        let actions = controls.debugVisiblePageActionFrames
+        XCTAssertFalse(actions.isEmpty, "Reload must remain available")
+        XCTAssertGreaterThanOrEqual(actions[0].minX,
+          downloads.frame.maxX + RadiusNativeNavigationChromeGeometry.downloadsTrailingGap)
+        XCTAssertLessThanOrEqual(actions.last!.maxX, controls.bounds.width)
+        for action in actions { XCTAssertGreaterThanOrEqual(action.width, 18) }
+      }
+    }
+  }
+
+  func testNavigationReclaimsDownloadsSpaceAndRestoresHiddenHistoryControls() {
+    let controls = RadiusNativeNavigationControlsView(
+      frame: RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: 180))
+    let downloads = RadiusNativeDownloadsControlView(frame: .zero)
+    controls.sidebarLayout = true
+    controls.downloadsControlView = downloads
+    downloads.update(presentation: .init(visible: true), dark: false)
+    controls.layoutSubtreeIfNeeded()
+    XCTAssertEqual(controls.debugVisiblePageActionFrames.count, 1)
+
+    downloads.update(presentation: .init(visible: false), dark: false)
+    controls.update(activeTab: nil, sidebarCollapsed: false, dark: false)
+    controls.layoutSubtreeIfNeeded()
+    XCTAssertEqual(controls.debugVisiblePageActionFrames.count, 3)
+    XCTAssertFalse(controls.debugSidebarHidden)
+  }
+
   func testExpandedSidebarPlacesNativeControlsOverTheReservedReactSpacer() {
     XCTAssertEqual(
       RadiusNativeNavigationChromeGeometry.frame(

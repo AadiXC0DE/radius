@@ -145,12 +145,11 @@ export function modelGroupsForRuntimeModel(
 }
 
 /**
- * Grey out model options whose provider is explicitly disconnected. Only an
+ * Mark model groups and options whose provider is explicitly disconnected. Only an
  * explicit `false` disables — a missing status stays optimistic so the menu
- * doesn't flash disabled before the first auth payload arrives. Options keep
- * rendering (show-but-disabled, matching the provider dropdown) so unauthed
- * harnesses stay discoverable; the group itself is never marked disabled
- * because ModelSelector hides disabled groups instead of greying them.
+ * doesn't flash disconnected before the first auth payload arrives. The T3
+ * picker uses group connection state for its Connect view; disabled options
+ * also protect legacy pickers. Keep the group navigable in both cases.
  */
 export function modelGroupsWithProviderConnectionStatus(
   groups: ChatInputModelGroup[],
@@ -158,13 +157,15 @@ export function modelGroupsWithProviderConnectionStatus(
 ): ChatInputModelGroup[] {
   if (!connectionStatus) return groups
   return groups.map((group) => {
-    if (!group.options.some((option) => option.provider && connectionStatus[option.provider] === false)) {
+    const providers = group.options.length ? group.options.map(option => option.provider ?? group.id) : [group.id]
+    if (!providers.some(provider => connectionStatus[provider] === false)) {
       return group
     }
     return {
       ...group,
+      connected: providers.every(provider => connectionStatus[provider] === false) ? false : group.connected,
       options: group.options.map((option) =>
-        option.provider && connectionStatus[option.provider] === false
+        connectionStatus[option.provider ?? group.id] === false
           ? { ...option, disabled: true }
           : option,
       ),

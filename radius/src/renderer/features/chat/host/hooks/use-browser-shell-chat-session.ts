@@ -23,6 +23,7 @@ import { steerActiveBrowserShellChatTurn } from '../../transport/browser-shell-c
 import { webMessageBuilder } from '../../transport/web-message-builder'
 import { BrowserShellStreamingSessionService } from '../browser-shell-streaming-session'
 import { nativeSteerImageAttachments } from '../chat-steer-policy'
+import { chatSteerFileAttachments } from '@shared/chat/steer-attachments'
 import { buildChatQuoteContext } from '../chat-surface-quote-attachments'
 import {
   clearBrowserShellChatContext,
@@ -295,8 +296,11 @@ function useBoundChatSession(
       // anchor this bubble to its run by turnId instead of re-deriving turn
       // membership from a fragile non-steer message counter.
       const steerSnapshot = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
+      const targetTurnId = steerSnapshot.activeTurnId
+      const targetRequestId = steerSnapshot.activeRequestId
+      if (!steerSnapshot.isStreaming || !targetTurnId) return false
       if (options?.expectedTurnId !== undefined
-        && (!steerSnapshot.isStreaming || steerSnapshot.activeTurnId !== options.expectedTurnId)) return false
+        && targetTurnId !== options.expectedTurnId) return false
       const baseMetadata = (input.metadata as ChatMessageMetadata | undefined) ?? undefined
       const userMessage = webMessageBuilder.createUserMessage({
         text: input.text,
@@ -304,7 +308,9 @@ function useBoundChatSession(
           ? ({ ...baseMetadata, delivery: 'steer', turnId: steerSnapshot.activeTurnId } as ChatMessageMetadata)
           : baseMetadata,
       })
+      userMessage.metadata = { ...userMessage.metadata, clientMessageId: baseMetadata?.clientMessageId ?? userMessage.id }
       let steered = false
+      const attachments = chatSteerFileAttachments(merged.body)
       try {
         const imageAttachments = nativeSteerImageAttachments(merged.body)
         steered = await steerActiveBrowserShellChatTurn({
@@ -313,21 +319,22 @@ function useBoundChatSession(
           text: input.text,
           message: userMessage,
           imageAttachments,
-          expectedTurnId: options?.expectedTurnId,
+          ...(attachments.length ? { attachments } : {}),
+          expectedTurnId: targetTurnId,
         })
       } catch {
         // The service reported the steer as not delivered (turn.steer
         // contract: harnesses refuse steers they can't accept). Report "not
         // steered" so the composer's steer-or-queue policy re-delivers the
         // message as the next turn instead of throwing.
-        steered = false
+        return false
       }
       if (steered) return true
 
       const { activeTurnId, activeRequestId, isStreaming } =
         browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
       // Hydrated sessions may have no live transport, but must keep the same target.
-      if (options?.expectedTurnId !== undefined && activeTurnId !== options.expectedTurnId) return false
+      if (activeTurnId !== targetTurnId || activeRequestId !== targetRequestId) return false
       if (!isStreaming || !activeTurnId || !activeRequestId) {
         return false
       }
@@ -338,7 +345,9 @@ function useBoundChatSession(
         turnId: activeTurnId,
         requestId: activeRequestId,
         message: input.text,
+        ...(userMessage.metadata?.clientMessageId ? { clientMessageId: userMessage.metadata.clientMessageId } : {}),
         ...(images?.length ? { images } : {}),
+        ...(attachments.length ? { attachments } : {}),
       })
       if (response.ok) {
         BrowserShellStreamingSessionService.injectUserMessage(scopeId, sessionId, {

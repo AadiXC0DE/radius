@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { app, BrowserWindow, screen } from 'electron'
+import radiusPackage from '../../../package.json'
+import { AppQuitLifecycle, observeWindowQuitCancellation } from '../../../src/main/windows/app-quit-lifecycle'
+import { StableProfileSpacePresentation } from '../../../src/main/features/profiles/window-manager/stable-profile-space-presentation'
+import { requestProfileWindowClose } from '../../../src/main/features/profiles/window-manager/request-profile-window-close'
+import type { SpacePresentationWindow } from '../../../src/main/features/profiles/window-manager/profile-space-presentation'
+
+const dir = process.env.RADIUS_QUIT_TEST_DIR!
+const report = { passed: false, cancelledWithServicesRunning: false,
+  survivingProfileVisible: false, cleanupCount: 0, preparationCount: 0,
+  version: process.versions.electron, error: '' }
+app.setPath('userData', join(dir, 'profile'))
+app.on('window-all-closed', () => app.quit())
+const deadline = setTimeout(() => fail(new Error('Native quit validation timed out')), 25000)
+function fail(error: unknown) {
+  report.error = String(error instanceof Error ? error.stack : error)
+  writeFileSync(join(dir, 'result.json'), JSON.stringify(report, null, 2))
+  app.exit(1)
+}
+
+app.whenReady().then(async () => {
+  assert.equal(
+    process.versions.electron,
+    process.env.RADIUS_EXPECTED_ELECTRON_VERSION || radiusPackage.devDependencies['@sandbox-technologies/electron'],
+  )
+  app.setActivationPolicy('accessory')
+  const display = screen.getAllDisplays().find(d => d.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID))
+  assert(display, 'Exact isolated display required')
+  let quitting = false
+  const lifecycle = new AppQuitLifecycle({
+    prepare: async () => { report.preparationCount++ },
+    cleanup: async () => {
+      assert.equal(BrowserWindow.getAllWindows().length, 0, 'Do not tear down services before all unload votes')
+      report.cleanupCount++
+    },
+    requestQuit: () => app.quit(), requested: () => { quitting = true },
+    cancelled: () => { quitting = false }, failed: fail,
+  })
+  app.on('before-quit', event => lifecycle.beforeQuit(event))
+  app.on('will-quit', event => {
+    lifecycle.willQuit(event)
+    if (lifecycle.phase !== 'ready') return
+    assert.equal(report.cleanupCount, 1)
+    assert.equal(report.preparationCount, 2)
+    report.passed = true
+    clearTimeout(deadline)
+    writeFileSync(join(dir, 'result.json'), JSON.stringify(report, null, 2))
+  })
+  const presentation = new StableProfileSpacePresentation<SpacePresentationWindow>({ present: () => true, focus: () => {} }, {
+    cancelSwitches: () => {}, ready: async () => {}, requestClose: requestProfileWindowClose,
+    selected: () => {}, rehost: () => {}, reportError: fail,
+  })
+  async function makeWindow(name: string) {
+    const options = { show: false, width: 640, height: 480,
+      x: display!.bounds.x + 40, y: display!.bounds.y + 40,
+      webPreferences: { partition: `${name}-shell`, contentviewTag: true, nodeIntegration: true, contextIsolation: false },
+      browserTabSessionOptions: { partition: `${name}-guest`, maxTabs: 1 },
+      browserTabSessionWindow: { version: 3, groups: [], activeTabId: name,
+        tabs: [{ id: name, url: 'data:text/html,<input id=draft value=retained-draft>' }] },
+    }
+    const w = new BrowserWindow(options) as SpacePresentationWindow
+    const bounds = w.getBounds(), d = display!.bounds
+    assert(bounds.x >= d.x && bounds.y >= d.y && bounds.x + bounds.width <= d.x + d.width && bounds.y + bounds.height <= d.y + d.height)
+    assert.equal(w.isVisible(), false)
+    const id = w.id
+    w.on('closed', () => presentation.closed(id))
+    observeWindowQuitCancellation(w, () => {
+      if (!lifecycle.cancel()) return
+      const host = presentation.host(w)
+      if (!host.isDestroyed() && !host.isVisible()) host.showInactive()
+    })
+    await w.loadURL('data:text/html,<title>Quit test shell</title>')
+    for (let i = 0; i < 100 && !w.getBrowserTabs()[0]?.webContents; i++) await delay(20)
+    await w.getBrowserTabs()[0].webContents.executeJavaScript('document.querySelector("#draft").value')
+    return w
+  }
+  const host = await makeWindow('host')
+  const source = await makeWindow('source')
+  presentation.attach(host, source)
+  presentation.present(host, source)
+  host.showInactive()
+  const tab = source.getBrowserTabs()[0]
+  await source.webContents.executeJavaScript(`(async () => {
+    window.allowClose = false;
+    const handle = window.webContents.fromId(${tab.webContentsHandleId}, {adopt:true});
+    handle.addEventListener('prompt-request', event => {
+      if (event.kind === 'js-beforeunload') event.respond({accept:window.allowClose});
+    });
+    window.handle = handle;
+    await handle.whenReady();
+  })()`)
+  await tab.webContents.executeJavaScript('window.onbeforeunload = () => false; void 0')
+  const cancelled = new Promise<void>(resolve => source.once('browser-window-close-cancelled', resolve))
+  app.quit()
+  await cancelled
+  await delay(50)
+  assert.equal(quitting, false)
+  assert.equal(report.cleanupCount, 0)
+  assert.equal(source.isDestroyed(), false)
+  assert.equal(await tab.webContents.executeJavaScript('document.querySelector("#draft").value'), 'retained-draft')
+  report.cancelledWithServicesRunning = true
+  report.survivingProfileVisible = presentation.host(source).isVisible()
+  assert(report.survivingProfileVisible, 'A cancelled quit must not strand the retained profile in a hidden window')
+  await source.webContents.executeJavaScript('window.allowClose = true')
+  app.quit()
+}).catch(fail)

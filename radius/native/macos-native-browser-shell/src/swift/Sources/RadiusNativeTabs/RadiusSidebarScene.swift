@@ -138,7 +138,24 @@ public enum RadiusSidebarSceneBuilder {
       var emittedSections = Set<String>()
       var retainedCollapsedGroupIds = Set<String>()
       let hasActiveTab = state.activeTabId.map { id in state.tabs.contains { $0.tabId == id } } ?? false
+      // A newly attached worktree can follow another project's group in the
+      // native strip. Lay out the complete space under its one header, keeping
+      // group order within each space and leaving native membership untouched.
+      var rowsBySection: [String: [RadiusTabPresentationItem]] = [:]
       for item in source {
+        if let groupId = item.groupId, let section = sectionsByGroupId[groupId] {
+          rowsBySection[section.id, default: []].append(item)
+        }
+      }
+      var laidOutSections = Set<String>()
+      let sectionRows = source.flatMap { item -> [RadiusTabPresentationItem] in
+        guard let groupId = item.groupId, let section = sectionsByGroupId[groupId] else {
+          return [item]
+        }
+        guard laidOutSections.insert(section.id).inserted else { return [] }
+        return rowsBySection[section.id] ?? []
+      }
+      for item in sectionRows {
         var frame = item.frame
         if let groupId = item.groupId, let section = sectionsByGroupId[groupId] {
           if !emittedSections.contains(section.id) {

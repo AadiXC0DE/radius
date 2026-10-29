@@ -172,6 +172,8 @@ function SharedErrorNoticeView({ item }: { item: Extract<AgentEventItem, { kind:
   const [open, setOpen] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
   const payload = React.useMemo(() => formatErrorEventPayload(item), [item])
+  const title = typeof item.details?.title === 'string' ? item.details.title : 'Error'
+  const guidance = typeof item.details?.guidance === 'string' ? item.details.guidance : undefined
 
   const copyPayload = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
@@ -192,14 +194,16 @@ function SharedErrorNoticeView({ item }: { item: Extract<AgentEventItem, { kind:
         onClick={() => setOpen((prev) => !prev)}
       >
         <AlertCircle className="size-3.5 shrink-0 text-current opacity-80" strokeWidth={1.8} />
-        <span className="min-w-0 truncate" title="Error">
-          Error
+        <span className="min-w-0 truncate" title={title}>
+          {title}
         </span>
         <ChevronRight
           className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`}
           strokeWidth={1.8}
         />
       </button>
+
+      {guidance && <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">{guidance}</p>}
 
       {open && (
         <div
@@ -302,9 +306,9 @@ function SharedToolItemView({
   if (item.tool?.protocol === 'mcp' || item.toolName?.includes('__') || item.toolName === 'CodexMcpTool') {
     return (
       <McpToolPresentation
-        status={active ? 'running' : item.status === 'completed' ? 'completed' : 'pending'}
+        status={active ? 'running' : item.status === 'skipped' ? 'skipped' : wasCancelled ? 'cancelled' : 'completed'}
         displayName={item.label || item.toolName || 'MCP Tool'}
-        argsKeys={Object.keys(args)}
+        args={args}
         resultText={typeof success === 'string' ? success : safeJson(success)}
         hasError={hasError}
         showIcon={!nestedInSharedHeading}

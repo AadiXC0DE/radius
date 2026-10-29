@@ -10,6 +10,7 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     var momentum: NSEvent.Phase = []
     var precise = true
     var flags: NSEvent.ModifierFlags = []
+    var eventTimestamp: TimeInterval = 0
     var location = CGPoint.zero
     weak var targetWindow: NSWindow?
     override var type: NSEvent.EventType { .scrollWheel }
@@ -19,23 +20,18 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     override var momentumPhase: NSEvent.Phase { momentum }
     override var hasPreciseScrollingDeltas: Bool { precise }
     override var modifierFlags: NSEvent.ModifierFlags { flags }
+    override var timestamp: TimeInterval { eventTimestamp }
     override var locationInWindow: NSPoint { location }
     override var window: NSWindow? { targetWindow }
   }
 
-  // Report key eligibility to the production router without activating any
-  // application or moving the user's pointer. The real window stays non-key.
-  private final class Panel: NSPanel {
-    var eligible = true
-    override var isKeyWindow: Bool { eligible }
-    var actuallyKey: Bool { super.isKeyWindow }
-  }
-
   private func event(_ x: CGFloat = 0, y: CGFloat = 0, phase: NSEvent.Phase = .began,
-    momentum: NSEvent.Phase = [], precise: Bool = true, flags: NSEvent.ModifierFlags = []) -> Scroll {
+    momentum: NSEvent.Phase = [], precise: Bool = true, flags: NSEvent.ModifierFlags = [],
+    timestamp: TimeInterval = 0) -> Scroll {
     let event = Scroll()
     event.dx = x; event.dy = y; event.scrollPhase = phase
     event.momentum = momentum; event.precise = precise; event.flags = flags
+    event.eventTimestamp = timestamp
     return event
   }
 
@@ -43,70 +39,245 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     (0..<count).map { .init(id: "s\($0)", name: "Space \($0)", color: "#7788aa", active: $0 == active) }
   }
 
-  func testOneAdjacentSpacePerGestureAndNoMomentumSwitches() {
+  func testTrackingOnlyReportsTranslationAndReleaseConsumesMomentum() {
     for sign: CGFloat in [-1, 1] {
       var swipe = RadiusNativeSpaceSwipe()
-      let initial = swipe.handle(event(sign * 6), canStart: true, spaces: spaces())
-      XCTAssertFalse(initial.consumed); XCTAssertNil(initial.spaceId)
+      XCTAssertEqual(swipe.handle(event(sign * 6), canStart: true, spaces: spaces()).translation, sign * 6)
       let lock = swipe.handle(event(sign * 12, phase: .changed), canStart: true, spaces: spaces())
-      XCTAssertTrue(lock.consumed); XCTAssertNil(lock.spaceId)
-      let committed = swipe.handle(event(sign * 30, phase: .changed), canStart: true, spaces: spaces())
-      let target = sign < 0 ? 2 : 0
-      XCTAssertEqual(committed.spaceId, "s\(target)")
-      for tail in [event(sign * 200, phase: .changed), event(phase: .ended),
-        event(sign * 300, phase: [], momentum: .began), event(sign * 100, phase: [], momentum: .changed),
+      XCTAssertTrue(lock.consumed); XCTAssertFalse(lock.ended)
+      XCTAssertEqual(lock.translation, sign * 18)
+      let moving = swipe.handle(event(sign * 160, phase: .changed), canStart: true, spaces: spaces())
+      XCTAssertFalse(moving.ended)
+      XCTAssertEqual(moving.translation, sign * 178)
+      let release = swipe.handle(event(phase: .ended), canStart: true, spaces: spaces())
+      XCTAssertTrue(release.ended)
+      XCTAssertEqual(release.translation, sign * 178)
+      for tail in [event(sign * 300, phase: [], momentum: .began), event(sign * 100, phase: [], momentum: .changed),
         event(phase: [], momentum: .ended)] {
-        let result = swipe.handle(tail, canStart: true, spaces: spaces(active: target))
-        XCTAssertTrue(result.consumed); XCTAssertNil(result.spaceId)
+        let result = swipe.handle(tail, canStart: true, spaces: spaces(active: sign < 0 ? 2 : 0))
+        XCTAssertTrue(result.consumed); XCTAssertNil(result.translation)
       }
-      XCTAssertEqual(swipe.handle(event(-sign * 60), canStart: true, spaces: spaces(active: target)).spaceId, "s1")
     }
   }
 
-  func testVerticalAxisStaysLockedAndUnphasedWheelsModifiersAndOutsideStartsPassThrough() {
+  func testReleaseChoosesNearestPageSoAPeekDoesNotSelect() {
+    for width: CGFloat in [180, 260, 500] {
+      for sign: CGFloat in [-1, 1] {
+        for fraction: CGFloat in [0, 0.1, 0.3, 0.49] {
+          XCTAssertNil(RadiusNativeSpaceSwipe.destination(translation: sign * width * fraction,
+            width: width, spaces: spaces()))
+        }
+        XCTAssertEqual(RadiusNativeSpaceSwipe.destination(translation: sign * width * 0.6,
+          width: width, spaces: spaces()), sign < 0 ? "s2" : "s0")
+      }
+    }
+    XCTAssertNil(RadiusNativeSpaceSwipe.destination(translation: 500, width: 260, spaces: spaces(active: 0)))
+    XCTAssertNil(RadiusNativeSpaceSwipe.destination(translation: -500, width: 260, spaces: spaces(active: 2)))
+  }
+
+  func testShortFlickCommitsButStationaryHoldExpiresVelocity() {
+    for sign: CGFloat in [-1, 1] {
+      for mayBegin in [false, true] {
+        for held in [false, true] {
+          var swipe = RadiusNativeSpaceSwipe()
+          if mayBegin { _ = swipe.handle(event(phase: .mayBegin, timestamp: 0.99), canStart: true, spaces: spaces()) }
+          _ = swipe.handle(event(sign * 5, timestamp: 1), canStart: true, spaces: spaces())
+          let moving = swipe.handle(event(sign * 35, phase: .changed, timestamp: 1.025), canStart: true, spaces: spaces())
+          XCTAssertEqual(moving.translation, sign * 40, "Velocity never scales continuous tracking")
+          XCTAssertFalse(moving.ended)
+          let release = swipe.handle(event(phase: .ended, timestamp: held ? 1.225 : 1.03), canStart: true, spaces: spaces())
+          XCTAssertEqual(release.translation, sign * 40)
+          XCTAssertEqual(release.velocity, held ? 0 : sign * 35 / 0.03, accuracy: 0.00001)
+          XCTAssertEqual(RadiusNativeSpaceSwipe.destination(translation: release.translation!, width: 260,
+            spaces: spaces(), velocity: release.velocity), held ? nil : sign < 0 ? "s2" : "s0")
+          let tail = swipe.handle(event(sign * 300, phase: [], momentum: .changed, timestamp: 1.3),
+            canStart: true, spaces: spaces())
+          XCTAssertTrue(tail.consumed)
+          XCTAssertNil(tail.translation)
+          XCTAssertEqual(tail.velocity, 0, "Momentum cannot supply a second release velocity")
+        }
+      }
+    }
+  }
+
+  func testFlickNeedsMeaningfulTravelAndCannotSkipAnEdge() {
+    XCTAssertNil(RadiusNativeSpaceSwipe.destination(translation: -23, width: 260, spaces: spaces(), velocity: -5000))
+    XCTAssertNil(RadiusNativeSpaceSwipe.destination(translation: -24, width: 260, spaces: spaces(), velocity: -599))
+    XCTAssertEqual(RadiusNativeSpaceSwipe.destination(translation: -24, width: 260, spaces: spaces(), velocity: -600), "s2")
+    XCTAssertNil(RadiusNativeSpaceSwipe.destination(translation: -40, width: 260, spaces: spaces(active: 2), velocity: -5000))
+    XCTAssertNil(RadiusNativeSpaceSwipe.destination(translation: 40, width: 260, spaces: spaces(active: 0), velocity: 5000))
+    XCTAssertNil(RadiusNativeSpaceSwipe.destination(translation: -24, width: 260, spaces: spaces(), velocity: 600))
+    XCTAssertEqual(RadiusNativeSpaceSwipe.destination(translation: -130, width: 260, spaces: spaces(), velocity: 599), "s2",
+      "A slow release retains nearest-page selection")
+    XCTAssertEqual(RadiusNativeSpaceSwipe.destination(translation: -130, width: 260, spaces: spaces(), velocity: .nan), "s2")
+  }
+
+  func testZeroDeltaStartSeedsTheFirstMovingSample() {
+    for phase in [NSEvent.Phase.began, .mayBegin] {
+      var swipe = RadiusNativeSpaceSwipe()
+      XCTAssertFalse(swipe.handle(event(phase: phase, timestamp: 0), canStart: true, spaces: spaces()).consumed)
+      let movement = swipe.handle(event(-40, phase: .changed, timestamp: 0.025), canStart: true, spaces: spaces())
+      XCTAssertEqual(movement.translation, -40)
+      let release = swipe.handle(event(phase: .ended, timestamp: 0.03), canStart: true, spaces: spaces())
+      XCTAssertEqual(release.velocity, -40 / 0.03, accuracy: 0.00001)
+      XCTAssertEqual(RadiusNativeSpaceSwipe.destination(translation: release.translation!, width: 260,
+        spaces: spaces(), velocity: release.velocity), "s2")
+    }
+  }
+
+  func testRecentMovementControlsFlickAndDecisiveReversalCancels() {
+    var swipe = RadiusNativeSpaceSwipe()
+    _ = swipe.handle(event(-5, timestamp: 1), canStart: true, spaces: spaces())
+    _ = swipe.handle(event(-5, phase: .changed, timestamp: 2), canStart: true, spaces: spaces())
+    _ = swipe.handle(event(-5, phase: .changed, timestamp: 3), canStart: true, spaces: spaces())
+    _ = swipe.handle(event(-35, phase: .changed, timestamp: 3.02), canStart: true, spaces: spaces())
+    let lateFlick = swipe.handle(event(phase: .ended, timestamp: 3.025), canStart: true, spaces: spaces())
+    XCTAssertLessThan(lateFlick.velocity, -600, "The slow beginning does not dilute a recent flick")
+    XCTAssertEqual(RadiusNativeSpaceSwipe.destination(translation: lateFlick.translation!, width: 260,
+      spaces: spaces(), velocity: lateFlick.velocity), "s2")
+
+    _ = swipe.handle(event(-5, timestamp: 4), canStart: true, spaces: spaces())
+    _ = swipe.handle(event(-170, phase: .changed, timestamp: 4.025), canStart: true, spaces: spaces())
+    _ = swipe.handle(event(35, phase: .changed, timestamp: 4.04), canStart: true, spaces: spaces())
+    let returning = swipe.handle(event(phase: .ended, timestamp: 4.045), canStart: true, spaces: spaces())
+    XCTAssertEqual(returning.translation, -140)
+    XCTAssertGreaterThan(returning.velocity, 600, "Reversal replaces the old-direction history")
+    XCTAssertNil(RadiusNativeSpaceSwipe.destination(translation: returning.translation!, width: 260,
+      spaces: spaces(), velocity: returning.velocity), "A decisive return to source cancels even beyond halfway")
+
+    _ = swipe.handle(event(-5, timestamp: 5), canStart: true, spaces: spaces())
+    _ = swipe.handle(event(-145, phase: .changed, timestamp: 5.025), canStart: true, spaces: spaces())
+    _ = swipe.handle(event(190, phase: .changed, timestamp: 5.05), canStart: true, spaces: spaces())
+    let crossed = swipe.handle(event(phase: .ended, timestamp: 5.055), canStart: true, spaces: spaces())
+    XCTAssertEqual(crossed.translation, 40)
+    XCTAssertEqual(RadiusNativeSpaceSwipe.destination(translation: crossed.translation!, width: 260,
+      spaces: spaces(), velocity: crossed.velocity), "s0", "Reversal can choose the opposite page after crossing the source")
+  }
+
+  func testInvalidTimesAndNewGesturesClearVelocityWithoutChangingDistance() {
+    for invalid in [TimeInterval(1.02), 1.01, -1, .nan, .infinity] {
+      var swipe = RadiusNativeSpaceSwipe()
+      _ = swipe.handle(event(-5, timestamp: 1), canStart: true, spaces: spaces())
+      _ = swipe.handle(event(-140, phase: .changed, timestamp: 1.02), canStart: true, spaces: spaces())
+      let result = swipe.handle(event(phase: .changed, timestamp: invalid), canStart: true, spaces: spaces())
+      XCTAssertEqual(result.velocity, 0)
+      XCTAssertEqual(result.translation, -145)
+      XCTAssertEqual(RadiusNativeSpaceSwipe.destination(translation: result.translation!, width: 260,
+        spaces: spaces(), velocity: result.velocity), "s2", "Invalid velocity leaves the distance fallback intact")
+      let release = swipe.handle(event(phase: .ended, timestamp: 1.03), canStart: true, spaces: spaces())
+      XCTAssertEqual(release.velocity, 0)
+    }
+    var swipe = RadiusNativeSpaceSwipe()
+    _ = swipe.handle(event(-5, timestamp: 1), canStart: true, spaces: spaces())
+    _ = swipe.handle(event(-35, phase: .changed, timestamp: 1.02), canStart: true, spaces: spaces())
+    let cancelled = swipe.handle(event(phase: .cancelled, timestamp: 1.025), canStart: true, spaces: spaces())
+    XCTAssertEqual(cancelled.velocity, 0)
+    _ = swipe.handle(event(-30, timestamp: 2), canStart: true, spaces: spaces())
+    let newRelease = swipe.handle(event(phase: .ended, timestamp: 2.01), canStart: true, spaces: spaces())
+    XCTAssertEqual(newRelease.velocity, 0)
+    XCTAssertNil(RadiusNativeSpaceSwipe.destination(translation: newRelease.translation!, width: 260,
+      spaces: spaces(), velocity: newRelease.velocity))
+  }
+
+  func testSingleSpaceCreationGestureTracksAndConsumesMomentumWithoutSelection() {
+    let onlySpace = spaces(active: 0, count: 1)
+    for initialPhase in [NSEvent.Phase.began, .mayBegin] {
+      var swipe = RadiusNativeSpaceSwipe()
+      let start = swipe.handle(event(-6, phase: initialPhase), canStart: true,
+        spaces: onlySpace, allowsSpaceCreation: true)
+      XCTAssertTrue(start.consumed)
+      XCTAssertEqual(start.translation, -6)
+      let moving = swipe.handle(event(-180, phase: .changed), canStart: true,
+        spaces: onlySpace, allowsSpaceCreation: true)
+      XCTAssertFalse(moving.ended)
+      XCTAssertEqual(moving.translation, -186)
+      let release = swipe.handle(event(phase: .ended), canStart: true,
+        spaces: onlySpace, allowsSpaceCreation: true)
+      XCTAssertTrue(release.ended)
+      XCTAssertEqual(release.translation, -186)
+      XCTAssertNil(RadiusNativeSpaceSwipe.destination(translation: -186, width: 260, spaces: onlySpace),
+        "An edge gesture cannot invent a saved Space destination")
+      // Opening the draft can disable further starts, but the saved source
+      // remains selected and the accepted gesture still owns its momentum.
+      for tail in [event(-300, phase: [], momentum: .began), event(-100, phase: [], momentum: .changed),
+        event(phase: [], momentum: .ended)] {
+        let result = swipe.handle(tail, canStart: false, spaces: onlySpace)
+        XCTAssertTrue(result.consumed)
+        XCTAssertNil(result.translation)
+        XCTAssertFalse(result.ended)
+      }
+      XCTAssertFalse(swipe.handle(event(-20, phase: [], momentum: .changed),
+        canStart: false, spaces: onlySpace).consumed, "The completed momentum sequence releases ownership")
+    }
+    var swipe = RadiusNativeSpaceSwipe()
+    XCTAssertFalse(swipe.handle(event(-20), canStart: true, spaces: onlySpace).consumed,
+      "Existing callers retain their one-Space behavior unless creation is enabled")
+    XCTAssertFalse(swipe.handle(event(-20), canStart: true, spaces: [], allowsSpaceCreation: true).consumed)
+    XCTAssertFalse(swipe.handle(event(-20), canStart: true,
+      spaces: spaces(active: -1, count: 1), allowsSpaceCreation: true).consumed)
+    XCTAssertFalse(swipe.handle(event(-20), canStart: false, spaces: onlySpace, allowsSpaceCreation: true).consumed)
+  }
+
+  func testVerticalAxisAndInvalidStartsPassThrough() {
     var swipe = RadiusNativeSpaceSwipe()
     for sample in [event(2, y: 12), event(-100, y: 1, phase: .changed), event(phase: .ended)] {
-      let result = swipe.handle(sample, canStart: true, spaces: spaces())
-      XCTAssertFalse(result.consumed); XCTAssertNil(result.spaceId)
+      XCTAssertFalse(swipe.handle(sample, canStart: true, spaces: spaces()).consumed)
     }
     for sample in [event(-100, precise: false), event(-100, phase: []),
-      event(-100, flags: .shift), event(-100, flags: .command),
-      event(-100, flags: .option), event(-100, flags: .control),
-      event(-100, phase: [], momentum: .began)] {
+      event(-100, flags: .shift), event(-100, flags: .command), event(-100, flags: .option),
+      event(-100, flags: .control), event(-100, phase: [], momentum: .began)] {
       swipe.reset()
-      let result = swipe.handle(sample, canStart: true, spaces: spaces())
-      XCTAssertFalse(result.consumed); XCTAssertNil(result.spaceId)
+      XCTAssertFalse(swipe.handle(sample, canStart: true, spaces: spaces()).consumed)
     }
     swipe.reset()
     XCTAssertFalse(swipe.handle(event(-60), canStart: false, spaces: spaces()).consumed)
-    XCTAssertNil(swipe.handle(event(-60, phase: .changed), canStart: true, spaces: spaces()).spaceId,
-      "Entering the sidebar midway through a page scroll must not capture it")
-  }
-
-  func testSmallCancelledAndReversedGesturesNeverSelect() {
-    for samples in [[event(-12), event(phase: .ended)],
-      [event(-30), event(-30, phase: .cancelled)],
-      [event(-30), event(30, phase: .changed), event(phase: .ended)]] {
-      var swipe = RadiusNativeSpaceSwipe()
-      for sample in samples { XCTAssertNil(swipe.handle(sample, canStart: true, spaces: spaces()).spaceId) }
-    }
-  }
-
-  func testEdgesDoNotWrapAndChangesDuringRecognitionInvalidateTheDestination() {
-    for (active, delta) in [(0, CGFloat(100)), (2, CGFloat(-100))] {
-      var swipe = RadiusNativeSpaceSwipe()
-      XCTAssertNil(swipe.handle(event(delta), canStart: true, spaces: spaces(active: active)).spaceId)
-      XCTAssertNil(swipe.handle(event(-delta * 3, phase: .changed), canStart: true, spaces: spaces(active: active)).spaceId)
-    }
-    for changed in [spaces(active: 2), spaces(count: 2), Array(spaces().reversed())] {
-      var swipe = RadiusNativeSpaceSwipe()
-      _ = swipe.handle(event(-12), canStart: true, spaces: spaces())
-      XCTAssertNil(swipe.handle(event(-100, phase: .changed), canStart: true, spaces: changed).spaceId)
-    }
+    XCTAssertFalse(swipe.handle(event(-60, phase: .changed), canStart: true, spaces: spaces()).consumed)
     for unavailable in [spaces(active: 0, count: 1), spaces(count: 0), spaces(active: -1)] {
-      var swipe = RadiusNativeSpaceSwipe()
+      swipe.reset()
       XCTAssertFalse(swipe.handle(event(-100), canStart: true, spaces: unavailable).consumed)
     }
+  }
+
+  func testCancellationAndChangesInvalidateAPeek() {
+    var swipe = RadiusNativeSpaceSwipe()
+    _ = swipe.handle(event(-90), canStart: true, spaces: spaces())
+    let cancel = swipe.handle(event(phase: .cancelled), canStart: true, spaces: spaces())
+    XCTAssertTrue(cancel.ended); XCTAssertNil(cancel.translation)
+    for changed in [spaces(active: 2), spaces(count: 2), Array(spaces().reversed())] {
+      _ = swipe.handle(event(-90), canStart: true, spaces: spaces())
+      let result = swipe.handle(event(-100, phase: .changed), canStart: true, spaces: changed)
+      XCTAssertFalse(result.consumed); XCTAssertNil(result.translation)
+    }
+  }
+
+  func testMayBeginAndReversalTrackTheFinalPosition() {
+    var swipe = RadiusNativeSpaceSwipe()
+    XCTAssertFalse(swipe.handle(event(phase: .mayBegin), canStart: true, spaces: spaces()).consumed)
+    XCTAssertEqual(swipe.handle(event(-180, phase: .changed), canStart: true, spaces: spaces()).translation, -180)
+    XCTAssertEqual(swipe.handle(event(180, phase: .changed), canStart: true, spaces: spaces()).translation, 0)
+    XCTAssertEqual(swipe.handle(event(phase: .ended), canStart: true, spaces: spaces()).translation, 0)
+  }
+
+  func testPhysicalHorizontalStartKeepsOwnershipThroughNoiseAndReversal() {
+    var swipe = RadiusNativeSpaceSwipe()
+    _ = swipe.handle(event(phase: .mayBegin), canStart: true, spaces: spaces())
+    XCTAssertEqual(swipe.handle(event(-1), canStart: true, spaces: spaces()).translation, -1)
+    // Recorded on a physical trackpad: the old 8-point threshold locked this
+    // horizontal start vertically at x=-7/y=8 and ignored the entire reversal.
+    let samples: [(CGFloat, CGFloat)] = [
+      (-1, 1), (-1, 1), (-1, 1), (-1, 1), (-1, 1), (-1, 1),
+      (0, 1), (0, 1), (0, 1), (1, 0), (1, 0), (4, 0), (5, -1),
+      (10, -2), (11, -2), (9, -2), (12, -2), (14, -2)
+    ]
+    var translation: CGFloat = -1
+    for (x, y) in samples {
+      translation += x
+      let result = swipe.handle(event(x, y: y, phase: .changed), canStart: true, spaces: spaces())
+      XCTAssertTrue(result.consumed)
+      XCTAssertEqual(result.translation, translation)
+      XCTAssertFalse(result.ended)
+    }
+    XCTAssertEqual(swipe.handle(event(phase: .ended), canStart: true, spaces: spaces()).translation, translation)
   }
 
   func testRealCoreGraphicsTrackpadEventUsesAppKitPhasesAndPixelDeltas() throws {
@@ -118,7 +289,7 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     XCTAssertEqual(native.phase, .began)
     XCTAssertLessThan(native.scrollingDeltaX, 0)
     var swipe = RadiusNativeSpaceSwipe()
-    XCTAssertEqual(swipe.handle(native, canStart: true, spaces: spaces()).spaceId, "s2")
+    XCTAssertEqual(swipe.handle(native, canStart: true, spaces: spaces()).translation, native.scrollingDeltaX)
   }
 
   func testNativeSidebarRoutingDraftSafetyAndGestureHandoffOnIsolatedDisplay() throws {
@@ -129,7 +300,7 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
       ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
     })
     let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    let window = Panel(contentRect: .init(x: screen.frame.minX + 40, y: screen.frame.minY + 40,
+    let window = NSPanel(contentRect: .init(x: screen.frame.minX + 40, y: screen.frame.minY + 40,
       width: 900, height: 700), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     defer { window.close() }
@@ -156,8 +327,8 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     XCTAssertTrue(b.setSpacePresented(false))
     window.orderFront(nil); canvas.layoutSubtreeIfNeeded()
     func sample(_ x: CGFloat = -60, at point: CGPoint = .init(x: 120, y: 300),
-      phase: NSEvent.Phase = .began, momentum: NSEvent.Phase = []) -> Scroll {
-      let scroll = event(x, phase: phase, momentum: momentum)
+      phase: NSEvent.Phase = .began, momentum: NSEvent.Phase = [], timestamp: TimeInterval = 0) -> Scroll {
+      let scroll = event(x, phase: phase, momentum: momentum, timestamp: timestamp)
       scroll.targetWindow = window; scroll.location = canvas.convert(point, to: nil)
       return scroll
     }
@@ -169,9 +340,10 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     XCTAssertNotNil(a.handleSpaceSwipeEvent(sample(phase: .changed)), "Don't steal a gesture that began over a webpage")
     let vertical = sample(); vertical.dx = 2; vertical.dy = 60
     XCTAssertTrue(a.handleSpaceSwipeEvent(vertical) === vertical)
-    window.eligible = false
+    window.orderOut(nil)
     XCTAssertNotNil(a.handleSpaceSwipeEvent(sample()))
-    window.eligible = true
+    window.orderFront(nil)
+    XCTAssertFalse(window.isKeyWindow, "Scroll delivery does not require window activation")
     plus.performClick(nil)
     XCTAssertFalse(form.isHidden)
     form.nameField.stringValue = "Unsaved draft"
@@ -180,27 +352,42 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     XCTAssertFalse(form.isHidden)
     form.cancelButton.performClick(nil)
     XCTAssertTrue(intents.isEmpty)
-    XCTAssertNil(a.handleSpaceSwipeEvent(sample(-12)))
+    let pager = RadiusNativeSpacePageHost.forWindow(window)
+    XCTAssertNil(a.handleSpaceSwipeEvent(sample(-25)))
+    XCTAssertTrue(pager.isInteracting)
+    XCTAssertEqual(pager.position, 25 / pager.surface.bounds.width, accuracy: 0.001)
+    XCTAssertNil(a.handleSpaceSwipeEvent(sample(0, phase: .cancelled)))
+    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    XCTAssertEqual(pager.position, 0)
+    XCTAssertFalse(pager.isInteracting)
+    XCTAssertTrue(intents.isEmpty)
+    XCTAssertNil(a.handleSpaceSwipeEvent(sample(-5, timestamp: 0.5)))
+    XCTAssertNil(a.handleSpaceSwipeEvent(sample(-35, phase: .changed, timestamp: 0.525)))
+    XCTAssertNil(a.handleSpaceSwipeEvent(sample(0, phase: .ended, timestamp: 0.725)))
+    XCTAssertTrue(intents.isEmpty, "Pausing after a short movement must remain a peek")
+    pager.settle()
+    XCTAssertNil(a.handleSpaceSwipeEvent(sample(-5, timestamp: 1)))
     // Exercise the installed local monitor, not just the routing entrypoint.
-    NSApplication.shared.sendEvent(sample(-40, phase: .changed))
+    NSApplication.shared.sendEvent(sample(-35, phase: .changed, timestamp: 1.025))
+    XCTAssertTrue(intents.isEmpty, "Keep the source selected until fingers lift")
+    let releasePosition = pager.position
+    NSApplication.shared.sendEvent(sample(0, phase: .ended, timestamp: 1.03))
     XCTAssertEqual(intents.compactMap { $0["spaceId"] as? String }, ["s2"])
     XCTAssertEqual(intents.last?["action"] as? String, "select-space")
     XCTAssertEqual(intents.last?["shellId"] as? String, "swipe-1")
     XCTAssertTrue(b.presentSpace(from: a, direction: 1))
-    XCTAssertNil(b.handleSpaceSwipeEvent(sample(-100, phase: .changed)))
-    XCTAssertNil(b.handleSpaceSwipeEvent(sample(0, phase: .ended)))
+    XCTAssertEqual(pager.position, releasePosition, "Native selection cannot restart the slide")
     XCTAssertNil(b.handleSpaceSwipeEvent(sample(-200, phase: [], momentum: .changed)))
     XCTAssertEqual(intents.count, 1, "A new shell must inherit the already-consumed horizontal tail")
     XCTAssertNotNil(a.handleSpaceSwipeEvent(sample()), "Hidden shells must not issue gestures")
-    XCTAssertNil(b.handleSpaceSwipeEvent(sample(60)))
+    XCTAssertNil(b.handleSpaceSwipeEvent(sample(160)))
+    XCTAssertNil(b.handleSpaceSwipeEvent(sample(0, phase: .ended)))
     XCTAssertEqual(intents.compactMap { $0["spaceId"] as? String }, ["s2", "s1"])
     a.debugSetReducedMotion(true)
     XCTAssertTrue(a.presentSpace(from: b, direction: -1))
-    XCTAssertNil(a.handleSpaceSwipeEvent(sample(200, phase: .changed)))
-    XCTAssertNil(a.handleSpaceSwipeEvent(sample(0, phase: .ended)))
     XCTAssertNil(a.handleSpaceSwipeEvent(sample(200, phase: [], momentum: .ended)))
     XCTAssertEqual(intents.count, 2, "Reduced Motion must keep the same one-Space-per-gesture behavior")
-    XCTAssertFalse(window.actuallyKey)
+    XCTAssertFalse(window.isKeyWindow)
     XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
   }
 
@@ -211,7 +398,7 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     let screen = try XCTUnwrap(NSScreen.screens.first {
       ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
     })
-    let window = Panel(contentRect: .init(x: screen.frame.minX + 40, y: screen.frame.minY + 40,
+    let window = NSPanel(contentRect: .init(x: screen.frame.minX + 40, y: screen.frame.minY + 40,
       width: 900, height: 700), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -265,16 +452,18 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     for (from, to, delta) in [(0, 1, Int32(-1)), (1, 0, Int32(1))] {
       let count = intents.count
       try send(delta * 4, phase: .began)
-      XCTAssertEqual(intents.count, count, "Sub-threshold input neither switches nor pans rows")
+      XCTAssertEqual(intents.count, count, "Initial input moves the pager without switching or panning rows")
       try send(delta * 8, phase: .changed)
-      try send(delta * 40, phase: .changed)
+      try send(delta * 140, phase: .changed)
+      XCTAssertEqual(intents.count, count)
+      let pager = RadiusNativeSpacePageHost.forWindow(window)
+      XCTAssertTrue(pager.isInteracting)
+      XCTAssertEqual(abs(pager.position), 152 / pager.surface.bounds.width, accuracy: 0.001)
+      try send(0, phase: .ended)
       XCTAssertEqual(intents.count, count + 1)
       XCTAssertEqual(intents.last?["spaceId"] as? String, "s\(to + 1)")
       XCTAssertTrue(shells[to].presentSpace(from: shells[from], direction: to > from ? 1 : -1))
-      let pager = RadiusNativeSpacePageHost.forWindow(window)
       XCTAssertTrue(pager.isAnimating, "The whole retained space page, not NSClipView, owns the transition")
-      try send(delta * 100, phase: .changed)
-      try send(0, phase: .ended)
       try send(delta * 100, phase: [], momentum: .began)
       try send(0, phase: [], momentum: .ended)
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
@@ -284,7 +473,7 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
       XCTAssertEqual(intents.count, count + 1, "Momentum cannot scroll rows or select another space")
     }
     XCTAssertTrue(origins.allSatisfy { $0 == 0 }, "No transient sideways tab-list offset: \(origins)")
-    XCTAssertFalse(window.actuallyKey)
+    XCTAssertFalse(window.isKeyWindow)
     XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
   }
 }

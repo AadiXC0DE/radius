@@ -80,6 +80,31 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     XCTAssertFalse(a.shells[2].isSpacePresented)
   }
 
+  func testRetainedChromeCanReturnToItsOwnWindowWithoutReplacingItsController() throws {
+    let f = try Fixture(), home = try Fixture(); defer { f.close(); home.close() }
+    let shell = f.shells[1]
+    let root = f.roots[1]
+    let container = try XCTUnwrap(home.window.contentView)
+    XCTAssertTrue(shell.rehost(to: container))
+    XCTAssertTrue(root.window === home.window)
+    XCTAssertTrue(shell.isSpacePresented)
+    shell.update(state: f.states[1], animated: false)
+    XCTAssertFalse(root.isHidden)
+    XCTAssertTrue(shell.requestSidebarToggleFromShortcut())
+    XCTAssertFalse(f.intents.isEmpty)
+    XCTAssertTrue(shell.rehost(to: try XCTUnwrap(f.window.contentView)))
+    XCTAssertTrue(root.window === f.window)
+    XCTAssertFalse(f.window.isVisible)
+    XCTAssertFalse(home.window.isVisible)
+  }
+
+  func testRehostRejectsUnattachedViewWithoutDetachingExistingChrome() throws {
+    let f = try Fixture(); defer { f.close() }
+    XCTAssertFalse(f.shells[0].rehost(to: NSView(frame: .zero)))
+    XCTAssertTrue(f.roots[0].window === f.window)
+    XCTAssertTrue(f.shells[0].isSpacePresented)
+  }
+
   func testInactiveShellRejectsShortcutsAndDoesNotEmitCommands() throws {
     let f = try Fixture(); defer { f.close() }
     for shell in f.shells.dropFirst() {
@@ -187,6 +212,251 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     XCTAssertTrue(host.surface.isHidden)
     host.update(pages[0], eligible: true)
     XCTAssertFalse(host.surface.isHidden)
+  }
+
+  func testFingerTrackingReversalCancellationAndSelectionKeepOneContinuousStrip() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 700),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let home = try XCTUnwrap(window.contentView)
+    var now = 0.0
+    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
+    let host = RadiusNativeSpacePageHost(clock: clock)
+    let pages = (0..<3).map { _ in RadiusNativeSpacePageView(frame: home.bounds) }
+    let ids = ["left", "middle", "right"]
+    let spaces = ids.map { RadiusNativeSpace(id: $0, name: $0, color: "#7788aa", active: $0 == "middle") }
+    let footers = pages.indices.map { index in
+      let footer = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 100, height: 32))
+      footer.update(spaces: spaces.map {
+        .init(id: $0.id, name: $0.name, color: $0.color, active: $0.id == ids[index])
+      }, dark: false)
+      home.addSubview(footer); footer.layoutSubtreeIfNeeded()
+      return footer
+    }
+    let dots = footers.map { ($0.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton } }
+    func widths(_ index: Int) -> [CGFloat] { dots[index].map { $0.dot.frame.width } }
+    defer { pages.forEach { host.unregister($0) }; window.close() }
+    for i in pages.indices {
+      home.addSubview(pages[i])
+      host.register(pages[i], in: home, presented: i == 1, spacesView: footers[i])
+      host.update(pages[i], eligible: true, spaceId: ids[i])
+    }
+    let parents = pages.map(\.superview)
+    for translation: CGFloat in [-20, -90, -30, 25, 0] {
+      host.trackSwipe(from: pages[1], spaces: spaces, translation: translation)
+      XCTAssertEqual(host.position, -translation / 260, accuracy: 0.001)
+      XCTAssertEqual(host.surface.track.layer?.sublayerTransform.m41 ?? 0, translation, accuracy: 0.001)
+      XCTAssertTrue(host.isInteracting)
+      XCTAssertFalse(host.isAnimating, "Finger tracking has no animation clock or input delay")
+      XCTAssertFalse(host.surface.acceptsPageInput)
+      XCTAssertTrue(pages.allSatisfy { !$0.isHidden && $0.isAccessibilityHidden() })
+      XCTAssertEqual(pages.map(\.superview), parents)
+      let fraction = abs(translation) / 260
+      let destination = translation > 0 ? 0 : 2
+      XCTAssertEqual(widths(1)[1], 8 - 2 * fraction, accuracy: 0.001)
+      XCTAssertEqual(widths(1)[destination], 6 + 2 * fraction, accuracy: 0.001)
+      XCTAssertEqual(widths(0), widths(1), "Retained footers must agree before presentation handoff")
+      XCTAssertEqual(widths(2), widths(1))
+      XCTAssertTrue(dots[1][1].isAccessibilitySelected(), "A peek cannot commit selection")
+      XCTAssertTrue(dots.flatMap { $0 }.allSatisfy { ($0.dot.animationKeys() ?? []).isEmpty },
+        "Dot presentation must not acquire a second animation clock")
+    }
+    host.trackSwipe(from: pages[1], spaces: spaces, translation: -60)
+    let heldWidths = widths(1)
+    now += 1; clock.advance()
+    XCTAssertEqual(widths(1), heldWidths, "Pausing fingers keeps the exact intermediate sizes")
+    host.cancelSwipe(from: pages[1], animated: true)
+    XCTAssertTrue(host.isAnimating)
+    now += 0.02; clock.advance()
+    let interruptedPosition = host.position
+    let interruptedWidths = widths(1)
+    host.trackSwipe(from: pages[1], spaces: spaces, translation: 0)
+    XCTAssertEqual(host.position, interruptedPosition, "A new swipe takes over the live settling position")
+    XCTAssertEqual(widths(1), interruptedWidths)
+    host.cancelSwipe(from: pages[1], animated: true)
+    now += 0.1; clock.advance()
+    XCTAssertEqual(host.position, 0)
+    XCTAssertTrue(host.surface.acceptsPageInput)
+    XCTAssertFalse(pages[1].isHidden)
+    XCTAssertTrue(pages[0].isHidden && pages[2].isHidden)
+    XCTAssertEqual(widths(1), [6, 8, 6])
+
+    host.trackSwipe(from: pages[1], spaces: spaces, translation: -80)
+    let releasePosition = host.position
+    let releaseWidths = widths(1)
+    XCTAssertTrue(host.select(pages[2], direction: 1, animated: true))
+    XCTAssertEqual(host.position, releasePosition, "Selection continues at the finger's release position")
+    XCTAssertEqual(widths(2), releaseWidths, "Incoming footer must not jump to fully selected on release")
+    now += 0.02; clock.advance()
+    XCTAssertGreaterThan(widths(2)[2], releaseWidths[2])
+    XCTAssertLessThan(widths(2)[2], 8)
+    now += 0.1; clock.advance()
+    XCTAssertEqual(host.position, 1)
+    XCTAssertFalse(pages[2].isHidden)
+    XCTAssertTrue(pages[0].isHidden && pages[1].isHidden)
+    XCTAssertEqual(widths(2), [6, 6, 8])
+    host.trackSwipe(from: pages[2], spaces: spaces, translation: -80)
+    XCTAssertEqual(host.position, 0, "Last space cannot reveal an empty slot")
+    host.trackSwipe(from: pages[2], spaces: spaces, translation: 80)
+    XCTAssertEqual(host.position, -80 / 260, accuracy: 0.001)
+    XCTAssertEqual(widths(2)[1], 6 + 2 * 80 / 260, accuracy: 0.001)
+    host.cancelSwipe(from: pages[2], animated: false)
+    XCTAssertFalse(host.isInteracting)
+    XCTAssertFalse(host.isAnimating, "Reduced Motion cancels without delayed cleanup")
+    XCTAssertTrue(host.surface.acceptsPageInput)
+    XCTAssertEqual(widths(2), [6, 6, 8])
+    XCTAssertFalse(window.isVisible)
+  }
+
+  func testCreationEdgeResistsTracksReversesAndCommitsWithoutMovingSavedSelection() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 700),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let home = try XCTUnwrap(window.contentView)
+    var now = 0.0
+    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
+    let host = RadiusNativeSpacePageHost(clock: clock)
+    let left = RadiusNativeSpacePageView(frame: home.bounds)
+    let last = RadiusNativeSpacePageView(frame: home.bounds)
+    let draft = RadiusNativeSpacePageView(frame: home.bounds)
+    var headerX: CGFloat = 0
+    last.onCreationTranslation = { headerX = $0 }
+    let spaces = ["left", "last"].map {
+      RadiusNativeSpace(id: $0, name: $0, color: "#7788aa", active: $0 == "last")
+    }
+    let footer = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 100, height: 32))
+    footer.update(spaces: spaces, dark: false)
+    home.addSubview(footer); footer.layoutSubtreeIfNeeded()
+    let dots = (footer.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
+    for page in [left, last, draft] {
+      home.addSubview(page)
+      host.register(page, in: home, presented: page === last, spacesView: page === last ? footer : nil)
+    }
+    host.update(left, eligible: true, spaceId: "left")
+    host.update(last, eligible: true, spaceId: "last")
+    host.configureCreationEdge(dark: false, accent: .systemBlue)
+    defer { [left, last, draft].forEach { host.unregister($0) }; window.close() }
+
+    let excess = host.trackSwipe(from: last, spaces: spaces, translation: -164.516129,
+      allowsSpaceCreation: true)
+    XCTAssertEqual(excess, 22.5, accuracy: 0.00001)
+    XCTAssertEqual(host.position * 260, excess, accuracy: 0.00001)
+    XCTAssertEqual(headerX, -excess, accuracy: 0.00001, "Search header follows the elastic page exactly")
+    XCTAssertFalse(host.creationEdge.isHidden)
+    XCTAssertNil(host.creationEdge.hitTest(.init(x: 20, y: 20)), "The cue cannot intercept controls")
+    XCTAssertTrue(draft.isHidden, "Dragging reveals an affordance without opening the draft")
+    XCTAssertTrue(dots[1].isAccessibilitySelected())
+    XCTAssertEqual(dots.map { $0.dot.frame.width }, [6, 8], "Overdrag keeps the saved selection dot whole")
+    let heldPosition = host.position
+    now += 3; clock.advance()
+    XCTAssertEqual(host.position, heldPosition, "A held overdrag has no animation or autonomous commit")
+    XCTAssertTrue(host.isInteracting)
+    XCTAssertFalse(host.isAnimating)
+    XCTAssertTrue(draft.isHidden)
+
+    XCTAssertEqual(host.trackSwipe(from: last, spaces: spaces, translation: 0, allowsSpaceCreation: true), 0)
+    XCTAssertEqual(host.position, 0)
+    XCTAssertTrue(host.creationEdge.isHidden)
+    host.trackSwipe(from: last, spaces: spaces, translation: 60, allowsSpaceCreation: true)
+    XCTAssertEqual(host.position, -60 / 260, accuracy: 0.00001, "Reversal can continue to the previous saved Space")
+    XCTAssertTrue(host.creationEdge.isHidden)
+    host.cancelSwipe(from: last, animated: false)
+    XCTAssertEqual(host.position, 0)
+    XCTAssertTrue(host.creationEdge.isHidden)
+    XCTAssertTrue(draft.isHidden)
+
+    host.trackSwipe(from: last, spaces: spaces, translation: -180, allowsSpaceCreation: true)
+    host.cancelSwipe(from: last, animated: true)
+    now += 0.02; clock.advance()
+    let settlingPosition = host.position
+    host.trackSwipe(from: last, spaces: spaces, translation: 0, allowsSpaceCreation: true)
+    XCTAssertEqual(host.position, settlingPosition, accuracy: 0.00001,
+      "A new gesture adopts elastic settling without applying resistance twice")
+    host.cancelSwipe(from: last, animated: false)
+
+    host.trackSwipe(from: last, spaces: spaces, translation: -180, allowsSpaceCreation: true)
+    let releasePosition = host.position
+    var arrived = false
+    XCTAssertTrue(host.select(draft, direction: 1, animated: true, targetSlot: 1, motion: .creation,
+      onFinish: { arrived = true }))
+    XCTAssertEqual(host.position, releasePosition, "The draft continues from the visible release position")
+    XCTAssertFalse(host.creationEdge.isHidden, "The released cue must not disappear on the first frame")
+    now += 0.08; clock.advance()
+    XCTAssertTrue(host.isAnimating, "Full-page creation has a longer settling tail than short feedback")
+    XCTAssertFalse(arrived, "Focus/completion waits until the page lands")
+    XCTAssertGreaterThan(host.position, releasePosition)
+    XCTAssertLessThan(host.position, 1)
+    XCTAssertEqual(headerX, -host.position * 260, accuracy: 0.00001, "Header and page share the release clock")
+    XCTAssertGreaterThan(host.creationEdge.alphaValue, 0)
+    XCTAssertLessThan(host.creationEdge.alphaValue, 1)
+    now += 0.2; clock.advance()
+    XCTAssertTrue(arrived)
+    XCTAssertEqual(host.position, 1, "The draft occupies the immediately adjacent slot")
+    XCTAssertFalse(draft.isHidden)
+    XCTAssertTrue(last.isHidden)
+    XCTAssertTrue(host.creationEdge.isHidden)
+    XCTAssertFalse(host.isAnimating)
+    XCTAssertTrue(host.select(last, direction: -1, animated: true, motion: .creation))
+    now += 0.04; clock.advance()
+    let reversingPosition = host.position
+    XCTAssertTrue(host.select(draft, direction: 1, animated: true, motion: .creation))
+    XCTAssertEqual(host.position, reversingPosition, "Reopening interrupts dismissal without a jump")
+    now += 0.3; clock.advance()
+    var immediate = false
+    XCTAssertTrue(host.select(last, direction: -1, animated: false, motion: .creation,
+      onFinish: { immediate = true }))
+    XCTAssertTrue(immediate, "Reduced Motion completes and focuses immediately")
+    XCTAssertEqual(headerX, 0, "Restored search header has no lingering transform")
+    XCTAssertFalse(host.isAnimating)
+    XCTAssertFalse(window.isVisible)
+  }
+
+  func testColdNeighbourKeepsSourceVisibleUntilRealPageArrives() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 700),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let home = try XCTUnwrap(window.contentView)
+    var now = 0.0
+    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
+    let host = RadiusNativeSpacePageHost(clock: clock)
+    let a = RadiusNativeSpacePageView(frame: home.bounds), b = RadiusNativeSpacePageView(frame: home.bounds)
+    let spaces = ["a", "b"].map { RadiusNativeSpace(id: $0, name: $0, color: "#7788aa", active: $0 == "a") }
+    home.addSubview(a)
+    host.register(a, in: home, presented: true); host.update(a, eligible: true, spaceId: "a")
+    defer { host.unregister(a); host.unregister(b); window.close() }
+    host.trackSwipe(from: a, spaces: spaces, translation: -78)
+    XCTAssertEqual(host.position, 0, "Keep actual tabs visible while the neighbour is unavailable")
+    XCTAssertEqual(host.swipeTranslation, -78)
+    XCTAssertEqual(host.surface.track.subviews.count, 1, "Do not construct a placeholder page")
+    XCTAssertTrue(host.isInteracting); XCTAssertFalse(host.isAnimating)
+    now += 3; clock.advance()
+    XCTAssertEqual(host.position, 0, "Pausing must keep the source visible")
+    host.trackSwipe(from: a, spaces: spaces, translation: -160)
+    XCTAssertEqual(host.position, 0)
+    XCTAssertEqual(RadiusNativeSpaceSwipe.destination(translation: try XCTUnwrap(host.swipeTranslation),
+      width: 260, spaces: spaces), "b", "A cold neighbour must still be selectable on release")
+    host.trackSwipe(from: a, spaces: spaces, translation: -78)
+    home.addSubview(b)
+    host.register(b, in: home, presented: false); host.update(b, eligible: true, spaceId: "b")
+    XCTAssertFalse(b.isHidden)
+    XCTAssertEqual(host.position, 0.3, accuracy: 0.001, "Newly ready page fills the current presentation slot")
+    XCTAssertTrue(b.isAccessibilityHidden(), "Preview does not activate its controls")
+    host.trackSwipe(from: a, spaces: spaces, translation: -40)
+    XCTAssertEqual(host.position, 40 / 260, accuracy: 0.001)
+    host.unregister(b)
+    XCTAssertEqual(host.position, 0, "A disappearing neighbour reveals the source, never empty space")
+    XCTAssertEqual(host.swipeTranslation, -40)
+    host.trackSwipe(from: a, spaces: spaces, translation: 0)
+    XCTAssertEqual(host.swipeTranslation, 0)
+    host.cancelSwipe(from: a, animated: false)
+    XCTAssertNil(host.swipeTranslation)
+    home.addSubview(b)
+    host.register(b, in: home, presented: false)
+    XCTAssertTrue(b.isHidden); XCTAssertFalse(a.isHidden)
+    XCTAssertEqual(host.surface.accessibilityChildren()?.count, 1)
   }
 
   func testSameWindowPagerDoesNotWalkOrParkOffscreenRows() throws {

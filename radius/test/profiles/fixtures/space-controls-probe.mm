@@ -4,6 +4,26 @@
 #include <node_api.h>
 #include <cstring>
 
+@interface SpaceSwipeEvent : NSEvent
+@property(nonatomic, weak) NSWindow* targetWindow;
+@property(nonatomic) NSPoint point;
+@property(nonatomic) CGFloat dx;
+@property(nonatomic) NSEventPhase scrollPhase;
+@end
+@implementation SpaceSwipeEvent
+- (NSEventType)type { return NSEventTypeScrollWheel; }
+- (NSWindow*)window { return self.targetWindow; }
+- (NSInteger)windowNumber { return self.targetWindow.windowNumber; }
+- (NSPoint)locationInWindow { return self.point; }
+- (CGFloat)scrollingDeltaX { return self.dx; }
+- (CGFloat)scrollingDeltaY { return 0; }
+- (BOOL)hasPreciseScrollingDeltas { return YES; }
+- (NSEventPhase)phase { return self.scrollPhase; }
+- (NSEventPhase)momentumPhase { return NSEventPhaseNone; }
+- (NSEventModifierFlags)modifierFlags { return 0; }
+- (NSTimeInterval)timestamp { return NSProcessInfo.processInfo.systemUptime; }
+@end
+
 // Test-only, process-local AppKit access. No global events or physical pointer.
 static NSView* Find(NSView* view, NSString* identifier) {
   if (getenv("RADIUS_SPACES_STABLE_HOST") && view.isHidden) return nil;
@@ -20,6 +40,12 @@ static NSView* FindFavicon(NSView* view) {
     if (NSView* found = FindFavicon(child)) return found;
   }
   return nil;
+}
+
+static bool ContainsHoverCard(NSView* view) {
+  if ([NSStringFromClass(view.class) hasSuffix:@"RadiusNativeTabHoverCardContentView"]) return true;
+  for (NSView* child in view.subviews) if (ContainsHoverCard(child)) return true;
+  return false;
 }
 
 static napi_value Probe(napi_env env, napi_callback_info info) {
@@ -45,8 +71,45 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
   [window.contentView layoutSubtreeIfNeeded];
   NSView* control = Find(window.contentView, [NSString stringWithUTF8String:value]);
   if (!strcmp(command, "favicon")) control = FindFavicon(control);
-  if (!strcmp(command, "foreground")) {
+  if (!strcmp(command, "swipe") || !strcmp(command, "swipe-state")) {
+    if (!strcmp(command, "swipe")) {
+      NSDictionary* input = [NSJSONSerialization JSONObjectWithData:
+        [[NSString stringWithUTF8String:value] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+      NSView* sidebar = Find(window.contentView, @"radius.native-shell.sidebar");
+      SpaceSwipeEvent* event = [SpaceSwipeEvent new];
+      event.targetWindow = window;
+      event.point = [sidebar convertPoint:NSMakePoint(100, 300) toView:nil];
+      event.dx = [input[@"dx"] doubleValue];
+      event.scrollPhase = (NSEventPhase)[input[@"phase"] unsignedIntegerValue];
+      [NSApp sendEvent:event];
+    }
+    NSView* surface = Find(window.contentView, @"radius.space.page-host");
+    if (!surface) surface = Find(window.contentView, @"radius.space.transition");
+    NSView* track = surface.subviews.firstObject;
+    NSView* footer = Find(window.contentView, @"radius.native-shell.spaces");
+    NSMutableDictionary* dots = [NSMutableDictionary dictionary];
+    for (NSView* button in footer.accessibilityChildren) {
+      CALayer* dot = button.layer.sublayers.firstObject;
+      if (dot && button.accessibilityIdentifier) dots[button.accessibilityIdentifier] = @(dot.bounds.size.width);
+    }
+    NSDictionary* state = @{ @"offset": @(track.frame.origin.x + track.layer.sublayerTransform.m41),
+      @"width": @(surface.bounds.size.width), @"actuallyKey": @(window.isKeyWindow),
+      @"windowID": @(window.windowNumber), @"dots": dots };
+    NSString* json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:state options:0 error:nil]
+      encoding:NSUTF8StringEncoding];
+    napi_create_string_utf8(env, json.UTF8String, NAPI_AUTO_LENGTH, &result);
+  } else if (!strcmp(command, "foreground")) {
     napi_create_int32(env, NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier, &result);
+  } else if (!strcmp(command, "hover-focus")) {
+    NSUInteger visibleCards = 0;
+    for (NSWindow* candidate in NSApp.windows) {
+      if (candidate.isVisible && ContainsHoverCard(candidate.contentView)) visibleCards++;
+    }
+    NSDictionary* state = @{ @"appActive": @(NSApp.isActive), @"windowKey": @(window.isKeyWindow),
+      @"visibleCards": @(visibleCards) };
+    NSString* json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:state options:0 error:nil]
+      encoding:NSUTF8StringEncoding];
+    napi_create_string_utf8(env, json.UTF8String, NAPI_AUTO_LENGTH, &result);
   } else if (!strcmp(command, "press-page")) {
     NSDictionary* point = [NSJSONSerialization JSONObjectWithData:
       [[NSString stringWithUTF8String:value] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
@@ -107,8 +170,10 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
     mach_timebase_info_data_t timebase;
     mach_timebase_info(&timebase);
     uint64_t nanos = (uint64_t)((long double)mach_continuous_time() * timebase.numer / timebase.denom);
+    uint64_t absoluteNanos = (uint64_t)((long double)mach_absolute_time() * timebase.numer / timebase.denom);
     NSDictionary* geometry = @{ @"revision": @1, @"receivedWallUnixNs": [NSString stringWithFormat:@"%.0f", NSDate.date.timeIntervalSince1970 * 1e9],
       @"receivedMonotonicNs": [NSString stringWithFormat:@"%llu", nanos],
+      @"receivedAbsoluteNs": [NSString stringWithFormat:@"%llu", absoluteNanos],
       @"rect": @{ @"x": @(screen.origin.x - window.frame.origin.x), @"y": @(NSMaxY(window.frame) - NSMaxY(screen)),
         @"width": @(screen.size.width), @"height": @(screen.size.height) },
       @"devicePixelRatio": @(window.backingScaleFactor), @"innerWidth": @(window.frame.size.width), @"innerHeight": @(window.frame.size.height),
@@ -246,6 +311,15 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
     if (!control) { napi_throw_error(env, nullptr, "Missing owned pointer target"); return nullptr; }
     NSPoint location = [control convertPoint:NSMakePoint(NSMidX(control.bounds), NSMidY(control.bounds)) toView:nil];
     NSView* hit = [window.contentView hitTest:[window.contentView.superview convertPoint:location fromView:nil]];
+    NSView* selection = Find(window.contentView, @"radius.tab.selection-glide.document");
+    NSRect selectionRect = [selection convertRect:selection.bounds toView:control];
+    NSPoint center = NSMakePoint(NSMidX(control.bounds), NSMidY(control.bounds));
+    BOOL tracked = NO;
+    for (NSTrackingArea* area in control.trackingAreas) {
+      if (area.owner == control && (area.options & NSTrackingMouseEnteredAndExited)) {
+        tracked |= NSPointInRect(center, area.rect);
+      }
+    }
     NSMutableArray* siblings = [NSMutableArray array];
     for (NSView* view in window.contentView.subviews) {
       NSView* candidate = [view hitTest:[window.contentView convertPoint:location fromView:nil]];
@@ -254,7 +328,8 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
         @"hit": candidate ? NSStringFromClass(candidate.class) : @"nil" }];
     }
     NSDictionary* detail = @{ @"reached": @(hit == control), @"hit": hit ? NSStringFromClass(hit.class) : @"nil",
-      @"point": NSStringFromPoint(location), @"siblings": siblings };
+      @"point": NSStringFromPoint(location), @"siblings": siblings, @"tracked": @(tracked),
+      @"selectionContainsCenter": @(selection != nil && NSPointInRect(center, selectionRect)) };
     NSString* json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:detail options:0 error:nil]
       encoding:NSUTF8StringEncoding];
     napi_create_string_utf8(env, json.UTF8String, NAPI_AUTO_LENGTH, &result);
@@ -359,6 +434,7 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
       NSMutableDictionary* details = [@{ @"label": control.accessibilityLabel ?: @"",
         @"hidden": @(control.isHiddenOrHasHiddenAncestor),
         @"alpha": @(control.alphaValue),
+        @"translationX": @(control.layer.transform.m41),
         @"x": @(rect.origin.x), @"y": @(rect.origin.y),
         @"interactive": @([control hitTest:NSMakePoint(1, 1)] != nil),
         @"width": @(rect.size.width), @"height": @(rect.size.height) } mutableCopy];

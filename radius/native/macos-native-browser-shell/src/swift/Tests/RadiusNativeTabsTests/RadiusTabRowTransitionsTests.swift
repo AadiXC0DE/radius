@@ -41,6 +41,27 @@ final class RadiusTabRowTransitionsTests: XCTestCase {
   }
 
   @MainActor
+  func testRemovalOwnershipTracksViewIdentityAndReinsertion() {
+    let driver = Driver()
+    let transitions = RadiusTabRowTransitions(driver: driver)
+    let frame = CGRect(x: 8, y: 40, width: 200, height: 32)
+    let row = NSView(frame: frame)
+    let replacement = NSView(frame: frame)
+    transitions.apply([.remove(id: "a", from: frame, to: frame)], rows: ["a": row],
+      nextIDs: [], freshIDs: [], draggedID: nil, animated: true,
+      configuration: .radiusDefaults, remove: { _, _ in XCTFail("Reinserted rows must survive old callbacks") })
+    XCTAssertTrue(transitions.isRemoving(row, id: "a"))
+    XCTAssertFalse(transitions.isRemoving(replacement, id: "a"))
+    transitions.apply([.hold(id: "a", frame: frame)], rows: ["a": row],
+      nextIDs: ["a"], freshIDs: [], draggedID: nil, animated: true,
+      configuration: .radiusDefaults, remove: { _, _ in XCTFail() })
+    XCTAssertFalse(transitions.isRemoving(row, id: "a"))
+    driver.positions.first?.completion?()
+    driver.fades.first?.completion?()
+    XCTAssertEqual(transitions.pendingRemovalCount, 0)
+  }
+
+  @MainActor
   func testDefaultTabRowsUseShorterMovementAndFadeWithoutChangingOtherMotion() {
     let driver = Driver()
     let transitions = RadiusTabRowTransitions(driver: driver)
@@ -62,7 +83,8 @@ final class RadiusTabRowTransitionsTests: XCTestCase {
     XCTAssertEqual(defaults.rowDurationMilliseconds, 200)
     XCTAssertEqual(defaults.springResponse, 0.30)
     XCTAssertEqual(driver.fades.last!.configuration.dragProjectionDurationMilliseconds, 150)
-    XCTAssertEqual(driver.fades.last!.configuration.dragLandingDurationMilliseconds, 180)
+    XCTAssertEqual(driver.fades.last!.configuration.dragLandingDurationMilliseconds,
+      RadiusNativeMotionConfiguration.interactionDurationMilliseconds)
     XCTAssertEqual(driver.fades.last!.configuration.collapseDurationMilliseconds, 220)
 
     var removed = 0
@@ -377,7 +399,7 @@ final class RadiusTabRowTransitionsTests: XCTestCase {
     let target = CGRect(x: 24, y: 36, width: 180, height: 34)
     let easing = RadiusFrameEase(view: view)
     var completed = 0
-    easing.retarget(to: target, durationMilliseconds: 200, reducedMotion: false) { completed += 1 }
+    easing.retarget(to: target, durationMilliseconds: 200, reducedMotion: false, completion: { completed += 1 })
     XCTAssertEqual(view.frame, target)
     XCTAssertEqual(completed, 1)
     easing.stop()

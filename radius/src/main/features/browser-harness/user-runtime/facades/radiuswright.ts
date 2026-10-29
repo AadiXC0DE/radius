@@ -7,6 +7,7 @@ import {
   createBrowserRunFrameLocator,
   createBrowserRunLocator,
   runLocatorAction,
+  snapshotBrowserRunLocator,
 } from '../locators/builder.ts'
 import {
   browserRunLocatorDescriptorFromTarget,
@@ -23,6 +24,7 @@ import { createWidgetsFacade } from './widgets.ts'
 import {
   descriptorTargetSummary,
   type BrowserRunActionTraceRecorder,
+  type BrowserRunReviewRecorder,
 } from '../action-trace.ts'
 
 type BrowserRunDragAndDropStrategy = 'auto' | 'native' | 'synthetic'
@@ -82,6 +84,7 @@ export type RadiuswrightFacadeOptions = {
   getVisibleDom: (maxChars: number) => Promise<Record<string, unknown>>
   captureTargetDelta: (action: () => unknown | Promise<unknown>) => Promise<Record<string, unknown>>
   recordAction?: BrowserRunActionTraceRecorder
+  recordReview?: BrowserRunReviewRecorder
 }
 
 async function selectModernControlOption(
@@ -100,7 +103,7 @@ async function selectModernControlOption(
  */
 export function createRadiuswrightFacade(options: RadiuswrightFacadeOptions): Record<string, unknown> {
   const { wc } = options
-  const trace = { source: 'tab.radiuswright', recordAction: options.recordAction }
+  const trace = { source: 'tab.radiuswright', recordAction: options.recordAction, recordReview: options.recordReview, cursor: options.cursor }
   const locator = (selector: string) => createBrowserRunLocator(wc, parseBrowserRunLocatorSelector(selector), trace)
   const rootLocator = {
     locator,
@@ -227,6 +230,7 @@ export function createRadiuswrightFacade(options: RadiuswrightFacadeOptions): Re
 
   const widgets = createWidgetsFacade({
     wc,
+    snapshotLocator: (target, options) => snapshotBrowserRunLocator(wc, target, options, trace) as never,
     roots: {
       locator: (selector: string) => rootLocator.locator(selector) as never,
       getByRole: (role: string, roleOptions?: { name?: string | RegExp; exact?: boolean }) =>

@@ -12,6 +12,7 @@ import {
 } from '../../src/renderer/features/tabs/runtime/renderer-project-command-service.ts'
 import type { RendererProjectWorkspaceHost } from '../../src/renderer/features/tabs/runtime/project-workspace-service.ts'
 import type { BrowserShellWorkspaceRecord } from '../../src/shared/worktrees/contracts.ts'
+import { browserShellTabExtrasFromMetadata } from '../../src/renderer/features/tabs/state/tab-extras-store.ts'
 
 function workspace(overrides: Partial<BrowserShellWorkspaceRecord> = {}): BrowserShellWorkspaceRecord {
   return {
@@ -53,6 +54,7 @@ function group(overrides: Partial<TabGroup> = {}): TabGroup {
 function harness() {
   const calls: string[] = []
   const createdPlacements: unknown[] = []
+  const createdMetadata: unknown[] = []
   const attachmentPinnedGroupIndexes: Array<number | undefined> = []
   const host: RendererProjectWorkspaceHost = {
     create: async (request) => {
@@ -94,6 +96,7 @@ function harness() {
     createBackgroundTab: async (_url, options) => {
       calls.push('create-tab')
       createdPlacements.push(options?.placement)
+      createdMetadata.push(options?.metadata)
       return 7
     },
     deleteNativeTabGroup: async (groupId) => {
@@ -150,6 +153,7 @@ function harness() {
     calls,
     context,
     createdPlacements,
+    createdMetadata,
     service: new RendererProjectCommandService(
       host,
       bindings,
@@ -222,6 +226,16 @@ test('renderer project command service preserves project-section placement for w
   )
   assert.deepEqual(result.attachmentPinnedGroupIndexes, [2])
   assert.equal(result.calls[0], 'create:/repo:Repo')
+  // Native page readiness can arrive before group attachment completes.
+  // The metadata on the create command must be enough for that first snapshot.
+  assert.deepEqual(browserShellTabExtrasFromMetadata(result.createdMetadata[0]), {
+    projectPath: '/repo/.worktrees/repo_2',
+    projectLabel: 'Repo',
+    persistenceRootPath: '/repo/.worktrees/repo_2',
+    workspaceKind: 'worktree',
+    workspaceId: 'workspace-2',
+    sourceProjectPath: '/repo',
+  })
 })
 
 test('renderer project command service preserves an active streaming chat when opening a worktree', async () => {

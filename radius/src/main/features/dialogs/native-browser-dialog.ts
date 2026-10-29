@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { dialog, nativeTheme, type BrowserWindow, type MessageBoxOptions, type MessageBoxReturnValue } from 'electron'
+import { activeProfileSpaceWindow, onProfileSpaceDeactivated, profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
 import {
   getNativeWorktreeDeleteDialogBridge,
   type NativeBrowserDialogPayload,
@@ -12,30 +13,49 @@ export async function showNativeBrowserDialog(
   payload: NativeBrowserDialogPayload,
   signal?: AbortSignal,
 ): Promise<NativeBrowserDialogResult> {
-  if (signal?.aborted || parent.isDestroyed()) return { decision: 'cancel' }
+  const isCurrent = () => !signal?.aborted && !parent.isDestroyed()
+    && activeProfileSpaceWindow(parent) === parent
+  if (!isCurrent()) return { decision: 'cancel' }
+  const presentationParent = profileSpaceHost(parent)
+  if (presentationParent.isDestroyed()) return { decision: 'cancel' }
+  // Keep lifecycle tied to the requesting renderer, not the host's hidden
+  // profile. Capture it before teardown makes BrowserWindow.webContents throw.
+  const contents = parent.webContents
   const bridge = getNativeWorktreeDeleteDialogBridge()
   if (!bridge.isBrowserDialogAvailable()) return { decision: 'show-failed' }
   const id = `browser-dialog:${randomUUID()}`
+  let invalidated = false
   let cancel: () => void = () => {}
   const cancelled = new Promise<NativeBrowserDialogResult>((resolve) => {
-    cancel = () => { bridge.hideWorktreeDeleteDialog(id); resolve({ decision: 'cancel' }) }
+    cancel = () => {
+      if (invalidated) return
+      invalidated = true
+      try { bridge.hideWorktreeDeleteDialog(id) }
+      catch (error) { console.warn('[browser-dialog] Could not dismiss invalidated prompt', error) }
+      finally { resolve({ decision: 'cancel' }) }
+    }
   })
+  const stopTracking = onProfileSpaceDeactivated(parent, cancel)
   signal?.addEventListener('abort', cancel, { once: true })
   parent.once('closed', cancel)
-  parent.webContents.once('render-process-gone', cancel)
+  if (presentationParent !== parent) presentationParent.once('closed', cancel)
+  contents.once('render-process-gone', cancel)
   try {
-    return await Promise.race([
-      bridge.showBrowserDialog(id, parent.getNativeWindowHandle(), {
+    const result = await Promise.race([
+      bridge.showBrowserDialog(id, presentationParent.getNativeWindowHandle(), {
         appearance: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
         acceptsReturnKey: true, trapsFocus: true, dismissesOnOutsideClick: false,
         ...payload,
       }),
       cancelled,
     ])
+    return !invalidated && isCurrent() && !presentationParent.isDestroyed() ? result : { decision: 'cancel' }
   } finally {
+    stopTracking()
     signal?.removeEventListener('abort', cancel)
     parent.removeListener('closed', cancel)
-    parent.webContents.removeListener('render-process-gone', cancel)
+    if (presentationParent !== parent) presentationParent.removeListener('closed', cancel)
+    contents.removeListener('render-process-gone', cancel)
   }
 }
 
@@ -51,7 +71,9 @@ export async function showBrowserMessageBox(
   const primary = primaryId < 0 ? cancelId : primaryId
   const secondary = buttons.findIndex((_, index) => index !== primary && index !== cancelId)
   const defaultId = options.defaultId ?? 0
-  if (options.signal?.aborted || parent?.isDestroyed()) return { response: cancelId, checkboxChecked: false }
+  const isCurrent = () => !options.signal?.aborted && (!parent || (!parent.isDestroyed()
+    && activeProfileSpaceWindow(parent) === parent))
+  if (!isCurrent()) return { response: cancelId, checkboxChecked: false }
   if (parent && buttons.length <= 3) {
     const result = await showNativeBrowserDialog(parent, {
       title: options.message || options.title || '', detail: options.detail || '',
@@ -66,5 +88,9 @@ export async function showBrowserMessageBox(
       checkboxChecked: result.checkboxChecked === true,
     }
   }
-  return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options)
+  if (!isCurrent()) return { response: cancelId, checkboxChecked: false }
+  const presentationParent = parent ? profileSpaceHost(parent) : null
+  if (presentationParent?.isDestroyed()) return { response: cancelId, checkboxChecked: false }
+  const result = await (presentationParent ? dialog.showMessageBox(presentationParent, options) : dialog.showMessageBox(options))
+  return isCurrent() && !presentationParent?.isDestroyed() ? result : { response: cancelId, checkboxChecked: false }
 }

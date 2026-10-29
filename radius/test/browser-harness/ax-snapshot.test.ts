@@ -16,7 +16,7 @@ const quietConsole = new VirtualConsole()
 quietConsole.on('jsdomError', () => {})
 
 type AxApi = {
-  axSnapshot: (options?: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto' }) => { text: string; truncated: boolean; nodeCount: number; refCount: number; mode: 'full' | 'diff'; changed: number | null }
+  axSnapshot: (options?: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto' }) => { text: string; truncated: boolean; nodeCount: number; refCount: number; mode: 'full' | 'diff'; changed: number | null; empty?: boolean }
   axNodeForRef: (ref: unknown) => Element | null
   axRefFor: (node: Element) => string
   resolve: (scope: ParentNode, descriptor: { kind: string; value: string }) => Element[]
@@ -114,7 +114,8 @@ test('ax snapshot truncates at the budget with an actionable marker and marks st
     const snap = api.axSnapshot({ maxChars: 2000 })
     assert.equal(snap.truncated, true)
     assert.ok(snap.text.length <= 2000 + 220, `text stays near budget (${snap.text.length})`)
-    assert.match(snap.text, /\[truncated: \d+ more lines; call tab\.ax\.get\(\{ maxChars: 4000 \}\)/)
+    // The notice now summarises the omitted interactive roles and the first omitted region.
+    assert.match(snap.text, /\[truncated: \d+ more lines \(\d+ links omitted\); first omitted lines are inside region e\d+; call tab\.ax\.get\(\{ maxChars: 4000 \}\)/)
     const stale = api.axSnapshot({ root: 'e424242' })
     assert.match(stale.text, /stale or removed/)
   })
@@ -239,5 +240,131 @@ test('a snapshot taken with updateBaseline: false does not move the agent\'s dif
     doc.querySelector('main')!.appendChild(doc.createElement('hr'))
     snapshot({ mode: 'full' })
     assert.match(snapshot({ mode: 'auto' }).text, /no accessibility-tree changes/)
+  })
+})
+
+test('ax snapshot stops at its wall-clock budget and returns a partial tree flagged as such', () => {
+  // A wide tree with a budget so small the walk cannot finish: the result must
+  // come back partial and honest instead of running until the cell dies.
+  // 50 sections x 50 links stays under the per-parent child cap so the walk
+  // really visits ~2,500 elements.
+  const sections = Array.from({ length: 50 }, (_, s) => `<section aria-label="Group ${s}">${
+    Array.from({ length: 50 }, (_, i) => `<a href="/item/${s}/${i}">Item ${s}-${i}</a>`).join('')
+  }</section>`).join('')
+  withAx(`<main><h1>Catalog</h1>${sections}</main>`, (api) => {
+    const snapshot = api.axSnapshot({ maxChars: 60_000, budgetMs: 1 }) as ReturnType<AxApi['axSnapshot']> & { budgetExceeded?: boolean; elapsedMs?: number }
+    assert.equal(snapshot.budgetExceeded, true)
+    assert.equal(snapshot.truncated, true)
+    assert.ok(snapshot.nodeCount > 0 && snapshot.nodeCount < 3000, `walk stopped early (${snapshot.nodeCount} nodes)`)
+    assert.match(snapshot.text, /partial tree: the walk stopped after \d+ms \(time budget 50ms\)/)
+    assert.match(snapshot.text, /tab\.ax\.get\(\{ budgetMs: 100 \}\)/)
+    assert.ok(snapshot.text.startsWith('- main'), 'the visited prefix is still returned')
+    // A budget-cut walk must not become the diff baseline.
+    const next = api.axSnapshot({ maxChars: 60_000, mode: 'auto' }) as ReturnType<AxApi['axSnapshot']> & { budgetExceeded?: boolean }
+    assert.equal(next.mode, 'full')
+    assert.equal(next.budgetExceeded, false)
+  })
+})
+
+test('ax snapshot within budget reports elapsed time and no budget flag', () => {
+  withAx(`<main><button>Go</button></main>`, (api) => {
+    const snapshot = api.axSnapshot({}) as ReturnType<AxApi['axSnapshot']> & { budgetExceeded?: boolean; elapsedMs?: number }
+    assert.equal(snapshot.budgetExceeded, false)
+    assert.equal(typeof snapshot.elapsedMs, 'number')
+    assert.doesNotMatch(snapshot.text, /partial tree/)
+  })
+})
+
+test('a ref whose node was replaced by a re-render re-anchors to the equivalent element', () => {
+  // fleet-50-1006-b-fixes-r1: 8 cells on 5 tasks used a ref from the previous
+  // cell's tree 4–14 s earlier, same URL, and the framework had swapped the node.
+  withAx(`
+    <main>
+      <ul id="results">
+        <li><a href="/game/1">Arctica</a></li>
+        <li><a href="/game/2">Kings Gambit</a></li>
+      </ul>
+      <button id="apply">Apply filters</button>
+    </main>
+  `, (api, doc, helper) => {
+    const snapshot = api.axSnapshot({ mode: 'full' })
+    const applyRef = /- button "Apply filters" \[ref=(e\d+)\]/.exec(snapshot.text)![1]
+    const linkRef = /- link "Kings Gambit" \[ref=(e\d+)\]/.exec(snapshot.text)![1]
+    // Re-render: replace the button and the whole list with equivalent nodes.
+    const oldButton = doc.getElementById('apply')!
+    const newButton = doc.createElement('button'); newButton.id = 'apply'; newButton.textContent = 'Apply filters'
+    oldButton.replaceWith(newButton)
+    const list = doc.getElementById('results')!
+    list.innerHTML = '<li><a href="/game/1">Arctica</a></li><li><a href="/game/2">Kings Gambit</a></li>'
+    assert.equal(api.axNodeForRef(applyRef), null, 'the WeakRef node is detached')
+    // css-path re-anchor (same id) and role+name re-anchor (list rebuilt).
+    const [button] = api.resolve(doc, { kind: 'ref', value: applyRef })
+    assert.equal(button, newButton)
+    const [link] = api.resolve(doc, { kind: 'ref', value: linkRef })
+    assert.ok(link && link.textContent === 'Kings Gambit')
+    // The ref now points at the new node for later actions too.
+    assert.equal(api.axNodeForRef(applyRef), newButton)
+    void helper
+  })
+})
+
+test('a stale ref is not re-anchored when the equivalent element is ambiguous or gone', () => {
+  withAx(`<main><a href="/a">Details</a></main>`, (api, doc) => {
+    const snapshot = api.axSnapshot({ mode: 'full' })
+    const ref = /- link "Details" \[ref=(e\d+)\]/.exec(snapshot.text)![1]
+    const main = doc.querySelector('main')!
+    // Two equivalent links now: guessing would click the wrong one.
+    main.innerHTML = '<a href="/a">Details</a><a href="/b">Details</a>'
+    assert.deepEqual(api.resolve(doc, { kind: 'ref', value: ref }), [])
+    main.innerHTML = '<p>No links left</p>'
+    assert.deepEqual(api.resolve(doc, { kind: 'ref', value: ref }), [])
+  })
+})
+
+test('stale refs cannot rebind to a different destination or form-control identity', () => {
+  for (const replacement of ['<a id="item" href="/other">Details</a>', '<button id="item" role="link">Details</button>', '<a id="other" href="/original">Details</a>']) {
+    withAx('<main><a id="item" href="/original">Details</a></main>', (api, doc) => {
+      const tree = api.axSnapshot({ mode: 'full' }).text
+      const ref = /- link "Details" \[ref=(e\d+)\]/.exec(tree)![1]
+      doc.querySelector('main')!.innerHTML = replacement
+      assert.deepEqual(api.resolve(doc, { kind: 'ref', value: ref }), [], replacement)
+    })
+  }
+})
+
+test('a stale anonymous row action cannot move to a reordered or sole remaining item', () => {
+  for (const replacement of [
+    '<li>Beta<button>Delete</button></li><li>Alpha<button>Delete</button></li>',
+    '<li>Beta<button>Delete</button></li>',
+  ]) {
+    withAx('<ul><li>Alpha<button>Delete</button></li><li>Beta<button>Delete</button></li></ul>', (api, doc) => {
+      const ref = /- button "Delete" \[ref=(e\d+)\]/.exec(api.axSnapshot({ mode: 'full' }).text)![1]
+      doc.querySelector('ul')!.innerHTML = replacement
+      assert.deepEqual(api.resolve(doc, { kind: 'ref', value: ref }), [])
+      assert.equal(api.axNodeForRef(ref), null)
+    })
+  }
+})
+
+test('duplicate explicit identities do not permit positional stale-ref recovery', () => {
+  withAx('<main><button id="delete">Delete</button></main>', (api, doc) => {
+    const ref = /- button "Delete" \[ref=(e\d+)\]/.exec(api.axSnapshot({ mode: 'full' }).text)![1]
+    doc.querySelector('main')!.innerHTML = '<button id="delete">Delete</button><button id="delete">Delete</button>'
+    assert.deepEqual(api.resolve(doc, { kind: 'ref', value: ref }), [])
+  })
+})
+
+test('repeated empty snapshots during rerender stay pending and retain the last rendered baseline', () => {
+  withAx('<main><p>before</p></main>', (api, doc) => {
+    api.axSnapshot({ mode: 'full' })
+    doc.body.innerHTML = ''
+    for (let i = 0; i < 2; i += 1) {
+      const pending = api.axSnapshot({ mode: 'auto' })
+      assert.equal(pending.empty, true)
+      assert.match(pending.text, /empty tree/)
+      assert.doesNotMatch(pending.text, /no accessibility-tree changes/)
+    }
+    doc.body.innerHTML = '<main><p>rebuilt 1</p></main>'
+    assert.match(api.axSnapshot({ mode: 'auto' }).text, /rebuilt 1/)
   })
 })

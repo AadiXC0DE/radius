@@ -33,6 +33,20 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
 
+    CREATE TABLE IF NOT EXISTS chat_visualizations (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      path TEXT NOT NULL,
+      turn_id TEXT REFERENCES turns(id) ON DELETE CASCADE,
+      html TEXT NOT NULL,
+      widget_state TEXT,
+      design_state TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL,
+      UNIQUE(conversation_id, source_id, path)
+    );
+    CREATE INDEX IF NOT EXISTS idx_chat_visualizations_conversation ON chat_visualizations(conversation_id);
+
     CREATE TABLE IF NOT EXISTS turns (
       id TEXT PRIMARY KEY,
       conversation_id TEXT NOT NULL,

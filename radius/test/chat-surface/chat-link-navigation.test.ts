@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { buildCodexSubagentPageUrl } from '../../src/shared/chat/chat-url.ts'
 import {
   resolveChatLinkNavigationTarget,
   type ChatLinkNavigationTarget,
@@ -148,6 +149,7 @@ function createTabRoutingHarness(options: {
     group: [] as Array<{ groupId: string; url: string }>,
     createAfter: [] as Array<{ url: string; sourceTabId: number }>,
     switchTab: [] as Array<{ tabId: number; focusedCellId: string }>,
+    splitExisting: [] as Array<{ tabId: number; anchorTabId: number }>,
     split: [] as Array<{ url: string; direction: 'right'; anchorTabId: number }>,
   }
   const state = createChatLinkNavigationState()
@@ -187,6 +189,7 @@ function createTabRoutingHarness(options: {
     switchTab: async (tabId, { focusedCellId }) => {
       calls.switchTab.push({ tabId, focusedCellId })
     },
+    splitTabWithTab: async (tabId, _direction, { anchorTabId }) => { calls.splitExisting.push({ tabId, anchorTabId }) },
     splitTabWithUrl: async (url, direction, { anchorTabId }) => {
       calls.split.push({ url, direction, anchorTabId })
       return options.splitResult === undefined ? 303 : options.splitResult
@@ -203,6 +206,33 @@ async function openTarget(
 ) {
   return openChatLinkInTabs({ sourceTabId: 101, target }, deps, state)
 }
+
+test('subagent tabs never replace a file companion and each child opens independently', async () => {
+  const { calls, deps, state, loadedUrls } = createTabRoutingHarness({ companion: true, ownedCompanion: true })
+  await openTarget({ kind: 'internal-split', url: buildCodexSubagentPageUrl('parent', 'one') }, deps, state)
+  await openTarget({ kind: 'internal-split', url: buildCodexSubagentPageUrl('parent', 'two') }, deps, state)
+  assert.equal(calls.split.length, 2)
+  assert.deepEqual(loadedUrls, [])
+  assert.equal(state.ownedCompanionBySourceTabId.get(101)?.tabId, 202)
+})
+
+test('a restored subagent tab is focused without reloading its live transcript', async () => {
+  const url = buildCodexSubagentPageUrl('parent', 'one', 'Child one')
+  const { calls, deps, state, loadedUrls } = createTabRoutingHarness({ companion: true, companionUrl: url })
+  await Promise.all([1, 2].map(() => openTarget({ kind: 'internal-split', url }, deps, state)))
+  assert.deepEqual(calls.split, [])
+  assert.equal(calls.switchTab.length, 2)
+  assert.deepEqual(loadedUrls, [])
+})
+
+test('an existing child outside the source split is joined through the native split operation', async () => {
+  const url = buildCodexSubagentPageUrl('parent', 'one')
+  const { calls, deps, state } = createTabRoutingHarness({ companion: true, companionUrl: url })
+  deps.splitSlots = [{ root: { kind: 'leaf', id: 'source-cell', tabId: 101 } }]
+  await openTarget({ kind: 'internal-split', url }, deps, state)
+  assert.deepEqual(calls.splitExisting, [{ tabId: 202, anchorTabId: 101 }])
+  assert.deepEqual(calls.split, [])
+})
 
 test('external chat links open to the right inside the source group', async () => {
   const { calls, deps, state } = createTabRoutingHarness({ grouped: true })

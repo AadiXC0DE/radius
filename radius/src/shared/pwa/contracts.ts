@@ -63,7 +63,6 @@ export type PwaWindowContext =
       url: string
     }
   | {
-      completionTarget?: string
       mode: 'page-popup'
       openerTabId?: number
       openerWindowId?: number

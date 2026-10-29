@@ -13,6 +13,7 @@ const sha256 = data => createHash('sha256').update(data).digest('hex')
 const patchPaths = [
   join(root, 'vendor/ghostty-web/ghostty-wasm-api.patch'),
   join(root, 'patches/radius-wasm-api.patch'),
+  join(root, 'patches/keyboard-protocol.patch'),
 ].filter(existsSync)
 const sourceFingerprint = sha256(JSON.stringify(provenance) + patchPaths.map(p => readFileSync(p)).join('\n'))
 
@@ -21,7 +22,7 @@ function verify() {
   assert.equal(receipt.sourceFingerprint, sourceFingerprint, 'WASM sources changed: rebuild libghostty')
   assert.equal(receipt.sha256, sha256(readFileSync(artifact)), 'libghostty WASM checksum mismatch')
   const module = new WebAssembly.Module(readFileSync(artifact))
-  for (const name of ['ghostty_terminal_new', 'ghostty_terminal_write', 'ghostty_render_state_update', 'ghostty_render_state_get_viewport', 'ghostty_key_encoder_encode']) {
+  for (const name of ['ghostty_terminal_new', 'ghostty_terminal_write', 'ghostty_render_state_update', 'ghostty_render_state_get_viewport', 'ghostty_key_encoder_encode', 'radius_ghostty_key_encoder_sync']) {
     assert(WebAssembly.Module.exports(module).some(entry => entry.name === name), `Missing Ghostty export: ${name}`)
   }
   console.log(JSON.stringify({ ...provenance, ...receipt, verified: true }, null, 2))

@@ -1,4 +1,5 @@
 import type { ChatApplicationIconRequest } from '@shared/chat/application-icons'
+import type { BrowserKeybindingsSnapshot } from '@shared/shortcuts/contracts'
 import type { SentryDiagnosticBridge } from '@shared/observability/sentry-diagnostics'
 import {
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
@@ -732,6 +733,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     hydrateConversation: (request: unknown) => requestOne(client, 'agent.hydrateConversation', request),
     resumeAdvice: (request: unknown) => requestOne(client, 'agent.resumeAdvice', request),
     dismissResumeWarning: (request: unknown) => requestOne(client, 'agent.dismissResumeWarning', request),
+    getSubagents: (request: unknown) => requestOne(client, 'agent.getSubagents', request),
     getBackgroundTasks: (request: unknown) => requestOne(client, 'agent.getBackgroundTasks', request),
     stopBackgroundTask: (request: unknown) => requestOne(client, 'agent.stopBackgroundTask', request),
     replyToPermission: (request: unknown) => requestOne(client, 'agent.replyToPermission', request),
@@ -964,6 +966,12 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     getSettingsPreferences: existingBrowserShell.getSettingsPreferences ?? settingsApi.getPreferences,
     updateSettingsPreferences: existingBrowserShell.updateSettingsPreferences ?? settingsApi.updatePreferences,
     onSettingsPreferencesUpdated: existingBrowserShell.onSettingsPreferencesUpdated ?? settingsApi.onPreferencesUpdated,
+    getChatModelFavorites: existingBrowserShell.getChatModelFavorites ?? (() => requestOne<Record<string, unknown>>(client, 'settings.getChatModelFavorites')),
+    updateChatModelFavorite: existingBrowserShell.updateChatModelFavorite ?? ((key: string, favorite: boolean) => requestOne<Record<string, unknown>>(client, 'settings.updateChatModelFavorite', { key, favorite })),
+    onChatModelFavoritesUpdated: existingBrowserShell.onChatModelFavoritesUpdated ?? ((callback: (preferences: Record<string, unknown>) => void) => client.subscribe('settings.onChatModelFavoritesUpdated', [], payload => callback(toRecord(payload)))),
+    getKeybindingsSnapshot: existingBrowserShell.getKeybindingsSnapshot ?? (() => requestOne<BrowserKeybindingsSnapshot>(client, 'settings.getKeybindings')),
+    onKeybindingsUpdated: existingBrowserShell.onKeybindingsUpdated ?? ((callback: (snapshot: BrowserKeybindingsSnapshot) => void) =>
+      client.subscribe('settings.onKeybindingsUpdated', [], payload => callback(payload as BrowserKeybindingsSnapshot))),
     onBrowserShortcut: existingBrowserShell.onBrowserShortcut ?? onBrowserShortcutFromContentViewPage,
     setKeybindingConflictPolicy: existingBrowserShell.setKeybindingConflictPolicy ?? (() => Promise.resolve()),
     openSettings: existingBrowserShell.openSettings ?? ((options?: { section?: string }) => {
@@ -989,6 +997,12 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     // internal pages can resolve dropped Files to absolute paths.
     getPathForFile: existingBrowserShell.getPathForFile ?? root.radiusGetPathForFile,
     readTextFile: existingBrowserShell.readTextFile ?? ((request: unknown) => requestOne(client, 'fs.read', request)),
+    visualizations: existingBrowserShell.visualizations ?? {
+      load: (request: unknown) => requestOne(client, 'chat.visualizationLoad', request),
+      saveState: (request: unknown) => requestOne(client, 'chat.visualizationSaveState', request),
+      prepareFrame: (request: unknown) => requestOne(client, 'chat.visualizationPrepareFrame', request),
+      releaseFrame: (request: unknown) => requestOne(client, 'chat.visualizationReleaseFrame', request),
+    },
     writeTextFile: existingBrowserShell.writeTextFile ?? ((request: unknown) => requestOne(client, 'fs.write', request)),
     listWorkspaceFiles: existingBrowserShell.listWorkspaceFiles ?? ((request: unknown) => requestOne(client, 'fs.list', request)),
     skills: existingBrowserShell.skills ?? skills,

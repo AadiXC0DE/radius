@@ -20,7 +20,7 @@ const radiusRoot = path.resolve(testDir, '../..')
 const repoRoot = path.resolve(radiusRoot, '..')
 const scriptPath = path.join(radiusRoot, 'scripts', 'stage-codex-runtime.mjs')
 const manifestPath = path.join(radiusRoot, 'resources', 'agent-binaries.yaml')
-const codexVersion = '0.159.2'
+const codexVersion = '0.164.0'
 
 test('agent binary manifest pins Codex consistently with package and lock files', () => {
   const manifest = YAML.parse(readFileSync(manifestPath, 'utf8'))

@@ -197,12 +197,13 @@ class FakeDebugger extends EventEmitter {
   }
 }
 
-function makeSession() {
+function makeSession(getZoomFactor = () => 1) {
   const fakeDebugger = new FakeDebugger()
   const wc = {
     id: 123,
     debugger: fakeDebugger,
     getURL: () => 'https://example.test/path',
+    getZoomFactor,
     isDestroyed: () => false,
     once: () => undefined,
   } as unknown as WebContents
@@ -212,10 +213,125 @@ function makeSession() {
   }
 }
 
+test('recording geometry follows viewport ownership and stays unavailable through temporary overrides', async () => {
+  const { fakeDebugger, session } = makeSession()
+  assert.deepEqual(session.recordingGeometry, { viewport: null, scale: 1, zoomFactor: 1, revision: 0, changedAtMs: session.recordingGeometry.changedAtMs, updating: false })
+  const params = { width: 1024, height: 640, deviceScaleFactor: 0, mobile: false, scale: 0.5 }
+  let finish!: () => void
+  const send = fakeDebugger.sendCommand.bind(fakeDebugger)
+  fakeDebugger.sendCommand = async (method, args, id) => {
+    if (method === 'Emulation.setDeviceMetricsOverride') await new Promise<void>(r => { finish = r })
+    return send(method, args, id)
+  }
+  const pending = session.applyViewportEmulation(params, 0.5)
+  assert.equal(session.recordingGeometry.updating, true)
+  await new Promise(r => setImmediate(r))
+  finish(); await pending
+  fakeDebugger.sendCommand = send
+  const ready = session.recordingGeometry
+  assert.equal(ready.updating, false)
+  assert.equal(ready.revision, 2)
+  assert.ok(ready.changedAtMs > 0)
+  assert.deepEqual(ready.viewport, { width: 1024, height: 640 }, 'includes scrollbars, unlike layout-metric clientWidth')
+  await assert.rejects(session.withTemporaryViewportOverride({ ...params, width: 1280 }, async () => {
+    assert.equal(session.recordingGeometry.updating, true)
+    throw new Error('failed screenshot')
+  }), /failed screenshot/)
+  assert.equal(session.recordingGeometry.updating, false)
+  assert.equal(session.recordingGeometry.revision, 4)
+  assert.deepEqual(session.recordingGeometry.viewport, ready.viewport)
+  await session.clearViewportEmulation()
+  assert.equal(session.recordingGeometry.viewport, null)
+  assert.equal(session.recordingGeometry.revision, 6)
+  assert.equal(fakeDebugger.commands.some(c => c.method === 'Runtime.evaluate'), false, 'geometry inspection never runs website JS')
+})
+
+test('recording cannot trust a failed restore or a detached emulation owner', async () => {
+  const { fakeDebugger, session } = makeSession()
+  const params = { width: 1024, height: 640, deviceScaleFactor: 0, mobile: false, scale: 0.5 }
+  await session.applyViewportEmulation(params, 0.5)
+  const send = fakeDebugger.sendCommand.bind(fakeDebugger)
+  await session.withTemporaryViewportOverride({ ...params, width: 1280 }, async () => {
+    fakeDebugger.sendCommand = async () => { throw new Error('restore failed') }
+  })
+  assert.equal(session.recordingGeometry.updating, true)
+  fakeDebugger.sendCommand = send
+  await session.clearViewportEmulation()
+  assert.equal(session.recordingGeometry.updating, false)
+  await session.applyViewportEmulation(params, 0.5)
+  fakeDebugger.emit('detach', {}, 'target_closed')
+  assert.equal(session.recordingGeometry.updating, true)
+})
+
+test('debugger detach publishes a recording gap without reading native zoom during teardown', async () => {
+  let tearingDown = false
+  let zoomReads = 0
+  const { fakeDebugger, session } = makeSession(() => {
+    zoomReads++
+    // Electron can destroy its zoom controller before isDestroyed() becomes true.
+    assert.equal(tearingDown, false, 'native zoom is unavailable during target-closed detach')
+    return 1.5
+  })
+  await session.applyViewportEmulation({ width: 1024, height: 640, scale: 0.5, deviceScaleFactor: 0, mobile: false })
+  const before = session.recordingGeometry
+  const seen: typeof before[] = []
+  const unsubscribe = session.recordingGeometryHistory.subscribe(() => {
+    seen.push(session.recordingGeometry)
+  })
+  const safeReads = zoomReads
+  tearingDown = true
+  fakeDebugger.attached = false
+  fakeDebugger.emit('detach', {}, 'target closed')
+  const gap = session.recordingGeometry
+  assert.equal(zoomReads, safeReads)
+  assert.deepEqual(gap, { ...before, revision: before.revision + 1, changedAtMs: gap.changedAtMs, updating: true })
+  assert.deepEqual(session.recordingGeometryHistory.snapshot().at(-1), gap)
+  assert.deepEqual(seen, [gap], 'reentrant recording subscribers must remain safe')
+  await session.detach()
+  assert.equal(zoomReads, safeReads, 'releasing an already detached session must also be safe')
+  assert.equal(seen.length, 2, 'the subscriber must not be removed after a failed native read')
+  unsubscribe()
+})
+
+test('recording zoom refreshes while live and after detached viewport ownership is restored', async () => {
+  let zoom = 1.25
+  const { session } = makeSession(() => zoom)
+  assert.equal(session.recordingGeometry.zoomFactor, 1.25)
+  zoom = 1.5
+  assert.equal(session.recordingGeometry.zoomFactor, 1.5)
+  await session.attach()
+  await session.detach()
+  zoom = 2
+  assert.equal(session.recordingGeometry.zoomFactor, 1.5)
+  assert.equal(session.recordingGeometry.updating, true)
+  await session.clearViewportEmulation()
+  assert.equal(session.recordingGeometry.zoomFactor, 2)
+  assert.equal(session.recordingGeometry.updating, false)
+  zoom = 1.75
+  assert.equal(session.recordingGeometry.zoomFactor, 1.75)
+})
+
+test('owned viewport dimensions include scrollbars consistently for evidence and recording', async () => {
+  const { fakeDebugger, session } = makeSession()
+  const send = fakeDebugger.sendCommand.bind(fakeDebugger)
+  fakeDebugger.sendCommand = async (method, params, id) => method === 'Page.getLayoutMetrics'
+    ? { cssVisualViewport: { clientWidth: 1009, clientHeight: 625, pageX: 0, pageY: 300, scale: 1 },
+      visualViewport: { clientWidth: 2018, clientHeight: 1250 } }
+    : send(method, params, id)
+  await session.applyViewportEmulation({ width: 1024, height: 640, scale: 0.5, deviceScaleFactor: 0, mobile: false }, 0.5)
+  assert.deepEqual(await session.getViewport(), { width: 1024, height: 640, scrollX: 0, scrollY: 300, deviceScaleFactor: 2 })
+  await session.withTemporaryViewportOverride({ width: 1280, height: 900, mobile: false, deviceScaleFactor: 1 }, async () => {
+    assert.equal((await session.getViewport()).width, 1009, 'a temporary override must not reuse owned dimensions')
+  })
+  await session.clearViewportEmulation()
+  assert.equal((await session.getViewport()).width, 1009)
+})
+
 test('releasing and reacquiring a page session does not accumulate destroyed listeners', async () => {
   const wc = Object.assign(new EventEmitter(), {
     id: 901,
     debugger: new FakeDebugger(),
+    getZoomFactor: () => 1,
     isDestroyed: () => false,
   })
   const target = wc as unknown as WebContents
@@ -237,6 +353,7 @@ test('page session destruction cleans up even after Chromium has detached the de
   const wc = Object.assign(new EventEmitter(), {
     id: 902,
     debugger: new FakeDebugger(),
+    getZoomFactor: () => 1,
     isDestroyed: () => destroyed,
   })
   const target = wc as unknown as WebContents
@@ -570,6 +687,7 @@ test('tab.playwright.mouse supports Playwright-style move/click/wheel shims', as
     id: 789,
     debugger: fakeDebugger,
     getURL: () => 'https://example.test/app',
+    getZoomFactor: () => 1,
     isDestroyed: () => false,
     once: () => undefined,
   } as unknown as WebContents
@@ -602,6 +720,7 @@ test('tab.storage.indexedDB exposes current-origin bounded metadata and redacted
     id: 456,
     debugger: fakeDebugger,
     getURL: () => 'https://example.test/app',
+    getZoomFactor: () => 1,
     isDestroyed: () => false,
     once: () => undefined,
   } as unknown as WebContents
@@ -693,6 +812,7 @@ test('BrowserPageSession retries helper install without runImmediately when the 
   const wc = {
     id: 42,
     debugger: fakeDebugger,
+    getZoomFactor: () => 1,
     isDestroyed: () => false,
   } as unknown as WebContents
   const session = new BrowserPageSession(wc)
@@ -725,6 +845,7 @@ test('BrowserPageSession recreates the isolated world after a stale-context erro
   const wc = {
     id: 99,
     debugger: fakeDebugger,
+    getZoomFactor: () => 1,
     isDestroyed: () => false,
   } as unknown as WebContents
   const session = new BrowserPageSession(wc)
@@ -757,6 +878,7 @@ test('BrowserPageSession reads the viewport via Page.getLayoutMetrics when cssVi
   const wc = {
     id: 77,
     debugger: fakeDebugger,
+    getZoomFactor: () => 1,
     isDestroyed: () => false,
   } as unknown as WebContents
   const session = new BrowserPageSession(wc)
@@ -944,6 +1066,17 @@ test('BrowserPageSession skips the native click when a forced prep already dispa
   assert.equal(fakeDebugger.commands.filter((command) => command.method === 'Input.dispatchMouseEvent').length, 0)
 })
 
+test('BrowserPageSession commits deferred offscreen focus before typing without a native pointer click', async () => {
+  const { fakeDebugger, session } = makeSession()
+  fakeDebugger.locatorActionResult = { ok: true, deferredInput: 'focus', preparedRef: 'e1', nodeId: 'css:#field', point: { x: 20, y: 1200 }, box: { x: 0, y: 1190, width: 40, height: 20 } }
+  const result = await session.performLocatorAction({ kind: 'css', value: '#field' }, 'fill', { value: 'updated' }) as Record<string, unknown>
+  assert.equal(result.ok, true)
+  assert.equal(fakeDebugger.commands.filter(command => command.method === 'Input.dispatchMouseEvent').length, 0)
+  const focus = fakeDebugger.commands.findIndex(command => String(command.params.expression).includes('focusPrepared'))
+  const insert = fakeDebugger.commands.findIndex(command => command.method === 'Input.insertText')
+  assert.ok(focus >= 0 && insert > focus)
+})
+
 test('BrowserPageSession rescales CDP mouse coordinates under a scaled viewport override', async () => {
   const { fakeDebugger, session } = makeSession()
   await session.applyViewportEmulation({
@@ -1037,6 +1170,7 @@ test('tab.playwright.waitForLoadState honors the object call shape and clamps to
     id: 790,
     debugger: fakeDebugger,
     getURL: () => 'https://example.test/spa',
+    getZoomFactor: () => 1,
     isDestroyed: () => false,
     once: () => undefined,
   } as unknown as WebContents
@@ -1066,4 +1200,28 @@ test('tab.playwright.waitForLoadState honors the object call shape and clamps to
   // waitForURL accepts { url, timeout } and matches the current URL immediately.
   await playwright.waitForURL({ url: /\/spa$/, timeout: 5_000 })
   await assert.rejects(() => playwright.waitForURL(undefined), /requires a URL pattern/)
+})
+
+test('recording history publishes begin/end revisions and preserves old geometry during a delayed viewport mutation', async () => {
+  const { fakeDebugger: debuggerInstance, session: page } = makeSession()
+  await page.applyViewportEmulation({ width: 1024, height: 640, deviceScaleFactor: 0, mobile: false, scale: 0.5 })
+  const old = page.recordingGeometry
+  let release!: () => void
+  const original = debuggerInstance.sendCommand.bind(debuggerInstance)
+  debuggerInstance.sendCommand = async (method, params, session) => {
+    if (method === 'Emulation.setDeviceMetricsOverride') await new Promise<void>(resolve => { release = resolve })
+    return original(method, params, session)
+  }
+  const seen: boolean[] = []
+  const unsubscribe = page.recordingGeometryHistory.subscribe(() => { seen.push(page.recordingGeometry.updating) })
+  const pending = page.applyViewportEmulation({ width: 768, height: 640, deviceScaleFactor: 0, mobile: false, scale: 1 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(seen, [true])
+  release()
+  await pending
+  assert.deepEqual(seen, [true, false])
+  const history = page.recordingGeometryHistory.snapshot()
+  assert.deepEqual(history.find(entry => entry.revision === old.revision)?.viewport, { width: 1024, height: 640 })
+  assert.deepEqual(history.at(-1)?.viewport, { width: 768, height: 640 })
+  unsubscribe()
 })

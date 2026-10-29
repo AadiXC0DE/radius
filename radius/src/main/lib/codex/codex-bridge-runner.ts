@@ -52,7 +52,11 @@ import {
   QUESTION_PROMPT_DECISIONS,
 } from '@main/lib/agent-runtime/user-questions.ts'
 import { createCodexRuntimeConfiguration } from './codex-runtime-extension.ts'
+import { captureCodexPrompt } from './prompt-capture.ts'
+import { getRadiusSkillsDir } from '@main/lib/skills/skills-service.ts'
+import { RADIUS_BROWSER_USE_SKILL_ID } from '@main/lib/browser-use/skill-reference.ts'
 import { getCodexBridgeThreadStore } from './thread-map.ts'
+import { CodexSubagentTracker } from './subagent-tracker.ts'
 import { classifyCodexFailure, CODEX_RECOVERY_NOTICE, isInvalidEncryptedContent, readCodexRecoveryHistory, readCodexStagedRecoveryHistory, recoveryHistoryInput } from './thread-recovery.ts'
 import {
   CodexAppServerClient,
@@ -71,6 +75,7 @@ import {
   type CodexBridgeResolvedNativeConfig,
 } from './native-config.ts'
 import { CodexCanonicalEventNormalizer } from './codex-canonical-events.ts'
+import { CODEX_MCP_ELICITATION_METHOD, handleCodexMcpApprovalRequest } from './mcp-approvals.ts'
 import {
   debugHarnessRuntime,
   redactHarnessLogText,
@@ -755,6 +760,8 @@ async function ensureCodexThread(args: {
   threadId: string
   modelId: string
   sessionState: 'create' | 'resume' | 'recover'
+  settings: Record<string, unknown>
+  dynamicToolsRegistered?: boolean
   recoveryInput?: ReturnType<typeof recoveryHistoryInput>
   thread?: CodexThreadResponse['thread']
 }> {
@@ -782,7 +789,7 @@ async function ensureCodexThread(args: {
       }
       existingThreadId = recovery.replacementThreadId
     } else {
-      const history = await readCodexRecoveryHistory(args.client, recovery.sourceThreadId)
+      const history = await readCodexRecoveryHistory(args.client, recovery.sourceThreadId, { conversationId })
       const recoveryInput = recoveryHistoryInput(history.text)
       const response = recovery.replacementThreadId && replacementHistory
         ? await args.client.request<CodexThreadResponse>('thread/resume', { ...settings, threadId: recovery.replacementThreadId })
@@ -792,7 +799,8 @@ async function ensureCodexThread(args: {
       if (!store.stageRecovery(conversationId, recovery.sourceThreadId, threadId, args.clientUserMessageId, recovery.replacementThreadId)) {
         throw new Error('Codex conversation changed during recovery. No turn was started in the replacement session.')
       }
-      return { threadId, thread: response.thread, sessionState: 'recover', recoveryInput,
+      return { threadId, settings, thread: response.thread, sessionState: 'recover', recoveryInput,
+        dynamicToolsRegistered: !(recovery.replacementThreadId && replacementHistory),
         modelId: response.model ?? codexModelFromRuntimeModel(args.request.context.runtime.model,
           args.request.context.runtime.credentialSource ?? args.nativeConfig?.credentialSource) ?? 'codex' }
     }
@@ -810,6 +818,7 @@ async function ensureCodexThread(args: {
       })
       return {
         threadId: threadIdFromResponse(response) ?? existingThreadId,
+        settings,
         thread: response.thread,
         sessionState: 'resume',
         modelId: response.model
@@ -840,6 +849,7 @@ async function ensureCodexThread(args: {
   store.setCodexThreadId(args.request.conversationId, threadId)
   return {
     threadId,
+    settings,
     thread: response.thread,
     sessionState: 'create',
     modelId: response.model
@@ -917,6 +927,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     aborted: false,
   }
   activeRuns.set(requestId, active)
+  const subagents = new CodexSubagentTracker(client, request.conversationId, requestId, () => active.threadId)
 
   const browserHarness = toRadiusBrowserHarnessContext(request, opts.browserHarnessControlLease)
   const initialBrowserTarget = await resolveInitialBrowserTarget(browserHarness, opts.browserHarnessRpc)
@@ -997,6 +1008,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       const method = message.method ?? ''
       const threadId = notificationThreadId(message)
       const turnId = notificationTurnId(message)
+      subagents.observe(message)
       if (threadId && active.threadId && threadId !== active.threadId) return
       if (turnId && active.turnId && turnId !== active.turnId) return
       if (!sawFirstNotification) {
@@ -1114,6 +1126,13 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   })
 
   try {
+    client.onServerRequest(CODEX_MCP_ELICITATION_METHOD, (params) => handleCodexMcpApprovalRequest({
+      params: recordFromUnknown(params) ?? {},
+      requestId,
+      normalizer,
+      emit: (event) => emitCanonicalEvents(sink, [event], modelId),
+      isCancelled: () => active.aborted || turnFinished,
+    }))
     client.onServerRequest('item/tool/call', (params) => handleCodexDynamicToolCall({
       params: (params ?? {}) as CodexDynamicToolCallParams,
       definitions: toolDefinitions,
@@ -1224,6 +1243,16 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       nativeConfig,
       extraWorkspaceRoots: turnInput.extraWorkspaceRoots,
     })
+    if (process.env.INSPECTOR_AGENT_HARNESS_PROMPT_DIR) {
+      await captureCodexPrompt({
+        requestId, conversationId: request.conversationId,
+        threadId: thread.threadId, sessionState: thread.sessionState,
+        dynamicToolsRegistered: thread.dynamicToolsRegistered,
+        threadSettings: thread.settings, turnSettings: codexConfiguration.turn,
+        input: turnInput.input, dynamicTools,
+        browserSkillPath: resolve(getRadiusSkillsDir(), RADIUS_BROWSER_USE_SKILL_ID, 'SKILL.md'),
+      })
+    }
     failureStage = 'turn-start'
     const response = await client.request<CodexTurnResponse>('turn/start', {
       threadId: active.threadId,
@@ -1235,6 +1264,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     failureStage = 'streaming'
     mark('turn-start-acked', { hasTurnId: Boolean(active.turnId) })
     await done
+    await subagents.finish()
     mark('turn-done', { turnCompleted, aborted: active.aborted })
     if (turnCompleted && !turnFinished && !active.aborted) {
       if (active.threadId && sink.updateConversationTitle) {
@@ -1267,6 +1297,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       message: active.aborted ? undefined : error instanceof Error ? error.message : String(error),
     })
   } finally {
+    await subagents.finish()
     cancelPermissionsForRequest(requestId)
     activeRuns.delete(requestId)
     client.close()

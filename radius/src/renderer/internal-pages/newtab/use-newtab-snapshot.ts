@@ -21,10 +21,9 @@
 
 import * as React from 'react'
 
-import {
-  NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
-  type NewtabGlobalSnapshot,
-  type NewtabTabSnapshot,
+import type {
+  NewtabGlobalSnapshot,
+  NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
@@ -37,6 +36,8 @@ import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/hooks/use-settings-preferences-snapshot'
 import type { SettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { applyBoundNewtabTabSnapshot } from './newtab-tab-snapshot'
+import { initialProjectAttachmentSource, parseProjectAttachmentFromQuery, type ProjectAttachmentSource } from './project-attachment-seed'
+export { initialProjectAttachmentSource, parseProjectAttachmentFromQuery, type ProjectAttachmentSource } from './project-attachment-seed'
 
 export { applyBoundNewtabTabSnapshot } from './newtab-tab-snapshot'
 
@@ -68,10 +69,6 @@ export function runtimeGlobalSnapshotFromSettings(
   return runtimeSnapshot
 }
 
-export type ProjectAttachmentSource = {
-  query?: { projectAttached?: string; projectLabel?: string; worktreeStatus?: string } | null
-} | null | undefined
-
 const EMPTY_GLOBAL: NewtabGlobalSnapshot = {
   skills: [],
   recentProjects: [],
@@ -80,11 +77,6 @@ const EMPTY_GLOBAL: NewtabGlobalSnapshot = {
   piRuntimeModelOverrides: {},
   agentHarnessRuntimeCatalogs: {},
   agentHarnessModelCatalogs: {},
-}
-
-const NO_PROJECT_ATTACHMENT: NewtabTabSnapshot['projectAttachment'] = {
-  projectPath: null,
-  projectLabel: null,
 }
 
 export function initialNewtabGlobalSnapshotFromSources(
@@ -113,30 +105,13 @@ export function shouldApplyLocalSettingsRuntimeSnapshot(
   return settingsHydrated && !hasPresentationSeed && !hostGlobalApplied
 }
 
-export function parseProjectAttachmentFromQuery(
-  info: ProjectAttachmentSource,
-): NewtabTabSnapshot['projectAttachment'] {
-  const projectLabel = info?.query?.projectLabel?.trim() || null
-  const projectAttached = info?.query?.projectAttached === '1' && Boolean(projectLabel)
-  if (!projectAttached) return NO_PROJECT_ATTACHMENT
-  const worktreeStatus = info?.query?.worktreeStatus
-  return {
-    projectPath: NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
-    projectLabel,
-    ...((worktreeStatus === 'ready' ||
-      worktreeStatus === 'creating' ||
-      worktreeStatus === 'failed' ||
-      worktreeStatus === 'deleting')
-      ? { workspaceKind: 'worktree' as const, worktreeStatus }
-      : {}),
-  }
-}
-
 function initialTabSnapshot(info: ProjectAttachmentSource): NewtabTabSnapshot {
   return {
     browserTabId: null,
     automationGroupId: null,
-    projectAttachment: parseProjectAttachmentFromQuery(info),
+    projectAttachment: parseProjectAttachmentFromQuery(initialProjectAttachmentSource(
+      info, typeof window === 'undefined' ? '' : window.location.search,
+    )),
   }
 }
 
@@ -240,7 +215,9 @@ export function useNewtabSnapshot(
     if (hasHostSnapshotRef.current) return
     setTabState((prev) => ({
       ...prev,
-      projectAttachment: parseProjectAttachmentFromQuery(info),
+      projectAttachment: parseProjectAttachmentFromQuery(initialProjectAttachmentSource(
+        info, typeof window === 'undefined' ? '' : window.location.search,
+      )),
     }))
   }, [info])
 

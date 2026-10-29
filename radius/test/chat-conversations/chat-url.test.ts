@@ -3,6 +3,8 @@ import test from 'node:test'
 
 import {
   buildChatPageUrl,
+  buildCodexSubagentPageUrl,
+  parseCodexSubagentPageUrl,
   hasInitialChatComposerFocus,
   isChatPageUrl,
   parseChatPageUrl,
@@ -14,6 +16,15 @@ import {
   parseTerminalPopoutPageUrl,
   TERMINAL_URL,
 } from '../../src/shared/internal-pages/urls.ts'
+
+test('subagent split routes preserve scoped parent and independent child identities', () => {
+  const url = buildCodexSubagentPageUrl('chat:abc 123', 'child/#?1', 'Output check')
+  assert.equal(parseChatPageUrl(url), 'chat:abc 123')
+  assert.deepEqual(parseCodexSubagentPageUrl(url), { conversationId: 'chat:abc 123', threadId: 'child/#?1', name: 'Output check' })
+  assert.deepEqual(parseCodexSubagentPageUrl(buildCodexSubagentPageUrl('parent', null)), { conversationId: 'parent', threadId: null, name: 'Subagents' })
+  assert.equal(parseCodexSubagentPageUrl(buildChatPageUrl('parent')), null)
+  assert.equal(parseCodexSubagentPageUrl('https://example.com/?id=parent&subagent=child'), null)
+})
 
 test('chat page URLs round-trip durable chat ids', () => {
   const url = buildChatPageUrl('chat:abc 123')

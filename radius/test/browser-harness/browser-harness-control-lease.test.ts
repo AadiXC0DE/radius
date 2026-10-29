@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { withBrowserCursorActivity } from '../../src/main/features/browser-harness/cursor/activity-scope'
+import { ensureBrowserRunCommandAllowed } from '../../src/main/features/browser-harness/user-runtime/security/command-guard'
 
 import {
   assertBrowserHarnessControlLeaseActive,
@@ -11,6 +13,7 @@ import {
   reactivateBrowserHarnessControlLease,
   refreshBrowserHarnessControlLease,
   releaseBrowserHarnessControlLease,
+  takeOverBrowserHarnessControlLease,
 } from '../../src/main/features/browser-harness/rpc/browser-harness-control-lease.ts'
 
 test('browser harness control leases expire unless the renderer keeps resuming the turn', () => {
@@ -166,4 +169,47 @@ test('background transport observes turns while mounted surfaces own control', a
   assert.match(hydration, /attachBrowserShellChatTurnControl\(/)
   assert.match(chatSurface, /useBrowserShellChatSession\(activeConversation, resolvedSurfaceId\)/)
   assert.match(hostApiBridge, /surfaceId: typeof wc\.id === 'number'.*`radius-core:\$\{wc\.id\}`/)
+})
+
+
+test('user takeover fences input and cannot be undone by heartbeat or chat reconnection', () => {
+  const lease = createBrowserHarnessControlLease({ requestId: 'takeover', turnId: 'takeover-turn' })
+  const other = createBrowserHarnessControlLease({ requestId: 'other', turnId: 'other-turn' })
+  try {
+    assert.equal(takeOverBrowserHarnessControlLease({ ...lease, token: 'wrong' }), false)
+    assert.equal(takeOverBrowserHarnessControlLease(lease), true)
+    assert.equal(refreshBrowserHarnessControlLease(lease), false)
+    assert.equal(reactivateBrowserHarnessControlLease(lease), false)
+    assert.equal(deactivateBrowserHarnessControlLease(lease), false)
+    assert.throws(() => assertBrowserHarnessControlLeaseActive(lease, 'browser_run'), /user took control/)
+    assert.doesNotThrow(() => assertBrowserHarnessControlLeaseActive(other, 'browser_run'))
+  } finally {
+    releaseBrowserHarnessControlLease(lease)
+    releaseBrowserHarnessControlLease(other)
+  }
+})
+
+
+test('takeover rejects navigation and DOM effects within an already running browser cell', async () => {
+  const lease = createBrowserHarnessControlLease({ requestId: 'cell', turnId: 'cell-turn' })
+  try {
+    await withBrowserCursorActivity(() => {}, async () => {
+      await ensureBrowserRunCommandAllowed({ kind: 'targetUrl', action: 'navigate', url: 'https://example.test' })
+      takeOverBrowserHarnessControlLease(lease)
+      await assert.rejects(ensureBrowserRunCommandAllowed({ kind: 'currentTab', action: 'click', currentUrl: 'https://example.test' }), /user took control/)
+      await assert.rejects(ensureBrowserRunCommandAllowed({ kind: 'targetUrl', action: 'navigate', url: 'https://example.test/other' }), /user took control/)
+    }, () => assertBrowserHarnessControlLeaseActive(lease, 'browser_run'))
+  } finally { releaseBrowserHarnessControlLease(lease) }
+})
+
+test('a heartbeat timeout holds the lease only for a harness run whose host window is alive', async () => {
+  const { isAgentHarnessMode, shouldHoldBrowserControlOnHeartbeatTimeout } = await import('../../src/main/features/browser-harness/rpc/browser-harness-control-lease.ts')
+  // thumbtack in fleet-50-1004-gate-ablation-b: the renderer missed one 15 s
+  // heartbeat past the 20 s grace under host starvation and every later
+  // browser call was refused for the rest of the turn.
+  assert.equal(shouldHoldBrowserControlOnHeartbeatTimeout({ harnessMode: true, hostAlive: true }), true)
+  assert.equal(shouldHoldBrowserControlOnHeartbeatTimeout({ harnessMode: true, hostAlive: false }), false)
+  assert.equal(shouldHoldBrowserControlOnHeartbeatTimeout({ harnessMode: false, hostAlive: true }), false)
+  assert.equal(isAgentHarnessMode({ INSPECTOR_AGENT_HARNESS: '1' }), true)
+  assert.equal(isAgentHarnessMode({}), false)
 })

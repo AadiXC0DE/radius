@@ -2,7 +2,7 @@
 import Foundation
 
 public enum RadiusNativeShellProtocol {
-  public static let version = 52
+  public static let version = 53
   public static let sidebarWidth: Double = 220
   public static let sidebarMinimumWidth: Double = 180
   public static let navigationControlsWidth: Double = 130
@@ -62,6 +62,7 @@ public enum RadiusNativeShellProtocol {
       "audible",
       "muted",
       "favicons",
+      "agentControlId",
     ],
     "tabGroup": [
       "id",
@@ -537,6 +538,8 @@ public enum RadiusNativeTabCommand: String, Codable, CaseIterable, Sendable {
   case closeOthers = "close-others"
   case closeToRight = "close-to-right"
   case close = "close"
+  case agentTakeControl = "agent-take-control"
+  case agentStop = "agent-stop"
 }
 
 public enum RadiusNativeGroupCommand: String, Codable, CaseIterable, Sendable {

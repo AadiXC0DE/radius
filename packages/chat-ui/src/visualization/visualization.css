@@ -1,0 +1,24 @@
+.radius-viz{position:relative;width:100%;min-width:0;margin:12px 0;color:inherit}
+.radius-viz-surface{display:block;position:relative;inset:auto;width:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:transparent;color:inherit;box-sizing:border-box;font:inherit}
+.radius-viz-surface:modal{position:fixed;inset:24px;margin:auto;width:min(1024px,calc(100vw - 48px));height:calc(100vh - 48px);overflow:auto;padding:16px;border-radius:12px;background:var(--chat-background,var(--background,#fff));color:var(--chat-message-text,inherit)}
+.dark .radius-viz-surface:modal{background:var(--chat-background,#202020)}
+.radius-viz-surface::backdrop{background:#0008;inset:var(--radius-viz-backdrop-inset,0)}
+.radius-viz[data-mode=normal] .radius-viz-surface:modal{max-width:736px}
+.radius-viz iframe{display:block;width:100%;min-width:0;border:0;background:transparent}
+.radius-viz-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0}
+.radius-viz-title{flex:1;min-width:80px;font-weight:500}
+.radius-viz button{font:inherit;color:inherit;border:1px solid color-mix(in srgb,currentColor 15%,transparent);background:transparent;border-radius:6px;padding:4px 8px;cursor:default}
+.radius-viz button:hover,.radius-viz button[aria-pressed=true]{background:color-mix(in srgb,currentColor 8%,transparent)}
+.radius-viz button:disabled{opacity:.45}
+.radius-viz-error{padding:8px 0;color:var(--destructive,#bb3333);overflow-wrap:anywhere}
+.radius-viz-error button{margin-left:8px}
+.radius-viz-design,.radius-viz-confirm{margin-top:10px;padding:12px;border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:8px}
+.radius-viz-design fieldset{border:0;margin:8px 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px}
+.radius-viz-design legend{font-weight:500;padding:8px 0}
+.radius-viz-field{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.radius-viz-field input[type=range]{max-width:45%;min-width:60px}
+.radius-viz-field select{max-width:55%;color:inherit;background:transparent;font:inherit}
+.radius-viz-note{margin:12px 0}.radius-viz-note label{display:grid;gap:6px}
+.radius-viz-note textarea{box-sizing:border-box;width:100%;min-height:64px;resize:vertical;font:inherit;color:inherit;background:transparent;border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:6px;padding:8px}
+.radius-viz-confirm pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto}
+@media(max-width:480px){.radius-viz-surface:modal{inset:8px;width:calc(100vw - 16px);height:calc(100vh - 16px);padding:10px}}

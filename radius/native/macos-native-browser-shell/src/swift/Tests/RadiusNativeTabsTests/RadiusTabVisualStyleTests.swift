@@ -193,8 +193,7 @@ final class RadiusTabVisualStyleTests: XCTestCase {
       dark: false,
       containerSize: 18
     )
-    XCTAssertEqual(active.backgroundColor, .black.withAlpha(0.08))
-    XCTAssertEqual(active.dotColor, .black.withAlpha(0.30))
+    XCTAssertEqual(active, inactive, "Selecting a tab must not recolor its placeholder")
 
     let dark = RadiusNativeFaviconFallbackResolver.resolve(
       active: false,
@@ -204,6 +203,8 @@ final class RadiusTabVisualStyleTests: XCTestCase {
     XCTAssertEqual(dark.containerSize, 16)
     XCTAssertEqual(dark.backgroundColor, .white.withAlpha(0.08))
     XCTAssertEqual(dark.dotColor, .white.withAlpha(0.21))
+    XCTAssertEqual(dark, RadiusNativeFaviconFallbackResolver.resolve(
+      active: true, dark: true, containerSize: 16))
   }
 
   func testGlassPreservesAccentButSeparatesBackgroundTintAndOpacity() {

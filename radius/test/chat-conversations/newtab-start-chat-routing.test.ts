@@ -106,10 +106,10 @@ test('fullscreen start transition respects reduced motion', () => {
   assert.match(chatPageSource, /matchMedia\?\.\('\(prefers-reduced-motion: reduce\)'\)\.matches/)
   assert.match(chatPageSource, /requestAnimationFrame\(\(\) => \{/)
   assert.match(chatPageSource, /document\.getAnimations\(\)\.filter/)
-  assert.match(chatPageSource, /Promise\.all\(lifts\.map/)
+  assert.match(chatPageSource, /Promise\.all\(exits\.map/)
   assert.match(chatPageSource, /completionStates\.some\(Boolean\)/)
-  assert.match(chatPageSource, /requestAnimationFrame\(\(\) => resolveFromLiftAnimation\(true\)\)/)
-  assert.match(chatPageSource, /lift\.finished\.then\(/)
+  assert.match(chatPageSource, /requestAnimationFrame\(\(\) => resolveFromLogoAnimation\(true\)\)/)
+  assert.match(chatPageSource, /exit\.finished\.then\(/)
 })
 
 test('blank Radius Core chat start surface keeps a fallback terminal dock identity', () => {
@@ -272,11 +272,8 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
     'the transcript should stay mounted behind the start overlay instead of being inserted after send',
   )
   assert.doesNotMatch(chatPageSource, /surfaceMessagesContent = isStartSurface/)
-  assert.match(
-    stylesSource,
-    /\[data-internal-chat-start-transition='true'\][\s\S]*\[data-message-key\^='user-'\]/,
-    'the visible first user row should keep animating even if the pending message is replaced by the persisted message',
-  )
+  assert.doesNotMatch(stylesSource, /internalChatFirstUserMessageLift/,
+    'start-screen cleanup must not switch the user row between entrance animations')
   assert.match(stylesSource, /--internal-chat-start-input-translate-y/)
   assert.match(stylesSource, /:root\[data-page='chat'\] \{[\s\S]*--newtab-control-hover-bg:/)
   assert.match(stylesSource, /\.internal-chat-surface--start \{[\s\S]*--newtab-control-hover-bg:/)

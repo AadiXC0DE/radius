@@ -4,13 +4,14 @@ import remarkGfm from 'remark-gfm';
 import { cn } from '@inspector/ui';
 import { normalizeCodeFences } from './MarkdownMessage';
 import { rehypeStreamingTokens } from './rehypeStreamingTokens';
+import { VisualizationMarkdown } from '../visualization/VisualizationMarkdown';
 const remarkPlugins = [remarkGfm];
 // Pre-built plugin tuples avoid identity churn across renders.
 const streamingRehypePlugins = [
     [rehypeStreamingTokens, { enabled: true }],
 ];
 const settledRehypePlugins = [];
-export const MemoizedMarkdownMessage = React.memo(function MemoizedMarkdownMessage({ text, variant = 'assistant', className, components, isStreaming = false, containerRef, }) {
+export const MemoizedMarkdownMessage = React.memo(function MemoizedMarkdownMessage({ text, id, visualizationSourceId, variant = 'assistant', className, components, isStreaming = false, containerRef, }) {
     const normalizedText = React.useMemo(() => normalizeCodeFences(text), [text]);
     const mergedComponents = React.useMemo(() => components ?? {}, [components]);
     if (!normalizedText)
@@ -23,8 +24,10 @@ export const MemoizedMarkdownMessage = React.memo(function MemoizedMarkdownMessa
             : variant === 'compact'
                 ? 'text-xs leading-relaxed text-neutral-800 dark:text-neutral-200'
                 : 'text-sm leading-relaxed text-neutral-900 dark:text-neutral-100', className)}>
-        <Streamdown mode="streaming" components={mergedComponents} remarkPlugins={remarkPlugins} rehypePlugins={(isStreaming ? streamingRehypePlugins : settledRehypePlugins)} isAnimating={isStreaming} parseIncompleteMarkdown={isStreaming} controls={false}>
-          {normalizedText}
-        </Streamdown>
+        <VisualizationMarkdown text={normalizedText} sourceId={visualizationSourceId ?? id} isStreaming={isStreaming} enabled={variant === 'assistant'}>
+          {markdown => <Streamdown mode="streaming" components={mergedComponents} remarkPlugins={remarkPlugins} rehypePlugins={(isStreaming ? streamingRehypePlugins : settledRehypePlugins)} isAnimating={isStreaming} parseIncompleteMarkdown={isStreaming} controls={false}>
+            {markdown}
+          </Streamdown>}
+        </VisualizationMarkdown>
       </div>);
 });

@@ -32,11 +32,12 @@ function eventSegmentId(event: CanonicalRadiusAgentEvent): string {
     : event.parentId ?? event.eventId
 }
 
-function assistantTextFromEvents(events: CanonicalRadiusAgentEvent[]): string {
+function finalAssistantSegmentFromEvents(events: CanonicalRadiusAgentEvent[]): { text: string; runId: string } | null {
   const order: string[] = []
   const seen = new Set<string>()
   const finalText = new Map<string, string>()
   const deltaText = new Map<string, string[]>()
+  const runIds = new Map<string, string>()
 
   for (const event of visibleCanonicalRadiusEvents(events)) {
     if (event.kind !== 'message.delta' && event.kind !== 'message.completed') continue
@@ -47,6 +48,7 @@ function assistantTextFromEvents(events: CanonicalRadiusAgentEvent[]): string {
     }
     const text = typeof event.payload.text === 'string' ? event.payload.text : ''
     if (!text) continue
+    runIds.set(key, event.runId)
     if (event.kind === 'message.completed') {
       finalText.set(key, text)
       continue
@@ -63,9 +65,10 @@ function assistantTextFromEvents(events: CanonicalRadiusAgentEvent[]): string {
   for (let index = order.length - 1; index >= 0; index -= 1) {
     const key = order[index]
     const text = (finalText.get(key) ?? (deltaText.get(key) ?? []).join('')).trim()
-    if (text) return text
+    const runId = runIds.get(key)
+    if (text && runId !== undefined) return { text, runId }
   }
-  return ''
+  return null
 }
 
 function sanitizeAgentEventForHistory(event: AgentEvent): AgentEvent | null {
@@ -219,9 +222,9 @@ function completedAssistantMessage(
   events: CanonicalRadiusAgentEvent[],
   end: BrowserShellChatEndPayload,
 ): ChatMessage | null {
-  const text = assistantTextFromEvents(events)
+  const segment = finalAssistantSegmentFromEvents(events)
   const parts: ChatMessagePart[] = []
-  if (text) parts.push({ type: 'text', text })
+  if (segment) parts.push({ type: 'text', text: segment.text })
   parts.push(...eventPartsFromCanonicalEvents(events))
   if (!end.ok && parts.length === 0 && end.message) {
     parts.push({
@@ -242,6 +245,7 @@ function completedAssistantMessage(
       createdAt: Date.now(),
       provider: 'pi',
       model: request.context.runtime.model,
+      ...(segment ? { runId: segment.runId } : {}),
       radiusTranscriptProjection: {
         version: CHAT_HISTORY_TRANSCRIPT_PROJECTION_VERSION,
         assistantTextMode: CHAT_HISTORY_ASSISTANT_TEXT_MODE,

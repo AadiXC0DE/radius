@@ -63,6 +63,11 @@ export interface AgentAssistantEvent extends AgentEventBase {
   modelCallId?: string
   /** Whether this is the final output for this segment */
   isFinal: boolean
+  /** Provider message purpose; segment completion alone does not end the work phase. */
+  phase?: 'commentary' | 'partial_answer' | 'final_answer'
+  delivery?: 'async'
+  /** Provider item start, when available before the first text delta. */
+  startedAtMs?: number
   /** Memory files that informed this assistant message, parsed from hidden citation tags. */
   memoryCitation?: AgentMemoryCitation
   /** Nonblocking questions delivered as assistant messages. */
@@ -156,6 +161,11 @@ export interface AgentPermissionRequest {
     cwd?: string
     files?: string[]
     reason?: string
+    /** Native MCP confirmation. Uses the shared permission reply channel. */
+    mcp?: {
+      serverName: string
+      arguments?: Record<string, unknown>
+    }
   }
   /** Available decisions, in display order. */
   decisions: AgentPermissionDecisionOption[]

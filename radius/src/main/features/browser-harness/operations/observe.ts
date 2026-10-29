@@ -12,6 +12,7 @@ import { captureBrowserScreenshot } from './browser-harness-observe-ops.ts'
 import { statePart, withTimeout } from './browser-harness-utils.ts'
 
 import { observe } from './shared.ts'
+import { waitForPageQuiet } from '../user-runtime/after-action.ts'
 
 /**
  * Backing implementation for the `browser_observe` tool. When the caller asks
@@ -24,6 +25,13 @@ export async function observeBrowser(
 ): Promise<Record<string, unknown>> {
   const parsed = parseBrowserObserveInput(input)
   const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
+  // Evidence frames: the judge's per-step proof used to come from the agent's
+  // decisive checkpoint, captured after the page had settled. Without
+  // checkpoints the harness captures the frame itself; `quietMs` makes it wait
+  // for the page to stop changing first so the judge does not see a mid
+  // re-render ("no evidence the filter was applied": 3 → 13 verdicts when the
+  // checkpoints went away on fleet-fvs-1007-r3).
+  if (parsed.quietMs > 0) await waitForPageQuiet(wc, parsed.quietMs).catch(() => undefined)
 
   if (parsed.screenshot) {
     const screenshotResult = await statePart(

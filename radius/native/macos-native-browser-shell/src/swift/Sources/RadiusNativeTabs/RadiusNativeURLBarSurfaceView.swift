@@ -17,6 +17,7 @@ final class RadiusNativeURLBarSurfaceView: RadiusNativeInteractiveView {
   private var area: NSTrackingArea?
   private var observers: [NSObjectProtocol] = []
   private let focusHint = RadiusNativeTabLabel()
+  var acceptsSpaceInput = true
   private var hintWidth: CGFloat = 0
   private var shortcutsEnabled = false
   private var background: RadiusNativeRGBA?
@@ -44,7 +45,7 @@ final class RadiusNativeURLBarSurfaceView: RadiusNativeInteractiveView {
   func identity(for kind: RadiusNativeURLBarActionKind) -> String? { boundIdentity.map { $0+":"+kind.rawValue } }
   func matches(tabID: Int, cellID: String?) -> Bool { binding.target == .init(tabID: tabID, cellID: cellID) }
   func allowsActivation(identity: String?) -> Bool {
-    identity != nil && identity == boundIdentity && window != nil && !isHidden && !flags.hidden && !flags.editorActive
+    acceptsSpaceInput && identity != nil && identity == boundIdentity && window != nil && !isHidden && !flags.hidden && !flags.editorActive
   }
   func allowsAction(_ kind: RadiusNativeURLBarActionKind, identity: String) -> Bool {
     allowsActivation(identity: boundIdentity) && self.identity(for: kind) == identity &&
@@ -109,6 +110,7 @@ final class RadiusNativeURLBarSurfaceView: RadiusNativeInteractiveView {
     (activation.map { [$0 as Any] } ?? []) + actions.filter { !$0.view.isHidden }.map { $0.view as Any }
   }
   override func hitTest(_ point: NSPoint) -> NSView? {
+    guard acceptsSpaceInput else { return nil }
     let local = superview.map { convert(point, from: $0) } ?? point
     guard !isHidden, bounds.contains(local), allowsActivation(identity: boundIdentity) else { return nil }
     if showingActions {

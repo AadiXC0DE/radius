@@ -191,8 +191,17 @@ export class RendererProjectWorkspaceService {
       ? Promise.resolve(retryWorkspace.result) : null
     let preparing = Promise.resolve()
     const openWorkspaceOnce = (workspace: BrowserShellWorkspaceRecord) => {
+      const previousWorkspace = preparedWorkspace
       preparedWorkspace = workspace
-      if (retryWorkspace) preparing = preparing.then(() => this.getContext().onWorktreePreparing?.(retryWorkspace.result, workspace))
+      // Remote-sync recovery can prepare a new checkout under the same request.
+      // Reuse the tab, but replace the discarded attempt's workspace binding.
+      if (openedWorkspacePromise && (retryWorkspace || previousWorkspace?.id !== workspace.id)) {
+        const opened = openedWorkspacePromise
+        preparing = preparing.then(async () => {
+          const result = await opened
+          if (result) await this.getContext().onWorktreePreparing?.(result, workspace)
+        })
+      }
       openedWorkspacePromise ??= this.getContext().openWorkspaceTab(workspace, {
         projectGroupPlacement: options?.projectGroupPlacement,
       })

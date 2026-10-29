@@ -14,7 +14,8 @@ import {
 import { parseBrowserScreenshotInput } from './browser-harness-inputs.ts'
 import { withTimeout } from './browser-harness-utils.ts'
 import { getBrowserPageSession } from '../page-session/index.ts'
-import { letterboxScreenshotClip } from '../page-session/viewport-emulation.ts'
+import { documentScreenshotClip, letterboxScreenshotClip, surfaceScreenshotRect } from '../page-session/viewport-emulation.ts'
+import { inspectScreenshotPixels, serializeScreenshotCapture } from './screenshot-evidence.ts'
 
 type BrowserHarnessDomSummary = {
   url: string
@@ -43,8 +44,6 @@ export async function getDomSummary(wc: WebContents): Promise<BrowserHarnessDomS
 async function captureWithViewportOverride(
   wc: WebContents,
   options: { format: 'png' | 'jpeg'; quality: number; crop?: { x: number; y: number; width: number; height: number } },
-  timeoutMs: number,
-  label: string,
 ): Promise<Buffer> {
   const session = getBrowserPageSession(wc)
   // Restores the harness-owned override (background or desktop letterbox)
@@ -55,17 +54,14 @@ async function captureWithViewportOverride(
     deviceScaleFactor: 1,
     mobile: false,
   }, async () => {
-    const shot = await withTimeout(
-      session.captureScreenshot({
-        format: options.format,
-        ...(options.format === 'jpeg' ? { quality: options.quality } : {}),
-        ...(options.crop ? { clip: { ...options.crop, scale: 1 } } : {}),
-        captureBeyondViewport: true,
-        fromSurface: false,
-      }),
-      timeoutMs,
-      label,
-    )
+    const viewport = await session.getViewport()
+    const shot = await session.captureScreenshot({
+      format: options.format,
+      ...(options.format === 'jpeg' ? { quality: options.quality } : {}),
+      ...(options.crop ? { clip: documentScreenshotClip(options.crop, viewport) } : {}),
+      captureBeyondViewport: true,
+      fromSurface: false,
+    })
     return Buffer.from(shot.data, 'base64')
   })
 }
@@ -78,41 +74,87 @@ export async function captureBrowserScreenshot(
   observationOptions: { preserveAxBaseline?: boolean } = {},
 ): Promise<Record<string, unknown>> {
   const { crop, format, quality, timeoutMs } = parseBrowserScreenshotInput(input)
-  const viewport = await getBrowserHarnessViewportInfo(wc)
+  let expired = false
+  const deadline = Date.now() + timeoutMs
+  const remaining = () => Math.max(0, deadline - Date.now())
+  const assertActive = () => {
+    if (expired || remaining() <= 0) throw new Error(`${label} capture budget ended`)
+  }
+  const pending = serializeScreenshotCapture(wc, async () => {
+    assertActive()
+    return captureScreenshotTransaction(wc, context, { crop, format, quality }, observationOptions, remaining, assertActive)
+  }, { queue: false })
+  try {
+    return await withTimeout(pending, timeoutMs, label)
+  } finally {
+    expired = true
+  }
+}
+
+async function captureScreenshotTransaction(
+  wc: WebContents,
+  context: RadiusAgentHostBrowserHarnessContext | undefined,
+  { crop, format, quality }: Pick<ReturnType<typeof parseBrowserScreenshotInput>, 'crop' | 'format' | 'quality'>,
+  observationOptions: { preserveAxBaseline?: boolean },
+  remaining: () => number,
+  assertActive: () => void,
+): Promise<Record<string, unknown>> {
+  // Read-only stages can be abandoned safely. Never abandon the serialized
+  // mutating fallback: it owns the viewport until the actual restore settles.
+  const viewport = await withTimeout(getBrowserHarnessViewportInfo(wc), remaining(), 'Screenshot viewport')
+  assertActive()
   const session = getBrowserPageSession(wc)
-  // A letterboxed borrowed tab is captured as a clip scaled to its pane so the
-  // capture never resizes the native view past the pane (see
-  // letterboxScreenshotClip); otherwise a crop keeps CSS-pixel scale.
-  const letterboxClip = letterboxScreenshotClip(session.viewportEmulationParams, session.inputScale, crop)
-  const clip = letterboxClip ?? (crop ? { ...crop, scale: 1 } : undefined)
+  // Copy the existing surface without changing device metrics or view size.
+  // CDP capture temporarily resizes the view (even for a crop), which can leak
+  // blank or crop-sized frames into a simultaneous screencast.
+  const letterboxClip = letterboxScreenshotClip(session.viewportEmulationParams, session.inputScale, crop, viewport)
+  const clip = letterboxClip ?? (crop ? documentScreenshotClip(crop, viewport) : undefined)
+  const region = crop ?? {
+    x: 0,
+    y: 0,
+    width: letterboxClip?.width ?? viewport.width,
+    height: letterboxClip?.height ?? viewport.height,
+  }
+  const surfaceRect = surfaceScreenshotRect(region, session.inputScale * wc.getZoomFactor())
   let image: NativeImage
   let buffer: Buffer
+  let captureMethod = 'surface'
   try {
-    const cdpScreenshot = await withTimeout(
-      session.captureScreenshot({
+    image = await withTimeout(wc.capturePage(surfaceRect), remaining(), 'Screenshot surface')
+  } catch {
+    assertActive()
+    image = nativeImage.createEmpty()
+  }
+  assertActive()
+  buffer = format === 'jpeg' ? image.toJPEG(quality) : image.toPNG()
+  if (image.isEmpty() || buffer.byteLength === 0) {
+    try {
+      assertActive()
+      captureMethod = 'cdp'
+      const cdpScreenshot = await session.captureScreenshot({
         format,
         ...(format === 'jpeg' ? { quality } : {}),
         ...(clip ? { clip } : {}),
         captureBeyondViewport: false,
         fromSurface: true,
-      }),
-      timeoutMs,
-      label,
-    )
-    buffer = Buffer.from(cdpScreenshot.data, 'base64')
-    image = nativeImage.createFromBuffer(buffer)
-  } catch {
-    image = await withTimeout(wc.capturePage(crop), timeoutMs, label) as NativeImage
-    buffer = format === 'jpeg' ? image.toJPEG(quality) : image.toPNG()
+      })
+      buffer = Buffer.from(cdpScreenshot.data, 'base64')
+      image = nativeImage.createFromBuffer(buffer)
+    } catch {
+      // A zero-sized/hidden view may need the final viewport recovery below.
+    }
   }
   if (image.isEmpty() || buffer.byteLength === 0) {
     try {
-      buffer = await captureWithViewportOverride(wc, { format, quality, crop }, timeoutMs, label)
+      assertActive()
+      captureMethod = 'viewport-override'
+      buffer = await captureWithViewportOverride(wc, { format, quality, crop })
       image = nativeImage.createFromBuffer(buffer)
     } catch {
       // Keep the empty capture; the payload below already reports 0x0 honestly.
     }
   }
+  assertActive()
   const size = image.getSize()
   const mimeType = format === 'jpeg' ? 'image/jpeg' : 'image/png'
   const imagePayload = !image.isEmpty() && size.width > 0 && size.height > 0 && buffer.byteLength > 0
@@ -130,12 +172,14 @@ export async function captureBrowserScreenshot(
     deviceScaleFactor: letterboxClip && size.width > 0 ? size.width / letterboxClip.width : viewport.deviceScaleFactor,
     mimeType,
     dataBytes: buffer.byteLength,
+    captureMethod,
+    evidence: inspectScreenshotPixels(image.toBitmap()),
   }
-  const observation = await buildBrowserHarnessObservation(wc, context, {
+  const observation = await withTimeout(buildBrowserHarnessObservation(wc, context, {
     maxTextChars: BROWSER_VISIBLE_DOM_TEXT_LIMIT,
     screenshot,
     preserveAxBaseline: observationOptions.preserveAxBaseline,
-  })
+  }), remaining(), 'Screenshot observation')
   return {
     ok: true,
     tab: normalizeBrowserHarnessTab(context, wc),

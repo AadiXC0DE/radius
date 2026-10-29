@@ -9,6 +9,7 @@ import type {
   ToolItem,
 } from '@inspector/chat-core'
 import { CappedPre } from '../tools/CappedPre'
+import { CommandOutputArchive } from '../tools/CommandOutputArchive'
 import {
   fileFromShellReadCommand,
   isShellSedCommand,
@@ -1208,7 +1209,7 @@ function commandOutputFromTool(item: ToolItem): {
   const command = commandFromTool(item) || meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')) || 'command'
   const stdout = commandOutputToString(success.stdout ?? error.stdout)
   const stderr = commandOutputToString(success.stderr ?? error.stderr)
-  const content = commandOutputToString(success.content ?? error.content)
+  const content = commandOutputToString(success.content ?? error.content ?? success.text ?? error.message)
   const output = stdout || stderr || content || commandOutputToString(streamingOutput)
   const successExitCode = typeof success.exitCode === 'number' ? success.exitCode : undefined
   const errorExitCode = typeof error.exitCode === 'number' ? error.exitCode : undefined
@@ -1559,6 +1560,10 @@ export function SharedInterleavedExploreView({
           {summaryContent}
         </div>
       )}
+
+      {items.map((entry) => entry.kind === 'tool'
+        ? <CommandOutputArchive key={entry.key} payload={entry.payload} />
+        : null)}
 
       <MeasuredDisclosure open={showContent}>
         <div data-streaming-style-part="interleaved-body-wrapper" className="mt-1">

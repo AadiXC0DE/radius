@@ -41,7 +41,7 @@ test('the Space control begins an in-sidebar draft without creating a Profile or
     { presentationTarget: 'native-shell-profile-control' }), /Only the browser shell/)
 })
 
-test('confirmed creation publishes the registry, prepares the Profile, then selects its originating surface', async () => {
+test('confirmed creation prepares the Profile and complete collection before selecting its originating surface', async () => {
   const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
   const start = source.indexOf('async function createProfileFromPrompt(')
   const end = source.indexOf('\nasync function renameProfileFromSettings', start)
@@ -56,6 +56,7 @@ test('confirmed creation publishes the registry, prepares the Profile, then sele
     prepareProfileBuiltIns: async () => { events.push('prepare') },
     broadcastProfilesUpdated: () => events.push('publish'),
     profileSpaces: { activeWindowFor: (window: unknown) => { assert.equal(window, origin); return current },
+      prepareCollection: async (window: unknown) => { assert.equal(window, current); events.push('prepare-collection') },
       switchTo: async (window: unknown, id: string) => { assert.equal(window, current); events.push(`switch:${id}`) } },
     profileWindowManager: { getWindowProfileId: () => 'work' }, profileRegistry: { getProfile: () => ({ id: 'work' }) },
     openProfileWindow: () => { throw new Error('Must not open a separate surface') },
@@ -63,5 +64,5 @@ test('confirmed creation publishes the registry, prepares the Profile, then sele
   })
   vm.runInContext(code, context)
   assert.equal(await vm.runInContext('createProfileFromPrompt("My Space", 17)', context), 'new')
-  assert.deepEqual(events, ['create:My Space', 'publish', 'prepare', 'switch:new', 'publish'])
+  assert.deepEqual(events, ['create:My Space', 'publish', 'prepare', 'prepare-collection', 'switch:new', 'publish'])
 })

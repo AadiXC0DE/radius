@@ -6,11 +6,19 @@ import XCTest
 /// sending global input. Optional images contain only test-owned native views.
 @MainActor
 final class RadiusNativeNewTabButtonTests: XCTestCase {
+  private func hoverEvent(for view: NSView, entered: Bool = true) throws -> NSEvent {
+    let point = view.convert(entered ? .init(x: view.bounds.midX, y: view.bounds.midY)
+      : .init(x: -1, y: -1), to: nil)
+    return try XCTUnwrap(NSEvent.enterExitEvent(with: entered ? .mouseEntered : .mouseExited,
+      location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+  }
+
   private func withButton(dark: Bool = false, split: Bool = false,
     _ body: (NSView, NSView, RadiusNativeTabRowView, NSWindow, () -> [String], RadiusNativeBrowserShellController) throws -> Void
   ) throws {
-    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 600),
-      styleMask: [.borderless], backing: .buffered, defer: true)
+    let window = RadiusNativeHoverTestWindow(contentRect: .init(x: -12000, y: -12000, width: 1000, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     defer { window.close() }
@@ -37,7 +45,7 @@ final class RadiusNativeNewTabButtonTests: XCTestCase {
             children: [.leaf(id: "one", tabId: 1), .leaf(id: "two", tabId: 2)], sizes: [0.5, 0.5])
           : .leaf(id: "one", tabId: 1))], activeSlotId: "slot", focusedCellId: "one")),
       intentHandler: { if let action = $0["action"] as? String { actions.append(action) } },
-      sidebarPreferenceStore: .init(defaults: defaults))
+      sidebarPreferenceStore: .init(defaults: defaults), applicationIsActive: { true })
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     defer { controller.detach() }
@@ -54,7 +62,7 @@ final class RadiusNativeNewTabButtonTests: XCTestCase {
       $0.item.kind == .tab && $0.item.active
     })
     try body(button, background, selectedTab, window, { actions }, controller)
-    XCTAssertFalse(window.isVisible)
+    XCTAssertTrue(NSScreen.screens.allSatisfy { !$0.frame.intersects(window.frame) })
   }
 
   func testIdleIsTransparentAndHoverUsesTheThemeInBothAppearances() throws {
@@ -65,8 +73,8 @@ final class RadiusNativeNewTabButtonTests: XCTestCase {
         let selectedPaint = selectedTab.subviews.map { $0.layer?.backgroundColor }
         let frame = button.frame
         for hovered in [false, true, false] {
-          if hovered { button.mouseEntered(with: NSEvent()) }
-          else { button.mouseExited(with: NSEvent()) }
+          if hovered { button.mouseEntered(with: try hoverEvent(for: button)) }
+          else { button.mouseExited(with: try hoverEvent(for: button, entered: false)) }
           button.layoutSubtreeIfNeeded()
           let color = RadiusNativeTabAppearance.radiusDefaults.hoverSurface(dark: dark)
           let expected = hovered ? NSColor(srgbRed: color.red, green: color.green,
@@ -93,15 +101,43 @@ final class RadiusNativeNewTabButtonTests: XCTestCase {
     }
   }
 
+  func testRetainedNewTabHoverFollowsMouseMovementWithoutEnterExitOrClick() throws {
+    try withButton { button, background, _, window, actions, controller in
+      let window = try XCTUnwrap(window as? RadiusNativeHoverTestWindow)
+      @MainActor func move(_ point: NSPoint) throws {
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: point,
+          modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
+        XCTAssertTrue(event.window === window, "Pointer replay must target the fixture window")
+        _ = controller.handleSidebarOverlayEvent(event)
+      }
+      for key in [true, false] {
+        window.reportsKey = key
+        XCTAssertTrue(controller.setSpacePresented(false))
+        try move(button.convert(.init(x: 50, y: button.bounds.midY), to: nil))
+        XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0)
+        XCTAssertTrue(controller.setSpacePresented(true))
+        let point = button.convert(.init(x: 50, y: button.bounds.midY), to: nil)
+        let canvas = try XCTUnwrap(window.contentView)
+        XCTAssertTrue(canvas.hitTest(canvas.convert(point, from: nil)) === button)
+        try move(point)
+        XCTAssertGreaterThan(try XCTUnwrap(background.layer?.backgroundColor?.alpha), 0)
+        try move(canvas.convert(.init(x: 800, y: 300), to: nil))
+        XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0)
+      }
+      XCTAssertTrue(actions().isEmpty, "Hover must not require or activate a click")
+    }
+  }
+
   func testRepeatedHoverClickAndAccessibilityPressDoNotLatchTheBackground() throws {
     try withButton { button, background, _, _, actions, _ in
       XCTAssertEqual(button.accessibilityRole(), .button)
       XCTAssertEqual(button.accessibilityLabel(), "New tab")
       for _ in 0..<5 {
-        button.mouseEntered(with: NSEvent())
+        button.mouseEntered(with: try hoverEvent(for: button))
         XCTAssertGreaterThan(try XCTUnwrap(background.layer?.backgroundColor?.alpha), 0)
         button.mouseUp(with: NSEvent())
-        button.mouseExited(with: NSEvent())
+        button.mouseExited(with: try hoverEvent(for: button, entered: false))
         XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0)
       }
       XCTAssertEqual(actions(), Array(repeating: "new-tab", count: 5))
@@ -113,10 +149,10 @@ final class RadiusNativeNewTabButtonTests: XCTestCase {
 
   func testHideAndDetachClearTheTransientHover() throws {
     try withButton { button, background, _, _, _, _ in
-      button.mouseEntered(with: NSEvent())
+      button.mouseEntered(with: try hoverEvent(for: button))
       button.viewDidHide()
       XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0)
-      button.mouseEntered(with: NSEvent())
+      button.mouseEntered(with: try hoverEvent(for: button))
       button.removeFromSuperview()
       XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0)
     }
@@ -237,8 +273,8 @@ final class RadiusNativeNewTabButtonTests: XCTestCase {
               value: index == 0 ? "" : "https://example.test/"),
               inputHandler: { _ in }, resolveHandler: { responses.append($0) }))
             try assertPaletteGlass(button, background: background, matches: selectedTab)
-            button.mouseEntered(with: NSEvent())
-            button.mouseExited(with: NSEvent())
+            button.mouseEntered(with: try hoverEvent(for: button))
+            button.mouseExited(with: try hoverEvent(for: button, entered: false))
             try assertPaletteGlass(button, background: background, matches: selectedTab)
             XCTAssertTrue(controller.replaceOmniboxTextForTest(promptId: id, value: "typed search"))
             XCTAssertTrue(controller.updateOmnibox(.init(suggestions: [.init(id: "search", title: "Search result")])))
@@ -314,10 +350,10 @@ final class RadiusNativeNewTabButtonTests: XCTestCase {
       XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0)
 
       try show("hide")
-      button.mouseEntered(with: NSEvent())
+      button.mouseEntered(with: try hoverEvent(for: button))
       XCTAssertTrue(controller.hideOmnibox(promptId: "hide"))
       XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0.5, "Dismissal retains only genuine hover")
-      button.mouseExited(with: NSEvent())
+      button.mouseExited(with: try hoverEvent(for: button, entered: false))
       XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0)
       try show("detach")
       controller.detach()

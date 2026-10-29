@@ -18,6 +18,7 @@ import {
 import { FakeSdkClient } from './fake-sdk-client.ts'
 import { ClaudeCodeSessionStore } from '../../src/main/lib/claude-code/session-map.ts'
 import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
+import { SubagentStore } from '../../src/main/lib/chat/subagent-store.ts'
 
 interface SinkRecorder {
   sink: RuntimeAgentTurnSink
@@ -1924,4 +1925,68 @@ test('coalesced background acknowledgements cannot complete the attached turn ea
   await turn
   assert.equal(recorder.ends.length, 1)
   await manager.closeAll()
+})
+
+test('the SDK pump captures native subagents across turns and keeps resumed runs live through stale receipts', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-native-ui-'))
+  const subagentStore = new SubagentStore(root)
+  const { manager, clients, clientOptions } = managerWithFakes({ subagentStore })
+  t.after(async () => { await manager.closeAll(); await rm(root, { recursive: true, force: true }) })
+  const request = startRequest({ conversationId: 'native-ui' })
+  const first = recordingSink()
+  const firstTurn = manager.startTurn(turnOpts(request, first.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  assert.equal((clientOptions[0].sdkOptions as { forwardSubagentText?: boolean }).forwardSubagentText, true)
+  const push = (message: Record<string, unknown>) => clients[0].push({ session_id: 'native-session', ...message })
+  const begin = (run: string, tool: string) => {
+    push({ type: 'assistant', message: { id: `message-${tool}`, content: [{ type: 'tool_use', name: 'Agent', id: tool, input: { description: 'Native UI review' } }] } })
+    push({ type: 'system', subtype: 'task_started', task_id: 'child', run_id: run, tool_use_id: tool, task_type: 'local_agent', subagent_type: 'general-purpose', description: 'Native UI review' })
+  }
+  begin('001', 'launch')
+  push({ type: 'assistant', agent_id: 'child', parent_tool_use_id: 'launch', message: { id: 'child-answer', content: [{ type: 'text', text: 'FIRST_CHILD_ANSWER' }] } })
+  push({ type: 'system', subtype: 'task_notification', task_id: 'child', run_id: '001', status: 'completed' })
+  push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+  assert.equal(first.events.filter(event => event.payload.toolName === 'ClaudeSubagentActivity').length, 2)
+  assert.ok(!first.events.some(event => event.payload.text === 'FIRST_CHILD_ANSWER'))
+  const second = recordingSink()
+  const nextRequest = startRequest({ conversationId: 'native-ui' })
+  const secondTurn = manager.startTurn(turnOpts(nextRequest, second.sink))
+  await waitUntil(() => clients[0]?.sent.length === 2)
+  begin('002', 'resume')
+  push({ type: 'system', subtype: 'task_notification', task_id: 'child', run_id: '001', status: 'completed' })
+  push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'child', run_id: '001', task_type: 'local_agent', description: 'Stale task' }] })
+  push({ type: 'assistant', agent_id: 'child', parent_tool_use_id: 'resume', message: { id: 'second-answer', content: [{ type: 'text', text: 'SECOND_CHILD_ANSWER' }] } })
+  const id = 'claude:native-session:child'
+  await waitUntil(() => JSON.stringify(subagentStore.read('native-ui', id)).includes('SECOND_CHILD_ANSWER'))
+  assert.equal(subagentStore.read('native-ui', id).detail?.status, 'running')
+  assert.equal(manager.getBackgroundTasks('native-ui').length, 1)
+  assert.equal(subagentStore.read('native-ui', id).detail?.runs.length, 2)
+  manager.interruptTurn(nextRequest.requestId)
+  push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  assert.equal(subagentStore.read('native-ui', id).detail?.status, 'interrupted')
+  assert.ok(second.events.some(event => event.payload.toolName === 'ClaudeSubagentActivity' && event.payload.args?.activity === 'interrupted'))
+})
+
+test('unexpected SDK closure emits interrupted child lifecycle before ending the parent sink', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-native-close-'))
+  const subagentStore = new SubagentStore(root)
+  const { manager, clients } = managerWithFakes({ subagentStore })
+  t.after(async () => { await manager.closeAll(); await rm(root, { recursive: true, force: true }) })
+  const recorder = recordingSink()
+  const request = startRequest({ conversationId: 'closing' })
+  const turn = manager.startTurn(turnOpts(request, recorder.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  clients[0].push({ type: 'system', session_id: 'native', subtype: 'task_started', task_id: 'child', run_id: '001',
+    tool_use_id: 'launch', task_type: 'local_agent', subagent_type: 'general-purpose', description: 'Interrupted audit' })
+  await waitUntil(() => subagentStore.read('closing').agents.length === 1)
+  const end = recorder.sink.end
+  recorder.sink.end = payload => {
+    assert.ok(recorder.events.some(event => event.payload.toolName === 'ClaudeSubagentActivity' && event.payload.args?.activity === 'interrupted'))
+    end(payload)
+  }
+  clients[0].close()
+  await turn
+  assert.equal(subagentStore.read('closing').agents[0]?.status, 'interrupted')
 })

@@ -11,8 +11,10 @@ import {
 
 export const CODEX_BRIDGE_PROVIDER_ID = 'codex-bridge' as const
 export const CODEX_BRIDGE_ASTRA_MODEL_ID = 'gpt-6-astra' as const
-export const CODEX_BRIDGE_DEFAULT_MODEL_ID = 'gpt-5.6-sol' as const
-export const CODEX_BRIDGE_SOL_MODEL_ID = 'gpt-5.6-sol' as const
+export const CODEX_BRIDGE_SOL_MODEL_ID = 'gpt-6.1-sol' as const
+export const CODEX_BRIDGE_TERRA_MODEL_ID = 'gpt-6.1-terra' as const
+export const CODEX_BRIDGE_LUNA_MODEL_ID = 'gpt-6-luna' as const
+export const CODEX_BRIDGE_DEFAULT_MODEL_ID = CODEX_BRIDGE_SOL_MODEL_ID
 export const CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID =
   `${CODEX_BRIDGE_PROVIDER_ID}/${CODEX_BRIDGE_DEFAULT_MODEL_ID}` as const
 export const CODEX_BRIDGE_PRIORITY_SERVICE_TIER = 'priority' as const
@@ -39,6 +41,8 @@ const CODEX_BRIDGE_CREDENTIAL_SOURCES = new Set<string>([
 const CODEX_BRIDGE_RUNTIME_MODEL_PREFIX = `${CODEX_BRIDGE_PROVIDER_ID}/`
 const CODEX_BRIDGE_LEGACY_CONFIG_MODEL_ID = 'default'
 const CODEX_BRIDGE_LEGACY_SOL_MODEL_ID = 'gpt-5.6-radius'
+// This alias names an existing deployment, not the current Sol default.
+const CODEX_BRIDGE_LEGACY_SOL_TARGET_MODEL_ID = 'gpt-5.6-sol'
 const CODEX_MODEL_DISPLAY_LABEL_PATTERN = /^gpt-(\d+(?:\.\d+)*)([^()]*)?(\s*\(.*\))?$/i
 const CODEX_BRIDGE_LEGACY_CREDENTIAL_SEGMENTS = new Set([
   'openai',
@@ -57,7 +61,11 @@ const CODEX_BRIDGE_REASONING_LEVELS: readonly PiCodexIntelligenceLevel[] = [
   'ultra',
 ]
 const CODEX_BRIDGE_PRIORITY_MODEL_IDS = new Set([
-  'gpt-6-astra',
+  CODEX_BRIDGE_ASTRA_MODEL_ID,
+  CODEX_BRIDGE_SOL_MODEL_ID,
+  CODEX_BRIDGE_TERRA_MODEL_ID,
+  CODEX_BRIDGE_LUNA_MODEL_ID,
+  'gpt-6-sol',
   'gpt-5.6-sol',
   'gpt-5.6-terra',
   'gpt-5.6-luna',
@@ -78,9 +86,9 @@ export function isCodexBridgeCredentialSource(value: unknown): value is CodexBri
 export function normalizeCodexBridgeRuntimeModelAlias(value?: string | null): string | undefined {
   const trimmed = value?.trim()
   if (!trimmed) return undefined
-  if (trimmed === CODEX_BRIDGE_LEGACY_SOL_MODEL_ID) return CODEX_BRIDGE_SOL_MODEL_ID
+  if (trimmed === CODEX_BRIDGE_LEGACY_SOL_MODEL_ID) return CODEX_BRIDGE_LEGACY_SOL_TARGET_MODEL_ID
   if (trimmed === `${CODEX_BRIDGE_RUNTIME_MODEL_PREFIX}${CODEX_BRIDGE_LEGACY_SOL_MODEL_ID}`) {
-    return `${CODEX_BRIDGE_RUNTIME_MODEL_PREFIX}${CODEX_BRIDGE_SOL_MODEL_ID}`
+    return `${CODEX_BRIDGE_RUNTIME_MODEL_PREFIX}${CODEX_BRIDGE_LEGACY_SOL_TARGET_MODEL_ID}`
   }
   return trimmed
 }
@@ -195,7 +203,14 @@ export function supportedIntelligenceLevelsForCodexBridgeRuntimeModel(
 ): readonly PiCodexIntelligenceLevel[] {
   if (!isCodexBridgeRuntimeModel(runtimeModelId)) return [PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL]
   const modelId = codexModelFromRuntimeModel(runtimeModelId)
-  if (modelId === 'gpt-6-astra') return CODEX_BRIDGE_REASONING_LEVELS.filter((level) => level !== 'off')
+  // Match Codex's model catalog, including harness-level Ultra delegation.
+  if (modelId === CODEX_BRIDGE_ASTRA_MODEL_ID || modelId === CODEX_BRIDGE_SOL_MODEL_ID
+    || modelId === CODEX_BRIDGE_TERRA_MODEL_ID || modelId === 'gpt-6-sol') {
+    return CODEX_BRIDGE_REASONING_LEVELS.filter((level) => level !== 'off')
+  }
+  if (modelId === CODEX_BRIDGE_LUNA_MODEL_ID) {
+    return CODEX_BRIDGE_REASONING_LEVELS.filter((level) => level !== 'off' && level !== 'ultra')
+  }
   if (modelId === 'gpt-5.6-sol' || modelId === 'gpt-5.6-terra') return CODEX_BRIDGE_REASONING_LEVELS
   if (modelId === 'gpt-5.6-luna') return CODEX_BRIDGE_REASONING_LEVELS.filter((level) => level !== 'ultra')
   // Live discovery supplies capabilities for other/custom models. The static

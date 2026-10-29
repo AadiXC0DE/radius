@@ -53,6 +53,30 @@ export const AGENT_DESKTOP_VIEWPORT: PaneSize = { width: 1024, height: 640 }
 
 export type ScreenshotClip = { x: number; y: number; width: number; height: number; scale: number }
 
+/** Native surface copies use viewport-relative widget DIPs, not document CSS pixels. */
+export function surfaceScreenshotRect(
+  region: { x: number; y: number; width: number; height: number },
+  inputScale: number,
+): { x: number; y: number; width: number; height: number } {
+  const x = Math.round(region.x * inputScale)
+  const y = Math.round(region.y * inputScale)
+  return {
+    x,
+    y,
+    width: Math.max(1, Math.round((region.x + region.width) * inputScale) - x),
+    height: Math.max(1, Math.round((region.y + region.height) * inputScale) - y),
+  }
+}
+
+/** Public crops are viewport-relative; CDP clips are document-relative. */
+export function documentScreenshotClip(
+  region: { x: number; y: number; width: number; height: number },
+  viewport: { scrollX: number; scrollY: number },
+  scale = 1,
+): ScreenshotClip {
+  return { ...region, x: region.x + viewport.scrollX, y: region.y + viewport.scrollY, scale }
+}
+
 /**
  * `Page.captureScreenshot` clip for a page drawn scaled into a narrower pane.
  *
@@ -70,17 +94,18 @@ export function letterboxScreenshotClip(
   params: ViewportEmulationParams | null,
   inputScale: number,
   crop?: { x: number; y: number; width: number; height: number },
+  viewport: { scrollX: number; scrollY: number } = { scrollX: 0, scrollY: 0 },
 ): ScreenshotClip | null {
   if (!params || !(params.width > 0) || !(params.height > 0)) return null
   if (!(inputScale > 0) || inputScale >= 1) return null
   const region = crop ?? { x: 0, y: 0, width: params.width, height: params.height }
-  return { ...region, scale: inputScale }
+  return documentScreenshotClip(region, viewport, inputScale)
 }
 
-/** `INSPECTOR_AGENT_DESKTOP_VIEWPORT=0` turns the emulation off for a run. */
+/** Opt in with `INSPECTOR_AGENT_DESKTOP_VIEWPORT=1`; claims preserve the real pane by default. */
 export function isDesktopViewportEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.INSPECTOR_AGENT_DESKTOP_VIEWPORT?.trim().toLowerCase()
-  return !(raw === '0' || raw === 'off' || raw === 'false')
+  return raw === '1' || raw === 'on' || raw === 'true'
 }
 
 /** Coerces a `{ width, height }` probe result (e.g. from `window.innerWidth`) into a pane size. */

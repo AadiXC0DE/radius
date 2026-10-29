@@ -67,6 +67,8 @@
 - (void)setLabelText:(NSString*)labelText {
   _labelText = [labelText copy];
   self.toolTip = _labelText;
+  // Custom drawing can clear the cell title; keep the semantic label stable.
+  self.accessibilityLabel = _labelText;
   [super setTitle:_labelText ?: @""];
   [self updateAppearance];
 }

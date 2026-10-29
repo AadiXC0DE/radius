@@ -536,10 +536,12 @@ function getAgentItemCompletedAtMs(item) {
     }
     return undefined;
 }
-function getWorkTiming(items, isActive) {
+function getWorkTiming(items, isActive, finalAnswerStartedAtMs) {
     let startedAtMs;
     let completedAtMs;
-    for (const item of items) {
+    const visitItem = (item) => {
+        if (item.kind === 'tool' && isTurnWorktreeDiffTool(item))
+            return;
         const itemStartedAtMs = getAgentItemStartedAtMs(item);
         const itemCompletedAtMs = getAgentItemCompletedAtMs(item);
         if (itemStartedAtMs !== undefined) {
@@ -548,9 +550,26 @@ function getWorkTiming(items, isActive) {
         if (itemCompletedAtMs !== undefined) {
             completedAtMs = completedAtMs === undefined ? itemCompletedAtMs : Math.max(completedAtMs, itemCompletedAtMs);
         }
-    }
+        // Assistant text closes a group's interval before its background tools
+        // necessarily finish. Include their own timestamps when work settles.
+        if (item.kind === 'thinking') {
+            item.children?.forEach(visitItem);
+        }
+        else if (item.kind === 'explore' || item.kind === 'interleaved-explore') {
+            for (const child of item.items) {
+                if (child.kind === 'tool')
+                    visitItem(child);
+            }
+        }
+    };
+    items.forEach(visitItem);
     if (isActive && startedAtMs !== undefined) {
         completedAtMs = undefined;
+    }
+    else if (finalAnswerStartedAtMs !== undefined) {
+        // A tool can outlive the answer; otherwise the answer's start closes the
+        // work interval, independently of provider hooks and turn finalization.
+        completedAtMs = Math.max(completedAtMs ?? finalAnswerStartedAtMs, finalAnswerStartedAtMs);
     }
     return { startedAtMs, completedAtMs };
 }
@@ -1058,7 +1077,7 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
 function isDocumentHidden() {
     return typeof document !== 'undefined' && document.visibilityState === 'hidden';
 }
-const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, segments, }) => {
+const WorkedActivityDisclosure = ({ workItems, durationMsOverride, finalAnswerStartedAtMs, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, segments, }) => {
     const [open, setOpen] = React.useState(defaultOpen);
     const [settledClosed, setSettledClosed] = React.useState(false);
     const [presenceGeneration, setPresenceGeneration] = React.useState(0);
@@ -1121,8 +1140,8 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
             setSettledClosed(true);
         }
     }, [cancelPendingCollapseFrames]);
-    // While the turn is active the work block stays expanded and cannot be
-    // collapsed; once it completes it auto-collapses but remains re-expandable.
+    // Active work stays expanded. A final answer can settle this disclosure
+    // before the provider finishes its hooks and ends the actual turn.
     const wasActiveRef = React.useRef(isActive);
     React.useEffect(() => {
         const wasActive = wasActiveRef.current;
@@ -1184,7 +1203,7 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, isActive, def
         const timer = window.setInterval(() => setActiveNowMs(Date.now()), 1000);
         return () => window.clearInterval(timer);
     }, [isActive]);
-    const { startedAtMs, completedAtMs } = React.useMemo(() => getWorkTiming(workItems, isActive), [isActive, workItems]);
+    const { startedAtMs, completedAtMs } = React.useMemo(() => getWorkTiming(workItems, isActive, finalAnswerStartedAtMs), [finalAnswerStartedAtMs, isActive, workItems]);
     const resolvedCompletedAtMs = completedAtMs ?? activeNowMs;
     const measuredDurationMs = startedAtMs !== undefined && resolvedCompletedAtMs !== undefined
         ? Math.max(0, resolvedCompletedAtMs - startedAtMs)
@@ -1421,21 +1440,21 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
             if (!hasRenderableAgentItemSurface(orderedAgentItem))
                 continue;
             const isLastOrderedItem = originalIdx === itemCount - 1 && orderedIdx === orderedAgentItems.length - 1;
-            // While the last run is actively streaming we cannot yet tell an interim
-            // preamble apart from the real final answer — both are "the latest assistant
-            // text with no work after it (yet)". Rendering it as standalone final text
-            // now and then demoting it into the work block once a tool streams in is
-            // exactly what causes the "text jumps below the Working header" bump. So
-            // during active streaming nothing is final text: every assistant message
-            // lives inside the Working block, and the true final answer only settles
-            // out below the collapsed "Worked" block once the turn ends.
+            // Only an explicit provider final-answer phase can settle live work.
+            // isFinal means this text segment completed, which is also true for
+            // commentary. Untagged messages retain the completed-turn fallback.
             const isFinalAssistantText = orderedAgentItem.kind === 'assistant' &&
                 !orderedAgentItem.asyncQuestions?.length &&
+                orderedAgentItem.delivery !== 'async' &&
                 orderedAgentItem.text.trim().length > 0 &&
                 (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex) &&
                 !hasLaterRenderableWorkItem(item.entry.items, originalIdx, orderedIdx, orderedAgentItems) &&
-                !(isStreaming && isLastAgentRun);
+                (!(isStreaming && isLastAgentRun) ||
+                    (orderedAgentItem.phase === 'final_answer' && originalIdx === lastAssistantTextIndex));
             const isWorkItem = !isFinalAssistantText &&
+                !(orderedAgentItem.kind === 'assistant' && orderedAgentItem.phase === 'partial_answer'
+                    && orderedAgentItem.delivery !== 'async' && !orderedAgentItem.asyncQuestions?.length
+                    && orderedAgentItem.text.trim().length > 0) &&
                 // Only the recovery action stays outside work. Open and answered
                 // questions are normal activity, not permanent transcript badges.
                 !(orderedAgentItem.kind === 'assistant' && orderedAgentItem.asyncQuestions?.length
@@ -1460,15 +1479,25 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
     const workEntries = renderedEntries.filter((entry) => entry.isWorkItem && !isSteeringTranscriptStatusItem(entry.agentItem));
     const finalEntries = renderedEntries.filter((entry) => !entry.isWorkItem);
     const finalAgentResponseParts = [];
+    let finalAnswerStartedAtMs;
+    let hasFinalText = false;
     for (const entry of finalEntries) {
-        if (entry.agentItem.kind !== 'assistant' || entry.agentItem.asyncQuestions?.length)
+        if (entry.agentItem.kind !== 'assistant' || entry.agentItem.asyncQuestions?.length || entry.agentItem.delivery === 'async')
             continue;
         const responsePart = entry.agentItem.text.trim();
-        if (responsePart)
+        if (responsePart) {
             finalAgentResponseParts.push(responsePart);
+            // A visible partial answer contributes to copy/review, but must not stop
+            // the live work timer or collapse the following tool activity.
+            if (entry.agentItem.phase !== 'partial_answer' || !(isStreaming && isLastAgentRun)) {
+                hasFinalText = true;
+                if (entry.agentItem.phase !== 'partial_answer') {
+                    finalAnswerStartedAtMs = entry.agentItem.startedAtMs ?? finalAnswerStartedAtMs;
+                }
+            }
+        }
     }
     const finalAgentResponseText = finalAgentResponseParts.join('\n\n');
-    const hasFinalText = finalAgentResponseParts.length > 0;
     const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error');
     const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem));
     const fileChanges = React.useMemo(() => collectChatFileChanges(item.entry.items), [fileChangeSummaryRevision, item.entry.items]);
@@ -1533,9 +1562,8 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
             }
             return;
         }
-        // The block holding the final work item stays "Working" (expanded) until the
-        // turn actually ends — interim assistant text streaming in below it must not
-        // flip it to "Worked"/collapsed. Earlier blocks superseded by later work do
+        // A known final answer settles the last work block before hooks finish.
+        // Commentary and async questions cannot settle it. Earlier blocks superseded by later work do
         // collapse once their successor block exists — unless they still contain a
         // live tool (a background subagent keeps its block "Working" from a prior
         // position within the current run). Only the last run can be active: a
@@ -1544,7 +1572,8 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
         // against stuck-started items on history rehydration.
         const containsLastWorkEntry = lastWorkEntry !== undefined && workEntriesInBlock.includes(lastWorkEntry);
         const blockHasLiveToolChild = workEntriesInBlock.some((entry) => workItemHasLiveTool(entry.agentItem));
-        const isActiveWorkBlock = isStreaming && isLastAgentRun && (containsLastWorkEntry || blockHasLiveToolChild);
+        const isActiveWorkBlock = isStreaming && isLastAgentRun &&
+            ((containsLastWorkEntry && !hasFinalText) || blockHasLiveToolChild);
         // Coalesce consecutive work entries into one collapsible body; pinned
         // transition content breaks the body run but keeps one shared header/toggle.
         const disclosureSegments = [];
@@ -1579,7 +1608,7 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
         }
         flushWorkRun();
         renderedItems.push(<div key={`${itemKey}-worked-${workBlockIndex++}`} className={workShellClassName} style={dimmedStyle}>
-        <WorkedActivityDisclosure workItems={workEntriesInBlock.map((entry) => entry.agentItem)} isActive={isActiveWorkBlock} defaultOpen={isActiveWorkBlock} hasError={hasErrorWorkItem} hasFollowingContent={hasFollowingContent} bodyClassName={visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2'} segments={disclosureSegments}/>
+        <WorkedActivityDisclosure workItems={workEntriesInBlock.map((entry) => entry.agentItem)} finalAnswerStartedAtMs={containsLastWorkEntry ? finalAnswerStartedAtMs : undefined} isActive={isActiveWorkBlock} defaultOpen={isActiveWorkBlock} hasError={hasErrorWorkItem} hasFollowingContent={hasFollowingContent} bodyClassName={visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2'} segments={disclosureSegments}/>
       </div>);
         lastRenderedContentKind = 'agent';
     };
@@ -1909,7 +1938,11 @@ function TurnGroupContent({ group, measurementIdentity, agentFileChangeSummaryRe
         </div>
       </div>
 
-      {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} fileChangeSummaryRevision={agentFileChangeSummaryRevision} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyResponseButton={suppressAgentRunCopyButton}/>) : null}
+      {/* Keep this frame mounted while the pending run becomes a real run, so
+            its first-submit reveal shares the user message's original timeline. */}
+      <div data-chat-agent-response="" className="contents">
+        {group.agentItem && agentContentPlaceholderKind ? (<AgentContentPlaceholder kind={agentContentPlaceholderKind} visualStyle={visualStyle} minHeight={agentContentPlaceholderMinHeight}/>) : group.agentItem ? (<AgentMessageContent item={group.agentItem} fileChangeSummaryRevision={agentFileChangeSummaryRevision} dimmedClasses={agentDimmedClasses} dimmedStyle={agentDimmedStyle} visualStyle={visualStyle} scrollContainerRef={scrollContainerRef} stickyMask={stickyMask} onUndoFileChanges={onUndoFileChanges} onReviewFileChanges={onReviewFileChanges} fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled} renderAgentItem={renderAgentItem} intraTurnUserEntries={group.intraTurnUserEntries} renderUserMessage={renderUserMessage} userMessageIndex={index} userMessageDimmed={isAgentDimmed} userMessageDimOpacity={agentDimmedOpacity} timeLabel={agentRunTimeLabel} suppressCopyResponseButton={suppressAgentRunCopyButton}/>) : null}
+      </div>
     </div>);
 }
 function areTranscriptEntriesShallowEqual(left, right) {
@@ -3602,7 +3635,11 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 return virtualizeTurnGroupsEnabled ? (<ChatVirtualMeasuredRow key={`turn-${group.userEntry.key}`} rowKey={group.userEntry.key} reservedHeight={virtualRowHeights[renderedIndex]
                         ?? virtualRows[renderedIndex]?.estimatedHeight
                         ?? 0} projectionPlaceholderHeight={virtualRows[renderedIndex]?.projectionPlaceholderHeight} projectionPlaceholderContentHeight={virtualRows[renderedIndex]?.projectionPlaceholderContentHeight} measurementIdentity={virtualRows[renderedIndex]?.measurementIdentity
-                        ?? group.userEntry.key} allowOverflow={isStreaming && renderedIndex === renderedTurnGroups.length - 1} anchorToBottom={shouldRenderVirtualTail
+                        ?? group.userEntry.key} allowOverflow={
+                    // The first message travels outside its reserved row.
+                    // Keep that path open across host acceptance/cleanup;
+                    // restore clipping before any following turn appears.
+                    isLastGroup && (isStreaming || group.userEntry.key === firstUserMessageEntranceKey)} anchorToBottom={shouldRenderVirtualTail
                         && virtualTotalHeight > virtualViewport.height
                         && virtualRowMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)
                             ?.measurementIdentity === virtualRows[renderedIndex]?.measurementIdentity} onMeasure={handleVirtualRowMeasured} onDisclosureToggle={handleDisclosureToggle}>

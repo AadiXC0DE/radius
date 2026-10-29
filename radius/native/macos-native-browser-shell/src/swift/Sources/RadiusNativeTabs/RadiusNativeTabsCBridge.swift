@@ -347,6 +347,15 @@ public func radiusNativeTabsTransitionSpace(
   }
 }
 
+@_cdecl("RadiusNativeTabsFocusAgentControls")
+public func radiusNativeTabsFocusAgentControls(_ pointer: UnsafeMutableRawPointer?, _ tabID: Int64) -> Bool {
+  guard let pointer else { return false }
+  return onMain {
+    Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
+      .focusAgentControls(tabID: Int(tabID))
+  }
+}
+
 @_cdecl("RadiusNativeTabsRequestSplitMenu")
 public func radiusNativeTabsRequestSplitMenu(
   _ controllerPointer: UnsafeMutableRawPointer?
@@ -366,6 +375,16 @@ public func radiusNativeTabsSetSpacePresented(_ pointer: UnsafeMutableRawPointer
   return onMain {
     Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
       .setSpacePresented(presented)
+  }
+}
+
+@_cdecl("RadiusNativeTabsRehost")
+public func radiusNativeTabsRehost(_ pointer: UnsafeMutableRawPointer?, _ viewPointer: UnsafeMutableRawPointer?) -> Bool {
+  guard let pointer, let viewPointer else { return false }
+  return onMain {
+    let controller = Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
+    let view = Unmanaged<NSView>.fromOpaque(viewPointer).takeUnretainedValue()
+    return controller.rehost(to: view)
   }
 }
 

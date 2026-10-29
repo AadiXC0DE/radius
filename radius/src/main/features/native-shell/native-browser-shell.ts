@@ -1,4 +1,5 @@
 import type { CreateSpaceInput } from '@shared/profiles/spaces'
+import { profileSpaceHost, activeProfileSpaceWindow, stableProfileWindowEnabled } from '../profiles/window-manager/profile-space-presentation'
 import { chatTextColor } from '@shared/appearance/chat-text'
 import { chatBubbleColor } from '@shared/appearance/chat-bubble'
 import {
@@ -9,6 +10,7 @@ import {
 } from 'electron'
 
 import { getNativeBrowserShellBridge } from './native-browser-shell-bridge'
+import { NativeAgentControlFocusController } from './agent-control-focus'
 import { NativeShellReadiness } from './native-shell-readiness'
 import { NativeSpaceCommandRouter } from './native-space-command-router'
 import { NativeUpdateCommandRouter } from './native-update-command-router'
@@ -75,6 +77,7 @@ type NativeBrowserShellOwner = {
   mainRendererGeometry: NativeBrowserShellMainRendererGeometryController
   viewportGeometry: NativeBrowserShellViewportGeometryController
   viewportFocus: NativeBrowserShellViewportFocusController
+  agentControlFocus: NativeAgentControlFocusController
   geometryRetryTimer: ReturnType<typeof setTimeout> | null
   geometryRetryAttempts: number
   latestGeometry: NativeBrowserShellGeometry | null
@@ -94,6 +97,9 @@ export function subscribeNativeBrowserShellPresentation(sender: WebContents, lis
 }
 
 function notifyPresentation(owner: NativeBrowserShellOwner): void {
+  if (!owner.sourceWindow.isDestroyed()) {
+    owner.agentControlFocus.update(owner.state)
+  }
   for (const listener of presentationListeners.get(owner.sender.id) ?? []) {
     try { listener() } catch (error) { console.warn('[native-shell] presentation listener failed', error) }
   }
@@ -122,11 +128,12 @@ export function getNativeBrowserShellCursorPresentation(targetWebContentsId: num
     if (owner.sourceWindow.isDestroyed() || owner.sender.isDestroyed()) continue
     if (!owner.sourceWindow.getBrowserTabs().some(tab => tab.webContents?.id === targetWebContentsId)) continue
     return {
-      window: owner.sourceWindow,
+      window: profileSpaceHost(owner.sourceWindow),
       sender: owner.sender,
       accentColor: chatBubbleColor(owner.state.accentColor, owner.state.dark, owner.state.privateWindow),
       textColor: owner.state.chatTextColor ?? chatTextColor(owner.state.dark, owner.state.privateWindow),
-      viewport: owner.sourceWindow.isVisible() && !owner.sourceWindow.isMinimized()
+      viewport: activeProfileSpaceWindow(owner.sourceWindow) === owner.sourceWindow
+        && profileSpaceHost(owner.sourceWindow).isVisible() && !profileSpaceHost(owner.sourceWindow).isMinimized()
         ? resolveNativeBrowserShellViewportRect(owner.state, owner.latestGeometry, targetWebContentsId, { includeUnfocused: true })
         : null,
     }
@@ -161,6 +168,9 @@ export function getNativeBrowserShellViewportRect(
 export function getNativeBrowserShellDialogPresentation(sender: WebContents, targetWebContentsId: number) {
   const owner = ownerForSender(sender)
   if (!owner) return undefined
+  if (activeProfileSpaceWindow(owner.sourceWindow) !== owner.sourceWindow) {
+    return { pageViewportBounds: undefined, visible: false, keyboardActive: false }
+  }
   const pageViewportBounds = resolveNativeBrowserShellViewportRect(
     owner.state, owner.latestGeometry, targetWebContentsId, { includeUnfocused: true },
   ) ?? undefined
@@ -182,14 +192,16 @@ function screenRect(
 
 export function getNativeBrowserShellPageWindowDragRect(sender: WebContents, targetId: number): NativeBrowserShellRect | null {
   const owner = ownerForSender(sender)
-  if (!owner || owner.sourceWindow.isDestroyed() || owner.sourceWindow.isFullScreen()
-    || owner.sourceWindow.isSimpleFullScreen()) return null
+  if (!owner || owner.sourceWindow.isDestroyed()
+    || activeProfileSpaceWindow(owner.sourceWindow) !== owner.sourceWindow
+    || profileSpaceHost(owner.sourceWindow).isFullScreen()
+    || profileSpaceHost(owner.sourceWindow).isSimpleFullScreen()) return null
   const tab = owner.sourceWindow.getBrowserTabs().find(tab =>
     (tab as typeof tab & { webContentsHandleId?: number }).webContentsHandleId === targetId,
   )
   if (!tab?.active || !tab.webContents || tab.webContents.isDestroyed()) return null
   const rect = resolvePageWindowDragRect(owner.state, owner.latestGeometry, targetId, tab.webContents.getZoomFactor())
-  return rect ? screenRect(rect, owner.sourceWindow.getContentBounds()) : null
+  return rect ? screenRect(rect, profileSpaceHost(owner.sourceWindow).getContentBounds()) : null
 }
 
 /**
@@ -205,7 +217,7 @@ export function getNativeBrowserShellTearOutTargetLayout(
   if (!owner) return undefined
   const layout = owner.latestGeometry?.tearOutTargetLayout ?? null
   if (!layout) return null
-  const contentBounds = owner.sourceWindow.getContentBounds()
+  const contentBounds = profileSpaceHost(owner.sourceWindow).getContentBounds()
   return {
     orientation: 'vertical',
     tabBarRect: screenRect(layout.tabBarRect, contentBounds),
@@ -236,7 +248,7 @@ export function nativeBrowserShellTearOutSource(
 }
 
 function windowContentBounds(window: BrowserWindow): NativeBrowserShellRect {
-  const bounds = window.getContentBounds()
+  const bounds = profileSpaceHost(window).getContentBounds()
   return { x: 0, y: 0, width: bounds.width, height: bounds.height }
 }
 
@@ -400,6 +412,25 @@ export function transitionNativeBrowserShellSpace(source: WebContents, target: W
   return Boolean(sourceId && targetId && getNativeBrowserShellBridge().transitionSpace(sourceId, targetId, direction))
 }
 
+export function presentNativeBrowserShellSpace(source: WebContents, target: WebContents, direction: -1 | 1): boolean {
+  const sourceId = getNativeBrowserShellIdForWebContents(source)
+  const targetId = getNativeBrowserShellIdForWebContents(target)
+  return Boolean(sourceId && targetId && getNativeBrowserShellBridge().presentSpace(sourceId, targetId, direction))
+}
+
+export function rehostNativeBrowserShell(sender: WebContents): boolean {
+  const owner = ownerForSender(sender)
+  // Cold runtimes resolve their host when they eventually attach.
+  if (!owner) return true
+  if (sender.isDestroyed() || owner.sourceWindow.isDestroyed()) return false
+  const host = profileSpaceHost(owner.sourceWindow)
+  const bridge = getNativeBrowserShellBridge()
+  if (!bridge.rehost(owner.state.shellId, host.getNativeWindowHandle())) return false
+  if (!bridge.setSpacePresented(owner.state.shellId, activeProfileSpaceWindow(owner.sourceWindow) === owner.sourceWindow)) return false
+  reconcileGeometry(owner)
+  return true
+}
+
 export function openNativeBrowserShellTabSearch(
   sender: WebContents,
   allowCollapsedSidebarReveal: boolean,
@@ -426,6 +457,7 @@ export function requestNativeBrowserShellSplitMenu(sender: WebContents): boolean
 
 export function registerNativeBrowserShellHandlers(options: {
   spacesForSender?: (sender: WebContents) => NativeBrowserShellState['spaces']
+  pageReadinessChanged?: (window: BrowserWindow, ready: boolean) => void
   spaceCreationForSender?: (sender: WebContents) => NativeBrowserShellState['spaceCreation']
   spaceAccentForSender?: (sender: WebContents) => string | null
   selectSpace?: (source: BrowserWindow, spaceId: string) => Promise<void>
@@ -457,8 +489,10 @@ export function registerNativeBrowserShellHandlers(options: {
     const owner = owners.get(shellId)
     if (owner) {
       shellReadiness.markDetached(owner.sender)
+      options.pageReadinessChanged?.(owner.sourceWindow, false)
       clearGeometryRetry(owner)
       owner.viewportFocus.release()
+      owner.agentControlFocus.release()
       owner.mainRendererGeometry.release()
       owner.viewportGeometry.release()
       owner.sender.removeListener('destroyed', owner.onDestroyed)
@@ -516,6 +550,10 @@ export function registerNativeBrowserShellHandlers(options: {
         mainRendererGeometry,
         viewportGeometry,
         viewportFocus,
+        agentControlFocus: new NativeAgentControlFocusController(
+          () => nativeSourceWindow.isDestroyed() ? [] : nativeSourceWindow.getBrowserTabs(),
+          tabId => bridge.focusAgentControls(state.shellId, tabId),
+        ),
         geometryRetryTimer: null,
         geometryRetryAttempts: 0,
         latestGeometry: null,
@@ -539,7 +577,7 @@ export function registerNativeBrowserShellHandlers(options: {
       }) : null
       const shown = bridge.show(
         state.shellId,
-        sourceWindow.getNativeWindowHandle(),
+        profileSpaceHost(sourceWindow).getNativeWindowHandle(),
         state,
         (intent) => {
           if (owners.get(state.shellId) === owner && !sender.isDestroyed()) {
@@ -573,11 +611,17 @@ export function registerNativeBrowserShellHandlers(options: {
         releaseOwner(state.shellId, false)
         return false
       }
+      if (stableProfileWindowEnabled && !bridge.setSpacePresented(state.shellId,
+        activeProfileSpaceWindow(sourceWindow) === sourceWindow)) {
+        releaseOwner(state.shellId, true)
+        return false
+      }
       if (options.updates) {
         bridge.updateAppUpdate(state.shellId, getNativeSidebarUpdatePresentation(options.updates.getState()))
       }
       reconcileGeometry(owner)
       shellReadiness.markAttached(sender)
+      options.pageReadinessChanged?.(sourceWindow, true)
       return true
     },
   )

@@ -22,6 +22,12 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
   const messages = queueFeature?.messages ?? []
   const lastQueuedMessageId = messages[messages.length - 1]?.id
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null)
+  const menuRef = React.useRef<HTMLDivElement>(null)
+  const menuTriggerRef = React.useRef<HTMLButtonElement | null>(null)
+
+  React.useEffect(() => {
+    if (openMenuId) menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+  }, [openMenuId])
 
   React.useEffect(() => {
     if (!openMenuId) return
@@ -40,7 +46,9 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault()
         setOpenMenuId(null)
+        menuTriggerRef.current?.focus()
       }
     }
 
@@ -63,17 +71,22 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
           className="flex min-h-8 items-center gap-2 border-t border-[var(--chat-input-border)] px-3 py-1.5 text-[13px] leading-5 text-neutral-600 first:border-t-0 dark:text-neutral-300"
         >
           <CornerDownRight className="size-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
-          <span className="min-w-0 flex-1 truncate" title={message.text}>
-            {message.text}
-          </span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate" title={message.text}>{message.text}</div>
+            {(message.steerBlockedReason || message.steerError) && (
+              <div role="status" className="text-xs text-neutral-500">
+                Queued for the next turn: {message.steerBlockedReason || message.steerError}
+              </div>
+            )}
+          </div>
           <Button
             variant="ghost"
             size="sm"
             className="h-6 shrink-0 gap-1 rounded-md px-1.5 text-[13px] font-normal text-neutral-500 hover:bg-[var(--chat-surface-muted)] hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100"
-            disabled={!queueFeature?.onSteer}
+            disabled={!queueFeature?.onSteer || Boolean(message.steerBlockedReason)}
             onClick={() => queueFeature?.onSteer?.(message.id)}
             aria-label="Steer with queued message"
-            title="Steer"
+            title={message.steerBlockedReason || 'Steer'}
           >
             <CornerUpRight className="size-3.5" />
             <span>Steer</span>
@@ -104,6 +117,7 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
               onClick={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
+                menuTriggerRef.current = event.currentTarget
                 setOpenMenuId((current) => current === message.id ? null : message.id)
               }}
             >
@@ -111,9 +125,23 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
             </Button>
             {openMenuId === message.id ? (
               <div
+                ref={menuRef}
                 className="absolute right-0 top-[calc(100%+4px)] z-[80] w-[176px] overflow-hidden rounded-xl border border-neutral-200 bg-white p-1 shadow-[0_14px_32px_rgba(15,23,42,0.16)] dark:border-neutral-700 dark:bg-neutral-900 dark:shadow-[0_18px_36px_rgba(0,0,0,0.42)]"
                 role="menu"
                 data-chat-queued-message-menu-content=""
+                onKeyDown={(event) => {
+                  if (event.key === 'Tab') {
+                    setOpenMenuId(null)
+                    return
+                  }
+                  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+                  event.preventDefault()
+                  const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+                  const index = items.indexOf(document.activeElement as HTMLButtonElement)
+                  const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+                    : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+                  items[next]?.focus()
+                }}
               >
                 <button
                   type="button"
@@ -145,7 +173,7 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
                   }}
                 >
                   <ListX className="size-4" />
-                  <span>Turn off queueing</span>
+                  <span>Clear queue</span>
                 </button>
               </div>
             ) : null}

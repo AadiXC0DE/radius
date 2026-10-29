@@ -39,6 +39,7 @@ class FakeWebContents extends EventTarget {
   readonly id: number
   url: string
   isDestroyed = false
+  readonly loadCalls: string[] = []
   pwaFindLaunchTarget?: (url: string) => Promise<PwaLaunchTarget>
 
   constructor(id: number, url: string) {
@@ -52,6 +53,7 @@ class FakeWebContents extends EventTarget {
   }
 
   loadURL(url: string): void {
+    this.loadCalls.push(url)
     this.url = url
   }
 
@@ -292,6 +294,51 @@ test('TabManager opens handle-backed popup events as tabs', () => {
     disposition: 'foreground-tab',
   })
 })
+
+// Authentication URLs must preserve the disposition Chromium chose from
+// target/window features and modifiers, without replaying a one-time login.
+for (const url of [
+  'https://app.slack.com/t/radiusbrowser/login/test-ticket',
+  'https://accounts.google.com/o/oauth2/v2/auth?client_id=test&redirect_uri=https%3A%2F%2Fapp.test',
+  'https://example.okta.com/oauth2/v1/authorize?client_id=test',
+  'https://example.test/login?scope=read',
+  'about:blank',
+]) {
+  for (const disposition of ['foreground-tab', 'background-tab', 'new-window', 'popup']) {
+    test(`TabManager preserves ${disposition} for ${url}`, () => {
+      const { created, pagePopupRequests } = installFakeWebContentsNamespace()
+      const manager = new TabManager({ defaultUrl: 'about:blank' })
+      const source = manager.open('https://source.example/')
+      const nativeTarget = window.webContents.create({ url }) as FakeWebContents
+      const windowFeatures = { isPopup: disposition === 'popup', width: 520, height: 620 }
+      const opened: Array<{ webContents: unknown; disposition: string }> = []
+      manager.setPopupOpenHandler((event) => { opened.push(event) })
+      source.dispatchEvent(Object.assign(new Event('new-window'), {
+        url, disposition, targetWebContentsId: nativeTarget.id, windowFeatures,
+      }))
+
+      assert.equal(created.length, 2, 'keep the original native target')
+      assert.deepEqual(nativeTarget.loadCalls, [], 'never replay the navigation')
+      if (disposition === 'popup' || disposition === 'new-window') {
+        assert.equal(manager.size(), 1)
+        assert.equal(opened.length, 0)
+        assert.deepEqual(pagePopupRequests, [{
+          presentation: disposition === 'popup' ? 'page-popup' : 'browser-window',
+          webContentsId: nativeTarget.id,
+          sourceTabId: source.id,
+          url,
+          windowFeatures,
+        }])
+      } else {
+        assert.deepEqual(pagePopupRequests, [])
+        assert.equal(manager.list()[1], nativeTarget)
+        assert.equal(opened.length, 1)
+        assert.equal(opened[0].webContents, nativeTarget)
+        assert.equal(opened[0].disposition, disposition)
+      }
+    })
+  }
+}
 
 test('TabManager publishes committed native order for an omnibox-created tab before its popup callback', () => {
   const { created } = installFakeWebContentsNamespace()
