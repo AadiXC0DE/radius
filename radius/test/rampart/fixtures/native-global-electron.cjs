@@ -4,6 +4,7 @@ const { app, BrowserWindow, webContents, dialog, desktopCapturer } = require('el
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
 const { createServer } = require('node:http')
+const { performance } = require('node:perf_hooks')
 const { readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 assert.match(execFileSync('/usr/sbin/sysctl', ['-n', 'hw.model'], { encoding: 'utf8' }), /^VirtualMac/)
@@ -223,7 +224,27 @@ app.whenReady().then(async () => {
   assert.equal(await screenImage(first.window, 'child-crash-protected', true), 0)
   report.cases.push('partial activation failure retains the surviving page model reader and releases its cover safely')
   active.setTextPaintGateEnabled = setEnabled
+
+  // A hung shell still owns a WebContents, but cannot acknowledge cache IPC.
+  // Turning preview off must release responsive tabs before that shell wakes.
+  const shell = second.window.webContents
+  const shellStalled = new Promise(resolve => {
+    const listener = event => {
+      if (event.message === 'rampart-shell-stall') { shell.removeListener('console-message', listener); resolve() }
+    }
+    shell.on('console-message', listener)
+  })
+  const shellScript = shell.executeJavaScript('console.log("rampart-shell-stall"); { const end = performance.now() + 2500; while(performance.now() < end) {} }')
+  await shellStalled
+  const disablingStarted = performance.now()
   await toggleRampartPreview()
+  report.stalledShellDisableMs = performance.now() - disablingStarted
+  assert(report.stalledShellDisableMs < 1000, 'disabling must not wait for a stalled shell acknowledgement')
+  assert.equal(active.getLastWebPreferences().textPaintGate, false)
+  await until(async () => red(await active.capturePage()) > 100, 'responsive page restores text while another shell is stalled', 1000)
+  await shellScript
+  assert.equal(active.getLastWebPreferences().textPaintGate, false, 'late shell work cannot restore a superseded policy')
+  report.cases.push('stalled shell cannot block global disable or responsive text recovery')
   report.passed = true
 }).catch(error => { report.error = String(error.stack || error) }).finally(() => {
   for (const window of windows) if (!window.isDestroyed()) window.destroy()

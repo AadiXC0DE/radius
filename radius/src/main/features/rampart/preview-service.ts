@@ -149,16 +149,25 @@ const globalPreview = new GlobalRampartPreview({
   contents: id => webContentsModule.fromId(id) ?? undefined,
   enable: contents => nativeGate.enable(contents),
   disable: contents => nativeGate.disable(contents),
-  async publish(policy) {
+  async publish(policy, waitForAcknowledgements) {
     updateRampartPreviewPolicy(policy)
     await Promise.all([...policyRenderers].map(id => {
+      // Superseding a policy also releases its waiters. The global generation
+      // check prevents an abandoned activation from installing afterward.
+      rendererPolicies.get(id)?.resolve()
       const contents = webContentsModule.fromId(id)
       if (!contents || contents.isDestroyed()) { policyRenderers.delete(id); return }
+      if (!waitForAcknowledgements) {
+        // The native policy is already off. An unreachable shell must not
+        // prevent responsive windows from disabling; reconnect reads state.
+        try { contents.send(RAMPART_PREVIEW_POLICY_CHANGED, policy) } catch { /* Renderer unavailable. */ }
+        return
+      }
       return new Promise<void>((resolve, reject) => {
         const onDestroyed = () => { policyRenderers.delete(id); finish() }
         const timer = setTimeout(() => {
           cleanup()
-          reject(Error('A browser window did not clear its cached previews. Preview activation remains pending.'))
+          reject(Error('A browser window did not clear its cached previews. Preview was not enabled.'))
         }, 5000)
         const cleanup = () => { clearTimeout(timer); contents.removeListener('destroyed', onDestroyed); rendererPolicies.delete(id) }
         const finish = () => { cleanup(); resolve() }
