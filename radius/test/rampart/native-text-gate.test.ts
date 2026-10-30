@@ -71,6 +71,21 @@ test('native IDs and exact document tokens survive classification; no polling wh
   assert(!JSON.stringify(f.service.metrics(f.contents)).includes('Owned text'))
 })
 
+test('surviving frames keep their model consumer after a partial enable failure', async context => {
+  const f = fixture(async () => [{ spans: [] }])
+  context.after(() => f.service.stop())
+  f.contents.setTextPaintGateEnabled = async enabled => {
+    await f.frame.setTextPaintGateEnabled(enabled)
+    if (enabled) throw Error('A child renderer disconnected')
+  }
+  await assert.rejects(f.service.enable(f.contents), /could not acknowledge every frame/)
+  f.frame.push(batch('Surviving public text'))
+  await flushWork()
+  assert.deepEqual(f.frame.replies, [{ token: 'document-1', results: [{ id: '9007199254740993', spans: [] }] }])
+  assert.equal(f.frame.enabled, true)
+  assert.equal(f.service.metrics(f.contents)?.requests, 1)
+})
+
 test('navigation discards in-flight verdicts and restarts the frame reader', async context => {
   const pending = deferred<{ spans: never[] }[]>()
   let calls = 0

@@ -198,6 +198,32 @@ app.whenReady().then(async () => {
   for (const contents of [...all, resumed, newContents, ...restored.tabs]) assert.equal(contents.getLastWebPreferences().textPaintGate, false)
   await until(async () => red(await restored.tabs[0].capturePage()) > 100, 'global disable restores text')
   report.cases.push('global disable')
+
+  show(first.window, [active])
+  await active.loadURL(`${url}?child-crash`)
+  const child = active.mainFrame.frames[0]
+  assert.notEqual(child.osProcessId, active.getOSProcessId(), 'crash fixture must have a separate child renderer')
+  const setEnabled = active.setTextPaintGateEnabled
+  let partialFailure = false
+  active.setTextPaintGateEnabled = async function (enabled) {
+    try { return await setEnabled.call(this, enabled) }
+    catch (error) { partialFailure = true; throw error }
+  }
+  child.setTextPaintGateEnabled = async () => {
+    process.kill(child.osProcessId, 'SIGKILL')
+    await delay(100)
+    return false
+  }
+  await toggleRampartPreview()
+  await until(() => partialFailure, 'all-frame activation reports the child crash')
+  await until(() => !active.textPaintGatePresentationBlocked, 'surviving page releases the presentation cover')
+  await until(() => protectedPixels(active), 'surviving page model reader restores public text and conceals private text')
+  assert.equal(active.mainFrame.frames.length, 1, 'crashed iframe stays in the document')
+  assert.equal(active.getLastWebPreferences().textPaintGate, true)
+  assert.equal(await screenImage(first.window, 'child-crash-protected', true), 0)
+  report.cases.push('partial activation failure retains the surviving page model reader and releases its cover safely')
+  active.setTextPaintGateEnabled = setEnabled
+  await toggleRampartPreview()
   report.passed = true
 }).catch(error => { report.error = String(error.stack || error) }).finally(() => {
   for (const window of windows) if (!window.isDestroyed()) window.destroy()
