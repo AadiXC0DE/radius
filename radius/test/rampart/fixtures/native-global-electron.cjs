@@ -22,15 +22,18 @@ function red(image) {
   for (let i = 0; i < bytes.length; i += 4) if (bytes[i + 2] > 130 && bytes[i + 1] < 75 && bytes[i] < 90) count++
   return count
 }
-async function protectedPixels(contents) {
-  let image
-  try { image = await contents.capturePage() }
+async function pageImage(contents) {
+  try { return await contents.capturePage() }
   catch (error) {
-    // A discarded renderer has no Viz surface until its first restored frame.
+    // A dormant renderer has no Viz surface until its first restored frame.
     // Treat that explicit capture result as pending, never as a passing sample.
-    if (String(error).includes('UnknownVizError')) return false
+    if (String(error).includes('UnknownVizError')) return null
     throw error
   }
+}
+async function protectedPixels(contents) {
+  const image = await pageImage(contents)
+  if (!image) return false
   const bytes = image.toBitmap(); let green = 0
   for (let i = 0; i < bytes.length; i += 4) if (bytes[i + 1] > 100 && bytes[i + 2] < 85 && bytes[i] < 100) green++
   return !image.isEmpty() && red(image) === 0 && green > 100
@@ -98,6 +101,11 @@ app.whenReady().then(async () => {
   const dormantContents = webContents.fromId(dormant.webContentsHandleId)
   await until(() => !dormantContents.isLoading() && dormantContents.getURL() === url, 'discard fixture loaded')
   assert.equal(first.window.discardBrowserTab(dormant.id)?.discarded, true)
+  const lazyIds = first.window.createBrowserTabs({ count: 2, url, active: false,
+    lazyBrowserTabs: true, resultMode: 'ids', emitCreatedEvents: false })
+  const lazyContents = lazyIds.map(id => webContents.fromId(id))
+  for (const contents of lazyContents) assert.equal(contents.getLastWebPreferences(), null,
+    'A restored tab wrapper exists before native preferences are initialized')
   second.window.hide(); show(first.window, [first.tabs[0]])
   assert(await screenImage(first.window, 'before-enabled') > 100, 'screen capture must see private text before protection')
   const beforeRequests = requests
@@ -148,6 +156,10 @@ app.whenReady().then(async () => {
   }
   assert.equal(requests, beforeRequests, 'enabling preview must not reload pages')
   assert.equal(first.window.getBrowserTab(dormant.id).discarded, true, 'enabling preview must not wake discarded tabs')
+  for (const contents of lazyContents) {
+    assert.equal(contents.getLastWebPreferences(), null, 'enabling must not create partial preferences')
+    assert.equal(first.window.getBrowserTab(contents.id).materialized, false, 'enabling must not materialize lazy tabs')
+  }
   for (const contents of all) {
     const owner = first.tabs.includes(contents) ? first.window : second.window
     show(owner, [contents])
@@ -156,6 +168,11 @@ app.whenReady().then(async () => {
     assert.deepEqual(await contents.executeJavaScript('[window.sentinel, document.querySelector("#form").value]'), [42, 'kept draft'])
   }
   report.cases.push('existing tabs across windows; no reload; preserved form state; sleeping tab activation')
+  show(first.window, [lazyContents[0]])
+  await until(() => protectedPixels(lazyContents[0]), 'wrapped lazy tab loads under the enabled policy with the real model')
+  assert.equal(lazyContents[0].getLastWebPreferences().textPaintGate, true)
+  assert.equal(await screenImage(first.window, 'lazy-protected', true), 0)
+  report.cases.push('wrapped lazy tabs stay dormant on enable and materialize with classified private spans')
   second.window.hide()
   let unsafeFrames = 0, frames = 0
   for (const contents of first.tabs) contents.beginFrameSubscription(false, image => {
@@ -196,7 +213,15 @@ app.whenReady().then(async () => {
   await until(() => protectedPixels(restored.tabs[0]), 'restored tab protected')
   report.cases.push('restored window inherits policy')
   await toggleRampartPreview()
-  for (const contents of [...all, resumed, newContents, ...restored.tabs]) assert.equal(contents.getLastWebPreferences().textPaintGate, false)
+  for (const contents of [...all, resumed, newContents, lazyContents[0], ...restored.tabs]) assert.equal(contents.getLastWebPreferences().textPaintGate, false)
+  assert.equal(lazyContents[1].getLastWebPreferences(), null, 'global disable also preserves lazy initialization')
+  assert.equal(first.window.getBrowserTab(lazyContents[1].id).materialized, false)
+  show(first.window, [lazyContents[1]])
+  await until(async () => {
+    const image = await pageImage(lazyContents[1])
+    return image && red(image) > 100
+  }, 'lazy tab loads with the latest disabled policy')
+  assert.equal(lazyContents[1].getLastWebPreferences().textPaintGate, false)
   await until(async () => red(await restored.tabs[0].capturePage()) > 100, 'global disable restores text')
   report.cases.push('global disable')
 
