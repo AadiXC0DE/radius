@@ -2120,6 +2120,10 @@ declare global {
     webContents?: ElectronWebContentsNamespace
     __browserShellExtensionActionIconUrls?: Map<string, string>
     browserShell: {
+      rampartPreview?: {
+        getState(): { enabled: boolean; generation: number }
+        onChanged(callback: (state: { enabled: boolean; generation: number }) => void): () => void
+      }
       sentryDiagnostics: import('@shared/observability/sentry-diagnostics').SentryDiagnosticBridge
       updateChooserDialog: (promptId: string, request: import('@shared/choosers/contracts').BrowserShellChooserDialogRequest) => Promise<boolean>
       automation: {

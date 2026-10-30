@@ -23,6 +23,7 @@ import {
   type TabSwitcherUpdateRequest,
 } from '@shared/tabs/tab-switcher'
 import { createNativeTabSwitcherBridge } from '@main/features/tabs/native-tab-switcher-bridge'
+import { rampartPreviewPolicy, onRampartPreviewPolicyChanged } from '../rampart/preview-policy-state'
 import {
   findHostBrowserShellWindow,
   isBrowserShellWindow,
@@ -173,6 +174,14 @@ export function cleanupTabSwitcherSessionsForWindow(windowId: number): void {
 }
 
 export function registerTabSwitcherHandlers(): void {
+  onRampartPreviewPolicyChanged(() => {
+    if (!rampartPreviewPolicy().enabled) return
+    if (isCtrlSwitcherSessionActive) {
+      finishCtrlSwitcherSessionFromMain({ kind: 'cancel' }, getCtrlSwitcherOwnerWindow())
+    }
+    for (const sessionId of activeSessions.keys()) switcherBridge.endSession(sessionId)
+    activeSessions.clear()
+  })
   ipcMain.handle(
     TAB_SWITCHER_START_CHANNEL,
     (event, request: TabSwitcherStartRequest): boolean => {
@@ -187,7 +196,9 @@ export function registerTabSwitcherHandlers(): void {
       const bounds = getWindowContentBounds(window)
       const ok = switcherBridge.startSession(request.sessionId, handle, {
         bounds,
-        tabs: request.tabs,
+        tabs: rampartPreviewPolicy().enabled
+          ? request.tabs.map(tab => ({ ...tab, preview: undefined, thumbnail: undefined, previewLayout: undefined }))
+          : request.tabs,
         selectedIndex: request.selectedIndex,
       })
       if (ok) {
@@ -215,7 +226,9 @@ export function registerTabSwitcherHandlers(): void {
       const bounds = getWindowContentBounds(window)
       const ok = switcherBridge.updateSession(request.sessionId, {
         bounds,
-        tabs: request.tabs,
+        tabs: rampartPreviewPolicy().enabled
+          ? request.tabs.map(tab => ({ ...tab, preview: undefined, thumbnail: undefined, previewLayout: undefined }))
+          : request.tabs,
         selectedIndex: request.selectedIndex,
       })
       return ok

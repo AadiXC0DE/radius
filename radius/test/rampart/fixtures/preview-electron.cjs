@@ -117,7 +117,9 @@ async function run() {
   }
   const redPixels = image => {
     const bytes = image.toBitmap(); let count = 0
-    for (let index = 0; index < bytes.length; index += 4) if (bytes[index + 2] > 130 && bytes[index + 1] < 80 && bytes[index] < 120) count++
+    // The private probe is #d00038: blue exceeds green, including antialiasing
+    // against white. Amber scan-state underlines are not private glyph pixels.
+    for (let index = 0; index < bytes.length; index += 4) if (bytes[index + 2] > 130 && bytes[index + 1] < 80 && bytes[index] < 120 && bytes[index] > bytes[index + 1]) count++
     return count
   }
   const baseline = await layout()

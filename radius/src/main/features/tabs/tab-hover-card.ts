@@ -1,3 +1,4 @@
+import { rampartPreviewPolicy, onRampartPreviewPolicyChanged } from '../rampart/preview-policy-state'
 // Browser-shell main-process glue for the native tab hover card.
 //
 // Wires the show / hide / update IPC channels to the integrated Swift shell for
@@ -55,6 +56,11 @@ export function registerTabHoverCardHandlers(): void {
   const legacyBridge = getNativeTabHoverCardBridge()
   const nativeShellBridge = getNativeBrowserShellBridge()
   const activePresenters = new Map<string, TabHoverCardPresenter>()
+  onRampartPreviewPolicyChanged(() => {
+    if (rampartPreviewPolicy().enabled) {
+      for (const [id, presenter] of activePresenters) releasePresenter(id, presenter, true)
+    }
+  })
 
   const hidePresenter = (promptId: string, presenter: TabHoverCardPresenter): boolean => {
     try {
@@ -167,9 +173,9 @@ export function registerTabHoverCardHandlers(): void {
           typeof request?.faviconDataUri === 'string'
             ? request.faviconDataUri.slice(0, 1_500_000)
             : null,
-        items: normalizeTabHoverCardPreviewItemsForMain(request?.items),
-        previewDataUri: normalizeTabHoverPreviewDataUri(request?.previewDataUri),
-        ...(request?.previewPanes !== undefined ? { previewPanes: normalizeTabHoverPreviewPanes(request.previewPanes) } : {}),
+        items: normalizeTabHoverCardPreviewItemsForMain(rampartPreviewPolicy().enabled ? [] : request?.items),
+        previewDataUri: rampartPreviewPolicy().enabled ? null : normalizeTabHoverPreviewDataUri(request?.previewDataUri),
+        ...(request?.previewPanes !== undefined ? { previewPanes: normalizeTabHoverPreviewPanes(rampartPreviewPolicy().enabled ? [] : request.previewPanes) } : {}),
         pinned: request?.pinned === true,
         showBookmarkAction: request?.showBookmarkAction !== false,
         bookmarkFilled: request?.bookmarkFilled === true,
@@ -252,12 +258,12 @@ export function registerTabHoverCardHandlers(): void {
             typeof request?.faviconDataUri === 'string'
               ? request.faviconDataUri.slice(0, 1_500_000)
               : null,
-          items: normalizeTabHoverCardPreviewItemsForMain(request?.items),
+          items: normalizeTabHoverCardPreviewItemsForMain(rampartPreviewPolicy().enabled ? [] : request?.items),
           ...(request?.previewDataUri !== undefined
-            ? { previewDataUri: normalizeTabHoverPreviewDataUri(request.previewDataUri) }
+            ? { previewDataUri: rampartPreviewPolicy().enabled ? null : normalizeTabHoverPreviewDataUri(request.previewDataUri) }
             : {}),
           ...(request?.previewPanes !== undefined
-            ? { previewPanes: normalizeTabHoverPreviewPanes(request.previewPanes) } : {}),
+            ? { previewPanes: normalizeTabHoverPreviewPanes(rampartPreviewPolicy().enabled ? [] : request.previewPanes) } : {}),
           ...(typeof request?.pinned === 'boolean'
             ? { pinned: request.pinned }
             : {}),
