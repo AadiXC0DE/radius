@@ -483,20 +483,26 @@ export class AgentBrowserSession {
   }
 
   async releaseAgentControlledTabsAtTurnEnd(context?: RadiusAgentHostBrowserHarnessContext): Promise<number> {
-    const pages = this.listPages().filter((page) => (
-      page.rendererManaged
-    ))
-    for (const page of pages) {
-      if (page.kind === 'borrowed') {
-        await this.releasePage(page, { closeOwned: false }, context)
-        continue
+    const live = this.listPages()
+    const pages = live.filter((page) => page.rendererManaged)
+    try {
+      for (const page of pages) {
+        if (page.kind === 'borrowed') {
+          await this.releasePage(page, { closeOwned: false }, context)
+          continue
+        }
+        try {
+          await this.deps.releaseRendererPage(page, { closeOwned: false }, context)
+        } finally {
+          await page.releaseBackgroundControl()
+        }
+        page.rendererManaged = false
       }
-      try {
-        await this.deps.releaseRendererPage(page, { closeOwned: false }, context)
-      } finally {
-        await page.releaseBackgroundControl()
-      }
-      page.rendererManaged = false
+    } finally {
+      // Context-seeded borrowed pages and owned pages retained from an earlier
+      // turn hold a rendering handle without renderer-owned tab UI. The next
+      // turn's resolve reacquires it.
+      for (const page of live) await page.releaseBackgroundControl()
     }
     return pages.length
   }

@@ -431,6 +431,44 @@ test('turn-end release clears borrowed and owned tab indicators without closing 
   assert.equal(owned.rendererManaged, false)
 })
 
+test('turn-end release restores rendering for a context-seeded borrowed page', async () => {
+  const harness = makeHarness()
+  const host = new FakeWebContents(7, 'https://example.com/')
+  harness.addTracked(host)
+  harness.mapBrowserTab(7, host)
+  const context = makeHarnessContext({
+    currentBrowserTab: { tabId: '7', browserTabId: '7', title: 'Example', url: 'https://example.com/' },
+  })
+
+  const { page } = await harness.session.ensureActivePageWithInfo(context)
+  assert.equal(page.rendererManaged, false)
+  assert.equal(page.hasBackgroundControl(), true)
+  assert.equal(host.backgroundThrottling, false)
+
+  assert.equal(await harness.session.releaseAgentControlledTabsAtTurnEnd(context), 0)
+  assert.equal(page.hasBackgroundControl(), false)
+  assert.equal(host.backgroundThrottling, true)
+  assert.equal(harness.session.activePage, page)
+
+  await harness.session.ensureActivePageWithInfo(context)
+  assert.equal(page.hasBackgroundControl(), true)
+})
+
+test('turn-end release restores rendering for an owned page retained from an earlier turn', async () => {
+  const harness = makeHarness()
+  const context = makeHarnessContext({})
+  const owned = await harness.session.createPage({}, context)
+  await harness.session.releaseAgentControlledTabsAtTurnEnd(context)
+  assert.equal(owned.rendererManaged, false)
+
+  await harness.session.ensureActivePageWithInfo(context)
+  assert.equal(owned.hasBackgroundControl(), true)
+
+  assert.equal(await harness.session.releaseAgentControlledTabsAtTurnEnd(context), 0)
+  assert.equal(owned.hasBackgroundControl(), false)
+  assert.equal(harness.tracked.get(owned.wc.id)?.backgroundThrottling, true)
+})
+
 test('turn-end renderer release failure still restores background rendering policy', async () => {
   const harness = makeHarness()
   const owned = await harness.session.createPage({}, makeHarnessContext({}))
