@@ -111,6 +111,60 @@ test('Sentry debug file uploader UUID-validates the packaged Framework before up
   }
 })
 
+test('Sentry debug file uploader waits long enough for Sentry to process fresh symbols', () => {
+  const fixture = createNativeDebugFixture({ matchingUuid: true })
+  const result = runUploader([
+    fixture.appOutDir,
+    '--arch', 'arm64',
+    '--debug-files-dir', fixture.debugFilesDir,
+  ], fixture.env)
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(readFileSync(fixture.sentryLog, 'utf8'), /debug-files upload .*--wait-for 600 /)
+})
+
+test('Sentry debug file uploader retries an upload whose symbols are still processing', () => {
+  const fixture = createNativeDebugFixture({ matchingUuid: true, uploadFailures: 2 })
+  const result = runUploader([
+    fixture.appOutDir,
+    '--arch', 'arm64',
+    '--debug-files-dir', fixture.debugFilesDir,
+  ], { ...fixture.env, RADIUS_SENTRY_UPLOAD_RETRY_DELAY_MS: '0' })
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stderr, /exit code 1 \(attempt 1\/3\); retrying/)
+  assert.match(result.stderr, /exit code 1 \(attempt 2\/3\); retrying/)
+  assert.equal(uploadCalls(fixture).length, 3)
+})
+
+test('Sentry debug file uploader fails after exhausting upload attempts', () => {
+  const fixture = createNativeDebugFixture({ matchingUuid: true, uploadFailures: 5 })
+  const result = runUploader([
+    fixture.appOutDir,
+    '--arch', 'arm64',
+    '--debug-files-dir', fixture.debugFilesDir,
+    '--upload-attempts', '2',
+  ], { ...fixture.env, RADIUS_SENTRY_UPLOAD_RETRY_DELAY_MS: '0' })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /upload failed with exit code 1 after 2 attempt\(s\)/)
+  assert.equal(uploadCalls(fixture).length, 2)
+})
+
+test('Sentry debug file uploader rejects an invalid upload attempt count', () => {
+  const fixture = createNativeDebugFixture({ matchingUuid: true })
+  const result = runUploader([
+    fixture.appOutDir,
+    '--arch', 'arm64',
+    '--debug-files-dir', fixture.debugFilesDir,
+    '--upload-attempts', '0',
+  ], fixture.env)
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /--upload-attempts must be a positive integer/)
+  assert.equal(existsSync(fixture.sentryLog), false)
+})
+
 test('Sentry debug file uploader rejects custom trust before checking or uploading symbols', () => {
   const fixture = createNativeDebugFixture({ matchingUuid: true })
   const result = runUploader([
@@ -181,7 +235,7 @@ function createFixture() {
   return { appOutDir, appPath, root }
 }
 
-function createNativeDebugFixture({ matchingUuid, sentryHasDebug = true }) {
+function createNativeDebugFixture({ matchingUuid, sentryHasDebug = true, uploadFailures = 0 }) {
   const fixture = createFixture()
   const frameworkBinary = path.join(fixture.appPath, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework')
   const debugFilesDir = path.join(fixture.root, 'electron-debug-files')
@@ -209,6 +263,13 @@ printf "%s\\t%s\\t%s\\t%s\\n" "$2" "$SSL_CERT_FILE" "$SSL_CERT_DIR" "$SENTRY_PRO
 if [ "$2" = "check" ]; then
   printf "Debug Info File Check\\n  Contained debug information:\\n    > ${debugInformation}\\n  Usable: yes\\n"
 fi
+if [ "$2" = "upload" ]; then
+  failures="$(grep -c "debug-files upload" "$SENTRY_CLI_LOG")"
+  if [ "$failures" -le ${uploadFailures} ]; then
+    echo "Error: some symbols did not process correctly" >&2
+    exit 1
+  fi
+fi
 `)
 
   return {
@@ -226,6 +287,10 @@ fi
       SENTRY_TRUST_LOG: sentryTrustLog,
     },
   }
+}
+
+function uploadCalls(fixture) {
+  return readFileSync(fixture.sentryLog, 'utf8').split('\n').filter((line) => line.startsWith('debug-files upload'))
 }
 
 function createExecutable(root, name, contents) {
