@@ -1,3 +1,4 @@
+import { createRampartPreviewBridge } from './rampart-preview'
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { CHAT_VISUALIZATION_LOAD, CHAT_VISUALIZATION_SAVE_STATE, CHAT_VISUALIZATION_PREPARE_FRAME, CHAT_VISUALIZATION_RELEASE_FRAME, type ChatVisualizationApi } from '@shared/chat/visualization-contracts'
 import {
@@ -1528,6 +1529,7 @@ const captureProductAnalyticsEvent: ProductAnalyticsCapture = (
 }
 
 export const browserShell = {
+  rampartPreview: createRampartPreviewBridge(),
   visualizations: {
     load: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_LOAD, request),
     saveState: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_SAVE_STATE, request),

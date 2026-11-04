@@ -105,12 +105,18 @@ export class NativeTextPaintGateService {
       // inherit withholding before their first paint. Existing frames ACK it.
       await session.contents.setTextPaintGateEnabled(true)
       if (!this.current(session)) return
-      for (const frame of contents.mainFrame.framesInSubtree) this.attach(session, frame)
       if (session.metrics.state === 'starting') session.metrics.state = 'active'
     } catch {
       // Do not turn the gate off after a partial/failed enable operation.
       session.metrics.state = 'unavailable'; session.metrics.failures++
       throw Error('The native text gate could not acknowledge every frame. Text remains withheld where enabled.')
+    } finally {
+      // A child renderer can disappear while the all-frame ACK is pending.
+      // The browser reconciles its cover; surviving frames still need readers
+      // to classify their text even when the initial ACK rejected.
+      if (this.current(session)) {
+        for (const frame of contents.mainFrame.framesInSubtree) this.attach(session, frame)
+      }
     }
   }
 

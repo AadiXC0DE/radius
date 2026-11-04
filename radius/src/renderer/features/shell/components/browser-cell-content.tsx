@@ -1,3 +1,4 @@
+import { tabPreviewPolicy, subscribeTabPreviewPolicy } from '@renderer/features/tabs/lib/tab-preview-policy'
 import * as React from 'react'
 
 import ContentViewport from '@renderer/features/contentview/components/content-viewport'
@@ -209,9 +210,10 @@ function ContentViewportPane({
     webContentsId: webContents.id,
     webContentsUrl: webContents.url,
   }
+  const previewPolicy = React.useSyncExternalStore(subscribeTabPreviewPolicy, tabPreviewPolicy)
   const previewSrc = React.useMemo(
-    () => getCachedPreviewForWebContents(webContents.id, webContents.url || cellUrl),
-    [cellUrl, webContents.id, webContents.url],
+    () => previewPolicy.enabled ? null : getCachedPreviewForWebContents(webContents.id, webContents.url || cellUrl),
+    [cellUrl, webContents.id, webContents.url, previewPolicy],
   )
 
   const clearPendingPreviewHide = React.useCallback(() => {

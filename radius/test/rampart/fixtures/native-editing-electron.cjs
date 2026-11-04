@@ -148,7 +148,8 @@ app.whenReady().then(async () => {
   // A stale reply may populate the cache but cannot paint that revision while
   // a newer revision is pending. The replacement includes new private text.
   await contents.executeJavaScript('document.activeElement.blur();getSelection().removeAllRanges()')
-  const stableDraftImage = await capture('#draft'), stableDraft = stableDraftImage.toBitmap()
+  const stableDraftRect = await rect('#draft')
+  const stableDraftImage = await contents.capturePage(stableDraftRect), stableDraft = stableDraftImage.toBitmap()
   writeFileSync(join(dir, 'editing-rapid-before.png'), stableDraftImage.toPNG())
   blocked = true
   await append(' more public text')
@@ -157,20 +158,30 @@ app.whenReady().then(async () => {
   await delay(60)
   held.shift()()
   await until(() => held.length === 1, 'Newer rapid edit held after old reply')
-  const rapidPendingImage = await capture('#draft'), rapidPending = rapidPendingImage.toBitmap()
+  const rapidPendingImage = await capture('#draft')
   writeFileSync(join(dir, 'editing-rapid-pending.png'), rapidPendingImage.toPNG())
+  // Appending text can wrap into an extra (still withheld) line. Layout remains
+  // live, so compare the same pixels rather than buffers of different heights.
+  const retainedArea = await contents.capturePage(stableDraftRect)
   report.cases.rapidPending = { beforeSize: stableDraftImage.getSize(), pendingSize: rapidPendingImage.getSize(),
-    changedBytes: rapidPending.reduce((count, byte, index) => count + (byte !== stableDraft[index] ? 1 : 0), 0), ...pixels(rapidPendingImage) }
-  assert(rapidPending.equals(stableDraft), 'Stale reply cannot replace the previous safe drawing')
+    changedBytes: retainedArea.toBitmap().reduce((count, byte, index) => count + (byte !== stableDraft[index] ? 1 : 0), 0), ...pixels(rapidPendingImage) }
+  assert(retainedArea.toBitmap().equals(stableDraft), 'Stale reply cannot replace the previous safe drawing')
+  assert.deepEqual(pixels(rapidPendingImage), pixels(stableDraftImage), 'Newly laid-out space contains no unapproved text')
   await finishHeld(); await settled(); await delay(150)
   report.cases.rapidEdits = await shot('editing-rapid-edits')
   assert.equal(report.cases.rapidEdits.red, 0)
-  const newPrivateRect = await contents.executeJavaScript(`(() => {
+  const newPrivateRects = await contents.executeJavaScript(`(() => {
     const node=document.querySelector('#tail').firstChild, value='newly-private@example.org';
     const range=document.createRange();range.setStart(node,node.data.indexOf(value));range.setEnd(node,node.data.indexOf(value)+value.length);
-    const r=range.getBoundingClientRect();return {x:Math.ceil(r.x),y:Math.ceil(r.y),width:Math.floor(r.width),height:Math.floor(r.height)};
+    return Array.from(range.getClientRects(),r=>({x:Math.ceil(r.x),y:Math.ceil(r.y),width:Math.floor(r.width),height:Math.floor(r.height)}));
   })()`)
-  report.cases.newPrivateText = pixels(await contents.capturePage(newPrivateRect))
+  assert(newPrivateRects.length > 0)
+  // A wrapped range's bounding box also contains approved public neighbors on
+  // the preceding line. Inspect each glyph fragment instead of that union.
+  const newPrivateSamples = await Promise.all(newPrivateRects.map(async area => pixels(await contents.capturePage(area))))
+  report.cases.newPrivateText = newPrivateSamples.reduce((total, sample) => ({
+    red: total.red + sample.red, green: total.green + sample.green, ink: total.ink + sample.ink,
+  }), { red: 0, green: 0, ink: 0 })
   assert.equal(report.cases.newPrivateText.green, 0, 'New private text cannot inherit the old public approval')
   assert(report.cases.newPrivateText.ink > 40)
 

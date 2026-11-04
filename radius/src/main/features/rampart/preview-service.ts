@@ -1,4 +1,7 @@
-import { app, dialog, type WebContents, type WebFrameMain } from 'electron'
+import { app, dialog, ipcMain, webContents as webContentsModule, type WebContents, type WebFrameMain } from 'electron'
+import { GlobalRampartPreview } from './global-preview'
+import { updateRampartPreviewPolicy } from './preview-policy-state'
+import { RAMPART_PREVIEW_POLICY_GET, RAMPART_PREVIEW_POLICY_CHANGED, RAMPART_PREVIEW_POLICY_APPLIED } from '../../../shared/rampart-preview'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createRampartPreview } from './preview-page'
@@ -128,19 +131,81 @@ app.once('will-quit', () => {
   previewService.stop()
   void nativeGate.stop().catch(() => {})
 })
-export async function toggleRampartPreview(contents: WebContents): Promise<void> {
-  try {
-    if (process.env.RADIUS_RAMPART_NATIVE_TEXT_GATE === '1') {
-      if (nativeGate.metrics(contents)) await nativeGate.disable(contents)
-      else {
-        if (contents.isDestroyed() || !/^https?:\/\//i.test(contents.getURL())) {
-          throw Error('Open a website tab to use the native Rampart experiment.')
-        }
-        await nativeGate.enable(contents)
+type GlobalGateModule = typeof webContentsModule & {
+  setBrowserTextPaintGateEnabled?: (enabled: boolean) => number[]
+}
+type BrowserContents = WebContents & {
+  isBrowserTab?: () => boolean
+  getLastWebPreferences?: () => { textPaintGate?: boolean } | null
+}
+const rendererPolicies = new Map<number, { generation: number; resolve: () => void; reject: (error: Error) => void }>()
+const policyRenderers = new Set<number>()
+const globalPreview = new GlobalRampartPreview({
+  installPolicy(enabled) {
+    const install = (webContentsModule as GlobalGateModule).setBrowserTextPaintGateEnabled
+    if (!install) throw Error('This Electron build needs the browser-wide text paint gate. Rebuild the fork before enabling preview.')
+    return install(enabled)
+  },
+  contents: id => webContentsModule.fromId(id) ?? undefined,
+  enable: contents => nativeGate.enable(contents),
+  disable: contents => nativeGate.disable(contents),
+  async publish(policy, waitForAcknowledgements) {
+    updateRampartPreviewPolicy(policy)
+    await Promise.all([...policyRenderers].map(id => {
+      // Superseding a policy also releases its waiters. The global generation
+      // check prevents an abandoned activation from installing afterward.
+      rendererPolicies.get(id)?.resolve()
+      const contents = webContentsModule.fromId(id)
+      if (!contents || contents.isDestroyed()) { policyRenderers.delete(id); return }
+      if (!waitForAcknowledgements) {
+        // The native policy is already off. An unreachable shell must not
+        // prevent responsive windows from disabling; reconnect reads state.
+        try { contents.send(RAMPART_PREVIEW_POLICY_CHANGED, policy) } catch { /* Renderer unavailable. */ }
+        return
       }
-    } else await previewService.toggle(contents)
+      return new Promise<void>((resolve, reject) => {
+        const onDestroyed = () => { policyRenderers.delete(id); finish() }
+        const timer = setTimeout(() => {
+          cleanup()
+          reject(Error('A browser window did not clear its cached previews. Preview was not enabled.'))
+        }, 5000)
+        const cleanup = () => { clearTimeout(timer); contents.removeListener('destroyed', onDestroyed); rendererPolicies.delete(id) }
+        const finish = () => { cleanup(); resolve() }
+        rendererPolicies.set(id, { generation: policy.generation, resolve: finish, reject })
+        contents.once('destroyed', onDestroyed)
+        contents.send(RAMPART_PREVIEW_POLICY_CHANGED, policy)
+      })
+    }))
+  },
+  onError: error => console.error('[rampart] A tab remains protected but its model consumer is unavailable:', error),
+})
+ipcMain.on(RAMPART_PREVIEW_POLICY_GET, event => {
+  policyRenderers.add(event.sender.id)
+  event.returnValue = globalPreview.state()
+})
+ipcMain.on(RAMPART_PREVIEW_POLICY_APPLIED, (event, generation) => {
+  const pending = rendererPolicies.get(event.sender.id)
+  if (pending && pending.generation === generation) pending.resolve()
+})
+function attachBrowserContents(contents: WebContents) {
+  if (contents.isDestroyed()) return
+  if ((contents as BrowserContents).isBrowserTab?.() || (contents as BrowserContents).getLastWebPreferences?.()?.textPaintGate) {
+    globalPreview.attach(contents)
   }
-  catch (error) {
+}
+app.on('web-contents-created', (_event, contents) => {
+  // A native holder finishes construction after creating its main-process wrapper.
+  queueMicrotask(() => attachBrowserContents(contents))
+  contents.on('did-finish-load', () => attachBrowserContents(contents))
+})
+export async function toggleRampartPreview(_contents?: WebContents): Promise<void> {
+  try {
+    if (!(webContentsModule as GlobalGateModule).setBrowserTextPaintGateEnabled) {
+      throw Error('Browser-wide Rampart preview requires the updated Electron fork.')
+    }
+    if (_contents) globalPreview.attach(_contents)
+    await globalPreview.toggle()
+  } catch (error) {
     await dialog.showMessageBox({ type: 'info', title: 'Rampart redaction preview',
       message: error instanceof Error ? error.message : 'Preview unavailable.' })
   }

@@ -1,3 +1,4 @@
+import { canUseTabPreview, tabPreviewPolicy, subscribeTabPreviewPolicy } from './tab-preview-policy'
 type CapturableElement = {
   capturePage: (rect?: { x: number; y: number; width: number; height: number }) =>
     Promise<Uint8Array | null>
@@ -9,6 +10,7 @@ const JPEG_QUALITY = 0.72
 
 const cache = new Map<number, string>()
 const inflight = new Map<number, Promise<string | null>>()
+subscribeTabPreviewPolicy(() => { cache.clear(); inflight.clear() })
 
 async function downscaleToDataUri(bytes: Uint8Array): Promise<string | null> {
   if (bytes.length === 0) return null
@@ -74,11 +76,11 @@ function blobToDataUri(blob: Blob): Promise<string | null> {
 }
 
 export function getCachedTabThumbnail(tabId: number): string | undefined {
-  return cache.get(tabId)
+  return canUseTabPreview() ? cache.get(tabId) : undefined
 }
 
 export function setCachedTabThumbnail(tabId: number, dataUri: string): void {
-  cache.set(tabId, dataUri)
+  if (canUseTabPreview()) cache.set(tabId, dataUri)
 }
 
 export function pruneTabThumbnails(activeTabIds: ReadonlySet<number>): void {
@@ -97,7 +99,8 @@ export async function captureActiveTabThumbnail(
   cv: CapturableElement | null | undefined,
   tabId: number,
 ): Promise<string | null> {
-  if (!cv || !tabId) return null
+  if (!cv || !tabId || !canUseTabPreview()) return null
+  const generation = tabPreviewPolicy().generation
 
   const existing = inflight.get(tabId)
   if (existing) return existing
@@ -107,16 +110,17 @@ export async function captureActiveTabThumbnail(
       const bytes = await cv.capturePage()
       if (!bytes || bytes.length === 0) return null
       const dataUri = await downscaleToDataUri(bytes)
+      if (!canUseTabPreview(generation)) return null
       if (dataUri) {
         cache.set(tabId, dataUri)
       }
       return dataUri
     } catch {
       return null
-    } finally {
-      inflight.delete(tabId)
     }
-  })()
+  })().finally(() => {
+    if (inflight.get(tabId) === task) inflight.delete(tabId)
+  })
 
   inflight.set(tabId, task)
   return task

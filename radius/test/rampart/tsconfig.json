@@ -5,6 +5,8 @@
     "moduleResolution": "Bundler",
     "allowImportingTsExtensions": true,
     "paths": {
+      "@renderer/*": ["../../src/renderer/*"],
+      "@shared/*": ["../../src/shared/*"],
       "@inspector/chat-core/composer-keybindings": ["../../../packages/chat-core/src/composerKeybindings.ts"]
     },
     "noEmit": true

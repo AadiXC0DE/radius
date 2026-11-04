@@ -1,3 +1,4 @@
+import { canUseTabPreview, tabPreviewPolicy, subscribeTabPreviewPolicy } from './tab-preview-policy'
 import { ensureFaviconDataUri, getCachedFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
@@ -61,6 +62,7 @@ const SYNTHETIC_PREVIEW_DATA_URI =
 
 const cache = new Map<string, TabPreviewSource>()
 const inflight = new Map<string, Promise<TabPreviewSource | null>>()
+subscribeTabPreviewPolicy(() => { cache.clear(); inflight.clear() })
 
 function tabPreviewIdentity(tab: Pick<TabPreviewTab, 'tabId' | 'url'>): TabPreviewIdentity {
   const tabId = Number(tab.tabId)
@@ -260,6 +262,7 @@ async function createSyntheticPreviewDataUri(
 export function getCachedTabPreviewSource(
   tab: number | (Pick<TabPreviewTab, 'tabId' | 'url'> & { webContentsId?: number }),
 ): TabPreviewSource | undefined {
+  if (!canUseTabPreview()) return undefined
   if (typeof tab === 'number') return cachedByTabId(tab)
   return cache.get(identityKey(tabPreviewIdentity(tab)))
 }
@@ -291,8 +294,9 @@ export function pruneTabPreviewSources(activeTabIds: ReadonlySet<number>): void 
 export async function ensureSyntheticTabPreviewSource(tab: TabPreviewTab): Promise<TabPreviewSource> {
   const identity = tabPreviewIdentity(tab)
   const key = identityKey(identity)
+  const generation = tabPreviewPolicy().generation
   const existing = cache.get(key)
-  if (existing?.previewDataUri) return existing
+  if (existing?.previewDataUri && canUseTabPreview()) return existing
 
   const favicon = tab.favicons[0]
   const faviconDataUri = getCachedFaviconDataUri(favicon) ?? await ensureFaviconDataUri(favicon)
@@ -306,6 +310,7 @@ export async function ensureSyntheticTabPreviewSource(tab: TabPreviewTab): Promi
     thumbnailDataUri: existing?.thumbnailDataUri ?? faviconDataUri ?? undefined,
     thumbnailSource: existing?.thumbnailSource ?? (faviconDataUri ? 'favicon' : undefined),
   }
+  if (!canUseTabPreview(generation)) return { capturedAt: Date.now(), identity }
   cache.set(key, next)
   return next
 }
@@ -314,7 +319,7 @@ export function setLiveCapturedTabPreviewSource(
   tab: TabPreviewTab,
   previewDataUri: string | null | undefined,
 ): TabPreviewSource | null {
-  if (!previewDataUri) return null
+  if (!previewDataUri || !canUseTabPreview()) return null
   const identity = tabPreviewIdentity(tab)
   const key = identityKey(identity)
   const existing = cache.get(key)
@@ -337,7 +342,8 @@ export async function ensureTabPreviewSource(
   const identity = tabPreviewIdentity(tab)
   const key = identityKey(identity)
   const getPreview = wc?.getPreview
-  if (!getPreview || !tab.tabId) return null
+  if (!getPreview || !tab.tabId || !canUseTabPreview()) return null
+  const generation = tabPreviewPolicy().generation
 
   const logicalSize = options.previewSize ?? TAB_PREVIEW_SIZE
   const previewSize = {
@@ -358,7 +364,7 @@ export async function ensureTabPreviewSource(
         previewSize,
       }
       let result = await getPreview.call(wc, request)
-      if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
+      if (!canUseTabPreview(generation) || (options.isCurrentIdentity && !options.isCurrentIdentity(identity))) return null
       if (!result) return cache.get(key) ?? null
 
       // The fork's last-frame fast path ignores previewSize. Upgrade a small
@@ -373,14 +379,14 @@ export async function ensureTabPreviewSource(
         } catch {
           // Keep the available cached image if the tab surface disappeared.
         }
-        if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
+        if (!canUseTabPreview(generation) || (options.isCurrentIdentity && !options.isCurrentIdentity(identity))) return null
       }
 
       const [nativeThumbnail, nativePreview] = await Promise.all([
         bytesToDataUri(result.thumbnailPngData),
         bytesToDataUri(result.previewPngData),
       ])
-      if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
+      if (!canUseTabPreview(generation) || (options.isCurrentIdentity && !options.isCurrentIdentity(identity))) return null
 
       const favicon = tab.favicons[0]
       const faviconThumbnail = nativeThumbnail
@@ -391,7 +397,7 @@ export async function ensureTabPreviewSource(
       const retainedPreview = nativePreview
         ? null
         : hasRealTabPreviewSource(previous) ? previous?.previewDataUri : null
-      if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
+      if (!canUseTabPreview(generation) || (options.isCurrentIdentity && !options.isCurrentIdentity(identity))) return null
 
       const next: TabPreviewSource = {
         capturedAt: result.previewCapturedAt && result.previewCapturedAt > 0
@@ -408,12 +414,12 @@ export async function ensureTabPreviewSource(
       cache.set(key, next)
       return next
     } catch {
-      if (options.isCurrentIdentity && !options.isCurrentIdentity(identity)) return null
+      if (!canUseTabPreview(generation) || (options.isCurrentIdentity && !options.isCurrentIdentity(identity))) return null
       return cache.get(key) ?? null
-    } finally {
-      inflight.delete(requestKey)
     }
-  })()
+  })().finally(() => {
+    if (inflight.get(requestKey) === task) inflight.delete(requestKey)
+  })
 
   inflight.set(requestKey, task)
   return task
