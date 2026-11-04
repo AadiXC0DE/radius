@@ -18,7 +18,11 @@ import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
 import {
   registerTabDestroyedCleanup,
 } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
-import { getCachedFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
+import {
+  ensureFaviconDataUri,
+  getCachedFaviconDataUri,
+  subscribeFaviconCache,
+} from '@renderer/shared/lib/favicon-cache'
 import type { BrowserTab } from './browser-tab-model'
 
 type ChatBrowserStateSource = Pick<NativeBrowserShellTabsSource, 'getSnapshot' | 'subscribe'>
@@ -98,6 +102,10 @@ export class RendererChatBrowserStateService {
   private source: ChatBrowserStateSource | null = null
   private unsubscribeSource: (() => void) | null = null
   private unsubscribeProfiles: (() => void) | null = null
+  private unsubscribeFavicons: (() => void) | null = null
+  // Raw favicons already sent to the resolver; failed lookups are not cached,
+  // so retrying on every refresh would repeat IPC for an unresolvable icon.
+  private readonly warmedFavicons = new Set<string>()
 
   constructor(
     private readonly profiles: Pick<RendererProfilesStore, 'getSnapshot' | 'subscribe'> =
@@ -118,6 +126,8 @@ export class RendererChatBrowserStateService {
     this.source = source
     if (!this.unsubscribeSource) this.unsubscribeSource = source.subscribe(this.refresh)
     if (!this.unsubscribeProfiles) this.unsubscribeProfiles = this.profiles.subscribe(this.refresh)
+    // Restored tabs carry only a raw favicon URL; re-sync once it resolves.
+    if (!this.unsubscribeFavicons) this.unsubscribeFavicons = subscribeFaviconCache(this.refresh)
     this.refresh()
   }
 
@@ -140,6 +150,7 @@ export class RendererChatBrowserStateService {
       snapshot.splitLayout.focusedCellId,
     )
 
+    this.warmFavicons(snapshot.tabs)
     this.conversations.syncBrowserTabs(snapshot.tabs.map(browserHostTabFromBrowserTab))
     for (const tab of snapshot.tabs) {
       this.host.registerTabDestroyedCleanup(
@@ -158,11 +169,23 @@ export class RendererChatBrowserStateService {
     })
   }
 
+  private warmFavicons(tabs: readonly BrowserTab[]): void {
+    for (const tab of tabs) {
+      const rawFavicon = tab.favicons?.[0]
+      if (!rawFavicon || this.warmedFavicons.has(rawFavicon) || getCachedFaviconDataUri(rawFavicon)) continue
+      this.warmedFavicons.add(rawFavicon)
+      void ensureFaviconDataUri(rawFavicon).catch(() => undefined)
+    }
+  }
+
   private stop(): void {
     this.unsubscribeSource?.()
     this.unsubscribeProfiles?.()
+    this.unsubscribeFavicons?.()
     this.unsubscribeSource = null
     this.unsubscribeProfiles = null
+    this.unsubscribeFavicons = null
+    this.warmedFavicons.clear()
     this.owner = null
     this.source = null
   }
