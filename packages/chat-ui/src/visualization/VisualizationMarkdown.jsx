@@ -3,7 +3,7 @@ import { splitVisualizationMarkdown } from '@inspector/chat-core/visualization';
 const Preview = React.lazy(() => import('./VisualizationPreview'));
 /** Keep normal Markdown in its existing renderer and give artifacts stable sibling keys. */
 export function VisualizationMarkdown({ text, sourceId, isStreaming, enabled = true, children }) {
-    const parts = React.useMemo(() => splitVisualizationMarkdown(text, isStreaming), [text, isStreaming]);
+    const parts = React.useMemo(() => enabled ? splitVisualizationMarkdown(text, isStreaming) : [], [enabled, text, isStreaming]);
     if (!enabled)
         return <>{children(text)}</>;
     return <>{parts.map(part => part.kind === 'markdown'

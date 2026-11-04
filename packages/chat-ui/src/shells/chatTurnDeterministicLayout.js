@@ -263,6 +263,8 @@ export function getCachedChatUserMessageHeight(input, viewportWidth, options = {
     }
     return height;
 }
+// Closing-fence matchers for the two opening markers splitMarkdownBlocks accepts.
+const CODE_FENCE_CLOSE = { '```': /^\s*```/, '~~~': /^\s*~~~/ };
 function splitMarkdownBlocks(markdown) {
     const lines = normalizeCodeFences(markdown).split('\n');
     const blocks = [];
@@ -279,7 +281,7 @@ function splitMarkdownBlocks(markdown) {
             const language = fence[2]?.trim().split(/\s+/u)[0] ?? '';
             const code = [];
             index += 1;
-            while (index < lines.length && !new RegExp(`^\\s*${marker}`).test(lines[index] ?? '')) {
+            while (index < lines.length && !CODE_FENCE_CLOSE[marker].test(lines[index] ?? '')) {
                 code.push(lines[index] ?? '');
                 index += 1;
             }
