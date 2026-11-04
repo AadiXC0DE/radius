@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from '
 import * as visualizationModule from '@inspector/chat-core/visualization'
 import type { VisualizationIdentity, VisualizationSnapshot } from '@inspector/chat-core/visualization'
 const { boundedVisualizationJson, normalizeVisualizationWidgetState, parseVisualizationReference,
-  splitVisualizationMarkdown, VISUALIZATION_MAX_BYTES, VISUALIZATION_DESIGN_STATE_MAX_BYTES } = (Reflect.get(visualizationModule, 'default') ?? visualizationModule) as typeof visualizationModule
+  splitVisualizationMarkdown, VISUALIZATION_MAX_BYTES, VISUALIZATION_DESIGN_STATE_MAX_BYTES, VISUALIZATION_START } = (Reflect.get(visualizationModule, 'default') ?? visualizationModule) as typeof visualizationModule
 import { ensureAgentChatSchema, type AgentChatDatabase } from './chat-sqlite.ts'
 import type { VisualizationStateRequest } from '../../../shared/chat/visualization-contracts.ts'
 
@@ -97,10 +97,16 @@ export class ChatVisualizationStore {
     }
     // The renderer cannot turn this API into an arbitrary file reader. Only an
     // actual completed assistant message in this conversation can authorize a read.
-    const events = this.db.prepare(`SELECT events.payload_json, turns.id AS turn_id, turns.request_id FROM events
+    // Same 500-message window as before, but only payloads containing a
+    // marker reach JSON.parse: JSON.stringify leaves its private-use
+    // characters unescaped, so instr() is an exact superset filter.
+    const events = this.db.prepare(`SELECT payload_json, turn_id, request_id FROM (
+      SELECT events.payload_json, events.created_at, turns.id AS turn_id, turns.request_id FROM events
       JOIN turns ON turns.id = events.turn_id WHERE turns.conversation_id = ? AND events.kind = 'message.completed'
       AND (? IS NULL OR turns.request_id = ?)
-      ORDER BY events.created_at DESC LIMIT 500`).all(identity.conversationId, legacyRequestId, legacyRequestId) as Array<{ payload_json: string; turn_id: string; request_id: string }>
+      ORDER BY events.created_at DESC LIMIT 500
+    ) WHERE instr(payload_json, ?) > 0 ORDER BY created_at DESC`)
+      .all(identity.conversationId, legacyRequestId, legacyRequestId, VISUALIZATION_START) as Array<{ payload_json: string; turn_id: string; request_id: string }>
     for (const row of events) {
       const event = JSON.parse(row.payload_json)
       if (event.runId !== identity.sourceId && row.request_id !== legacyRequestId) continue
