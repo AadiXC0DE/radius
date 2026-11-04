@@ -17,7 +17,10 @@ app.setPath('userData', join(dir, 'profile'))
 app.commandLine.appendSwitch('use-mock-keychain')
 app.on('window-all-closed', () => {})
 const pause = ms => new Promise(done => setTimeout(done, ms))
-const now = () => Number(process.hrtime.bigint()) / 1e9
+// ScreenCaptureKit timestamps use mach_absolute_time. Node's monotonic clock
+// can include sleep time, which otherwise excludes every captured frame on a
+// Mac that has slept since boot.
+const now = () => installClock.clock().absoluteMs / 1000
 async function until(check, label) {
   for (let i = 0; i < 500; i++) { if (await check()) return; await pause(10) }
   throw Error(`Timed out: ${label}`)
@@ -29,7 +32,7 @@ async function runCase(direction, mode, dark, attempt) {
   const display = screen.getAllDisplays().find(item => item.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID))
   assert(display, 'exact virtual display')
   const window = new BrowserWindow({ show: false, frame: false, x: display.bounds.x + 30, y: display.bounds.y + 30,
-    width: 1000, height: 720, backgroundColor: '#e100e1',
+    width: 1000, height: 720, transparent: true, vibrancy: 'under-window', backgroundColor: '#e100e1',
     webPreferences: { contentviewTag: true, nodeIntegration: true, contextIsolation: false, backgroundThrottling: false },
     browserTabSessionWindow: { version: 3, groups: [], activeTabId: 'anchor', tabs: [
       { id: 'anchor', url: page('#c93651') }, ...(mode === 'restored' ? [{ id: 'partner', url: page('#247c87') }] : []),
@@ -159,7 +162,11 @@ async function runCase(direction, mode, dark, attempt) {
     entry.end = now()
     // Calibration must expose the underlay to the same sampler after the real
     // scenario; absence of detector hits is not accepted as a passing capture.
-    controller.release(); entry.calibrationStart = now()
+    controller.release()
+    // The native pane backing deliberately survives viewport removal. Remove
+    // it too for the negative control to expose the magenta host.
+    addon.hideNativeBrowserShell(shellId)
+    entry.calibrationStart = now()
     await pause(250)
     recorder.stdin.end('\n')
     assert.equal(await completed, 0, captureLog)
@@ -169,17 +176,23 @@ async function runCase(direction, mode, dark, attempt) {
       const image = nativeImage.createFromPath(join(captureDir, frame.image))
       const bitmap = image.toBitmap(), { width, height } = image.getSize()
       const scaleX = width / window.getBounds().width, scaleY = height / window.getBounds().height
-      let underlay = 0, samples = 0
+      let underlay = 0, anchor = 0, partner = 0, samples = 0
       for (const rect of viewports) for (let y = Math.ceil(rect.y + 20); y < rect.y + rect.height - 20; y += 5)
         for (let x = Math.ceil(rect.x + 20); x < rect.x + rect.width - 20; x += 5) {
           const pixelX = Math.floor(x * scaleX), pixelY = Math.floor(y * scaleY)
           if (pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height) continue
           const i = (pixelY * width + pixelX) * 4; samples++
+          if (bitmap[i+2] > 150 && bitmap[i+1] < 100 && bitmap[i] < 120) anchor++
+          if (bitmap[i+2] < 70 && bitmap[i+1] > 100 && bitmap[i] > 110 && bitmap[i] < 170) partner++
           if (bitmap[i] > 150 && bitmap[i+1] < 90 && bitmap[i+2] > 150) underlay++
         }
-      return { ...frame, underlay, samples }
+      return { ...frame, underlay, anchor, partner, samples }
     })
     const during = entry.frames.filter(frame => frame.time >= entry.start && frame.time <= entry.end)
+    // A backing that obscures the guest must not pass as a painted page.
+    entry.guestsPainted = during.some(frame => frame.time > entry.end - 0.15
+      && frame.anchor > 100 && frame.partner > 100)
+    if (!entry.guestsPainted) entry.errors.push('both guest documents must be painted in settled split')
     entry.flashFrames = during.filter(frame => frame.underlay > 0)
     entry.calibrated = entry.frames.some(frame => frame.time > entry.calibrationStart && frame.underlay > 100)
     const times = [entry.start, ...during.map(frame => frame.time), entry.end]
