@@ -27,6 +27,7 @@ export interface ParsedRadiusCoreSurfaceUrl {
 
 // Characters the WHATWG URL parser ignores before/inside a scheme: leading C0
 // controls and spaces, and ASCII tab/newline anywhere.
+// eslint-disable-next-line no-control-regex -- C0 controls are what the parser strips.
 const URL_PARSER_IGNORED_SCHEME_CHARS = /^[\u0000-\u0020]+|[\t\n\r]/gu
 
 /**
