@@ -140,20 +140,24 @@ const resolveProviders: OwnedPageResolveProviders = {
  * A page that has been laid out once keeps a usable viewport when
  * backgrounded again, so the override is not re-applied on blur.
  */
+function isSelectedBrowserTab(wc: WebContents): boolean {
+  const id = browserTabIdentityOf(wc)
+  if (id === null) return false
+  return BrowserWindow.getAllWindows().some((window) => {
+    if (window.isDestroyed()) return false
+    const tab = (window as BrowserWindowWithBrowserTabs).getBrowserTab?.(id)
+    return tab?.active === true && tab.webContents === wc
+  })
+}
+
 function wireVisibilityEmulation(page: AgentPage): void {
   const onFocus = (): void => {
-    if (!page.hasBackgroundControl()) return
     // CDP input also emits WebContents focus. Only the native selected tab is
     // evidence of user-visible presentation; a synthetic focus must not undo
     // the claim's background emulation.
-    const id = browserTabIdentityOf(page.wc)
-    if (id === null) return
-    const selected = BrowserWindow.getAllWindows().some((window) => {
-      if (window.isDestroyed()) return false
-      const tab = (window as BrowserWindowWithBrowserTabs).getBrowserTab?.(id)
-      return tab?.active === true && tab.webContents === page.wc
-    })
-    if (selected) void page.clearBackgroundEmulation()
+    if (!isSelectedBrowserTab(page.wc)) return
+    page.userPresented = true
+    if (page.hasBackgroundControl()) void page.clearBackgroundEmulation()
   }
   page.wc.on('focus', onFocus)
   page.onDestroyed(() => {
@@ -245,6 +249,8 @@ function createSessionDeps(): AgentBrowserSessionDeps {
       page.markReady()
       return page
     },
+
+    isPresented: (page) => isSelectedBrowserTab(page.wc),
 
     findWebContentsById: findLiveWebContentsById,
 

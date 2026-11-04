@@ -231,6 +231,8 @@ export class AgentPage {
   rendererManaged: boolean
   /** Owner key used to release renderer claim state after the turn lease ends. */
   rendererOwnerId: string | null = null
+  /** The user has selected this tab natively, so its real layout is usable in the background. */
+  userPresented = false
   /**
    * Renderer tab-strip identity for renderer-managed pages. Release/focus
    * commands address the tab UI by these ids; the WebContents id alone is not

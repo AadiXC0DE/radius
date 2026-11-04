@@ -469,6 +469,42 @@ test('turn-end release restores rendering for an owned page retained from an ear
   assert.equal(harness.tracked.get(owned.wc.id)?.backgroundThrottling, true)
 })
 
+async function ownedPageOnSecondTurn(presented: boolean, userPresented = false) {
+  const harness = makeHarness()
+  harness.deps.isPresented = () => presented
+  const context = makeHarnessContext({})
+  const owned = await harness.session.createPage({}, context)
+  await owned.applyBackgroundEmulation()
+  await harness.session.releaseAgentControlledTabsAtTurnEnd(context)
+  assert.equal(owned.hasBackgroundEmulation(), false)
+  owned.userPresented = userPresented
+  const cdp = owned.cdp as FakeCdp
+  cdp.sent.length = 0
+  await harness.session.ensureActivePageWithInfo(context)
+  return { owned, methods: cdp.sent.map((entry) => entry.method) }
+}
+
+test('a background owned page regains viewport and focus emulation on a later turn', async () => {
+  const { owned, methods } = await ownedPageOnSecondTurn(false)
+  assert.deepEqual(methods, ['Emulation.setDeviceMetricsOverride', 'Emulation.setFocusEmulationEnabled'])
+  assert.equal(owned.hasBackgroundEmulation(), true)
+  assert.equal(owned.hasBackgroundControl(), true)
+})
+
+test('an owned page the user has laid out regains only focus emulation on a later turn', async () => {
+  const { owned, methods } = await ownedPageOnSecondTurn(false, true)
+  assert.deepEqual(methods, ['Emulation.setFocusEmulationEnabled'])
+  assert.equal(owned.hasBackgroundEmulation(), false)
+  assert.equal(owned.hasBackgroundControl(), true)
+})
+
+test('an owned page the user is viewing keeps its real layout on a later turn', async () => {
+  const { owned, methods } = await ownedPageOnSecondTurn(true)
+  assert.deepEqual(methods, [])
+  assert.equal(owned.userPresented, true)
+  assert.equal(owned.hasBackgroundControl(), true)
+})
+
 test('turn-end renderer release failure still restores background rendering policy', async () => {
   const harness = makeHarness()
   const owned = await harness.session.createPage({}, makeHarnessContext({}))

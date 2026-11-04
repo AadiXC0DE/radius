@@ -109,6 +109,8 @@ export type AgentBrowserSessionDeps = {
     options: { closeOwned: boolean },
     context?: RadiusAgentHostBrowserHarnessContext,
   ): Promise<void>
+  /** True while the page is the natively selected tab of a window. */
+  isPresented?(page: AgentPage): boolean
 }
 
 type SeedMiss = {
@@ -220,7 +222,7 @@ export class AgentBrowserSession {
     this.touch()
     this.deps.noteShell(context)
     if (this.activePage?.isLive()) {
-      await this.prepareBorrowedViewport(this.activePage)
+      await this.prepareActivePage(this.activePage)
       return { page: this.activePage, created: false }
     }
     if (this.activePage) {
@@ -274,7 +276,7 @@ export class AgentBrowserSession {
         }))
       }
       this.lostActivePage = null
-      await this.prepareBorrowedViewport(seeded)
+      await this.prepareActivePage(seeded)
       return { page: seeded, created: false }
     }
 
@@ -543,12 +545,30 @@ export class AgentBrowserSession {
   /**
    * Borrowed pages are the user's own visible tabs, usually beside a docked
    * chat that leaves them phone-width. Give them a desktop layout while the
-   * agent drives (owned pages already run under background emulation).
+   * agent drives. Owned pages run under background emulation.
    */
-  private async prepareBorrowedViewport(page: AgentPage): Promise<void> {
+  private async prepareActivePage(page: AgentPage): Promise<void> {
+    if (page.kind === 'owned') {
+      await this.restoreOwnedBackgroundEmulation(page)
+      return
+    }
     page.ensureBackgroundRendering()
-    if (page.kind !== 'borrowed') return
     await page.ensureDesktopViewport().catch(() => undefined)
+  }
+
+  /**
+   * Turn end clears an owned page's emulation, so a later turn would drive a
+   * background tab without focus. Reapply it unless the user is looking at the
+   * tab. A tab the user has laid out keeps its real viewport.
+   */
+  private async restoreOwnedBackgroundEmulation(page: AgentPage): Promise<void> {
+    if (this.deps.isPresented?.(page)) {
+      page.userPresented = true
+      page.ensureBackgroundRendering()
+      return
+    }
+    if (!page.userPresented && !page.hasBackgroundEmulation()) await page.applyBackgroundEmulation()
+    else await page.applyBackgroundInputEmulation()
   }
 
   private adoptPage(page: AgentPage): void {
