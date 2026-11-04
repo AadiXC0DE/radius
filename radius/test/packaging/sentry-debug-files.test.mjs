@@ -151,6 +151,34 @@ test('Sentry debug file uploader fails after exhausting upload attempts', () => 
   assert.equal(uploadCalls(fixture).length, 2)
 })
 
+test('Sentry debug file uploader does not retry when sentry-cli cannot be started', () => {
+  const fixture = createFixture()
+  const result = runUploader([fixture.appOutDir, '--arch', 'arm64'], {
+    RELEASE_KIT_LANE: 'preview',
+    SENTRY_AUTH_TOKEN: 'test-token',
+    SENTRY_CLI_BIN: path.join(fixture.root, 'missing-sentry-cli'),
+    RADIUS_SENTRY_UPLOAD_RETRY_DELAY_MS: '0',
+  })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /sentry-cli debug-files upload could not run: .*ENOENT/)
+  assert.doesNotMatch(result.stderr, /retrying/)
+})
+
+test('Sentry debug file uploader does not retry an upload killed by a signal', () => {
+  const fixture = createNativeDebugFixture({ matchingUuid: true, uploadSignal: 'TERM' })
+  const result = runUploader([
+    fixture.appOutDir,
+    '--arch', 'arm64',
+    '--debug-files-dir', fixture.debugFilesDir,
+  ], { ...fixture.env, RADIUS_SENTRY_UPLOAD_RETRY_DELAY_MS: '0' })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /sentry-cli debug-files upload was terminated by SIGTERM/)
+  assert.doesNotMatch(result.stderr, /retrying/)
+  assert.equal(uploadCalls(fixture).length, 1)
+})
+
 test('Sentry debug file uploader rejects an invalid upload attempt count', () => {
   const fixture = createNativeDebugFixture({ matchingUuid: true })
   const result = runUploader([
@@ -235,7 +263,7 @@ function createFixture() {
   return { appOutDir, appPath, root }
 }
 
-function createNativeDebugFixture({ matchingUuid, sentryHasDebug = true, uploadFailures = 0 }) {
+function createNativeDebugFixture({ matchingUuid, sentryHasDebug = true, uploadFailures = 0, uploadSignal }) {
   const fixture = createFixture()
   const frameworkBinary = path.join(fixture.appPath, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework')
   const debugFilesDir = path.join(fixture.root, 'electron-debug-files')
@@ -264,6 +292,7 @@ if [ "$2" = "check" ]; then
   printf "Debug Info File Check\\n  Contained debug information:\\n    > ${debugInformation}\\n  Usable: yes\\n"
 fi
 if [ "$2" = "upload" ]; then
+  ${uploadSignal ? `kill -${uploadSignal} $$` : ''}
   failures="$(grep -c "debug-files upload" "$SENTRY_CLI_LOG")"
   if [ "$failures" -le ${uploadFailures} ]; then
     echo "Error: some symbols did not process correctly" >&2
