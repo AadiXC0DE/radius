@@ -8,6 +8,7 @@ import {
   allConfiguredRequestPaths,
   allConfiguredSubscriptionPaths,
 } from '../../src/shared/radius-core-surfaces/capabilities.ts'
+import capabilitiesConfig from '../../src/shared/radius-core-surfaces/capabilities.json'
 
 /**
  * Single "we know the gaps" report for the chat surface bridges. The compile-time
@@ -49,17 +50,32 @@ test('chat:command — the known gap set is locked (wiring one requires updating
 
 // ---- Bridge 2: radius-core RPC path parity (types ↔ capabilities.json) -------
 
+// Some paths are granted per surface instead of through a shared group (for
+// example fs.write is only granted to the files surface via its `requestPaths`),
+// so parity has to include those surface-level grants too.
+type SurfacePathDeclaration = { requestPaths?: readonly string[]; subscriptionPaths?: readonly string[] }
+const surfaceDeclarations = Object.values(
+  capabilitiesConfig.surfaces as Record<string, SurfacePathDeclaration>,
+)
+
+function configuredPaths(groupPaths: readonly string[], key: keyof SurfacePathDeclaration): string[] {
+  return [...new Set([
+    ...groupPaths,
+    ...surfaceDeclarations.flatMap((surface) => surface[key] ?? []),
+  ])].sort()
+}
+
 test('radius-core request paths: typed union matches capabilities.json', () => {
   assert.deepEqual(
     [...RADIUS_CORE_REQUEST_PATHS].sort(),
-    [...allConfiguredRequestPaths()].sort(),
+    configuredPaths(allConfiguredRequestPaths(), 'requestPaths'),
   )
 })
 
 test('radius-core subscription paths: typed union matches capabilities.json', () => {
   assert.deepEqual(
     [...RADIUS_CORE_SUBSCRIPTION_PATHS].sort(),
-    [...allConfiguredSubscriptionPaths()].sort(),
+    configuredPaths(allConfiguredSubscriptionPaths(), 'subscriptionPaths'),
   )
 })
 

@@ -222,6 +222,8 @@ export const RADIUS_CORE_REQUEST_PATHS = [
   'chat.resumeAdvice',
   'chat.dismissResumeWarning',
   'chat.stopBackgroundTask',
+  'dialogPlayground.show',
+  'dialogPlayground.cancel',
 ] as const
 
 export const RADIUS_CORE_SUBSCRIPTION_PATHS = [
