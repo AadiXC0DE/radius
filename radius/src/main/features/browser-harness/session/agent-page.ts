@@ -233,6 +233,8 @@ export class AgentPage {
   rendererOwnerId: string | null = null
   /** The user has selected this tab natively, so its real layout is usable in the background. */
   userPresented = false
+  /** Session turn that last took control; turn-end cleanup skips pages a later turn resumed. */
+  controlTurn = 0
   /**
    * Renderer tab-strip identity for renderer-managed pages. Release/focus
    * commands address the tab UI by these ids; the WebContents id alone is not
@@ -721,6 +723,11 @@ export class AgentPage {
 
   ensureBackgroundRendering(): void {
     if (this.state !== 'destroyed') this.releaseRendering ??= acquireBackgroundRendering(this.wc)
+  }
+
+  /** Queued behind an in-flight release, so a resumed page keeps the handle it reacquires. */
+  async acquireBackgroundControl(): Promise<void> {
+    await this.runBackgroundOp(async () => this.ensureBackgroundRendering())
   }
 
   hasBackgroundControl(): boolean { return this.releaseRendering !== null }

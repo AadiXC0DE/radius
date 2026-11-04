@@ -505,6 +505,59 @@ test('an owned page the user is viewing keeps its real layout on a later turn', 
   assert.equal(owned.hasBackgroundControl(), true)
 })
 
+test('turn-end cleanup does not release a page the next turn resumed while it waited', async () => {
+  const harness = makeHarness()
+  const userTab = new FakeWebContents(23, 'https://docs.example/')
+  harness.addTracked(userTab)
+  const context = makeHarnessContext({})
+  harness.session.bindWebContents(userTab.asWebContents(), { rendererManaged: true })
+  const owned = await harness.session.createPage({}, context)
+  const rendererReplies: Array<() => void> = []
+  harness.deps.releaseRendererPage = async (page) => {
+    if (page.wc.id === userTab.id) await new Promise<void>((resolve) => rendererReplies.push(resolve))
+  }
+
+  const cleanup = harness.session.releaseAgentControlledTabsAtTurnEnd(context)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(rendererReplies.length, 1)
+  const { page } = await harness.session.ensureActivePageWithInfo(context)
+  assert.equal(page, owned)
+  rendererReplies[0]()
+  await cleanup
+
+  assert.equal(owned.hasBackgroundControl(), true)
+  assert.equal(owned.hasBackgroundEmulation(), true)
+  assert.equal(owned.rendererManaged, true)
+  assert.equal(harness.tracked.get(owned.wc.id)?.backgroundThrottling, false)
+
+  await harness.session.releaseAgentControlledTabsAtTurnEnd(context)
+  assert.equal(owned.hasBackgroundControl(), false)
+  assert.equal(owned.rendererManaged, false)
+})
+
+test('a page resumed during an in-flight background release keeps its rendering handle', async () => {
+  const harness = makeHarness()
+  const context = makeHarnessContext({})
+  const owned = await harness.session.createPage({}, context)
+  await owned.applyBackgroundInputEmulation()
+  const cdp = owned.cdp as FakeCdp
+  const pendingClears: Array<() => void> = []
+  cdp.sendJson = async (method, params = {}) => {
+    cdp.sent.push({ method, params })
+    if (params.enabled === false) await new Promise<void>((resolve) => pendingClears.push(resolve))
+    return {}
+  }
+
+  const release = owned.releaseBackgroundControl()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(pendingClears.length, 1)
+  const acquire = owned.acquireBackgroundControl()
+  pendingClears[0]()
+  await Promise.all([release, acquire])
+
+  assert.equal(owned.hasBackgroundControl(), true)
+})
+
 test('turn-end renderer release failure still restores background rendering policy', async () => {
   const harness = makeHarness()
   const owned = await harness.session.createPage({}, makeHarnessContext({}))

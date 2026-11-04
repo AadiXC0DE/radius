@@ -156,6 +156,8 @@ export class AgentBrowserSession {
 
   private readonly deps: AgentBrowserSessionDeps
   private disposed = false
+  /** Advances at each turn-end cleanup; pages record the turn that last took control. */
+  private controlTurn = 0
 
   constructor(key: string, deps: AgentBrowserSessionDeps) {
     this.key = key
@@ -450,6 +452,7 @@ export class AgentBrowserSession {
 
   bind(page: AgentPage): void {
     this.activePage = page
+    page.controlTurn = this.controlTurn
   }
 
   listPages(): AgentPage[] {
@@ -485,10 +488,16 @@ export class AgentBrowserSession {
   }
 
   async releaseAgentControlledTabsAtTurnEnd(context?: RadiusAgentHostBrowserHarnessContext): Promise<number> {
+    // The turn service does not await this cleanup, so the next turn can
+    // resume a page while it waits on renderer replies. Only release pages no
+    // later turn has taken.
+    const endingTurn = this.controlTurn++
+    const idle = (page: AgentPage) => page.controlTurn <= endingTurn && page.isLive()
     const live = this.listPages()
     const pages = live.filter((page) => page.rendererManaged)
     try {
       for (const page of pages) {
+        if (!idle(page)) continue
         if (page.kind === 'borrowed') {
           await this.releasePage(page, { closeOwned: false }, context)
           continue
@@ -496,15 +505,17 @@ export class AgentBrowserSession {
         try {
           await this.deps.releaseRendererPage(page, { closeOwned: false }, context)
         } finally {
-          await page.releaseBackgroundControl()
+          if (idle(page)) await page.releaseBackgroundControl()
         }
-        page.rendererManaged = false
+        if (idle(page)) page.rendererManaged = false
       }
     } finally {
       // Context-seeded borrowed pages and owned pages retained from an earlier
       // turn hold a rendering handle without renderer-owned tab UI. The next
       // turn's resolve reacquires it.
-      for (const page of live) await page.releaseBackgroundControl()
+      for (const page of live) {
+        if (idle(page)) await page.releaseBackgroundControl()
+      }
     }
     return pages.length
   }
@@ -548,11 +559,12 @@ export class AgentBrowserSession {
    * agent drives. Owned pages run under background emulation.
    */
   private async prepareActivePage(page: AgentPage): Promise<void> {
+    page.controlTurn = this.controlTurn
+    await page.acquireBackgroundControl()
     if (page.kind === 'owned') {
       await this.restoreOwnedBackgroundEmulation(page)
       return
     }
-    page.ensureBackgroundRendering()
     await page.ensureDesktopViewport().catch(() => undefined)
   }
 
@@ -564,7 +576,6 @@ export class AgentBrowserSession {
   private async restoreOwnedBackgroundEmulation(page: AgentPage): Promise<void> {
     if (this.deps.isPresented?.(page)) {
       page.userPresented = true
-      page.ensureBackgroundRendering()
       return
     }
     if (!page.userPresented && !page.hasBackgroundEmulation()) await page.applyBackgroundEmulation()
