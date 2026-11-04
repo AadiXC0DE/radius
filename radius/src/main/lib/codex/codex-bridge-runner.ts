@@ -982,11 +982,12 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
 
   const done = new Promise<void>((resolve) => {
     client.on('stderr', (line) => {
-      const diagnostic = classifyCodexAppServerLogLine(line)
+      const spanNoise = isCodexTracingSpanNoise(line)
+      const diagnostic = classifyCodexAppServerLogLine(line, spanNoise)
       if (diagnostic) emitHarnessDiagnostic({ source: 'codex-app-server', requestId, ...diagnostic })
       // Tracing span lifecycle lines (enter/exit/new/close) are ~90% of the
       // volume and carry nothing; keep the messages.
-      if (!isCodexTracingSpanNoise(line)) {
+      if (!spanNoise) {
         // SSE event JSON carries the model's raw output items. The process log
         // is persisted and copied into eval artifacts, and the redactor does
         // not cover arbitrary model text, so by default keep only the event

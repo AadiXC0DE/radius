@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import { lstat, readdir, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { BrowserShellListWorkspaceFilesRequest, BrowserShellListWorkspaceFilesResponse } from '@shared/files/contracts'
-import { scoreFilePickerPath } from '@shared/files/file-picker'
+import { prepareFilePickerQuery, scorePreparedFilePickerPath } from '@shared/files/file-picker'
 
 const exec = promisify(execFile)
 const MAX_INDEX = 200_000
@@ -59,9 +59,9 @@ export async function searchWorkspaceFiles(request: BrowserShellListWorkspaceFil
     }
     const listing = await cached.value
     const limit = Math.min(100, Math.max(1, Math.floor(request.maxFiles ?? 50) || 50))
-    const query = request.query
+    const query = prepareFilePickerQuery(request.query)
     const ranked = listing.paths.flatMap(path => {
-      const score = scoreFilePickerPath(path, query)
+      const score = scorePreparedFilePickerPath(path, query)
       return score === null ? [] : [{ path, score }]
     }).sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
     const files: Array<{ path: string; absolutePath: string }> = []

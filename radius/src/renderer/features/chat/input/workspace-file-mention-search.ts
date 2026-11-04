@@ -42,11 +42,12 @@ const DEFAULT_RESULT_LIMIT = 20
 const cache = new Map<string, CachedWorkspaceFiles>()
 
 function normalize(value: string): string {
-  return value.trim().replace(/\\/g, '/').toLocaleLowerCase()
+  const trimmed = value.trim()
+  return (trimmed.includes('\\') ? trimmed.replace(/\\/g, '/') : trimmed).toLocaleLowerCase()
 }
 
 function fileName(path: string): string {
-  const normalized = path.replace(/\\/g, '/')
+  const normalized = path.includes('\\') ? path.replace(/\\/g, '/') : path
   return normalized.slice(normalized.lastIndexOf('/') + 1) || normalized
 }
 
@@ -70,13 +71,27 @@ function subsequenceScore(candidate: string, query: string): number | null {
   return 350 - firstMatch * 3 - gaps * 2 + consecutive * 4
 }
 
+export type PreparedWorkspaceFileMentionQuery = { query: string; tokens: string[] }
+
+/** Normalize a query once so a search can score many paths against it. */
+export function prepareWorkspaceFileMentionQuery(rawQuery: string): PreparedWorkspaceFileMentionQuery {
+  const query = normalize(rawQuery)
+  return { query, tokens: query.split(/[\s/]+/u).filter(Boolean) }
+}
+
 /**
  * Small, deterministic fuzzy scorer optimized for file paths. Basename
  * matches outrank directory-only matches, while subsequences keep queries
  * such as `bsmi` useful for `browser-shell-mention-input.ts`.
  */
 export function scoreWorkspaceFileMention(path: string, rawQuery: string): number | null {
-  const query = normalize(rawQuery)
+  return scorePreparedWorkspaceFileMention(path, prepareWorkspaceFileMentionQuery(rawQuery))
+}
+
+export function scorePreparedWorkspaceFileMention(
+  path: string,
+  { query, tokens }: PreparedWorkspaceFileMentionQuery,
+): number | null {
   const normalizedPath = normalize(path)
   const basename = fileName(normalizedPath)
   const depth = normalizedPath.split('/').length - 1
@@ -91,7 +106,6 @@ export function scoreWorkspaceFileMention(path: string, rawQuery: string): numbe
   const pathIndex = normalizedPath.indexOf(query)
   if (pathIndex >= 0) return 650 - pathIndex - depth * 2
 
-  const tokens = query.split(/[\s/]+/u).filter(Boolean)
   if (tokens.length > 1 && tokens.every((token) => normalizedPath.includes(token))) {
     return 500 - depth * 2 - normalizedPath.length / 100
   }
@@ -148,6 +162,8 @@ export async function searchWorkspaceFileMentions(options: {
   }
   const seenPaths = new Set<string>()
   const results: WorkspaceFileMentionResult[] = []
+  // Prepared on first use, exactly where the per-path scorer used to read it.
+  let query: PreparedWorkspaceFileMentionQuery | undefined
 
   await Promise.all(roots.map(async (root) => {
     const rootPath = root.path.trim()
@@ -156,7 +172,8 @@ export async function searchWorkspaceFileMentions(options: {
     for (const file of files) {
       if (seenPaths.has(file.absolutePath)) continue
       seenPaths.add(file.absolutePath)
-      const score = scoreWorkspaceFileMention(file.path, options.query ?? '')
+      query ??= prepareWorkspaceFileMentionQuery(options.query ?? '')
+      const score = scorePreparedWorkspaceFileMention(file.path, query)
       if (score === null) continue
       results.push({ ...file, rootPath, rootLabel, score })
     }

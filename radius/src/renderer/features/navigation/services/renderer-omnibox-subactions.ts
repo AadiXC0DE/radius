@@ -1,6 +1,6 @@
 import type { OmnibarOverlaySuggestion, OmnibarSubactionRequest } from '@shared/omnibar-overlay/contracts'
 import type { BrowserShellListWorkspaceFilesRequest, BrowserShellListWorkspaceFilesResponse } from '@shared/files/contracts'
-import { parseFilePickerQuery, scoreFilePickerPath } from '@shared/files/file-picker'
+import { parseFilePickerQuery, prepareFilePickerQuery, scorePreparedFilePickerPath } from '@shared/files/file-picker'
 import { buildRadiusCoreFileViewerPageUrl, parseFileViewerPageUrl } from '@shared/internal-pages/urls'
 import type { NativeBrowserShellTabsSourceSnapshot } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
@@ -85,7 +85,8 @@ export function createFilePickerSubactions(promptId: string, host: {
       if (!direct && (entryId !== 'files' || request.path.length > 2)) return [status('Unknown subaction')]
       const workspaces = host.readWorkspaces()
       if (!direct && request.path.length === 1) {
-        const rows = workspaces.filter(workspace => scoreFilePickerPath(workspace.rootPath, request.query) !== null)
+        const query = prepareFilePickerQuery(request.query)
+        const rows = workspaces.filter(workspace => scorePreparedFilePickerPath(workspace.rootPath, query) !== null)
           .map((workspace): OmnibarOverlaySuggestion => ({
             id: `${promptId}:files:workspace:${encodeURIComponent(workspace.rootPath)}`,
             actionId: 'files.workspace', type: 'radius-command', title: `Open ${workspace.rootPath}`,

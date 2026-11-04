@@ -36,14 +36,27 @@ export async function statePart<T>(label: string, promise: Promise<T>): Promise<
 }
 
 export function urlMatchesPattern(url: string, pattern: string): boolean {
+  return urlPatternMatcher(pattern)(url)
+}
+
+/** urlMatchesPattern with the pattern compiled once, for poll loops. */
+export function urlPatternMatcher(pattern: string): (url: string) => boolean {
   if (pattern.startsWith('/') && pattern.endsWith('/') && pattern.length > 2) {
+    let regex: RegExp
     try {
-      return new RegExp(pattern.slice(1, -1)).test(url)
+      regex = new RegExp(pattern.slice(1, -1))
     } catch {
-      return url.includes(pattern)
+      return (url) => url.includes(pattern)
+    }
+    return (url) => {
+      try {
+        return regex.test(url)
+      } catch {
+        return url.includes(pattern)
+      }
     }
   }
-  return url.includes(pattern)
+  return (url) => url.includes(pattern)
 }
 
 export async function sleep(delayMs: number): Promise<void> {
