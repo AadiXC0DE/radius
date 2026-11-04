@@ -4,7 +4,11 @@ import { createHash } from 'node:crypto'
 // imports only link reliably via subpath + CJS default-interop unwrapping
 // under the node:test tsx loader.
 import * as canonicalRadiusEventsModule from '@inspector/chat-core/agent/canonical-radius-events'
-import type { ChatTurnFileChangeRecord } from '@main/lib/chat/chat-turn-journal'
+import {
+  summarizeFileChange,
+  type ChatTurnFileChangeRecord,
+  type ChatTurnFileChangeSummary,
+} from '@main/lib/chat/chat-turn-journal'
 import type {
   ProjectGitBranchDiffEnumerateFile,
   ProjectGitBranchDiffFilesItemRequest,
@@ -16,6 +20,8 @@ import type {
 export interface TurnDiffDataSource {
   getConversationIdForTurn(turnId: string): string | null
   getFileChangesForTurn(turnId: string, projectPath: string): ChatTurnFileChangeRecord[]
+  /** Patch-free records for the file list; falls back to getFileChangesForTurn. */
+  getFileChangeSummariesForTurn?(turnId: string, projectPath: string): ChatTurnFileChangeSummary[]
 }
 
 type CanonicalRadiusEventsModule = typeof import('@inspector/chat-core/agent/canonical-radius-events')
@@ -27,19 +33,24 @@ function unwrapModuleNamespace<T extends object>(module: T): T {
 
 const { createPatchFromDisplayDiff } =
   unwrapModuleNamespace(canonicalRadiusEventsModule) as CanonicalRadiusEventsModule
-type AggregatedTurnFileChange = {
+type AggregatedTurnFileSummary = {
   path: string
   status: ProjectGitBranchDiffEnumerateFile['status']
   additions: number
   deletions: number
   isBinary: boolean
-  patch: string | null
-  displayDiff: string | null
   firstChangedLine: number | null
   revision: string
   changedBytes: number | null
   seq: number
 }
+
+type AggregatedTurnFileChange = AggregatedTurnFileSummary & {
+  patch: string | null
+  displayDiff: string | null
+}
+
+type FileChangeWithContent = ChatTurnFileChangeSummary & Pick<ChatTurnFileChangeRecord, 'patch' | 'displayDiff'>
 
 function normalizeProjectPath(projectPath: string): string {
   return projectPath.trim()
@@ -70,7 +81,7 @@ function hashRevision(parts: string[]): string {
   return hash.digest('hex')
 }
 
-function statusFromRecord(record: ChatTurnFileChangeRecord): ProjectGitBranchDiffEnumerateFile['status'] {
+function statusFromRecord(record: ChatTurnFileChangeSummary): ProjectGitBranchDiffEnumerateFile['status'] {
   return record.status
 }
 
@@ -78,23 +89,22 @@ function logTurnDiffDebug(event: string, details: Record<string, unknown> = {}):
   console.info('[project-git:turn-diff-debug]', event, details)
 }
 
-function normalizedFileChangeDedupeKey(record: ChatTurnFileChangeRecord, path: string): string {
+function normalizedFileChangeDedupeKey(record: ChatTurnFileChangeSummary, path: string): string {
   return hashRevision([
     record.toolId ?? '',
     path,
     record.status,
     String(record.additions),
     String(record.deletions),
-    record.patch ?? '',
-    record.displayDiff ?? '',
+    record.contentHash,
     String(record.firstChangedLine ?? ''),
     record.isBinary ? '1' : '0',
   ])
 }
 
-function normalizeAndDedupeTurnFileChanges(records: ChatTurnFileChangeRecord[]): ChatTurnFileChangeRecord[] {
+function normalizeAndDedupeTurnFileChanges<T extends ChatTurnFileChangeSummary>(records: T[]): T[] {
   const seen = new Set<string>()
-  const normalizedRecords: ChatTurnFileChangeRecord[] = []
+  const normalizedRecords: T[] = []
   for (const record of records) {
     const path = normalizeProjectRelativePath(record.path)
     if (!path) continue
@@ -106,11 +116,11 @@ function normalizeAndDedupeTurnFileChanges(records: ChatTurnFileChangeRecord[]):
   return normalizedRecords
 }
 
-function selectAuthoritativeTurnFileChanges(records: ChatTurnFileChangeRecord[]): ChatTurnFileChangeRecord[] {
+function selectAuthoritativeTurnFileChanges<T extends ChatTurnFileChangeSummary>(records: T[]): T[] {
   const turnSnapshotRecords = records.filter((record) => record.snapshotScope === 'turn')
   if (turnSnapshotRecords.length === 0) return records
 
-  const latestByPath = new Map<string, ChatTurnFileChangeRecord>()
+  const latestByPath = new Map<string, T>()
   for (const record of turnSnapshotRecords) {
     const existing = latestByPath.get(record.path)
     if (!existing || record.seq >= existing.seq) latestByPath.set(record.path, record)
@@ -118,8 +128,9 @@ function selectAuthoritativeTurnFileChanges(records: ChatTurnFileChangeRecord[])
   return Array.from(latestByPath.values()).sort((left, right) => left.seq - right.seq)
 }
 
-function aggregateNormalizedTurnFileChanges(records: ChatTurnFileChangeRecord[]): AggregatedTurnFileChange[] {
-  const byPath = new Map<string, ChatTurnFileChangeRecord[]>()
+/** Groups records by path in aggregation order, preferring worktree snapshots. */
+function groupNormalizedTurnFileChanges<T extends ChatTurnFileChangeSummary>(records: T[]): Array<{ path: string; sorted: T[] }> {
+  const byPath = new Map<string, T[]>()
   for (const record of records) {
     const bucket = byPath.get(record.path) ?? []
     bucket.push(record)
@@ -134,10 +145,43 @@ function aggregateNormalizedTurnFileChanges(records: ChatTurnFileChangeRecord[])
     const snapshotRecords = pathRecords.filter((record) => record.toolId?.startsWith('turn-worktree:'))
     const effectiveRecords = snapshotRecords.length > 0 ? snapshotRecords : pathRecords
     const sorted = effectiveRecords.slice().sort((left, right) => left.seq - right.seq)
-    const latest = sorted[sorted.length - 1]
-    if (!latest) {
+    if (sorted.length === 0) {
       throw new Error(`Expected turn file change records for ${path}`)
     }
+    return { path, sorted }
+  })
+}
+
+/** Everything but the patch text and its size, shared by the list and content reads. */
+function summarizeTurnFile(path: string, sorted: ChatTurnFileChangeSummary[]): Omit<AggregatedTurnFileSummary, 'changedBytes'> {
+  const latest = sorted[sorted.length - 1]
+  const revisionParts = sorted.flatMap((record) => [
+    record.eventId,
+    String(record.seq),
+    record.status,
+    record.contentHash,
+    String(record.firstChangedLine ?? ''),
+  ])
+  return {
+    path,
+    status: statusFromRecord(latest),
+    additions: sorted.reduce((total, record) => total + record.additions, 0),
+    deletions: sorted.reduce((total, record) => total + record.deletions, 0),
+    isBinary: sorted.some((record) => record.isBinary),
+    firstChangedLine: sorted.find((record) => record.firstChangedLine !== null)?.firstChangedLine ?? null,
+    revision: hashRevision([path, ...revisionParts]),
+    seq: latest.seq,
+  }
+}
+
+function compareAggregatedTurnFiles(left: AggregatedTurnFileSummary, right: AggregatedTurnFileSummary): number {
+  if (left.seq !== right.seq) return left.seq - right.seq
+  return left.path.localeCompare(right.path, undefined, { numeric: true, sensitivity: 'base' })
+}
+
+function aggregateNormalizedTurnFileChanges(records: FileChangeWithContent[]): AggregatedTurnFileChange[] {
+  return groupNormalizedTurnFileChanges(records).map(({ path, sorted }) => {
+    const summary = summarizeTurnFile(path, sorted)
     const patchSections = sorted
       .map((record) => record.patch)
       .filter((patch): patch is string => typeof patch === 'string' && patch.length > 0)
@@ -145,8 +189,6 @@ function aggregateNormalizedTurnFileChanges(records: ChatTurnFileChangeRecord[])
       .map((record) => record.displayDiff)
       .filter((displayDiff): displayDiff is string => typeof displayDiff === 'string' && displayDiff.length > 0)
     const displayDiff = displayDiffSections.length > 0 ? displayDiffSections.join('\n') : null
-    const firstChangedLine = sorted.find((record) => record.firstChangedLine !== null)?.firstChangedLine ?? null
-    const status = statusFromRecord(latest)
     // Records persisted before patch synthesis existed may carry only a
     // line-numbered display diff; render that instead of an error row.
     const patch = patchSections.length > 0
@@ -154,41 +196,41 @@ function aggregateNormalizedTurnFileChanges(records: ChatTurnFileChangeRecord[])
       : (displayDiff
           ? createPatchFromDisplayDiff(
               path,
-              status === 'added' ? 'add' : status === 'deleted' ? 'delete' : 'modify',
+              summary.status === 'added' ? 'add' : summary.status === 'deleted' ? 'delete' : 'modify',
               displayDiff,
-              firstChangedLine ?? undefined,
+              summary.firstChangedLine ?? undefined,
             ) ?? null
           : null)
-    const additions = sorted.reduce((total, record) => total + record.additions, 0)
-    const deletions = sorted.reduce((total, record) => total + record.deletions, 0)
-    const revisionParts = sorted.flatMap((record) => [
-      record.eventId,
-      String(record.seq),
-      record.status,
-      record.patch ?? '',
-      record.displayDiff ?? '',
-      String(record.firstChangedLine ?? ''),
-    ])
     return {
-      path,
-      status,
-      additions,
-      deletions,
-      isBinary: sorted.some((record) => record.isBinary),
+      ...summary,
       patch,
       displayDiff,
-      firstChangedLine,
-      revision: hashRevision([path, ...revisionParts]),
       changedBytes: patch === null ? null : Buffer.byteLength(patch, 'utf8'),
-      seq: latest.seq,
     }
-  }).sort((left, right) => {
-    if (left.seq !== right.seq) return left.seq - right.seq
-    return left.path.localeCompare(right.path, undefined, { numeric: true, sensitivity: 'base' })
-  })
+  }).sort(compareAggregatedTurnFiles)
 }
 
-function toEnumerateFile(file: AggregatedTurnFileChange): ProjectGitBranchDiffEnumerateFile {
+/**
+ * The file list from patch-free summaries. changedBytes is the joined patch
+ * size (sections plus their '\n' separators); returns null when a file would
+ * have to synthesize its patch from a display diff, which needs the text.
+ */
+function aggregateNormalizedTurnFileSummaries(records: ChatTurnFileChangeSummary[]): AggregatedTurnFileSummary[] | null {
+  const files: AggregatedTurnFileSummary[] = []
+  for (const { path, sorted } of groupNormalizedTurnFileChanges(records)) {
+    const patchSizes = sorted.flatMap((record) => record.patchBytes ? [record.patchBytes] : [])
+    if (patchSizes.length === 0 && sorted.some((record) => record.hasDisplayDiff)) return null
+    files.push({
+      ...summarizeTurnFile(path, sorted),
+      changedBytes: patchSizes.length === 0
+        ? null
+        : patchSizes.reduce((total, bytes) => total + bytes, 0) + patchSizes.length - 1,
+    })
+  }
+  return files.sort(compareAggregatedTurnFiles)
+}
+
+function toEnumerateFile(file: AggregatedTurnFileSummary): ProjectGitBranchDiffEnumerateFile {
   return {
     path: file.path,
     status: file.status,
@@ -212,13 +254,53 @@ function loadAggregatedTurnFiles(
   dataSource: TurnDiffDataSource,
 ): AggregatedTurnFileChange[] {
   const scopedRecords = dataSource.getFileChangesForTurn(turnId, projectPath)
+    .map((record): FileChangeWithContent => ({
+      ...summarizeFileChange(record),
+      patch: record.patch,
+      displayDiff: record.displayDiff,
+    }))
+  const aggregated = aggregateNormalizedTurnFileChanges(prepareTurnFileChanges(scopedRecords, projectPath, turnId))
+  logTurnDiffDebug('load-turn-files', {
+    projectPath,
+    turnId,
+    source: 'content',
+    fileCount: aggregated.length,
+    paths: aggregated.map((file) => file.path).slice(0, 25),
+    filesWithPatch: aggregated.filter((file) => Boolean(file.patch)).length,
+    filesWithDisplayDiff: aggregated.filter((file) => Boolean(file.displayDiff)).length,
+  })
+  return aggregated
+}
+
+/** The file list, without reading patch text when the data source supports it. */
+function loadAggregatedTurnFileSummaries(
+  projectPath: string,
+  turnId: string,
+  dataSource: TurnDiffDataSource,
+): AggregatedTurnFileSummary[] {
+  const summaries = dataSource.getFileChangeSummariesForTurn?.(turnId, projectPath)
+  const aggregated = summaries
+    ? aggregateNormalizedTurnFileSummaries(prepareTurnFileChanges(summaries, projectPath, turnId))
+    : null
+  if (!aggregated) return loadAggregatedTurnFiles(projectPath, turnId, dataSource)
+  logTurnDiffDebug('load-turn-files', {
+    projectPath,
+    turnId,
+    source: 'summaries',
+    fileCount: aggregated.length,
+    paths: aggregated.map((file) => file.path).slice(0, 25),
+    filesWithPatch: aggregated.filter((file) => file.changedBytes !== null).length,
+  })
+  return aggregated
+}
+
+function prepareTurnFileChanges<T extends ChatTurnFileChangeSummary>(scopedRecords: T[], projectPath: string, turnId: string): T[] {
   // A turn-scoped snapshot is the provider's cumulative before/after view of
   // the whole turn. Item snapshots and legacy tool deltas remain useful as a
   // fallback, but must not be summed alongside an authoritative turn snapshot.
   const effectiveRecords = selectAuthoritativeTurnFileChanges(scopedRecords)
   const normalizedRecords = normalizeAndDedupeTurnFileChanges(effectiveRecords)
-  const aggregated = aggregateNormalizedTurnFileChanges(normalizedRecords)
-  logTurnDiffDebug('load-turn-files', {
+  logTurnDiffDebug('prepare-turn-files', {
     projectPath,
     turnId,
     scopedRecordCount: scopedRecords.length,
@@ -227,12 +309,8 @@ function loadAggregatedTurnFiles(
     normalizedRecordCount: normalizedRecords.length,
     supersededRecordCount: scopedRecords.length - effectiveRecords.length,
     dedupedRecordCount: effectiveRecords.length - normalizedRecords.length,
-    fileCount: aggregated.length,
-    paths: aggregated.map((file) => file.path).slice(0, 25),
-    filesWithPatch: aggregated.filter((file) => Boolean(file.patch)).length,
-    filesWithDisplayDiff: aggregated.filter((file) => Boolean(file.displayDiff)).length,
   })
-  return aggregated
+  return normalizedRecords
 }
 
 type ValidatedTurnDiffIdentity =
@@ -339,7 +417,7 @@ export async function enumerateTurnDiff(
   }
 
   const { projectPath, conversationId, turnId } = identity
-  const files = loadAggregatedTurnFiles(projectPath, turnId, dataSource).map(toEnumerateFile)
+  const files = loadAggregatedTurnFileSummaries(projectPath, turnId, dataSource).map(toEnumerateFile)
   logTurnDiffDebug('enumerate:success', {
     projectPath,
     conversationId,

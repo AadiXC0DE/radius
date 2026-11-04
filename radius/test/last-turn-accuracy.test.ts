@@ -238,6 +238,32 @@ async function assertLastTurnAccuracy(accuracyCase: AccuracyCase): Promise<void>
     const panel = await enumerateTurnDiff(accuracyCase.projectPath, CONVERSATION_ID, TURN_ID, source)
     assert.equal(panel.success, true, `${accuracyCase.name}: Last-turn enumeration`)
     if (!panel.success) return
+
+    // The file list from patch-free summaries must match the content path
+    // exactly (revisions and byte counts included), with or without the
+    // stored hashes an older build would not have written.
+    const summarySource: TurnDiffDataSource = {
+      getConversationIdForTurn: source.getConversationIdForTurn,
+      getFileChangesForTurn: () => assert.fail(`${accuracyCase.name}: summaries must not read patch text`),
+      getFileChangeSummariesForTurn: (turnId, projectPath) => reloaded.getFileChangeSummariesForTurn(turnId, projectPath),
+    }
+    if (!(reloaded.getFileChangeSummariesForTurn(TURN_ID, accuracyCase.projectPath).some((file) => file.hasDisplayDiff
+      && file.patchBytes === null))) {
+      assert.deepEqual(
+        await enumerateTurnDiff(accuracyCase.projectPath, CONVERSATION_ID, TURN_ID, summarySource),
+        panel,
+        `${accuracyCase.name}: summary enumeration`,
+      )
+    }
+    db.prepare('UPDATE turn_file_changes SET content_hash = NULL WHERE turn_id = ?').run(TURN_ID)
+    assert.deepEqual(
+      await enumerateTurnDiff(accuracyCase.projectPath, CONVERSATION_ID, TURN_ID, {
+        ...summarySource,
+        getFileChangesForTurn: source.getFileChangesForTurn,
+      }),
+      panel,
+      `${accuracyCase.name}: summary enumeration without stored hashes`,
+    )
     const panelFiles = sortedFiles(panel.files.map((file) => ({
       path: file.path,
       status: file.status,

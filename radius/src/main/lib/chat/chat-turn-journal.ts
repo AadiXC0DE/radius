@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { ChatVisualizationStore } from './chat-visualization-store.ts'
 
@@ -20,6 +21,7 @@ import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import {
   ensureAgentChatSchema,
   openAgentChatDatabase,
+  readSubagentThreadIndexWatermark,
   type AgentChatDatabase,
   type StatementLike,
 } from './chat-sqlite.ts'
@@ -106,6 +108,35 @@ export interface ChatTurnFileChangeRecord {
   createdAt: number
 }
 
+/** A file-change row without its patch text: enough for the diff file list. */
+export interface ChatTurnFileChangeSummary extends Omit<ChatTurnFileChangeRecord, 'patch' | 'displayDiff'> {
+  /** fileChangeContentHash of the (read-normalized) patch and display diff. */
+  contentHash: string
+  /** UTF-8 bytes of the patch, or null when the record has none. */
+  patchBytes: number | null
+  hasDisplayDiff: boolean
+}
+
+/** Content identity of a file change; null and empty texts are equivalent. */
+export function fileChangeContentHash(patch: string | null | undefined, displayDiff: string | null | undefined): string {
+  return createHash('sha256').update(patch ?? '').update('\0').update(displayDiff ?? '').digest('hex')
+}
+
+type FileChangeContentSummary = Pick<ChatTurnFileChangeSummary, 'contentHash' | 'patchBytes' | 'hasDisplayDiff'>
+
+/** Drops a record's texts, describing them by `content` (computed from the texts by default). */
+export function summarizeFileChange(
+  record: ChatTurnFileChangeRecord,
+  content: FileChangeContentSummary = {
+    contentHash: fileChangeContentHash(record.patch, record.displayDiff),
+    patchBytes: record.patch ? Buffer.byteLength(record.patch, 'utf8') : null,
+    hasDisplayDiff: Boolean(record.displayDiff),
+  },
+): ChatTurnFileChangeSummary {
+  const { patch: _patch, displayDiff: _displayDiff, ...metadata } = record
+  return { ...metadata, ...content }
+}
+
 export interface ChatTurnJournal {
   createTurn(record: ChatTurnRecord): void
   completeTurn(turnId: string, status: ChatTurnStatus, error?: string, completedAt?: number): void
@@ -161,6 +192,7 @@ export interface ChatTurnJournal {
   getTurnConversationId(turnId: string): string | null
   getEndPayload(turnId: string): BrowserShellChatEndPayload | undefined
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[]
+  getFileChangeSummariesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeSummary[]
   /** Resolve an image blob reference (extracted at storage time) to bytes. */
   readBlob(refId: string): ChatBlobReadResult | null
   /**
@@ -529,6 +561,54 @@ function stringifyEventForJournal(event: CanonicalRadiusAgentEvent, sourceEvent 
   return JSON.stringify(minimalJournalEvent(sourceEvent, 'JSON.stringify returned a non-string result'))
 }
 
+type FileChangeRow = {
+  turn_id: string
+  seq: number
+  event_id: string
+  run_id: string
+  project_path?: string | null
+  tool_id?: string | null
+  path: string
+  status: string
+  additions: number
+  deletions: number
+  patch?: string | null
+  display_diff?: string | null
+  first_changed_line?: number | null
+  snapshot_scope?: string | null
+  is_binary: number
+  created_at: number
+  content_hash?: string | null
+  patch_bytes?: number | null
+  display_diff_bytes?: number | null
+}
+
+function fileChangeRecordFromRow(record: FileChangeRow): ChatTurnFileChangeRecord {
+  const normalizedPath = normalizeFileChangePath(record.path, record.project_path) ?? record.path
+  return {
+    turnId: record.turn_id,
+    seq: record.seq,
+    eventId: record.event_id,
+    runId: record.run_id,
+    projectPath: record.project_path ?? null,
+    toolId: record.tool_id ?? null,
+    path: normalizedPath,
+    status: normalizeFileChangeStatus(record.status),
+    additions: record.additions,
+    deletions: record.deletions,
+    patch: normalizeFileChangePatchPath(record.patch, record.path, normalizedPath) ?? null,
+    displayDiff: normalizeFileChangePatchPath(record.display_diff, record.path, normalizedPath) ?? null,
+    firstChangedLine: typeof record.first_changed_line === 'number' && Number.isFinite(record.first_changed_line)
+      ? record.first_changed_line
+      : null,
+    ...(record.snapshot_scope === 'item' || record.snapshot_scope === 'turn'
+      ? { snapshotScope: record.snapshot_scope }
+      : {}),
+    isBinary: record.is_binary === 1,
+    createdAt: record.created_at,
+  }
+}
+
 export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly visualizations: ChatVisualizationStore
   private readonly db: AgentChatDatabase
@@ -558,6 +638,13 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly deleteTurn: StatementLike
   private readonly selectFileChangesForTurn: StatementLike
   private readonly selectFileChangesForTurnAndProject: StatementLike
+  private readonly selectFileChangeSummariesForTurn: StatementLike
+  private readonly selectFileChangeSummariesForTurnAndProject: StatementLike
+  private readonly selectFileChangeContent: StatementLike
+  private readonly selectIndexedSubagentIdsForTurn: StatementLike
+  private readonly selectTurnHasUnindexedEvents: StatementLike
+  private readonly deleteSubagentThreadsForTurn: StatementLike
+  private readonly subagentThreadIndexWatermark: number
   private readonly appendTransaction: (events: CanonicalRadiusAgentEvent[]) => void
   private readonly rebuildFileChangesTransaction: (turnId: string, events: CanonicalRadiusAgentEvent[]) => void
   private readonly backfilledFileChangesTurnIds = new Set<string>()
@@ -606,9 +693,10 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         first_changed_line,
         snapshot_scope,
         is_binary,
-        created_at
+        created_at,
+        content_hash
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     this.selectSnapshotFileChanges = this.db.prepare(`
       SELECT path
@@ -733,6 +821,35 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       WHERE turn_id = ? AND (project_path = ? OR project_path IS NULL)
       ORDER BY seq ASC, path ASC
     `)
+    // Summaries never read patch/display_diff: octet_length() is answered from
+    // the record header, and every other column is stored before the patches.
+    const fileChangeSummaryColumns = `turn_id, seq, event_id, run_id, project_path, tool_id, path, status, additions, deletions,
+      first_changed_line, snapshot_scope, is_binary, created_at, content_hash,
+      octet_length(patch) AS patch_bytes, octet_length(display_diff) AS display_diff_bytes`
+    this.selectFileChangeSummariesForTurn = this.db.prepare(`
+      SELECT ${fileChangeSummaryColumns}
+      FROM turn_file_changes
+      WHERE turn_id = ?
+      ORDER BY seq ASC, path ASC
+    `)
+    this.selectFileChangeSummariesForTurnAndProject = this.db.prepare(`
+      SELECT ${fileChangeSummaryColumns}
+      FROM turn_file_changes
+      WHERE turn_id = ? AND (project_path = ? OR project_path IS NULL)
+      ORDER BY seq ASC, path ASC
+    `)
+    this.selectFileChangeContent = this.db.prepare(`
+      SELECT patch, display_diff FROM turn_file_changes
+      WHERE turn_id = ? AND seq = ? AND path = ?
+    `)
+    this.selectIndexedSubagentIdsForTurn = this.db.prepare(
+      'SELECT thread_id FROM turn_subagent_threads WHERE turn_id = ?',
+    )
+    this.selectTurnHasUnindexedEvents = this.db.prepare(
+      'SELECT 1 FROM events WHERE turn_id = ? AND rowid <= ? LIMIT 1',
+    )
+    this.deleteSubagentThreadsForTurn = this.db.prepare('DELETE FROM turn_subagent_threads WHERE turn_id = ?')
+    this.subagentThreadIndexWatermark = readSubagentThreadIndexWatermark(this.db) ?? Number.MAX_SAFE_INTEGER
     const appendEvents = (events: CanonicalRadiusAgentEvent[]) => {
       for (const event of events) this.insertOneEvent(event)
     }
@@ -1271,59 +1388,56 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   }
 
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[] {
+    return this.fileChangeRowsForTurn(
+      turnId,
+      projectPath,
+      this.selectFileChangesForTurn,
+      this.selectFileChangesForTurnAndProject,
+    ).map((row) => fileChangeRecordFromRow(row as FileChangeRow))
+  }
+
+  getFileChangeSummariesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeSummary[] {
+    return this.fileChangeRowsForTurn(
+      turnId,
+      projectPath,
+      this.selectFileChangeSummariesForTurn,
+      this.selectFileChangeSummariesForTurnAndProject,
+    ).map((row) => {
+      const record = row as FileChangeRow
+      const normalizedPath = normalizeFileChangePath(record.path, record.project_path) ?? record.path
+      // The stored hash describes the stored patch. Read-time path
+      // normalization would rewrite this row's patch headers (and rows from
+      // builds before content_hash have none), so summarize those from content.
+      if (normalizedPath !== record.path || typeof record.content_hash !== 'string') {
+        const content = this.selectFileChangeContent.get(record.turn_id, record.seq, record.path) as
+          | Pick<FileChangeRow, 'patch' | 'display_diff'>
+          | undefined
+        return summarizeFileChange(fileChangeRecordFromRow({ ...record, ...content }))
+      }
+      return summarizeFileChange(fileChangeRecordFromRow(record), {
+        contentHash: record.content_hash,
+        patchBytes: typeof record.patch_bytes === 'number' && record.patch_bytes > 0 ? record.patch_bytes : null,
+        hasDisplayDiff: typeof record.display_diff_bytes === 'number' && record.display_diff_bytes > 0,
+      })
+    })
+  }
+
+  private fileChangeRowsForTurn(
+    turnId: string,
+    projectPath: string | null | undefined,
+    selectForTurn: StatementLike,
+    selectForTurnAndProject: StatementLike,
+  ): unknown[] {
     this.flushAll()
     this.backfillFileChangesForTurn(turnId)
     const normalizedProjectPath = normalizeProjectPathForFileChange(projectPath)
     const candidateRows = normalizedProjectPath
-      ? this.selectFileChangesForTurnAndProject.all(turnId, normalizedProjectPath)
-      : this.selectFileChangesForTurn.all(turnId)
-    const rows = normalizedProjectPath && candidateRows.some((row) =>
+      ? selectForTurnAndProject.all(turnId, normalizedProjectPath)
+      : selectForTurn.all(turnId)
+    return normalizedProjectPath && candidateRows.some((row) =>
       (row as { project_path?: unknown }).project_path === normalizedProjectPath)
       ? candidateRows.filter((row) => (row as { project_path?: unknown }).project_path === normalizedProjectPath)
       : candidateRows
-    return rows.map((row) => {
-      const record = row as {
-        turn_id: string
-        seq: number
-        event_id: string
-        run_id: string
-        project_path?: string | null
-        tool_id?: string | null
-        path: string
-        status: string
-        additions: number
-        deletions: number
-        patch?: string | null
-        display_diff?: string | null
-        first_changed_line?: number | null
-        snapshot_scope?: string | null
-        is_binary: number
-        created_at: number
-      }
-      const normalizedPath = normalizeFileChangePath(record.path, record.project_path) ?? record.path
-      return {
-        turnId: record.turn_id,
-        seq: record.seq,
-        eventId: record.event_id,
-        runId: record.run_id,
-        projectPath: record.project_path ?? null,
-        toolId: record.tool_id ?? null,
-        path: normalizedPath,
-        status: normalizeFileChangeStatus(record.status),
-        additions: record.additions,
-        deletions: record.deletions,
-        patch: normalizeFileChangePatchPath(record.patch, record.path, normalizedPath) ?? null,
-        displayDiff: normalizeFileChangePatchPath(record.display_diff, record.path, normalizedPath) ?? null,
-        firstChangedLine: typeof record.first_changed_line === 'number' && Number.isFinite(record.first_changed_line)
-          ? record.first_changed_line
-          : null,
-        ...(record.snapshot_scope === 'item' || record.snapshot_scope === 'turn'
-          ? { snapshotScope: record.snapshot_scope }
-          : {}),
-        isBinary: record.is_binary === 1,
-        createdAt: record.created_at,
-      }
-    })
   }
 
   readBlob(refId: string): ChatBlobReadResult | null {
@@ -1454,6 +1568,8 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         )
       }
 
+      const patch = typeof file.patch === 'string' && file.patch.length > 0 ? file.patch : null
+      const displayDiff = typeof file.displayDiff === 'string' && file.displayDiff.length > 0 ? file.displayDiff : null
       this.insertFileChange.run(
         event.turnId,
         event.seq,
@@ -1465,12 +1581,13 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         file.status,
         file.additions,
         file.deletions,
-        typeof file.patch === 'string' && file.patch.length > 0 ? file.patch : null,
-        typeof file.displayDiff === 'string' && file.displayDiff.length > 0 ? file.displayDiff : null,
+        patch,
+        displayDiff,
         typeof file.firstChangedLine === 'number' && Number.isFinite(file.firstChangedLine) ? file.firstChangedLine : null,
         snapshotScope,
         file.isBinary ? 1 : 0,
         sqliteNumber(event.createdAt, Date.now()),
+        fileChangeContentHash(patch, displayDiff),
       )
     }
   }
@@ -1506,6 +1623,15 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     this.appendTransaction(events)
   }
 
+  private subagentThreadIdsForTurn(turnId: string): string[] {
+    const rows = this.selectIndexedSubagentIdsForTurn.all(turnId) as Array<{ thread_id: unknown }>
+    // Events journaled before the insert trigger existed are not indexed.
+    if (this.selectTurnHasUnindexedEvents.get(turnId, this.subagentThreadIndexWatermark)) {
+      rows.push(...this.selectSubagentIdsForTurn.all(turnId) as Array<{ thread_id: unknown }>)
+    }
+    return rows.flatMap((row) => typeof row.thread_id === 'string' && row.thread_id ? [row.thread_id] : [])
+  }
+
   private pruneConversationFromTurnIndex(conversationId: string, replaceFromTurnIndex: number): void {
     this.flushAll()
     const rows = this.selectTurnsByConversation.all(conversationId) as Array<{
@@ -1517,9 +1643,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       || !Number.isFinite(row.active_turn_index) || row.active_turn_index >= replaceFromTurnIndex)
     const deletedChildren = new Set<string>()
     for (const row of removed) {
-      for (const child of this.selectSubagentIdsForTurn.all(row.id) as Array<{ thread_id: unknown }>) {
-        if (typeof child.thread_id === 'string' && child.thread_id) deletedChildren.add(child.thread_id)
-      }
+      for (const threadId of this.subagentThreadIdsForTurn(row.id)) deletedChildren.add(threadId)
     }
     // Retain child identities even when their history was never captured. Mark
     // them before removing receipts so a native-history fallback cannot revive
@@ -1530,6 +1654,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       this.deleteViewportProjectionForTurn.run(row.id)
       this.deleteEventsForTurn.run(row.id)
       this.deleteFileChangesForTurn.run(row.id)
+      this.deleteSubagentThreadsForTurn.run(row.id)
       this.deleteTurn.run(row.id)
       this.blobStore.deleteTurn(row.id)
       this.commandOutputStore.deleteTurn(conversationId, row.id)

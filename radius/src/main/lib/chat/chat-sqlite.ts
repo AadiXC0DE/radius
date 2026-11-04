@@ -28,6 +28,110 @@ function hasColumn(db: AgentChatDatabase, table: string, column: string): boolea
     .some((row) => typeof (row as { name?: unknown }).name === 'string' && (row as { name: string }).name === column)
 }
 
+const TURN_FILE_CHANGE_COPY_COLUMNS = [
+  'turn_id', 'seq', 'event_id', 'run_id', 'project_path', 'tool_id', 'path', 'status', 'additions', 'deletions',
+  'first_changed_line', 'snapshot_scope', 'is_binary', 'created_at', 'patch', 'display_diff',
+].join(', ')
+
+// SQLite stores columns in declaration order and spills large values onto
+// overflow pages; reading any column declared after a multi-page value walks
+// that value's whole page chain. Keep patch/display_diff last so the diff file
+// list can read metadata (and octet_length of the patches) without them.
+function turnFileChangesTableDdl(table: string): string {
+  return `CREATE TABLE IF NOT EXISTS ${table} (
+      turn_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      event_id TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      project_path TEXT,
+      tool_id TEXT,
+      path TEXT NOT NULL,
+      status TEXT NOT NULL,
+      additions INTEGER NOT NULL DEFAULT 0,
+      deletions INTEGER NOT NULL DEFAULT 0,
+      first_changed_line INTEGER,
+      snapshot_scope TEXT CHECK(snapshot_scope IN ('item', 'turn') OR snapshot_scope IS NULL),
+      is_binary INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      content_hash TEXT,
+      patch TEXT,
+      display_diff TEXT,
+      PRIMARY KEY (turn_id, seq, path),
+      UNIQUE (turn_id, event_id, path)
+    );`
+}
+
+/** Rebuild pre-content_hash tables, whose small columns sat after patch. */
+function migrateTurnFileChangesLayout(db: AgentChatDatabase): void {
+  if (hasColumn(db, 'turn_file_changes', 'content_hash')) return
+  db.transaction(() => {
+    // Another Radius instance sharing this database may have won the race.
+    if (hasColumn(db, 'turn_file_changes', 'content_hash')) return
+    db.exec(`
+      DROP TABLE IF EXISTS turn_file_changes_rebuild;
+      ${turnFileChangesTableDdl('turn_file_changes_rebuild')}
+      INSERT INTO turn_file_changes_rebuild (${TURN_FILE_CHANGE_COPY_COLUMNS})
+        SELECT ${TURN_FILE_CHANGE_COPY_COLUMNS} FROM turn_file_changes;
+      DROP TABLE turn_file_changes;
+      ALTER TABLE turn_file_changes_rebuild RENAME TO turn_file_changes;
+    `)
+  })()
+}
+
+export const SUBAGENT_THREAD_INDEX_WATERMARK = 'turn_subagent_threads.max_unindexed_event_rowid'
+
+/**
+ * turn_subagent_threads is maintained by an insert trigger, so every writer
+ * (including older Radius builds sharing the database) keeps it current. Events
+ * journaled before the trigger existed have rowid <= the stored watermark and
+ * must still be read from their payloads.
+ */
+function ensureSubagentThreadIndex(db: AgentChatDatabase): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS turn_subagent_threads (
+      turn_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      PRIMARY KEY (turn_id, thread_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS chat_schema_markers (
+      name TEXT PRIMARY KEY,
+      value INTEGER NOT NULL
+    );
+  `)
+  const hasTrigger = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'events_index_subagent_threads'").get()
+  if (hasTrigger) return
+  db.transaction(() => {
+    // instr() keeps ordinary tool payloads out of the JSON parser; the outer
+    // CASE guarantees json_extract never sees (and never fails the insert on)
+    // malformed JSON.
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS events_index_subagent_threads AFTER INSERT ON events
+      WHEN NEW.kind = 'tool.completed' AND instr(NEW.payload_json, 'SubagentActivity') > 0
+      BEGIN
+        INSERT OR IGNORE INTO turn_subagent_threads (turn_id, thread_id)
+        SELECT NEW.turn_id, thread_id FROM (
+          SELECT CASE WHEN json_valid(NEW.payload_json) THEN CASE
+            WHEN json_extract(NEW.payload_json, '$.payload.toolName') IN ('CodexSubagentActivity', 'ClaudeSubagentActivity')
+              AND json_type(NEW.payload_json, '$.payload.args.agentThreadId') = 'text'
+            THEN json_extract(NEW.payload_json, '$.payload.args.agentThreadId')
+          END END AS thread_id
+        )
+        WHERE thread_id IS NOT NULL AND thread_id != '';
+      END;
+    `)
+    db.prepare('INSERT OR IGNORE INTO chat_schema_markers (name, value) SELECT ?, COALESCE(MAX(rowid), 0) FROM events')
+      .run(SUBAGENT_THREAD_INDEX_WATERMARK)
+  })()
+}
+
+/** Highest events rowid that predates the subagent index, or null if unknown. */
+export function readSubagentThreadIndexWatermark(db: AgentChatDatabase): number | null {
+  const row = db.prepare('SELECT value FROM chat_schema_markers WHERE name = ?').get(SUBAGENT_THREAD_INDEX_WATERMARK) as
+    | { value?: unknown }
+    | undefined
+  return typeof row?.value === 'number' ? row.value : null
+}
+
 export function ensureAgentChatSchema(db: AgentChatDatabase): void {
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -82,28 +186,7 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
       FOREIGN KEY (turn_id) REFERENCES turns(id) ON DELETE CASCADE
     );
 
-    CREATE TABLE IF NOT EXISTS turn_file_changes (
-      turn_id TEXT NOT NULL,
-      seq INTEGER NOT NULL,
-      event_id TEXT NOT NULL,
-      run_id TEXT NOT NULL,
-      project_path TEXT,
-      tool_id TEXT,
-      path TEXT NOT NULL,
-      status TEXT NOT NULL,
-      additions INTEGER NOT NULL DEFAULT 0,
-      deletions INTEGER NOT NULL DEFAULT 0,
-      patch TEXT,
-      display_diff TEXT,
-      first_changed_line INTEGER,
-      snapshot_scope TEXT CHECK(snapshot_scope IN ('item', 'turn') OR snapshot_scope IS NULL),
-      is_binary INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL,
-      PRIMARY KEY (turn_id, seq, path),
-      UNIQUE (turn_id, event_id, path)
-    );
-    CREATE INDEX IF NOT EXISTS idx_agent_chat_turn_file_changes_turn ON turn_file_changes(turn_id, seq);
-    CREATE INDEX IF NOT EXISTS idx_agent_chat_turn_file_changes_project ON turn_file_changes(project_path, turn_id);
+    ${turnFileChangesTableDdl('turn_file_changes')}
 
     CREATE TABLE IF NOT EXISTS chat_sessions (
       scope_hash TEXT NOT NULL,
@@ -198,6 +281,12 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
   if (!hasColumn(db, 'turn_file_changes', 'snapshot_scope')) {
     db.exec("ALTER TABLE turn_file_changes ADD COLUMN snapshot_scope TEXT CHECK(snapshot_scope IN ('item', 'turn') OR snapshot_scope IS NULL)")
   }
+  migrateTurnFileChangesLayout(db)
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_turn_file_changes_turn ON turn_file_changes(turn_id, seq);
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_turn_file_changes_project ON turn_file_changes(project_path, turn_id);
+  `)
+  ensureSubagentThreadIndex(db)
   if (!hasColumn(db, 'turns', 'active_turn_index')) {
     db.exec('ALTER TABLE turns ADD COLUMN active_turn_index INTEGER')
   }
