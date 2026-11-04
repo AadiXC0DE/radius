@@ -98,22 +98,27 @@ export function parseRadiusCoreExtensionSurfaceUrl(
   if (!rawUrl || !normalizedExtensionId || !mayHaveUrlScheme(rawUrl, 'chrome-extension')) return null
 
   try {
-    const url = new URL(rawUrl)
-    if (url.protocol !== 'chrome-extension:' || url.hostname !== normalizedExtensionId) return null
-    const requestPath = normalizeParsedSurfacePath(url.pathname)
-    for (const [surfaceName, surfacePath] of Object.entries(RADIUS_CORE_SURFACE_PATHS)) {
-      if (requestPath === normalizeParsedSurfacePath(surfacePath)) {
-        return {
-          extensionId: normalizedExtensionId,
-          surfaceName: surfaceName as RadiusCoreSurfaceName,
-          url,
-        }
-      }
-    }
+    return radiusCoreExtensionSurfaceForUrl(new URL(rawUrl), normalizedExtensionId)
   } catch {
     return null
   }
+}
 
+function radiusCoreExtensionSurfaceForUrl(
+  url: URL,
+  normalizedExtensionId: string,
+): ParsedRadiusCoreExtensionSurfaceUrl | null {
+  if (url.protocol !== 'chrome-extension:' || url.hostname !== normalizedExtensionId) return null
+  const requestPath = normalizeParsedSurfacePath(url.pathname)
+  for (const [surfaceName, surfacePath] of Object.entries(RADIUS_CORE_SURFACE_PATHS)) {
+    if (requestPath === normalizeParsedSurfacePath(surfacePath)) {
+      return {
+        extensionId: normalizedExtensionId,
+        surfaceName: surfaceName as RadiusCoreSurfaceName,
+        url,
+      }
+    }
+  }
   return null
 }
 
@@ -121,18 +126,21 @@ function parseRadiusCoreWebUiSurfaceUrl(rawUrl: string | undefined | null): Pars
   if (!rawUrl || !mayHaveUrlScheme(rawUrl, 'radius')) return null
 
   try {
-    const url = new URL(rawUrl)
-    if (url.protocol !== 'radius:') return null
-    if (!isRadiusCoreSurfaceName(url.hostname)) return null
-    if (url.pathname !== '/' && url.pathname !== '') return null
-    return {
-      kind: 'webui',
-      extensionId: RADIUS_CORE_EXTENSION_ID,
-      surfaceName: url.hostname,
-      url,
-    }
+    return radiusCoreWebUiSurfaceForUrl(new URL(rawUrl))
   } catch {
     return null
+  }
+}
+
+function radiusCoreWebUiSurfaceForUrl(url: URL): ParsedRadiusCoreSurfaceUrl | null {
+  if (url.protocol !== 'radius:') return null
+  if (!isRadiusCoreSurfaceName(url.hostname)) return null
+  if (url.pathname !== '/' && url.pathname !== '') return null
+  return {
+    kind: 'webui',
+    extensionId: RADIUS_CORE_EXTENSION_ID,
+    surfaceName: url.hostname,
+    url,
   }
 }
 
@@ -148,6 +156,28 @@ export function parseRadiusCoreSurfaceUrl(
     }
   }
   return parseRadiusCoreWebUiSurfaceUrl(rawUrl)
+}
+
+/**
+ * {@link parseRadiusCoreSurfaceUrl} for a URL the caller already parsed, so a
+ * helper that needs both the surface and its own protocol checks parses once.
+ * The result's `url` is the given object.
+ */
+export function parseRadiusCoreSurfaceFromUrl(
+  url: URL,
+  extensionId = RADIUS_CORE_EXTENSION_ID,
+): ParsedRadiusCoreSurfaceUrl | null {
+  const normalizedExtensionId = extensionId.trim()
+  const extensionSurface = normalizedExtensionId
+    ? radiusCoreExtensionSurfaceForUrl(url, normalizedExtensionId)
+    : null
+  if (extensionSurface) {
+    return {
+      kind: 'extension',
+      ...extensionSurface,
+    }
+  }
+  return radiusCoreWebUiSurfaceForUrl(url)
 }
 
 export function isRadiusCoreExtensionSurfaceUrl(

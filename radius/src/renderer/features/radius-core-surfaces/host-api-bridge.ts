@@ -261,11 +261,20 @@ function isRestoreTransitionUrl(rawUrl: string | undefined): boolean {
   return !value || value === 'about:blank'
 }
 
-function getHostOwnedRadiusCoreSurfaceName(wc: RadiusCoreSurfaceHostApiWebContents): RadiusCoreSurfaceName | null {
+/**
+ * `knownActiveSurfaceName` lets a caller that already resolved
+ * {@link getActiveRadiusCoreSurfaceName} for this `wc.url` skip re-parsing it.
+ */
+function getHostOwnedRadiusCoreSurfaceName(
+  wc: RadiusCoreSurfaceHostApiWebContents,
+  knownActiveSurfaceName?: RadiusCoreSurfaceName | null,
+): RadiusCoreSurfaceName | null {
   const instance = readRadiusCoreSurfaceInstanceFromMetadata(wc.metadata)
   if (!instance) return null
 
-  const activeSurfaceName = getActiveRadiusCoreSurfaceName(wc)
+  const activeSurfaceName = knownActiveSurfaceName !== undefined
+    ? knownActiveSurfaceName
+    : getActiveRadiusCoreSurfaceName(wc)
   if (activeSurfaceName) {
     return activeSurfaceName === instance.surfaceName ? instance.surfaceName : null
   }
@@ -297,13 +306,13 @@ function getRadiusCoreSurfaceNameForPageInfo(pageInfo: Record<string, unknown> |
 function getRequestSurfaceAuthorization(
   wc: RadiusCoreSurfaceHostApiWebContents,
   pageInfo?: Record<string, unknown>,
+  urlSurfaceName = getActiveRadiusCoreSurfaceName(wc),
 ): RadiusCoreSurfaceAuthorization | null {
-  const urlSurfaceName = getActiveRadiusCoreSurfaceName(wc)
   if (urlSurfaceName) {
     return { surfaceName: urlSurfaceName, source: 'url' }
   }
 
-  const metadataSurfaceName = getHostOwnedRadiusCoreSurfaceName(wc)
+  const metadataSurfaceName = getHostOwnedRadiusCoreSurfaceName(wc, urlSurfaceName)
   if (metadataSurfaceName) {
     return { surfaceName: metadataSurfaceName, source: 'host-instance' }
   }
@@ -352,17 +361,16 @@ function isAuthorizedSubscriptionSurfaceCurrent(
   authorizationSource: RadiusCoreSurfaceAuthorizationSource,
 ): boolean {
   if (authorizationSource === 'page-info') return true
+  const activeSurfaceName = getActiveRadiusCoreSurfaceName(wc)
   if (authorizationSource === 'host-instance') {
-    const hostOwnedSurfaceName = getHostOwnedRadiusCoreSurfaceName(wc)
+    const hostOwnedSurfaceName = getHostOwnedRadiusCoreSurfaceName(wc, activeSurfaceName)
     if (hostOwnedSurfaceName) return hostOwnedSurfaceName === surfaceName
-    const activeSurfaceName = getActiveRadiusCoreSurfaceName(wc)
     return !activeSurfaceName || activeSurfaceName === surfaceName
   }
 
-  const activeSurfaceName = getActiveRadiusCoreSurfaceName(wc)
   if (activeSurfaceName) return activeSurfaceName === surfaceName
 
-  const hostOwnedSurfaceName = getHostOwnedRadiusCoreSurfaceName(wc)
+  const hostOwnedSurfaceName = getHostOwnedRadiusCoreSurfaceName(wc, activeSurfaceName)
   if (hostOwnedSurfaceName) return hostOwnedSurfaceName === surfaceName
 
   return false
@@ -384,8 +392,9 @@ function getPlatformApiContext(
   wc: RadiusCoreSurfaceHostApiWebContents,
   page: Record<string, unknown> | null,
 ): ElectronContentViewPlatformApiContext {
-  const authorization = getRequestSurfaceAuthorization(wc, page ?? undefined)
-  const surfaceName = authorization?.surfaceName ?? getActiveRadiusCoreSurfaceName(wc)
+  const activeSurfaceName = getActiveRadiusCoreSurfaceName(wc)
+  const authorization = getRequestSurfaceAuthorization(wc, page ?? undefined, activeSurfaceName)
+  const surfaceName = authorization?.surfaceName ?? activeSurfaceName
   const scope = getPlatformApiScope(wc, surfaceName)
   return {
     namespace: 'corona',
@@ -478,16 +487,17 @@ function attachRadiusCoreSurfaceHostApiBridgeHandlers(
       }
       return
     }
-    const authorization = getRequestSurfaceAuthorization(wc, pageInfo)
+    const activeSurfaceName = getActiveRadiusCoreSurfaceName(wc)
+    const authorization = getRequestSurfaceAuthorization(wc, pageInfo, activeSurfaceName)
     const surfaceName = authorization?.surfaceName ?? null
-    if (isProjectGitPath(request.path)) {
+    if (PROJECT_GIT_DIFF_DEBUG_ENABLED && isProjectGitPath(request.path)) {
       logDiffDebug('host:request', {
         requestId: request.requestId,
         path: request.path,
         surfaceName,
         authorizationSource: authorization?.source ?? null,
         wcUrl: wc.url,
-        metadataSurfaceName: getHostOwnedRadiusCoreSurfaceName(wc),
+        metadataSurfaceName: getHostOwnedRadiusCoreSurfaceName(wc, activeSurfaceName),
         pageSurfaceName: getRadiusCoreSurfaceNameForPageInfo(pageInfo),
         pageUrl: toStringValue(pageInfo?.url),
         pagePath: toStringValue(pageInfo?.path) || toStringValue(pageInfo?.pattern),
@@ -515,9 +525,10 @@ function attachRadiusCoreSurfaceHostApiBridgeHandlers(
     handledRequestIds.add(request.requestId)
     void invokeRadiusCoreBrowserShellPath(request.path, request.args ?? [], getRadiusCoreSurfaceScope(wc, surfaceName))
       .then((result) => {
-        const currentSurfaceName = getActiveRadiusCoreSurfaceName(wc)
-        if (currentSurfaceName !== surfaceName) {
-          if (isProjectGitPath(request.path)) {
+        if (PROJECT_GIT_DIFF_DEBUG_ENABLED && isProjectGitPath(request.path)) {
+          // The surface may have navigated while the request ran.
+          const currentSurfaceName = getActiveRadiusCoreSurfaceName(wc)
+          if (currentSurfaceName !== surfaceName) {
             logDiffDebug('host:request:stale-surface', {
               requestId: request.requestId,
               path: request.path,
@@ -527,7 +538,7 @@ function attachRadiusCoreSurfaceHostApiBridgeHandlers(
             })
           }
         }
-        if (isProjectGitPath(request.path)) {
+        if (PROJECT_GIT_DIFF_DEBUG_ENABLED && isProjectGitPath(request.path)) {
           logDiffDebug('host:response:success', {
             requestId: request.requestId,
             path: request.path,
@@ -541,8 +552,8 @@ function attachRadiusCoreSurfaceHostApiBridgeHandlers(
         })
       })
       .catch((error) => {
-        const currentSurfaceName = getActiveRadiusCoreSurfaceName(wc)
-        if (isProjectGitPath(request.path)) {
+        if (PROJECT_GIT_DIFF_DEBUG_ENABLED && isProjectGitPath(request.path)) {
+          const currentSurfaceName = getActiveRadiusCoreSurfaceName(wc)
           logDiffDebug('host:response:error', {
             requestId: request.requestId,
             path: request.path,

@@ -29,6 +29,7 @@ import { respondToBrowserSurfacePrompt } from '../../browser-surfaces/browser-su
 import { requestContentViewHtmlFullscreenSync } from '../../contentview/lib/html-fullscreen-events'
 import { installRadiusCoreSurfaceHostApiBridge } from '../../radius-core-surfaces/host-api-bridge'
 import { metadataWithRadiusCoreSurfaceInstance } from '../../../../shared/radius-core-surfaces/surface-metadata.ts'
+import { mayHaveUrlScheme } from '../../../../shared/radius-core-surfaces/urls.ts'
 import { refreshFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
 import {
   benchmarkTime,
@@ -868,7 +869,7 @@ function isChromeWebStoreUrl(url: string | undefined): boolean {
 }
 
 function extensionIdFromChromeExtensionUrl(url: string | undefined): string | null {
-  if (!url) return null
+  if (!url || !mayHaveUrlScheme(url, 'chrome-extension')) return null
   try {
     const parsed = new URL(url)
     return parsed.protocol === 'chrome-extension:' && parsed.hostname
@@ -1050,6 +1051,9 @@ export class TabManager {
   private subs = new Map<WebContentsHandle, PerTabSubscription>()
   private observedStates = new Map<WebContentsHandle, WebContentsObservedState>()
   private detachedWarmObservedStates = new WeakMap<WebContentsHandle, WebContentsObservedState>()
+  // Native state folds repeat a tab's URL far more often than it changes, and
+  // toUserFacingInternalPageUrl is pure, so keep the last raw -> user-facing pair.
+  private lastObservedUrls = new WeakMap<WebContentsHandle, { raw: string; userFacing: string }>()
   private listeners = new Set<Listener>()
   private tabAddedListeners = new Set<TabListener>()
   private tabRemovedListeners = new Set<TabListener>()
@@ -2218,10 +2222,18 @@ export class TabManager {
     return true
   }
 
+  private userFacingObservedUrl(wc: WebContentsHandle, rawUrl: string): string {
+    const last = this.lastObservedUrls.get(wc)
+    if (last?.raw === rawUrl) return last.userFacing
+    const userFacing = toUserFacingInternalPageUrl(rawUrl)
+    this.lastObservedUrls.set(wc, { raw: rawUrl, userFacing })
+    return userFacing
+  }
+
   private updateObservedStateInternal(wc: WebContentsHandle, state: WebContentsObservedState): boolean {
     const current = this.observedStates.get(wc)
     const next = { ...current }
-    if (state.url !== undefined) next.url = toUserFacingInternalPageUrl(state.url)
+    if (state.url !== undefined) next.url = this.userFacingObservedUrl(wc, state.url)
     if (state.title !== undefined) next.title = state.title
     if (state.materialized !== undefined) next.materialized = state.materialized
     if (state.loading !== undefined) next.loading = state.loading

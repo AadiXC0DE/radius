@@ -95,13 +95,25 @@ function lazyWebContents(): WebContentsModule {
  * trailing-slash / query-param wobble we normalize for).
  */
 function normalizeUrlForMatch(raw: string | undefined): string {
-  if (!raw) return ''
+  return parseUrlForMatch(raw).normalized
+}
+
+/**
+ * {@link normalizeUrlForMatch} plus the origin and pathname from the same
+ * parse (null when `raw` does not parse).
+ */
+function parseUrlForMatch(raw: string | undefined): {
+  normalized: string
+  origin: string | null
+  pathname: string | null
+} {
+  if (!raw) return { normalized: '', origin: null, pathname: null }
   try {
     const u = new URL(raw)
     u.hash = ''
-    return `${u.origin}${u.pathname}${u.search}`
+    return { normalized: `${u.origin}${u.pathname}${u.search}`, origin: u.origin, pathname: u.pathname }
   } catch {
-    return raw
+    return { normalized: raw, origin: null, pathname: null }
   }
 }
 
@@ -109,21 +121,16 @@ function findWebContentsByDescriptorUrl(
   descriptorUrl: string | undefined,
 ): WebContents | null {
   if (!descriptorUrl) return null
-  const target = normalizeUrlForMatch(descriptorUrl)
+  // Prefer same-origin same-pathname matches over bare-origin
+  // matches: a chip for /r/wholesome/ should pick a wholesome tab
+  // over an arbitrary reddit.com tab, even if both have the same
+  // origin.
+  const {
+    normalized: target,
+    origin: targetOrigin,
+    pathname: targetPathPrefix,
+  } = parseUrlForMatch(descriptorUrl)
   if (!target) return null
-  let targetOrigin: string | null = null
-  let targetPathPrefix: string | null = null
-  try {
-    const tu = new URL(descriptorUrl)
-    targetOrigin = tu.origin
-    // Prefer same-origin same-pathname matches over bare-origin
-    // matches: a chip for /r/wholesome/ should pick a wholesome tab
-    // over an arbitrary reddit.com tab, even if both have the same
-    // origin.
-    targetPathPrefix = tu.pathname
-  } catch {
-    // ignore
-  }
   let urlMatch: WebContents | null = null
   let pathPrefixMatch: WebContents | null = null
   let prefixMatch: WebContents | null = null
@@ -151,25 +158,19 @@ function findWebContentsByDescriptorUrl(
   for (const wc of candidates) {
     if (wc.isDestroyed()) continue
     const wcUrl = wc.getURL()
-    const normalized = normalizeUrlForMatch(wcUrl)
+    const { normalized, origin: wcOrigin, pathname: wcPathname } = parseUrlForMatch(wcUrl)
     if (!normalized) continue
     if (normalized === target) return wc
     if (!urlMatch && wcUrl === descriptorUrl) urlMatch = wc
-    try {
-      const wcOrigin = new URL(wcUrl).origin
-      const wcPathname = new URL(wcUrl).pathname
-      if (targetOrigin && wcOrigin === targetOrigin) {
-        if (
-          targetPathPrefix &&
-          (wcPathname === targetPathPrefix ||
-            wcPathname.startsWith(targetPathPrefix))
-        ) {
-          if (!pathPrefixMatch) pathPrefixMatch = wc
-        }
-        if (!prefixMatch) prefixMatch = wc
+    if (targetOrigin && wcOrigin === targetOrigin && wcPathname !== null) {
+      if (
+        targetPathPrefix &&
+        (wcPathname === targetPathPrefix ||
+          wcPathname.startsWith(targetPathPrefix))
+      ) {
+        if (!pathPrefixMatch) pathPrefixMatch = wc
       }
-    } catch {
-      // ignore
+      if (!prefixMatch) prefixMatch = wc
     }
   }
   return urlMatch ?? pathPrefixMatch ?? prefixMatch
