@@ -67,8 +67,10 @@ test('boot and app share the early snapshot subscription and branch footer reser
   const main = read('internal-pages/chat/main.tsx')
   assert.match(main, /useState<ChatPageSnapshot \| null>\(\(\) => chatBootstrapSnapshot.read\(chatId\)\)/)
   assert.match(main, /chatBootstrapSnapshot.subscribe/)
-  assert.match(read('internal-pages/chat/boot-shell.ts'), /browser-shell-chat-branch-reservation/)
-  assert.match(read('features/chat/components/chat-surface.tsx'), /browser-shell-chat-branch-reservation/)
+  // #1001 (969628552d) replaced the empty branch footer reservation with a
+  // project strip above the composer; boot shell and app share its markup.
+  assert.match(read('internal-pages/chat/boot-shell.ts'), /<div class="newtab-controls chat-input-project-strip">/)
+  assert.match(read('features/chat/components/chat-surface.tsx'), /<div className="newtab-controls chat-input-project-strip">\s*<ChatBranchDropdown/)
 })
 
 

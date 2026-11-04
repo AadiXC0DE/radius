@@ -807,7 +807,9 @@ function ChatInternalPage({
   chatId: string | null
   surfaceId: string | null
 }) {
-  const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(null)
+  // The boot script subscribes before React loads; paint the snapshot it
+  // already holds instead of one skeleton frame before the effect replays it.
+  const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(() => chatBootstrapSnapshot.read(chatId))
   const pageContextBootstrap = React.useSyncExternalStore(
     chatPageContextBootstrap.subscribe, chatPageContextBootstrap.read, chatPageContextBootstrap.read,
   )

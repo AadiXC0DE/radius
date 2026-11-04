@@ -206,7 +206,10 @@ test('automatic blank newtab focus replaces an old-tab native omnibar owner', as
   assert.match(windowControllerSource, /lease\.beginSession\(\{/)
   assert.doesNotMatch(addressBarSource, /rendererOmniboxSessionLifecycleService/)
   assert.match(windowControllerSource, /entry\.focusedSession\.isCurrentPrompt\(promptId\)/)
-  assert.match(windowControllerSource, /entry\.focusedSession\.finish\(candidatePromptId\)/)
+  assert.match(
+    windowControllerSource,
+    /entry\.focusedSession\.finish\(candidatePromptId,\s*splitPicker && !splitPicker\.accepted \? false : restorePageFocus\)/,
+  )
   assert.doesNotMatch(addressBarSource, /nativeOmniboxQueryState/)
 })
 

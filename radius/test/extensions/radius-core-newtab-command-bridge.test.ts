@@ -438,6 +438,9 @@ test('newtab start-chat accepts Radius Core extension internal-page envelopes', 
   }])
 
   assert.equal(handled, true)
+  // Requests that carry a clientMessageId are not deduped here: the chat-tab
+  // routing transaction owns idempotency and replays acceptance for retries
+  // (7143890ef5), so a retried envelope must still reach onStartChat.
   assert.deepEqual(started, [{
     prompt: 'make the send chat button green',
     clientMessageId: 'client-start-1',
@@ -457,6 +460,15 @@ test('newtab start-chat accepts Radius Core extension internal-page envelopes', 
       tabIds: ['tab:42'],
       title: 'Current tab',
     }],
+  }, {
+    prompt: 'make the send chat button green',
+    clientMessageId: 'client-start-1',
+    browserTabId: 42,
+    navigationMode: 'replace',
+    runtime: undefined,
+    mentionContexts: undefined,
+    htmlContent: undefined,
+    imageAttachments: undefined,
   }])
 })
 

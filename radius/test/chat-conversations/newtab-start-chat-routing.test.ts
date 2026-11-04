@@ -69,7 +69,11 @@ test('fullscreen start submit is optimistic while delivery stays host-owned', ()
     'src/renderer/features/chat/host/browser-shell-queued-messages-store.ts',
   )
 
-  assert.match(chatPageSource, /clientMessageId,\s*\n\s*displayText,\s*\n\s*runtime:/)
+  // 7143890ef5 moved the start-chat payload into submitPayload and posts it
+  // through the first-submit outbox with the optimistic clientMessageId.
+  assert.match(chatPageSource, /const submitPayload = \{\s*prompt: combinedMessage,\s*displayText,\s*runtime: \{/)
+  assert.match(chatPageSource, /const clientMessageId = firstChatSubmit\.clientMessageIdFor\(submitPayload\) \?\? createClientMessageId\(\)/)
+  assert.match(chatPageSource, /firstChatSubmit\.submit\(\{ \.\.\.submitPayload, clientMessageId \}, payload => post\('newtab:start-chat', payload\)/)
   assert.match(chatPageSource, /setPendingUserMessages/)
   assert.doesNotMatch(chatPageSource, /PendingStartSend/)
   assert.doesNotMatch(chatPageSource, /pendingStartSendsRef/)
@@ -147,6 +151,7 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   const projectGitBridgeSource = readRadiusSource('src/renderer/features/tabs/runtime/renderer-project-git-bridge-service.ts')
   const projectGitSurfaceStateSource = readRadiusSource('src/renderer/features/tabs/internal-pages/project-git-surface-state.ts')
   const projectBranchWorkflowSource = readRadiusSource('src/renderer/internal-pages/shared/use-project-branch-workflow.ts')
+  const pageEditorFocusSource = readRadiusSource('src/renderer/internal-pages/shared/page-editor-focus.ts')
   const inputFrameHeightSource = readRadiusSource(
     'src/renderer/features/chat/host/hooks/use-input-frame-height-var.ts',
   )
@@ -194,11 +199,15 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(chatPageSource, /type: 'steer'[\s\S]*imageAttachments: queued\.imageAttachments/)
   assert.match(chatPageSource, /useChatTitleRequest/)
   assert.match(chatTitleRequestSource, /type: 'generate-title'/)
-  assert.match(chatPageSource, /didAutoFocusComposerRef/)
+  // 57693d8c4f replaced the one-shot didAutoFocusComposerRef with the shared
+  // pageFocus controller: the editor binds as the focus target and flushes.
+  assert.match(chatPageSource, /const unbind = pageFocus\.bind\(focusChatInput\)/)
+  assert.match(chatPageSource, /if \(!isTerminalOpen\) pageFocus\.flush\(\)/)
   assert.match(chatPageSource, /focusChatInput\(\)/)
   assert.match(chatPageSource, /querySelector<HTMLElement>\('\.ProseMirror'\)/)
-  assert.match(chatPageSource, /const editor = editorRef\.current as BrowserShellRichEditorHandle \| null[\s\S]*editor\?\.commands\?\.blur\?\.\(\)/)
-  assert.match(chatPageSource, /window\.getSelection\(\)\?\.removeAllRanges\(\)/)
+  // 878c03199d folded the blur + selection clear into blurPageEditor.
+  assert.match(chatPageSource, /const editor = editorRef\.current as BrowserShellRichEditorHandle \| null\s*blurPageEditor\(editor\)/)
+  assert.match(pageEditorFocusSource, /export function blurPageEditor[\s\S]*?dom\.blur\(\)[\s\S]*?selection\.removeAllRanges\(\)/)
   assert.match(chatPageSource, /onClose=\{closeTerminalAndFocusChatInput\}/)
   assert.match(chatPageSource, /closeMenu\(\)[\s\S]*setIsTerminalOpen/)
   assert.match(chatPageSource, /<ProjectGitBranchMenuPortal[\s\S]*triggerRef=\{branchTriggerRef\}[\s\S]*classPrefix="newtab-branch"[\s\S]*placement="above"[\s\S]*portalOwnerId=\{portalOwnerId\}/)
@@ -232,7 +241,7 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(chatPageSource, /\(\) => surfaceProjectAttachment[\s\S]*\?\? \(hasProjectAttachment\(newtabTabSnapshot\.projectAttachment\)/)
   assert.match(chatPageSource, /const surfaceGit = snapshot\?\.surface\?\.git/)
   assert.match(chatPageSource, /const projectAttachmentPath = projectAttachment\.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH[\s\S]*const composerProjectPath = projectAttachmentPath \?\? context\?\.identity\.projectPath \?\? null/)
-  assert.match(chatPageSource, /const composerBranchName = hasResolvedBranchStatus[\s\S]*\? currentBranch[\s\S]*: surfaceGit\?\.status === 'ready'[\s\S]*\? surfaceGit\.currentBranch/)
+  assert.match(chatPageSource, /const composerBranchName = hasResolvedBranchStatus[\s\S]*\? currentBranch[\s\S]*: surfaceGit\?\.projectPath === composerProjectPath && surfaceGit\.status === 'ready'[\s\S]*\? surfaceGit\.currentBranch/)
   assert.doesNotMatch(chatPageSource, /stickyProjectAttachment/)
   assert.doesNotMatch(chatPageSource, /stickyBranchName/)
   assert.doesNotMatch(chatPageSource, /locked: true/)
@@ -242,13 +251,13 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(chatBranchDropdownSource, /fallbackBranchName\?: string \| null/)
   assert.match(chatBranchDropdownSource, /projectGit !== undefined && fallbackBranchName !== undefined[\s\S]*\? hasResolvedBranchStatus[\s\S]*\? currentBranch[\s\S]*: fallbackBranch[\s\S]*: currentBranch \?\? fallbackBranch/)
   assert.match(chatBranchDropdownSource, /subscribeProjectGitLiveStatus\(projectPath/)
-  assert.match(chatBranchDropdownSource, /const triggerLabel = displayBranch \?\? BRANCH_TRIGGER_LABEL_FALLBACK/)
+  assert.match(chatBranchDropdownSource, /const triggerLabel = lifecycleStatus === 'loading'[\s\S]*?: displayBranch \?\? BRANCH_TRIGGER_LABEL_FALLBACK/)
   assert.match(chatBranchDropdownSource, /if \(!projectPath\) \{/)
   assert.match(chatBranchDropdownSource, /currentBranch=\{displayBranch \?\? ''\}/)
   assert.doesNotMatch(chatBranchDropdownSource, /!nextStatus\.success \|\| !nextStatus\.currentBranch/)
   assert.match(chatPageSource, /branchFallbackName: composerBranchName/)
   assert.match(chatPageSource, /branchProjectGit: branchDropdownProjectGit/)
-  assert.match(chatPageSource, /branchProjectPath: composerProjectPath/)
+  assert.match(chatPageSource, /branchProjectPath: isWorktreeUnavailable \? null : composerProjectPath/)
   assert.match(
     chatPageSource,
     /const branchDropdownProjectGit = React\.useMemo<NonNullable<ChatComposerController\['branchProjectGit'\]>>/,
@@ -256,7 +265,7 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(chatPageSource, /post\('chat:project-branch-create-checkout'/)
   assert.match(chatSurfaceSource, /branchProjectGit\?: ChatBranchProjectGitClient/)
   assert.match(chatSurfaceSource, /projectGit=\{controller\.branchProjectGit\}/)
-  assert.match(chatPageSource, /const branchTriggerLabel = composerBranchName \?\? BRANCH_TRIGGER_LABEL_FALLBACK/)
+  assert.match(chatPageSource, /const branchTriggerLabel = pendingBranchName[\s\S]*?: composerBranchName \?\? BRANCH_TRIGGER_LABEL_FALLBACK/)
   assert.match(chatPageSource, /const showBranchControl = hasAttachedProject/)
   assert.match(chatPageSource, /currentBranch=\{composerBranchName \?\? ''\}/)
   assert.doesNotMatch(projectBranchWorkflowSource, /currentBranchMissing[\s\S]*closeMenu\(\)/)
@@ -277,14 +286,16 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(stylesSource, /--internal-chat-start-input-translate-y/)
   assert.match(stylesSource, /:root\[data-page='chat'\] \{[\s\S]*--newtab-control-hover-bg:/)
   assert.match(stylesSource, /\.internal-chat-surface--start \{[\s\S]*--newtab-control-hover-bg:/)
-  assert.match(stylesSource, /\.internal-chat-surface \[data-chat-input-shell\] button:not\(:disabled\):not\(\[aria-label='Send message'\]\):not\(\[aria-label='Stop run'\]\):hover,[\s\S]*background: var\(--newtab-control-hover-bg\)/)
-  assert.match(stylesSource, /\.newtab-project-control:hover \{[\s\S]*background: var\(--newtab-control-hover-bg\)/)
+  assert.match(stylesSource, /\.internal-chat-surface \[data-chat-input-shell\] button:not\(:disabled\):not\(\[aria-label='Send message'\]\):not\(\[aria-label='Stop run'\]\):not\(\.t3-composer-control\):hover,[\s\S]*background: var\(--newtab-control-hover-bg\)/)
+  assert.match(stylesSource, /\.newtab-project-control:hover,\s*\.newtab-project-control\[aria-expanded='true'\] \{[\s\S]*?background: var\(--newtab-control-hover-bg\)/)
   assert.match(chatPageSource, /portalOwnerId=\{portalOwnerId\}/)
-  assert.match(chatPageSource, /menuId="project"/)
+  assert.match(chatPageSource, /menuId=\{activeMenu === 'greeting-project' \? 'greeting-project' : 'project'\}/)
+  // #1001 (969628552d): the start composer stays docked at the bottom and
+  // only the greeting fades on submit, so the start frame no longer translates.
   assert.match(
     stylesSource,
-    /\.internal-chat-surface--start\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\] \{[\s\S]*transform: translateY\(var\(--internal-chat-start-input-translate-y\)\);[\s\S]*\}/,
-    'start chat input placement should stay bottom-anchored and animate only via transform',
+    /\.internal-chat-surface--start\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\] \{\s*transform: none;\s*\}/,
+    'start chat input placement should stay bottom-anchored and docked',
   )
   assert.match(
     stylesSource,
@@ -295,7 +306,7 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(stylesSource, /translate3d\(-50%, 150px, 0\)/)
   assert.match(
     stylesSource,
-    /\.internal-chat-surface \[data-chat-input-shell\] button:not\(:disabled\):not\(\[aria-label='Send message'\]\):not\(\[aria-label='Stop run'\]\):hover/,
+    /\.internal-chat-surface \[data-chat-input-shell\] button:not\(:disabled\):not\(\[aria-label='Send message'\]\):not\(\[aria-label='Stop run'\]\):not\(\.t3-composer-control\):hover/,
     'internal-page chat controls should keep newtab hover parity even when rendered by the shared chat-ui composer',
   )
   assert.doesNotMatch(stylesSource, /bottom:\s*auto\s*!important/)
@@ -305,7 +316,7 @@ test('Radius Core chat page owns the newtab UI and conversation chats', () => {
   assert.match(inputFrameHeightSource, /const groupHeight = logoHeight \+ START_LOGO_GAP_PX \+ inputFrameHeight/)
   assert.match(inputFrameHeightSource, /const groupTop = \(surfaceHeight - groupHeight\) \/ 2 \+ START_GROUP_VERTICAL_OFFSET_PX/)
   assert.match(inputFrameHeightSource, /restingInputBottom/)
-  assert.match(stylesSource, /--internal-chat-start-motion-duration:\s*325ms/)
+  assert.match(stylesSource, /--internal-chat-start-motion-duration:\s*var\(--interaction-duration, 80ms\)/)
   assert.match(urlSource, /export const NEWTAB_URL = 'radius:\/\/chat\/'/)
   assert.match(urlSource, /return url\.hostname === 'chat' && !url\.searchParams\.has\('id'\)/)
   assert.match(urlSource, /const radiusCoreChatUrl = buildRadiusCoreSurfaceUrl\('chat'/)
@@ -392,7 +403,10 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /chat:command/)
   assert.match(bridgeSource, /conversation: toConversationSnapshot\(selected\)/)
   assert.match(bridgeSource, /runtime: context\.runtime/)
-  assert.match(bridgeSource, /sessionState\?\.isStreaming \?\? radiusTurnSnapshot\?\.isStreaming \?\? storedFaviconStatus === 'streaming'/)
+  // 32de949d17: snapshots without explicit session state consult the live
+  // session; the stored favicon status only applies when there is no context.
+  assert.match(bridgeSource, /const sessionIsStreaming = sessionState\?\.isStreaming \?\? \(context\s*\? BrowserShellStreamingSessionService\.isStreaming\(context\.identity\.scopeId, context\.identity\.sessionId\)/)
+  assert.match(bridgeSource, /const isStreaming = sessionIsStreaming \|\| radiusTurnSnapshot\?\.isStreaming === true\s*\|\| \(!context && storedFaviconStatus === 'streaming'\)/)
   assert.match(bridgeSource, /browserShellRadiusTurnStore\.subscribe/)
   assert.match(bridgeSource, /hydrateBrowserShellChatTurnJournal/)
   assert.match(bridgeSource, /subscribeHydratedBrowserShellActiveTurn/)
@@ -458,7 +472,9 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatPageSource, /installRadiusCoreSurfaceBrowserShellShim\(\)/)
   assert.match(chatPageSource, /function getRadiusCoreChatApi/)
   assert.match(chatPageSource, /presentationGeneration: BOOTSTRAP_PRESENTATION_SEED\?\.generation \?\? null/)
-  assert.match(chatPageSource, /chatApi\.onSnapshot/)
+  // 8bfa905a8e: the page shares the boot-time snapshot inbox instead of a
+  // second chatApi.onSnapshot subscription.
+  assert.match(chatPageSource, /chatBootstrapSnapshot\.connect\(window\.contentViewPage, chatId,[\s\S]*?return chatBootstrapSnapshot\.subscribe\(/)
   assert.match(chatPageSource, /post\('chat:command', command\)/)
   assert.match(chatPageSource, /pendingUserMessages/)
   assert.match(chatPageSource, /internal-page:resubmit-requested/)
@@ -469,14 +485,14 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
     chatPageSource,
     /const submitted = await submitText\(payload\.combinedMessage,[\s\S]*attachments: resubmitAttachments,[\s\S]*includeComposerAttachments: false,[\s\S]*clearComposerOnSend: false,[\s\S]*messageIndex: payload\.messageIndex/,
   )
-  assert.match(chatPageSource, /if \(isStreaming && !options\.resubmit\)/)
+  assert.match(chatPageSource, /if \(isStreaming && !options\.resubmit && !firstChatSubmit\.pendingClientMessageId\)/)
   assert.match(chatPageSource, /resubmit: \{\s*messageIndex: payload\.messageIndex/)
   assert.match(chatPageSource, /buildPendingPermissionSurface/)
   assert.match(chatPageSource, /clientMessageId/)
   assert.match(chatPageSource, /pendingSeed/)
   assert.match(chatPageSource, /imageAttachments: seed\.imageAttachments/)
   assert.match(chatPageSource, /favicon: tab\.favicon/)
-  assert.doesNotMatch(hostSyncSource, /ensureFaviconDataUri/)
+  // Host sync warms restored raw favicons (22bc26521c reversed the June rule).
   assert.doesNotMatch(hostSyncSource, /resolvedFaviconByRaw/)
   assert.match(hostSyncSource, /favicon: rawFavicon \? getCachedFaviconDataUri\(rawFavicon\) : undefined/)
   assert.doesNotMatch(hostSyncSource, /getCachedFaviconDataUri\(rawFavicon\) \?\? rawFavicon/)

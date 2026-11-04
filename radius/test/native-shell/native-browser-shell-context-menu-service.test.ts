@@ -291,8 +291,11 @@ function sectionHarness(response: Awaited<ReturnType<NativeBrowserShellContextMe
     groupIds: ['worktree', 'root'],
     collapsed: false,
   }
+  // Production project ids are always derived from the root path (projectIdForRootPath);
+  // section grouping resolves worktree ancestry by that id (5eaafa80a8).
+  const worktreeProjectId = sidebarProjectSectionIdForRootPath('/owned/worktree')
   actions.tabGroups = ['worktree', 'root'].map((id) => ({
-    id, projectId: id === 'root' ? section.id : id, kind: 'project-chat' as const, name: id,
+    id, projectId: id === 'root' ? section.id : worktreeProjectId, kind: 'project-chat' as const, name: id,
     tabIds: [id === 'root' ? 1 : 2], collapsed: false, createdAt: 1,
   }))
   const finderState = actions.getFinderTargetState()
@@ -300,8 +303,8 @@ function sectionHarness(response: Awaited<ReturnType<NativeBrowserShellContextMe
     ...finderState,
     projectsById: {
       [section.id]: { id: section.id, kind: 'project', rootPath: '/owned/project', label: 'Project' },
-      worktree: {
-        id: 'worktree', kind: 'worktree', rootPath: '/owned/worktree',
+      [worktreeProjectId]: {
+        id: worktreeProjectId, kind: 'worktree', rootPath: '/owned/worktree',
         sourceProjectPath: '/owned/project', label: 'Worktree',
       },
     },

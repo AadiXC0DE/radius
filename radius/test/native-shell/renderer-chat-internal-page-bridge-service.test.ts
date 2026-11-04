@@ -94,6 +94,7 @@ function bridgeInput(options: {
   runtimeSelectionRevision?: number
   conversationId?: string
   tabs?: readonly BrowserTab[]
+  browserTabs?: ChatCommandBridgeDeps['browserTabs']
 } = {}): RendererChatInternalPageBridgeInput {
   const active = fakeWebContents(1, 'https://example.com')
   const chat = fakeWebContents(2, 'radius://chat/?id=conversation-tab')
@@ -113,7 +114,7 @@ function bridgeInput(options: {
     activeWebContents: active,
     tabs,
     getWebContentsById: (tabId) => tabId == null ? null : byId.get(tabId) ?? null,
-    deps: { marker: options.conversationId ?? 'first' } as unknown as ChatCommandBridgeDeps,
+    deps: { marker: options.conversationId ?? 'first', browserTabs: options.browserTabs ?? [] } as unknown as ChatCommandBridgeDeps,
     runtimeSelectionRevision: options.runtimeSelectionRevision ?? 1,
   }
 }
@@ -142,6 +143,24 @@ test('chat bridge service owns active and background chat lifetimes', () => {
   assert.equal(harness.installed.length, 2)
   assert.equal(harness.installed[1]?.getTab()?.title, 'Updated Chat')
   assert.deepEqual(harness.refreshed, [])
+})
+
+test('chat bridge service re-sends snapshots when the open-tab list title, url or favicon changes', () => {
+  const harness = createHarness()
+  const owner = {}
+  const hostTab = { tabId: 3, title: 'Docs', url: 'https://radius.test', active: false }
+  harness.service.update(owner, bridgeInput({ browserTabs: [hostTab] }))
+  harness.refreshed.length = 0
+
+  harness.service.update(owner, bridgeInput({ browserTabs: [{ ...hostTab }] }))
+  assert.deepEqual(harness.refreshed, [], 'an identical tab list does not re-send')
+
+  for (const change of [{ title: 'Docs — Radius' }, { url: 'https://radius.test/a' }, { favicon: 'data:image/png;base64,AA==' }]) {
+    harness.refreshed.length = 0
+    Object.assign(hostTab, change)
+    harness.service.update(owner, bridgeInput({ browserTabs: [{ ...hostTab }] }))
+    assert.deepEqual(harness.refreshed, [1, 2], JSON.stringify(change))
+  }
 })
 
 test('theme changes and ready events reach unfocused child panes without a reload', () => {
@@ -210,7 +229,7 @@ test('releasing chat bridges keeps their last dependencies alive through cleanup
     cleaned.push(probe.webContentsId)
   })
   const first = bridgeInput()
-  first.deps = { setPopoverPreviewTabId: () => previews.push('first') } as unknown as ChatCommandBridgeDeps
+  first.deps = { setPopoverPreviewTabId: () => previews.push('first'), browserTabs: [] } as unknown as ChatCommandBridgeDeps
   const owner = {}
   harness.service.update(owner, first)
   assert.doesNotThrow(() => harness.service.release(owner))
@@ -220,7 +239,7 @@ test('releasing chat bridges keeps their last dependencies alive through cleanup
   assert.equal(harness.appearanceRegistrations.every((entry) => entry.cleaned), true)
 
   const next = bridgeInput()
-  next.deps = { setPopoverPreviewTabId: () => previews.push('next') } as unknown as ChatCommandBridgeDeps
+  next.deps = { setPopoverPreviewTabId: () => previews.push('next'), browserTabs: [] } as unknown as ChatCommandBridgeDeps
   const nextOwner = {}
   harness.service.update(nextOwner, next)
   assert.deepEqual(harness.installed.slice(2).map((probe) => probe.webContentsId), [1, 2])
@@ -280,7 +299,7 @@ test('replacement during installation cannot overwrite the replacement bridge', 
   const harness = createHarness()
   const firstOwner = {}, nextOwner = {}
   const input = bridgeInput({ tabs: [fakeTab(1, 'radius://chat/')] })
-  const next = { ...input, deps: { marker: 'replacement' } as unknown as ChatCommandBridgeDeps }
+  const next = { ...input, deps: { marker: 'replacement', browserTabs: [] } as unknown as ChatCommandBridgeDeps }
   const install = harness.runtime.install
   let first = true
   harness.runtime.install = (...args) => {

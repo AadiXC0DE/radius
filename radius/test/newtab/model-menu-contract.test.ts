@@ -233,7 +233,7 @@ test('newtab can toggle a home-directory terminal dock', async () => {
   assert.match(newtabSource, /'newtab:toggle-terminal': \(payload\) => \{[\s\S]*toggleTerminal\(\{ focusIfOpen: payload\.focusIfOpen === true \}\)/)
   assert.match(newtabSource, /<ProjectTerminalDock[\s\S]*allowHomeDirectory/)
   assert.match(newtabSource, /automationGroupId=\{tab\.automationGroupId\}/)
-  assert.match(newtabSource, /const terminalProjectPath = projectAttachment\.projectPath \?\? null/)
+  assert.match(newtabSource, /const terminalProjectPath = isWorktreeUnavailable \? null : projectAttachment\.projectPath \?\? null/)
   assert.match(newtabSource, /projectLabel=\{terminalProjectLabel\}/)
   assert.match(newtabSource, /projectPath=\{terminalProjectPath\}/)
   assert.match(newtabSource, /conversationId=\{newtabTerminalId\}/)
@@ -263,7 +263,7 @@ test('newtab command-o opens the project folder picker', async () => {
 test('internal-page cache tracks Radius Core source pages and sibling newtab source imported by chat', async () => {
   const buildScriptSource = await readFile(buildInternalPagesScriptPath, 'utf8')
 
-  assert.match(buildScriptSource, /STAMP_VERSION = 3/)
+  assert.match(buildScriptSource, /STAMP_VERSION = 4/)
   assert.match(buildScriptSource, /radius-core-surfaces/)
   assert.match(buildScriptSource, /path\.join\(appRoot, 'src', 'renderer', 'internal-pages'\)/)
 })

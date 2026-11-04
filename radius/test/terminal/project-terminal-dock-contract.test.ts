@@ -79,6 +79,10 @@ const contentViewHostServicePath = join(
   import.meta.dirname,
   '../../src/renderer/features/contentview/runtime/renderer-contentview-host-service.ts',
 )
+const newtabCommandServicePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/runtime/renderer-newtab-command-service.ts',
+)
 const contentViewRuntimePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
@@ -283,8 +287,8 @@ test('project terminal routes raw PTY data through Ghostty without xterm imports
   assert.match(viewsSource, /window\.browserShell\.terminal\.onData\(response\.snapshot\.id/)
   assert.match(
     viewsSource,
-    /currentView\.terminal\.reset\(\)[\s\S]*response\.replayData[\s\S]*currentView\.terminal\.write\(response\.replayData\)/,
-    'starting a fresh session should clear the xterm and replay the PTY buffer',
+    /if \(view\.hasStarted\) view\.terminal\.reset\(\)[\s\S]*window\.browserShell\.terminal\s*\.start\(\{[\s\S]*if \(response\.replayData\) \{\s*currentView\.terminal\.write\(response\.replayData\)/,
+    'starting a fresh session should clear a previously used terminal before start, then replay the PTY buffer',
   )
   assert.doesNotMatch(
     `${dockSource}\n${viewportSource}`,
@@ -405,6 +409,7 @@ test('project terminal follows the resolved dark appearance', async () => {
 
 test('fullscreen terminal shortcuts route through the active terminal tab', async () => {
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const newtabCommandServiceSource = await readFile(newtabCommandServicePath, 'utf8')
   const terminalShortcutServiceSource = await readFile(terminalShortcutServicePath, 'utf8')
   const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const browserCellContentSource = await readFile(browserCellContentPath, 'utf8')
@@ -442,13 +447,23 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
   )
   assert.match(
     runtimeSource,
-    /closeBrowserTabFromInternalPageRef[\s\S]*onCloseBrowserTab: \(\{ browserTabId \}\) => \{[\s\S]*closeBrowserTabFromInternalPageRef\.current\?\.\(browserTabId\)[\s\S]*closeBrowserTabFromInternalPageRef\.current = \(tabId\) => \{[\s\S]*void closeTab\(tabId\)/,
-    'runtime should close the owning browser tab from the terminal page request without capturing a stale closeTab callback',
+    /React\.useLayoutEffect\(\(\) => \{\s*rendererTabContentRuntimeService\.update\(tabContentRuntimeOwner, \{\s*newtabCommands: \{[\s\S]*?onCloseBrowserTab: \(tabId\) => \{\s*void closeTab\(tabId\)/,
+    'runtime should rebind the current closeTab into the newtab command service on every layout pass',
+  )
+  assert.match(
+    newtabCommandServiceSource,
+    /bind\(owner: object, binding: RendererNewtabCommandBinding\): void \{\s*if \(this\.owner === owner && this\.binding\?\.manager === binding\.manager\) \{\s*this\.binding = binding/,
+    'rebinding the same runtime owner should replace the stored callbacks instead of keeping the first closeTab',
+  )
+  assert.match(
+    newtabCommandServiceSource,
+    /onCloseBrowserTab: \(\{ browserTabId \}\) => \{\s*this\.currentBinding\(owner, generation\)\?\.onCloseBrowserTab\(browserTabId\)/,
+    'terminal close-browser-tab requests should read the current binding at call time without capturing a stale closeTab callback',
   )
   assert.match(
     terminalShortcutServiceSource,
-    /const activeIsTerminalPage = parseTerminalPopoutPageUrl\(webContents\.url\) !== null[\s\S]*this\.focusedTabId !== webContents\.id && !activeIsTerminalPage/,
-    'terminal tab shortcuts should route for an active fullscreen terminal URL even if the xterm focus bridge has not reported focus yet',
+    /const activeIsTerminalPage = parseTerminalPopoutPageUrl\(webContents\.url\) !== null[\s\S]*if \(activeIsTerminalPage \|\| this\.focusedTabId !== webContents\.id\) return false/,
+    'full terminal pages are browser tabs: Cmd+W/Cmd+T go through the native browser model, and only focused embedded docks get terminal-tab shortcuts',
   )
   assert.match(
     terminalFocusSource,
@@ -749,7 +764,7 @@ test('running terminal command controls live in the browser tab chrome', async (
   const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const newtabPageSource = await readFile(newtabPagePath, 'utf8')
   const internalChatPageSource = await readFile(internalChatPagePath, 'utf8')
-  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const newtabCommandServiceSource = await readFile(newtabCommandServicePath, 'utf8')
   const terminalShortcutServiceSource = await readFile(terminalShortcutServicePath, 'utf8')
   const commandHandlersSource = await readFile(newtabCommandHandlersPath, 'utf8')
   const contractSource = await readFile(chatContractPath, 'utf8')
@@ -895,8 +910,9 @@ test('running terminal command controls live in the browser tab chrome', async (
     'internal page command handlers should bind command state to the owning browser tab id',
   )
   assert.match(
-    runtimeSource,
-    /onTerminalCommandRunningChanged: \(\{ browserTabId, running \}\) => \{[\s\S]*setTerminalTabCommandRunning\(browserTabId, running\)/,
+    newtabCommandServiceSource,
+    /onTerminalCommandRunningChanged: \(\{ browserTabId, running \}\) => \{\s*if \(!this\.currentBinding\(owner, generation\)\) return\s*setTerminalTabCommandRunning\(browserTabId, running\)/,
+    'internal page command state should update the browser tab command store while the runtime binding is current',
   )
   assert.match(
     terminalShortcutServiceSource,

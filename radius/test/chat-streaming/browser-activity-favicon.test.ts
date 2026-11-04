@@ -148,20 +148,27 @@ test('shell and standalone chat surfaces provide live tab favicon candidates', (
     join(repoRoot, 'radius/src/renderer/internal-pages/chat/main.tsx'),
     'utf8',
   )
+  // useActiveTabHostSync was replaced by RendererChatBrowserStateService in the
+  // native-shell rewrite (878c03199d, landed via #904).
   const hostSync = readFileSync(
-    join(repoRoot, 'radius/src/renderer/features/tabs/hooks/use-active-tab-host-sync.ts'),
+    join(repoRoot, 'radius/src/renderer/features/tabs/runtime/renderer-chat-browser-state-service.ts'),
     'utf8',
   )
   const chatHost = readFileSync(
     join(repoRoot, 'radius/src/renderer/features/chat/host/browser-shell-chat-host.tsx'),
     'utf8',
   )
+  // useChatInternalPageBridge was replaced by RendererChatInternalPageBridgeService.
   const chatBridge = readFileSync(
-    join(repoRoot, 'radius/src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts'),
+    join(repoRoot, 'radius/src/renderer/features/tabs/runtime/renderer-chat-internal-page-bridge-service.ts'),
     'utf8',
   )
-  const tabsContext = readFileSync(
-    join(repoRoot, 'radius/src/renderer/features/tabs/context/tabs-context.tsx'),
+  const contextService = readFileSync(
+    join(repoRoot, 'radius/src/renderer/features/chat/host/renderer-chat-context-service.ts'),
+    'utf8',
+  )
+  const tabContentRuntime = readFileSync(
+    join(repoRoot, 'radius/src/renderer/features/tabs/runtime/renderer-tab-content-runtime-service.ts'),
     'utf8',
   )
   const renderableFaviconHook = readFileSync(
@@ -184,26 +191,32 @@ test('shell and standalone chat surfaces provide live tab favicon candidates', (
   assert.match(shellSurface, /browserTabs=\{controller\.toolHost\.browserTabs\}/)
   assert.match(shellSurface, /browserTabs: host\.browserTabs/)
   assert.match(standaloneSurface, /browserTabs: context\?\.openBrowserTabs/)
-  assert.match(hostSync, /favicon:\s*getCachedFaviconDataUri\(rawFavicon\)/)
+  assert.match(hostSync, /favicon: rawFavicon \? getCachedFaviconDataUri\(rawFavicon\) : undefined/)
   assert.doesNotMatch(hostSync, /getCachedFaviconDataUri\(rawFavicon\) \?\? rawFavicon/)
-  assert.match(hostSync, /ensureFaviconDataUri\(tab\.favicons\[0\]\)/)
-  assert.match(hostSync, /React\.useSyncExternalStore\([\s\S]*?subscribeFaviconCache/)
+  // Restored tabs only have a raw favicon URL; chat host sync must warm the
+  // data-URI cache and re-sync when it resolves (22bc26521c / #727).
+  assert.match(hostSync, /ensureFaviconDataUri\(/)
+  assert.match(hostSync, /subscribeFaviconCache/)
+  assert.match(hostSync, /this\.conversations\.syncBrowserTabs\(snapshot\.tabs\.map\(browserHostTabFromBrowserTab\)\)/)
+  assert.match(tabContentRuntime, /this\.chatBrowserState\.bind\(owner, binding\.source\)/)
+  // The context service reads the live host browserTabs, and activeConversation
+  // is re-derived from the whole host state, so activeChatContext recomputes
+  // whenever syncBrowserTabs publishes new tabs.
+  assert.match(contextService, /const openBrowserTabs = \(options\?\.browserTabs \?\? state\.browserTabs\)\.map\(toBrowserTabContext\)/)
   assert.match(
-    tabsContext,
-    /const hostBrowserTabs = useActiveTabHostSync\([\s\S]*?browserTabs: hostBrowserTabs/,
+    chatHost,
+    /const activeConversation = React\.useMemo<ActiveConversationIdentity \| null>\(\(\) => \{[\s\S]*?\}, \[\s*state,\s*tabExtrasSnapshot,\s*\]\)/,
   )
   assert.match(
     chatHost,
-    /resolveChatContext\(activeConversation, \{ browserTabs: state\.browserTabs \}\)/,
+    /const activeChatContext = React\.useMemo\([\s\S]*?resolveChatContext\(activeConversation\)[\s\S]*?\[activeConversation, resolveChatContext, runtimeEnvironmentRevision\]/,
   )
-  assert.match(
-    chatHost,
-    /\[activeConversation, resolveChatContext, state\.browserTabs\]/,
-  )
-  assert.match(chatBridge, /browserTabsSnapshotSignature/)
+  // Installed chat bridges must re-send snapshots when tab title/url/favicon
+  // change, not only when the bridge set or runtime revision changes
+  // (a960e1af27 / #727).
   assert.match(
     chatBridge,
-    /\[browserTabsSnapshotSignature, desiredSignature, host\.runtimeSelectionRevision\]/,
+    /const refreshAll = \([\s\S]*?browserTabsSnapshotSignature[\s\S]*?\n\s*\)/,
   )
   assert.ok(toolHostProvider.includes('rounded-[2px]'))
   assert.ok(toolHostProvider.includes('style={{ opacity: 1 }}'))

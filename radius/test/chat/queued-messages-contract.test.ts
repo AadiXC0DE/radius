@@ -81,7 +81,11 @@ test('backgrounded chat-page tabs keep a live command bridge with own-tab resolu
   // was silently dropped. Bridges must exist for every chat-hosting tab.
   assert.match(registrySource, /!isChatPageUrl\(webContentsUrl\) && !isChatPageUrl\(tab\.url\)/)
   assert.match(registrySource, /this\.runtime\.install\(/)
-  assert.match(registrySource, /auxiliarySurface[\s\S]*surfaceBinding: input\.auxiliarySurface\.binding/)
+  // The auxiliary (native sidechat) surface binding was removed together with
+  // renderer-native-sidechat-surface-service in 41fe041ac7. Each installed
+  // bridge still resolves its own tab and its own surface binding.
+  assert.match(registrySource, /this\.runtime\.install\(\s*desiredEntry\.webContents,\s*\(\) => this\.tabForEntry\(entry\),/)
+  assert.match(registrySource, /\{ getSurfaceBinding: \(\) => entry\.surfaceBinding \}/)
   assert.match(adapterSource, /this\.dependencies\.bridge\.update/)
   assert.doesNotMatch(adapterSource, /new Map<number/)
 
