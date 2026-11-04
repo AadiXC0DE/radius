@@ -478,7 +478,7 @@ export function summarizeBrowserHarnessActionDelta(
   const focusChanged = beforeFocus !== afterFocus
   const activeElementChanged = beforeActive !== afterActive
   const controlsChanged = signatureForControls(before.controls) !== signatureForControls(after.controls)
-  const dialogsChanged = signatureForList(before.dialogs, ['role', 'name', 'text', 'node_id']) !== signatureForList(after.dialogs, ['role', 'name', 'text', 'node_id'])
+  const dialogsChanged = signatureForList(before.dialogs, ['role', 'name', 'text', 'node_id', 'id', 'kind', 'message']) !== signatureForList(after.dialogs, ['role', 'name', 'text', 'node_id', 'id', 'kind', 'message'])
   const popoversChanged = signatureForList(before.popovers, ['role', 'name', 'text', 'node_id']) !== signatureForList(after.popovers, ['role', 'name', 'text', 'node_id'])
   const toastsChanged = signatureForList(before.toasts, ['role', 'name', 'text', 'node_id']) !== signatureForList(after.toasts, ['role', 'name', 'text', 'node_id'])
   const targetChanged = targetDelta.opened.length > 0 || targetDelta.closed.length > 0 || targetDelta.changed.length > 0

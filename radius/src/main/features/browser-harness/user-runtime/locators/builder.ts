@@ -3,7 +3,8 @@ import type { WebContents } from 'electron'
 import type { BrowserHarnessCursorAction } from '@shared/browser-harness/cursor-contracts'
 
 import { getBrowserPageSession, type BrowserPageLocatorHooks, type BrowserPageLocatorReadReview } from '../../page-session/index.ts'
-import { assertBrowserOperationActive, withBrowserOperationTimeout } from '../../page-session/operation-scope.ts'
+import { assertBrowserOperationActive, runWithBrowserOperation, withBrowserOperationTimeout } from '../../page-session/operation-scope.ts'
+import { javaScriptDialogs, readOrNativeDialog } from '../../../dialogs/javascript-dialog-registry.ts'
 import { sleep, withTimeout } from '../../operations/browser-harness-utils.ts'
 import {
   ACTION_SETTLE_BACKSTOP_SLACK_MS,
@@ -319,6 +320,8 @@ export function createBrowserRunLocator(
   }
   const expectNode = async (action: string, payload: Record<string, unknown> = {}) => {
     assertBrowserOperationActive()
+    const pendingDialog = javaScriptDialogs.list(wc.id)[0]
+    if (pendingDialog) throw new Error(`The page has a pending native dialog. Use tab.dialogs.accept(${JSON.stringify(pendingDialog.id)}) or tab.dialogs.dismiss(${JSON.stringify(pendingDialog.id)}) before locator.${action}.`)
     if (RECORDED_LOCATOR_ACTIONS.has(action)) {
       await ensureBrowserRunCommandAllowed({
         kind: 'currentTab',
@@ -347,13 +350,20 @@ export function createBrowserRunLocator(
     const onRead = !RECORDED_LOCATOR_ACTIONS.has(action) && trace.recordReview
       ? (review: BrowserPageLocatorReadReview) => { readReview = review }
       : undefined
-    const invoke = () => runLocatorAction(wc, descriptor, action, callPayload, { onPoint, onRead })
+    let inputDispatched = false
+    const invoke = () => runWithBrowserOperation({ assertActive: () => {}, onDispatch: () => { inputDispatched = true } }, () =>
+      readOrNativeDialog(wc.id,
+        () => runLocatorAction(wc, descriptor, action, callPayload, { onPoint, onRead }),
+        native => {
+          if (!RECORDED_LOCATOR_ACTIONS.has(action)) throw new Error(`locator.${action} is blocked by a native dialog. Read tab.dialogs.list() and answer it first.`)
+          return { ok: true, completion: 'paused-by-dialog', inputDispatched, dialogs: native.dialogs }
+        }))
     const startedAtMs = Date.now()
     // Main-process backstop: bound total wall-clock to the in-page budget plus
-    // slack so a hung page (navigation mid-poll) cannot exceed it. At timeout 0
-    // there is no settle window, so call straight through.
-    const result = settleTimeoutMs > 0
-      ? await withBrowserOperationTimeout(invoke, settleTimeoutMs + ACTION_SETTLE_BACKSTOP_SLACK_MS, `locator.${action}`)
+    // slack so a hung page (navigation mid-poll) cannot exceed it. Every input
+    // action also revokes late continuation input when a dialog interrupts it.
+    const result = settleTimeoutMs > 0 || RECORDED_LOCATOR_ACTIONS.has(action)
+      ? await withBrowserOperationTimeout(invoke, (settleTimeoutMs || DEFAULT_ACTION_TIMEOUT_MS) + ACTION_SETTLE_BACKSTOP_SLACK_MS, `locator.${action}`)
       : await invoke()
     const record = result && typeof result === 'object' ? result as Record<string, unknown> : {}
     const ok = (action === 'getAttribute' && result === null) || locatorActionSucceeded(result)

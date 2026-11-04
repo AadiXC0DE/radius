@@ -2,6 +2,7 @@ import { assertBrowserOperationActive, noteBrowserInputDispatch } from './operat
 import type { WebContents } from 'electron'
 import { beforeBrowserCursorInput } from '../cursor/activity-scope.ts'
 import { DragInput } from '../cursor/drag-input.ts'
+import { javaScriptDialogs } from '../../dialogs/javascript-dialog-registry.ts'
 
 import {
   parseCdpResult,
@@ -272,6 +273,7 @@ export class CdpTransport {
   }
 
   private resetTransportState(): void {
+    javaScriptDialogs.cancelTarget(this.wc.id, 'cdp')
     this.dragInput.reset()
     this.domainsEnabled = false
     this.networkDomainSessions.clear()
@@ -290,6 +292,29 @@ export class CdpTransport {
   }
 
   private handleDebuggerMessage(method: string, params: Record<string, unknown>, sessionId?: string): void {
+    if (method === 'Page.javascriptDialogOpening') {
+      const kind = params.type
+      if (kind === 'alert' || kind === 'confirm' || kind === 'prompt' || kind === 'beforeunload') {
+        javaScriptDialogs.openCdp(this.wc.id, {
+          kind, origin: String(params.url ?? ''), message: String(params.message || (kind === 'beforeunload' ? 'Changes you made may not be saved.' : '')),
+          ...(kind === 'prompt' ? { defaultValue: String(params.defaultPrompt ?? '') } : {}),
+        }, response => {
+          if (response.action === 'closed') return
+          const decision = {
+            accept: response.action === 'accept',
+            ...(response.action === 'accept' && kind === 'prompt' ? { promptText: response.value ?? String(params.defaultPrompt ?? '') } : {}),
+          }
+          return sessionId
+            ? this.debugger.sendCommand('Page.handleJavaScriptDialog', decision, sessionId)
+            : this.debugger.sendCommand('Page.handleJavaScriptDialog', decision)
+        })
+      }
+      return
+    }
+    if (method === 'Page.javascriptDialogClosed') {
+      javaScriptDialogs.cancelTarget(this.wc.id)
+      return
+    }
     if (method === 'Target.attachedToTarget') {
       const attachedSessionId = typeof params.sessionId === 'string' ? params.sessionId : null
       const targetInfo = valueRecord(params.targetInfo)
@@ -331,7 +356,10 @@ export class CdpTransport {
           ? (knownMainFrameId === null || frameId === knownMainFrameId)
           : (!frame.parentId || (knownMainFrameId !== null && frameId === knownMainFrameId))
       )
-      if (isMainFrame) this.resetPageContext()
+      if (isMainFrame) {
+        if (method === 'Page.frameNavigated') javaScriptDialogs.cancelTarget(this.wc.id, 'cdp')
+        this.resetPageContext()
+      }
       return
     }
 

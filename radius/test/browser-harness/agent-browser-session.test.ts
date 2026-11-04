@@ -431,6 +431,143 @@ test('turn-end release clears borrowed and owned tab indicators without closing 
   assert.equal(owned.rendererManaged, false)
 })
 
+test('turn-end release restores rendering for a context-seeded borrowed page', async () => {
+  const harness = makeHarness()
+  const host = new FakeWebContents(7, 'https://example.com/')
+  harness.addTracked(host)
+  harness.mapBrowserTab(7, host)
+  const context = makeHarnessContext({
+    currentBrowserTab: { tabId: '7', browserTabId: '7', title: 'Example', url: 'https://example.com/' },
+  })
+
+  const { page } = await harness.session.ensureActivePageWithInfo(context)
+  assert.equal(page.rendererManaged, false)
+  assert.equal(page.hasBackgroundControl(), true)
+  assert.equal(host.backgroundThrottling, false)
+
+  assert.equal(await harness.session.releaseAgentControlledTabsAtTurnEnd(context), 0)
+  assert.equal(page.hasBackgroundControl(), false)
+  assert.equal(host.backgroundThrottling, true)
+  assert.equal(harness.session.activePage, page)
+
+  await harness.session.ensureActivePageWithInfo(context)
+  assert.equal(page.hasBackgroundControl(), true)
+})
+
+test('turn-end release restores rendering for an owned page retained from an earlier turn', async () => {
+  const harness = makeHarness()
+  const context = makeHarnessContext({})
+  const owned = await harness.session.createPage({}, context)
+  await harness.session.releaseAgentControlledTabsAtTurnEnd(context)
+  assert.equal(owned.rendererManaged, false)
+
+  await harness.session.ensureActivePageWithInfo(context)
+  assert.equal(owned.hasBackgroundControl(), true)
+
+  assert.equal(await harness.session.releaseAgentControlledTabsAtTurnEnd(context), 0)
+  assert.equal(owned.hasBackgroundControl(), false)
+  assert.equal(harness.tracked.get(owned.wc.id)?.backgroundThrottling, true)
+})
+
+async function ownedPageOnSecondTurn(presented: boolean, userPresented = false) {
+  const harness = makeHarness()
+  harness.deps.isPresented = () => presented
+  const context = makeHarnessContext({})
+  const owned = await harness.session.createPage({}, context)
+  await owned.applyBackgroundEmulation()
+  await harness.session.releaseAgentControlledTabsAtTurnEnd(context)
+  assert.equal(owned.hasBackgroundEmulation(), false)
+  owned.userPresented = userPresented
+  const cdp = owned.cdp as FakeCdp
+  cdp.sent.length = 0
+  await harness.session.ensureActivePageWithInfo(context)
+  return { owned, methods: cdp.sent.map((entry) => entry.method) }
+}
+
+test('a background owned page regains viewport and focus emulation on a later turn', async () => {
+  const { owned, methods } = await ownedPageOnSecondTurn(false)
+  assert.deepEqual(methods, ['Emulation.setDeviceMetricsOverride', 'Emulation.setFocusEmulationEnabled'])
+  assert.equal(owned.hasBackgroundEmulation(), true)
+  assert.equal(owned.hasBackgroundControl(), true)
+})
+
+test('an owned page the user has laid out regains only focus emulation on a later turn', async () => {
+  const { owned, methods } = await ownedPageOnSecondTurn(false, true)
+  assert.deepEqual(methods, ['Emulation.setFocusEmulationEnabled'])
+  assert.equal(owned.hasBackgroundEmulation(), false)
+  assert.equal(owned.hasBackgroundControl(), true)
+})
+
+test('an owned page the user is viewing keeps its real layout on a later turn', async () => {
+  const { owned, methods } = await ownedPageOnSecondTurn(true)
+  assert.deepEqual(methods, [])
+  assert.equal(owned.userPresented, true)
+  assert.equal(owned.hasBackgroundControl(), true)
+})
+
+test('turn-end cleanup does not release a page the next turn resumed while it waited', async () => {
+  const harness = makeHarness()
+  const userTab = new FakeWebContents(23, 'https://docs.example/')
+  harness.addTracked(userTab)
+  const context = makeHarnessContext({})
+  harness.session.bindWebContents(userTab.asWebContents(), { rendererManaged: true })
+  const owned = await harness.session.createPage({}, context)
+  const rendererReplies: Array<() => void> = []
+  harness.deps.releaseRendererPage = async (page) => {
+    if (page.wc.id === userTab.id) await new Promise<void>((resolve) => rendererReplies.push(resolve))
+  }
+
+  const cleanup = harness.session.releaseAgentControlledTabsAtTurnEnd(context)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(rendererReplies.length, 1)
+  const { page } = await harness.session.ensureActivePageWithInfo(context)
+  assert.equal(page, owned)
+  rendererReplies[0]()
+  await cleanup
+
+  assert.equal(owned.hasBackgroundControl(), true)
+  assert.equal(owned.hasBackgroundEmulation(), true)
+  assert.equal(owned.rendererManaged, true)
+  assert.equal(harness.tracked.get(owned.wc.id)?.backgroundThrottling, false)
+
+  await harness.session.releaseAgentControlledTabsAtTurnEnd(context)
+  assert.equal(owned.hasBackgroundControl(), false)
+  assert.equal(owned.rendererManaged, false)
+})
+
+test('a page resumed during an in-flight background release keeps its rendering handle', async () => {
+  const harness = makeHarness()
+  const context = makeHarnessContext({})
+  const owned = await harness.session.createPage({}, context)
+  await owned.applyBackgroundInputEmulation()
+  const cdp = owned.cdp as FakeCdp
+  const pendingClears: Array<() => void> = []
+  cdp.sendJson = async (method, params = {}) => {
+    cdp.sent.push({ method, params })
+    if (params.enabled === false) await new Promise<void>((resolve) => pendingClears.push(resolve))
+    return {}
+  }
+
+  const release = owned.releaseBackgroundControl()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(pendingClears.length, 1)
+  const acquire = owned.acquireBackgroundControl()
+  pendingClears[0]()
+  await Promise.all([release, acquire])
+
+  assert.equal(owned.hasBackgroundControl(), true)
+})
+
+test('turn-end renderer release failure still restores background rendering policy', async () => {
+  const harness = makeHarness()
+  const owned = await harness.session.createPage({}, makeHarnessContext({}))
+  owned.ensureBackgroundRendering()
+  harness.deps.releaseRendererPage = async () => { throw new Error('renderer unavailable') }
+  await assert.rejects(harness.session.releaseAgentControlledTabsAtTurnEnd(), /renderer unavailable/)
+  assert.equal(owned.hasBackgroundControl(), false)
+  assert.equal(harness.tracked.get(owned.wc.id)?.backgroundThrottling, true)
+})
+
 test('dispose on conversation-deleted closes owned pages; closed hands them to the user', async () => {
   for (const [reason, closeOwned] of [
     ['conversation-deleted', true],
