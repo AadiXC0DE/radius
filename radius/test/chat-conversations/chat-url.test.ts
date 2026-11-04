@@ -48,6 +48,30 @@ test('chat page parser rejects the removed browser-shell scheme', () => {
   assert.equal(parseTerminalPopoutPageUrl('browser-shell://terminal/?scopeId=s&conversationId=c&terminalInstanceId=t'), null)
 })
 
+test('chat page parser skips web URLs without parsing but keeps URL-parser leniency', () => {
+  const RealURL = globalThis.URL
+  let parses = 0
+  globalThis.URL = new Proxy(RealURL, {
+    construct(target, args) {
+      parses += 1
+      return Reflect.construct(target, args)
+    },
+  })
+  try {
+    assert.equal(parseChatPageUrl('https://example.com/?id=a'), null)
+    assert.equal(isChatPageUrl('https://chat/?id=a'), false)
+    assert.equal(parses, 0)
+  } finally {
+    globalThis.URL = RealURL
+  }
+  // `new URL` lowercases the scheme, strips leading C0/space, and drops tab/newline.
+  for (const raw of ['RADIUS://chat/?id=a', '  radius://chat/?id=a', '\u0001radius://chat/?id=a', 'ra\tdius://chat/?id=a', 'rad\nius://chat/?id=a']) {
+    assert.equal(parseChatPageUrl(raw), 'a', JSON.stringify(raw))
+  }
+  assert.equal(parseChatPageUrl('xradius://chat/?id=a'), null)
+  assert.equal(parseChatPageUrl('radius ://chat/?id=a'), null)
+})
+
 test('chat page detector accepts chat URLs even before they have ids', () => {
   assert.equal(isChatPageUrl('radius://chat/'), true)
   assert.equal(isChatPageUrl(buildChatPageUrl('chat:abc')), true)
