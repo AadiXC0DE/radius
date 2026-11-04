@@ -1,5 +1,7 @@
 export function normalizeCodeFences(text: string): string {
-  if (!text) return text
+  // Every rewrite below anchors on an existing fence; streaming deltas re-run
+  // this over the whole message, so skip the six passes for fence-free text.
+  if (!text || !text.includes('```')) return text
 
   let normalized = text.replace(/```\n(\d+:\d+:[^\n`]+)\n/g, (_match, ref) => {
     return '```' + encodeCodeReferenceSpaces(ref) + '\n'

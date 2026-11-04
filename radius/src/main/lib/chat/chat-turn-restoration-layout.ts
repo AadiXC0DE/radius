@@ -43,8 +43,8 @@ export function loadChatTurnRestorationLayouts(db: AgentChatDatabase, conversati
   const layouts = new Map<number, RestoredTurnLayout>()
   const candidates = db.prepare(`
     SELECT t.id, t.active_turn_index, p.event_count, p.last_event_seq,
-      length(p.restoration_source_json) AS source_chars,
-      length(p.projection_json) AS projection_chars
+      octet_length(p.restoration_source_json) AS source_bytes,
+      octet_length(p.projection_json) AS projection_bytes
     FROM turns t JOIN turn_viewport_projections p ON p.turn_id = t.id
     WHERE t.conversation_id = ? AND t.status != 'running' AND p.schema_version = ?
       AND NOT EXISTS (SELECT 1 FROM turns newer WHERE newer.conversation_id = t.conversation_id
@@ -55,22 +55,32 @@ export function loadChatTurnRestorationLayouts(db: AgentChatDatabase, conversati
     ORDER BY t.active_turn_index DESC LIMIT 24
   `).all(conversationId, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION) as Array<{
     id: string; active_turn_index: number; event_count: number; last_event_seq: number
-    source_chars: number | null; projection_chars: number
+    source_bytes: number | null; projection_bytes: number
   }>
   const readSource = db.prepare('SELECT restoration_source_json FROM turn_viewport_projections WHERE turn_id = ?')
   const readProjection = db.prepare('SELECT projection_json FROM turn_viewport_projections WHERE turn_id = ?')
+  const readSourceChars = db.prepare('SELECT length(restoration_source_json) AS chars FROM turn_viewport_projections WHERE turn_id = ?')
+  const readProjectionChars = db.prepare('SELECT length(projection_json) AS chars FROM turn_viewport_projections WHERE turn_id = ?')
   const saveSource = db.prepare('UPDATE turn_viewport_projections SET restoration_source_json = ? WHERE turn_id = ?')
+  // octet_length() is answered from the record header, while length() decodes
+  // the whole value. UTF-8 bytes bound characters from above, so the exact
+  // character count is read only when the byte count alone cannot admit a row.
+  const charsWithin = (bytes: number, limit: number, readChars: () => number) =>
+    bytes <= limit || readChars() <= limit
   let legacyBudget = 4_000_000
   let sourceBudget = 512_000
   for (const row of candidates) {
-    if (row.source_chars !== null && row.source_chars > CHAT_TURN_RESTORATION_SOURCE_MAX_CHARS) continue
+    const sourceChars = () => (readSourceChars.get(row.id) as { chars: number }).chars
+    const projectionChars = () => (readProjectionChars.get(row.id) as { chars: number }).chars
+    if (row.source_bytes !== null && !charsWithin(row.source_bytes, CHAT_TURN_RESTORATION_SOURCE_MAX_CHARS, sourceChars)) continue
     let json: string | null = null
-    if (row.source_chars !== null) {
-      if (row.source_chars > sourceBudget) continue
+    if (row.source_bytes !== null) {
+      if (!charsWithin(row.source_bytes, sourceBudget, sourceChars)) continue
       json = (readSource.get(row.id) as { restoration_source_json: string }).restoration_source_json
-    } else if (row.projection_chars <= legacyBudget) {
-      legacyBudget -= row.projection_chars
-      json = restorationSourceJsonFromProjection((readProjection.get(row.id) as { projection_json: string }).projection_json)
+    } else if (charsWithin(row.projection_bytes, legacyBudget, projectionChars)) {
+      const projectionJson = (readProjection.get(row.id) as { projection_json: string }).projection_json
+      legacyBudget -= projectionJson.length
+      json = restorationSourceJsonFromProjection(projectionJson)
       // Cache an unavailable source too; do not repeatedly parse oversized legacy turns.
       saveSource.run(json ?? 'null', row.id)
     }
@@ -81,9 +91,10 @@ export function loadChatTurnRestorationLayouts(db: AgentChatDatabase, conversati
       if (!isChatTurnRestorationSource(source)) continue
       if (source.finalAssistantBlocks.length === 0
         && typeof (source as { assistantTextHash?: unknown }).assistantTextHash !== 'string'
-        && row.projection_chars <= legacyBudget) {
-        legacyBudget -= row.projection_chars
-        const refreshed = restorationSourceJsonFromProjection((readProjection.get(row.id) as { projection_json: string }).projection_json)
+        && charsWithin(row.projection_bytes, legacyBudget, projectionChars)) {
+        const projectionJson = (readProjection.get(row.id) as { projection_json: string }).projection_json
+        legacyBudget -= projectionJson.length
+        const refreshed = restorationSourceJsonFromProjection(projectionJson)
         if (refreshed && refreshed.length <= sourceBudget) {
           sourceBudget -= refreshed.length
           saveSource.run(refreshed, row.id)

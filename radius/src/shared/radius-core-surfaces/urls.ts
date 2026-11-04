@@ -25,6 +25,23 @@ export interface ParsedRadiusCoreSurfaceUrl {
   url: URL
 }
 
+// Characters the WHATWG URL parser ignores before/inside a scheme: leading C0
+// controls and spaces, and ASCII tab/newline anywhere.
+const URL_PARSER_IGNORED_SCHEME_CHARS = /^[\u0000-\u0020]+|[\t\n\r]/gu
+
+/**
+ * Cheap pre-check for `new URL(rawUrl)`: false only when the parsed protocol
+ * cannot be `${scheme}:`. Lets surface/chat helpers skip parsing the ordinary
+ * web URLs that make up nearly every tab. `scheme` must be lowercase.
+ */
+export function mayHaveUrlScheme(rawUrl: string, scheme: string): boolean {
+  const colon = rawUrl.indexOf(':')
+  if (colon < 0) return false
+  const head = rawUrl.slice(0, colon)
+  if (head.length === scheme.length && head.toLowerCase() === scheme) return true
+  return head.replace(URL_PARSER_IGNORED_SCHEME_CHARS, '').toLowerCase() === scheme
+}
+
 function normalizeSurfacePath(path: string): string {
   return path.replace(/^\/+/u, '')
 }
@@ -77,7 +94,7 @@ export function parseRadiusCoreExtensionSurfaceUrl(
   extensionId = RADIUS_CORE_EXTENSION_ID,
 ): ParsedRadiusCoreExtensionSurfaceUrl | null {
   const normalizedExtensionId = extensionId.trim()
-  if (!rawUrl || !normalizedExtensionId) return null
+  if (!rawUrl || !normalizedExtensionId || !mayHaveUrlScheme(rawUrl, 'chrome-extension')) return null
 
   try {
     const url = new URL(rawUrl)
@@ -100,7 +117,7 @@ export function parseRadiusCoreExtensionSurfaceUrl(
 }
 
 function parseRadiusCoreWebUiSurfaceUrl(rawUrl: string | undefined | null): ParsedRadiusCoreSurfaceUrl | null {
-  if (!rawUrl) return null
+  if (!rawUrl || !mayHaveUrlScheme(rawUrl, 'radius')) return null
 
   try {
     const url = new URL(rawUrl)

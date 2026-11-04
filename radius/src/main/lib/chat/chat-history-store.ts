@@ -235,7 +235,7 @@ export class SqliteChatHistoryStore {
       ORDER BY ordinal ASC
     `)
     this.selectMessagesJsonSize = this.db.prepare(`
-      SELECT SUM(LENGTH(message_json)) AS total_chars FROM chat_messages
+      SELECT SUM(octet_length(message_json)) AS total_chars FROM chat_messages
       WHERE scope_hash = ? AND session_hash = ?
     `)
     this.upsertSession = this.db.prepare(`
@@ -277,9 +277,9 @@ export class SqliteChatHistoryStore {
   }
 
   /**
-   * Total serialized characters of a session's persisted messages, without
-   * deserializing them. One aggregate SQLite scan; used as a cheap token
-   * estimate (chars/4) by the stale-resume advisor.
+   * Total serialized size (UTF-8 bytes) of a session's persisted messages,
+   * without reading them: octet_length() is answered from each record header.
+   * Used as a cheap token estimate (size/4) by the stale-resume advisor.
    */
   estimateSessionJsonChars(request: SqliteChatHistoryLoadRequest): number {
     const key = historyKey(request)

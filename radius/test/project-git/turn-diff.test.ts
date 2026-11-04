@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import type { ChatTurnFileChangeRecord } from '../../src/main/lib/chat/chat-turn-journal.ts'
+import { summarizeFileChange, type ChatTurnFileChangeRecord } from '../../src/main/lib/chat/chat-turn-journal.ts'
 import {
   enumerateTurnDiff,
   readTurnDiffFiles,
@@ -339,4 +339,44 @@ test('turn diff reports an unknown persisted turn explicitly', async () => {
   assert.equal(response.success, false)
   if (response.success) return
   assert.equal(response.errorType, 'turn-not-found')
+})
+
+test('turn diff file list from patch-free summaries matches the content path', async () => {
+  const unicodePatch = PATCH_B.replace('+new b', '+新しい b — ✓')
+  const records = [
+    // Two sections for one path: changedBytes counts the joining newline.
+    fileChange({ conversationTurnId: 'turn-1', projectPath: '/project/a', path: 'src/a.ts', patch: PATCH_A, seq: 1 }),
+    fileChange({ conversationTurnId: 'turn-1', projectPath: '/project/a', path: 'src/a.ts', patch: unicodePatch, seq: 2 }),
+    // An identical re-report under the same tool is deduplicated by content.
+    fileChange({ conversationTurnId: 'turn-1', projectPath: '/project/a', path: 'src/b.ts', patch: unicodePatch, seq: 3, toolId: 'tool:b' }),
+    fileChange({ conversationTurnId: 'turn-1', projectPath: '/project/a', path: 'src/b.ts', patch: unicodePatch, seq: 4, toolId: 'tool:b' }),
+  ]
+  const content = dataSource({ owners: { 'turn-1': 'conversation-a' }, records })
+  let contentReads = 0
+  const summaries: TurnDiffDataSource = {
+    getConversationIdForTurn: content.getConversationIdForTurn,
+    getFileChangesForTurn: (turnId, projectPath) => {
+      contentReads += 1
+      return content.getFileChangesForTurn(turnId, projectPath)
+    },
+    getFileChangeSummariesForTurn: (turnId, projectPath) =>
+      content.getFileChangesForTurn(turnId, projectPath).map((record) => summarizeFileChange(record)),
+  }
+
+  const expected = await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-1', content)
+  assert.equal(expected.success, true)
+  if (!expected.success) return
+  assert.equal(expected.files.find((file) => file.path === 'src/a.ts')?.changedBytes,
+    Buffer.byteLength(`${PATCH_A}\n${unicodePatch}`, 'utf8'))
+  assert.equal(expected.files.find((file) => file.path === 'src/b.ts')?.additions, 1)
+  assert.deepEqual(await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-1', summaries), expected)
+  assert.equal(contentReads, 0, 'summaries never fall back while every file has a patch')
+
+  // A display-diff-only record needs its text to synthesize a patch.
+  const displayOnly = { ...fileChange({ conversationTurnId: 'turn-1', projectPath: '/project/a', path: 'src/c.ts', patch: '', seq: 5 }),
+    patch: null, displayDiff: '1 -old c\n1 +new c' }
+  records.push(displayOnly)
+  const withDisplayOnly = await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-1', content)
+  assert.deepEqual(await enumerateTurnDiff('/project/a', 'conversation-a', 'turn-1', summaries), withDisplayOnly)
+  assert.equal(contentReads, 1)
 })
