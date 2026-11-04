@@ -11,6 +11,7 @@ import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
 import { SqliteChatHistoryStore } from '../../src/main/lib/chat/chat-history-store.ts'
 import { openChatTurnJournal } from '../../src/main/lib/chat/chat-turn-journal.ts'
 import { prepareChatTurnRestorationLayouts } from '../../src/main/lib/chat/chat-turn-restoration-preload.ts'
+import { CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION } from '../../src/main/lib/chat/chat-turn-viewport-projection.ts'
 import { buildHistoricalMessageAgentRuns, maskPendingHistoricalAgentRuns } from '../../src/renderer/internal-pages/chat/historical-agent-runs.ts'
 
 const { buildChatTurnRenderManifest } = (Reflect.get(manifestModule, 'default') ?? manifestModule) as typeof manifestModule
@@ -57,7 +58,7 @@ test('cold history rebuilds schema-2 layout from canonical events before returni
     const layout = loaded.messages.at(-1)?.metadata?.restoredTurnLayout
     assert.ok(layout, 'first history response must have rebuilt geometry, not wait for rich hydration')
     assert.deepEqual(layout.source.finalAssistantBlocks, [answer])
-    assert.ok(journal.getStoredViewportProjection('conversation', 0, 3))
+    assert.ok(journal.getStoredViewportProjection('conversation', 0, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION))
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -78,7 +79,7 @@ test('initial restored history carries collapsed work, four reconnects and six e
     await store.save({ ...request, state: { messages } })
     journal.createTurn({ id: 'turn', conversationId: 'conversation', requestId: 'request', status: 'completed', model: 'test', activeTurnIndex: 0, createdAt: 1 })
     const projection = { agentRuns: runs, planProgress: [], renderManifest: buildChatTurnRenderManifest(runs), retainedBytesEstimate: 900_000 }
-    journal.storeViewportProjection('turn', 3, JSON.stringify(projection))
+    journal.storeViewportProjection('turn', CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION, JSON.stringify(projection))
 
     const loaded = await store.load(request)
     const restoredMessages = loaded.messages as ChatMessage[]
@@ -106,7 +107,7 @@ test('initial restored history carries collapsed work, four reconnects and six e
 
     db.prepare('UPDATE turn_viewport_projections SET event_count = 1 WHERE turn_id = ?').run('turn')
     assert.equal((await store.load(request)).messages.at(-1)?.metadata?.restoredTurnLayout, undefined, 'late events invalidate the derived geometry')
-    journal.storeViewportProjection('turn', 3, JSON.stringify(projection))
+    journal.storeViewportProjection('turn', CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION, JSON.stringify(projection))
     journal.createTurn({ id: 'replacement', conversationId: 'conversation', requestId: 'replacement-request', status: 'running', model: 'test', activeTurnIndex: 0, createdAt: 2 })
     assert.equal((await store.load(request)).messages.at(-1)?.metadata?.restoredTurnLayout, undefined, 'a newer running retry invalidates the old completed geometry')
   } finally {
@@ -130,7 +131,7 @@ test('legacy restoration rejects a partial replay when a late event arrives duri
     journal.storeViewportProjection('turn', 2, '{}')
     setImmediate(() => { journal.appendEvents([event(41)]); journal.flushAll() })
     assert.equal((await prepareChatTurnRestorationLayouts(db, 'conversation')).size, 0)
-    assert.equal(journal.getStoredViewportProjection('conversation', 0, 3), null)
+    assert.equal(journal.getStoredViewportProjection('conversation', 0, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION), null)
     assert.equal((await prepareChatTurnRestorationLayouts(db, 'conversation')).size, 1, 'a subsequent complete replay can publish current geometry')
   } finally {
     await rm(dir, { recursive: true, force: true })
@@ -155,7 +156,7 @@ test('restores geometry for a turn ending in work and verifies the latest durabl
       { kind: 'assistant', key: 'progress', runId: 'run', segmentId: 'progress', text: 'Checking the regression.\n', isFinal: true },
       { kind: 'thinking', key: 'work', runId: 'run', text: 'More work after the progress message', isComplete: true },
     ] }]
-    journal.storeViewportProjection('turn', 3, JSON.stringify({ agentRuns: workOnly, planProgress: [], renderManifest: buildChatTurnRenderManifest(workOnly), retainedBytesEstimate: 1000 }))
+    journal.storeViewportProjection('turn', CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION, JSON.stringify({ agentRuns: workOnly, planProgress: [], renderManifest: buildChatTurnRenderManifest(workOnly), retainedBytesEstimate: 1000 }))
     let loaded = await store.load(request)
     assert.ok(loaded.messages.at(-1)?.metadata?.restoredTurnLayout)
     assert.deepEqual(loaded.messages.at(-1)?.metadata?.restoredTurnLayout.source.finalAssistantBlocks, [])
@@ -167,6 +168,35 @@ test('restores geometry for a turn ending in work and verifies the latest durabl
     assert.ok(loaded.messages.at(-1)?.metadata?.restoredTurnLayout, 'work-only sources from the prior cache are backfilled')
     await store.save({ ...request, state: { messages: [messages[0], { ...messages[1], parts: [{ type: 'text', text: 'A different attempt' }] }] } })
     assert.equal((await store.load(request)).messages.at(-1)?.metadata?.restoredTurnLayout, undefined, 'an unrelated retry cannot borrow the work-only geometry')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('restores a cached source whose UTF-8 size exceeds the character cap but whose characters fit', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-restoration-multibyte-'))
+  try {
+    const db = openAgentChatDatabase({ dbPath: join(dir, 'chat.sqlite') })
+    const journal = openChatTurnJournal({ db, blobDir: join(dir, 'blobs') })
+    const store = new SqliteChatHistoryStore(db)
+    const request = { scopeId: 'scope', sessionId: 'conversation' }
+    // Three UTF-8 bytes per character: the cached source is ~24K characters
+    // but ~72K bytes, above the 64K-character cap only when counted in bytes.
+    const multibyteAnswer = '修'.repeat(24_000)
+    await store.save({ ...request, state: { messages: [
+      { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Fix it' }] },
+      { id: 'answer', role: 'assistant', parts: [{ type: 'text', text: multibyteAnswer }] },
+    ] } })
+    journal.createTurn({ id: 'turn', conversationId: 'conversation', requestId: 'request', status: 'completed', model: 'test', activeTurnIndex: 0, createdAt: 1 })
+    const answerRuns: AgentRunEntry[] = [{ key: 'run', runId: 'run', turnIndex: 0, items: [
+      { kind: 'assistant', key: 'answer', runId: 'run', segmentId: 'answer', text: multibyteAnswer, isFinal: true },
+    ] }]
+    journal.storeViewportProjection('turn', CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION, JSON.stringify({ agentRuns: answerRuns, planProgress: [], renderManifest: buildChatTurnRenderManifest(answerRuns), retainedBytesEstimate: 1000 }))
+    assert.ok((await store.load(request)).messages.at(-1)?.metadata?.restoredTurnLayout, 'legacy projection backfills the source')
+    const sizes = db.prepare('SELECT length(restoration_source_json) AS chars, octet_length(restoration_source_json) AS bytes FROM turn_viewport_projections WHERE turn_id = ?').get('turn') as { chars: number; bytes: number }
+    assert.ok(sizes.chars <= 64_000 && sizes.bytes > 64_000, `fixture must straddle the cap (chars=${sizes.chars}, bytes=${sizes.bytes})`)
+    const loaded = await store.load(request)
+    assert.deepEqual(loaded.messages.at(-1)?.metadata?.restoredTurnLayout?.source.finalAssistantBlocks, [multibyteAnswer])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

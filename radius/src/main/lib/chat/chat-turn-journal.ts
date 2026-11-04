@@ -543,7 +543,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly selectEventsAfter: StatementLike
   private readonly selectTurnsByConversation: StatementLike
   private readonly selectTurnByConversationAndIndex: StatementLike
-  private readonly selectEventsForTurn: StatementLike
+  private readonly selectFileChangeEventsForTurn: StatementLike
   private readonly selectSubagentIdsForTurn: StatementLike
   private readonly selectEventHydrationMetadataForTurn: StatementLike
   private readonly selectEventPayloadForTurnSeq: StatementLike
@@ -658,9 +658,11 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       ORDER BY created_at DESC, id DESC
       LIMIT 1
     `)
-    this.selectEventsForTurn = this.db.prepare(`
+    // Only these kinds can produce or retract file-change rows (see
+    // extractJournalFileChanges/fileChangeSnapshotScope); skip every other payload.
+    this.selectFileChangeEventsForTurn = this.db.prepare(`
       SELECT payload_json FROM events
-      WHERE turn_id = ?
+      WHERE turn_id = ? AND kind IN ('file.patch.updated', 'tool.completed')
       ORDER BY seq ASC
     `)
     this.selectSubagentIdsForTurn = this.db.prepare(`
@@ -672,9 +674,10 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     // Hydration intentionally inspects only small row metadata first. Payload
     // JSON is fetched by (turn, seq) only after the row is admitted under the
     // aggregate event and byte budgets, so excluded history never enters a JS
-    // string or JSON.parse in main.
+    // string or JSON.parse in main. octet_length() is answered from the record
+    // header; length(CAST(... AS BLOB)) would read every payload page.
     this.selectEventHydrationMetadataForTurn = this.db.prepare(`
-      SELECT seq, length(CAST(payload_json AS BLOB)) AS payload_bytes
+      SELECT seq, octet_length(payload_json) AS payload_bytes
       FROM events
       WHERE turn_id = ?
       ORDER BY seq ASC
@@ -1474,7 +1477,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
 
   private backfillFileChangesForTurn(turnId: string): void {
     if (this.backfilledFileChangesTurnIds.has(turnId)) return
-    const events = this.selectEventsForTurn
+    const events = this.selectFileChangeEventsForTurn
       .all(turnId)
       .map((eventRow) =>
         JSON.parse(String((eventRow as { payload_json: string }).payload_json)) as CanonicalRadiusAgentEvent,
