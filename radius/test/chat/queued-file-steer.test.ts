@@ -87,6 +87,8 @@ function fixture(enableSnapshots = false) {
     } } },
     BrowserShellStreamingSessionService: {
       injectUserMessage: (...args: unknown[]) => injected.push(args), getMessages: () => messages,
+      // sendChatSnapshot consults the live session for streaming state (32de949d17).
+      isStreaming: () => true,
     },
     fanOutInternalPageMessage: (_wc: unknown, _channel: unknown, result: { queued?: boolean; error?: string }) => results.push(result),
   })
