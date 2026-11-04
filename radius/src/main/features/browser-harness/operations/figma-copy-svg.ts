@@ -19,6 +19,10 @@ import { announceSyntheticKeyInput } from '../page-session/synthetic-input-annou
 
 const SVG_INLINE_MAX_CHARS = 12_000
 const SHAPE_TAGS = ['path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline', 'line', 'image', 'use', 'text']
+// One pass counts the same as one regex per tag: no tag is a prefix of
+// another followed by [\s>], and a match holds no '<' after its first char,
+// so matches never overlap. Used only with .match, which resets lastIndex.
+const SHAPE_TAG_PATTERN = new RegExp(`<(?:${SHAPE_TAGS.join('|')})[\\s>]`, 'gi')
 
 type RuntimeEvaluateResult = {
   result?: { value?: unknown }
@@ -328,7 +332,7 @@ export async function figmaCopySvg(
     throw new Error('Copy as SVG did not land on the clipboard (sentinel survived). The menu click may not have fired.')
   }
 
-  const shapeCount = SHAPE_TAGS.reduce((total, tag) => total + (svg.match(new RegExp(`<${tag}[\\s>]`, 'gi'))?.length ?? 0), 0)
+  const shapeCount = svg.match(SHAPE_TAG_PATTERN)?.length ?? 0
   // Empty means no shape-bearing elements. A lone rect may just be a background
   // layer, but it can also be a legitimate one-shape export, so expose it as
   // separate metadata instead of folding it into looksEmpty.

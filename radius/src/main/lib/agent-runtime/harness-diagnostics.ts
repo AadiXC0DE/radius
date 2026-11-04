@@ -65,9 +65,12 @@ const CODEX_STREAM_HEALTH_PATTERNS: Array<{ category: string; level: HarnessDiag
   { category: 'stream.request-started', level: 'debug', test: /^codex_core::client: new$/ },
 ]
 
+// One scan instead of four: an alternation matches iff any branch would match.
+const CODEX_TRACING_SPAN_NOISE_PATTERN = /: (?:enter|exit|new)\s*$|close time\.busy=|app_server\.request\{|remote_control/
+
 /** Tracing span lifecycle noise (`enter`/`exit`/`new`/`close time.busy=…`). */
 export function isCodexTracingSpanNoise(line: string): boolean {
-  return /: (enter|exit|new)\s*$/.test(line) || /close time\.busy=/.test(line) || /app_server\.request\{/.test(line) || /remote_control/.test(line)
+  return CODEX_TRACING_SPAN_NOISE_PATTERN.test(line)
 }
 
 /** `<ts> LEVEL span{..}:span{..}: target: message` → { level, tail: 'target: message' }. */
@@ -87,7 +90,8 @@ export function codexSseEventType(tail: string): string | null {
   return match ? match[1] : null
 }
 
-export function classifyCodexAppServerLogLine(line: string): Omit<HarnessDiagnostic, 'source'> | null {
+/** `spanNoise` lets a caller that already ran isCodexTracingSpanNoise(line) skip the rescan. */
+export function classifyCodexAppServerLogLine(line: string, spanNoise?: boolean): Omit<HarnessDiagnostic, 'source'> | null {
   const { level, tail } = splitCodexLogLine(line)
   const sseType = codexSseEventType(tail)
   if (sseType) {
@@ -95,7 +99,7 @@ export function classifyCodexAppServerLogLine(line: string): Omit<HarnessDiagnos
     // still reaches the process log through the stderr forwarder.
     return { category: `sse.${sseType}`, level: 'debug', message: `SSE ${sseType}` }
   }
-  if (isCodexTracingSpanNoise(line) && !/: new$/.test(tail)) return null
+  if ((spanNoise ?? isCodexTracingSpanNoise(line)) && !/: new$/.test(tail)) return null
   for (const pattern of CODEX_STREAM_HEALTH_PATTERNS) {
     if (pattern.targets && !pattern.targets.test(tail)) continue
     if (pattern.test.test(tail)) {

@@ -46,23 +46,55 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
   // getByText name matching is accent-insensitive ("Café" matches "cafe") and
   // the agent does not need a regex for international names.
   const foldText = (value: string) => clean(value).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-  const matchesText = (actual: string, expected: string, exact?: boolean) => {
-    const normalizedActual = foldText(actual)
+  // Locator filters test one expected value against every candidate element,
+  // so fold it once per filter instead of once per element.
+  const textMatcherFor = (expected: string, exact?: boolean) => {
     const normalizedExpected = foldText(expected)
-    return exact ? normalizedActual === normalizedExpected : normalizedActual.includes(normalizedExpected)
+    return (actual: string) => {
+      const normalizedActual = foldText(actual)
+      return exact ? normalizedActual === normalizedExpected : normalizedActual.includes(normalizedExpected)
+    }
+  }
+  const matchesText = (actual: string, expected: string, exact?: boolean) => textMatcherFor(expected, exact)(actual)
+  // Same reason for patterns: compile each (flags, source) once per helper
+  // instance; null records an invalid pattern. Caller-supplied flags may carry
+  // g/y, so reset lastIndex before each test to behave like a fresh RegExp.
+  const regexCache = new Map<string, RegExp | null>()
+  const cachedRegex = (source: string, flags: string): RegExp | null => {
+    const key = `${flags}\0${source}`
+    let regex = regexCache.get(key)
+    if (regex === undefined) {
+      try {
+        regex = new RegExp(source, flags)
+      } catch {
+        regex = null
+      }
+      if (regexCache.size >= 256) regexCache.clear()
+      regexCache.set(key, regex)
+    }
+    return regex
   }
   const matchesPattern = (actual: string, pattern: string) => {
     try {
-      return new RegExp(pattern, 'i').test(clean(actual))
+      const regex = cachedRegex(pattern, 'i')
+      if (!regex) return matchesText(actual, pattern)
+      return regex.test(clean(actual))
     } catch {
       return matchesText(actual, pattern)
     }
   }
+  const patternMatcherFor = (pattern: string) => (actual: string) => matchesPattern(actual, pattern)
+  const descriptorValueMatcher = (descriptor: LocatorDescriptor) => (
+    descriptor.valuePattern ? patternMatcherFor(descriptor.valuePattern) : textMatcherFor(descriptor.value, descriptor.exact)
+  )
   const matchesMatcher = (actual: string, matcher: TextMatcher): boolean => {
     const normalized = clean(actual)
     if (matcher.kind === 'regex') {
       try {
-        return new RegExp(matcher.source || '', matcher.flags || 'i').test(normalized)
+        const regex = cachedRegex(matcher.source || '', matcher.flags || 'i')
+        if (!regex) return normalized.toLowerCase().includes(clean(matcher.source).toLowerCase())
+        regex.lastIndex = 0
+        return regex.test(normalized)
       } catch {
         return normalized.toLowerCase().includes(clean(matcher.source).toLowerCase())
       }
@@ -1129,15 +1161,11 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
         nodes = target && (scope === document || scope === target || scope.contains(target)) ? [target] : []
         break
       }
-      case 'text':
+      case 'text': {
+        const matchesValue = descriptorValueMatcher(descriptor)
         nodes = allElementsDeep(scope)
           .filter((node) => isVisible(node))
-          .filter((node) => {
-            const text = renderedTextFor(node)
-            return descriptor.valuePattern
-              ? matchesPattern(text, descriptor.valuePattern)
-              : matchesText(text, descriptor.value, descriptor.exact)
-          })
+          .filter((node) => matchesValue(renderedTextFor(node)))
           .sort((left, right) => {
             const leftTextLength = renderedTextFor(left).length
             const rightTextLength = renderedTextFor(right).length
@@ -1147,63 +1175,55 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
             return (leftBox.width * leftBox.height) - (rightBox.width * rightBox.height)
           })
         break
-      case 'role':
+      }
+      case 'role': {
+        const matchesName = descriptor.namePattern
+          ? patternMatcherFor(descriptor.namePattern)
+          : descriptor.name ? textMatcherFor(descriptor.name, descriptor.exact) : null
         nodes = allElementsDeep(scope).filter((node) => {
           if (roleFor(node).toLowerCase() !== descriptor.value.toLowerCase()) return false
           if (descriptor.includeHidden !== true && isHiddenForAria(node)) return false
           if (!roleStateMatches(node, descriptor)) return false
-          const nameOf = () => accessibleNameFor(node, { includeHidden: descriptor.includeHidden === true })
-          if (descriptor.namePattern) return matchesPattern(nameOf(), descriptor.namePattern)
-          return descriptor.name ? matchesText(nameOf(), descriptor.name, descriptor.exact) : true
+          return matchesName ? matchesName(accessibleNameFor(node, { includeHidden: descriptor.includeHidden === true })) : true
         })
         break
-      case 'label':
+      }
+      case 'label': {
         // Playwright parity: getByLabel matches the native <label> association
         // OR the ARIA-provided name (aria-label / aria-labelledby). It never
         // matches a placeholder — that is getByPlaceholder. Production traces
         // (IGN, Tumblr) showed models calling getByLabel on aria-label-only
         // inputs because tab.inspect() reported the field as `ariaLabel`.
-        nodes = queryAllDeep(scope, LABELLABLE_SELECTOR).filter((node) => {
-          const texts = labelMatchTextsFor(node)
-          return texts.some((text) => (
-            descriptor.valuePattern
-              ? matchesPattern(text, descriptor.valuePattern)
-              : matchesText(text, descriptor.value, descriptor.exact)
-          ))
-        })
+        const matchesValue = descriptorValueMatcher(descriptor)
+        nodes = queryAllDeep(scope, LABELLABLE_SELECTOR).filter((node) => labelMatchTextsFor(node).some((text) => matchesValue(text)))
         break
-      case 'placeholder':
-        nodes = queryAllDeep(scope, 'input, textarea').filter((node) => (
-          descriptor.valuePattern
-            ? matchesPattern((node as HTMLInputElement).placeholder || '', descriptor.valuePattern)
-            : matchesText((node as HTMLInputElement).placeholder || '', descriptor.value, descriptor.exact)
-        ))
+      }
+      case 'placeholder': {
+        const matchesValue = descriptorValueMatcher(descriptor)
+        nodes = queryAllDeep(scope, 'input, textarea').filter((node) => matchesValue((node as HTMLInputElement).placeholder || ''))
         break
+      }
       case 'testid':
         nodes = queryAllDeep(scope, `[data-testid="${escapeCss(descriptor.value)}"], [data-test-id="${escapeCss(descriptor.value)}"], [data-test="${escapeCss(descriptor.value)}"]`)
         break
-      case 'alttext':
-        nodes = queryAllDeep(scope, 'img[alt], area[alt], input[type="image"][alt], [role="img"][alt]').filter((node) => {
-          const alt = node.getAttribute('alt') || ''
-          return descriptor.valuePattern
-            ? matchesPattern(alt, descriptor.valuePattern)
-            : matchesText(alt, descriptor.value, descriptor.exact)
-        })
+      case 'alttext': {
+        const matchesValue = descriptorValueMatcher(descriptor)
+        nodes = queryAllDeep(scope, 'img[alt], area[alt], input[type="image"][alt], [role="img"][alt]')
+          .filter((node) => matchesValue(node.getAttribute('alt') || ''))
         break
-      case 'title':
-        nodes = queryAllDeep(scope, '[title]').filter((node) => {
-          const title = node.getAttribute('title') || ''
-          return descriptor.valuePattern
-            ? matchesPattern(title, descriptor.valuePattern)
-            : matchesText(title, descriptor.value, descriptor.exact)
-        })
+      }
+      case 'title': {
+        const matchesValue = descriptorValueMatcher(descriptor)
+        nodes = queryAllDeep(scope, '[title]').filter((node) => matchesValue(node.getAttribute('title') || ''))
         break
+      }
       default:
         nodes = []
     }
 
     if (descriptor.hasText) {
-      nodes = nodes.filter((node) => matchesText(node.textContent || '', descriptor.hasText || '', descriptor.exact))
+      const matchesHasText = textMatcherFor(descriptor.hasText || '', descriptor.exact)
+      nodes = nodes.filter((node) => matchesHasText(node.textContent || ''))
     }
     if (descriptor.visible === true) {
       nodes = nodes.filter((node) => isVisible(node))

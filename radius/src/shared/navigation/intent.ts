@@ -175,20 +175,23 @@ export function getBuiltInSearchProviderForSearchUrl(
 ): SearchProvider | null {
   if (!url) return null
   try {
-    const parsed = new URL(url)
-    const host = parsed.hostname.toLowerCase()
-    const path = parsed.pathname.replace(/\/+$/, '') || '/'
-    if ((host === 'www.google.com' || host === 'google.com') && path === '/search') {
-      return getSearchProviderById('google') ?? null
-    }
-    if ((host === 'duckduckgo.com' || host === 'www.duckduckgo.com') && path === '/') {
-      return getSearchProviderById('duckduckgo') ?? null
-    }
-    if ((host === 'www.bing.com' || host === 'bing.com') && path === '/search') {
-      return getSearchProviderById('bing') ?? null
-    }
+    return builtInSearchProviderForParsedUrl(new URL(url))
   } catch {
     return null
+  }
+}
+
+function builtInSearchProviderForParsedUrl(parsed: URL): SearchProvider | null {
+  const host = parsed.hostname.toLowerCase()
+  const path = parsed.pathname.replace(/\/+$/, '') || '/'
+  if ((host === 'www.google.com' || host === 'google.com') && path === '/search') {
+    return getSearchProviderById('google') ?? null
+  }
+  if ((host === 'duckduckgo.com' || host === 'www.duckduckgo.com') && path === '/') {
+    return getSearchProviderById('duckduckgo') ?? null
+  }
+  if ((host === 'www.bing.com' || host === 'bing.com') && path === '/search') {
+    return getSearchProviderById('bing') ?? null
   }
   return null
 }
@@ -197,7 +200,7 @@ export function extractSearchTermsFromUrl(url: string | null | undefined): strin
   if (!url) return null
   try {
     const parsed = new URL(url)
-    if (getBuiltInSearchProviderForSearchUrl(url)) {
+    if (builtInSearchProviderForParsedUrl(parsed)) {
       const query = parsed.searchParams.get('q')?.trim()
       return query || null
     }

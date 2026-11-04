@@ -5,7 +5,7 @@ import { browserSessions } from '../session/index.ts'
 
 import { parseBrowserWaitInput } from './browser-harness-inputs.ts'
 import { normalizeBrowserHarnessTab } from './browser-harness-observation.ts'
-import { sleep, urlMatchesPattern, withTimeout } from './browser-harness-utils.ts'
+import { sleep, urlPatternMatcher, withTimeout } from './browser-harness-utils.ts'
 
 import { observe } from './shared.ts'
 
@@ -27,8 +27,9 @@ export async function wait(
     await sleep(timeoutMs)
   } else {
     await withTimeout((async () => {
+      const matchesUrl = kind === 'url' && urlPattern ? urlPatternMatcher(urlPattern) : null
       while (true) {
-        if (kind === 'url' && urlPattern && urlMatchesPattern(wc.getURL(), urlPattern)) return
+        if (matchesUrl && matchesUrl(wc.getURL())) return
         if (kind === 'load') {
           const readyState = await getBrowserPageSession(wc).evaluatePageFunction('document.readyState', [], { world: 'main', readonly: false }).catch(() => '')
           if (loadState === 'domcontentloaded' && (readyState === 'interactive' || readyState === 'complete')) return

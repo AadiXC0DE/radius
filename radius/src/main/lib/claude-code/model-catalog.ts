@@ -63,6 +63,18 @@ function normalizedClaudeModelIdentity(value: string | undefined): string | unde
   return normalized || undefined
 }
 
+// Families come from the static model definitions, so this stays tiny.
+const familyPatterns = new Map<string, RegExp>()
+
+function familyPatternFor(family: string): RegExp {
+  let pattern = familyPatterns.get(family)
+  if (!pattern) {
+    pattern = new RegExp(`^${family.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|\\s|\\()`, 'i')
+    familyPatterns.set(family, pattern)
+  }
+  return pattern
+}
+
 function discoveredModelLabel(
   model: ModelInfo,
   value: string,
@@ -88,8 +100,7 @@ function discoveredModelLabel(
   const canonicalParts = definition.label.match(/^(.*?)(\s+\d+(?:\.\d+)*)$/)
   if (!canonicalParts) return displayName
   const family = canonicalParts[1]
-  const familyPattern = new RegExp(`^${family.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|\\s|\\()`, 'i')
-  const familyMatch = displayName.match(familyPattern)
+  const familyMatch = displayName.match(familyPatternFor(family))
   if (!familyMatch) return displayName
 
   const qualifier = displayName

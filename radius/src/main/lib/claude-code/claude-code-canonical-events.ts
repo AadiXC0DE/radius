@@ -340,35 +340,37 @@ function claudeToolKind(toolName: string): ToolKind {
   return CLAUDE_CODE_TOOL_NAME_TO_KIND[toolName] ?? 'unknown'
 }
 
+// Present-progressive → simple past for a completed step, mirroring codex
+// labels. One anchored alternation replaces the old chain of per-verb
+// replaces: those were all `^Verb\b`, at most one could match (no past form
+// starts with another listed verb), and the multi-word entries ("Listing
+// files", "Running command", …) produced the same text as the bare verb.
+const CLAUDE_TOOL_LABEL_PAST_TENSE: Record<string, string> = {
+  Reading: 'Read',
+  Writing: 'Wrote',
+  Editing: 'Edited',
+  Listing: 'Listed',
+  Searching: 'Searched',
+  Running: 'Ran',
+  Fetching: 'Fetched',
+  Updating: 'Updated',
+  Asking: 'Asked',
+  Monitoring: 'Monitored',
+  Stopping: 'Stopped',
+  Getting: 'Got',
+  Scheduling: 'Scheduled',
+  Removing: 'Removed',
+  Entering: 'Entered',
+  Presenting: 'Presented',
+  Creating: 'Created',
+  Leaving: 'Left',
+}
+const CLAUDE_TOOL_LABEL_PROGRESSIVE_PATTERN = new RegExp(`^(?:${Object.keys(CLAUDE_TOOL_LABEL_PAST_TENSE).join('|')})\\b`)
+
 function claudeToolLabel(toolName: string, kind: ToolKind, completed: boolean): string {
   const base = CLAUDE_CODE_TOOL_LABELS[toolName] ?? TOOL_KIND_LABELS[kind] ?? displayToolName(toolName) ?? 'Running tool'
   if (!completed) return base
-  // Present-progressive → simple past for a completed step, mirroring codex labels.
-  return base
-    .replace(/^Reading\b/, 'Read')
-    .replace(/^Writing\b/, 'Wrote')
-    .replace(/^Editing\b/, 'Edited')
-    .replace(/^Listing files\b/, 'Listed files')
-    .replace(/^Listing\b/, 'Listed')
-    .replace(/^Searching web\b/, 'Searched web')
-    .replace(/^Searching\b/, 'Searched')
-    .replace(/^Running command\b/, 'Ran command')
-    .replace(/^Running\b/, 'Ran')
-    .replace(/^Fetching page\b/, 'Fetched page')
-    .replace(/^Fetching\b/, 'Fetched')
-    .replace(/^Updating tasks\b/, 'Updated tasks')
-    .replace(/^Updating\b/, 'Updated')
-    .replace(/^Asking\b/, 'Asked')
-    .replace(/^Monitoring\b/, 'Monitored')
-    .replace(/^Stopping\b/, 'Stopped')
-    .replace(/^Getting\b/, 'Got')
-    .replace(/^Scheduling\b/, 'Scheduled')
-    .replace(/^Removing\b/, 'Removed')
-    .replace(/^Asking\b/, 'Asked')
-    .replace(/^Entering\b/, 'Entered')
-    .replace(/^Presenting\b/, 'Presented')
-    .replace(/^Creating\b/, 'Created')
-    .replace(/^Leaving\b/, 'Left')
+  return base.replace(CLAUDE_TOOL_LABEL_PROGRESSIVE_PATTERN, (verb) => CLAUDE_TOOL_LABEL_PAST_TENSE[verb] ?? verb)
 }
 
 function claudeToolMetadata(toolName: string, args?: Record<string, unknown>): ToolMetadata {

@@ -30,6 +30,15 @@ const PROJECT_SCRIPT_OSC_PATTERN = new RegExp(
   `${OSC_ESCAPE}\\]777;radius-project-script:([a-zA-Z0-9-]+):(-?\\d+)${OSC_TERMINATOR_PATTERN.source}`,
   'g',
 )
+// The `g` patterns above are shared by every tracker instance. That is safe:
+// each consume() resets lastIndex before its exec loop, the loop is
+// synchronous and runs to the final null exec (which zeroes lastIndex again),
+// and its callbacks only update session state, never re-enter a tracker.
+//
+// Every tracked sequence starts with OSC_START. With nothing buffered from an
+// earlier chunk, a chunk without it can match nothing and leaves no partial
+// sequence to buffer, so consume() returns it untouched (the common case).
+const OSC_START = '\x1b]'
 
 function shellCommand(lines: string[]): string {
   return `${lines.join('; ')}\r`
@@ -132,6 +141,7 @@ export class TerminalCwdOscTracker {
   private buffer = ''
 
   consume(data: string, onCwd: (cwd: string) => void): void {
+    if (!this.buffer && !data.includes(OSC_START)) return
     const input = `${this.buffer}${data}`
     CWD_OSC_PATTERN.lastIndex = 0
     let lastMatchEnd = 0
@@ -156,6 +166,7 @@ export class TerminalCommandOscTracker {
   private buffer = ''
 
   consume(data: string, onCommandRunning: (running: boolean, commandName: string | null) => void): string {
+    if (!this.buffer && !data.includes(OSC_START)) return data
     const input = `${this.buffer}${data}`
     this.buffer = ''
     COMMAND_OSC_PATTERN.lastIndex = 0
@@ -187,6 +198,7 @@ export class TerminalTitleOscTracker {
   private buffer = ''
 
   consume(data: string, onTitle: (title: string) => void): void {
+    if (!this.buffer && !data.includes(OSC_START)) return
     const input = `${this.buffer}${data}`
     TITLE_OSC_PATTERN.lastIndex = 0
     let lastMatchEnd = 0
@@ -210,6 +222,7 @@ export class TerminalProjectScriptOscTracker {
   private buffer = ''
 
   consume(data: string, onComplete: (commandId: string, exitCode: number) => void): string {
+    if (!this.buffer && !data.includes(OSC_START)) return data
     const input = `${this.buffer}${data}`
     this.buffer = ''
     PROJECT_SCRIPT_OSC_PATTERN.lastIndex = 0

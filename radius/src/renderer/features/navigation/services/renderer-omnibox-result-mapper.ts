@@ -189,7 +189,8 @@ export class RendererOmniboxResultMapper {
           ? normalizeAddressBarInput(searchText, isValidAddressBarUrl, { searchProvider: options.searchProvider })
           : item.destinationUrl
       const searchHistoryProvider = getBuiltInSearchProviderForSearchUrl(destinationUrl)
-      const searchHistoryText = extractSearchTermsFromUrl(destinationUrl)
+      // Search terms only exist for a built-in provider's URL.
+      const searchHistoryText = searchHistoryProvider ? extractSearchTermsFromUrl(destinationUrl) : null
       const isSearchEngineHistorySuggestion = Boolean(isPageLike && searchHistoryProvider && searchHistoryText)
       const isExtensionItem = item.provider === 'extension-omnibox' || isExtensionKeywordSuggestion(item.type)
       const keywordLabel = isExtensionItem
@@ -197,11 +198,14 @@ export class RendererOmniboxResultMapper {
         : item.keywordPlaceholder || item.description || item.keyword
       const actionHint = item.actionHints?.find((hint) => hint.trim().length > 0) || item.takeoverActionHint
       const primaryImageUrl = item.imageUrl || item.iconUrl
+      let destinationIsHttpWebsite: boolean | undefined
+      const isHttpWebsiteDestination = (): boolean =>
+        destinationIsHttpWebsite ??= isHttpWebsiteUrl(destinationUrl)
       const searchHasWebsiteFavicon = isSearch && (
-        isValidAddressBarUrl(searchText) || (!isGenericSearch && isHttpWebsiteUrl(destinationUrl))
+        isValidAddressBarUrl(searchText) || (!isGenericSearch && isHttpWebsiteDestination())
       )
       let faviconDataUri: string | undefined
-      if ((isPageLike || searchHasWebsiteFavicon) && isHttpWebsiteUrl(destinationUrl)) {
+      if ((isPageLike || searchHasWebsiteFavicon) && isHttpWebsiteDestination()) {
         faviconDataUri = this.host.getCachedFavicon(destinationUrl) ??
           (await this.host.ensureSavedPageFavicon(
             destinationUrl,
