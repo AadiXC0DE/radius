@@ -3,7 +3,7 @@ import {
   parseFileViewerPageUrl,
   parseProjectSettingsPageUrl,
 } from '../../../../shared/internal-pages/urls.ts'
-import { parseRadiusCoreSurfaceUrl } from '../../../../shared/radius-core-surfaces/urls.ts'
+import { mayHaveUrlScheme, parseRadiusCoreSurfaceUrl } from '../../../../shared/radius-core-surfaces/urls.ts'
 import type { TerminalCliAppId } from '../../../../shared/terminal/cli-apps.ts'
 import { fileIconDataUri, themedFileIconDataUri } from '../../../../shared/icons/file-icon.ts'
 
@@ -181,6 +181,7 @@ function isDiffsPageUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false
   try {
     if (parseRadiusCoreSurfaceUrl(rawUrl)?.surfaceName === 'diffs') return true
+    if (!mayHaveUrlScheme(rawUrl, 'radius')) return false
     const url = new URL(rawUrl)
     return isDiffsPageProtocol(url) && url.hostname === 'diffs'
   } catch {
@@ -190,6 +191,7 @@ function isDiffsPageUrl(rawUrl: string | undefined): boolean {
 
 function isRadiusInternalPageUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false
+  if (!mayHaveUrlScheme(rawUrl, 'radius') && !mayHaveUrlScheme(rawUrl, 'chrome')) return false
   try {
     const protocol = new URL(rawUrl).protocol
     return protocol === 'radius:' || protocol === 'chrome:'

@@ -2,8 +2,9 @@ import {
   RADIUS_CORE_EXTENSION_ID,
   buildRadiusCoreSurfaceUrl,
   buildRadiusCoreExtensionSurfaceUrl,
+  mayHaveUrlScheme,
   parseRadiusCoreExtensionSurfaceUrl,
-  parseRadiusCoreSurfaceUrl,
+  parseRadiusCoreSurfaceFromUrl,
 } from '../radius-core-surfaces'
 import {
   metadataWithRadiusCoreSurfaceInstance,
@@ -148,11 +149,36 @@ function parseEncodedPathLineColumnSuffix(value: string): FileViewerPageUrlPaylo
   return payload ? { ...payload, filePath: decodeUrlPathname(payload.filePath) } : null
 }
 
+/**
+ * `new URL(rawUrl)`, skipped (null) when the scheme cannot be one of `schemes`.
+ * Callers must only act on those protocols; null also means "did not parse".
+ */
+function parseUrlWithScheme(rawUrl: string, schemes: readonly string[]): URL | null {
+  if (!schemes.some((scheme) => mayHaveUrlScheme(rawUrl, scheme))) return null
+  try {
+    return new URL(rawUrl)
+  } catch {
+    return null
+  }
+}
+
+const LOCAL_FILE_REFERENCE_SCHEMES = ['file', 'chrome-extension'] as const
+const RADIUS_PAGE_SCHEMES = ['radius', 'chrome-extension'] as const
+
 export function parseLocalFileReferenceUrl(
   rawUrl: string | undefined | null,
   extensionId = RADIUS_CORE_EXTENSION_ID,
 ): FileViewerPageUrlPayload | null {
   const input = rawUrl?.trim() ?? ''
+  return parseTrimmedLocalFileReference(input, parseUrlWithScheme(input, LOCAL_FILE_REFERENCE_SCHEMES), extensionId)
+}
+
+/** `url` must be `new URL(input)` (or null when that fails or is not a file/extension URL). */
+function parseTrimmedLocalFileReference(
+  input: string,
+  url: URL | null,
+  extensionId = RADIUS_CORE_EXTENSION_ID,
+): FileViewerPageUrlPayload | null {
   if (!input) return null
 
   // Markdown parsers serialize spaces and other path characters before this
@@ -161,8 +187,8 @@ export function parseLocalFileReferenceUrl(
   const directPath = parseEncodedPathLineColumnSuffix(input)
   if (directPath) return directPath
 
+  if (!url) return null
   try {
-    const url = new URL(input)
     if (url.protocol === 'file:') {
       const pathPayload = parseEncodedPathLineColumnSuffix(url.pathname)
       if (!pathPayload) return null
@@ -294,15 +320,16 @@ function isChromeDownloadsRoute(url: URL): boolean {
   return url.protocol === 'chrome:' && url.hostname === 'downloads' && isRootPath(url)
 }
 
+/** The Radius Core extension page for `surfaceName`, or its `radius://<surfaceName>/` route. */
+function isRadiusCoreSurfacePageUrl(url: URL, surfaceName: string): boolean {
+  if (parseRadiusCoreSurfaceFromUrl(url)?.surfaceName === surfaceName) return true
+  return isRadiusInternalPageProtocol(url) && url.hostname === surfaceName && isRootPath(url)
+}
+
 export function isNewtabUrl(rawUrl: string | undefined | null): boolean {
   if (!rawUrl) return false
-
-  try {
-    const url = new URL(rawUrl)
-    return isRadiusNewtabRoute(url) || isChromeNewtabAliasRoute(url)
-  } catch {
-    return false
-  }
+  const url = parseUrlWithScheme(rawUrl, ['radius', 'chrome'])
+  return url ? isRadiusNewtabRoute(url) || isChromeNewtabAliasRoute(url) : false
 }
 
 export function isDownloadsUrl(rawUrl: string | undefined | null): boolean {
@@ -509,16 +536,9 @@ export function parseTerminalPopoutPageUrl(
   rawUrl: string | undefined | null,
 ): TerminalPopoutPageUrlPayload | null {
   if (!rawUrl) return null
+  const url = parseUrlWithScheme(rawUrl, RADIUS_PAGE_SCHEMES)
+  if (!url || !isRadiusCoreSurfacePageUrl(url, 'terminal')) return null
   try {
-    const radiusCoreSurface = parseRadiusCoreSurfaceUrl(rawUrl)
-    const url = radiusCoreSurface?.surfaceName === 'terminal'
-      ? radiusCoreSurface.url
-      : new URL(rawUrl)
-    if (radiusCoreSurface?.surfaceName !== 'terminal') {
-      if (!isRadiusInternalPageProtocol(url) || url.hostname !== 'terminal') return null
-      if (!isRootPath(url)) return null
-    }
-
     const scopeId = url.searchParams.get('scopeId')?.trim()
     const conversationId = url.searchParams.get('conversationId')?.trim()
     const terminalInstanceId = url.searchParams.get('terminalInstanceId')?.trim()
@@ -545,19 +565,20 @@ export function parseTerminalPopoutPageUrl(
   }
 }
 
+/** True for any diffs page URL, including one without the `projectPath` its payload requires. */
+export function isProjectGitDiffPageUrl(rawUrl: string | undefined | null): boolean {
+  if (!rawUrl) return false
+  const url = parseUrlWithScheme(rawUrl, RADIUS_PAGE_SCHEMES)
+  return url !== null && isRadiusCoreSurfacePageUrl(url, 'diffs')
+}
+
 export function parseProjectGitDiffPageUrl(
   rawUrl: string | undefined | null,
 ): ProjectGitDiffPageUrlPayload | null {
   if (!rawUrl) return null
+  const url = parseUrlWithScheme(rawUrl, RADIUS_PAGE_SCHEMES)
+  if (!url || !isRadiusCoreSurfacePageUrl(url, 'diffs')) return null
   try {
-    const radiusCoreSurface = parseRadiusCoreSurfaceUrl(rawUrl)
-    const url = radiusCoreSurface?.surfaceName === 'diffs'
-      ? radiusCoreSurface.url
-      : new URL(rawUrl)
-    if (radiusCoreSurface?.surfaceName !== 'diffs') {
-      if (!isRadiusInternalPageProtocol(url) || url.hostname !== 'diffs') return null
-      if (!isRootPath(url)) return null
-    }
     const projectPath = url.searchParams.get('projectPath')?.trim()
     if (!projectPath) return null
     const turnFiles = parseProjectGitDiffTurnFilesFromUrl(url.searchParams.get('turnFiles'))
@@ -587,19 +608,17 @@ export function parseFileViewerPageUrl(
   rawUrl: string | undefined | null,
 ): FileViewerPageUrlPayload | null {
   if (!rawUrl) return null
+  const url = parseUrlWithScheme(rawUrl, ['radius', ...LOCAL_FILE_REFERENCE_SCHEMES])
+  if (!url || parseRadiusCoreSurfaceFromUrl(url)?.kind !== 'extension') {
+    // The local-file parser reads the trimmed input; `url` is its parse
+    // only when trimming is a no-op.
+    const localFileReference = rawUrl.trim() === rawUrl
+      ? parseTrimmedLocalFileReference(rawUrl, url)
+      : parseLocalFileReferenceUrl(rawUrl)
+    if (localFileReference) return localFileReference
+  }
+  if (!url || !isRadiusCoreSurfacePageUrl(url, 'files')) return null
   try {
-    const radiusCoreSurface = parseRadiusCoreExtensionSurfaceUrl(rawUrl)
-    if (!radiusCoreSurface) {
-      const localFileReference = parseLocalFileReferenceUrl(rawUrl)
-      if (localFileReference) return localFileReference
-    }
-    const url = radiusCoreSurface?.surfaceName === 'files'
-      ? radiusCoreSurface.url
-      : new URL(rawUrl)
-    if (radiusCoreSurface?.surfaceName !== 'files') {
-      if (!isRadiusInternalPageProtocol(url) || url.hostname !== 'files') return null
-      if (!isRootPath(url)) return null
-    }
     const filePath = normalizedNullableText(url.searchParams.get('path'))
     if (!filePath) return null
     return {
@@ -617,15 +636,9 @@ export function parseProjectSettingsPageUrl(
   rawUrl: string | undefined | null,
 ): ProjectSettingsPageUrlPayload | null {
   if (!rawUrl) return null
+  const url = parseUrlWithScheme(rawUrl, RADIUS_PAGE_SCHEMES)
+  if (!url || !isRadiusCoreSurfacePageUrl(url, 'project-settings')) return null
   try {
-    const radiusCoreSurface = parseRadiusCoreExtensionSurfaceUrl(rawUrl)
-    const url = radiusCoreSurface?.surfaceName === 'project-settings'
-      ? radiusCoreSurface.url
-      : new URL(rawUrl)
-    if (radiusCoreSurface?.surfaceName !== 'project-settings') {
-      if (!isRadiusInternalPageProtocol(url) || url.hostname !== 'project-settings') return null
-      if (!isRootPath(url)) return null
-    }
     const projectPath = url.searchParams.get('projectPath')?.trim()
     if (!projectPath) return null
     return {
@@ -740,11 +753,13 @@ export function resolveInternalPageAlias(rawUrl: string): string {
   const input = rawUrl.trim()
   if (!input) return input
 
-  const directLocalFileReference = parseLocalFileReferenceUrl(input)
-  if (directLocalFileReference) return buildRadiusCoreFileViewerPageUrl(directLocalFileReference)
+  const url = parseUrlWithScheme(input, ['radius', 'chrome', ...LOCAL_FILE_REFERENCE_SCHEMES])
+  const localFileReference = parseTrimmedLocalFileReference(input, url)
+  if (localFileReference) return buildRadiusCoreFileViewerPageUrl(localFileReference)
+  // Only radius: and chrome: URLs have aliases; everything else is preserved.
+  if (!url) return input
 
   try {
-    const url = new URL(input)
     if (isChromeNewtabAliasRoute(url) || isRadiusNewtabRoute(url)) {
       const radiusCoreChatUrl = buildRadiusCoreSurfaceUrl('chat', {
         query: url.searchParams,
@@ -758,8 +773,6 @@ export function resolveInternalPageAlias(rawUrl: string): string {
     }
     const radiusCoreSurfaceUrl = buildRadiusCoreSurfaceUrlForRadius(url)
     if (radiusCoreSurfaceUrl) return radiusCoreSurfaceUrl
-    const localFileReference = parseLocalFileReferenceUrl(input)
-    if (localFileReference) return buildRadiusCoreFileViewerPageUrl(localFileReference)
     if (url.protocol === `${RADIUS_INTERNAL_PAGE_SCHEME}:`) {
       return canonicalRadiusInternalPageUrl(url) ?? chromeUrlFor(url)
     }
@@ -774,14 +787,11 @@ export function isExtensionNewtabOverrideUrl(rawUrl: string | undefined | null):
   const input = (rawUrl ?? '').trim()
   if (!input) return false
 
-  try {
-    const url = new URL(input)
-    return url.protocol === 'chrome-extension:' &&
-      url.hostname.length > 0 &&
-      url.pathname !== '/'
-  } catch {
-    return false
-  }
+  const url = parseUrlWithScheme(input, ['chrome-extension'])
+  return url !== null &&
+    url.protocol === 'chrome-extension:' &&
+    url.hostname.length > 0 &&
+    url.pathname !== '/'
 }
 
 export function resolveNewtabLoadTarget(rawUrl: string, fallbackNewtabUrl: string): string {
@@ -805,9 +815,13 @@ export function toUserFacingInternalPageUrl(rawUrl: string | undefined | null): 
   const input = (rawUrl ?? '').trim()
   if (!input) return input
 
+  // Only Radius Core surfaces and radius:/chrome: routes have a different
+  // user-facing spelling; ordinary web URLs are returned without parsing.
+  const url = parseUrlWithScheme(input, ['radius', 'chrome', 'chrome-extension'])
+  if (!url) return input
+
   try {
-    const url = new URL(input)
-    const radiusCoreSurface = parseRadiusCoreSurfaceUrl(input)
+    const radiusCoreSurface = parseRadiusCoreSurfaceFromUrl(url)
     if (radiusCoreSurface) {
       return radiusUrlForRadiusCoreSurface(radiusCoreSurface.surfaceName, radiusCoreSurface.url) ?? input
     }

@@ -153,14 +153,7 @@ export function isValidAddressBarUrl(input: string): boolean {
   const intent = classifyNavigationInput(trimmed)
   if (!intent.direct) return false
 
-  if (intent.reason === 'explicit-scheme') {
-    try {
-      new URL(trimmed)
-      return true
-    } catch {
-      return false
-    }
-  }
+  if (intent.reason === 'explicit-scheme') return URL.canParse(trimmed)
 
   return intent.reason === 'hostname'
 }

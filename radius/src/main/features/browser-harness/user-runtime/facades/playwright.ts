@@ -1,7 +1,7 @@
 import type { WebContents } from 'electron'
 
 import { getBrowserPageSession } from '../../page-session/index.ts'
-import { sleep, urlMatchesPattern, withTimeout, withInputTimeout } from '../../operations/browser-harness-utils.ts'
+import { sleep, urlPatternMatcher, withTimeout, withInputTimeout } from '../../operations/browser-harness-utils.ts'
 import {
   BROWSER_RUN_INPUT_TIMEOUT_MS,
   BROWSER_RUN_VISIBLE_DOM_LIMIT,
@@ -408,10 +408,15 @@ export function createPlaywrightFacade(options: PlaywrightFacadeOptions): Record
       }
       const parsed = Number(requested)
       const { timeoutMs, label } = waitBudget(Number.isFinite(parsed) && parsed > 0 ? parsed : undefined, 'tab.playwright.waitForURL')
+      const urlPattern = pattern
       await withTimeout((async () => {
+        // A g/y RegExp's .test starts at lastIndex, which earlier use of the
+        // caller's regex can leave past the match; test every poll from 0.
+        const matchesUrl = isRegExpLike(urlPattern)
+          ? (url: string) => { urlPattern.lastIndex = 0; return urlPattern.test(url) }
+          : urlPatternMatcher(String(urlPattern))
         while (true) {
-          const url = wc.getURL()
-          if (isRegExpLike(pattern) ? pattern.test(url) : urlMatchesPattern(url, String(pattern))) return
+          if (matchesUrl(wc.getURL())) return
           await sleep(100)
         }
       })(), timeoutMs, label)

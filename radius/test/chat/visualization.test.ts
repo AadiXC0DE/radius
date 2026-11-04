@@ -71,6 +71,26 @@ test('artifact snapshots survive source changes/deletion and store reconstructio
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('load recovers an uncaptured artifact from the journaled completed message', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'radius-viz-fallback-'))
+  const db = openAgentChatDatabase({ dbPath: join(dir, 'chat.sqlite') })
+  try {
+    const file = join(dir, 'chart.html')
+    writeFileSync(file, '<div>Recovered</div>')
+    const journal = new SqliteChatTurnJournal(db, join(dir, 'blobs'))
+    journal.createTurn({ id: 'turn', conversationId: 'chat', requestId: 'request', model: 'test', createdAt: 1, status: 'running', activeTurnIndex: 0 })
+    const message = (seq: number, runId: string, text: string) => ({ protocolVersion: 1, eventId: `message-${seq}`, turnId: 'turn', runId,
+      conversationId: 'chat', seq, kind: 'message.completed', createdAt: seq, source: 'test', status: 'completed', payload: { text } }) as never
+    journal.appendEvents([message(1, 'run', `Here it is\n${marker(file)}`), message(2, 'other-run', 'A later reply without markers')])
+    journal.flushAll()
+    // Messages journaled before capture existed have no artifact row yet.
+    db.prepare('DELETE FROM chat_visualizations').run()
+    const store = new ChatVisualizationStore(db)
+    assert.equal(store.load({ conversationId: 'chat', sourceId: 'run', path: file }).html, '<div>Recovered</div>')
+    assert.throws(() => store.load({ conversationId: 'chat', sourceId: 'other-run', path: join(dir, 'missing.html') }), /not available/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('completed canonical messages capture artifacts before any renderer loads them and pruning deletes them', () => {
   const dir = mkdtempSync(join(tmpdir(), 'radius-viz-journal-'))
   const db = openAgentChatDatabase({ dbPath: join(dir, 'chat.sqlite') })

@@ -1,5 +1,6 @@
 import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
 import { isRadiusChromeFavicon } from '@renderer/features/tabs/lib/chat-page-favicon'
+import { mayHaveUrlScheme } from '@shared/radius-core-surfaces/urls'
 
 export type BrowserActivityFaviconTab = {
   tabId: string | number
@@ -31,19 +32,33 @@ function urlOrigin(rawUrl: string | undefined): string {
   }
 }
 
-function isExternalWebUrl(rawUrl: string | undefined): boolean {
-  if (!rawUrl) return false
+type ActivityTargetUrl = {
+  /** {@link urlOrigin} of the target URL. */
+  origin: string
+  /** {@link comparableUrl} of the target URL. */
+  comparable: string
+  /** Whether the target is an http(s) site. */
+  external: boolean
+}
+
+/** The target URL facts every candidate is checked against, from one parse. */
+function parseActivityTargetUrl(rawUrl: string | undefined): ActivityTargetUrl {
+  if (!rawUrl) return { origin: '', comparable: '', external: false }
   try {
-    const protocol = new URL(rawUrl).protocol
-    return protocol === 'http:' || protocol === 'https:'
+    const url = new URL(rawUrl)
+    const origin = url.origin
+    const external = url.protocol === 'http:' || url.protocol === 'https:'
+    url.hash = ''
+    return { origin: origin === 'null' ? '' : origin, comparable: url.href, external }
   } catch {
-    return false
+    return { origin: '', comparable: rawUrl, external: false }
   }
 }
 
 function isRadiusInternalFavicon(rawFavicon: string | undefined): boolean {
   if (!rawFavicon) return false
   if (isRadiusChromeFavicon(rawFavicon)) return true
+  if (!mayHaveUrlScheme(rawFavicon, 'radius')) return false
   try {
     return new URL(rawFavicon).protocol === 'radius:'
   } catch {
@@ -62,9 +77,9 @@ function isRenderReadyFavicon(rawFavicon: string | undefined): boolean {
  * belong to internal pages; on an external target they are a stale snapshot
  * or a mis-resolved tab.
  */
-function usableFavicon(rawFavicon: string | undefined, targetUrl: string | undefined): string | undefined {
+function usableFavicon(rawFavicon: string | undefined, target: ActivityTargetUrl): string | undefined {
   if (!rawFavicon) return undefined
-  if (isExternalWebUrl(targetUrl) && isRadiusInternalFavicon(rawFavicon)) return undefined
+  if (target.external && isRadiusInternalFavicon(rawFavicon)) return undefined
   return rawFavicon
 }
 
@@ -97,21 +112,29 @@ export function faviconForBrowserActivityTarget(
   target: BrowserToolTargetInfo,
   tabs: readonly BrowserActivityFaviconTab[],
 ): string | undefined {
-  const targetOrigin = urlOrigin(target.url)
+  return faviconForParsedTarget(target, parseActivityTargetUrl(target.url), tabs)
+}
+
+function faviconForParsedTarget(
+  target: BrowserToolTargetInfo,
+  targetUrl: ActivityTargetUrl,
+  tabs: readonly BrowserActivityFaviconTab[],
+): string | undefined {
+  const targetOrigin = targetUrl.origin
   const originAgrees = (tab: BrowserActivityFaviconTab): boolean =>
     !targetOrigin || urlOrigin(tab.url) === targetOrigin
 
   const rendererTabId = bareTabId(target.tabId)
   if (rendererTabId) {
     const match = tabs.find((tab) => bareTabId(tab.tabId) === rendererTabId && originAgrees(tab))
-    return usableFavicon(match?.favicon, target.url)
+    return usableFavicon(match?.favicon, targetUrl)
   }
 
   if (!targetOrigin) return faviconForUrlLessTarget(target, tabs)
 
   const sameOriginTabs = tabs.filter((tab) => urlOrigin(tab.url) === targetOrigin)
   const candidate = (tab: BrowserActivityFaviconTab | undefined): string | undefined =>
-    usableFavicon(tab?.favicon, target.url)
+    usableFavicon(tab?.favicon, targetUrl)
 
   const anyTargetIds = idSet([target.browserTabId, target.id, target.webContentsId])
 
@@ -121,8 +144,7 @@ export function faviconForBrowserActivityTarget(
   const identityFavicon = candidate(identityMatch)
   if (identityFavicon) return identityFavicon
 
-  const targetUrl = comparableUrl(target.url)
-  const exactUrlFavicon = candidate(sameOriginTabs.find((tab) => comparableUrl(tab.url) === targetUrl))
+  const exactUrlFavicon = candidate(sameOriginTabs.find((tab) => comparableUrl(tab.url) === targetUrl.comparable))
   if (exactUrlFavicon) return exactUrlFavicon
 
   const usableSameOriginTabs = sameOriginTabs.filter((tab) => candidate(tab))
@@ -166,8 +188,9 @@ export function faviconSourceForBrowserActivityTarget(
   target: BrowserToolTargetInfo,
   tabs: readonly BrowserActivityFaviconTab[],
 ): string | undefined {
-  const eventFavicon = usableFavicon(target.favicon, target.url)
-  const liveFavicon = faviconForBrowserActivityTarget(target, tabs)
+  const targetUrl = parseActivityTargetUrl(target.url)
+  const eventFavicon = usableFavicon(target.favicon, targetUrl)
+  const liveFavicon = faviconForParsedTarget(target, targetUrl, tabs)
   return (isRenderReadyFavicon(liveFavicon) ? liveFavicon : undefined)
     ?? (isRenderReadyFavicon(eventFavicon) ? eventFavicon : undefined)
     ?? liveFavicon

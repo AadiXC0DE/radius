@@ -73,6 +73,12 @@ const BLOCK_DROP_TAGS = new Set([
   'iframe', 'object', 'video', 'audio',
 ])
 
+// Close-tag finders for BLOCK_DROP_TAGS, compiled once. `g` only so the
+// scan can start at lastIndex; the parser sets it before every exec.
+const BLOCK_DROP_CLOSE_PATTERNS = new Map<string, RegExp>(
+  [...BLOCK_DROP_TAGS].map((tag): [string, RegExp] => [tag, new RegExp(`</${tag}\\s*>`, 'gi')]),
+)
+
 const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
 
 interface Node {
@@ -194,13 +200,13 @@ function parseHTML(html: string): Node {
       i = gtIdx + 1
       continue
     }
-    if (BLOCK_DROP_TAGS.has(name)) {
+    const closeRe = BLOCK_DROP_CLOSE_PATTERNS.get(name)
+    if (closeRe) {
       // Skip until matching close tag.
-      const closeRe = new RegExp(`</${name}\\s*>`, 'i')
-      const rest = html.slice(gtIdx + 1)
-      const closeMatch = closeRe.exec(rest)
+      closeRe.lastIndex = gtIdx + 1
+      const closeMatch = closeRe.exec(html)
       droppedTags += 1
-      i = closeMatch === null ? len : gtIdx + 1 + closeMatch.index + closeMatch[0].length
+      i = closeMatch === null ? len : closeMatch.index + closeMatch[0].length
       continue
     }
     const attrs = parseAttrs(attrsRaw)

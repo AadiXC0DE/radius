@@ -337,7 +337,9 @@ export function searchPageInPage(
       if (!parent || !isVisibleForQuery(parent)) continue
       const text = node.textContent || ''
       if (!text.trim()) continue
-      if (fullText && !/\s$/.test(fullText) && !/^\s/.test(text)) fullText += ' '
+      // Test only the last code unit: an unanchored /\s$/ rescans the whole
+      // growing buffer for every text node. \s chars are all single code units.
+      if (fullText && !/\s/.test(fullText.charAt(fullText.length - 1)) && !/^\s/.test(text)) fullText += ' '
       nodeOffsets.push({ offset: fullText.length, length: text.length, node })
       fullText += text
     }

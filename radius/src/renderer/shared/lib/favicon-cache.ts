@@ -1,3 +1,5 @@
+import { mayHaveUrlScheme } from '@shared/radius-core-surfaces/urls'
+
 // Favicons returned by the contentview can be plain http/https URLs (e.g.
 // `https://example.com/favicon.ico`). The native tab-switcher overlay only
 // renders data URIs. Remote favicon URLs must not be fetched from Radius chrome,
@@ -52,7 +54,13 @@ function isImageDataUri(value: string): boolean {
   return /^data:image\/[^;,]+[;,]/i.test(value)
 }
 
+// Only http(s) URLs can pass; skip parsing data:/radius:/chrome: favicons.
+function mayBeHttpUrl(value: string): boolean {
+  return mayHaveUrlScheme(value, 'https') || mayHaveUrlScheme(value, 'http')
+}
+
 function isRemoteUrl(value: string): boolean {
+  if (!mayBeHttpUrl(value)) return false
   try {
     const parsed = new URL(value)
     return parsed.protocol === 'http:' || parsed.protocol === 'https:'
@@ -302,7 +310,7 @@ export function hasFaviconResolverBridge(): boolean {
 }
 
 export function isDirectlyLoadableFavicon(rawFavicon: string | undefined | null): boolean {
-  if (!rawFavicon) return false
+  if (!rawFavicon || !mayBeHttpUrl(rawFavicon)) return false
   try {
     const protocol = new URL(rawFavicon).protocol
     return protocol === 'https:' || protocol === 'http:'

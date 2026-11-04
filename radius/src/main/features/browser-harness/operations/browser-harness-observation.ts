@@ -141,18 +141,38 @@ function normalizeUrlForTabMatch(value: unknown): string {
   }
 }
 
-function tabUrlMatches(left: unknown, right: unknown): boolean {
-  const normalizedLeft = normalizeUrlForTabMatch(left)
-  const normalizedRight = normalizeUrlForTabMatch(right)
-  return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight)
+/** The live WebContents URL, parsed once and matched against every context tab. */
+type TabMatchUrl = {
+  raw: string
+  /** {@link normalizeUrlForTabMatch} of `raw`. */
+  normalized: string
+  /** Null when `raw` does not parse. */
+  origin: string | null
 }
 
-function tabOriginMatches(left: unknown, right: unknown): boolean {
-  if (typeof left !== 'string' || typeof right !== 'string') return false
+function parseTabMatchUrl(raw: string): TabMatchUrl {
   try {
-    return new URL(left).origin === new URL(right).origin
+    const parsed = new URL(raw)
+    const origin = parsed.origin
+    parsed.hash = ''
+    return { raw, normalized: parsed.href, origin }
   } catch {
-    return left === right
+    return { raw, normalized: raw, origin: null }
+  }
+}
+
+function tabUrlMatches(left: unknown, right: TabMatchUrl): boolean {
+  const normalizedLeft = normalizeUrlForTabMatch(left)
+  return Boolean(normalizedLeft && right.normalized && normalizedLeft === right.normalized)
+}
+
+function tabOriginMatches(left: unknown, right: TabMatchUrl): boolean {
+  if (typeof left !== 'string') return false
+  if (right.origin === null) return left === right.raw
+  try {
+    return new URL(left).origin === right.origin
+  } catch {
+    return left === right.raw
   }
 }
 
@@ -186,7 +206,7 @@ function nativeBrowserTabIdForWebContents(wc: WebContents): number | null {
 function contextTabMatchesWebContents(
   tab: NonNullable<RadiusAgentHostBrowserHarnessContext['currentBrowserTab']>,
   wc: WebContents,
-  url: string,
+  url: TabMatchUrl,
   nativeBrowserTabId: number | null,
 ): boolean {
   const contextBrowserTabId = parseWebContentsId(tab.browserTabId ?? tab.tabId)
@@ -210,6 +230,7 @@ export function normalizeBrowserHarnessTab(
   wc: WebContents,
 ): BrowserHarnessTabIdentity {
   const url = wc.getURL()
+  const matchUrl = parseTabMatchUrl(url)
   const rendererTabIdentity = getBrowserHarnessRendererTabIdentity(wc)
   const nativeBrowserTabId = parseWebContentsId(rendererTabIdentity?.browserTabId)
     ?? nativeBrowserTabIdForWebContents(wc)
@@ -218,11 +239,11 @@ export function normalizeBrowserHarnessTab(
   const currentMatches = currentTab && contextTabMatchesWebContents(
     currentTab,
     wc,
-    url,
+    matchUrl,
     nativeBrowserTabId,
   )
   const matchingOpenTab = openTabs.find((tab) => (
-    contextTabMatchesWebContents(tab, wc, url, nativeBrowserTabId)
+    contextTabMatchesWebContents(tab, wc, matchUrl, nativeBrowserTabId)
   ))
   const identityBrowserTabId = context?.identity?.browserTabId
   const identityWebContentsId = parseWebContentsId(identityBrowserTabId)
@@ -239,7 +260,7 @@ export function normalizeBrowserHarnessTab(
         : null
 
   const faviconSource = currentMatches ? currentTab : matchingOpenTab
-  const contextFavicon = tabOriginMatches(faviconSource?.url, url) ? faviconSource?.favicon : undefined
+  const contextFavicon = tabOriginMatches(faviconSource?.url, matchUrl) ? faviconSource?.favicon : undefined
   // The turn context can predate restored-tab identity reconciliation. Once a
   // renderer claim binds this exact WebContents, its snapshot favicon is the
   // authoritative fallback even if the context still carries the old native

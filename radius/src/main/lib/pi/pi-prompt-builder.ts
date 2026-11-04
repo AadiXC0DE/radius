@@ -348,18 +348,14 @@ function inspectabilityForAttachedPage(page: BrowserPageAttachmentDescriptor): s
   const url = page.url?.trim()
   if (!url) return 'No URL was supplied; only the visible attachment card label is available.'
   try {
-    const protocol = new URL(url).protocol.toLowerCase()
+    const parsed = new URL(url)
+    const protocol = parsed.protocol.toLowerCase()
     if (protocol === 'http:' || protocol === 'https:') {
       return 'Inspectable web page; extracted content appears in [Tab Context] when available.'
     }
     if (protocol === 'radius:') {
-      try {
-        const parsed = new URL(url)
-        if (parsed.hostname === 'chat') {
-          return 'Internal Radius chat page; message transcript appears in [Attached Chat Page Messages] when available.'
-        }
-      } catch {
-        // Fall through to the generic Radius-page copy below.
+      if (parsed.hostname === 'chat') {
+        return 'Internal Radius chat page; message transcript appears in [Attached Chat Page Messages] when available.'
       }
       return 'Internal Radius page; visible as an attached context target but not directly extractable as web content.'
     }

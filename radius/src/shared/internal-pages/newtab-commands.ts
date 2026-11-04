@@ -7,7 +7,7 @@ import type {
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
 import { isBrowserShellPermissionMode } from '../chat/agent-permission-settings.ts'
 import type { PiCodexIntelligenceLevel } from '../pi/codex-runtime-settings.ts'
-import { parseRadiusCoreSurfaceUrl } from '../radius-core-surfaces'
+import { mayHaveUrlScheme, parseRadiusCoreSurfaceFromUrl } from '../radius-core-surfaces'
 import type {
   BrowserShellWorktreeOrigin,
   BrowserShellWorktreeSetupStatus,
@@ -18,11 +18,13 @@ import type {
 export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'radius://chat'
 export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'radius://newtab'
 
+function isRadiusCoreNewtabSurface(url: URL): boolean {
+  const surfaceName = parseRadiusCoreSurfaceFromUrl(url)?.surfaceName
+  return surfaceName === 'newtab' || surfaceName === 'chat'
+}
+
 function isNewtabCommandUrl(url: URL): boolean {
-  const surfaceName = parseRadiusCoreSurfaceUrl(url.toString())?.surfaceName
-  if (surfaceName === 'newtab' || surfaceName === 'chat') {
-    return true
-  }
+  if (isRadiusCoreNewtabSurface(url)) return true
   return url.protocol === 'radius:' &&
     (url.hostname === 'chat' || url.hostname === 'newtab')
 }
@@ -169,8 +171,7 @@ export function parseNewtabStartChatCommandUrl(rawUrl: string | undefined): stri
     if (!rawUrl) return null
     const url = new URL(rawUrl)
     if (!isNewtabCommandUrl(url)) return null
-    const surfaceName = parseRadiusCoreSurfaceUrl(rawUrl)?.surfaceName
-    const isRadiusCoreNewtabCommand = surfaceName === 'newtab' || surfaceName === 'chat'
+    const isRadiusCoreNewtabCommand = isRadiusCoreNewtabSurface(url)
     const isLegacyPathCommand = !isRadiusCoreNewtabCommand && url.pathname === '/start-chat'
     const isRoutedQueryCommand =
       (isRadiusCoreNewtabCommand || url.pathname === '/' || url.pathname === '') &&
@@ -396,11 +397,13 @@ export function parseNewtabSetDefaultBrowserCommandUrl(
  */
 export function isNewtabCommandNavigationUrl(rawUrl: string | undefined | null): boolean {
   if (!rawUrl) return false
+  // Runs on every active-tab update: only radius: and Radius Core extension
+  // URLs can carry a command, so skip parsing everything else.
+  if (!mayHaveUrlScheme(rawUrl, 'radius') && !mayHaveUrlScheme(rawUrl, 'chrome-extension')) return false
   try {
     const url = new URL(rawUrl)
     if (!isNewtabCommandUrl(url)) return false
-    const surfaceName = parseRadiusCoreSurfaceUrl(rawUrl)?.surfaceName
-    const isRadiusCoreNewtabCommand = surfaceName === 'newtab' || surfaceName === 'chat'
+    const isRadiusCoreNewtabCommand = isRadiusCoreNewtabSurface(url)
     const isLegacyStartChatPath = !isRadiusCoreNewtabCommand && url.pathname === '/start-chat'
     const isRoutedStartChat =
       (isRadiusCoreNewtabCommand || url.pathname === '/' || url.pathname === '')
