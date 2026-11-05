@@ -169,6 +169,63 @@ final class RadiusNativeInlineTabRenameTests: XCTestCase {
     XCTAssertFalse(window.isVisible)
   }
 
+  func testControllerRenamesGroupedTabsAndSplitMembersInsteadOfTheirGroupHeader() throws {
+    for split in [false, true] {
+      for pinnedGroup in [false, true] {
+        let window = makeWindow()
+        defer { window.close() }
+        let source = NSView(frame: window.contentView!.bounds)
+        window.contentView?.addSubview(source)
+        let suite = "RadiusGroupedRenameTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var payloads: [[String: Any]] = []
+        let state = RadiusNativeBrowserShellState(
+          revision: 1, nativeRevision: 1, nativeLayoutRevision: 1,
+          shellId: "grouped-rename-shell", activeTabId: 1, sidebarWidth: 320,
+          tabs: [
+            .init(tabId: 1, title: "Outside", active: true),
+            .init(tabId: 2, title: "First member"),
+            .init(tabId: 3, title: "Second member"),
+          ],
+          tabGroups: [.init(id: "work", name: "Work", tabIds: [2, 3], pinned: pinnedGroup)],
+          splitLayout: split ? .init(slots: [
+            .init(id: "outside", root: .leaf(id: "outside", tabId: 1)),
+            .init(id: "pair", root: .split(id: "pair", axis: .horizontal,
+              children: [.leaf(id: "first", tabId: 2), .leaf(id: "second", tabId: 3)],
+              sizes: [0.5, 0.5])),
+          ], activeSlotId: "outside", focusedCellId: "outside") : .init()
+        )
+        let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
+          intentHandler: { payloads.append($0) },
+          sidebarPreferenceStore: .init(defaults: defaults))
+        controller.debugSetReducedMotion(true)
+        XCTAssertTrue(controller.attach())
+        defer { controller.detach() }
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        // Both the header and its rows contain these IDs. Exercise the full
+        // controller lookup, including the non-primary member of a split.
+        for tabId in [2, 3] {
+          XCTAssertTrue(controller.presentRenameTab(tabId: tabId),
+            "split=\(split), pinnedGroup=\(pinnedGroup), tabId=\(tabId)")
+          let title = try XCTUnwrap(titles(in: window.contentView!).first(where: \.isEditing))
+          let editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
+          XCTAssertEqual(editor.string, tabId == 2 ? "First member" : "Second member")
+          editor.insertText("Renamed \(tabId)", replacementRange: editor.selectedRange())
+          try key("\r", code: 36, window: window)
+          XCTAssertFalse(title.isEditing)
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        let renames = payloads.filter { $0["command"] as? String == "rename-tab" }
+        XCTAssertEqual(renames.compactMap { $0["tabId"] as? Int }, [2, 3])
+        XCTAssertEqual(renames.compactMap { $0["value"] as? String }, ["Renamed 2", "Renamed 3"])
+        XCTAssertNil(window.attachedSheet)
+        XCTAssertFalse(window.isVisible)
+      }
+    }
+  }
+
   func testMarkedTextIsNotSubmittedOrCancelledAndTabTraversalKeepsNewFocus() throws {
     let window = makeWindow()
     defer { window.close() }

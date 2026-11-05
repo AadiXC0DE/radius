@@ -7,7 +7,7 @@ import process from 'node:process'
 import test from 'node:test'
 import { clearTimeout, setTimeout } from 'node:timers'
 
-test('rebuilt native tab rows rename inline inside Electron without a sheet', {
+test('rebuilt native tab rows and grouped split members rename through double-click and context menus', {
   skip: process.platform !== 'darwin' || !process.env.RADIUS_ELECTRON_EXEC_PATH,
   timeout: 30_000,
 }, async () => {
@@ -48,4 +48,6 @@ test('rebuilt native tab rows rename inline inside Electron without a sheet', {
   assert.equal(report.passed, true)
   assert.equal(report.escapeCancelled, true)
   assert.equal(report.globalInput, false)
+  assert.equal(report.groupedCases.length, 8)
+  assert(report.groupedCases.every(result => result.opened && result.committed))
 })
