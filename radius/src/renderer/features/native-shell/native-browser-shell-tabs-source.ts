@@ -408,7 +408,7 @@ function tabFromAuthority(
     rendererWebContentsId: handle?.id ?? null,
     browserTabId: typeof state?.browserTabId === 'number'
       ? state.browserTabId
-      : current?.browserTabId ?? tabId,
+      : handle?.browserTabId ?? current?.browserTabId ?? -1,
     browserOpenerTabId: openerTabId,
     browserWindowId: typeof state?.browserWindowId === 'number'
       ? state.browserWindowId
@@ -455,7 +455,8 @@ function projectAuthoritySnapshot(
     const handle = handles.get(tabId)
     const workspaceState = workspace.statesById.get(tabId) as WebContentsObservedState | undefined
     const managerState = handle ? manager.observedStates.get(handle) : undefined
-    return tabFromAuthority(
+    const previous = currentTabs.get(tabId)
+    const projected = tabFromAuthority(
       tabId,
       workspace.activeTabId,
       currentTabs.get(tabId),
@@ -464,7 +465,11 @@ function projectAuthoritySnapshot(
       displayMetadataByTabId?.[tabId],
       displayMetadataByTabId !== null,
     )
+    return previous && projectedValueEqual(previous, projected) ? previous : projected
   })
+  const splitLayout = projectedValueEqual(current.splitLayout, workspace.splits)
+    ? current.splitLayout
+    : workspace.splits
   return {
     ...current,
     workspaceRevision: workspace.workspaceRevision,
@@ -473,10 +478,31 @@ function projectAuthoritySnapshot(
     tabs,
     tabGroups: workspace.groups,
     tabGroupSections: workspace.sections,
-    tabSlots: tabSlotViews(workspace.splits),
-    splitLayout: workspace.splits,
+    tabSlots: splitLayout === current.splitLayout ? current.tabSlots : tabSlotViews(splitLayout),
+    splitLayout,
     activeTabId: workspace.activeTabId,
   }
+}
+
+/** Compare the JSON-shaped projection, including metadata and materialization.
+ * Identity/revision alone cannot detect page-state or display-metadata changes.
+ * Non-plain values are opaque and must retain identity to be reused.
+ */
+function projectedValueEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+      left.every((value, index) => projectedValueEqual(value, right[index]))
+  }
+  if (Object.getPrototypeOf(left) !== Object.prototype ||
+      Object.getPrototypeOf(right) !== Object.prototype) return false
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  const keys = Object.keys(leftRecord)
+  return keys.length === Object.keys(rightRecord).length && keys.every((key) => (
+    Object.hasOwn(rightRecord, key) && projectedValueEqual(leftRecord[key], rightRecord[key])
+  ))
 }
 
 /**
@@ -491,6 +517,7 @@ function projectAuthoritySnapshot(
 export class NativeBrowserShellTabsSource {
   private authority: NativeBrowserShellTabsAuthority | null = null
   private authorityUnsubscribers: Array<() => void> = []
+  private authorityHandles: readonly WebContentsHandle[] = []
   private commandOwner: object | null = null
   private commandBinding: NativeBrowserShellTabsSourceCommands | null
   private snapshot: NativeBrowserShellTabsSourceSnapshot
@@ -720,28 +747,40 @@ export class NativeBrowserShellTabsSource {
 
   private publishState(value: NativeBrowserShellTabsSourceSnapshot): boolean {
     const projected = projectNativeBrowserShellTabsSource(value, this.commandPort)
-    const next = this.authority
-      ? projectAuthoritySnapshot(
-          projected,
-          this.authority.workspaceModel.getSnapshot(),
-          this.authority.tabManager.getSnapshot(),
-          this.authority.displayMetadata?.getSnapshot() ?? null,
-        )
-      : projected
-    return this.replace(next)
+    return this.authority ? this.replaceFromAuthority(projected) : this.replace(projected)
   }
 
   private refreshFromAuthority(): boolean {
     if (!this.authority) return false
-    return this.replace(projectAuthoritySnapshot(
-      this.snapshot,
+    return this.replaceFromAuthority(this.snapshot)
+  }
+
+  private replaceFromAuthority(projected: NativeBrowserShellTabsSourceSnapshot): boolean {
+    if (!this.authority) return false
+    const manager = this.authority.tabManager.getSnapshot()
+    const handlesChanged = this.authorityHandles.length !== manager.tabs.length ||
+      manager.tabs.some((handle, index) => handle !== this.authorityHandles[index])
+    this.authorityHandles = manager.tabs
+    const stateChanged = this.replace(projectAuthoritySnapshot(
+      projected,
       this.authority.workspaceModel.getSnapshot(),
-      this.authority.tabManager.getSnapshot(),
+      manager,
       this.authority.displayMetadata?.getSnapshot() ?? null,
     ))
+    // A replacement handle can have the same IDs and observed fields. Notify
+    // target consumers even though the presentation can keep its references.
+    if (handlesChanged && !stateChanged) this.notify()
+    return stateChanged || handlesChanged
   }
 
   private replace(next: NativeBrowserShellTabsSourceSnapshot): boolean {
+    // Authority notifications and React rebinding often describe exactly the
+    // accepted state. Keep references stable and do not wake synchronous
+    // consumers for an equivalent projection.
+    const retainEquivalent = <K extends NativeBrowserShellTabStateKey>(key: K): void => {
+      if (projectedValueEqual(this.snapshot[key], next[key])) next[key] = this.snapshot[key]
+    }
+    for (const key of NATIVE_BROWSER_SHELL_TAB_STATE_KEYS) retainEquivalent(key)
     const unchanged = [
       ...NATIVE_BROWSER_SHELL_TAB_STATE_KEYS,
       ...NATIVE_BROWSER_SHELL_TAB_COMMAND_KEYS,

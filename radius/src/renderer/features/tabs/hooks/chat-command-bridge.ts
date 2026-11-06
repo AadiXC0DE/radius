@@ -95,7 +95,6 @@ import {
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
 import {
-  publishProjectGitLiveStatus,
   subscribeProjectGitLiveStatus,
 } from '@renderer/features/project-git/state/project-git-live-status'
 import { debugProjectGitBranchSync } from '@renderer/features/project-git/debug/project-git-branch-sync-debug'
@@ -133,6 +132,7 @@ export type ChatBridgeWebContents = WebContentsHandle & {
     onMessage?: (channel: string, handler: (payload: unknown) => void) => () => void
     postMessage?: (channel: string, payload?: unknown) => void
     send?: (channel: string, payload?: unknown) => void
+    getInfo?: () => unknown
     refreshInfo?: () => Promise<unknown>
     whenReady?: () => Promise<unknown>
   }
@@ -824,6 +824,7 @@ export function installChatCommandBridge(
   let boundSessionKey: string | null = null
   let historyBindingGeneration = 0
   const pendingHistoryLoads = new Map<string, { generation: number; promise: Promise<void> }>()
+  const loadedHistorySessions = new Set<string>()
   const initializingHistorySessions = new Set<string>()
   let pendingChatActionFocusRequestId = 0
   const pendingChatActionFocusTimerIds = new Set<number>()
@@ -1088,40 +1089,6 @@ export function installChatCommandBridge(
     })
   }
 
-  const refreshProjectGitSurfaceState = (
-    selected?: SelectedConversation,
-    context?: MaybeChatContext,
-    seed?: ChatPageSeedSnapshot,
-  ) => {
-    if (!context) return
-    const projectPath = context?.identity.projectPath?.trim()
-    if (!projectPath) return
-    void window.browserShell.projectGit.status({ projectPath }).then((response) => {
-      publishProjectGitLiveStatus(response)
-      if (
-        selectedSession?.identity.conversation.id &&
-        selected?.conversation.id &&
-        selectedSession.identity.conversation.id !== selected.conversation.id
-      ) {
-        return
-      }
-      sendChatSnapshot(
-        selected?.conversation.id ?? context.identity.conversationId,
-        true,
-        selected?.conversation.label,
-        selected,
-        context,
-        seed,
-      )
-    }).catch((error) => {
-      warnChatSendDebug('chat-bridge:project-git-refresh-failed', {
-        chatId: selected?.conversation.id ?? context.identity.conversationId,
-        projectPath,
-        message: error instanceof Error ? error.message : String(error),
-      })
-    })
-  }
-
   const persistSessionSoon = (
     context: ResolvedChatContext,
     messages: ChatMessage[],
@@ -1322,11 +1289,16 @@ export function installChatCommandBridge(
     const pending = pendingHistoryLoads.get(sessionKey)
     const generation = historyBindingGeneration
     if (pending?.generation === generation) return pending.promise
+    // Native readiness, bootstrap retries and React's ready command all refer
+    // to the same document. Once hydrated, replay the live snapshot without
+    // loading and preparing the durable transcript again.
+    if (loadedHistorySessions.has(sessionKey)) return Promise.resolve()
     const beforeLoad = BrowserShellStreamingSessionService.getMessages(context.identity.scopeId, context.identity.sessionId)
     const load = browserShellChatPersistence.load(context.identity.scopeId, context.identity.sessionId,
       { persistenceRootPath: context.identity.persistenceRootPath })
       .then((persisted) => {
         if (disposed || boundSessionKey !== sessionKey || historyBindingGeneration !== generation) return
+        loadedHistorySessions.add(sessionKey)
         const current = BrowserShellStreamingSessionService.getMessages(context.identity.scopeId, context.identity.sessionId)
         const streaming = browserShellRadiusTurnStore.getSnapshot(context.identity.scopeId, context.identity.sessionId).isStreaming
         const messages = mergeRestoredChatHistory(current, persisted.messages ?? [], current === beforeLoad && !streaming)
@@ -1396,8 +1368,12 @@ export function installChatCommandBridge(
     unsubscribeRadiusTurn?.()
     boundSessionKey = sessionKey
     historyBindingGeneration += 1
+    loadedHistorySessions.clear()
     initializingHistorySessions.add(sessionKey)
-    refreshProjectGitSurfaceState(selected, context, seed)
+    // The shared live-status subscription performs one initial request per
+    // project and owns subsequent refreshes. Ready retries must not fan out
+    // another Git request and transcript snapshot to every background chat.
+    bindProjectGitLiveStatus(context.identity.projectPath ?? null)
     unsubscribeSession = BrowserShellStreamingSessionService.subscribe(
       context.identity.scopeId,
       context.identity.sessionId,
@@ -1539,7 +1515,6 @@ export function installChatCommandBridge(
     })
     if (selected && context) {
       void bindLiveSession(selected, context, seed, refreshHistory)
-      refreshProjectGitSurfaceState(selected, context, seed)
     }
     sendChatSnapshot(effectiveChatId, Boolean(selected), selected?.conversation.label, selected, context, seed)
   }
@@ -2696,11 +2671,32 @@ export function installChatCommandBridge(
 
   void wc.internalPages?.whenReady?.().then(() => handleBecameReady(getTab()?.url)).catch(() => {})
 
-  // Re-run ready handling when the contentview reloads/navigates in place.
-  // whenReady() resolves only once, so a Cmd-R on a restored chat tab never
-  // re-fires recovery — the surface stays on the empty new-chat state until the
-  // tab is toggled. observeState gives us the reload signal (ready false->true).
+  // Re-run recovery for each committed document. whenReady() resolves only
+  // once, and the native handle can remain ready across a same-URL reload.
   let lastObservedReady = false
+  let hasReadyChatDocument = Boolean(wc.internalPages?.getInfo?.())
+  const handleChatDocumentChanged = () => {
+    // Native handle readiness can remain true across a same-URL reload. The
+    // committed document event is authoritative; provisional navigation is
+    // not. Keep the initial document's prefetched history, but fence reloads.
+    if (!hasReadyChatDocument) return
+    hasReadyChatDocument = false
+    readyHandledForCurrentLoad = false
+    lastObservedReady = false
+    turnHydrationMode = 'unknown'
+    historyBindingGeneration += 1
+    loadedHistorySessions.clear()
+  }
+  const handleChatDocumentReady = () => {
+    hasReadyChatDocument = true
+    handleBecameReady(getTab()?.url)
+  }
+  wc.addEventListener?.('internal-page-document-changed', handleChatDocumentChanged)
+  wc.addEventListener?.('internal-page-ready', handleChatDocumentReady)
+  commandCleanups.push(() => {
+    wc.removeEventListener?.('internal-page-document-changed', handleChatDocumentChanged)
+    wc.removeEventListener?.('internal-page-ready', handleChatDocumentReady)
+  })
   const cleanupChatStateObserver = wc.observeState?.((state) => {
     const ready = state.ready === true
     // A reload drops ready to false before going true again; clear the dedupe
@@ -2708,6 +2704,11 @@ export function installChatCommandBridge(
     if (!ready) {
       readyHandledForCurrentLoad = false
       turnHydrationMode = 'unknown'
+      if (lastObservedReady) {
+        hasReadyChatDocument = false
+        historyBindingGeneration += 1
+        loadedHistorySessions.clear()
+      }
     }
     const becameReady = ready && !lastObservedReady
     lastObservedReady = ready

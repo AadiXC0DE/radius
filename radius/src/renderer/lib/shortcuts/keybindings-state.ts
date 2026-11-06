@@ -23,7 +23,27 @@ function emit(): void {
   for (const listener of listeners) listener()
 }
 
-function setSnapshot(next: BrowserKeybindingsSnapshot): void {
+function isKeybindingsSnapshot(value: unknown): value is BrowserKeybindingsSnapshot {
+  if (!value || typeof value !== 'object') return false
+  const candidate = value as BrowserKeybindingsSnapshot
+  const nullableString = (field: unknown) => field === null || typeof field === 'string'
+  return candidate.version === 1
+    && typeof candidate.platform === 'string'
+    && Array.isArray(candidate.commands)
+    && candidate.commands.every(command => command && typeof command === 'object'
+      && typeof command.id === 'string'
+      && nullableString(command.accelerator)
+      && nullableString(command.display)
+      && nullableString(command.normalizedAccelerator)
+      && Array.isArray(command.normalizedAlternateAccelerators)
+      && command.normalizedAlternateAccelerators.every(value => typeof value === 'string'))
+}
+
+function setSnapshot(next: unknown): void {
+  // A failed Corona subscription can deliver an error envelope instead of
+  // state. Preserve defaults/the last valid overrides, and do not fence a
+  // pending valid initial read with an invalid notification.
+  if (!isKeybindingsSnapshot(next)) return
   revision += 1
   snapshot = next
   emit()

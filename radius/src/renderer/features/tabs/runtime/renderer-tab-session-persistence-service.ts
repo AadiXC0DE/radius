@@ -10,6 +10,7 @@ import type { TabSlotsState } from '../lib/tab-slots'
 import type { BrowserTab } from './browser-tab-model'
 import type { NativeBrowserShellTabsSource } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
 import { metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl } from '@shared/internal-pages/urls'
+import type { BrowserShellPersistedNavigationHistory } from '@shared/tabs/tab-session'
 import type { WebContentsHandle } from './tab-manager'
 import { navigationHistorySnapshotForWebContents } from './tab-navigation-history'
 
@@ -51,6 +52,9 @@ export interface RendererTabSessionPersistenceDependencies {
     delayMs: number,
   ) => ReturnType<typeof globalThis.setTimeout>
   subscribeFlush: (listener: (requestId: string) => void) => (() => void) | null
+  subscribeNativeSnapshot?: (
+    listener: (snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot) => void,
+  ) => (() => void)
 }
 
 const DEFAULT_DEPENDENCIES: RendererTabSessionPersistenceDependencies = {
@@ -75,6 +79,17 @@ const DEFAULT_DEPENDENCIES: RendererTabSessionPersistenceDependencies = {
   subscribeFlush: (listener) => (
     window.browserShell?.onFlushTabSession?.(listener) ?? null
   ),
+  subscribeNativeSnapshot: (listener) => {
+    if (!window.webContents) throw new Error('[browser-shell] native tab snapshot API is unavailable')
+    return window.webContents.onCurrentWindowSnapshotChanged(listener)
+  },
+}
+
+interface CachedNavigationHistory {
+  handle: WebContentsHandle
+  history: BrowserShellPersistedNavigationHistory | undefined
+  dirty: boolean
+  dispose: () => void
 }
 
 /** Owns debounced native tab-session persistence and flush acknowledgements. */
@@ -85,6 +100,9 @@ export class RendererTabSessionPersistenceService {
   private unsubscribeSource: (() => void) | null = null
   private unsubscribeOwnership: (() => void) | null = null
   private unsubscribeFlush: (() => void) | null = null
+  private unsubscribeNativeSnapshot: (() => void) | null = null
+  private nativeSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot | null = null
+  private readonly navigationHistories = new Map<number, CachedNavigationHistory>()
   private timer: ReturnType<typeof globalThis.setTimeout> | null = null
   private lastScheduleSignature: string | null = null
 
@@ -111,6 +129,11 @@ export class RendererTabSessionPersistenceService {
           this.handleSourceOrOwnershipChange,
         )
         this.unsubscribeFlush = this.dependencies.subscribeFlush(this.handleFlush)
+        this.unsubscribeNativeSnapshot = this.dependencies.subscribeNativeSnapshot?.((snapshot) => {
+          if (!this.nativeSnapshot || snapshot.revision >= this.nativeSnapshot.revision) {
+            this.nativeSnapshot = snapshot
+          }
+        }) ?? null
       }
       this.handleSourceOrOwnershipChange()
       return
@@ -157,7 +180,7 @@ export class RendererTabSessionPersistenceService {
 
   private readonly handleFlush = (requestId: string): void => {
     this.cancelScheduledSave()
-    void this.saveCurrent()
+    void this.saveCurrent(true)
       .then((ok) => {
         this.dependencies.completeFlush(requestId, ok)
       })
@@ -167,7 +190,7 @@ export class RendererTabSessionPersistenceService {
       })
   }
 
-  private async saveCurrent(): Promise<boolean> {
+  private async saveCurrent(flush = false): Promise<boolean> {
     const source = this.source
     const binding = this.binding
     if (!source || !binding || binding.offTheRecord) return false
@@ -179,20 +202,33 @@ export class RendererTabSessionPersistenceService {
       const activeWebContents = sourceSnapshot.activeTabId === null
         ? null
         : sourceSnapshot.getWebContentsById(sourceSnapshot.activeTabId)
-      nativeSnapshot = this.dependencies.getCurrentWindowSnapshot(activeWebContents ?? undefined)
+      const accepted = this.nativeSnapshot
+      nativeSnapshot = !flush && accepted &&
+        accepted.revision >= sourceSnapshot.nativeRevision &&
+        accepted.layoutRevision >= sourceSnapshot.nativeLayoutRevision &&
+        accepted.activeTabId === sourceSnapshot.activeTabId
+        ? accepted
+        : this.dependencies.getCurrentWindowSnapshot(activeWebContents ?? undefined)
+      this.nativeSnapshot = nativeSnapshot
     } catch (error) {
       console.error('[browser-shell] refused to persist without a native tab snapshot', error)
       return false
     }
 
     const nativeHandleById = new Map(nativeSnapshot.handles.map((handle) => [handle.id, handle]))
+    const liveIds = new Set(nativeSnapshot.ids)
+    for (const [id, entry] of this.navigationHistories) {
+      if (liveIds.has(id)) continue
+      entry.dispose()
+      this.navigationHistories.delete(id)
+    }
     const productTabs = sourceSnapshot.tabs.map((tab) => {
       const chatRestore = binding.getTabChatRestoreMetadata?.(tab) ?? undefined
       const metadata = tabMetadataWithChatRestore(tab.metadata, chatRestore)
       const nativeHandle = nativeHandleById.get(tab.tabId)
       const navigationHistory = nativeHandle
-        ? navigationHistorySnapshotForWebContents(nativeHandle)
-        : tab.navigationHistory
+        ? this.readNavigationHistory(nativeHandle, flush) ?? tab.navigationHistory
+        : this.navigationHistories.get(tab.tabId)?.history ?? tab.navigationHistory
       return {
         ...tab,
         navigationHistory,
@@ -232,6 +268,43 @@ export class RendererTabSessionPersistenceService {
     ))
   }
 
+  private readNavigationHistory(
+    handle: WebContentsHandle,
+    flush: boolean,
+  ): BrowserShellPersistedNavigationHistory | undefined {
+    let entry = this.navigationHistories.get(handle.id)
+    if (entry?.handle !== handle) {
+      entry?.dispose()
+      const next: CachedNavigationHistory = {
+        handle,
+        history: undefined,
+        dirty: true,
+        dispose: () => {},
+      }
+      const invalidate = () => {
+        next.dirty = true
+        this.scheduleSave()
+      }
+      // Navigation (including history.replaceState and same-URL reloads) owns
+      // invalidation. Selection, focus, Git and title publications do not change
+      // the stack and must not query every tab's native history again.
+      const events = ['did-navigate', 'did-navigate-in-page', 'navigation-entry-committed']
+      for (const event of events) handle.addEventListener?.(event, invalidate)
+      next.dispose = () => {
+        for (const event of events) handle.removeEventListener?.(event, invalidate)
+      }
+      entry = next
+      this.navigationHistories.set(handle.id, entry)
+    }
+    // Shutdown flushes can overtake queued navigation events. Read through the
+    // cache at that boundary so the last committed history is persisted.
+    if (entry.dirty || flush) {
+      entry.history = navigationHistorySnapshotForWebContents(handle) ?? entry.history
+      entry.dirty = false
+    }
+    return entry.history
+  }
+
   private cancelScheduledSave(): void {
     if (this.timer === null) return
     this.dependencies.clearTimer(this.timer)
@@ -246,6 +319,11 @@ export class RendererTabSessionPersistenceService {
     this.unsubscribeOwnership = null
     this.unsubscribeFlush?.()
     this.unsubscribeFlush = null
+    this.unsubscribeNativeSnapshot?.()
+    this.unsubscribeNativeSnapshot = null
+    this.nativeSnapshot = null
+    for (const entry of this.navigationHistories.values()) entry.dispose()
+    this.navigationHistories.clear()
     this.owner = null
     this.source = null
     this.binding = null

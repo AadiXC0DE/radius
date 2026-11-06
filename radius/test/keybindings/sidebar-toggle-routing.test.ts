@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client'
 
 import { BrowserShortcutsProvider } from '../../src/renderer/lib/shortcuts/browser-shortcuts-provider.tsx'
 import { WEBSITE_KEYBINDING_EVENT } from '../../src/renderer/lib/shortcuts/keybindings-state.ts'
-import { getBenchmarkDiagnostics } from '../../src/renderer/features/tabs/lib/benchmark-diagnostics.ts'
+import { getWindowRendererBrowserShortcutTransport } from '../../src/renderer/lib/shortcuts/renderer-browser-shortcut-transport.ts'
 import { getDefaultConflictPolicy, getShortcut, normalizeAcceleratorForCompare, type BrowserShortcutTriggerEvent } from '../../src/shared/shortcuts/contracts.ts'
 
 test('sidebar shortcuts use immediate main delivery and deduplicate the website fallback', async () => {
@@ -18,12 +18,19 @@ test('sidebar shortcuts use immediate main delivery and deduplicate the website 
   }
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
   let onShortcut: (event: BrowserShortcutTriggerEvent) => void = () => {}
+  let mainFallbacks = 0
+  let toggles = 0
   const definition = getShortcut('sidebar.toggle')!
   assert.equal(getDefaultConflictPolicy(definition), 'radius-first')
   assert.notEqual(definition.register, 'never-global')
   Object.assign(window, {
-    __browserShellBenchmarkDiagnosticsEnabled: true,
     browserShell: {
+      runBrowserShortcut: async (id: string, options: { source: string }) => {
+        assert.equal(id, 'sidebar.toggle')
+        assert.deepEqual(options, { source: 'keyboard' })
+        mainFallbacks += 1
+        toggles += 1
+      },
       onBrowserShortcut: (callback: typeof onShortcut) => {
         onShortcut = callback
         return () => {}
@@ -33,6 +40,7 @@ test('sidebar shortcuts use immediate main delivery and deduplicate the website 
         platform: 'darwin',
         commands: [{
           ...definition,
+          display: '⌘S',
           normalizedAccelerator: normalizeAcceleratorForCompare('CommandOrControl+S'),
           normalizedAlternateAccelerators: [],
           conflictPolicy: 'radius-first',
@@ -48,7 +56,6 @@ test('sidebar shortcuts use immediate main delivery and deduplicate the website 
     timers.push({ callback, delay })
     return timers.length
   }) as typeof window.setTimeout
-  let toggles = 0
   const sendWebsiteShortcut = () => window.dispatchEvent(new dom.window.CustomEvent(WEBSITE_KEYBINDING_EVENT, {
     detail: { accelerator: 'CommandOrControl+S', defaultPrevented: false },
   }))
@@ -68,12 +75,12 @@ test('sidebar shortcuts use immediate main delivery and deduplicate the website 
     assert.equal(toggles, 0)
     flushFallback()
     assert.equal(toggles, 1)
-    assert.equal(getBenchmarkDiagnostics().events.at(-1)?.detail?.route, 'website-fallback')
+    assert.equal(mainFallbacks, 1)
 
     onShortcut({ id: 'sidebar.toggle', dispatchedAtEpochMs: Date.now() })
     assert.equal(toggles, 2)
     assert.equal(timers.length, 0)
-    assert.equal(getBenchmarkDiagnostics().events.at(-1)?.detail?.route, 'main')
+    assert.equal(mainFallbacks, 1, 'main delivery invokes the registered handler immediately')
     sendWebsiteShortcut()
     flushFallback()
     assert.equal(toggles, 2)
@@ -86,8 +93,10 @@ test('sidebar shortcuts use immediate main delivery and deduplicate the website 
     onShortcut({ id: 'sidebar.toggle' })
     onShortcut({ id: 'sidebar.toggle' })
     assert.equal(toggles, 5)
+    assert.equal(mainFallbacks, 1, 'website duplicates do not invoke main again')
   } finally {
     await act(async () => root.unmount())
+    getWindowRendererBrowserShortcutTransport().dispose()
     window.setTimeout = originalTimeout
     Object.assign(globalThis, previous)
     dom.window.close()

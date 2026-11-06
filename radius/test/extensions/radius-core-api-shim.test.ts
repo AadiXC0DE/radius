@@ -520,6 +520,73 @@ test('Corona projectGit waits for readiness and sends typed host API requests', 
   }
 })
 
+test('Corona recovers after a readiness timeout without replaying failed requests or poisoning subscriptions', async () => {
+  const page = createFakeContentViewPage({ autoReady: false })
+  const restoreWindow = installFakeWindow(page)
+  const timeouts = new Map<number, () => void>()
+  let nextTimer = 0
+  Object.assign(installedShimWindow(), {
+    setTimeout: (callback: () => void) => { const id = ++nextTimer; timeouts.set(id, callback); return id },
+    clearTimeout: (id: number) => timeouts.delete(id),
+  })
+  try {
+    installRadiusCoreSurfaceBrowserShellShim()
+    const corona = installedChromeCorona()
+    const shell = installedShimWindow().browserShell as {
+      getKeybindingsSnapshot: () => Promise<unknown>
+      onKeybindingsUpdated: (callback: (payload: unknown) => void) => () => void
+    }
+    const updates: unknown[] = []
+    const stop = shell.onKeybindingsUpdated(payload => updates.push(payload))
+    const stopBeforeReady = shell.onKeybindingsUpdated(() => assert.fail('disposed subscription fired'))
+    stopBeforeReady()
+    const failedRequest = shell.getKeybindingsSnapshot()
+    const initialReady = corona.ready as Promise<unknown>
+    const rejectedRequest = assert.rejects(failedRequest, error => CoronaApiError.is(error, 'HOST_NOT_READY'))
+    const rejectedReady = assert.rejects(initialReady, error => CoronaApiError.is(error, 'HOST_NOT_READY'))
+    assert.equal(timeouts.size, 1)
+    ;[...timeouts.values()][0]()
+    await Promise.all([rejectedRequest, rejectedReady])
+    assert.deepEqual(updates, [], 'transport errors must not be delivered as state snapshots')
+    assert.equal(postedOnChannel(page, RADIUS_CORE_API_REQUEST_CHANNEL).length, 0)
+
+    const lateUpdates: unknown[] = []
+    const stopAfterTimeout = shell.onKeybindingsUpdated(payload => lateUpdates.push(payload))
+    page.dispatch(RADIUS_CORE_API_READY_CHANNEL, { ready: true })
+    await waitForMicrotasks()
+    page.dispatch(RADIUS_CORE_API_READY_CHANNEL, { ready: true })
+    await waitForMicrotasks()
+    assert.equal(postedOnChannel(page, RADIUS_CORE_API_REQUEST_CHANNEL).length, 0, 'a timed-out request is never replayed')
+    const posted = postedOnChannel(page, RADIUS_CORE_API_SUBSCRIBE_CHANNEL)
+    assert.equal(posted.length, 2, 'live subscriptions attach exactly once after late readiness')
+    const snapshot = { version: 1, platform: 'darwin', commands: [] }
+    for (const entry of posted) {
+      const { subscriptionId } = entry.payload as { subscriptionId: string }
+      page.dispatch(RADIUS_CORE_API_EVENT_CHANNEL, { subscriptionId, payload: snapshot })
+    }
+    assert.deepEqual(updates, [snapshot])
+    assert.deepEqual(lateUpdates, [snapshot])
+    assert.equal((await corona.ready as { hostReady: boolean }).hostReady, true)
+    const recoveredRequest = shell.getKeybindingsSnapshot()
+    const request = await findApiRequest(page, 'settings.getKeybindings')
+    page.dispatch(RADIUS_CORE_API_RESPONSE_CHANNEL, { requestId: request.requestId, success: true, result: snapshot })
+    assert.deepEqual(await recoveredRequest, snapshot)
+    stop()
+    stopAfterTimeout()
+    assert.equal(postedOnChannel(page, RADIUS_CORE_API_UNSUBSCRIBE_CHANNEL).length, 2)
+    for (const entry of posted) {
+      const { subscriptionId } = entry.payload as { subscriptionId: string }
+      page.dispatch(RADIUS_CORE_API_EVENT_CHANNEL, { subscriptionId, payload: snapshot })
+    }
+    assert.equal(updates.length, 1)
+    assert.equal(lateUpdates.length, 1)
+    assert.equal(timeouts.size, 0)
+  } finally {
+    page.dispatch(RADIUS_CORE_API_READY_CHANNEL, { ready: true })
+    restoreWindow()
+  }
+})
+
 test('Corona shim unwraps legacy one-argument response payloads', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)

@@ -529,7 +529,11 @@ export class NativeBrowserShellApplicationController {
     this.binding = binding
     if (!this.active) this.startSubscriptions()
     if (sourceChanged) this.bindTabsSource(binding.tabsSource)
-    this.refreshTabsAndPublish()
+    if (sourceChanged || this.lastTargetSnapshot !== binding.tabsSource.getSnapshot()) {
+      this.refreshTabsAndPublish()
+    } else {
+      this.refreshPresentationAndPublish()
+    }
   }
 
   stop(): void {
@@ -556,6 +560,7 @@ export class NativeBrowserShellApplicationController {
     this.environment.pwaToolbar?.releaseTarget()
     this.environment.siteToolbar.release()
     this.runtimeBinding = null
+    this.lastTargetSnapshot = null
     this.binding = null
     this.active = false
     this.environment.omnibox.release(this.omniboxSurfaceOwner, 'native-application-stop')
@@ -811,24 +816,24 @@ export class NativeBrowserShellApplicationController {
       this.environment.profiles.subscribe(this.refreshTabsAndPublish),
       this.environment.appearance.subscribe(this.publish),
       agentTabsOwnershipStore.subscribe(this.publish),
-      this.environment.bookmarks.subscribe(this.refreshTabsAndPublish),
-      this.environment.bookmarkBar.subscribe(this.refreshTabsAndPublish),
-      this.environment.permissions.subscribe(this.refreshTabsAndPublish),
+      this.environment.bookmarks.subscribe(this.refreshPresentationAndPublish),
+      this.environment.bookmarkBar.subscribe(this.refreshPresentationAndPublish),
+      this.environment.permissions.subscribe(this.refreshPresentationAndPublish),
       ...(this.environment.extensionActions
-        ? [this.environment.extensionActions.subscribe(this.refreshTabsAndPublish)]
+        ? [this.environment.extensionActions.subscribe(this.refreshPresentationAndPublish)]
         : []),
       ...(this.environment.terminalToolbar
-        ? [this.environment.terminalToolbar.subscribe(this.refreshTabsAndPublish)]
+        ? [this.environment.terminalToolbar.subscribe(this.refreshPresentationAndPublish)]
         : []),
       ...(this.environment.projectGitDiffToolbar
-        ? [this.environment.projectGitDiffToolbar.subscribe(this.refreshTabsAndPublish)]
+        ? [this.environment.projectGitDiffToolbar.subscribe(this.refreshPresentationAndPublish)]
         : []),
       ...(this.environment.pwaToolbar
-        ? [this.environment.pwaToolbar.subscribe(this.refreshTabsAndPublish)]
+        ? [this.environment.pwaToolbar.subscribe(this.refreshPresentationAndPublish)]
         : []),
-      this.environment.siteToolbar.subscribe(this.refreshTabsAndPublish),
-      this.environment.paneSurfaces.subscribe(this.refreshTabsAndPublish),
-      this.environment.chatShell.subscribe(this.refreshTabsAndPublish),
+      this.environment.siteToolbar.subscribe(this.refreshPresentationAndPublish),
+      this.environment.paneSurfaces.subscribe(this.refreshPresentationAndPublish),
+      this.environment.chatShell.subscribe(this.refreshPresentationAndPublish),
       this.environment.contentFullscreen.subscribe(this.publish),
       ...(this.environment.updates ? [this.environment.updates.subscribe(this.publish)] : []),
       ...(this.environment.downloads
@@ -849,7 +854,7 @@ export class NativeBrowserShellApplicationController {
   }
 
   private siteToolbarTargetForTab(
-    tabs: NativeBrowserShellApplicationActions,
+    tabs: NativeBrowserShellTabsSourceSnapshot,
     tabId: number | null,
   ): RendererSiteToolbarTarget | null {
     if (tabId === null) return null
@@ -875,7 +880,7 @@ export class NativeBrowserShellApplicationController {
   }
 
   private pwaToolbarTargetForTab(
-    tabs: NativeBrowserShellApplicationActions,
+    tabs: NativeBrowserShellTabsSourceSnapshot,
     tabId: number,
     privateBrowsing: boolean,
   ): RendererPwaToolbarTarget | null {
@@ -891,7 +896,7 @@ export class NativeBrowserShellApplicationController {
   }
 
   private terminalToolbarTargetForTab(
-    tabs: NativeBrowserShellApplicationActions,
+    tabs: NativeBrowserShellTabsSourceSnapshot,
     tabId: number,
   ): RendererTerminalToolbarTarget | null {
     const tab = tabs.tabs.find((candidate) => candidate.tabId === tabId) ?? null
@@ -904,7 +909,7 @@ export class NativeBrowserShellApplicationController {
   }
 
   private projectGitDiffToolbarTargetForTab(
-    tabs: NativeBrowserShellApplicationActions,
+    tabs: NativeBrowserShellTabsSourceSnapshot,
     tabId: number,
   ): RendererProjectGitDiffToolbarTarget | null {
     const tab = tabs.tabs.find((candidate) => candidate.tabId === tabId) ?? null
@@ -912,25 +917,21 @@ export class NativeBrowserShellApplicationController {
   }
 
   private extensionToolbarTargetForTab(
-    tabs: NativeBrowserShellApplicationActions,
+    tabs: NativeBrowserShellTabsSourceSnapshot,
     tabId: number,
   ): RendererExtensionActionToolbarTarget | null {
     const tab = tabs.tabs.find((candidate) => candidate.tabId === tabId) ?? null
     const webContents = tabs.getWebContentsById(tabId) as (
       ReturnType<NativeBrowserShellApplicationActions['getWebContentsById']> & {
         readonly browserTabId?: number
-        getBrowserIdentity?: () => { browserTabId?: number }
       }
     )
     if (!tab || !webContents) return null
     let liveBrowserTabId: number | null = null
     try {
-      const identity = webContents.getBrowserIdentity?.()
-      liveBrowserTabId = typeof identity?.browserTabId === 'number' &&
-        Number.isSafeInteger(identity.browserTabId) &&
-        identity.browserTabId > 0
-        ? identity.browserTabId
-        : typeof webContents.browserTabId === 'number' &&
+      // The handle property is maintained by accepted native snapshots. An
+      // explicit getBrowserIdentity() would synchronously query Electron again.
+      liveBrowserTabId = typeof webContents.browserTabId === 'number' &&
             Number.isSafeInteger(webContents.browserTabId) &&
             webContents.browserTabId > 0
           ? webContents.browserTabId
@@ -970,20 +971,36 @@ export class NativeBrowserShellApplicationController {
 
   private refreshingTabTargets = false
   private tabTargetsRefreshRequested = false
+  private presentationRefreshRequested = false
+  private lastTargetSnapshot: NativeBrowserShellTabsSourceSnapshot | null = null
 
   private readonly refreshTabsAndPublish = (): void => {
     this.tabTargetsRefreshRequested = true
+    this.refreshPresentationAndPublish()
+  }
+
+  private readonly refreshPresentationAndPublish = (): void => {
+    this.presentationRefreshRequested = true
     if (this.refreshingTabTargets) return
     this.refreshingTabTargets = true
     try {
-      // Target changes synchronously notify bookmark/permission/extension
-      // subscribers. Re-entering here observes half-updated registries and
-      // multiplies native reads. Finish the pass, then converge on the latest
-      // state before publishing once. No timer or input delay is involved.
+      // Toolbar notifications only invalidate presentation. A real source
+      // change can still supersede a target pass synchronously; finish routing
+      // to the latest targets before projecting the settled toolbar state.
       do {
-        this.tabTargetsRefreshRequested = false
-        this.refreshTabTargets()
-      } while (this.tabTargetsRefreshRequested && this.binding)
+        while (this.tabTargetsRefreshRequested && this.binding) {
+          this.tabTargetsRefreshRequested = false
+          this.lastTargetSnapshot = null
+          this.refreshTabTargets()
+        }
+        this.presentationRefreshRequested = false
+        this.refreshTabPresentation()
+      } while ((this.tabTargetsRefreshRequested || this.presentationRefreshRequested) && this.binding)
+    } catch (error) {
+      // Retry routing on the next notification even if it only concerns
+      // presentation; an interrupted pass must not publish partial targets.
+      this.tabTargetsRefreshRequested = true
+      throw error
     } finally {
       this.refreshingTabTargets = false
     }
@@ -999,9 +1016,6 @@ export class NativeBrowserShellApplicationController {
       focusedCellId: tabs.splitLayout.focusedCellId,
       tabSlots: tabs.tabSlots,
     })
-    const targetTab = targetWebContentsId === null
-      ? null
-      : tabs.tabs.find((tab) => tab.tabId === targetWebContentsId) ?? null
     const findTargetWebContentsId = targetWebContentsId ?? tabs.activeTabId
     const findTargetTab = findTargetWebContentsId === null
       ? null
@@ -1139,6 +1153,24 @@ export class NativeBrowserShellApplicationController {
     this.environment.siteToolbar.updateTarget(
       this.siteToolbarTargetForTab(tabs, targetWebContentsId),
     )
+    this.lastTargetSnapshot = tabs
+  }
+
+  private refreshTabPresentation(): void {
+    const binding = this.binding
+    if (!binding) return
+    const tabs = binding.tabsSource.getSnapshot()
+    const targetWebContentsId = nativePaneToolbarTargetWebContentsId({
+      activeTabId: tabs.activeTabId,
+      focusedCellId: tabs.splitLayout.focusedCellId,
+      tabSlots: tabs.tabSlots,
+    })
+    const targetTab = tabs.tabs.find((tab) => tab.tabId === targetWebContentsId) ?? null
+    const currentProfile = this.environment.profiles.getSnapshot().currentProfile
+    const splitPaneTargets = nativeSplitPaneToolbarTargets({
+      activeTabId: tabs.activeTabId,
+      tabSlots: tabs.tabSlots,
+    })
     const bookmark = this.environment.bookmarks.getSnapshot()
     const permission = this.environment.permissions.getSnapshot()
     const siteToolbar = this.environment.siteToolbar.getSnapshot()

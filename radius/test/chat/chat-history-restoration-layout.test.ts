@@ -10,6 +10,7 @@ import * as manifestModule from '../../../packages/chat-core/src/agent/chat-turn
 import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
 import { SqliteChatHistoryStore } from '../../src/main/lib/chat/chat-history-store.ts'
 import { openChatTurnJournal } from '../../src/main/lib/chat/chat-turn-journal.ts'
+import { CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION } from '../../src/main/lib/chat/chat-turn-viewport-projection.ts'
 import { prepareChatTurnRestorationLayouts } from '../../src/main/lib/chat/chat-turn-restoration-preload.ts'
 import { CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION } from '../../src/main/lib/chat/chat-turn-viewport-projection.ts'
 import { buildHistoricalMessageAgentRuns, maskPendingHistoricalAgentRuns } from '../../src/renderer/internal-pages/chat/historical-agent-runs.ts'
@@ -101,7 +102,7 @@ test('initial restored history carries collapsed work, four reconnects and six e
 
     db.prepare('UPDATE turn_viewport_projections SET restoration_source_json = NULL WHERE turn_id = ?').run('turn')
     const legacy = await store.load(request)
-    assert.ok((legacy.messages.at(-1)?.metadata as Record<string, unknown>).restoredTurnLayout, 'existing schema-3 projections are backfilled on first restore')
+    assert.ok((legacy.messages.at(-1)?.metadata as Record<string, unknown>).restoredTurnLayout, 'existing current-schema projections are backfilled on first restore')
     const cached = db.prepare('SELECT length(restoration_source_json) AS chars FROM turn_viewport_projections WHERE turn_id = ?').get('turn') as { chars: number }
     assert.ok(cached.chars > 0 && cached.chars < 4_000)
 

@@ -60,7 +60,7 @@ test('restoration refresh adds geometry to cached replies while preserving a new
   assert.equal(mergeRestoredChatHistory(merged, [answer], false)[0].metadata?.restoredTurnLayout, undefined, 'invalidated geometry is removed on refresh')
 })
 
-test('boot and app share the early snapshot subscription and branch footer reservation', () => {
+test('boot and app share the early snapshot subscription and place branch controls in the composer', () => {
   const read = (path: string) => readFileSync(new URL(`../../src/renderer/${path}`, import.meta.url), 'utf8')
   const boot = read('internal-pages/chat/boot.ts')
   assert.ok(boot.indexOf('chatBootstrapSnapshot.connect(') < boot.lastIndexOf("import('./main')"))

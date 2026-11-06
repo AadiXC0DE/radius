@@ -21,6 +21,8 @@ export interface RendererNativeTabCloseProjectionOptions {
 }
 
 export interface RendererNativeTabWindowStatePort {
+  getAcceptedNativeGroupIds: () => readonly number[] | null
+  subscribeAcceptedNativeGroups: (listener: () => void) => () => void
   getAcceptedRevision: () => number
   noteAcceptedRevision: (...revisions: Array<number | null | undefined>) => number
   getFoldedSnapshotRevision: () => number
@@ -151,6 +153,8 @@ export class RendererNativeTabWindowEventService {
   private projectionIds: readonly number[] = []
   private projectionRevision = 0
   private projectionStatesById = new Map<number, WebContentsObservedState>()
+  private acceptedNativeGroupIds: readonly number[] | null = null
+  private readonly nativeGroupListeners = new Set<() => void>()
   private readonly statePorts = new WeakMap<object, RendererNativeTabWindowStatePort>()
   private pendingSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot | null = null
   private reconcileScheduled = false
@@ -216,6 +220,12 @@ export class RendererNativeTabWindowEventService {
     if (current) return current
     const ownsState = () => this.owner === owner
     const port: RendererNativeTabWindowStatePort = {
+      getAcceptedNativeGroupIds: () => ownsState() ? this.acceptedNativeGroupIds : null,
+      subscribeAcceptedNativeGroups: (listener) => {
+        const notify = () => { if (ownsState()) listener() }
+        this.nativeGroupListeners.add(notify)
+        return () => { this.nativeGroupListeners.delete(notify) }
+      },
       getAcceptedRevision: () => ownsState() ? this.getAcceptedRevision() : 0,
       noteAcceptedRevision: (...revisions) => (
         ownsState() ? this.noteAcceptedRevision(...revisions) : 0
@@ -293,6 +303,7 @@ export class RendererNativeTabWindowEventService {
       this.projectionIds = [...fallback.ids]
       this.projectionRevision = fallback.revision
       this.projectionStatesById = statesForIds(fallback.ids, fallback.statesById)
+      this.setAcceptedNativeGroupIds(null)
     } else if (
       fallback.known &&
       fallback.revision === this.projectionRevision &&
@@ -328,6 +339,9 @@ export class RendererNativeTabWindowEventService {
       snapshot.ids,
       new Map(snapshot.states.map((state) => [state.id, state as WebContentsObservedState])),
     )
+    this.setAcceptedNativeGroupIds(snapshot.membershipComplete === false ? null : (
+      snapshot.groups.map((group) => group.id).filter((id) => Number.isSafeInteger(id) && id >= 0)
+    ))
     return this.currentProjection()
   }
 
@@ -357,6 +371,10 @@ export class RendererNativeTabWindowEventService {
     const nextStates = new Map(this.projectionStatesById)
     for (const state of states) nextStates.set(state.id, state)
     this.projectionStatesById = statesForIds(ids, nextStates)
+    // Compact mutation replies do not carry preserved empty groups. Wait for
+    // the complete native snapshot instead of guessing membership or querying
+    // Electron synchronously on a source publication.
+    this.setAcceptedNativeGroupIds(null)
     return this.currentProjection()
   }
 
@@ -418,6 +436,7 @@ export class RendererNativeTabWindowEventService {
     } else {
       this.projectionStatesById = statesForIds(options.ids, this.projectionStatesById)
     }
+    this.setAcceptedNativeGroupIds(null)
     return this.currentProjection()
   }
 
@@ -512,6 +531,15 @@ export class RendererNativeTabWindowEventService {
     this.projectionIds = []
     this.projectionRevision = 0
     this.projectionStatesById = new Map()
+    this.setAcceptedNativeGroupIds(null)
+  }
+
+  private setAcceptedNativeGroupIds(ids: readonly number[] | null): void {
+    if (ids === this.acceptedNativeGroupIds || (
+      ids && this.acceptedNativeGroupIds && orderedIdsEqual(ids, this.acceptedNativeGroupIds)
+    )) return
+    this.acceptedNativeGroupIds = ids
+    for (const listener of this.nativeGroupListeners) listener()
   }
 
   private currentProjection(): RendererAcceptedNativeTabProjection {

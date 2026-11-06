@@ -239,6 +239,21 @@ test('native tabs source follows workspace and manager authority without a React
   })
   assert.equal(historyReads, 0, 'shell projection must not synchronously fetch navigation history')
 
+  let publications = 0
+  source.subscribe(() => { publications++ })
+  const accepted = source.getSnapshot()
+  for (const listener of workspaceListeners) listener()
+  for (const listener of managerListeners) listener()
+  assert.equal(publications, 0, 'equivalent authorities must not publish')
+  assert.equal(source.getSnapshot(), accepted)
+  const owner = {}
+  source.bind(owner, source.getSnapshot())
+  publications = 0
+  source.bind(owner, source.getSnapshot())
+  assert.equal(publications, 0, 'an equivalent source rebind must not publish')
+  assert.equal(source.getSnapshot().tabs, accepted.tabs)
+  assert.equal(source.getSnapshot().tabSlots, accepted.tabSlots)
+
   workspaceSnapshot = {
     ...workspaceSnapshot,
     workspaceRevision: 8,
@@ -251,6 +266,7 @@ test('native tabs source follows workspace and manager authority without a React
   assert.deepEqual(source.getSnapshot().tabs.map((tab) => tab.tabId), [1, 2])
   assert.equal(source.getSnapshot().tabs[0]?.active, true)
 
+  const afterReorder = source.getSnapshot()
   managerSnapshot = {
     ...managerSnapshot,
     observedStates: new Map([
@@ -261,6 +277,20 @@ test('native tabs source follows workspace and manager authority without a React
   for (const listener of managerListeners) listener()
   assert.equal(source.getSnapshot().tabs[0]?.title, 'One updated')
   assert.equal(source.getSnapshot().tabs[0]?.loading, true)
+  assert.equal(source.getSnapshot().tabs[1], afterReorder.tabs[1], 'unchanged tabs retain identity through a page update')
+  const beforeHandleReplacement = source.getSnapshot()
+  publications = 0
+  const replacementHandle = { ...handleOne }
+  managerSnapshot = {
+    ...managerSnapshot,
+    tabs: [replacementHandle, handleTwo],
+    observedStates: new Map([...managerSnapshot.observedStates].map(([handle, state]) => (
+      [handle === handleOne ? replacementHandle : handle, state]
+    ))),
+  }
+  for (const listener of managerListeners) listener()
+  assert.equal(publications, 1, 'replacing a handle must retarget even when IDs are equal')
+  assert.equal(source.getSnapshot(), beforeHandleReplacement, 'equal state survives a handle replacement')
   assert.equal(historyReads, 0, 'selection and observed-state updates must remain native-read-free')
 })
 
@@ -348,4 +378,32 @@ test('native tabs source follows semantic display metadata without a React proje
   assert.equal(source.getSnapshot().tabs[0]?.displayTitle, 'User title')
   assert.equal(source.getSnapshot().tabs[0]?.faviconStatus, 'done')
   assert.equal(source.getSnapshot().tabs[0]?.hoverPreviewText, 'Completed answer')
+})
+
+test('native tabs source preserves every changing presentation field and metadata', () => {
+  const initialTab = {
+    tabId: 7, browserTabId: 107, materialized: false,
+    metadata: { project: { id: 'before' } }, topEdgeColor: '#000000',
+  } as NativeBrowserShellTabsSourceSnapshot['tabs'][number]
+  const source = new NativeBrowserShellTabsSource(contextValue({ tabs: [initialTab] }))
+  let publications = 0
+  source.subscribe(() => { publications++ })
+  for (const patch of [
+    { materialized: true }, { topEdgeColor: '#ffffff' },
+    { metadata: { project: { id: 'after' } } },
+    { favicons: ['https://example.test/favicon.ico'] },
+    { mediaCapture: { capturingAudio: true } },
+    { displayTitle: 'Changed title' }, { loadProgress: 0.5 },
+  ]) {
+    const before = publications
+    const value = source.getSnapshot()
+    const updated = { ...value.tabs[0], ...patch } as typeof initialTab
+    source.publish({ ...value, tabs: [updated] })
+    assert.equal(publications, before + 1)
+    assert.deepEqual(source.getSnapshot().tabs[0], updated)
+    const accepted = source.getSnapshot()
+    source.publish({ ...accepted, tabs: [structuredClone(updated)] })
+    assert.equal(publications, before + 1, 'equivalent cloned data must not publish')
+    assert.equal(source.getSnapshot(), accepted)
+  }
 })
