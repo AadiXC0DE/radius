@@ -19,6 +19,7 @@ function declaration(name: string): string {
 }
 const executable = ts.transpileModule([
   declaration('refreshSessionHistory'), declaration('handleBecameReady'),
+  declaration('clearHostReadySnapshotFallback'), declaration('resetDocumentReadyState'),
   declaration('handleChatDocumentChanged'), declaration('handleChatDocumentReady'),
   declaration('cleanupChatStateObserver'),
   'globalThis.refresh = refreshSessionHistory;',
@@ -39,7 +40,8 @@ test('bootstrap retries share history, completed ready replays reuse it, and rel
     pendingHistoryLoads: new Map(), loadedHistorySessions: new Set(), initializingHistorySessions: new Set(['key']),
     historyBindingGeneration: 0, boundSessionKey: 'key', disposed: false,
     readyHandledForCurrentLoad: false, lastObservedReady: false, turnHydrationMode: 'surface-owned',
-    hasReadyChatDocument: false,
+    hasReadyChatDocument: false, pageReadyForDocument: true, hostReadySnapshotFallbackTimer: null,
+    clearTimeout,
     getTab: () => ({ url: 'radius://chat/?id=chat' }), sessionKeyForContext: () => 'key',
     BrowserShellStreamingSessionService: { getMessages: () => messages, setMessages: (_scope: string, _session: string, value: unknown[]) => { messages = value } },
     browserShellRadiusTurnStore: { getSnapshot: () => ({ isStreaming: false }) },

@@ -804,6 +804,11 @@ export interface ChatCommandBridgeOptions {
  * page. (Local `activeTab` bindings below predate multi-instance and mean
  * "this bridge's tab".)
  */
+// Pages that never post `ready` (none today) still receive a snapshot from a
+// host readiness signal after this grace period; every current chat document
+// posts its first `ready` from the boot script within ~100 ms of document start.
+const HOST_READY_SNAPSHOT_FALLBACK_MS = 1500
+
 export function installChatCommandBridge(
   wc: ChatBridgeWebContents,
   getTab: () => BrowserTab | null,
@@ -825,6 +830,22 @@ export function installChatCommandBridge(
   let historyBindingGeneration = 0
   const pendingHistoryLoads = new Map<string, { generation: number; promise: Promise<void> }>()
   const loadedHistorySessions = new Set<string>()
+  // The page confirms it can receive messages by posting its first `ready`
+  // for the current document. Host readiness signals fire before that
+  // listener exists, and the boot script retries `ready` until a snapshot
+  // lands, so only the first page-confirmed ready per document may replay
+  // the document-scoped effects and force a resend of an identical snapshot.
+  let pageReadyForDocument = false
+  let hostReadySnapshotFallbackTimer: ReturnType<typeof setTimeout> | null = null
+  const clearHostReadySnapshotFallback = () => {
+    if (hostReadySnapshotFallbackTimer === null) return
+    clearTimeout(hostReadySnapshotFallbackTimer)
+    hostReadySnapshotFallbackTimer = null
+  }
+  const resetDocumentReadyState = () => {
+    pageReadyForDocument = false
+    clearHostReadySnapshotFallback()
+  }
   const initializingHistorySessions = new Set<string>()
   let pendingChatActionFocusRequestId = 0
   const pendingChatActionFocusTimerIds = new Set<number>()
@@ -1468,33 +1489,68 @@ export function installChatCommandBridge(
   const resolveSelectedChatContext = (selected: ActiveConversationIdentity | null | undefined) =>
     getDeps().resolveChatContext(selected, { browserTabs: getDeps().browserTabs })
 
-  const handleReady = (chatId: string | null, refreshHistory = true) => {
+  const handleReady = (
+    chatId: string | null,
+    refreshHistory = true,
+    source: 'page' | 'host' | 'host-fallback' = 'host',
+  ) => {
     const activeTab = getTab()
     if (!activeTab) return
-    // Replay the latest composer catalog when an internal chat page reloads.
-    dispatchNewtabReady({ browserTabId: activeTab.tabId })
+    const firstPageReady = source === 'page' && !pageReadyForDocument
+    if (source === 'page') {
+      pageReadyForDocument = true
+      clearHostReadySnapshotFallback()
+    }
+    // Host readiness can fire before the page's message listener exists; a
+    // snapshot posted then is dropped and the page must retry `ready` anyway.
+    // Prepare the session now, but leave the transcript send to the page's
+    // confirmed ready (or a bounded fallback for pages that never post one).
+    const deferSnapshot = source === 'host' && !pageReadyForDocument
+    // Document-scoped replays run once per confirmed document: later `ready`
+    // retries only re-send a snapshot whose rendered content changed.
+    const replayDocumentState = firstPageReady || source === 'host-fallback'
+    if (replayDocumentState) {
+      // Replay the latest composer catalog when an internal chat page reloads.
+      dispatchNewtabReady({ browserTabId: activeTab.tabId })
+    }
     const { getBrowserTabExtras, appearanceSnapshot, profilePayload } = getDeps()
     const effectiveChatId = getSurfaceBinding()?.conversationId
       ?? chatId
       ?? resolveReadyChatIdForActiveTab(activeTab, getBrowserTabExtras)
-    // A page (re)ready means a possibly-fresh chat surface is asking for current
-    // state — always deliver it, even if the content matches a snapshot sent to a
-    // prior page instance. Clear the dedup entry so the snapshot below is not
-    // suppressed as "unchanged" (otherwise a reloaded page would render empty).
-    if (effectiveChatId) lastSnapshotSignatureByConversationId.delete(effectiveChatId)
+    // A fresh document asks for current state — deliver it even if the content
+    // matches a snapshot sent to a prior page instance. Clear the dedup entry
+    // once per document so the snapshot below is not suppressed as "unchanged"
+    // (otherwise a reloaded page would render empty). Boot-script retries and
+    // React's own ready for the same document keep the entry: the byte-identical
+    // multi-hundred-KB transcript would otherwise be serialized into the page
+    // once per retry while the page is still parsing its first copy.
+    if (effectiveChatId && replayDocumentState) lastSnapshotSignatureByConversationId.delete(effectiveChatId)
     logChatSendDebug('chat-bridge:ready', {
       browserTabId: activeTab.tabId,
       webContentsId: wc.id,
       chatId,
       effectiveChatId,
       activeTabUrl: activeTab.url,
+      source,
+      deferSnapshot,
     })
-    postAppearanceStateToInternalPage(
-      wc as (InternalPageThemeWebContents & ProfileStateWebContents) | null,
-      appearanceSnapshot,
-      profilePayload,
-    )
+    if (replayDocumentState) {
+      postAppearanceStateToInternalPage(
+        wc as (InternalPageThemeWebContents & ProfileStateWebContents) | null,
+        appearanceSnapshot,
+        profilePayload,
+      )
+    }
+    if (deferSnapshot) {
+      clearHostReadySnapshotFallback()
+      hostReadySnapshotFallbackTimer = setTimeout(() => {
+        hostReadySnapshotFallbackTimer = null
+        if (disposed || pageReadyForDocument) return
+        handleReady(chatId, false, 'host-fallback')
+      }, HOST_READY_SNAPSHOT_FALLBACK_MS)
+    }
     if (!effectiveChatId) {
+      if (deferSnapshot) return
       const startContext = buildStartComposerContext(
         activeTab,
         getDeps().browserTabs,
@@ -1516,6 +1572,7 @@ export function installChatCommandBridge(
     if (selected && context) {
       void bindLiveSession(selected, context, seed, refreshHistory)
     }
+    if (deferSnapshot) return
     sendChatSnapshot(effectiveChatId, Boolean(selected), selected?.conversation.label, selected, context, seed)
   }
 
@@ -2237,7 +2294,7 @@ export function installChatCommandBridge(
           CHAT_PAGE_SURFACE_OWNED_TURN_HYDRATION_VERSION
           ? 'surface-owned'
           : 'legacy'
-      handleReady(command.chatId)
+      handleReady(command.chatId, true, 'page')
       return { handled: true }
     },
     send: (command) => {
@@ -2512,6 +2569,7 @@ export function installChatCommandBridge(
   }
   const commandCleanups: Array<() => void> = [
     () => chatCommandListenerCleanup?.(),
+    clearHostReadySnapshotFallback,
     () => getDeps().setPopoverPreviewTabId(null),
     () => {
       pendingChatActionFocusRequestId += 1
@@ -2686,6 +2744,7 @@ export function installChatCommandBridge(
     turnHydrationMode = 'unknown'
     historyBindingGeneration += 1
     loadedHistorySessions.clear()
+    resetDocumentReadyState()
   }
   const handleChatDocumentReady = () => {
     hasReadyChatDocument = true
@@ -2708,6 +2767,7 @@ export function installChatCommandBridge(
         hasReadyChatDocument = false
         historyBindingGeneration += 1
         loadedHistorySessions.clear()
+        resetDocumentReadyState()
       }
     }
     const becameReady = ready && !lastObservedReady
