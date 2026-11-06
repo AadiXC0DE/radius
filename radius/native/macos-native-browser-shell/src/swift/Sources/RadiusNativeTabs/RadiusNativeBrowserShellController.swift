@@ -1852,6 +1852,9 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
   }
 
   func contextMenuSourceView(forTabId tabId: Int) -> NSView? {
+    // Headers contain every group member ID, but are not tab input targets.
+    guard item.kind == .tab || item.kind == .pinnedTab,
+      item.tabIds.contains(tabId), !isHidden else { return nil }
     if item.segments.count > 1,
       let segment = item.segments.first(where: { $0.tabId == tabId }),
       let segmentView = splitSegmentViews[segment.id],
@@ -1859,7 +1862,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     {
       return segmentView
     }
-    return item.tabIds.contains(tabId) && !isHidden ? self : nil
+    return self
   }
 
   func inlineTitle(forTabId tabId: Int) -> RadiusNativeInlineTabTitle? {
@@ -7541,7 +7544,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     }.map { [$0] } ?? []
     tabDocumentView.setAccessibilitySelectedChildren(selectedChildren)
     if state.activeTabId != lastScrolledActiveTabId,
-      let activeRow = scene.rows.first(where: { $0.tabIds.contains(state.activeTabId ?? -1) })
+      let activeRow = scene.rows.first(where: {
+        ($0.kind == .tab || $0.kind == .pinnedTab) && $0.tabIds.contains(state.activeTabId ?? -1)
+      })
     {
       let requestedTabId = state.activeTabId
       let sourceRevision = state.nativeRevision
