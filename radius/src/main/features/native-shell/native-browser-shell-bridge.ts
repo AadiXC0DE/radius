@@ -133,6 +133,8 @@ interface NativeBrowserShellModule {
   requestNativeBrowserShellSidebarToggle?: (shellId: string) => boolean
   transitionNativeBrowserShellSpace?: (sourceId: string, targetId: string, direction: -1 | 1) => boolean
   setNativeBrowserShellSpacePresented?: (shellId: string, presented: boolean) => boolean
+  enableNativeBrowserShellViewportPresentation?: (shellId: string, enabled: boolean) => boolean
+  acknowledgeNativeBrowserShellViewportPresentation?: (shellId: string, sequence: number, tabId: number) => boolean
   rehostNativeBrowserShell?: (shellId: string, handle: Buffer) => boolean
   presentNativeBrowserShellSpace?: (sourceId: string, targetId: string, direction: -1 | 1) => boolean
   requestNativeBrowserShellSplitMenu?: (shellId: string) => boolean
@@ -287,6 +289,8 @@ export interface NativeBrowserShellBridge {
   requestSidebarToggle: (shellId: string) => boolean
   transitionSpace: (sourceId: string, targetId: string, direction: -1 | 1) => boolean
   setSpacePresented: (shellId: string, presented: boolean) => boolean
+  enableViewportPresentation: (shellId: string, enabled: boolean) => boolean
+  acknowledgeViewportPresentation: (shellId: string, sequence: number, tabId: number) => boolean
   rehost: (shellId: string, handle: Buffer) => boolean
   presentSpace: (sourceId: string, targetId: string, direction: -1 | 1) => boolean
   requestSplitMenu: (shellId: string) => boolean
@@ -699,6 +703,10 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
     },
     setSpacePresented: (shellId, presented) =>
       moduleRef?.setNativeBrowserShellSpacePresented?.(shellId, presented) ?? false,
+    enableViewportPresentation: (shellId, enabled) =>
+      moduleRef?.enableNativeBrowserShellViewportPresentation?.(shellId, enabled) ?? false,
+    acknowledgeViewportPresentation: (shellId, sequence, tabId) =>
+      moduleRef?.acknowledgeNativeBrowserShellViewportPresentation?.(shellId, sequence, tabId) ?? false,
     rehost: (shellId, handle) => moduleRef?.rehostNativeBrowserShell?.(shellId, handle) ?? false,
     presentSpace: (sourceId, targetId, direction) =>
       moduleRef?.presentNativeBrowserShellSpace?.(sourceId, targetId, direction) ?? false,

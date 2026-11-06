@@ -3,9 +3,41 @@
 #import <mach/mach_time.h>
 #include <node_api.h>
 #include <cstring>
+#include <initializer_list>
 
 static NSRunningApplication* previousApplication;
 static __weak NSWindow* fixtureWindow;
+static __weak NSView* sidebarDragTarget;
+
+static NSView* FindSidebarResizeHandle(NSView* view) {
+  if ([NSStringFromClass(view.class) hasSuffix:@"RadiusNativeSidebarResizeHandle"] && !view.isHiddenOrHasHiddenAncestor) return view;
+  for (NSView* child in view.subviews) if (NSView* found = FindSidebarResizeHandle(child)) return found;
+  return nil;
+}
+
+// Deliver the same mouse methods as AppKit, only to this fixture's resize
+// handle. No global cursor movement, application activation or event posting.
+static napi_value SidebarPointer(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2], result;
+  int32_t phase = 0;
+  double x = 0;
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc != 2 || napi_get_value_int32(env, args[0], &phase) != napi_ok ||
+      napi_get_value_double(env, args[1], &x) != napi_ok || !fixtureWindow || phase < 0 || phase > 2) {
+    napi_throw_error(env, nullptr, "Expected sidebar phase and x in the fixture window"); return nullptr;
+  }
+  if (phase == 0) sidebarDragTarget = FindSidebarResizeHandle(fixtureWindow.contentView);
+  if (!sidebarDragTarget) { napi_throw_error(env, nullptr, "Fixture sidebar resize handle absent"); return nullptr; }
+  NSEventType type = phase == 0 ? NSEventTypeLeftMouseDown : phase == 1 ? NSEventTypeLeftMouseDragged : NSEventTypeLeftMouseUp;
+  NSEvent* event = [NSEvent mouseEventWithType:type location:NSMakePoint(x, 200)
+    modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:fixtureWindow.windowNumber
+    context:nil eventNumber:0 clickCount:1 pressure:1];
+  if (phase == 0) [sidebarDragTarget mouseDown:event];
+  else if (phase == 1) [sidebarDragTarget mouseDragged:event];
+  else { [sidebarDragTarget mouseUp:event]; sidebarDragTarget = nil; }
+  napi_get_undefined(env, &result); return result;
+}
 
 static NSDictionary* DescribeView(NSView* view, NSUInteger depth) {
   NSMutableArray* children = [NSMutableArray array];
@@ -19,6 +51,49 @@ static napi_value Tree(napi_env env, napi_callback_info info) {
   napi_value result;
   napi_create_string_utf8(env, (const char*)json.bytes, json.length, &result);
   return result;
+}
+
+static napi_value HitTest(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2], result;
+  double x = 0, y = 0;
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc != 2 || napi_get_value_double(env, args[0], &x) != napi_ok ||
+      napi_get_value_double(env, args[1], &y) != napi_ok || !fixtureWindow) {
+    napi_throw_error(env, nullptr, "Expected a point in the owned fixture window");
+    return nullptr;
+  }
+  NSView* content = fixtureWindow.contentView;
+  NSPoint point = NSMakePoint(x, content.isFlipped ? y : content.bounds.size.height - y);
+  NSView* hit = [content hitTest:[content convertPoint:point toView:content.superview]];
+  NSString* name = hit ? NSStringFromClass(hit.class) : @"none";
+  napi_create_string_utf8(env, name.UTF8String, NAPI_AUTO_LENGTH, &result);
+  return result;
+}
+
+// Exercise the returned native view with a real AppKit mouse method, without
+// moving the global pointer or making the fixture window key.
+static napi_value ClickAt(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2], result;
+  double x = 0, y = 0;
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc != 2 || napi_get_value_double(env, args[0], &x) != napi_ok ||
+      napi_get_value_double(env, args[1], &y) != napi_ok || !fixtureWindow) {
+    napi_throw_error(env, nullptr, "Expected a point in the owned fixture window"); return nullptr;
+  }
+  NSView* content = fixtureWindow.contentView;
+  NSPoint point = NSMakePoint(x, content.isFlipped ? y : content.bounds.size.height - y);
+  NSView* hit = [content hitTest:[content convertPoint:point toView:content.superview]];
+  NSPoint location = [content convertPoint:point toView:nil];
+  for (NSEventType type : {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp}) {
+    NSEvent* event = [NSEvent mouseEventWithType:type location:location modifierFlags:0
+      timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:fixtureWindow.windowNumber
+      context:nil eventNumber:0 clickCount:1 pressure:type == NSEventTypeLeftMouseDown ? 1 : 0];
+    if (type == NSEventTypeLeftMouseDown) [hit mouseDown:event];
+    else [hit mouseUp:event];
+  }
+  napi_get_undefined(env, &result); return result;
 }
 
 static napi_value Clock(napi_env env, napi_callback_info info) {
@@ -104,7 +179,7 @@ static napi_value Install(napi_env env, napi_callback_info info) {
   return result;
 }
 NAPI_MODULE_INIT() {
-  napi_value function, restore, clock, tree;
+  napi_value function, restore, clock, tree, hitTest, clickAt, sidebarPointer;
   napi_create_function(env, "install", NAPI_AUTO_LENGTH, Install, nullptr, &function);
   napi_create_function(env, "restoreFocus", NAPI_AUTO_LENGTH, RestoreFocus, nullptr, &restore);
   napi_set_named_property(env, function, "restoreFocus", restore);
@@ -112,5 +187,11 @@ NAPI_MODULE_INIT() {
   napi_set_named_property(env, function, "clock", clock);
   napi_create_function(env, "tree", NAPI_AUTO_LENGTH, Tree, nullptr, &tree);
   napi_set_named_property(env, function, "tree", tree);
+  napi_create_function(env, "hitTest", NAPI_AUTO_LENGTH, HitTest, nullptr, &hitTest);
+  napi_set_named_property(env, function, "hitTest", hitTest);
+  napi_create_function(env, "clickAt", NAPI_AUTO_LENGTH, ClickAt, nullptr, &clickAt);
+  napi_set_named_property(env, function, "clickAt", clickAt);
+  napi_create_function(env, "sidebarPointer", NAPI_AUTO_LENGTH, SidebarPointer, nullptr, &sidebarPointer);
+  napi_set_named_property(env, function, "sidebarPointer", sidebarPointer);
   return function;
 }

@@ -17,7 +17,7 @@ async function until(check, label) {
   for (let attempt = 0; attempt < 400; attempt++) { if (await check()) return; await pause(20) }
   throw Error(`Timed out: ${label}`)
 }
-let heldPage, releaseMain, mainReady
+let heldPage, releaseMain, mainReady, releaseBoot, bootReady
 const pendingFiles = new Map()
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
 
@@ -26,6 +26,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 function bridgeSource(dark) {
   return `(() => {
     document.documentElement.classList.toggle('dark', ${dark});
+    document.documentElement.dataset.theme = ${JSON.stringify(dark ? 'dark' : 'light')};
     const listeners = new Map();
     const emit = (channel,payload) => { for (const fn of listeners.get(channel)||[]) fn(payload); };
     window.__loadingTest = { emit, requests: [], fileRequests: [] };
@@ -51,6 +52,7 @@ async function runCase(page, dark, narrow) {
   report.cases.push(entry)
   heldPage = page
   mainReady = new Promise(done => { releaseMain = done })
+  bootReady = new Promise(done => { releaseBoot = done })
   const display = screen.getAllDisplays().find(d => d.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID))
   assert(display, 'owned virtual display required for first-paint evidence')
   const win = new BrowserWindow({ show: false, width: narrow ? 360 : 1000, height: 760,
@@ -58,16 +60,31 @@ async function runCase(page, dark, narrow) {
     webPreferences: { backgroundThrottling: false } })
   win.webContents.on('render-process-gone', (_event, details) => report.errors.push(details))
   win.webContents.on('console-message', event => { if (event.level === 'error' || event.level === 'warning') entry.console.push(event.message) })
-  const evaluate = script => win.webContents.executeJavaScript(script)
+  // executeJavaScript waits for page load. CDP lets this test inspect the
+  // initial HTML while the boot module itself is deliberately held in flight.
+  win.webContents.debugger.attach('1.3')
+  const evaluate = async script => {
+    const result = await win.webContents.debugger.sendCommand('Runtime.evaluate', {
+      expression: script, awaitPromise: true, returnByValue: true,
+    })
+    if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text)
+    return result.result.value
+  }
   const screenshot = async stage => {
     await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
     const image = await win.webContents.capturePage()
     writeFileSync(join(directory, `${page}-${dark ? 'dark' : 'light'}-${narrow ? 'narrow' : 'wide'}-${stage}.png`), image.toPNG())
-    if (stage !== 'resolved') {
-      const box = await evaluate(`(() => {const r=document.querySelector('[data-radius-page-loading] [style^="width:"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`)
+    if (stage !== 'resolved' && stage !== 'initial-html' && page === 'files') {
+      const selector = '[data-radius-page-loading] [style^="width:"]'
+      const box = await evaluate(`(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`)
       const bitmap = image.toBitmap(), size = image.getSize(), bounds = win.getContentBounds()
       const offset = (Math.floor(box.y * size.height/bounds.height)*size.width + Math.floor(box.x * size.width/bounds.width))*4
       assert(bitmap[offset] > 10 && bitmap[offset] < 245, `skeleton pixels must be painted: ${bitmap[offset]}`)
+    }
+    if (stage === 'initial-html' || (page === 'chat' && stage !== 'resolved')) {
+      const root = stage === 'initial-html' ? '#radius-initial-page-loading' : '[data-radius-page-loading="chat"]'
+      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(root)}).querySelectorAll('svg, [style^="width:"]').length`), 0,
+        'Unknown document geometry must not be replaced with a fabricated skeleton')
     }
     entry.stages.push(stage)
     writeFileSync(join(directory, 'progress.json'), JSON.stringify(report, null, 2))
@@ -78,6 +95,12 @@ async function runCase(page, dark, narrow) {
   try {
     win.showInactive()
     const loaded = win.loadURL(`radius://${page}/${query}`)
+    await until(() => evaluate(`!!document.querySelector('#radius-initial-page-loading')`), 'HTML loading feedback before boot JavaScript')
+    assert.equal(await evaluate(`!!document.getElementById('radius-chat-boot-shell')`), false)
+    assert.equal(await evaluate(`getComputedStyle(document.getElementById('radius-initial-page-loading')).backgroundColor`),
+      dark ? 'rgb(27, 27, 27)' : 'rgb(250, 250, 250)')
+    await screenshot('initial-html')
+    releaseBoot()
     await until(() => evaluate(`!!document.querySelector('[data-radius-page-loading="${kind}"]')`), 'boot loading feedback')
     assert.equal(await evaluate(`document.querySelector('#app')?.childElementCount ?? 0`), page === 'files' ? 1 : 0)
     await screenshot('boot')
@@ -100,7 +123,7 @@ async function runCase(page, dark, narrow) {
     }
     assert.equal(await evaluate(`document.querySelectorAll('[data-radius-page-loading]').length`), 0)
     await screenshot('resolved')
-  } catch (error) { entry.failureText = await evaluate(`document.body.innerText`); writeFileSync(join(directory, `${page}-failure.png`), (await win.webContents.capturePage()).toPNG()); throw error; } finally { releaseMain(); win.destroy(); pendingFiles.delete(page) }
+  } catch (error) { entry.failureText = await evaluate(`document.body.innerText`); writeFileSync(join(directory, `${page}-failure.png`), (await win.webContents.capturePage()).toPNG()); throw error; } finally { releaseBoot(); releaseMain(); win.destroy(); pendingFiles.delete(page) }
 }
 
 app.whenReady().then(async () => {
@@ -113,6 +136,7 @@ app.whenReady().then(async () => {
     const file = join(radius, 'out/internal-pages', page, path)
     let body = readFileSync(file)
     if (path === 'index.html') body = body.toString().replace('<head>', `<head><script>${bridgeSource(pendingFiles.get(page)?.dark === true)}</script>`)
+    if (page === heldPage && /^assets\/index-[^/]+\.js$/.test(path)) await bootReady
     // Build chunk names can change: the index is the small boot entry, while
     // the dynamic entry may be named after any merged dependency (e.g. mermaid).
     if (page === heldPage && path.endsWith('.js') && !/^assets\/index-[^/]+\.js$/.test(path)) await mainReady

@@ -1,4 +1,5 @@
 import AppKit
+import CElectronNativeBrowser
 import Foundation
 import QuartzCore
 
@@ -1970,6 +1971,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let browserCardChromeView = RadiusNativeBrowserCardChromeView(frame: .zero)
   private let paneBackingView = RadiusNativePaneBackingView(frame: .zero)
   private var blankPageViews: [String: RadiusNativeBlankPageView] = [:]
+  private var viewportPresentationEnabled = false
+  private var viewportPresentation = RadiusNativeViewportPresentationGate()
+  private var viewportLoadingViews: [Int: RadiusNativeViewportLoadingView] = [:]
   private var browserCardChromePlan: RadiusNativeBrowserCardChromePlan?
   private var browserCardPresentationGate = RadiusNativeBrowserCardPresentationGate()
   private let navigationControlsView = RadiusNativeNavigationControlsView(frame: .zero)
@@ -4226,6 +4230,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     paneBackingView.removeFromSuperview()
     for view in blankPageViews.values { view.removeFromSuperview() }
     blankPageViews.removeAll()
+    for view in viewportLoadingViews.values { view.removeFromSuperview() }
+    viewportLoadingViews.removeAll()
     for view in agentControlViews.values { view.removeFromSuperview() }
     agentControlViews.removeAll()
     windowBackdropPath = CGMutablePath(); emptyCanvasBackdropPath = nil
@@ -4345,7 +4351,18 @@ final class RadiusNativeBrowserShellController: NSObject {
     // Explicit Motion animations remain owned by the motion coordinator.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    defer { CATransaction.commit() }
+    var geometryToPublish: RadiusNativeBrowserGeometry?
+    defer {
+      CATransaction.commit()
+      if let geometry = geometryToPublish {
+        // Electron covers newly visible panes in the same compositor update
+        // as their bounds. An AppKit post-commit callback alone cannot order
+        // those remote GPU layers against this native layer tree.
+        if isAttached && geometry.sequence == geometrySequence {
+          geometryHandler(geometry)
+        }
+      }
+    }
     let traceStart = performanceTrace.beginSpan()
     defer { performanceTrace.finishSpan(.layout, startedAt: traceStart, nativeRevision: state.nativeRevision) }
     updateNativeWindowChrome()
@@ -4976,7 +4993,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       self.chooserDialogSession = nil
     }
     let tearOutTargetLayout = makeTearOutTargetLayout(scene: scene)
-    emitBrowserGeometry(
+    geometryToPublish = prepareBrowserGeometry(
       browserGeometry,
       tearOutTargetLayout: tearOutTargetLayout,
       splitViewports: splitViewports
@@ -7016,11 +7033,11 @@ final class RadiusNativeBrowserShellController: NSObject {
     return rootView.convert(parentWindow.convertPoint(fromScreen: appKitScreenPoint), from: nil)
   }
 
-  private func emitBrowserGeometry(
+  private func prepareBrowserGeometry(
     _ layout: RadiusNativeBrowserGeometryLayout,
     tearOutTargetLayout: RadiusNativeTearOutTargetLayout?,
     splitViewports: [RadiusNativeBrowserSplitViewportGeometry]
-  ) {
+  ) -> RadiusNativeBrowserGeometry? {
     let activeSlot = (
       state.splitLayout.activeSlotId.flatMap { activeSlotId in
         state.splitLayout.slots.first(where: { $0.id == activeSlotId })
@@ -7060,7 +7077,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         || visibleViewportTargetWebContentsIds != lastVisibleViewportTargetWebContentsIds
         || spaceCreationActive != lastSpaceCreationActive
     else {
-      return
+      return nil
     }
     lastGeometryLayout = layout
     lastTearOutTargetLayout = tearOutTargetLayout
@@ -7085,11 +7102,31 @@ final class RadiusNativeBrowserShellController: NSObject {
         visibleViewportTargetWebContentsIds: visibleViewportTargetWebContentsIds
       )
     browserCardPresentationGate.prepare(.init(geometry))
+    if viewportPresentationEnabled {
+      let visible = Set(geometry.visibleViewportTargetWebContentsIds)
+      // Native terminal content has its own presenter and no guest surface.
+      let terminals = Set(state.tabs.filter {
+        guard let url = URL(string: $0.url) else { return false }
+        return url.scheme == "radius" && url.host == "terminal"
+      }.map(\.tabId))
+      var panes = geometry.splitViewports.map {
+        RadiusNativeViewportPresentationGate.Pane(tabID: $0.targetWebContentsId, frame: $0.viewportRect.cgRect,
+          corners: RadiusNativePageCorners.viewport(fullscreen: state.contentFullscreen, split: true, hasToolbar: true))
+      }
+      if geometry.enabled, let id = geometry.targetWebContentsId, let rect = geometry.viewportRect {
+        panes = [.init(tabID: id, frame: rect.cgRect,
+          corners: RadiusNativePageCorners.viewport(fullscreen: state.contentFullscreen, split: false,
+            hasToolbar: geometry.toolbarFrame != nil))]
+      }
+      viewportPresentation.prepare(sequence: geometry.sequence,
+        panes: panes.filter { visible.contains($0.tabID) && !terminals.contains($0.tabID) })
+      updateViewportLoadingViews()
+    }
     if case .native = intentDelivery {
       browserCardChromeView.isHidden = true
       for view in blankPageViews.values { view.isHidden = true }
     }
-    geometryHandler(geometry)
+    return geometry
   }
 
   func acknowledgeBrowserCardGeometry(_ geometry: RadiusNativeBrowserGeometry, succeeded: Bool) {
@@ -7098,7 +7135,43 @@ final class RadiusNativeBrowserShellController: NSObject {
     presentBrowserCardChrome()
   }
 
+  func setViewportPresentationEnabled(_ enabled: Bool) -> Bool {
+    guard viewportPresentationEnabled != enabled else { return true }
+    viewportPresentationEnabled = enabled
+    viewportPresentation = RadiusNativeViewportPresentationGate()
+    updateViewportLoadingViews()
+    lastGeometryLayout = nil
+    layoutChrome(animated: false)
+    return true
+  }
+
+  func acknowledgeViewportPresentation(sequence: Int, tabID: Int) -> Bool {
+    guard viewportPresentationEnabled,
+      viewportPresentation.acknowledge(sequence: sequence, tabID: tabID) else { return false }
+    updateViewportLoadingViews()
+    return true
+  }
+
+  private func updateViewportLoadingViews() {
+    let pending = viewportPresentationEnabled ? viewportPresentation.pending : []
+    let ids = Set(pending.map(\.tabID))
+    for id in Array(viewportLoadingViews.keys) where !ids.contains(id) {
+      viewportLoadingViews.removeValue(forKey: id)?.removeFromSuperview()
+    }
+    for pane in pending {
+      let view = viewportLoadingViews[pane.tabID] ?? RadiusNativeViewportLoadingView(frame: .zero)
+      if view.superview == nil {
+        rootView.addSubview(view, positioned: .below, relativeTo: browserCardChromeView)
+        view.layer?.zPosition = RadiusNativeChromeLayer.card - 0.5
+        viewportLoadingViews[pane.tabID] = view
+      }
+      view.frame = pane.frame
+      view.update(corners: pane.corners)
+    }
+  }
+
   private func presentBrowserCardChrome() {
+    updateViewportLoadingViews()
     if case .native = intentDelivery, !browserCardPresentationGate.mayPaint {
       browserCardChromeView.isHidden = true
       for view in blankPageViews.values { view.isHidden = true }
@@ -9266,11 +9339,14 @@ final class RadiusNativeBrowserShellController: NSObject {
       let scene = sidebarScene,
       let browserGeometry = lastGeometryLayout
     else { return }
-    emitBrowserGeometry(
+    if let geometry = prepareBrowserGeometry(
       browserGeometry,
       tearOutTargetLayout: makeTearOutTargetLayout(scene: scene),
       splitViewports: lastSplitViewports
-    )
+    ) {
+      // Scrolling only republishes tear-out targets for the unchanged panes.
+      geometryHandler(geometry)
+    }
     if tearOutTargetPreview != nil {
       applyTearOutTargetPreview(scene: scene, animated: false)
     }

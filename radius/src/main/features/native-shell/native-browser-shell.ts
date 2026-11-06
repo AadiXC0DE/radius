@@ -272,8 +272,10 @@ function createViewportGeometryController(
   window: NativeShellBrowserWindow,
   viewportFocus: NativeBrowserShellViewportFocusController,
   onViewportsReady: (receipt: NativeBrowserShellViewportsReady) => void,
+  onViewportPresented: (sequence: number, webContentsHandleId: number) => void,
 ): NativeBrowserShellViewportGeometryController | null {
   if (typeof window.setBrowserTabViewports !== 'function') return null
+  const waitForPresentation = window.waitForBrowserTabViewportPresentation?.bind(window)
   const paneResize = new NativeBrowserShellPaneResizeController({
     getBrowserTabs: () => window.getBrowserTabs?.() ?? [],
   }, {
@@ -289,7 +291,8 @@ function createViewportGeometryController(
     focusBrowserTabViewport: (webContentsId) => (
       window.focusBrowserTabViewport?.(webContentsId) === true
     ),
-  }, onViewportsReady)
+    waitForBrowserTabViewportPresentation: waitForPresentation,
+  }, onViewportsReady, onViewportPresented)
 }
 
 function readRect(value: unknown): NativeBrowserShellRect | null {
@@ -529,6 +532,11 @@ export function registerNativeBrowserShellHandlers(options: {
           || event.sender.isDestroyed()
         ) return
         event.sender.send(NATIVE_BROWSER_SHELL_VIEWPORTS_READY_EVENT, receipt)
+      }, (sequence, id) => {
+        const currentOwner = owners.get(state.shellId)
+        if (currentOwner?.viewportGeometry !== viewportGeometry || currentOwner.sender !== event.sender
+          || event.sender.isDestroyed()) return
+        bridge.acknowledgeViewportPresentation(state.shellId, sequence, id)
       })
       if (!mainRendererGeometry || !viewportGeometry) return false
       const sender = event.sender
@@ -610,6 +618,9 @@ export function registerNativeBrowserShellHandlers(options: {
       if (!shown) {
         releaseOwner(state.shellId, false)
         return false
+      }
+      if (typeof nativeSourceWindow.waitForBrowserTabViewportPresentation === 'function') {
+        bridge.enableViewportPresentation(state.shellId, true)
       }
       if (stableProfileWindowEnabled && !bridge.setSpacePresented(state.shellId,
         activeProfileSpaceWindow(sourceWindow) === sourceWindow)) {

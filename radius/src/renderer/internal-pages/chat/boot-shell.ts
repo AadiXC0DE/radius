@@ -502,6 +502,7 @@ export function mountChatBootShell(options: {
   const mount = () => {
     if (!document.body) return
     document.body.appendChild(container)
+    document.getElementById('radius-initial-page-loading')?.remove()
     wireComposerTextarea(container, options.initialComposerFocus === true)
     // Measure after the markup is live so the logo/composer sit exactly where
     // the app's measured layout (useInputFrameHeightVar) will put them.

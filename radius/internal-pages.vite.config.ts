@@ -30,6 +30,20 @@ import {
 
 const PAGE = process.env.INTERNAL_PAGE ?? 'chat'
 
+// A real Chromium frame can precede even the small boot module. Keep a neutral
+// canvas in the document until the page can render its own loading state.
+function initialPageLoading(): Plugin {
+  return {
+    name: 'radius:initial-page-loading',
+    transformIndexHtml(html) {
+      if (PAGE !== 'chat' && PAGE !== 'files') return html
+      const markup = readFileSync(resolve(__dirname,
+        'src/renderer/internal-pages/shared/initial-loading.html'), 'utf8')
+      return html.replace('<div id="app"></div>', `<div id="app">${markup}</div>`)
+    },
+  }
+}
+
 // Mirror the chat-related aliases from electron.vite.config.ts so the
 // internal pages can import inspector packages and the shared TipTap composer
 // without resolving a second ProseMirror module graph.
@@ -124,6 +138,7 @@ export default defineConfig({
   },
   define: rendererSentryDefines,
   plugins: [
+    initialPageLoading(),
     react(),
     tailwindcss(),
     preloadDynamicMainChunk(),
