@@ -1101,7 +1101,6 @@ export function installChatCommandBridge(
     })
     setRadiusCoreSurfaceChatConversationScope(wc, chatId)
     wc.internalPages?.postMessage?.('chat:snapshot', payload)
-    wc.internalPages?.send?.('chat:snapshot', payload)
     debugProjectGitBranchSync('chat-host:snapshot-sent', {
       browserTabId: activeTab?.tabId ?? null,
       chatId,
