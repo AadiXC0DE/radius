@@ -116,7 +116,7 @@ test('adding a project restores reused groups to the Projects section', () => {
   )
 })
 
-test('Projects supersection keeps its one-tab empty state collapsible', () => {
+test('Projects supersection keeps its project placeholder collapsible', () => {
   const sidebarSource = readBrowserShellSource(
     'src/renderer/features/tabs/components/tabs-sidebar.tsx',
   )
@@ -141,15 +141,15 @@ test('Projects supersection keeps its one-tab empty state collapsible', () => {
 
   assert.match(sidebarSource, /<span className="tabs-sidebar__projects-empty-title">Add a project<\/span>/)
   assert.match(sidebarSource, /<button\s+type="button"\s+className="tabs-sidebar__projects-empty-add"[\s\S]*?disabled=\{addingProject\}[\s\S]*?onClick=\{handleAddProject\}/)
-  assert.match(sidebarSource, /<FolderPlus className="tabs-sidebar__projects-empty-icon" size=\{18\}/)
-  assert.match(sidebarSource, /PROJECTS_EMPTY_ROW_HEIGHT_PX = SIDEBAR_TAB_GEOMETRY\.normalHeight/)
+  assert.match(sidebarSource, /<img className="tabs-sidebar__projects-empty-icon" src=\{projectFolderIconDataUri\(\)\}/)
+  assert.match(sidebarSource, /PROJECTS_EMPTY_ROW_HEIGHT_PX = 88/)
   assert.match(sidebarSource, /PROJECTS_EMPTY_SECTION_BOTTOM_GUTTER_PX = 8/)
-  assert.match(emptyRowRule, /height:\s*var\(--sidebar-row-height\);/)
+  assert.match(emptyRowRule, /height:\s*var\(--tabs-sidebar-projects-empty-height\);/)
   assert.match(emptyRowRule, /padding:\s*0;/)
   assert.doesNotMatch(emptyRowRule, /pointer-events:\s*none/)
   const button = cssRule(stylesSource, '.tabs-sidebar__projects-empty-add')
   assert.match(button, /gap:\s*8px;/)
-  assert.match(button, /padding:\s*0\s+8px;/)
+  assert.match(button, /padding:\s*0\s+12px;/)
   assert.match(button, /font-size:\s*13px;/)
   assert.match(button, /line-height:\s*18px;/)
   assert.match(button, /var\(--sidebar-interaction-duration\)/)

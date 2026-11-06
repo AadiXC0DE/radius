@@ -7908,10 +7908,13 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   @discardableResult
   func presentRenameTab(tabId: Int, envelope: RadiusNativeShellIntentEnvelope? = nil) -> Bool {
+    // Group headers also contain their member IDs, but have no tab title editor.
     guard isAttached, isSpacePresented, renameSheetSession == nil,
       envelope?.isCurrent(in: state) != false,
       let tab = state.tabs.first(where: { $0.tabId == tabId }),
-      let item = presentationItems.first(where: { $0.tabIds.contains(tabId) }),
+      let item = presentationItems.first(where: {
+        ($0.kind == .tab || $0.kind == .pinnedTab) && $0.tabIds.contains(tabId)
+      }),
       let row = rowViews[item.id], let title = row.inlineTitle(forTabId: tabId)
     else { return false }
     if inlineRenameTitle === title, title.isEditing { return true }

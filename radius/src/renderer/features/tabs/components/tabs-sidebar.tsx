@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { FolderPlus } from 'lucide-react'
+import { projectFolderIconDataUri } from '@shared/icons/project-folder'
 
 import { TabsSidebarVisibility, TabsSidebarVisibilityContext } from './tabs-sidebar-visibility'
 
@@ -198,7 +198,7 @@ const SIDEBAR_VIRTUALIZATION_LIST_GAP_PX = SIDEBAR_LAYOUT_METRICS.listGap
 const SIDEBAR_VIRTUALIZATION_SETTLE_HOLD_MS = 240
 const SIDEBAR_STRUCTURAL_MEASUREMENT_DELAY_MS = 160
 const SIDEBAR_SECTION_COLLAPSE_STORAGE_KEY = 'browser-shell:sidebar-sections:collapsed:v1'
-const PROJECTS_EMPTY_ROW_HEIGHT_PX = SIDEBAR_TAB_GEOMETRY.normalHeight
+const PROJECTS_EMPTY_ROW_HEIGHT_PX = 88
 const PROJECTS_EMPTY_SECTION_BOTTOM_GUTTER_PX = 8
 const PROJECTS_PINNED_GROUP_BOUNDARY_HEIGHT_PX = 8
 const TABS_SECTION_HEADER_HEIGHT_PX = 30
@@ -4374,6 +4374,7 @@ function TabsSidebarComponent({ onEnterFocusMode }: Omit<TabsSidebarProps, 'coll
       if (!shouldRenderPinnedGroupsSection) return undefined
       return {
         [SIDEBAR_PINNED_GROUP_MODEL_HEIGHT_PROPERTY]: `${pinnedGroupsSectionHeight}px`,
+        '--tabs-sidebar-projects-empty-height': `${PROJECTS_EMPTY_ROW_HEIGHT_PX}px`,
       }
     },
     [
@@ -4530,7 +4531,7 @@ function TabsSidebarComponent({ onEnterFocusMode }: Omit<TabsSidebarProps, 'coll
                   disabled={addingProject}
                   onClick={handleAddProject}
                 >
-                  <FolderPlus className="tabs-sidebar__projects-empty-icon" size={18} strokeWidth={1.7} aria-hidden="true" />
+                  <img className="tabs-sidebar__projects-empty-icon" src={projectFolderIconDataUri()} width={28} height={28} alt="" draggable={false} />
                   <span className="tabs-sidebar__projects-empty-title">Add a project</span>
                 </button>
               </li>
