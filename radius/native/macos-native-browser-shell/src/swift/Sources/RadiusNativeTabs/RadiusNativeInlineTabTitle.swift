@@ -17,6 +17,7 @@ final class RadiusNativeInlineTabTitle: RadiusNativeTabLabel, NSTextFieldDelegat
   var onEditingChanged: (() -> Void)?
   private var completion: ((String?) -> Void)?
   private var outsideClickMonitor: Any?
+  private var restoreFieldEditorStyle: (() -> Void)?
 
   private func makeRenameField() -> RadiusNativeTextField {
     let renameField = RadiusNativeTextField(frame: .zero)
@@ -24,16 +25,15 @@ final class RadiusNativeInlineTabTitle: RadiusNativeTabLabel, NSTextFieldDelegat
     renameField.isSelectable = true
     renameField.isBordered = false
     renameField.isBezeled = false
-    renameField.drawsBackground = true
-    renameField.backgroundColor = .textBackgroundColor
-    renameField.textColor = .textColor
+    // Renaming stays part of the tab title, with AppKit retaining text editing,
+    // selection, accessibility, and input-method handling.
+    renameField.drawsBackground = false
+    renameField.backgroundColor = .clear
+    renameField.textColor = textColor
     renameField.focusRingType = .none
     renameField.usesSingleLineMode = true
     renameField.cell?.isScrollable = true
     renameField.delegate = self
-    renameField.layer?.cornerRadius = 3
-    renameField.layer?.borderWidth = 1
-    renameField.layer?.borderColor = NSColor.controlAccentColor.cgColor
     renameField.setAccessibilityLabel("Tab name")
     renameField.setAccessibilityIdentifier("radius.rename-tab.field")
     renameField.isHidden = true
@@ -47,10 +47,11 @@ final class RadiusNativeInlineTabTitle: RadiusNativeTabLabel, NSTextFieldDelegat
   override func layout() {
     super.layout()
     guard let renameField = field else { return }
-    let height = min(bounds.height, ceil(font.ascender - font.descender) + 4)
+    let height = min(bounds.height, lineHeight)
     renameField.frame = CGRect(x: 0, y: floor((bounds.height - height) / 2),
       width: bounds.width, height: height)
     renameField.font = font
+    renameField.textColor = textColor
   }
 
   @discardableResult
@@ -69,7 +70,24 @@ final class RadiusNativeInlineTabTitle: RadiusNativeTabLabel, NSTextFieldDelegat
       finishRename(commit: false)
       return false
     }
-    renameField.currentEditor()?.selectAll(nil)
+    if let editor = renameField.currentEditor() as? NSTextView {
+      // AppKit shares this editor with other controls in the window.
+      let originalParagraphStyle = editor.defaultParagraphStyle
+      let originalPadding = editor.textContainer?.lineFragmentPadding ?? 0
+      let originalTypingAttributes = editor.typingAttributes
+      restoreFieldEditorStyle = { [weak editor] in
+        editor?.defaultParagraphStyle = originalParagraphStyle
+        editor?.textContainer?.lineFragmentPadding = originalPadding
+        editor?.typingAttributes = originalTypingAttributes
+      }
+      // NSTextField's default two-point text inset is absent from the label.
+      editor.textContainer?.lineFragmentPadding = 0
+      editor.defaultParagraphStyle = titleParagraphStyle
+      editor.textStorage?.addAttribute(.paragraphStyle, value: titleParagraphStyle,
+        range: NSRange(location: 0, length: editor.string.utf16.count))
+      editor.selectAll(nil)
+      editor.typingAttributes[.paragraphStyle] = titleParagraphStyle
+    }
     outsideClickMonitor = NSEvent.addLocalMonitorForEvents(
       matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
     ) { [weak self] event in
@@ -92,6 +110,8 @@ final class RadiusNativeInlineTabTitle: RadiusNativeTabLabel, NSTextFieldDelegat
     let completion = self.completion
     self.completion = nil
     isEditing = false // Reentrant end-edit notifications cannot submit twice.
+    restoreFieldEditorStyle?()
+    restoreFieldEditorStyle = nil
     if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
     outsideClickMonitor = nil
     if let editor = renameField.currentEditor(), window?.firstResponder === editor {

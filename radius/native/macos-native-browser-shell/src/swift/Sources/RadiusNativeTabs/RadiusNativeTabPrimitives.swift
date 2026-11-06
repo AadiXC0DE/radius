@@ -17,13 +17,17 @@ class RadiusNativeTabLabel: RadiusNativeTextView {
   override var isFlipped: Bool { true }
   override var isOpaque: Bool { false }
 
-  override func draw(_ dirtyRect: NSRect) {
-    guard !stringValue.isEmpty, !bounds.isEmpty else { return }
+  var titleParagraphStyle: NSParagraphStyle {
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .left
     paragraph.lineBreakMode = lineBreakMode
     paragraph.minimumLineHeight = lineHeight
     paragraph.maximumLineHeight = lineHeight
+    return paragraph
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    guard !stringValue.isEmpty, !bounds.isEmpty else { return }
     let lineRect = CGRect(
       x: 0,
       y: floor((bounds.height - lineHeight) / 2),
@@ -35,7 +39,7 @@ class RadiusNativeTabLabel: RadiusNativeTextView {
       attributes: [
         .font: font,
         .foregroundColor: textColor,
-        .paragraphStyle: paragraph,
+        .paragraphStyle: titleParagraphStyle,
       ]
     )
     value.draw(

@@ -25,17 +25,73 @@ final class RadiusNativeInlineTabRenameTests: XCTestCase {
     window.sendEvent(event)
   }
 
-  private func capture(_ row: NSView, name: String) throws {
-    guard let directory = ProcessInfo.processInfo.environment["RADIUS_INLINE_RENAME_CAPTURE_DIR"] else { return }
-    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+  @discardableResult
+  private func capture(_ row: NSView, name: String) throws -> NSBitmapImageRep {
     let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
       pixelsWide: Int(row.bounds.width) * 2, pixelsHigh: Int(row.bounds.height) * 2,
       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
     bitmap.size = row.bounds.size
     row.cacheDisplay(in: row.bounds, to: bitmap)
-    try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to:
-      URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
+    if let directory = ProcessInfo.processInfo.environment["RADIUS_INLINE_RENAME_CAPTURE_DIR"] {
+      try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+      try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to:
+        URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
+    }
+    return bitmap
+  }
+
+  private func inkBounds(_ bitmap: NSBitmapImageRep) -> CGRect {
+    var bounds = CGRect.null
+    for y in 0..<bitmap.pixelsHigh {
+      for x in 0..<bitmap.pixelsWide where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.2 {
+        bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1))
+      }
+    }
+    return bounds
+  }
+
+  func testUnselectedNativeEditorPreservesRestingTitleInkAndTransparency() throws {
+    for dark in [false, true] {
+      for fontSize: CGFloat in [12, 13] {
+        let window = makeWindow()
+        defer { window.close() }
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let title = RadiusNativeInlineTabTitle(frame: .init(x: 20, y: 20, width: 240, height: 34))
+        title.font = .systemFont(ofSize: fontSize)
+        title.textColor = dark ? .white : .black
+        title.stringValue = "Rename Sample"
+        window.contentView?.addSubview(title)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let name = "title-\(dark ? "dark" : "light")-\(Int(fontSize))"
+        let resting = try capture(title, name: "\(name)-resting")
+        XCTAssertTrue(title.beginRename(value: title.stringValue, completion: { _ in }))
+        let editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
+        editor.insertText(title.stringValue, replacementRange: editor.selectedRange())
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        let editing = try capture(title, name: "\(name)-editing")
+        let restingInk = inkBounds(resting)
+        let editingInk = inkBounds(editing)
+        XCTAssertFalse(restingInk.isNull)
+        // Compare real glyph placement, not NSTextField's frame: AppKit adds
+        // text-container padding and otherwise uses a different line height.
+        XCTAssertEqual(editingInk.minX, restingInk.minX, accuracy: 1)
+        XCTAssertEqual(editingInk.minY, restingInk.minY, accuracy: 1)
+        XCTAssertEqual(editingInk.width, restingInk.width, accuracy: 1)
+        XCTAssertEqual(editingInk.height, restingInk.height, accuracy: 1)
+        // Empty space must stay transparent, including all edges of the field.
+        for y in 0..<editing.pixelsHigh {
+          for x in 0..<editing.pixelsWide where !restingInk.insetBy(dx: -1, dy: -1)
+            .contains(CGPoint(x: x, y: y)) {
+            if (editing.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.01 {
+              XCTFail("Rename painted outside the title at \(x),\(y) (\(name))")
+              return
+            }
+          }
+        }
+        title.finishRename(commit: false)
+      }
+    }
   }
 
   func testInlineEditingStaysInsideOrdinaryGroupedPinnedAndSplitRows() throws {
@@ -61,11 +117,16 @@ final class RadiusNativeInlineTabRenameTests: XCTestCase {
         let before = row.frame
         let title = try XCTUnwrap(row.inlineTitle(forTabId: variant == "split" ? 2 : 1))
         var values: [String?] = []
+        let captureName = "\(variant)-\(dark ? "dark" : "light")"
+        try capture(row, name: "\(captureName)-resting")
         XCTAssertTrue(title.beginRename(value: "New Chat", completion: { values.append($0) }))
         let editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
-        try capture(row, name: "\(variant)-\(dark ? "dark" : "light")")
+        try capture(row, name: captureName)
         XCTAssertTrue(window.firstResponder === editor)
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 8))
+        editor.setSelectedRange(NSRange(location: 8, length: 0))
+        try capture(row, name: "\(captureName)-unselected")
+        editor.selectAll(nil)
         XCTAssertEqual(row.frame, before)
         XCTAssertNil(window.attachedSheet)
         XCTAssertNil(title.layer?.mask)
@@ -101,6 +162,10 @@ final class RadiusNativeInlineTabRenameTests: XCTestCase {
     window.contentView?.addSubview(title)
     let other = NSTextField(frame: .init(x: 20, y: 80, width: 200, height: 24))
     window.contentView?.addSubview(other)
+    XCTAssertTrue(window.makeFirstResponder(other))
+    let otherEditor = try XCTUnwrap(other.currentEditor() as? NSTextView)
+    let originalPadding = otherEditor.textContainer?.lineFragmentPadding
+    let originalParagraph = otherEditor.defaultParagraphStyle
     var values: [String?] = []
     XCTAssertTrue(title.beginRename(value: "Old", completion: { values.append($0) }))
     try XCTUnwrap(title.renameField.currentEditor() as? NSTextView).insertText("Cancelled",
@@ -115,6 +180,8 @@ final class RadiusNativeInlineTabRenameTests: XCTestCase {
     XCTAssertTrue(window.makeFirstResponder(other))
     XCTAssertEqual(values[2], "Blur saved")
     XCTAssertTrue(window.firstResponder === other.currentEditor())
+    XCTAssertEqual(otherEditor.textContainer?.lineFragmentPadding, originalPadding)
+    XCTAssertEqual(otherEditor.defaultParagraphStyle, originalParagraph)
     XCTAssertTrue(title.beginRename(value: "Removed", completion: { values.append($0) }))
     title.removeFromSuperview()
     XCTAssertFalse(title.isEditing)
