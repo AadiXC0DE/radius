@@ -434,7 +434,10 @@ async function run() {
     assert.equal(await evaluate(contents, 'document.querySelector("#ordinary").value'), 'untouched')
     assert.equal(await evaluate(contents, 'document.querySelector("#retained").getAttribute("inert")'), '', 'another field remains concealed')
     await delay(5100)
-    assert.equal(await evaluate(contents, 'document.querySelector("#ordinary").inert'), true, 'Reduced Motion re-covers the field after the reading interval')
+    // Re-cover runs on the renderer's animation frame, independently of this
+    // main-process timer. Loaded CI runners can deliver that frame after 5.1s.
+    // Keep the reading interval, then bound the wait for the actual transition.
+    await until(async () => await evaluate(contents, 'document.querySelector("#ordinary").inert'), 'Reduced Motion re-covers the field after the reading interval')
     assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#ordinary")).webkitTextFillColor'), 'rgba(0, 0, 0, 0)')
     assert.equal(await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.returning'), '0', 'Reduced Motion has no animated return')
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
