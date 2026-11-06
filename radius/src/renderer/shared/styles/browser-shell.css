@@ -148,6 +148,7 @@
 
   /* Window control colors */
   --window-c-control-hover: rgba(0, 0, 0, 0.08);
+  --window-c-tab-close-hover-bg: rgba(0, 0, 0, 0.12);
   --window-c-control-close-hover: #ff453b;
   --window-c-control-close-hover-text: #fff;
 
@@ -757,6 +758,10 @@
 }
 
 /* Dark mode */
+:root[data-theme='dark'] {
+  --window-c-tab-close-hover-bg: rgba(255, 255, 255, 0.15);
+}
+
 :root.dark {
   color-scheme: dark;
 
@@ -803,6 +808,7 @@
   --window-c-popup-shadow: rgba(0, 0, 0, 0.5);
 
   --window-c-control-hover: rgba(255, 255, 255, 0.1);
+  --window-c-tab-close-hover-bg: rgba(255, 255, 255, 0.15);
   --window-c-control-close-hover: #c42b1c;
   --window-c-control-close-hover-text: #fff;
 
@@ -979,6 +985,7 @@
   --window-c-popup-border: var(--private-border-strong);
   --window-c-popup-shadow: rgba(0, 0, 0, 0.58);
   --window-c-control-hover: rgba(255, 255, 255, 0.11);
+  --window-c-tab-close-hover-bg: rgba(255, 255, 255, 0.15);
   --window-c-scrollbar-thumb: rgba(213, 204, 255, 0.18);
   --window-c-scrollbar-thumb-hover: rgba(213, 204, 255, 0.28);
 
@@ -4899,7 +4906,6 @@ html, body, #app {
 .window-frame[data-private-browsing='true']:not([data-app-mode='pwa']) .tabs-sidebar__tab:not([data-active='true']) {
   --tabs-sidebar-title-fade-width-override: 58px;
   --tabs-sidebar-close-visible-bg: transparent;
-  --tabs-sidebar-close-hover-bg: rgba(255, 255, 255, 0.13);
   --tabs-sidebar-close-color: rgba(255, 255, 255, 0.94);
   --tabs-sidebar-close-icon-opacity: 1;
   --tabs-sidebar-close-shadow: none;
@@ -4947,7 +4953,6 @@ html, body, #app {
 .window-frame[data-private-browsing='true']:not([data-app-mode='pwa']) .tabs-sidebar__tab[data-active='true'] {
   --tabs-sidebar-title-fade-width-override: 64px;
   --tabs-sidebar-close-visible-bg: transparent;
-  --tabs-sidebar-close-hover-bg: rgba(255, 255, 255, 0.15);
   --tabs-sidebar-close-color: rgba(255, 255, 255, 0.98);
   --tabs-sidebar-close-icon-opacity: 1;
   --tabs-sidebar-close-shadow: none;
@@ -5361,12 +5366,12 @@ html, body, #app {
   flex-shrink: 0;
   padding: 0;
   -webkit-app-region: no-drag;
-  transition: opacity 100ms ease, background-color 100ms ease, visibility 100ms linear;
+  transition: opacity var(--sidebar-interaction-duration) ease, background-color var(--sidebar-interaction-duration) ease, visibility var(--sidebar-interaction-duration) linear;
 }
 
 .tabs-sidebar__close svg {
   opacity: var(--tabs-sidebar-close-icon-opacity, 0.72);
-  transition: opacity 100ms ease;
+  transition: opacity var(--sidebar-interaction-duration) ease;
 }
 
 .tabs-sidebar__trailing-status .tabs-sidebar__close {
@@ -5404,20 +5409,16 @@ html, body, #app {
   pointer-events: none;
 }
 
-.tabs-sidebar__close:hover,
-.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__close:hover,
-.tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__close:hover,
-.tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__close:hover,
-.tabs-sidebar__tab:focus-within .tabs-sidebar__close:hover {
+.tabs-sidebar__close:is(:hover, :focus-visible):not(:disabled),
+.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__close:is(:hover, :focus-visible):not(:disabled),
+.tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__close:is(:hover, :focus-visible):not(:disabled),
+.tabs-sidebar__tab[data-dragging='true'] .tabs-sidebar__close:is(:hover, :focus-visible):not(:disabled),
+.tabs-sidebar__tab:focus-within .tabs-sidebar__close:is(:hover, :focus-visible):not(:disabled) {
   opacity: 1;
-  background:
-    var(
-      --tabs-sidebar-close-hover-bg,
-      color-mix(in srgb, var(--tabs-sidebar-close-surface) 78%, var(--theme-fg-primary) 8%)
-    );
+  background: var(--window-c-tab-close-hover-bg);
 }
 
-.tabs-sidebar__close:hover svg {
+.tabs-sidebar__close:is(:hover, :focus-visible):not(:disabled) svg {
   opacity: 1;
 }
 
@@ -6081,17 +6082,16 @@ html, body, #app {
   opacity: 0;
   padding: 0;
   -webkit-app-region: no-drag;
-  transition: opacity 100ms ease, background-color 100ms ease;
+  transition: opacity var(--sidebar-interaction-duration) ease, background-color var(--sidebar-interaction-duration) ease;
 }
 
-.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover .tabs-sidebar__split-close,
-.tabs-sidebar__tab[data-hovered='true'] .tabs-sidebar__split-close,
-.tabs-sidebar__tab:focus-within .tabs-sidebar__split-close {
+:where(.tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:hover,
+  .tabs-sidebar__tab[data-hovered='true'], .tabs-sidebar__tab:focus-within) .tabs-sidebar__split-close {
   opacity: 0.7;
 }
 
-.tabs-sidebar__split-close:hover {
-  background: var(--window-c-control-hover);
+.tabs-sidebar__split-close:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--window-c-tab-close-hover-bg);
   opacity: 1;
 }
 
@@ -7884,7 +7884,7 @@ html, body, #app {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.1s ease, background-color 0.1s ease, visibility 0.1s linear;
+  transition: opacity var(--sidebar-interaction-duration) ease, background-color var(--sidebar-interaction-duration) ease, visibility var(--sidebar-interaction-duration) linear;
 }
 
 button.tab-audio-indicator {
@@ -7989,24 +7989,19 @@ button.tab-audio-indicator {
   transform: translate(-50%, -50%);
 }
 
-.tab-close:hover {
+.tab-close:is(:hover, :focus-visible):not(:disabled) {
   opacity: 1;
-  background: var(--window-c-control-hover);
+  background: var(--window-c-tab-close-hover-bg);
 }
 
-.window-tabs-list:not([data-tab-dragging='true']) .tab:hover .tab-close,
-.tab[data-hovered='true'] .tab-close,
-.tab:focus-within .tab-close {
+:where(.window-tabs-list:not([data-tab-dragging='true']) .tab:hover,
+  .tab[data-hovered='true'], .tab:focus-within) .tab-close {
   opacity: 0.6;
   visibility: visible;
   pointer-events: auto;
 }
 
-.tab-close:hover {
-  opacity: 1;
-}
-
-.tab:not([data-active='true']) .tab-close:hover {
+.tab:not([data-active='true']) .tab-close:is(:hover, :focus-visible):not(:disabled) {
   color: var(--window-c-tab-inactive-text);
 }
 
@@ -8026,10 +8021,6 @@ button.tab-audio-indicator {
 .tab[data-active='true'] .tab-terminal-command-indicator,
 .tabs-sidebar__tab[data-active='true'] .tab-terminal-command-indicator {
   color: color-mix(in srgb, var(--window-c-tab-inactive-text) 78%, var(--window-c-tab-active-text));
-}
-
-.tab[data-active='true'] .tab-close:hover {
-  background: var(--window-c-tab-active-favicon-bg);
 }
 
 .tab-split-group {
@@ -8150,17 +8141,15 @@ button.tab-audio-indicator {
   cursor: pointer;
   opacity: 0;
   padding: 0;
-  transition: opacity 100ms ease, background-color 100ms ease;
+  transition: opacity var(--sidebar-interaction-duration) ease, background-color var(--sidebar-interaction-duration) ease;
 }
 
-.tab:hover .tab-split-close,
-.tab[data-hovered='true'] .tab-split-close,
-.tab:focus-within .tab-split-close {
+:where(.tab:hover, .tab[data-hovered='true'], .tab:focus-within) .tab-split-close {
   opacity: 0.7;
 }
 
-.tab-split-close:hover {
-  background: var(--window-c-control-hover);
+.tab-split-close:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--window-c-tab-close-hover-bg);
   opacity: 1;
 }
 

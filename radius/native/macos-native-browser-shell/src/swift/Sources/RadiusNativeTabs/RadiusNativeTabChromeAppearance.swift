@@ -2,7 +2,6 @@ import CoreGraphics
 import Foundation
 
 /// Production Radius tab-chrome tokens, independent of browser state and views.
-/// Reference: installed0.1.85-nightly.3 CSS and matching source2477b908.
 enum RadiusNativeTabChromeControlKind: Equatable, Sendable { case closeTab, closeSplit, group, groupToggle }
 
 struct RadiusNativeTabChromeControlPaint: Equatable, Sendable {
@@ -34,20 +33,26 @@ enum RadiusNativeTabChromeAppearance {
       foreground = dark ? .white.withAlpha(active ? 0.98 : 0.94)
         : (active ? appearance.activeText(dark:false) : appearance.inactiveText(dark:false))
             .withAlpha(hovered ? 1 : 0.72)
-      let surface = active ? RadiusNativeRGBA.white
-        : mix(.white.withAlpha(0.78),0.88,profileTint,0.12)
-      background = !hovered ? .clear : dark ? .white.withAlpha(active ? 0.15 : 0.13)
-        : mix(surface,0.78,.rgb255(23,23,23),0.08)
+      background = hovered ? closeHoverBackground(dark: dark) : .clear
     case .closeSplit, .group, .groupToggle:
       let isGroup = kind == .group || kind == .groupToggle
       let base = isGroup ? RadiusNativeGroupHeaderPalette.foreground(dark:dark)
         : (active ? appearance.activeText(dark:dark) : appearance.inactiveText(dark:dark))
       foreground = base.withAlpha(base.alpha * (hovered ? 1 : isGroup ? 0.75 : 0.70))
-      background = hovered ? (dark ? .white.withAlpha(0.10) : .black.withAlpha(0.08)) : .clear
+      background = !hovered ? .clear : isGroup
+        ? (dark ? .white.withAlpha(0.10) : .black.withAlpha(0.08))
+        : closeHoverBackground(dark: dark)
     }
     return .init(foreground:enabled ? foreground : foreground.withAlpha(0.35),
       background:background,cornerRadius:kind == .groupToggle ? 8 : kind == .group ? 7 : 4,
-      duration:reducedMotion ? 0 : (kind == .group || kind == .groupToggle) ? 0.12 : 0.10)
+      duration:reducedMotion ? 0 : (kind == .group || kind == .groupToggle) ? 0.12
+        : RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
+  }
+
+  /// Overlay the actual tab surface instead of mixing in a guessed pale fill,
+  /// which can match the selected tab's translucent background almost exactly.
+  static func closeHoverBackground(dark: Bool) -> RadiusNativeRGBA {
+    dark ? .white.withAlpha(0.15) : .black.withAlpha(0.12)
   }
 }
 
