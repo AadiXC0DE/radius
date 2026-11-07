@@ -317,6 +317,37 @@ describe('deterministic chat turn layout', () => {
     expect(named).toBe(letter)
   })
 
+  it('keeps overflowing table columns at their longest word instead of wrapping characters', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans' }
+    const word = 'Unbreakable'
+    const row = `| ${word} | ${word} | ${word} | ${word} | ${word} | ${word} |`
+    const height = layoutChatMarkdownHeight(`${row}\n| --- | --- | --- | --- | --- | --- |\n${row}`, 200, options)
+    // Two single-line rows: the table scrolls horizontally rather than breaking words.
+    expect(height).toBe(Math.ceil(16 + (22.75 + 17) * 2 + 2 + 16))
+  })
+
+  it('measures link labels without their hidden URLs', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans' }
+    const label = 'Guide to the thing'
+    const linked = layoutChatMarkdownHeight(`[**${label}**](https://example.com/${'segment/'.repeat(20)})`, 160, options)
+    const bare = layoutChatMarkdownHeight(`**${label}**`, 160, options)
+    expect(linked).toBe(bare)
+  })
+
+  it('measures inline code inside table cells', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans', monoFontFamily: 'Test Mono' }
+    const plain = layoutChatMarkdownHeight('| a |\n| --- |\n| aa bb cc dd ee ff gg hh |', 200, options)
+    const coded = layoutChatMarkdownHeight('| a |\n| --- |\n| `aa` `bb` `cc` `dd` `ee` `ff` `gg` `hh` |', 200, options)
+    expect(coded).toBeGreaterThan(plain)
+  })
+
+  it('treats children of one- and two-digit ordered items as the same depth', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans' }
+    const ragged = layoutChatMarkdownHeight('1. one\n   - child\n10. ten\n    - child', 500, options)
+    const even = layoutChatMarkdownHeight('1. one\n   - child\n10. ten\n   - child', 500, options)
+    expect(ragged).toBe(even)
+  })
+
   it('bumps the plan version so cached pre-fix geometry is recomputed', () => {
     const layout = buildChatTurnLayoutPlan([assistantRun('hello')], 640, { measurer: deterministicMeasurer, fontFamily: 'Test Sans' })
     expect(layout.version).toBe(6)

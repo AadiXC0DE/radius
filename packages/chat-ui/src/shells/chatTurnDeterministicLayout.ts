@@ -219,7 +219,13 @@ type InlineRun = { text: string; code: boolean; bold?: boolean }
  * code-dense list items and paragraphs agents write (measured on the dev
  * instance: 5 of 60 elements lost a line with plain text, 1 with runs).
  */
-function inlineRuns(text: string): InlineRun[] {
+function inlineRuns(rawText: string): InlineRun[] {
+  // Links and images render only their label, so drop the URL syntax before
+  // splitting; otherwise `[**Guide**](https://…)` measures the hidden URL.
+  const text = rawText
+    .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+    .replace(/<[^>]+>/gu, '')
   const runs: InlineRun[] = []
   const pattern = /(`+)(.*?)\1|(\*\*|__)(.+?)\3/gu
   let cursor = 0
@@ -422,18 +428,24 @@ function splitMarkdownBlocks(markdown: string): MarkdownBlock[] {
         rawItems.push({ text: raw.replace(/^\s*(?:[-+*]|\d+[.)])\s+/u, ''), indent })
         index += 1
       }
-      const indents = [...new Set(rawItems.map((item) => item.indent))].sort((left, right) => left - right)
-      blocks.push({
-        kind: 'list',
-        items: rawItems.map((item) => ({ text: item.text, depth: Math.min(indents.indexOf(item.indent), 3) })),
+      // Children of "1." and "10." items sit one column apart, so track the
+      // open levels as a stack with a one-space tolerance instead of ranking
+      // every distinct indent as its own level.
+      const open: number[] = []
+      const items = rawItems.map((item) => {
+        while (open.length > 0 && item.indent < (open[open.length - 1] ?? 0) - 1) open.pop()
+        if (open.length === 0 || item.indent > (open[open.length - 1] ?? 0) + 1) open.push(item.indent)
+        return { text: item.text, depth: Math.min(open.length - 1, 3) }
       })
+      blocks.push({ kind: 'list', items })
       continue
     }
 
     if (/^\s*\|.*\|\s*$/u.test(line)) {
       const rows: string[][] = []
       while (index < lines.length && /^\s*\|.*\|\s*$/u.test(lines[index] ?? '')) {
-        const cells = (lines[index] ?? '').trim().slice(1, -1).split('|').map((cell) => visibleInlineText(cell.trim()))
+        // Keep the raw cell Markdown so inline code and bold are measured as runs.
+        const cells = (lines[index] ?? '').trim().slice(1, -1).split('|').map((cell) => cell.trim())
         if (!cells.every((cell) => /^:?-{3,}:?$/u.test(cell))) rows.push(cells)
         index += 1
       }
@@ -678,10 +690,12 @@ export function layoutChatMarkdownHeight(
       const totalMinContent = minContentWidths.reduce((total, columnWidth) => total + columnWidth, 0)
       const stretch = maxContentWidths.map((columnWidth, columnIndex) => columnWidth - (minContentWidths[columnIndex] ?? 0))
       const totalStretch = stretch.reduce((total, extra) => total + extra, 0)
+      // When even the longest words do not fit, the table keeps min-content
+      // widths and scrolls horizontally inside its overflow-x-auto wrapper.
       const columnWidths = totalMaxContent <= width
         ? maxContentWidths
         : totalMinContent >= width || totalStretch <= 0
-          ? minContentWidths.map((columnWidth) => width * columnWidth / Math.max(1, totalMinContent))
+          ? minContentWidths
           : minContentWidths.map((columnWidth, columnIndex) => (
             columnWidth + (width - totalMinContent) * (stretch[columnIndex] ?? 0) / totalStretch
           ))
