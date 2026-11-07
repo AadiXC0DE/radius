@@ -1,6 +1,6 @@
 import { buildChatTurnRenderSource, } from '@inspector/chat-core';
 import { normalizeCodeFences } from '../markdown/normalizeCodeFences';
-export const CHAT_TURN_LAYOUT_PLAN_VERSION = 5;
+export const CHAT_TURN_LAYOUT_PLAN_VERSION = 6;
 export const CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX = 40;
 export const CHAT_INLINE_TRANSCRIPT_MAX_WIDTH_PX = 768;
 export const CHAT_FILE_SUMMARY_VISIBLE_LIMIT = 3;
@@ -148,32 +148,86 @@ function visibleInlineText(text) {
         .replace(/(^|[^\\])[*_](.*?)[*_]/gu, '$1$2')
         .replace(/\\([\\`*{}\[\]()#+\-.!_>])/gu, '$1');
 }
+/**
+ * Split inline Markdown into measurable runs. Inline code renders in the mono
+ * font at 0.9em with px-1 padding and bold text in weight 600; measuring the
+ * visible text in the plain sans font under-counts wrapped lines for the
+ * code-dense list items and paragraphs agents write (measured on the dev
+ * instance: 5 of 60 elements lost a line with plain text, 1 with runs).
+ */
+function inlineRuns(text) {
+    const pieces = [];
+    const stripProse = (prose) => prose
+        .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
+        .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+        .replace(/<[^>]+>/gu, '');
+    const code = /(`+)(.*?)\1/gu;
+    let cursor = 0;
+    for (let match = code.exec(text); match; match = code.exec(text)) {
+        if (match.index > cursor)
+            pieces.push({ kind: 'prose', text: stripProse(text.slice(cursor, match.index)) });
+        pieces.push({ kind: 'code', text: match[2] ?? '' });
+        cursor = match.index + match[0].length;
+    }
+    if (cursor < text.length)
+        pieces.push({ kind: 'prose', text: stripProse(text.slice(cursor)) });
+    // Pair markers of the same kind in document order; only pairs toggle.
+    const markers = /\*\*|__/gu;
+    const paired = new Set();
+    const open = { '**': null, '__': null };
+    pieces.forEach((piece, pieceIndex) => {
+        if (piece.kind !== 'prose')
+            return;
+        for (let match = markers.exec(piece.text); match; match = markers.exec(piece.text)) {
+            const marker = match[0];
+            if (marker === '__') {
+                const before = piece.text[match.index - 1] ?? ' ';
+                const after = piece.text[match.index + 2] ?? ' ';
+                if (/\w/u.test(before) && /\w/u.test(after))
+                    continue;
+            }
+            const key = `${pieceIndex}:${match.index}`;
+            const opened = open[marker];
+            if (opened) {
+                paired.add(opened);
+                paired.add(key);
+                open[marker] = null;
+            }
+            else {
+                open[marker] = key;
+            }
+        }
+    });
+    const runs = [];
+    let bold = false;
+    const push = (slice) => {
+        const plain = visibleInlineText(slice);
+        if (plain)
+            runs.push(bold ? { text: plain, code: false, bold: true } : { text: plain, code: false });
+    };
+    pieces.forEach((piece, pieceIndex) => {
+        if (piece.kind === 'code') {
+            runs.push({ text: piece.text, code: true });
+            return;
+        }
+        let from = 0;
+        for (let match = markers.exec(piece.text); match; match = markers.exec(piece.text)) {
+            if (!paired.has(`${pieceIndex}:${match.index}`))
+                continue;
+            push(piece.text.slice(from, match.index));
+            bold = !bold;
+            from = match.index + match[0].length;
+        }
+        push(piece.text.slice(from));
+    });
+    return runs.length > 0 ? runs : [{ text: visibleInlineText(text), code: false }];
+}
 function leadingInlineCodeRuns(text) {
     const trimmed = text.trim();
     if (!/^`/u.test(trimmed))
         return null;
-    const runs = [];
-    const pattern = /(`+)(.*?)\1/gu;
-    let cursor = 0;
-    let match = pattern.exec(trimmed);
-    if (!match || match.index !== 0)
-        return null;
-    do {
-        if (match.index > cursor) {
-            const visible = visibleInlineText(trimmed.slice(cursor, match.index));
-            if (visible)
-                runs.push({ text: visible, code: false });
-        }
-        runs.push({ text: match[2] ?? '', code: true });
-        cursor = match.index + match[0].length;
-        match = pattern.exec(trimmed);
-    } while (match);
-    if (cursor < trimmed.length) {
-        const visible = visibleInlineText(trimmed.slice(cursor));
-        if (visible)
-            runs.push({ text: visible, code: false });
-    }
-    return runs;
+    const runs = inlineRuns(trimmed);
+    return runs[0]?.code ? runs : null;
 }
 function visibleUserText(input) {
     if (!input.contentAsHTML)
@@ -315,18 +369,35 @@ function splitMarkdownBlocks(markdown) {
             continue;
         }
         if (/^\s*(?:[-+*]|\d+[.)])\s+/u.test(line)) {
-            const items = [];
+            // Nested items indent by two or four spaces depending on the marker
+            // width, so rank the distinct indents seen in this list instead of
+            // assuming a fixed step. The renderer indents each level by ml-6.
+            const rawItems = [];
             while (index < lines.length && /^\s*(?:[-+*]|\d+[.)])\s+/u.test(lines[index] ?? '')) {
-                items.push(visibleInlineText((lines[index] ?? '').replace(/^\s*(?:[-+*]|\d+[.)])\s+/u, '')));
+                const raw = lines[index] ?? '';
+                const indent = (raw.match(/^[ \t]*/u)?.[0] ?? '').replace(/\t/gu, '    ').length;
+                rawItems.push({ text: raw.replace(/^\s*(?:[-+*]|\d+[.)])\s+/u, ''), indent });
                 index += 1;
             }
+            // Children of "1." and "10." items sit one column apart, so track the
+            // open levels as a stack with a one-space tolerance instead of ranking
+            // every distinct indent as its own level.
+            const open = [];
+            const items = rawItems.map((item) => {
+                while (open.length > 0 && item.indent < (open[open.length - 1] ?? 0) - 1)
+                    open.pop();
+                if (open.length === 0 || item.indent > (open[open.length - 1] ?? 0) + 1)
+                    open.push(item.indent);
+                return { text: item.text, depth: Math.min(open.length - 1, 3) };
+            });
             blocks.push({ kind: 'list', items });
             continue;
         }
         if (/^\s*\|.*\|\s*$/u.test(line)) {
             const rows = [];
             while (index < lines.length && /^\s*\|.*\|\s*$/u.test(lines[index] ?? '')) {
-                const cells = (lines[index] ?? '').trim().slice(1, -1).split('|').map((cell) => visibleInlineText(cell.trim()));
+                // Keep the raw cell Markdown so inline code and bold are measured as runs.
+                const cells = (lines[index] ?? '').trim().slice(1, -1).split('|').map((cell) => cell.trim());
                 if (!cells.every((cell) => /^:?-{3,}:?$/u.test(cell)))
                     rows.push(cells);
                 index += 1;
@@ -355,9 +426,11 @@ function splitMarkdownBlocks(markdown) {
         }
         const paragraphText = paragraph.join(' ');
         const inlineFlowRuns = leadingInlineCodeRuns(paragraphText);
+        // Keep the raw inline Markdown: the height pass splits it into sans, bold
+        // and mono runs, so stripping the markers here would hide inline code.
         blocks.push(inlineFlowRuns
             ? { kind: 'inline-flow', runs: inlineFlowRuns }
-            : { kind: 'text', text: visibleInlineText(paragraphText), style: 'paragraph' });
+            : { kind: 'text', text: paragraphText, style: 'paragraph' });
     }
     return blocks.reduce((merged, block) => {
         const previous = merged[merged.length - 1];
@@ -422,14 +495,14 @@ function wrappedLineCount(text, width, font, measurer) {
     }
     return Math.max(1, lines);
 }
-function wrappedInlineFlowLineCount(runs, width, fontFamily, monoFontFamily, measurer) {
+function wrappedInlineFlowLineCount(runs, width, fontFamily, monoFontFamily, measurer, fontSize = ASSISTANT_FONT_SIZE_PX, fontWeight = 400) {
     const maxWidth = Math.max(1, width);
     let lines = 1;
     let lineWidth = 0;
     for (const run of runs) {
         const font = run.code
-            ? `400 ${ASSISTANT_FONT_SIZE_PX * 0.9}px ${monoFontFamily}`
-            : `400 ${ASSISTANT_FONT_SIZE_PX}px ${fontFamily}`;
+            ? `400 ${fontSize * 0.9}px ${monoFontFamily}`
+            : `${run.bold ? Math.max(fontWeight, 600) : fontWeight} ${fontSize}px ${fontFamily}`;
         // Inline code has px-1 on both sides. Model those in the same inline flow
         // instead of turning the fragment into a separate paragraph.
         if (run.code)
@@ -486,36 +559,70 @@ export function layoutChatMarkdownHeight(markdown, width, options = {}) {
         let contentHeight = 0;
         let marginBefore = 0;
         let marginAfter = 0;
+        const inlineLines = (text, lineWidth, fontSize = ASSISTANT_FONT_SIZE_PX, fontWeight = 400) => (wrappedInlineFlowLineCount(inlineRuns(text), lineWidth, fontFamily, monoFontFamily, measurer, fontSize, fontWeight));
         if (block.kind === 'text') {
             const metrics = textBlockMetrics(block.style);
-            const font = `${metrics.fontWeight} ${metrics.fontSize}px ${fontFamily}`;
             marginBefore = block.style === 'paragraph' && blockIndex === 0 ? 0 : metrics.marginBefore;
             marginAfter = metrics.marginAfter;
-            contentHeight = wrappedLineCount(block.text, width - metrics.inset, font, measurer)
+            contentHeight = inlineLines(block.text, width - metrics.inset, metrics.fontSize, metrics.fontWeight)
                 * metrics.lineHeight;
         }
         else if (block.kind === 'inline-flow') {
             contentHeight = wrappedInlineFlowLineCount(block.runs, width, fontFamily, monoFontFamily, measurer) * ASSISTANT_LINE_HEIGHT_PX;
         }
         else if (block.kind === 'list') {
+            // ul/ol: my-1 ml-6 space-y-0.5; a nested list sits inside its parent
+            // item and brings its own my-1, so entering a level adds the inner
+            // list's top margin and leaving it adds the bottom margin.
             marginBefore = 4;
             marginAfter = 4;
+            let previousDepth = 0;
             block.items.forEach((item, itemIndex) => {
-                contentHeight += wrappedLineCount(item, width - 24, `400 ${ASSISTANT_FONT_SIZE_PX}px ${fontFamily}`, measurer)
-                    * ASSISTANT_LINE_HEIGHT_PX;
-                if (itemIndex > 0)
-                    contentHeight += 2;
+                if (itemIndex > 0) {
+                    if (item.depth > previousDepth)
+                        contentHeight += 4;
+                    else
+                        contentHeight += 2 + (previousDepth - item.depth) * 4;
+                }
+                contentHeight += inlineLines(item.text, width - 24 * (item.depth + 1)) * ASSISTANT_LINE_HEIGHT_PX;
+                previousDepth = item.depth;
             });
+            contentHeight += previousDepth * 4;
         }
         else if (block.kind === 'table') {
+            // Rendered as border-separate cells with px-4 py-2 and 0.5px borders
+            // inside a my-4 wrapper with its own 0.5px border. Column widths follow
+            // CSS auto layout: columns size to their content when it fits and share
+            // the width in proportion to their widest content when it does not,
+            // so an equal split would wrap the wide column far more than the page.
             marginBefore = 16;
             marginAfter = 16;
             const columnCount = Math.max(1, ...block.rows.map((row) => row.length));
-            const cellWidth = Math.max(32, width / columnCount - 32);
+            const cellFont = `400 ${ASSISTANT_FONT_SIZE_PX}px ${fontFamily}`;
+            const columnCells = Array.from({ length: columnCount }, (_, columnIndex) => (block.rows.map((row) => visibleInlineText(row[columnIndex] ?? ''))));
+            // Auto layout gives every column at least its longest unbreakable word
+            // (min-content) and shares the remaining width in proportion to how much
+            // more each column could use (max-content minus min-content).
+            const maxContentWidths = columnCells.map((cells) => (32 + Math.max(0, ...cells.map((cell) => measurer.measure(cell, cellFont)))));
+            const minContentWidths = columnCells.map((cells) => (32 + Math.max(0, ...cells.flatMap((cell) => splitWrapUnits(cell)
+                .filter((unit) => !/^\s+$/u.test(unit))
+                .map((unit) => measurer.measure(unit, cellFont))))));
+            const totalMaxContent = maxContentWidths.reduce((total, columnWidth) => total + columnWidth, 0);
+            const totalMinContent = minContentWidths.reduce((total, columnWidth) => total + columnWidth, 0);
+            const stretch = maxContentWidths.map((columnWidth, columnIndex) => columnWidth - (minContentWidths[columnIndex] ?? 0));
+            const totalStretch = stretch.reduce((total, extra) => total + extra, 0);
+            // When even the longest words do not fit, the table keeps min-content
+            // widths and scrolls horizontally inside its overflow-x-auto wrapper.
+            const columnWidths = totalMaxContent <= width
+                ? maxContentWidths
+                : totalMinContent >= width || totalStretch <= 0
+                    ? minContentWidths
+                    : minContentWidths.map((columnWidth, columnIndex) => (columnWidth + (width - totalMinContent) * (stretch[columnIndex] ?? 0) / totalStretch));
             for (const row of block.rows) {
-                const rowLines = Math.max(1, ...row.map((cell) => wrappedLineCount(cell, cellWidth, `400 ${ASSISTANT_FONT_SIZE_PX}px ${fontFamily}`, measurer)));
-                contentHeight += rowLines * ASSISTANT_LINE_HEIGHT_PX + 16;
+                const rowLines = Math.max(1, ...row.map((cell, columnIndex) => inlineLines(cell, Math.max(1, (columnWidths[columnIndex] ?? columnWidths[0] ?? width) - 32))));
+                contentHeight += rowLines * ASSISTANT_LINE_HEIGHT_PX + 17;
             }
+            contentHeight += 2;
         }
         else if (block.kind === 'code') {
             marginBefore = 8;

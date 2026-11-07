@@ -260,4 +260,134 @@ describe('deterministic chat turn layout', () => {
     expect(failed.height).toBeGreaterThan(collapsed.height)
     expect(collapsed.blocks[0]?.workBodyHeight).toBeGreaterThan(0)
   })
+
+  it('measures inline code runs inside list items instead of the stripped text', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans', monoFontFamily: 'Test Mono' }
+    const plain = layoutChatMarkdownHeight('- aa bb cc dd ee ff gg hh', 120, options)
+    const coded = layoutChatMarkdownHeight('- `aa` `bb` `cc` `dd` `ee` `ff` `gg` `hh`', 120, options)
+    // Each inline code span carries px-1 padding, so the coded item wraps onto more lines.
+    expect(coded).toBeGreaterThan(plain)
+  })
+
+  it('measures bold runs in paragraphs at the semibold weight', () => {
+    const boldAware: ChatTextMeasurer = {
+      measure(text, font) {
+        const weight = Number(font.match(/^(\d+) /)?.[1] ?? 400)
+        return deterministicMeasurer.measure(text, font) * (weight >= 600 ? 1.3 : 1)
+      },
+    }
+    const options = { measurer: boldAware, fontFamily: 'Test Sans' }
+    const plain = layoutChatMarkdownHeight('aaaa bbbb cccc dddd eeee ffff', 120, options)
+    const bold = layoutChatMarkdownHeight('**aaaa bbbb cccc dddd eeee ffff**', 120, options)
+    expect(bold).toBeGreaterThan(plain)
+  })
+
+  it('indents nested list items and adds the nested list margins', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans' }
+    const flat = layoutChatMarkdownHeight('- one\n- two\n- three\n- four', 500, options)
+    const nested = layoutChatMarkdownHeight('- one\n  - two\n  - three\n- four', 500, options)
+    // Entering the nested list adds its my-1 top margin (4) in place of the
+    // 2px sibling gap, and leaving it adds the bottom margin (4) on top of it.
+    expect(nested - flat).toBe(6)
+    const deepWrap = layoutChatMarkdownHeight('- x\n    - ' + 'word '.repeat(60), 320, options)
+    const shallowWrap = layoutChatMarkdownHeight('- x\n- ' + 'word '.repeat(60), 320, options)
+    expect(deepWrap).toBeGreaterThan(shallowWrap)
+  })
+
+  it('sizes table columns by their content instead of an equal split', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans' }
+    const long = 'word '.repeat(40).trim()
+    const single = layoutChatMarkdownHeight(`| Column |\n| --- |\n| ${long} |`, 400, options)
+    const padded = layoutChatMarkdownHeight(`| Column | a | b |\n| --- | --- | --- |\n| ${long} | x | y |`, 400, options)
+    // The two one-character columns only take their own content width, so the
+    // long column keeps nearly the full width instead of a third of it.
+    expect(padded).toBeLessThanOrEqual(single + 23)
+    // Row geometry: header + body rows at line-height plus py-2 and borders, wrapper border, my-4 margins.
+    expect(layoutChatMarkdownHeight('| a |\n| --- |\n| b |', 400, options)).toBe(Math.ceil(16 + (22.75 + 17) * 2 + 2 + 16))
+  })
+
+  it('never squeezes a table column below its longest word', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans' }
+    const long = 'word '.repeat(30).trim()
+    const header = '| Provider | Discovery | Continuation |\n| --- | --- | --- |\n'
+    // A short first column keeps its own width while the long columns share
+    // the rest, so "Provider" and a one-letter name produce the same rows.
+    const named = layoutChatMarkdownHeight(`${header}| Provider | ${long} | ${long} |`, 400, options)
+    const letter = layoutChatMarkdownHeight(`${header}| P | ${long} | ${long} |`, 400, options)
+    expect(named).toBe(letter)
+  })
+
+  it('keeps overflowing table columns at their longest word instead of wrapping characters', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans' }
+    const word = 'Unbreakable'
+    const row = `| ${word} | ${word} | ${word} | ${word} | ${word} | ${word} |`
+    const height = layoutChatMarkdownHeight(`${row}\n| --- | --- | --- | --- | --- | --- |\n${row}`, 200, options)
+    // Two single-line rows: the table scrolls horizontally rather than breaking words.
+    expect(height).toBe(Math.ceil(16 + (22.75 + 17) * 2 + 2 + 16))
+  })
+
+  it('measures link labels without their hidden URLs', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans' }
+    const label = 'Guide to the thing'
+    const linked = layoutChatMarkdownHeight(`[**${label}**](https://example.com/${'segment/'.repeat(20)})`, 160, options)
+    const bare = layoutChatMarkdownHeight(`**${label}**`, 160, options)
+    expect(linked).toBe(bare)
+  })
+
+  it('measures inline code inside table cells', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans', monoFontFamily: 'Test Mono' }
+    const plain = layoutChatMarkdownHeight('| a |\n| --- |\n| aa bb cc dd ee ff gg hh |', 200, options)
+    const coded = layoutChatMarkdownHeight('| a |\n| --- |\n| `aa` `bb` `cc` `dd` `ee` `ff` `gg` `hh` |', 200, options)
+    expect(coded).toBeGreaterThan(plain)
+  })
+
+  it('treats children of one- and two-digit ordered items as the same depth', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans' }
+    const ragged = layoutChatMarkdownHeight('1. one\n   - child\n10. ten\n    - child', 500, options)
+    const even = layoutChatMarkdownHeight('1. one\n   - child\n10. ten\n   - child', 500, options)
+    expect(ragged).toBe(even)
+  })
+
+  it('keeps literal HTML and link syntax inside inline code', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans', monoFontFamily: 'Test Mono' }
+    const literal = layoutChatMarkdownHeight('- `<div class="a">` `<div class="b">` `<div class="c">` `<div class="d">`', 150, options)
+    const stripped = layoutChatMarkdownHeight('- `` `` `` ``', 150, options)
+    expect(literal).toBeGreaterThan(stripped)
+  })
+
+  it('keeps bold weight across an inline code span', () => {
+    const boldAware: ChatTextMeasurer = {
+      measure(text, font) {
+        const weight = Number(font.match(/^(\d+) /)?.[1] ?? 400)
+        return deterministicMeasurer.measure(text, font) * (weight >= 600 ? 1.3 : 1)
+      },
+    }
+    const options = { measurer: boldAware, fontFamily: 'Test Sans', monoFontFamily: 'Test Mono' }
+    const spanning = layoutChatMarkdownHeight('**aaaa bbbb `code` cccc dddd eeee ffff**', 150, options)
+    const separate = layoutChatMarkdownHeight('**aaaa bbbb** `code` **cccc dddd eeee ffff**', 150, options)
+    const plain = layoutChatMarkdownHeight('aaaa bbbb `code` cccc dddd eeee ffff', 150, options)
+    expect(spanning).toBe(separate)
+    expect(spanning).toBeGreaterThan(plain)
+  })
+
+  it('treats unmatched and intraword bold markers as literal text', () => {
+    const boldAware: ChatTextMeasurer = {
+      measure(text, font) {
+        const weight = Number(font.match(/^(\d+) /)?.[1] ?? 400)
+        return deterministicMeasurer.measure(text, font) * (weight >= 600 ? 1.3 : 1)
+      },
+    }
+    const options = { measurer: boldAware, fontFamily: 'Test Sans' }
+    const words = 'aaaa bbbb cccc dddd eeee ffff gggg hhhh'
+    expect(layoutChatMarkdownHeight(`**${words}`, 170, options)).toBe(layoutChatMarkdownHeight(`xx${words}`, 170, options))
+    expect(layoutChatMarkdownHeight(`**${words}**`, 170, options)).toBeGreaterThan(layoutChatMarkdownHeight(words, 170, options))
+    // CommonMark keeps intraword `__` literal, so an unclosed one must not
+    // make the rest of the block semibold.
+    expect(layoutChatMarkdownHeight(`snake__case ${words}`, 170, options)).toBe(layoutChatMarkdownHeight(`snakecase ${words}`, 170, options))
+  })
+
+  it('bumps the plan version so cached pre-fix geometry is recomputed', () => {
+    const layout = buildChatTurnLayoutPlan([assistantRun('hello')], 640, { measurer: deterministicMeasurer, fontFamily: 'Test Sans' })
+    expect(layout.version).toBe(6)
+  })
 })
