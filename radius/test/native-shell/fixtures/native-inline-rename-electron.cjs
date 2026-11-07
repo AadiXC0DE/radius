@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron fixture is CommonJS. */
 const { app, BrowserWindow } = require('electron')
 const assert = require('node:assert/strict')
+const { Buffer } = require('node:buffer')
 const console = require('node:console')
 const { writeFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
@@ -26,6 +27,26 @@ app.whenReady().then(async () => {
     assert.equal(addon.showNativeBrowserShell(shellId, window.getNativeWindowHandle(),
       JSON.stringify(state), payload => commands.push(JSON.parse(payload)), () => {}), true)
     const check = action => JSON.parse(probe.run(window.getNativeWindowHandle(), action))
+    const publish = () => {
+      state.revision += 1
+      assert.equal(addon.updateNativeBrowserShell(shellId, JSON.stringify(state)), true)
+    }
+    const acknowledge = (command, status = 'accepted') => {
+      assert.equal(addon.acknowledgeNativeBrowserShellCommand(shellId, JSON.stringify({
+        protocolVersion: command.protocolVersion, shellId, commandId: command.commandId,
+        sourceRevision: command.sourceRevision, sourceNativeRevision: command.sourceNativeRevision,
+        sourceNativeLayoutRevision: command.sourceNativeLayoutRevision,
+        status, acceptedRevision: null, acceptedLayoutRevision: null, message: null,
+      })), true)
+    }
+    const assertTitleImage = (expected, stage) => {
+      const actual = check('state').titleImage
+      if (actual !== expected) {
+        writeFileSync(join(runDir, `${stage}-expected.png`), Buffer.from(expected, 'base64'))
+        writeFileSync(join(runDir, `${stage}-actual.png`), Buffer.from(actual, 'base64'))
+      }
+      assert(actual === expected, `The painted title changed at ${stage}`)
+    }
     await pause()
     const started = check('begin')
     assert.equal(started.editing, true)
@@ -36,13 +57,23 @@ app.whenReady().then(async () => {
     assert.equal(addon.updateNativeBrowserShell(shellId, JSON.stringify(state)), true)
     assert.equal(check('state').value, 'Renamed café')
     assert.equal(check('state').editing, true)
-    assert.equal(check('commit').editing, false)
+    const pending = check('commit')
+    assert.equal(pending.editing, false)
+    assert(pending.titleImage.length > 0)
     await pause()
     let renames = commands.filter(command => command.command === 'rename-tab')
     assert.equal(renames.length, 1)
     assert.equal(renames[0].tabId, 2)
     assert.equal(renames[0].value, 'Renamed café')
     assert.equal(renames[0].sourceRevision, 2)
+    publish() // Deliberately retain the old title while the command is in flight.
+    assertTitleImage(pending.titleImage, 'ungrouped-stale')
+    acknowledge(renames[0]) // Acceptance can precede the title snapshot.
+    assertTitleImage(pending.titleImage, 'ungrouped-accepted')
+    state.tabs[1].title = 'Renamed café'
+    publish()
+    assertTitleImage(pending.titleImage, 'ungrouped-settled')
+    writeFileSync(join(runDir, 'pending-title.png'), Buffer.from(pending.titleImage, 'base64'))
     assert.equal(check('begin').editing, true)
     check('type')
     assert.equal(check('cancel').editing, false)
@@ -99,21 +130,33 @@ app.whenReady().then(async () => {
           assert.equal(editing.value, 'New Chat')
           assert.equal(editing.sheetCount, 0)
           check('type')
-          assert.equal(check('commit').editing, false)
+          const pendingTitle = check('commit')
+          assert.equal(pendingTitle.editing, false)
+          assert(pendingTitle.titleImage.length > 0)
           await pause()
           const committed = commands.filter(command => command.command === 'rename-tab')
           assert.equal(committed.length, previousCount + 1)
           assert.equal(committed.at(-1).tabId, 2)
           assert.equal(committed.at(-1).value, 'Renamed café')
           assert.equal(committed.at(-1).sourceRevision, state.revision)
-          groupedCases.push({ split, pinned, entryPoint, opened: true, committed: true })
+          publish()
+          const scenario = `${split ? 'split' : 'tab'}-${pinned ? 'pinned' : 'normal'}-${entryPoint}`
+          assertTitleImage(pendingTitle.titleImage, `${scenario}-stale`)
+          acknowledge(committed.at(-1))
+          assertTitleImage(pendingTitle.titleImage, `${scenario}-accepted`)
+          state.tabs[1].title = 'Renamed café'
+          publish()
+          assertTitleImage(pendingTitle.titleImage, `${scenario}-settled`)
+          groupedCases.push({ split, pinned, entryPoint, opened: true, committed: true, noTitleFlash: true })
+          state.tabs[1].title = 'New Chat'
+          publish()
         }
       }
     }
     assert.equal(window.isVisible(), false)
     writeFileSync(join(runDir, 'result.json'), JSON.stringify({ passed: true,
       electron: process.versions.electron, started, rename: renames[0],
-      groupedCases, escapeCancelled: true, globalInput: false, hiddenWindowsOnly: true }, null, 2))
+      groupedCases, noTitleFlash: true, escapeCancelled: true, globalInput: false, hiddenWindowsOnly: true }, null, 2))
   } finally {
     addon.hideNativeBrowserShell(shellId)
     window.destroy()

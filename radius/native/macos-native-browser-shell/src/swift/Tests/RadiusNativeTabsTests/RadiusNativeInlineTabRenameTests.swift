@@ -318,4 +318,243 @@ final class RadiusNativeInlineTabRenameTests: XCTestCase {
     XCTAssertEqual(values[0], "日本")
     XCTAssertTrue(window.firstResponder === next.currentEditor())
   }
+
+  private func withPendingRenameShell(split: Bool = false, pinnedGroup: Bool = false, pinnedTabs: Bool = false,
+    _ body: (RadiusNativeBrowserShellController, NSWindow,
+      (String, Int, String, Bool) -> Void, () -> [[String: Any]]) throws -> Void) throws {
+    let window = makeWindow()
+    defer { window.close() }
+    let canvas = try XCTUnwrap(window.contentView)
+    let source = NSView(frame: canvas.bounds)
+    canvas.addSubview(source)
+    let suite = "RadiusPendingRename.\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    func state(_ title: String, _ revision: Int, _ shellId: String, _ include: Bool)
+      -> RadiusNativeBrowserShellState {
+      .init(revision: revision, nativeRevision: revision, nativeLayoutRevision: revision,
+        shellId: shellId, activeTabId: 1, sidebarWidth: 320,
+        tabs: [.init(tabId: 1, title: "Outside", active: true)] + (include ? [
+          .init(tabId: 2, title: "First member", pinned: pinnedTabs),
+          .init(tabId: 3, title: title, pinned: pinnedTabs)
+        ] : []),
+        tabGroups: include && !pinnedTabs ? [.init(id: "work", name: "Work", tabIds: [2, 3], pinned: pinnedGroup)] : [],
+        splitLayout: include && split ? .init(slots: [
+          .init(id: "pair", root: .split(id: "pair", axis: .horizontal,
+            children: [.leaf(id: "first", tabId: 2), .leaf(id: "second", tabId: 3)], sizes: [0.5, 0.5]))
+        ]) : .init())
+    }
+    var commands: [[String: Any]] = []
+    let controller = RadiusNativeBrowserShellController(sourceView: source,
+      state: state("Original title", 1, suite, true), intentHandler: { commands.append($0) },
+      sidebarPreferenceStore: .init(defaults: defaults))
+    controller.debugSetReducedMotion(true)
+    XCTAssertTrue(controller.attach())
+    defer { controller.detach() }
+    canvas.layoutSubtreeIfNeeded()
+    try body(controller, window, { title, revision, shellId, include in
+      controller.update(state: state(title, revision, shellId.isEmpty ? suite : shellId, include), animated: false)
+      canvas.layoutSubtreeIfNeeded()
+    }, { commands.filter { $0["command"] as? String == "rename-tab" } })
+    XCTAssertFalse(window.isVisible)
+  }
+
+  private func commitTitle(_ value: String, controller: RadiusNativeBrowserShellController,
+    window: NSWindow, blur: Bool = false) throws -> RadiusNativeInlineTabTitle {
+    XCTAssertTrue(controller.presentRenameTab(tabId: 3))
+    let title = try XCTUnwrap(titles(in: try XCTUnwrap(window.contentView)).first(where: \.isEditing))
+    let editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
+    editor.insertText(value, replacementRange: editor.selectedRange())
+    if blur {
+      let other = NSTextField(frame: .init(x: 500, y: 100, width: 200, height: 24))
+      window.contentView?.addSubview(other)
+      XCTAssertTrue(window.makeFirstResponder(other))
+    } else {
+      try key("\r", code: 36, window: window)
+    }
+    XCTAssertFalse(title.isEditing)
+    XCTAssertTrue(title.renameField.isHidden)
+    return title
+  }
+
+  private func acknowledgeRename(_ command: [String: Any], status: RadiusNativeCommandStatus,
+    controller: RadiusNativeBrowserShellController) throws {
+    XCTAssertTrue(controller.acknowledge(commandResult: .init(
+      shellId: try XCTUnwrap(command["shellId"] as? String),
+      commandId: try XCTUnwrap(command["commandId"] as? String),
+      sourceRevision: try XCTUnwrap(command["sourceRevision"] as? Int),
+      sourceNativeRevision: try XCTUnwrap(command["sourceNativeRevision"] as? Int),
+      sourceNativeLayoutRevision: try XCTUnwrap(command["sourceNativeLayoutRevision"] as? Int),
+      status: status, acceptedRevision: nil, acceptedLayoutRevision: nil, message: nil)))
+  }
+
+  func testCommittedTitleStaysVisibleUntilItsSnapshotArrives() throws {
+    for split in [false, true] {
+      for pinnedGroup in [false, true] {
+        for blur in [false, true] {
+          try withPendingRenameShell(split: split, pinnedGroup: pinnedGroup) { controller, window, publish, commands in
+            let title = try commitTitle("  diagnostics  ", controller: controller, window: window, blur: blur)
+            // The first resting frame must not expose the old label while the
+            // command is crossing the renderer bridge.
+            XCTAssertEqual(title.stringValue, "diagnostics")
+            let pending = try capture(title, name: "pending-\(split)-\(pinnedGroup)-\(blur)")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            let command = try XCTUnwrap(commands().last)
+            XCTAssertEqual(commands().count, 1)
+            XCTAssertEqual(command["value"] as? String, "diagnostics")
+            XCTAssertEqual(controller.state.tabs.first { $0.tabId == 3 }?.title, "Original title")
+            publish("Original title", 2, "", true)
+            XCTAssertEqual(title.stringValue, "diagnostics", "Unrelated snapshots must not flash the old title")
+            // A hover/style refresh also assigns the row's unchanged title.
+            title.stringValue = "Original title"
+            XCTAssertEqual(title.stringValue, "diagnostics")
+            try acknowledgeRename(command, status: .accepted, controller: controller)
+            XCTAssertEqual(title.stringValue, "diagnostics", "Acceptance may precede the title snapshot")
+            publish("diagnostics", 3, "", true)
+            let settled = try capture(title, name: "settled-\(split)-\(pinnedGroup)-\(blur)")
+            XCTAssertEqual(pending.representation(using: .png, properties: [:]),
+              settled.representation(using: .png, properties: [:]), "Pending and committed glyphs must match")
+            publish("Later authoritative title", 4, "", true)
+            XCTAssertEqual(title.stringValue, "Later authoritative title")
+          }
+        }
+      }
+    }
+  }
+
+  func testNormalizedRenameRetiresWhenStorageSnapshotArrives() throws {
+    let cases: [(String, String)] = [
+      ("  Work   notes  ", "Work notes"),
+      ("\u{FEFF}Work\t\u{00A0}\u{2028}notes\u{FEFF}", "Work notes"),
+      (String(repeating: "x", count: 170), String(repeating: "x", count: 160)),
+      (String(repeating: "x", count: 159) + " end", String(repeating: "x", count: 159)),
+      (String(repeating: "x", count: 159) + "😀", String(repeating: "x", count: 159)),
+      (String(repeating: "😀", count: 81), String(repeating: "😀", count: 80)),
+    ]
+    for (input, expected) in cases {
+      try withPendingRenameShell { controller, window, publish, commands in
+        let title = try commitTitle(input, controller: controller, window: window)
+        XCTAssertEqual(title.stringValue, expected)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        let command = try XCTUnwrap(commands().last)
+        XCTAssertEqual(command["value"] as? String, expected)
+        publish("Original title", 2, "", true)
+        XCTAssertEqual(title.stringValue, expected)
+        try acknowledgeRename(command, status: .accepted, controller: controller)
+        publish(expected, 3, "", true)
+        XCTAssertNil(title.pendingRenameValue)
+        publish("Later page title", 4, "", true)
+        XCTAssertEqual(title.stringValue, "Later page title")
+      }
+    }
+  }
+
+  func testPinnedSplitEditorSeedsEachPaneFromItsOwnPendingRename() throws {
+    try withPendingRenameShell(split: true, pinnedTabs: true) { controller, window, _, commands in
+      let title = try commitTitle("Second renamed", controller: controller, window: window)
+      XCTAssertTrue(controller.presentRenameTab(tabId: 2))
+      let otherTitle = try XCTUnwrap(titles(in: window.contentView!).first(where: \.isEditing))
+      XCTAssertTrue(otherTitle === title, "Exercise the pinned split's shared title surface")
+      var editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
+      XCTAssertEqual(editor.string, "First member")
+      // Committing an unchanged pane must not clear the other pane's pending title.
+      try key("\r", code: 36, window: window)
+      XCTAssertEqual(title.stringValue, "Second renamed")
+      XCTAssertTrue(controller.presentRenameTab(tabId: 2))
+      editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
+      editor.insertText("First renamed", replacementRange: editor.selectedRange())
+      // Switching directly between panes commits the old editor and opens the
+      // requested pane even though both use the same native label.
+      XCTAssertTrue(controller.presentRenameTab(tabId: 3))
+      editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
+      XCTAssertEqual(editor.string, "Second renamed")
+      try key("\u{1b}", code: 53, window: window)
+      XCTAssertEqual(title.stringValue, "First renamed")
+      XCTAssertTrue(controller.presentRenameTab(tabId: 2))
+      XCTAssertEqual(title.renameField.currentEditor()?.string, "First renamed")
+      try key("\u{1b}", code: 53, window: window)
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+      XCTAssertEqual(commands().compactMap { $0["tabId"] as? Int }, [3, 2, 2])
+      XCTAssertEqual(commands().compactMap { $0["value"] as? String },
+        ["Second renamed", "First member", "First renamed"])
+    }
+  }
+
+  func testRejectedRenameRestoresTheLatestObservedTitle() throws {
+    for status: RadiusNativeCommandStatus in [.failed, .rejected] {
+      try withPendingRenameShell { controller, window, publish, commands in
+        let title = try commitTitle("diagnostics", controller: controller, window: window)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        let command = try XCTUnwrap(commands().last)
+        publish("Updated page title", 2, "", true)
+        XCTAssertEqual(title.stringValue, "diagnostics")
+        try acknowledgeRename(command, status: status, controller: controller)
+        XCTAssertEqual(title.stringValue, "Updated page title")
+      }
+    }
+  }
+
+  func testSecondRenameStartsFromThePendingTitleAndIgnoresTheFirstResult() throws {
+    try withPendingRenameShell { controller, window, publish, commands in
+      let title = try commitTitle("First rename", controller: controller, window: window)
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+      let first = try XCTUnwrap(commands().last)
+      XCTAssertTrue(controller.presentRenameTab(tabId: 3))
+      let editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
+      XCTAssertEqual(editor.string, "First rename")
+      editor.insertText("Second rename", replacementRange: editor.selectedRange())
+      try key("\r", code: 36, window: window)
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+      XCTAssertEqual(commands().count, 2)
+      let second = try XCTUnwrap(commands().last)
+      try acknowledgeRename(first, status: .failed, controller: controller)
+      XCTAssertEqual(title.stringValue, "Second rename")
+      publish("First rename", 2, "", true)
+      XCTAssertEqual(title.stringValue, "Second rename")
+      publish("Second rename", 3, "", true)
+      try acknowledgeRename(second, status: .accepted, controller: controller)
+      publish("Later title", 4, "", true)
+      XCTAssertEqual(title.stringValue, "Later title")
+    }
+  }
+
+  func testCancelledReeditKeepsPendingRenameAndRemovedTabsDoNotRetainIt() throws {
+    try withPendingRenameShell { controller, window, publish, commands in
+      let title = try commitTitle("diagnostics", controller: controller, window: window)
+      XCTAssertTrue(controller.presentRenameTab(tabId: 3))
+      let editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
+      editor.insertText("Cancelled", replacementRange: editor.selectedRange())
+      try key("\u{1b}", code: 53, window: window)
+      XCTAssertEqual(title.stringValue, "diagnostics")
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+      XCTAssertEqual(commands().count, 1)
+      publish("Original title", 2, "", false)
+      publish("Recreated tab", 3, "", true)
+      XCTAssertTrue(controller.presentRenameTab(tabId: 3))
+      let recreated = try XCTUnwrap(titles(in: window.contentView!).first(where: \.isEditing))
+      XCTAssertEqual(recreated.renameField.currentEditor()?.string, "Recreated tab")
+      try key("\u{1b}", code: 53, window: window)
+    }
+  }
+
+  func testNewShellCannotInheritPendingRename() throws {
+    try withPendingRenameShell { controller, window, publish, _ in
+      _ = try commitTitle("diagnostics", controller: controller, window: window)
+      publish("Other shell title", 2, "different-shell", true)
+      XCTAssertTrue(controller.presentRenameTab(tabId: 3))
+      let title = try XCTUnwrap(titles(in: window.contentView!).first(where: \.isEditing))
+      XCTAssertEqual(title.renameField.currentEditor()?.string, "Other shell title")
+      try key("\u{1b}", code: 53, window: window)
+    }
+  }
+
+  func testUnchangedRenameDoesNotWaitForANoopSnapshot() throws {
+    try withPendingRenameShell { controller, window, publish, _ in
+      let title = try commitTitle("Original title", controller: controller, window: window)
+      XCTAssertNil(title.pendingRenameValue)
+      publish("Later page title", 2, "", true)
+      XCTAssertEqual(title.stringValue, "Later page title")
+    }
+  }
+
 }
