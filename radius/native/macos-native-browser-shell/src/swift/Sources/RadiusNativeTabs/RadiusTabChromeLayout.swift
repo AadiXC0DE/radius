@@ -65,6 +65,7 @@ public enum RadiusTabChromeLayoutEngine {
     bounds: CGRect,
     index: Int,
     statusVisible: Bool,
+    statusProgress: CGFloat? = nil,
     appearance: RadiusNativeTabAppearance = .radiusDefaults
   ) -> RadiusTabSplitSegmentGeometry {
     let leadingMargin: CGFloat = index == 0 ? 0 : 4
@@ -83,13 +84,15 @@ public enum RadiusTabChromeLayoutEngine {
       width: closeSize,
       height: closeSize
     ).integral
+    let statusInset = (closeSize - 16) / 2
     let statusFrame = CGRect(
-      x: leadingMargin + iconContainerWidth + 4,
-      y: (bounds.height - 16) / 2,
-      width: 16,
-      height: 16
+      x: leadingMargin + iconContainerWidth + 4 - statusInset,
+      y: (bounds.height - closeSize) / 2,
+      width: closeSize,
+      height: closeSize
     ).integral
-    let titleX = statusVisible ? statusFrame.maxX + 4 : statusFrame.minX
+    let progress = min(1, max(0, statusProgress ?? (statusVisible ? 1 : 0)))
+    let titleX = leadingMargin + iconContainerWidth + 4 + 20 * progress
     let titleTrailing = closeFrame.minX - 2
     let titleFrame = CGRect(
       x: titleX,
@@ -110,6 +113,7 @@ public enum RadiusTabChromeLayoutEngine {
     bounds: CGRect,
     variant: RadiusTabChromeVariant,
     statusVisible: Bool = false,
+    statusProgress: CGFloat? = nil,
     appearance: RadiusNativeTabAppearance = .radiusDefaults
   ) -> RadiusTabChromeGeometry {
     // Group membership changes the row's outer frame in RadiusTabLayout; it
@@ -152,10 +156,10 @@ public enum RadiusTabChromeLayoutEngine {
       height: closeSize
     ).integral
     let statusFrame = CGRect(
-      x: iconFrame.maxX + CGFloat(appearance.iconTitleGap),
-      y: (bounds.height - 16) / 2,
-      width: 16,
-      height: 16
+      x: iconFrame.maxX + CGFloat(appearance.iconTitleGap) - (closeSize - 16) / 2,
+      y: (bounds.height - closeSize) / 2,
+      width: closeSize,
+      height: closeSize
     ).integral
     let titleX: CGFloat
     switch variant {
@@ -164,7 +168,8 @@ public enum RadiusTabChromeLayoutEngine {
     case .empty:
       titleX = 15
     default:
-      titleX = statusVisible ? statusFrame.maxX + CGFloat(appearance.iconTitleGap) : statusFrame.minX
+      let progress = min(1, max(0, statusProgress ?? (statusVisible ? 1 : 0)))
+      titleX = iconFrame.maxX + CGFloat(appearance.iconTitleGap) + (16 + CGFloat(appearance.iconTitleGap)) * progress
     }
     let titleRightInset: CGFloat = variant == .empty
       ? 7

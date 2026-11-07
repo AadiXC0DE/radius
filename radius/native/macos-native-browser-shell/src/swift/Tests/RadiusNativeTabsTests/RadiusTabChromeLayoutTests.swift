@@ -13,7 +13,28 @@ final class RadiusTabChromeLayoutTests: XCTestCase {
     XCTAssertEqual(geometry.iconFrame, CGRect(x: 8, y: 8, width: 18, height: 18))
     XCTAssertEqual(geometry.titleFrame, CGRect(x: 34, y: 0, width: 168, height: 34))
     XCTAssertEqual(geometry.closeFrame, CGRect(x: 182, y: 6, width: 22, height: 22))
-    XCTAssertEqual(geometry.statusFrame, CGRect(x: 34, y: 9, width: 16, height: 16))
+    XCTAssertEqual(geometry.statusFrame, CGRect(x: 31, y: 6, width: 22, height: 22))
+  }
+
+  func testAudioProgressInterpolatesTitleSpacingWithoutMovingOtherControls() {
+    let bounds = CGRect(x: 0, y: 0, width: 210, height: 34)
+    for variant: RadiusTabChromeVariant in [.normal, .grouped] {
+      let start = RadiusTabChromeLayoutEngine.layout(bounds: bounds, variant: variant, statusProgress: 0)
+      let middle = RadiusTabChromeLayoutEngine.layout(bounds: bounds, variant: variant, statusProgress: 0.5)
+      let end = RadiusTabChromeLayoutEngine.layout(bounds: bounds, variant: variant, statusProgress: 1)
+      XCTAssertEqual(middle.titleFrame.minX, (start.titleFrame.minX + end.titleFrame.minX) / 2)
+      XCTAssertEqual(start.titleFrame.maxX, end.titleFrame.maxX)
+      XCTAssertEqual(start.iconFrame, end.iconFrame)
+      XCTAssertEqual(start.closeFrame, end.closeFrame)
+      XCTAssertEqual(start.statusFrame.size, start.closeFrame.size)
+    }
+    let start = RadiusTabChromeLayoutEngine.splitSegmentContent(bounds: bounds, index: 0, statusVisible: false)
+    let middle = RadiusTabChromeLayoutEngine.splitSegmentContent(bounds: bounds, index: 0,
+      statusVisible: false, statusProgress: 0.5)
+    let end = RadiusTabChromeLayoutEngine.splitSegmentContent(bounds: bounds, index: 0, statusVisible: true)
+    XCTAssertEqual(middle.titleFrame.minX, (start.titleFrame.minX + end.titleFrame.minX) / 2)
+    XCTAssertEqual(start.closeFrame, end.closeFrame)
+    XCTAssertEqual(start.statusFrame.size, start.closeFrame.size)
   }
 
   func testGroupedTabDoesNotApplyASecondInternalIndent() {
@@ -52,7 +73,7 @@ final class RadiusTabChromeLayoutTests: XCTestCase {
     )
     let first = try XCTUnwrap(geometry.splitSegments.first)
 
-    XCTAssertEqual(first.statusFrame, CGRect(x: 22, y: 9, width: 16, height: 16))
+    XCTAssertEqual(first.statusFrame, CGRect(x: 19, y: 6, width: 22, height: 22))
     XCTAssertEqual(first.titleFrame, CGRect(x: 42, y: 0, width: 30, height: 34))
   }
 

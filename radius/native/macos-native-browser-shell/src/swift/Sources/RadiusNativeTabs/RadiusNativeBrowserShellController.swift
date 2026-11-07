@@ -767,6 +767,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
       guard let self else { return }
       self.onCommand?(self.segment, self.segment.muted ? "unmute" : "mute")
     }
+    statusView.onVisibilityProgressChanged = { [weak self] in self?.needsLayout = true }
     addSubview(statusView)
 
     setAccessibilityElement(true)
@@ -921,6 +922,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
       bounds: bounds,
       index: segmentIndex,
       statusVisible: !titleLabel.isEditing && (segment.audible || segment.muted),
+      statusProgress: statusView.visibilityProgress,
       appearance: visualStyle
     )
     iconView.frame = geometry.iconFrame
@@ -960,7 +962,10 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
 
     iconView.setActivity(segment.faviconStatus, dark: dark, reducedMotion: reducedMotion)
     statusView.update(muted: segment.muted, tabId: segment.tabId)
-    statusView.isHidden = titleLabel.isEditing || !(segment.audible || segment.muted)
+    statusView.configure(kind: .closeSplit, active: segment.active, dark: dark, profileTint: .clear,
+      reducedMotion: reducedMotion, appearance: visualStyle)
+    statusView.setPresented(!titleLabel.isEditing && (segment.audible || segment.muted),
+      animated: !titleLabel.isEditing)
     let closeVisible = !titleLabel.isEditing && (hovered || rowHovered || window?.firstResponder === self)
     closeButton.isHidden = false
     closeButton.isEnabled = closeVisible
@@ -1218,6 +1223,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       guard let self, let tab = self.tab else { return }
       self.onCommand?(self.item, tab.muted ? "unmute" : "mute")
     }
+    statusView.onVisibilityProgressChanged = { [weak self] in self?.needsLayout = true }
     addSubview(statusView)
 
     setAccessibilityElement(true)
@@ -1360,6 +1366,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       bounds: bounds,
       variant: variant,
       statusVisible: !titleLabel.isEditing && item.kind == .tab && (tab?.audible == true || tab?.muted == true),
+      statusProgress: statusView.visibilityProgress,
       appearance: visualStyle
     )
     selectionSurfaceBounds = geometry.surfaceFrame
@@ -1692,8 +1699,12 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     iconView.setActivity(iconView.isHidden || item.isPinnedSplit ? nil : tab?.faviconStatus,
       dark: dark, reducedMotion: motionConfiguration.reducedMotion)
     titleLabel.isHidden = (isPinnedTile && !titleLabel.isEditing) || isSpacer || isSplit || (isHeader && groupHeaderView?.isHidden == false)
-    statusView.isHidden =
-      titleLabel.isEditing || isHeader || isPinnedTile || isSplit || !(tab?.audible == true || tab?.muted == true)
+    statusView.configure(kind: .closeTab, active: item.active, dark: dark,
+      profileTint: radiusChromeTint(accentColor), reducedMotion: motionConfiguration.reducedMotion,
+      appearance: visualStyle)
+    let supportsAudio = !titleLabel.isEditing && item.kind == .tab && !isSplit
+    statusView.setPresented(supportsAudio && (tab?.audible == true || tab?.muted == true),
+      animated: supportsAudio)
 
     updateBackground(animated: animated)
   }

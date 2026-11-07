@@ -4,6 +4,100 @@ import XCTest
 
 @MainActor
 final class RadiusNativeTabAudioTests: XCTestCase {
+  func testVisibilityAnimationAndReversalPreserveImmediateInteraction() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 100),
+      styleMask: [.borderless], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    var now = 0.0
+    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
+    let audio = RadiusNativeTabAudioButton(clock: clock)
+    audio.frame = .init(x: 10, y: 10, width: 22, height: 22)
+    window.contentView!.addSubview(audio)
+    audio.update(muted: false, tabId: 7)
+    var presses = 0
+    audio.onPress = { presses += 1 }
+    audio.setPresented(true)
+    XCTAssertFalse(audio.isHidden)
+    XCTAssertTrue(audio.isEnabled)
+    audio.performClick(nil)
+    XCTAssertEqual(presses, 1)
+    now = 0.04; clock.advance()
+    let halfway = audio.visibilityProgress
+    XCTAssertGreaterThan(halfway, 0)
+    XCTAssertLessThan(halfway, 1)
+    XCTAssertEqual(audio.alphaValue, halfway)
+    audio.setPresented(true) // Repeated updates must not restart the animation.
+    now = 0.081; clock.advance()
+    XCTAssertEqual(audio.visibilityProgress, 1)
+    XCTAssertEqual(clock.activeCount, 0)
+
+    audio.setPresented(false)
+    XCTAssertFalse(audio.isHidden, "Keep drawing throughout the exit")
+    XCTAssertFalse(audio.isEnabled, "Stop accepting mute commands immediately")
+    audio.performClick(nil)
+    XCTAssertEqual(presses, 1)
+    now += 0.04; clock.advance()
+    let exiting = audio.visibilityProgress
+    XCTAssertGreaterThan(exiting, 0)
+    XCTAssertLessThan(exiting, 1)
+    audio.setPresented(true)
+    XCTAssertEqual(audio.visibilityProgress, exiting, "Reverse from the current appearance")
+    now += 0.081; clock.advance()
+    XCTAssertEqual(audio.visibilityProgress, 1)
+    audio.setPresented(false)
+    now += 0.081; clock.advance()
+    XCTAssertTrue(audio.isHidden)
+    XCTAssertEqual(audio.visibilityProgress, 0)
+    XCTAssertEqual(clock.activeCount, 0)
+
+    audio.setPresented(true)
+    audio.reducedMotion = true
+    audio.setPresented(true)
+    XCTAssertEqual(audio.visibilityProgress, 1)
+    XCTAssertEqual(clock.activeCount, 0)
+    audio.setPresented(false)
+    XCTAssertTrue(audio.isHidden)
+    audio.reducedMotion = false
+    audio.setPresented(true)
+    audio.removeFromSuperview()
+    XCTAssertEqual(clock.activeCount, 0, "Detaching must release the display clock")
+    XCTAssertEqual(audio.visibilityProgress, 1)
+  }
+
+  func testAudioHoverMatchesCloseButtonInLightAndDarkTabs() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 100),
+      styleMask: [.borderless], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let audio = RadiusNativeTabAudioButton()
+    let close = RadiusNativeTabChromeButton()
+    for button in [audio, close] {
+      button.frame = .init(x: 10, y: 10, width: 22, height: 22)
+      window.contentView!.addSubview(button)
+    }
+    audio.setPresented(true, animated: false)
+    for kind: RadiusNativeTabChromeControlKind in [.closeTab, .closeSplit] {
+      for dark in [false, true] {
+        for active in [false, true] {
+          for button in [audio, close] {
+            button.configure(kind: kind, active: active, dark: dark, profileTint: .clear,
+              reducedMotion: true, appearance: .radiusDefaults)
+            button.reconcileSidebarPointerHover(at: button.convert(.init(x: 11, y: 11), to: nil))
+            XCTAssertTrue(button.isPointerHovered)
+          }
+          XCTAssertEqual(audio.layer?.backgroundColor, close.layer?.backgroundColor)
+          XCTAssertEqual(audio.layer?.cornerRadius, close.layer?.cornerRadius)
+          XCTAssertEqual(audio.layer?.backgroundColor?.alpha, dark ? 0.15 : 0.12)
+          for button in [audio, close] { button.reconcileSidebarPointerHover(at: nil) }
+          XCTAssertEqual(audio.layer?.backgroundColor?.alpha, 0)
+        }
+      }
+    }
+  }
+
   func testAudioButtonPrecedesTitleAndTogglesWithoutActivatingOrClosingTab() throws {
     _ = NSApplication.shared
     for groupId: String? in [nil, "group"] {
