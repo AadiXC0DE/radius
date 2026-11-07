@@ -1,6 +1,9 @@
 import { isChatPageUrl, parseChatPageUrl, parseSubagentPageUrl } from '../../../../shared/chat/chat-url.ts'
-import { parseFileViewerPageUrl, parseProjectGitDiffPageUrl } from '../../../../shared/internal-pages/urls.ts'
-import { parseRadiusCoreSurfaceUrl } from '../../../../shared/radius-core-surfaces/index.ts'
+import {
+  isProjectGitDiffPageUrl,
+  parseFileViewerPageUrl,
+  parseProjectGitDiffPageUrl,
+} from '../../../../shared/internal-pages/urls.ts'
 import { projectPathFromScopeId } from '../../chat/lib/chat-project-domain.ts'
 
 import {
@@ -61,27 +64,11 @@ type ProjectGitDiffTabDisplayUrl = {
   turnFiles?: readonly ProjectGitDiffTabStats[] | null
 }
 
-function isRootPathname(url: URL): boolean {
-  return url.pathname === '/' || url.pathname === ''
-}
-
 function parseProjectGitDiffTabDisplayUrl(rawUrl: string | undefined | null): ProjectGitDiffTabDisplayUrl | null {
   const diffPage = parseProjectGitDiffPageUrl(rawUrl)
   if (diffPage) return { turnFiles: diffPage.turnFiles ?? null }
-  if (!rawUrl) return null
-
-  try {
-    const radiusCoreSurface = parseRadiusCoreSurfaceUrl(rawUrl)
-    if (radiusCoreSurface?.surfaceName === 'diffs') return {}
-
-    const url = new URL(rawUrl)
-    const isDiffsPage = url.protocol === 'radius:' &&
-      url.hostname === 'diffs' &&
-      isRootPathname(url)
-    return isDiffsPage ? {} : null
-  } catch {
-    return null
-  }
+  // A diffs page without a projectPath still gets the diffs title.
+  return isProjectGitDiffPageUrl(rawUrl) ? {} : null
 }
 
 function normalizeProjectGitDiffTabStats(

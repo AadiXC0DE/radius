@@ -235,3 +235,97 @@ test('tab session persistence remains inert for private windows', () => {
   assert.equal(scheduled, 0)
   assert.equal(service.release(owner), true)
 })
+
+test('86-tab activation saves reuse native receipts and refresh only changed navigation histories', async () => {
+  const historyReads = new Map<number, number>()
+  const handles = Array.from({ length: 86 }, (_, index) => Object.assign(new EventTarget(), {
+    id: index + 1,
+    activeIndex: 0,
+    entries: [{ url: `https://tab-${index + 1}.test/` }],
+    navigationHistory: {
+      getActiveIndex: () => 0,
+      getAllEntries: () => [] as Array<{ url: string }>,
+    },
+  }))
+  for (const handle of handles) handle.navigationHistory = {
+    getActiveIndex: () => handle.activeIndex,
+    getAllEntries: () => {
+      historyReads.set(handle.id, (historyReads.get(handle.id) ?? 0) + 1)
+      return handle.entries
+    },
+  }
+  let sourceSnapshot = {
+    ready: true, workspaceRevision: 1, nativeRevision: 1, nativeLayoutRevision: 1,
+    activeTabId: 1,
+    tabs: handles.map(handle => browserTab(handle.id, handle.entries[0].url, handle.id === 1)),
+    tabGroups: [], getWebContentsById: (id: number) => handles.find(handle => handle.id === id),
+  } as unknown as NativeBrowserShellTabsSourceSnapshot
+  const nativeSnapshot = () => ({
+    revision: sourceSnapshot.nativeRevision, layoutRevision: 1,
+    ids: handles.map(handle => handle.id), activeTabId: sourceSnapshot.activeTabId,
+    states: sourceSnapshot.tabs.map(tab => ({ id: tab.tabId, url: tab.url, groupId: -1, highlighted: tab.active })),
+    groups: [], handles,
+    layout: {
+      slots: handles.map(handle => ({ id: `slot-${handle.id}`, root: { kind: 'leaf', id: `cell-${handle.id}`, tabId: handle.id } })),
+      activeSlotId: `slot-${sourceSnapshot.activeTabId}`, focusedCellId: `cell-${sourceSnapshot.activeTabId}`,
+    }, validation: { valid: true },
+  } as unknown as BrowserShellElectronWebContentsCurrentWindowSnapshot)
+  let nativeReads = 0
+  let scheduled: (() => void) | null = null
+  let notifySource = () => {}
+  let acceptNative: (snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot) => void = () => {}
+  let flush: (requestId: string) => void = () => {}
+  const saved: Array<{ tabs: Array<{ navigationHistory?: unknown }> }> = []
+  const service = new RendererTabSessionPersistenceService({
+    agentOwnership: { getVersion: () => 0, ownedTabIds: () => new Set(), subscribe: () => () => {} },
+    clearTimer: () => { scheduled = null }, completeFlush: () => {},
+    getCurrentWindowSnapshot: () => { nativeReads++; return nativeSnapshot() },
+    saveSnapshot: async snapshot => { saved.push(snapshot); return true },
+    scheduleTimer: callback => { scheduled = callback; return 1 as unknown as ReturnType<typeof setTimeout> },
+    subscribeFlush: listener => { flush = listener; return () => {} },
+    subscribeNativeSnapshot: listener => { acceptNative = listener; return () => {} },
+  })
+  const owner = {}
+  service.bind(owner, { getSnapshot: () => sourceSnapshot, subscribe: listener => { notifySource = listener; return () => {} } }, { offTheRecord: false })
+  const save = async () => {
+    assert.ok(scheduled)
+    const callback = scheduled
+    scheduled = null
+    callback()
+    await Promise.resolve()
+  }
+  await save()
+  assert.equal(nativeReads, 1)
+  assert.equal([...historyReads.values()].reduce((sum, count) => sum + count, 0), 86)
+  for (const activeTabId of [2, 3, 1]) {
+    sourceSnapshot = { ...sourceSnapshot, workspaceRevision: sourceSnapshot.workspaceRevision + 1,
+      nativeRevision: sourceSnapshot.nativeRevision + 1, activeTabId,
+      tabs: sourceSnapshot.tabs.map(tab => ({ ...tab, active: tab.tabId === activeTabId })) }
+    acceptNative(nativeSnapshot())
+    notifySource()
+    await save()
+  }
+  assert.equal(nativeReads, 1, 'accepted activation snapshots need no synchronous native reread')
+  assert.ok([...historyReads.values()].every(count => count === 1), 'selection preserves every cached back/forward stack')
+
+  const background = handles[70]
+  background.entries.push({ url: 'https://new.test/' })
+  background.activeIndex = 1
+  background.dispatchEvent(new Event('did-navigate-in-page'))
+  await save()
+  assert.equal(historyReads.get(background.id), 2)
+  assert.equal(historyReads.get(1), 1)
+  assert.deepEqual(saved.at(-1)?.tabs[70].navigationHistory, { activeIndex: 1, entries: background.entries })
+
+  // A close/quit request can arrive before the renderer receives navigation.
+  background.entries.push({ url: 'https://last-committed.test/' })
+  background.activeIndex = 2
+  flush('shutdown')
+  await Promise.resolve()
+  assert.equal(nativeReads, 2, 'explicit flush reads fresh native state')
+  assert.equal(historyReads.get(background.id), 3, 'flush reads through cached histories')
+  assert.deepEqual(saved.at(-1)?.tabs[70].navigationHistory, { activeIndex: 2, entries: background.entries })
+  service.release(owner)
+  background.dispatchEvent(new Event('did-navigate'))
+  assert.equal(scheduled, null, 'retired handles cannot schedule saves')
+})

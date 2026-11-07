@@ -39,6 +39,9 @@ export function parseVisualizationReference(value: unknown): VisualizationRefere
 
 /** Only standalone markers outside Markdown code fences are executable content. */
 export function splitVisualizationMarkdown(text: string, streaming = false): VisualizationMarkdownPart[] {
+  // Markers and pending marker prefixes all begin with VISUALIZATION_START[0];
+  // without it the whole text is one Markdown part (the common streaming case).
+  if (!text.includes(VISUALIZATION_START[0])) return text ? [{ kind: 'markdown', text, key: 'text-0' }] : []
   const parts: VisualizationMarkdownPart[] = []
   let markdown = ''
   let fence: { character: string; length: number } | null = null

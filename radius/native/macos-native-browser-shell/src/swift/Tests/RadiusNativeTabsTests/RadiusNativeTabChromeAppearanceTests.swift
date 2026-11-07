@@ -29,23 +29,30 @@ final class RadiusNativeTabChromeAppearanceTests: XCTestCase {
     XCTAssertEqual(rest.background, .clear)
     XCTAssertEqual(rest.foreground, .black.withAlpha(0.72))
     XCTAssertEqual(hover.foreground, .black)
-    XCTAssertEqual(hover.background.alpha, 0.86, accuracy: 1e-12)
-    // (white*78 + (23/255)*8) /86, retained as an exact rational.
-    XCTAssertEqual(hover.background.red, 20074.0/21930.0, accuracy: 1e-12)
-    XCTAssertEqual(hover.background.red, hover.background.green)
-    XCTAssertEqual(hover.background.red, hover.background.blue)
+    XCTAssertEqual(hover.background, .black.withAlpha(0.12))
     XCTAssertEqual(hover.cornerRadius, 4)
-    XCTAssertEqual(hover.duration, 0.1)
+    XCTAssertEqual(hover.duration, RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
   }
 
-  func testInactiveCloseSurfaceRetainsProfileTintAndTransparency() {
+  func testCloseOverlayPreservesContrastAcrossProfileTintsAndSelection() {
     let untinted = paint(hovered: true).background
     let tinted = paint(tint: .rgb255(255, 0, 0), hovered: true).background
-    XCTAssertEqual(untinted.alpha, 0.615392, accuracy: 1e-12)
-    XCTAssertEqual(tinted.alpha, 0.708992, accuracy: 1e-12)
-    XCTAssertGreaterThan(tinted.red, tinted.green)
-    XCTAssertEqual(tinted.green, tinted.blue)
-    XCTAssertNotEqual(tinted, paint(active: true, hovered: true).background)
+    XCTAssertEqual(untinted, tinted)
+    XCTAssertEqual(tinted, paint(active: true, hovered: true).background)
+    // Pale selected surfaces used to nearly cancel the sampled hover fill.
+    // Check composited contrast, not just a nonzero overlay alpha.
+    for kind: RadiusNativeTabChromeControlKind in [.closeTab, .closeSplit] {
+      for active in [false, true] {
+        for dark in [false, true] {
+          let overlay = paint(kind, active: active, dark: dark, hovered: true).background
+          for surface in (dark ? [0.12, 0.24, 0.36] : [0.80, 0.91, 1.0]) {
+            let composed = overlay.red * overlay.alpha + surface * (1 - overlay.alpha)
+            XCTAssertGreaterThan(abs(composed - surface), 0.09)
+            XCTAssertEqual(composed > surface, dark)
+          }
+        }
+      }
+    }
   }
 
   func testDarkOverridesDoNotReceiveLightIconOpacityOrTint() {
@@ -55,15 +62,15 @@ final class RadiusNativeTabChromeAppearanceTests: XCTestCase {
       XCTAssertEqual(rest.foreground, .white.withAlpha(active ? 0.98 : 0.94))
       XCTAssertEqual(hover.foreground, rest.foreground)
       XCTAssertEqual(rest.background, .clear)
-      XCTAssertEqual(hover.background, .white.withAlpha(active ? 0.15 : 0.13))
+      XCTAssertEqual(hover.background, .white.withAlpha(0.15))
     }
   }
 
   func testSplitControlDoesNotMultiplyOrdinaryCloseOpacity() {
     XCTAssertEqual(paint(.closeSplit).foreground, .black.withAlpha(0.70))
     XCTAssertEqual(paint(.closeSplit, hovered: true).foreground, .black)
-    XCTAssertEqual(paint(.closeSplit, hovered: true).background, .black.withAlpha(0.08))
-    XCTAssertEqual(paint(.closeSplit, dark: true, hovered: true).background, .white.withAlpha(0.10))
+    XCTAssertEqual(paint(.closeSplit, hovered: true).background, .black.withAlpha(0.12))
+    XCTAssertEqual(paint(.closeSplit, dark: true, hovered: true).background, .white.withAlpha(0.15))
     XCTAssertEqual(paint(.closeSplit).cornerRadius, 4)
   }
 

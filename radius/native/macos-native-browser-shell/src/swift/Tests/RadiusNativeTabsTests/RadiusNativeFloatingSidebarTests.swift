@@ -292,33 +292,37 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     }
   }
 
-  func testToggleButtonCollapsesIntoOverlayAndCanPinAgainAtTheSamePointerPosition() throws {
+  func testToggleButtonHidesSidebarAndEdgeRevealCanPinAgain() throws {
     for dark in [false, true] {
       for split in [false, true] {
-        try withShell(dark: dark, split: split) { controller, _, canvas, readGeometry, intents in
+        try withShell(dark: dark, split: split) { controller, window, canvas, readGeometry, intents in
           let button = try XCTUnwrap(descendants(canvas).first {
             $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar"
           } as? NSButton)
           let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: canvas)
           let frame = button.convert(button.bounds, to: canvas)
+          let pointerWindow = try XCTUnwrap(window as? PointerWindow)
+          pointerWindow.testPointerLocation = canvas.convert(point, to: nil)
           let expanded = try XCTUnwrap(readGeometry())
           let count = intents().count
           for _ in 0..<3 {
+            pointerWindow.testPointerLocation = canvas.convert(point, to: nil)
             button.performClick(nil)
             canvas.layoutSubtreeIfNeeded()
             XCTAssertTrue(controller.debugSidebarCollapsed)
-            XCTAssertTrue(controller.debugCollapsedSidebarOverlayVisible)
-            XCTAssertTrue(controller.debugFloatingSidebarVisible)
-            XCTAssertEqual(controller.debugSidebarOpacity, 1)
-            XCTAssertEqual(controller.debugSidebarFrameInRoot.minX, 6)
-            XCTAssertNil(readGeometry()?.sidebarFrame, "The page expands while the sidebar floats above it")
-            XCTAssertFalse(button.isHiddenOrHasHiddenAncestor)
-            XCTAssertEqual(button.convert(button.bounds, to: canvas), frame)
-            XCTAssertTrue(hit(canvas, at: point) === button, "The second click must hit the same toggle")
-            // Renderer/native metadata echoes must not dismiss a transient reveal.
+            XCTAssertFalse(controller.debugCollapsedSidebarOverlayVisible)
+            XCTAssertFalse(controller.debugFloatingSidebarVisible)
+            XCTAssertEqual(controller.debugSidebarOpacity, 0)
+            XCTAssertLessThanOrEqual(controller.debugSidebarFrameInRoot.maxX, 0)
+            XCTAssertNil(readGeometry()?.sidebarFrame, "Collapsing releases the sidebar's page reservation")
+            _ = controller.handleSidebarOverlayEvent(try mouse(at: point, window: window, canvas: canvas))
             controller.update(state: controller.state, animated: false)
+            XCTAssertFalse(controller.debugFloatingSidebarVisible, "The old pointer position and metadata cannot reopen it")
+            try render(canvas, name: "toggle-hidden-\(dark ? "dark" : "light")-\(split ? "split" : "single")")
+            let edge = CGPoint(x: 2, y: 160)
+            pointerWindow.testPointerLocation = canvas.convert(edge, to: nil)
+            _ = controller.handleSidebarOverlayEvent(try mouse(at: edge, window: window, canvas: canvas))
             XCTAssertTrue(controller.debugFloatingSidebarVisible)
-            try render(canvas, name: "toggle-\(dark ? "dark" : "light")-\(split ? "split" : "single")")
             button.performClick(nil)
             canvas.layoutSubtreeIfNeeded()
             XCTAssertFalse(controller.debugSidebarCollapsed)
@@ -347,6 +351,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
             let originalFrames = controls.map { $0.convert($0.bounds, to: canvas) }
             for _ in 0..<2 {
               controls[0].performClick(nil)
+              XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
               canvas.layoutSubtreeIfNeeded()
               XCTAssertTrue(controller.debugFloatingSidebarVisible)
               let address = try XCTUnwrap(descendants(canvas).first {
@@ -424,6 +429,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
             let normalID = split ? "slot:slot" : "slot:tab:2"
             for collapsed in [false, true, false] {
               if controller.debugSidebarCollapsed != collapsed { toggle.performClick(nil) }
+              if collapsed { XCTAssertTrue(controller.revealCollapsedSidebarOverlay()) }
               for size in [CGSize(width: 1000, height: 720), CGSize(width: 1100, height: 800)] {
                 window.setContentSize(size)
                 canvas.layoutSubtreeIfNeeded()
@@ -468,6 +474,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
             controller.update(state: empty, animated: false)
             for collapsed in [false, true] {
               if controller.debugSidebarCollapsed != collapsed { toggle.performClick(nil) }
+              if collapsed { XCTAssertTrue(controller.revealCollapsedSidebarOverlay()) }
               canvas.layoutSubtreeIfNeeded()
               let fallback = try XCTUnwrap(descendants(canvas).first {
                 $0.accessibilityIdentifier() == "radius.toolbar.address.sidebar" && !$0.isHiddenOrHasHiddenAncestor
@@ -482,7 +489,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     }
   }
 
-  func testAnimatedToggleKeepsFooterInsideInsetSidebarWithoutAnotherStateUpdate() throws {
+  func testAnimatedToggleKeepsFooterAlignedWhileSidebarHides() throws {
     // Hidden windows do not receive their window-bound display-link callbacks.
     // Drive the production coordinator explicitly; do not depend on wall time.
     var now = 0.0
@@ -507,22 +514,23 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
           clock.advance()
           assertFooterLayout(footer, scroll: scroll, sidebar: sidebar)
           XCTAssertEqual(footer.map(\.frame.minX), footerX,
-            "Adding trailing glass must not drag footer controls sideways")
+            "Sidebar dismissal must not shift footer controls within the sidebar")
           XCTAssertEqual(scroll.frame.width, scrollWidth, accuracy: 0.001)
-          if sidebar.frame.minY > 0.1 && sidebar.frame.minY < 5.9 {
+          if sidebar.frame.minX < 0 && sidebar.frame.maxX > 0 {
             observedIntermediateFrame = true
           }
         }
-        XCTAssertEqual(sidebar.frame.minY, collapsed ? 6 : 0, accuracy: 0.1)
-        XCTAssertEqual(sidebar.frame.height, canvas.bounds.height - (collapsed ? 12 : 0), accuracy: 0.1)
-        XCTAssertEqual(controller.debugFloatingSidebarVisible, collapsed)
+        XCTAssertEqual(sidebar.frame.minY, 0, accuracy: 0.1)
+        XCTAssertEqual(sidebar.frame.height, canvas.bounds.height, accuracy: 0.1)
+        XCTAssertFalse(controller.debugFloatingSidebarVisible)
+        XCTAssertEqual(controller.debugSidebarOpacity, collapsed ? 0 : 1)
         assertFooterLayout(footer, scroll: scroll, sidebar: sidebar, tolerance: 0.001)
-        for button in footer where !button.isHiddenOrHasHiddenAncestor {
+        for button in footer where !collapsed && !button.isHiddenOrHasHiddenAncestor {
           let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: canvas)
           let target = hit(canvas, at: point)
           XCTAssertTrue(target === button || target?.isDescendant(of: button) == true)
         }
-        try render(canvas, name: collapsed ? "animated-footer-overlay" : "animated-footer-expanded")
+        try render(canvas, name: collapsed ? "animated-footer-hidden" : "animated-footer-expanded")
       }
       XCTAssertTrue(observedIntermediateFrame, "Exercise the animation, not only reduced-motion layout")
     }
@@ -578,7 +586,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       accuracy: tolerance, "Tab scrolling must leave room for the moving footer", file: file, line: line)
   }
 
-  func testButtonOverlayWaitsForPointerExitAndReentryCancelsPendingHide() throws {
+  func testButtonCollapseStaysHiddenUntilEdgeRevealThenRetainsHoverDismissal() throws {
     try withShell { controller, window, canvas, readGeometry, intents in
       let pointerWindow = try XCTUnwrap(window as? PointerWindow)
       let button = try XCTUnwrap(descendants(canvas).first {
@@ -590,7 +598,11 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       let collapsed = readGeometry()
       let count = intents().count
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.18))
-      XCTAssertTrue(controller.debugFloatingSidebarVisible, "Stationary pointer must keep the button reachable")
+      XCTAssertFalse(controller.debugFloatingSidebarVisible, "Clicking collapse must hide even with a stationary pointer")
+      let edge = CGPoint(x: 2, y: 160)
+      pointerWindow.testPointerLocation = canvas.convert(edge, to: nil)
+      _ = controller.handleSidebarOverlayEvent(try mouse(at: edge, window: window, canvas: canvas))
+      XCTAssertTrue(controller.debugFloatingSidebarVisible)
 
       let outside = CGPoint(x: 700, y: 200)
       pointerWindow.testPointerLocation = canvas.convert(outside, to: nil)
@@ -647,6 +659,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar"
       } as? NSButton)
       toggle.performClick(nil)
+      XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
       let collapsed = readGeometry()
       XCTAssertEqual(sidebar.bounds.width, contentWidth + 6)
       XCTAssertEqual(controller.debugRowFrameInRoot(for: "slot:tab:2")?.width, dockedRow.width)
@@ -672,6 +685,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar"
       } as? NSButton)
       button.performClick(nil)
+      XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
       let outside = CGPoint(x: 700, y: 200)
       pointerWindow.testPointerLocation = canvas.convert(outside, to: nil)
       _ = controller.handleSidebarOverlayEvent(try mouse(at: outside, window: window, canvas: canvas))

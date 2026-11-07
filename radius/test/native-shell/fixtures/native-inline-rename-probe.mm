@@ -1,12 +1,40 @@
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #include <node_api.h>
 #include <cstring>
 
+// Select the real menu action without displaying a popup on the user's screen.
+// This override lives only in the fixture process and is restored after one use.
+static IMP originalMenuPopUp = nullptr;
+static __weak NSWindow* menuProbeWindow;
+static __weak NSView* editedTitle;
+
+static void RestoreMenuPopUp() {
+  if (!originalMenuPopUp) return;
+  Method method = class_getInstanceMethod(NSMenu.class,
+    @selector(popUpMenuPositioningItem:atLocation:inView:));
+  method_setImplementation(method, originalMenuPopUp);
+  originalMenuPopUp = nullptr;
+}
+
+static BOOL ChooseRename(NSMenu* menu, SEL, NSMenuItem*, NSPoint, NSView* source) {
+  RestoreMenuPopUp();
+  if (!menuProbeWindow || source.window != menuProbeWindow || source.window.isVisible) return NO;
+  for (NSInteger index = 0; index < menu.numberOfItems; ++index) {
+    if ([[menu itemAtIndex:index].title isEqualToString:@"Rename..."]) {
+      [menu performActionForItemAtIndex:index];
+      return YES;
+    }
+  }
+  return NO;
+}
+
 // Test-only AppKit input: requires an owned hidden window, never global events.
-static NSView* Find(NSView* root, NSString* identifier) {
-  if ([root.accessibilityIdentifier isEqualToString:identifier]) return root;
+static NSView* Find(NSView* root, NSString* identifier, bool visibleOnly = false) {
+  if ([root.accessibilityIdentifier isEqualToString:identifier] &&
+      (!visibleOnly || !root.isHiddenOrHasHiddenAncestor)) return root;
   for (NSView* child in root.subviews) {
-    if (NSView* found = Find(child, identifier)) return found;
+    if (NSView* found = Find(child, identifier, visibleOnly)) return found;
   }
   return nil;
 }
@@ -31,7 +59,22 @@ static napi_value Run(napi_env env, napi_callback_info info) {
   NSView* row = Find(window.contentView, @"radius.native-shell.tab.2");
   if (!row) { napi_throw_error(env, nullptr, "Tab row not found"); return nullptr; }
   const NSRect before = row.frame;
-  if (std::strcmp(action, "begin") == 0) {
+  if (std::strcmp(action, "prepare-menu") == 0) {
+    RestoreMenuPopUp();
+    menuProbeWindow = window;
+    Method method = class_getInstanceMethod(NSMenu.class,
+      @selector(popUpMenuPositioningItem:atLocation:inView:));
+    originalMenuPopUp = method_setImplementation(method, (IMP)ChooseRename);
+  } else if (std::strcmp(action, "restore-menu") == 0) {
+    RestoreMenuPopUp();
+    menuProbeWindow = nil;
+  } else if (std::strcmp(action, "context-menu") == 0) {
+    NSPoint point = [row convertPoint:NSMakePoint(NSMidX(row.bounds), NSMidY(row.bounds)) toView:nil];
+    NSEvent* event = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown
+      location:point modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+      windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+    [row menuForEvent:event];
+  } else if (std::strcmp(action, "begin") == 0) {
     NSPoint point = [row convertPoint:NSMakePoint(NSMidX(row.bounds), NSMidY(row.bounds)) toView:nil];
     for (NSNumber* type in @[@(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp)]) {
       NSEvent* event = [NSEvent mouseEventWithType:(NSEventType)type.unsignedIntegerValue
@@ -54,13 +97,27 @@ static napi_value Run(napi_env env, napi_callback_info info) {
       windowNumber:window.windowNumber context:nil characters:text charactersIgnoringModifiers:text
       isARepeat:NO keyCode:cancel ? 53 : 36]];
   }
-  NSTextField* field = (NSTextField*)Find(window.contentView, @"radius.rename-tab.field");
+  // A row converted to a split retains its hidden ordinary title field.
+  NSTextField* field = (NSTextField*)Find(window.contentView, @"radius.rename-tab.field", true);
   const bool editing = field && !field.hidden && field.currentEditor == window.firstResponder;
+  // Follow the field editor's own label through commit. Converting a normal
+  // row to a split can briefly retain an outgoing row with the same tab ID;
+  // looking that ID up again would capture its retired title instead.
+  if (editing) editedTitle = field.superview;
+  NSView* title = editedTitle.window == window ? editedTitle : nil;
+  NSString* titleImage = @"";
+  if (title && !NSIsEmptyRect(title.bounds)) {
+    NSBitmapImageRep* bitmap = [title bitmapImageRepForCachingDisplayInRect:title.bounds];
+    [title cacheDisplayInRect:title.bounds toBitmapImageRep:bitmap];
+    titleImage = [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+      base64EncodedStringWithOptions:0] ?: @"";
+  }
   NSDictionary* state = @{
     @"editing": @(editing), @"sheetCount": @(window.sheets.count),
     @"rowUnchanged": @(NSEqualRects(before, row.frame)),
     @"value": editing ? field.currentEditor.string : (field.stringValue ?: @""),
     @"hidden": @(!window.visible),
+    @"titleImage": titleImage,
   };
   NSData* json = [NSJSONSerialization dataWithJSONObject:state options:0 error:nil];
   napi_value result;

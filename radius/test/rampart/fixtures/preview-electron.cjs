@@ -117,7 +117,9 @@ async function run() {
   }
   const redPixels = image => {
     const bytes = image.toBitmap(); let count = 0
-    for (let index = 0; index < bytes.length; index += 4) if (bytes[index + 2] > 130 && bytes[index + 1] < 80 && bytes[index] < 120) count++
+    // The private probe is #d00038: blue exceeds green, including antialiasing
+    // against white. Amber scan-state underlines are not private glyph pixels.
+    for (let index = 0; index < bytes.length; index += 4) if (bytes[index + 2] > 130 && bytes[index + 1] < 80 && bytes[index] < 120 && bytes[index] > bytes[index + 1]) count++
     return count
   }
   const baseline = await layout()
@@ -432,7 +434,10 @@ async function run() {
     assert.equal(await evaluate(contents, 'document.querySelector("#ordinary").value'), 'untouched')
     assert.equal(await evaluate(contents, 'document.querySelector("#retained").getAttribute("inert")'), '', 'another field remains concealed')
     await delay(5100)
-    assert.equal(await evaluate(contents, 'document.querySelector("#ordinary").inert'), true, 'Reduced Motion re-covers the field after the reading interval')
+    // Re-cover runs on the renderer's animation frame, independently of this
+    // main-process timer. Loaded CI runners can deliver that frame after 5.1s.
+    // Keep the reading interval, then bound the wait for the actual transition.
+    await until(async () => await evaluate(contents, 'document.querySelector("#ordinary").inert'), 'Reduced Motion re-covers the field after the reading interval')
     assert.equal(await evaluate(contents, 'getComputedStyle(document.querySelector("#ordinary")).webkitTextFillColor'), 'rgba(0, 0, 0, 0)')
     assert.equal(await evaluate(contents, 'document.querySelector("[data-radius-rampart]").shadowRoot.querySelector("canvas").dataset.returning'), '0', 'Reduced Motion has no animated return')
     await contents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })

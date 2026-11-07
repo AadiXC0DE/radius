@@ -39,6 +39,7 @@ import {
   BROWSER_RUN_WAIT_TIMEOUT_MS,
 } from './constants.ts'
 import { createAutofillFacades } from './facades/autofill.ts'
+import { createDialogsFacade } from './facades/dialogs.ts'
 import { createBrowserMetaFacade, type AgentTabsBridge } from './facades/browser.ts'
 import { createCaptchaFacade } from './facades/captcha.ts'
 import { createBrowserRunClipboardFacade } from './facades/clipboard.ts'
@@ -363,6 +364,7 @@ function createBrowserRuntimeApi(
     cua,
     dom_cua,
     autofill: autofillFacades.autofill,
+    dialogs: createDialogsFacade(wc),
     passwords: autofillFacades.passwords,
     clipboard: clipboardFacade,
     ...(verify ? { expect: verify.expect, checkpoint: verify.checkpoint, constraints: verify.constraints } : {}),

@@ -310,7 +310,7 @@ public struct RadiusNativeTabMetrics: Equatable, Sendable {
     emptyPinnedSectionHeight: 1,
     projectsHeaderHeight: 30,
     projectsHeaderEmptyMargin: 4,
-    projectsEmptyRowHeight: 34,
+    projectsEmptyRowHeight: 88,
     projectsBoundaryHeight: 8,
     tabsHeaderHeight: 30,
     sectionHeaderHeight: 34,

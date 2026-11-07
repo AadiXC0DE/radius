@@ -52,12 +52,31 @@ export function installAndConfigureNetworkCapture(
     g.__radiusNet = { entries: [], patterns: [], max: defaultPageCaptureMaxEntries, enabled: false }
     const net = g.__radiusNet
 
+    // Compile the patterns once per assignment of net.patterns instead of per
+    // captured request; null keeps the substring fallback for invalid sources.
+    let compiledFor: string[] | null = null
+    let compiled: Array<{ pattern: string; regex: RegExp | null }> = []
+    const compiledPatterns = () => {
+      if (compiledFor !== net.patterns) {
+        compiledFor = net.patterns
+        compiled = net.patterns.map((pattern) => {
+          try {
+            return { pattern, regex: new RegExp(pattern) }
+          } catch {
+            return { pattern, regex: null }
+          }
+        })
+      }
+      return compiled
+    }
+
     const matches = (url: string): boolean => {
       if (!net.enabled) return false
       if (!net.patterns.length) return true
-      return net.patterns.some((pattern) => {
+      return compiledPatterns().some(({ pattern, regex }) => {
+        if (!regex) return url.includes(pattern)
         try {
-          return new RegExp(pattern).test(url)
+          return regex.test(url)
         } catch {
           return url.includes(pattern)
         }

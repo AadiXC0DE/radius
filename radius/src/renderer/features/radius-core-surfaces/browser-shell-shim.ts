@@ -295,6 +295,7 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
 
   const pendingRequests = new Map<string, PendingRequest>()
   const subscriptions = new Map<string, ActiveSubscription>()
+  const pendingSubscriptions = new Map<string, () => void>()
   let hostReady = false
   let lastError: { message: string; code?: CoronaErrorCode } | null = null
   let readyIntervalId: number | null = null
@@ -323,7 +324,12 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
     if (hostReady) return
     hostReady = true
     clearReadyTimers()
+    if (lastError?.code === 'HOST_NOT_READY') lastError = null
     resolveReady()
+    // A restored document can outlive the initial readiness deadline. Keep
+    // subscriptions until their owner disposes them, then attach on readiness.
+    // Defer delivery so installation cannot reenter a subscriber's setup.
+    for (const post of pendingSubscriptions.values()) queueMicrotask(post)
     logCoronaDiffDebug('shim:host-ready', { pendingRequestCount: pendingRequests.size })
   }
 
@@ -472,7 +478,7 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
   }
 
   const request = (path: string, ...args: unknown[]) => new Promise<unknown>((resolve, reject) => {
-    void ready.then(
+    void (hostReady ? Promise.resolve() : ready).then(
       () => postRequest(path, args, resolve, reject),
       (error) => reject(error),
     )
@@ -482,31 +488,26 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
     const subscriptionId = createId('corona-subscription')
     let posted = false
     let disposed = false
-    void ready.then(
-      () => {
-        if (disposed) return
-        subscriptions.set(subscriptionId, {
-          subscriptionId,
-          path,
-          args,
-          createdAt: Date.now(),
-          callback,
-        })
-        const payload: RadiusCoreApiSubscriptionRequest = { subscriptionId, path, args }
-        bridge.postMessage(RADIUS_CORE_API_SUBSCRIBE_CHANNEL, payload)
-        posted = true
-      },
-      (error) => {
-        lastError = serializeError(error)
-        callback({
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-          errorCode: 'HOST_NOT_READY',
-        })
-      },
-    )
+    const post = () => {
+      if (disposed || posted) return
+      pendingSubscriptions.delete(subscriptionId)
+      subscriptions.set(subscriptionId, {
+        subscriptionId,
+        path,
+        args,
+        createdAt: Date.now(),
+        callback,
+      })
+      const payload: RadiusCoreApiSubscriptionRequest = { subscriptionId, path, args }
+      posted = true
+      bridge.postMessage(RADIUS_CORE_API_SUBSCRIBE_CHANNEL, payload)
+    }
+    // Readiness failures are transport diagnostics, never state payloads.
+    pendingSubscriptions.set(subscriptionId, post)
+    if (hostReady) queueMicrotask(post)
     return () => {
       disposed = true
+      pendingSubscriptions.delete(subscriptionId)
       subscriptions.delete(subscriptionId)
       if (!posted) return
       const unsubscribePayload: RadiusCoreApiUnsubscribeRequest = { subscriptionId }
@@ -515,7 +516,7 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
   }
 
   const client: CoronaBridgeClient = {
-    ready,
+    get ready() { return hostReady ? Promise.resolve() : ready },
     isReady: () => hostReady,
     getDiagnostics,
     request,
@@ -929,7 +930,11 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
   root.chrome = root.chrome ?? {}
   const coronaApi = {
     ...(toRecord(root.chrome.corona)),
-    ready,
+    get ready() {
+      if (!client.isReady()) return ready
+      runtime.context = { ...runtime.context, hostReady: true }
+      return Promise.resolve(runtime.context)
+    },
     runtime,
     capabilities,
     permissions,

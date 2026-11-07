@@ -33,6 +33,7 @@ export default {
     include: [
     'radius/test/chat-surface/model-favorites.test.tsx',
     'radius/test/chat-surface/composer-keybindings.test.tsx',
+    'radius/test/chat-surface/composer-keybindings-recovery.test.tsx',
     'radius/test/chat-surface/composer-settings-bridge.test.tsx',
     'packages/chat-ui/src/composer/__tests__/TipTapEditor*.test.tsx',
     'radius/test/terminal/terminal-tabs-header.test.tsx',

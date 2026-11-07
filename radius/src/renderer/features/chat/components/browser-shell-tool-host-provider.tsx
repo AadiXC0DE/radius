@@ -51,6 +51,9 @@ const BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS: ToolHostContextValue['inspector'] 
 const brandForProvider: NonNullable<ToolHostContextValue['brandForProvider']> = (provider) =>
   runtimeCatalogForProvider(provider as BrowserShellRuntimeProvider | undefined)?.brand
 const EMPTY_BROWSER_ACTIVITY_TABS: readonly BrowserActivityFaviconTab[] = []
+// An http(s) href is never a local file reference or a file-viewer page, so
+// markdown link hooks skip those parsers for the bulk of chat links.
+const WEB_HREF_PATTERN = /^https?:/iu
 
 function WebBrowserActivityFavicon({
   target,
@@ -231,6 +234,7 @@ export function BrowserShellToolHostProvider({
   }, [onOpenLink, openInEditor, workspacePath])
 
   const normalizeMarkdownHref = React.useCallback((href: string) => {
+    if (WEB_HREF_PATTERN.test(href)) return href
     const localFileReference = resolveChatFileReference(href, { workspacePath })
     if (!localFileReference) return href
     return buildRadiusCoreFileViewerPageUrl({
@@ -248,9 +252,10 @@ export function BrowserShellToolHostProvider({
     normalizedHref,
   ) => {
     const fileReference =
-      resolveChatFileReference(href, { workspacePath }) ??
-      parseFileViewerPageUrl(href) ??
-      parseFileViewerPageUrl(normalizedHref)
+      (WEB_HREF_PATTERN.test(href)
+        ? null
+        : resolveChatFileReference(href, { workspacePath }) ?? parseFileViewerPageUrl(href)) ??
+      (normalizedHref === href ? null : parseFileViewerPageUrl(normalizedHref))
     if (!fileReference) return null
     return {
       filePath: fileReference.filePath,

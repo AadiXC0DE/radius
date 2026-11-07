@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>Radius popup regression</title>
+<style>body{font:16px system-ui;padding:32px}button,select,input{padding:12px;margin:8px}#choices[hidden]{display:none}</style>
+<h1>Popup regression</h1>
+<button id="menu" aria-expanded="false">Choose domain</button>
+<div id="choices" role="listbox" aria-label="Domains" hidden><button id="option" role="option">radiusbrowser.com</button></div>
+<output id="value">none</output>
+<label>Native domain<select id="native"><option>tryinspector.com</option><option>radiusbrowser.com</option></select></label>
+<button id="alert">Alert</button><button id="confirm">Confirm</button><button id="prompt">Prompt</button><button id="arm">Arm leave warning</button>
+<a id="leave" href="/?left=1">Leave page</a>
+<output id="response">unanswered</output><pre id="state"></pre>
+<script>
+let frames=0, timers=0, clicks=0, commits=0, armed=false;
+const publish=()=>document.querySelector('#state').textContent=JSON.stringify({frames,timers,clicks,commits,hidden:document.hidden,focused:document.hasFocus()});
+const tick=()=>{frames++;publish();requestAnimationFrame(tick)};requestAnimationFrame(tick);
+setInterval(()=>{timers++;publish()},100);
+const afterFrames=(count,done)=>requestAnimationFrame(()=>count>1?afterFrames(count-1,done):done());
+document.querySelector('#menu').onclick=()=>{clicks++;afterFrames(4,()=>{document.querySelector('#choices').hidden=false;document.querySelector('#menu').setAttribute('aria-expanded','true')})};
+document.querySelector('#option').onclick=()=>afterFrames(4,()=>{commits++;document.querySelector('#value').textContent='radiusbrowser.com';document.querySelector('#choices').hidden=true;document.querySelector('#menu').setAttribute('aria-expanded','false')});
+for(const kind of ['alert','confirm','prompt'])document.getElementById(kind).onclick=()=>setTimeout(()=>{const result=window[kind]('Popup regression: '+kind,'default');document.querySelector('#response').textContent=String(result)},0);
+document.querySelector('#arm').onclick=()=>{armed=true};
+window.onbeforeunload=event=>{if(armed){event.preventDefault();event.returnValue=''}};
+</script>

@@ -220,12 +220,12 @@ class RadiusNativeSidebarActionButton: NSButton, RadiusNativeSidebarPointerTarge
   }
 }
 
-/// An actual button with the same measured icon/title boxes as a normal tab.
-/// At 34pt high: 18pt icon and line + 8pt above/below; x = 8 + 18 + 8 = 34.
-/// The labels are decorative so the full row remains one pointer/VoiceOver target.
+/// A dotted project placeholder with the shared folder artwork and a centered label.
+/// The contents are decorative so the full area remains one pointer/VoiceOver target.
 final class RadiusNativeAddProjectButton: RadiusNativeSidebarActionButton {
   let projectIcon = NSImageView()
   let projectTitle = RadiusNativeTabLabel()
+  private let dottedBorder = CAShapeLayer()
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -233,7 +233,12 @@ final class RadiusNativeAddProjectButton: RadiusNativeSidebarActionButton {
     setButtonType(.momentaryChange)
     focusRingType = .none // The inset focus border preserves the row's measured outer bounds.
     layer?.cornerRadius = CGFloat(RadiusNativeTabMetrics.radiusDefaults.rowCornerRadius)
-    projectIcon.image = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: nil)
+    dottedBorder.fillColor = nil
+    dottedBorder.lineWidth = 1.5
+    dottedBorder.lineCap = .round
+    dottedBorder.lineDashPattern = [0, 5]
+    layer?.addSublayer(dottedBorder)
+    projectIcon.image = RadiusNativeProjectFolderIcon.image(expanded: false)
     projectIcon.imageScaling = .scaleProportionallyDown
     projectIcon.setAccessibilityElement(false)
     projectTitle.stringValue = "Add a project"
@@ -256,15 +261,31 @@ final class RadiusNativeAddProjectButton: RadiusNativeSidebarActionButton {
   override var acceptsFirstResponder: Bool { isEnabled }
   override var contentTintColor: NSColor? {
     didSet {
-      projectIcon.contentTintColor = contentTintColor
+      projectIcon.alphaValue = isEnabled ? 1 : 0.45
       projectTitle.textColor = contentTintColor ?? .secondaryLabelColor
+      CATransaction.begin(); CATransaction.setDisableActions(true)
+      dottedBorder.strokeColor = (contentTintColor ?? .secondaryLabelColor)
+        .withAlphaComponent(isEnabled ? 0.45 : 0.20).cgColor
+      CATransaction.commit()
     }
   }
   override func layout() {
     super.layout()
-    let geometry = RadiusTabChromeLayoutEngine.layout(bounds: bounds, variant: .normal)
-    projectIcon.frame = geometry.iconFrame
-    projectTitle.frame = geometry.titleFrame
+    let iconSize: CGFloat = 28
+    let gap: CGFloat = 8
+    let contentTop = floor((bounds.height - iconSize - gap - projectTitle.lineHeight) / 2)
+    projectIcon.frame = CGRect(x: floor(bounds.midX - iconSize / 2), y: contentTop,
+      width: iconSize, height: iconSize)
+    let titleWidth = min(max(0, bounds.width - 24),
+      ceil((projectTitle.stringValue as NSString).size(withAttributes: [.font: projectTitle.font]).width))
+    projectTitle.frame = CGRect(x: floor(bounds.midX - titleWidth / 2),
+      y: projectIcon.frame.maxY + gap, width: titleWidth, height: projectTitle.lineHeight)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    dottedBorder.frame = bounds
+    let radius = max(0, (layer?.cornerRadius ?? 8) - dottedBorder.lineWidth / 2)
+    dottedBorder.path = CGPath(roundedRect: bounds.insetBy(dx: 1, dy: 1),
+      cornerWidth: radius, cornerHeight: radius, transform: nil)
+    CATransaction.commit()
   }
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard !isHidden, super.hitTest(point) != nil else { return nil }

@@ -5,20 +5,24 @@
 // Radius supplies its own provider catalog, selections, and default persistence.
 import * as React from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Combobox } from '@base-ui/react/combobox';
 import { Menu } from '@base-ui/react/menu';
-import { Toolbar } from '@base-ui/react/toolbar';
-import { Brain, Check, Search, Star } from 'lucide-react';
+import { Brain } from 'lucide-react';
 import { resolveModelPicker } from '@inspector/chat-core/model-picker';
 import { defaultComposerKeybindings } from '@inspector/chat-core/composer-keybindings';
 import { ComposerControl, ControlChevron, PickerMenu, PickerPopover } from './primitives';
 import { setLocalModelFavorite, useLocalModelFavorites } from './local-model-favorites';
-function entryKey(group, option) {
-    return JSON.stringify([group.id, option.id, option.credentialSource]);
-}
-function selectionFor(entry) {
-    return { model: entry.option.id, provider: entry.option.provider ?? entry.group.id,
-        groupId: entry.group.id, credentialSource: entry.option.credentialSource };
+import { modelPickerEntryKey as entryKey, modelPickerSelectionFor as selectionFor } from './model-picker-entry';
+// The popover body (Combobox, Toolbar, searchable list) only matters once a
+// picker opens. Keep it out of the chat page's critical chunk; the trigger
+// buttons below stay synchronous so the composer's geometry never waits.
+const loadModelPickerPopoverContent = () => import('./ModelPickerPopoverContent');
+const ModelPickerPopoverContent = React.lazy(loadModelPickerPopoverContent);
+let modelPickerPopoverContentWarmed = false;
+function warmModelPickerPopoverContent() {
+    if (modelPickerPopoverContentWarmed)
+        return;
+    modelPickerPopoverContentWarmed = true;
+    void loadModelPickerPopoverContent().catch(() => { modelPickerPopoverContentWarmed = false; });
 }
 function modelLabel(label) { return label.replace(/^GPT[-\s]*/i, ''); }
 export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindings: suppliedKeybindings, favorites: hostFavorites, disabled, enableShortcut = true, openDirection = 'up', onActivate, onChange, onDefaultModelChange, onOpenSettings, settingsLabel = 'Harnesses', onModelSelected, onToggleSpeed }) {
@@ -78,6 +82,7 @@ export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindin
     function openModel() {
         if (disabled)
             return;
+        warmModelPickerPopoverContent();
         onActivate?.();
         setProvider(selected?.group.id ?? groups[0]?.id ?? null);
         setQuery('');
@@ -146,6 +151,19 @@ export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindin
         document.addEventListener('keydown', handler, true);
         return () => document.removeEventListener('keydown', handler, true);
     }, []);
+    React.useEffect(() => {
+        // Fetch the popover body once the page is idle, behind first paint and the
+        // transcript, so opening the picker never waits on a chunk request.
+        if (typeof window === 'undefined')
+            return;
+        const idle = window.requestIdleCallback?.bind(window);
+        if (idle) {
+            const id = idle(() => warmModelPickerPopoverContent(), { timeout: 4000 });
+            return () => window.cancelIdleCallback?.(id);
+        }
+        const timer = window.setTimeout(warmModelPickerPopoverContent, 2000);
+        return () => window.clearTimeout(timer);
+    }, []);
     function selectModel(key) {
         const entry = entries.find(item => item.key === key);
         if (!entry || disabled || entry.group.disabled || entry.group.connected === false || entry.option.disabled)
@@ -179,75 +197,15 @@ export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindin
     };
     return <>
     <Popover.Root open={!disabled && open === 'model'} onOpenChange={next => next ? openModel() : setOpen(current => current === 'model' ? null : current)}>
-      <Popover.Trigger ref={modelTriggerRef} render={<ComposerControl className="t3-model-trigger"/>} disabled={disabled} aria-label="Select model" title={['Select model', keybindings.label('model-picker')].filter(Boolean).join(' · ')} onFocus={onActivate}>
+      <Popover.Trigger ref={modelTriggerRef} render={<ComposerControl className="t3-model-trigger"/>} disabled={disabled} aria-label="Select model" title={['Select model', keybindings.label('model-picker')].filter(Boolean).join(' · ')} onPointerEnter={warmModelPickerPopoverContent} onFocus={() => { warmModelPickerPopoverContent(); onActivate?.(); }}>
         {selected?.group.icon ? <span className="t3-control-icon">{selected.group.icon}</span> : null}
         <span className="t3-control-label">{modelLabel(selected?.option.label ?? value)}</span>
         <ControlChevron />
       </Popover.Trigger>
       <PickerPopover ref={modelPopupRef} side={side} initialFocus={needsConnection ? connectRef : searchRef} finalFocus={restoreComposerFocus} data-t3-floating="" aria-label="Select model" id="model-selector-dropdown">
-        <div className="t3-model-picker" data-model-picker-content="">
-          <Toolbar.Root className="t3-model-sidebar" aria-label="Providers" orientation="vertical" onKeyDown={event => { if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        (needsConnection ? connectRef.current : searchRef.current)?.focus();
-    } }}>
-            <Toolbar.Button className="t3-provider-button" aria-label="Favorites" title="Favorites" aria-pressed={selectedProvider === 'favorites'} onClick={() => { setProvider('favorites'); setQuery(''); }}><Star aria-hidden="true"/></Toolbar.Button>
-            <div className="t3-picker-divider"/>
-            {groups.map(group => <Toolbar.Button key={group.id} className="t3-provider-button" aria-label={group.label} title={group.label} aria-pressed={selectedProvider === group.id} onClick={() => { setProvider(group.id); setQuery(''); }}>
-              {group.icon ?? <span>{group.label.slice(0, 1)}</span>}
-            </Toolbar.Button>)}
-          </Toolbar.Root>
-          {needsConnection ? <div className="t3-model-main">
-            <div className="t3-provider-connect">
-              <span className="t3-provider-connect-icon" aria-hidden="true">{browsedGroup.icon}</span>
-              <span>Connect {browsedGroup.label} to choose a model.</span>
-              <button ref={connectRef} type="button" disabled={!onOpenSettings} onClick={() => { setOpen(null); onOpenSettings?.(); }}>Connect {browsedGroup.label}</button>
-            </div>
-            <div className="t3-keyboard-help">Providers: {[keybindings.label('provider-previous'), keybindings.label('provider-next')].filter(Boolean).join(' / ') || 'Tab to sidebar'} · Esc Close</div>
-          </div> : <Combobox.Root inline open autoHighlight items={entries.map(entry => entry.key)} filteredItems={visibleKeys} filter={null} value={selected?.key ?? null} onValueChange={selectModel} onItemHighlighted={key => { highlightedModelKeyRef.current = key ?? null; }}>
-            <div className="t3-model-main">
-              <div className="t3-model-search"><Search aria-hidden="true"/>
-                <Combobox.Input ref={searchRef} aria-label="Search models" placeholder="Search models..." value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => {
-                if (event.nativeEvent.isComposing)
-                    return;
-                if (event.key === 'Escape') {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setOpen(null);
-                }
-                if (event.key === 'Enter' && highlightedModelKeyRef.current) {
-                    event.preventBaseUIHandler?.();
-                    event.preventDefault();
-                    event.stopPropagation();
-                    selectModel(highlightedModelKeyRef.current);
-                }
-            }}/>
-              </div>
-              <Combobox.List className="t3-model-list" aria-label="Models">
-                {visibleEntries.map((entry, index) => <Combobox.Item key={entry.key} value={entry.key} index={index} disabled={entry.group.disabled || entry.option.disabled} className="t3-model-row">
-                  <span className="t3-model-row-text"><span>{entry.option.label}</span>
-                    {(query || selectedProvider === 'favorites') && <small>{entry.group.label}</small>}
-                    {(entry.group.disabled || entry.option.disabled) && <small className="t3-model-description">{entry.option.description ?? `Unavailable. Check ${entry.group.label} in ${settingsLabel}.`}</small>}
-                  </span>
-                  <button type="button" className="t3-favorite-button" aria-label={`${isFavorite(entry) ? 'Remove' : 'Add'} ${entry.option.label} ${isFavorite(entry) ? 'from' : 'to'} favorites`} onClick={event => { event.stopPropagation(); void toggleFavorite(entry); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ')
-                event.stopPropagation(); }} disabled={entry.group.disabled || entry.option.disabled || (hostFavorites && !hostFavorites.ready)}>
-                    <Star aria-hidden="true" fill={isFavorite(entry) ? 'currentColor' : 'none'}/>
-                  </button>
-                  {jumpEntries.includes(entry) && keybindings.label(`model-select-${jumpEntries.indexOf(entry) + 1}`) && <kbd className="t3-jump-key">{keybindings.label(`model-select-${jumpEntries.indexOf(entry) + 1}`)}</kbd>}
-                  <Check aria-hidden="true" className="t3-model-check" style={{ visibility: selected?.key === entry.key ? undefined : 'hidden' }}/>
-                </Combobox.Item>)}
-                {visibleEntries.length === 0 && <div className="t3-model-empty">{selectedProvider === 'favorites' && !query ? 'Star models to add favorites.' : 'No models found.'}</div>}
-              </Combobox.List>
-              <div className="t3-keyboard-help">↑↓ Navigate · Enter Select · Esc Close<br />Providers: {[keybindings.label('provider-previous'), keybindings.label('provider-next')].filter(Boolean).join(' / ') || 'Tab to sidebar'}</div>
-              {favoriteError && <div role="alert" className="t3-model-empty">{favoriteError}</div>}
-              {(onOpenSettings || onDefaultModelChange) && <div className="t3-model-footer">
-                {onDefaultModelChange && selected && <button type="button" disabled={selected.isDefault || selected.group.disabled || selected.option.disabled} onClick={() => onDefaultModelChange(selected.option.id, selectionFor(selected))}>
-                  {selected.isDefault ? 'Default model' : 'Set as default model'}
-                </button>}
-                {onOpenSettings && <button type="button" onClick={() => { setOpen(null); onOpenSettings(); }}>{settingsLabel}</button>}
-              </div>}
-            </div>
-          </Combobox.Root>}
-        </div>
+        <React.Suspense fallback={<div className="t3-model-picker" data-model-picker-content="" data-model-picker-loading="" aria-busy="true"/>}>
+          <ModelPickerPopoverContent groups={groups} entries={entries} visibleEntries={visibleEntries} visibleKeys={visibleKeys} jumpEntries={jumpEntries} selected={selected} selectedProvider={selectedProvider} browsedGroup={browsedGroup} needsConnection={needsConnection} query={query} setQuery={setQuery} setProvider={setProvider} closePicker={() => setOpen(null)} selectModel={selectModel} toggleFavorite={toggleFavorite} isFavorite={isFavorite} hostFavorites={hostFavorites} favoriteError={favoriteError} keybindings={keybindings} settingsLabel={settingsLabel} onOpenSettings={onOpenSettings} onDefaultModelChange={onDefaultModelChange ? entry => onDefaultModelChange(entry.option.id, selectionFor(entry)) : undefined} searchRef={searchRef} connectRef={connectRef} highlightedModelKeyRef={highlightedModelKeyRef}/>
+        </React.Suspense>
       </PickerPopover>
     </Popover.Root>
     {showEffort && <Menu.Root open={!disabled && open === 'effort'} onOpenChange={next => setOpen(current => next ? 'effort' : current === 'effort' ? null : current)}>

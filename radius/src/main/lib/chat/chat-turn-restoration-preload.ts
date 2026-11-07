@@ -21,7 +21,7 @@ async function rebuildLegacyLayouts(db: AgentChatDatabase, conversationId: strin
     candidates AS (SELECT t.* FROM recent t LEFT JOIN turn_viewport_projections p ON p.turn_id = t.id
       WHERE p.turn_id IS NULL OR p.schema_version != ?)
     SELECT t.id, t.active_turn_index, COUNT(e.seq) AS event_count, COALESCE(MAX(e.seq), 0) AS last_seq,
-      COALESCE(SUM(length(CAST(e.payload_json AS BLOB))), 0) AS payload_bytes
+      COALESCE(SUM(octet_length(e.payload_json)), 0) AS payload_bytes
     FROM candidates t LEFT JOIN events e ON e.turn_id = t.id
     GROUP BY t.id ORDER BY t.active_turn_index DESC
   `).all(conversationId, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION) as Array<{

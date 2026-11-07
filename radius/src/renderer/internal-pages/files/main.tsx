@@ -6,7 +6,6 @@ import { parseFileViewerPageUrl } from '@shared/internal-pages/urls'
 import {
   applyInternalPagePrivateState,
   applyInternalPageAppearance,
-  registerInternalPageThemeBootstrap,
 } from '@renderer/lib/internal-pages/theme'
 import { installRadiusCoreSurfaceBrowserShellShim } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
 import { FileViewerPanel } from '@renderer/features/file-viewer/components/file-viewer-panel'
@@ -14,7 +13,6 @@ import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoun
 import '@renderer/shared/styles/browser-shell.css'
 
 initSentryRenderer()
-registerInternalPageThemeBootstrap()
 installRadiusCoreSurfaceBrowserShellShim()
 
 function useInternalPageAppearanceBridge() {

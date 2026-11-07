@@ -13,9 +13,6 @@ import {
   NativeBrowserShellViewportGeometryController,
 } from '../../src/shared/native-shell/viewport-geometry-controller.ts'
 import {
-  resolveNativeSinglePaneLayoutInput,
-} from '../../src/renderer/features/native-shell/native-single-pane-layout-store.ts'
-import {
   nativeBrowserShellClearableTabIds,
   selectNativeBrowserShellState,
   type NativeBrowserShellSnapshotInput,
@@ -1933,28 +1930,6 @@ test('native navigation chrome routes active-tab commands through renderer servi
     acceptedLayoutRevision: null,
     message: 'The requested tab does not own the native omnibox.',
   })
-  const chatState = {
-    ...navigableState,
-    singlePaneLayout: {
-      ...navigableState.singlePaneLayout,
-      enabled: true,
-      targetWebContentsId: 2,
-    },
-  }
-  const focusedChatToolbar = navigableState.splitPaneToolbars[0]
-    ? {
-        ...navigableState.splitPaneToolbars[0],
-      }
-    : null
-  const focusedChatState = {
-    ...navigableState,
-    singlePaneLayout: {
-      ...navigableState.singlePaneLayout,
-      enabled: false,
-      targetWebContentsId: null,
-    },
-    splitPaneToolbars: focusedChatToolbar ? [focusedChatToolbar] : [],
-  }
   const bookmarkState = {
     ...navigableState,
     singlePaneLayout: {
@@ -3363,7 +3338,9 @@ test('native AppKit shell is backed by the Swift motion and layout library', () 
   assert.match(mainBridge, /updateTearOutTarget:/)
   assert.match(splitMenu, /final class RadiusNativeSplitMenuSession/)
   assert.match(splitMenu, /static let visibleTabLimit = 12/)
-  assert.match(splitMenu, /setAccessibilityRole\(\.menuItem\)/)
+  assert.match(splitMenu, /RadiusNativeSplitMenuSession: NSObject, NSMenuDelegate/)
+  assert.match(splitMenu, /private func makeTabItem\(_ entry: RadiusNativeSplitMenuEntry\) -> NSMenuItem/)
+  assert.match(splitMenu, /menu\.popUp\(positioning: nil, at: point, in: sourceView\)/)
   assert.match(splitMenuCoordinator, /legacyBridge\.showTabSearchPopover/)
   assert.doesNotMatch(splitMenuCoordinator, /getNativeBrowserShellIdForWebContents/)
   assert.doesNotMatch(splitMenuCoordinator, /RADIUS_SWIFT_SPLIT_MENU/)

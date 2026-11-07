@@ -8,6 +8,7 @@ import { runSettleLoop } from './settle-loop.ts'
 
 
 import { CdpTransport } from './cdp-transport.ts'
+import { readOrNativeDialog } from '../../dialogs/javascript-dialog-registry.ts'
 import {
   boxFromModel,
   numberFrom,
@@ -227,12 +228,13 @@ export class BrowserPageSession {
     axMaxChars = 16_000,
     options: { preserveAxBaseline?: boolean } = {},
   ): Promise<Record<string, unknown>> {
-    return valueRecord(await this.helper.callHelper('observe', [maxTextChars, axMaxChars, options]))
+    return this.observeIncludingNative(() => this.helper.callHelper('observe', [maxTextChars, axMaxChars, options]))
   }
 
   /** Accessibility-tree snapshot with `[ref=eN]` handles; `root` scopes to one ref. */
   async axSnapshot(options: { maxChars?: number; root?: string; mode?: 'full' | 'diff' | 'auto'; budgetMs?: number } = {}): Promise<BrowserPageAxSnapshot> {
-    const record = valueRecord(await this.helper.callHelper('axSnapshot', [options]))
+    const record = valueRecord(await readOrNativeDialog(this.wc.id,
+      () => this.helper.callHelper('axSnapshot', [options]), (native) => native.ax))
     return {
       text: typeof record.text === 'string' ? record.text : '',
       truncated: record.truncated === true,
@@ -250,12 +252,17 @@ export class BrowserPageSession {
 
   /** Lean page snapshot (top controls, focus, dialogs) for post-action deltas. */
   async compactObserve(): Promise<Record<string, unknown>> {
-    return valueRecord(await this.helper.callHelper('compactObserve', []))
+    return this.observeIncludingNative(() => this.helper.callHelper('compactObserve', []))
   }
 
   /** Page-observed state: URL params, applied filters, result count (see helper pageFacts). */
   async pageFacts(): Promise<Record<string, unknown>> {
-    return valueRecord(await this.helper.callHelper('pageFacts', []))
+    return this.observeIncludingNative(() => this.helper.callHelper('pageFacts', []))
+  }
+
+  private async observeIncludingNative(read: () => Promise<unknown>): Promise<Record<string, unknown>> {
+    return valueRecord(await readOrNativeDialog(this.wc.id, read,
+      (native) => ({ ...native, url: this.wc.getURL(), title: this.wc.getTitle() })))
   }
 
   /** Visible links matching text/href substrings, with locators. */

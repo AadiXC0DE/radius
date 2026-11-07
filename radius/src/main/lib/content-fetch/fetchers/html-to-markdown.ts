@@ -15,9 +15,24 @@ function decodeEntities(value: string): string {
     .replace(/&#(\d+);/g, (_match, code: string) => String.fromCharCode(Number(code)))
 }
 
-function stripAttributes(html: string, tagName: string): string {
-  return html.replace(new RegExp(`<${tagName}\\b[^>]*>`, 'gi'), `<${tagName}>`)
-}
+// Built once; every use below is a global `.replace`, which resets lastIndex.
+const HEADING_PATTERNS = [1, 2, 3, 4, 5, 6].map((level) => ({
+  level,
+  pattern: new RegExp(`<h${level}\\b[^>]*>([\\s\\S]*?)<\\/h${level}>`, 'gi'),
+}))
+const OL_SENTINEL = '\u0000OLNL\u0000'
+const OL_SENTINEL_PATTERN = new RegExp(`${OL_SENTINEL}(\\d+)${OL_SENTINEL}`, 'g')
+const EMPHASIS_TAGS = [
+  { tagName: 'strong', marker: '**' },
+  { tagName: 'b', marker: '**' },
+  { tagName: 'em', marker: '*' },
+  { tagName: 'i', marker: '*' },
+].map(({ tagName, marker }) => ({
+  tagName,
+  openTagPattern: new RegExp(`<${tagName}\\b[^>]*>`, 'gi'),
+  elementPattern: new RegExp(`<${tagName}>([\\s\\S]*?)<\\/${tagName}>`, 'gi'),
+  replacement: `${marker}$1${marker}`,
+}))
 
 function cleanText(value: string): string {
   return decodeEntities(value)
@@ -42,9 +57,9 @@ export function htmlToMarkdown(html: string, opts: { stripScripts?: boolean } = 
     .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_match, code: string) => `\n\n\`\`\`\n${decodeEntities(code.replace(/<[^>]+>/g, '')).trim()}\n\`\`\`\n\n`)
     .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_match, code: string) => `\`${decodeEntities(code.replace(/<[^>]+>/g, '')).trim()}\``)
 
-  for (let level = 1; level <= 6; level += 1) {
+  for (const { level, pattern } of HEADING_PATTERNS) {
     markdown = markdown.replace(
-      new RegExp(`<h${level}\\b[^>]*>([\\s\\S]*?)<\\/h${level}>`, 'gi'),
+      pattern,
       (_match, text: string) => `\n\n${'#'.repeat(level)} ${text.replace(/<[^>]+>/g, '').trim()}\n\n`,
     )
   }
@@ -64,7 +79,6 @@ export function htmlToMarkdown(html: string, opts: { stripScripts?: boolean } = 
   // converts the rest into bullets. We process innermost <ol> first via a
   // negative-lookahead match, and protect <li> nested inside a <ul> from
   // being numbered by stashing the <ul> behind a sentinel.
-  const OL_SENTINEL = '\u0000OLNL\u0000'
   let olGuard = 0
   let prevMarkdown: string
   do {
@@ -83,7 +97,7 @@ export function htmlToMarkdown(html: string, opts: { stripScripts?: boolean } = 
           return `\n${n}. `
         })
         const restored = numbered.replace(
-          new RegExp(`${OL_SENTINEL}(\\d+)${OL_SENTINEL}`, 'g'),
+          OL_SENTINEL_PATTERN,
           (_m, idx: string) => stash[Number(idx)] ?? '',
         )
         return `\n${restored}\n`
@@ -97,13 +111,10 @@ export function htmlToMarkdown(html: string, opts: { stripScripts?: boolean } = 
     .replace(/<\/li>/gi, '')
     .replace(/<\/?(ul|ol)\b[^>]*>/gi, '\n')
 
-  for (const tagName of ['strong', 'b']) {
-    markdown = stripAttributes(markdown, tagName)
-      .replace(new RegExp(`<${tagName}>([\\s\\S]*?)<\\/${tagName}>`, 'gi'), '**$1**')
-  }
-  for (const tagName of ['em', 'i']) {
-    markdown = stripAttributes(markdown, tagName)
-      .replace(new RegExp(`<${tagName}>([\\s\\S]*?)<\\/${tagName}>`, 'gi'), '*$1*')
+  for (const { tagName, openTagPattern, elementPattern, replacement } of EMPHASIS_TAGS) {
+    markdown = markdown
+      .replace(openTagPattern, `<${tagName}>`)
+      .replace(elementPattern, replacement)
   }
 
   markdown = markdown

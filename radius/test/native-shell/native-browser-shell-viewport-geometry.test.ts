@@ -182,6 +182,24 @@ test('pending geometry never exposes a newly selected or newly created pane at a
   assert.deepEqual(batches.at(-1), [8, 9])
 })
 
+test('switching groups retains the previous presentation until complete destination geometry arrives', () => {
+  const before = manyPanes([2, 3])
+  const after = manyPanes([8, 9], 8)
+  const tabs = [...before.state.tabs, ...after.state.tabs]
+  const batches: number[][] = []
+  const ready: unknown[] = []
+  const controller = new NativeBrowserShellViewportGeometryController({
+    setBrowserTabViewports: viewports => { batches.push(viewports.map(viewport => viewport.webContentsHandleId)); return true },
+  }, receipt => { ready.push(receipt) })
+  controller.receive(before.geometry, { ...before.state, tabs })
+  assert.equal(controller.reconcile({ ...after.state, tabs }), 'pending')
+  assert.deepEqual(batches, [[2, 3]], 'a switch must never submit an intermediate empty root')
+  assert.equal(ready.length, 1, 'the retained presentation cannot acknowledge new selection or focus')
+  assert.equal(controller.receive(after.geometry, { ...after.state, tabs }), 'applied')
+  assert.deepEqual(batches, [[2, 3], [8, 9]])
+  assert.equal(ready.length, 2)
+})
+
 test('visibility revocation and explicit release still apply while geometry is pending', () => {
   const before = manyPanes([2, 3, 4, 5])
   const batches: Array<readonly { webContentsHandleId: number; visible: boolean }[]> = []
@@ -381,4 +399,45 @@ test('find geometry follows single-pane and fullscreen native ownership', () => 
     ),
     null,
   )
+})
+
+
+test('presentation receipts are independent per pane and reject superseded layouts', async () => {
+  const pending: Array<{ id: number, resolve: (value: boolean) => void }> = []
+  const presented: Array<[number, number]> = []
+  const controller = new NativeBrowserShellViewportGeometryController({
+    setBrowserTabViewports: () => true,
+    waitForBrowserTabViewportPresentation: id => new Promise(resolve => pending.push({ id, resolve })),
+  }, undefined, (sequence, id) => presented.push([sequence, id]))
+  const first = manyPanes([2, 3])
+  controller.receive(first.geometry, first.state)
+  await Promise.resolve()
+  assert.equal(pending.length, 2)
+  pending.find(item => item.id === 2)!.resolve(true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(presented, [[first.geometry.sequence, 2]])
+  const second = manyPanes([4], 8)
+  controller.receive(second.geometry, second.state)
+  await Promise.resolve()
+  pending.find(item => item.id === 3)!.resolve(true)
+  pending.find(item => item.id === 4)!.resolve(true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(presented, [[first.geometry.sequence, 2], [second.geometry.sequence, 4]])
+})
+
+test('released and failed presentation requests never expose a pane', async () => {
+  const pending: Array<(value: boolean) => void> = []
+  const presented: number[] = []
+  const controller = new NativeBrowserShellViewportGeometryController({
+    setBrowserTabViewports: () => true,
+    waitForBrowserTabViewportPresentation: () => new Promise(resolve => pending.push(resolve)),
+  }, undefined, (_sequence, id) => presented.push(id))
+  const first = manyPanes([2, 3])
+  controller.receive(first.geometry, first.state)
+  await Promise.resolve()
+  pending[0](false)
+  controller.release()
+  pending[1](true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(presented, [])
 })

@@ -24,7 +24,11 @@ const snapshotFlow = install.body!.statements.filter(node => ts.isVariableStatem
   && node.declarationList.declarations.some(declaration => [
     'lastSnapshotSignatureByConversationId', 'sendChatSnapshot', 'handleReady',
     'runChatReadyForUrl', 'activeTabSnapshotRefreshTimer', 'scheduleActiveTabSnapshotRefresh',
+    'pageReadyForDocument', 'hostReadySnapshotFallbackTimer', 'clearHostReadySnapshotFallback',
+    'resetDocumentReadyState',
   ].includes(declaration.name.getText(bridge))))
+const readyConstants = bridge.statements.filter(node => ts.isVariableStatement(node)
+  && node.declarationList.declarations.some(declaration => ['HOST_READY_SNAPSHOT_FALLBACK_MS'].includes(declaration.name.getText(bridge))))
 const queueSubscription = install.body!.statements.find(node => ts.isExpressionStatement(node)
   && node.getText(bridge).startsWith('commandCleanups.push(browserShellQueuedMessagesStore.subscribe('))!
 const toImage = bridge.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'toSteerImage')!
@@ -40,9 +44,13 @@ const compiled = ts.transpileModule([
   'const handledClientMessageIds = new Set()',
   toImage.getText(bridge),
   ...handlers.map(node => node.getText(bridge)),
+  ...readyConstants.map(node => node.getText(bridge)),
   ...snapshotFlow.map(node => node.getText(bridge)),
   `if (enableSnapshots) { const commandCleanups = []; ${queueSubscription.getText(bridge)} }`,
   'exports.store = browserShellQueuedMessagesStore; exports.steer = handleQueueSteerCommand',
+  // Queue refreshes target a document whose page already confirmed `ready`;
+  // before that the bridge defers snapshots until the page can receive them.
+  'exports.markPageReady = () => { pageReadyForDocument = true }',
 ].join('\n'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
 function fixture(enableSnapshots = false) {
@@ -51,7 +59,7 @@ function fixture(enableSnapshots = false) {
   const results: { queued?: boolean; error?: string }[] = []
   const snapshots: ChatPageSnapshot[] = []
   let reply!: (response: BrowserShellChatTurnSteerResponse) => void
-  const exports = {} as { store: BrowserShellQueuedMessagesStore; steer: (command: unknown) => unknown }
+  const exports = {} as { store: BrowserShellQueuedMessagesStore; steer: (command: unknown) => unknown; markPageReady: () => void }
   const context = { identity: { scopeId: 'scope', sessionId: 'session', conversationId: 'chat' }, runtime: { provider: 'codex-bridge', model: 'test' }, openBrowserTabs: [] }
   const selected = { scopeId: 'scope', browserTabId: 1, conversation: { id: 'chat', label: 'Test', inputState: { inputValue: '' } } }
   const messages = [{ id: 'initial', role: 'user', parts: [{ type: 'text', text: 'Initial message' }] }]
@@ -87,9 +95,12 @@ function fixture(enableSnapshots = false) {
     } } },
     BrowserShellStreamingSessionService: {
       injectUserMessage: (...args: unknown[]) => injected.push(args), getMessages: () => messages,
+      // sendChatSnapshot consults the live session for streaming state (32de949d17).
+      isStreaming: () => true,
     },
     fanOutInternalPageMessage: (_wc: unknown, _channel: unknown, result: { queued?: boolean; error?: string }) => results.push(result),
   })
+  if (enableSnapshots) exports.markPageReady()
   const file = { id: 'movie', originalName: 'screen.mov', absolutePath: '/tmp/screen.mov', mimeType: 'video/quicktime' }
   const image = { id: 'image', originalName: 'screen.png', mimeType: 'image/png', dataUrl: 'data:image/png;base64,aW1hZ2U=' }
   const queued = exports.store.enqueue({

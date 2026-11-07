@@ -12,6 +12,7 @@ export const BROWSER_RUN_TAB_CAPABILITIES = {
   nativeInput: ['click', 'doubleClick', 'move', 'drag', 'type', 'keypress', 'scroll'],
   domInput: ['click', 'doubleClick', 'scroll', 'type', 'keypress'],
   autofill: ['state', 'trigger', 'accept', 'dismiss', 'passwords.fillBestMatch'],
+  dialogs: ['list', 'accept', 'dismiss'],
   clipboard: ['readText', 'writeText', 'read', 'write'],
   storage: ['indexedDB.listDatabases', 'indexedDB.describeDatabase', 'indexedDB.sampleStore'],
   navigation: ['goto', 'goBack', 'goForward', 'reload', 'url', 'getURL', 'frames'],

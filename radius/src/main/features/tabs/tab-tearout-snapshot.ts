@@ -1,3 +1,4 @@
+import { rampartPreviewPolicy } from '../rampart/preview-policy-state'
 // Deliberately resolve through the source window, never a process-global
 // webContents lookup or the active tab. A background/split tab may be dragged.
 type SnapshotImage = {
@@ -21,6 +22,8 @@ export async function captureTearOutContentSnapshot(
   owner: SnapshotOwner,
   identity: { tabId: number; webContentsId: number },
 ): Promise<string | undefined> {
+  const policy = rampartPreviewPolicy()
+  if (policy.enabled) return undefined
   if (!Number.isSafeInteger(identity.webContentsId) || identity.webContentsId <= 0) return undefined
   const resolve = (): SnapshotContents | undefined => {
     if (owner.isDestroyed()) return undefined
@@ -39,7 +42,7 @@ export async function captureTearOutContentSnapshot(
     const image = await contents.capturePage()
     // A close/adoption may race capture. Do not deliver pixels for a tab no
     // longer owned by this source window, even if the capture itself succeeded.
-    if (resolve() !== contents || image.isEmpty()) return undefined
+    if (rampartPreviewPolicy().generation !== policy.generation || resolve() !== contents || image.isEmpty()) return undefined
     return `data:image/png;base64,${image.toPNG().toString('base64')}`
   } catch {
     // Discarded, protected or closing pages can refuse capture. The native

@@ -17,7 +17,9 @@ export interface RendererSavedProjectGroupSyncBinding {
   ensureSavedTabGroup: (
     request: BrowserShellSavedTabGroupEnsureRequest,
   ) => Promise<BrowserShellSavedTabGroup | null>
-  getLiveNativeGroupIds: () => readonly number[]
+  /** null means a complete membership snapshot has not been accepted yet. */
+  getAcceptedNativeGroupIds: () => readonly number[] | null
+  subscribeAcceptedNativeGroups?: (listener: () => void) => () => void
   source: NativeBrowserShellTabsSource
   workspaceModel: Pick<TabWorkspaceModel, 'foldWorkspaceChange' | 'getLatest'>
 }
@@ -32,7 +34,9 @@ export class RendererSavedProjectGroupSyncService {
   private binding: RendererSavedProjectGroupSyncBinding | null = null
   private generation = 0
   private unsubscribeSource: (() => void) | null = null
+  private unsubscribeNativeGroups: (() => void) | null = null
   private readonly signatures = new Map<string, string>()
+  private readonly requests = new Map<string, object>()
 
   bind(owner: object, binding: RendererSavedProjectGroupSyncBinding): void {
     if (this.owner === owner && this.binding?.source === binding.source) {
@@ -49,6 +53,9 @@ export class RendererSavedProjectGroupSyncService {
     this.unsubscribeSource = binding.source.subscribe(() => {
       this.sync(owner, generation)
     })
+    this.unsubscribeNativeGroups = binding.subscribeAcceptedNativeGroups?.(() => {
+      this.sync(owner, generation)
+    }) ?? null
     this.sync(owner, generation)
   }
 
@@ -64,12 +71,22 @@ export class RendererSavedProjectGroupSyncService {
   private sync(owner: object, generation: number): void {
     const binding = this.currentBinding(owner, generation)
     if (!binding) return
-    const projectGroups = binding.source.getSnapshot().tabGroups.filter(isProjectFolderTabGroup)
-    const liveNativeGroupIds = new Set(binding.getLiveNativeGroupIds())
+    const projectGroups = binding.source.getSnapshot().tabGroups.filter(
+      (group): group is TabGroup & { projectId: string } => (
+        isProjectFolderTabGroup(group) && typeof group.projectId === 'string'
+      ),
+    )
     const liveProjectIds = new Set(projectGroups.map((group) => group.projectId))
     for (const projectId of this.signatures.keys()) {
-      if (!liveProjectIds.has(projectId)) this.signatures.delete(projectId)
+      if (!liveProjectIds.has(projectId)) {
+        this.signatures.delete(projectId)
+        this.requests.delete(projectId)
+      }
     }
+    if (projectGroups.length === 0) return
+    const acceptedNativeGroupIds = binding.getAcceptedNativeGroupIds()
+    if (acceptedNativeGroupIds === null) return
+    const liveNativeGroupIds = new Set(acceptedNativeGroupIds)
 
     const pinnedProjectGroups = projectGroups.filter((group) => group.pinned === true)
     for (const group of projectGroups) {
@@ -97,12 +114,22 @@ export class RendererSavedProjectGroupSyncService {
       const signature = JSON.stringify(request)
       if (this.signatures.get(group.projectId) === signature) continue
       this.signatures.set(group.projectId, signature)
+      const requestToken = {}
+      this.requests.set(group.projectId, requestToken)
       void binding.ensureSavedTabGroup(request)
         .then((savedGroup) => {
           const current = this.currentBinding(owner, generation)
-          if (!current || this.signatures.get(group.projectId) !== signature) return
+          if (!current || this.requests.get(group.projectId) !== requestToken) return
           if (!savedGroup) {
             this.signatures.delete(group.projectId)
+            return
+          }
+          if (current.getAcceptedNativeGroupIds() === null) {
+            // A compact mutation can invalidate membership while the save is
+            // in flight. Retry when the next complete snapshot arrives,
+            // before folding the saved ID would make native linking look done.
+            this.signatures.delete(group.projectId)
+            this.requests.delete(group.projectId)
             return
           }
 
@@ -129,8 +156,8 @@ export class RendererSavedProjectGroupSyncService {
           if (
             nativeGroupId === null
             || freshGroup.nativeGroupId !== nativeGroupId
-            || !current.getLiveNativeGroupIds().includes(nativeGroupId)
             || group.savedGroupId === savedGroup.id
+            || !current.getAcceptedNativeGroupIds()?.includes(nativeGroupId)
           ) return
 
           try {
@@ -152,7 +179,7 @@ export class RendererSavedProjectGroupSyncService {
         })
         .catch((error: unknown) => {
           if (!this.currentBinding(owner, generation)) return
-          if (this.signatures.get(group.projectId) === signature) {
+          if (this.requests.get(group.projectId) === requestToken) {
             this.signatures.delete(group.projectId)
           }
           console.warn('[browser-shell] failed to sync project saved tab group', error)
@@ -172,7 +199,10 @@ export class RendererSavedProjectGroupSyncService {
   private clear(): void {
     this.unsubscribeSource?.()
     this.unsubscribeSource = null
+    this.unsubscribeNativeGroups?.()
+    this.unsubscribeNativeGroups = null
     this.signatures.clear()
+    this.requests.clear()
   }
 }
 

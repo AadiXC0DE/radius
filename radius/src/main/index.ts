@@ -7016,9 +7016,7 @@ app.whenReady().then(async () => {
       'dev-tools.toggle-rampart-preview': (options) => {
         const window = focusedBrowserShellWindowForShortcut(options)
         if (!window || isBrowserTabShortcutTerminalFocused(window.id)) return
-        const active = nativeActiveTabForClose(nativeTabsForCloseShortcut(window as BrowserWindowWithNativeTabs))
-        const contents = active ? webContentsModule.fromId(nativeTabHandleId(active)) : undefined
-        if (contents && !contents.isDestroyed()) void toggleRampartPreview(contents)
+        void toggleRampartPreview()
       },
       ...createProfileSpaceShortcutHandlers({
         resolveWindow: options => options.targetWindow

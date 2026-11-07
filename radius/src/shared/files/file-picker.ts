@@ -1,7 +1,18 @@
+export type PreparedFilePickerQuery = { query: string; tokens: string[] }
+
+/** Normalize a query once so a search can score many paths against it. */
+export function prepareFilePickerQuery(rawQuery: string): PreparedFilePickerQuery {
+  const query = rawQuery.trim().replace(/\\/g, '/').toLowerCase()
+  return { query, tokens: query.split(/[\s/]+/).filter(Boolean) }
+}
+
 /** Filename matches beat directory matches; gaps and depth break ties. */
 export function scoreFilePickerPath(path: string, rawQuery: string): number | null {
-  const candidate = path.replace(/\\/g, '/').toLowerCase()
-  const query = rawQuery.trim().replace(/\\/g, '/').toLowerCase()
+  return scorePreparedFilePickerPath(path, prepareFilePickerQuery(rawQuery))
+}
+
+export function scorePreparedFilePickerPath(path: string, { query, tokens }: PreparedFilePickerQuery): number | null {
+  const candidate = (path.includes('\\') ? path.replace(/\\/g, '/') : path).toLowerCase()
   const basename = candidate.slice(candidate.lastIndexOf('/') + 1)
   const depth = candidate.split('/').length - 1
   if (!query) return 100 - depth * 4 - candidate.length / 100
@@ -9,7 +20,6 @@ export function scoreFilePickerPath(path: string, rawQuery: string): number | nu
   if (basename.startsWith(query)) return 900 - basename.length / 10 - depth
   if (basename.includes(query)) return 800 - basename.indexOf(query) * 4 - depth
   if (candidate.includes(query)) return 650 - candidate.indexOf(query) - depth
-  const tokens = query.split(/[\s/]+/).filter(Boolean)
   if (tokens.length > 1 && tokens.every(token => candidate.includes(token))) return 500 - depth - candidate.length / 100
   const subsequence = (value: string) => {
     let next = 0, previous = -1, score = 350

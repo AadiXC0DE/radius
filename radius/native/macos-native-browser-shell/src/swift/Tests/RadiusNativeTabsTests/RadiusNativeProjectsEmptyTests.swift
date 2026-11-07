@@ -164,14 +164,17 @@ final class RadiusNativeProjectsEmptyTests: XCTestCase {
         modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
         eventNumber: 1, trackingNumber: 1, userData: nil))
       for sidebarWidth in [180.0, 290.0, 360.0] {
-        button.frame = .init(x: 8, y: 20, width: sidebarWidth - 10, height: 34)
+        button.frame = .init(x: 8, y: 20, width: sidebarWidth - 10,
+          height: RadiusNativeTabMetrics.radiusDefaults.projectsEmptyRowHeight)
         host.layoutSubtreeIfNeeded()
         let icon = button.projectIcon, title = button.projectTitle
-        XCTAssertEqual(icon.frame, CGRect(x: 8, y: 8, width: 18, height: 18))
-        XCTAssertEqual(title.frame.minX, 8 + 18 + 8)
-        XCTAssertEqual(button.bounds.maxX - title.frame.maxX, 8)
+        XCTAssertEqual(icon.frame.size, CGSize(width: 28, height: 28))
+        XCTAssertEqual(icon.frame.midX, button.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(title.frame.midX, button.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(title.frame.minY - icon.frame.maxY, 8)
+        XCTAssertEqual(icon.frame.minY, button.bounds.maxY - title.frame.maxY)
         XCTAssertEqual(title.lineHeight, 18)
-        XCTAssertEqual((title.frame.height - title.lineHeight) / 2, 8)
+        XCTAssertEqual(title.frame.height, title.lineHeight)
         XCTAssertEqual(title.font.pointSize, 13)
         XCTAssertLessThanOrEqual(ceil((title.stringValue as NSString).size(withAttributes: [.font: title.font]).width), title.frame.width)
         XCTAssertNotNil(icon.image)

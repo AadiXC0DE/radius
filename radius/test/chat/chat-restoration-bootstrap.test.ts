@@ -60,15 +60,17 @@ test('restoration refresh adds geometry to cached replies while preserving a new
   assert.equal(mergeRestoredChatHistory(merged, [answer], false)[0].metadata?.restoredTurnLayout, undefined, 'invalidated geometry is removed on refresh')
 })
 
-test('boot and app share the early snapshot subscription and branch footer reservation', () => {
+test('boot and app share the early snapshot subscription and place branch controls in the composer', () => {
   const read = (path: string) => readFileSync(new URL(`../../src/renderer/${path}`, import.meta.url), 'utf8')
   const boot = read('internal-pages/chat/boot.ts')
   assert.ok(boot.indexOf('chatBootstrapSnapshot.connect(') < boot.lastIndexOf("import('./main')"))
   const main = read('internal-pages/chat/main.tsx')
   assert.match(main, /useState<ChatPageSnapshot \| null>\(\(\) => chatBootstrapSnapshot.read\(chatId\)\)/)
   assert.match(main, /chatBootstrapSnapshot.subscribe/)
-  assert.match(read('internal-pages/chat/boot-shell.ts'), /browser-shell-chat-branch-reservation/)
-  assert.match(read('features/chat/components/chat-surface.tsx'), /browser-shell-chat-branch-reservation/)
+  // #1001 (969628552d) replaced the empty branch footer reservation with a
+  // project strip above the composer; boot shell and app share its markup.
+  assert.match(read('internal-pages/chat/boot-shell.ts'), /<div class="newtab-controls chat-input-project-strip">/)
+  assert.match(read('features/chat/components/chat-surface.tsx'), /<div className="newtab-controls chat-input-project-strip">\s*<ChatBranchDropdown/)
 })
 
 

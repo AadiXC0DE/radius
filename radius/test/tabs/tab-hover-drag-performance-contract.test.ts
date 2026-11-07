@@ -164,7 +164,7 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
   )
   assert.match(
     css,
-    /\.window-tabs-list:not\(\[data-tab-dragging='true'\]\) \.tab:hover \.tab-close,[\s\S]*?\.tab:focus-within \.tab-close \{[\s\S]*?visibility: visible;[\s\S]*?pointer-events: auto;/,
+    /:where\(\.window-tabs-list:not\(\[data-tab-dragging='true'\]\) \.tab:hover,[\s\S]*?\.tab:focus-within\) \.tab-close \{[\s\S]*?visibility: visible;[\s\S]*?pointer-events: auto;/,
     'horizontal close buttons should be CSS-revealed on hover/focus',
   )
   assert.doesNotMatch(

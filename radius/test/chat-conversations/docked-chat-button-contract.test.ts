@@ -42,7 +42,10 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
   assert.match(cellTopBarSource, /cell\.webContents \?\? frame\.getWebContentsById\(tab\.tabId\)/)
   assert.match(cellTopBarSource, /postTerminalToggleToWebContents\(targetWebContents, options\)/)
   assert.match(cellTopBarSource, /browser-shell:newtab-terminal-toggle/)
-  assert.match(cellTopBarSource, /useBrowserShortcut\('terminal\.toggle', \(\) => \{[\s\S]*onToggleTerminal\(\{ focusIfOpen: true \}\)/)
+  // terminal.toggle was retired (migrated to terminal.split-down by
+  // main/features/settings/retired-terminal-config.ts); the chrome button is
+  // the remaining toggle entry point, so the cell must not rebind the shortcut.
+  assert.doesNotMatch(cellTopBarSource, /useBrowserShortcut\('terminal\.toggle'/)
   assert.match(cellTopBarSource, /browser-shell:project-terminal-toggle/)
   assert.match(cellTopBarSource, /browserTabId: tab\.tabId/)
   assert.match(cellTopBarSource, /focusIfOpen/)
@@ -63,7 +66,7 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
   assert.match(chatCommandBridgeSource, /newtab:toggle-terminal', payload/)
   assert.match(newtabSource, /newtab:toggle-terminal/)
   assert.match(newtabSource, /<ProjectTerminalDock[\s\S]*allowHomeDirectory/)
-  assert.match(newtabSource, /const terminalProjectPath = projectAttachment\.projectPath \?\? null/)
+  assert.match(newtabSource, /const terminalProjectPath = isWorktreeUnavailable \? null : projectAttachment\.projectPath \?\? null/)
   assert.match(newtabSource, /projectLabel=\{terminalProjectLabel\}/)
   assert.match(newtabSource, /projectPath=\{terminalProjectPath\}/)
   assert.match(newtabSource, /const closeTerminalAndFocusInput = React\.useCallback/)
@@ -83,6 +86,7 @@ test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
   const chatSelectorsSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host-selectors.ts')
   const chatChromeStateSource = readBrowserShellSource('src/renderer/features/chat/host/hooks/use-chat-chrome-state.ts')
   const chatCommandBridgeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
+  const chatHostReducerSource = readBrowserShellSource('src/renderer/features/chat/host/browser-shell-chat-host-reducer.ts')
 
   assert.match(cellTopBarSource, /useChatChromeState/)
   assert.match(cellTopBarSource, /chatChromeState=\{chatChromeState\}/)
@@ -107,8 +111,10 @@ test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
   assert.match(chatContextSource, /markConversationMessageActivity: host\.markConversationMessageActivity/)
   assert.match(chatSelectorsSource, /export function conversationHasMessageActivity/)
   assert.match(chatSelectorsSource, /return typeof found\?\.conversation\.lastMessageAt === 'number'/)
-  assert.match(chatCommandBridgeSource, /existingMessages\.length > 0\) \{[\s\S]*markConversationMessageActivity\(context\.identity\.scopeId, selected\.conversation\.id\)/)
-  assert.match(chatCommandBridgeSource, /markConversationMessageActivity\([\s\S]*session\.context\.identity\.scopeId,[\s\S]*session\.identity\.conversation\.id,[\s\S]*\)[\s\S]*BrowserShellStreamingSessionService\.sendMessage/)
+  assert.match(chatCommandBridgeSource, /mergeRestoredChatHistory\([\s\S]*?if \(messages\.length\) getDeps\(\)\.markConversationMessageActivity\(context\.identity\.scopeId, selected\.conversation\.id\)/)
+  // Sends mark activity through beginConversationTurn, which stamps lastMessageAt.
+  assert.match(chatHostReducerSource, /case 'beginConversationTurn': \{[\s\S]*?lastMessageAt: action\.timestamp/)
+  assert.match(chatCommandBridgeSource, /beginConversationTurn\(\s*session\.identity\.scopeId,\s*session\.identity\.conversation\.id,\s*session\.context\.runtime,\s*\)[\s\S]*BrowserShellStreamingSessionService\.sendMessage/)
   assert.doesNotMatch(cellTopBarSource, /useBookmarksBarItems\(newtab \? cell\.webContents : null\)/)
   assert.doesNotMatch(cellTopBarSource, /const showNewtabBookmarks = newtab && chatAddressBarDisplay === null/)
   assert.equal(isNewtabUrl('radius://chat/?id=chat-1'), false)

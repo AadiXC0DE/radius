@@ -143,6 +143,7 @@ import {
   type ChatTurnJournal,
   type ChatTurnStatus,
   type ChatTurnFileChangeRecord,
+  type ChatTurnFileChangeSummary,
 } from './chat-turn-journal'
 import {
   persistChatTurnCompletedHistory,
@@ -1259,6 +1260,10 @@ export class ChatTurnService {
 
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[] {
     return this.journal.getFileChangesForTurn(turnId, projectPath)
+  }
+
+  getFileChangeSummariesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeSummary[] {
+    return this.journal.getFileChangeSummariesForTurn(turnId, projectPath)
   }
 
   getConversationIdForTurn(turnId: string): string | null {

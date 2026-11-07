@@ -1,4 +1,5 @@
 import AppKit
+import CElectronNativeBrowser
 import Foundation
 import QuartzCore
 
@@ -1852,6 +1853,9 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
   }
 
   func contextMenuSourceView(forTabId tabId: Int) -> NSView? {
+    // Headers contain every group member ID, but are not tab input targets.
+    guard item.kind == .tab || item.kind == .pinnedTab,
+      item.tabIds.contains(tabId), !isHidden else { return nil }
     if item.segments.count > 1,
       let segment = item.segments.first(where: { $0.tabId == tabId }),
       let segmentView = splitSegmentViews[segment.id],
@@ -1859,7 +1863,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     {
       return segmentView
     }
-    return item.tabIds.contains(tabId) && !isHidden ? self : nil
+    return self
   }
 
   func inlineTitle(forTabId tabId: Int) -> RadiusNativeInlineTabTitle? {
@@ -1970,6 +1974,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let browserCardChromeView = RadiusNativeBrowserCardChromeView(frame: .zero)
   private let paneBackingView = RadiusNativePaneBackingView(frame: .zero)
   private var blankPageViews: [String: RadiusNativeBlankPageView] = [:]
+  private var viewportPresentationEnabled = false
+  private var viewportPresentation = RadiusNativeViewportPresentationGate()
+  private var viewportLoadingViews: [Int: RadiusNativeViewportLoadingView] = [:]
   private var browserCardChromePlan: RadiusNativeBrowserCardChromePlan?
   private var browserCardPresentationGate = RadiusNativeBrowserCardPresentationGate()
   private let navigationControlsView = RadiusNativeNavigationControlsView(frame: .zero)
@@ -2118,6 +2125,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var renameSheetSession: RadiusNativeRenameSheetSession?
   private weak var inlineRenameTitle: RadiusNativeInlineTabTitle?
   private var inlineRenameTabId: Int?
+  private var pendingTabRenames: [Int: (commandId: String, value: String, sequence: Int)] = [:]
+  private var renameSequence = 0
+  private var hasPendingRenameTitles = false
   private var commandStatusHideWorkItem: DispatchWorkItem?
   private var commandFailureMessage: String?
   private var trafficLights: RadiusNativeTrafficLights?
@@ -3018,24 +3028,22 @@ final class RadiusNativeBrowserShellController: NSObject {
     emit(.resizeSidebar(width: width))
   }
 
-  private func setSidebarCollapsed(_ collapsed: Bool, animated: Bool, revealOverlay: Bool = false) {
+  private func setSidebarCollapsed(_ collapsed: Bool, animated: Bool) {
     guard sidebarPresentationState.sidebarCollapsed != collapsed else { return }
     sidebarPresentationState.sidebarCollapsed = collapsed
     sidebarPreferenceStore.save(sidebarPresentationState)
     collapsedSidebarOverlayHideWorkItem?.cancel()
     collapsedSidebarOverlayHideWorkItem = nil
-    // A button press unpins the sidebar without taking the toggle out from
-    // under the pointer. Commit collapsed page geometry and the floating
-    // presentation in one layout pass; the existing pointer-exit path hides it.
-    collapsedSidebarOverlayVisible = collapsed && revealOverlay &&
-      !state.contentFullscreen
+    // An explicit collapse dismisses the sidebar, including any floating
+    // presentation. Only a later left-edge hover should reveal it again.
+    collapsedSidebarOverlayVisible = false
     collapsedSidebarOverlayCanResumeOnHover = false
     layoutChrome(animated: animated)
     emit(.setSidebarCollapsed(collapsed: collapsed))
   }
 
-  private func toggleSidebarCollapsed(animated: Bool = true, revealOverlayOnCollapse: Bool = false) {
-    setSidebarCollapsed(!sidebarCollapsed, animated: animated, revealOverlay: revealOverlayOnCollapse)
+  private func toggleSidebarCollapsed(animated: Bool = true) {
+    setSidebarCollapsed(!sidebarCollapsed, animated: animated)
   }
 
 
@@ -3110,6 +3118,12 @@ final class RadiusNativeBrowserShellController: NSObject {
       return false
     }
     parentWindow = window
+    if ProcessInfo.processInfo.environment["RADIUS_NATIVE_SHELL_TRACE"] == "1" {
+      // Other Spaces of this profile window legitimately keep their own root
+      // views in the same container; this only reports how many exist.
+      let roots = container.subviews.filter { $0 is RadiusNativeShellRootView && $0 !== rootView }.count
+      FileHandle.standardError.write("[native-shell-trace] swift-attach siblingRoots=\(roots)\n".data(using: .utf8)!)
+    }
     trafficLights = .forWindow(window)
     originalTrafficLightVisibility = RadiusNativeWindowChromePolicy.trafficLightButtonTypes
       .compactMap {
@@ -3308,7 +3322,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     rootView.addSubview(browserCardChromeView, positioned: .above, relativeTo: sidebarView)
 
     navigationControlsView.onToggleSidebar = { [weak self] in
-      self?.toggleSidebarCollapsed(revealOverlayOnCollapse: true)
+      self?.toggleSidebarCollapsed()
     }
     navigationControlsView.onNavigateBack = { [weak self] in
       guard let self, let tabId = self.activePaneToolbarTargetTabId else { return }
@@ -3553,6 +3567,15 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   func update(state: RadiusNativeBrowserShellState, animated: Bool = true) {
     guard isAttached else { return }
+    // Acceptance can precede projection of the title override. Keep the local
+    // presentation until the requested title is observed, or the tab is gone.
+    if !pendingTabRenames.isEmpty {
+      let titlesById = Dictionary(state.tabs.map { ($0.tabId, $0.title) }, uniquingKeysWith: { first, _ in first })
+      pendingTabRenames = pendingTabRenames.filter { tabId, pending in
+        state.shellId == self.state.shellId && titlesById[tabId] != nil
+          && titlesById[tabId] != pending.value
+      }
+    }
     if let tabId = inlineRenameTabId,
       state.shellId != self.state.shellId || state.contentFullscreen || state.browserContentHidden ||
         !state.tabs.contains(where: { $0.tabId == tabId }) {
@@ -3685,6 +3708,10 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard let action = pendingCommandActions.removeValue(
       forKey: commandResult.commandId
     ) else { return false }
+    if commandResult.status != .accepted {
+      pendingTabRenames = pendingTabRenames.filter { $0.value.commandId != commandResult.commandId }
+      refreshPendingRenameTitles()
+    }
     pendingCommandTabIds.removeValue(forKey: commandResult.commandId)
     pendingSpaceTargets.removeValue(forKey: commandResult.commandId)
     pendingCommandOrder.removeAll { $0 == commandResult.commandId }
@@ -4082,6 +4109,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   func detach() {
+    if ProcessInfo.processInfo.environment["RADIUS_NATIVE_SHELL_TRACE"] == "1" {
+      FileHandle.standardError.write("[native-shell-trace] swift-detach isAttached=\(isAttached) rootInWindow=\(rootView.superview != nil) headers=\(splitTitleHeaders.count)\n".data(using: .utf8)!)
+    }
     spaceSwipe.reset()
     sidebarPageView.onInputEligibilityChanged = nil
     spaceCreationView.dismissProfileInfo()
@@ -4142,6 +4172,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     dragProjectedState = nil
     dragProjectedPreviewGroupId = nil
     pendingTabProjection = nil
+    pendingTabRenames.removeAll()
+    hasPendingRenameTitles = false
     pendingCommandActions.removeAll()
     pendingSpaceTargets.removeAll()
     for operationID in Array(finishingTearOutSources.keys) { releaseFinishingTearOutSource(operationID) }
@@ -4226,6 +4258,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     paneBackingView.removeFromSuperview()
     for view in blankPageViews.values { view.removeFromSuperview() }
     blankPageViews.removeAll()
+    for view in viewportLoadingViews.values { view.removeFromSuperview() }
+    viewportLoadingViews.removeAll()
     for view in agentControlViews.values { view.removeFromSuperview() }
     agentControlViews.removeAll()
     windowBackdropPath = CGMutablePath(); emptyCanvasBackdropPath = nil
@@ -4345,7 +4379,18 @@ final class RadiusNativeBrowserShellController: NSObject {
     // Explicit Motion animations remain owned by the motion coordinator.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    defer { CATransaction.commit() }
+    var geometryToPublish: RadiusNativeBrowserGeometry?
+    defer {
+      CATransaction.commit()
+      if let geometry = geometryToPublish {
+        // Electron covers newly visible panes in the same compositor update
+        // as their bounds. An AppKit post-commit callback alone cannot order
+        // those remote GPU layers against this native layer tree.
+        if isAttached && geometry.sequence == geometrySequence {
+          geometryHandler(geometry)
+        }
+      }
+    }
     let traceStart = performanceTrace.beginSpan()
     defer { performanceTrace.finishSpan(.layout, startedAt: traceStart, nativeRevision: state.nativeRevision) }
     updateNativeWindowChrome()
@@ -4976,7 +5021,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       self.chooserDialogSession = nil
     }
     let tearOutTargetLayout = makeTearOutTargetLayout(scene: scene)
-    emitBrowserGeometry(
+    geometryToPublish = prepareBrowserGeometry(
       browserGeometry,
       tearOutTargetLayout: tearOutTargetLayout,
       splitViewports: splitViewports
@@ -5271,7 +5316,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         rootView.addSubview(view, positioned: .above, relativeTo: browserCardChromeView)
       }
       view.onToggleSidebar = context.showsSidebarToggle ? { [weak self] in
-        self?.toggleSidebarCollapsed(revealOverlayOnCollapse: true)
+        self?.toggleSidebarCollapsed()
       } : nil
       view.onNavigateBack = { [weak self] in self?.emit(.navigateBack(tabId: tabId)) }
       view.onNavigateForward = { [weak self] in self?.emit(.navigateForward(tabId: tabId)) }
@@ -7016,11 +7061,11 @@ final class RadiusNativeBrowserShellController: NSObject {
     return rootView.convert(parentWindow.convertPoint(fromScreen: appKitScreenPoint), from: nil)
   }
 
-  private func emitBrowserGeometry(
+  private func prepareBrowserGeometry(
     _ layout: RadiusNativeBrowserGeometryLayout,
     tearOutTargetLayout: RadiusNativeTearOutTargetLayout?,
     splitViewports: [RadiusNativeBrowserSplitViewportGeometry]
-  ) {
+  ) -> RadiusNativeBrowserGeometry? {
     let activeSlot = (
       state.splitLayout.activeSlotId.flatMap { activeSlotId in
         state.splitLayout.slots.first(where: { $0.id == activeSlotId })
@@ -7060,7 +7105,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         || visibleViewportTargetWebContentsIds != lastVisibleViewportTargetWebContentsIds
         || spaceCreationActive != lastSpaceCreationActive
     else {
-      return
+      return nil
     }
     lastGeometryLayout = layout
     lastTearOutTargetLayout = tearOutTargetLayout
@@ -7085,11 +7130,31 @@ final class RadiusNativeBrowserShellController: NSObject {
         visibleViewportTargetWebContentsIds: visibleViewportTargetWebContentsIds
       )
     browserCardPresentationGate.prepare(.init(geometry))
+    if viewportPresentationEnabled {
+      let visible = Set(geometry.visibleViewportTargetWebContentsIds)
+      // Native terminal content has its own presenter and no guest surface.
+      let terminals = Set(state.tabs.filter {
+        guard let url = URL(string: $0.url) else { return false }
+        return url.scheme == "radius" && url.host == "terminal"
+      }.map(\.tabId))
+      var panes = geometry.splitViewports.map {
+        RadiusNativeViewportPresentationGate.Pane(tabID: $0.targetWebContentsId, frame: $0.viewportRect.cgRect,
+          corners: RadiusNativePageCorners.viewport(fullscreen: state.contentFullscreen, split: true, hasToolbar: true))
+      }
+      if geometry.enabled, let id = geometry.targetWebContentsId, let rect = geometry.viewportRect {
+        panes = [.init(tabID: id, frame: rect.cgRect,
+          corners: RadiusNativePageCorners.viewport(fullscreen: state.contentFullscreen, split: false,
+            hasToolbar: geometry.toolbarFrame != nil))]
+      }
+      viewportPresentation.prepare(sequence: geometry.sequence,
+        panes: panes.filter { visible.contains($0.tabID) && !terminals.contains($0.tabID) })
+      updateViewportLoadingViews()
+    }
     if case .native = intentDelivery {
       browserCardChromeView.isHidden = true
       for view in blankPageViews.values { view.isHidden = true }
     }
-    geometryHandler(geometry)
+    return geometry
   }
 
   func acknowledgeBrowserCardGeometry(_ geometry: RadiusNativeBrowserGeometry, succeeded: Bool) {
@@ -7098,7 +7163,43 @@ final class RadiusNativeBrowserShellController: NSObject {
     presentBrowserCardChrome()
   }
 
+  func setViewportPresentationEnabled(_ enabled: Bool) -> Bool {
+    guard viewportPresentationEnabled != enabled else { return true }
+    viewportPresentationEnabled = enabled
+    viewportPresentation = RadiusNativeViewportPresentationGate()
+    updateViewportLoadingViews()
+    lastGeometryLayout = nil
+    layoutChrome(animated: false)
+    return true
+  }
+
+  func acknowledgeViewportPresentation(sequence: Int, tabID: Int) -> Bool {
+    guard viewportPresentationEnabled,
+      viewportPresentation.acknowledge(sequence: sequence, tabID: tabID) else { return false }
+    updateViewportLoadingViews()
+    return true
+  }
+
+  private func updateViewportLoadingViews() {
+    let pending = viewportPresentationEnabled ? viewportPresentation.pending : []
+    let ids = Set(pending.map(\.tabID))
+    for id in Array(viewportLoadingViews.keys) where !ids.contains(id) {
+      viewportLoadingViews.removeValue(forKey: id)?.removeFromSuperview()
+    }
+    for pane in pending {
+      let view = viewportLoadingViews[pane.tabID] ?? RadiusNativeViewportLoadingView(frame: .zero)
+      if view.superview == nil {
+        rootView.addSubview(view, positioned: .below, relativeTo: browserCardChromeView)
+        view.layer?.zPosition = RadiusNativeChromeLayer.card - 0.5
+        viewportLoadingViews[pane.tabID] = view
+      }
+      view.frame = pane.frame
+      view.update(corners: pane.corners)
+    }
+  }
+
   private func presentBrowserCardChrome() {
+    updateViewportLoadingViews()
     if case .native = intentDelivery, !browserCardPresentationGate.mayPaint {
       browserCardChromeView.isHidden = true
       for view in blankPageViews.values { view.isHidden = true }
@@ -7189,6 +7290,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     rowMotionDurationMilliseconds: Double? = nil,
     animated: Bool
   ) {
+    defer { refreshPendingRenameTitles() }
     let traceStart = performanceTrace.beginSpan()
     defer { performanceTrace.finishSpan(.rowReconciliation, startedAt: traceStart, nativeRevision: state.nativeRevision) }
     let renderState = renderState ?? state
@@ -7541,7 +7643,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     }.map { [$0] } ?? []
     tabDocumentView.setAccessibilitySelectedChildren(selectedChildren)
     if state.activeTabId != lastScrolledActiveTabId,
-      let activeRow = scene.rows.first(where: { $0.tabIds.contains(state.activeTabId ?? -1) })
+      let activeRow = scene.rows.first(where: {
+        ($0.kind == .tab || $0.kind == .pinnedTab) && $0.tabIds.contains(state.activeTabId ?? -1)
+      })
     {
       let requestedTabId = state.activeTabId
       let sourceRevision = state.nativeRevision
@@ -7835,13 +7939,16 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   @discardableResult
   func presentRenameTab(tabId: Int, envelope: RadiusNativeShellIntentEnvelope? = nil) -> Bool {
+    // Group headers also contain their member IDs, but have no tab title editor.
     guard isAttached, isSpacePresented, renameSheetSession == nil,
       envelope?.isCurrent(in: state) != false,
       let tab = state.tabs.first(where: { $0.tabId == tabId }),
-      let item = presentationItems.first(where: { $0.tabIds.contains(tabId) }),
+      let item = presentationItems.first(where: {
+        ($0.kind == .tab || $0.kind == .pinnedTab) && $0.tabIds.contains(tabId)
+      }),
       let row = rowViews[item.id], let title = row.inlineTitle(forTabId: tabId)
     else { return false }
-    if inlineRenameTitle === title, title.isEditing { return true }
+    if inlineRenameTitle === title, inlineRenameTabId == tabId, title.isEditing { return true }
     inlineRenameTitle?.finishRename(commit: true)
     hoverCardSession?.dismiss()
     onNativeHoverInvalidated?()
@@ -7849,7 +7956,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     inlineRenameTitle = title
     inlineRenameTabId = tabId
     let shellId = state.shellId
-    return title.beginRename(value: tab.title) { [weak self, weak title] value in
+    return title.beginRename(value: pendingTabRenames[tabId]?.value ?? tab.title) { [weak self, weak title] value in
       guard let self else { return }
       if self.inlineRenameTitle === title {
         self.inlineRenameTitle = nil
@@ -7857,11 +7964,41 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
       defer { self.scheduleCollapsedSidebarOverlayHide() }
       guard let value, self.isAttached, self.state.shellId == shellId,
-        self.state.tabs.contains(where: { $0.tabId == tabId }) else { return }
+        self.state.tabs.contains(where: { $0.tabId == tabId }) else {
+        title?.pendingRenameValue = self.pendingTabRenames[tabId]?.value
+        self.refreshPendingRenameTitles()
+        return
+      }
       // Keep the target stable, but use the latest revision after page/title
       // observations received during editing. The existing metadata command
       // remains the only committed-title authority.
-      self.emit(.tabCommand(tabId: tabId, command: .renameTab, value: value))
+      let envelope = self.currentIntentEnvelope()
+      self.renameSequence += 1
+      if self.pendingTabRenames[tabId] != nil || self.state.tabs.first(where: { $0.tabId == tabId })?.title != value {
+        self.pendingTabRenames[tabId] = (envelope.commandId, value, self.renameSequence)
+        self.hasPendingRenameTitles = true
+      } else {
+        // An unchanged submission may not cause another snapshot at all.
+        title?.pendingRenameValue = nil
+      }
+      self.refreshPendingRenameTitles()
+      self.emit(.tabCommand(tabId: tabId, command: .renameTab, value: value), envelope: envelope)
+    }
+  }
+
+  private func refreshPendingRenameTitles() {
+    guard hasPendingRenameTitles || !pendingTabRenames.isEmpty else { return }
+    hasPendingRenameTitles = !pendingTabRenames.isEmpty
+    for row in rowViews.values {
+      // A pinned split has one title surface; show its most recent submission.
+      if row.item.segments.count <= 1, let tabId = row.item.tabIds.first {
+        row.inlineTitle(forTabId: tabId)?.pendingRenameValue = row.item.tabIds
+          .compactMap { pendingTabRenames[$0] }.max { $0.sequence < $1.sequence }?.value
+      } else {
+        for segment in row.item.segments {
+          row.inlineTitle(forTabId: segment.tabId)?.pendingRenameValue = pendingTabRenames[segment.tabId]?.value
+        }
+      }
     }
   }
 
@@ -9266,11 +9403,14 @@ final class RadiusNativeBrowserShellController: NSObject {
       let scene = sidebarScene,
       let browserGeometry = lastGeometryLayout
     else { return }
-    emitBrowserGeometry(
+    if let geometry = prepareBrowserGeometry(
       browserGeometry,
       tearOutTargetLayout: makeTearOutTargetLayout(scene: scene),
       splitViewports: lastSplitViewports
-    )
+    ) {
+      // Scrolling only republishes tear-out targets for the unchanged panes.
+      geometryHandler(geometry)
+    }
     if tearOutTargetPreview != nil {
       applyTearOutTargetPreview(scene: scene, animated: false)
     }
@@ -9394,6 +9534,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     pendingCommandOrder.append(envelope.commandId)
     if pendingCommandOrder.count > 2_048 {
+      let evictedCommandIds = Set(pendingCommandOrder.prefix(1_024))
+      pendingTabRenames = pendingTabRenames.filter { !evictedCommandIds.contains($0.value.commandId) }
+      refreshPendingRenameTitles()
       for commandId in pendingCommandOrder.prefix(1_024) {
         pendingCommandActions.removeValue(forKey: commandId)
         pendingSpaceTargets.removeValue(forKey: commandId)

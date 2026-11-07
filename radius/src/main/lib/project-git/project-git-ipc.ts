@@ -72,6 +72,7 @@ import { appendUtf8File } from '../encoding/safe-utf8.ts'
 const TURN_DIFF_DATA_SOURCE: TurnDiffDataSource = {
   getConversationIdForTurn: (turnId) => chatTurnService.getConversationIdForTurn(turnId),
   getFileChangesForTurn: (turnId, projectPath) => chatTurnService.getFileChangesForTurn(turnId, projectPath),
+  getFileChangeSummariesForTurn: (turnId, projectPath) => chatTurnService.getFileChangeSummariesForTurn(turnId, projectPath),
 }
 
 const watchIdsByWebContentsId = new Map<number, Set<string>>()

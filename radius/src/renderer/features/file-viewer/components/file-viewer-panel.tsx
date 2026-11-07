@@ -4,6 +4,7 @@ import { Virtualizer } from '@pierre/diffs'
 import { Editor, type EditorFactory } from '@pierre/diffs/edit'
 import { EditProvider, File as PierreFile, VirtualizerContext, WorkerPoolContextProvider, type FileEditChangeHandler } from '@pierre/diffs/react'
 import { useFileViewerEditing } from '../use-file-viewer-editing'
+import { InternalPageLoading } from '@renderer/internal-pages/shared/internal-page-loading'
 import { FileViewerEditBar } from './file-viewer-edit-bar'
 import DiffsWorkerUrl from '../../project-git/project-git-diffs-worker.ts?worker&url'
 import {
@@ -1272,7 +1273,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
                   </VirtualizerContext.Provider>
                 </WorkerPoolContextProvider>
               </div>
-            ) : null}
+            ) : <InternalPageLoading kind="file" />}
           </div>
           {fileTreeOpen && canOpenFileTree ? (
             <ProjectGitDiffFileTree

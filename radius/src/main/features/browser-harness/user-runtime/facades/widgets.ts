@@ -86,6 +86,21 @@ function matchesText(haystack: string, needle: string | RegExp, exact = false): 
   return exact ? hay.toLowerCase() === want.toLowerCase() : hay.toLowerCase().includes(want.toLowerCase())
 }
 
+// matchesText for many haystacks against one needle: a RegExp needle is cloned
+// once (on first use, where matchesText would first clone it) instead of per
+// haystack. lastIndex is reset before each test so a g/y clone behaves like
+// the fresh clone matchesText makes.
+function textMatcher(needle: string | RegExp, exact = false): (haystack: string) => boolean {
+  if (!isRegExpLike(needle)) return (haystack) => matchesText(haystack, needle, exact)
+  let pattern: RegExp | undefined
+  return (haystack) => {
+    const hay = normalize(haystack)
+    pattern ??= new RegExp(needle.source, needle.flags)
+    pattern.lastIndex = 0
+    return pattern.test(hay)
+  }
+}
+
 // Reads the element's *committed* value: the input `.value` for form controls,
 // the accessible value for ARIA widgets, else the trimmed text. This is the
 // falsifiable signal — typed text that a combobox reverted to its last valid
@@ -346,7 +361,8 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
           const read = await readVisibleOptions(scope ? scope.split(/\s+/) : [])
           visible = read.options
           if (read.unattributable) return { ok: false, code: 'unattributable_options', error: 'Multiple suggestion panels are open and options cannot be attributed to this field. No suggestion was clicked.' }
-          const matches = visible.filter(option => !option.disabled && matchesText(option.text, choose, setOptions.exact))
+          const matchesChoice = textMatcher(choose, setOptions.exact)
+          const matches = visible.filter(option => !option.disabled && matchesChoice(option.text))
           if (matches.length > 1) return { ok: false, code: 'ambiguous_match', error: `The choice matches ${matches.length} concrete options. No suggestion was clicked. Use an exact label from availableOptions.` }
           if (matches.length === 1) { chosen = matches[0]; break }
           if (Date.now() >= deadline) return { ok: false, code: 'no_match', error: 'No selectable suggestion matched. An autocomplete is not set until an option is selected; use an exact label from availableOptions.' }

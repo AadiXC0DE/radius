@@ -13,7 +13,7 @@ import {
 } from '../../src/shared/internal-pages/urls.ts'
 
 const repoRoot = resolve(import.meta.dirname, '..', '..')
-const menuSource = readFileSync(resolve(repoRoot, 'src/main/features/tabs/tab-context-menu.ts'), 'utf8')
+const menuModelSource = readFileSync(resolve(repoRoot, 'src/main/features/tabs/tab-context-menu-model.ts'), 'utf8')
 const sidebarSource = readFileSync(resolve(repoRoot, 'src/renderer/features/tabs/components/tabs-sidebar.tsx'), 'utf8')
 const pageSource = readFileSync(resolve(repoRoot, 'src/renderer/internal-pages/project-settings/main.tsx'), 'utf8')
 const openButtonSource = readFileSync(
@@ -22,7 +22,11 @@ const openButtonSource = readFileSync(
 )
 
 test('project section menu opens the restorable project settings surface', () => {
-  assert.match(menuSource, /label: 'Settings',[\s\S]*resolveAction\('open-project-settings'\)/)
+  assert.match(
+    menuModelSource,
+    /if \(request\.sectionId\) \{(?:(?!\} else if)[\s\S])*items\.push\(actionItem\('open-project-settings', 'Settings'\)\)/,
+    'project section menus should offer Settings as the open-project-settings action',
+  )
   assert.match(sidebarSource, /result\.action === 'open-project-settings'/)
   assert.match(sidebarSource, /buildRadiusCoreProjectSettingsPageUrl\(\{[\s\S]*projectPath: section\.rootPath/)
   assert.match(sidebarSource, /parseProjectSettingsPageUrl\(tab\.url\)/)

@@ -3,6 +3,7 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  type WebContents,
 } from 'electron'
 import { profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
 
@@ -25,6 +26,17 @@ import {
   subscribeNativeBrowserShellPresentation,
 } from '@main/features/native-shell/native-browser-shell'
 import { trackNativeJavaScriptDialogPresentation } from './native-javascript-dialog-presentation'
+import { javaScriptDialogs } from './javascript-dialog-registry.ts'
+import { randomUUID } from 'node:crypto'
+
+async function untilDialogClosed<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T | null> {
+  if (!signal) return pending
+  if (signal.aborted) return null
+  let cancel = () => {}
+  const closed = new Promise<null>((resolve) => { cancel = () => resolve(null) })
+  signal.addEventListener('abort', cancel, { once: true })
+  try { return await Promise.race([pending, closed]) } finally { signal.removeEventListener('abort', cancel) }
+}
 
 const activeJavaScriptDialogOwners = new Map<string, number>()
 const nativePresentationDialogIds = new Set<string>()
@@ -149,6 +161,7 @@ function nativeJavaScriptPromptPayload(
 async function showNativeJavaScriptDialog(
   parent: BrowserWindow,
   request: BrowserShellJavaScriptDialogRequest,
+  signal?: AbortSignal,
 ): Promise<BrowserShellJavaScriptDialogResponse | null> {
   const bridge = getNativeWorktreeDeleteDialogBridge()
   if (!bridge.isAvailable()) return null
@@ -201,7 +214,8 @@ async function showNativeJavaScriptDialog(
         requestFocusOwner,
       )
       trackPresentation()
-      const result = await pendingResult
+      const result = await untilDialogClosed(pendingResult, signal)
+      if (!result) return { action: 'closed' }
       if (result.decision === 'show-failed') return null
       if (result.decision !== 'accept') return { action: 'cancel' }
       return { action: 'accept', value: result.value }
@@ -214,7 +228,8 @@ async function showNativeJavaScriptDialog(
       requestFocusOwner,
     )
     trackPresentation()
-    const decision = await pendingDecision
+    const decision = await untilDialogClosed(pendingDecision, signal)
+    if (!decision) return { action: 'closed' }
     if (decision === 'show-failed') return null
     if (request.kind === 'alert') return { action: 'accept' }
     return decision === 'accept' ? { action: 'accept' } : { action: 'cancel' }
@@ -231,10 +246,12 @@ async function showNativeJavaScriptDialog(
 async function showMessageBoxJavaScriptDialog(
   parent: BrowserWindow,
   request: BrowserShellJavaScriptDialogRequest,
+  signal?: AbortSignal,
 ): Promise<BrowserShellJavaScriptDialogResponse> {
   try {
     const hasCancel = request.kind !== 'alert'
     const { response } = await dialog.showMessageBox(profileSpaceHost(parent), {
+      signal,
       type: request.kind === 'beforeunload' ? 'warning' : 'none',
       title: dialogTitle(request),
       message: dialogTitle(request),
@@ -258,15 +275,65 @@ async function showMessageBoxJavaScriptDialog(
 async function showJavaScriptDialog(
   parent: BrowserWindow,
   request: BrowserShellJavaScriptDialogRequest,
+  signal?: AbortSignal,
 ): Promise<BrowserShellJavaScriptDialogResponse> {
-  const nativeResponse = await showNativeJavaScriptDialog(parent, request)
+  const nativeResponse = await showNativeJavaScriptDialog(parent, request, signal)
+  if (signal?.aborted) return { action: 'closed' }
   if (nativeResponse) return nativeResponse
 
   if (canUseMessageBoxFallback(request)) {
-    return showMessageBoxJavaScriptDialog(parent, request)
+    return showMessageBoxJavaScriptDialog(parent, request, signal)
   }
 
   return fallbackResponseForDialogFailure(request)
+}
+
+/** Resolve native tab identity through its owning window, never by numeric coincidence. */
+function dialogTarget(parent: BrowserWindow, request: BrowserShellJavaScriptDialogRequest): WebContents | null {
+  const ownerTabId = request.ownerTabId
+  if (typeof ownerTabId !== 'number' || !Number.isInteger(ownerTabId) || ownerTabId <= 0) return null
+  const window = parent as BrowserWindow & {
+    getBrowserTab?: (id: number) => { webContents?: WebContents } | null
+  }
+  const target = window.getBrowserTab?.(ownerTabId)?.webContents
+  return target && !target.isDestroyed() ? target : null
+}
+
+async function showTrackedJavaScriptDialog(parent: BrowserWindow, request: BrowserShellJavaScriptDialogRequest) {
+  const target = dialogTarget(parent, request)
+  if (!target) return showJavaScriptDialog(parent, request)
+  const ownerContents = parent.webContents
+  const debuggerSource = target.debugger
+  const rendererDialogId = request.dialogId?.trim() || `javascript-dialog-${randomUUID()}`
+  const promptId = scopedJavaScriptDialogId(ownerContents.id, rendererDialogId)
+  const abort = new AbortController()
+  const pending = javaScriptDialogs.open(target.id, {
+    kind: request.kind, origin: request.origin, message: dialogMessage(request),
+    ...(request.kind === 'prompt' ? { defaultValue: request.defaultValue ?? '' } : {}),
+  }, () => {
+    abort.abort()
+    const bridge = getNativeWorktreeDeleteDialogBridge()
+    if (request.kind === 'prompt') bridge.hideWorktreeCreateDialog(promptId)
+    else bridge.hideWorktreeDeleteDialog(promptId)
+  })
+  const cancel = () => pending.finish({ action: 'closed' })
+  const onDebuggerMessage = (_event: unknown, method: string) => {
+    if (method === 'Page.javascriptDialogClosed') cancel()
+  }
+  target.once('destroyed', cancel)
+  target.once('render-process-gone', cancel)
+  target.once('did-navigate', cancel)
+  ownerContents.once('destroyed', cancel)
+  debuggerSource.on('message', onDebuggerMessage)
+  void showJavaScriptDialog(parent, { ...request, dialogId: rendererDialogId }, abort.signal)
+    .then((response) => pending.finish(response), () => pending.finish(fallbackResponseForDialogFailure(request)))
+  try { return await pending.result } finally {
+    target.removeListener('destroyed', cancel)
+    target.removeListener('render-process-gone', cancel)
+    target.removeListener('did-navigate', cancel)
+    ownerContents.removeListener('destroyed', cancel)
+    debuggerSource.removeListener('message', onDebuggerMessage)
+  }
 }
 
 export function registerJavaScriptDialogHandlers(): void {
@@ -304,7 +371,7 @@ export function registerJavaScriptDialogHandlers(): void {
       if (!sourceWindow || sourceWindow.isDestroyed()) {
         return { action: request.kind === 'beforeunload' ? 'accept' : 'cancel' }
       }
-      return showJavaScriptDialog(sourceWindow, request)
+      return showTrackedJavaScriptDialog(sourceWindow, request)
     },
   )
 }

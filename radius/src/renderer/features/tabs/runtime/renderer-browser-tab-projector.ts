@@ -1,4 +1,5 @@
 import { toUserFacingInternalPageUrl } from '@shared/internal-pages/urls'
+import { mayHaveUrlScheme } from '@shared/radius-core-surfaces/urls'
 import type { BrowserShellPersistedNavigationHistory } from '@shared/tabs/tab-session'
 import {
   getBrowserTabFaviconsForUrl,
@@ -106,7 +107,7 @@ function browserTabIdForHandle(handle: WebContentsHandle | null | undefined): nu
 }
 
 function extensionIdFromChromeExtensionUrl(url: string | undefined): string | null {
-  if (!url) return null
+  if (!url || !mayHaveUrlScheme(url, 'chrome-extension')) return null
   try {
     const parsed = new URL(url)
     return parsed.protocol === 'chrome-extension:' && parsed.hostname

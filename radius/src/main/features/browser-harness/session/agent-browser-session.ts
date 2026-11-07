@@ -109,6 +109,8 @@ export type AgentBrowserSessionDeps = {
     options: { closeOwned: boolean },
     context?: RadiusAgentHostBrowserHarnessContext,
   ): Promise<void>
+  /** True while the page is the natively selected tab of a window. */
+  isPresented?(page: AgentPage): boolean
 }
 
 type SeedMiss = {
@@ -154,6 +156,8 @@ export class AgentBrowserSession {
 
   private readonly deps: AgentBrowserSessionDeps
   private disposed = false
+  /** Advances at each turn-end cleanup; pages record the turn that last took control. */
+  private controlTurn = 0
 
   constructor(key: string, deps: AgentBrowserSessionDeps) {
     this.key = key
@@ -220,7 +224,7 @@ export class AgentBrowserSession {
     this.touch()
     this.deps.noteShell(context)
     if (this.activePage?.isLive()) {
-      await this.prepareBorrowedViewport(this.activePage)
+      await this.prepareActivePage(this.activePage)
       return { page: this.activePage, created: false }
     }
     if (this.activePage) {
@@ -274,7 +278,7 @@ export class AgentBrowserSession {
         }))
       }
       this.lostActivePage = null
-      await this.prepareBorrowedViewport(seeded)
+      await this.prepareActivePage(seeded)
       return { page: seeded, created: false }
     }
 
@@ -448,6 +452,7 @@ export class AgentBrowserSession {
 
   bind(page: AgentPage): void {
     this.activePage = page
+    page.controlTurn = this.controlTurn
   }
 
   listPages(): AgentPage[] {
@@ -474,6 +479,7 @@ export class AgentBrowserSession {
     if (this.activePage === page) this.activePage = null
     // The user gets their real layout back the moment the agent lets go.
     await page.clearDesktopViewport()
+    await page.releaseBackgroundControl()
     if (page.rendererManaged) {
       await this.deps.releaseRendererPage(page, {
         closeOwned: options.closeOwned === true && page.kind === 'owned',
@@ -482,16 +488,34 @@ export class AgentBrowserSession {
   }
 
   async releaseAgentControlledTabsAtTurnEnd(context?: RadiusAgentHostBrowserHarnessContext): Promise<number> {
-    const pages = this.listPages().filter((page) => (
-      page.rendererManaged
-    ))
-    for (const page of pages) {
-      if (page.kind === 'borrowed') {
-        await this.releasePage(page, { closeOwned: false }, context)
-        continue
+    // The turn service does not await this cleanup, so the next turn can
+    // resume a page while it waits on renderer replies. Only release pages no
+    // later turn has taken.
+    const endingTurn = this.controlTurn++
+    const idle = (page: AgentPage) => page.controlTurn <= endingTurn && page.isLive()
+    const live = this.listPages()
+    const pages = live.filter((page) => page.rendererManaged)
+    try {
+      for (const page of pages) {
+        if (!idle(page)) continue
+        if (page.kind === 'borrowed') {
+          await this.releasePage(page, { closeOwned: false }, context)
+          continue
+        }
+        try {
+          await this.deps.releaseRendererPage(page, { closeOwned: false }, context)
+        } finally {
+          if (idle(page)) await page.releaseBackgroundControl()
+        }
+        if (idle(page)) page.rendererManaged = false
       }
-      await this.deps.releaseRendererPage(page, { closeOwned: false }, context)
-      page.rendererManaged = false
+    } finally {
+      // Context-seeded borrowed pages and owned pages retained from an earlier
+      // turn hold a rendering handle without renderer-owned tab UI. The next
+      // turn's resolve reacquires it.
+      for (const page of live) {
+        if (idle(page)) await page.releaseBackgroundControl()
+      }
     }
     return pages.length
   }
@@ -517,6 +541,7 @@ export class AgentBrowserSession {
         continue
       }
       await page.clearDesktopViewport()
+      await page.releaseBackgroundControl()
       if (page.rendererManaged) {
         await this.deps
           .releaseRendererPage(page, {
@@ -531,11 +556,30 @@ export class AgentBrowserSession {
   /**
    * Borrowed pages are the user's own visible tabs, usually beside a docked
    * chat that leaves them phone-width. Give them a desktop layout while the
-   * agent drives (owned pages already run under background emulation).
+   * agent drives. Owned pages run under background emulation.
    */
-  private async prepareBorrowedViewport(page: AgentPage): Promise<void> {
-    if (page.kind !== 'borrowed') return
+  private async prepareActivePage(page: AgentPage): Promise<void> {
+    page.controlTurn = this.controlTurn
+    await page.acquireBackgroundControl()
+    if (page.kind === 'owned') {
+      await this.restoreOwnedBackgroundEmulation(page)
+      return
+    }
     await page.ensureDesktopViewport().catch(() => undefined)
+  }
+
+  /**
+   * Turn end clears an owned page's emulation, so a later turn would drive a
+   * background tab without focus. Reapply it unless the user is looking at the
+   * tab. A tab the user has laid out keeps its real viewport.
+   */
+  private async restoreOwnedBackgroundEmulation(page: AgentPage): Promise<void> {
+    if (this.deps.isPresented?.(page)) {
+      page.userPresented = true
+      return
+    }
+    if (!page.userPresented && !page.hasBackgroundEmulation()) await page.applyBackgroundEmulation()
+    else await page.applyBackgroundInputEmulation()
   }
 
   private adoptPage(page: AgentPage): void {

@@ -336,28 +336,48 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     XCTAssertEqual(f.controller.debugSidebarOpacity, 0)
   }
 
-  func testButtonUnpinAndPinKeepAnimatingAcrossMetadataRefresh() throws {
+  func testButtonHideAndShowSurviveStationaryPointerAndMetadataRefresh() throws {
     let f = try Fixture()
     defer { f.close() }
     let toggle = try XCTUnwrap(try f.view("radius.toolbar.toggle-sidebar") as? NSButton)
     let root = try f.view("radius.native-shell.root")
     let toggleFrame = toggle.convert(toggle.bounds, to: root)
-    for collapsed in [true, false] {
-      toggle.performClick(nil)
-      XCTAssertEqual(toggle.convert(toggle.bounds, to: root), toggleFrame)
-      XCTAssertEqual(f.controller.debugSidebarCollapsed, collapsed)
-      f.advance(f.duration / 4)
-      let moving = f.controller.debugSidebarFrameInRoot
-      XCTAssertGreaterThan(moving.minY, 0)
-      XCTAssertLessThan(moving.minY, 6)
-      XCTAssertEqual(toggle.convert(toggle.bounds, to: root), toggleFrame)
-      f.refresh()
-      XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
-      f.settle()
-      XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minY, collapsed ? 6 : 0, accuracy: 0.001)
-      XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
-      XCTAssertEqual(f.clock.activeCount, 0)
-    }
+    let point = CGPoint(x: toggleFrame.midX, y: toggleFrame.midY)
+    try f.mouse(at: point)
+    toggle.performClick(nil)
+    XCTAssertTrue(f.controller.debugSidebarCollapsed)
+    XCTAssertFalse(f.controller.debugCollapsedSidebarOverlayVisible)
+    XCTAssertNil(f.geometries.last?.sidebarFrame)
+    f.advance(f.duration / 4)
+    let moving = f.controller.debugSidebarFrameInRoot
+    XCTAssertLessThan(moving.minX, 0)
+    XCTAssertGreaterThan(moving.maxX, 0)
+    try f.mouse(at: point)
+    f.refresh()
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
+    XCTAssertFalse(f.controller.debugCollapsedSidebarOverlayVisible)
+    f.settle()
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, -296)
+    XCTAssertEqual(f.controller.debugSidebarOpacity, 0)
+    XCTAssertEqual(f.clock.activeCount, 0)
+    try f.mouse(at: point)
+    XCTAssertFalse(f.controller.debugCollapsedSidebarOverlayVisible)
+
+    // A deliberate return to the edge can still reveal and pin the sidebar.
+    try f.mouse(at: .init(x: 2, y: 160))
+    f.settle()
+    XCTAssertTrue(f.controller.debugCollapsedSidebarOverlayVisible)
+    toggle.performClick(nil)
+    XCTAssertFalse(f.controller.debugSidebarCollapsed)
+    f.advance(f.duration / 4)
+    let pinning = f.controller.debugSidebarFrameInRoot
+    f.refresh()
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot, pinning)
+    f.settle()
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minX, 0)
+    XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
+    XCTAssertEqual(f.intents.filter { $0["action"] as? String == "set-sidebar-collapsed" }
+      .compactMap { $0["collapsed"] as? Bool }, [true, false])
   }
 
   func testReversalStartsAtCurrentFrameAndOnlyLatestTargetCompletes() throws {

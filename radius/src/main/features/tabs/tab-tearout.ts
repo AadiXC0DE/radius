@@ -1,5 +1,6 @@
+import { rampartPreviewPolicy, onRampartPreviewPolicyChanged } from '../rampart/preview-policy-state'
 import { randomUUID } from 'crypto'
-import { BrowserWindow, ipcMain, screen } from 'electron'
+import { BrowserWindow, ipcMain, nativeImage, screen } from 'electron'
 import {
   getNativeBrowserShellTearOutTargetLayout,
   nativeBrowserShellTearOutSource,
@@ -278,12 +279,13 @@ export function queuePendingTabAdoption(
 }
 
 async function captureWindowSnapshotDataUrl(window: BrowserWindow): Promise<string | undefined> {
-  if (window.isDestroyed()) {
+  const policy = rampartPreviewPolicy()
+  if (window.isDestroyed() || policy.enabled) {
     return undefined
   }
 
   const image = await window.webContents.capturePage()
-  if (image.isEmpty()) {
+  if (image.isEmpty() || rampartPreviewPolicy().generation !== policy.generation) {
     return undefined
   }
 
@@ -417,6 +419,14 @@ export function registerTabTearOutHandlers(
    */
   getWindowsForProfile: (profileId: string) => BrowserWindow[],
 ): void {
+  onRampartPreviewPolicyChanged(() => {
+    if (!rampartPreviewPolicy().enabled) return
+    const opaque = nativeImage.createFromBitmap(Buffer.from([240, 240, 240, 255]), { width: 1, height: 1 }).toDataURL()
+    for (const id of tearOutPreviewSessions.keys()) {
+      tearOutPreviewBridge.updatePreview(id, { contentSnapshotDataUrl: opaque })
+    }
+  })
+
   /**
    * Hit-test `pointer` (in screen coords) against every same-profile,
    * non-source candidate window's cached tab-bar layout. Returns the first

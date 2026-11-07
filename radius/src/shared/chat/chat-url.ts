@@ -1,14 +1,11 @@
 import {
   buildRadiusCoreSurfaceUrl,
-  parseRadiusCoreSurfaceUrl,
+  mayHaveUrlScheme,
+  parseRadiusCoreExtensionSurfaceUrl,
 } from '../radius-core-surfaces'
 
 const CHAT_URL_PREFIX = 'radius://chat/'
 const CHAT_INITIAL_COMPOSER_FOCUS_QUERY_PARAM = 'radiusInitialComposerFocus'
-
-function isChatPageProtocol(url: URL): boolean {
-  return url.protocol === 'radius:'
-}
 
 export function buildChatPageUrl(chatId: string): string {
   const id = chatId.trim()
@@ -39,60 +36,55 @@ export function buildSubagentPageUrl(conversationId: string, threadId: string | 
 }
 
 export function parseSubagentPageUrl(rawUrl: string | undefined | null): SubagentPageRoute | null {
-  const conversationId = parseChatPageUrl(rawUrl)
-  if (!conversationId || !rawUrl) return null
-  const url = new URL(rawUrl)
+  const url = parseChatPageUrlObject(rawUrl)
+  const conversationId = url ? chatIdFromUrl(url) : null
+  if (!url || !conversationId) return null
   if (!url.searchParams.has('subagent')) return null
   const threadId = url.searchParams.get('subagent')?.trim() || null
   return { conversationId, threadId, name: threadId ? url.searchParams.get('subagentName')?.trim() || 'Subagent' : 'Subagents' }
 }
 
-export function parseChatPageUrl(rawUrl: string | undefined | null): string | null {
+/**
+ * Parses a chat page URL (`radius://chat/...` or the core extension's chat
+ * surface) with at most one `new URL`, and none for ordinary web URLs. Returns
+ * a fresh URL the caller may mutate.
+ */
+function parseChatPageUrlObject(rawUrl: string | undefined | null): URL | null {
   if (!rawUrl) return null
-  try {
-    const radiusCoreSurface = parseRadiusCoreSurfaceUrl(rawUrl)
-    if (radiusCoreSurface?.surfaceName === 'chat') {
-      const id = radiusCoreSurface.url.searchParams.get('id')?.trim()
-      return id || null
+  if (mayHaveUrlScheme(rawUrl, 'radius')) {
+    try {
+      const url = new URL(rawUrl)
+      return url.protocol === 'radius:' && url.hostname === 'chat' ? url : null
+    } catch {
+      return null
     }
-    const url = new URL(rawUrl)
-    if (!isChatPageProtocol(url) || url.hostname !== 'chat') return null
-    const id = url.searchParams.get('id')?.trim()
-    return id || null
-  } catch {
-    return null
   }
+  const surface = parseRadiusCoreExtensionSurfaceUrl(rawUrl)
+  return surface?.surfaceName === 'chat' ? surface.url : null
+}
+
+function chatIdFromUrl(url: URL): string | null {
+  return url.searchParams.get('id')?.trim() || null
+}
+
+export function parseChatPageUrl(rawUrl: string | undefined | null): string | null {
+  const url = parseChatPageUrlObject(rawUrl)
+  return url ? chatIdFromUrl(url) : null
 }
 
 export function isChatPageUrl(rawUrl: string | undefined | null): boolean {
-  if (!rawUrl) return false
-  try {
-    if (parseRadiusCoreSurfaceUrl(rawUrl)?.surfaceName === 'chat') return true
-    const url = new URL(rawUrl)
-    return isChatPageProtocol(url) && url.hostname === 'chat'
-  } catch {
-    return false
-  }
+  return parseChatPageUrlObject(rawUrl) !== null
 }
 
 export function withInitialChatComposerFocus(rawUrl: string): string {
-  try {
-    const url = new URL(rawUrl)
-    if (!isChatPageUrl(url.toString())) return rawUrl
-    url.searchParams.set(CHAT_INITIAL_COMPOSER_FOCUS_QUERY_PARAM, '1')
-    return url.toString()
-  } catch {
-    return rawUrl
-  }
+  const url = parseChatPageUrlObject(rawUrl)
+  if (!url) return rawUrl
+  url.searchParams.set(CHAT_INITIAL_COMPOSER_FOCUS_QUERY_PARAM, '1')
+  return url.toString()
 }
 
 export function hasInitialChatComposerFocus(rawUrl: string): boolean {
-  try {
-    return isChatPageUrl(rawUrl) &&
-      new URL(rawUrl).searchParams.get(CHAT_INITIAL_COMPOSER_FOCUS_QUERY_PARAM) === '1'
-  } catch {
-    return false
-  }
+  return parseChatPageUrlObject(rawUrl)?.searchParams.get(CHAT_INITIAL_COMPOSER_FOCUS_QUERY_PARAM) === '1'
 }
 
 export function stripInitialChatComposerFocus(rawUrl: string): string {

@@ -11,7 +11,7 @@ export function VisualizationMarkdown({ text, sourceId, isStreaming, enabled = t
   enabled?: boolean
   children: (text: string) => React.ReactNode
 }) {
-  const parts = React.useMemo(() => splitVisualizationMarkdown(text, isStreaming), [text, isStreaming])
+  const parts = React.useMemo(() => enabled ? splitVisualizationMarkdown(text, isStreaming) : [], [enabled, text, isStreaming])
   if (!enabled) return <>{children(text)}</>
   return <>{parts.map(part => part.kind === 'markdown'
     ? <React.Fragment key={part.key}>{children(part.text)}</React.Fragment>

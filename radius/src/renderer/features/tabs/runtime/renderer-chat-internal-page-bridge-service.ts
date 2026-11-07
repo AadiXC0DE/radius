@@ -59,6 +59,7 @@ export class RendererChatInternalPageBridgeService {
   private input: RendererChatInternalPageBridgeInput | null = null
   private readonly installed = new Map<number, InstalledBridge>()
   private desiredSignature = ''
+  private browserTabsSnapshotSignature = ''
   private runtimeSelectionRevision: number | null = null
   private readonly appearanceSurfaces = new Map<number, {
     surface: ChatBridgeWebContents
@@ -73,6 +74,7 @@ export class RendererChatInternalPageBridgeService {
       this.releaseLifetime()
       this.owner = owner
       this.desiredSignature = ''
+      this.browserTabsSnapshotSignature = ''
       this.runtimeSelectionRevision = null
       this.unsubscribeReady = this.runtime.subscribeReady(({ browserTabId }) => {
         const entry = this.appearanceSurfaces.get(browserTabId)
@@ -87,9 +89,15 @@ export class RendererChatInternalPageBridgeService {
       .map((entry) => `${entry.webContents.id}:${entry.tabId ?? ''}`)
       .sort()
       .join('|')
+    // Snapshots embed the open-tab list; re-send them when a tab's visible
+    // identity (title, url, favicon) changes, not only when bridges change.
+    const browserTabsSnapshotSignature = input.deps.browserTabs
+      .map((tab) => [tab.tabId, tab.browserTabId ?? '', tab.title, tab.url, tab.favicon ?? ''].join('\u0000'))
+      .join('\u0001')
     const refreshAll = (
       nextDesiredSignature !== this.desiredSignature
       || input.runtimeSelectionRevision !== this.runtimeSelectionRevision
+      || browserTabsSnapshotSignature !== this.browserTabsSnapshotSignature
     )
 
     this.reconcile(desired)
@@ -98,6 +106,7 @@ export class RendererChatInternalPageBridgeService {
     if (this.owner !== owner || this.input !== input) return
     this.desiredSignature = nextDesiredSignature
     this.runtimeSelectionRevision = input.runtimeSelectionRevision
+    this.browserTabsSnapshotSignature = browserTabsSnapshotSignature
 
     if (refreshAll) {
       this.runtime.debugRefresh({
@@ -115,6 +124,7 @@ export class RendererChatInternalPageBridgeService {
     this.owner = null
     this.input = null
     this.desiredSignature = ''
+    this.browserTabsSnapshotSignature = ''
     this.runtimeSelectionRevision = null
     this.releaseLifetime()
   }

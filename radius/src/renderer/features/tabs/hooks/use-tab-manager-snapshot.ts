@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { mayHaveUrlScheme } from '../../../../shared/radius-core-surfaces/urls.ts'
 import type { BrowserState, BrowserTab } from './use-contentview-runtime.ts'
 import {
   EMPTY_TAB_SLOTS,
@@ -108,7 +109,7 @@ function readNativeBoolean(
 }
 
 function extensionIdFromChromeExtensionUrl(url: string | undefined): string | null {
-  if (!url) return null
+  if (!url || !mayHaveUrlScheme(url, 'chrome-extension')) return null
   try {
     const parsed = new URL(url)
     return parsed.protocol === 'chrome-extension:' && parsed.hostname

@@ -186,3 +186,67 @@ test('chat browser state follows the authoritative source without a React effect
   assert.equal(sourceReleases, 1)
   assert.equal(profileReleases, 1)
 })
+
+test('restored raw favicons are resolved once and re-synced to chat when the cache fills', async () => {
+  const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+  const RAW = 'https://restored.example/favicon.ico'
+  const UNRESOLVABLE = 'https://broken.example/favicon.ico'
+  const resolverCalls: string[] = []
+  const previousWindow = Reflect.get(globalThis, 'window')
+  Reflect.set(globalThis, 'window', {
+    devicePixelRatio: 1,
+    browserShell: {
+      resolveTabSwitcherFavicon: async (raw: string) => {
+        resolverCalls.push(raw)
+        return raw === RAW ? PIXEL : null
+      },
+    },
+  })
+  try {
+    const synchronizedTabs: Array<Array<{ tabId: number; favicon?: string }>> = []
+    let sourceListener: (() => void) | null = null
+    const snapshot = {
+      activeTabId: 1,
+      tabs: [
+        { tabId: 1, title: 'Restored', url: 'https://restored.example', favicons: [RAW], active: true },
+        { tabId: 2, title: 'Broken', url: 'https://broken.example', favicons: [UNRESOLVABLE], active: false },
+      ],
+      tabSlots: [],
+      splitLayout: { focusedCellId: null },
+    } as unknown as NativeBrowserShellTabsSourceSnapshot
+    const service = new RendererChatBrowserStateService(
+      { getSnapshot: () => ({ currentProfile: null }), subscribe: () => () => {} } as unknown as ConstructorParameters<typeof RendererChatBrowserStateService>[0],
+      {
+        removeBrowserTab: () => true,
+        setActiveBrowserTabContext: () => true,
+        setActiveBrowserViewContext: () => true,
+        syncBrowserTabs: (value) => {
+          synchronizedTabs.push(value as Array<{ tabId: number; favicon?: string }>)
+          return true
+        },
+      },
+      { registerTabDestroyedCleanup: () => {}, setWindowTitle: () => {} },
+    )
+    const owner = {}
+    service.bind(owner, {
+      getSnapshot: () => snapshot,
+      subscribe: (listener) => {
+        sourceListener = listener
+        return () => {}
+      },
+    })
+    assert.deepEqual(synchronizedTabs.at(-1)?.map((tab) => tab.favicon), [undefined, undefined])
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.deepEqual(synchronizedTabs.at(-1)?.map((tab) => tab.favicon), [PIXEL, undefined],
+      'the cache filling re-syncs chat without any tab change')
+
+    sourceListener?.()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.deepEqual(resolverCalls.sort(), [UNRESOLVABLE, RAW].sort(),
+      'each raw favicon is sent to the resolver once, even when it cannot resolve')
+    service.release(owner)
+  } finally {
+    Reflect.set(globalThis, 'window', previousWindow)
+  }
+})

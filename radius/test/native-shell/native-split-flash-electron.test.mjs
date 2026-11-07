@@ -8,7 +8,7 @@ import process from 'node:process'
 import { setTimeout, clearTimeout } from 'node:timers'
 import test from 'node:test'
 
-test('split creation preserves painted Chromium content on every delivered compositor frame', {
+test('split creation, resize and loaded returns preserve Chromium content', {
   skip: !process.env.RADIUS_ELECTRON_EXEC_PATH || !process.env.CODEX_VIRTUAL_DISPLAY_ID,
   timeout: 120_000,
 }, async () => {
@@ -42,6 +42,8 @@ test('split creation preserves painted Chromium content on every delivered compo
   const child = spawn(resolve(env.RADIUS_ELECTRON_EXEC_PATH), [
     join(import.meta.dirname, 'fixtures/native-split-flash-electron.cjs'),
     '--use-mock-keychain', '--disable-background-networking',
+    ...(env.RADIUS_SPLIT_FLASH_FRAME_DIAGNOSTICS === '1'
+      ? ['--enable-logging=stderr', '--vmodule=electron_api_browser_window=1'] : []),
   ], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
   child.stdout.on('data', chunk => { output += chunk })
