@@ -73,6 +73,7 @@ type NativeBrowserShellOwner = {
   sender: WebContents
   sourceWindow: NativeShellBrowserWindow
   onDestroyed: () => void
+  onNavigation?: (event: Electron.Event, url: string, isInPlace: boolean, isMainFrame: boolean) => void
   state: NativeBrowserShellState
   mainRendererGeometry: NativeBrowserShellMainRendererGeometryController
   viewportGeometry: NativeBrowserShellViewportGeometryController
@@ -107,6 +108,27 @@ function notifyPresentation(owner: NativeBrowserShellOwner): void {
 const shellReadiness = new NativeShellReadiness()
 const GEOMETRY_RETRY_DELAY_MILLISECONDS = 25
 const GEOMETRY_RETRY_LIMIT = 80
+const NATIVE_SHELL_TRACE = typeof process !== 'undefined' && process.env?.RADIUS_NATIVE_SHELL_TRACE === '1'
+function traceNativeShell(event: string, detail: Record<string, unknown>): void {
+  if (!NATIVE_SHELL_TRACE) return
+  console.log(`[native-shell-trace] ${event} ${JSON.stringify(detail)}`)
+}
+function traceStateSummary(state: NativeBrowserShellState): Record<string, unknown> {
+  const leavesOf = (node: NativeBrowserShellState['splitLayout']['slots'][number]['root']): number[] =>
+    node.kind === 'leaf' ? [node.tabId] : node.children.flatMap(leavesOf)
+  return {
+    revision: state.revision,
+    nativeLayoutRevision: state.nativeLayoutRevision,
+    activeTabId: state.activeTabId,
+    singlePane: { enabled: state.singlePaneLayout.enabled, target: state.singlePaneLayout.targetWebContentsId, layoutRevision: state.singlePaneLayout.layoutRevision },
+    tabs: state.tabs.length,
+    splitLayout: {
+      activeSlotId: state.splitLayout.activeSlotId,
+      focusedCellId: state.splitLayout.focusedCellId,
+      slots: state.splitLayout.slots.slice(0, 12).map((slot) => ({ id: slot.id, leaves: leavesOf(slot.root) })),
+    },
+  }
+}
 
 function ownerForWindowId(windowId: number): NativeBrowserShellOwner | null {
   for (const owner of owners.values()) {
@@ -499,6 +521,9 @@ export function registerNativeBrowserShellHandlers(options: {
       owner.mainRendererGeometry.release()
       owner.viewportGeometry.release()
       owner.sender.removeListener('destroyed', owner.onDestroyed)
+      if (owner.onNavigation && typeof owner.sender.removeListener === 'function') {
+        owner.sender.removeListener('did-start-navigation', owner.onNavigation)
+      }
       owners.delete(shellId)
       notifyPresentation(owner)
     }
@@ -540,14 +565,34 @@ export function registerNativeBrowserShellHandlers(options: {
       })
       if (!mainRendererGeometry || !viewportGeometry) return false
       const sender = event.sender
+      // A host document mints its own shellId. When the renderer reloads (HMR,
+      // crash recovery) the old document never hides its shell, so without
+      // this sweep the previous Swift controller and its root view stay in the
+      // window underneath the new one and keep painting stale pane chrome.
+      for (const [otherShellId, other] of owners) {
+        if (otherShellId !== state.shellId && other.sender.id === sender.id) {
+          traceNativeShell('release-previous-document-shell', { shellId: otherShellId, next: state.shellId })
+          releaseOwner(otherShellId, true)
+        }
+      }
       const existingOwner = owners.get(state.shellId)
       if (existingOwner && existingOwner.sender.id !== sender.id) return false
       if (existingOwner) releaseOwner(state.shellId, true)
+      traceNativeShell('show', { replacedOwner: Boolean(existingOwner), state: traceStateSummary(state) })
       if (
         mainRendererGeometry.applyState(state, windowContentBounds(sourceWindow)) !== 'applied'
       ) return false
       const onDestroyed = () => {
         if (owners.get(state.shellId)?.sender !== sender) return
+        releaseOwner(state.shellId, true)
+      }
+      // The shell belongs to this document. A main-frame navigation (reload)
+      // replaces it; release before the next document shows its own shell so
+      // the two never overlap in the window.
+      const onNavigation = (_event: Electron.Event, _url: string, isInPlace: boolean, isMainFrame: boolean) => {
+        if (!isMainFrame || isInPlace) return
+        if (owners.get(state.shellId)?.sender !== sender) return
+        traceNativeShell('release-on-navigation', { shellId: state.shellId })
         releaseOwner(state.shellId, true)
       }
       const owner: NativeBrowserShellOwner = {
@@ -568,6 +613,10 @@ export function registerNativeBrowserShellHandlers(options: {
       }
       owners.set(state.shellId, owner)
       sender.once('destroyed', onDestroyed)
+      if (typeof sender.on === 'function') {
+        sender.on('did-start-navigation', onNavigation)
+        owner.onNavigation = onNavigation
+      }
       const selectSpace = options.selectSpace
       const createSpace = options.createSpace
       const spaceCommands = selectSpace ? new NativeSpaceCommandRouter({
@@ -608,6 +657,7 @@ export function registerNativeBrowserShellHandlers(options: {
             clearGeometryRetry(owner)
             owner.geometryRetryAttempts = 0
             const viewportResult = owner.viewportGeometry.receive(geometry, owner.state)
+            traceNativeShell('geometry', { sequence: geometry.sequence, nativeLayoutRevision: geometry.nativeLayoutRevision, layoutRevision: geometry.layoutRevision, enabled: geometry.enabled, target: geometry.targetWebContentsId, managed: geometry.managedViewportTargetWebContentsIds, visible: geometry.visibleViewportTargetWebContentsIds, authoritative: geometry.viewportVisibilityAuthoritative, mainRendererResult, viewportResult, state: traceStateSummary(owner.state) })
             notifyPresentation(owner)
             if (mainRendererResult === 'pending' || viewportResult === 'pending') {
               scheduleGeometryRetry(owner)
@@ -647,9 +697,13 @@ export function registerNativeBrowserShellHandlers(options: {
         !owner
         || owner.sender !== event.sender
         || state.revision < owner.state.revision
-      ) return false
+      ) {
+        traceNativeShell('update-rejected', { reason: !owner ? 'no-owner' : owner.sender !== event.sender ? 'sender-mismatch' : 'stale-revision', ownerRevision: owner?.state.revision, state: traceStateSummary(state) })
+        return false
+      }
       const previousState = owner.state
       owner.state = state
+      traceNativeShell('update', traceStateSummary(state))
       const mainRendererResult = owner.mainRendererGeometry.applyState(
             state,
             windowContentBounds(owner.sourceWindow),

@@ -240,7 +240,7 @@ export class NativeBrowserShellViewportGeometryController {
     }
 
     if (geometry.nativeLayoutRevision !== state.nativeLayoutRevision) {
-      return this.awaitMatchingGeometry(state)
+      return this.awaitMatchingGeometry(state, 'native-layout-revision')
     }
 
     const fullscreenWebContentsId = state.contentFullscreenWebContentsId
@@ -258,7 +258,7 @@ export class NativeBrowserShellViewportGeometryController {
       !sameIntegerSet(geometry.managedViewportTargetWebContentsIds, expectedManagedIds)
       || !sameIntegerSet(geometry.visibleViewportTargetWebContentsIds, expectedVisibleIds)
     ) {
-      return this.awaitMatchingGeometry(state)
+      return this.awaitMatchingGeometry(state, `id-sets expected=${JSON.stringify(expectedManagedIds)}/${JSON.stringify(expectedVisibleIds)}`)
     }
 
     const input = state.singlePaneLayout
@@ -290,7 +290,7 @@ export class NativeBrowserShellViewportGeometryController {
       }]
     } else if (input.enabled && input.targetWebContentsId !== null) {
       if (geometry.layoutRevision !== input.layoutRevision) {
-        return this.awaitMatchingGeometry(state)
+        return this.awaitMatchingGeometry(state, `single-pane-layout-revision geometry=${geometry.layoutRevision} input=${input.layoutRevision}`)
       }
       if (
         geometry.targetWebContentsId !== input.targetWebContentsId
@@ -410,8 +410,12 @@ export class NativeBrowserShellViewportGeometryController {
     const generation = ++this.presentationGeneration
     for (const viewport of viewports) {
       if (!viewport.visible) continue
+      const waitStartedAt = Date.now()
       void Promise.resolve().then(() => generation === this.presentationGeneration
         ? wait(viewport.webContentsHandleId) : false).then((presented) => {
+        if (typeof process !== 'undefined' && process.env?.RADIUS_NATIVE_SHELL_TRACE === '1') {
+          console.log(`[native-shell-trace] presentation ${JSON.stringify({ tab: viewport.webContentsHandleId, sequence: geometry.sequence, presented, ms: Date.now() - waitStartedAt, staleGeneration: generation !== this.presentationGeneration, staleSequence: geometry.sequence !== this.latestGeometry?.sequence })}`)
+        }
         if (generation !== this.presentationGeneration || geometry.sequence !== this.latestGeometry?.sequence) return
         if (!presented) {
           this.presentationIdentity = null
@@ -430,8 +434,11 @@ export class NativeBrowserShellViewportGeometryController {
     return true
   }
 
-  private awaitMatchingGeometry(state: NativeBrowserShellState): NativeBrowserGeometryApplyResult {
+  private awaitMatchingGeometry(state: NativeBrowserShellState, reason = 'unspecified'): NativeBrowserGeometryApplyResult {
     this.lastReadyIdentity = null
+    if (typeof process !== 'undefined' && process.env?.RADIUS_NATIVE_SHELL_TRACE === '1') {
+      console.log(`[native-shell-trace] await-geometry ${JSON.stringify({ reason, geometryNativeLayoutRevision: this.latestGeometry?.nativeLayoutRevision, stateNativeLayoutRevision: state.nativeLayoutRevision, managed: this.latestGeometry?.managedViewportTargetWebContentsIds, visible: this.latestGeometry?.visibleViewportTargetWebContentsIds, retained: this.appliedViewports.map(v => [v.webContentsHandleId, v.visible]) })}`)
+    }
     // Geometry can arrive after its browser snapshot. A close commits its native
     // layout first; tearing down the previous batch in that gap unbinds its
     // Chromium views and can present an empty root frame. Retain the accepted

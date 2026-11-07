@@ -3114,6 +3114,12 @@ final class RadiusNativeBrowserShellController: NSObject {
       return false
     }
     parentWindow = window
+    if ProcessInfo.processInfo.environment["RADIUS_NATIVE_SHELL_TRACE"] == "1" {
+      // Other Spaces of this profile window legitimately keep their own root
+      // views in the same container; this only reports how many exist.
+      let roots = container.subviews.filter { $0 is RadiusNativeShellRootView && $0 !== rootView }.count
+      FileHandle.standardError.write("[native-shell-trace] swift-attach siblingRoots=\(roots)\n".data(using: .utf8)!)
+    }
     trafficLights = .forWindow(window)
     originalTrafficLightVisibility = RadiusNativeWindowChromePolicy.trafficLightButtonTypes
       .compactMap {
@@ -4086,6 +4092,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   func detach() {
+    if ProcessInfo.processInfo.environment["RADIUS_NATIVE_SHELL_TRACE"] == "1" {
+      FileHandle.standardError.write("[native-shell-trace] swift-detach isAttached=\(isAttached) rootInWindow=\(rootView.superview != nil) headers=\(splitTitleHeaders.count)\n".data(using: .utf8)!)
+    }
     spaceSwipe.reset()
     sidebarPageView.onInputEligibilityChanged = nil
     spaceCreationView.dismissProfileInfo()
