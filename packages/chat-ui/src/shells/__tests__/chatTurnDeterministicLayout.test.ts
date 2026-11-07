@@ -381,8 +381,9 @@ describe('deterministic chat turn layout', () => {
     const words = 'aaaa bbbb cccc dddd eeee ffff gggg hhhh'
     expect(layoutChatMarkdownHeight(`**${words}`, 170, options)).toBe(layoutChatMarkdownHeight(`xx${words}`, 170, options))
     expect(layoutChatMarkdownHeight(`**${words}**`, 170, options)).toBeGreaterThan(layoutChatMarkdownHeight(words, 170, options))
-    const dunder = 'the __init__ and __main__ names plus more words here'
-    expect(layoutChatMarkdownHeight(dunder, 170, options)).toBe(layoutChatMarkdownHeight(dunder.replace(/_/g, '\\_'), 170, options))
+    // CommonMark keeps intraword `__` literal, so an unclosed one must not
+    // make the rest of the block semibold.
+    expect(layoutChatMarkdownHeight(`snake__case ${words}`, 170, options)).toBe(layoutChatMarkdownHeight(`snakecase ${words}`, 170, options))
   })
 
   it('bumps the plan version so cached pre-fix geometry is recomputed', () => {
