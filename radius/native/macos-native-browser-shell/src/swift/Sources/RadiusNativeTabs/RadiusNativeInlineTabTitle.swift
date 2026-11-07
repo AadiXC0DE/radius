@@ -68,7 +68,7 @@ final class RadiusNativeInlineTabTitle: RadiusNativeTabLabel, NSTextFieldDelegat
     guard let window, !isEditing else { return false }
     self.completion = completion
     isEditing = true
-    renameField.stringValue = pendingRenameValue ?? value
+    renameField.stringValue = value
     renameField.isHidden = false
     needsLayout = true
     onEditingChanged?()
@@ -112,10 +112,27 @@ final class RadiusNativeInlineTabTitle: RadiusNativeTabLabel, NSTextFieldDelegat
     return true
   }
 
+  // Keep submitted/pending names stable under the renderer's
+  // normalizeTabTitleOverride (tab-title-override-metadata.ts). JavaScript's
+  // whitespace set differs from Foundation's, and its limit counts UTF-16.
+  private static let renameWhitespace = CharacterSet(charactersIn:
+    "\u{0009}\u{000A}\u{000B}\u{000C}\u{000D}\u{0020}\u{00A0}\u{1680}" +
+    "\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}" +
+    "\u{2008}\u{2009}\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}")
+
+  private static func normalizedRenameValue(_ value: String) -> String {
+    let collapsed = value.components(separatedBy: renameWhitespace)
+      .filter { !$0.isEmpty }.joined(separator: " ")
+    var units = Array(collapsed.utf16.prefix(160))
+    // Do not send a split surrogate; trim a space exposed by truncation so
+    // repeated normalization by the metadata writer/reader is a no-op.
+    if let last = units.last, (0xD800...0xDBFF).contains(last) { units.removeLast() }
+    return String(decoding: units, as: UTF16.self).trimmingCharacters(in: CharacterSet(charactersIn: " "))
+  }
+
   func finishRename(commit: Bool, restoreRowFocus: Bool = false) {
     guard isEditing else { return }
-    let value = (renameField.currentEditor()?.string ?? renameField.stringValue)
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let value = Self.normalizedRenameValue(renameField.currentEditor()?.string ?? renameField.stringValue)
     let completion = self.completion
     self.completion = nil
     if commit && !value.isEmpty { pendingRenameValue = value }

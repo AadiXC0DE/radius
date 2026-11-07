@@ -319,7 +319,7 @@ final class RadiusNativeInlineTabRenameTests: XCTestCase {
     XCTAssertTrue(window.firstResponder === next.currentEditor())
   }
 
-  private func withPendingRenameShell(split: Bool = false, pinnedGroup: Bool = false,
+  private func withPendingRenameShell(split: Bool = false, pinnedGroup: Bool = false, pinnedTabs: Bool = false,
     _ body: (RadiusNativeBrowserShellController, NSWindow,
       (String, Int, String, Bool) -> Void, () -> [[String: Any]]) throws -> Void) throws {
     let window = makeWindow()
@@ -335,9 +335,10 @@ final class RadiusNativeInlineTabRenameTests: XCTestCase {
       .init(revision: revision, nativeRevision: revision, nativeLayoutRevision: revision,
         shellId: shellId, activeTabId: 1, sidebarWidth: 320,
         tabs: [.init(tabId: 1, title: "Outside", active: true)] + (include ? [
-          .init(tabId: 2, title: "First member"), .init(tabId: 3, title: title)
+          .init(tabId: 2, title: "First member", pinned: pinnedTabs),
+          .init(tabId: 3, title: title, pinned: pinnedTabs)
         ] : []),
-        tabGroups: include ? [.init(id: "work", name: "Work", tabIds: [2, 3], pinned: pinnedGroup)] : [],
+        tabGroups: include && !pinnedTabs ? [.init(id: "work", name: "Work", tabIds: [2, 3], pinned: pinnedGroup)] : [],
         splitLayout: include && split ? .init(slots: [
           .init(id: "pair", root: .split(id: "pair", axis: .horizontal,
             children: [.leaf(id: "first", tabId: 2), .leaf(id: "second", tabId: 3)], sizes: [0.5, 0.5]))
@@ -418,6 +419,64 @@ final class RadiusNativeInlineTabRenameTests: XCTestCase {
           }
         }
       }
+    }
+  }
+
+  func testNormalizedRenameRetiresWhenStorageSnapshotArrives() throws {
+    let cases: [(String, String)] = [
+      ("  Work   notes  ", "Work notes"),
+      ("\u{FEFF}Work\t\u{00A0}\u{2028}notes\u{FEFF}", "Work notes"),
+      (String(repeating: "x", count: 170), String(repeating: "x", count: 160)),
+      (String(repeating: "x", count: 159) + " end", String(repeating: "x", count: 159)),
+      (String(repeating: "x", count: 159) + "😀", String(repeating: "x", count: 159)),
+      (String(repeating: "😀", count: 81), String(repeating: "😀", count: 80)),
+    ]
+    for (input, expected) in cases {
+      try withPendingRenameShell { controller, window, publish, commands in
+        let title = try commitTitle(input, controller: controller, window: window)
+        XCTAssertEqual(title.stringValue, expected)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        let command = try XCTUnwrap(commands().last)
+        XCTAssertEqual(command["value"] as? String, expected)
+        publish("Original title", 2, "", true)
+        XCTAssertEqual(title.stringValue, expected)
+        try acknowledgeRename(command, status: .accepted, controller: controller)
+        publish(expected, 3, "", true)
+        XCTAssertNil(title.pendingRenameValue)
+        publish("Later page title", 4, "", true)
+        XCTAssertEqual(title.stringValue, "Later page title")
+      }
+    }
+  }
+
+  func testPinnedSplitEditorSeedsEachPaneFromItsOwnPendingRename() throws {
+    try withPendingRenameShell(split: true, pinnedTabs: true) { controller, window, _, commands in
+      let title = try commitTitle("Second renamed", controller: controller, window: window)
+      XCTAssertTrue(controller.presentRenameTab(tabId: 2))
+      let otherTitle = try XCTUnwrap(titles(in: window.contentView!).first(where: \.isEditing))
+      XCTAssertTrue(otherTitle === title, "Exercise the pinned split's shared title surface")
+      var editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
+      XCTAssertEqual(editor.string, "First member")
+      // Committing an unchanged pane must not clear the other pane's pending title.
+      try key("\r", code: 36, window: window)
+      XCTAssertEqual(title.stringValue, "Second renamed")
+      XCTAssertTrue(controller.presentRenameTab(tabId: 2))
+      editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
+      editor.insertText("First renamed", replacementRange: editor.selectedRange())
+      // Switching directly between panes commits the old editor and opens the
+      // requested pane even though both use the same native label.
+      XCTAssertTrue(controller.presentRenameTab(tabId: 3))
+      editor = try XCTUnwrap(title.renameField.currentEditor() as? NSTextView)
+      XCTAssertEqual(editor.string, "Second renamed")
+      try key("\u{1b}", code: 53, window: window)
+      XCTAssertEqual(title.stringValue, "First renamed")
+      XCTAssertTrue(controller.presentRenameTab(tabId: 2))
+      XCTAssertEqual(title.renameField.currentEditor()?.string, "First renamed")
+      try key("\u{1b}", code: 53, window: window)
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+      XCTAssertEqual(commands().compactMap { $0["tabId"] as? Int }, [3, 2, 2])
+      XCTAssertEqual(commands().compactMap { $0["value"] as? String },
+        ["Second renamed", "First member", "First renamed"])
     }
   }
 

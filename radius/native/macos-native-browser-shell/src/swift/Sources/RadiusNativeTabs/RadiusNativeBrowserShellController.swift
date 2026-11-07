@@ -7866,7 +7866,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       }),
       let row = rowViews[item.id], let title = row.inlineTitle(forTabId: tabId)
     else { return false }
-    if inlineRenameTitle === title, title.isEditing { return true }
+    if inlineRenameTitle === title, inlineRenameTabId == tabId, title.isEditing { return true }
     inlineRenameTitle?.finishRename(commit: true)
     hoverCardSession?.dismiss()
     onNativeHoverInvalidated?()
@@ -7874,7 +7874,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     inlineRenameTitle = title
     inlineRenameTabId = tabId
     let shellId = state.shellId
-    return title.beginRename(value: tab.title) { [weak self, weak title] value in
+    return title.beginRename(value: pendingTabRenames[tabId]?.value ?? tab.title) { [weak self, weak title] value in
       guard let self else { return }
       if self.inlineRenameTitle === title {
         self.inlineRenameTitle = nil
@@ -7899,6 +7899,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         // An unchanged submission may not cause another snapshot at all.
         title?.pendingRenameValue = nil
       }
+      self.refreshPendingRenameTitles()
       self.emit(.tabCommand(tabId: tabId, command: .renameTab, value: value), envelope: envelope)
     }
   }
