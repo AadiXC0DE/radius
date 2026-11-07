@@ -220,38 +220,71 @@ type InlineRun = { text: string; code: boolean; bold?: boolean }
  * instance: 5 of 60 elements lost a line with plain text, 1 with runs).
  */
 function inlineRuns(text: string): InlineRun[] {
-  const runs: InlineRun[] = []
   // Code spans are literal and split the text into prose slices. Each slice
-  // first loses link, image and HTML syntax (which render as their labels),
-  // then its bold markers toggle a weight that carries across code spans so
-  // `**prose `code` prose**` stays semibold on both sides.
-  let bold = false
-  const pushProse = (prose: string) => {
-    const visible = prose
-      .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
-      .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
-      .replace(/<[^>]+>/gu, '')
-    const markers = /\*\*|__/gu
-    let cursor = 0
-    const push = (slice: string) => {
-      const plain = visibleInlineText(slice)
-      if (plain) runs.push(bold ? { text: plain, code: false, bold: true } : { text: plain, code: false })
-    }
-    for (let match = markers.exec(visible); match; match = markers.exec(visible)) {
-      if (match.index > cursor) push(visible.slice(cursor, match.index))
-      bold = !bold
-      cursor = match.index + match[0].length
-    }
-    if (cursor < visible.length) push(visible.slice(cursor))
-  }
+  // loses link, image and HTML syntax (which render as their labels). Bold
+  // markers are paired across slices so `**prose `code` prose**` stays
+  // semibold on both sides, while an unmatched `**` or an intraword `__`
+  // (as in `__init__`) renders literally and is measured as text.
+  type Piece = { kind: 'code'; text: string } | { kind: 'prose'; text: string }
+  const pieces: Piece[] = []
+  const stripProse = (prose: string) => prose
+    .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+    .replace(/<[^>]+>/gu, '')
   const code = /(`+)(.*?)\1/gu
   let cursor = 0
   for (let match = code.exec(text); match; match = code.exec(text)) {
-    if (match.index > cursor) pushProse(text.slice(cursor, match.index))
-    runs.push({ text: match[2] ?? '', code: true })
+    if (match.index > cursor) pieces.push({ kind: 'prose', text: stripProse(text.slice(cursor, match.index)) })
+    pieces.push({ kind: 'code', text: match[2] ?? '' })
     cursor = match.index + match[0].length
   }
-  if (cursor < text.length) pushProse(text.slice(cursor))
+  if (cursor < text.length) pieces.push({ kind: 'prose', text: stripProse(text.slice(cursor)) })
+
+  // Pair markers of the same kind in document order; only pairs toggle.
+  const markers = /\*\*|__/gu
+  const paired = new Set<string>()
+  const open: Record<string, string | null> = { '**': null, '__': null }
+  pieces.forEach((piece, pieceIndex) => {
+    if (piece.kind !== 'prose') return
+    for (let match = markers.exec(piece.text); match; match = markers.exec(piece.text)) {
+      const marker = match[0]
+      if (marker === '__') {
+        const before = piece.text[match.index - 1] ?? ' '
+        const after = piece.text[match.index + 2] ?? ' '
+        if (/\w/u.test(before) && /\w/u.test(after)) continue
+      }
+      const key = `${pieceIndex}:${match.index}`
+      const opened = open[marker]
+      if (opened) {
+        paired.add(opened)
+        paired.add(key)
+        open[marker] = null
+      } else {
+        open[marker] = key
+      }
+    }
+  })
+
+  const runs: InlineRun[] = []
+  let bold = false
+  const push = (slice: string) => {
+    const plain = visibleInlineText(slice)
+    if (plain) runs.push(bold ? { text: plain, code: false, bold: true } : { text: plain, code: false })
+  }
+  pieces.forEach((piece, pieceIndex) => {
+    if (piece.kind === 'code') {
+      runs.push({ text: piece.text, code: true })
+      return
+    }
+    let from = 0
+    for (let match = markers.exec(piece.text); match; match = markers.exec(piece.text)) {
+      if (!paired.has(`${pieceIndex}:${match.index}`)) continue
+      push(piece.text.slice(from, match.index))
+      bold = !bold
+      from = match.index + match[0].length
+    }
+    push(piece.text.slice(from))
+  })
   return runs.length > 0 ? runs : [{ text: visibleInlineText(text), code: false }]
 }
 

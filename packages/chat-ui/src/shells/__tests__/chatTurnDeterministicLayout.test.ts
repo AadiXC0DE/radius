@@ -370,6 +370,21 @@ describe('deterministic chat turn layout', () => {
     expect(spanning).toBeGreaterThan(plain)
   })
 
+  it('treats unmatched and intraword bold markers as literal text', () => {
+    const boldAware: ChatTextMeasurer = {
+      measure(text, font) {
+        const weight = Number(font.match(/^(\d+) /)?.[1] ?? 400)
+        return deterministicMeasurer.measure(text, font) * (weight >= 600 ? 1.3 : 1)
+      },
+    }
+    const options = { measurer: boldAware, fontFamily: 'Test Sans' }
+    const words = 'aaaa bbbb cccc dddd eeee ffff gggg hhhh'
+    expect(layoutChatMarkdownHeight(`**${words}`, 170, options)).toBe(layoutChatMarkdownHeight(`xx${words}`, 170, options))
+    expect(layoutChatMarkdownHeight(`**${words}**`, 170, options)).toBeGreaterThan(layoutChatMarkdownHeight(words, 170, options))
+    const dunder = 'the __init__ and __main__ names plus more words here'
+    expect(layoutChatMarkdownHeight(dunder, 170, options)).toBe(layoutChatMarkdownHeight(dunder.replace(/_/g, '\\_'), 170, options))
+  })
+
   it('bumps the plan version so cached pre-fix geometry is recomputed', () => {
     const layout = buildChatTurnLayoutPlan([assistantRun('hello')], 640, { measurer: deterministicMeasurer, fontFamily: 'Test Sans' })
     expect(layout.version).toBe(6)
