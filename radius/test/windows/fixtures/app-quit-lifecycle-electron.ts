@@ -52,6 +52,7 @@ app.whenReady().then(async () => {
   })
   const presentation = new StableProfileSpacePresentation<SpacePresentationWindow>({ present: () => true, focus: () => {} }, {
     cancelSwitches: () => {}, ready: async () => {}, requestClose: requestProfileWindowClose,
+    hide: window => window.hide(), show: window => window.showInactive(),
     selected: () => {}, rehost: () => {}, reportError: fail,
   })
   async function makeWindow(name: string) {

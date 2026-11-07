@@ -735,7 +735,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
   private let iconView = RadiusNativeTabFaviconView()
   let titleLabel = RadiusNativeInlineTabTitle()
   private let closeButton = RadiusNativeTabChromeButton()
-  private let statusView = NSImageView()
+  private let statusView = RadiusNativeTabAudioButton()
   private var trackingAreaRef: NSTrackingArea?
   private var hovered = false
   private var pointerGesture = RadiusPointerDragGesture(
@@ -763,7 +763,10 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
     closeButton.action = #selector(closePressed)
     addSubview(closeButton)
 
-    statusView.imageScaling = .scaleProportionallyDown
+    statusView.onPress = { [weak self] in
+      guard let self else { return }
+      self.onCommand?(self.segment, self.segment.muted ? "unmute" : "mute")
+    }
     addSubview(statusView)
 
     setAccessibilityElement(true)
@@ -781,6 +784,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
     let localPoint = superview.map { convert(point, from: $0) } ?? point
     guard bounds.contains(localPoint), !isHidden else { return nil }
     if titleLabel.isEditing, let hit = titleLabel.hitTest(localPoint) { return hit }
+    if !statusView.isHidden, statusView.frame.contains(localPoint) { return statusView }
     if closeButton.alphaValue > 0.01 {
       let closePoint = closeButton.convert(localPoint, from: self)
       if closeButton.bounds.contains(closePoint) { return closeButton }
@@ -790,7 +794,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
   override func accessibilityLabel() -> String? { segment.title }
   override func isAccessibilityElement() -> Bool { !titleLabel.isEditing }
   override func accessibilityChildren() -> [Any]? {
-    titleLabel.isEditing ? [titleLabel.renameField] : nil
+    titleLabel.isEditing ? [titleLabel.renameField] : statusView.isHidden ? nil : [statusView]
   }
   override func accessibilityValue() -> Any? { segment.active ? "Selected" : nil }
   override func isAccessibilitySelected() -> Bool { segment.active }
@@ -916,7 +920,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
     let geometry = RadiusTabChromeLayoutEngine.splitSegmentContent(
       bounds: bounds,
       index: segmentIndex,
-      statusVisible: segment.audible || segment.muted,
+      statusVisible: !titleLabel.isEditing && (segment.audible || segment.muted),
       appearance: visualStyle
     )
     iconView.frame = geometry.iconFrame
@@ -955,12 +959,8 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
     }
 
     iconView.setActivity(segment.faviconStatus, dark: dark, reducedMotion: reducedMotion)
-    statusView.image = NSImage(
-      systemSymbolName: segment.muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-      accessibilityDescription: segment.muted ? "Muted" : "Playing Audio"
-    )
-    statusView.contentTintColor = .secondaryLabelColor
-    statusView.isHidden = !(segment.audible || segment.muted)
+    statusView.update(muted: segment.muted, tabId: segment.tabId)
+    statusView.isHidden = titleLabel.isEditing || !(segment.audible || segment.muted)
     let closeVisible = !titleLabel.isEditing && (hovered || rowHovered || window?.firstResponder === self)
     closeButton.isHidden = false
     closeButton.isEnabled = closeVisible
@@ -1175,7 +1175,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
   private let titleFadeMask = CAGradientLayer()
   private var titleFadeMaskBounds: CGRect?
   private var titleFadeMaskInteractive = false
-  private let statusView = NSImageView()
+  private let statusView = RadiusNativeTabAudioButton()
   private var splitSegmentViews: [String: RadiusNativeSplitSegmentView] = [:]
   private var groupHeaderView: RadiusNativeGroupHeaderView?
   private let groupFaviconRasterizer: RadiusNativeGroupFaviconRasterizer
@@ -1214,8 +1214,10 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     closeButton.action = #selector(closePressed)
     addSubview(closeButton)
 
-    statusView.imageScaling = .scaleProportionallyDown
-    statusView.contentTintColor = .secondaryLabelColor
+    statusView.onPress = { [weak self] in
+      guard let self, let tab = self.tab else { return }
+      self.onCommand?(self.item, tab.muted ? "unmute" : "mute")
+    }
     addSubview(statusView)
 
     setAccessibilityElement(true)
@@ -1266,6 +1268,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       }
       return nearestSplitSegment(at: localPoint) ?? self
     }
+    if !statusView.isHidden, statusView.frame.contains(localPoint) { return statusView }
     if !closeButton.isHidden {
       let closePoint = closeButton.convert(localPoint, from: self)
       if closeButton.bounds.contains(closePoint) { return closeButton }
@@ -1278,7 +1281,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
   override func accessibilityChildren() -> [Any]? {
     if titleLabel.isEditing { return [titleLabel.renameField] }
     if item.kind == .groupHeader { return groupHeaderView?.accessibleControls }
-    guard item.segments.count > 1 else { return nil }
+    guard item.segments.count > 1 else { return statusView.isHidden ? nil : [statusView] }
     return item.segments.compactMap { splitSegmentViews[$0.id] }
   }
   override func accessibilityRole() -> NSAccessibility.Role? {
@@ -1356,6 +1359,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     let geometry = RadiusTabChromeLayoutEngine.layout(
       bounds: bounds,
       variant: variant,
+      statusVisible: !titleLabel.isEditing && item.kind == .tab && (tab?.audible == true || tab?.muted == true),
       appearance: visualStyle
     )
     selectionSurfaceBounds = geometry.surfaceFrame
@@ -1680,10 +1684,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       iconView.contentTintColor = nil
     }
 
-    statusView.image = NSImage(
-      systemSymbolName: tab?.muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill",
-      accessibilityDescription: tab?.muted == true ? "Muted" : "Playing Audio"
-    )
+    if let tab { statusView.update(muted: tab.muted, tabId: tab.tabId) }
     closeButton.isHidden = !visualState.closeVisible || titleLabel.isEditing
     closeButton.configure(kind:.closeTab,active:item.active,dark:dark,profileTint:radiusChromeTint(accentColor),
       reducedMotion:motionConfiguration.reducedMotion,appearance:visualStyle)
@@ -2370,6 +2371,16 @@ final class RadiusNativeBrowserShellController: NSObject {
     return true
   }
 
+  private var spaceSearchTextField: NSTextField? {
+    guard !spaceCreationActive else { return nil }
+    if !sidebarSearchView.isHidden { return sidebarSearchView.spaceTransitionTextField }
+    if !omniboxActivationView.isHidden { return omniboxActivationView.spaceTransitionTextField }
+    guard let tabId = activePaneToolbarTargetTabId, let cellId = activePaneToolbarTargetCellId,
+      let activation = splitPaneOmniboxActivationViews[splitPaneNavigationKey(cellId: cellId, tabId: tabId)],
+      !activation.isHidden else { return nil }
+    return activation.spaceTransitionTextField
+  }
+
   private func prepareSpacePageHost(presented: Bool? = nil) {
     guard spacePageHost == nil, let window = parentWindow else { return }
     let host = RadiusNativeSpacePageHost.forWindow(window)
@@ -2377,7 +2388,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarPageView.onCreationTranslation = { [weak self] x in
       self?.presentCreationHeader(translation: x)
     }
-    host.register(sidebarPageView, in: sidebarView, presented: presented ?? isSpacePresented, spacesView: spacesView)
+    host.register(sidebarPageView, in: sidebarView, presented: presented ?? isSpacePresented, spacesView: spacesView,
+      searchText: { [weak self] in self?.spaceSearchTextField })
     host.register(spaceCreationPage, in: sidebarView, presented: false)
     updateSpacePageEligibility()
     // Keep native interaction surfaces above the permanently mounted pages.

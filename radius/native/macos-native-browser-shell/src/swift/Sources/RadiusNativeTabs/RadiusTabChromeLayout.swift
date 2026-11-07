@@ -84,13 +84,13 @@ public enum RadiusTabChromeLayoutEngine {
       height: closeSize
     ).integral
     let statusFrame = CGRect(
-      x: max(0, closeFrame.minX - 14),
-      y: (bounds.height - 14) / 2,
-      width: 14,
-      height: 14
+      x: leadingMargin + iconContainerWidth + 4,
+      y: (bounds.height - 16) / 2,
+      width: 16,
+      height: 16
     ).integral
-    let titleX = leadingMargin + iconContainerWidth + 4
-    let titleTrailing = (statusVisible ? statusFrame.minX : closeFrame.minX) - 2
+    let titleX = statusVisible ? statusFrame.maxX + 4 : statusFrame.minX
+    let titleTrailing = closeFrame.minX - 2
     let titleFrame = CGRect(
       x: titleX,
       y: 0,
@@ -109,6 +109,7 @@ public enum RadiusTabChromeLayoutEngine {
   public static func layout(
     bounds: CGRect,
     variant: RadiusTabChromeVariant,
+    statusVisible: Bool = false,
     appearance: RadiusNativeTabAppearance = .radiusDefaults
   ) -> RadiusTabChromeGeometry {
     // Group membership changes the row's outer frame in RadiusTabLayout; it
@@ -151,10 +152,10 @@ public enum RadiusTabChromeLayoutEngine {
       height: closeSize
     ).integral
     let statusFrame = CGRect(
-      x: bounds.width - controlRightInset - 14,
-      y: (bounds.height - 14) / 2,
-      width: 14,
-      height: 14
+      x: iconFrame.maxX + CGFloat(appearance.iconTitleGap),
+      y: (bounds.height - 16) / 2,
+      width: 16,
+      height: 16
     ).integral
     let titleX: CGFloat
     switch variant {
@@ -163,7 +164,7 @@ public enum RadiusTabChromeLayoutEngine {
     case .empty:
       titleX = 15
     default:
-      titleX = iconFrame.maxX + CGFloat(appearance.iconTitleGap)
+      titleX = statusVisible ? statusFrame.maxX + CGFloat(appearance.iconTitleGap) : statusFrame.minX
     }
     let titleRightInset: CGFloat = variant == .empty
       ? 7

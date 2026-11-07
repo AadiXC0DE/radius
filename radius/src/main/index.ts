@@ -1664,6 +1664,8 @@ configureProfileSpacePresentation({
   },
 }, {
   cancelSwitches: window => profileSpaces.cancelPending(window.id),
+  hide: window => window.hide(),
+  show: window => showWindowRespectingActivationMode(window),
   ready: async window => {
     await waitForSpaceWindow(window)
     await waitForNativeBrowserShell(window.webContents)

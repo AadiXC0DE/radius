@@ -13,7 +13,7 @@ final class RadiusTabChromeLayoutTests: XCTestCase {
     XCTAssertEqual(geometry.iconFrame, CGRect(x: 8, y: 8, width: 18, height: 18))
     XCTAssertEqual(geometry.titleFrame, CGRect(x: 34, y: 0, width: 168, height: 34))
     XCTAssertEqual(geometry.closeFrame, CGRect(x: 182, y: 6, width: 22, height: 22))
-    XCTAssertEqual(geometry.statusFrame, CGRect(x: 190, y: 10, width: 14, height: 14))
+    XCTAssertEqual(geometry.statusFrame, CGRect(x: 34, y: 9, width: 16, height: 16))
   }
 
   func testGroupedTabDoesNotApplyASecondInternalIndent() {
@@ -45,15 +45,15 @@ final class RadiusTabChromeLayoutTests: XCTestCase {
     XCTAssertEqual(second.titleFrame, CGRect(x: 26, y: 0, width: 46, height: 34))
   }
 
-  func testSplitStatusConsumesSpaceBeforeThePersistentCloseSlot() throws {
+  func testSplitStatusPrecedesTitleAndKeepsThePersistentCloseSlot() throws {
     let geometry = RadiusTabChromeLayoutEngine.layout(
       bounds: CGRect(x: 0, y: 0, width: 210, height: 34),
       variant: .split(segmentStatusVisible: [true, false])
     )
     let first = try XCTUnwrap(geometry.splitSegments.first)
 
-    XCTAssertEqual(first.statusFrame, CGRect(x: 60, y: 10, width: 14, height: 14))
-    XCTAssertEqual(first.titleFrame, CGRect(x: 22, y: 0, width: 36, height: 34))
+    XCTAssertEqual(first.statusFrame, CGRect(x: 22, y: 9, width: 16, height: 16))
+    XCTAssertEqual(first.titleFrame, CGRect(x: 42, y: 0, width: 30, height: 34))
   }
 
   func testDragPresentationUsesASeparateStableGhostIdentity() {

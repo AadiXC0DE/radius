@@ -126,13 +126,17 @@ test('focus failure does not undo a committed renderer/chrome selection', () => 
 function lifecycleFixture() {
   const a = new Window(1), b = new Window(2), c = new Window(3)
   const closed: number[] = [], rehosted: number[] = [], selected: number[] = [], persisted: number[] = [], errors: unknown[] = []
-  let veto = 0, cancelled = 0
+  let veto = 0, cancelled = 0, visible = true
+  let onClose: (window: Window) => void = () => {}
   let ready: (window: Window) => Promise<void> = async () => {}
   const surface = new StableProfileSpacePresentation<Window>({ present: () => true, focus: () => {} }, {
     cancelSwitches: () => { cancelled++ },
+    hide: () => { visible = false },
+    show: () => { visible = true },
     ready: window => ready(window),
     requestClose: async window => {
       assert.equal(surface.interceptClose(window), false, 'internal close must not recurse')
+      onClose(window)
       if (window.id === veto) return false
       closed.push(window.id); window.destroyed = true; surface.closed(window.id)
       return true
@@ -144,6 +148,7 @@ function lifecycleFixture() {
   surface.attach(a, b); surface.attach(a, c)
   return { surface, a, b, c, closed, rehosted, selected, persisted, errors,
     veto: (id: number) => { veto = id }, cancelled: () => cancelled,
+    visible: () => visible, onClose: (callback: typeof onClose) => { onClose = callback },
     ready: (callback: typeof ready) => { ready = callback } }
 }
 
@@ -156,21 +161,24 @@ test('surface close is coalesced, blocks new switches, and closes its physical h
   assert.throws(() => f.surface.attach(f.a, new Window(4)), /closing/)
   assert.equal(await pending, true)
   assert.deepEqual(f.closed, [2, 3, 1])
-  assert.deepEqual(f.selected, [2, 3, 1])
+  assert.deepEqual(f.selected, [])
+  assert.deepEqual(f.a.presentations, [], 'closing never selects a Space')
+  assert.equal(f.visible(), false)
   assert.deepEqual(f.persisted, [], 'successful close preserves the original restore choice')
   assert.equal(f.cancelled(), 1)
   assert.deepEqual(f.errors, [])
 })
 
-test('native unload cancellation leaves the vetoing profile presented and allows a later retry', async () => {
+test('native unload cancellation keeps the existing Space and allows a later retry', async () => {
   const f = lifecycleFixture()
   f.veto(2)
   assert.equal(await f.surface.close(f.a), false)
   assert.deepEqual(f.closed, [])
-  assert.equal(f.surface.active(f.a), f.b)
+  assert.equal(f.surface.active(f.a), f.a)
+  assert.equal(f.visible(), true)
+  assert.deepEqual(f.a.presentations, [])
   assert.equal(f.surface.isClosing(f.a), false)
-  assert.deepEqual(f.persisted, [2], 'cancelled close records the surviving selection')
-  f.surface.present(f.b, f.a)
+  assert.deepEqual(f.persisted, [1], 'cancelled close preserves the existing selection')
   f.veto(0)
   assert.equal(await f.surface.close(f.a), true)
 })
@@ -182,8 +190,8 @@ test('a later veto does not destroy remaining profiles or force close the host',
   assert.deepEqual(f.closed, [2])
   assert.equal(f.a.destroyed, false)
   assert.equal(f.c.destroyed, false)
-  assert.equal(f.surface.active(f.a), f.c)
-  assert.deepEqual(f.rehosted, [1])
+  assert.equal(f.surface.active(f.a), f.a)
+  assert.deepEqual(f.rehosted, [])
 })
 
 test('unexpected host teardown dissolves all leases and rehosts surviving native chrome', () => {
@@ -224,7 +232,47 @@ test('readiness failure releases close state without destroying retained profile
   await assert.rejects(f.surface.close(f.a), /renderer unavailable/)
   assert.equal(f.surface.isClosing(f.a), false)
   assert.deepEqual(f.closed, [])
+  assert.equal(f.visible(), true)
   f.surface.present(f.a, f.c)
+})
+
+for (const activeId of [1, 2, 3]) test(`close from Space ${activeId} never presents another Space`, async () => {
+  const f = lifecycleFixture()
+  const active = [f.a, f.b, f.c][activeId - 1]
+  if (active !== f.a) f.surface.present(f.a, active)
+  f.a.presentations.length = 0
+  f.ready(async () => { assert.equal(f.visible(), false, 'hide before waiting for any runtime') })
+  assert.equal(await f.surface.close(f.a), true)
+  assert.deepEqual(f.a.presentations, [])
+  assert.deepEqual(f.selected, [])
+  assert.equal(f.closed.at(-1), 1)
+  assert.equal(f.visible(), false)
+})
+
+for (const accepted of [true, false]) test(`background close confirmation ${accepted ? 'accepted' : 'cancelled'} stays on the existing Space`, async () => {
+  const f = lifecycleFixture()
+  f.surface.present(f.a, f.c)
+  f.a.presentations.length = 0
+  if (!accepted) f.veto(2)
+  assert.equal(f.surface.presentClosePrompt(f.b), null, 'ordinary prompts do not reveal a closing host')
+  f.onClose(window => {
+    if (window !== f.b) return
+    assert.equal(f.visible(), false)
+    const finish = f.surface.presentClosePrompt(window)
+    assert(finish)
+    assert.equal(f.visible(), true)
+    assert.equal(f.surface.active(f.a), f.c)
+    assert.deepEqual(f.a.presentations, [])
+    finish(accepted)
+    assert.equal(f.visible(), !accepted)
+  })
+  assert.equal(await f.surface.close(f.a), accepted)
+  assert.deepEqual(f.a.presentations, [])
+  if (!accepted) {
+    assert.equal(f.surface.active(f.a), f.c)
+    assert.deepEqual(f.persisted, [3])
+    assert.deepEqual(f.closed, [])
+  }
 })
 
 test('final host unload veto leaves a reusable host without resurrecting closed profiles', async () => {

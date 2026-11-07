@@ -66,9 +66,13 @@ final class RadiusNativeSpacePageHost {
     var slot: CGFloat = 0
     var eligible = true
     var spaceId: String?
-    init(page: RadiusNativeSpacePageView, home: NSView, spacesView: RadiusNativeSpacesView?) {
+    let searchText: (() -> NSTextField?)?
+    let searchPresentation = RadiusNativeSpaceSearchText()
+    init(page: RadiusNativeSpacePageView, home: NSView, spacesView: RadiusNativeSpacesView?,
+      searchText: (() -> NSTextField?)?) {
       self.page = page; self.home = home; autoresizingMask = page.autoresizingMask
       self.spacesView = spacesView
+      self.searchText = searchText
     }
   }
 
@@ -100,6 +104,8 @@ final class RadiusNativeSpacePageHost {
   private var swipeSlots: [String: CGFloat] = [:]
   private var requestedSwipePosition: CGFloat = 0
   private var swipeReducedMotion = false
+  private var searchTextTransition: (outgoing: ObjectIdentifier, incoming: ObjectIdentifier, direction: CGFloat)?
+  private var searchTextProgress: CGFloat = 0
   /// Preserve release intent even when an unready neighbour cannot be painted.
   var swipeTranslation: CGFloat? {
     isInteracting ? -requestedSwipePosition * surface.bounds.width : nil
@@ -114,7 +120,7 @@ final class RadiusNativeSpacePageHost {
   init(clock: RadiusRowAnimationClock? = nil) { self.clock = clock ?? RadiusRowAnimationClock() }
 
   func register(_ page: RadiusNativeSpacePageView, in home: NSView, presented: Bool,
-    spacesView: RadiusNativeSpacesView? = nil) {
+    spacesView: RadiusNativeSpacesView? = nil, searchText: (() -> NSTextField?)? = nil) {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     let id = ObjectIdentifier(page)
@@ -125,7 +131,7 @@ final class RadiusNativeSpacePageHost {
         window.setAccessibilityChildren((window.accessibilityChildren() ?? []) + [surface])
       }
     }
-    let entry = Entry(page: page, home: home, spacesView: spacesView)
+    let entry = Entry(page: page, home: home, spacesView: spacesView, searchText: searchText)
     entries[id] = entry
     spacesView?.setSelectionPresentation(spaceIndicatorWeights)
     page.autoresizingMask = []
@@ -172,6 +178,7 @@ final class RadiusNativeSpacePageHost {
     if surface.alphaValue != home.alphaValue { surface.alphaValue = home.alphaValue }
     surface.isHidden = !eligible || region.isEmpty || home.alphaValue == 0
     surface.setAccessibilityHidden(surface.isHidden)
+    updateSearchText()
   }
 
   @discardableResult
@@ -182,6 +189,13 @@ final class RadiusNativeSpacePageHost {
     let id = ObjectIdentifier(page)
     guard let incoming = entries[id], selected != id else { return false }
     let outgoing = selected
+    searchTextTransition = nil
+    searchTextProgress = 0
+    if animated, motion == .interaction, let outgoing,
+      let oldText = entries[outgoing]?.searchText?()?.stringValue,
+      let newText = incoming.searchText?()?.stringValue, oldText != newText {
+      searchTextTransition = (outgoing, id, direction < 0 ? -1 : 1)
+    }
     if !isAnimating && !isInteracting {
       position = 0
       visible = outgoing.map { [$0] } ?? []
@@ -234,6 +248,7 @@ final class RadiusNativeSpacePageHost {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     if !isInteracting {
+      searchTextTransition = nil
       swipeStartPosition = isAnimating ? position - source.slot : 0
       if creationEdgeEnabled, swipeStartPosition > 0 {
         swipeStartPosition = RadiusNativeSpaceCreationOverdrag.rawExcess(
@@ -335,8 +350,10 @@ final class RadiusNativeSpacePageHost {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     clock.stop(self)
+    searchTextTransition = nil
     isInteracting = false
     departingCreationEdge = false
+    swipeReducedMotion = false
     creationEdge.alphaValue = 1
     creationEdgeEnabled = false
     updateCreationEdge(excess: 0)
@@ -368,6 +385,7 @@ final class RadiusNativeSpacePageHost {
     for (id, entry) in entries {
       entry.page.acceptsSpaceInput = id == selected && surface.acceptsPageInput && entry.eligible
     }
+    updateSearchText()
   }
 
   private func setPosition(_ value: CGFloat) {
@@ -377,6 +395,7 @@ final class RadiusNativeSpacePageHost {
       entry.page.onCreationTranslation?(carriesHeader && visible.contains(id)
         ? (entry.slot - value) * surface.bounds.width : 0)
     }
+    updateSearchText()
     updateSpaceIndicators()
     updateCreationEdge(excess: max(0, value * surface.bounds.width))
     // Moving NSView geometry walks every descendant's AppKit tracking areas
@@ -384,6 +403,23 @@ final class RadiusNativeSpacePageHost {
     // the compositor translation changes. Input/AX remain gated until settle.
     surface.track.layer?.sublayerTransform = CATransform3DMakeTranslation(
       -value * surface.bounds.width - surface.track.frame.minX, 0, 0)
+  }
+
+  private func updateSearchText() {
+    for (id, entry) in entries {
+      guard isAnimating, !isInteracting, !surface.isHidden,
+        let transition = searchTextTransition,
+        id == transition.outgoing || id == transition.incoming, entry.eligible,
+        let container = surface.superview, let field = entry.searchText?() else {
+        entry.searchPresentation.restore()
+        continue
+      }
+      // Start a complete text transition only when selection commits after
+      // release, regardless of how far the finger already moved the pages.
+      let distance = ((id == transition.incoming ? 1 : 0) - searchTextProgress) * transition.direction
+      entry.searchPresentation.present(field, in: container,
+        translation: distance * surface.bounds.width, opacity: max(0, 1 - abs(distance)))
+    }
   }
 
   private var spaceIndicatorWeights: [String: CGFloat]? {
@@ -418,6 +454,7 @@ final class RadiusNativeSpacePageHost {
     elapsed += delta
     let fraction = min(1, elapsed / motion.duration)
     let eased = CGFloat(1 - pow(1 - fraction, 3))
+    searchTextProgress = eased
     setPosition(from + (target - from) * eased)
     if departingCreationEdge { creationEdge.alphaValue = 1 - eased }
     progress?(eased)
@@ -427,6 +464,7 @@ final class RadiusNativeSpacePageHost {
   func unregister(_ page: RadiusNativeSpacePageView) {
     let id = ObjectIdentifier(page)
     guard let entry = entries.removeValue(forKey: id) else { return }
+    entry.searchPresentation.restore()
     page.onCreationTranslation?(0)
     entry.spacesView?.setSelectionPresentation(nil)
     if selected == id || (isAnimating && visible.contains(id)) { settle() }
