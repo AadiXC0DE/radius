@@ -92,6 +92,24 @@ export function computeChatSnapshotSignature(payload: ChatPageSnapshot): string 
     payload.composer?.pendingSeed
       ? `${payload.composer.pendingSeed.prompt}~${(payload.composer.pendingSeed.htmlContent ?? '').length}~${payload.composer.pendingSeed.mentionContexts?.length ?? 0}~${payload.composer.pendingSeed.imageAttachments?.length ?? 0}`
       : '',
+    // Host-owned queue projection: chips render id/text/steer state/attachment
+    // counts from here. The ready path used to clear the dedupe entry on every
+    // queue refresh, which hid that this field was never covered; a queued,
+    // drained, failed-steer or edited entry must invalidate the signature.
+    (payload.composer?.queuedMessages ?? [])
+      .map((entry) => [
+        entry.id,
+        entry.text?.length ?? 0,
+        entry.inputText?.length ?? 0,
+        entry.html?.length ?? 0,
+        entry.steerError ?? '',
+        entry.steerBlockedReason ?? '',
+        entry.imageAttachments?.length ?? 0,
+        entry.quoteAttachments?.length ?? 0,
+        entry.mentionContexts?.length ?? 0,
+        entry.runtime ? `${entry.runtime.provider ?? ''}/${entry.runtime.model ?? ''}` : '',
+      ].join('~'))
+      .join(','),
     payload.surface?.project?.projectPath ?? '',
     g?.currentBranch ?? '',
     g?.status ?? '',

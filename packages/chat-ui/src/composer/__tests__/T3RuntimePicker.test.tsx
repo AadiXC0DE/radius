@@ -2,7 +2,7 @@
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, beforeAll } from 'vitest'
 import { defaultComposerKeybindings } from '@inspector/chat-core/composer-keybindings'
 import { T3RuntimePicker } from '../t3-picker/T3RuntimePicker'
 
@@ -23,6 +23,10 @@ describe('T3 runtime picker', () => {
     container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   })
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() })
+  // The popover body is a lazily imported chunk in production (it stays out of
+  // the chat page's critical bundle). Warm it once so each case can assert the
+  // opened popover synchronously after its click.
+  beforeAll(async () => { await import('../t3-picker/ModelPickerPopoverContent') })
   const render = async (props = {}) => act(async () => root.render(<T3RuntimePicker value="astra" groups={groups} effort={effort} {...props} />))
   const click = async (selector: string) => act(async () => {
     const target = document.querySelector<HTMLElement>(selector); expect(target).not.toBeNull(); target!.click()

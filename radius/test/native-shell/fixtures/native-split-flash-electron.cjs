@@ -1,4 +1,4 @@
-/* global require, process, __dirname, setTimeout, Response */
+/* global require, process, __dirname, setTimeout, Response, URL */
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron fixture. */
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
@@ -7,6 +7,8 @@ const { join, resolve } = require('node:path')
 const { app, BrowserWindow, webContents, screen, nativeImage, protocol } = require('electron')
 const radius = resolve(__dirname, '../../..')
 const dir = process.env.RADIUS_SPLIT_FLASH_RUN_DIR
+const chromiumPresentation = process.env.RADIUS_SPLIT_FLASH_CHROMIUM_PRESENTATION === '1'
+const paneCount = Number(process.env.RADIUS_SPLIT_FLASH_PANES || 2)
 const addon = require(join(radius, 'native/macos-native-browser-shell/build/Release/native_browser_shell_bridge.node'))
 const fixture = JSON.parse(readFileSync(join(radius,
   'native/macos-native-browser-shell/src/swift/Tests/RadiusNativeTabsTests/Fixtures/native-shell-protocol-state.generated.json')))
@@ -17,32 +19,62 @@ app.setPath('userData', join(dir, 'profile'))
 app.commandLine.appendSwitch('use-mock-keychain')
 app.on('window-all-closed', () => {})
 const pause = ms => new Promise(done => setTimeout(done, ms))
-const now = () => Number(process.hrtime.bigint()) / 1e9
+// ScreenCaptureKit timestamps use mach_absolute_time. Node's monotonic clock
+// can include sleep time, which otherwise excludes every captured frame on a
+// Mac that has slept since boot.
+const now = () => installClock.clock().absoluteMs / 1000
 async function until(check, label) {
   for (let i = 0; i < 500; i++) { if (await check()) return; await pause(10) }
   throw Error(`Timed out: ${label}`)
 }
 const leaves = node => node.kind === 'leaf' ? [node] : node.children.flatMap(leaves)
-const page = color => 'data:text/html,' + encodeURIComponent(`<body style="margin:0;background:${color};height:100vh"><input value="unsaved text">`)
+const pageHtml = color => `<body style="margin:0;background:${color};height:100vh"><input value="unsaved text">`
+const page = color => process.env.RADIUS_SPLIT_FLASH_INTERNAL === '1'
+  ? `radius://chat/?testColor=${encodeURIComponent(color)}`
+  : 'data:text/html,' + encodeURIComponent(pageHtml(color))
 
 async function runCase(direction, mode, dark, attempt) {
   const display = screen.getAllDisplays().find(item => item.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID))
   assert(display, 'exact virtual display')
   const window = new BrowserWindow({ show: false, frame: false, x: display.bounds.x + 30, y: display.bounds.y + 30,
-    width: 1000, height: 720, backgroundColor: '#e100e1',
+    width: 1000, height: 720, transparent: true, vibrancy: 'under-window', backgroundColor: '#e100e1',
     webPreferences: { contentviewTag: true, nodeIntegration: true, contextIsolation: false, backgroundThrottling: false },
     browserTabSessionWindow: { version: 3, groups: [], activeTabId: 'anchor', tabs: [
       { id: 'anchor', url: page('#c93651') }, ...(mode === 'restored' ? [{ id: 'partner', url: page('#247c87') }] : []),
     ] }, browserTabSessionOptions: { maxTabs: 2 } })
   const name = `${direction}-${mode}-${dark ? 'dark' : 'light'}-${attempt}`
   const shellId = `split-flash-${process.pid}-${name}`
-  const entry = { direction, mode, dark, name, batches: [], geometry: [], topology: [], errors: [] }
+  const entry = { direction, mode, dark, name, paneCount, internal: process.env.RADIUS_SPLIT_FLASH_INTERNAL === '1',
+    batches: [], geometry: [], topology: [], errors: [] }
   report.attempts.push(entry)
   let state, geometry, receipt, recorder
+  const presentedIds = new Set()
   const controller = new NativeBrowserShellViewportGeometryController({ setBrowserTabViewports: viewports => {
-    const accepted = window.setBrowserTabViewports([...viewports])
+    if (!chromiumPresentation && window.isVisible() && viewports.length > 1) {
+      entry.coverHitTests = viewports.map(({ webContentsHandleId, bounds }) => ({
+        id: webContentsHandleId,
+        view: installClock.hitTest(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2),
+      }))
+      for (const hit of entry.coverHitTests) {
+        if (presentedIds.has(hit.id)) {
+          assert.doesNotMatch(hit.view, /RadiusNativeViewportLoadingView/, 'continuously visible panes must keep their Chromium content during reflow')
+        } else {
+          assert.match(hit.view, /RadiusNativeViewportLoadingView/, 'newly visible panes must intercept input until presentation')
+        }
+      }
+    }
+    for (const id of presentedIds) if (!viewports.some(view => view.visible && view.webContentsHandleId === id)) presentedIds.delete(id)
+    const accepted = window.setBrowserTabViewports(chromiumPresentation
+      ? viewports.map(viewport => {
+        const descriptor = { ...viewport }; delete descriptor.transitionBackgroundColor; return descriptor
+      }) : [...viewports])
     entry.batches.push({ time: now(), accepted, viewports }); return accepted
-  } }, value => { receipt = value })
+  }, waitForBrowserTabViewportPresentation: id => window.waitForBrowserTabViewportPresentation(id)
+  }, value => { receipt = value }, (sequence, id) => {
+    entry.presentations ??= []
+    entry.presentations.push({ time: now(), sequence, id })
+    if (chromiumPresentation || addon.acknowledgeNativeBrowserShellViewportPresentation(shellId, sequence, id)) presentedIds.add(id)
+  })
   async function readState() {
     const native = await window.webContents.executeJavaScript(`(() => {
       const ns=window.webContents, s=ns.getCurrentWindowSnapshot();
@@ -70,6 +102,11 @@ async function runCase(direction, mode, dark, attempt) {
   function inspect(label, ids) {
     entry.topology.push({ label, time: now(), views: ids.map(id => ({ id,
       topology: webContents._getContentViewHandleDevToolsTopologyForTest(id) })) })
+  }
+  function updateShell() {
+    assert(addon.updateNativeBrowserShell(shellId, JSON.stringify(state)))
+    assert.equal(geometry.nativeLayoutRevision, state.nativeLayoutRevision,
+      'native state updates must deliver their viewport pose before returning to AppKit')
   }
   try {
     await window.loadURL('radius://split-flash-test/')
@@ -113,6 +150,7 @@ async function runCase(direction, mode, dark, attempt) {
     assert(addon.showNativeBrowserShell(shellId, window.getNativeWindowHandle(), JSON.stringify(state), () => {}, raw => {
       geometry = JSON.parse(raw); entry.geometry.push({ time: now(), geometry }); controller.receive(geometry, state)
     }))
+    assert(addon.enableNativeBrowserShellViewportPresentation(shellId, !chromiumPresentation))
     await until(() => receipt?.nativeLayoutRevision === state.nativeLayoutRevision, 'initial viewport')
     installClock(window.getNativeWindowHandle())
     window.showInactive()
@@ -137,11 +175,18 @@ async function runCase(direction, mode, dark, attempt) {
     entry.commit = await window.webContents.executeJavaScript('window.performTestSplit()')
     assert(entry.commit, 'production split service must publish its committed native snapshot')
     ids.splice(0, ids.length, ...window.getBrowserTabs().map(tab => tab.webContentsHandleId))
+    if (paneCount === 4) {
+      for (const anchor of [...ids]) {
+        const extra = window.createBrowserTab({ url: page('#247c87'), active: false })
+        await window.webContents.executeJavaScript(`window.webContents.splitTabs(${anchor}, ${extra.webContentsHandleId}, {direction:${JSON.stringify(direction === 'right' ? 'down' : 'right')}}); true`)
+      }
+      ids.splice(0, ids.length, ...window.getBrowserTabs().map(tab => tab.webContentsHandleId))
+    }
     for (const tab of window.getBrowserTabs()) tab.webContents?.setBackgroundThrottling(false)
     inspect('native-commit', ids)
     state = await readState()
-    assert.equal(leaves(state.splitLayout.slots.find(slot => slot.id === state.splitLayout.activeSlotId).root).length, 2)
-    addon.updateNativeBrowserShell(shellId, JSON.stringify(state))
+    assert.equal(leaves(state.splitLayout.slots.find(slot => slot.id === state.splitLayout.activeSlotId).root).length, paneCount)
+    updateShell()
     entry.pending = controller.reconcile(state)
     inspect('pending-geometry', ids)
     const retained = webContents._getContentViewHandleDevToolsTopologyForTest(ids[0])
@@ -156,31 +201,207 @@ async function runCase(direction, mode, dark, attempt) {
       if (process.env.RADIUS_SPLIT_FLASH_DEBUG) inspect('paint-wait', ids)
       await pause(10)
     }
+    await until(() => ids.every(id => presentedIds.has(id)), 'both pane presentations')
+    for (const { viewportRect: rect } of geometry.splitViewports) {
+      assert.match(installClock.hitTest(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        /RenderWidgetHostViewCocoa/, 'a painted pane must receive native pointer input')
+    }
+    entry.resizeStart = now()
+    const originalSidebarWidth = geometry.sidebarFrame.width
+    entry.resizeWidths = []
+    installClock.sidebarPointer(0, originalSidebarWidth)
+    for (const delta of [-15, -30, -45, -30, -15, 0]) {
+      const sequence = geometry.sequence
+      installClock.sidebarPointer(1, originalSidebarWidth + delta)
+      await until(() => geometry.sequence > sequence, 'sidebar resize geometry')
+      entry.resizeWidths.push(geometry.sidebarFrame.width)
+      for (const viewport of geometry.splitViewports) {
+        const rect = viewport.viewportRect
+        assert.doesNotMatch(installClock.hitTest(rect.x + rect.width / 2, rect.y + rect.height / 2),
+          /RadiusNativeViewportLoadingView/, 'sidebar resizing must not cover a loaded page')
+      }
+      await pause(20)
+    }
+    installClock.sidebarPointer(2, originalSidebarWidth)
+    assert(new Set(entry.resizeWidths).size >= 3, 'resize test must actually change native pane geometry')
+    assert.equal(await anchorContents.executeJavaScript('document.querySelector("input").value'), 'unsaved text')
     entry.end = now()
+    if (process.env.RADIUS_SPLIT_FLASH_RETURNS !== '0') {
+      const away = window.createBrowserTab({ url: page('#4154bb'), active: true })
+      entry.returns = []
+      const returns = Array.from({ length: Number(process.env.RADIUS_SPLIT_FLASH_RETURN_CYCLES || 1) },
+        () => ['warm', 'renderer-paused', 'freeze-requested']).flat()
+      for (const kind of returns) {
+        await window.webContents.executeJavaScript(`window.webContents.activateTab(${away.webContentsHandleId}); true`)
+        state = await readState()
+        updateShell()
+        controller.reconcile(state)
+        await until(() => presentedIds.has(away.webContentsHandleId), 'away tab presentation')
+        await pause(120)
+        if (kind === 'freeze-requested') {
+          for (const id of ids) assert(window.setBrowserTabFrozen(id, true)?.frozen)
+          await pause(150)
+        }
+        const pausedContents = []
+        if (kind === 'renderer-paused') {
+          for (const id of ids.slice(0, 1)) {
+            const contents = window.getBrowserTabs().find(tab => tab.webContentsHandleId === id).webContents
+            contents.debugger.attach()
+            await contents.debugger.sendCommand('Debugger.enable')
+            const paused = new Promise(resolve => {
+              const onMessage = (_event, method) => {
+                if (method !== 'Debugger.paused') return
+                contents.debugger.removeListener('message', onMessage)
+                resolve()
+              }
+              contents.debugger.on('message', onMessage)
+            })
+            const request = contents.debugger.sendCommand('Debugger.pause')
+            // Debugger.pause stops at the next script task, including on a
+            // completely idle hidden page. Do not await the paused task.
+            void contents.executeJavaScript('true').catch(() => {})
+            await Promise.race([paused, pause(2000).then(() => { throw Error('renderer did not pause') })])
+            await request
+            pausedContents.push(contents)
+          }
+        }
+        const returning = { kind, start: now() }
+        entry.returns.push(returning)
+        inspect(`${kind}-return-before`, ids)
+        await window.webContents.executeJavaScript(`window.webContents.activateTab(${ids[0]}); true`)
+        state = await readState()
+        updateShell()
+        controller.reconcile(state)
+        if (pausedContents.length) {
+          await pause(180)
+          returning.resume = now()
+          for (const contents of pausedContents) {
+            await contents.debugger.sendCommand('Debugger.resume')
+            contents.debugger.detach()
+          }
+        }
+        await until(() => ids.every(id => presentedIds.has(id)), 'returning split presentations')
+        returning.acknowledged = now()
+        await pause(180)
+        returning.end = now()
+        inspect(`${kind}-return-after`, ids)
+        for (const { viewportRect: rect } of geometry.splitViewports) {
+          assert.match(installClock.hitTest(rect.x + rect.width / 2, rect.y + rect.height / 2),
+            /RenderWidgetHostViewCocoa/, 'a returned pane must receive native pointer input')
+        }
+        assert.equal(await anchorContents.executeJavaScript('document.querySelector("input").value'), 'unsaved text')
+      }
+      const anchorRect = geometry.splitViewports.find(viewport => viewport.targetWebContentsId === ids[0]).viewportRect
+      installClock.clickAt(anchorRect.x + 50, anchorRect.y + 10)
+      await until(() => anchorContents.executeJavaScript('document.activeElement === document.querySelector("input")'),
+        'returned native page receives pointer focus')
+      entry.nativeInputFocused = true
+    }
     // Calibration must expose the underlay to the same sampler after the real
     // scenario; absence of detector hits is not accepted as a passing capture.
-    controller.release(); entry.calibrationStart = now()
+    controller.release()
+    // The native pane backing deliberately survives viewport removal. Remove
+    // it too for the negative control to expose the magenta host.
+    addon.hideNativeBrowserShell(shellId)
+    entry.calibrationStart = now()
     await pause(250)
     recorder.stdin.end('\n')
     assert.equal(await completed, 0, captureLog)
     const frames = JSON.parse(readFileSync(join(captureDir, 'frames.json')))
     const viewports = entry.finalGeometry.splitViewports.map(viewport => viewport.viewportRect)
+    // The destination pane toolbar is native chrome. The outgoing single
+    // page covers this same location in blue. Observe captured pixels here,
+    // rather than treating a geometry callback as an AppKit presentation.
+    const lastPane = viewports.at(-1)
+    const chromeRect = { x: lastPane.x + lastPane.width / 2 - 10, width: 20,
+      y: lastPane.y - 20, height: 6 }
+    entry.chromeSampleRect = chromeRect
+    // During sidebar motion a fixed final rectangle can include the moving
+    // inter-pane chromeRect. Sample the interior shared by every applied pose;
+    // keep the full destination rectangles for the split transition itself.
+    entry.resizeSampleRects = entry.finalGeometry.splitViewports.map(viewport => {
+      const poses = [viewport.viewportRect, ...entry.geometry
+        .filter(item => item.time >= entry.resizeStart && item.time <= entry.end)
+        .flatMap(item => item.geometry.splitViewports
+          .filter(candidate => candidate.targetWebContentsId === viewport.targetWebContentsId)
+          .map(candidate => candidate.viewportRect))]
+      const x = Math.max(...poses.map(rect => rect.x)), y = Math.max(...poses.map(rect => rect.y))
+      return { x, y, width: Math.min(...poses.map(rect => rect.x + rect.width)) - x,
+        height: Math.min(...poses.map(rect => rect.y + rect.height)) - y }
+    })
     entry.frames = frames.map(frame => {
       const image = nativeImage.createFromPath(join(captureDir, frame.image))
       const bitmap = image.toBitmap(), { width, height } = image.getSize()
       const scaleX = width / window.getBounds().width, scaleY = height / window.getBounds().height
-      let underlay = 0, samples = 0
-      for (const rect of viewports) for (let y = Math.ceil(rect.y + 20); y < rect.y + rect.height - 20; y += 5)
+      let chromeSamples = 0, chromeNeutral = 0, chromeAway = 0
+      for (let y = Math.ceil(chromeRect.y); y < chromeRect.y + chromeRect.height; y++)
+      for (let x = Math.ceil(chromeRect.x); x < chromeRect.x + chromeRect.width; x++) {
+        const i = (Math.floor(y * scaleY) * width + Math.floor(x * scaleX)) * 4
+        const blue = bitmap[i+2] > 50 && bitmap[i+2] < 80 && bitmap[i+1] > 70 && bitmap[i+1] < 100 && bitmap[i] > 175
+        const neutral = Math.max(bitmap[i], bitmap[i+1], bitmap[i+2])
+          - Math.min(bitmap[i], bitmap[i+1], bitmap[i+2]) < 30
+        chromeSamples++
+        if (blue) chromeAway++
+        if (neutral) chromeNeutral++
+      }
+      let underlay = 0, anchor = 0, partner = 0, away = 0, wrongPane = 0, samples = 0
+      const sampledRects = frame.time >= entry.resizeStart && frame.time <= entry.end
+        ? entry.resizeSampleRects : viewports
+      const panes = []
+      for (const [index, rect] of sampledRects.entries()) {
+        const pane = { samples: 0, expected: 0 }
+        const isAnchor = entry.finalGeometry.splitViewports[index].targetWebContentsId === ids[0]
+        for (let y = Math.ceil(rect.y + 20); y < rect.y + rect.height - 20; y += 5)
         for (let x = Math.ceil(rect.x + 20); x < rect.x + rect.width - 20; x += 5) {
           const pixelX = Math.floor(x * scaleX), pixelY = Math.floor(y * scaleY)
           if (pixelX < 0 || pixelY < 0 || pixelX >= width || pixelY >= height) continue
-          const i = (pixelY * width + pixelX) * 4; samples++
+          const i = (pixelY * width + pixelX) * 4; samples++; pane.samples++
+          const anchorPixel = bitmap[i+2] > 150 && bitmap[i+1] < 100 && bitmap[i] < 120
+          const partnerPixel = bitmap[i+2] < 70 && bitmap[i+1] > 100 && bitmap[i] > 110 && bitmap[i] < 170
+          if (anchorPixel) anchor++
+          if (partnerPixel) partner++
+          if (isAnchor ? anchorPixel : partnerPixel) pane.expected++
+          if (isAnchor ? partnerPixel : anchorPixel) wrongPane++
+          if (bitmap[i+2] > 50 && bitmap[i+2] < 80 && bitmap[i+1] > 70 && bitmap[i+1] < 100 && bitmap[i] > 175) away++
           if (bitmap[i] > 150 && bitmap[i+1] < 90 && bitmap[i+2] > 150) underlay++
         }
-      return { ...frame, underlay, samples }
+        panes.push(pane)
+      }
+      return { ...frame, underlay, anchor, partner, away, wrongPane, samples,
+        splitChromePainted: chromeNeutral > chromeSamples * 0.9,
+        outgoingChromePainted: chromeAway > chromeSamples * 0.9,
+        incomingPainted: panes.every(pane => pane.samples > 0 && pane.expected > pane.samples * 0.9) }
     })
     const during = entry.frames.filter(frame => frame.time >= entry.start && frame.time <= entry.end)
+    // A backing that obscures the guest must not pass as a painted page.
+    entry.guestsPainted = during.some(frame => frame.time > entry.end - 0.15
+      && frame.incomingPainted)
+    if (!entry.guestsPainted) entry.errors.push('both guest documents must be painted in settled split')
+    entry.resizeUnpaintedFrames = during.filter(frame => frame.time >= entry.resizeStart
+      && !frame.incomingPainted)
+    if (entry.resizeUnpaintedFrames.length) entry.errors.push('loaded pages lost content during sidebar resize')
     entry.flashFrames = during.filter(frame => frame.underlay > 0)
+    entry.wrongPaneFrames = during.filter(frame => frame.splitChromePainted && frame.wrongPane > 100)
+    if (entry.wrongPaneFrames.length) entry.errors.push('split creation displayed a different pane document under native split chrome')
+    for (const returning of entry.returns || []) {
+      const returningFrames = entry.frames.filter(frame => frame.time >= returning.start && frame.time <= returning.end)
+      const painted = returningFrames.find(frame => frame.incomingPainted)
+      returning.firstImageMs = painted ? (painted.time - returning.start) * 1000 : null
+      returning.framesUntilIncomingImages = returningFrames.filter(frame => !frame.incomingPainted).length
+      returning.uncoveredFrames = returningFrames.filter(frame =>
+        frame.anchor + frame.partner + frame.away < frame.samples * 0.9).map(frame => frame.image)
+      returning.flashFrames = returningFrames.filter(frame => frame.underlay > 0).length
+      returning.wrongPageFrames = returningFrames.filter(frame =>
+        frame.splitChromePainted && frame.away > frame.samples * 0.1).map(frame => frame.image)
+      const beforeReturn = entry.frames.filter(frame => frame.time >= returning.start - 0.08
+        && frame.time <= returning.start)
+      if (!beforeReturn.some(frame => frame.outgoingChromePainted)) entry.errors.push('outgoing-page toolbar detector did not calibrate')
+      if (!returningFrames.some(frame => frame.splitChromePainted && frame.incomingPainted)) entry.errors.push('destination split toolbar detector did not calibrate')
+      if (!painted || returning.firstImageMs > 80) entry.errors.push(`${returning.kind} return exceeded 80ms retained-image budget: ${returning.firstImageMs}`)
+      if (returning.flashFrames) entry.errors.push(`${returning.kind} return exposed underlay`)
+      if (returning.uncoveredFrames.length) entry.errors.push(`${returning.kind} return replaced saved content with a blank canvas for ${returning.uncoveredFrames.length} frames`)
+      if (returning.wrongPageFrames.length) entry.errors.push(`${returning.kind} return exposed the outgoing page under destination split chrome for ${returning.wrongPageFrames.length} frames`)
+    }
     entry.calibrated = entry.frames.some(frame => frame.time > entry.calibrationStart && frame.underlay > 100)
     const times = [entry.start, ...during.map(frame => frame.time), entry.end]
     entry.maxGapMs = Math.max(...times.slice(1).map((time, i) => (time - times[i]) * 1000))
@@ -196,8 +417,12 @@ async function runCase(direction, mode, dark, attempt) {
 }
 app.whenReady().then(async () => {
   app.dock?.hide()
-  protocol.handle('radius', () => new Response('<body style="background:#e100e1">UNDERLAY</body>',
-    { headers: { 'Content-Type': 'text/html' } }))
+  protocol.handle('radius', request => {
+    const color = new URL(request.url).searchParams.get('testColor')
+    return new Response(color && /^#[0-9a-f]{6}$/.test(color) ? pageHtml(color)
+      : '<body style="background:#e100e1">UNDERLAY</body>',
+    { headers: { 'Content-Type': 'text/html' } })
+  })
   for (const mode of ['restored', 'new']) for (const direction of ['right', 'down'])
     for (const dark of [false, true]) {
       if (process.env.RADIUS_SPLIT_FLASH_CASE && process.env.RADIUS_SPLIT_FLASH_CASE !== `${direction}-${mode}-${dark ? 'dark' : 'light'}`) continue

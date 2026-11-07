@@ -378,6 +378,26 @@ public func radiusNativeTabsSetSpacePresented(_ pointer: UnsafeMutableRawPointer
   }
 }
 
+@_cdecl("RadiusNativeTabsEnableViewportPresentation")
+public func radiusNativeTabsEnableViewportPresentation(_ pointer: UnsafeMutableRawPointer?, _ enabled: Bool) -> Bool {
+  guard let pointer else { return false }
+  return onMain {
+    Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
+      .setViewportPresentationEnabled(enabled)
+  }
+}
+
+@_cdecl("RadiusNativeTabsAcknowledgeViewportPresentation")
+public func radiusNativeTabsAcknowledgeViewportPresentation(
+  _ pointer: UnsafeMutableRawPointer?, _ sequence: Int64, _ tabID: Int32
+) -> Bool {
+  guard let pointer, sequence >= 0, tabID > 0 else { return false }
+  return onMain {
+    Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
+      .acknowledgeViewportPresentation(sequence: Int(sequence), tabID: Int(tabID))
+  }
+}
+
 @_cdecl("RadiusNativeTabsRehost")
 public func radiusNativeTabsRehost(_ pointer: UnsafeMutableRawPointer?, _ viewPointer: UnsafeMutableRawPointer?) -> Bool {
   guard let pointer, let viewPointer else { return false }

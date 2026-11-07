@@ -8,16 +8,32 @@ type ProjectGitSurfaceStatusCache = Record<string, {
   updatedAt: number
 }>
 
+// The persisted cache contains every project's branch list. A snapshot lookup
+// must not parse that whole document once for every open chat subscriber.
+let cacheWindow: Window | null = null
+let cachedStatuses: ProjectGitSurfaceStatusCache | null = null
+
+function invalidateStoredCache(event: StorageEvent): void {
+  if (event.key === STORAGE_KEY || event.key === null) cachedStatuses = null
+}
+
 function normalizeProjectPath(projectPath: string | null | undefined): string | null {
   const normalized = projectPath?.trim()
   return normalized || null
 }
 
-function readCache(): ProjectGitSurfaceStatusCache {
+function readCache(refresh = false): ProjectGitSurfaceStatusCache {
   if (typeof window === 'undefined') return {}
+  if (cacheWindow !== window) {
+    cacheWindow?.removeEventListener('storage', invalidateStoredCache)
+    cacheWindow = window
+    cachedStatuses = null
+    window.addEventListener('storage', invalidateStoredCache)
+  }
+  if (cachedStatuses && !refresh) return cachedStatuses
   try {
     const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '{}') as unknown
-    if (!parsed || typeof parsed !== 'object') return {}
+    if (!parsed || typeof parsed !== 'object') return (cachedStatuses = {})
     const cache: ProjectGitSurfaceStatusCache = {}
     for (const [projectPath, value] of Object.entries(parsed as Record<string, unknown>)) {
       if (!projectPath || !value || typeof value !== 'object') continue
@@ -28,9 +44,9 @@ function readCache(): ProjectGitSurfaceStatusCache {
         updatedAt: record.updatedAt,
       }
     }
-    return cache
+    return (cachedStatuses = cache)
   } catch {
-    return {}
+    return (cachedStatuses = {})
   }
 }
 
@@ -52,7 +68,9 @@ function dispatchProjectGitSurfaceStatusChanged(projectPath: string): void {
 export function cacheProjectGitSurfaceStatus(response: ProjectGitStatusResponse): void {
   const projectPath = normalizeProjectPath(response.projectPath)
   if (!projectPath) return
-  const cache = readCache()
+  // Another window may have written before its storage event reaches us.
+  // Refresh once for a write; all subscribers still reuse the parsed result.
+  const cache = readCache(true)
   cache[projectPath] = {
     response,
     updatedAt: Date.now(),

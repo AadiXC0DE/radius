@@ -302,3 +302,41 @@ test('native window event service drops an older queued snapshot after a newer s
     statesById: new Map(),
   }).revision, 6)
 })
+
+test('accepted group membership includes empty groups and fences stale snapshots and owners', () => {
+  const service = new RendererNativeTabWindowEventService({
+    subscribeSnapshot: () => () => {}, subscribeWindowChanged: () => () => {},
+  })
+  const owner = {}
+  const binding = {
+    enabled: true, prepareSnapshotReconcile: () => true,
+    revalidateSnapshot: () => false, onSnapshotReconcile: () => {}, onWindowChanged: () => {},
+  }
+  service.bind(owner, binding)
+  const port = service.forOwner(owner)
+  assert.equal(port.getAcceptedNativeGroupIds(), null)
+  let publications = 0
+  port.subscribeAcceptedNativeGroups(() => { publications++ })
+  const native = {
+    ...snapshot(1), ids: [1],
+    groups: [{ id: 9, title: 'Preserved empty group' }] as BrowserShellElectronWebContentsTabGroup[],
+  }
+  port.acceptCompleteSnapshot(native)
+  const accepted = port.getAcceptedNativeGroupIds()
+  assert.deepEqual(accepted, [9])
+  port.acceptCompleteSnapshot(structuredClone(native))
+  assert.equal(port.getAcceptedNativeGroupIds(), accepted)
+  assert.equal(publications, 1)
+  port.acceptCloseProjection({ closedTabIds: [1], ids: [], revision: 2 })
+  assert.equal(port.getAcceptedNativeGroupIds(), null, 'compact replies do not know empty-group membership')
+  port.acceptCompleteSnapshot(native)
+  assert.equal(port.getAcceptedNativeGroupIds(), null, 'a stale snapshot cannot restore membership')
+  port.acceptCompleteSnapshot({ ...native, revision: 2, ids: [] })
+  assert.deepEqual(port.getAcceptedNativeGroupIds(), [9])
+  port.acceptCompleteSnapshot({ ...native, revision: 3, ids: [], groups: [] })
+  assert.deepEqual(port.getAcceptedNativeGroupIds(), [])
+  service.release(owner)
+  service.bind({}, binding)
+  port.acceptCompleteSnapshot(native)
+  assert.equal(port.getAcceptedNativeGroupIds(), null)
+})

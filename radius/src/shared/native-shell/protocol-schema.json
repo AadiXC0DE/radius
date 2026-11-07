@@ -632,6 +632,7 @@
         "canGoForward": false,
         "audible": true,
         "muted": false,
+        "agentControlId": "agent-control-primary",
         "favicons": [
           "data:image/png;base64,AA=="
         ]

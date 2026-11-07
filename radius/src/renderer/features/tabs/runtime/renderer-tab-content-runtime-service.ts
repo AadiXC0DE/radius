@@ -332,7 +332,7 @@ export interface RendererTabContentRuntimeBinding {
   omnibox?: RendererTabContentOmniboxBinding
   savedProjectGroups?: Omit<
     RendererSavedProjectGroupSyncBinding,
-    'source' | 'workspaceModel'
+    'source' | 'workspaceModel' | 'getAcceptedNativeGroupIds' | 'subscribeAcceptedNativeGroups'
   >
   sidebarDragLifecycle: Omit<
     RendererSidebarTabDragRuntimeBinding,
@@ -1160,6 +1160,8 @@ export class RendererTabContentRuntimeService {
     if (binding.savedProjectGroups) {
       this.savedProjectGroups.bind(owner, {
         ...binding.savedProjectGroups,
+        getAcceptedNativeGroupIds: this.nativeTabWindowEvents.forOwner(owner).getAcceptedNativeGroupIds,
+        subscribeAcceptedNativeGroups: this.nativeTabWindowEvents.forOwner(owner).subscribeAcceptedNativeGroups,
         source: binding.source,
         workspaceModel: binding.workspaceModel,
       })

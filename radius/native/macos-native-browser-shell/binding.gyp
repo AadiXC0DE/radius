@@ -21,6 +21,7 @@
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserCardContentClip.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserCardChromeView.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativePaneBackingView.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeViewportPresentation.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserViewportProjection.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativePageCorners.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeSidebarBrowserGeometry.swift",

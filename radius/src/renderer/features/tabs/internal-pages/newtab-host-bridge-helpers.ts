@@ -109,7 +109,15 @@ export function fanOutInternalPageMessage(
   channel: string,
   payload: unknown,
 ): void {
-  wc.internalPages?.postMessage?.(channel, payload)
+  // The native internal-page bridge queues each send until the document's
+  // bridge handshake and fences it on browser-stamped document identity, so
+  // one delivery is enough. Re-dispatching through executeJavaScript made the
+  // page parse every payload twice (multi-megabyte hydrate replies included);
+  // that path only remains for wrappers without the native bridge.
+  if (typeof wc.internalPages?.postMessage === 'function') {
+    wc.internalPages.postMessage(channel, payload)
+    return
+  }
   wc.internalPages?.send?.(channel, payload)
   wc.sendToInternalPage?.(channel, payload)
   dispatchContentViewPageMessageInWebContents(wc, channel, payload)

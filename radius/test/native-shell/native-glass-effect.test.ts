@@ -5,7 +5,7 @@ import test from 'node:test'
 const root = new URL('../../native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/', import.meta.url)
 const source = (name: string) => readFileSync(new URL(`${name}.swift`, root), 'utf8')
 
-test('native shell materials share the availability-gated Liquid Glass implementation', () => {
+test('native shell materials use the shared implementation or the dedicated system agent toolbar', () => {
   const material = source('RadiusNativeGlassEffectView')
   assert.match(material, /if #available\(macOS 26\.0, \*\), preferLiquidGlass/)
   assert.match(material, /NSGlassEffectView\(frame: frame\)/)
@@ -15,7 +15,14 @@ test('native shell materials share the availability-gated Liquid Glass implement
   const directMaterialOwners = readdirSync(root)
     .filter(name => name.endsWith('.swift'))
     .filter(name => /NSVisualEffectView\(/.test(readFileSync(new URL(name, root), 'utf8')))
-  assert.deepEqual(directMaterialOwners, ['RadiusNativeGlassEffectView.swift'])
+  assert.deepEqual(directMaterialOwners.sort(), [
+    'RadiusNativeAgentControlView.swift',
+    'RadiusNativeGlassEffectView.swift',
+  ])
+  const agentToolbar = source('RadiusNativeAgentControlView')
+  assert.match(agentToolbar, /if #available\(macOS 26\.0, \*\)/)
+  assert.match(agentToolbar, /glass\.contentView = controls/)
+  assert.match(agentToolbar, /material\.material = \.popover/)
   for (const name of ['RadiusNativeWindowBackdrop', 'RadiusNativeOmniboxPanelPaintView', 'RadiusNativeTabHoverCard']) {
     assert.match(source(name), /RadiusNativeGlassEffectView/, `${name} must use the shared material`)
   }

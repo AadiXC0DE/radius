@@ -151,6 +151,8 @@ test('sanitized native shell snapshots expose exactly the canonical wire fields'
   assert.equal(state.splitPaneToolbars[0]?.tabId, 11)
   assertModelFields('addressBarPresentation', state.addressBarPresentation)
   assertModelFields('tab', state.tabs[0])
+  assert.equal(state.tabs[0].agentControlId, 'agent-control-primary')
+  assert.equal(Object.hasOwn(state.tabs[1], 'agentControlId'), false, 'uncontrolled tabs omit the optional control ID')
   assertModelFields('tabGroup', state.tabGroups[0])
   assertModelFields('tabSection', state.tabSections[0])
   assertModelFields('tabLayout', state.splitLayout)

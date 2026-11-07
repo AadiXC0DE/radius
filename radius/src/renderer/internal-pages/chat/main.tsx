@@ -26,6 +26,7 @@ import {
   type BackgroundTaskStripEntry,
 } from '@inspector/chat-ui/agent-items'
 import React from 'react'
+import { InternalPageLoading } from '../shared/internal-page-loading'
 import { positionFirstMessageEntrance } from './first-message-entrance'
 import { runtimeSelectionValuesEqual, useFirstSubmitRuntime } from './use-first-submit-runtime'
 import { useChatPageRouteChange } from './use-chat-page-route-change'
@@ -4342,7 +4343,7 @@ function ChatInternalPage({
   )
   const surfaceMessagesContent = (
     <>
-      {messagesContent}
+      {isResolvingExistingChat ? <InternalPageLoading kind="chat" /> : messagesContent}
       {startScreenContent}
     </>
   )

@@ -29,6 +29,8 @@ bool RadiusNativeTabsOpenTabSearch(
 bool RadiusNativeTabsRequestSidebarToggle(void* controller);
 bool RadiusNativeTabsTransitionSpace(void* source, void* target, int32_t direction);
 bool RadiusNativeTabsSetSpacePresented(void* controller, bool presented);
+bool RadiusNativeTabsEnableViewportPresentation(void* controller, bool enabled);
+bool RadiusNativeTabsAcknowledgeViewportPresentation(void* controller, int64_t sequence, int32_t tab_id);
 bool RadiusNativeTabsRehost(void* controller, void* source_view);
 bool RadiusNativeTabsPresentSpace(void* source, void* target, int32_t direction);
 bool RadiusNativeTabsRequestSplitMenu(void* controller);
@@ -153,6 +155,10 @@ struct ShellHandle {
   std::string shell_id;
   napi_threadsafe_function intent_tsfn = nullptr;
   napi_threadsafe_function geometry_tsfn = nullptr;
+  napi_env geometry_env = nullptr;
+  napi_ref geometry_callback = nullptr;
+  bool capture_update_geometry = false;
+  std::string update_geometry;
   napi_threadsafe_function omnibox_resolve_tsfn = nullptr;
   napi_threadsafe_function omnibox_input_tsfn = nullptr;
   std::string omnibox_prompt_id;
@@ -258,6 +264,10 @@ void EmitSwiftIntent(const char* json, void* context) {
 void EmitSwiftGeometry(const char* json, void* context) {
   auto* shell = static_cast<ShellHandle*>(context);
   if (!shell || !shell->geometry_tsfn || !json) return;
+  if (shell->capture_update_geometry) {
+    shell->update_geometry = json;
+    return;
+  }
   auto* payload = new JSONPayload{json};
   if (napi_acquire_threadsafe_function(shell->geometry_tsfn) != napi_ok) {
     delete payload;
@@ -557,6 +567,10 @@ void DestroyShell(std::unique_ptr<ShellHandle> shell) {
     napi_release_threadsafe_function(shell->geometry_tsfn, napi_tsfn_release);
     shell->geometry_tsfn = nullptr;
   }
+  if (shell->geometry_callback) {
+    napi_delete_reference(shell->geometry_env, shell->geometry_callback);
+    shell->geometry_callback = nullptr;
+  }
   ReleaseOmniboxCallbacks(shell.get());
   ReleaseBookmarkPopoverCallbacks(shell.get());
   ReleasePermissionPopoverCallbacks(shell.get());
@@ -614,6 +628,11 @@ napi_value ShowNativeBrowserShell(napi_env env, napi_callback_info info) {
   shell->shell_id = shell_id;
   shell->intent_tsfn = tsfn;
   shell->geometry_tsfn = geometry_tsfn;
+  shell->geometry_env = env;
+  if (napi_create_reference(env, args[4], 1, &shell->geometry_callback) != napi_ok) {
+    DestroyShell(std::move(shell));
+    return BooleanValue(env, false);
+  }
   shell->swift_controller = RadiusNativeTabsCreate(
     source_view, payload_json.c_str(), &EmitSwiftIntent, shell.get(),
     &EmitSwiftGeometry, shell.get());
@@ -636,9 +655,22 @@ napi_value UpdateNativeBrowserShell(napi_env env, napi_callback_info info) {
   if (found == Shells().end() || !found->second->swift_controller) {
     return BooleanValue(env, false);
   }
-  return BooleanValue(env, RadiusNativeTabsUpdate(
-                             found->second->swift_controller,
-                             payload_json.c_str()));
+  auto* shell = found->second.get();
+  // This entry point already runs in Node's callback scope. Publish the pose
+  // before returning to AppKit so Electron can join this native layer update
+  // to Chromium's CA transaction. Native pointer-driven callbacks outside this
+  // scope keep using the threadsafe queue. Never enter JS during Swift layout.
+  shell->capture_update_geometry = shell->geometry_env == env && [NSThread isMainThread];
+  shell->update_geometry.clear();
+  const bool updated = RadiusNativeTabsUpdate(shell->swift_controller, payload_json.c_str());
+  shell->capture_update_geometry = false;
+  auto geometry = std::move(shell->update_geometry);
+  napi_value callback;
+  if (!geometry.empty() && napi_get_reference_value(env, shell->geometry_callback, &callback) == napi_ok) {
+    InvokeJSONCallback(env, callback, nullptr, new JSONPayload{std::move(geometry)});
+    // The callback may close the shell. Do not access it again here.
+  }
+  return BooleanValue(env, updated);
 }
 
 napi_value UpdateNativeBrowserShellAppUpdate(napi_env env, napi_callback_info info) {
@@ -755,6 +787,35 @@ napi_value SetNativeBrowserShellSpacePresented(napi_env env, napi_callback_info 
   if (found == Shells().end() || !found->second->swift_controller)
     return BooleanValue(env, false);
   return BooleanValue(env, RadiusNativeTabsSetSpacePresented(found->second->swift_controller, presented));
+}
+
+napi_value EnableNativeBrowserShellViewportPresentation(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  bool enabled = false;
+  if (argc < 2 || napi_get_value_bool(env, args[1], &enabled) != napi_ok)
+    return BooleanValue(env, false);
+  auto found = Shells().find(StringArgument(env, args[0]));
+  if (found == Shells().end() || !found->second->swift_controller)
+    return BooleanValue(env, false);
+  return BooleanValue(env, RadiusNativeTabsEnableViewportPresentation(found->second->swift_controller, enabled));
+}
+
+napi_value AcknowledgeNativeBrowserShellViewportPresentation(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value args[3];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  int64_t sequence = -1;
+  int32_t tab_id = -1;
+  if (argc < 3 || napi_get_value_int64(env, args[1], &sequence) != napi_ok ||
+      napi_get_value_int32(env, args[2], &tab_id) != napi_ok)
+    return BooleanValue(env, false);
+  auto found = Shells().find(StringArgument(env, args[0]));
+  if (found == Shells().end() || !found->second->swift_controller)
+    return BooleanValue(env, false);
+  return BooleanValue(env, RadiusNativeTabsAcknowledgeViewportPresentation(
+    found->second->swift_controller, sequence, tab_id));
 }
 
 napi_value RehostNativeBrowserShell(napi_env env, napi_callback_info info) {
@@ -1829,6 +1890,10 @@ napi_value Init(napi_env env, napi_value exports) {
     {"transitionNativeBrowserShellSpace", nullptr, TransitionNativeBrowserShellSpace,
       nullptr, nullptr, nullptr, napi_default, nullptr},
     {"setNativeBrowserShellSpacePresented", nullptr, SetNativeBrowserShellSpacePresented,
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"enableNativeBrowserShellViewportPresentation", nullptr, EnableNativeBrowserShellViewportPresentation,
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"acknowledgeNativeBrowserShellViewportPresentation", nullptr, AcknowledgeNativeBrowserShellViewportPresentation,
       nullptr, nullptr, nullptr, napi_default, nullptr},
     {"presentNativeBrowserShellSpace", nullptr, PresentNativeBrowserShellSpace,
       nullptr, nullptr, nullptr, napi_default, nullptr},

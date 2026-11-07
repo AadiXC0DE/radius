@@ -111,10 +111,22 @@ test('dispatchDomEventInWebContents returns false when the snippet rejects', asy
   assert.equal(ok, false)
 })
 
-test('fanOutInternalPageMessage invokes every available sink', () => {
+test('fanOutInternalPageMessage delivers once through the native bridge when it exists', () => {
   const fake = makeFakeWebContents()
   fanOutInternalPageMessage(fake.wc, 'chan:test', { hello: 'world' })
   assert.deepEqual(fake.postMessages, [{ channel: 'chan:test', payload: { hello: 'world' } }])
+  // The native bridge queues until the document handshake and fences on
+  // document identity; a second executeJavaScript dispatch would make the page
+  // parse every payload twice.
+  assert.equal(fake.sendCalls.length, 0)
+  assert.equal(fake.legacyCalls.length, 0)
+  assert.equal(fake.executed.length, 0)
+})
+
+test('fanOutInternalPageMessage falls back to every legacy sink without the native bridge', () => {
+  const fake = makeFakeWebContents({ hasInternalPagesPostMessage: false })
+  fanOutInternalPageMessage(fake.wc, 'chan:test', { hello: 'world' })
+  assert.equal(fake.postMessages.length, 0)
   assert.deepEqual(fake.sendCalls, [{ channel: 'chan:test', payload: { hello: 'world' } }])
   assert.deepEqual(fake.legacyCalls, [{ channel: 'chan:test', payload: { hello: 'world' } }])
   assert.equal(fake.executed.length, 1)

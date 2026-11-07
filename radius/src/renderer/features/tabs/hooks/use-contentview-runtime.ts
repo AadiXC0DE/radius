@@ -5399,9 +5399,13 @@ export function useContentViewRuntime(options: {
       }
     },
     activateTab: (tabId, cause, expectedRevision) => {
-      const handle = getWebContentsNamespace().fromId(tabId)
-        ?? manager.list().find((candidate) => candidate.id === tabId)
-        ?? null
+      // fromId() hydrates even an existing handle through synchronous native
+      // getters. Managed handles already receive accepted state; resolve a
+      // missing/restored handle only when activation actually needs one.
+      const managed = manager.list().find((candidate) => candidate.id === tabId)
+      const handle = managed && !managed.isDestroyed
+        ? managed
+        : getWebContentsNamespace().fromId(tabId)
       if (!handle || handle.isDestroyed) {
         return {
           success: false,
@@ -6526,9 +6530,6 @@ export function useContentViewRuntime(options: {
       savedProjectGroups: {
         applyNativeTransaction: applyNativeTabTransactionAndSync,
         ensureSavedTabGroup: (request) => window.browserShell.ensureSavedTabGroup(request),
-        getLiveNativeGroupIds: () => getNativeTabGroups().map((nativeGroup) => (
-          Number(nativeGroup.groupId ?? nativeGroup.id)
-        )),
       },
       sidebarDragLifecycle: {
         foldNativeSnapshot: (snapshot) => {

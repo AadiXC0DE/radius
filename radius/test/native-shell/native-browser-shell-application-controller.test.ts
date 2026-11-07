@@ -109,6 +109,7 @@ test('application controller owns source subscriptions, snapshot publication, an
     tabSearch: { dispose: () => calls.push('dispose-search'), open: () => calls.push('search') },
   }
   const sharedListeners = new Set<() => void>()
+  const paneSurfaceListeners = new Set<() => void>()
   const bookmarkListeners = new Set<() => void>()
   const bookmarkBarListeners = new Set<() => void>()
   const permissionListeners = new Set<() => void>()
@@ -298,8 +299,8 @@ test('application controller owns source subscriptions, snapshot publication, an
         diffDockOpen: false,
       }),
       subscribe: (listener) => {
-        sharedListeners.add(listener)
-        return () => sharedListeners.delete(listener)
+        paneSurfaceListeners.add(listener)
+        return () => paneSurfaceListeners.delete(listener)
       },
     },
     nativeWebContentsKeybindings: {
@@ -818,7 +819,7 @@ test('application controller owns source subscriptions, snapshot publication, an
   // set is halfway reconciled. Drain those notifications without recursively
   // entering the whole window projection or publishing intermediate targets.
   const originalBookmarkUpdate = environment.bookmarks.updateTargets
-  let notificationsRemaining = 3
+  let notificationsRemaining = 1
   let targetUpdateDepth = 0
   let maximumTargetUpdateDepth = 0
   let targetUpdatePasses = 0
@@ -830,16 +831,20 @@ test('application controller owns source subscriptions, snapshot publication, an
     if (notificationsRemaining-- > 0) {
       for (const listener of bookmarkListeners) listener()
       for (const listener of permissionListeners) listener()
-      for (const listener of sharedListeners) listener()
+      for (const listener of extensionToolbarListeners) listener()
+      for (const listener of paneSurfaceListeners) listener()
+      for (const listener of chatShellListeners) listener()
     }
     targetUpdateDepth--
     return result
   }
   const publicationsBeforeReentrantUpdate = sessionUpdates.length
-  controller.update(binding(source))
+  source.publish({ ...initialSourceSnapshot, nativeRevision: 3 })
   assert.equal(maximumTargetUpdateDepth, 1, 'toolbar reconciliation must not reenter itself')
-  assert.equal(targetUpdatePasses, 4, 'one follow-up pass consumes each batch of synchronous notifications')
-  assert.equal(sessionUpdates.length - publicationsBeforeReentrantUpdate, 1, 'publish only the settled target set')
+  assert.equal(targetUpdatePasses, 1, 'presentation notifications must not repeat target work')
+  controller.update(binding(source))
+  assert.equal(targetUpdatePasses, 1, 'an unchanged binding must not retarget')
+  assert.equal(sessionUpdates.length - publicationsBeforeReentrantUpdate, 2, 'each explicit update publishes only its settled state')
   environment.bookmarks.updateTargets = originalBookmarkUpdate
 
   const originalSourceSnapshot = initialSourceSnapshot
@@ -852,13 +857,13 @@ test('application controller owns source subscriptions, snapshot publication, an
     return originalBookmarkUpdate(...args)
   }
   const publicationsBeforeSupersedingUpdate = sessionUpdates.length
-  controller.update(binding(source))
+  source.publish({ ...initialSourceSnapshot, nativeRevision: 4 })
   assert.equal(sessionUpdates.length - publicationsBeforeSupersedingUpdate, 1)
   assert.equal(sessionUpdates.at(-1)?.state.nativeRevision, 99, 'publish the latest authoritative revision')
   environment.bookmarks.updateTargets = () => { throw new Error('target update failed') }
-  assert.throws(() => controller.update(binding(source)), /target update failed/)
+  assert.throws(() => source.publish(initialSourceSnapshot), /target update failed/)
   environment.bookmarks.updateTargets = originalBookmarkUpdate
-  source.publish(originalSourceSnapshot)
+  controller.update(binding(source))
   assert.equal(sessionUpdates.at(-1)?.state.nativeRevision, 2, 'an exception must not wedge future refreshes')
 
   assert.equal(sessionUpdates.at(-1)?.state.profileName, 'Profile')
@@ -1185,7 +1190,7 @@ test('application controller owns source subscriptions, snapshot publication, an
         ? {
             id: tabId,
             browserTabId: tabId + 100,
-            getBrowserIdentity: () => ({ browserTabId: tabId + 200 }),
+            getBrowserIdentity: () => { throw new Error('toolbar must use accepted identity') },
           } as unknown as ReturnType<
           NativeBrowserShellTabsSourceSnapshot['getWebContentsById']
         >
@@ -1313,9 +1318,15 @@ test('application controller owns source subscriptions, snapshot publication, an
   assert.deepEqual(pwaTargets.at(-1), { activeTabId: 45, tabIds: [44, 45] })
   assert.deepEqual(extensionTargets.at(-1), {
     activeTabId: 45,
-    browserTabIds: [244, 245],
+    browserTabIds: [144, 145],
     tabIds: [44, 45],
   })
+  const targetCountBeforePresentation = extensionTargets.length
+  for (const listeners of [extensionToolbarListeners, paneSurfaceListeners, chatShellListeners]) {
+    for (const listener of listeners) listener()
+  }
+  assert.equal(extensionTargets.length, targetCountBeforePresentation, 'presentation-only notifications must not retarget panes')
+
   assert.deepEqual(terminalTargets.at(-1), { activeTabId: 45, tabIds: [44, 45] })
   assert.deepEqual(projectGitDiffTargets.at(-1), { activeTabId: 45, tabIds: [44, 45] })
   assert.deepEqual(omniboxUpdates.at(-1), {
