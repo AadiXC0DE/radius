@@ -10,6 +10,19 @@ import { Combobox } from '@base-ui/react/combobox';
 import { Toolbar } from '@base-ui/react/toolbar';
 import { Check, Search, Star } from 'lucide-react';
 export default function ModelPickerPopoverContent({ groups, entries, visibleEntries, visibleKeys, jumpEntries, selected, selectedProvider, browsedGroup, needsConnection, query, setQuery, setProvider, closePicker, selectModel, toggleFavorite, isFavorite, hostFavorites, favoriteError, keybindings, settingsLabel, onOpenSettings, onDefaultModelChange, searchRef, connectRef, highlightedModelKeyRef }) {
+    // Cold open: this body arrives from a lazy chunk after the popover (and the
+    // parent's focus effect, which only watches open/provider/connection) has
+    // already run against null refs. Focus the search/connect control once the
+    // real controls exist; on a warm open this repeats the parent's focus.
+    React.useLayoutEffect(() => {
+        const focusTarget = () => (needsConnection ? connectRef.current : searchRef.current)?.focus({ preventScroll: true });
+        focusTarget();
+        // The popover's focus manager queues its own fallback focus (the floating
+        // element) on a frame when the refs were null; land after it.
+        const frame = window.requestAnimationFrame(focusTarget);
+        return () => window.cancelAnimationFrame(frame);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only: later provider changes are handled by the parent
+    }, []);
     const providerHelp = [keybindings.label('provider-previous'), keybindings.label('provider-next')].filter(Boolean).join(' / ') || 'Tab to sidebar';
     return <div className="t3-model-picker" data-model-picker-content="">
     <Toolbar.Root className="t3-model-sidebar" aria-label="Providers" orientation="vertical" onKeyDown={event => { if (event.key === 'ArrowRight') {

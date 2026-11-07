@@ -12,7 +12,6 @@ import { SqliteChatHistoryStore } from '../../src/main/lib/chat/chat-history-sto
 import { openChatTurnJournal } from '../../src/main/lib/chat/chat-turn-journal.ts'
 import { CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION } from '../../src/main/lib/chat/chat-turn-viewport-projection.ts'
 import { prepareChatTurnRestorationLayouts } from '../../src/main/lib/chat/chat-turn-restoration-preload.ts'
-import { CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION } from '../../src/main/lib/chat/chat-turn-viewport-projection.ts'
 import { buildHistoricalMessageAgentRuns, maskPendingHistoricalAgentRuns } from '../../src/renderer/internal-pages/chat/historical-agent-runs.ts'
 
 const { buildChatTurnRenderManifest } = (Reflect.get(manifestModule, 'default') ?? manifestModule) as typeof manifestModule
