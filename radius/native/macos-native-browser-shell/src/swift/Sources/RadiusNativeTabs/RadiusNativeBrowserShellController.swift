@@ -3021,24 +3021,22 @@ final class RadiusNativeBrowserShellController: NSObject {
     emit(.resizeSidebar(width: width))
   }
 
-  private func setSidebarCollapsed(_ collapsed: Bool, animated: Bool, revealOverlay: Bool = false) {
+  private func setSidebarCollapsed(_ collapsed: Bool, animated: Bool) {
     guard sidebarPresentationState.sidebarCollapsed != collapsed else { return }
     sidebarPresentationState.sidebarCollapsed = collapsed
     sidebarPreferenceStore.save(sidebarPresentationState)
     collapsedSidebarOverlayHideWorkItem?.cancel()
     collapsedSidebarOverlayHideWorkItem = nil
-    // A button press unpins the sidebar without taking the toggle out from
-    // under the pointer. Commit collapsed page geometry and the floating
-    // presentation in one layout pass; the existing pointer-exit path hides it.
-    collapsedSidebarOverlayVisible = collapsed && revealOverlay &&
-      !state.contentFullscreen
+    // An explicit collapse dismisses the sidebar, including any floating
+    // presentation. Only a later left-edge hover should reveal it again.
+    collapsedSidebarOverlayVisible = false
     collapsedSidebarOverlayCanResumeOnHover = false
     layoutChrome(animated: animated)
     emit(.setSidebarCollapsed(collapsed: collapsed))
   }
 
-  private func toggleSidebarCollapsed(animated: Bool = true, revealOverlayOnCollapse: Bool = false) {
-    setSidebarCollapsed(!sidebarCollapsed, animated: animated, revealOverlay: revealOverlayOnCollapse)
+  private func toggleSidebarCollapsed(animated: Bool = true) {
+    setSidebarCollapsed(!sidebarCollapsed, animated: animated)
   }
 
 
@@ -3311,7 +3309,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     rootView.addSubview(browserCardChromeView, positioned: .above, relativeTo: sidebarView)
 
     navigationControlsView.onToggleSidebar = { [weak self] in
-      self?.toggleSidebarCollapsed(revealOverlayOnCollapse: true)
+      self?.toggleSidebarCollapsed()
     }
     navigationControlsView.onNavigateBack = { [weak self] in
       guard let self, let tabId = self.activePaneToolbarTargetTabId else { return }
@@ -5274,7 +5272,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         rootView.addSubview(view, positioned: .above, relativeTo: browserCardChromeView)
       }
       view.onToggleSidebar = context.showsSidebarToggle ? { [weak self] in
-        self?.toggleSidebarCollapsed(revealOverlayOnCollapse: true)
+        self?.toggleSidebarCollapsed()
       } : nil
       view.onNavigateBack = { [weak self] in self?.emit(.navigateBack(tabId: tabId)) }
       view.onNavigateForward = { [weak self] in self?.emit(.navigateForward(tabId: tabId)) }
