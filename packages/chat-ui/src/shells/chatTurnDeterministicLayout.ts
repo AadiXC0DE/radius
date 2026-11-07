@@ -221,35 +221,24 @@ type InlineRun = { text: string; code: boolean; bold?: boolean }
  */
 function inlineRuns(text: string): InlineRun[] {
   const runs: InlineRun[] = []
-  // Code spans are literal: only the prose between them loses link, image
-  // and HTML syntax (which render as just their labels), so `<div>` or
-  // `[x](y)` inside backticks still counts toward the mono run width.
+  // Walk code spans and bold markers in document order so bold state carries
+  // across a code span (`**prose `code` prose**`). Code spans are literal;
+  // only the prose between them loses link, image and HTML syntax, which
+  // render as just their labels.
+  let bold = false
   const pushProse = (prose: string) => {
-    const visible = prose
+    const visible = visibleInlineText(prose
       .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
       .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
-      .replace(/<[^>]+>/gu, '')
-    const bold = /(\*\*|__)(.+?)\1/gu
-    let cursor = 0
-    for (let match = bold.exec(visible); match; match = bold.exec(visible)) {
-      if (match.index > cursor) {
-        const plain = visibleInlineText(visible.slice(cursor, match.index))
-        if (plain) runs.push({ text: plain, code: false })
-      }
-      const label = visibleInlineText(match[2] ?? '')
-      if (label) runs.push({ text: label, code: false, bold: true })
-      cursor = match.index + match[0].length
-    }
-    if (cursor < visible.length) {
-      const plain = visibleInlineText(visible.slice(cursor))
-      if (plain) runs.push({ text: plain, code: false })
-    }
+      .replace(/<[^>]+>/gu, ''))
+    if (visible) runs.push(bold ? { text: visible, code: false, bold: true } : { text: visible, code: false })
   }
-  const code = /(`+)(.*?)\1/gu
+  const tokens = /(`+)(.*?)\1|\*\*|__/gu
   let cursor = 0
-  for (let match = code.exec(text); match; match = code.exec(text)) {
+  for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
     if (match.index > cursor) pushProse(text.slice(cursor, match.index))
-    runs.push({ text: match[2] ?? '', code: true })
+    if (match[1] !== undefined) runs.push({ text: match[2] ?? '', code: true })
+    else bold = !bold
     cursor = match.index + match[0].length
   }
   if (cursor < text.length) pushProse(text.slice(cursor))

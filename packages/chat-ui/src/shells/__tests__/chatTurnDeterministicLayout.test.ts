@@ -355,6 +355,21 @@ describe('deterministic chat turn layout', () => {
     expect(literal).toBeGreaterThan(stripped)
   })
 
+  it('keeps bold weight across an inline code span', () => {
+    const boldAware: ChatTextMeasurer = {
+      measure(text, font) {
+        const weight = Number(font.match(/^(\d+) /)?.[1] ?? 400)
+        return deterministicMeasurer.measure(text, font) * (weight >= 600 ? 1.3 : 1)
+      },
+    }
+    const options = { measurer: boldAware, fontFamily: 'Test Sans', monoFontFamily: 'Test Mono' }
+    const spanning = layoutChatMarkdownHeight('**aaaa bbbb `code` cccc dddd eeee ffff**', 150, options)
+    const separate = layoutChatMarkdownHeight('**aaaa bbbb** `code` **cccc dddd eeee ffff**', 150, options)
+    const plain = layoutChatMarkdownHeight('aaaa bbbb `code` cccc dddd eeee ffff', 150, options)
+    expect(spanning).toBe(separate)
+    expect(spanning).toBeGreaterThan(plain)
+  })
+
   it('bumps the plan version so cached pre-fix geometry is recomputed', () => {
     const layout = buildChatTurnLayoutPlan([assistantRun('hello')], 640, { measurer: deterministicMeasurer, fontFamily: 'Test Sans' })
     expect(layout.version).toBe(6)
