@@ -2121,6 +2121,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var renameSheetSession: RadiusNativeRenameSheetSession?
   private weak var inlineRenameTitle: RadiusNativeInlineTabTitle?
   private var inlineRenameTabId: Int?
+  private var pendingTabRenames: [Int: (commandId: String, value: String, sequence: Int)] = [:]
+  private var renameSequence = 0
+  private var hasPendingRenameTitles = false
   private var commandStatusHideWorkItem: DispatchWorkItem?
   private var commandFailureMessage: String?
   private var trafficLights: RadiusNativeTrafficLights?
@@ -3554,6 +3557,15 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   func update(state: RadiusNativeBrowserShellState, animated: Bool = true) {
     guard isAttached else { return }
+    // Acceptance can precede projection of the title override. Keep the local
+    // presentation until the requested title is observed, or the tab is gone.
+    if !pendingTabRenames.isEmpty {
+      let titlesById = Dictionary(state.tabs.map { ($0.tabId, $0.title) }, uniquingKeysWith: { first, _ in first })
+      pendingTabRenames = pendingTabRenames.filter { tabId, pending in
+        state.shellId == self.state.shellId && titlesById[tabId] != nil
+          && titlesById[tabId] != pending.value
+      }
+    }
     if let tabId = inlineRenameTabId,
       state.shellId != self.state.shellId || state.contentFullscreen || state.browserContentHidden ||
         !state.tabs.contains(where: { $0.tabId == tabId }) {
@@ -3686,6 +3698,10 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard let action = pendingCommandActions.removeValue(
       forKey: commandResult.commandId
     ) else { return false }
+    if commandResult.status != .accepted {
+      pendingTabRenames = pendingTabRenames.filter { $0.value.commandId != commandResult.commandId }
+      refreshPendingRenameTitles()
+    }
     pendingCommandTabIds.removeValue(forKey: commandResult.commandId)
     pendingSpaceTargets.removeValue(forKey: commandResult.commandId)
     pendingCommandOrder.removeAll { $0 == commandResult.commandId }
@@ -4143,6 +4159,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     dragProjectedState = nil
     dragProjectedPreviewGroupId = nil
     pendingTabProjection = nil
+    pendingTabRenames.removeAll()
+    hasPendingRenameTitles = false
     pendingCommandActions.removeAll()
     pendingSpaceTargets.removeAll()
     for operationID in Array(finishingTearOutSources.keys) { releaseFinishingTearOutSource(operationID) }
@@ -7190,6 +7208,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     rowMotionDurationMilliseconds: Double? = nil,
     animated: Bool
   ) {
+    defer { refreshPendingRenameTitles() }
     let traceStart = performanceTrace.beginSpan()
     defer { performanceTrace.finishSpan(.rowReconciliation, startedAt: traceStart, nativeRevision: state.nativeRevision) }
     let renderState = renderState ?? state
@@ -7863,11 +7882,40 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
       defer { self.scheduleCollapsedSidebarOverlayHide() }
       guard let value, self.isAttached, self.state.shellId == shellId,
-        self.state.tabs.contains(where: { $0.tabId == tabId }) else { return }
+        self.state.tabs.contains(where: { $0.tabId == tabId }) else {
+        title?.pendingRenameValue = self.pendingTabRenames[tabId]?.value
+        self.refreshPendingRenameTitles()
+        return
+      }
       // Keep the target stable, but use the latest revision after page/title
       // observations received during editing. The existing metadata command
       // remains the only committed-title authority.
-      self.emit(.tabCommand(tabId: tabId, command: .renameTab, value: value))
+      let envelope = self.currentIntentEnvelope()
+      self.renameSequence += 1
+      if self.pendingTabRenames[tabId] != nil || self.state.tabs.first(where: { $0.tabId == tabId })?.title != value {
+        self.pendingTabRenames[tabId] = (envelope.commandId, value, self.renameSequence)
+        self.hasPendingRenameTitles = true
+      } else {
+        // An unchanged submission may not cause another snapshot at all.
+        title?.pendingRenameValue = nil
+      }
+      self.emit(.tabCommand(tabId: tabId, command: .renameTab, value: value), envelope: envelope)
+    }
+  }
+
+  private func refreshPendingRenameTitles() {
+    guard hasPendingRenameTitles || !pendingTabRenames.isEmpty else { return }
+    hasPendingRenameTitles = !pendingTabRenames.isEmpty
+    for row in rowViews.values {
+      // A pinned split has one title surface; show its most recent submission.
+      if row.item.segments.count <= 1, let tabId = row.item.tabIds.first {
+        row.inlineTitle(forTabId: tabId)?.pendingRenameValue = row.item.tabIds
+          .compactMap { pendingTabRenames[$0] }.max { $0.sequence < $1.sequence }?.value
+      } else {
+        for segment in row.item.segments {
+          row.inlineTitle(forTabId: segment.tabId)?.pendingRenameValue = pendingTabRenames[segment.tabId]?.value
+        }
+      }
     }
   }
 
@@ -9400,6 +9448,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     pendingCommandOrder.append(envelope.commandId)
     if pendingCommandOrder.count > 2_048 {
+      let evictedCommandIds = Set(pendingCommandOrder.prefix(1_024))
+      pendingTabRenames = pendingTabRenames.filter { !evictedCommandIds.contains($0.value.commandId) }
+      refreshPendingRenameTitles()
       for commandId in pendingCommandOrder.prefix(1_024) {
         pendingCommandActions.removeValue(forKey: commandId)
         pendingSpaceTargets.removeValue(forKey: commandId)

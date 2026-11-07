@@ -7,6 +7,7 @@
 // This override lives only in the fixture process and is restored after one use.
 static IMP originalMenuPopUp = nullptr;
 static __weak NSWindow* menuProbeWindow;
+static __weak NSView* editedTitle;
 
 static void RestoreMenuPopUp() {
   if (!originalMenuPopUp) return;
@@ -99,11 +100,24 @@ static napi_value Run(napi_env env, napi_callback_info info) {
   // A row converted to a split retains its hidden ordinary title field.
   NSTextField* field = (NSTextField*)Find(window.contentView, @"radius.rename-tab.field", true);
   const bool editing = field && !field.hidden && field.currentEditor == window.firstResponder;
+  // Follow the field editor's own label through commit. Converting a normal
+  // row to a split can briefly retain an outgoing row with the same tab ID;
+  // looking that ID up again would capture its retired title instead.
+  if (editing) editedTitle = field.superview;
+  NSView* title = editedTitle.window == window ? editedTitle : nil;
+  NSString* titleImage = @"";
+  if (title && !NSIsEmptyRect(title.bounds)) {
+    NSBitmapImageRep* bitmap = [title bitmapImageRepForCachingDisplayInRect:title.bounds];
+    [title cacheDisplayInRect:title.bounds toBitmapImageRep:bitmap];
+    titleImage = [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+      base64EncodedStringWithOptions:0] ?: @"";
+  }
   NSDictionary* state = @{
     @"editing": @(editing), @"sheetCount": @(window.sheets.count),
     @"rowUnchanged": @(NSEqualRects(before, row.frame)),
     @"value": editing ? field.currentEditor.string : (field.stringValue ?: @""),
     @"hidden": @(!window.visible),
+    @"titleImage": titleImage,
   };
   NSData* json = [NSJSONSerialization dataWithJSONObject:state options:0 error:nil];
   napi_value result;

@@ -14,6 +14,15 @@ final class RadiusNativeInlineTabTitle: RadiusNativeTabLabel, NSTextFieldDelegat
     return field
   }
   private(set) var isEditing = false
+  // Keep the submitted text painted while its authoritative snapshot travels
+  // back to AppKit. Hover/layout refreshes still update the underlying label.
+  var pendingRenameValue: String? {
+    didSet { if pendingRenameValue != oldValue { needsDisplay = true } }
+  }
+  override var stringValue: String {
+    get { pendingRenameValue ?? super.stringValue }
+    set { super.stringValue = newValue }
+  }
   var onEditingChanged: (() -> Void)?
   private var completion: ((String?) -> Void)?
   private var outsideClickMonitor: Any?
@@ -59,7 +68,7 @@ final class RadiusNativeInlineTabTitle: RadiusNativeTabLabel, NSTextFieldDelegat
     guard let window, !isEditing else { return false }
     self.completion = completion
     isEditing = true
-    renameField.stringValue = value
+    renameField.stringValue = pendingRenameValue ?? value
     renameField.isHidden = false
     needsLayout = true
     onEditingChanged?()
@@ -109,6 +118,7 @@ final class RadiusNativeInlineTabTitle: RadiusNativeTabLabel, NSTextFieldDelegat
       .trimmingCharacters(in: .whitespacesAndNewlines)
     let completion = self.completion
     self.completion = nil
+    if commit && !value.isEmpty { pendingRenameValue = value }
     isEditing = false // Reentrant end-edit notifications cannot submit twice.
     restoreFieldEditorStyle?()
     restoreFieldEditorStyle = nil
