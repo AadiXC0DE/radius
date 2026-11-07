@@ -348,6 +348,13 @@ describe('deterministic chat turn layout', () => {
     expect(ragged).toBe(even)
   })
 
+  it('keeps literal HTML and link syntax inside inline code', () => {
+    const options = { measurer: deterministicMeasurer, fontFamily: 'Test Sans', monoFontFamily: 'Test Mono' }
+    const literal = layoutChatMarkdownHeight('- `<div class="a">` `<div class="b">` `<div class="c">` `<div class="d">`', 150, options)
+    const stripped = layoutChatMarkdownHeight('- `` `` `` ``', 150, options)
+    expect(literal).toBeGreaterThan(stripped)
+  })
+
   it('bumps the plan version so cached pre-fix geometry is recomputed', () => {
     const layout = buildChatTurnLayoutPlan([assistantRun('hello')], 640, { measurer: deterministicMeasurer, fontFamily: 'Test Sans' })
     expect(layout.version).toBe(6)

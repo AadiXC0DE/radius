@@ -155,37 +155,45 @@ function visibleInlineText(text) {
  * code-dense list items and paragraphs agents write (measured on the dev
  * instance: 5 of 60 elements lost a line with plain text, 1 with runs).
  */
-function inlineRuns(rawText) {
-    // Links and images render only their label, so drop the URL syntax before
-    // splitting; otherwise `[**Guide**](https://…)` measures the hidden URL.
-    const text = rawText
-        .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
-        .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
-        .replace(/<[^>]+>/gu, '');
+function inlineRuns(text) {
     const runs = [];
-    const pattern = /(`+)(.*?)\1|(\*\*|__)(.+?)\3/gu;
+    // Code spans are literal: only the prose between them loses link, image
+    // and HTML syntax (which render as just their labels), so `<div>` or
+    // `[x](y)` inside backticks still counts toward the mono run width.
+    const pushProse = (prose) => {
+        const visible = prose
+            .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
+            .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+            .replace(/<[^>]+>/gu, '');
+        const bold = /(\*\*|__)(.+?)\1/gu;
+        let cursor = 0;
+        for (let match = bold.exec(visible); match; match = bold.exec(visible)) {
+            if (match.index > cursor) {
+                const plain = visibleInlineText(visible.slice(cursor, match.index));
+                if (plain)
+                    runs.push({ text: plain, code: false });
+            }
+            const label = visibleInlineText(match[2] ?? '');
+            if (label)
+                runs.push({ text: label, code: false, bold: true });
+            cursor = match.index + match[0].length;
+        }
+        if (cursor < visible.length) {
+            const plain = visibleInlineText(visible.slice(cursor));
+            if (plain)
+                runs.push({ text: plain, code: false });
+        }
+    };
+    const code = /(`+)(.*?)\1/gu;
     let cursor = 0;
-    for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-        if (match.index > cursor) {
-            const visible = visibleInlineText(text.slice(cursor, match.index));
-            if (visible)
-                runs.push({ text: visible, code: false });
-        }
-        if (match[1] !== undefined) {
-            runs.push({ text: match[2] ?? '', code: true });
-        }
-        else {
-            const visible = visibleInlineText(match[4] ?? '');
-            if (visible)
-                runs.push({ text: visible, code: false, bold: true });
-        }
+    for (let match = code.exec(text); match; match = code.exec(text)) {
+        if (match.index > cursor)
+            pushProse(text.slice(cursor, match.index));
+        runs.push({ text: match[2] ?? '', code: true });
         cursor = match.index + match[0].length;
     }
-    if (cursor < text.length) {
-        const visible = visibleInlineText(text.slice(cursor));
-        if (visible)
-            runs.push({ text: visible, code: false });
-    }
+    if (cursor < text.length)
+        pushProse(text.slice(cursor));
     return runs.length > 0 ? runs : [{ text: visibleInlineText(text), code: false }];
 }
 function leadingInlineCodeRuns(text) {
