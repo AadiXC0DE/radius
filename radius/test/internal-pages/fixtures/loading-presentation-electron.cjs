@@ -74,17 +74,19 @@ async function runCase(page, dark, narrow) {
     await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
     const image = await win.webContents.capturePage()
     writeFileSync(join(directory, `${page}-${dark ? 'dark' : 'light'}-${narrow ? 'narrow' : 'wide'}-${stage}.png`), image.toPNG())
-    if (stage !== 'resolved' && stage !== 'initial-html' && page === 'files') {
+    if (stage !== 'resolved' && stage !== 'initial-html') {
       const selector = '[data-radius-page-loading] [style^="width:"]'
       const box = await evaluate(`(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`)
       const bitmap = image.toBitmap(), size = image.getSize(), bounds = win.getContentBounds()
       const offset = (Math.floor(box.y * size.height/bounds.height)*size.width + Math.floor(box.x * size.width/bounds.width))*4
       assert(bitmap[offset] > 10 && bitmap[offset] < 245, `skeleton pixels must be painted: ${bitmap[offset]}`)
     }
-    if (stage === 'initial-html' || (page === 'chat' && stage !== 'resolved')) {
-      const root = stage === 'initial-html' ? '#radius-initial-page-loading' : '[data-radius-page-loading="chat"]'
-      assert.equal(await evaluate(`document.querySelector(${JSON.stringify(root)}).querySelectorAll('svg, [style^="width:"]').length`), 0,
-        'Unknown document geometry must not be replaced with a fabricated skeleton')
+    if (stage === 'initial-html') {
+      // The static HTML knows nothing about the page; the generic transcript
+      // skeleton only appears once the boot shell / React loading state owns
+      // the canvas (asserted painted above).
+      assert.equal(await evaluate(`document.querySelector('#radius-initial-page-loading').querySelectorAll('svg, [style^="width:"]').length`), 0,
+        'Static initial HTML must not carry a fabricated skeleton')
     }
     entry.stages.push(stage)
     writeFileSync(join(directory, 'progress.json'), JSON.stringify(report, null, 2))
