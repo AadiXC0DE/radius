@@ -800,7 +800,13 @@ export class ChatTurnService {
     /** The conversation's last renderer start request, cloned minus user input. */
     baseRequest: BrowserShellChatTurnStartRequest
     reason: 'task-notification' | 'auto-continuation'
-  }): { requestId: string; turnId: string; runId: string; sink: RuntimeAgentTurnSink } | null {
+  }): {
+    requestId: string
+    turnId: string
+    runId: string
+    controlLease: RadiusAgentHostBrowserHarnessControlLease
+    sink: RuntimeAgentTurnSink
+  } | null {
     const base = args.baseRequest
     if (!base || base.conversationId !== args.conversationId) return null
 
@@ -865,7 +871,12 @@ export class ChatTurnService {
     })
     this.activeByRequestId.set(requestId, active)
     this.activeByTurnId.set(turnId, active)
-    this.scheduleBrowserControlExpiry(active)
+    // No chat surface attaches to a background wake-up while the chat is not
+    // on screen, so nothing would heartbeat the lease and every browser tool
+    // call would fail with "requires an active visible chat connection" after
+    // the 20 s grace period. Hold the lease like a detached surface instead:
+    // a surface that later attaches takes over, and user takeover still wins.
+    this.holdBrowserControlWhileDetached(active, 'agent-initiated')
     this.beginTurnTccTelemetry(active, 'agent')
     logChatSendDebug('chat-turn-service:agent-initiated-turn-created', {
       requestId,
@@ -890,7 +901,7 @@ export class ChatTurnService {
     })
     this.broadcastConversationTurnStarted(active, args.reason, activeTurnIndex)
 
-    return { requestId, turnId, runId, sink: this.buildRuntimeExtensionSink(active, args.source) }
+    return { requestId, turnId, runId, controlLease, sink: this.buildRuntimeExtensionSink(active, args.source) }
   }
 
   /** Tell every window a turn it didn't start now exists in this conversation. */
@@ -2339,7 +2350,10 @@ export class ChatTurnService {
   }
 
   private isTurnHostAlive(active: ActiveTurn): boolean {
-    return Boolean(active.webContents && !active.webContents.isDestroyed())
+    if (active.webContents) return !active.webContents.isDestroyed()
+    // Agent-initiated turns have no originating renderer. Their host is the
+    // conversation's window, which still exists while any browser window does.
+    return BrowserWindow.getAllWindows().some((window) => !window.isDestroyed())
   }
 
   /**
