@@ -1021,3 +1021,14 @@ test('structured question answers retain native IDs while display, copy and prom
   message.parts = replacement.parts
   assert.notEqual(buildUserMessageEntryRecords([message], records)[0].entry, entry)
 })
+
+test('buildUserMessageEntryRecords numbers entries from main-stamped indexes when present', () => {
+  const messages: ChatMessage[] = [
+    { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'first' }] },
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'second' }], metadata: { activeTurnIndex: 7, turnId: 'turn-7' } },
+    { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'third' }] },
+  ] as ChatMessage[]
+  const entries = buildUserMessageEntryRecords(messages).map((record) => record.entry)
+  assert.deepEqual(entries.map((entry) => entry.turnIndex), [0, 7, 8])
+  assert.equal(entries[1].turnId, 'turn-7')
+})

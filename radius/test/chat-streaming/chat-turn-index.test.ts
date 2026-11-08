@@ -73,3 +73,10 @@ test('restored steering messages do not create new live turn indexes', () => {
     messages: restoredMessages,
   }), 1)
 })
+
+test('a main-stamped activeTurnIndex anchors the turn index for later messages', () => {
+  const stamped: ChatMessage = { ...message('user', 'second'), metadata: { activeTurnIndex: 7, turnId: 'turn-7' } }
+  assert.equal(getActiveTurnIndexFromMessages([message('user', 'first'), stamped]), 7)
+  assert.equal(getActiveTurnIndexFromMessages([message('user', 'first'), stamped, message('assistant', 'reply'), message('user', 'third')]), 8)
+  assert.equal(getActiveTurnIndexFromMessages([message('user', 'first'), stamped, steeringMessage('steer'), message('user', 'third')]), 8)
+})

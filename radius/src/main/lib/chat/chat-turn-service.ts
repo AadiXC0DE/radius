@@ -132,6 +132,7 @@ import {
   type TurnStallState,
 } from '@main/lib/observability/agent-turn-stall-monitor'
 import { reportTurnStallToSentry } from '@main/lib/observability/agent-turn-stall-sentry'
+import { resolveAssignedActiveTurnIndex, stampTurnOnLatestUserMessage } from './chat-turn-index-assignment.ts'
 import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
 import type {
   RadiusAgentHostBrowserHarnessContext,
@@ -696,7 +697,27 @@ export class ChatTurnService {
       now,
       provider: source,
     })
-    const activeTurnIndex = activeTurnIndexForRequest(request) ?? 0
+    // Main is the authority for the turn index. The renderer proposes the next
+    // ordinal from its own user-message count, which cannot see agent-initiated
+    // turns (background follow-ups) that took indexes in this conversation.
+    const requestedTurnIndex = activeTurnIndexForRequest(request) ?? 0
+    const activeTurnIndex = resolveAssignedActiveTurnIndex({
+      requested: requestedTurnIndex,
+      maxExisting: Math.max(
+        this.journal.maxActiveTurnIndex(request.conversationId) ?? -1,
+        this.agentTurnIndexByConversation.get(request.conversationId) ?? -1,
+      ),
+      replaceActive: request.request.restartPolicy === 'replace-active',
+    })
+    if (activeTurnIndex !== requestedTurnIndex) {
+      logChatSendDebug('chat-turn-service:active-turn-index-reassigned', {
+        requestId: request.requestId,
+        conversationId: request.conversationId,
+        requestedTurnIndex,
+        activeTurnIndex,
+      })
+    }
+    request = stampTurnOnLatestUserMessage(request, turnId, activeTurnIndex)
     const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
     const active: ActiveTurn = {
       requestId: request.requestId,
@@ -781,6 +802,7 @@ export class ChatTurnService {
       ok: true,
       requestId: request.requestId,
       turnId,
+      activeTurnIndex,
       events: initial,
     }
   }
@@ -814,7 +836,11 @@ export class ChatTurnService {
     // minted from the same base, so replace-boundary pruning stays correct.
     const baseIndex = activeTurnIndexForRequest(base) ?? 0
     const lastIssued = this.agentTurnIndexByConversation.get(args.conversationId) ?? 0
-    const activeTurnIndex = Math.max(baseIndex, lastIssued) + 1
+    const activeTurnIndex = Math.max(
+      baseIndex,
+      lastIssued,
+      this.journal.maxActiveTurnIndex(args.conversationId) ?? 0,
+    ) + 1
     this.agentTurnIndexByConversation.set(args.conversationId, activeTurnIndex)
     // Empty messages: started-history sync no-ops.
     const request: BrowserShellChatTurnStartRequest = {

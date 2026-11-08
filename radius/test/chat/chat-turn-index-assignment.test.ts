@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import type { ChatMessage } from '@inspector/contracts'
+import type { BrowserShellChatTurnStartRequest } from '../../src/shared/chat/contracts.ts'
+import {
+  activeTurnIndexFromStampedMessages,
+  resolveAssignedActiveTurnIndex,
+  stampTurnOnLatestUserMessage,
+} from '../../src/main/lib/chat/chat-turn-index-assignment.ts'
+
+function user(text: string, metadata?: Record<string, unknown>): ChatMessage {
+  return { id: `user-${text}`, role: 'user', parts: [{ type: 'text', text }], ...(metadata ? { metadata } : {}) } as ChatMessage
+}
+
+test('a proposal above every issued index is kept as-is', () => {
+  assert.equal(resolveAssignedActiveTurnIndex({ requested: 3, maxExisting: 2, replaceActive: false }), 3)
+  assert.equal(resolveAssignedActiveTurnIndex({ requested: 0, maxExisting: -1, replaceActive: false }), 0)
+})
+
+test('a proposal that collides with an agent-initiated turn moves past it', () => {
+  // user turns 0..5, background follow-up took 6, renderer proposes 6 again
+  assert.equal(resolveAssignedActiveTurnIndex({ requested: 6, maxExisting: 6, replaceActive: false }), 7)
+  assert.equal(resolveAssignedActiveTurnIndex({ requested: 4, maxExisting: 9, replaceActive: false }), 10)
+})
+
+test('an explicit replacement keeps the index it replaces', () => {
+  assert.equal(resolveAssignedActiveTurnIndex({ requested: 6, maxExisting: 6, replaceActive: true }), 6)
+})
+
+test('the latest non-steer user message is stamped with the assigned turn', () => {
+  const request = {
+    requestId: 'req', conversationId: 'conv',
+    request: { messages: [user('one'), { ...user('steer'), metadata: { delivery: 'steer' } }, user('two')], activeTurnIndex: 1 },
+    context: {},
+  } as unknown as BrowserShellChatTurnStartRequest
+  const stamped = stampTurnOnLatestUserMessage(request, 'turn-7', 7)
+  const messages = stamped.request.messages as ChatMessage[]
+  assert.deepEqual(messages[2].metadata, { turnId: 'turn-7', activeTurnIndex: 7 })
+  assert.equal(messages[1].metadata?.activeTurnIndex, undefined, 'steer messages are not turn anchors')
+  assert.equal(stamped.request.activeTurnIndex, 7)
+  assert.notEqual(stamped, request, 'returns a new request object')
+  assert.equal(stampTurnOnLatestUserMessage(stamped, 'turn-7', 7), stamped, 'idempotent once stamped')
+})
+
+test('stamped indexes anchor the ordinal for later unstamped messages', () => {
+  const messages = [user('a'), user('b', { activeTurnIndex: 7 }), user('c')]
+  assert.equal(activeTurnIndexFromStampedMessages(messages), 8)
+  assert.equal(activeTurnIndexFromStampedMessages([user('a'), user('b')]), 1)
+})

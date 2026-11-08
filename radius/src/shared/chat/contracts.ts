@@ -304,6 +304,8 @@ export interface BrowserShellChatTurnStartResponse {
   ok: boolean
   turnId?: string
   requestId?: string
+  /** Index main assigned to the turn; may exceed the renderer's proposal. */
+  activeTurnIndex?: number
   events?: CanonicalRadiusAgentEvent[]
   error?: string
 }
