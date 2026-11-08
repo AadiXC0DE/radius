@@ -865,7 +865,12 @@ export class ChatTurnService {
     })
     this.activeByRequestId.set(requestId, active)
     this.activeByTurnId.set(turnId, active)
-    this.scheduleBrowserControlExpiry(active)
+    // No chat surface attaches to a background wake-up while the chat is not
+    // on screen, so nothing would heartbeat the lease and every browser tool
+    // call would fail with "requires an active visible chat connection" after
+    // the 20 s grace period. Hold the lease like a detached surface instead:
+    // a surface that later attaches takes over, and user takeover still wins.
+    this.holdBrowserControlWhileDetached(active, 'agent-initiated')
     this.beginTurnTccTelemetry(active, 'agent')
     logChatSendDebug('chat-turn-service:agent-initiated-turn-created', {
       requestId,
@@ -2339,7 +2344,10 @@ export class ChatTurnService {
   }
 
   private isTurnHostAlive(active: ActiveTurn): boolean {
-    return Boolean(active.webContents && !active.webContents.isDestroyed())
+    if (active.webContents) return !active.webContents.isDestroyed()
+    // Agent-initiated turns have no originating renderer. Their host is the
+    // conversation's window, which still exists while any browser window does.
+    return BrowserWindow.getAllWindows().some((window) => !window.isDestroyed())
   }
 
   /**
