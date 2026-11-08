@@ -106,20 +106,35 @@ export function stampedActiveTurnIndex(request: BrowserShellChatTurnStartRequest
   return typeof stamped === 'number' && Number.isFinite(stamped) ? Math.max(0, Math.floor(stamped)) : undefined
 }
 
+/** Number of non-steer user messages in the request's message list. */
+export function countNonSteerUserMessages(request: BrowserShellChatTurnStartRequest): number {
+  const messages = request.request.messages
+  if (!Array.isArray(messages)) return 0
+  return messages.filter((message) => message.role === 'user' && !isSteeringChatMessage(message)).length
+}
+
 /**
- * A replace-active retry re-runs the conversation's latest user turn. When
- * that message carries no stamp (sent before stamps existed), the renderer's
- * count-based proposal can sit below the turn's real index once background
- * turns created gaps, and pruning from it would delete earlier replies. The
- * journal's latest user-originated turn is the one being replaced.
+ * Which turn a replace-active request replaces. A stamped message says so
+ * directly. Without a stamp (sent before stamps existed) two cases look alike:
+ * a retry of the latest turn, whose count-based proposal can sit below the
+ * real index once background turns created gaps, and an edit of an earlier
+ * message, whose fresh copy has no stamp either. A retry re-sends every user
+ * message the journal knows about, so its message count reaches the journal's
+ * user-turn count and the latest user-originated turn is the one replaced; an
+ * edit truncates the list and keeps its positional proposal.
  */
 export function resolveReplaceActiveTurnIndex(input: {
   stamped: number | undefined
   requested: number
   latestUserTurnIndex: number | null
+  userMessageCount: number
+  userTurnCount: number
 }): number {
   if (input.stamped !== undefined) return input.stamped
-  if (input.latestUserTurnIndex !== null && input.latestUserTurnIndex > input.requested) return input.latestUserTurnIndex
+  const retriesLatestTurn = input.userTurnCount > 0 && input.userMessageCount >= input.userTurnCount
+  if (retriesLatestTurn && input.latestUserTurnIndex !== null && input.latestUserTurnIndex > input.requested) {
+    return input.latestUserTurnIndex
+  }
   return input.requested
 }
 

@@ -75,10 +75,12 @@ test('a retry of a stamped message proposes its stamped index, a fresh message p
   assert.equal(proposedActiveTurnIndex(fresh), 8)
 })
 
-test('an unstamped replace-active retry resolves to the latest user-originated turn, not the renderer count', () => {
-  // user turns 0..4, background turn 5, user turn 6 (unstamped), renderer counts 5
-  assert.equal(resolveReplaceActiveTurnIndex({ stamped: undefined, requested: 5, latestUserTurnIndex: 6 }), 6)
-  assert.equal(resolveReplaceActiveTurnIndex({ stamped: 7, requested: 5, latestUserTurnIndex: 6 }), 7, 'a stamp wins')
-  assert.equal(resolveReplaceActiveTurnIndex({ stamped: undefined, requested: 3, latestUserTurnIndex: null }), 3, 'no journal rows keeps the proposal')
-  assert.equal(resolveReplaceActiveTurnIndex({ stamped: undefined, requested: 6, latestUserTurnIndex: 4 }), 6, 'a higher proposal is kept')
+test('an unstamped replace-active retry of the latest turn resolves to the journal, an edit of an earlier turn keeps its position', () => {
+  // user turns 0..4, background turn 5, user turn 6 (unstamped); renderer counts 5 and re-sends all 6 user messages
+  assert.equal(resolveReplaceActiveTurnIndex({ stamped: undefined, requested: 5, latestUserTurnIndex: 6, userMessageCount: 6, userTurnCount: 6 }), 6)
+  // editing turn 0 of saved turns 0, 1, 2 truncates the list to one message: replace from 0, not 2
+  assert.equal(resolveReplaceActiveTurnIndex({ stamped: undefined, requested: 0, latestUserTurnIndex: 2, userMessageCount: 1, userTurnCount: 3 }), 0)
+  assert.equal(resolveReplaceActiveTurnIndex({ stamped: 7, requested: 5, latestUserTurnIndex: 6, userMessageCount: 1, userTurnCount: 6 }), 7, 'a stamp wins')
+  assert.equal(resolveReplaceActiveTurnIndex({ stamped: undefined, requested: 3, latestUserTurnIndex: null, userMessageCount: 4, userTurnCount: 0 }), 3, 'no journal rows keeps the proposal')
+  assert.equal(resolveReplaceActiveTurnIndex({ stamped: undefined, requested: 6, latestUserTurnIndex: 4, userMessageCount: 5, userTurnCount: 5 }), 6, 'a higher proposal is kept')
 })

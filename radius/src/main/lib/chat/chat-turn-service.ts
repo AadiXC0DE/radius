@@ -133,6 +133,7 @@ import {
 } from '@main/lib/observability/agent-turn-stall-monitor'
 import { reportTurnStallToSentry } from '@main/lib/observability/agent-turn-stall-sentry'
 import {
+  countNonSteerUserMessages,
   proposedActiveTurnIndex,
   resolveAssignedActiveTurnIndex,
   resolveReplaceActiveTurnIndex,
@@ -713,6 +714,8 @@ export class ChatTurnService {
         stamped: stampedActiveTurnIndex(request),
         requested: proposedTurnIndex,
         latestUserTurnIndex: this.journal.maxUserActiveTurnIndex(request.conversationId),
+        userMessageCount: countNonSteerUserMessages(request),
+        userTurnCount: this.journal.countUserTurnIndexes(request.conversationId),
       })
       : proposedTurnIndex
     const activeTurnIndex = resolveAssignedActiveTurnIndex({
