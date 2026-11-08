@@ -314,15 +314,6 @@ class BrowserShellRadiusTurnStore {
     this.publish(session, { immediate: true })
   }
 
-  /** Adopt the index main assigned when it differs from the renderer's proposal. */
-  updateTurnIndex(input: { scopeId: string; sessionId: string; turnId: string; activeTurnIndex: number }): void {
-    const session = this.getOrCreateSession(input.scopeId, input.sessionId)
-    const activeTurnIndex = Math.max(0, Math.floor(input.activeTurnIndex))
-    if (session.turnIndexByTurnId.get(input.turnId) === activeTurnIndex) return
-    session.turnIndexByTurnId.set(input.turnId, activeTurnIndex)
-    this.publish(session, { immediate: true })
-  }
-
   applyEvents(input: ApplyBrowserShellRadiusTurnEventsInput): void {
     if (input.events.length === 0) return
     const session = this.getOrCreateSession(input.scopeId, input.sessionId)

@@ -4,6 +4,7 @@ import type { ChatMessage } from '@inspector/contracts'
 import type { BrowserShellChatTurnStartRequest } from '../../src/shared/chat/contracts.ts'
 import {
   activeTurnIndexFromStampedMessages,
+  proposedActiveTurnIndex,
   resolveAssignedActiveTurnIndex,
   stampTurnOnLatestUserMessage,
 } from '../../src/main/lib/chat/chat-turn-index-assignment.ts'
@@ -46,4 +47,29 @@ test('stamped indexes anchor the ordinal for later unstamped messages', () => {
   const messages = [user('a'), user('b', { activeTurnIndex: 7 }), user('c')]
   assert.equal(activeTurnIndexFromStampedMessages(messages), 8)
   assert.equal(activeTurnIndexFromStampedMessages([user('a'), user('b')]), 1)
+})
+
+test('history messages receive the same stamp as the request messages', () => {
+  const history = [user('one'), user('two')]
+  const request = {
+    requestId: 'req', conversationId: 'conv',
+    request: { messages: [user('two')], historyMessages: history, activeTurnIndex: 1 },
+    context: {},
+  } as unknown as BrowserShellChatTurnStartRequest
+  const stamped = stampTurnOnLatestUserMessage(request, 'turn-9', 9)
+  const stampedHistory = stamped.request.historyMessages as ChatMessage[]
+  assert.deepEqual(stampedHistory[1].metadata, { turnId: 'turn-9', activeTurnIndex: 9 })
+  assert.equal(stampedHistory[0].metadata, undefined)
+  assert.deepEqual((stamped.request.messages as ChatMessage[])[0].metadata, { turnId: 'turn-9', activeTurnIndex: 9 })
+})
+
+test('a retry of a stamped message proposes its stamped index, a fresh message proposes the renderer count', () => {
+  const retry = {
+    requestId: 'req', conversationId: 'conv',
+    request: { messages: [user('one'), user('two', { activeTurnIndex: 7, turnId: 'turn-7' })], activeTurnIndex: 1, restartPolicy: 'replace-active' },
+    context: {},
+  } as unknown as BrowserShellChatTurnStartRequest
+  assert.equal(proposedActiveTurnIndex(retry), 7)
+  const fresh = { ...retry, request: { messages: [user('one', { activeTurnIndex: 7 }), user('three')], activeTurnIndex: 8 } } as unknown as BrowserShellChatTurnStartRequest
+  assert.equal(proposedActiveTurnIndex(fresh), 8)
 })

@@ -717,24 +717,6 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       error: startResult.error ?? null,
       elapsedMs: elapsedSince(turnStartStartedAt),
     })
-    if (startResult.ok && typeof startResult.activeTurnIndex === 'number'
-      && startResult.activeTurnIndex !== resolveChatRequestActiveTurnIndex(request)) {
-      // Main reassigned the index (an agent-initiated turn took the proposed
-      // one). Adopt it for the live turn and stamp the message so the page
-      // numbers this entry from the same authority.
-      browserShellRadiusTurnStore.updateTurnIndex({
-        scopeId: context.identity.scopeId,
-        sessionId,
-        turnId: activeTurnId,
-        activeTurnIndex: startResult.activeTurnIndex,
-      })
-      for (let index = request.messages.length - 1; index >= 0; index -= 1) {
-        const message = request.messages[index]
-        if (message.role !== 'user' || message.metadata?.delivery === 'steer') continue
-        message.metadata = { ...message.metadata, turnId: startResult.turnId, activeTurnIndex: startResult.activeTurnIndex }
-        break
-      }
-    }
     if (startResult.ok) {
       debugHarnessSelection('chat-transport:turn-start-response', {
         requestId,
@@ -770,6 +752,22 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
     const activeTurnId = startResult.turnId
     activeRequestId = startResult.requestId ?? requestId
     turnId = activeTurnId
+    // Main is the authority for the turn index: it moves past indexes that
+    // agent-initiated turns took. Use its answer for the local turn (before
+    // any replace-boundary pruning) and stamp the message so the page numbers
+    // this entry from the same authority.
+    const assignedTurnIndex = typeof startResult.activeTurnIndex === 'number'
+      ? Math.max(0, Math.floor(startResult.activeTurnIndex))
+      : resolveChatRequestActiveTurnIndex(request)
+    if (assignedTurnIndex !== resolveChatRequestActiveTurnIndex(request)) {
+      request.activeTurnIndex = assignedTurnIndex
+      for (let index = request.messages.length - 1; index >= 0; index -= 1) {
+        const message = request.messages[index]
+        if (message.role !== 'user' || message.metadata?.delivery === 'steer') continue
+        message.metadata = { ...message.metadata, turnId: activeTurnId, activeTurnIndex: assignedTurnIndex }
+        break
+      }
+    }
     activeTurnControls.set(controlKey, {
       turnId: activeTurnId,
       requestId: activeRequestId,
@@ -814,7 +812,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       sessionId,
       turnId: activeTurnId,
       requestId: activeRequestId,
-      activeTurnIndex: resolveChatRequestActiveTurnIndex(request),
+      activeTurnIndex: assignedTurnIndex,
       sendStartedAt,
       conversationId: context.identity.conversationId,
       projectPath: context.identity.projectPath ?? context.identity.cwdPath ?? null,

@@ -29,6 +29,20 @@ export function isSteeringChatMessage(message: ChatMessage): boolean {
  * can number entries from the same authority instead of counting messages.
  * Returns the same request when there is no user message to stamp.
  */
+function latestNonSteerUserIndex(messages: readonly ChatMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]
+    if (message.role === 'user' && !isSteeringChatMessage(message)) return i
+  }
+  return -1
+}
+
+function withTurnStamp(message: ChatMessage, turnId: string, activeTurnIndex: number): ChatMessage {
+  const metadata = (message.metadata ?? {}) as Record<string, unknown>
+  if (metadata.turnId === turnId && metadata.activeTurnIndex === activeTurnIndex) return message
+  return { ...message, metadata: { ...metadata, turnId, activeTurnIndex } } as ChatMessage
+}
+
 export function stampTurnOnLatestUserMessage(
   request: BrowserShellChatTurnStartRequest,
   turnId: string,
@@ -36,21 +50,55 @@ export function stampTurnOnLatestUserMessage(
 ): BrowserShellChatTurnStartRequest {
   const messages = request.request.messages
   if (!Array.isArray(messages)) return request
-  let index = -1
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const message = messages[i]
-    if (message.role === 'user' && !isSteeringChatMessage(message)) { index = i; break }
-  }
+  const index = latestNonSteerUserIndex(messages)
   if (index < 0) return request
-  const message = messages[index]
-  const metadata = (message.metadata ?? {}) as Record<string, unknown>
-  if (metadata.turnId === turnId && metadata.activeTurnIndex === activeTurnIndex) return request
-  const stamped = [...messages]
-  stamped[index] = { ...message, metadata: { ...metadata, turnId, activeTurnIndex } } as ChatMessage
+  const target = messages[index]
+  const stampedTarget = withTurnStamp(target, turnId, activeTurnIndex)
+  const stampedMessages = [...messages]
+  stampedMessages[index] = stampedTarget
+  // Normal sends also carry the full `historyMessages`, which the history
+  // persistence prefers; stamp the same message there (matched by id, else
+  // by position as the latest non-steer user message).
+  const history = request.request.historyMessages
+  let stampedHistory = history
+  if (Array.isArray(history)) {
+    let historyIndex = history.findIndex((message) => message.id === target.id)
+    if (historyIndex < 0) historyIndex = latestNonSteerUserIndex(history)
+    if (historyIndex >= 0) {
+      stampedHistory = [...history]
+      stampedHistory[historyIndex] = withTurnStamp(history[historyIndex], turnId, activeTurnIndex)
+    }
+  }
+  if (stampedTarget === target && stampedHistory === history && request.request.activeTurnIndex === activeTurnIndex) {
+    return request
+  }
   return {
     ...request,
-    request: { ...request.request, messages: stamped, activeTurnIndex },
+    request: {
+      ...request.request,
+      messages: stampedMessages,
+      ...(stampedHistory !== undefined ? { historyMessages: stampedHistory } : {}),
+      activeTurnIndex,
+    },
   }
+}
+
+/**
+ * The index the renderer is really talking about. A retry (`replace-active`)
+ * re-sends a user message main already stamped, so its stamp outranks the
+ * renderer's count-based proposal; a fresh message has no stamp yet.
+ */
+export function proposedActiveTurnIndex(request: BrowserShellChatTurnStartRequest): number | undefined {
+  const messages = request.request.messages
+  if (Array.isArray(messages)) {
+    const index = latestNonSteerUserIndex(messages)
+    const stamped = index >= 0
+      ? (messages[index].metadata as { activeTurnIndex?: unknown } | undefined)?.activeTurnIndex
+      : undefined
+    if (typeof stamped === 'number' && Number.isFinite(stamped)) return Math.max(0, Math.floor(stamped))
+  }
+  const requested = request.request.activeTurnIndex
+  return typeof requested === 'number' && Number.isFinite(requested) ? Math.max(0, Math.floor(requested)) : undefined
 }
 
 /** Index of the latest non-steer user message, honoring main-assigned stamps. */
