@@ -183,6 +183,8 @@ interface ClaudeCodeSession {
 export interface ClaudeCodeAgentTurnHandle {
   requestId: string
   runId: string
+  /** Lease the browser tools must present while this turn runs. */
+  controlLease?: RadiusAgentHostBrowserHarnessControlLease
   sink: RuntimeAgentTurnSink
 }
 
@@ -1683,6 +1685,12 @@ export class ClaudeCodeSessionManager {
     if (session.currentTurn || session.closed || session.suppressAgentTurns) {
       handle.sink.end({ ok: true })
       return false
+    }
+    // Browser tools read their lease from the session's harness context, which
+    // only the human-turn path refreshed. Point it at this turn's lease too,
+    // or the tools keep presenting the finished turn's released lease.
+    if (handle.controlLease) {
+      session.harnessContext.current = toBrowserHarnessContext(session.lastStartRequest, handle.controlLease)
     }
     const turn: AttachedTurn = {
       requestId: handle.requestId,

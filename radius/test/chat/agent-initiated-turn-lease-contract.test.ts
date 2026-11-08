@@ -30,3 +30,17 @@ test('a turn without an originating renderer counts as hosted while any window e
   assert.match(block, /BrowserWindow\.getAllWindows\(\)\.some\(\(window\) => !window\.isDestroyed\(\)\)/,
     'the detached hold must not end an agent-initiated turn for lacking a renderer host')
 })
+
+test('the agent-turn handle carries its lease and the Claude Code session hands it to the browser tools', async () => {
+  const source = await readFile(servicePath, 'utf8')
+  const start = source.indexOf('startAgentInitiatedTurn(args: {')
+  const end = source.indexOf('private broadcastConversationTurnStarted(')
+  assert.match(source.slice(start, end), /return \{ requestId, turnId, runId, controlLease, sink:/,
+    'startAgentInitiatedTurn must return the lease the tools have to present')
+  const sessionManager = await readFile(new URL('../../src/main/lib/claude-code/session-manager.ts', import.meta.url), 'utf8')
+  const begin = sessionManager.indexOf('private async beginAgentInitiatedTurn(')
+  const attach = sessionManager.indexOf('this.attachTurn(session, turn)', begin)
+  assert.match(sessionManager.slice(begin, attach),
+    /session\.harnessContext\.current = toBrowserHarnessContext\(session\.lastStartRequest, handle\.controlLease\)/,
+    'the browser-tool context must switch to the agent turn lease before the turn attaches')
+})

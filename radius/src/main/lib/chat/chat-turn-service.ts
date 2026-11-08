@@ -800,7 +800,13 @@ export class ChatTurnService {
     /** The conversation's last renderer start request, cloned minus user input. */
     baseRequest: BrowserShellChatTurnStartRequest
     reason: 'task-notification' | 'auto-continuation'
-  }): { requestId: string; turnId: string; runId: string; sink: RuntimeAgentTurnSink } | null {
+  }): {
+    requestId: string
+    turnId: string
+    runId: string
+    controlLease: RadiusAgentHostBrowserHarnessControlLease
+    sink: RuntimeAgentTurnSink
+  } | null {
     const base = args.baseRequest
     if (!base || base.conversationId !== args.conversationId) return null
 
@@ -895,7 +901,7 @@ export class ChatTurnService {
     })
     this.broadcastConversationTurnStarted(active, args.reason, activeTurnIndex)
 
-    return { requestId, turnId, runId, sink: this.buildRuntimeExtensionSink(active, args.source) }
+    return { requestId, turnId, runId, controlLease, sink: this.buildRuntimeExtensionSink(active, args.source) }
   }
 
   /** Tell every window a turn it didn't start now exists in this conversation. */
