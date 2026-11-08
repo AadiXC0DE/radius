@@ -191,6 +191,8 @@ export interface ChatTurnJournal {
   countConversationTurns(conversationId: string): number
   /** Highest active_turn_index issued in a conversation (user or agent turns), or null. */
   maxActiveTurnIndex(conversationId: string): number | null
+  /** Highest active_turn_index of a user-originated (non agent-initiated) turn, or null. */
+  maxUserActiveTurnIndex(conversationId: string): number | null
   getTurnConversationId(turnId: string): string | null
   getEndPayload(turnId: string): BrowserShellChatEndPayload | undefined
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[]
@@ -626,6 +628,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly selectTurnsByConversation: StatementLike
   private readonly selectTurnByConversationAndIndex: StatementLike
   private readonly selectMaxTurnIndexByConversation: StatementLike
+  private readonly selectMaxUserTurnIndexByConversation: StatementLike
   private readonly selectFileChangeEventsForTurn: StatementLike
   private readonly selectSubagentIdsForTurn: StatementLike
   private readonly selectEventHydrationMetadataForTurn: StatementLike
@@ -744,6 +747,10 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     `)
     this.selectMaxTurnIndexByConversation = this.db.prepare(`
       SELECT MAX(active_turn_index) AS max_index FROM turns WHERE conversation_id = ?
+    `)
+    this.selectMaxUserTurnIndexByConversation = this.db.prepare(`
+      SELECT MAX(active_turn_index) AS max_index FROM turns
+      WHERE conversation_id = ? AND request_id NOT LIKE 'agent-init-%'
     `)
     this.selectTurnByConversationAndIndex = this.db.prepare(`
       SELECT id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error
@@ -947,6 +954,13 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   maxActiveTurnIndex(conversationId: string): number | null {
     this.flushAll()
     const row = this.selectMaxTurnIndexByConversation.get(conversationId) as { max_index?: unknown } | undefined
+    const value = row?.max_index
+    return typeof value === 'number' && Number.isFinite(value) ? value : null
+  }
+
+  maxUserActiveTurnIndex(conversationId: string): number | null {
+    this.flushAll()
+    const row = this.selectMaxUserTurnIndexByConversation.get(conversationId) as { max_index?: unknown } | undefined
     const value = row?.max_index
     return typeof value === 'number' && Number.isFinite(value) ? value : null
   }

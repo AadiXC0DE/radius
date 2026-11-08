@@ -132,7 +132,13 @@ import {
   type TurnStallState,
 } from '@main/lib/observability/agent-turn-stall-monitor'
 import { reportTurnStallToSentry } from '@main/lib/observability/agent-turn-stall-sentry'
-import { proposedActiveTurnIndex, resolveAssignedActiveTurnIndex, stampTurnOnLatestUserMessage } from './chat-turn-index-assignment.ts'
+import {
+  proposedActiveTurnIndex,
+  resolveAssignedActiveTurnIndex,
+  resolveReplaceActiveTurnIndex,
+  stampTurnOnLatestUserMessage,
+  stampedActiveTurnIndex,
+} from './chat-turn-index-assignment.ts'
 import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
 import type {
   RadiusAgentHostBrowserHarnessContext,
@@ -700,14 +706,22 @@ export class ChatTurnService {
     // Main is the authority for the turn index. The renderer proposes the next
     // ordinal from its own user-message count, which cannot see agent-initiated
     // turns (background follow-ups) that took indexes in this conversation.
-    const requestedTurnIndex = proposedActiveTurnIndex(request) ?? activeTurnIndexForRequest(request) ?? 0
+    const replaceActive = request.request.restartPolicy === 'replace-active'
+    const proposedTurnIndex = proposedActiveTurnIndex(request) ?? activeTurnIndexForRequest(request) ?? 0
+    const requestedTurnIndex = replaceActive
+      ? resolveReplaceActiveTurnIndex({
+        stamped: stampedActiveTurnIndex(request),
+        requested: proposedTurnIndex,
+        latestUserTurnIndex: this.journal.maxUserActiveTurnIndex(request.conversationId),
+      })
+      : proposedTurnIndex
     const activeTurnIndex = resolveAssignedActiveTurnIndex({
       requested: requestedTurnIndex,
       maxExisting: Math.max(
         this.journal.maxActiveTurnIndex(request.conversationId) ?? -1,
         this.agentTurnIndexByConversation.get(request.conversationId) ?? -1,
       ),
-      replaceActive: request.request.restartPolicy === 'replace-active',
+      replaceActive,
     })
     if (activeTurnIndex !== requestedTurnIndex) {
       logChatSendDebug('chat-turn-service:active-turn-index-reassigned', {

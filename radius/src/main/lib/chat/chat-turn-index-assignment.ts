@@ -89,16 +89,38 @@ export function stampTurnOnLatestUserMessage(
  * renderer's count-based proposal; a fresh message has no stamp yet.
  */
 export function proposedActiveTurnIndex(request: BrowserShellChatTurnStartRequest): number | undefined {
-  const messages = request.request.messages
-  if (Array.isArray(messages)) {
-    const index = latestNonSteerUserIndex(messages)
-    const stamped = index >= 0
-      ? (messages[index].metadata as { activeTurnIndex?: unknown } | undefined)?.activeTurnIndex
-      : undefined
-    if (typeof stamped === 'number' && Number.isFinite(stamped)) return Math.max(0, Math.floor(stamped))
-  }
+  const stamped = stampedActiveTurnIndex(request)
+  if (stamped !== undefined) return stamped
   const requested = request.request.activeTurnIndex
   return typeof requested === 'number' && Number.isFinite(requested) ? Math.max(0, Math.floor(requested)) : undefined
+}
+
+/** Main's stamp on the latest non-steer user message, if that message has one. */
+export function stampedActiveTurnIndex(request: BrowserShellChatTurnStartRequest): number | undefined {
+  const messages = request.request.messages
+  if (!Array.isArray(messages)) return undefined
+  const index = latestNonSteerUserIndex(messages)
+  const stamped = index >= 0
+    ? (messages[index].metadata as { activeTurnIndex?: unknown } | undefined)?.activeTurnIndex
+    : undefined
+  return typeof stamped === 'number' && Number.isFinite(stamped) ? Math.max(0, Math.floor(stamped)) : undefined
+}
+
+/**
+ * A replace-active retry re-runs the conversation's latest user turn. When
+ * that message carries no stamp (sent before stamps existed), the renderer's
+ * count-based proposal can sit below the turn's real index once background
+ * turns created gaps, and pruning from it would delete earlier replies. The
+ * journal's latest user-originated turn is the one being replaced.
+ */
+export function resolveReplaceActiveTurnIndex(input: {
+  stamped: number | undefined
+  requested: number
+  latestUserTurnIndex: number | null
+}): number {
+  if (input.stamped !== undefined) return input.stamped
+  if (input.latestUserTurnIndex !== null && input.latestUserTurnIndex > input.requested) return input.latestUserTurnIndex
+  return input.requested
 }
 
 /** Index of the latest non-steer user message, honoring main-assigned stamps. */
