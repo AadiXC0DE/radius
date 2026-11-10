@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { syncSettingsRows } from '@main/features/sync/sync-settings'
 import { getRadiusConfig } from './radius-config'
 
 import { app, session, type Session } from 'electron'
@@ -150,12 +151,13 @@ const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINIT
   .map((section) => ({
     sectionId: section.id,
     toolbarLabel: section.label,
-    toolbarIcon: NATIVE_ICON_TO_SF_SYMBOL[section.icon] ?? 'gearshape',
+    toolbarIcon: section.id === 'sync' ? 'icloud' : NATIVE_ICON_TO_SF_SYMBOL[section.icon] ?? 'gearshape',
     kind: nativePaneKindForSection(section.id),
   }))
 
 const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
   'account',
+  'sync',
   'tabs',
   'privacy',
   'profiles',
@@ -1319,6 +1321,9 @@ export async function buildNativeSettingsSnapshot(
     const label = SETTINGS_SECTION_LABELS[pane.sectionId]
 
     switch (pane.sectionId) {
+      case 'sync':
+        panes.sync = { id: 'sync', label, kind: 'rows', title: 'Encrypted Sync', toolbarLabel: 'Sync', toolbarIcon: 'icloud', rows: syncSettingsRows() }
+        break
       case 'account':
         panes.account = {
           id: 'account',
@@ -1341,6 +1346,7 @@ export async function buildNativeSettingsSnapshot(
                   value: workOSAuthSession.user.email,
                   buttonLabel: '',
                 },
+                { id: 'sync', label: 'Browser Sync', value: 'Encrypted across your devices', buttonLabel: 'Manage…', actionPayload: { type: 'select-section', section: 'sync' } },
               ]
             : [
                 {

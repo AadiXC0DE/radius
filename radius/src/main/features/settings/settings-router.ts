@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { handleSyncSettingsAction } from '@main/features/sync/sync-settings'
 import { basename, join } from 'node:path'
 
 import { app, BrowserWindow, dialog, nativeImage, session, shell, type NativeImage, type Session } from 'electron'
@@ -676,6 +677,10 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
 
 async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void> {
   switch (action.type) {
+    case 'browser-sync':
+      await handleSyncSettingsAction(action)
+      macPresenter?.refresh(latestMacOptions, { preserveFocus: true })
+      return
     case 'open-radius-config': {
       const config = getRadiusConfig()
       config.read()
@@ -1188,6 +1193,12 @@ export function closeSettingsWindow(): void {
   cancelSettingsOAuthSignInFlows()
   getMacPresenter().close()
   void stopPiConfigRefreshWatcher()
+}
+
+/** Background sync must not create a settings presenter or probe agent auth. */
+export function refreshSyncSettingsWindow(): void {
+  if (!macPresenter || (latestMacOptions?.section && !['account', 'sync'].includes(latestMacOptions.section))) return
+  scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
 }
 
 export async function shutdownSettingsRouter(): Promise<void> {

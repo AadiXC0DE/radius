@@ -763,6 +763,8 @@ import {
 import { createDevelopmentDockIconPath } from '@main/lib/dev-dock-icon'
 import { keepRadiusInDock, scheduleMacOSDockRepair } from '@main/lib/macos-dock-integration'
 import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
+import { browserSync } from '@main/features/sync/sync-service'
+import { refreshSyncSettingsWindow } from '@main/features/settings/settings-router'
 import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
 import { registerDownloadsForAllProfiles } from '@main/features/downloads/session'
 import {
@@ -6306,6 +6308,7 @@ app.whenReady().then(async () => {
   registerWorkOSAuthIpcHandlers({
     openAuthWindow: openWorkOSAuthPagePopup,
     onChanged: () => {
+      browserSync.accountChanged()
       workOSAuthDebug('main:on-changed:start', {
         startupNativeNuxInProgress,
         windows: workOSAuthPopupWindowSnapshot(),
@@ -6478,6 +6481,9 @@ app.whenReady().then(async () => {
     },
   })
   registerBookmarkHandlers()
+  browserSync.start()
+  browserSync.subscribe(refreshSyncSettingsWindow)
+  app.once('before-quit', () => browserSync.stop())
   const chatDatabase = openAgentChatDatabase()
   registerChatVisualizationHandlers(chatDatabase)
   const chatConversationIndex = new SqliteChatConversationIndexStore(chatDatabase)
