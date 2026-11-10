@@ -2,6 +2,35 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { ChatCommandResultWaiter } from '../../src/renderer/internal-pages/chat/chat-command-result-waiter.ts'
+import { setChatDeliveryReporter, type ChatDeliveryContext } from '../../src/shared/observability/chat-delivery-diagnostics'
+
+test('question timeouts report correlation and operation without the answer or edited-message wording', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const events: Array<{ stage: string; context: ChatDeliveryContext }> = []
+  const restore = setChatDeliveryReporter((stage, context) => events.push({ stage, context }))
+  const waiter = new ChatCommandResultWaiter(1_000)
+  t.after(() => { restore(); waiter.dispose() })
+  const pending = waiter.wait('reply-1', { operation: 'question-answer', conversationId: 'chat-1', turnId: 'turn-1' })
+  t.mock.timers.tick(1_000)
+  const result = await pending
+  assert.match(result.error!, /acknowledge your answer/)
+  assert.equal(events[0].stage, 'command.ack_timeout')
+  assert.deepEqual(events[0].context, { operation: 'question-answer', conversationId: 'chat-1', turnId: 'turn-1',
+    clientMessageId: 'reply-1', channel: 'chat:command-result', elapsedMs: 1_000 })
+})
+
+test('durable command acceptance requires both conversation and request identity', async () => {
+  const waiter = new ChatCommandResultWaiter()
+  const pending = waiter.wait('reply-1', { operation: 'question-answer', conversationId: 'chat-1' })
+  waiter.reconcile(new Set(['reply-1']), 'other-chat')
+  waiter.reconcile(new Set(['other-request']), 'chat-1')
+  assert.equal(waiter.settle({ clientMessageId: 'reply-1', ok: true }), true)
+  assert.equal((await pending).ok, true)
+  const recovered = waiter.wait('reply-2', { operation: 'question-answer', conversationId: 'chat-1' })
+  waiter.reconcile(new Set(['reply-2']), 'chat-1')
+  assert.equal((await recovered).ok, true)
+  waiter.dispose()
+})
 
 test('chat command waiter resolves the matching host result', async () => {
   const waiter = new ChatCommandResultWaiter()

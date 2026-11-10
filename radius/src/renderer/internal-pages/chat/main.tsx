@@ -1700,6 +1700,16 @@ function ChatInternalPage({
   )
 
   React.useEffect(() => {
+    if (!resolvedChatId) return
+    const tabId = snapshot?.conversation?.browserTabId
+    if (typeof tabId === 'number') {
+      firstChatSubmit.reconcile(confirmedClientMessageIds, resolvedChatId, tabId)
+    }
+    chatCommandResultWaiter.reconcile(confirmedClientMessageIds, resolvedChatId)
+  }, [confirmedClientMessageIds, resolvedChatId, snapshot?.conversation?.browserTabId,
+    firstChatSubmit, chatCommandResultWaiter])
+
+  React.useEffect(() => {
     setPendingUserMessages((current) =>
       current.filter((message) => !isPendingUserMessageConfirmed(message, confirmedClientMessageIds)),
     )
@@ -1921,8 +1931,15 @@ function ChatInternalPage({
   const sendAsyncQuestionAnswer = React.useCallback(async (text: string, expectedTurnId: string) => {
     if (!resolvedChatId) throw new Error('No conversation is available.')
     const clientMessageId = createClientMessageId()
-    const result = chatCommandResultWaiter.wait(clientMessageId)
-    postChatCommand({ type: 'steer', chatId: resolvedChatId, clientMessageId, text, preserveDraft: true, expectedTurnId })
+    const result = chatCommandResultWaiter.wait(clientMessageId, {
+      operation: 'question-answer', conversationId: resolvedChatId, turnId: expectedTurnId,
+    })
+    try {
+      postChatCommand({ type: 'steer', chatId: resolvedChatId, clientMessageId, text, preserveDraft: true, expectedTurnId })
+    } catch (error) {
+      chatCommandResultWaiter.settle({ clientMessageId, ok: false,
+        error: error instanceof Error ? error.message : String(error) })
+    }
     const response = await result
     if (!response.ok) throw new Error(response.error ?? 'Your answer could not be delivered.')
   }, [chatCommandResultWaiter, postChatCommand, resolvedChatId])
@@ -2787,7 +2804,7 @@ function ChatInternalPage({
     }
     requestChatTitle(combinedMessage)
     const commandResultPromise = options.resubmit
-      ? chatCommandResultWaiter.wait(clientMessageId)
+      ? chatCommandResultWaiter.wait(clientMessageId, { operation: 'resubmit', conversationId: resolvedChatId })
       : null
     try {
       postChatCommand({

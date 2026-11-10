@@ -27,6 +27,7 @@ type Attempt = {
 export class FirstChatSubmit {
   private attempt: Attempt | null = null
   private starting = false
+  private startingTimeout?: ReturnType<typeof setTimeout>
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly retryMs = 1_000, private readonly timeoutMs = 30_000) {}
@@ -44,6 +45,10 @@ export class FirstChatSubmit {
   }
 
   private setStarting(starting: boolean): void {
+    if (!starting) {
+      clearTimeout(this.startingTimeout)
+      this.startingTimeout = undefined
+    }
     if (this.starting === starting) return
     this.starting = starting
     for (const listener of this.listeners) listener()
@@ -55,6 +60,12 @@ export class FirstChatSubmit {
     return this.attempt?.signature === this.signature(payload)
       ? this.attempt.payload.clientMessageId
       : undefined
+  }
+
+  reconcile(confirmedIds: ReadonlySet<string>, chatId: string, browserTabId: number): boolean {
+    const clientMessageId = this.pendingClientMessageId
+    if (!clientMessageId || !confirmedIds.has(clientMessageId)) return false
+    return this.settle({ clientMessageId, ok: true, chatId, browserTabId })
   }
 
   private signature(payload: NewtabStartChatPayload): string {
@@ -136,6 +147,20 @@ export class FirstChatSubmit {
     // An explicit failure permits editing, but unchanged retries reuse the
     // same host transaction (including a conversation created before failure).
     this.setStarting(result.ok && !attempt.turnObserved)
+    // Acceptance and live attachment are separate. Bound the latter so a
+    // missed lifecycle observation cannot lock the composer indefinitely.
+    if (result.ok && this.starting) {
+      clearTimeout(this.startingTimeout)
+      this.startingTimeout = setTimeout(() => {
+        this.setStarting(false)
+        recordChatDeliveryDiagnostic('submit.start_timeout', {
+          clientMessageId: result.clientMessageId, conversationId: result.chatId,
+          browserTabId: result.browserTabId, reason: 'accepted_without_surface_activity',
+          elapsedMs: Date.now() - (attempt.startedAt ?? Date.now()),
+        })
+      }, this.timeoutMs)
+      this.startingTimeout.unref?.()
+    }
     if (result.ok) this.attempt = null
     else attempt.rejected = true
     const resolve = attempt.resolve

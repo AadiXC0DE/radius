@@ -5,6 +5,7 @@
  */
 
 import type { WebContentsHandle } from '../runtime/tab-manager'
+import { recordChatDeliveryDiagnostic } from '../../../../shared/observability/chat-delivery-diagnostics'
 
 export type NewtabHostWebContents = Omit<WebContentsHandle, 'internalPages'> & {
   executeJavaScript?: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>
@@ -20,6 +21,7 @@ export type NewtabHostWebContents = Omit<WebContentsHandle, 'internalPages'> & {
 }
 
 export type InternalPageMessageTarget = Pick<NewtabHostWebContents, 'internalPages' | 'sendToInternalPage'> & {
+  id?: number
   executeJavaScript?: (code: string, userGesture?: boolean) => Promise<unknown>
 }
 
@@ -99,10 +101,8 @@ function dispatchContentViewPageMessageInWebContents(
 }
 
 /**
- * Send a payload across every plumbing path the contentview wrapper might
- * expose. Different runtime variants expose different subsets, so we fan out
- * defensively. The newtab page only needs to receive the payload once via
- * its message handler.
+ * Prefer one native delivery. Legacy wrappers without postMessage retain
+ * their fallback paths. A native enqueue is not a page acknowledgment.
  */
 export function fanOutInternalPageMessage(
   wc: InternalPageMessageTarget,
@@ -115,7 +115,33 @@ export function fanOutInternalPageMessage(
   // page parse every payload twice (multi-megabyte hydrate replies included);
   // that path only remains for wrappers without the native bridge.
   if (typeof wc.internalPages?.postMessage === 'function') {
-    wc.internalPages.postMessage(channel, payload)
+    // getInfo reads the bridge's ready-document metadata, never the payload.
+    // Missing info is normal during startup: native delivery queues for ready.
+    let info: unknown
+    try { info = wc.internalPages.getInfo?.() } catch { /* Readiness may change. */ }
+    const allowed = info && typeof info === 'object'
+      ? (info as { allowedEmbedderChannels?: unknown }).allowedEmbedderChannels
+      : undefined
+    const context = () => ({
+      channel,
+      webContentsId: wc.id,
+      ...(payload && typeof payload === 'object'
+        && typeof (payload as { clientMessageId?: unknown }).clientMessageId === 'string'
+        ? { clientMessageId: (payload as { clientMessageId: string }).clientMessageId } : {}),
+    })
+    if (Array.isArray(allowed) && !allowed.includes(channel)) {
+      recordChatDeliveryDiagnostic('bridge.channel_not_allowed', {
+        ...context(), reason: 'absent_from_ready_manifest',
+      })
+    }
+    // Preserve native delivery even if metadata changes between observation
+    // and send. Native document fencing and channel enforcement remain final.
+    try { wc.internalPages.postMessage(channel, payload) } catch (error) {
+      recordChatDeliveryDiagnostic('bridge.send_failed', {
+        ...context(), reason: 'native_send_threw',
+      })
+      throw error
+    }
     return
   }
   wc.internalPages?.send?.(channel, payload)

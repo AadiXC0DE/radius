@@ -941,6 +941,17 @@ export async function invokeRadiusCoreBrowserShellPath(
     if (path === 'settings.getKeybindings') return await browserShell.getKeybindingsSnapshot()
     if (path === 'settings.getPreferences') return await browserShell.getSettingsPreferences()
     if (path === 'settings.updatePreferences') {
+      if (scope?.surfaceName === 'chat') {
+        // Chat's beta-header repair button may disable this one feature.
+        // Never forward arbitrary settings patches from a chat surface.
+        const patch = toRecord(args[0])
+        if (args.length !== 1 || Object.keys(patch).length !== 1
+          || patch.claudeCodeDisableExperimentalBetas !== true) {
+          throw new Error('Chat may only disable Claude Code experimental beta headers.')
+        }
+        await browserShell.updateSettingsPreferences({ claudeCodeDisableExperimentalBetas: true })
+        return { claudeCodeDisableExperimentalBetas: true }
+      }
       return await browserShell.updateSettingsPreferences(firstArg(args))
     }
   }

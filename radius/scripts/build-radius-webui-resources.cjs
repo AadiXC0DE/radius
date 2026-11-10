@@ -9,6 +9,7 @@ const {
   writeFileSync,
 } = require('node:fs')
 const path = require('node:path')
+const { checkInternalPageChannels } = require('./lib/check-internal-page-channels.cjs')
 
 const appRoot = path.join(__dirname, '..')
 const internalPagesOut = path.join(appRoot, 'out', 'internal-pages')
@@ -249,6 +250,16 @@ function manifestBundleForSurface(surface) {
   }
 }
 
+function createResourceBundleManifest() {
+  return {
+    schemaVersion: 1,
+    scheme: RADIUS_WEBUI_SCHEME,
+    privileges: RADIUS_WEBUI_SCHEME_PRIVILEGES,
+    permissions: radiusCoreSurfacesConfig.permissions,
+    bundles: activeWebUiSurfaces().map(manifestBundleForSurface),
+  }
+}
+
 function main() {
   const options = readArgs(process.argv.slice(2))
   if (options.help) {
@@ -264,6 +275,8 @@ function main() {
     }
     return
   }
+
+  checkInternalPageChannels(appRoot)
 
   for (const surface of webUiSurfaces) {
     readSurfaceCapabilities(surface)
@@ -282,21 +295,19 @@ function main() {
     buildSurface(surface)
   }
 
-  writeJson(path.join(resourcesOut, 'manifest.json'), {
-    schemaVersion: 1,
-    scheme: RADIUS_WEBUI_SCHEME,
-    privileges: RADIUS_WEBUI_SCHEME_PRIVILEGES,
-    permissions: radiusCoreSurfacesConfig.permissions,
-    bundles: webUiSurfaces.map(manifestBundleForSurface),
-  })
+  writeJson(path.join(resourcesOut, 'manifest.json'), createResourceBundleManifest())
 
   console.log(`[radius-webui-resources] built ${resourcesOut}`)
 }
 
-try {
-  main()
-} catch (error) {
-  console.error('[radius-webui-resources] failed:', error instanceof Error ? error.message : error)
-  usage()
-  process.exit(1)
+module.exports = { createResourceBundleManifest }
+
+if (require.main === module) {
+  try {
+    main()
+  } catch (error) {
+    console.error('[radius-webui-resources] failed:', error instanceof Error ? error.message : error)
+    usage()
+    process.exit(1)
+  }
 }

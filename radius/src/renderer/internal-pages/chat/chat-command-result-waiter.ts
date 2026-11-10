@@ -1,10 +1,18 @@
 import type { ChatPageCommandResult } from '@shared/internal-pages/contracts/chat'
+import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
 
 const DEFAULT_COMMAND_RESULT_TIMEOUT_MS = 30_000
 
 type PendingCommandResult = {
   resolve: (result: ChatPageCommandResult) => void
   timeoutId: ReturnType<typeof setTimeout>
+  context: CommandResultContext
+}
+
+type CommandResultContext = {
+  operation: 'question-answer' | 'resubmit'
+  conversationId?: string
+  turnId?: string
 }
 
 export class ChatCommandResultWaiter {
@@ -12,22 +20,38 @@ export class ChatCommandResultWaiter {
 
   constructor(private readonly timeoutMs = DEFAULT_COMMAND_RESULT_TIMEOUT_MS) {}
 
-  wait(clientMessageId: string): Promise<ChatPageCommandResult> {
+  wait(clientMessageId: string, context: CommandResultContext = { operation: 'resubmit' }): Promise<ChatPageCommandResult> {
     if (this.pending.has(clientMessageId)) {
       throw new Error(`Already waiting for chat command ${clientMessageId}`)
     }
 
+    const startedAt = Date.now()
     return new Promise((resolve) => {
       const timeoutId = setTimeout(() => {
         this.pending.delete(clientMessageId)
+        recordChatDeliveryDiagnostic('command.ack_timeout', {
+          ...context, clientMessageId, channel: 'chat:command-result',
+          elapsedMs: Date.now() - startedAt,
+        })
         resolve({
           clientMessageId,
           ok: false,
-          error: 'Timed out waiting for the host to accept the edited message.',
+          error: context.operation === 'question-answer'
+            ? 'Timed out waiting for chat to acknowledge your answer.'
+            : 'Timed out waiting for the host to accept the edited message.',
         })
       }, this.timeoutMs)
-      this.pending.set(clientMessageId, { resolve, timeoutId })
+      this.pending.set(clientMessageId, { resolve, timeoutId, context })
     })
+  }
+
+  /** Durable user messages can confirm acceptance when a transient receipt is lost. */
+  reconcile(confirmedIds: ReadonlySet<string>, conversationId: string): void {
+    for (const [clientMessageId, pending] of this.pending) {
+      if (pending.context.conversationId === conversationId && confirmedIds.has(clientMessageId)) {
+        this.settle({ clientMessageId, ok: true })
+      }
+    }
   }
 
   settle(result: ChatPageCommandResult): boolean {
@@ -45,7 +69,9 @@ export class ChatCommandResultWaiter {
       pending.resolve({
         clientMessageId,
         ok: false,
-        error: 'Chat surface closed before the edited message was accepted.',
+        error: pending.context.operation === 'question-answer'
+          ? 'Chat surface closed before your answer was acknowledged.'
+          : 'Chat surface closed before the edited message was accepted.',
       })
     }
     this.pending.clear()

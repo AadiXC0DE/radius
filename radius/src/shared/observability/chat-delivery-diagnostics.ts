@@ -2,6 +2,10 @@ import type { SentryTelemetryClient } from './sentry-telemetry-adapter-core'
 
 const issueLevels = {
   'submit.ack_timeout': 'warning',
+  'submit.start_timeout': 'warning',
+  'command.ack_timeout': 'warning',
+  'bridge.channel_not_allowed': 'error',
+  'bridge.send_failed': 'error',
   'submit.rejected': 'error',
   'host.rejected': 'error',
   'subscription.failed': 'warning',
@@ -29,6 +33,8 @@ export interface ChatDeliveryContext {
   conversationId?: string | null
   turnId?: string
   operationId?: string
+  operation?: 'question-answer' | 'resubmit'
+  channel?: string
   groupId?: string | null
   attempt?: number
   elapsedMs?: number
@@ -44,7 +50,7 @@ export interface ChatDeliveryContext {
 
 const contextKeys: ReadonlyArray<keyof ChatDeliveryContext> = [
   'clientMessageId', 'browserTabId', 'webContentsId', 'conversationId', 'turnId',
-  'operationId', 'groupId', 'attempt', 'elapsedMs', 'afterSeq', 'eventCount',
+  'operationId', 'operation', 'channel', 'groupId', 'attempt', 'elapsedMs', 'afterSeq', 'eventCount',
   'reason', 'status', 'retrying', 'pageVisible', 'active', 'documentVisible',
 ]
 
@@ -91,7 +97,7 @@ export function createChatDeliveryReporter(client: Client, now = Date.now): Repo
     const level = issueLevels[stage as keyof typeof issueLevels]
     client.metrics?.count?.('chat.delivery', 1, { attributes: { stage } })
     if (level) {
-      const key = `${stage}:${context.clientMessageId ?? context.turnId ?? context.operationId ?? context.webContentsId ?? context.browserTabId ?? ''}`
+      const key = `${stage}:${context.channel ?? ''}:${context.clientMessageId ?? context.turnId ?? context.operationId ?? context.webContentsId ?? context.browserTabId ?? ''}`
       const at = now()
       const previous = reportedAt.get(key)
       if (previous !== undefined && at - previous < 60_000) return
@@ -110,7 +116,10 @@ export function createChatDeliveryReporter(client: Client, now = Date.now): Repo
     if (level === 'error') client.logger?.error?.(message, data)
     else client.logger?.warn?.(message, data)
     client.captureMessage?.(message, {
-      level, extra: data, tags: { component: 'chat-delivery', stage },
+      level, extra: data, tags: { component: 'chat-delivery', stage,
+        ...(typeof data.channel === 'string' ? { channel: data.channel } : {}),
+        ...(typeof data.operation === 'string' ? { operation: data.operation } : {}),
+      },
       fingerprint: ['chat-delivery', stage],
     })
   }
