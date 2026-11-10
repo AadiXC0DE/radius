@@ -19,6 +19,10 @@ test('real native sessions survive app Space selection, update restart and ordin
   const dir = process.env.RADIUS_SESSION_TEST_DIR || mkdtempSync(join(tmpdir(), 'radius-session-restore-'))
   mkdirSync(dir, { recursive: true })
   const bundle = join(dir, 'fixture.cjs')
+  await build({ entryPoints: [join(radiusRoot, 'test/profiles/fixtures/space-session-restore-renderer.ts')],
+    outfile: join(dir, 'renderer.cjs'), bundle: true, platform: 'node', format: 'iife', target: 'es2022',
+    external: ['electron'], tsconfig: join(radiusRoot, 'tsconfig.test.json'),
+  })
   await build({ entryPoints: [join(radiusRoot, 'test/profiles/fixtures/space-session-restore-electron.ts')],
     outfile: bundle, bundle: true, platform: 'node', format: 'cjs', target: 'node22',
     external: ['electron'], tsconfig: join(radiusRoot, 'tsconfig.test.json'),
@@ -54,6 +58,9 @@ test('real native sessions survive app Space selection, update restart and ordin
     assert.equal(report.passed, true, JSON.stringify(report))
     assert.equal(report.largeTabs, 99)
     assert.equal(report.largeGroups, 15)
+    assert.equal(report.finalFlush, phase === 'seed' ? 'update' : 'quit')
+    assert.equal(report.backgroundTabs, phase === 'seed' ? 2 : 3)
+    if (phase !== 'ordinary') assert.equal(report.pendingMutationSavedByFlush, true)
     assert.equal(report.events.some(event => event.data?.level === 'error'), false, 'Native persistence must finish without Sentry errors')
   }
 })

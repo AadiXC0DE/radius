@@ -1,4 +1,4 @@
-import { app, BrowserWindow, session } from 'electron'
+import { app, BrowserWindow, ipcMain, session } from 'electron'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,8 +9,10 @@ import { preparedSpaceHasContent } from '../../../src/main/features/profiles/win
 import * as store from '../../../src/main/features/tabs/tab-session-store'
 import * as update from '../../../src/main/features/tabs/update-restart-restore'
 import { reportTabSessionFailure } from '../../../src/main/features/tabs/tab-session-monitor'
-import { upsertProfileWindowSession } from '../../../src/shared/tabs/tab-session'
-import { compareTabSessionSnapshots } from '../../../src/main/features/tabs/tab-session-equivalence'
+import { TAB_SESSION_FLUSH_COMPLETE_CHANNEL, TAB_SESSION_FLUSH_REQUEST_EVENT } from '../../../src/shared/tabs/tab-session'
+import type { BrowserShellTabSessionSnapshot } from '../../../src/shared/tabs/tab-session'
+import { flushBrowserSessionsBeforeQuit } from '../../../src/main/windows/browser-session-quit'
+import { flushSessionsStorage, liveWindowSessions } from '../../../src/main/lib/storage/durable-state-flush'
 import { loadSpaceSessionRouting } from './space-session-routing-harness'
 
 const dir = process.env.RADIUS_SESSION_TEST_DIR!
@@ -72,8 +74,10 @@ app.whenReady().then(async () => {
     readProfile: store.readTabSessionProfile, newSessionId: id => registry.newWindowSessionId(id) })
   const windows: BrowserWindow[] = [], loads = new Map<number, Promise<void>>(), windowProfiles = new Map<number, string>()
   const hosts = new Map<number, BrowserWindow>(), spaceIds = new Map<number, string>(), unpersisted = new Set<number>()
-  const initialSnapshots = new Map<number, unknown>()
+  const renderer = readFileSync(join(dir, 'renderer.cjs'), 'utf8')
   const context: Record<string, unknown> = { ...store, ...update, console, startupDebug() {}, spaceRegistry: registry, reportTabSessionFailure,
+    ipcMain, setTimeout, clearTimeout, TAB_SESSION_FLUSH_COMPLETE_CHANNEL, TAB_SESSION_FLUSH_REQUEST_EVENT,
+    flushBrowserSessionsBeforeQuit, flushSessionsStorage, liveWindowSessions,
     getSpaceSessionRouter: () => router, profileRegistry,
     profileWindowManager: { getWindowProfileId: (id: number) => windowProfiles.get(id), registerWindow: (profile: string, window: BrowserWindow) => windowProfiles.set(window.id, profile) },
     BrowserWindow, resolveProfileId: (id?: string) => id ?? 'default',
@@ -88,7 +92,7 @@ app.whenReady().then(async () => {
       assert.equal(target.setBrowserWindowPresentationHost(host), true)
       hosts.set(target.id, host)
     },
-    createManagedWindow: (options: Record<string, any>) => {
+    createManagedWindow: (options: { profileId: string; browserTabSessionWindow?: BrowserShellTabSessionSnapshot; tabSessionWindowId: string; beforeLoad(window: BrowserWindow): void }) => {
       const profile = profileRegistry.getProfile(options.profileId)!
       const window = new BrowserWindow({ show: false, width: 800, height: 600, profilePersistentTabs: false,
         browserTabSessionWindow: options.browserTabSessionWindow,
@@ -97,27 +101,13 @@ app.whenReady().then(async () => {
       })
       windows.push(window)
       store.assignTabSessionWindowId(window.id, options.tabSessionWindowId)
-      initialSnapshots.set(window.id, options.browserTabSessionWindow)
       options.beforeLoad(window)
-      loads.set(window.id, window.loadURL('data:text/html,<title>Isolated session restore</title>'))
+      loads.set(window.id, window.loadURL('data:text/html,<title>Isolated session restore</title>')
+        .then(() => window.webContents.executeJavaScript(renderer)))
       return window
     },
-    flushTabSessionForWindow: async (window: BrowserWindow) => {
-      await loads.get(window.id)
-      const profileId = windowProfiles.get(window.id)!, sessionId = store.getTabSessionWindowId(window.id)!
-      const snapshot = store.readTabSessionSnapshot(profileId, sessionId) ?? {
-        version: 3, tabs: [{ id: 'blank', url: 'radius://chat/' }], groups: [], activeTabId: 'blank',
-      }
-      const before = store.readTabSessionProfile(profileId)
-      const ok = await window.webContents.executeJavaScript(`require('electron').ipcRenderer.invoke('browser-shell:tabs:session:save', ${JSON.stringify(snapshot)})`)
-      if (!ok) {
-        const expected = upsertProfileWindowSession(before, sessionId, { ...snapshot, window: { bounds: window.getNormalBounds() } }, { active: false })
-        throw new Error(`Native flush failed: ${JSON.stringify(compareTabSessionSnapshots(store.readTabSessionProfile(profileId)!, expected).divergences)}`)
-      }
-      return ok
-    },
   }
-  const api = loadSpaceSessionRouting(context, join(root, 'src/main/index.ts'))
+  const api = loadSpaceSessionRouting(context, join(root, 'src/main/index.ts'), ['flushTabSessionForWindow'])
   const controller = new ProfileSpacesController<BrowserWindow>({ spaceId: window => spaceIds.get(window.id) ?? null,
     hasSpace: id => Boolean(registry.get(id)), create: (id, source) => api.createSpaceRuntime(id, source),
     ready: async window => { await loads.get(window.id) },
@@ -134,6 +124,7 @@ app.whenReady().then(async () => {
   })
   await api.restoreInitialBrowserWindows()
   await Promise.all(windows.filter(window => !hosts.has(window.id)).map(window => controller.prepareCollection(window)))
+  await Promise.all(loads.values())
   assert(windows.every(window => !window.isVisible()), 'All runtime verification must remain hidden')
   const large = windows.find(window => store.getTabSessionWindowId(window.id) === 'legacy-large')!
   assert(large, 'The actual main selector must supply the large session to Electron')
@@ -141,8 +132,9 @@ app.whenReady().then(async () => {
   assert.equal(large.getBrowserTabGroups().length, 15)
   assert.equal(large.getBrowserTabs().filter(tab => tab.pinned).length, 1)
   const nativeLayout = await large.webContents.executeJavaScript('window.webContents.getCurrentWindowSnapshot().layout')
-  assert(nativeLayout.slots.some((slot: any) => slot.root.kind === 'split'), 'The native model retains the saved split')
-  assert.equal(store.readTabSessionProfile('default')!.windows.find(saved => saved.id === 'legacy-large')!.layout!.slots[0].root.kind, 'split')
+  assert(nativeLayout.slots.some((slot: { root: { kind: string } }) => slot.root.kind === 'split'), 'The native model retains the saved split')
+  assert(store.readTabSessionProfile('default')!.windows.find(saved => saved.id === 'legacy-large')!
+    .layout!.slots.some(slot => slot.root.kind === 'split'), 'Persistence retains the split alongside the native pin-band ordering')
   assert.equal(new Set(windows.map(window => store.getTabSessionWindowId(window.id))).size, windows.length)
   report.windowCount = windows.length
   report.largeTabs = large.getBrowserTabs().length
@@ -153,6 +145,22 @@ app.whenReady().then(async () => {
   const nativeIds = large.getBrowserTabs().map(tab => tab.id).sort((a, b) => a - b)
   if (phase === 'seed') writeFileSync(nativeIdsPath, JSON.stringify(nativeIds))
   else assert.deepEqual(nativeIds, JSON.parse(readFileSync(nativeIdsPath, 'utf8')), 'Native tab identities survive restart')
+  const updateUrl = 'data:text/html,<title>Pending before update</title>'
+  const quitUrl = 'data:text/html,<title>Pending before ordinary quit</title>'
+  const addPendingTab = async (window: BrowserWindow, url: string, quit: () => Promise<void>) => {
+    const before = await window.webContents.executeJavaScript(`window.sessionRestoreTest.addPendingTab(${JSON.stringify(url)}, ${JSON.stringify(profiles[1].partition)})`)
+    assert.equal(before.lastDelay, 350, 'Use the production save debounce')
+    const sessionId = store.getTabSessionWindowId(window.id)!
+    assert(!store.readTabSessionSnapshot('work', sessionId)?.tabs.some(tab => tab.url === url), 'Mutation must still be unsaved before shutdown')
+    await quit()
+    const after = await window.webContents.executeJavaScript('window.sessionRestoreTest.stats()')
+    assert.equal(after.timerRuns, before.timerRuns, 'Shutdown must save before the debounce timer fires')
+    assert.equal(after.flushes, before.flushes + 1, 'The production main flush must reach this renderer')
+    assert(after.saves > before.saves, 'The renderer must acknowledge a completed save')
+    assert(store.readTabSessionSnapshot('work', sessionId)!.tabs.some(tab => tab.url === url), 'Final flush persists the live mutation')
+    report.pendingMutationSavedByFlush = true
+  }
+  let background: BrowserWindow
   if (phase === 'seed') {
     const source = hosts.get(large.id)!
     assert.equal(source, windows.filter(window => !hosts.has(window.id)).at(-1), 'Foreground legacy source gets the last-active session')
@@ -162,26 +170,36 @@ app.whenReady().then(async () => {
       groups: [], activeTabId: 'blank', layout: { slots: [{ id: 'slot', root: { id: 'leaf', kind: 'leaf', tabId: 'blank' } }], activeSlotId: 'slot', focusedCellId: 'leaf' } }
     assert.equal(await prepared.webContents.executeJavaScript(`require('electron').ipcRenderer.invoke('browser-shell:tabs:session:save', ${JSON.stringify(blank)})`), true)
     assert.equal(store.readTabSessionSnapshot('work', store.getTabSessionWindowId(prepared.id)), null)
-    const browserTabId = await prepared.webContents.executeJavaScript(`(() => { window.webContents.createTab({url:'data:text/html,<title>Background work</title>',partition:${JSON.stringify(profiles[1].partition)},active:true}); return window.webContents.getCurrentWindowSnapshot().ids[0]; })()`)
-    const changed = { ...blank, tabs: [{ id: 'background', browserTabId, url: 'data:text/html,<title>Background work</title>', restoreDisposition: 'immediate' }], activeTabId: 'background', layout: undefined }
-    assert.equal(await prepared.webContents.executeJavaScript(`require('electron').ipcRenderer.invoke('browser-shell:tabs:session:save', ${JSON.stringify(changed)})`), true)
-    assert.equal(store.readTabSessionSnapshot('work', store.getTabSessionWindowId(prepared.id))!.tabs.length, 1)
     writeFileSync(join(dir, 'background-session.json'), JSON.stringify(store.getTabSessionWindowId(prepared.id)))
-    await api.prepareUpdateRestartBrowserRestore('after-update')
+    background = prepared
+    assert(unpersisted.has(prepared.id), 'Final flush must promote background work in a prepared Space')
+    await addPendingTab(prepared, updateUrl, () => api.prepareUpdateRestartBrowserRestore('after-update'))
+    assert(!unpersisted.has(prepared.id))
     const intent = JSON.parse(readFileSync(join(dir, 'owned-profile/browser-shell/update-restart-restore.json'), 'utf8'))
     assert.equal(intent.windows.length, 5, 'Only logical surfaces become visible update roots')
-    assert(intent.windows.some((entry: any) => entry.tabSessionWindowId === 'legacy-large'))
+    assert(intent.windows.some((entry: { tabSessionWindowId: string }) => entry.tabSessionWindowId === 'legacy-large'))
     report.updateRoots = intent.windows.length
     report.backgroundPromotion = true
   } else {
     assert(!existsSync(join(dir, 'owned-profile/browser-shell/update-restart-restore.json')), 'The update intent is consumed once')
     const backgroundId = JSON.parse(readFileSync(join(dir, 'background-session.json'), 'utf8'))
-    const background = windows.find(window => store.getTabSessionWindowId(window.id) === backgroundId)!
+    background = windows.find(window => store.getTabSessionWindowId(window.id) === backgroundId)!
     assert(background)
-    assert.equal(background.getBrowserTabs().length, 1)
+    assert.equal(background.getBrowserTabs().length, phase === 'update' ? 2 : 3)
+    const urls = await background.webContents.executeJavaScript('window.webContents.getCurrentWindowSnapshot().states.map(tab => tab.url)')
+    assert(urls.includes(updateUrl), 'Unsaved update-time mutation survives a separate Electron process')
+    if (phase === 'ordinary') assert(urls.includes(quitUrl), 'Unsaved quit-time mutation survives a separate Electron process')
     const owner = hosts.get(background.id) ?? background
     assert.equal(controller.activeWindowFor(owner), large, 'Background work stays attached to its original logical surface')
     report.backgroundRestored = true
+    if (phase === 'update') await addPendingTab(background, quitUrl, () => api.prepareAppQuit())
+    else await api.prepareAppQuit()
+  }
+  report.finalFlush = phase === 'seed' ? 'update' : 'quit'
+  report.backgroundTabs = store.readTabSessionSnapshot('work', store.getTabSessionWindowId(background.id))!.tabs.length
+  for (const window of windows) {
+    const stats = await window.webContents.executeJavaScript('window.sessionRestoreTest.stats()')
+    assert.equal(stats.lastFlushOk, true, `Final renderer flush failed for ${store.getTabSessionWindowId(window.id)}`)
   }
   for (const profile of profiles) await session.fromPartition(profile.partition).cookies.flushStore()
 }).then(() => finish(), finish)
