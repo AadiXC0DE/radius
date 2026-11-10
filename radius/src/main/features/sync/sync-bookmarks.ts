@@ -22,22 +22,20 @@ function portable(node: SyncBookmark): boolean { return !node.url || portableSyn
 
 export function createBookmarkSyncAdapter(session: SyncBookmarkSession): SyncAdapter {
   let observed: SyncBookmark[] = []
-  let previousIds = new Set<string>()
   return {
     async capture() {
       observed = await session.syncBookmarks()
       const result: SyncValues = {}
-      const ids = new Set<string>()
       for (const node of observed) {
+        // Exclusion is reversible; only removal from the native model is a
+        // permanent deletion. Never include an excluded title or URL.
+        result[`${node.id}/excluded`] = !portable(node)
         if (!portable(node)) continue
-        ids.add(node.id)
         result[`${node.id}/title`] = node.title
         result[`${node.id}/url`] = node.url
         result[`${node.id}/parent`] = node.parent
         result[`${node.id}/index`] = node.index
       }
-      for (const id of previousIds) if (!ids.has(id)) result[`${id}/deleted`] = true
-      previousIds = ids
       return result
     },
     async apply(values) {
@@ -48,7 +46,7 @@ export function createBookmarkSyncAdapter(session: SyncBookmarkSession): SyncAda
         // excluded URL. Its remote tombstone must not remove that local copy.
         const local = nodes.get(id)
         if (local && !portable(local)) continue
-        if (values[`${id}/deleted`] === true) { nodes.delete(id); continue }
+        if (values[`${id}/deleted`] === true || values[`${id}/excluded`] === true) { nodes.delete(id); continue }
         const title = values[`${id}/title`], url = values[`${id}/url`], parent = values[`${id}/parent`], index = values[`${id}/index`]
         if (typeof title !== 'string' || title.length > 8192 || typeof url !== 'string' || (url && !portableSyncUrl(url))
           || typeof parent !== 'string' || (!roots.has(parent) && !uuid.test(parent)) || typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) continue
@@ -69,7 +67,6 @@ export function createBookmarkSyncAdapter(session: SyncBookmarkSession): SyncAda
       const desired = [...nodes.values()]
       const canonical = (items: SyncBookmark[]) => JSON.stringify([...items].sort((a, b) => a.id.localeCompare(b.id)))
       if (canonical(desired) !== canonical(observed)) observed = await session.syncBookmarks({ expected: observed, nodes: desired })
-      previousIds = new Set(observed.filter(portable).map(node => node.id))
     },
   }
 }

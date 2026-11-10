@@ -116,6 +116,17 @@ test('revoked devices cannot read, write, or reenroll with the revoked identity'
   await assert.rejects(harness.send({ version: 1, action: 'join', deviceId: actorB, deviceSecret: b.deviceSecret, keyId: syncKeyId(harness.secret) }), /device_revoked/)
 })
 
+test('actually removing a local-only bookmark still produces a permanent tombstone', () => {
+  const id = '12345678-1234-4234-8234-123456789aaa'
+  const localOnly = { [`${id}/excluded`]: true }
+  const map = editSyncMap(emptySyncMap(), {}, localOnly, actorA)
+  assert.equal(readSyncMap(map)[`${id}/deleted`], undefined)
+  const deleted = editSyncMap(map, localOnly, {}, actorA)
+  assert.equal(readSyncMap(deleted)[`${id}/deleted`], true)
+  const restored = editSyncMap(map, localOnly, { [`${id}/title`]: 'Offline restore', [`${id}/excluded`]: false }, actorB)
+  assert.equal(readSyncMap(mergeSyncMaps(deleted, restored))[`${id}/deleted`], true)
+})
+
 test('bookmark adapter retains unsupported local URLs and repairs concurrent folder cycles', async () => {
   const a = '12345678-1234-4234-8234-123456789aaa', b = '12345678-1234-4234-8234-123456789bbb'
   const file = '12345678-1234-4234-8234-123456789fff'
@@ -124,7 +135,7 @@ test('bookmark adapter retains unsupported local URLs and repairs concurrent fol
     if (options) { assert.deepEqual(options.expected, nodes); nodes = options.nodes }
     return structuredClone(nodes)
   } })
-  assert.deepEqual(await adapter.capture(), {})
+  assert.deepEqual(await adapter.capture(), { [`${file}/excluded`]: true })
   await adapter.apply({ [`${a}/title`]: 'A', [`${a}/url`]: '', [`${a}/parent`]: b, [`${a}/index`]: 0,
     [`${b}/title`]: 'B', [`${b}/url`]: '', [`${b}/parent`]: a, [`${b}/index`]: 0 })
   assert.equal(nodes.find(node => node.id === file)?.url, 'file:///private/report')
@@ -142,12 +153,49 @@ test('remote deletions and edits preserve a bookmark changed to a local-only URL
   nodes[0] = { ...nodes[0], title: 'Private file', url: 'file:///private/report' }
   const localOnly = structuredClone(nodes)
   const after = await adapter.capture()
-  assert.equal(after[`${id}/deleted`], true)
+  assert.equal(after[`${id}/excluded`], true)
+  assert.equal(after[`${id}/deleted`], undefined)
   assert(!JSON.stringify(after).includes('file:///'))
   await adapter.apply({ ...before, [`${id}/deleted`]: true })
   assert.deepEqual(nodes, localOnly)
   await adapter.apply({ ...before, [`${id}/title`]: 'Remote edit' })
   assert.deepEqual(nodes, localOnly)
+})
+
+test('HTTPS to local-only to HTTPS round trip survives adapter recreation and sync', async () => {
+  const harness = setup(), a = await harness.client(actorA, {}), b = await harness.client(actorB, {})
+  const id = '12345678-1234-4234-8234-123456789aaa'
+  const shared: SyncBookmark = { id, parent: 'bar', index: 0, title: 'Shared', url: 'https://example.com/' }
+  let nodesA = [shared], nodesB: SyncBookmark[] = []
+  const nativeA = { syncBookmarks: async (options?: { expected: SyncBookmark[]; nodes: SyncBookmark[] }) => {
+    if (options) { assert.deepEqual(options.expected, nodesA); nodesA = structuredClone(options.nodes) }
+    return structuredClone(nodesA)
+  } }
+  const nativeB = { syncBookmarks: async (options?: { expected: SyncBookmark[]; nodes: SyncBookmark[] }) => {
+    if (options) { assert.deepEqual(options.expected, nodesB); nodesB = structuredClone(options.nodes) }
+    return structuredClone(nodesB)
+  } }
+  a.options.adapters = () => new Map([[profile, createBookmarkSyncAdapter(nativeA)]])
+  b.options.adapters = () => new Map([[profile, createBookmarkSyncAdapter(nativeB)]])
+  const sync = async () => { for (let i = 0; i < 3; i++) { await a.run(); await b.run() } }
+  await sync()
+  assert.deepEqual(nodesB, [shared])
+  nodesA = [{ ...shared, title: 'Private file', url: 'file:///private/report' }]
+  await sync()
+  assert.equal(nodesA[0].url, 'file:///private/report')
+  assert.deepEqual(nodesB, [])
+  assert(!JSON.stringify(a.state.documents[profile].map).includes('file:///'))
+  Object.assign(a.state, JSON.parse(JSON.stringify(a.state)))
+  nodesA = [shared]
+  await sync()
+  assert.deepEqual(nodesA, [shared])
+  assert.deepEqual(nodesB, [shared])
+  nodesA = []
+  nodesB[0].title = 'Offline rename'
+  await sync()
+  assert.deepEqual(nodesA, [])
+  assert.deepEqual(nodesB, [])
+  assert.equal(readSyncMap(a.state.documents[profile].map)[`${id}/deleted`], true)
 })
 
 test('disabled upload adapters retain queued changes without sending them', async () => {

@@ -14,8 +14,9 @@ export function editSyncMap(map: SyncMap, before: SyncValues, after: SyncValues,
     if (equalSyncValue(before[key], after[key])) continue
     if (key.endsWith('/deleted') && result.cells[key]?.value === true) continue
     result.cells[key] = { counter: ++result.clock, actor, value: after[key] ?? null }
-    if (/^[0-9a-f-]{36}\/title$/.test(key) && !Object.hasOwn(after, key)) {
-      result.cells[key.replace('/title', '/deleted')] = { counter: ++result.clock, actor, value: true }
+    const bookmark = key.match(/^([0-9a-f-]{36})\/(?:title|excluded)$/)?.[1]
+    if (bookmark && !Object.hasOwn(after, `${bookmark}/title`) && after[`${bookmark}/excluded`] !== true) {
+      result.cells[`${bookmark}/deleted`] = { counter: ++result.clock, actor, value: true }
     }
   }
   return result

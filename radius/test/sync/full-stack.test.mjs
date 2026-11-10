@@ -161,6 +161,19 @@ test('two Electron services enroll, converge and recover through signed HTTP + d
     assert.equal((await b.call('status')).state.engine.deviceId, deviceB)
     console.log('SYNC_STACK: enrolled, native data converged, wrong recovery rejected')
 
+    // Excluding a URL is reversible even after the originating process restarts.
+    await a.call('bookmarks', { profileId: pa.id, nodes: nodes.map(n => n.id === id ? { ...n, title: 'Local-only fixture', url: 'file:///private/sync-round-trip' } : n) })
+    await sync(a, b, a, b)
+    assert.equal((await a.call('bookmarks', { profileId: pa.id })).find(n => n.id === id).url, 'file:///private/sync-round-trip')
+    assert(!(await b.call('bookmarks', { profileId: pb.id })).some(n => n.id === id))
+    assert(!JSON.stringify((await a.call('status')).documents).includes('file:///private'))
+    await a.stop(); a = await peer('a')
+    await a.call('bookmarks', { profileId: pa.id, nodes })
+    await sync(a, b, a, b)
+    assert.deepEqual(canonical(await a.call('bookmarks', { profileId: pa.id })), canonical(nodes))
+    assert.deepEqual(canonical(await b.call('bookmarks', { profileId: pb.id })), canonical(nodes))
+    console.log('SYNC_STACK: local-only bookmark round trip survived process restart')
+
     // Independent offline changes, native deletion against an offline rename.
     await server.call('offline', { value: true })
     await a.call('preferences', { profileId: pa.id, values: { name: 'Offline name' } })

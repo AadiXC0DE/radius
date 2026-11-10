@@ -11,7 +11,7 @@ import { getRadiusConfig } from '@main/features/settings/radius-config'
 import { createProfile, prepareProfileBuiltIns } from '@main/features/profiles/import/create-or-import-profile'
 import { readTabSessionWindows } from '@main/features/tabs/tab-session-store'
 import { isProfileColorId } from '@shared/profiles/palette'
-import { getSearchProviderById } from '@shared/navigation/intent'
+import { getSearchProviderById, type SearchProvider } from '@shared/navigation/intent'
 import type { SyncRequest, SyncResponse } from '../../../../../packages/contracts/src/browser-sync'
 import { SyncEngine, type SyncAdapter, type SyncEngineState } from './sync-engine'
 import { createBookmarkSyncAdapter, portableSyncUrl, requireSyncBookmarkSession } from './sync-bookmarks'
@@ -83,6 +83,8 @@ export class BrowserSyncService {
   private busy = false
   private tail: Promise<unknown> = Promise.resolve()
   private timer?: ReturnType<typeof setTimeout>
+  private running = false
+  private discoveryFailures = 0
   private failures = 0
   private listeners = new Set<() => void>()
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
@@ -95,41 +97,61 @@ export class BrowserSyncService {
   }
   private save(state = this.state) { if (state) writeJsonAtomic(statePath(state.account), state, { space: 0 }) }
   private async identify(): Promise<string | undefined> {
-    const auth = await getWorkOSAuthSession()
+    const auth = await getWorkOSAuthSession({ rejectIfUnavailable: true })
     return auth.authenticated && auth.user ? `workos:${auth.user.id}` : undefined
   }
   /** Invalidate in-flight work synchronously, before awaiting the auth refresh. */
   accountChanged(): void {
-    ++this.generation
+    const generation = ++this.generation
     if (this.timer) clearTimeout(this.timer)
     this.account = undefined; this.state = undefined; this.keys = undefined
     void this.serialize(async () => {
-      this.account = await this.identify()
+      if (!this.running || this.generation !== generation) return
+      const account = await this.identify()
+      if (!this.running || this.generation !== generation) return
+      this.account = account
       this.state = undefined
       this.keys = undefined
       this.error = undefined
       if (this.account) {
         try {
           const state = JSON.parse(await fs.readFile(statePath(this.account), 'utf8')) as SyncLocalState
+          if (!this.running || this.generation !== generation) return
           if (state.version !== 1 || state.account !== this.account || state.engine.account !== this.account) throw new Error('Invalid local sync state')
           this.state = state
           if (state.enabled) {
-            this.keys = await keyStore(this.account).load() ?? undefined
+            const keys = await keyStore(this.account).load() ?? undefined
+            if (!this.running || this.generation !== generation) return
+            this.keys = keys
             if (!this.keys) throw new Error('Sync recovery key is unavailable; reconnect using your recovery file')
           }
         } catch (error) {
+          if (!this.running || this.generation !== generation) return
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.error = error instanceof Error ? error.message : 'Unable to load sync state'
+          if (this.state?.enabled && !this.keys) { this.notify(); this.retryDiscovery(generation); return }
         }
       }
+      this.discoveryFailures = 0
       this.notify()
       this.schedule(1_000)
-    }).catch(() => { this.error = 'Unable to read the Radius account. Sync is paused.'; this.notify() })
+    }).catch(() => {
+      if (!this.running || this.generation !== generation) return
+      this.error = 'Unable to read the Radius account. Sync is paused; retrying automatically.'
+      this.notify(); this.retryDiscovery(generation)
+    })
   }
-  start(): void { this.accountChanged() }
-  stop(): void { ++this.generation; if (this.timer) clearTimeout(this.timer) }
+  private retryDiscovery(generation: number) {
+    if (!this.running || this.generation !== generation) return
+    if (this.timer) clearTimeout(this.timer)
+    const delay = Math.min(1_000 * 2 ** Math.min(this.discoveryFailures++, 6), 60_000)
+    this.timer = setTimeout(() => { if (this.running && this.generation === generation) this.accountChanged() }, delay)
+    this.timer.unref()
+  }
+  start(): void { this.running = true; this.accountChanged() }
+  stop(): void { this.running = false; ++this.generation; if (this.timer) clearTimeout(this.timer) }
   private schedule(delay = 30_000) {
     if (this.timer) clearTimeout(this.timer)
-    if (!this.state?.enabled || !this.keys) return
+    if (!this.running || !this.state?.enabled || !this.keys) return
     this.timer = setTimeout(() => { void this.syncNow() }, delay)
     this.timer.unref()
   }
@@ -281,19 +303,33 @@ export class BrowserSyncService {
     })
   }
   private preferenceAdapter(localId: string): SyncAdapter {
+    const remoteId = this.state?.profiles[localId]
+    const applied = remoteId ? this.state?.engine.documents[`profile:${remoteId}`]?.applied.search_provider : undefined
+    let sharedSearchProvider = typeof applied === 'string' ? getSearchProviderById(applied)?.id ?? null : null
+    const excludedSearchProvider = (provider: Partial<SearchProvider> | null | undefined) => {
+      const builtIn = getSearchProviderById(provider?.id)
+      return Boolean(provider && (!builtIn || (provider.searchUrlTemplate && provider.searchUrlTemplate !== builtIn.searchUrlTemplate)))
+    }
     return {
       capture: async () => {
         const profile = getProfileRegistry().getProfile(localId)
         if (!profile || profile.offTheRecord) throw new Error('Profile is unavailable')
-        return { name: profile.name, color: profile.color ?? null, search_provider: getSearchProviderById(profile.searchProvider?.id)?.id ?? null }
+        return { name: profile.name, color: profile.color ?? null,
+          search_provider: excludedSearchProvider(profile.searchProvider) ? sharedSearchProvider : getSearchProviderById(profile.searchProvider?.id)?.id ?? null }
       },
       apply: async values => {
+        const profile = getProfileRegistry().getProfile(localId)
+        if (!profile || profile.offTheRecord) throw new Error('Profile is unavailable')
         const changes: Array<{ path: string[]; value: unknown }> = []
         if (typeof values.name === 'string' && values.name.trim() && values.name.length <= 200) changes.push({ path: ['profiles', localId, 'name'], value: values.name })
         if (typeof values.color === 'string' && isProfileColorId(values.color)) changes.push({ path: ['profiles', localId, 'color'], value: values.color })
         else if (values.color === undefined) changes.push({ path: ['profiles', localId, 'color'], value: undefined })
         // Only a supported preference key, never whole TOML or machine paths.
-        if (typeof values.search_provider === 'string') {
+        if (excludedSearchProvider(profile.searchProvider)) {
+          // Preserve the local-only setting and track the shared baseline so
+          // neither clearing it nor echoing an old built-in becomes an edit.
+          sharedSearchProvider = typeof values.search_provider === 'string' ? getSearchProviderById(values.search_provider)?.id ?? null : null
+        } else if (typeof values.search_provider === 'string') {
           const provider = getSearchProviderById(values.search_provider)
           if (provider) changes.push({ path: ['profiles', localId, 'search_provider'], value: provider })
         }
