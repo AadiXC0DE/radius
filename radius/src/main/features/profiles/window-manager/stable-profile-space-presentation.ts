@@ -12,6 +12,8 @@ export interface StableSpaceLifecycle<W> {
   cancelSwitches(window: W): void
   ready(window: W): Promise<void>
   requestClose(window: W): Promise<boolean>
+  hide(window: W): void
+  show(window: W): void
   selected(window: W, persist: boolean): void
   rehost(window: W): void
   reportError(error: unknown): void
@@ -101,11 +103,21 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
     }
     surface.active = target
     // Both engine and chrome committed. Failed/rolled-back switches above must
-    // not cancel source-owned prompts. Also covers temporary close-vote selection.
+    // not cancel source-owned prompts.
     this.notifyDeactivated(source)
     // Focus is post-commit. Failure must not roll back only half of the UI.
     try { this.chrome.focus(target) }
     catch (error) { console.warn('[spaces] Unable to focus the committed Space', error) }
+  }
+
+  /** Reveal the existing Space for confirmation without selecting the owner. */
+  presentClosePrompt(window: W): ((accepted: boolean) => void) | null {
+    const surface = this.surfaces.get(window.id)
+    if (!surface?.closing || !this.allowedCloses.has(window.id) || !this.lifecycle) return null
+    this.lifecycle.show(surface.host)
+    return accepted => {
+      if (accepted && surface.closing && !surface.host.isDestroyed()) this.lifecycle?.hide(surface.host)
+    }
   }
 
   /** Close ordinary runtimes first, host last. Never bypass native unload
@@ -117,7 +129,9 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
     const lifecycle = this.lifecycle
     const pending = Promise.resolve().then(async () => {
       lifecycle.cancelSwitches(surface.host)
-      const order = [...surface.members].filter(member => member !== surface.host)
+      lifecycle.hide(surface.host)
+      const order = [...surface.members].filter(member => member !== surface.host && member !== surface.active)
+      if (surface.active !== surface.host) order.push(surface.active)
       order.push(surface.host)
       for (const member of order) {
         if (member.isDestroyed()) continue
@@ -125,8 +139,6 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
         await lifecycle.ready(member)
         if (member.isDestroyed()) continue
         if (surface.host.isDestroyed()) return false
-        if (surface.active !== member) this.commitPresentation(surface.active, member)
-        lifecycle.selected(member, false)
         this.allowedCloses.add(member.id)
         try {
           if (!await lifecycle.requestClose(member)) return false
@@ -135,10 +147,11 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
       return true
     }).finally(() => {
       if (surface.closing === pending) surface.closing = null
-      // Unload prompts temporarily select each runtime. Only a surviving
-      // selection (cancelled/failed close) should replace the restore choice.
+      // Successful teardown never changes the restore choice. A veto or
+      // failure must leave the surviving window visible and usable.
       if (!surface.host.isDestroyed() && !surface.active.isDestroyed()) {
         lifecycle.selected(surface.active, true)
+        lifecycle.show(surface.host)
       }
     })
     surface.closing = pending

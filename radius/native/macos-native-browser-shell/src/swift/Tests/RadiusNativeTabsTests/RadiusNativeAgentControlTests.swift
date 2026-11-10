@@ -61,7 +61,7 @@ final class RadiusNativeAgentControlTests: XCTestCase {
       XCTAssertNotEqual(overlay.frame, initial)
       XCTAssertTrue(controller.setSpacePresented(true))
       controller.update(state: state(), animated: false)
-      XCTAssertEqual(overlay.superview?.identifier?.rawValue, "radius.space.overlays.agent-control")
+      XCTAssertEqual(overlay.superview?.accessibilityIdentifier(), "radius.native-shell.root")
       XCTAssertTrue(controller.setSpacePresented(false))
       XCTAssertTrue(overlay.isHiddenOrHasHiddenAncestor)
       XCTAssertTrue(controller.setSpacePresented(true))

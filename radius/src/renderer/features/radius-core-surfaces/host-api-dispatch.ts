@@ -42,6 +42,7 @@ const fsMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('fs'))
 const agentMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('agent'))
 const projectGitMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('projectGit'))
 const projectSettingsMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('projectSettings'))
+const worktreeSetupMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('worktreeSetup'))
 const debugLogMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('debugLog'))
 const terminalMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('terminal'))
 const settingsMethodPaths = new Set([
@@ -886,6 +887,10 @@ export async function invokeRadiusCoreBrowserShellPath(
     if (typeof handler !== 'function') throw new Error(`projectSettings method unavailable: ${method}`)
     return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
   }
+  if (worktreeSetupMethodPaths.has(path)) {
+    if (path === 'worktrees.getSetup') return await browserShell.worktrees.getSetup(firstArg(args))
+    if (path === 'worktrees.runSetup') return await browserShell.worktrees.runSetup(firstArg(args))
+  }
   if (terminalMethodPaths.has(path)) {
     const method = path.slice('terminal.'.length) as keyof typeof browserShell.terminal
     const handler = browserShell.terminal[method]
@@ -941,6 +946,17 @@ export async function invokeRadiusCoreBrowserShellPath(
     if (path === 'settings.getKeybindings') return await browserShell.getKeybindingsSnapshot()
     if (path === 'settings.getPreferences') return await browserShell.getSettingsPreferences()
     if (path === 'settings.updatePreferences') {
+      if (scope?.surfaceName === 'chat') {
+        // Chat's beta-header repair button may disable this one feature.
+        // Never forward arbitrary settings patches from a chat surface.
+        const patch = toRecord(args[0])
+        if (args.length !== 1 || Object.keys(patch).length !== 1
+          || patch.claudeCodeDisableExperimentalBetas !== true) {
+          throw new Error('Chat may only disable Claude Code experimental beta headers.')
+        }
+        await browserShell.updateSettingsPreferences({ claudeCodeDisableExperimentalBetas: true })
+        return { claudeCodeDisableExperimentalBetas: true }
+      }
       return await browserShell.updateSettingsPreferences(firstArg(args))
     }
   }

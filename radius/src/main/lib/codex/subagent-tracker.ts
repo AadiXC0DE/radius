@@ -20,12 +20,9 @@ const { RadiusAgentEventReducer, subagentDisplayName } = unwrapModuleNamespace(c
 const { createCanonicalRadiusAgentEvent } = unwrapModuleNamespace(canonicalEventsModule)
 
 async function boundedRequest<T>(client: Pick<CodexAppServerClient, 'request'>, method: string, params: unknown): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([client.request<T>(method, params), new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Subagent history is temporarily unavailable.')), 3000)
-    })])
-  } finally { clearTimeout(timer) }
+  // Expire the pending RPC itself when falling back to history polling. A child
+  // subscription shares the parent's transport and must never close it.
+  return client.request<T>(method, params, { timeoutMs: 3000, closeOnTimeout: false })
 }
 
 export async function readSubagentTurns(client: Pick<CodexAppServerClient, 'request'>, threadId: string, parentId: string): Promise<NativeTurn[]> {

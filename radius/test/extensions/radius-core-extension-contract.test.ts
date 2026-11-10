@@ -695,7 +695,7 @@ test('Radius Core API paths are scoped to their first-party surface', () => {
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'credentials.choose', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'credentials.fill', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'projectGit.status', 'request'), false)
-  assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'debugLog.record', 'request'), false)
+  assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'debugLog.record', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'terminal.start', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'skills.load', 'request'), true)
   assert.equal(isRadiusCoreHostApiPathAllowedForSurface('chat', 'skills.get', 'request'), true)
@@ -1122,17 +1122,6 @@ test('Radius Core surface host API bridge recognizes restored Diffs display alia
           },
         },
       },
-      {
-        channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
-        payload: {
-          requestId: 'request-1',
-          success: true,
-          result: {
-            ok: true,
-            request: { projectPath: '/repo/app' },
-          },
-        },
-      },
     ])
 
     cleanup()
@@ -1190,17 +1179,6 @@ test('Radius Core surface host API bridge answers in-flight restore requests aft
           },
         },
       },
-      {
-        channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
-        payload: {
-          requestId: 'request-restore-race',
-          success: true,
-          result: {
-            ok: true,
-            request: { projectPath: '/repo/app' },
-          },
-        },
-      },
     ])
 
     cleanup()
@@ -1235,17 +1213,6 @@ test('Radius Core surface host API bridge handles raw IPC requests for the activ
     await waitForMicrotasks()
 
     assert.deepEqual(posted.filter((message) => message.channel === RADIUS_CORE_API_RESPONSE_CHANNEL), [
-      {
-        channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
-        payload: {
-          requestId: 'request-1',
-          success: true,
-          result: {
-            ok: true,
-            request: { projectPath: '/repo/app' },
-          },
-        },
-      },
       {
         channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
         payload: {
@@ -1304,17 +1271,6 @@ test('Radius Core surface host API bridge authorizes restore requests from host-
           },
         },
       },
-      {
-        channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
-        payload: {
-          requestId: 'request-host-owned-metadata-restore',
-          success: true,
-          result: {
-            ok: true,
-            request: { projectPath: '/repo/app' },
-          },
-        },
-      },
     ])
 
     cleanup()
@@ -1362,20 +1318,47 @@ test('Radius Core surface host API bridge authorizes raw restore requests from p
           },
         },
       },
-      {
-        channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
-        payload: {
-          requestId: 'request-page-info-restore',
-          success: true,
-          result: {
-            ok: true,
-            request: { projectPath: '/repo/app' },
-          },
-        },
-      },
     ])
 
     cleanup()
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('surface debug logs reach the host only from chat, newtab, and diffs', async () => {
+  const entries: unknown[] = []
+  const restoreWindow = installFakeBrowserShell({
+    browserShell: {
+      debugLog: async (payload: unknown) => { entries.push(payload); return true },
+    },
+  })
+  try {
+    for (const { name } of RADIUS_CORE_SURFACES) {
+      const { wc, posted, dispatchRaw } = createFakeRadiusCoreWebContents(buildRadiusCoreExtensionSurfaceUrl(name))
+      const cleanup = installRadiusCoreSurfaceHostApiBridge(radiusCoreBridgeWebContents(wc))
+      try {
+        const payload = { runId: 'project-git-branch-sync', hypothesisId: 'branch-sync',
+          location: name, message: 'workflow:status-received', data: { branch: 'example' } }
+        const previousCount = entries.length
+        dispatchRaw(RADIUS_CORE_API_REQUEST_CHANNEL, {
+          requestId: name, path: 'debugLog.record', args: [payload],
+        })
+        await waitForMicrotasks()
+        const replies = posted.filter(message => message.channel === RADIUS_CORE_API_RESPONSE_CHANNEL)
+        const allowed = ['chat', 'newtab', 'diffs'].includes(name)
+        assert.equal(replies.length, 1)
+        if (allowed) {
+          assert.deepEqual(replies[0].payload, { requestId: name, success: true, result: true })
+          assert.deepEqual(entries.slice(previousCount), [payload])
+        } else {
+          assert.equal((replies[0].payload as { errorCode: string }).errorCode, 'MISSING_CAPABILITY')
+          assert.equal(entries.length, previousCount)
+        }
+      } finally {
+        cleanup()
+      }
+    }
   } finally {
     restoreWindow()
   }
@@ -1407,16 +1390,6 @@ test('Radius Core surface host API bridge rejects privileged paths from chat', a
     await waitForMicrotasks()
 
     assert.deepEqual(posted.filter((message) => message.channel === RADIUS_CORE_API_RESPONSE_CHANNEL), [
-      {
-        channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
-        payload: {
-          requestId: 'request-1',
-          success: false,
-          error: 'Corona API path is not allowed for this surface: projectGit.status',
-          errorCode: 'MISSING_CAPABILITY',
-          errorDetails: { path: 'projectGit.status', surfaceName: 'chat' },
-        },
-      },
       {
         channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
         payload: {
@@ -1533,28 +1506,6 @@ test('Radius Core surface host API bridge forwards skill requests from chat', as
       {
         channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
         payload: {
-          requestId: 'request-1',
-          success: true,
-          result: {
-            success: true,
-            skills: [{ id: 'github', name: 'GitHub' }],
-          },
-        },
-      },
-      {
-        channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
-        payload: {
-          requestId: 'request-2',
-          success: true,
-          result: {
-            success: true,
-            content: '# github',
-          },
-        },
-      },
-      {
-        channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
-        payload: {
           requestId: 'request-2',
           success: true,
           result: {
@@ -1595,17 +1546,6 @@ test('Radius Core chat APIs use the host-bound conversation when the page URL is
     await waitForMicrotasks()
 
     assert.deepEqual(posted.filter((message) => message.channel === RADIUS_CORE_API_RESPONSE_CHANNEL), [
-      {
-        channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
-        payload: {
-          requestId: 'request-1',
-          success: true,
-          result: {
-            ok: true,
-            request: { conversationId: 'chat:restored' },
-          },
-        },
-      },
       {
         channel: RADIUS_CORE_API_RESPONSE_CHANNEL,
         payload: {
@@ -1680,13 +1620,6 @@ test('Radius Core surface host API bridge unsubscribes terminal events from raw 
           payload: { data: 'hello' },
         },
       },
-      {
-        channel: RADIUS_CORE_API_EVENT_CHANNEL,
-        payload: {
-          subscriptionId: 'subscription-1',
-          payload: { data: 'hello' },
-        },
-      },
     ])
 
     cleanup()
@@ -1751,20 +1684,6 @@ test('Radius Core surface host API bridge keeps page-authorized terminal subscri
         payload: {
           subscriptionId: 'subscription-1',
           payload: { data: 'hello' },
-        },
-      },
-      {
-        channel: RADIUS_CORE_API_EVENT_CHANNEL,
-        payload: {
-          subscriptionId: 'subscription-1',
-          payload: { data: 'hello' },
-        },
-      },
-      {
-        channel: RADIUS_CORE_API_EVENT_CHANNEL,
-        payload: {
-          subscriptionId: 'subscription-1',
-          payload: { data: 'still-live' },
         },
       },
       {

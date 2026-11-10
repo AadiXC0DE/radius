@@ -7,6 +7,7 @@ enum RadiusNativeChromeLayer {
   static let bookmarks: CGFloat = 20
   static let urlSurface: CGFloat = 30
   static let controls: CGFloat = 40
+  static let pageProtection: CGFloat = 42
   static let floatingSidebarBackdrop: CGFloat = 43
   static let floatingSidebar: CGFloat = 44
   static let floatingSidebarControls: CGFloat = 45

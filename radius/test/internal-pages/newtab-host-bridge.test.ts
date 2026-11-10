@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createChatDeliveryReporter, setChatDeliveryReporter } from '../../src/shared/observability/chat-delivery-diagnostics'
 
 import {
   dispatchDomEventInWebContents,
@@ -15,6 +16,53 @@ interface FakeWebContents {
   legacyCalls: Array<{ channel: string; payload: unknown }>
   wc: NewtabHostWebContents
 }
+
+test('missing ready-manifest channels report immediately without payloads or fallback delivery', () => {
+  const fake = makeFakeWebContents()
+  fake.wc.internalPages!.getInfo = () => ({ allowedEmbedderChannels: ['chat:snapshot'] })
+  const issues: unknown[] = []
+  const restore = setChatDeliveryReporter(createChatDeliveryReporter({
+    captureMessage: (message, context) => issues.push({ message, ...context }),
+  }))
+  try {
+    for (let i = 0; i < 3; i++) fanOutInternalPageMessage(fake.wc, 'chat:command-result', {
+      clientMessageId: 'reply-1', text: 'private answer', attachment: '/private/file',
+    })
+    assert.equal(issues.length, 1, 'retry diagnostics are rate limited')
+    assert.match(JSON.stringify(issues), /bridge.channel_not_allowed/)
+    assert.match(JSON.stringify(issues), /reply-1/)
+    assert.ok(!JSON.stringify(issues).includes('private'))
+    assert.equal(fake.postMessages.length, 3, 'native remains authoritative if document metadata changes')
+    assert.equal(fake.executed.length, 0)
+    assert.equal(fake.sendCalls.length, 0)
+  } finally { restore() }
+})
+
+test('unready metadata does not misdiagnose the native readiness queue as rejection', () => {
+  const fake = makeFakeWebContents()
+  fake.wc.internalPages!.getInfo = () => null
+  const events: string[] = []
+  const restore = setChatDeliveryReporter(stage => events.push(stage))
+  try {
+    fanOutInternalPageMessage(fake.wc, 'chat:command-result', { clientMessageId: 'reply' })
+    assert.equal(fake.postMessages.length, 1)
+    assert.deepEqual(events, [], 'readiness is not rejection')
+  } finally { restore() }
+})
+
+test('native send exceptions retain their behavior and have distinct diagnostics', () => {
+  const fake = makeFakeWebContents()
+  const failure = new Error('private native exception')
+  fake.wc.internalPages!.postMessage = () => { throw failure }
+  const events: unknown[] = []
+  const restore = setChatDeliveryReporter((stage, context) => events.push({ stage, context }))
+  try {
+    assert.throws(() => fanOutInternalPageMessage(fake.wc, 'chat:command-result', {}), error => error === failure)
+    assert.match(JSON.stringify(events), /bridge.send_failed/)
+    assert.ok(!JSON.stringify(events).includes('private'))
+    assert.equal(fake.executed.length, 0)
+  } finally { restore() }
+})
 
 function makeFakeWebContents(options: {
   executesScripts?: boolean

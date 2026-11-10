@@ -9,7 +9,7 @@ import ts from 'typescript'
 import * as contracts from '../../src/shared/dialogs/contracts.ts'
 import { JavaScriptDialogRegistry } from '../../src/main/features/dialogs/javascript-dialog-registry.ts'
 
-function harness() {
+function harness(closing = false) {
   const registry = new JavaScriptDialogRegistry()
   const owner = Object.assign(new EventEmitter(), { id: 31 })
   const target = Object.assign(new EventEmitter(), { id: 73, debugger: new EventEmitter(), isDestroyed: () => false })
@@ -18,9 +18,16 @@ function harness() {
   let handler!: (_event: unknown, request: contracts.BrowserShellJavaScriptDialogRequest) => Promise<contracts.BrowserShellJavaScriptDialogResponse>
   let nativeResolve!: (result: unknown) => void
   let hides = 0, tracked = 0
+  let closePromptShown = false
+  const closeDecisions: boolean[] = []
+  let payload: Record<string, unknown> = {}, focusOwner = () => {}
+  let updateBounds!: (_event: unknown, request: contracts.BrowserShellJavaScriptDialogBoundsUpdate) => void
   const bridge = {
     isAvailable: () => true,
-    showWorktreeDeleteDialogWithShowFailure: () => new Promise((resolve) => { nativeResolve = resolve }),
+    showWorktreeDeleteDialogWithShowFailure: (_id: string, _handle: Buffer, options: Record<string, unknown>, focus: () => void) => {
+      payload = options; focusOwner = focus
+      return new Promise((resolve) => { nativeResolve = resolve })
+    },
     showWorktreeCreateDialogWithShowFailure: () => new Promise((resolve) => { nativeResolve = resolve }),
     // Deliberately does NOT call the native response callback. Cancellation
     // must settle and remove presentation listeners independently of AppKit.
@@ -30,11 +37,18 @@ function harness() {
   const dependencies: Record<string, unknown> = {
     electron: {
       BrowserWindow: { fromWebContents: () => parent },
-      ipcMain: { on: () => {}, handle: (_channel: string, callback: typeof handler) => { handler = callback } },
+      ipcMain: { on: (_channel: string, callback: typeof updateBounds) => { updateBounds = callback },
+        handle: (_channel: string, callback: typeof handler) => { handler = callback } },
       nativeTheme: {}, dialog: { showMessageBox: () => { throw new Error('unexpected fallback') } },
     },
     'node:crypto': { randomUUID },
-    '../profiles/window-manager/profile-space-presentation': { profileSpaceHost: () => parent },
+    '../profiles/window-manager/profile-space-presentation': { profileSpaceHost: () => parent,
+      presentProfileSpaceClosePrompt: () => {
+        if (!closing) return null
+        closePromptShown = true
+        return (accepted: boolean) => closeDecisions.push(accepted)
+      },
+    },
     '@main/features/worktrees/native-worktree-delete-dialog-bridge': { getNativeWorktreeDeleteDialogBridge: () => bridge },
     '@shared/dialogs/contracts': contracts,
     '@shared/files/contracts': { FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE: 'discard' },
@@ -55,12 +69,30 @@ function harness() {
   exports.registerJavaScriptDialogHandlers()
   return { registry, owner, target, parent,
     open: (kind: contracts.BrowserShellJavaScriptDialogKind) => handler({ sender: owner }, {
-      kind, ownerTabId: 9001, origin: 'https://example.com', message: 'Test dialog', presentationScope: 'page',
+      dialogId: 'fixture', kind, ownerTabId: 9001, origin: 'https://example.com', message: 'Test dialog', presentationScope: 'page',
     }),
     decide: (value: unknown) => nativeResolve(value),
+    closeDecisions, get closePromptShown() { return closePromptShown }, get payload() { return payload },
+    focusOwner: () => focusOwner(),
+    hideFromRenderer: () => updateBounds({ sender: owner }, { dialogId: 'fixture', visible: false, keyboardActive: false }),
     get hides() { return hides }, get tracked() { return tracked },
   }
 }
+
+for (const decision of ['accept', 'cancel']) test(`window close confirmation ${decision} uses existing host independently of hidden owner`, async () => {
+  const h = harness(true)
+  const response = h.open('beforeunload')
+  assert.equal(h.closePromptShown, true)
+  assert.equal(h.payload.presentationScope, 'window')
+  assert.equal(h.payload.keyboardActive, true)
+  assert.equal(h.payload.pageViewportBounds, undefined)
+  assert.equal(h.tracked, 0, 'inactive owner viewport must not control confirmation visibility')
+  h.focusOwner() // A hidden owner must not receive a focus request.
+  h.hideFromRenderer() // The hidden renderer must not dismiss the host confirmation.
+  h.decide(decision)
+  assert.equal((await response).action, decision)
+  assert.deepEqual(h.closeDecisions, [decision === 'accept'])
+})
 
 test('agent answers each real dialog handler before debugger attach and cleans up even without native callback', async () => {
   for (const kind of ['alert', 'confirm', 'prompt', 'beforeunload'] as const) {

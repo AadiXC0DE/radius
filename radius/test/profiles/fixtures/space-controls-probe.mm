@@ -344,6 +344,20 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
     }
     [table selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
     napi_get_boolean(env, table.selectedRow == row, &result);
+  } else if (!strcmp(command, "press-tab")) {
+    if (!control || ![NSStringFromClass(control.class) hasSuffix:@"RadiusNativeTabRowView"] || control.isHiddenOrHasHiddenAncestor) {
+      napi_throw_error(env, nullptr, "Expected a visible owned tab row"); return nullptr;
+    }
+    NSPoint location = [control convertPoint:NSMakePoint(NSMidX(control.bounds), NSMidY(control.bounds)) toView:nil];
+    NSView* hit = [window.contentView hitTest:[window.contentView.superview convertPoint:location fromView:nil]];
+    if (hit != control) { napi_throw_error(env, nullptr, "Tab row was not reached by window hit testing"); return nullptr; }
+    for (NSNumber* type in @[@(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp)]) {
+      NSEvent* event = [NSEvent mouseEventWithType:(NSEventType)type.unsignedIntegerValue location:location modifierFlags:0
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+        eventNumber:1 clickCount:1 pressure:0];
+      if (type.unsignedIntegerValue == NSEventTypeLeftMouseDown) [hit mouseDown:event]; else [hit mouseUp:event];
+    }
+    napi_get_boolean(env, true, &result);
   } else if (!strcmp(command, "press")) {
     if (![control isKindOfClass:NSButton.class] || ![(NSButton*)control isEnabled] || control.isHiddenOrHasHiddenAncestor) {
       napi_throw_error(env, nullptr, "Expected an enabled owned button"); return nullptr;

@@ -294,6 +294,7 @@ export function createMockCorona(options: MockCoronaOptions = {}) {
       ...createActionDomain('workspace', handlers, requests, strictHandlers),
       listRecent: workspaceState.getSnapshot,
     },
+    worktrees: createActionDomain('worktrees', handlers, requests, strictHandlers),
     views: createActionDomain('views', handlers, requests, strictHandlers),
     fs: createActionDomain('fs', handlers, requests, strictHandlers),
     agent: {

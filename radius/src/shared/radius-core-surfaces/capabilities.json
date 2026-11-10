@@ -61,14 +61,20 @@
     ],
     "chatHost": [
       "chat:snapshot",
+      "chat:command-result",
+      "chat:visibility-state",
       "theme:changed",
       "profiles:updated",
       "file-attachment:updated",
       "project-branches:updated",
       "newtab:global-snapshot",
       "newtab:tab-snapshot",
+      "newtab:start-chat-result",
+      "newtab:auth-completed",
       "newtab:default-browser-status",
       "chat:toggle-terminal",
+      "newtab:focus-input",
+      "newtab:omnibar-focus-changed",
       "newtab:focus-intent",
       "newtab:toggle-terminal",
       "terminal:focus",
@@ -78,6 +84,16 @@
       "newtab:clipboard-read-response",
       "newtab:adopt",
       "newtab:adopt-commit"
+    ],
+    "shortcutHost": [
+      "browser-shell:shortcut:trigger"
+    ],
+    "diffsPage": [
+      "project-git-diff:stats-changed"
+    ],
+    "diffsHost": [
+      "project-git-diff:set-turn-files",
+      "project-git-diff:live-turn"
     ],
     "terminalPage": [
       "newtab:open-url",
@@ -237,6 +253,10 @@
       "projectSettingsRead": [
         "projectSettings.get"
       ],
+      "worktreeSetup": [
+        "worktrees.getSetup",
+        "worktrees.runSetup"
+      ],
       "projectSettings": [
         "projectSettings.get",
         "projectSettings.updateLocal",
@@ -339,7 +359,7 @@
   },
   "surfaces": {
     "chat": {
-      "requestPaths": ["settings.getKeybindings", "settings.getChatModelFavorites", "settings.updateChatModelFavorite"],
+      "requestPaths": ["settings.getKeybindings", "settings.getChatModelFavorites", "settings.updateChatModelFavorite", "settings.updatePreferences"],
       "subscriptionPaths": ["settings.onKeybindingsUpdated", "settings.onChatModelFavoritesUpdated"],
       "pageChannelGroups": [
         "chatPage",
@@ -347,9 +367,11 @@
       ],
       "hostChannelGroups": [
         "chatHost",
+        "shortcutHost",
         "radiusCoreApiHost"
       ],
       "requestGroups": [
+        "debugLog",
         "projectSettingsRead",
         "runtime",
         "capabilities",
@@ -398,6 +420,8 @@
         "radiusCoreApiHost"
       ],
       "requestGroups": [
+        "debugLog",
+        "worktreeSetup",
         "runtime",
         "capabilities",
         "permissions",
@@ -465,10 +489,12 @@
     },
     "diffs": {
       "pageChannelGroups": [
+        "diffsPage",
         "radiusCoreApiPage",
         "openUrlInTabPage"
       ],
       "hostChannelGroups": [
+        "diffsHost",
         "baseHost",
         "radiusCoreApiHost"
       ],

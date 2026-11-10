@@ -21,6 +21,7 @@ import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/des
 
 export type SettingsSectionId =
   | 'account'
+  | 'sync'
   | 'tabs'
   | 'privacy'
   | 'shortcuts'
@@ -341,6 +342,7 @@ export type NativeSettingsSnapshot = {
 }
 
 export type NativeSettingsAction =
+  | { type: 'browser-sync'; operation: 'create' | 'join' | 'pause' | 'resume' | 'now' | 'export' | 'category' | 'publish' | 'unlink' | 'download' | 'link' | 'revoke' | 'details'; profileId?: string; remoteId?: string; deviceId?: string; category?: 'preferences' | 'bookmarks' | 'tabs'; enabled?: boolean }
   | { type: 'open-radius-config' }
   | { type: 'check-for-updates' }
   | { type: 'download-update' }

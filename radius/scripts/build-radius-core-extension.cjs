@@ -9,6 +9,7 @@ const {
 const path = require('node:path')
 
 const { chromeExtensionVersion } = require('./lib/chrome-extension-version.cjs')
+const { checkInternalPageChannels } = require('./lib/check-internal-page-channels.cjs')
 
 const appRoot = path.join(__dirname, '..')
 const extensionOut = path.join(appRoot, 'out', 'radius-core-extension')
@@ -190,6 +191,7 @@ function buildSurface(surface) {
 }
 
 function main() {
+  checkInternalPageChannels(appRoot)
   rmSync(extensionOut, { recursive: true, force: true })
   mkdirSync(extensionOut, { recursive: true })
 
@@ -264,9 +266,13 @@ function main() {
   console.log(`[radius-core-extension] built ${extensionOut}`)
 }
 
-try {
-  main()
-} catch (error) {
-  console.error('[radius-core-extension] failed:', error)
-  process.exit(1)
+module.exports = { bridgeConfigForSurface }
+
+if (require.main === module) {
+  try {
+    main()
+  } catch (error) {
+    console.error('[radius-core-extension] failed:', error)
+    process.exit(1)
+  }
 }

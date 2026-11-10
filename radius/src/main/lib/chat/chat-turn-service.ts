@@ -132,6 +132,14 @@ import {
   type TurnStallState,
 } from '@main/lib/observability/agent-turn-stall-monitor'
 import { reportTurnStallToSentry } from '@main/lib/observability/agent-turn-stall-sentry'
+import {
+  countNonSteerUserMessages,
+  proposedActiveTurnIndex,
+  resolveAssignedActiveTurnIndex,
+  resolveReplaceActiveTurnIndex,
+  stampTurnOnLatestUserMessage,
+  stampedActiveTurnIndex,
+} from './chat-turn-index-assignment.ts'
 import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
 import type {
   RadiusAgentHostBrowserHarnessContext,
@@ -696,7 +704,37 @@ export class ChatTurnService {
       now,
       provider: source,
     })
-    const activeTurnIndex = activeTurnIndexForRequest(request) ?? 0
+    // Main is the authority for the turn index. The renderer proposes the next
+    // ordinal from its own user-message count, which cannot see agent-initiated
+    // turns (background follow-ups) that took indexes in this conversation.
+    const replaceActive = request.request.restartPolicy === 'replace-active'
+    const proposedTurnIndex = proposedActiveTurnIndex(request) ?? activeTurnIndexForRequest(request) ?? 0
+    const requestedTurnIndex = replaceActive
+      ? resolveReplaceActiveTurnIndex({
+        stamped: stampedActiveTurnIndex(request),
+        requested: proposedTurnIndex,
+        latestUserTurnIndex: this.journal.maxUserActiveTurnIndex(request.conversationId),
+        userMessageCount: countNonSteerUserMessages(request),
+        userTurnCount: this.journal.countUserTurnIndexes(request.conversationId),
+      })
+      : proposedTurnIndex
+    const activeTurnIndex = resolveAssignedActiveTurnIndex({
+      requested: requestedTurnIndex,
+      maxExisting: Math.max(
+        this.journal.maxActiveTurnIndex(request.conversationId) ?? -1,
+        this.agentTurnIndexByConversation.get(request.conversationId) ?? -1,
+      ),
+      replaceActive,
+    })
+    if (activeTurnIndex !== requestedTurnIndex) {
+      logChatSendDebug('chat-turn-service:active-turn-index-reassigned', {
+        requestId: request.requestId,
+        conversationId: request.conversationId,
+        requestedTurnIndex,
+        activeTurnIndex,
+      })
+    }
+    request = stampTurnOnLatestUserMessage(request, turnId, activeTurnIndex)
     const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
     const active: ActiveTurn = {
       requestId: request.requestId,
@@ -781,6 +819,7 @@ export class ChatTurnService {
       ok: true,
       requestId: request.requestId,
       turnId,
+      activeTurnIndex,
       events: initial,
     }
   }
@@ -800,7 +839,13 @@ export class ChatTurnService {
     /** The conversation's last renderer start request, cloned minus user input. */
     baseRequest: BrowserShellChatTurnStartRequest
     reason: 'task-notification' | 'auto-continuation'
-  }): { requestId: string; turnId: string; runId: string; sink: RuntimeAgentTurnSink } | null {
+  }): {
+    requestId: string
+    turnId: string
+    runId: string
+    controlLease: RadiusAgentHostBrowserHarnessControlLease
+    sink: RuntimeAgentTurnSink
+  } | null {
     const base = args.baseRequest
     if (!base || base.conversationId !== args.conversationId) return null
 
@@ -814,7 +859,11 @@ export class ChatTurnService {
     // minted from the same base, so replace-boundary pruning stays correct.
     const baseIndex = activeTurnIndexForRequest(base) ?? 0
     const lastIssued = this.agentTurnIndexByConversation.get(args.conversationId) ?? 0
-    const activeTurnIndex = Math.max(baseIndex, lastIssued) + 1
+    const activeTurnIndex = Math.max(
+      baseIndex,
+      lastIssued,
+      this.journal.maxActiveTurnIndex(args.conversationId) ?? 0,
+    ) + 1
     this.agentTurnIndexByConversation.set(args.conversationId, activeTurnIndex)
     // Empty messages: started-history sync no-ops.
     const request: BrowserShellChatTurnStartRequest = {
@@ -865,7 +914,12 @@ export class ChatTurnService {
     })
     this.activeByRequestId.set(requestId, active)
     this.activeByTurnId.set(turnId, active)
-    this.scheduleBrowserControlExpiry(active)
+    // No chat surface attaches to a background wake-up while the chat is not
+    // on screen, so nothing would heartbeat the lease and every browser tool
+    // call would fail with "requires an active visible chat connection" after
+    // the 20 s grace period. Hold the lease like a detached surface instead:
+    // a surface that later attaches takes over, and user takeover still wins.
+    this.holdBrowserControlWhileDetached(active, 'agent-initiated')
     this.beginTurnTccTelemetry(active, 'agent')
     logChatSendDebug('chat-turn-service:agent-initiated-turn-created', {
       requestId,
@@ -890,7 +944,7 @@ export class ChatTurnService {
     })
     this.broadcastConversationTurnStarted(active, args.reason, activeTurnIndex)
 
-    return { requestId, turnId, runId, sink: this.buildRuntimeExtensionSink(active, args.source) }
+    return { requestId, turnId, runId, controlLease, sink: this.buildRuntimeExtensionSink(active, args.source) }
   }
 
   /** Tell every window a turn it didn't start now exists in this conversation. */
@@ -2339,7 +2393,10 @@ export class ChatTurnService {
   }
 
   private isTurnHostAlive(active: ActiveTurn): boolean {
-    return Boolean(active.webContents && !active.webContents.isDestroyed())
+    if (active.webContents) return !active.webContents.isDestroyed()
+    // Agent-initiated turns have no originating renderer. Their host is the
+    // conversation's window, which still exists while any browser window does.
+    return BrowserWindow.getAllWindows().some((window) => !window.isDestroyed())
   }
 
   /**

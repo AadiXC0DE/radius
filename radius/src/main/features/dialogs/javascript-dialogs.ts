@@ -5,7 +5,7 @@ import {
   nativeTheme,
   type WebContents,
 } from 'electron'
-import { profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
+import { presentProfileSpaceClosePrompt, profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
 
 import {
   getNativeWorktreeDeleteDialogBridge,
@@ -174,6 +174,9 @@ async function showNativeJavaScriptDialog(
     rendererDialogId,
   )
   activeJavaScriptDialogOwners.set(promptId, ownerWebContentsId)
+  // Window-scoped close confirmations belong to the physical host. The
+  // hidden owner must not hide/move them or activate its tab through IPC.
+  if (request.presentationScope === 'window') nativePresentationDialogIds.add(promptId)
   const readNativePresentation = () => typeof request.ownerTabId === 'number'
     ? getNativeBrowserShellDialogPresentation(parent.webContents, request.ownerTabId)
     : undefined
@@ -194,6 +197,7 @@ async function showNativeJavaScriptDialog(
     })
   }
   const requestFocusOwner = () => {
+    if (request.presentationScope === 'window') return
     if (activeJavaScriptDialogOwners.get(promptId) !== ownerWebContentsId) {
       return
     }
@@ -371,7 +375,13 @@ export function registerJavaScriptDialogHandlers(): void {
       if (!sourceWindow || sourceWindow.isDestroyed()) {
         return { action: request.kind === 'beforeunload' ? 'accept' : 'cancel' }
       }
-      return showTrackedJavaScriptDialog(sourceWindow, request)
+      const finishClosePrompt = request.kind === 'beforeunload'
+        ? presentProfileSpaceClosePrompt(sourceWindow) : null
+      const response = await showTrackedJavaScriptDialog(sourceWindow, finishClosePrompt ? {
+        ...request, presentationScope: 'window', pageViewportBounds: undefined, keyboardActive: true,
+      } : request)
+      finishClosePrompt?.(response.action === 'accept')
+      return response
     },
   )
 }

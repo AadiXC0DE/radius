@@ -3,7 +3,7 @@ import QuartzCore
 
 /// Real NSButton interaction/AX/keyboard semantics with native path and hover
 /// painting. Only this control's layers animate; no timer or renderer is used.
-final class RadiusNativeTabChromeButton: NSButton, RadiusNativeSidebarPointerTarget {
+class RadiusNativeTabChromeButton: NSButton, RadiusNativeSidebarPointerTarget {
   private let glyphLayer = CAShapeLayer()
   private var tracking: NSTrackingArea?
   private var keyObservers: [NSObjectProtocol] = []

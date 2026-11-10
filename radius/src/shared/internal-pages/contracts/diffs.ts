@@ -1,3 +1,5 @@
+import { channel, defineInternalPage } from '../define'
+
 export const PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL = 'project-git-diff:set-turn-files'
 export const PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL = 'project-git-diff:stats-changed'
 export const PROJECT_GIT_DIFF_LIVE_TURN_CHANNEL = 'project-git-diff:live-turn'
@@ -36,3 +38,16 @@ export interface ProjectGitDiffStatsChangedMessage {
   deletions: number
   partialTotals?: boolean
 }
+
+export const DIFFS_PAGE = defineInternalPage({
+  scheme: 'radius',
+  pattern: '/diffs',
+  outputDir: 'diffs',
+  pageMessages: {
+    [PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL]: channel<ProjectGitDiffStatsChangedMessage>(),
+  },
+  hostMessages: {
+    [PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL]: channel<ProjectGitDiffSetTurnFilesMessage>(),
+    [PROJECT_GIT_DIFF_LIVE_TURN_CHANNEL]: channel<ProjectGitDiffLiveTurnMessage>(),
+  },
+})

@@ -1,6 +1,51 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { FirstChatSubmit, matchesSubmittedChatDraft } from '../../src/renderer/internal-pages/chat/first-chat-submit'
+import { setChatDeliveryReporter } from '../../src/shared/observability/chat-delivery-diagnostics'
+
+test('matching durable acceptance unlocks a lost receipt without treating unrelated activity as acceptance', async () => {
+  const outbox = new FirstChatSubmit()
+  const pending = outbox.submit({ clientMessageId: 'original', prompt: 'hello' }, () => {})
+  assert.equal(outbox.reconcile(new Set(['other']), 'chat', 1), false)
+  assert.equal(outbox.pendingClientMessageId, 'original')
+  outbox.finishStarting()
+  assert.equal(outbox.reconcile(new Set(['original']), 'chat', 1), true)
+  assert.equal((await pending).ok, true)
+  assert.equal(outbox.pendingClientMessageId, undefined)
+  assert.equal(outbox.getIsStarting(), false)
+  outbox.dispose()
+})
+
+test('accepted startup has a bounded wait for activity and reports the distinct failure', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
+  const events: string[] = []
+  const restore = setChatDeliveryReporter(stage => events.push(stage))
+  const outbox = new FirstChatSubmit(100, 1_000)
+  t.after(() => { restore(); outbox.dispose() })
+  const pending = outbox.submit({ clientMessageId: 'original', prompt: 'hello' }, () => {})
+  outbox.settle({ clientMessageId: 'original', ok: true, browserTabId: 1, chatId: 'chat' })
+  assert.equal((await pending).ok, true)
+  t.mock.timers.tick(999)
+  assert.equal(outbox.getIsStarting(), true)
+  t.mock.timers.tick(1)
+  assert.equal(outbox.getIsStarting(), false)
+  assert.equal(events.filter(stage => stage === 'submit.start_timeout').length, 1)
+  assert.ok(!events.includes('submit.ack_timeout'))
+})
+
+test('observing activity cancels the accepted-startup watchdog', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  const events: string[] = []
+  const restore = setChatDeliveryReporter(stage => events.push(stage))
+  const outbox = new FirstChatSubmit(100, 1_000)
+  t.after(() => { restore(); outbox.dispose() })
+  const pending = outbox.submit({ clientMessageId: 'original', prompt: 'hello' }, () => {})
+  outbox.settle({ clientMessageId: 'original', ok: true, browserTabId: 1, chatId: 'chat' })
+  await pending
+  outbox.finishStarting()
+  t.mock.timers.tick(2_000)
+  assert.ok(!events.includes('submit.start_timeout'))
+})
 
 test('a lost first-submit request is retried with the same identity until acknowledged', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })

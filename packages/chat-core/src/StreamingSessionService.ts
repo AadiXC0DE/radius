@@ -33,7 +33,7 @@ import { ChatSyncBus as DefaultChatSyncBus, type ChatSyncBusImpl } from './ChatS
 import { generateInstanceId, getSessionKey } from './ids'
 import { notifyListeners } from './listeners'
 import { parseSSEStream } from './sse'
-import { getActiveUserTurnIndex } from './chat-turns'
+import { getActiveUserTurnIndex, isSteeringUserMessage } from './chat-turns'
 import {
   createContextWindowManager,
   ConversationSummarizer,
@@ -974,9 +974,10 @@ class StreamingSessionServiceImpl<
     const baseMessages = options?.baseMessages ?? session.state.messages
     const rollbackMessagesOnError = options?.rollbackMessagesOnError
     const lifecycleKind = options?.kind ?? (options?.baseMessages ? 'resubmit' : 'send')
-    const replacesMessageId = lifecycleKind === 'resubmit'
-      ? (rollbackMessagesOnError ?? session.state.messages)[baseMessages.length]?.id
+    const replacedMessage = lifecycleKind === 'resubmit'
+      ? (rollbackMessagesOnError ?? session.state.messages)[baseMessages.length]
       : undefined
+    const replacesMessageId = replacedMessage?.id
 
     await this.stopActiveRunForRestart(scopeId, sessionId, session)
 
@@ -989,6 +990,17 @@ class StreamingSessionServiceImpl<
       text: input.text,
       metadata: input.metadata as TMetadata | undefined,
     })
+    // An edit replaces the original turn, including any gaps occupied by
+    // background turns. Keep its assigned index before numbering the shortened
+    // transcript; the replacement still gets a fresh message and turn identity.
+    const replacedTurnIndex = (replacedMessage?.metadata as { activeTurnIndex?: unknown } | undefined)?.activeTurnIndex
+    if (replacedMessage?.role === 'user' && !isSteeringUserMessage(replacedMessage)
+      && typeof replacedTurnIndex === 'number' && Number.isFinite(replacedTurnIndex)) {
+      userMessage.metadata = {
+        ...(userMessage.metadata as Record<string, unknown> | undefined),
+        activeTurnIndex: Math.max(0, Math.floor(replacedTurnIndex)),
+      }
+    }
     let messagesWithUser = [...baseMessages, userMessage]
     const activeTurnIndex = this.getUserTurnIndex(messagesWithUser)
     session.providerContextState = null

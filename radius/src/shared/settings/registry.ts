@@ -19,6 +19,7 @@ export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
 ]
 
 export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
+  { id: 'sync', label: 'Sync', groupId: 'account', icon: 'sliders', aliases: ['devices'], showInSidebar: true, showInNativeGroup: true },
   {
     id: 'account',
     label: 'Account',
@@ -113,6 +114,7 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
 
 export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
   ['account'],
+  ['sync'],
   ['tabs'],
   ['privacy'],
   ['profiles'],
@@ -124,6 +126,7 @@ export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
 
 export const SETTINGS_NATIVE_TOOLBAR_ITEMS: NativeSettingsToolbarItemSnapshot[] = [
   { id: 'account', label: 'Account', paneId: 'account', icon: 'person.crop.rectangle' },
+  { id: 'sync', label: 'Sync', paneId: 'sync', icon: 'icloud' },
   { id: 'tabs', label: 'Tabs', paneId: 'tabs', icon: 'square.on.square' },
   { id: 'privacy', label: 'Privacy', paneId: 'privacy', icon: 'hand.raised' },
   { id: 'profiles', label: 'Profiles', paneId: 'profiles', icon: 'person.2' },

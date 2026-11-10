@@ -520,6 +520,7 @@ final class RadiusNativeOmniboxActivationView: RadiusNativeInteractiveView {
   }
 
   var debugDisplayString: String { textField.stringValue }
+  var spaceTransitionTextField: NSTextField { textField }
   var debugAccessibilityIdentifier: String? { accessibilityIdentifier() }
   var debugVisibleZoomPercent: Int? { visibleZoomPercent }
   var debugLoadingFraction: CGFloat? {

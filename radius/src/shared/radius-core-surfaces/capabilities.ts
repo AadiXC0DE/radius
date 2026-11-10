@@ -224,6 +224,8 @@ export const RADIUS_CORE_REQUEST_PATHS = [
   'chat.stopBackgroundTask',
   'dialogPlayground.show',
   'dialogPlayground.cancel',
+  'worktrees.getSetup',
+  'worktrees.runSetup',
 ] as const
 
 export const RADIUS_CORE_SUBSCRIPTION_PATHS = [

@@ -20,8 +20,10 @@ public struct RadiusNativeSpace: Codable, Equatable, Sendable {
 
 enum RadiusNativeSpacesLayout {
   static let targetWidth: CGFloat = 24
+  static let minimumTargetWidth: CGFloat = 12
   static let height: CGFloat = 32
   static let dotDiameter: CGFloat = 6
+  static let minimumDotDiameter: CGFloat = 4
   static let selectedDotDiameter: CGFloat = 8
   // Square utility slots and one shared outer inset mirror their centers.
   // Updates stay on the left; New Space owns the former Search slot on the
@@ -57,8 +59,23 @@ enum RadiusNativeSpacesLayout {
       spaces: CGRect(x: reserved, y: y, width: max(0, width - 2 * reserved), height: height))
   }
 
-  /// One fixed target per Space. Overflow scrolls only on user input, never
-  /// because selection changed. Creation belongs to the separate trailing plus.
+  struct Density {
+    let targetWidth: CGFloat
+    let dotDiameter: CGFloat
+  }
+
+  /// Compress the row before scrolling, with the same density for every Space.
+  /// Keep a readable minimum and a full-height hit target; the selected dot
+  /// remains a larger landmark. Selection never changes spacing or scrolls.
+  static func density(count: Int, availableWidth: CGFloat) -> Density {
+    guard count > 0 else { return Density(targetWidth: targetWidth, dotDiameter: dotDiameter) }
+    let width = min(targetWidth, max(minimumTargetWidth, availableWidth / CGFloat(count)))
+    let fraction = (width - minimumTargetWidth) / (targetWidth - minimumTargetWidth)
+    return Density(targetWidth: width,
+      dotDiameter: minimumDotDiameter + fraction * (dotDiameter - minimumDotDiameter))
+  }
+
+  /// Creation belongs to the separate trailing plus, never an extra dot.
   static func dotCount(_ count: Int) -> Int { max(0, count) }
 }
 
@@ -109,6 +126,7 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
   private var pending = false
   private var highContrast = false
   private var selectionWeight: CGFloat?
+  private var restingDotDiameter = RadiusNativeSpacesLayout.dotDiameter
   private(set) var space: RadiusNativeSpace?
 
   override init(frame: NSRect) {
@@ -156,6 +174,12 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
 
   private var presentedSelectionWeight: CGFloat { selectionWeight ?? (space?.active == true ? 1 : 0) }
 
+  func setRestingDotDiameter(_ diameter: CGFloat) {
+    guard restingDotDiameter != diameter else { return }
+    restingDotDiameter = diameter
+    needsLayout = true
+  }
+
   private func refreshDot(animated: Bool = true) {
     guard let space else { return }
     let previous = dot.presentation()?.backgroundColor ?? dot.backgroundColor
@@ -194,8 +218,8 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
   }
 
   private func layoutDot() {
-    let diameter = RadiusNativeSpacesLayout.dotDiameter + presentedSelectionWeight
-      * (RadiusNativeSpacesLayout.selectedDotDiameter - RadiusNativeSpacesLayout.dotDiameter)
+    let diameter = restingDotDiameter + presentedSelectionWeight
+      * (RadiusNativeSpacesLayout.selectedDotDiameter - restingDotDiameter)
     let scale = window?.backingScaleFactor ?? 2
     let centerX = (bounds.midX * scale).rounded() / scale
     let centerY = (bounds.midY * scale).rounded() / scale
@@ -322,7 +346,8 @@ final class RadiusNativeSpacesView: NSView {
     let visible = spaces
     let ids = Set(visible.map(\.id))
     for (id, button) in buttons where !ids.contains(id) { button.removeFromSuperview(); buttons.removeValue(forKey: id) }
-    let width = CGFloat(visible.count) * RadiusNativeSpacesLayout.targetWidth
+    let density = RadiusNativeSpacesLayout.density(count: visible.count, availableWidth: bounds.width)
+    let width = CGFloat(visible.count) * density.targetWidth
     if scroll.frame != bounds { scroll.frame = bounds }
     let stripFrame = CGRect(x: 0, y: 0, width: max(bounds.width, width), height: bounds.height)
     if strip.frame != stripFrame { strip.frame = stripFrame }
@@ -334,9 +359,12 @@ final class RadiusNativeSpacesView: NSView {
     for (offset, space) in visible.enumerated() {
       let button = buttons[space.id] ?? RadiusNativeSpaceButton(frame: .zero)
       if button.superview == nil { buttons[space.id] = button; strip.addSubview(button) }
-      let frame = CGRect(x: startX + CGFloat(offset) * RadiusNativeSpacesLayout.targetWidth,
-        y: 0, width: RadiusNativeSpacesLayout.targetWidth, height: bounds.height)
+      // Shared boundaries avoid overlapping fractional-width hit targets.
+      let minX = startX + CGFloat(offset) * density.targetWidth
+      let maxX = startX + CGFloat(offset + 1) * density.targetWidth
+      let frame = CGRect(x: minX, y: 0, width: maxX - minX, height: bounds.height)
       if button.frame != frame { button.frame = frame }
+      button.setRestingDotDiameter(density.dotDiameter)
       button.setSelectionWeight(selectionPresentation.map { $0[space.id] ?? 0 })
       button.configure(space, dark: dark, pending: pendingSpaceID == space.id)
       button.target = self; button.action = #selector(selectSpace(_:))

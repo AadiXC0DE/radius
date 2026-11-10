@@ -26,7 +26,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
   }
 
   private func withShell(dark: Bool = false, split: Bool = false, sidebarWidth: Double = 290,
-    pinnedTab: Bool = false,
+    pinnedTab: Bool = false, claimedTab: Bool = false,
     motionCoordinator: RadiusTabMotionCoordinator? = nil,
     _ body: (RadiusNativeBrowserShellController, NSWindow, NSView,
       () -> RadiusNativeBrowserGeometry?, () -> [[String: Any]]) throws -> Void) throws {
@@ -42,7 +42,8 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     var intents: [[String: Any]] = []
     let tabs: [RadiusNativeTab] = (pinnedTab
       ? [.init(tabId: 3, title: "Pinned Chat", url: "radius://chat", pinned: true)] : []) + [
-      .init(tabId: 1, title: "Example", url: "https://example.test", active: true),
+      .init(tabId: 1, title: "Example", url: "https://example.test", active: true,
+        agentControlId: claimedTab ? "agent:turn" : nil),
       .init(tabId: 2, title: "Documentation", url: "https://docs.example.test")
     ]
     let state = RadiusNativeBrowserShellState(revision: 1, nativeLayoutRevision: 3,
@@ -77,6 +78,91 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     try XCTUnwrap(NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil),
       modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
       eventNumber: 1, clickCount: type == .leftMouseDown ? 1 : 0, pressure: 0))
+  }
+
+  func testClaimedPageCannotCoverFloatingTabRowsOrFooter() throws {
+    for split in [false, true] {
+      for retainedPage in [false, true] {
+        try withShell(split: split, claimedTab: true) { controller, window, canvas, _, intents in
+          if retainedPage { XCTAssertTrue(controller.setSpacePresented(true)) }
+          XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
+          XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
+          canvas.layoutSubtreeIfNeeded()
+          let rows = descendants(canvas).compactMap { $0 as? RadiusNativeTabRowView }
+          for tabID in [1, 2] {
+            let row = try XCTUnwrap(rows.first { $0.item.tabIds.contains(tabID) })
+            let segment = row.contextMenuSourceView(forTabId: tabID) ?? row
+            let point = segment.convert(.init(x: segment.bounds.midX, y: segment.bounds.midY), to: canvas)
+            let click = try mouse(.leftMouseDown, at: point, window: window, canvas: canvas)
+            _ = controller.handleSidebarOverlayEvent(click)
+            let target = hit(canvas, at: point)
+            XCTAssertTrue(target === row || target?.isDescendant(of: row) == true,
+              "Claimed page swallowed tab \(tabID); retained=\(retainedPage), split=\(split), hit=\(String(describing: target))")
+          }
+          let footer = try XCTUnwrap(descendants(canvas).first {
+            $0.accessibilityIdentifier() == "radius.native-shell.add-space"
+          })
+          let footerPoint = footer.convert(.init(x: 14, y: 14), to: canvas)
+          XCTAssertTrue(hit(canvas, at: footerPoint) === footer)
+          let cover = try XCTUnwrap(descendants(canvas).first { $0 is RadiusNativeAgentControlView })
+          let pagePoint = cover.convert(.init(x: cover.bounds.width * 0.9, y: 120), to: canvas)
+          let coveredHit = hit(canvas, at: pagePoint)
+          XCTAssertTrue(coveredHit === cover || coveredHit?.isDescendant(of: cover) == true,
+            "Physical page input must still be blocked while the drawer is usable")
+          XCTAssertTrue(controller.hideCollapsedSidebarOverlay())
+          canvas.layoutSubtreeIfNeeded()
+          let takeover = try XCTUnwrap(descendants(cover).first {
+            $0.accessibilityIdentifier() == "radius.agent-control.take-control"
+          } as? NSButton)
+          let takeoverPoint = takeover.convert(.init(x: takeover.bounds.midX, y: takeover.bounds.midY), to: canvas)
+          XCTAssertTrue(hit(canvas, at: takeoverPoint) === takeover)
+          takeover.performClick(nil)
+          XCTAssertEqual(intents().last?["command"] as? String, "agent-take-control")
+          XCTAssertEqual(intents().last?["value"] as? String, "agent:turn")
+        }
+      }
+    }
+  }
+
+  func testFloatingTabReorderUsesNativeRowsAndKeepsDrawerOpenThroughStateRefresh() throws {
+    for retainedPage in [false, true] {
+      for claimed in [false, true] {
+        try withShell(claimedTab: claimed) { controller, window, canvas, readGeometry, intents in
+          if retainedPage { XCTAssertTrue(controller.setSpacePresented(true)) }
+          XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
+          XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
+          canvas.layoutSubtreeIfNeeded()
+          let geometry = readGeometry()
+          let rows = descendants(canvas).compactMap { $0 as? RadiusNativeTabRowView }
+          let source = try XCTUnwrap(rows.first { $0.item.tabIds == [1] })
+          let target = try XCTUnwrap(rows.first { $0.item.tabIds == [2] })
+          let start = source.convert(.init(x: source.bounds.midX, y: source.bounds.midY), to: canvas)
+          let end = target.convert(.init(x: target.bounds.midX, y: target.bounds.height * 0.8), to: canvas)
+          let hitSource = hit(canvas, at: start)
+          XCTAssertTrue(hitSource === source || hitSource?.isDescendant(of: source) == true)
+          source.mouseDown(with: try mouse(.leftMouseDown, at: start, window: window, canvas: canvas))
+          source.mouseDragged(with: try mouse(.leftMouseDragged, at: end, window: window, canvas: canvas))
+          let placement = try XCTUnwrap(controller.debugDragPlacement)
+          for _ in 0..<3 {
+            controller.update(state: controller.state, animated: false)
+            source.mouseDragged(with: try mouse(.leftMouseDragged, at: end, window: window, canvas: canvas))
+            XCTAssertEqual(controller.debugDragPlacement, placement)
+            XCTAssertFalse(controller.hideCollapsedSidebarOverlayIfPointerOutside(.init(x: 800, y: 500)))
+            XCTAssertTrue(controller.debugFloatingSidebarVisible)
+          }
+          source.mouseUp(with: try mouse(.leftMouseUp, at: end, window: window, canvas: canvas))
+          let moves = intents().filter { $0["action"] as? String == "reorder-tab" }
+          XCTAssertEqual(moves.count, 1)
+          XCTAssertEqual(moves.first?["tabId"] as? Int, 1)
+          XCTAssertEqual(moves.first?["targetTabId"] as? Int, 2)
+          XCTAssertEqual(moves.first?["targetPosition"] as? String, "after")
+          XCTAssertEqual(readGeometry()?.viewportRect, geometry?.viewportRect)
+          XCTAssertEqual(readGeometry()?.splitViewports, geometry?.splitViewports)
+          XCTAssertTrue(controller.debugSidebarCollapsed)
+          XCTAssertTrue(controller.debugFloatingSidebarVisible)
+        }
+      }
+    }
   }
 
   func testCommandCollapseHoverRevealAndPinKeepThePageGeometryOwnedByCollapseState() throws {
@@ -567,9 +653,11 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
   }
 
   private func footerViews(in sidebar: NSView) throws -> [NSView] {
+    // Downloads lives in navigationControlsView; only space controls are
+    // bottom-anchored to the floating card.
     try ["radius.native-shell.spaces", "radius.native-shell.add-space"].map { identifier in
       try XCTUnwrap(sidebar.subviews.first { $0.accessibilityIdentifier() == identifier })
-    } + [XCTUnwrap(sidebar.subviews.first { $0 is RadiusNativeDownloadsControlView })]
+    }
   }
 
   private func assertFooterLayout(_ footer: [NSView], scroll: NSView, sidebar: NSView,

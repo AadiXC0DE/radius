@@ -169,7 +169,10 @@
     [self.paneContainer addSubview:card];
 
     // Render rows inside card
-    CGFloat rowY = 0.0;
+    // Sync is a sequential setup/status flow. Its snapshot is ordered from top
+    // to bottom; retain the legacy coordinate convention for other panes.
+    BOOL syncTopToBottom = [NativeString(pane[@"id"], @"") isEqualToString:@"sync"];
+    CGFloat rowY = syncTopToBottom ? cardHeight : 0.0;
 
     for (NSUInteger i = 0; i < sectionRows.count; i++) {
       NSDictionary* row = sectionRows[i];
@@ -184,10 +187,11 @@
       NSArray<NSDictionary*>* segmentOptions = SegmentOptionsForRow(row);
       NSString* caption = RowCaptionText(row);
       CGFloat thisRowHeight = heightForRow(row);
+      if (syncTopToBottom) rowY -= thisRowHeight;
 
       // Separator between rows
       if (i > 0) {
-        NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(cardPaddingH, rowY, innerWidth, 1.0)];
+        NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(cardPaddingH, syncTopToBottom ? rowY + thisRowHeight : rowY, innerWidth, 1.0)];
         separator.wantsLayer = YES;
         separator.layer.backgroundColor = SettingsSeparatorColorForView(self.paneContainer, 0.15).CGColor;
         [card addSubview:separator];
@@ -355,7 +359,7 @@
         }
       }
 
-      rowY += thisRowHeight;
+      if (!syncTopToBottom) rowY += thisRowHeight;
     }
 
     y += cardHeight + 12.0;

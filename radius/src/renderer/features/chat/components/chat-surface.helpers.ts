@@ -370,6 +370,11 @@ function getClientMessageId(message: ChatMessage): string | undefined {
     : undefined
 }
 
+function getMessageActiveTurnIndex(message: ChatMessage): number | undefined {
+  const value = (message.metadata as { activeTurnIndex?: unknown } | undefined)?.activeTurnIndex
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : undefined
+}
+
 function getMessageTurnId(message: ChatMessage): string | undefined {
   const turnId = (message.metadata as { turnId?: unknown } | undefined)?.turnId
   return typeof turnId === 'string' && turnId.length > 0 ? turnId : undefined
@@ -461,9 +466,13 @@ export function buildUserMessageEntryRecords(
       const resolved = stampedTurnId ? turnOrder.turnIndexByTurnId.get(stampedTurnId) : undefined
       entryTurnIndex = resolved ?? currentTurnIndex
     } else {
-      entryTurnIndex = nonSteerCount
+      // Main stamps the index it assigned onto the persisted user message.
+      // Prefer it over the local ordinal so entries stay aligned with runs when
+      // agent-initiated turns took indexes the renderer never counted.
+      const stamped = getMessageActiveTurnIndex(message)
+      entryTurnIndex = stamped ?? nonSteerCount
       currentTurnIndex = entryTurnIndex
-      nonSteerCount++
+      nonSteerCount = entryTurnIndex + 1
     }
     const entryTurnId =
       getMessageTurnId(message) ?? turnOrder.turnIdByTurnIndex.get(entryTurnIndex)

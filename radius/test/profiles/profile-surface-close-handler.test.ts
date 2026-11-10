@@ -50,6 +50,7 @@ test('app quit/update restart bypass custom surface close coordination', async (
   const host = makeWindow(1), member = makeWindow(2)
   exports.configureProfileSpacePresentation({ present: () => true, focus: () => {} }, {
     cancelSwitches: () => {}, ready: async () => {}, selected: () => {}, rehost: () => {},
+    hide: () => {}, show: () => {},
     reportError: assert.fail,
   })
   exports.attachProfileSpacePresentation(host, member)

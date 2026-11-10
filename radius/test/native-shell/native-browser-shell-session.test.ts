@@ -615,6 +615,48 @@ test('teardown discards queued state and rejects stale completion', async () => 
   session.stop()
 })
 
+test('editor publication waits for an in-flight update and its coalesced successor', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  let state = makeState()
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: async () => ({ status: 'accepted', acceptedRevision: null, acceptedLayoutRevision: null, message: null }),
+    onUnavailable: reason => assert.fail(reason),
+  })
+  session.start(); await flushPromises()
+  const first = deferred<boolean>(), second = deferred<boolean>()
+  transport.updateResult = first.promise
+  state = { ...state, revision: 2 }; session.publishState()
+  state = { ...state, revision: 3 }; session.publishState()
+  let flushed = false
+  const completion = session.flush().then(result => { flushed = true; return result })
+  transport.updateResult = second.promise
+  first.resolve(true); await flushPromises()
+  assert.equal(flushed, false, 'the new tab is not yet published to AppKit')
+  assert.deepEqual(transport.updatedStates.map(value => value.revision), [2, 3])
+  second.resolve(true)
+  assert.equal(await completion, true)
+  session.stop()
+  assert.equal(await session.flush(), false)
+})
+
+test('editor publication rejects a stopped session even if its update succeeds', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  const pending = deferred<boolean>()
+  transport.showResult = pending.promise
+  const state = makeState()
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: async () => ({ status: 'accepted', acceptedRevision: null, acceptedLayoutRevision: null, message: null }),
+    onUnavailable: reason => assert.fail(reason),
+  })
+  session.start()
+  const completion = session.flush()
+  session.stop()
+  pending.resolve(true)
+  assert.equal(await completion, false)
+})
+
 test('renderer-window controller keeps one session for ordinary publication changes', async () => {
   const transport = new FakeNativeBrowserShellTransport()
   const controller = new NativeBrowserShellSessionController(transport)

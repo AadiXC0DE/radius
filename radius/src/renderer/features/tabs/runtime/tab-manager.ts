@@ -1807,7 +1807,10 @@ export class TabManager {
       !closeResult.ids &&
       !closeResult.snapshot
     ) {
-      throw new Error('[tab-manager] native active close succeeded without authoritative tab order')
+      // A deferred close reply can omit the order, including when the last
+      // tab closes. Read the committed native state before publishing the
+      // close so a subsequent New Tab cannot target the destroyed guest.
+      closeResult = { ...closeResult, snapshot: namespace.getCurrentWindowSnapshot() }
     }
     const localCommitStartedAtMs = instrumentationNowMs()
     let detachedCount = 0

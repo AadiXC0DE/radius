@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { ChatApplicationIconRequest } from '../../src/shared/chat/application-icons'
+import { BROWSER_SHORTCUT_TRIGGER_CHANNEL, type BrowserShortcutTriggerEvent } from '../../src/shared/shortcuts/contracts'
+import type { BrowserShellWorktreeSetupRequest, BrowserShellWorktreeSetupResponse } from '../../src/shared/worktrees/contracts'
 import { installRadiusCoreSurfaceBrowserShellShim } from '../../src/renderer/features/radius-core-surfaces/browser-shell-shim'
 import { createMockCorona } from '../../src/renderer/features/radius-core-surfaces/corona-mock'
 import {
@@ -115,6 +117,74 @@ function installedApplicationIconResolver(): (request: ChatApplicationIconReques
   assert.equal(typeof resolveIcon, 'function')
   return resolveIcon as (request: ChatApplicationIconRequest) => Promise<string | null>
 }
+
+test('the page shortcut adapter delivers valid events once and releases its listener', () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installRadiusCoreSurfaceBrowserShellShim()
+    const subscribe = installedShimWindow().browserShell?.onBrowserShortcut as (
+      listener: (event: BrowserShortcutTriggerEvent) => void
+    ) => () => void
+    const received: BrowserShortcutTriggerEvent[] = []
+    const release = subscribe(event => received.push(event))
+    const event = { id: 'chat.copy-branch', dispatchedAtEpochMs: 123 } as const
+    page.dispatch(BROWSER_SHORTCUT_TRIGGER_CHANNEL, {})
+    page.dispatch(BROWSER_SHORTCUT_TRIGGER_CHANNEL, event)
+    assert.deepEqual(received, [event])
+    release()
+    page.dispatch(BROWSER_SHORTCUT_TRIGGER_CHANNEL, event)
+    assert.deepEqual(received, [event])
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('worktree setup methods wait for readiness and retain their request and response contracts', async () => {
+  const page = createFakeContentViewPage({ autoReady: false })
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installRadiusCoreSurfaceBrowserShellShim()
+    const worktrees = installedShimWindow().browserShell?.worktrees as {
+      getSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>
+      runSetup: (request: BrowserShellWorktreeSetupRequest) => Promise<BrowserShellWorktreeSetupResponse>
+    }
+    assert.equal(typeof worktrees?.getSetup, 'function')
+    assert.equal(typeof worktrees?.runSetup, 'function')
+    const input = { workspaceId: 'worktree-1', rootPath: '/worktree',
+      automationContext: { groupId: 'group-1', tabId: 'tab-1', windowId: 'window-1' } }
+    const pending = worktrees.getSetup(input)
+    assert.equal(postedOnChannel(page, RADIUS_CORE_API_REQUEST_CHANNEL).length, 0)
+    page.dispatch(RADIUS_CORE_API_READY_CHANNEL, { ready: true })
+    const read = await findApiRequest(page, 'worktrees.getSetup')
+    assert.deepEqual(read.args, [input])
+    const response: BrowserShellWorktreeSetupResponse = { success: true, snapshot: {
+      workspaceId: 'worktree-1', projectPath: '/worktree', status: 'failed', output: 'Setup log',
+    } }
+    page.dispatch(RADIUS_CORE_API_RESPONSE_CHANNEL, { requestId: read.requestId, success: true, result: response })
+    assert.deepEqual(await pending, response)
+    const retry = worktrees.runSetup(input)
+    const run = await findApiRequest(page, 'worktrees.runSetup')
+    assert.deepEqual(run.args, [input])
+    page.dispatch(RADIUS_CORE_API_RESPONSE_CHANNEL, { requestId: run.requestId, success: true,
+      result: { success: false, error: 'Worktree is being deleted.' } })
+    assert.deepEqual(await retry, { success: false, error: 'Worktree is being deleted.' })
+  } finally {
+    page.dispatch(RADIUS_CORE_API_READY_CHANNEL, { ready: true })
+    restoreWindow()
+  }
+})
+
+test('the setup adapter preserves an existing direct preload worktrees API', () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    const direct = { getSetup: () => {}, runSetup: () => {}, list: () => {} }
+    installedShimWindow().browserShell = { worktrees: direct }
+    installRadiusCoreSurfaceBrowserShellShim()
+    assert.equal(installedShimWindow().browserShell?.worktrees, direct)
+  } finally { restoreWindow() }
+})
 
 async function findApiRequest(
   page: FakeContentViewPage,

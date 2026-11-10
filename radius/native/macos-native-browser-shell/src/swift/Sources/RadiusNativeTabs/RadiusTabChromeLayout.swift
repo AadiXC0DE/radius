@@ -65,6 +65,7 @@ public enum RadiusTabChromeLayoutEngine {
     bounds: CGRect,
     index: Int,
     statusVisible: Bool,
+    statusProgress: CGFloat? = nil,
     appearance: RadiusNativeTabAppearance = .radiusDefaults
   ) -> RadiusTabSplitSegmentGeometry {
     let leadingMargin: CGFloat = index == 0 ? 0 : 4
@@ -83,14 +84,16 @@ public enum RadiusTabChromeLayoutEngine {
       width: closeSize,
       height: closeSize
     ).integral
+    let statusInset = (closeSize - 16) / 2
     let statusFrame = CGRect(
-      x: max(0, closeFrame.minX - 14),
-      y: (bounds.height - 14) / 2,
-      width: 14,
-      height: 14
+      x: leadingMargin + iconContainerWidth + 4 - statusInset,
+      y: (bounds.height - closeSize) / 2,
+      width: closeSize,
+      height: closeSize
     ).integral
-    let titleX = leadingMargin + iconContainerWidth + 4
-    let titleTrailing = (statusVisible ? statusFrame.minX : closeFrame.minX) - 2
+    let progress = min(1, max(0, statusProgress ?? (statusVisible ? 1 : 0)))
+    let titleX = leadingMargin + iconContainerWidth + 4 + 20 * progress
+    let titleTrailing = closeFrame.minX - 2
     let titleFrame = CGRect(
       x: titleX,
       y: 0,
@@ -109,6 +112,8 @@ public enum RadiusTabChromeLayoutEngine {
   public static func layout(
     bounds: CGRect,
     variant: RadiusTabChromeVariant,
+    statusVisible: Bool = false,
+    statusProgress: CGFloat? = nil,
     appearance: RadiusNativeTabAppearance = .radiusDefaults
   ) -> RadiusTabChromeGeometry {
     // Group membership changes the row's outer frame in RadiusTabLayout; it
@@ -151,10 +156,10 @@ public enum RadiusTabChromeLayoutEngine {
       height: closeSize
     ).integral
     let statusFrame = CGRect(
-      x: bounds.width - controlRightInset - 14,
-      y: (bounds.height - 14) / 2,
-      width: 14,
-      height: 14
+      x: iconFrame.maxX + CGFloat(appearance.iconTitleGap) - (closeSize - 16) / 2,
+      y: (bounds.height - closeSize) / 2,
+      width: closeSize,
+      height: closeSize
     ).integral
     let titleX: CGFloat
     switch variant {
@@ -163,7 +168,8 @@ public enum RadiusTabChromeLayoutEngine {
     case .empty:
       titleX = 15
     default:
-      titleX = iconFrame.maxX + CGFloat(appearance.iconTitleGap)
+      let progress = min(1, max(0, statusProgress ?? (statusVisible ? 1 : 0)))
+      titleX = iconFrame.maxX + CGFloat(appearance.iconTitleGap) + (16 + CGFloat(appearance.iconTitleGap)) * progress
     }
     let titleRightInset: CGFloat = variant == .empty
       ? 7

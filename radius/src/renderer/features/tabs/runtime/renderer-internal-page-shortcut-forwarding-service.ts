@@ -7,8 +7,7 @@ import {
   BROWSER_SHORTCUT_UNHANDLED_EVENT,
   type BrowserShortcutUnhandledEventDetail,
 } from '@renderer/lib/shortcuts/renderer-browser-shortcut-transport'
-import { RADIUS_URL_PREFIX } from '@shared/internal-pages/urls'
-import { isRadiusCoreSurfaceUrl } from '@shared/radius-core-surfaces'
+import { parseRadiusCoreSurfaceUrl, getRadiusCoreSurfaceAllowedHostChannels } from '@shared/radius-core-surfaces'
 import { BROWSER_SHORTCUT_TRIGGER_CHANNEL } from '@shared/shortcuts/contracts'
 
 type InternalPageShortcutSource = Pick<NativeBrowserShellTabsSource, 'getSnapshot'>
@@ -31,9 +30,9 @@ export function shouldForwardShortcutToWebContents(
   webContents: NewtabHostWebContents | null | undefined,
 ): boolean {
   const rawUrl = (webContents as { url?: unknown } | null | undefined)?.url
-  return typeof rawUrl === 'string' && (
-    rawUrl.startsWith(RADIUS_URL_PREFIX) || isRadiusCoreSurfaceUrl(rawUrl)
-  )
+  const surface = typeof rawUrl === 'string' ? parseRadiusCoreSurfaceUrl(rawUrl) : null
+  return Boolean(surface && getRadiusCoreSurfaceAllowedHostChannels(surface.surfaceName)
+    .includes(BROWSER_SHORTCUT_TRIGGER_CHANNEL))
 }
 
 /** Routes unhandled application shortcuts to the current internal page. */
@@ -80,11 +79,16 @@ export class RendererInternalPageShortcutForwardingService {
     const activeTabId = snapshot?.activeTabId
       ?? snapshot?.tabs.find((tab) => tab.active)?.tabId
       ?? null
+    if (detail.targetTabId !== undefined && detail.targetTabId !== activeTabId) return
     const webContents = activeTabId === null
       ? null
       : snapshot?.getWebContentsById(activeTabId) as NewtabHostWebContents | null
     if (!shouldForwardShortcutToWebContents(webContents)) return
-    this.post(webContents, BROWSER_SHORTCUT_TRIGGER_CHANNEL, detail)
+    // This host has resolved the target. The page's shortcut transport has
+    // no host tab store with which to validate targetTabId a second time.
+    const pageEvent = { ...detail }
+    delete pageEvent.targetTabId
+    this.post(webContents, BROWSER_SHORTCUT_TRIGGER_CHANNEL, pageEvent)
   }
 
   private stop(): void {

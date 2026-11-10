@@ -35,6 +35,8 @@ export default {
     'radius/test/chat-surface/composer-keybindings.test.tsx',
     'radius/test/chat-surface/composer-keybindings-recovery.test.tsx',
     'radius/test/chat-surface/composer-settings-bridge.test.tsx',
+    'radius/test/chat-surface/worktree-setup-status.test.tsx',
+    'radius/test/chat-surface/project-git-branch-sync-debug.test.ts',
     'packages/chat-ui/src/composer/__tests__/TipTapEditor*.test.tsx',
     'radius/test/terminal/terminal-tabs-header.test.tsx',
     'packages/chat-ui/src/components/__tests__/SystemNoticeView.test.tsx',

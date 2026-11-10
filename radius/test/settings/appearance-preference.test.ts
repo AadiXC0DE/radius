@@ -166,7 +166,7 @@ test('native settings expose an Account Appearance menu backed by themePreferenc
 
   assert.match(registry, /\{ id: 'account', label: 'Account', icon: 'account' \}/)
   assert.doesNotMatch(registry, /id: 'general'/)
-  assert.match(snapshot, /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account',\s+'tabs'/)
+  assert.match(snapshot, /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account',\s+'sync',\s+'tabs'/)
   assert.doesNotMatch(snapshot, /'general'/)
   assert.match(snapshot, /case 'account':[\s\S]*rows: \[[\s\S]*sectionHeader\('appearance-header', 'Appearance'\)[\s\S]*infoRow\('theme-preference', 'Appearance'[\s\S]*buildThemePreferenceMenuOptions/)
   assert.match(account, /NSDictionary\* appearanceRow = RowWithId\(rows, @"theme-preference"\)/)

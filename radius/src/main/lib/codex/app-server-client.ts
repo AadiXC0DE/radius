@@ -25,6 +25,13 @@ export interface CodexAppServerClientOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
   command?: string
+  startupRequestTimeoutMs?: number
+}
+
+export interface CodexAppServerRequestOptions {
+  timeoutMs?: number
+  /** Optional requests must not close a connection shared with a running turn. */
+  closeOnTimeout?: boolean
 }
 
 export interface CodexAppServerClientEvents {
@@ -41,6 +48,14 @@ type PendingRequest = {
 }
 
 type ServerRequestHandler = (params: unknown, message: CodexJsonRpcMessage) => Promise<unknown> | unknown
+
+// Required startup calls have a connection-wide deadline. Optional callers of
+// these same methods must select a request-only timeout explicitly.
+const STARTUP_REQUEST_METHODS = new Set(['initialize', 'skills/extraRoots/set', 'thread/start', 'thread/resume'])
+const STARTUP_REQUEST_TIMEOUT_MS = 120_000
+// EOF often precedes the child's exit event. Preserve the exit code when it
+// follows promptly, but do not hang if the child closes stdout and stays alive.
+const STDOUT_CLOSE_GRACE_MS = 100
 
 function errorFromRpc(message: string, error?: CodexJsonRpcMessage['error']): Error {
   const suffix = error?.message ? `: ${error.message}` : ''
@@ -72,10 +87,14 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
   }
 
   async start(): Promise<void> {
+    if (this.closed) throw new Error('Codex app-server is closed.')
     if (this.child) return
     const env = this.options.env ?? process.env
     const commandResolveStartedAt = Date.now()
     const command = this.options.command ?? await ensureCodexAppServerCommand()
+    // Binary resolution can overlap cancellation or another request's startup.
+    if (this.closed) throw new Error('Codex app-server is closed.')
+    if (this.child) return
     logFirstTurnTiming('codex-app-server', 'command-resolved', {
       ms: Date.now() - commandResolveStartedAt,
       explicitCommand: Boolean(this.options.command),
@@ -98,21 +117,51 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     })
     this.child = child
     this.closed = false
+    let stdoutCloseTimeout: NodeJS.Timeout | undefined
     logFirstTurnTiming('codex-app-server', 'spawned', { childPid: child.pid ?? null, rustLog: env.RUST_LOG ?? null })
 
     child.once('error', (error) => {
-      this.failAll(error)
-      this.emit('error', error)
+      this.failTransport(error)
     })
-    child.once('exit', (code, signal) => {
+    // 'close' follows stdout drainage, so a final reply is handled before exit.
+    child.once('close', (code, signal) => {
+      clearTimeout(stdoutCloseTimeout)
       this.closed = true
       this.failAll(new Error(`Codex app-server exited${code === null ? '' : ` with code ${code}`}${signal ? ` (${signal})` : ''}.`))
       this.emit('exit', code, signal)
     })
 
-    readline.createInterface({ input: child.stdout }).on('line', (line) => {
-      this.handleLine(line)
+    // JSONL is framed by LF, not by Unicode text line boundaries. In particular,
+    // U+2028/U+2029 are valid JSON string contents that readline can split apart.
+    // setEncoding preserves UTF-8 characters spanning pipe chunks.
+    let buffered = ''
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      if (this.closed) return
+      let start = 0
+      for (let end = chunk.indexOf('\n'); end !== -1; end = chunk.indexOf('\n', start)) {
+        const line = buffered + chunk.slice(start, end)
+        buffered = ''
+        this.handleLine(line)
+        if (this.closed) return
+        start = end + 1
+      }
+      buffered += chunk.slice(start)
     })
+    child.stdout.once('end', () => {
+      if (this.closed) return
+      if (buffered.length > 0) {
+        this.failTransport(new Error('Codex app-server protocol error: stdout ended with an incomplete JSONL message.'))
+      } else {
+        stdoutCloseTimeout = setTimeout(() => {
+          this.failTransport(new Error('Codex app-server stdout closed.'))
+        }, STDOUT_CLOSE_GRACE_MS)
+        stdoutCloseTimeout.unref()
+      }
+      buffered = ''
+    })
+    child.stdout.once('error', (error) => this.failTransport(error))
+    child.stdin.once('error', (error) => this.failTransport(error))
     readline.createInterface({ input: child.stderr }).on('line', (line) => {
       this.emit('stderr', line)
     })
@@ -138,24 +187,48 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     this.serverRequestHandlers.set(method, handler)
   }
 
-  async request<T = unknown>(method: string, params?: unknown): Promise<T> {
+  async request<T = unknown>(method: string, params?: unknown, options: CodexAppServerRequestOptions = {}): Promise<T> {
     await this.start()
     if (this.closed) throw new Error('Codex app-server is closed.')
     const child = this.child
     if (!child || !child.stdin.writable) throw new Error('Codex app-server stdin is not writable.')
     const id = this.nextId++
     const message = params === undefined ? { id, method } : { id, method, params }
+    const serialized = `${JSON.stringify(message)}\n`
     return new Promise<T>((resolve, reject) => {
+      const timeoutMs = options.timeoutMs ?? (STARTUP_REQUEST_METHODS.has(method)
+        ? this.options.startupRequestTimeoutMs ?? STARTUP_REQUEST_TIMEOUT_MS
+        : undefined)
+      const timeout = timeoutMs !== undefined
+        ? setTimeout(() => {
+          const error = new Error(`Codex app-server request ${method} timed out after ${timeoutMs} ms.`)
+          if (options.closeOnTimeout === false) this.pending.get(id)?.reject(error)
+          else this.failTransport(error)
+        }, timeoutMs)
+        : undefined
+      timeout?.unref()
+      const cleanup = () => {
+        clearTimeout(timeout)
+        this.pending.delete(id)
+      }
       this.pending.set(id, {
         method,
-        resolve: (value) => resolve(value as T),
-        reject,
+        resolve: (value) => {
+          cleanup()
+          resolve(value as T)
+        },
+        reject: (error) => {
+          cleanup()
+          reject(error)
+        },
       })
-      child.stdin.write(`${JSON.stringify(message)}\n`, (error) => {
-        if (!error) return
-        this.pending.delete(id)
-        reject(error)
-      })
+      try {
+        child.stdin.write(serialized, (error) => {
+          if (error) this.failTransport(error)
+        })
+      } catch (error) {
+        this.failTransport(error instanceof Error ? error : new Error(String(error)))
+      }
     })
   }
 
@@ -174,8 +247,9 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     this.write({ id, error: { code, message, ...(data === undefined ? {} : { data }) } })
   }
 
-  close(): void {
+  close(error = new Error('Codex app-server is closed.')): void {
     this.closed = true
+    this.failAll(error)
     const child = this.child
     this.child = null
     if (!child) return
@@ -190,13 +264,20 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
   }
 
   private handleLine(line: string): void {
-    const trimmed = line.trim()
-    if (!trimmed) return
+    if (/^[\t\r ]*$/.test(line)) return
     let message: CodexJsonRpcMessage
     try {
-      message = JSON.parse(trimmed) as CodexJsonRpcMessage
+      message = JSON.parse(line) as CodexJsonRpcMessage
     } catch {
-      this.emit('stderr', trimmed)
+      // Never log the frame or JSON.parse's error: both can expose chat contents.
+      this.failTransport(new Error('Codex app-server protocol error: invalid JSON on stdout.'))
+      return
+    }
+    if (!message || typeof message !== 'object' || Array.isArray(message)
+      || (message.id !== undefined && typeof message.id !== 'string' && typeof message.id !== 'number')
+      || !(typeof message.method === 'string'
+        || (message.id !== undefined && ('result' in message || 'error' in message)))) {
+      this.failTransport(new Error('Codex app-server protocol error: invalid RPC message on stdout.'))
       return
     }
 
@@ -242,5 +323,13 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
       pending.reject(error)
     }
     this.pending.clear()
+  }
+
+  private failTransport(error: Error): void {
+    if (this.closed) return
+    this.close(error)
+    // Request-only clients observe rejected promises; runners also subscribe to
+    // errors between RPCs, while waiting for turn notifications.
+    if (this.listenerCount('error') > 0) this.emit('error', error)
   }
 }
