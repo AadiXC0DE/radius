@@ -8,6 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import { CodexAppServerClient, type CodexAppServerClientOptions } from '../../src/main/lib/codex/app-server-client.ts'
+import { CodexSubagentStore } from '../../src/main/lib/codex/subagent-store.ts'
+import { CodexSubagentTracker } from '../../src/main/lib/codex/subagent-tracker.ts'
 
 const fixturePath = fileURLToPath(new URL('./fixtures/app-server-transport.mjs', import.meta.url))
 const testOptions = { timeout: 10_000, skip: process.platform === 'win32' }
@@ -34,7 +36,7 @@ async function fixture(t: TestContext, options: Partial<CodexAppServerClientOpti
     await rm(root, { recursive: true, force: true })
   })
   await client.start()
-  return { client, errors, stderr }
+  return { client, errors, stderr, root }
 }
 
 test('JSONL preserves Unicode separators and a large resumed-history payload', testOptions, async (t) => {
@@ -138,6 +140,49 @@ test('completed startup deadlines are cleared and do not apply to model executio
   assert.deepEqual(errors, [])
   client.close()
   await rejection
+})
+
+test('a stalled child resume falls back to history without stopping the parent stream', testOptions, async (t) => {
+  const { client, errors, root } = await fixture(t, { env: { TRANSPORT_FIXTURE_STALL: 'thread/resume' } })
+  await client.initialize()
+  const store = new CodexSubagentStore(join(root, 'children'))
+  const tracker = new CodexSubagentTracker(client, 'chat', 'request', () => 'parent', store)
+  let captured!: () => void
+  const historyCaptured = new Promise<void>((resolve) => { captured = resolve })
+  const write = store.write.bind(store)
+  store.write = (...args) => {
+    write(...args)
+    if (JSON.stringify(args[2].runs).includes('FALLBACK_CHILD_OUTPUT')) captured()
+  }
+  let waiting!: () => void
+  const childWaiting = new Promise<void>((resolve) => { waiting = resolve })
+  const parentMessages: string[] = []
+  client.on('notification', (message) => {
+    tracker.observe(message)
+    if (message.method === 'fixture/waiting') waiting()
+    if (message.method === 'item/agentMessage/delta') parentMessages.push('delta')
+    if (message.method === 'turn/completed') parentMessages.push('completed')
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    await client.request('fixture/notify', { method: 'turn/started', params: { threadId: 'parent', turn: { id: 'parent-turn', status: 'inProgress' } } })
+    await client.request('fixture/notify', { method: 'item/completed', params: { threadId: 'parent', item: {
+      type: 'subAgentActivity', agentThreadId: 'child', kind: 'started',
+    } } })
+    await childWaiting
+    t.mock.timers.tick(3_000)
+    await historyCaptured
+    await client.request('fixture/notify', { method: 'item/agentMessage/delta', params: { threadId: 'parent', turnId: 'parent-turn', itemId: 'answer', delta: 'still running' } })
+    t.mock.timers.tick(120_000)
+    await client.request('fixture/notify', { method: 'item/agentMessage/delta', params: { threadId: 'parent', turnId: 'parent-turn', itemId: 'answer', delta: 'finished' } })
+    await client.request('fixture/notify', { method: 'turn/completed', params: { threadId: 'parent', turn: { id: 'parent-turn', status: 'completed' } } })
+    assert.deepEqual(parentMessages, ['delta', 'delta', 'completed'])
+    assert.equal(await client.request('echo', 'still connected'), 'still connected')
+    assert.deepEqual(errors, [])
+  } finally {
+    t.mock.timers.reset()
+    await tracker.finish()
+  }
 })
 
 test('an RPC error rejects only its request and leaves the transport usable', testOptions, async (t) => {

@@ -28,6 +28,12 @@ export interface CodexAppServerClientOptions {
   startupRequestTimeoutMs?: number
 }
 
+export interface CodexAppServerRequestOptions {
+  timeoutMs?: number
+  /** Optional requests must not close a connection shared with a running turn. */
+  closeOnTimeout?: boolean
+}
+
 export interface CodexAppServerClientEvents {
   notification: [message: CodexJsonRpcMessage]
   stderr: [line: string]
@@ -43,7 +49,8 @@ type PendingRequest = {
 
 type ServerRequestHandler = (params: unknown, message: CodexJsonRpcMessage) => Promise<unknown> | unknown
 
-// These RPCs prepare a turn; they do not wait for model execution or user approval.
+// Required startup calls have a connection-wide deadline. Optional callers of
+// these same methods must select a request-only timeout explicitly.
 const STARTUP_REQUEST_METHODS = new Set(['initialize', 'skills/extraRoots/set', 'thread/start', 'thread/resume'])
 const STARTUP_REQUEST_TIMEOUT_MS = 120_000
 // EOF often precedes the child's exit event. Preserve the exit code when it
@@ -180,7 +187,7 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     this.serverRequestHandlers.set(method, handler)
   }
 
-  async request<T = unknown>(method: string, params?: unknown): Promise<T> {
+  async request<T = unknown>(method: string, params?: unknown, options: CodexAppServerRequestOptions = {}): Promise<T> {
     await this.start()
     if (this.closed) throw new Error('Codex app-server is closed.')
     const child = this.child
@@ -189,10 +196,14 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     const message = params === undefined ? { id, method } : { id, method, params }
     const serialized = `${JSON.stringify(message)}\n`
     return new Promise<T>((resolve, reject) => {
-      const timeoutMs = this.options.startupRequestTimeoutMs ?? STARTUP_REQUEST_TIMEOUT_MS
-      const timeout = STARTUP_REQUEST_METHODS.has(method)
+      const timeoutMs = options.timeoutMs ?? (STARTUP_REQUEST_METHODS.has(method)
+        ? this.options.startupRequestTimeoutMs ?? STARTUP_REQUEST_TIMEOUT_MS
+        : undefined)
+      const timeout = timeoutMs !== undefined
         ? setTimeout(() => {
-          this.failTransport(new Error(`Codex app-server request ${method} timed out after ${timeoutMs} ms.`))
+          const error = new Error(`Codex app-server request ${method} timed out after ${timeoutMs} ms.`)
+          if (options.closeOnTimeout === false) this.pending.get(id)?.reject(error)
+          else this.failTransport(error)
         }, timeoutMs)
         : undefined
       timeout?.unref()

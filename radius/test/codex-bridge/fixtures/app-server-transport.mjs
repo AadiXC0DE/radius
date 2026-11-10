@@ -29,6 +29,15 @@ async function handle(message) {
     return
   }
   switch (method) {
+    case 'fixture/notify':
+      send(params)
+      send({ id, result: {} })
+      return
+    case 'thread/read':
+      send({ id, result: { thread: { id: params.threadId, parentThreadId: 'parent', turns: [{
+        id: 'child-turn', status: 'completed', items: [{ id: 'answer', type: 'agentMessage', text: 'FALLBACK_CHILD_OUTPUT', phase: 'final_answer' }],
+      }] } } })
+      return
     case 'echo':
       process.stdout.write(`${JSON.stringify({ id, result: params })}\r\n`)
       return
