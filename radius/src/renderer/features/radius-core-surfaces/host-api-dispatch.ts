@@ -42,6 +42,7 @@ const fsMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('fs'))
 const agentMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('agent'))
 const projectGitMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('projectGit'))
 const projectSettingsMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('projectSettings'))
+const worktreeSetupMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('worktreeSetup'))
 const debugLogMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('debugLog'))
 const terminalMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('terminal'))
 const settingsMethodPaths = new Set([
@@ -885,6 +886,10 @@ export async function invokeRadiusCoreBrowserShellPath(
     const handler = browserShell.projectSettings[method]
     if (typeof handler !== 'function') throw new Error(`projectSettings method unavailable: ${method}`)
     return await (handler as (...methodArgs: unknown[]) => unknown)(...args)
+  }
+  if (worktreeSetupMethodPaths.has(path)) {
+    if (path === 'worktrees.getSetup') return await browserShell.worktrees.getSetup(firstArg(args))
+    if (path === 'worktrees.runSetup') return await browserShell.worktrees.runSetup(firstArg(args))
   }
   if (terminalMethodPaths.has(path)) {
     const method = path.slice('terminal.'.length) as keyof typeof browserShell.terminal

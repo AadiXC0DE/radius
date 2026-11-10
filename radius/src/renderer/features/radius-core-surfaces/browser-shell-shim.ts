@@ -6,6 +6,7 @@ import {
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
 import type { DialogPlaygroundRequest, DialogPlaygroundResult } from '@shared/dialogs/playground'
+import type { BrowserShellWorktreeSetupRequest, BrowserShellWorktreeSetupResponse } from '@shared/worktrees/contracts'
 import {
   RADIUS_CORE_API_EVENT_CHANNEL,
   RADIUS_CORE_API_REQUEST_CHANNEL,
@@ -796,6 +797,13 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
       client.subscribe('projectSettings.onChanged', [], callback),
   }
 
+  const worktrees = {
+    getSetup: (request: BrowserShellWorktreeSetupRequest) =>
+      requestOne<BrowserShellWorktreeSetupResponse>(client, getCoronaActionPath('worktrees', 'getSetup'), request),
+    runSetup: (request: BrowserShellWorktreeSetupRequest) =>
+      requestOne<BrowserShellWorktreeSetupResponse>(client, getCoronaActionPath('worktrees', 'runSetup'), request),
+  }
+
   const terminalState = createSnapshotState(
     () => requestOne(client, 'terminal.list'),
     () => () => {},
@@ -951,6 +959,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     agent,
     projectGit,
     projectSettings,
+    worktrees,
     diffs: projectGit,
     terminal,
     settings: settingsApi,
@@ -1013,6 +1022,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     skills: existingBrowserShell.skills ?? skills,
     projectGit: existingBrowserShell.projectGit ?? projectGit,
     projectSettings: existingBrowserShell.projectSettings ?? projectSettings,
+    worktrees: existingBrowserShell.worktrees ?? worktrees,
     // Prefer the direct contentview preload terminal bridge when it exists.
     // Main fans terminal events out to contentview WebContents, so direct
     // listeners survive host-renderer subscription churn in fullscreen tabs.

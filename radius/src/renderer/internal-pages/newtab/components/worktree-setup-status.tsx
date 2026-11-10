@@ -41,12 +41,16 @@ export function WorktreeSetupStatus({ automationContext, project }: WorktreeSetu
 
   const loadSnapshot = React.useCallback(async () => {
     if (!request) return
-    const response = await window.browserShell.worktrees.getSetup(request)
-    if (response.success) {
-      setSnapshot(response.snapshot)
-      setActionError(null)
-    } else {
-      setActionError(response.error)
+    try {
+      const response = await window.browserShell.worktrees.getSetup(request)
+      if (response.success) {
+        setSnapshot(response.snapshot)
+        setActionError(null)
+      } else {
+        setActionError(response.error)
+      }
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not load worktree setup.')
     }
   }, [request])
 
@@ -75,6 +79,8 @@ export function WorktreeSetupStatus({ automationContext, project }: WorktreeSetu
         return
       }
       setSnapshot(response.snapshot)
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Could not start worktree setup.')
     } finally {
       setIsRetrying(false)
     }

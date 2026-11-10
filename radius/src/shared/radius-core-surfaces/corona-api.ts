@@ -339,6 +339,12 @@ export const CORONA_DOMAIN_REGISTRY = {
       onChanged: 'workspace.onChanged',
     },
   },
+  worktrees: {
+    actions: {
+      getSetup: 'worktrees.getSetup',
+      runSetup: 'worktrees.runSetup',
+    },
+  },
   fs: {
     actions: {
       read: 'fs.read',

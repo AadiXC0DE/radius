@@ -250,6 +250,10 @@
       "projectSettingsRead": [
         "projectSettings.get"
       ],
+      "worktreeSetup": [
+        "worktrees.getSetup",
+        "worktrees.runSetup"
+      ],
       "projectSettings": [
         "projectSettings.get",
         "projectSettings.updateLocal",
@@ -411,6 +415,7 @@
         "radiusCoreApiHost"
       ],
       "requestGroups": [
+        "worktreeSetup",
         "runtime",
         "capabilities",
         "permissions",
