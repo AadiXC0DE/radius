@@ -82,7 +82,8 @@ struct RadiusNativeSpacesTests {
     #expect(buttons.count == 5)
     for button in buttons {
       #expect(button.superview!.bounds.contains(button.frame))
-      #expect(button.frame.height == 32 && button.frame.width == 24)
+      #expect(button.frame.height == 32 && abs(button.frame.width - 86 / 5) < 0.001)
+      #expect(view.bounds.contains(button.convert(button.bounds, to: view)))
       #expect(button.accessibilityLabel() == button.space?.name)
     }
     buttons.first(where: { $0.space?.id == "s3" })?.performClick(nil)
@@ -110,7 +111,7 @@ struct RadiusNativeSpacesTests {
       #expect(footer.spaces.maxX == footer.addSpace.minX)
       #expect(footer.addSpace.midY == footer.spaces.midY)
       #expect(700 - footer.spaces.maxY == 8)
-      for count in [1, 2, 3, 7] {
+      for count in [1, 2, 3, 7, 17, 40, 100] {
         let view = RadiusNativeSpacesView(frame: footer.spaces)
         view.update(spaces: (0..<count).map {
           .init(id: "s\($0)", name: "Space \($0)", color: "#7788aa", active: $0 == 0)
@@ -119,12 +120,125 @@ struct RadiusNativeSpacesTests {
         let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }.sorted { $0.frame.minX < $1.frame.minX }
         #expect(buttons.count == RadiusNativeSpacesLayout.dotCount(count))
         #expect(!view.isHidden)
-        #expect((buttons.first!.frame.midX + buttons.last!.frame.midX) / 2 == max(view.bounds.width, CGFloat(count) * 24) / 2)
+        let pitch = min(24, max(12, view.bounds.width / CGFloat(count)))
+        #expect(abs((buttons.first!.frame.midX + buttons.last!.frame.midX) / 2
+          - max(view.bounds.width, CGFloat(count) * pitch) / 2) < 0.001)
         for pair in zip(buttons, buttons.dropFirst()) {
-          #expect(pair.1.frame.midX - pair.0.frame.midX == 24)
-          #expect(!pair.0.frame.intersects(pair.1.frame))
+          #expect(abs(pair.1.frame.midX - pair.0.frame.midX - pitch) < 0.001)
+          #expect(abs(pair.0.frame.maxX - pair.1.frame.minX) < 0.001)
         }
       }
+    }
+  }
+
+  @Test func densityCompressesContinuouslyBeforeOverflow() {
+    let roomy = RadiusNativeSpacesLayout.density(count: 5, availableWidth: 240)
+    #expect(roomy.targetWidth == 24 && roomy.dotDiameter == 6)
+    let intermediate = RadiusNativeSpacesLayout.density(count: 16, availableWidth: 240)
+    #expect(intermediate.targetWidth == 15 && intermediate.dotDiameter == 4.5)
+    let compact = RadiusNativeSpacesLayout.density(count: 20, availableWidth: 240)
+    #expect(compact.targetWidth == 12 && compact.dotDiameter == 4)
+    for count in [21, 40, 100] {
+      let overflow = RadiusNativeSpacesLayout.density(count: count, availableWidth: 240)
+      #expect(overflow.targetWidth == 12 && overflow.dotDiameter == 4)
+    }
+    for width: CGFloat in [0, 28, 100, 230, 520] {
+      var previous = RadiusNativeSpacesLayout.density(count: 0, availableWidth: width)
+      for count in 1...100 {
+        let next = RadiusNativeSpacesLayout.density(count: count, availableWidth: width)
+        #expect(next.targetWidth <= previous.targetWidth && next.dotDiameter <= previous.dotDiameter)
+        #expect(next.targetWidth >= 12 && next.dotDiameter >= 4)
+        previous = next
+      }
+    }
+  }
+
+  @Test @MainActor func addingRemovingAndResizingSpacesRecomputesDensity() throws {
+    let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 240, height: 32))
+    let values = (0..<20).map { RadiusNativeSpace(id: "s\($0)", name: "Space \($0)", color: "#7788aa", active: $0 == 0) }
+    var original: RadiusNativeSpaceButton?
+    for count in [5, 10, 16, 20, 16, 5] {
+      view.update(spaces: Array(values.prefix(count)), dark: false)
+      view.layoutSubtreeIfNeeded()
+      let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
+      let first = try #require(buttons.first)
+      if let original { #expect(first === original) } else { original = first }
+      let pitch = min(24, 240 / CGFloat(count))
+      let diameter = 4 + (pitch - 12) / 6
+      #expect(first.dot.frame.width == 8, "The selected Space remains a visible landmark")
+      for button in buttons.dropFirst() {
+        #expect(abs(button.frame.width - pitch) < 0.001)
+        #expect(abs(button.dot.frame.width - diameter) < 0.001)
+        #expect(button.frame.height == 32)
+      }
+      #expect(buttons.allSatisfy { view.bounds.contains($0.convert($0.bounds, to: view)) })
+    }
+    view.update(spaces: values, dark: true)
+    for width: CGFloat in [480, 240, 300, 480] {
+      view.setFrameSize(.init(width: width, height: 32)); view.layoutSubtreeIfNeeded()
+      let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
+      #expect(abs(buttons[1].frame.width - width / 20) < 0.001)
+      #expect(abs(buttons[1].dot.frame.width - (4 + (width / 20 - 12) / 6)) < 0.001)
+    }
+  }
+
+  @Test @MainActor func compactDotsPreserveSwipeFeedbackAndOverflowScrollPosition() throws {
+    let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 240, height: 32))
+    let values = (0..<40).map { RadiusNativeSpace(id: "s\($0)", name: "Space \($0)", color: "#7788aa", active: $0 == 0) }
+    view.update(spaces: values, dark: false); view.layoutSubtreeIfNeeded()
+    let scroll = try #require(view.subviews.first as? NSScrollView)
+    scroll.contentView.scroll(to: .init(x: 72, y: 0))
+    let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
+    let frames = buttons.map(\.frame)
+    view.setSelectionPresentation(["s0": 0.5, "s1": 0.5])
+    #expect(buttons[0].dot.frame.width == 6 && buttons[1].dot.frame.width == 6)
+    #expect(buttons[2].dot.frame.width == 4)
+    view.pendingSpaceID = "s1"; view.layoutSubtreeIfNeeded()
+    #expect(buttons[1].dot.borderWidth == 0)
+    #expect(buttons.map(\.frame) == frames)
+    #expect(scroll.contentView.bounds.minX == 72)
+    view.setSelectionPresentation(nil)
+    #expect(buttons[0].dot.frame.width == 8 && buttons[1].dot.frame.width == 4)
+    view.update(spaces: values.map { .init(id: $0.id, name: $0.name, color: $0.color, active: $0.id == "s39") }, dark: false)
+    view.layoutSubtreeIfNeeded()
+    #expect(scroll.contentView.bounds.minX == 72, "Selection must not move the user's manually scrolled strip")
+    view.update(spaces: Array(values.prefix(20)), dark: false); view.layoutSubtreeIfNeeded()
+    #expect(scroll.contentView.bounds.minX == 0, "Deletion clamps overflow when all Spaces fit again")
+  }
+
+  @Test @MainActor func renderDensityExamples() throws {
+    guard let directory = ProcessInfo.processInfo.environment["RADIUS_SPACE_DENSITY_IMAGES"] else { return }
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    for dark in [false, true] {
+      let window = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 360, height: 340),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let canvas = try #require(window.contentView)
+      canvas.wantsLayer = true
+      canvas.layer?.backgroundColor = NSColor(calibratedWhite: dark ? 0.14 : 0.94, alpha: 1).cgColor
+      canvas.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+      for (row, count) in [3, 8, 12, 17, 20].enumerated() {
+        let y = CGFloat(4 - row) * 64 + 10
+        let label = NSTextField(labelWithString: "\(count) Spaces")
+        label.textColor = dark ? .white : .black
+        label.frame = .init(x: 28, y: y + 36, width: 200, height: 20)
+        canvas.addSubview(label)
+        let view = RadiusNativeSpacesView(frame: .init(x: 60, y: y, width: 240, height: 32))
+        canvas.addSubview(view)
+        view.update(spaces: (0..<count).map {
+          .init(id: "s\($0)", name: "Space \($0)", color: "#7AAEF2", active: $0 == 1)
+        }, dark: dark)
+        let plus = RadiusNativeAddSpaceButton(frame: .init(x: 300, y: y, width: 32, height: 32))
+        plus.update(dark: dark, creatingSpace: false, accent: .controlAccentColor, enabled: true)
+        canvas.addSubview(plus)
+      }
+      canvas.layoutSubtreeIfNeeded(); canvas.displayIfNeeded()
+      let bitmap = try #require(canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds))
+      canvas.cacheDisplay(in: canvas.bounds, to: bitmap)
+      try #require(bitmap.representation(using: .png, properties: [:])).write(to:
+        URL(fileURLWithPath: directory).appendingPathComponent(dark ? "density-dark.png" : "density-light.png"))
+      #expect(!window.isVisible, "Render the real AppKit controls without showing a window on the user's display")
     }
   }
 
