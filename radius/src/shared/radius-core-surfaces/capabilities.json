@@ -85,6 +85,9 @@
       "newtab:adopt",
       "newtab:adopt-commit"
     ],
+    "shortcutHost": [
+      "browser-shell:shortcut:trigger"
+    ],
     "diffsPage": [
       "project-git-diff:stats-changed"
     ],
@@ -364,9 +367,11 @@
       ],
       "hostChannelGroups": [
         "chatHost",
+        "shortcutHost",
         "radiusCoreApiHost"
       ],
       "requestGroups": [
+        "debugLog",
         "projectSettingsRead",
         "runtime",
         "capabilities",
@@ -415,6 +420,7 @@
         "radiusCoreApiHost"
       ],
       "requestGroups": [
+        "debugLog",
         "worktreeSetup",
         "runtime",
         "capabilities",

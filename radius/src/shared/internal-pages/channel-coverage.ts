@@ -1,6 +1,7 @@
 import { CHAT_PAGE } from './contracts/chat'
 import { DIFFS_PAGE } from './contracts/diffs'
 import type { InternalPage } from './define'
+import { BROWSER_SHORTCUT_TRIGGER_CHANNEL } from '../shortcuts/contracts'
 
 interface ChannelCapabilities {
   channelGroups: Record<string, readonly string[]>
@@ -34,6 +35,12 @@ export function assertInternalPageChannelCoverage(config: ChannelCapabilities): 
         if (direction === 'page' && channel === 'terminal:close-browser-tab'
           && (surface === 'chat' || surface === 'newtab')) continue
         if (!channels.has(channel)) missing.push(`${surface} ${direction}: ${channel}`)
+      }
+      // Only chat mounts BrowserShortcutsProvider. CHAT_PAGE is shared with
+      // newtab, so this receiver must stay separate from that shared contract.
+      if (surface === 'chat' && direction === 'host'
+        && !channels.has(BROWSER_SHORTCUT_TRIGGER_CHANNEL)) {
+        missing.push(`${surface} ${direction}: ${BROWSER_SHORTCUT_TRIGGER_CHANNEL}`)
       }
     }
   }

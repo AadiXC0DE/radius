@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { ChatApplicationIconRequest } from '../../src/shared/chat/application-icons'
+import { BROWSER_SHORTCUT_TRIGGER_CHANNEL, type BrowserShortcutTriggerEvent } from '../../src/shared/shortcuts/contracts'
 import type { BrowserShellWorktreeSetupRequest, BrowserShellWorktreeSetupResponse } from '../../src/shared/worktrees/contracts'
 import { installRadiusCoreSurfaceBrowserShellShim } from '../../src/renderer/features/radius-core-surfaces/browser-shell-shim'
 import { createMockCorona } from '../../src/renderer/features/radius-core-surfaces/corona-mock'
@@ -116,6 +117,28 @@ function installedApplicationIconResolver(): (request: ChatApplicationIconReques
   assert.equal(typeof resolveIcon, 'function')
   return resolveIcon as (request: ChatApplicationIconRequest) => Promise<string | null>
 }
+
+test('the page shortcut adapter delivers valid events once and releases its listener', () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installRadiusCoreSurfaceBrowserShellShim()
+    const subscribe = installedShimWindow().browserShell?.onBrowserShortcut as (
+      listener: (event: BrowserShortcutTriggerEvent) => void
+    ) => () => void
+    const received: BrowserShortcutTriggerEvent[] = []
+    const release = subscribe(event => received.push(event))
+    const event = { id: 'chat.copy-branch', dispatchedAtEpochMs: 123 } as const
+    page.dispatch(BROWSER_SHORTCUT_TRIGGER_CHANNEL, {})
+    page.dispatch(BROWSER_SHORTCUT_TRIGGER_CHANNEL, event)
+    assert.deepEqual(received, [event])
+    release()
+    page.dispatch(BROWSER_SHORTCUT_TRIGGER_CHANNEL, event)
+    assert.deepEqual(received, [event])
+  } finally {
+    restoreWindow()
+  }
+})
 
 test('worktree setup methods wait for readiness and retain their request and response contracts', async () => {
   const page = createFakeContentViewPage({ autoReady: false })
