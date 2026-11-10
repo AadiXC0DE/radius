@@ -66,6 +66,7 @@ async function runSurface(bundle) {
       && event.context.channel === 'fixture:forbidden'), 'the native manifest must drive rejection diagnostics')
 
     let lifecycle
+    let resubmitFailure
     let latency
     if (bundle.name === 'chat' || bundle.name === 'chat-negative') {
       lifecycle = await win.webContents.executeJavaScript(`(async () => {
@@ -84,6 +85,16 @@ async function runSurface(bundle) {
         assert.equal(lifecycle.status.edited, 'accepted')
         assert.equal(lifecycle.status.starting, false)
         assert.equal(lifecycle.status.pending, null)
+        resubmitFailure = await win.webContents.executeJavaScript(`(async () => {
+          await cv.executeJavaScript("fixture.startCommand('edited')");
+          send('chat:snapshot',{confirmedIds:['edited']});
+          send('chat:snapshot',{confirmedIds:[]});
+          send('chat:command-result',{clientMessageId:'edited',ok:false,error:'Synthetic startup failure'});
+          send('radius-api:ready',{sequence:4});
+          await waitGuest("fixture.state.received.some(m=>m.sequence===4)");
+          return await cv.executeJavaScript('fixture.status().edited');
+        })()`)
+        assert.equal(resubmitFailure, 'failed', 'optimistic snapshots must not hide a resubmit rejection')
         latency = await win.webContents.executeJavaScript(`(async()=>{
           const measurements={native:[],guarded:[]};
           for(let i=0;i<20;i++) for(const mode of (i%2 ? ['guarded','native'] : ['native','guarded'])){
@@ -115,7 +126,7 @@ async function runSurface(bundle) {
       }
     }
     return { surface: bundle.name, hostChannels: bundle.bridge.allowedEmbedderChannels.length,
-      pageChannels: bundle.bridge.allowedPageChannels.length, lifecycle, latency }
+      pageChannels: bundle.bridge.allowedPageChannels.length, lifecycle, resubmitFailure, latency }
   } finally { win.destroy() }
 }
 

@@ -21,6 +21,7 @@ for (const channel of new Set([...bridge.info.allowedEmbedderChannels,
     if (channel === 'chat:visibility-state' && fixture.active) outbox.finishStarting()
     if (channel === 'chat:snapshot' && fixture.confirmedIds) {
       outbox.reconcile(new Set(fixture.confirmedIds), 'fixture-chat', 1)
+      waiter.reconcile(new Set(fixture.confirmedIds), 'fixture-chat')
     }
   })
 }

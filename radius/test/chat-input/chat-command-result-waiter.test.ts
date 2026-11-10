@@ -32,6 +32,19 @@ test('durable command acceptance requires both conversation and request identity
   waiter.dispose()
 })
 
+test('an optimistic resubmit snapshot cannot hide a later host rejection', async t => {
+  const waiter = new ChatCommandResultWaiter()
+  t.after(() => waiter.dispose())
+  const pending = waiter.wait('edit-1', { operation: 'resubmit', conversationId: 'chat-1' })
+  // The host publishes the replacement before awaiting chatTurnStart. It
+  // rolls that replacement back if startup fails, then rejects the command.
+  waiter.reconcile(new Set(['edit-1']), 'chat-1')
+  waiter.reconcile(new Set(), 'chat-1')
+  const rejection = { clientMessageId: 'edit-1', ok: false, error: 'Turn startup failed.' }
+  assert.equal(waiter.settle(rejection), true, 'the explicit receipt must still own settlement')
+  assert.deepEqual(await pending, rejection)
+})
+
 test('chat command waiter resolves the matching host result', async () => {
   const waiter = new ChatCommandResultWaiter()
   const resultPromise = waiter.wait('message-1')

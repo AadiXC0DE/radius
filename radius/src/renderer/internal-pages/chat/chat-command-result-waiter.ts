@@ -45,9 +45,12 @@ export class ChatCommandResultWaiter {
     })
   }
 
-  /** Durable user messages can confirm acceptance when a transient receipt is lost. */
+  /** Question steers are published only after the host accepts their delivery. */
   reconcile(confirmedIds: ReadonlySet<string>, conversationId: string): void {
     for (const [clientMessageId, pending] of this.pending) {
+      // Resubmits publish optimistic replacements before startup succeeds and
+      // may roll them back. Their explicit receipt must decide acceptance.
+      if (pending.context.operation !== 'question-answer') continue
       if (pending.context.conversationId === conversationId && confirmedIds.has(clientMessageId)) {
         this.settle({ clientMessageId, ok: true })
       }
