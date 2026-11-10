@@ -4152,6 +4152,7 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
   })
   if (!options.prewarmSpace) {
     void profileSpaces.prepareCollection(window).catch(error => {
+      reportTabSessionFailure('startup', 'failed')
       console.error('[spaces] Could not initialize the complete Space collection', error)
     })
   }

@@ -202,3 +202,15 @@ test('quit and update flush prepared Spaces so a pending background mutation can
   assert(flushed.includes(prepared.id), 'Ordinary quit must flush the same pending mutation')
   assert.equal(failures.length, 0)
 })
+
+test('asynchronous Space collection startup failure reaches Sentry instead of only the console', async () => {
+  const f = mainRestoreFixture(false), failures: string[] = []
+  Object.assign(f.context, {
+    profileSpaces: { prepareCollection: async () => { throw new Error('Native Space unavailable') } },
+    reportTabSessionFailure: (operation: string) => failures.push(operation),
+    console: { error() {} },
+  })
+  f.api.createAndRegisterManagedWindow({ profileId: 'work' })
+  await Promise.resolve()
+  assert.deepEqual(failures, ['startup'])
+})
