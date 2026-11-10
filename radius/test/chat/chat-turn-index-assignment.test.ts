@@ -4,6 +4,7 @@ import type { ChatMessage } from '@inspector/contracts'
 import type { BrowserShellChatTurnStartRequest } from '../../src/shared/chat/contracts.ts'
 import {
   activeTurnIndexFromStampedMessages,
+  countNonSteerUserMessages,
   proposedActiveTurnIndex,
   resolveAssignedActiveTurnIndex,
   resolveReplaceActiveTurnIndex,
@@ -83,4 +84,34 @@ test('an unstamped replace-active retry of the latest turn resolves to the journ
   assert.equal(resolveReplaceActiveTurnIndex({ stamped: 7, requested: 5, latestUserTurnIndex: 6, userMessageCount: 1, userTurnCount: 6 }), 7, 'a stamp wins')
   assert.equal(resolveReplaceActiveTurnIndex({ stamped: undefined, requested: 3, latestUserTurnIndex: null, userMessageCount: 4, userTurnCount: 0 }), 3, 'no journal rows keeps the proposal')
   assert.equal(resolveReplaceActiveTurnIndex({ stamped: undefined, requested: 6, latestUserTurnIndex: 4, userMessageCount: 5, userTurnCount: 5 }), 6, 'a higher proposal is kept')
+})
+
+test('compacted requests count full history while excluding steering and assistant messages', () => {
+  const historyMessages = [
+    user('one'),
+    { ...user('reply'), role: 'assistant' },
+    user('steer', { delivery: 'steer' }),
+    user('two'),
+  ]
+  const request = {
+    request: { messages: [user('two')], historyMessages },
+  } as unknown as BrowserShellChatTurnStartRequest
+
+  assert.equal(countNonSteerUserMessages(request), 2)
+  assert.equal(countNonSteerUserMessages({ ...request, request: { ...request.request, historyMessages: undefined } }), 1)
+  assert.equal(countNonSteerUserMessages({ ...request, request: { ...request.request, historyMessages: [] } }), 0)
+})
+
+test('a compacted edit still replaces the earlier turn when its full history is truncated', () => {
+  const request = {
+    request: { messages: [user('two edited')], historyMessages: [user('one'), user('two edited')] },
+  } as unknown as BrowserShellChatTurnStartRequest
+
+  assert.equal(resolveReplaceActiveTurnIndex({
+    stamped: undefined,
+    requested: 1,
+    latestUserTurnIndex: 6,
+    userMessageCount: countNonSteerUserMessages(request),
+    userTurnCount: 6,
+  }), 1)
 })

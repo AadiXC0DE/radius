@@ -106,9 +106,9 @@ export function stampedActiveTurnIndex(request: BrowserShellChatTurnStartRequest
   return typeof stamped === 'number' && Number.isFinite(stamped) ? Math.max(0, Math.floor(stamped)) : undefined
 }
 
-/** Number of non-steer user messages in the request's message list. */
+/** Count the full transcript so provider compaction cannot make a retry look like an earlier edit. */
 export function countNonSteerUserMessages(request: BrowserShellChatTurnStartRequest): number {
-  const messages = request.request.messages
+  const messages = request.request.historyMessages ?? request.request.messages
   if (!Array.isArray(messages)) return 0
   return messages.filter((message) => message.role === 'user' && !isSteeringChatMessage(message)).length
 }
