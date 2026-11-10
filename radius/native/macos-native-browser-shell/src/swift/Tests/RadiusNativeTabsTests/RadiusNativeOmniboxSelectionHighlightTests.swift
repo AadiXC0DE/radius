@@ -16,84 +16,40 @@ final class RadiusNativeOmniboxSelectionHighlightTests: XCTestCase {
     return window
   }
 
-  func testGlidesOnTheTabClockIn80msAndRetargetsFromItsCurrentFrame() {
+  func testSelectionMovesImmediatelyAndResetsOnDismissalAndDetachment() {
     let window = window()
     defer { window.close() }
-    var time = 0.0
-    let clock = RadiusRowAnimationClock(now: { time }, automaticallyDriven: false)
-    let highlight = RadiusNativeOmniboxSelectionHighlight(rowClock: clock)
+    let highlight = RadiusNativeOmniboxSelectionHighlight()
     window.contentView?.addSubview(highlight)
-    func move(_ y: CGFloat, reduced: Bool = false, animated: Bool = true) {
-      highlight.update(frame: .init(x: 0, y: y, width: 300, height: 44),
-        color: NSColor.blue.withAlphaComponent(0.38).cgColor, borderColor: NSColor.blue.cgColor,
-        borderWidth: 0, animated: animated, reducedMotion: reduced)
+    func move(_ y: CGFloat) {
+      let frame = CGRect(x: 0, y: y, width: 300, height: 44)
+      highlight.update(frame: frame, color: NSColor.blue.cgColor,
+        borderColor: NSColor.white.cgColor, borderWidth: 1)
+      XCTAssertEqual(highlight.frame, frame)
+      XCTAssertTrue(highlight.layer?.animationKeys()?.isEmpty ?? true)
     }
     move(0)
-    XCTAssertEqual(clock.activeCount, 0, "First presentation does not fly in from another row")
     move(96)
-    XCTAssertEqual(highlight.frame.minY, 0)
-    XCTAssertEqual(clock.activeCount, 1)
-    time = 0.02; clock.advance()
-    let intermediate = highlight.frame
-    XCTAssertGreaterThan(intermediate.minY, 0)
-    XCTAssertLessThan(intermediate.minY, 96)
     move(48)
-    XCTAssertEqual(highlight.frame, intermediate, "Retarget without jumping back to the old row")
-    XCTAssertEqual(clock.activeCount, 1, "Rapid input never leaves multiple highlights or timers")
-    time = 0.04; clock.advance()
-    XCTAssertLessThan(highlight.frame.minY, intermediate.minY)
-    move(48, animated: false)
-    XCTAssertEqual(clock.activeCount, 1, "Metadata/layout refresh preserves an in-flight glide")
-    time = 0.100001; clock.advance()
-    XCTAssertEqual(highlight.frame.minY, 48)
-    XCTAssertEqual(clock.activeCount, 0, "The glide ends at the shared 80 ms duration")
-    XCTAssertEqual(RadiusNativeMotionConfiguration.interactionDurationMilliseconds, 80)
+    XCTAssertEqual(highlight.layer?.borderWidth, 1)
     XCTAssertNil(highlight.hitTest(.zero))
     XCTAssertFalse(highlight.isAccessibilityElement())
+    highlight.reset()
+    XCTAssertTrue(highlight.isHidden)
+    move(96)
+    XCTAssertFalse(highlight.isHidden)
+    highlight.removeFromSuperview()
+    XCTAssertTrue(highlight.isHidden)
     XCTAssertFalse(window.isVisible)
   }
 
-  func testReducedMotionDismissalAndDetachmentSettleWithoutStaleAnimation() {
-    let window = window()
-    defer { window.close() }
-    var time = 0.0
-    let clock = RadiusRowAnimationClock(now: { time }, automaticallyDriven: false)
-    let highlight = RadiusNativeOmniboxSelectionHighlight(rowClock: clock)
-    window.contentView?.addSubview(highlight)
-    func move(_ y: CGFloat, reduced: Bool = false) {
-      highlight.update(frame: .init(x: 0, y: y, width: 300, height: 44),
-        color: NSColor.blue.cgColor, borderColor: NSColor.white.cgColor, borderWidth: 1,
-        animated: true, reducedMotion: reduced)
-    }
-    move(0); move(96)
-    time = 0.02; clock.advance()
-    move(96, reduced: true)
-    XCTAssertEqual(highlight.frame.minY, 96)
-    XCTAssertEqual(clock.activeCount, 0)
-    XCTAssertEqual(highlight.layer?.borderWidth, 1)
-    move(0)
-    highlight.reset()
-    XCTAssertTrue(highlight.isHidden)
-    XCTAssertEqual(clock.activeCount, 0)
-    move(48)
-    XCTAssertEqual(highlight.frame.minY, 48, "Reopening has no travel from a previous session")
-    XCTAssertEqual(clock.activeCount, 0)
-    move(96)
-    highlight.removeFromSuperview()
-    XCTAssertTrue(highlight.isHidden)
-    XCTAssertEqual(clock.activeCount, 0)
-  }
-
-  func testActionsAndSearchGlideWithoutMovingRowsDelayingInputOrStealingFocus() throws {
-    try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+  func testActionsAndSearchSelectInstantlyWithMouseAndKeyboard() throws {
     for palette in [false, true] {
       for actionsMode in [false, true] {
         for dark in [false, true] {
           let window = window()
           defer { window.close() }
-          var time = 0.0
-          let clock = RadiusRowAnimationClock(now: { time }, automaticallyDriven: false)
-          let editor = RadiusNativeOmniboxEditorView(frame: .zero, selectionClock: clock)
+          let editor = RadiusNativeOmniboxEditorView(frame: .zero)
           editor.commandPalette = palette
           window.contentView?.addSubview(editor)
           defer { editor.dismissActiveSession() }
@@ -103,7 +59,7 @@ final class RadiusNativeOmniboxSelectionHighlightTests: XCTestCase {
               : .init(id: "row-\(index)", title: "Result \(index)", url: "https://example.test/\(index)")
           }
           var events: [RadiusNativeOmniboxInputEvent] = []
-          let request = RadiusNativeOmniboxShowRequest(promptId: "glide",
+          let request = RadiusNativeOmniboxShowRequest(promptId: "instant-selection",
             anchorRect: .init(x: 40, y: 60, width: 720, height: 456), initialValue: actionsMode ? "" : "test",
             appearance: dark ? "dark" : "light", suggestions: actionsMode ? [] : items,
             actions: actionsMode ? items : [], actionsTabEnabled: true, initialActionsMode: actionsMode)
@@ -116,11 +72,11 @@ final class RadiusNativeOmniboxSelectionHighlightTests: XCTestCase {
           XCTAssertEqual(rows.count, 4)
           guard rows.count == 4 else { return }
           let highlight = try XCTUnwrap(descendants(editor).compactMap { $0 as? RadiusNativeOmniboxSelectionHighlight }.first)
-          func hover(_ index: Int) throws {
+          func hover(_ index: Int, x: CGFloat = 30) throws {
             let row = rows[index]
-            let point = row.convert(CGPoint(x: 30, y: row.bounds.midY), to: nil)
+            let point = row.convert(CGPoint(x: x, y: row.bounds.midY), to: nil)
             row.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: point,
-              modifierFlags: [], timestamp: time, windowNumber: window.windowNumber, context: nil,
+              modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
               eventNumber: 1, clickCount: 0, pressure: 0)))
           }
           try hover(0)
@@ -129,21 +85,19 @@ final class RadiusNativeOmniboxSelectionHighlightTests: XCTestCase {
           try hover(2)
           XCTAssertEqual(editor.debugSelectedIndex, 2, "Selection is immediate, never delayed by motion")
           XCTAssertEqual(events.last?.selectedSuggestion?.id, "row-2")
-          XCTAssertEqual(highlight.frame, frames[0])
-          XCTAssertEqual(clock.activeCount, 1)
-          time = 0.02; clock.advance()
-          XCTAssertGreaterThan(highlight.frame.minY, frames[0].minY)
-          XCTAssertLessThan(highlight.frame.minY, frames[2].minY)
-          try capture(editor, name: "\(palette)-\(actionsMode)-\(dark)-20ms")
-          let midway = highlight.frame
-          editor.debugMoveSelection(by: -1)
-          XCTAssertEqual(editor.debugSelectedIndex, 1)
-          XCTAssertEqual(highlight.frame, midway)
-          XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
-          time = 0.100001; clock.advance()
-          XCTAssertEqual(highlight.frame, frames[1])
-          XCTAssertEqual(clock.activeCount, 0)
-          try capture(editor, name: "\(palette)-\(actionsMode)-\(dark)-settled")
+          XCTAssertEqual(highlight.frame, frames[2])
+          for delta in [-1, 1, -1, -1, 1, 1] {
+            editor.debugMoveSelection(by: delta)
+            let index = try XCTUnwrap(editor.debugSelectedIndex)
+            XCTAssertEqual(highlight.frame, frames[index], "Arrow keys move the highlight before returning")
+            XCTAssertTrue(highlight.layer?.animationKeys()?.isEmpty ?? true)
+            XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
+          }
+          try hover(2, x: 31)
+          XCTAssertEqual(highlight.frame, frames[2])
+          try hover(3)
+          XCTAssertEqual(highlight.frame, frames[3])
+          try capture(editor, name: "\(palette)-\(actionsMode)-\(dark)-instant")
           XCTAssertEqual(rows.map(\.frame), frames)
           XCTAssertTrue(rows.allSatisfy { $0.layer?.backgroundColor?.alpha == 0 })
           let list = try XCTUnwrap(highlight.superview)
@@ -155,7 +109,6 @@ final class RadiusNativeOmniboxSelectionHighlightTests: XCTestCase {
           XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
           editor.dismissActiveSession()
           XCTAssertTrue(highlight.isHidden)
-          XCTAssertEqual(clock.activeCount, 0)
           XCTAssertFalse(window.isVisible)
         }
       }

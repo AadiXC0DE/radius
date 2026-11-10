@@ -21,12 +21,11 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(chip.bounds.maxX - ink.maxX, 8 - 0.5 / scale, file: file, line: line)
   }
 
-  private func makeEditor(dark: Bool = false, width: CGFloat = 720, grouped: Bool = false,
-    selectionClock: RadiusRowAnimationClock? = nil) -> (NSWindow, RadiusNativeOmniboxEditorView) {
+  private func makeEditor(dark: Bool = false, width: CGFloat = 720, grouped: Bool = false) -> (NSWindow, RadiusNativeOmniboxEditorView) {
     let window = NSWindow(
       contentRect: CGRect(x: 0, y: 0, width: 1000, height: 700),
       styleMask: [.titled], backing: .buffered, defer: false)
-    let editor = RadiusNativeOmniboxEditorView(frame: .zero, selectionClock: selectionClock)
+    let editor = RadiusNativeOmniboxEditorView(frame: .zero)
     editor.commandPalette = true
     window.contentView?.addSubview(editor)
     XCTAssertTrue(editor.show(
@@ -262,9 +261,7 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     ]
     for dark in [false, true] {
       for width: CGFloat in [360, 720] {
-        var time = 0.0
-        let clock = RadiusRowAnimationClock(now: { time }, automaticallyDriven: false)
-        let (window, editor) = makeEditor(dark: dark, width: width, selectionClock: clock)
+        let (window, editor) = makeEditor(dark: dark, width: width)
         editor.dismissActiveSession()
         var responses: [RadiusNativeOmniboxResponse] = []
         XCTAssertTrue(editor.show(request: .init(
@@ -312,11 +309,8 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
           XCTAssertFalse(rows[4].subviews.contains {
             !$0.isHidden && $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
           })
-          time = (time + RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000).nextUp
-          clock.advance()
           let highlight = try XCTUnwrap(descendants(editor).compactMap { $0 as? RadiusNativeOmniboxSelectionHighlight }.first)
           XCTAssertEqual(highlight.frame, rows[3].frame)
-          XCTAssertEqual(clock.activeCount, 0)
           try render(editor, name: "consolidated-\(dark)-\(Int(width))-\(held)")
         }
         editor.debugMoveSelection(by: 1)

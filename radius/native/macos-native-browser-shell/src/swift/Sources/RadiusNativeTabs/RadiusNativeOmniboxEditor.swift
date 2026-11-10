@@ -754,8 +754,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private let submitButton = RadiusNativeOmniboxSubmitButton(frame: .zero)
   private let suggestionScrollView = NSScrollView()
   private let suggestionListView = RadiusNativeOmniboxSuggestionListView()
-  private let selectionHighlight: RadiusNativeOmniboxSelectionHighlight
-  private var animateSelectionChange = false
+  private let selectionHighlight = RadiusNativeOmniboxSelectionHighlight()
   private var renderedActionsMode = false
   private let externalEditUndoManager: UndoManager = {
     let manager = UndoManager()
@@ -824,12 +823,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     )
   }
 
-  override convenience init(frame frameRect: NSRect) {
-    self.init(frame: frameRect, selectionClock: nil)
-  }
-
-  init(frame frameRect: NSRect, selectionClock: RadiusRowAnimationClock?) {
-    selectionHighlight = RadiusNativeOmniboxSelectionHighlight(rowClock: selectionClock)
+  override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
     if #available(macOS 14.0, *) { clipsToBounds = false }
@@ -1098,8 +1092,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       let row = rows.first(where: { !$0.isHidden && $0.index == index })
     else { selectionHighlight.reset(); return }
     selectionHighlight.update(frame: row.frame, color: row.selectionFill,
-      borderColor: row.selectionBorder, borderWidth: row.selectionBorderWidth,
-      animated: animateSelectionChange, reducedMotion: currentAccessibilityAppearance.reduceMotion)
+      borderColor: row.selectionBorder, borderWidth: row.selectionBorderWidth)
   }
 
   func show(
@@ -1438,14 +1431,11 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private func render(
     selectInitialText: Bool,
     preserveEditorValue: Bool = false,
-    commandHeld: Bool? = nil,
-    animateSelection: Bool = false
+    commandHeld: Bool? = nil
   ) {
     guard let session else { return }
     if renderedActionsMode != session.isActionsMode { selectionHighlight.reset() }
     renderedActionsMode = session.isActionsMode
-    animateSelectionChange = animateSelection
-    defer { animateSelectionChange = false }
     if !isTabSearch { ensureSuggestionRows(session.suggestions.count) }
     if isTabSearch {
       // Entering from a large root Actions catalog must not retain every
@@ -1674,7 +1664,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     else { return }
     takeKeyboardSelectionOwnership()
     self.session = session
-    render(selectInitialText: false, animateSelection: true)
+    render(selectInitialText: false)
     onInput?(event)
   }
 
@@ -1684,7 +1674,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       let event = session.selectSuggestion(at: index)
     else { return }
     self.session = session
-    render(selectInitialText: false, animateSelection: true)
+    render(selectInitialText: false)
     onInput?(event)
   }
 
