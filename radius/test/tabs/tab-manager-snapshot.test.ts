@@ -568,6 +568,53 @@ for (const transport of ['browser-window-ipc', 'renderer-mojo', 'revision-guarde
   }
 }
 
+for (const remaining of [0, 1]) {
+  test(`deferred active close reconciles native order with ${remaining} remaining tabs`, async () => {
+    const { createNativeTab, restoreWindow } = installWebContentsCreate()
+    try {
+      const manager = new TabManager({ defaultUrl: 'radius://newtab' })
+      const closing = createNativeTab('about:blank')
+      manager.adopt(closing)
+      const retained = remaining ? createNativeTab('https://retained.example/') : null
+      if (retained) manager.adopt(retained)
+      const initial = window.webContents.getCurrentWindowSnapshot()
+      const ids = retained ? [retained.id] : []
+      const committed = {
+        ...initial,
+        revision: initial.revision + 1,
+        layoutRevision: initial.layoutRevision + 1,
+        ids,
+        activeTabId: retained?.id ?? null,
+        handles: initial.handles.filter(tab => ids.includes(tab.id)),
+        states: initial.states.filter(tab => ids.includes(tab.id)),
+        layout: {
+          slots: initial.layout.slots.filter(slot => slot.id !== `slot-${closing.id}`),
+          activeSlotId: retained ? `slot-${retained.id}` : null,
+          focusedCellId: retained ? `cell-${retained.id}` : null,
+        },
+      }
+      let reads = 0
+      window.webContents.closeActiveTab = async () => {
+        closing.destroy()
+        window.webContents.getCurrentWindowSnapshot = () => { reads += 1; return committed }
+        return {
+          acceptedRevision: committed.revision,
+          acceptedLayoutRevision: committed.layoutRevision,
+          snapshotDeferred: true,
+          closedTabIds: [closing.id], blockedTabIds: [],
+          results: { [closing.id]: { closed: true } },
+        }
+      }
+      const { closeResult } = await manager.requestCloseActiveTab({
+        activeTabId: closing.id, expectedRevision: initial.revision,
+      })
+      assert.equal(reads, 1)
+      assert.equal(closeResult.snapshot, committed)
+      assert.deepEqual(manager.list().map(tab => tab.id), ids)
+    } finally { restoreWindow() }
+  })
+}
+
 test('revision conflicts reject active close without retrying or detaching the tab', async () => {
   const { closeOptions, createNativeTab, restoreWindow } = installWebContentsCreate()
   try {

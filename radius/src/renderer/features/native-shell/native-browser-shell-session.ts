@@ -86,6 +86,7 @@ export class NativeBrowserShellSession {
   private unavailable = false
   private submittedState: string | null = null
   private updateInFlight = false
+  private pendingPublication: Promise<void> = Promise.resolve()
   private unsubscribeIntent: (() => void) | null = null
   private readonly recentCommands: NativeTabCloseCommandTrace[] = []
   private readonly handledIntentIds = {
@@ -114,7 +115,7 @@ export class NativeBrowserShellSession {
 
     const initialState = this.currentState()
     this.submittedState = JSON.stringify(initialState)
-    void this.transport.show(initialState)
+    this.pendingPublication = this.transport.show(initialState)
       .then((shown) => {
         if (!this.isCurrent(generation)) return
         this.shown = shown
@@ -142,7 +143,7 @@ export class NativeBrowserShellSession {
     this.submittedState = signature
     this.updateInFlight = true
     const generation = this.generation
-    void this.transport.update(state)
+    this.pendingPublication = this.transport.update(state)
       .then((updated) => {
         if (!this.isCurrent(generation)) return
         this.updateInFlight = false
@@ -157,6 +158,19 @@ export class NativeBrowserShellSession {
         this.updateInFlight = false
         this.reportUnavailable(error instanceof Error ? error.message : String(error))
       })
+  }
+
+  /** Wait until AppKit has applied the latest coalesced target state. */
+  async flush(): Promise<boolean> {
+    const generation = this.generation
+    this.publishState()
+    while (this.isCurrent(generation)) {
+      const pending = this.pendingPublication
+      await pending
+      if (!this.isCurrent(generation)) return false
+      if (pending === this.pendingPublication) return this.shown && !this.unavailable
+    }
+    return false
   }
 
   stop(): void {
@@ -338,6 +352,10 @@ export class NativeBrowserShellSessionController {
   private session: NativeBrowserShellSession | null = null
 
   constructor(private readonly transport: NativeBrowserShellTransport) {}
+
+  flush(): Promise<boolean> {
+    return this.session?.flush() ?? Promise.resolve(false)
+  }
 
   update(binding: NativeBrowserShellSessionBinding): void {
     const bindingKey = binding.state.shellId

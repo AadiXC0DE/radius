@@ -807,6 +807,7 @@ test('application controller owns source subscriptions, snapshot publication, an
   const controller = new NativeBrowserShellApplicationController(
     () => services,
     {
+      flush: async () => true,
       stop: () => calls.push('stop-session'),
       update: (sessionBinding) => sessionUpdates.push(sessionBinding),
     },

@@ -238,7 +238,7 @@ export type NativeBrowserShellApplicationServicesFactory = (
 
 export type NativeBrowserShellSessionOwner = Pick<
   NativeBrowserShellSessionController,
-  'stop' | 'update'
+  'stop' | 'update' | 'flush'
 >
 
 export interface NativeBrowserShellApplicationEnvironment {
@@ -726,6 +726,9 @@ export class NativeBrowserShellApplicationController {
     if (binding.actions.tabs.length === 0) {
       const id = await binding.actions.addTab('about:blank')
       if (id === null) return false
+      // The native editor validates its target against the applied shell state.
+      // A coalesced empty-window update may still be in flight after creation.
+      if (!await this.session.flush()) return false
       rendererOmniboxFocusedSessionService.requestFocus(id)
       return true
     }
