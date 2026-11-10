@@ -3,8 +3,15 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { EventEmitter } from 'node:events'
 import { SpaceRegistry } from '../../src/main/features/profiles/registry/space-registry'
-import { tabSessionSnapshotForProfileWindow, type BrowserShellProfileTabSessionSnapshot } from '../../src/shared/tabs/tab-session'
+import { ProfileSpacesController } from '../../src/main/features/profiles/window-manager/profile-spaces-controller'
+import { SpaceSessionRouter } from '../../src/main/features/profiles/window-manager/space-session-router'
+import { isNewtabUrl } from '../../src/shared/internal-pages/urls'
+import { preparedSpaceHasContent } from '../../src/main/features/profiles/window-manager/prepared-space-session'
+import { flushBrowserSessionsBeforeQuit } from '../../src/main/windows/browser-session-quit'
+import { loadSpaceSessionRouting } from './fixtures/space-session-routing-harness'
+import { orderBrowserShellProfileWindowsForStartup, tabSessionSnapshotForProfileWindow, type BrowserShellProfileTabSessionSnapshot, type BrowserShellTabSessionSnapshot } from '../../src/shared/tabs/tab-session'
 
 test('an explicit new window never falls back to another Space within the same Profile', () => {
   const saved: BrowserShellProfileTabSessionSnapshot = { version: 3, lastActiveWindowId: 'space:old:window',
@@ -29,6 +36,7 @@ test('confirmed creation persists one Space and retries selection without duplic
   const input = { profileId: 'work', name: 'Research', color: 'purple' }
   const window = { id: 1 }
   const context = vm.createContext({ spaceRegistry, createdSpaceDrafts: new Map(),
+    profileSpaces: { prepareCollection: async () => {} },
     spaceForWindow: () => spaceRegistry.get('work'), getWindowContext: () => ({ mode: 'browser' }),
     refreshNativeProfileSpaces() {}, selectBrowserSpace: async (source: unknown, id: string) => {
       assert.equal(source, window); assert.notEqual(id, 'work'); attempts++
@@ -65,6 +73,7 @@ test('startup restores only the selected Space, even with several windows in the
   const windows = [{ id: 'legacy', tabs: [] }, { id: ownId, tabs: [] }]
   const restored: string[] = []
   const context = vm.createContext({ startupDebug() {}, restoreUpdateRestartBrowserWindows: async () => false,
+    getSpaceSessionRouter: () => ({ additionalStartupRoots: () => [] }), reserveBrowserSessionRestore() {},
     readLastActiveSpace: () => selected.id, spaceRegistry: registry, resolveProfileId: () => 'work',
     readTabSessionWindows: (id: string) => { assert.equal(id, 'work'); return windows },
     restoreProfileBrowserWindows: async (id: string, rows: typeof windows) => {
@@ -74,4 +83,134 @@ test('startup restores only the selected Space, even with several windows in the
   vm.runInContext(code, context)
   await vm.runInContext('restoreInitialBrowserWindows()', context)
   assert.deepEqual(restored, [ownId])
+})
+
+function mainRestoreFixture(update: boolean) {
+  const profiles = ['default', 'work'].map(id => ({ id, name: id, avatar: '', partition: `persist:${id}`, createdAtMs: 1 }))
+  const registry = new SpaceRegistry({ profiles: () => profiles, load: () => null, save() {} })
+  const rows: BrowserShellProfileTabSessionSnapshot['windows'] = [99, 1, 1, 1, 2, 1].map((count, i) => ({
+    id: `legacy-${i}`, updatedAt: i, tabs: Array.from({ length: count }, (_, tab) => ({ id: `tab-${i}-${tab}`, url: `https://example.test/${tab}` })),
+    groups: [], activeTabId: `tab-${i}-0`,
+  }))
+  const roots = Array.from({ length: 5 }, (_, i) => ({ id: registry.newWindowSessionId('work'), updatedAt: i,
+    tabs: [{ id: `work-${i}`, url: 'https://work.test' }], groups: [], activeTabId: `work-${i}` }))
+  const snapshots = new Map<string, BrowserShellProfileTabSessionSnapshot>([
+    ['default', { version: 3, lastActiveWindowId: rows[0].id, windows: rows }],
+    ['work', { version: 3, lastActiveWindowId: roots[4].id, windows: roots }],
+  ])
+  const router = new SpaceSessionRouter({ load: () => null, save() {}, spaces: () => registry.list(),
+    readProfile: id => snapshots.get(id) ?? null, spaceForSession: (profile, id) => registry.spaceForSession(profile, id),
+    newSessionId: id => registry.newWindowSessionId(id), report() {} })
+  const windows: TestWindow[] = [], sessionIds = new Map<number, string>(), windowProfiles = new Map<number, string>()
+  class TestWindow extends EventEmitter {
+    id = windows.length + 1
+    webContents = { getURL: () => 'radius://chat', isDestroyed: () => false }
+    snapshot?: BrowserShellTabSessionSnapshot
+    constructor(snapshot?: BrowserShellTabSessionSnapshot) { super(); this.snapshot = snapshot; windows.push(this) }
+    isDestroyed() { return false }
+    isVisible() { return false }
+    getNormalBounds() { return { x: 0, y: 0, width: 800, height: 600 } }
+  }
+  const unpersisted = new Set<number>()
+  const context: Record<string, unknown> = {
+    console, startupDebug() {}, spaceRegistry: registry,
+    getSpaceSessionRouter: () => router, getTabSessionWindowId: (id: number) => sessionIds.get(id),
+    profileRegistry: { getProfile: (id: string) => profiles.find(p => p.id === id), markOpened() {} },
+    profileWindowManager: { getWindowProfileId: (id: number) => windowProfiles.get(id), registerWindow: (profile: string, window: TestWindow) => windowProfiles.set(window.id, profile) },
+    BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => windows },
+    resolveProfileId: (id?: string) => id ?? 'default', readLastActiveSpace: () => 'work',
+    readTabSessionWindows: (id: string) => orderBrowserShellProfileWindowsForStartup(snapshots.get(id)!.windows, snapshots.get(id)!.lastActiveWindowId),
+    waitForRestoredBrowserWindowExtensions: async () => {},
+    consumeUpdateRestartRestoreIntent: () => update ? { createdAt: 1, windows: roots.map(row => ({ profileId: 'work', tabSessionWindowId: row.id, snapshot: row })) } : null,
+    profileIdShouldPersistBrowserState: () => true,
+    createManagedWindow: (options: { browserTabSessionWindow?: BrowserShellTabSessionSnapshot; tabSessionWindowId: string; beforeLoad(window: TestWindow): void }) => {
+      const window = new TestWindow(options.browserTabSessionWindow)
+      sessionIds.set(window.id, options.tabSessionWindowId)
+      options.beforeLoad(window)
+      return window
+    },
+    refreshApplicationMenu() {}, attachProfileSpacePresentation() {}, profileSpaceHost: (window: TestWindow) => window,
+    spaceIdsByWindow: new Map(), speculativeSpaceWindows: new Set(), unpersistedSpaceWindows: unpersisted,
+    stableProfileWindowEnabled: true, getWindowContext: () => ({ mode: 'browser' }), isNewtabUrl, preparedSpaceHasContent,
+    withProfileNewtabOverride: () => null,
+    flushTabSessionForWindow: async () => true,
+  }
+  const api = loadSpaceSessionRouting(context)
+  const controller = new ProfileSpacesController<TestWindow>({
+    spaceId: window => api.spaceForWindow(window)?.id ?? null, hasSpace: id => Boolean(registry.get(id)),
+    create: (id, source) => api.createSpaceRuntime(id, source), ready: async () => {}, present: async () => {}, selected() {},
+    collection: { ids: () => registry.list().map(space => space.id), create: (id, source) => api.createSpaceRuntime(id, source, true),
+      discard() {}, changed() {}, claimed: window => api.claimSpaceSession(window) },
+  })
+  // vm contexts retain the object; install the controller before executing.
+  context.profileSpaces = controller
+  return { api, controller, windows, roots, sessionIds, unpersisted, TestWindow, router, registry, context }
+}
+
+for (const update of [false, true]) test(`${update ? 'update' : 'ordinary'} startup uses the real main routing path and preserves the foreground 99-tab session`, async () => {
+  const f = mainRestoreFixture(update)
+  await f.api.restoreInitialBrowserWindows()
+  const rootWindows = f.windows.filter(window => f.roots.some(root => root.id === f.sessionIds.get(window.id)))
+  await Promise.all(rootWindows.map(window => f.controller.prepareCollection(window)))
+  const foreground = rootWindows.at(-1)!
+  const selected = await f.controller.switchTo(foreground, 'default')
+  assert.equal(selected.window.snapshot?.tabs.length, 99)
+  assert.equal(f.sessionIds.get(selected.window.id), 'legacy-0')
+  assert.equal(f.windows.length, 10)
+  assert.equal(new Set(f.windows.map(window => f.sessionIds.get(window.id))).size, 10)
+})
+
+test('the actual persistence gate excludes untouched placeholders and promotes user/background work', async () => {
+  const f = mainRestoreFixture(false)
+  const window = new f.TestWindow()
+  const blank: BrowserShellTabSessionSnapshot = { version: 3,
+    tabs: [{ id: 'new', url: 'radius://chat/', metadata: { radius: { coreSurface: { surfaceName: 'chat' }, tabExtras: { profileId: 'work' } } } }],
+    groups: [], activeTabId: 'new', layout: { slots: [{ id: 'slot', root: { id: 'leaf', kind: 'leaf', tabId: 'new' } }], activeSlotId: 'slot', focusedCellId: 'leaf' } }
+  f.unpersisted.add(window.id)
+  assert.equal(f.api.shouldPersistWindowTabSession(window), true, 'Prepared windows must receive the final flush')
+  assert.equal(f.api.shouldSkipPreparedSpaceSnapshot(window, blank), true)
+  assert.equal(f.api.shouldSkipPreparedSpaceSnapshot(window, { ...blank, tabs: [{ id: 'new', url: 'https://example.test/' }] }), false)
+  assert.equal(f.api.shouldSkipPreparedSpaceSnapshot(window, { ...blank, tabs: [blank.tabs[0], { ...blank.tabs[0], id: 'another' }] }), false)
+  assert.equal(f.api.shouldSkipPreparedSpaceSnapshot(window, { ...blank, tabs: [{ ...blank.tabs[0], metadata: { radius: { chat: { conversationId: 'existing' } } } }] }), false)
+  f.api.claimSpaceSession(window)
+  assert.equal(f.api.shouldSkipPreparedSpaceSnapshot(window, blank), false)
+  // Restored hidden sessions were never classified as unsaved placeholders.
+  assert.equal(f.api.shouldSkipPreparedSpaceSnapshot(new f.TestWindow(blank), blank), false)
+})
+
+test('quit and update flush prepared Spaces so a pending background mutation cannot miss the save debounce', async () => {
+  const f = mainRestoreFixture(false)
+  const research = f.registry.create({ profileId: 'work', name: 'Research', color: 'purple' })
+  await f.api.restoreInitialBrowserWindows()
+  await Promise.all(f.windows.filter(window => f.roots.some(root => root.id === f.sessionIds.get(window.id)))
+    .map(window => f.controller.prepareCollection(window)))
+  const prepared = f.windows.find(window => f.api.spaceForWindow(window)?.id === research.id)!
+  assert(f.unpersisted.has(prepared.id))
+  const flushed: number[] = []
+  const failures: string[] = []
+  Object.assign(f.context, {
+    flushTabSessionForWindow: async (window: { id: number }) => { flushed.push(window.id); return true },
+    reportTabSessionFailure: (operation: string) => failures.push(operation),
+    clearUpdateRestartRestoreIntent() {}, writeUpdateRestartRestoreIntent: () => true,
+    readTabSessionSnapshot: () => null, flushBrowserSessionsBeforeQuit,
+    flushSessionsStorage() {}, liveWindowSessions: () => [],
+  })
+  await f.api.prepareUpdateRestartBrowserRestore('next')
+  assert(flushed.includes(prepared.id), 'Update flush must not skip a pending prepared-space mutation')
+  flushed.length = 0
+  await f.api.prepareAppQuit()
+  assert(flushed.includes(prepared.id), 'Ordinary quit must flush the same pending mutation')
+  assert.equal(failures.length, 0)
+})
+
+test('asynchronous Space collection startup failure reaches Sentry instead of only the console', async () => {
+  const f = mainRestoreFixture(false), failures: string[] = []
+  Object.assign(f.context, {
+    profileSpaces: { prepareCollection: async () => { throw new Error('Native Space unavailable') } },
+    reportTabSessionFailure: (operation: string) => failures.push(operation),
+    console: { error() {} },
+  })
+  f.api.createAndRegisterManagedWindow({ profileId: 'work' })
+  await Promise.resolve()
+  assert.deepEqual(failures, ['startup'])
 })

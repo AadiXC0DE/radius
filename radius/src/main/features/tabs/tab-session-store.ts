@@ -21,11 +21,14 @@ import {
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { compareTabSessionSnapshots } from '@main/features/tabs/tab-session-equivalence'
 import { requirePersistedBrowserTabIds } from '@shared/tabs/live-browser-tab-ids'
+import { reportTabSessionFailure } from './tab-session-monitor'
 
 type ResolveProfileId = (windowId: number) => string | null
 type RegisterTabSessionHandlersOptions = {
   shouldPersistProfile?: (profileId: string | null) => boolean
   shouldPersistWindow?: (window: BrowserWindow) => boolean
+  shouldSkipWindowSnapshot?: (window: BrowserWindow, snapshot: BrowserShellTabSessionSnapshot) => boolean
+  didPersistWindow?: (window: BrowserWindow) => void
 }
 type BrowserProfileSession = Session & {
   getBrowserTabSession?: () => unknown
@@ -129,6 +132,7 @@ function canWriteWindowSnapshotToNative(snapshot: BrowserShellTabSessionSnapshot
 function readProfileSnapshot(profileId: string | null, strict = false): BrowserShellProfileTabSessionSnapshot | null {
   const browserSession = profileSessionFor(profileId)
   if (typeof browserSession?.getBrowserTabSession !== 'function') {
+    reportTabSessionFailure('read', 'api-unavailable')
     if (strict) throw new Error('Native browser tab session read API is unavailable')
     console.error('[browser-shell] native browser tab session read API is unavailable')
     return null
@@ -136,9 +140,13 @@ function readProfileSnapshot(profileId: string | null, strict = false): BrowserS
   try {
     const raw = browserSession.getBrowserTabSession()
     const snapshot = normalizeProfileSnapshot(raw)
-    if (strict && raw != null && !snapshot) throw new Error('Invalid native browser tab session')
+    if (raw != null && !snapshot) {
+      reportTabSessionFailure('read', 'invalid-snapshot')
+      if (strict) throw new Error('Invalid native browser tab session')
+    }
     return snapshot
   } catch (error) {
+    reportTabSessionFailure('read', 'native-error')
     if (strict) throw error
     console.warn('[browser-shell] failed to load native browser tab session snapshot', error)
     return null
@@ -154,6 +162,7 @@ function writeProfileSnapshot(
   const browserSession = profileSessionFor(profileId)
   if (!canWriteProfileSnapshotToNative(normalized)) return false
   if (typeof browserSession?.setBrowserTabSession !== 'function') {
+    reportTabSessionFailure('write', 'api-unavailable')
     console.error('[browser-shell] native browser tab session write API is unavailable')
     return false
   }
@@ -165,12 +174,14 @@ function writeProfileSnapshot(
       ? normalizeProfileSnapshot(browserSession.getBrowserTabSession())
       : null
     if (!readback || !compareTabSessionSnapshots(readback, normalized).equivalent) {
+      reportTabSessionFailure('write', 'round-trip-mismatch')
       console.error('[browser-shell] native browser tab session write did not round-trip')
       return false
     }
     retireObsoleteTabSessionFiles(profileId)
     return true
   } catch (error) {
+    reportTabSessionFailure('write', 'native-error')
     console.warn('[browser-shell] failed to save native browser tab session snapshot', error)
     return false
   }
@@ -179,6 +190,7 @@ function writeProfileSnapshot(
 function clearProfileSnapshot(profileId: string | null): boolean {
   const browserSession = profileSessionFor(profileId)
   if (typeof browserSession?.clearBrowserTabSession !== 'function') {
+    reportTabSessionFailure('clear', 'api-unavailable')
     console.error('[browser-shell] native browser tab session clear API is unavailable')
     return false
   }
@@ -187,6 +199,7 @@ function clearProfileSnapshot(profileId: string | null): boolean {
     retireObsoleteTabSessionFiles(profileId)
     return true
   } catch (error) {
+    reportTabSessionFailure('clear', 'native-error')
     console.warn('[browser-shell] failed to clear native browser tab session snapshot', error)
     return false
   }
@@ -228,6 +241,7 @@ function writeProfileWindowSnapshot(
     },
   )
   if (typeof browserSession?.setBrowserTabSessionWindow !== 'function') {
+    reportTabSessionFailure('write', 'api-unavailable')
     console.error('[browser-shell] native browser tab session window write API is unavailable')
     return false
   }
@@ -247,12 +261,14 @@ function writeProfileWindowSnapshot(
       ? normalizeProfileSnapshot(browserSession.getBrowserTabSession())
       : null
     if (!readback || !compareTabSessionSnapshots(readback, expectedProfileSnapshot).equivalent) {
+      reportTabSessionFailure('write', 'round-trip-mismatch')
       console.error('[browser-shell] native browser tab session window write did not round-trip')
       return false
     }
     retireObsoleteTabSessionFiles(profileId)
     return true
   } catch (error) {
+    reportTabSessionFailure('write', 'native-error')
     console.warn('[browser-shell] failed to save native browser tab session window', error)
     return false
   }
@@ -280,6 +296,11 @@ export function readTabSessionWindows(profileId: string | null): BrowserShellPro
     profileSnapshot.windows,
     profileSnapshot.lastActiveWindowId,
   )
+}
+
+/** Preserve last-active metadata for consumers selecting a single session. */
+export function readTabSessionProfile(profileId: string): BrowserShellProfileTabSessionSnapshot | null {
+  return readProfileSnapshot(profileId)
 }
 
 /** Reconciliation must preserve saved tabs even when their Space is inactive. */
@@ -399,6 +420,11 @@ export function registerTabSessionHandlers(
     const profileId = window ? resolveProfileId(window.id) : null
     if (!shouldPersistProfile(profileId)) return false
     if (window && !shouldPersistWindow(window)) return false
-    return writeSnapshot(profileId, normalized, window)
+    // Intentionally empty prepared Spaces acknowledge a flush without writing.
+    // They must still receive it: background work may be awaiting its debounce.
+    if (window && options.shouldSkipWindowSnapshot?.(window, normalized)) return true
+    const written = writeSnapshot(profileId, normalized, window)
+    if (written && window) options.didPersistWindow?.(window)
+    return written
   })
 }

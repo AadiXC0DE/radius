@@ -1072,6 +1072,7 @@ import {
   readPersistedBrowserTabIds,
   readTabSessionSnapshot,
   readTabSessionWindows,
+  readTabSessionProfile,
   registerTabSessionHandlers,
   removeTabSessionWindow,
 } from '@main/features/tabs/tab-session-store'
@@ -1180,6 +1181,10 @@ import {
 import { closeBrowserImportSourceWindow } from '@main/features/profiles/import/browser-import-source-window'
 import { browserImportWindowRestore } from '@main/features/profiles/import/browser-import-window-restore'
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
+import { createSpaceSessionRouter } from '@main/features/profiles/window-manager/space-session-store'
+import { preparedSpaceHasContent } from '@main/features/profiles/window-manager/prepared-space-session'
+import { reportTabSessionFailure } from '@main/features/tabs/tab-session-monitor'
+import type { SpaceSessionReference } from '@main/features/profiles/window-manager/space-session-router'
 import { createProfileSpaces, readLastActiveSpace, waitForSpaceWindow } from '@main/features/profiles/window-manager/profile-spaces'
 import {
   activeProfileSpaceWindow, attachProfileSpacePresentation, configureProfileSpacePresentation,
@@ -1621,6 +1626,33 @@ const createdSpaceDrafts = new Map<string, { input: string; space: BrowserShellS
 // Only never-visited speculative windows are disposable. Claiming one removes
 // it from this set before it can receive user input or normal close semantics.
 const speculativeSpaceWindows = new Set<number>()
+const unpersistedSpaceWindows = new Set<number>()
+let spaceSessionRouter: ReturnType<typeof createSpaceSessionRouter> | undefined
+function getSpaceSessionRouter() {
+  return spaceSessionRouter ??= createSpaceSessionRouter({
+    spaces: () => spaceRegistry.list(),
+    spaceForSession: (profileId, id) => spaceRegistry.spaceForSession(profileId, id),
+    readProfile: readTabSessionProfile,
+    newSessionId: id => spaceRegistry.newWindowSessionId(id),
+  })
+}
+function spaceSessionReference(window: BrowserWindow): SpaceSessionReference | null {
+  const space = spaceForWindow(window)
+  const sessionId = getTabSessionWindowId(window.id)
+  return space && sessionId ? { profileId: space.profileId, spaceId: space.id, sessionId } : null
+}
+function claimSpaceSession(window: BrowserWindow): void {
+  speculativeSpaceWindows.delete(window.id)
+  const wasUnpersisted = unpersistedSpaceWindows.delete(window.id)
+  const reference = spaceSessionReference(window)
+  if (reference) getSpaceSessionRouter().remember(reference, { durable: true })
+  if (wasUnpersisted) void flushTabSessionForWindow(window)
+}
+function didPersistWindowTabSession(window: BrowserWindow): void {
+  if (unpersistedSpaceWindows.delete(window.id)) speculativeSpaceWindows.delete(window.id)
+  const reference = spaceSessionReference(window)
+  if (reference) getSpaceSessionRouter().remember(reference, { durable: true })
+}
 function spaceForWindow(window: BrowserWindow): BrowserShellSpace | null {
   const id = spaceIdsByWindow.get(window.id)
   const profileId = profileWindowManager.getWindowProfileId(window.id)
@@ -1631,12 +1663,12 @@ function createSpaceRuntime(spaceId: string, source: BrowserWindow, prewarmSpace
   const space = spaceRegistry.get(spaceId)
   if (!space) throw new Error('The selected Space no longer exists.')
   const profileId = space.profileId
-  const assigned = new Set(profileWindowManager.getWindowsForProfile(profileId)
-    .map(window => getTabSessionWindowId(window.id)).filter(Boolean))
-  const saved = readTabSessionWindows(profileId).find(window => !assigned.has(window.id)
-    && spaceRegistry.spaceForSession(profileId, window.id)?.id === spaceId)
+  const sourceSession = spaceSessionReference(source)
+  if (!sourceSession) throw new Error('Missing source Space session.')
+  const { reference, saved } = getSpaceSessionRouter().select(sourceSession, space)
   return createAndRegisterManagedWindow({
-    profileId, spaceId, prewarmSpace, show: false, bounds: profileSpaceHost(source).getNormalBounds(),
+    profileId, spaceId, prewarmSpace, tabSessionWindowId: reference.sessionId,
+    show: false, bounds: profileSpaceHost(source).getNormalBounds(),
     beforeLoad: window => {
       try { attachProfileSpacePresentation(source, window) }
       catch (error) { window.destroy(); throw error }
@@ -1696,7 +1728,7 @@ const profileSpaces = createProfileSpaces({
   collection: {
     ids: () => spaceRegistry.list().map(space => space.id),
     create: (id, source) => createSpaceRuntime(id, source, true),
-    claimed: window => { speculativeSpaceWindows.delete(window.id) },
+    claimed: claimSpaceSession,
     discard: window => { window.destroy() },
     changed: () => publishNativeProfileSpaces(),
   },
@@ -4027,7 +4059,10 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
       const presentation = forgetProfileSpacePresentation(windowId)
       const closedProfileId = profileWindowManager.getWindowProfileId(windowId) ?? profileId
       const speculative = speculativeSpaceWindows.delete(windowId)
-      if (!speculative && !appQuitRequested && !updateRestartWindowCloseGuarded && details.tabSessionWindowId) {
+      unpersistedSpaceWindows.delete(windowId)
+      if ((!speculative || presentation?.closing) && !appQuitRequested && !updateRestartWindowCloseGuarded && details.tabSessionWindowId) {
+        const spaceId = spaceIdsByWindow.get(windowId)
+        if (spaceId) getSpaceSessionRouter().forget({ profileId: closedProfileId, spaceId, sessionId: details.tabSessionWindowId })
         const closedWindow = removeTabSessionWindow(closedProfileId, details.tabSessionWindowId)
         if (closedWindow) {
           recordRecentlyClosedWindow(closedProfileId, { window: closedWindow })
@@ -4055,9 +4090,17 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
     : options.tabSessionWindowId ? spaceRegistry.spaceForSession(profileId, options.tabSessionWindowId)
     : currentSpace?.profileId === profileId ? currentSpace : spaceRegistry.get(profileId)
   if (!space || space.profileId !== profileId) throw new Error('Invalid Profile for this Space.')
-  options = { ...options, spaceId: space.id,
-    tabSessionWindowId: options.tabSessionWindowId ?? spaceRegistry.newWindowSessionId(space.id) }
+  const tabSessionWindowId = options.tabSessionWindowId ?? spaceRegistry.newWindowSessionId(space.id)
+  options = { ...options, spaceId: space.id, tabSessionWindowId }
+  getSpaceSessionRouter().remember({ profileId, spaceId: space.id, sessionId: tabSessionWindowId }, {
+    durable: !options.prewarmSpace || Boolean(options.browserTabSessionWindow?.tabs.length || options.browserTabSessionWindow?.groups.length),
+  })
   let registered = false
+  const trackPreparedWindow = (window: BrowserWindow) => {
+    if (!options.prewarmSpace) return
+    speculativeSpaceWindows.add(window.id)
+    if (!options.browserTabSessionWindow) unpersistedSpaceWindows.add(window.id)
+  }
   startupDebug('main:create-and-register-window:start', {
     profileId,
     requestedProfileId: options.profileId ?? null,
@@ -4069,7 +4112,7 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
     ...options,
     profileId,
     beforeLoad: (createdWindow) => {
-      if (options.prewarmSpace) speculativeSpaceWindows.add(createdWindow.id)
+      trackPreparedWindow(createdWindow)
       options.beforeLoad?.(createdWindow)
       profileWindowManager.registerWindow(profileId, createdWindow)
       spaceIdsByWindow.set(createdWindow.id, space.id)
@@ -4084,8 +4127,8 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
   if (!registered) {
     profileWindowManager.registerWindow(profileId, window)
     spaceIdsByWindow.set(window.id, space.id)
-    if (options.prewarmSpace) speculativeSpaceWindows.add(window.id)
-    else profileRegistry.markOpened(profileId)
+    trackPreparedWindow(window)
+    if (!options.prewarmSpace) profileRegistry.markOpened(profileId)
     startupDebug('main:create-and-register-window:registered-after-create', {
       profileId,
       windowId: window.id,
@@ -4109,6 +4152,7 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
   })
   if (!options.prewarmSpace) {
     void profileSpaces.prepareCollection(window).catch(error => {
+      reportTabSessionFailure('startup', 'failed')
       console.error('[spaces] Could not initialize the complete Space collection', error)
     })
   }
@@ -4224,6 +4268,15 @@ function getWindowContext(window: BrowserWindow | null): PwaWindowContext {
 
 function shouldPersistWindowTabSession(window: BrowserWindow): boolean {
   return getWindowContext(window).mode !== 'page-popup'
+}
+
+function shouldSkipPreparedSpaceSnapshot(window: BrowserWindow, snapshot: BrowserShellTabSessionSnapshot): boolean {
+  if (!unpersistedSpaceWindows.has(window.id)) return false
+  // A prepared empty Space becomes durable on selection OR on a background
+  // mutation (for example, dragging a tab/group into its native page).
+  const profileId = profileWindowManager.getWindowProfileId(window.id)
+  const profile = profileId ? profileRegistry.getProfile(profileId) : null
+  return !preparedSpaceHasContent(snapshot, profile ? withProfileNewtabOverride(profile)?.newtabOverride?.url ?? undefined : undefined)
 }
 
 function applyTrafficLightPositionForWindowContext(
@@ -5222,6 +5275,13 @@ async function waitForRestoredBrowserWindowExtensions(
   }
 }
 
+function reserveBrowserSessionRestore(roots: Array<{ profileId: string; sessionId: string }>): void {
+  getSpaceSessionRouter().reserveRestore(roots.flatMap(root => {
+    const space = spaceRegistry.spaceForSession(root.profileId, root.sessionId)
+    return space ? [{ ...root, spaceId: space.id }] : []
+  }))
+}
+
 async function restoreProfileBrowserWindows(
   profileId: string,
   restoredWindows: BrowserShellProfileWindowSession[],
@@ -5293,6 +5353,8 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
     ])
   }
 
+  reserveBrowserSessionRestore([...windowsByProfileId].flatMap(([profileId, windows]) =>
+    windows.map(window => ({ profileId, sessionId: window.id }))))
   for (const [profileId, restoredWindows] of windowsByProfileId) {
     restoredCount += await restoreProfileBrowserWindows(profileId, restoredWindows)
   }
@@ -5319,6 +5381,12 @@ async function restoreInitialBrowserWindows(
   const profileId = selectedSpace.profileId
   const restoredWindows = readTabSessionWindows(profileId)
     .filter(window => spaceRegistry.spaceForSession(profileId, window.id)?.id === selectedSpace.id)
+  const roots = restoredWindows.map(window => ({ profileId, spaceId: selectedSpace.id, sessionId: window.id }))
+  const additionalRoots = getSpaceSessionRouter().additionalStartupRoots(selectedSpace, roots)
+  restoredWindows.unshift(...additionalRoots.map(root => ({
+    id: root.sessionId, updatedAt: 0, tabs: [], groups: [], activeTabId: null,
+  })))
+  reserveBrowserSessionRestore(restoredWindows.map(window => ({ profileId, sessionId: window.id })))
   startupDebug('main:restore-initial-windows:profile-state', {
     profileId,
     restoredWindowCount: restoredWindows.length,
@@ -5329,9 +5397,12 @@ async function restoreInitialBrowserWindows(
       profileId,
       seedGettingStartedTabs: options.seedGettingStartedTabs === true,
     })
+    const sessionId = spaceRegistry.newWindowSessionId(selectedSpace.id)
+    reserveBrowserSessionRestore([{ profileId, sessionId }])
     createAndRegisterManagedWindow({
       profileId,
       spaceId: selectedSpace.id,
+      tabSessionWindowId: sessionId,
       ...(options.seedGettingStartedTabs
         ? { browserTabSessionWindow: withGettingStartedTabGroup() }
         : {}),
@@ -5408,7 +5479,7 @@ async function flushTabSessionForWindow(window: BrowserWindow): Promise<boolean>
 async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promise<void> {
   clearUpdateRestartRestoreIntent()
   const windows = BrowserWindow.getAllWindows()
-    .filter((window) => !window.isDestroyed())
+    .filter((window) => !window.isDestroyed() && shouldPersistWindowTabSession(window))
     .map((window) => ({
       window,
       profileId: profileWindowManager.getWindowProfileId(window.id),
@@ -5418,7 +5489,8 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
 
   if (windows.length === 0) return
 
-  await Promise.all(windows.map(({ window }) => flushTabSessionForWindow(window)))
+  const flushed = await Promise.all(windows.map(({ window }) => flushTabSessionForWindow(window)))
+  if (flushed.some(ok => !ok)) reportTabSessionFailure('flush', 'failed')
 
   const restoreWindows = windows
     // Their native sessions were flushed above and remain available for lazy
@@ -5437,7 +5509,9 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
       snapshot: BrowserShellTabSessionSnapshot
     } => Boolean(entry))
 
-  writeUpdateRestartRestoreIntent(restoreWindows, { targetVersion, activeSpaceId: readLastActiveSpace() })
+  if (!writeUpdateRestartRestoreIntent(restoreWindows, { targetVersion, activeSpaceId: readLastActiveSpace() })) {
+    reportTabSessionFailure('write', 'failed')
+  }
 }
 
 function armUpdateRestartWindowCloseGuard(): () => void {
@@ -6414,6 +6488,8 @@ app.whenReady().then(async () => {
     {
       shouldPersistProfile: profileIdShouldPersistBrowserState,
       shouldPersistWindow: shouldPersistWindowTabSession,
+      shouldSkipWindowSnapshot: shouldSkipPreparedSpaceSnapshot,
+      didPersistWindow: didPersistWindowTabSession,
     },
   )
   registerRecentlyClosedTabHandlers(
@@ -7120,6 +7196,7 @@ app.whenReady().then(async () => {
     completeStartupTabRestore(true)
   } catch (error) {
     completeStartupTabRestore(false)
+    reportTabSessionFailure('startup', 'failed')
     throw error
   } finally {
     // Even if restoring prior windows fails, mark routing ready and drain any queued
@@ -7194,11 +7271,13 @@ async function prepareAppQuit(): Promise<void> {
   await flushBrowserSessionsBeforeQuit(BrowserWindow.getAllWindows(), {
     eligible: (window) => {
       if (window.isDestroyed() || window.webContents.isDestroyed()) return false
+      if (!shouldPersistWindowTabSession(window)) return false
       const profileId = profileWindowManager.getWindowProfileId(window.id)
       return Boolean(profileId && profileIdShouldPersistBrowserState(profileId))
     },
     flush: flushTabSessionForWindow,
     failed: (window, error) => {
+      reportTabSessionFailure('flush', 'failed')
       console.warn('[browser-shell] final native tab session flush failed', {
         windowId: window.id,
         error,
