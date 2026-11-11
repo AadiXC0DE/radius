@@ -181,6 +181,80 @@ mac:
   notarize: false
   extendInfo:
     ElectronTeamID: "B4BHNQSDZ5"
+    # LaunchServices requires HTML support as well as HTTP/HTTPS to classify
+    # Radius as a web browser. electron-builder merges these with fileAssociations.
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: HTML Document
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Default
+        LSItemContentTypes: [public.html]
+        CFBundleTypeExtensions: [html, htm]
+      - CFBundleTypeName: XHTML Document
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Default
+        LSItemContentTypes: [public.xhtml]
+        CFBundleTypeExtensions: [xhtml, xht]
+      - CFBundleTypeName: JPEG Image
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [public.jpeg]
+        CFBundleTypeExtensions: [jpg, jpeg]
+      - CFBundleTypeName: GIF Image
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [com.compuserve.gif]
+        CFBundleTypeExtensions: [gif]
+      - CFBundleTypeName: SVG Image
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [public.svg-image]
+        CFBundleTypeExtensions: [svg]
+      - CFBundleTypeName: WebP Image
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [org.webmproject.webp]
+        CFBundleTypeExtensions: [webp]
+      - CFBundleTypeName: AVIF Image
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [public.avif]
+        CFBundleTypeExtensions: [avif]
+      - CFBundleTypeName: Plain Text Document
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [public.plain-text]
+        CFBundleTypeExtensions: [txt]
+      - CFBundleTypeName: MHTML Document
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [org.ietf.mhtml]
+        CFBundleTypeExtensions: [mhtml, mht]
+      - CFBundleTypeName: WebM Media
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [org.webmproject.webm]
+        CFBundleTypeExtensions: [webm]
+    # Define third-party types locally so registration does not depend on
+    # another browser having already supplied their extension/MIME mappings.
+    UTImportedTypeDeclarations:
+      - UTTypeIdentifier: org.webmproject.webp
+        UTTypeDescription: WebP Image
+        UTTypeConformsTo: [public.image]
+        UTTypeTagSpecification:
+          public.filename-extension: [webp]
+          public.mime-type: [image/webp]
+      - UTTypeIdentifier: org.ietf.mhtml
+        UTTypeDescription: MHTML Document
+        UTTypeConformsTo: [public.data, public.content]
+        UTTypeTagSpecification:
+          public.filename-extension: [mhtml, mht]
+          public.mime-type: [multipart/related, application/x-mimearchive]
+      - UTTypeIdentifier: org.webmproject.webm
+        UTTypeDescription: WebM Media
+        UTTypeConformsTo: [public.movie]
+        UTTypeTagSpecification:
+          public.filename-extension: [webm]
+          public.mime-type: [video/webm, audio/webm]
     NSCameraUsageDescription: "Radius requests access to the device's camera."
     NSMicrophoneUsageDescription: "Radius requests access to the device's microphone."
     NSDownloadsFolderUsageDescription: "Radius requests access to the user's Downloads folder."

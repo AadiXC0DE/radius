@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { buildRadiusCoreExtensionSurfaceUrl } from '../../src/shared/radius-core-surfaces/index.ts'
 
 import type { RendererAgentAuthStatusSnapshot } from '../../src/renderer/features/chat/host/renderer-agent-auth-status-store.ts'
 import type { NativeBrowserShellTabsSourceSnapshot } from '../../src/renderer/features/native-shell/native-browser-shell-tabs-source.ts'
@@ -25,16 +26,16 @@ function stateSource<T>(initial: T) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    publish(next: T) {
+    publish(next: T, notify = true) {
       snapshot = next
-      for (const listener of listeners) listener()
+      if (notify) for (const listener of listeners) listener()
     },
     listenerCount: () => listeners.size,
   }
 }
 
 function webContents(id: number): NewtabHostWebContents {
-  return { id, isDestroyed: false } as NewtabHostWebContents
+  return { id, url: 'radius://chat/', isDestroyed: false } as NewtabHostWebContents
 }
 
 function settings(): SettingsPreferencesSnapshot {
@@ -334,4 +335,157 @@ test('newtab snapshot service cancels retries owned by a replaced active WebCont
   assert.equal(postedIds.filter((id) => id === 1).length, 1)
   assert.equal(postedIds.filter((id) => id === 2).length, 4)
   assert.equal(service.release(owner), true)
+})
+
+function targetingFixture(initialUrl: string) {
+  let url = initialUrl
+  let readyUrl: string | null = null
+  const target = { id: 7, isDestroyed: false, get url() { return url },
+    internalPages: { getInfo: () => readyUrl === null ? null : { url: readyUrl } },
+  } as NewtabHostWebContents
+  const source = stateSource({
+    activeTabId: 7, tabs: [{ tabId: 7, active: true, url: initialUrl }], tabGroups: [],
+    getWebContentsById: (id: number) => id === 7 ? target : null,
+  } as unknown as NativeBrowserShellTabsSourceSnapshot)
+  let readyListener: (request: { browserTabId: number }) => void = () => {}
+  let nextTimerId = 0
+  const timers = new Map<number, () => void>()
+  const posts: Array<{ kind: string; url: string }> = []
+  const settingsSource = stateSource(settings())
+  const service = new RendererNewtabSnapshotService({
+    agentAuth: stateSource({ statuses: null, hydrated: true, revision: 1 }),
+    archivedProjects: stateSource([]), available: () => true, encodeGroupId: value => value,
+    postGlobal: () => { posts.push({ kind: 'global', url }) },
+    postTab: () => { posts.push({ kind: 'tab', url }) },
+    recentProjects: stateSource([]), resolveInitialRuntimeSelection: runtimeSelection,
+    settings: settingsSource, skills: stateSource({ status: 'ready', skills: [] }),
+    subscribeReady: listener => { readyListener = listener; return () => {} },
+    tabExtras: stateSource({}),
+    timers: {
+      setTimeout: callback => { const id = ++nextTimerId; timers.set(id, callback); return id },
+      clearTimeout: handle => { timers.delete(handle as number) },
+    },
+  })
+  const owner = {}
+  return {
+    source, posts, timers, settingsSource,
+    bind: () => service.bind(owner, source),
+    ready: () => readyListener({ browserTabId: 7 }),
+    navigate: (nextUrl: string) => { url = nextUrl },
+    setReadyUrl: (nextUrl: string | null) => { readyUrl = nextUrl },
+    reconcile: () => source.publish(source.getSnapshot()),
+    flush: () => {
+      for (const [id, callback] of [...timers]) {
+        if (!timers.delete(id)) continue
+        callback()
+      }
+    },
+    release: () => service.release(owner),
+  }
+}
+
+test('snapshot recipients are restricted to chat/newtab WebUI and core extension pages', () => {
+  for (const url of [
+    'radius://chat/', 'radius://chat/?id=conversation', 'radius://newtab/',
+    buildRadiusCoreExtensionSurfaceUrl('chat')!, buildRadiusCoreExtensionSurfaceUrl('newtab')!,
+  ]) {
+    const fixture = targetingFixture(url)
+    fixture.bind()
+    fixture.flush()
+    assert.equal(fixture.posts.length, 8, url)
+    fixture.release()
+  }
+  for (const url of [
+    'radius://terminal/', 'radius://diffs/', 'radius://files/', 'radius://project-settings/',
+    'radius://file-viewer-lab/', 'radius://dialog-playground/', 'radius://chat/not-a-page',
+    'https://example.test/', 'about:blank', '',
+    'chrome-extension://unrelated/pages/chat/index.html',
+    buildRadiusCoreExtensionSurfaceUrl('files')!,
+  ]) {
+    const fixture = targetingFixture(url)
+    fixture.bind()
+    fixture.ready()
+    fixture.flush()
+    assert.deepEqual(fixture.posts, [], url)
+    assert.equal(fixture.timers.size, 0, url)
+    fixture.release()
+  }
+})
+
+test('live destination takes precedence over stale chat tab metadata', () => {
+  const fixture = targetingFixture('radius://chat/')
+  fixture.navigate('radius://files/')
+  fixture.bind()
+  fixture.ready()
+  assert.deepEqual(fixture.posts, [])
+  fixture.release()
+})
+
+test('a ready non-chat document cannot receive a pending chat navigation snapshot', () => {
+  const fixture = targetingFixture('radius://chat/')
+  fixture.setReadyUrl('radius://files/')
+  fixture.bind()
+  assert.equal(fixture.posts.length, 0)
+  fixture.setReadyUrl('radius://chat/')
+  fixture.ready()
+  assert.ok(fixture.posts.some(post => post.kind === 'global'))
+  fixture.release()
+})
+
+test('navigation cancels both snapshot retry families before delayed source notification', () => {
+  const fixture = targetingFixture('radius://chat/?id=before')
+  fixture.bind()
+  assert.equal(fixture.posts.length, 2)
+  fixture.navigate('radius://files/')
+  fixture.flush()
+  assert.equal(fixture.posts.length, 2, 'no retries reach the new document')
+  assert.equal(fixture.timers.size, 0)
+  fixture.navigate('radius://chat/?id=after')
+  fixture.ready()
+  fixture.flush()
+  assert.ok(fixture.posts.some(post => post.url === 'radius://chat/?id=after'))
+  fixture.release()
+})
+
+test('navigation between chat routes replaces retry ownership on the same WebContents', () => {
+  const fixture = targetingFixture('radius://chat/?id=before')
+  fixture.bind()
+  const staleCallbacks = [...fixture.timers.values()]
+  fixture.navigate('radius://chat/?id=after')
+  fixture.reconcile()
+  assert.equal(fixture.posts.length, 4, 'the destination receives fresh snapshots immediately')
+  for (const callback of staleCallbacks) callback()
+  assert.equal(fixture.posts.length, 4, 'callbacks already queued for the old document do nothing')
+  fixture.flush()
+  assert.equal(fixture.posts.length, 10)
+  fixture.release()
+})
+
+test('a ready background chat is retained only while its live document remains eligible', () => {
+  const fixture = targetingFixture('radius://chat/')
+  fixture.source.publish({ ...fixture.source.getSnapshot(), activeTabId: null,
+    tabs: fixture.source.getSnapshot().tabs.map(tab => ({ ...tab, active: false })),
+  })
+  fixture.bind()
+  fixture.ready()
+  fixture.flush()
+  const before = fixture.posts.length
+  assert.ok(before > 0)
+  fixture.navigate('radius://terminal/')
+  fixture.settingsSource.publish({ ...fixture.settingsSource.getSnapshot(), enterDuringTurn: 'steer' })
+  fixture.ready()
+  fixture.flush()
+  assert.equal(fixture.posts.length, before)
+  assert.equal(fixture.timers.size, 0)
+  fixture.release()
+})
+
+test('retry rechecks tab membership even when a close notification has not arrived', () => {
+  const fixture = targetingFixture('radius://chat/')
+  fixture.bind()
+  fixture.source.publish({ ...fixture.source.getSnapshot(), tabs: [] }, false)
+  fixture.flush()
+  assert.equal(fixture.posts.length, 2)
+  assert.equal(fixture.timers.size, 0)
+  fixture.release()
 })
