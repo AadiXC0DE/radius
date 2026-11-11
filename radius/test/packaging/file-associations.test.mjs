@@ -11,12 +11,16 @@ import YAML from 'yaml'
 const testDir = path.dirname(fileURLToPath(import.meta.url))
 const radiusRoot = path.resolve(testDir, '../..')
 const require = createRequire(import.meta.url)
-const builderRequire = createRequire(require.resolve('electron-builder'))
-// Initialize the public entry point before loading its internal packager modules.
-builderRequire('app-builder-lib')
-const { createMacApp } = builderRequire('app-builder-lib/out/electron/electronMac.js')
-const { MacPackager } = builderRequire('app-builder-lib/out/macPackager.js')
-const { parsePlistFile } = builderRequire('app-builder-lib/out/util/plist.js')
+
+function electronBuilderInstalled() {
+  try {
+    require.resolve('electron-builder')
+    return true
+  } catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error
+    return false
+  }
+}
 
 test('packaged app registers supported file viewer associations', () => {
   const builderConfig = YAML.parse(
@@ -38,7 +42,22 @@ test('packaged app registers supported file viewer associations', () => {
   }
 })
 
-test('generated macOS bundle advertises browser eligibility and file viewer types', async (context) => {
+test('macOS configuration declares browser eligibility and file viewer types', () => {
+  const config = YAML.parse(readFileSync(path.join(radiusRoot, 'electron-builder.yml'), 'utf8'))
+  assertDocumentDeclarations(config.mac.extendInfo)
+})
+
+test('generated macOS bundle advertises browser eligibility and file viewer types', {
+  // Source-contract CI installs only YAML. Keep its declaration checks above
+  // active; exercise the real plist merger when build dependencies are installed.
+  skip: electronBuilderInstalled() ? false : 'requires an installed radius workspace (zero-install CI runs source contracts only)',
+}, async (context) => {
+  const builderRequire = createRequire(require.resolve('electron-builder'))
+  // Initialize the public entry point before loading its internal packager modules.
+  builderRequire('app-builder-lib')
+  const { createMacApp } = builderRequire('app-builder-lib/out/electron/electronMac.js')
+  const { MacPackager } = builderRequire('app-builder-lib/out/macPackager.js')
+  const { parsePlistFile } = builderRequire('app-builder-lib/out/util/plist.js')
   const config = YAML.parse(readFileSync(path.join(radiusRoot, 'electron-builder.yml'), 'utf8'))
   const output = mkdtempSync(path.join(tmpdir(), 'radius-file-associations-'))
   context.after(() => rmSync(output, { recursive: true, force: true }))
@@ -82,6 +101,15 @@ test('generated macOS bundle advertises browser eligibility and file viewer type
   for (const scheme of ['http', 'https', 'radius-workos-auth']) {
     assert.ok(schemes.includes(scheme), `missing URL scheme ${scheme}`)
   }
+  assertDocumentDeclarations(plist)
+  for (const ext of ['pdf', 'png', 'mp4', 'm4v']) {
+    const type = plist.CFBundleDocumentTypes.find((type) => type.CFBundleTypeExtensions?.includes(ext))
+    assert.ok(type, `existing .${ext} association was lost while merging extendInfo`)
+    assert.equal(type.CFBundleTypeRole, 'Viewer')
+  }
+})
+
+function assertDocumentDeclarations(plist) {
   const expectedTypes = [
     ['public.html', ['html', 'htm'], 'Default'],
     ['public.xhtml', ['xhtml', 'xht'], 'Default'],
@@ -101,11 +129,6 @@ test('generated macOS bundle advertises browser eligibility and file viewer type
     assert.equal(declarations[0].LSHandlerRank, rank)
     assert.deepEqual(declarations[0].CFBundleTypeExtensions, extensions)
   }
-  for (const ext of ['pdf', 'png', 'mp4', 'm4v']) {
-    const type = plist.CFBundleDocumentTypes.find((type) => type.CFBundleTypeExtensions?.includes(ext))
-    assert.ok(type, `existing .${ext} association was lost while merging extendInfo`)
-    assert.equal(type.CFBundleTypeRole, 'Viewer')
-  }
   for (const [uti, extensions, mimeTypes] of [
     ['org.webmproject.webp', ['webp'], ['image/webp']],
     ['org.ietf.mhtml', ['mhtml', 'mht'], ['multipart/related', 'application/x-mimearchive']],
@@ -116,4 +139,4 @@ test('generated macOS bundle advertises browser eligibility and file viewer type
     assert.deepEqual(type.UTTypeTagSpecification['public.filename-extension'], extensions)
     assert.deepEqual(type.UTTypeTagSpecification['public.mime-type'], mimeTypes)
   }
-})
+}
