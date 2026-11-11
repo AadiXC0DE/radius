@@ -2,12 +2,27 @@ import { normalizeBrowserTelemetryTool } from '@inspector/contracts'
 import { stallPhase, type TurnStallReport } from './agent-turn-stall-monitor'
 import { withSentryMain } from './sentry-runtime'
 
+// Closed vocabulary for the other harness tools. Never return an arbitrary
+// provider-supplied name, which may contain a command, path or other content.
+const NON_BROWSER_STALL_TOOLS = new Set([
+  'Bash', 'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep',
+  'WebFetch', 'WebSearch', 'Task', 'TaskOutput', 'TaskStop', 'TodoWrite',
+  'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode',
+  'CodexCommandExec', 'CodexApplyPatch', 'CodexMcpTool', 'CodexWebSearch', 'CodexPlan',
+])
+
+function normalizeStallTool(value: string | null): string {
+  const name = value?.replace(/^.*[./]/, '')
+  if (name && NON_BROWSER_STALL_TOOLS.has(name)) return name
+  return normalizeBrowserTelemetryTool(name)
+}
+
 // One Sentry issue per (provider, phase): "codex-bridge model stall" groups all
 // silent-model turns for Codex; pending tools remain unproven hangs.
 export function reportTurnStallToSentry(report: TurnStallReport): void {
   const { state, context } = report
   const phase = stallPhase(state, context)
-  const tool = normalizeBrowserTelemetryTool(state.pendingToolName?.replace(/^.*[./]/, ''))
+  const tool = normalizeStallTool(state.pendingToolName)
   const seconds = Math.round(report.silentMs / 1000)
   const common = {
     requestId: context.requestId,
@@ -34,7 +49,7 @@ export function reportTurnStallToSentry(report: TurnStallReport): void {
     // Local ordinals, normalized names and timings only; no tool arguments,
     // outputs, or provider-supplied call IDs in telemetry.
     pendingTools: [...state.pendingTools.values()].slice(0, 20).map(pending => ({
-      ordinal: pending.ordinal, name: normalizeBrowserTelemetryTool(pending.name.replace(/^.*[./]/, '')),
+      ordinal: pending.ordinal, name: normalizeStallTool(pending.name),
       ageMs: Date.now() - pending.startedAt, progressAgeMs: Date.now() - pending.lastProgressAt,
     })),
     heartbeatCount: state.heartbeatCount,
