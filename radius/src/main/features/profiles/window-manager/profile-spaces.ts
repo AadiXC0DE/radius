@@ -118,13 +118,28 @@ export function createProfileSpaces(deps: {
   create: (spaceId: string, source: BrowserWindow) => BrowserWindow
   selected: (id: string) => void
   ready?: (window: BrowserWindow) => Promise<void>
+  diagnostic?: (phase: string, window: BrowserWindow, source?: BrowserWindow) => void
   collection?: ProfileSpacesHost<BrowserWindow>['collection']
   prewarm?: ProfileSpacesHost<BrowserWindow>['prewarm']
   prepareTransition?: (source: BrowserWindow, target: BrowserWindow) => void
   present?: (source: BrowserWindow, target: BrowserWindow) => Promise<void>
 }): ProfileSpacesController<BrowserWindow> {
   return new ProfileSpacesController({ ...deps,
-    ready: async window => { await waitForSpaceWindow(window); await deps.ready?.(window) },
+    ready: async window => {
+      let phase = 'space-document'
+      deps.diagnostic?.(`${phase}:wait`, window)
+      try {
+        await waitForSpaceWindow(window)
+        deps.diagnostic?.(`${phase}:ready`, window)
+        phase = 'space-native-shell'
+        deps.diagnostic?.(`${phase}:wait`, window)
+        await deps.ready?.(window)
+        deps.diagnostic?.(`${phase}:ready`, window)
+      } catch (error) {
+        deps.diagnostic?.(`${phase}:failed`, window)
+        throw error
+      }
+    },
     present: deps.present ?? ((source, target) => presentSpaceWindow(source, target, deps.prepareTransition)),
     selected: id => {
       // Tabs/layout remain in the existing engine session store; this is only
