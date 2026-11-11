@@ -6352,7 +6352,10 @@ app.whenReady().then(async () => {
   onBrowserShellUpdateStateChanged(syncApplicationUpdateMenu)
   setupBrowserShellAutoUpdater({
     beforeInstall: prepareUpdateRestartBrowserRestore,
-    cancelInstall: clearUpdateRestartRestoreIntent,
+    cancelInstall: () => {
+      recordUpdateRestartReadiness('cancelled')
+      clearUpdateRestartRestoreIntent()
+    },
     armRestartWindowCloseGuard: armUpdateRestartWindowCloseGuard,
   })
   onAgentAuthChanged(() => {

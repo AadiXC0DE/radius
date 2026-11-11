@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { withSentryMain, type SentryMainSdk } from './sentry-runtime'
 import { StartupReadinessState, startupReadinessAttributes } from './startup-readiness-state'
+import { clearStartupUpdateDiagnostic, consumeStartupUpdateDiagnostic } from './startup-update-diagnostic'
 
 function emitDiagnostic(callback: (sentry: SentryMainSdk) => void): void {
   try { withSentryMain(callback) } catch { /* Telemetry must never change startup or update behavior. */ }
@@ -15,7 +16,7 @@ let started = false
 let experimentId: string | undefined
 let previousRestart: { restartId?: string; previousRunId?: string; targetVersion?: string } = {}
 const elapsed = () => Math.round(process.uptime() * 1000)
-const startupEvents = /^(?:browser-window:(?:constructed|ready-to-show|show|focus|closed|unresponsive|responsive|before-show:.*)|webcontents:(?:did-start-loading|dom-ready|did-finish-load|did-stop-loading|did-fail-load|preload-error|render-process-gone|renderer-stage)|renderer-load:(?:start|resolved|rejected)|space-.*|native-shell:.*|main:(?:diagnostics-start|before-restore-initial-windows|after-restore-initial-windows|restore-.*|app-activate.*|when-ready.*))$/
+const startupEvents = /^(?:browser-window:(?:constructed|ready-to-show|show|hide|focus|closed|unresponsive|responsive|before-show:.*)|webcontents:(?:did-start-loading|dom-ready|did-finish-load|did-stop-loading|did-fail-load|preload-error|render-process-gone|renderer-stage)|renderer-load:(?:start|resolved|rejected)|space-.*|native-shell:.*|main:(?:diagnostics-start|before-restore-initial-windows|after-restore-initial-windows|restore-.*|app-activate.*|when-ready.*))$/
 const state = new StartupReadinessState((event, attributes) => {
   emitDiagnostic(Sentry => Sentry.logger.info('radius.startup.phase', {
     startupRunId, startupEvent: event, pid: process.pid,
@@ -39,10 +40,7 @@ export function startStartupReadinessDiagnostics(): void {
     if (typeof value.id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value.id)) experimentId = value.id
   } catch { /* Normal installations do not have an experiment marker. */ }
   try {
-    const value = JSON.parse(readFileSync(diagnosticPath('startup-update-diagnostic.json'), 'utf8'))
-    if (typeof value.createdAt === 'number' && Date.now() >= value.createdAt && Date.now() - value.createdAt < 600_000) {
-      previousRestart = startupReadinessAttributes(value)
-    }
+    previousRestart = consumeStartupUpdateDiagnostic(diagnosticPath('startup-update-diagnostic.json'))
   } catch { /* Ordinary launch, no update handoff. */ }
   emitDiagnostic(Sentry => {
     Sentry.setTag('startupRunId', startupRunId)
@@ -77,7 +75,7 @@ export function startStartupReadinessDiagnostics(): void {
   }
 }
 
-export function recordUpdateRestartReadiness(phase: 'prepare' | 'flushed' | 'intent-written', attributes: Record<string, unknown> = {}): void {
+export function recordUpdateRestartReadiness(phase: 'prepare' | 'flushed' | 'intent-written' | 'cancelled', attributes: Record<string, unknown> = {}): void {
   if (phase === 'prepare') {
     previousRestart = { restartId: randomUUID(), previousRunId: startupRunId,
       ...(typeof attributes.targetVersion === 'string' ? { targetVersion: attributes.targetVersion } : {}) }
@@ -89,4 +87,8 @@ export function recordUpdateRestartReadiness(phase: 'prepare' | 'flushed' | 'int
     startupRunId, startupEvent: phase, ...(experimentId ? { startupExperiment: experimentId } : {}),
     ...previousRestart, ...startupReadinessAttributes(attributes), elapsedMs: elapsed(),
   }))
+  if (phase === 'cancelled') {
+    try { clearStartupUpdateDiagnostic(diagnosticPath('startup-update-diagnostic.json')) } catch { /* Best effort only. */ }
+    previousRestart = {}
+  }
 }

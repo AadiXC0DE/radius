@@ -558,6 +558,9 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
       bounds: window.getBounds(),
     })
   })
+  window.on('hide', () => {
+    recordStartupReadiness('browser-window:hide', { windowId, requestedShow })
+  })
   window.on('ready-to-show', () => {
     startupDebug('browser-window:ready-to-show', {
       traceId,

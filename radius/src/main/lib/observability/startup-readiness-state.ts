@@ -35,8 +35,6 @@ export class StartupReadinessState {
   constructor(private readonly emit: (event: string, attributes: Record<string, string | number | boolean>) => void) {}
 
   record(event: string, input: Record<string, unknown>, elapsedMs: number): void {
-    if (this.events >= 1024) return
-    this.events++
     const attributes = startupReadinessAttributes(input)
     const id = typeof attributes.windowId === 'number' ? attributes.windowId : null
     if (id !== null) {
@@ -55,11 +53,15 @@ export class StartupReadinessState {
         if (event === 'native-shell:detached') state.nativeReady = false
         if (event === 'space-collection:ready') state.collectionReady = true
         if (event === 'browser-window:show') state.isVisible = true
+        if (event === 'browser-window:hide') state.isVisible = false
         if (event === 'browser-window:closed') state.destroyed = true
         state.phase = event; state.elapsedMs = elapsedMs
       }
     }
-    this.emit(event, { ...attributes, elapsedMs })
+    if (this.events < 1024) {
+      this.events++
+      this.emit(event, { ...attributes, elapsedMs })
+    }
   }
 
   pending(): WindowReadiness[] {
