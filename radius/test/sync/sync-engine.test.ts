@@ -198,6 +198,67 @@ test('HTTPS to local-only to HTTPS round trip survives adapter recreation and sy
   assert.equal(readSyncMap(a.state.documents[profile].map)[`${id}/deleted`], true)
 })
 
+for (const failure of ['before-apply', 'native-return', 'capture', 'save'] as const) {
+  for (const restart of [false, true]) {
+    test(`exclusion recovers after ${failure} failure (${restart ? 'restart' : 'retry'}) without deleting bookmarks`, async () => {
+      const harness = setup(), a = await harness.client(actorA, {}), b = await harness.client(actorB, {})
+      const id = '12345678-1234-4234-8234-123456789aaa'
+      const unrelatedId = '12345678-1234-4234-8234-123456789bbb'
+      const privateId = '12345678-1234-4234-8234-123456789ccc'
+      const shared: SyncBookmark = { id, parent: 'bar', index: 0, title: 'Shared', url: 'https://example.com/' }
+      let nodesA = [shared], nodesB: SyncBookmark[] = []
+      let armed = false
+      let durable = structuredClone(b.state)
+      const fail = () => { armed = false; throw new Error('simulated interruption') }
+      const nativeA = { syncBookmarks: async (options?: { expected: SyncBookmark[]; nodes: SyncBookmark[] }) => {
+        if (options) { assert.deepEqual(options.expected, nodesA); nodesA = structuredClone(options.nodes) }
+        return structuredClone(nodesA)
+      } }
+      const nativeB = { syncBookmarks: async (options?: { expected: SyncBookmark[]; nodes: SyncBookmark[] }) => {
+        if (options) {
+          assert.deepEqual(options.expected, nodesB)
+          if (armed && failure === 'before-apply') fail()
+          nodesB = structuredClone(options.nodes)
+          if (armed && failure === 'native-return') fail()
+        } else if (armed && failure === 'capture' && !nodesB.some(node => node.id === id)) fail()
+        return structuredClone(nodesB)
+      } }
+      a.options.adapters = () => new Map([[profile, createBookmarkSyncAdapter(nativeA)]])
+      b.options.adapters = () => new Map([[profile, createBookmarkSyncAdapter(nativeB)]])
+      b.options.save = async () => {
+        if (armed && failure === 'save' && !nodesB.some(node => node.id === id)) fail()
+        durable = structuredClone(b.state)
+      }
+      const sync = async () => { for (let i = 0; i < 3; i++) { await a.run(); await b.run() } }
+      await sync()
+      nodesB.push({ ...shared, id: unrelatedId, title: 'Unrelated' }, { ...shared, id: privateId, url: 'file:///private/local' })
+      await sync()
+      nodesA = nodesA.map(node => node.id === id ? { ...node, url: 'file:///private/report' } : node)
+      await a.run()
+      armed = true
+      await assert.rejects(b.run(), /simulated interruption/)
+      if (failure === 'before-apply') assert.ok(nodesB.some(node => node.id === id))
+      else assert.ok(!nodesB.some(node => node.id === id))
+      assert.equal(readSyncMap(durable.documents[profile].map)[`${id}/deleted`], undefined)
+      // A real offline deletion, including a protected local-only bookmark,
+      // must still be recorded while the interrupted apply is recovered.
+      nodesB = nodesB.filter(node => node.id !== unrelatedId && node.id !== privateId)
+      if (restart) Object.assign(b.state, structuredClone(durable))
+      await b.run()
+      const values = readSyncMap(b.state.documents[profile].map)
+      assert.equal(values[`${id}/deleted`], undefined)
+      assert.equal(values[`${id}/excluded`], true)
+      assert.equal(values[`${unrelatedId}/deleted`], true)
+      assert.equal(values[`${privateId}/deleted`], true)
+      assert.equal(b.state.documents[profile].applyingRemovals, undefined)
+      nodesA = nodesA.map(node => node.id === id ? shared : node)
+      await sync()
+      assert.deepEqual(nodesA, [shared])
+      assert.deepEqual(nodesB, [shared])
+    })
+  }
+}
+
 test('disabled upload adapters retain queued changes without sending them', async () => {
   const harness = setup(), a = await harness.client(actorA, { name: 'Initial' })
   await a.run()

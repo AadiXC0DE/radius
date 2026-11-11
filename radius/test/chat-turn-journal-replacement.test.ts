@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
 import type { CanonicalRadiusAgentEvent } from '@inspector/chat-core'
+import type { ChatMessage, ChatMessageMetadata, UIMessageChunk } from '@inspector/contracts'
+const { StreamingSessionServiceImpl } = createRequire(import.meta.url)('../../packages/chat-core/src/StreamingSessionService.ts') as typeof import('../../packages/chat-core/src/StreamingSessionService.ts')
 import type { BrowserShellChatTurnStartRequest } from '../src/shared/chat/contracts.ts'
 import {
   countNonSteerUserMessages,
+  proposedActiveTurnIndex,
   resolveReplaceActiveTurnIndex,
+  stampedActiveTurnIndex,
 } from '../src/main/lib/chat/chat-turn-index-assignment.ts'
 import { openAgentChatDatabase } from '../src/main/lib/chat/chat-sqlite.ts'
 import { SqliteChatTurnJournal } from '../src/main/lib/chat/chat-turn-journal.ts'
@@ -126,5 +131,51 @@ test('retry after compaction preserves earlier user and background replies', asy
     assert.equal(turns.at(-1)?.activeTurnIndex, 6)
     assert.ok(JSON.stringify(turns).includes('REPLY-5'), 'the earlier background reply survives')
     assert.equal(JSON.stringify(turns).includes('REPLY-6'), false, 'only the retried reply is removed')
+  })
+})
+
+test('editing a middle user message preserves an earlier background journal turn', async () => {
+  await withJournal(async journal => {
+    const conversationId = 'chat:conversation-1'
+    for (let index = 0; index <= 3; index++) {
+      const id = `turn-${index}`
+      journal.createTurn({ id, conversationId, requestId: index === 1 ? 'agent-init-background' : `request-${index}`,
+        status: 'running', model: 'model', activeTurnIndex: index, createdAt: index })
+      journal.appendEvents([event(id, `run-${index}`, `REPLY-${index}`)])
+      journal.completeTurn(id, 'completed', undefined, index + 1)
+    }
+    const service = new StreamingSessionServiceImpl<ChatMessage, ChatMessageMetadata>({
+      hostCapabilities: {},
+      messageBuilder: {
+        createUserMessage: input => ({ id: 'edited', role: 'user', parts: [{ type: 'text', text: input.text }], metadata: input.metadata }),
+        createAssistantMessage: () => ({ id: 'reply', role: 'assistant', parts: [] }),
+      },
+      transport: {
+        async send() { throw new Error('unused') },
+        async sendEvents(chatRequest) {
+          const request = { request: chatRequest } as BrowserShellChatTurnStartRequest
+          const activeTurnIndex = resolveReplaceActiveTurnIndex({
+            stamped: stampedActiveTurnIndex(request), requested: proposedActiveTurnIndex(request) ?? 0,
+            latestUserTurnIndex: journal.maxUserActiveTurnIndex(conversationId),
+            userMessageCount: countNonSteerUserMessages(request), userTurnCount: journal.countUserTurnIndexes(conversationId),
+          })
+          journal.createTurn({ id: 'turn-edit', conversationId, requestId: 'request-edit', status: 'running', model: 'model',
+            activeTurnIndex, replaceFromTurnIndex: activeTurnIndex, createdAt: 5 })
+          return (async function* () { yield { type: 'finish' } satisfies UIMessageChunk<ChatMessage> })()
+        },
+      },
+    })
+    const snapshot: ChatMessage[] = [0, 2, 3].map(index => ({ id: `user-${index}`, role: 'user',
+      parts: [{ type: 'text', text: `question ${index}` }], metadata: { activeTurnIndex: index } }))
+    service.getOrCreateSession('scope', conversationId)
+    service.setMessages('scope', conversationId, snapshot)
+    await service.sendMessageWithPreflight('scope', conversationId, { text: 'edited middle message' }, {
+      kind: 'resubmit', baseMessages: snapshot.slice(0, 1), rollbackMessagesOnError: snapshot,
+    })
+    const turns = journal.getConversationTurns(conversationId)
+    assert.deepEqual(turns.map(turn => turn.id), ['turn-0', 'turn-1', 'turn-edit'])
+    assert.equal(turns.at(-1)?.activeTurnIndex, 2)
+    assert.ok(JSON.stringify(turns).includes('REPLY-1'))
+    assert.equal(JSON.stringify(turns).includes('REPLY-2'), false)
   })
 })
