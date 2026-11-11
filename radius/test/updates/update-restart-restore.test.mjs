@@ -100,7 +100,7 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
   select(activeSpaceId)
   const restored = []
   const context = vm.createContext({
-    ...restore, readLastActiveSpace, startupDebug() {},
+    ...restore, readLastActiveSpace, startupDebug() {}, recordUpdateRestartReadiness() {},
     BrowserWindow: { getAllWindows: () => [window] },
     profileWindowManager: { getWindowProfileId: () => activeSpaceId },
     profileIdShouldPersistBrowserState: () => true,
