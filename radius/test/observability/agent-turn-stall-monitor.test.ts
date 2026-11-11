@@ -17,6 +17,44 @@ import {
 
 const context = { requestId: 'req', turnId: 'turn', runId: 'run', conversationId: 'conv', provider: 'codex-bridge', model: 'codex-bridge/gpt-5.6-sol' }
 
+test('concurrent tools retain the oldest pending call and its progress after another call completes', () => {
+  const state = createTurnStallState(0)
+  const reports: TurnStallReport[] = []
+  const report = (value: TurnStallReport) => { reports.push(value) }
+  noteTurnActivity(state, { kind: 'tool.started', payload: { toolId: 'a', toolName: 'Bash' } }, context, report, 0)
+  noteTurnActivity(state, { kind: 'tool.started', payload: { toolId: 'b', toolName: 'browser_run' } }, context, report, 10)
+  noteTurnActivity(state, { kind: 'tool.output.delta', payload: { toolId: 'a', output: 'Private output' } }, context, report, 20)
+  noteTurnActivity(state, { kind: 'tool.completed', payload: { toolId: 'b' } }, context, report, 30)
+  noteTurnActivity(state, { kind: 'tool.completed', payload: {} }, context, report, 40)
+  assert.equal(state.pendingTools.size, 1)
+  assert.equal(state.pendingToolName, 'Bash')
+  assert.equal(state.pendingToolStartedAt, 0)
+  assert.equal(state.pendingTools.get('a')?.lastProgressAt, 20)
+  checkTurnStall(state, context, report, 100_000)
+  noteTurnActivity(state, { kind: 'tool.completed', payload: { toolId: 'a' } }, context, report, 110_000)
+  assert.equal(state.pendingTools.size, 0)
+  assert.equal(reports[0].state.pendingTools.size, 1, 'Reported evidence is immutable after recovery')
+  assert.equal(reports[0].state.reportedAt, 100_000)
+  noteTurnActivity(state, { kind: 'turn.completed', status: 'completed' }, context, report, 120_000)
+  assert.deepEqual(reports.map(value => value.kind), ['stalled', 'recovered', 'ended-after-recovery'])
+  assert.doesNotMatch(JSON.stringify(reports), /Private output/)
+})
+
+test('local heartbeat gaps and permission waits are distinguishable from provider activity', () => {
+  const state = createTurnStallState(0)
+  const reports: TurnStallReport[] = []
+  const report = (value: TurnStallReport) => { reports.push(value) }
+  noteTurnActivity(state, { kind: 'turn.heartbeat' }, context, report, 15_000)
+  noteTurnActivity(state, { kind: 'turn.heartbeat' }, context, report, 150_000)
+  assert.equal(state.eventCount, 0)
+  assert.equal(state.lastHeartbeatGapMs, 135_000)
+  assert.equal(checkTurnStall(state, { ...context, pendingPermissionCount: 1 }, report, 150_000), true)
+  assert.equal(stallPhase(reports[0].state, reports[0].context), 'permission')
+  noteTurnActivity(state, { kind: 'turn.completed', status: 'cancelled' }, context, report, 160_000)
+  assert.equal(reports[1].kind, 'ended-stalled')
+  assert.equal('endStatus' in reports[1] && reports[1].endStatus, 'cancelled')
+})
+
 test('a turn silent past the threshold is reported once, then a recovery is reported when events resume', () => {
   const reports: TurnStallReport[] = []
   const report = (r: TurnStallReport) => { reports.push(r) }

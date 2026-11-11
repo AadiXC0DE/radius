@@ -77,6 +77,7 @@ import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-
 import {
   BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS,
   createBrowserHarnessControlLease,
+  isBrowserHarnessControlLeaseActive,
   deactivateBrowserHarnessControlLease,
   reactivateBrowserHarnessControlLease,
   refreshBrowserHarnessControlLease,
@@ -429,6 +430,11 @@ function turnStallContext(active: ActiveTurn): TurnStallContext {
     conversationId: active.conversationId,
     provider: active.source,
     model: active.modelId,
+    runtimePhase: active.phase,
+    pendingPermissionCount: active.pendingPermissions.size,
+    subscriberCount: [...active.subscribers.keys()].filter(contents => !contents.isDestroyed()).length,
+    hostDestroyed: active.webContents?.isDestroyed(),
+    browserControlActive: isBrowserHarnessControlLeaseActive(active.controlLease),
   }
 }
 
