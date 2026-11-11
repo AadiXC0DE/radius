@@ -713,6 +713,7 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
 }
 
 private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
+  var shortcutNumber: Int? { didSet { if shortcutNumber != oldValue { updatePresentation() } } }
   var segment: RadiusTabSegmentPresentation { didSet { updatePresentation() } }
   var segmentIndex = 0 { didSet { needsLayout = true } }
   var dark = false { didSet { updatePresentation() } }
@@ -735,6 +736,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
   private let iconView = RadiusNativeTabFaviconView()
   let titleLabel = RadiusNativeInlineTabTitle()
   private let closeButton = RadiusNativeTabChromeButton()
+  private let shortcutHintView = RadiusNativeTabShortcutHintView(frame: .zero)
   private let statusView = RadiusNativeTabAudioButton()
   private var trackingAreaRef: NSTrackingArea?
   private var hovered = false
@@ -762,6 +764,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
     closeButton.target = self
     closeButton.action = #selector(closePressed)
     addSubview(closeButton)
+    addSubview(shortcutHintView)
 
     statusView.onPress = { [weak self] in
       guard let self else { return }
@@ -929,6 +932,8 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
     titleLabel.frame = geometry.titleFrame
     statusView.frame = geometry.statusFrame
     closeButton.frame = geometry.closeFrame
+    shortcutHintView.layoutBadge(anchor: geometry.closeFrame)
+    titleLabel.frame = shortcutHintView.titleFrameAvoidingBadge(geometry.titleFrame)
   }
 
   @objc private func closePressed() {
@@ -966,7 +971,11 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
       reducedMotion: reducedMotion, appearance: visualStyle)
     statusView.setPresented(!titleLabel.isEditing && (segment.audible || segment.muted),
       animated: !titleLabel.isEditing)
-    let closeVisible = !titleLabel.isEditing && (hovered || rowHovered || window?.firstResponder === self)
+    shortcutHintView.number = titleLabel.isEditing ? nil : shortcutNumber
+    shortcutHintView.font = .systemFont(ofSize: CGFloat(visualStyle.tabTitleFontSize), weight: .regular)
+    shortcutHintView.dark = dark
+    shortcutHintView.textColor = visualStyle.secondaryText(dark: dark).nsColor
+    let closeVisible = shortcutHintView.isHidden && !titleLabel.isEditing && (hovered || rowHovered || window?.firstResponder === self)
     closeButton.isHidden = false
     closeButton.isEnabled = closeVisible
     closeButton.alphaValue = closeVisible ? 1 : 0
@@ -988,6 +997,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
 }
 
 final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
+  var shortcutNumber: Int? { didSet { if shortcutNumber != oldValue { invalidatePresentation() } } }
   private var isUpdatingPresentation = false
   var hitTestingEnabled = true
   var selectionManagedExternally = false {
@@ -1177,6 +1187,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
   private let iconView = RadiusNativeTabFaviconView()
   private let titleLabel = RadiusNativeInlineTabTitle()
   private let closeButton = RadiusNativeTabChromeButton()
+  private let shortcutHintView = RadiusNativeTabShortcutHintView(frame: .zero)
   private let titleFadeMask = CAGradientLayer()
   private var titleFadeMaskBounds: CGRect?
   private var titleFadeMaskInteractive = false
@@ -1218,6 +1229,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     closeButton.target = self
     closeButton.action = #selector(closePressed)
     addSubview(closeButton)
+    addSubview(shortcutHintView)
 
     statusView.onPress = { [weak self] in
       guard let self, let tab = self.tab else { return }
@@ -1374,8 +1386,11 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     groupHeaderView?.frame = bounds
     iconView.frame = geometry.iconFrame
     closeButton.frame = geometry.closeFrame
+    shortcutHintView.layoutBadge(anchor: isPinnedTile ? geometry.iconFrame : geometry.closeFrame,
+      centered: isPinnedTile)
     statusView.frame = geometry.statusFrame
-    titleLabel.frame = geometry.titleFrame
+    titleLabel.frame = isPinnedTile ? geometry.titleFrame
+      : shortcutHintView.titleFrameAvoidingBadge(geometry.titleFrame)
     if isPinnedTile && titleLabel.isEditing { titleLabel.frame = bounds.insetBy(dx: 5, dy: 0) }
     titleLabel.isHidden = (isPinnedTile && !titleLabel.isEditing) || isSpacer || isSplit || (isHeader && groupHeaderView?.isHidden == false)
     if isSplit {
@@ -1692,10 +1707,14 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
     }
 
     if let tab { statusView.update(muted: tab.muted, tabId: tab.tabId) }
-    closeButton.isHidden = !visualState.closeVisible || titleLabel.isEditing
+    shortcutHintView.number = (isPinnedTile || supportsClose) && !titleLabel.isEditing ? shortcutNumber : nil
+    shortcutHintView.font = .systemFont(ofSize: CGFloat(visualStyle.tabTitleFontSize), weight: .regular)
+    shortcutHintView.dark = dark
+    shortcutHintView.textColor = visualStyle.secondaryText(dark: dark).nsColor
+    closeButton.isHidden = !visualState.closeVisible || titleLabel.isEditing || !shortcutHintView.isHidden
     closeButton.configure(kind:.closeTab,active:item.active,dark:dark,profileTint:radiusChromeTint(accentColor),
       reducedMotion:motionConfiguration.reducedMotion,appearance:visualStyle)
-    iconView.isHidden = isHeader || isSpacer || isEmpty || isSplit || (isPinnedTile && titleLabel.isEditing)
+    iconView.isHidden = isHeader || isSpacer || isEmpty || isSplit || (isPinnedTile && (titleLabel.isEditing || !shortcutHintView.isHidden))
     iconView.setActivity(iconView.isHidden || item.isPinnedSplit ? nil : tab?.faviconStatus,
       dark: dark, reducedMotion: motionConfiguration.reducedMotion)
     titleLabel.isHidden = (isPinnedTile && !titleLabel.isEditing) || isSpacer || isSplit || (isHeader && groupHeaderView?.isHidden == false)
@@ -1856,6 +1875,9 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
       view.rowHovered = hovered || draggingPresentation
       view.reducedMotion = motionConfiguration.reducedMotion
       view.visualStyle = visualStyle
+      // A split is one numbered slot. Show its hint only at the row's trailing
+      // edge, not a misleading independent shortcut on every pane.
+      view.shortcutNumber = segment.id == item.segments.last?.id ? shortcutNumber : nil
       view.isHidden = false
     }
     for (id, view) in splitSegmentViews where !nextIDs.contains(id) {
@@ -1954,6 +1976,11 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let floatingSidebarBackdrop = RadiusNativeFloatingSidebarBackdrop(frame: .zero)
   private let sidebarRevealEdge = RadiusNativeSidebarRevealEdge(frame: .zero)
   private var sidebarOverlayEventMonitor: Any?
+  private var tabShortcutHintMonitor: Any?
+  private var tabShortcutHintsHeld = false
+  private var tabShortcutHintsVisible = false
+  private var tabShortcutHintReveal: DispatchWorkItem?
+  private var tabShortcutHintGeneration = 0
   private var spaceSwipe = RadiusNativeSpaceSwipe()
   private var spaceCreationOverdrag = RadiusNativeSpaceCreationOverdrag()
   private var spaceSwipeGeometry: (rootBounds: CGRect, sidebarFrame: CGRect)?
@@ -2313,12 +2340,14 @@ final class RadiusNativeBrowserShellController: NSObject {
     performanceTrace.finishSpan(.spacePrepare, startedAt: prepareStart, nativeRevision: state.nativeRevision)
     let visibilityStart = performanceTrace.beginSpan()
     source.isSpacePresented = false
+    source.setTabShortcutHintsHeld(false)
     source.rootView.isHidden = true
     source.paneBackingView.isHidden = true
     source.rootView.setAccessibilityHidden(true)
     source.updateSpaceOverlayPresentation()
     isSpacePresented = true
     rootView.isHidden = state.contentFullscreen
+    synchronizeTabShortcutHints()
     paneBackingView.isHidden = rootView.isHidden || browserCardChromePlan == nil
     rootView.setAccessibilityHidden(state.contentFullscreen)
     updateSpaceOverlayPresentation()
@@ -2372,6 +2401,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       dismissTransientSpaceUI()
     }
     isSpacePresented = presented
+    synchronizeTabShortcutHints()
     spacePageHost?.setPresented(sidebarPageView, presented)
     rootView.isHidden = !presented || state.contentFullscreen
     paneBackingView.isHidden = rootView.isHidden || browserCardChromePlan == nil
@@ -3567,6 +3597,10 @@ final class RadiusNativeBrowserShellController: NSObject {
       name: NSApplication.didResignActiveNotification,
       object: NSApplication.shared
     )
+    NotificationCenter.default.addObserver(self, selector: #selector(synchronizeTabShortcutHints),
+      name: NSWindow.didBecomeKeyNotification, object: window)
+    NotificationCenter.default.addObserver(self, selector: #selector(synchronizeTabShortcutHints),
+      name: NSApplication.didBecomeActiveNotification, object: NSApplication.shared)
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(accessibilityDisplayOptionsDidChange),
@@ -3581,7 +3615,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     )
     isAttached = true
     installSidebarOverlayEventMonitor()
+    installTabShortcutHintMonitor()
     update(state: state, animated: false)
+    synchronizeTabShortcutHints()
     if state.sidebarCollapsed != sidebarCollapsed {
       emit(.setSidebarCollapsed(collapsed: sidebarCollapsed))
     }
@@ -3986,6 +4022,64 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
   }
 
+  private func installTabShortcutHintMonitor() {
+    if let tabShortcutHintMonitor { NSEvent.removeMonitor(tabShortcutHintMonitor) }
+    tabShortcutHintMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) {
+      [weak self] event in
+      guard let self else { return event }
+      self.handleTabShortcutHintEvent(event)
+      return event // Observe only; native/contentview shortcut dispatch stays intact.
+    }
+  }
+
+  func handleTabShortcutHintEvent(_ event: NSEvent) {
+    let eligible = isAttached && isSpacePresented && applicationIsActive()
+      && parentWindow?.isKeyWindow == true && parentWindow?.attachedSheet == nil
+      && (event.window == nil || event.window === parentWindow)
+    setTabShortcutHintsHeld(eligible && RadiusNativeTabShortcutHints.isHeld(event.modifierFlags))
+  }
+
+  @objc private func synchronizeTabShortcutHints() {
+    setTabShortcutHintsHeld(isAttached && isSpacePresented && applicationIsActive()
+      && parentWindow?.isKeyWindow == true && parentWindow?.attachedSheet == nil
+      && RadiusNativeTabShortcutHints.isHeld(NSEvent.modifierFlags))
+  }
+
+  private func setTabShortcutHintsHeld(_ held: Bool) {
+    guard tabShortcutHintsHeld != held else { return }
+    tabShortcutHintsHeld = held
+    tabShortcutHintGeneration += 1
+    tabShortcutHintReveal?.cancel()
+    tabShortcutHintReveal = nil
+    if held {
+      let generation = tabShortcutHintGeneration
+      let reveal = DispatchWorkItem { [weak self] in
+        guard let self, self.tabShortcutHintsHeld, self.tabShortcutHintGeneration == generation else { return }
+        self.tabShortcutHintReveal = nil
+        guard self.isAttached, self.isSpacePresented, self.applicationIsActive(),
+          self.parentWindow?.isKeyWindow == true, self.parentWindow?.attachedSheet == nil else {
+          self.setTabShortcutHintsHeld(false)
+          return
+        }
+        self.tabShortcutHintsVisible = true
+        self.refreshTabShortcutHints()
+      }
+      tabShortcutHintReveal = reveal
+      DispatchQueue.main.asyncAfter(deadline: .now() + RadiusNativeTabShortcutHints.holdDelay, execute: reveal)
+      return
+    }
+    tabShortcutHintsVisible = false
+    refreshTabShortcutHints()
+  }
+
+  private func refreshTabShortcutHints() {
+    let numbers = tabShortcutHintsVisible ? RadiusNativeTabShortcutHints.numbers(state: state) : [:]
+    for row in rowViews.values {
+      row.shortcutNumber = (row.item.kind == .tab || row.item.kind == .pinnedTab)
+        ? row.item.tabIds.first.flatMap { numbers[$0] } : nil
+    }
+  }
+
   /// Observe before NSScrollView consumes horizontal input. Only gestures
   /// beginning in this window's visible sidebar participate; webpage history,
   /// page scrolling, vertical tab scrolling, and the dot-strip wheel stay native.
@@ -4075,7 +4169,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   deinit {
+    tabShortcutHintReveal?.cancel()
     if let sidebarOverlayEventMonitor { NSEvent.removeMonitor(sidebarOverlayEventMonitor) }
+    if let tabShortcutHintMonitor { NSEvent.removeMonitor(tabShortcutHintMonitor) }
   }
 
   /// Local dispatch only: leave page clicks intact and never synthesize input.
@@ -4157,6 +4253,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarCopyButton.resetCopyFeedback()
     guard isAttached else { return }
     clearTabPointerHover()
+    setTabShortcutHintsHeld(false)
+    if let tabShortcutHintMonitor { NSEvent.removeMonitor(tabShortcutHintMonitor) }
+    tabShortcutHintMonitor = nil
     if let sidebarOverlayEventMonitor { NSEvent.removeMonitor(sidebarOverlayEventMonitor) }
     sidebarOverlayEventMonitor = nil
     cancelActiveTabDrag(relayout: false)
@@ -7337,6 +7436,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     animated: Bool
   ) {
     defer { refreshPendingRenameTitles() }
+    defer { refreshTabShortcutHints() }
     let traceStart = performanceTrace.beginSpan()
     defer { performanceTrace.finishSpan(.rowReconciliation, startedAt: traceStart, nativeRevision: state.nativeRevision) }
     let renderState = renderState ?? state
@@ -9397,6 +9497,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   @objc private func parentWindowDidResignKey() {
+    setTabShortcutHintsHeld(false)
     // Showing the next profile's NSWindow resigns the source while its live
     // sidebar page is still sliding in the destination. This is a handoff, not
     // an outside click; hiding the source would revoke that presentation lease.
@@ -9406,6 +9507,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   @objc private func applicationDidResignActive() {
+    setTabShortcutHintsHeld(false)
     dismissTabHoverForFocusLoss()
   }
 
