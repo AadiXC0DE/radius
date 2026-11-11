@@ -21,28 +21,36 @@ const hostCode = readFileSync(join(directory, 'host.js'), 'utf8')
 async function runSurface(bundle) {
   const partition = `receipts-${bundle.name}`
   await session.fromPartition(partition).contentViewPages.registerResourceBundleManifest({
-    ...manifest, bundles: [bundle],
+    ...manifest,
   }, { baseDirectory: directory })
   const win = new BrowserWindow({ show: false, webPreferences: {
     nodeIntegration: true, contextIsolation: false, contentviewTag: true,
     webviewTag: true, backgroundThrottling: false,
   } })
+  win.webContents.on('console-message', event => console.log(`[${bundle.name}] ${event.message}`))
   try {
-    await win.loadURL('data:text/html,' + encodeURIComponent(
-      `<contentview id="cv" partition="${partition}" src="radius://${bundle.name}" style="width:640px;height:480px"></contentview>`))
+    const hostPath = join(directory, `host-${bundle.name}.html`)
+    writeFileSync(hostPath, `<contentview id="cv" partition="${partition}" src="radius://${bundle.name}" style="width:640px;height:480px"></contentview>`)
+    await win.loadFile(hostPath)
     await win.webContents.executeJavaScript(hostCode)
     await win.webContents.executeJavaScript(`(async () => {
       window.cv = document.getElementById('cv');
       await cv.whenInternalPageReady();
       window.pageMessages = [];
       cv.addEventListener('internal-page-message', e => pageMessages.push({channel:e.channel,payload:e.args}));
-      window.target = { id:1, internalPages:{getInfo:()=>cv.getInternalPageInfo(),postMessage:(channel,payload)=>cv.sendToInternalPage(channel,payload)},
+      window.target = { id:1, get url(){return cv.url}, isDestroyed:false,
+        internalPages:{getInfo:()=>cv.getInternalPageInfo(),postMessage:(channel,payload)=>cv.sendToInternalPage(channel,payload)},
         executeJavaScript:()=>{throw Error('native path must never execute a fallback')} };
       window.send = (channel,payload)=>fixtureHost.send(target,channel,payload);
       window.waitGuest = async expression => {
         const deadline=Date.now()+4000;
-        while(Date.now()<deadline){ const value=await cv.executeJavaScript(expression); if(value)return value; await new Promise(r=>setTimeout(r,5)); }
-        throw Error('Guest condition timed out: '+expression);
+        let lastError;
+        while(Date.now()<deadline){
+          try { const value=await cv.executeJavaScript(expression); if(value)return value; }
+          catch(error){ lastError=error; }
+          await new Promise(r=>setTimeout(r,5));
+        }
+        throw Error('Guest condition timed out: '+expression+'; '+(lastError||''));
       };
       await waitGuest('Boolean(window.fixture)');
     })()`)
@@ -64,6 +72,58 @@ async function runSurface(bundle) {
     assert(!channels.page.includes('fixture:forbidden'))
     assert(channels.events.some(event => event.stage === 'bridge.channel_not_allowed'
       && event.context.channel === 'fixture:forbidden'), 'the native manifest must drive rejection diagnostics')
+
+    let snapshotRouting
+    let snapshotNavigation
+    if (bundle.name !== 'chat-negative') {
+      snapshotRouting = await win.webContents.executeJavaScript(`(async () => {
+        const eventStart=fixtureHost.events.length;
+        const snapshots=fixtureHost.snapshots(target);
+        snapshots.flush();
+        send('radius-api:ready',{sequence:50});
+        await waitGuest("fixture.state.received.some(m=>m.sequence===50)");
+        const received=await cv.executeJavaScript("fixture.state.received.filter(m=>m.channel.startsWith('newtab:')&&m.channel.endsWith('-snapshot')&&m.sequence===undefined)");
+        snapshots.stop();
+        return {posts:snapshots.posts,received,events:fixtureHost.events.slice(eventStart)};
+      })()`)
+      const expected = bundle.name === 'chat' || bundle.name === 'newtab' ? 8 : 0
+      assert.equal(snapshotRouting.posts.length, expected, `${bundle.name}: service snapshot recipient`)
+      assert.equal(snapshotRouting.received.length, expected, `${bundle.name}: actual snapshot delivery`)
+      assert.equal(snapshotRouting.events.length, 0, `${bundle.name}: no spurious bridge rejection`)
+    }
+
+    if (bundle.name === 'chat') {
+      snapshotNavigation = await win.webContents.executeJavaScript(`(async () => {
+        const eventStart=fixtureHost.events.length;
+        const snapshots=fixtureHost.snapshots(target);
+        const initial=snapshots.posts.length;
+        cv.loadURL('radius://files/');
+        await waitGuest("location.hostname==='files'&&Boolean(window.fixture)");
+        snapshots.flush();
+        snapshots.refresh();
+        snapshots.ready();
+        const afterFiles=snapshots.posts.length;
+        cv.loadURL('radius://newtab/');
+        await waitGuest("location.hostname==='newtab'&&Boolean(window.fixture)");
+        snapshots.ready();
+        snapshots.flush();
+        send('radius-api:ready',{sequence:51});
+        await waitGuest("fixture.state.received.some(m=>m.sequence===51)");
+        const received=await cv.executeJavaScript("fixture.state.received.filter(m=>m.channel==='newtab:global-snapshot'||m.channel==='newtab:tab-snapshot')");
+        snapshots.stop();
+        const result={initial,afterFiles,posts:snapshots.posts,received,events:fixtureHost.events.slice(eventStart),resumed:received.length===10};
+        cv.loadURL('radius://chat/');
+        await waitGuest("location.hostname==='chat'&&Boolean(window.fixture)");
+        return result;
+      })()`)
+      assert.equal(snapshotNavigation.initial, 2)
+      assert.equal(snapshotNavigation.afterFiles, 2, 'pending chat retries must not reach files')
+      // Ready reconciles the new target, then replays both snapshots and
+      // schedules three retries for each, preserving the existing lifecycle.
+      assert.equal(snapshotNavigation.posts.length, 12, 'returning to newtab resumes snapshot delivery')
+      assert.equal(snapshotNavigation.resumed, true)
+      assert.equal(snapshotNavigation.events.length, 0, 'navigation must not produce channel rejection diagnostics')
+    }
 
     let lifecycle
     let resubmitFailure
@@ -126,7 +186,7 @@ async function runSurface(bundle) {
       }
     }
     return { surface: bundle.name, hostChannels: bundle.bridge.allowedEmbedderChannels.length,
-      pageChannels: bundle.bridge.allowedPageChannels.length, lifecycle, resubmitFailure, latency }
+      pageChannels: bundle.bridge.allowedPageChannels.length, snapshotRouting, snapshotNavigation, lifecycle, resubmitFailure, latency }
   } finally { win.destroy() }
 }
 

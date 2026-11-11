@@ -1,5 +1,6 @@
 import type { RendererAgentAuthStatusSnapshot } from '@renderer/features/chat/host/renderer-agent-auth-status-store'
 import { normalizeChatPageContextSeed } from '@shared/chat/chat-page-context'
+import { parseRadiusCoreSurfaceUrl } from '@shared/radius-core-surfaces'
 import type {
   NativeBrowserShellTabsSource,
   NativeBrowserShellTabsSourceSnapshot,
@@ -37,6 +38,7 @@ interface RendererNewtabSnapshotTimers {
 interface NewtabSnapshotTarget {
   browserTabId: number
   webContents: NewtabHostWebContents
+  url: string
 }
 
 interface NewtabSnapshotRecord extends NewtabSnapshotTarget {
@@ -84,6 +86,11 @@ export interface RendererNewtabSnapshotDependencies {
 }
 
 const PUSH_RETRY_DELAYS_MS = [100, 500, 1_500] as const
+
+function isSnapshotPageUrl(url: string): boolean {
+  const surface = parseRadiusCoreSurfaceUrl(url)?.surfaceName
+  return surface === 'chat' || surface === 'newtab'
+}
 
 function projectRecentProject(entry: RecentProject) {
   return {
@@ -257,18 +264,31 @@ export class RendererNewtabSnapshotService {
       sourceSnapshot,
       global,
     )
-
-
   }
 
   private targetForTab(
     sourceSnapshot: NativeBrowserShellTabsSourceSnapshot,
     browserTabId: number,
   ): NewtabSnapshotTarget | null {
-    if (!sourceSnapshot.tabs.some((tab) => tab.tabId === browserTabId)) return null
+    const tab = sourceSnapshot.tabs.find((tab) => tab.tabId === browserTabId)
+    if (!tab) return null
     const webContents = sourceSnapshot.getWebContentsById(browserTabId) as NewtabHostWebContents | null
     if (!webContents || webContents.isDestroyed) return null
-    return { browserTabId, webContents }
+    // Native tab metadata can lag navigation. A known live URL must win;
+    // metadata is only a startup fallback before the handle has a URL.
+    const url = webContents.url || tab.url
+    if (!isSnapshotPageUrl(url)) return null
+    try {
+      const info = webContents.internalPages?.getInfo?.() as { url?: unknown } | null | undefined
+      // During navigation, a new chat URL may precede the old document's
+      // teardown. Its ready manifest still belongs to that old recipient.
+      if (typeof info?.url === 'string' && !isSnapshotPageUrl(info.url)) return null
+    } catch {
+      return null
+    }
+    // Do not hide a broken chat manifest here: the transport diagnostic and
+    // native enforcement still validate the channels of an eligible surface.
+    return { browserTabId, webContents, url }
   }
 
   private currentGlobalSnapshot(): Pick<GlobalSnapshotCache, 'revision' | 'snapshot'> | null {
@@ -343,7 +363,7 @@ export class RendererNewtabSnapshotService {
     )
     const tabSignature = tabSnapshotSignature(tabSnapshot)
     const previous = this.records.get(slot)
-    if (!previous || previous.webContents !== target.webContents) {
+    if (!previous || previous.webContents !== target.webContents || previous.url !== target.url) {
       this.releaseRecord(slot)
       const record: NewtabSnapshotRecord = {
         ...target,
@@ -417,11 +437,16 @@ export class RendererNewtabSnapshotService {
   private scheduleRetries(record: NewtabSnapshotRecord, push: () => void): unknown[] {
     return PUSH_RETRY_DELAYS_MS.map((delayMs) => (
       this.dependencies.timers.setTimeout(() => {
-        if (
-          !this.owner
-          || record.webContents.isDestroyed
-          || ![...this.records.values()].includes(record)
-        ) return
+        if (!this.owner || !this.source) return
+        const slot = [...this.records].find(([, value]) => value === record)?.[0]
+        if (slot === undefined) return
+        // Re-read the live destination even if its source notification has
+        // not arrived. Retries belong to one tab/URL, not just a JS handle.
+        const current = this.targetForTab(this.source.getSnapshot(), record.browserTabId)
+        if (!current || current.webContents !== record.webContents || current.url !== record.url) {
+          this.releaseRecord(slot)
+          return
+        }
         push()
       }, delayMs)
     ))
