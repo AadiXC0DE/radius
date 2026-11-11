@@ -14,6 +14,7 @@ test('native browser shortcuts resolve the latest exact tab target outside React
   let activeTabId: number | null = 7
   const snapshot = {
     get activeTabId() { return activeTabId },
+    tabs: [],
     tabSlots: [],
     addTab: async (url?: string) => {
       calls.push({ action: 'add-tab', value: url })
@@ -43,7 +44,10 @@ test('native browser shortcuts resolve the latest exact tab target outside React
       focusedTabIds.push(tabId)
       return { id: 1, targetTabId: tabId }
     } },
-    { reportFailure: (operation) => { failures.push(operation) } },
+    {
+      openNewTabSearch: async () => { calls.push({ action: 'open-new-tab-search' }); return true },
+      reportFailure: (operation) => { failures.push(operation) },
+    },
   )
 
   service.update({ getSnapshot: () => snapshot })
@@ -75,7 +79,8 @@ test('native browser shortcuts resolve the latest exact tab target outside React
   registry.get('nav.back')?.()
   registry.get('tabs.reload')?.()
   registry.get('address-bar.focus')?.()
-  assert.equal(calls.length, 6)
+  assert.equal(calls.length, 7)
+  assert.deepEqual(calls[6], { action: 'open-new-tab-search' })
   assert.deepEqual(focusedTabIds, [7])
 
   service.stop()
@@ -100,7 +105,7 @@ test('native browser shortcut service retargets without re-registering handlers'
     registry,
     { runCommand: () => {} },
     { requestFocus: (tabId) => ({ id: 1, targetTabId: tabId }) },
-    { reportFailure: () => {} },
+    { openNewTabSearch: async () => false, reportFailure: () => {} },
   )
 
   service.update(makeSource(2))
@@ -127,7 +132,10 @@ function splitRightFixture() {
     registry,
     { runCommand: () => { throw new Error('unexpected find') } },
     { requestFocus: () => { throw new Error('do not refocus the source') } },
-    { reportFailure: (...args) => { failures.push(args) } },
+    {
+      openNewTabSearch: async () => { throw new Error('unexpected new-tab search') },
+      reportFailure: (...args) => { failures.push(args) },
+    },
   )
   service.update({ getSnapshot: () => current })
   return {

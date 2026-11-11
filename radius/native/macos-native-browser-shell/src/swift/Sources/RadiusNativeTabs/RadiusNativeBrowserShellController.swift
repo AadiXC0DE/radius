@@ -4585,6 +4585,8 @@ final class RadiusNativeBrowserShellController: NSObject {
       accent: .init(red: cardAccent.redComponent, green: cardAccent.greenComponent,
         blue: cardAccent.blueComponent, alpha: cardAccent.alphaComponent),
       hidden: pageChromeHidden)
+      ?? RadiusNativeBrowserCardChromePlan.makeEmptyWindow(state: state,
+        geometry: browserGeometry, hidden: pageChromeHidden)
     // Backing lives below guests, so it is safe to update before their async
     // geometry receipt. The old backing also survives native close until this
     // layout replaces it; there is never a glass-only hole inside a pane.
@@ -4650,7 +4652,8 @@ final class RadiusNativeBrowserShellController: NSObject {
         && omniboxEditorView.activeTargetCellId == activePaneToolbarTargetCellId
       guard
         targetMatches,
-        let omniboxSurfaceFrame = paneToolbarGeometry?.omniboxSurfaceFrame,
+        let omniboxSurfaceFrame = paneToolbarGeometry?.omniboxSurfaceFrame
+          ?? (RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state) ? browserGeometry.browserCardFrame : nil),
         !omniboxSurfaceFrame.isEmpty
       else {
         omniboxEditorView.dismissActiveSession()
@@ -5100,6 +5103,10 @@ final class RadiusNativeBrowserShellController: NSObject {
       sidebarSearchView.isHidden = true
       sidebarCopyButton.isHidden = true
     }
+    // Hiding/sliding the drawer does not guarantee mouseExited delivery.
+    // Reconcile after its controls take their presented positions, including
+    // animation frames where the pointer itself has not moved.
+    if let window = parentWindow { RadiusNativeSidebarPointer.reconcile(in: window) }
   }
 
   private func placeURLBarView(_ view: NSView, frameInRoot: CGRect) {
@@ -6109,15 +6116,18 @@ final class RadiusNativeBrowserShellController: NSObject {
     inputHandler: @escaping (RadiusNativeOmniboxInputEvent) -> Void,
     resolveHandler: @escaping (RadiusNativeOmniboxResponse) -> Void
   ) -> Bool {
+    let emptyWindow = RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state)
     guard isAttached, isSpacePresented,
       !state.contentFullscreen,
       RadiusNativeOmniboxTargetGate.accepts(
         request: request,
         activeTabId: activePaneToolbarTargetTabId,
         activeCellId: activePaneToolbarTargetCellId,
-        nativeLayoutRevision: state.nativeLayoutRevision
+        nativeLayoutRevision: state.nativeLayoutRevision,
+        emptyWindow: emptyWindow
       ),
-      let omniboxSurfaceFrame = activePaneToolbarGeometry?.omniboxSurfaceFrame,
+      let omniboxSurfaceFrame = activePaneToolbarGeometry?.omniboxSurfaceFrame
+        ?? (emptyWindow ? blankPageViews["empty-window"]?.frame : nil),
       !omniboxSurfaceFrame.isEmpty
     else { return false }
     let nativeRequest = RadiusNativeOmniboxChromeGeometry.nativePresentationRequest(
@@ -7173,7 +7183,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         panes: panes.filter { visible.contains($0.tabID) && !terminals.contains($0.tabID) })
       updateViewportLoadingViews()
     }
-    if case .native = intentDelivery {
+    if case .native = intentDelivery, !RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state) {
       browserCardChromeView.isHidden = true
       for view in blankPageViews.values { view.isHidden = true }
     }
@@ -7223,18 +7233,26 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   private func presentBrowserCardChrome() {
     updateViewportLoadingViews()
-    if case .native = intentDelivery, !browserCardPresentationGate.mayPaint {
+    let awaitingNativeGeometry: Bool
+    if case .native = intentDelivery { awaitingNativeGeometry = !browserCardPresentationGate.mayPaint }
+    else { awaitingNativeGeometry = false }
+    // The committed empty state has no guest or layout target left to protect.
+    // Paint its opaque replacement in this transaction; waiting for a round
+    // trip exposes the terminal/main-renderer background after the last close.
+    if awaitingNativeGeometry && !RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state) {
       browserCardChromeView.isHidden = true
       for view in blankPageViews.values { view.isHidden = true }
-      windowBackdropView.update(path: pendingWindowBackdropPath)
     } else {
       // The legacy JSON adapter retains its existing geometry route during
       // migration. The native consumer never treats an emitted pose as accepted.
       browserCardChromeView.update(browserCardChromePlan)
       browserCardChromeView.isHidden = browserCardChromePlan == nil
       for view in blankPageViews.values { view.isHidden = spaceCreationActive }
-      windowBackdropView.update(path: emptyCanvasBackdropPath ?? windowBackdropPath)
     }
+    // Glass coverage still waits for the exact guest-removal/clip receipt.
+    // The opaque empty card above it already covers the vacated content area.
+    windowBackdropView.update(path: awaitingNativeGeometry
+      ? pendingWindowBackdropPath : emptyCanvasBackdropPath ?? windowBackdropPath)
   }
 
   func focusAgentControls(tabID: Int) -> Bool {
@@ -7306,6 +7324,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
       view.frame = plan.frame
       view.update(dark: state.dark, emptyWindow: plan.emptyWindow)
+      if plan.emptyWindow { view.layoutSubtreeIfNeeded() }
     }
   }
 

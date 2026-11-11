@@ -4,6 +4,10 @@ import XCTest
 
 @MainActor
 final class RadiusNativeNavigationAppearanceTests: XCTestCase {
+  private final class PointerWindow: NSWindow {
+    var pointer = NSPoint(x: -100, y: -100)
+    override var mouseLocationOutsideOfEventStream: NSPoint { pointer }
+  }
   private func buttons(in controls: RadiusNativeNavigationControlsView) -> [NSButton] {
     controls.subviews.compactMap { $0 as? NSButton }
   }
@@ -37,14 +41,21 @@ final class RadiusNativeNavigationAppearanceTests: XCTestCase {
   }
 
   func testHoverUsesTheSameThemeInkAndDisabledButtonsStayUnhighlighted() throws {
-    let controls = RadiusNativeNavigationControlsView()
+    let window = PointerWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 200),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let controls = RadiusNativeNavigationControlsView(frame: .init(x: 0, y: 0, width: 130, height: 28))
+    window.contentView?.addSubview(controls)
     let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
       modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil,
       eventNumber: 1, trackingNumber: 1, userData: nil))
     for dark in [true, false] {
       controls.update(activeTab: .init(tabId: 1, title: "Test", canGoBack: true),
         sidebarCollapsed: false, dark: dark)
+      controls.layoutSubtreeIfNeeded()
       for button in buttons(in: controls) {
+        window.pointer = button.convert(.init(x: button.bounds.midX, y: button.bounds.midY), to: nil)
         button.mouseEntered(with: event)
         let color = try XCTUnwrap(button.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?
           .usingColorSpace(.sRGB))
@@ -53,6 +64,7 @@ final class RadiusNativeNavigationAppearanceTests: XCTestCase {
           else { XCTAssertLessThan(color.redComponent, 0.15) }
           XCTAssertEqual(color.alphaComponent, dark ? 0.12 : 0.07, accuracy: 0.001)
         } else { XCTAssertEqual(color.alphaComponent, 0) }
+        window.pointer = .init(x: -100, y: -100)
         button.mouseExited(with: event)
         XCTAssertEqual(button.layer?.backgroundColor?.alpha, 0)
       }

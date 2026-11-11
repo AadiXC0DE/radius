@@ -556,3 +556,32 @@ test('friendly display submission reloads before fallback navigation', async () 
   assert.equal(calls.reloads, 1)
   assert.deepEqual(calls.navigations, [])
 })
+
+
+test('empty-window selections create a tab from the Chromium-resolved URL', async () => {
+  const row = suggestion()
+  const resolvedUrl = 'https://resolved.test/result'
+  const { calls, value } = options({ opensNewTab: true, activeTabId: null,
+    response: { action: 'submit', value: row.url, selectedSuggestion: { id: row.id, requestId: row.requestId, index: 0 } },
+    currentUrl: '', suggestions: [row], suggestionsByValue: new Map([[row.url!, row]]),
+    api: api({ openSelection: async selection => ({ handled: true, openedUrl: resolvedUrl,
+      alternateNavUrl: '', disposition: selection.disposition, command: '', error: '',
+      destinationUrlEnteredWithoutScheme: false, destinationUrlEnteredWithHttpScheme: false }) }),
+  })
+  assert.equal((await createService().submit(value)).kind, 'native-open')
+  assert.deepEqual(calls.navigations, [resolvedUrl])
+  assert.equal(calls.reloads, 0)
+})
+
+test('empty-window extension handling without a destination does not invent a tab', async () => {
+  const row = suggestion({ type: 'extension-omnibox', provider: 'extension-omnibox' })
+  const { calls, value } = options({ opensNewTab: true, activeTabId: null,
+    response: { action: 'submit', value: row.url, selectedSuggestion: { id: row.id, requestId: row.requestId, index: 0 } },
+    currentUrl: '', suggestions: [row], suggestionsByValue: new Map([[row.url!, row]]),
+    api: api({ openSelection: async selection => ({ handled: true, openedUrl: '',
+      alternateNavUrl: '', disposition: selection.disposition, command: '', error: '',
+      destinationUrlEnteredWithoutScheme: false, destinationUrlEnteredWithHttpScheme: false }) }),
+  })
+  await createService().submit(value)
+  assert.deepEqual(calls.navigations, [])
+})

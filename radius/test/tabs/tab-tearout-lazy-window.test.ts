@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import test from 'node:test'
 import ts from 'typescript'
 import * as channels from '../../src/shared/tabs/tab-tearout'
@@ -16,6 +16,7 @@ function harness() {
   const timers = new Map<Function, number>()
   let now = 0
   const windows = new Map<number, FakeWindow>()
+  const hosts = new Map<number, FakeWindow>()
   const created: FakeWindow[] = []
   const panels: Array<{ method: string; args: unknown[] }> = []
   let nextId = 1
@@ -81,6 +82,9 @@ function harness() {
         screen: { getCursorScreenPoint: () => ({ x: 150, y: 120 }) },
       }
       if (name.endsWith('/native-tab-tearout-preview-bridge')) return { createNativeTabTearOutPreviewBridge: () => bridge }
+      if (name.endsWith('/profile-space-presentation')) return {
+        profileSpaceHost: (window: FakeWindow) => hosts.get(window.id) ?? window,
+      }
       if (name.endsWith('/native-browser-shell')) return {
         getNativeBrowserShellTearOutTargetLayout: () => undefined,
         nativeBrowserShellTearOutSource: () => null,
@@ -94,6 +98,7 @@ function harness() {
       if (name.endsWith('/tab-tearout-debug-store')) return { getTabTearOutDebugConfig: () => ({}) }
       if (name.startsWith('@main/')) return load(resolve(root, 'src/main', name.slice(6) + '.ts'))
       if (name.startsWith('@shared/')) return load(resolve(root, 'src/shared', name.slice(8) + '.ts'))
+      if (name.startsWith('.')) return load(resolve(dirname(path), name + '.ts'))
       return nodeRequire(name)
     }
     new Function('require', 'module', 'exports', 'setTimeout', 'clearTimeout', code)(
@@ -130,6 +135,7 @@ function harness() {
   return {
     source, created, panels, timers, tab, call, begin,
     addWindow: () => new FakeWindow(),
+    setHost: (host: FakeWindow) => { hosts.set(source.id, host); source.visible = false },
     pendingAtBootstrap: () => pendingAtBootstrap,
     documentReady: (window = created[0]) => {
       window.url = 'file:///fixture/renderer/index.html'
@@ -148,6 +154,22 @@ function harness() {
     delayCapture: (promise: Promise<void>) => { capture = async () => { await promise; return { isEmpty: () => true } } },
   }
 }
+
+test('split preview uses the moved visible Space host while the source retains tab ownership', async () => {
+  const h = harness()
+  const host = h.addWindow()
+  h.setHost(host)
+  host.bounds = { x: 700, y: 350, width: 1400, height: 900 }
+  const { previewSessionId } = await h.begin()
+  const start = h.panels.find(entry => entry.method === 'startPreview')!
+  assert.deepEqual(start.args[1], host.getNativeWindowHandle())
+  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }), 'right')
+  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }, host), null)
+  h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId })
+  assert.equal(h.created[0].bounds.width, host.bounds.width)
+  assert.equal(h.created[0].bounds.height, host.bounds.height)
+  assert.equal(h.source.destroyed, false)
+})
 
 test('reorder, lift, same-window split intent and cancellation allocate no BrowserWindow', async () => {
   const h = harness()

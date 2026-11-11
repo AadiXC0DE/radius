@@ -7,6 +7,7 @@ import {
   updateNativeBrowserShellTearOutTarget,
 } from '@main/features/native-shell/native-browser-shell'
 import { getNativeSidebarOverlayBridge } from '@main/features/sidebar/native-sidebar-overlay-bridge'
+import { profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
 import { createNativeTabTearOutPreviewBridge } from '@main/features/tabs/native-tab-tearout-preview-bridge'
 import { hitTestTearOutTargetLayout } from '@main/features/tabs/tab-tearout-target'
 import { captureTearOutContentSnapshot } from '@main/features/tabs/tab-tearout-snapshot'
@@ -783,15 +784,19 @@ export function registerTabTearOutHandlers(
 
       const previewSessionId = randomUUID()
       const debugRunId = request.debugRunId ?? previewSessionId
-      const sourceBounds = sourceWindow.getBounds()
+      // A Space's runtime window can be hidden at an old position. Native
+      // preview geometry belongs to the visible host, while tab ownership and
+      // IPC continue to use the source runtime window.
+      const sourceHost = profileSpaceHost(sourceWindow)
 
       // The native panel owns the preview. Creating a BrowserWindow here
       // restores the entire persistent profile even for a same-window split.
-      const targetBounds = getTargetWindowBoundsForSourceBounds(sourceBounds, request.pointer, request.tabRect)
-      const windowSnapshotDataUrl = await captureWindowSnapshotDataUrl(sourceWindow)
-      if (sourceWindow.isDestroyed()) {
+      const windowSnapshotDataUrl = await captureWindowSnapshotDataUrl(sourceHost)
+      if (sourceWindow.isDestroyed() || sourceHost.isDestroyed()) {
         throw new Error('Tear-out source window closed during preview capture')
       }
+      const sourceBounds = sourceHost.getBounds()
+      const targetBounds = getTargetWindowBoundsForSourceBounds(sourceBounds, request.pointer, request.tabRect)
 
       const previewSize = getPreviewSizeForSourceBounds(sourceBounds)
       const sourceOrientation: TabsOrientation = request.orientation ?? 'horizontal'
@@ -843,7 +848,7 @@ export function registerTabTearOutHandlers(
         committedCrossWindow: null,
       })
 
-      const started = tearOutPreviewBridge.startPreview(previewSessionId, sourceWindow.getNativeWindowHandle(), {
+      const started = tearOutPreviewBridge.startPreview(previewSessionId, sourceHost.getNativeWindowHandle(), {
         accentColor: request.accentColor,
         appearance: getNativeAppearanceForWindow(sourceWindow),
         alphaOverride: nativeSource ? 0 : request.alphaOverride,

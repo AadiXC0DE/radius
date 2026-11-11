@@ -35,6 +35,7 @@ type SessionLifecycle = Pick<
 >
 
 export interface RendererOmniboxFocusedSessionBinding {
+  allowsEmptyTarget?: boolean
   acceptsFocusRequests: boolean
   activate: RendererOmniboxFocusedSessionActivationHandler
   enabled: boolean
@@ -52,7 +53,7 @@ export type RendererOmniboxFocusedSessionPreparation =
   | { status: 'ready'; replacedExisting: boolean }
 
 export interface RendererOmniboxFocusedSessionActivationLease {
-  readonly targetTabId: number
+  readonly targetTabId: number | null
   readonly webContentsId: number | null
   beginSession: (
     owner: Omit<RendererOmniboxSessionOwner, 'token' | 'tabId' | 'webContentsId'>,
@@ -82,6 +83,7 @@ export class RendererOmniboxFocusedSessionHost {
   private registrationTargetTabId: number | null = null
   private unregisterActivation: (() => void) | null = null
   private disposed = false
+  private enabled = false
 
   constructor(
     private readonly activationService: ActivationService,
@@ -93,12 +95,13 @@ export class RendererOmniboxFocusedSessionHost {
     if (this.disposed) return
     const activationChanged = this.activation !== binding.activate
     this.activation = binding.activate
-    const enabledTargetTabId = binding.enabled ? binding.targetTabId : null
+    const enabled = binding.enabled && (binding.targetTabId !== null || binding.allowsEmptyTarget === true)
+    const enabledTargetTabId = enabled ? binding.targetTabId : null
     const enabledWebContentsId = enabledTargetTabId === null ? null : binding.webContentsId
     const requestedRegistrationTargetTabId = binding.acceptsFocusRequests
       ? enabledTargetTabId
       : null
-    const identityChanged =
+    const identityChanged = this.enabled !== enabled ||
       this.targetTabId !== enabledTargetTabId ||
       this.webContentsId !== enabledWebContentsId
     const registrationChanged =
@@ -107,13 +110,13 @@ export class RendererOmniboxFocusedSessionHost {
     if (
       this.lifecycle.isOwnedBy(this.sessionToken) &&
       (
-        enabledTargetTabId === null ||
+        !enabled ||
         !this.lifecycle.matchesTarget(enabledTargetTabId, binding.webContentsId)
       )
     ) {
       this.lifecycle.releaseOwner(
         this.sessionToken,
-        enabledTargetTabId === null ? 'host-disabled' : 'active-tab-change',
+        !enabled ? 'host-disabled' : 'active-tab-change',
       )
     }
 
@@ -125,6 +128,7 @@ export class RendererOmniboxFocusedSessionHost {
     }
     const previousTargetTabId = this.registrationTargetTabId
     this.invalidateActivation()
+    this.enabled = enabled
     this.targetTabId = enabledTargetTabId
     this.webContentsId = enabledWebContentsId
     this.registrationTargetTabId = requestedRegistrationTargetTabId
@@ -140,7 +144,7 @@ export class RendererOmniboxFocusedSessionHost {
 
   activateCurrent(): Promise<boolean> {
     const targetTabId = this.targetTabId
-    if (this.disposed || targetTabId === null) return Promise.resolve(false)
+    if (this.disposed || !this.enabled) return Promise.resolve(false)
     return this.invokeActivation(
       this.activationGeneration,
       targetTabId,
@@ -203,7 +207,7 @@ export class RendererOmniboxFocusedSessionHost {
   }
 
   invalidateForCancellation(): void {
-    if (this.disposed || this.registrationTargetTabId === null) return
+    if (this.disposed) return
     this.invalidateActivation()
     this.registerCurrentTarget()
   }
@@ -228,7 +232,7 @@ export class RendererOmniboxFocusedSessionHost {
 
   private async invokeActivation(
     generation: number,
-    targetTabId: number,
+    targetTabId: number | null,
     webContentsId: number | null,
   ): Promise<boolean> {
     const activate = this.activation
@@ -271,10 +275,10 @@ export class RendererOmniboxFocusedSessionHost {
 
   private isActivationCurrent(
     generation: number,
-    targetTabId: number,
+    targetTabId: number | null,
     webContentsId: number | null,
   ): boolean {
-    return !this.disposed &&
+    return !this.disposed && this.enabled &&
       generation === this.activationGeneration &&
       targetTabId === this.targetTabId &&
       webContentsId === this.webContentsId

@@ -131,6 +131,7 @@ test('application controller owns source subscriptions, snapshot publication, an
   let downloadsReleases = 0
   let openedDownloads = 0
   const addedTabUrls: Array<string | undefined> = []
+  const newTabDestinations: Array<(url: string) => void> = []
   let contentFullscreenWebContentsId: number | null = null
   const projectsById = {
     'project-1': {
@@ -617,7 +618,7 @@ test('application controller owns source subscriptions, snapshot publication, an
     getShellId: () => 'application-controller-test',
     getSidebarMinimumWidth: () => 180,
     omnibox: {
-      activateForNewTab: async () => true,
+      activateForNewTab: async (_owner, navigate) => { newTabDestinations.push(navigate); return true },
       activateForSplit: async (_owner, tabId, cancel) => {
         assert.equal(typeof cancel, 'function')
         splitPickerTargets.push(tabId)
@@ -815,6 +816,13 @@ test('application controller owns source subscriptions, snapshot publication, an
   )
   controller.update(binding(source))
   controller.update(binding(source))
+  assert.equal(await controller.openNewTabSearch(), true)
+  assert.deepEqual(addedTabUrls, [], 'opening the empty-window picker must not commit about:blank')
+  assert.equal(newTabDestinations.length, 1)
+  newTabDestinations[0]('https://chosen.test/')
+  assert.deepEqual(addedTabUrls, ['https://chosen.test/'], 'only a chosen destination creates a tab')
+  addedTabUrls.length = 0
+
 
   // Updating one toolbar can synchronously notify another while the target
   // set is halfway reconciled. Drain those notifications without recursively
@@ -903,7 +911,7 @@ test('application controller owns source subscriptions, snapshot publication, an
   assert.deepEqual(permissionPromptTargets.at(-1), [])
   assert.deepEqual(omniboxUpdates.at(-1), {
     activeTabId: null,
-    enabled: false,
+    enabled: true,
     nativeTargetCellId: null,
     sourceNativeLayoutRevision: 3,
     webContentsId: null,
@@ -1440,7 +1448,17 @@ test('application controller owns source subscriptions, snapshot publication, an
     webContentsId: 45,
   })
 
-// Clear must preserve engine-selected survivors and treat a user's cancelled
+  // A terminal teardown can retire the wrapper, then notify toolbar observers,
+  // before Chromium publishes the committed tab removal. Geometry follows the
+  // native snapshot through that gap, for split panes as well as a single pane.
+  const beforeWrapperRetirement = source.getSnapshot()
+  source.publish({ ...beforeWrapperRetirement, getWebContentsById: () => null })
+  for (const listener of terminalToolbarListeners) listener()
+  assert.equal(singlePaneInputs.at(-1)?.presentation.ready, true)
+  assert.equal(sessionUpdates.at(-1)?.state.splitPaneToolbars.length, 2,
+    'retiring non-owning wrappers must not remove native split backings')
+
+  // Clear must preserve engine-selected survivors and treat a user's cancelled
   // beforeunload as a handled command, not as the generic red error toast.
   const clearCalls: Array<{ ids: readonly number[]; options: unknown }> = []
   let closeReply = {
@@ -1471,6 +1489,28 @@ test('application controller owns source subscriptions, snapshot publication, an
     sourceNativeRevision: 7, sourceNativeLayoutRevision: 5,
   })), /tab-state-changed/)
   assert.equal(clearCalls.length, 2, 'Never retry a rejected batch automatically')
+
+  const terminalTab = { ...source.getSnapshot().tabs[0], tabId: 44,
+    url: 'radius://terminal/?scopeId=test&conversationId=test&terminalInstanceId=test',
+    materialized: true }
+  const terminalLeaf = { kind: 'leaf' as const, id: 'cell-44', tabId: 44 }
+  const terminalSnapshot = tabsSnapshot({
+    activeTabId: 44,
+    tabs: [terminalTab],
+    getWebContentsById: () => null,
+    tabSlots: [{ slotId: 'slot-44', root: terminalLeaf, leaves: [terminalLeaf], active: true, split: false }],
+    splitLayout: { slots: [{ id: 'slot-44', root: terminalLeaf }], activeSlotId: 'slot-44', focusedCellId: 'cell-44' },
+  })
+  source.publish(terminalSnapshot)
+  for (const listener of terminalToolbarListeners) listener()
+  assert.equal(singlePaneInputs.at(-1)?.presentation.ready, true,
+    'a toolbar update before the native close commit keeps the terminal backing')
+  source.publish({ ...terminalSnapshot, tabs: [{ ...terminalTab, materialized: false }] })
+  assert.equal(singlePaneInputs.at(-1)?.presentation.ready, false,
+    'native lazy tabs remain unready until materialized')
+  source.publish(tabsSnapshot({ getWebContentsById: () => null }))
+  assert.equal(singlePaneInputs.at(-1)?.presentation.ready, false,
+    'the native empty snapshot removes the old pane')
 
   controller.willHide()
   controller.stop()

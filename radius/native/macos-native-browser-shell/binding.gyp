@@ -16,6 +16,8 @@
             "src/swift/Sources/RadiusBrowserBridge/NativeBrowserCatalog.swift",
             "src/swift/Sources/RadiusBrowserBridge/NativeBrowserCreation.swift",
             "src/swift/Sources/RadiusBrowserBridge/NativeBrowserViewports.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeBlankPage.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeBlankPageArtwork.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserGeometry.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserCardChrome.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserCardContentClip.swift",

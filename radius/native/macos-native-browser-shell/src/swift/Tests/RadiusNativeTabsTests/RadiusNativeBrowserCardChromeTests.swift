@@ -98,6 +98,46 @@ final class RadiusNativeBrowserCardChromeTests: XCTestCase {
     XCTAssertFalse(plan.paintRegions.contains { $0.contains(CGPoint(x: 247, y: 20)) }, "Card shadows must not paint over the sidebar")
   }
 
+  @MainActor
+  func testEmptyWindowUsesNormalOuterShadowWithoutPaintingOverTheCanvas() throws {
+    for dark in [false, true] {
+      let state = RadiusNativeBrowserShellState(shellId: "empty-shadow", dark: dark)
+      let layout = geometry(state.singlePaneLayout)
+      let plan = try XCTUnwrap(RadiusNativeBrowserCardChromePlan.makeEmptyWindow(
+        state: state, geometry: layout, hidden: false))
+      let card = try XCTUnwrap(plan.cards.first)
+      XCTAssertEqual(card.shadows, try XCTUnwrap(single(dark: dark)?.cards.first).shadows)
+      XCTAssertEqual(card.shadowRadius, 8)
+      XCTAssertFalse(card.clipToFrame)
+      XCTAssertFalse(plan.paintPath.contains(.init(x: card.frame.midX, y: card.frame.midY)))
+      XCTAssertTrue(plan.paintPath.contains(.init(x: card.frame.minX - 2, y: card.frame.midY)))
+      XCTAssertFalse(plan.paintPath.contains(.init(x: 247, y: card.frame.midY)))
+      XCTAssertNil(RadiusNativeBrowserCardChromePlan.makeEmptyWindow(state: state, geometry: layout, hidden: true))
+      let loading = RadiusNativeBrowserShellState(shellId: "empty-shadow",
+        tabs: [.init(tabId: 1, title: "Loading", url: "https://example.test", loading: true)])
+      XCTAssertNil(RadiusNativeBrowserCardChromePlan.makeEmptyWindow(state: loading, geometry: layout, hidden: false))
+      let view = RadiusNativeBrowserCardChromeView(frame: plan.bounds)
+      view.update(plan)
+      let layer = try XCTUnwrap(view.layer)
+      // CALayer.render(in:) omits compositor shadows. Verify the configured
+      // shadow layers against a regular pane, including their unclipped paths.
+      func shadowLayers(_ root: CALayer) -> [CALayer] {
+        (root.shadowOpacity > 0 ? [root] : []) + (root.sublayers ?? []).flatMap(shadowLayers)
+      }
+      let normal = RadiusNativeBrowserCardChromeView(frame: plan.bounds)
+      normal.update(try XCTUnwrap(single(dark: dark)))
+      let actual = shadowLayers(layer)
+      let expected = shadowLayers(try XCTUnwrap(normal.layer))
+      XCTAssertEqual(actual.count, 2)
+      XCTAssertEqual(actual.map(\.shadowOpacity), expected.map(\.shadowOpacity))
+      XCTAssertEqual(actual.map(\.shadowOffset), expected.map(\.shadowOffset))
+      XCTAssertEqual(actual.map(\.shadowRadius), expected.map(\.shadowRadius))
+      XCTAssertEqual(actual.map(\.shadowPath), expected.map(\.shadowPath))
+      XCTAssertTrue(actual.allSatisfy { !$0.masksToBounds && $0.mask == nil })
+
+    }
+  }
+
   func testBookmarksRemoveTopbarSeparatorButKeepFullChromeStack() throws {
     let plan = try XCTUnwrap(single(bookmarks: true)), card = try XCTUnwrap(plan.cards.first)
     XCTAssertEqual(card.header?.height, 37); XCTAssertNil(card.separator)

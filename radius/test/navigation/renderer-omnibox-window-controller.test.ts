@@ -169,7 +169,17 @@ function createHarness(options: {
   const recordedEvents: Array<{ name: string; data?: Record<string, unknown> }> = []
   const surfaceCalls: string[] = []
   const defaultActionContexts: Parameters<RendererOmniboxWindowControllerHost['performDefaultAction']>[1][] = []
+  const autocompleteSources: Array<OmniboxCapableWebContents> = []
+  const destroyedAutocompleteSources: number[] = []
   const host: RendererOmniboxWindowControllerHost = {
+    createAutocompleteSource: () => {
+      const source = { id: 100 + autocompleteSources.length, isDestroyed: false,
+        omnibox: { suggest: async () => ({ requestId: 'profile-request', suggestions: [] }) },
+        destroy() { this.isDestroyed = true; destroyedAutocompleteSources.push(this.id) },
+      } as unknown as OmniboxCapableWebContents
+      autocompleteSources.push(source)
+      return source
+    },
     readDefaultActionContext: (anchorTabId) => ({ anchorTabId, groupId: options.groupId ?? null,
       ...(options.projectChat ? { projectChat: options.projectChat } : {}) }),
     performDefaultAction: async (action, context, commandHeld, createTabInGroup) => {
@@ -181,7 +191,7 @@ function createHarness(options: {
     focusChat: (tabId) => { surfaceCalls.push(`focus-chat:${tabId ?? 'none'}`) },
     focusAcceptedNavigation: () => { surfaceCalls.push('focus-accepted-navigation') },
     getFallbackSearchProvider: () => DEFAULT_SEARCH_PROVIDER,
-    getContentViewElement: () => contentView,
+    getContentViewElement: tabId => tabId === null ? null : contentView,
     isOverlayAvailable: () => options.overlayAvailable ?? true,
     notifyPageFocusChanged: (target, promptId, active) => {
       surfaceCalls.push(`focus-changed:${target?.id ?? 'none'}:${promptId}:${active}`)
@@ -272,6 +282,8 @@ function createHarness(options: {
   })
 
   return {
+    autocompleteSources,
+    destroyedAutocompleteSources,
     defaultActionContexts,
     activation,
     binding,
@@ -863,4 +875,84 @@ test('release disposes the focused host and fences an in-flight and future activ
   assert.equal(harness.surfaceCalls.includes('focus-fallback'), false)
   assert.equal(await harness.controller.activateSurface(owner), false)
   assert.equal(harness.controller.release(owner), false)
+})
+
+
+test('empty-window new-tab picker stays window-owned until a destination is chosen', async () => {
+  const h = createHarness({ streamingAvailable: false })
+  const owner = {}, destinations: string[] = []
+  const empty = h.binding({ activeTabId: null, webContents: null, currentUrl: '', emptyWindow: true })
+  h.controller.update(owner, empty)
+  assert.equal(await h.controller.activateForNewTab(owner, url => destinations.push(url)), true)
+  assert.equal(h.overlayRequests.at(-1)?.targetTabId, undefined)
+  assert.equal(h.overlayRequests.at(-1)?.initialValue, '')
+  assert.deepEqual(destinations, [])
+  const begin = h.sessionBegins.at(-1)!
+  assert.equal(begin.opensNewTab, true)
+  begin.navigate('https://chosen.test/')
+  assert.deepEqual(destinations, ['https://chosen.test/'])
+})
+
+test('empty-window picker cancellation and reactivation do not navigate', async () => {
+  const h = createHarness()
+  const owner = {}
+  h.controller.update(owner, h.binding({ activeTabId: null, webContents: null, currentUrl: '', emptyWindow: true }))
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await h.controller.activateForNewTab(owner, () => assert.fail('cancelled picker navigated')), true)
+  }
+})
+
+
+test('empty picker uses profile autocomplete without giving the hidden source page focus or a tab target', async () => {
+  const response = deferred<OmnibarOverlayShowResponse>()
+  const provider = { ...DEFAULT_SEARCH_PROVIDER, name: 'Profile Search' }
+  const h = createHarness({ overlayResponse: response.promise,
+    searchProviderForWebContentsId: id => id === 100 ? provider : null })
+  const owner = {}
+  const binding = h.binding({ activeTabId: null, webContents: null, currentUrl: '', emptyWindow: true })
+  h.controller.update(owner, binding)
+  assert.equal(h.autocompleteSources.length, 0, 'create only when opening the picker')
+  const opening = h.controller.activateForNewTab(owner, () => assert.fail('cancel navigated'))
+  const begin = h.sessionBegins[0]
+  assert.equal(begin.webContents, h.autocompleteSources[0])
+  assert.equal(begin.activeTabId, null)
+  assert.equal(begin.searchProvider, provider)
+  assert.equal(begin.canUseStreamingSession, true)
+  assert.equal(h.overlayRequests[0].targetTabId, undefined)
+  h.controller.update(owner, binding)
+  assert.deepEqual(h.destroyedAutocompleteSources, [])
+  response.resolve({ action: 'cancel' })
+  await opening
+  assert.deepEqual(h.destroyedAutocompleteSources, [100])
+  assert(!h.surfaceCalls.some(call => call.startsWith('focus-changed:100:')))
+  assert(!h.contentViewCalls.includes('focus-guest'))
+})
+
+test('empty picker retains autocomplete through a native submission that changes the target', async () => {
+  const submitted = deferred<boolean>()
+  const response = deferred<OmnibarOverlayShowResponse>()
+  const h = createHarness({ overlayResponse: response.promise, handleResponse: () => submitted.promise })
+  const owner = {}
+  h.controller.update(owner, h.binding({ activeTabId: null, webContents: null, currentUrl: '', emptyWindow: true }))
+  const opening = h.controller.activateForNewTab(owner, () => {})
+  response.resolve({ action: 'submit', value: 'https://history.test/' })
+  await new Promise(resolve => setImmediate(resolve))
+  h.controller.update(owner, h.binding())
+  assert.deepEqual(h.destroyedAutocompleteSources, [], 'native openSelection still uses the source')
+  submitted.resolve(true)
+  await opening
+  assert.deepEqual(h.destroyedAutocompleteSources, [100])
+})
+
+test('releasing an empty picker destroys its source even before the overlay responds', async () => {
+  const response = deferred<OmnibarOverlayShowResponse>()
+  const h = createHarness({ overlayResponse: response.promise })
+  const owner = {}
+  h.controller.update(owner, h.binding({ activeTabId: null, webContents: null, currentUrl: '', emptyWindow: true }))
+  const opening = h.controller.activateForNewTab(owner, () => {})
+  h.controller.release(owner)
+  assert.deepEqual(h.destroyedAutocompleteSources, [100])
+  response.resolve({ action: 'cancel' })
+  await opening
+  assert.deepEqual(h.destroyedAutocompleteSources, [100])
 })

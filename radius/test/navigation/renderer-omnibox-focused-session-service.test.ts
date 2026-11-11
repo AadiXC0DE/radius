@@ -329,3 +329,33 @@ test('direct surface activation remains available when shortcut registration is 
   assert.equal(activations, 1)
   assert.equal(lifecycle.matchesTarget(7, 42), true)
 })
+
+
+test('explicit empty-window ownership survives refresh but ends when a tab arrives or the host disables', async () => {
+  const { service, lifecycle } = createHarness()
+  const host = service.createHost()
+  let current: (() => boolean) | undefined
+  const binding = {
+    enabled: true, allowsEmptyTarget: true, acceptsFocusRequests: false,
+    targetTabId: null as number | null, webContentsId: null,
+    activate: (lease: Parameters<Parameters<typeof host.update>[0]['activate']>[0]) => {
+      current = lease.isCurrent
+      lease.beginSession({ ...sessionOwner(), getContentViewElement: () => null })
+      return true
+    },
+  }
+  host.update(binding)
+  assert.equal(await host.activateCurrent(), true)
+  assert.equal(lifecycle.isOpen(), true)
+  host.update({ ...binding })
+  assert.equal(lifecycle.isOpen(), true)
+  assert.equal(current?.(), true)
+  host.update({ ...binding, targetTabId: 9 })
+  assert.equal(lifecycle.isOpen(), false)
+  assert.equal(current?.(), false)
+  host.update(binding)
+  await host.activateCurrent()
+  host.update({ ...binding, enabled: false })
+  assert.equal(lifecycle.isOpen(), false)
+  assert.equal(await host.activateCurrent(), false)
+})

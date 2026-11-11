@@ -721,17 +721,6 @@ export class NativeBrowserShellApplicationController {
   }
 
   readonly openNewTabSearch = async (): Promise<boolean> => {
-    const binding = this.currentRuntimeBinding()
-    // Empty windows need one engine-owned target for Chromium autocomplete.
-    if (binding.actions.tabs.length === 0) {
-      const id = await binding.actions.addTab('about:blank')
-      if (id === null) return false
-      // The native editor validates its target against the applied shell state.
-      // A coalesced empty-window update may still be in flight after creation.
-      if (!await this.session.flush()) return false
-      rendererOmniboxFocusedSessionService.requestFocus(id)
-      return true
-    }
     // A native command acknowledges the request, not the entire edit session.
     // Waiting for Escape/Return here would time out the native command queue.
     void this.environment.omnibox.activateForNewTab(this.omniboxSurfaceOwner, (url) => {
@@ -1215,9 +1204,10 @@ export class NativeBrowserShellApplicationController {
         ? extensionToolbar.visibleActions.length > 0
         : false,
       extensionActions: this.nativeExtensionActions(extensionToolbar),
-      ready: targetWebContentsId !== null &&
-        targetTab?.materialized !== false &&
-        tabs.getWebContentsById(targetWebContentsId) !== null,
+      // A non-owning JS handle can retire before the native close snapshot
+      // arrives. Keep the pane's backing until that snapshot removes the tab;
+      // toolbar notifications during teardown must not expose the window glass.
+      ready: targetTab !== null && targetTab.materialized !== false,
       siteMenuVisible: targetWebContentsId !== null,
       siteActionEnabled:
         targetWebContentsId !== null &&
@@ -1288,10 +1278,9 @@ export class NativeBrowserShellApplicationController {
         diffActionEnabled: paneProjectGitDiff?.enabled ?? false,
         closeSplitVisible: true,
       })
-      if (
-        paneTab?.materialized !== false &&
-        paneWebContents !== null
-      ) readyTabIds.add(paneTarget.tabId)
+      if (paneTab !== null && paneTab.materialized !== false) {
+        readyTabIds.add(paneTarget.tabId)
+      }
     }
     this.environment.focusedSplitPaneToolbar.update({
       activeTabId: tabs.activeTabId,
@@ -1398,6 +1387,10 @@ export class NativeBrowserShellApplicationController {
     const omniboxWebContents = omniboxTargetId === null
       ? null
       : tabs.getWebContentsById(omniboxTargetId) as OmniboxCapableWebContents | null
+    const emptyWindow = tabs.tabs.length === 0 && state.activeTabId === null
+      && !state.singlePaneLayout.enabled && state.singlePaneLayout.targetWebContentsId === null
+      && state.splitLayout.slots.length === 0 && state.splitPaneToolbars.length === 0
+      && !state.contentFullscreen && !state.browserContentHidden
     const omniboxEnabled = Boolean(omniboxTarget && omniboxWebContents)
     this.environment.omnibox.update(this.omniboxSurfaceOwner, {
       createTabInGroup: this.addTabToGroupRight,
@@ -1407,7 +1400,8 @@ export class NativeBrowserShellApplicationController {
       currentUrl: omniboxTarget?.url ?? '',
       displaySubtitle: paneSurfacePresentation.addressBar.displaySubtitle,
       displayTitle: paneSurfacePresentation.addressBar.displayTitle,
-      enabled: omniboxEnabled,
+      enabled: omniboxEnabled || emptyWindow,
+      emptyWindow,
       focusFallback: () => false,
       nativeTargetCellId: focusedSplitPaneToolbarForState?.cellId ?? null,
       sourceNativeLayoutRevision: state.nativeLayoutRevision,

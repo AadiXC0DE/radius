@@ -9,6 +9,7 @@ import {
   type RendererOmniboxFocusedSessionService,
 } from '@renderer/features/navigation/services/renderer-omnibox-focused-session-service'
 import type { NativeBrowserShellTabsSource } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
+import { getWindowNativeBrowserShellApplicationController } from '@renderer/features/native-shell/native-browser-shell-application-controller'
 import {
   rendererBrowserShortcutRegistry,
   type RendererBrowserShortcutRegistry,
@@ -29,6 +30,7 @@ const OWNED_SHORTCUTS = [
 ] as const satisfies readonly BrowserShortcutId[]
 
 export interface RendererNativeBrowserShortcutServiceHost {
+  openNewTabSearch: () => Promise<boolean>
   reportFailure: (operation: BrowserShortcutId, error: unknown) => void
 }
 
@@ -70,6 +72,7 @@ export class RendererNativeBrowserShortcutService {
     switch (id) {
       case 'address-bar.focus':
         if (activeTabId !== null) this.omnibox.requestFocus(activeTabId)
+        else if (snapshot.tabs.length === 0) this.runAsync(id, this.host.openNewTabSearch())
         return
       case 'history.open':
         this.runAsync(id, snapshot.addTab(CHROME_HISTORY_URL))
@@ -119,6 +122,7 @@ export const rendererNativeBrowserShortcutService =
     rendererFindInPageService,
     rendererOmniboxFocusedSessionService,
     {
+      openNewTabSearch: () => getWindowNativeBrowserShellApplicationController().openNewTabSearch(),
       reportFailure: (operation, error) => {
         console.error(`[browser-shortcuts] ${operation} failed`, error)
       },
