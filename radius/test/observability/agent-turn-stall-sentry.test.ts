@@ -35,4 +35,14 @@ test('silence and successful recovery emit linked durable events with bounded co
   assert.notEqual(events[0].data.extra.pendingToolMs, null, 'A tool started at timestamp zero has an age')
   assert.equal(events[2].data.tags.outcome, 'completed')
   assert.doesNotMatch(JSON.stringify(events), /private-call|private-name|secret command|private-output/)
+
+  const tools = monitor.createTurnStallState(0)
+  for (const [index, name] of ['Bash', 'CodexCommandExec', 'CodexPlan', 'Read', 'mcp__radius__browser_run', 'private-tool'].entries()) {
+    monitor.noteTurnActivity(tools, { kind: 'tool.started', payload: { toolId: `call-${index}`, toolName: name } }, context, report, index)
+  }
+  monitor.checkTurnStall(tools, context, report, 90_010)
+  assert.equal(events[3].data.extra.pendingToolName, 'Bash')
+  assert.deepEqual(Array.from(events[3].data.extra.pendingTools, (tool: any) => tool.name),
+    ['Bash', 'CodexCommandExec', 'CodexPlan', 'Read', 'browser_run', 'unknown'])
+  assert.doesNotMatch(JSON.stringify(events[3]), /private-tool|call-\d/)
 })

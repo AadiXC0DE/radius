@@ -126,7 +126,9 @@ export function noteTurnActivity(
   const toolId = typeof payload.toolId === 'string' ? payload.toolId : null
   if (event.kind === 'tool.started') {
     const id = toolId ?? `unidentified-${event.seq ?? state.eventCount}`
-    if (!state.pendingTools.has(id)) state.pendingTools.set(id, {
+    const existing = state.pendingTools.get(id)
+    if (existing) existing.lastProgressAt = now
+    else state.pendingTools.set(id, {
       id, ordinal: state.nextToolOrdinal++, name: typeof payload.toolName === 'string' ? payload.toolName : 'tool', startedAt: now, lastProgressAt: now,
     })
   } else if (event.kind === 'tool.output.delta' && toolId) {

@@ -17,6 +17,18 @@ import {
 
 const context = { requestId: 'req', turnId: 'turn', runId: 'run', conversationId: 'conv', provider: 'codex-bridge', model: 'codex-bridge/gpt-5.6-sol' }
 
+test('streamed plan starts refresh progress without changing call age or ordinal', () => {
+  const state = createTurnStallState(0)
+  const event = { kind: 'tool.started', payload: { toolId: 'plan', toolName: 'CodexPlan' } }
+  noteTurnActivity(state, event, context, () => {}, 10)
+  noteTurnActivity(state, event, context, () => {}, 100)
+  assert.equal(state.pendingTools.size, 1)
+  assert.equal(state.pendingTools.get('plan')?.startedAt, 10)
+  assert.equal(state.pendingTools.get('plan')?.lastProgressAt, 100)
+  assert.equal(state.pendingTools.get('plan')?.ordinal, 0)
+  assert.equal(state.nextToolOrdinal, 1)
+})
+
 test('concurrent tools retain the oldest pending call and its progress after another call completes', () => {
   const state = createTurnStallState(0)
   const reports: TurnStallReport[] = []
