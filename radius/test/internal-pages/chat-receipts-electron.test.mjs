@@ -22,7 +22,7 @@ test('generated manifests deliver chat receipts and scoped messages once through
   await mkdir(directory, { recursive: true })
   for (const kind of ['page', 'host']) {
     await build({ configFile: false, root: appRoot, logLevel: 'warn',
-      resolve: { alias: { '@shared': join(appRoot, 'src/shared') } },
+      resolve: { alias: { '@shared': join(appRoot, 'src/shared'), '@renderer': join(appRoot, 'src/renderer') } },
       build: { outDir: directory, emptyOutDir: false, minify: false,
         lib: { entry: join(import.meta.dirname, `fixtures/chat-receipts-${kind}.ts`),
           formats: ['iife'], name: `receipts${kind}`, fileName: () => `${kind}.js` } },
@@ -64,5 +64,7 @@ test('generated manifests deliver chat receipts and scoped messages once through
   const report = JSON.parse(await readFile(join(directory, 'result.json'), 'utf8'))
   assert.equal(report.passed, true)
   assert.equal(report.results.length, 9)
+  assert.equal(report.results.filter(result => result.snapshotRouting).length, 8)
+  assert.equal(report.results.find(result => result.surface === 'chat').snapshotNavigation.resumed, true)
   console.log(`Native receipt evidence: ${directory}`)
 })
