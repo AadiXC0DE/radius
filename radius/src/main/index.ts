@@ -105,6 +105,7 @@ app.commandLine.appendSwitch('enable-web-bluetooth')
 const RADIUS_WEBAUTHN_KEYCHAIN_ACCESS_GROUP = 'B4BHNQSDZ5.com.inspector.radiusbrowser.webauthn'
 
 function startupDebug(event: string, detail: Record<string, unknown> = {}): void {
+  recordStartupReadiness(event, detail)
   const payload = {
     event,
     at: new Date().toISOString(),
@@ -1210,6 +1211,7 @@ import {
   setupBrowserShellAutoUpdater,
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
+import { startStartupReadinessDiagnostics, recordStartupReadiness, recordUpdateRestartReadiness } from '@main/lib/observability/startup-readiness'
 import {
   captureNuxProductAnalyticsEvent,
   registerProductAnalyticsHandlers,
@@ -1711,6 +1713,7 @@ configureProfileSpacePresentation({
   reportError: error => console.error('[spaces] Surface lifecycle failed', error),
 })
 const profileSpaces = createProfileSpaces({
+  diagnostic: (phase, window, source) => recordStartupReadiness(phase, { windowId: window.id, webContentsId: window.webContents.id, sourceWindowId: source?.id }),
   ...(stableProfileWindowEnabled ? { present: async (source: BrowserWindow, target: BrowserWindow) => {
     presentProfileSpace(source, target)
   } } : {}),
@@ -1814,6 +1817,7 @@ type NativeNuxStartupState = {
 }
 
 initSentryMain()
+startStartupReadinessDiagnostics()
 // Flushes fatal-signal-listener registrations the guard blocked during
 // startup (see the fatal-signal-guard-install import at the top of this
 // file) and reports any blocked after this point.
@@ -5477,6 +5481,7 @@ async function flushTabSessionForWindow(window: BrowserWindow): Promise<boolean>
 }
 
 async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promise<void> {
+  recordUpdateRestartReadiness('prepare', { targetVersion })
   clearUpdateRestartRestoreIntent()
   const windows = BrowserWindow.getAllWindows()
     .filter((window) => !window.isDestroyed() && shouldPersistWindowTabSession(window))
@@ -5490,6 +5495,7 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
   if (windows.length === 0) return
 
   const flushed = await Promise.all(windows.map(({ window }) => flushTabSessionForWindow(window)))
+  recordUpdateRestartReadiness('flushed', { windowCount: windows.length, success: flushed.every(Boolean) })
   if (flushed.some(ok => !ok)) reportTabSessionFailure('flush', 'failed')
 
   const restoreWindows = windows
@@ -5509,7 +5515,9 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
       snapshot: BrowserShellTabSessionSnapshot
     } => Boolean(entry))
 
-  if (!writeUpdateRestartRestoreIntent(restoreWindows, { targetVersion, activeSpaceId: readLastActiveSpace() })) {
+  const intentWritten = writeUpdateRestartRestoreIntent(restoreWindows, { targetVersion, activeSpaceId: readLastActiveSpace() })
+  recordUpdateRestartReadiness('intent-written', { windowCount: restoreWindows.length, success: intentWritten })
+  if (!intentWritten) {
     reportTabSessionFailure('write', 'failed')
   }
 }

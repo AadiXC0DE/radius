@@ -1,3 +1,4 @@
+import { recordStartupReadiness } from '@main/lib/observability/startup-readiness'
 import type { CreateSpaceInput } from '@shared/profiles/spaces'
 import { profileSpaceHost, activeProfileSpaceWindow, stableProfileWindowEnabled } from '../profiles/window-manager/profile-space-presentation'
 import { chatTextColor } from '@shared/appearance/chat-text'
@@ -513,6 +514,7 @@ export function registerNativeBrowserShellHandlers(options: {
   const releaseOwner = (shellId: string, hide: boolean): boolean => {
     const owner = owners.get(shellId)
     if (owner) {
+      recordStartupReadiness('native-shell:detached', { windowId: owner.sourceWindow.id, webContentsId: owner.sender.id })
       shellReadiness.markDetached(owner.sender)
       options.pageReadinessChanged?.(owner.sourceWindow, false)
       clearGeometryRetry(owner)
@@ -534,13 +536,18 @@ export function registerNativeBrowserShellHandlers(options: {
     NATIVE_BROWSER_SHELL_SHOW_CHANNEL,
     (event, rawState: NativeBrowserShellState): boolean => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
-      if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) return false
+      const diagnostic = (phase: string) => recordStartupReadiness(phase, {
+        windowId: sourceWindow?.id, webContentsId: event.sender.id,
+      })
+      diagnostic('native-shell:attach-request')
+      if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) { diagnostic('native-shell:source-unavailable'); return false }
       const state = projectSpaces(sanitizeNativeBrowserShellState(rawState), event.sender)
-      if (!state.shellId) return false
+      if (!state.shellId) { diagnostic('native-shell:missing-shell-id'); return false }
       const nativeSourceWindow = sourceWindow as NativeShellBrowserWindow
       if (typeof nativeSourceWindow.getBrowserTabs !== 'function'
         || typeof nativeSourceWindow.setBrowserTabHighlighted !== 'function'
         || typeof nativeSourceWindow.setBrowserTabViewports !== 'function') {
+        diagnostic('native-shell:viewport-api-unavailable')
         console.error('[native-shell] Required native viewport focus APIs are unavailable.')
         return false
       }
@@ -563,7 +570,7 @@ export function registerNativeBrowserShellHandlers(options: {
           || event.sender.isDestroyed()) return
         bridge.acknowledgeViewportPresentation(state.shellId, sequence, id)
       })
-      if (!mainRendererGeometry || !viewportGeometry) return false
+      if (!mainRendererGeometry || !viewportGeometry) { diagnostic('native-shell:geometry-unavailable'); return false }
       const sender = event.sender
       // A host document mints its own shellId. When the renderer reloads (HMR,
       // crash recovery) the old document never hides its shell, so without
@@ -581,7 +588,7 @@ export function registerNativeBrowserShellHandlers(options: {
       traceNativeShell('show', { replacedOwner: Boolean(existingOwner), state: traceStateSummary(state) })
       if (
         mainRendererGeometry.applyState(state, windowContentBounds(sourceWindow)) !== 'applied'
-      ) return false
+      ) { diagnostic('native-shell:initial-geometry-pending'); return false }
       const onDestroyed = () => {
         if (owners.get(state.shellId)?.sender !== sender) return
         releaseOwner(state.shellId, true)
@@ -666,6 +673,7 @@ export function registerNativeBrowserShellHandlers(options: {
         },
       )
       if (!shown) {
+        diagnostic('native-shell:bridge-show-failed')
         releaseOwner(state.shellId, false)
         return false
       }
@@ -674,6 +682,7 @@ export function registerNativeBrowserShellHandlers(options: {
       }
       if (stableProfileWindowEnabled && !bridge.setSpacePresented(state.shellId,
         activeProfileSpaceWindow(sourceWindow) === sourceWindow)) {
+        diagnostic('native-shell:space-presentation-failed')
         releaseOwner(state.shellId, true)
         return false
       }
@@ -681,6 +690,7 @@ export function registerNativeBrowserShellHandlers(options: {
         bridge.updateAppUpdate(state.shellId, getNativeSidebarUpdatePresentation(options.updates.getState()))
       }
       reconcileGeometry(owner)
+      diagnostic('native-shell:attached')
       shellReadiness.markAttached(sender)
       options.pageReadinessChanged?.(sourceWindow, true)
       return true

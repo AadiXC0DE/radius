@@ -29,6 +29,7 @@ import {
   captureHostWindowRenderProcessGone,
 } from '@main/lib/observability/sentry-platform'
 import { inspectNativeStartupRestore } from './native-startup-restore-evidence'
+import { recordStartupReadiness } from '@main/lib/observability/startup-readiness'
 import {
   planRenderProcessRecovery,
   pruneRecoveryAttempts,
@@ -126,6 +127,7 @@ function resolveHostPartition(
 }
 
 function startupDebug(event: string, detail: Record<string, unknown> = {}): void {
+  recordStartupReadiness(event, detail)
   const payload = {
     event,
     at: new Date().toISOString(),
@@ -483,13 +485,20 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     }
     if (beforeShow) {
       preparingToShow = true
-      void beforeShow(window).then(present, error => {
+      recordStartupReadiness('browser-window:before-show:begin', { windowId, reason })
+      void beforeShow(window).then(() => {
+        recordStartupReadiness('browser-window:before-show:ready', { windowId, reason })
+        present()
+      }, error => {
+        recordStartupReadiness('browser-window:before-show:failed', { windowId, reason, errorName: error?.name })
         preparingToShow = false
         console.error('[browser-window] Required window state could not be prepared', error)
       })
     } else { present() }
   }
   startupDebug('browser-window:constructed', {
+    tabSessionWindowId,
+    initialTabCount: initialTabSession?.tabs.length ?? 0,
     traceId,
     windowId,
     profileId,
@@ -655,6 +664,13 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
   })
   webContents.on('console-message', (_event, level, message, line, sourceId) => {
     if (message.includes('[browser-shell:startup]')) {
+      try {
+        const start = message.indexOf('{')
+        if (start >= 0) {
+          const stage = JSON.parse(message.slice(start))?.event
+          if (typeof stage === 'string') recordStartupReadiness('webcontents:renderer-stage', { windowId, phase: stage })
+        }
+      } catch { /* Only structured stage names enter remote diagnostics. */ }
       startupDebug('webcontents:startup-console-message', {
         traceId,
         windowId,

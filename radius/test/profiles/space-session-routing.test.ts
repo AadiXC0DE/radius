@@ -113,7 +113,7 @@ function mainRestoreFixture(update: boolean) {
   }
   const unpersisted = new Set<number>()
   const context: Record<string, unknown> = {
-    console, startupDebug() {}, spaceRegistry: registry,
+    console, startupDebug() {}, recordUpdateRestartReadiness() {}, spaceRegistry: registry,
     getSpaceSessionRouter: () => router, getTabSessionWindowId: (id: number) => sessionIds.get(id),
     profileRegistry: { getProfile: (id: string) => profiles.find(p => p.id === id), markOpened() {} },
     profileWindowManager: { getWindowProfileId: (id: number) => windowProfiles.get(id), registerWindow: (profile: string, window: TestWindow) => windowProfiles.set(window.id, profile) },
@@ -188,7 +188,9 @@ test('quit and update flush prepared Spaces so a pending background mutation can
   assert(f.unpersisted.has(prepared.id))
   const flushed: number[] = []
   const failures: string[] = []
+  const restartPhases: string[] = []
   Object.assign(f.context, {
+    recordUpdateRestartReadiness: (phase: string) => restartPhases.push(phase),
     flushTabSessionForWindow: async (window: { id: number }) => { flushed.push(window.id); return true },
     reportTabSessionFailure: (operation: string) => failures.push(operation),
     clearUpdateRestartRestoreIntent() {}, writeUpdateRestartRestoreIntent: () => true,
@@ -196,6 +198,7 @@ test('quit and update flush prepared Spaces so a pending background mutation can
     flushSessionsStorage() {}, liveWindowSessions: () => [],
   })
   await f.api.prepareUpdateRestartBrowserRestore('next')
+  assert.deepEqual(restartPhases, ['prepare', 'flushed', 'intent-written'])
   assert(flushed.includes(prepared.id), 'Update flush must not skip a pending prepared-space mutation')
   flushed.length = 0
   await f.api.prepareAppQuit()
