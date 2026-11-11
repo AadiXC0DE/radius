@@ -28,6 +28,7 @@ const executable = ts.transpileModule(source, {
 
 function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrowserShellSpace[], withUpdates = false, stableHost = false) {
   let destroyed = false
+  const diagnostics: string[] = []
   const forwarded: unknown[] = []
   const sender = Object.assign(new EventEmitter(), {
     id: 1,
@@ -87,6 +88,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   // Run the production IPC handlers and all three production controllers.
   // Only Electron, the native presenter, and timer scheduling are replaced.
   const dependencies: Record<string, unknown> = {
+    '@main/lib/observability/startup-readiness': { recordStartupReadiness: (phase: string) => diagnostics.push(phase) },
     '../profiles/window-manager/profile-space-presentation': {
       stableProfileWindowEnabled: stableHost,
       profileSpaceHost: (source: typeof window) => retained
@@ -133,7 +135,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     run: async action => { updateActions.push(action); return { ok: true, state: updateState } },
   } : undefined })
   return {
-    sender, bounds, viewports, hidden, timers, published, refreshSpaces, handles, presented, hostHandle, rehosted,
+    diagnostics, sender, bounds, viewports, hidden, timers, published, refreshSpaces, handles, presented, hostHandle, rehosted,
     rehost: () => { retained = false; return exports.rehostNativeBrowserShell(sender as unknown as Electron.WebContents) },
     updatePresentations, updateActions, acknowledged, forwarded,
     emitUpdate: (patch: Partial<BrowserShellUpdateState>) => { updateState = { ...updateState, ...patch }; updateListener?.(updateState) },
@@ -155,6 +157,7 @@ test('a retained shell attaches to the physical host while its logical owner rem
   assert.deepEqual(runtime.handles, [runtime.hostHandle])
   assert.deepEqual(runtime.presented, [false])
   assert.equal(runtime.owner(), 'lifecycle-test')
+  assert.deepEqual(runtime.diagnostics, ['native-shell:attach-request', 'native-shell:attached'])
   runtime.destroy()
 })
 
@@ -248,6 +251,8 @@ test('failed native attach does not mark a Space as ready', async () => {
   const ready = runtime.ready().then(() => { resolved = true })
   const closed = assert.rejects(ready, /closed/)
   assert.equal(runtime.show(), false)
+  assert(runtime.diagnostics.includes('native-shell:bridge-show-failed'))
+  assert(!runtime.diagnostics.includes('native-shell:attached'))
   await Promise.resolve()
   assert.equal(resolved, false)
   runtime.destroy()

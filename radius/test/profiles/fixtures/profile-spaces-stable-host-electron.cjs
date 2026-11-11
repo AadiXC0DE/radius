@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Owned Electron fixture. */
-/* global require, process, performance, setTimeout, clearTimeout */
+/* global require, process, performance, setTimeout */
 const { app, BrowserWindow, screen, webContents } = require('electron')
 const assert = require('node:assert/strict')
 const { readFileSync, writeFileSync, existsSync } = require('node:fs')
@@ -26,6 +26,7 @@ const report = { switches: [], commands: [], errors, windowMutationsDuringSwitch
 const rows = Math.max(2, Math.min(500, Number(process.env.RADIUS_SPACES_PROJECTED_ROWS) || 200))
 report.projectedRows = rows
 let host, active, bounds, switching = false
+let hostReadyToShow = false
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function until(predicate, label) {
   const deadline = performance.now() + 15_000
@@ -40,8 +41,10 @@ function makeWindow(id) {
     })) } })
   w.profile = id
   windows.push(w)
-  if (!host) host = w
-  else assert(w.setBrowserWindowPresentationHost(host))
+  if (!host) {
+    host = w
+    w.once('ready-to-show', () => { hostReadyToShow = true })
+  } else assert(w.setBrowserWindowPresentationHost(host))
   for (const method of ['show', 'showInactive', 'hide', 'setBounds', 'setFullScreen']) {
     const original = w[method].bind(w)
     w[method] = (...args) => { if (switching) report.windowMutationsDuringSwitch++; return original(...args) }
@@ -135,6 +138,11 @@ app.whenReady().then(async () => {
   report.preparedBeforeShow = windows.length
   assert.equal(windows.length, profiles.length)
   assert(windows.every(w => states.has(w.id)))
+  assert.equal(host.isVisible(), false)
+  // Production waits for first paint as well as native collection readiness.
+  // Showing directly here would hide an Electron early-attachment regression.
+  await until(() => hostReadyToShow, 'initial hidden host ready-to-show')
+  report.readyBeforeShow = hostReadyToShow
   assert.equal(host.isVisible(), false)
   host.setTitle('Owned Stable Space Host')
   host.showInactive()

@@ -748,3 +748,17 @@ test('semantic responses route chat directly and submit through the injected eff
     true,
   )
 })
+
+
+test('window-owned picker queries Chromium and maps results with no active tab', async () => {
+  const h = createHarness()
+  h.controller.begin(h.beginOptions({ activeTabId: null, currentUrl: '', opensNewTab: true }))
+  h.controller.handleInput({ promptId: 'prompt-1', type: 'input', value: 'saved bookmark' })
+  h.fireTimers()
+  await settleAsyncWork()
+  assert.equal(h.suggestCalls.length, 1)
+  assert.equal(h.suggestCalls[0].currentUrl, '')
+  assert.equal(h.queryState.suggestions[0]?.id, 'native-match')
+  assert.equal(h.mapCalls[0].webContents, h.beginOptions().webContents)
+  assert.deepEqual(h.errors, [])
+})

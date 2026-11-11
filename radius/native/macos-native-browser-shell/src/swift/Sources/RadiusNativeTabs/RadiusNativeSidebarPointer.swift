@@ -54,7 +54,11 @@ enum RadiusNativeSidebarPointer {
     let state = state(for: window)
     let previous = state.active.allObjects
     var targets: [NSView] = []
-    var hit = window.contentView.flatMap { $0.hitTest($0.convert(point, from: nil)) }
+    // NSView.hitTest takes its superview's coordinates, including when the
+    // window's content view is flipped or inset within the frame view.
+    var hit = window.contentView.flatMap { content in
+      content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+    }
     while let view = hit {
       if view is RadiusNativeSidebarPointerTarget, contains(point, in: view) { targets.append(view) }
       hit = view.superview

@@ -162,6 +162,29 @@ struct RadiusNativeBrowserCardChromePlan: Equatable, Sendable {
       paintRegions: regions(in: paintBounds, excluding: protected), contentClips: contentClips)
   }
 
+  /// Empty windows have no guest receipt target, but still use the same pane
+  /// shadow. Require the complete empty-state predicate, not a missing active ID.
+  static func makeEmptyWindow(state: RadiusNativeBrowserShellState,
+    geometry: RadiusNativeBrowserGeometryLayout, hidden: Bool) -> Self? {
+    guard !hidden, RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state),
+      !geometry.enabled, let frame = geometry.browserCardFrame,
+      valid(frame), !frame.isEmpty, valid(geometry.windowContentBounds),
+      geometry.windowContentBounds.contains(frame) else { return nil }
+    let theme = RadiusNativeBrowserCardTheme(dark: state.dark, privateBrowsing: false)
+    let paintBounds = frame.insetBy(dx: -RadiusNativeBrowserGeometryEngine.outerInset,
+      dy: -RadiusNativeBrowserGeometryEngine.outerInset).intersection(geometry.windowContentBounds)
+    // Chrome sits above the blank view. Exclude its rounded canvas so the card
+    // fill cannot cover the illustration, while the shared shadow paints outside.
+    let clip = RadiusNativeBrowserCardContentClip(frame: frame,
+      corners: RadiusNativePageCorners.viewport(fullscreen: false, split: false, hasToolbar: false))
+    return .init(bounds: geometry.windowContentBounds, frame: frame,
+      cards: [card(key: "empty-window", frame: frame, radius: RadiusNativePageCorners.radius,
+        theme: theme, header: nil, hasSeparator: false, borderWidth: 0,
+        shadows: theme.outerShadows, shadowRadius: 8, clipToFrame: false)],
+      focusRing: nil, protectedContent: [frame],
+      paintRegions: regions(in: paintBounds, excluding: [frame]), contentClips: [clip])
+  }
+
   private static func card(key: String, frame: CGRect, radius: CGFloat, theme: RadiusNativeBrowserCardTheme,
     header: CGRect?, hasSeparator: Bool, borderWidth: CGFloat, shadows: [RadiusNativeShadowStyle],
     shadowRadius: CGFloat, clipToFrame: Bool, focused: Bool = false) -> RadiusNativeBrowserCardPaint {

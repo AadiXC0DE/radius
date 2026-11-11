@@ -107,7 +107,7 @@ test('Radius Browser updater is initialized from the main process', () => {
   const source = readSource('src/main/index.ts')
   assert.match(source, /setupBrowserShellAutoUpdater\(\{/)
   assert.match(source, /beforeInstall: prepareUpdateRestartBrowserRestore/)
-  assert.match(source, /cancelInstall: clearUpdateRestartRestoreIntent/)
+  assert.match(source, /cancelInstall: \(\) => \{\s*recordUpdateRestartReadiness\('cancelled'\)\s*clearUpdateRestartRestoreIntent\(\)/)
   assert.doesNotMatch(source, /loadStoredWorkOSTokens\(\)/)
 })
 

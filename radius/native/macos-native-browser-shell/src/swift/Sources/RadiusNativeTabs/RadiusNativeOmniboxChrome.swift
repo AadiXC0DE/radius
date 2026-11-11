@@ -5,12 +5,14 @@ enum RadiusNativeOmniboxTargetGate {
     request: RadiusNativeOmniboxShowRequest,
     activeTabId: Int?,
     activeCellId: String?,
-    nativeLayoutRevision: Int
+    nativeLayoutRevision: Int,
+    emptyWindow: Bool = false
   ) -> Bool {
-    guard
-      let targetTabId = request.targetTabId,
-      let sourceNativeLayoutRevision = request.sourceNativeLayoutRevision
-    else { return false }
+    guard let sourceNativeLayoutRevision = request.sourceNativeLayoutRevision,
+      sourceNativeLayoutRevision == nativeLayoutRevision else { return false }
+    guard let targetTabId = request.targetTabId else {
+      return emptyWindow && activeTabId == nil && activeCellId == nil && request.targetCellId == nil
+    }
     return targetTabId == activeTabId
       && request.targetCellId == activeCellId
       && sourceNativeLayoutRevision == nativeLayoutRevision

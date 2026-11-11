@@ -141,9 +141,9 @@ struct RadiusNativePermissionPromptPresentationGate {
   }
 }
 
-final class RadiusNativeNavigationButton: NSButton {
+final class RadiusNativeNavigationButton: NSButton, RadiusNativeSidebarPointerTarget {
   var dark = false { didSet { updatePresentation() } }
-  private var hovered = false
+  private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
   private var trackingAreaRef: NSTrackingArea?
 
   override init(frame frameRect: NSRect) {
@@ -171,16 +171,49 @@ final class RadiusNativeNavigationButton: NSButton {
     )
     addTrackingArea(area)
     trackingAreaRef = area
+    reconcileCurrentPointer()
   }
 
   override func mouseEntered(with event: NSEvent) {
-    hovered = true
-    updatePresentation()
+    // Drawer motion can queue an enter for a button that has already moved
+    // away. The current hit chain, not that delayed event, owns hover.
+    reconcileCurrentPointer()
   }
 
   override func mouseExited(with event: NSEvent) {
-    hovered = false
+    reconcileCurrentPointer()
+  }
+
+  func reconcileSidebarPointerHover(at point: NSPoint?) {
+    hovered = RadiusNativeSidebarPointer.contains(point, in: self)
     updatePresentation()
+  }
+
+  private func reconcileCurrentPointer() {
+    if let window { RadiusNativeSidebarPointer.reconcile(in: window) }
+    else { reconcileSidebarPointerHover(at: nil) }
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    reconcileSidebarPointerHover(at: nil)
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    reconcileCurrentPointer()
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    reconcileSidebarPointerHover(at: nil)
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  override var isEnabled: Bool {
+    didSet {
+      if !isEnabled { hovered = false }
+      updatePresentation()
+    }
   }
 
   func updatePresentation() {

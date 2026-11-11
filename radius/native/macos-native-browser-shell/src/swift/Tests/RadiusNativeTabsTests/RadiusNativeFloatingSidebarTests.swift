@@ -427,7 +427,8 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     for dark in [false, true] {
       for split in [false, true] {
         for width in [180.0, 220, 290, 360] {
-          try withShell(dark: dark, split: split, sidebarWidth: width) { controller, _, canvas, _, _ in
+          try withShell(dark: dark, split: split, sidebarWidth: width) { controller, window, canvas, _, _ in
+            let pointerWindow = try XCTUnwrap(window as? PointerWindow)
             let identifiers = ["toggle-sidebar", "navigate-back", "navigate-forward", "reload"]
             let controls = try identifiers.map { identifier in
               try XCTUnwrap(descendants(canvas).first {
@@ -456,6 +457,8 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
                 XCTAssertTrue(hit(canvas, at: point) === controls[index],
                   "The right edge of the moved button must remain clickable")
               }
+              pointerWindow.testPointerLocation = controls[3].convert(
+                .init(x: controls[3].bounds.midX, y: controls[3].bounds.midY), to: nil)
               controls[3].mouseEntered(with: NSEvent())
               XCTAssertGreaterThan(controls[3].layer?.backgroundColor?.alpha ?? 0, 0)
               XCTAssertEqual(controls[3].convert(controls[3].bounds, to: canvas).maxX,
@@ -463,6 +466,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
               if width == 290 && !split {
                 try render(canvas, name: "navigation-alignment-\(dark ? "dark" : "light")")
               }
+              pointerWindow.testPointerLocation = .init(x: -100, y: -100)
               controls[3].mouseExited(with: NSEvent())
               controls[0].performClick(nil)
               canvas.layoutSubtreeIfNeeded()

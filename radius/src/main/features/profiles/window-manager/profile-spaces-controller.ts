@@ -15,6 +15,7 @@ export interface ProfileSpacesHost<W extends ProfileSpaceWindow> {
   ready(window: W): Promise<void>
   present(source: W, target: W): Promise<void>
   selected(spaceId: string): void
+  diagnostic?: (phase: string, window: W, source?: W) => void
   /** A published collection is prepared in full, independently of selection. */
   collection?: {
     ids(): readonly string[]
@@ -96,6 +97,7 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     if (!collection || !sourceSpace || source.isDestroyed()) return
     const surface = this.surfaceFor(source, sourceSpace)
     if (surface.preparing) return surface.preparing
+    this.host.diagnostic?.('space-collection:begin', source)
     const prepare = async () => {
       for (;;) {
         const revision = surface.readinessRevision
@@ -108,6 +110,7 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
             surface.prewarmed.add(target)
             this.surfaces.set(target.id, surface)
           }
+          this.host.diagnostic?.('space-collection:member', target, source)
           return target
         })
         await Promise.all(targets.map(target => this.ready(target)))
@@ -128,7 +131,13 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     // back into the host). This is a construction barrier, not idle prewarming.
     const pending = Promise.resolve().then(prepare)
     surface.preparing = pending
-    try { await pending } finally {
+    try {
+      await pending
+      this.host.diagnostic?.('space-collection:ready', source)
+    } catch (error) {
+      this.host.diagnostic?.('space-collection:failed', source)
+      throw error
+    } finally {
       if (surface.preparing === pending) surface.preparing = undefined
     }
   }

@@ -294,6 +294,12 @@ export class RendererOmniboxSubmissionService {
     if (selectionPayload && options.api?.openSelection && !needsRendererNavigation) {
       const openResult = await options.api.openSelection(selectionPayload)
       if (openResult.handled) {
+        // A window-owned picker queries Chromium through a detached source.
+        // Chromium resolves/records the match (and handles extension keywords),
+        // but that source has no tab strip in which to open its URL.
+        if (options.opensNewTab && options.activeTabId === null && openResult.openedUrl) {
+          options.ports.navigate(openResult.openedUrl)
+        }
         if (isSearch) options.ports.captureSearch?.()
         if (openResult.command) {
           await this.actions.executeCommand(openResult.command, {

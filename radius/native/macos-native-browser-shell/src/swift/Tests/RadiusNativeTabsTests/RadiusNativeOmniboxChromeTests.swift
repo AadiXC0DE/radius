@@ -40,6 +40,17 @@ final class RadiusNativePageZoomIndicatorTimelineTests: XCTestCase {
 
 @MainActor
 final class RadiusNativeOmniboxChromeTests: XCTestCase {
+  func testWindowOwnedPickerRequiresAnEmptyWindowAndCurrentRevision() {
+    let request = RadiusNativeOmniboxShowRequest(promptId: "empty", sourceNativeLayoutRevision: 19, anchorRect: .init(x: 0, y: 0, width: 600, height: 40), initialValue: "")
+    XCTAssertTrue(RadiusNativeOmniboxTargetGate.accepts(request: request,
+      activeTabId: nil, activeCellId: nil, nativeLayoutRevision: 19, emptyWindow: true))
+    XCTAssertFalse(RadiusNativeOmniboxTargetGate.accepts(request: request,
+      activeTabId: nil, activeCellId: nil, nativeLayoutRevision: 20, emptyWindow: true))
+    XCTAssertFalse(RadiusNativeOmniboxTargetGate.accepts(request: request,
+      activeTabId: 7, activeCellId: nil, nativeLayoutRevision: 19, emptyWindow: true))
+    XCTAssertFalse(RadiusNativeOmniboxTargetGate.accepts(request: request,
+      activeTabId: nil, activeCellId: nil, nativeLayoutRevision: 19, emptyWindow: false))
+  }
   func testNativePromptMustMatchTheCurrentPaneAndLayoutRevision() {
     let request = RadiusNativeOmniboxShowRequest(
       promptId: "prompt",

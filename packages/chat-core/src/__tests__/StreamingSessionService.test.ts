@@ -92,6 +92,40 @@ function createMessageBuilder(): MessageBuilder<ChatMessage, ChatMessageMetadata
 }
 
 describe('StreamingSessionServiceImpl', () => {
+  it.each([false, true])('preserves the edited turn stamp across background gaps (rollback snapshot: %s)', async (withRollback) => {
+    const requests: ChatRequest<ChatMessage>[] = []
+    const service = new StreamingSessionServiceImpl<ChatMessage, ChatMessageMetadata>({
+      transport: {
+        async send() { throw new Error('unused') },
+        async sendEvents(request) {
+          requests.push(request)
+          return (async function* () { yield { type: 'finish' } satisfies UIMessageChunk<ChatMessage> })()
+        },
+      },
+      hostCapabilities: {}, messageBuilder: createMessageBuilder(),
+    })
+    const user = (index: number): ChatMessage => ({
+      id: `original-${index}`, role: 'user', parts: [{ type: 'text', text: `question ${index}` }],
+      metadata: { activeTurnIndex: index, turnId: `turn-${index}` },
+    })
+    const background: ChatMessage = { id: 'background', role: 'assistant', parts: [{ type: 'text', text: 'Earlier background reply' }] }
+    const snapshot = [user(0), background, user(2), user(3)]
+    service.getOrCreateSession('scope', 'session')
+    service.setMessages('scope', 'session', snapshot)
+    await service.sendMessageWithPreflight('scope', 'session', { text: 'edited', metadata: { model: 'edited-model' } }, {
+      baseMessages: snapshot.slice(0, 2), kind: 'resubmit',
+      ...(withRollback ? { rollbackMessagesOnError: snapshot } : {}),
+    })
+    const request = requests[0]
+    expect(request.replacesMessageId).toBe('original-2')
+    expect(request.activeTurnIndex).toBe(2)
+    expect(request.messages.at(-1)?.id).not.toBe('original-2')
+    expect(request.messages.at(-1)?.metadata).toEqual({ model: 'edited-model', activeTurnIndex: 2 })
+    expect(request.historyMessages?.at(-1)?.metadata?.activeTurnIndex).toBe(2)
+    expect(request.historyMessages?.map(getText)).toEqual(['question 0', 'Earlier background reply', 'edited'])
+    expect(snapshot[2].metadata?.turnId).toBe('turn-2')
+  })
+
   it('removes retracted compatibility text without deleting the replacement or unrelated segments', async () => {
     const chunks = createControlledChunks<UIMessageChunk<ChatMessage>>()
     const service = new StreamingSessionServiceImpl<ChatMessage, ChatMessageMetadata>({

@@ -1,7 +1,7 @@
 import type { SyncChange, SyncDevice, SyncRequest, SyncResponse } from '../../../../../packages/contracts/src/browser-sync'
 import { SYNC_MAX_BATCH, SYNC_MAX_DOCUMENT_BYTES, SYNC_MAX_DEVICES, syncDocumentId, syncId } from '../../../../../packages/contracts/src/browser-sync'
 import { decryptSyncMap, encryptSyncMap } from './sync-crypto'
-import { editSyncMap, emptySyncMap, mergeSyncMaps, readSyncMap, type SyncMap, type SyncValues } from './sync-model'
+import { editSyncMap, emptySyncMap, mergeSyncMaps, readSyncMap, syncApplyRemovalIds, reconcileSyncApplyRemovals, type SyncMap, type SyncValues } from './sync-model'
 
 export type LocalSyncDocument = {
   map: SyncMap
@@ -9,6 +9,8 @@ export type LocalSyncDocument = {
   revision: number
   dirty: boolean
   pending?: { ciphertext: string; baseRevision: number; map: SyncMap }
+  /** Durable intent for native removals whose post-apply capture may not survive. */
+  applyingRemovals?: string[]
   updatedAt?: number
 }
 export type SyncEngineState = {
@@ -51,7 +53,8 @@ export class SyncEngine {
       const doc = this.document(id)
       const local = await adapter.capture()
       this.assertCurrent()
-      const edited = editSyncMap(doc.map, doc.applied, local, o.state.deviceId)
+      const baseline = reconcileSyncApplyRemovals(doc.applied, local, doc.applyingRemovals)
+      const edited = editSyncMap(doc.map, baseline, local, o.state.deviceId)
       if (edited.clock !== doc.map.clock) { doc.map = edited; doc.dirty = true }
       doc.applied = local
     }
@@ -110,10 +113,13 @@ export class SyncEngine {
       const edited = editSyncMap(doc.map, doc.applied, local, o.state.deviceId)
       if (edited.clock !== doc.map.clock) { doc.map = edited; doc.dirty = true }
       doc.applied = local
+      const values = readSyncMap(doc.map)
+      doc.applyingRemovals = syncApplyRemovalIds(local, values)
       await o.save()
-      await adapter.apply(readSyncMap(doc.map))
+      await adapter.apply(values)
       this.assertCurrent()
       doc.applied = await adapter.capture()
+      delete doc.applyingRemovals
       await o.save()
     }
     o.state.lastSuccess = Date.now()
