@@ -51,6 +51,7 @@ test('retained native spaces page within one visible host without profile window
   assert.equal(code, 0, JSON.stringify(report.errors))
   assert.equal(report.passed, true)
   assert.equal(report.preparedBeforeShow, 3)
+  assert.equal(report.readyBeforeShow, true)
   assert(report.commands.every(command => command.createdRuntime === false), 'Native selection never constructs a runtime')
   assert.equal(report.windowMutationsDuringSwitch, 0)
   assert.equal(report.personalDataAccessed, false)
