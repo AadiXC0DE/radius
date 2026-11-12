@@ -371,7 +371,9 @@ async function importBrowserExtensions(
 }
 
 export function runSingleBrowserImport(input: ImportBrowserProfileInput): Promise<BrowserImportProfileResult> {
-  return observeOperation('browser.import', () => runSingleBrowserImportImpl(input))
+  return observeOperation('browser.import', () => runSingleBrowserImportImpl(input), {}, {
+    isSuccess: result => result.profile !== null,
+  })
 }
 
 async function runSingleBrowserImportImpl(input: ImportBrowserProfileInput): Promise<BrowserImportProfileResult> {

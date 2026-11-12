@@ -32,3 +32,46 @@ test('operation work and original failures survive missing or throwing telemetry
     assert.equal(calls, 4)
   }
 })
+
+test('import result classification records failure without changing application results', async () => {
+  for (const profile of [null, { id: 'imported-profile' }]) {
+    const statuses: Array<{ code: number }> = []
+    const finished: Array<{ level: string; ok: boolean }> = []
+    const outcomes: string[] = []
+    const adapter = load({
+      startSpan(_options: unknown, callback: Function) {
+        return callback({ setStatus(status: { code: number }) { statuses.push(status) } })
+      },
+      logger: Object.fromEntries(['info', 'warn'].map(level => [level, (name: string, attributes: { ok: boolean }) => {
+        if (name.endsWith('.finished')) finished.push({ level, ok: attributes.ok })
+      }])),
+      metrics: { count(_name: string, _value: number, options: { attributes: { outcome: string } }) {
+        outcomes.push(options.attributes.outcome)
+      } },
+    })
+    const result = { profile, summary: { warnings: [] } }
+    let calls = 0
+    assert.equal(await adapter.observeOperation('browser.import', async () => {
+      calls++
+      return result
+    }, {}, { isSuccess: (value: typeof result) => value.profile !== null }), result)
+    assert.equal(calls, 1)
+    assert.equal(statuses[0].code, profile ? 1 : 2)
+    assert.deepEqual(finished, [{ level: profile ? 'info' : 'warn', ok: profile !== null }])
+    assert.deepEqual(outcomes, [profile ? 'success' : 'failure'])
+  }
+})
+
+test('a throwing result classifier cannot change or repeat application work', async () => {
+  const adapter = load({
+    startSpan(_options: unknown, callback: Function) { return callback({}) },
+    logger: { info() {} },
+  })
+  const result = { profile: null }
+  let calls = 0
+  assert.equal(await adapter.observeOperation('browser.import', async () => {
+    calls++
+    return result
+  }, {}, { isSuccess() { throw new Error('classification failed') } }), result)
+  assert.equal(calls, 1)
+})

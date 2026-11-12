@@ -18,14 +18,19 @@ export function ownedServiceTraceHeaders(url: string): Record<string, string> {
 }
 
 /** Executes application work exactly once, even when SDK setup/reporting throws. */
-export function observeOperation<T>(name: string, operation: () => Promise<T>, attributes: Attributes = {}): Promise<T> {
+export function observeOperation<T>(
+  name: string,
+  operation: () => Promise<T>,
+  attributes: Attributes = {},
+  options: { isSuccess?: (result: T) => boolean } = {},
+): Promise<T> {
   let pending: Promise<T> | undefined
   const run = (Sentry?: SentryMainSdk, span?: ReturnType<SentryMainSdk['startInactiveSpan']>) => {
     if (pending) return pending
     const startedAt = performance.now()
     pending = Promise.resolve().then(operation).then(result => {
       report(() => {
-        const ok = successful(result)
+        const ok = (options.isSuccess ?? successful)(result)
         span?.setStatus({ code: ok ? 1 : 2, ...(ok ? {} : { message: 'internal_error' }) })
         Sentry?.logger[ok ? 'info' : 'warn'](`${name}.finished`, { ...attributes, ok, elapsedMs: performance.now() - startedAt })
         Sentry?.metrics.count('operation.completed', 1, { attributes: { operation: name, outcome: ok ? 'success' : 'failure' } })

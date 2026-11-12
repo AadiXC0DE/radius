@@ -170,7 +170,7 @@ export function initSentryMain(): void {
     installIngestionHealth(Sentry)
     installOperationalWarningReporter(console, (level, event, attributes) => Sentry.logger[level](event, attributes))
     void app.whenReady().then(() => startRuntimeHealth(Sentry)).catch(() => { /* Optional runtime diagnostics. */ })
-    // Native stack sampling currently SIGSEGVs on the pinned Electron build.
+    // Native stack sampling SIGSEGVs in the pinned Electron run-as-Node probe.
     // Runtime health reports recovered main-thread blocks without native sampling.
     Sentry.setTag('mainHangDetection', 'recovered-blocks')
     if (startupProfiler) {
