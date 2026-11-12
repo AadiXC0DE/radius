@@ -12,6 +12,7 @@ import { rendererChatHostStore } from './host/renderer-chat-host-store'
 import { assertNewChatWorkspace, resolveNewChatWorkspace } from './lib/chat-workspace-inheritance'
 import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
 import type { ProjectRecord } from './context/chat-conversations-state'
+import { withWorkspaceTabPresentation } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 
 type PageChatSplitTarget = Pick<NativeBrowserShellTabsSourceSnapshot,
   'activeTabId' | 'tabGroups' | 'splitTabWithUrl'> & {
@@ -51,7 +52,9 @@ export async function openPageChatSplit(
   } : undefined
   // The new document needs its card before the native create ACK and the
   // first host snapshot. Tab extras below remain the durable host projection.
-  const url = withChatPageContextSeed(buildRadiusCoreChatPageUrl(chatId), chatPageContext)
+  const url = withWorkspaceTabPresentation(
+    withChatPageContextSeed(buildRadiusCoreChatPageUrl(chatId), chatPageContext), scope,
+  )
   let createdTabId: number | undefined
   try {
     const tabId = await target.splitTabWithUrl(url, 'right', {

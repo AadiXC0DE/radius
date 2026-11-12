@@ -60,6 +60,8 @@ test('page chat creates one native right split and binds a fresh conversation on
   assert.equal(h.calls.length, 2)
   for (const [index, [url, direction, options]] of h.calls.entries()) {
     assert.equal(parseChatPageUrl(String(url)), `new-chat-${index + 1}`)
+    assert.equal(new URL(String(url)).searchParams.get('projectAttached'), '1')
+    assert.equal(new URL(String(url)).searchParams.get('projectLabel'), sourceExtras.projectLabel)
     assert.equal(direction, 'right')
     assert.equal((options as { anchorTabId: number }).anchorTabId, 7)
     assert.equal(typeof (options as { onTabCreated: unknown }).onTabCreated, 'function')

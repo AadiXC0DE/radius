@@ -7,7 +7,24 @@ import {
   workspaceGroupLabelForStatus,
   workspaceTabDescriptorForProjectPath,
   workspaceTabExtras,
+  withWorkspaceTabPresentation,
 } from '../../src/renderer/features/tabs/lib/workspace-tab-descriptor.ts'
+
+test('workspace presentation preserves chat routes and page context without putting paths in the URL', () => {
+  const seed = { projectPath: '/repo/private/worktree', projectLabel: 'Feature <&>', worktreeStatus: 'ready' as const }
+  const url = new URL(withWorkspaceTabPresentation('radius://chat/?id=fresh&radiusPresentationSeed=defaults#radiusPageContext=page', seed))
+  assert.equal(url.searchParams.get('id'), 'fresh')
+  assert.equal(url.searchParams.get('radiusPresentationSeed'), 'defaults')
+  assert.equal(url.hash, '#radiusPageContext=page')
+  assert.equal(url.searchParams.get('projectLabel'), seed.projectLabel)
+  assert.equal(url.searchParams.get('worktreeStatus'), 'ready')
+  assert.equal(url.toString().includes('private'), false)
+  assert.equal(withWorkspaceTabPresentation(url.toString(), seed), url.toString())
+  for (const raw of ['about:blank', 'https://example.test/', 'chrome-extension://third-party/newtab.html', 'radius://terminal/']) {
+    assert.equal(withWorkspaceTabPresentation(raw, seed), raw)
+  }
+  assert.equal(withWorkspaceTabPresentation('radius://chat/', { persistenceRootPath: '/scratch/chat' }), 'radius://chat/')
+})
 
 test('prepared worktree metadata includes its identity and creating status before attachment', () => {
   const extras = workspaceTabExtras({

@@ -24,7 +24,7 @@ function handle(id: number): WebContentsHandle {
 }
 
 test('fresh split panes seed the live native worktree group even when renderer membership and tab extras are stale', async () => {
-  for (const entry of ['new-tab', 'url'] as const) {
+  for (const entry of ['new-tab', 'url', 'blank'] as const) {
     const before = workspaceSnapshot()
     const after = workspaceSnapshot({ orderedTabIds: [1, 2, 9], activeTabId: 9 })
     const group = { id: 'worktree-group', kind: 'project-chat' as const, projectId: 'project:%2Frepo%2Fworktree',
@@ -41,20 +41,21 @@ test('fresh split panes seed the live native worktree group even when renderer m
       tabManager: { list: () => [handle(1), handle(2), handle(9)] },
       readNativeSnapshot: () => native,
       workspaceModel: { ...binding(before).workspaceModel,
-        splitWithNewTab: (_anchor, _url, options) => {
+        splitWithNewTab: (_anchor, url, options) => {
           const extras = browserShellTabExtrasFromMetadata(options?.metadata)
           assert.equal(extras?.projectPath, '/repo/worktree')
           assert.equal(extras?.persistenceRootPath, '/repo/worktree')
           assert.equal(extras?.workspaceKind, 'worktree')
           assert.equal(extras?.workspaceId, undefined)
           assert.equal(extras?.activeConversationId, undefined)
+          assert.equal(new URL(url!).searchParams.get('projectLabel'), entry === 'blank' ? null : 'Worktree')
           seeded = true
           return splitCreateOutcome(after, 9)
         } },
       onCommitted: () => assert.equal(seeded, true),
     }))
     const id = entry === 'new-tab' ? await service.splitTabWithNewTab('right')
-      : await service.splitTabWithUrl('about:blank', 'down')
+      : await service.splitTabWithUrl(entry === 'blank' ? 'about:blank' : 'radius://chat/', 'down')
     assert.equal(id, 9)
   }
 })
@@ -572,7 +573,8 @@ test('URL-backed split seeds project metadata in the native transaction and publ
       ...binding(before).workspaceModel,
       splitWithNewTab: (anchor, url, options) => {
         assert.equal(anchor, 1)
-        assert.equal(url, 'radius://chat/')
+        assert.equal(new URL(url!).searchParams.get('projectLabel'), 'Feature')
+        assert.equal(new URL(url!).searchParams.get('projectAttached'), '1')
         assert.deepEqual(browserShellTabExtrasFromMetadata(options?.metadata), tabExtras)
         order.push('native')
         return splitCreateOutcome(after, 12)

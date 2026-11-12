@@ -106,7 +106,7 @@ app.whenReady().then(async () => {
           if(entry==='blank-picker'){
             requestBrowserFocus(id,'address-bar');
             await performOmnibarDefaultAction('new-chat',{anchorTabId:id,groupId:null,replaceBlankTab:true},false,
-              {tabs:manager.list().map(h=>({tabId:h.id,url:h.url})),tabGroups:[]},undefined,(tabId,url)=>loadAddress(url,{tabId}));
+              {tabs:manager.list().map(h=>({tabId:h.id,url:h.url,metadata:ns.getCurrentWindowSnapshot().states.find(s=>s.id===h.id)?.metadata})),tabGroups:[]},undefined,(tabId,url)=>loadAddress(url,{tabId}));
           }
           return id;
         },release(){blocked=false;const r=pendingActiveGuestFocusRequestRef.current;if(r)tryFocusActiveContentView(r);return getBrowserFocusIntent()},
@@ -171,6 +171,9 @@ app.whenReady().then(async () => {
         }
       }
       if (entry !== 'page-context') {
+        const presentation = await chat.webContents.executeJavaScript('({attached:new URL(location.href).searchParams.get("projectAttached"),label:new URL(location.href).searchParams.get("projectLabel")})')
+        assert.equal(presentation.attached, '1', 'workspace must be seeded before any page snapshot')
+        assert.equal(presentation.label, 'Worktree')
         const workspace = await window.webContents.executeJavaScript(`chatSplitProbe.workspace(${tabId})`)
         assert.equal(workspace.native.projectPath, '/repo/worktree')
         assert.equal(workspace.native.workspaceKind, 'worktree')

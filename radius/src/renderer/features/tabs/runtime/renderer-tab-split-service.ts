@@ -23,6 +23,7 @@ import { buildTabGroupsFromNativeSnapshots } from '../groups/tab-groups'
 import { resolveNewChatWorkspace } from '@renderer/features/chat/lib/chat-workspace-inheritance'
 import { rendererChatHostStore } from '@renderer/features/chat/host/renderer-chat-host-store'
 import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
+import { withWorkspaceTabPresentation } from '../lib/workspace-tab-descriptor'
 import type {
   TabWorkspaceModel,
   WorkspaceActivationOutcome,
@@ -372,9 +373,10 @@ export class RendererTabSplitService {
     ) return null
     const anchorTabId = explicitAnchorTabId ?? focusedLeaf(before.layout)?.tabId ?? before.activeTabId
     const expectedRevision = before.revision
-    const url = binding.resolveBlankTabUrl('new-tab')
-    if (!url) return null
+    const rawUrl = binding.resolveBlankTabUrl('new-tab')
+    if (!rawUrl) return null
     const metadata = this.newTabMetadata(binding, before, anchorTabId)
+    const url = withWorkspaceTabPresentation(rawUrl, browserShellTabExtrasFromMetadata(metadata))
     binding.workspaceModel.clearAutoLastTabReplacement()
     const anchor = anchorTabId === null
       ? null
@@ -424,10 +426,10 @@ export class RendererTabSplitService {
         : null
     if (explicitAnchorTabId !== null && requestedAnchorTabId === null) return null
     const anchorTabId = requestedAnchorTabId ?? focusedLeaf(before.layout)?.tabId ?? before.activeTabId
-    const url = splitTabUrl(rawValue)
     const metadata = options.tabExtras
       ? browserShellMetadataWithTabExtras(undefined, options.tabExtras, false)
       : this.newTabMetadata(binding, before, anchorTabId)
+    const url = withWorkspaceTabPresentation(splitTabUrl(rawValue), browserShellTabExtrasFromMetadata(metadata))
     const anchor = anchorTabId === null
       ? null
       : binding.tabManager.list().find((handle) => handle.id === anchorTabId) ?? null
