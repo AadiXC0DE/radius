@@ -1,3 +1,4 @@
+import { observeOperation } from '@main/lib/observability/operation'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -369,7 +370,11 @@ async function importBrowserExtensions(
   }
 }
 
-export async function runSingleBrowserImport(input: ImportBrowserProfileInput): Promise<BrowserImportProfileResult> {
+export function runSingleBrowserImport(input: ImportBrowserProfileInput): Promise<BrowserImportProfileResult> {
+  return observeOperation('browser.import', () => runSingleBrowserImportImpl(input))
+}
+
+async function runSingleBrowserImportImpl(input: ImportBrowserProfileInput): Promise<BrowserImportProfileResult> {
   const options = defaultImportOptions(input)
   const summary = buildInitialSummary(input, options)
   let importStage: BrowserImportTelemetryStage = 'profile-create'

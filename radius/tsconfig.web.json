@@ -1,6 +1,7 @@
 {
   "extends": "@electron-toolkit/tsconfig/tsconfig.web.json",
   "include": [
+    "../packages/observability/src/**/*",
     "src/renderer/**/*",
     "src/shared/**/*",
     "src/shared/**/*.json",

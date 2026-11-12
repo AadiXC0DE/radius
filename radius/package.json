@@ -223,7 +223,8 @@
     "tesseract.js": "^7.0.0",
     "ws": "^8.20.0",
     "zod": "4.3.6",
-    "onnxruntime-node": "1.30.0"
+    "onnxruntime-node": "1.30.0",
+    "@inspector/observability": "workspace:*"
   },
   "optionalDependencies": {
     "@img/sharp-darwin-arm64": "0.34.5",

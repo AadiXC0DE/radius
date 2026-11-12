@@ -107,6 +107,8 @@ export function createChatDeliveryReporter(client: Client, now = Date.now): Repo
       }
       reportedAt.set(key, at)
     }
+    // Routine visibility changes retain aggregate counts without burying failure timelines.
+    if (stage === 'page.visibility') return
     const message = `chat.delivery.${stage}`
     client.addBreadcrumb?.({ category: 'chat-delivery', message, level: level ?? 'info', data })
     if (!level) {

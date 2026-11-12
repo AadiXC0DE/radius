@@ -539,7 +539,7 @@ function flushChatBootShellErrors(): void {
   })
 }
 
-initSentryRenderer()
+initSentryRenderer({ feedback: true })
 flushChatBootShellErrors()
 registerInternalPageThemeBootstrap()
 installRadiusCoreSurfaceBrowserShellShim()
