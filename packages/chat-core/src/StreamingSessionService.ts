@@ -46,6 +46,7 @@ import {
 import type { AgentContextEvent } from './agent/types'
 import { createLogger } from '@inspector/logger'
 import { CheckpointRefStore } from './CheckpointRefStore'
+import { getAgentErrorDetails } from './agent-error'
 
 /** Input to message-builder calls. Apps can extend metadata. */
 export interface MessageInput<TMetadata = unknown> {
@@ -1185,11 +1186,18 @@ class StreamingSessionServiceImpl<
       }
 
       // Notify telemetry: streaming failed
-      const errorMessage = error instanceof Error ? error.message : String(error)
+      const details = getAgentErrorDetails(error)
+      const errorMessage = details.message ?? 'The agent stopped without providing an error message.'
+      const errorType = details.type ?? 'Error'
+      const sessionError = error instanceof Error ? error : new Error(errorMessage)
+      if (!(error instanceof Error)) sessionError.name = errorType
       this.telemetry.onStreamingFailed?.({
         sessionId,
-        errorType: error instanceof Error ? error.name : 'unknown',
+        errorType,
         errorMessage,
+        errorCode: details.code,
+        model: options?.body?.model,
+        provider: options?.body?.provider,
         durationBeforeFailMs: session.streamStartTime
           ? Date.now() - session.streamStartTime
           : undefined,
@@ -1197,6 +1205,10 @@ class StreamingSessionServiceImpl<
       void this.telemetry.errorRun?.({
         sessionKey: this.getKey(scopeId, sessionId),
         message: errorMessage,
+        errorType,
+        errorCode: details.code,
+        model: options?.body?.model,
+        provider: options?.body?.provider,
       })
 
       this.updateState(session, {
@@ -1208,7 +1220,7 @@ class StreamingSessionServiceImpl<
           kind: lifecycleKind,
           activeTurnIndex,
         },
-        error: error instanceof Error ? error : new Error(String(error)),
+        error: sessionError,
       })
       if (rollbackMessagesOnError || options?.preflight) {
         throw error

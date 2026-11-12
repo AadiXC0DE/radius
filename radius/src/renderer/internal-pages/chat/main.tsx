@@ -145,6 +145,7 @@ import { usePlanReplyFlow } from '@renderer/features/chat/components/use-plan-re
 import { AgentItemRenderer } from '@renderer/features/chat/components/agent-item-renderer'
 import { BrowserShellUserMessage } from '@renderer/features/chat/components/browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from '@renderer/features/chat/components/chat-error-banner'
+import { getCodexImageLimitRecoveryInput } from '@renderer/features/chat/host/chat-error-recovery'
 import Tooltip from '@renderer/components/native-tooltip'
 import { CitationSourceProvider } from '@renderer/features/chat/components/citation-source-context'
 import { derivePlanProgressState } from '@renderer/features/chat/plan-progress/plan-progress-model'
@@ -828,6 +829,8 @@ function ChatInternalPage({
   const [queuedMessages, setQueuedMessages] = React.useState<QueuedComposerMessage[]>([])
   const queuedMessageIdRef = React.useRef(0)
   const [dismissedErrorMessage, setDismissedErrorMessage] = React.useState<string | null>(null)
+  const recoveryInFlightRef = React.useRef<string | null>(null)
+  const [recoveryRetryError, setRecoveryRetryError] = React.useState<{ chatId: string; message: string } | null>(null)
   const [profileColorHex, setProfileColorHex] = React.useState(DEFAULT_INTERNAL_CHAT_ACCENT)
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
   const isTerminalOpenRef = React.useRef(isTerminalOpen)
@@ -2079,11 +2082,16 @@ function ChatInternalPage({
     () => modelOptionsWithProviderConnectionStatus(modelOptions, runtime.provider, providerConnectionStatus),
     [modelOptions, providerConnectionStatus, runtime.provider],
   )
+  React.useEffect(() => {
+    setRecoveryRetryError(null)
+  }, [resolvedChatId, snapshot?.session?.errorMessage])
   const visibleError = React.useMemo(() => {
-    const errorMessage = startSubmitError ?? snapshot?.session?.errorMessage?.trim()
+    const errorMessage = startSubmitError
+      ?? (recoveryRetryError?.chatId === resolvedChatId ? recoveryRetryError.message : null)
+      ?? snapshot?.session?.errorMessage?.trim()
     if (!errorMessage || dismissedErrorMessage === errorMessage) return null
     return new Error(errorMessage)
-  }, [dismissedErrorMessage, snapshot?.session?.errorMessage, startSubmitError])
+  }, [dismissedErrorMessage, recoveryRetryError, resolvedChatId, snapshot?.session?.errorMessage, startSubmitError])
   // While an existing conversation is still resolving — we have a chat id (from
   // the URL) but the host snapshot hasn't arrived yet — don't flash the new-chat
   // hero; it would briefly replace the chat on every reload. A chat with no id
@@ -2918,6 +2926,41 @@ function ChatInternalPage({
       })()
       return
     }
+    const recoveryInput = getCodexImageLimitRecoveryInput(runtime.provider, snapshot?.session?.errorMessage)
+    if (recoveryInput) {
+      if (!resolvedChatId || isStreaming || !runtimeSelectionAuthoritative || recoveryInFlightRef.current) return
+      const clientMessageId = createClientMessageId()
+      recoveryInFlightRef.current = clientMessageId
+      setRecoveryRetryError(null)
+      setDismissedErrorMessage(null)
+      // An explicit receipt keeps repeated clicks from racing startup. This
+      // appends a continuation and leaves both history and composer untouched.
+      const result = chatCommandResultWaiter.wait(clientMessageId, {
+        operation: 'context-recovery', conversationId: resolvedChatId,
+      })
+      try {
+        postChatCommand({
+          type: 'send', chatId: resolvedChatId, clientMessageId,
+          runtime: runtimeCommandSnapshot(runtime), preserveDraft: true,
+          text: recoveryInput.text,
+          codexContextRecovery: recoveryInput.metadata.codexContextRecovery,
+        })
+      } catch (error) {
+        chatCommandResultWaiter.settle({
+          clientMessageId, ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+      void result.then((receipt) => {
+        if (!receipt.ok) {
+          setRecoveryRetryError({ chatId: resolvedChatId,
+            message: receipt.error ?? 'The host did not accept conversation recovery.' })
+        }
+      }).finally(() => {
+        if (recoveryInFlightRef.current === clientMessageId) recoveryInFlightRef.current = null
+      })
+      return
+    }
     const retryEntry = findErrorRetryUserMessageEntry(userMessageEntries, confirmedMessages.length)
     if (!retryEntry) {
       setDismissedErrorMessage(null)
@@ -2948,7 +2991,9 @@ function ChatInternalPage({
         messageIndex: retryEntry.messageIndex,
       },
     })
-  }, [confirmedMessages, firstChatSubmit, post, startSubmitError, submitText, userMessageEntries])
+  }, [chatCommandResultWaiter, confirmedMessages, firstChatSubmit, isStreaming, post, postChatCommand,
+    resolvedChatId, runtime, runtimeSelectionAuthoritative, snapshot?.session?.errorMessage,
+    startSubmitError, submitText, userMessageEntries])
 
   const planReplyActiveConversation = React.useMemo(() => ({
     browserTabId: typeof browserTabId === 'number' ? browserTabId : -1,

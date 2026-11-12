@@ -251,7 +251,8 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
       conversation_id TEXT PRIMARY KEY,
       source_thread_id TEXT NOT NULL,
       replacement_thread_id TEXT,
-      seed_message_id TEXT
+      seed_message_id TEXT,
+      reason TEXT NOT NULL DEFAULT 'invalid-encrypted-content'
     );
 
     CREATE TABLE IF NOT EXISTS claude_code_sessions (
@@ -272,6 +273,13 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
     CREATE INDEX IF NOT EXISTS idx_agent_chat_cursor_agent_threads_updated_at
       ON cursor_agent_threads(updated_at DESC);
   `)
+  if (!hasColumn(db, 'codex_bridge_thread_recoveries', 'reason')) {
+    db.transaction(() => {
+      if (!hasColumn(db, 'codex_bridge_thread_recoveries', 'reason')) {
+        db.exec("ALTER TABLE codex_bridge_thread_recoveries ADD COLUMN reason TEXT NOT NULL DEFAULT 'invalid-encrypted-content'")
+      }
+    })()
+  }
   if (!hasColumn(db, 'turn_file_changes', 'display_diff')) {
     db.exec('ALTER TABLE turn_file_changes ADD COLUMN display_diff TEXT')
   }

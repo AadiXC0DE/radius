@@ -64,6 +64,55 @@ test('cold history rebuilds schema-2 layout from canonical events before returni
   }
 })
 
+test('cold history rebuilds a schema-13 blank answer after tool output exhausted the projection budget', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-final-answer-restoration-'))
+  const dbPath = join(dir, 'chat.sqlite')
+  let db = openAgentChatDatabase({ dbPath })
+  try {
+    let journal = openChatTurnJournal({ db, blobDir: join(dir, 'blobs') })
+    const request = { scopeId: 'scope', sessionId: 'conversation' }
+    await new SqliteChatHistoryStore(db).save({ ...request, state: { messages: [
+      { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Review the logs' }] },
+      { id: 'answer', role: 'assistant', parts: [{ type: 'text', text: answer }] },
+    ] } })
+    journal.createTurn({ id: 'turn', conversationId: 'conversation', requestId: 'request', status: 'running', model: 'test', activeTurnIndex: 0, createdAt: 1 })
+    const events: CanonicalRadiusAgentEvent[] = []
+    const append = (kind: CanonicalRadiusAgentEvent['kind'], payload: Record<string, unknown>) => {
+      const seq = events.length + 1
+      events.push({ protocol: 'radius.agent.event', version: 1, eventId: `turn:${seq}`,
+        conversationId: 'conversation', turnId: 'turn', runId: 'run', source: 'pi', seq, createdAt: seq, kind, payload })
+    }
+    append('turn.started', {})
+    for (let index = 0; index < 100; index += 1) {
+      const tool = { toolId: `tool-${index}`, toolName: 'bash', label: 'Reading logs' }
+      append('tool.started', { ...tool, args: { command: 'read logs' } })
+      append('tool.completed', { ...tool, result: { output: 'x'.repeat(50_000) } })
+    }
+    append('message.completed', { itemId: 'answer', text: answer, phase: 'final_answer' })
+    append('turn.completed', { exitCode: 0 })
+    journal.appendEvents(events)
+    journal.completeTurn('turn', 'completed')
+    const blankRuns: AgentRunEntry[] = [{ ...runs[0], items: [
+      { kind: 'assistant', key: 'answer', runId: 'run', segmentId: 'answer', text: '', isFinal: true, phase: 'final_answer' },
+    ] }]
+    journal.storeViewportProjection('turn', 13, JSON.stringify({ agentRuns: blankRuns,
+      planProgress: [], renderManifest: buildChatTurnRenderManifest(blankRuns), retainedBytesEstimate: 1_000 }))
+    db = openAgentChatDatabase({ dbPath })
+    journal = openChatTurnJournal({ db, blobDir: join(dir, 'blobs') })
+    const loaded = await new SqliteChatHistoryStore(db).load(request)
+    assert.deepEqual(loaded.messages.at(-1)?.metadata?.restoredTurnLayout?.source.finalAssistantBlocks, [answer])
+    const cached = journal.getStoredViewportProjection('conversation', 0, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION)
+    assert.ok(cached)
+    assert.notEqual(cached.schemaVersion, 13)
+    const projected = JSON.parse(cached.projectionJson).agentRuns as AgentRunEntry[]
+    const final = projected.flatMap((run) => run.items).find((item) => item.kind === 'assistant' && item.phase === 'final_answer')
+    assert.equal(final?.kind === 'assistant' && final.text, answer)
+    assert.equal(journal.getEventsAfter('turn', 0).length, events.length, 'canonical events survive the cache upgrade')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('initial restored history carries collapsed work, four reconnects and six edited files before rich hydration', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'radius-restoration-layout-'))
   try {

@@ -47,6 +47,44 @@ test('assistant top-level text is not subject to the tool per-field cap', () => 
   assert.equal((out[0].items[0] as { text: string }).text, BIG)
 })
 
+test('tool-heavy snapshots reserve assistant replies before tool output within the same budget', () => {
+  const answer = 'The complete final answer.'.repeat(20)
+  const original = [run([
+    ...Array.from({ length: 20 }, () => bigTool()),
+    { kind: 'assistant', key: 'answer', runId: 'r0', segmentId: 'answer', text: answer, isFinal: true, phase: 'final_answer' },
+  ])]
+  const before = JSON.stringify(original)
+  const usage = { runCount: 0, itemCount: 0, stringChars: 0 }
+  const out = capAgentRunsForSnapshot(original, 50_000, {
+    maxRuns: 1, maxItems: 100, maxTotalStringChars: 3_000,
+  }, usage)
+  const final = out[0].items.at(-1)
+  assert.equal(final?.kind === 'assistant' && final.text, answer)
+  assert.ok(stringChars(out) <= 3_000)
+  assert.equal(usage.stringChars, stringChars(out))
+  assert.equal(JSON.stringify(original), before)
+})
+
+test('newest assistant text wins over earlier prose and marks answers that still cannot fit', () => {
+  const original = [run([
+    { kind: 'assistant', key: 'old', runId: 'r0', segmentId: 'old', text: 'Old prose.'.repeat(1_000), isFinal: true, phase: 'commentary' },
+    { kind: 'assistant', key: 'answer', runId: 'r0', segmentId: 'answer', text: 'Final answer.', isFinal: true },
+  ])]
+  const out = capAgentRunsForSnapshot(original, 50_000, {
+    maxRuns: 1, maxItems: 10, maxTotalStringChars: 500,
+  })
+  const [old, answer] = out[0].items
+  assert.equal(answer.kind === 'assistant' && answer.text, 'Final answer.')
+  assert.equal(old.kind === 'assistant' && old.textTruncated, true)
+  assert.ok(stringChars(out) <= 500)
+  const oversized = capAgentRunsForSnapshot([run([original[0].items[0]])], 50_000, {
+    maxRuns: 1, maxItems: 10, maxTotalStringChars: 500,
+  })
+  const item = oversized[0].items[0]
+  assert.equal(item.kind === 'assistant' && item.textTruncated, true)
+  assert.ok(stringChars(oversized) <= 500)
+})
+
 test('thinking text is preserved; nested tool children are capped', () => {
   const out = cap([
     run([{ kind: 'thinking', key: 't', runId: 'r0', text: BIG, isComplete: true, children: [bigTool()] }]),

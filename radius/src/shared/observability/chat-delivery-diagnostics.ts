@@ -33,7 +33,7 @@ export interface ChatDeliveryContext {
   conversationId?: string | null
   turnId?: string
   operationId?: string
-  operation?: 'question-answer' | 'resubmit'
+  operation?: 'question-answer' | 'resubmit' | 'context-recovery'
   channel?: string
   groupId?: string | null
   attempt?: number

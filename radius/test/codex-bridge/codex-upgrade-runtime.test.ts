@@ -8,7 +8,7 @@ import test, { type TestContext } from 'node:test'
 import type { RuntimeAgentCanonicalEventInput } from '../../src/main/lib/agent-runtime/extensions/types.ts'
 import { CodexAppServerClient, type CodexJsonRpcMessage } from '../../src/main/lib/codex/app-server-client.ts'
 import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-canonical-events.ts'
-import { readCodexRecoveryHistory } from '../../src/main/lib/codex/thread-recovery.ts'
+import { readCodexRecoveryHistory, recoveryHistoryInput } from '../../src/main/lib/codex/thread-recovery.ts'
 import { openChatTurnJournal } from '../../src/main/lib/chat/chat-turn-journal.ts'
 import { CodexCommandOutputStore, type CommandOutputArchive } from '../../src/main/lib/codex/command-output-store.ts'
 
@@ -36,8 +36,9 @@ function completedResponse(id: string, items: FixtureEvent[]): FixtureEvent[] {
   ]
 }
 
-async function fixture(t: TestContext, responseEvents: (requestIndex: number) => FixtureEvent[]) {
-  const { RadiusAgentEventReducer } = await import('@inspector/chat-core')
+async function fixture(t: TestContext, responseEvents: (requestIndex: number) => FixtureEvent[] | { httpError: FixtureEvent }) {
+  const chatCore = await import('@inspector/chat-core')
+  const { RadiusAgentEventReducer } = (Reflect.get(chatCore, 'default') ?? chatCore) as typeof chatCore
   const { createCanonicalRadiusAgentEvent } = await import('@inspector/chat-core/agent/canonical-radius-events')
   const root = await mkdtemp(join(tmpdir(), 'radius-codex-upgrade-'))
   const journal = openChatTurnJournal({ dbPath: join(root, 'journal.sqlite') })
@@ -50,8 +51,13 @@ async function fixture(t: TestContext, responseEvents: (requestIndex: number) =>
     let body = ''
     for await (const chunk of request) body += chunk
     requests.push(JSON.parse(body))
+    const result = responseEvents(requests.length)
+    if (!Array.isArray(result)) {
+      response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify(result.httpError))
+      return
+    }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    for (const event of responseEvents(requests.length)) {
+    for (const event of result) {
       response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
     }
     response.end()
@@ -160,6 +166,85 @@ test('bundled app-server keeps partial answers nonterminal through tool executio
   assert.deepEqual(replay.getState().agentItems.filter((item) => item.kind === 'assistant'),
     f.reducer.getState().agentItems.filter((item) => item.kind === 'assistant'))
   assert.deepEqual(replay.getState().tools, f.reducer.getState().tools)
+})
+
+test('bundled app-server can exceed the provider image limit within one native tool loop', {
+  skip: !binary, timeout: 60_000,
+}, async (t) => {
+  const batches = [6, 6, 8, 4, 12, 12, 5]
+  const failure = 'Exceeded maximum number of images (50) allowed in the request.'
+  const f = await fixture(t, (index) => index <= batches.length
+    ? completedResponse(`images-${index}`, Array.from({ length: batches[index - 1] }, (_, offset) => ({
+      type: 'function_call', id: `image-${index}-${offset}`, call_id: `image-${index}-${offset}`,
+      name: 'view_image', arguments: JSON.stringify({ path: imagePath }),
+    })))
+    : { httpError: { error: { message: failure, type: 'invalid_request_error', param: 'input', code: null } } })
+  const imagePath = join(f.root, 'probe.png')
+  await writeFile(imagePath, Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64'))
+  await f.start()
+  const completed = await f.done
+  const turn = (completed.params as { turn: { status: string; error: { message: string } } }).turn
+  assert.equal(turn.status, 'failed')
+  assert.ok(turn.error.message.includes(failure), turn.error.message)
+  function imageCount(value: unknown): number {
+    if (Array.isArray(value)) return value.reduce((total, item) => total + imageCount(item), 0)
+    if (!value || typeof value !== 'object') return 0
+    const record = value as Record<string, unknown>
+    return (record.type === 'input_image' ? 1 : 0) + Object.values(record).reduce<number>((total, item) => total + imageCount(item), 0)
+  }
+  assert.deepEqual(f.requests.map(imageCount), [0, 6, 12, 20, 24, 36, 48, 53],
+    JSON.stringify((f.requests[1] as { input: unknown[] }).input.slice(-6)))
+  assert.equal(f.notifications.some((event) => event.method === 'thread/compacted'), false)
+  assert.equal(f.notifications.filter((event) => event.method === 'turn/started').length, 1)
+  const errors = f.notifications.filter((event) => event.method === 'error')
+  assert.equal(errors.length, 1, 'the count-limit rejection fails terminally without image-pruning recovery')
+  assert.equal((errors[0].params as { willRetry: boolean }).willRetry, false)
+})
+
+test('bundled app-server recovers image-limit history into a text-only seed without replaying image tools', {
+  skip: !binary, timeout: 60_000,
+}, async (t) => {
+  const batches = [6, 6, 8, 4, 12, 12, 5]
+  const failure = 'Exceeded maximum number of images (50) allowed in the request.'
+  const f = await fixture(t, (index) => {
+    if (index === 8) return { httpError: { error: { message: failure, type: 'invalid_request_error', param: 'input', code: null } } }
+    if (index > 8) return completedResponse(`recovered-${index}`, [message('recovered', 'Continued from completed work.', 'final_answer')])
+    return completedResponse(`images-${index}`, Array.from({ length: batches[index - 1] }, (_, offset) => ({
+      type: 'function_call', id: `image-${index}-${offset}`, call_id: `image-${index}-${offset}`,
+      name: 'view_image', arguments: JSON.stringify({ path: imagePath }),
+    })))
+  })
+  const imagePath = join(f.root, 'probe.png')
+  await writeFile(imagePath, Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64'))
+  await f.start()
+  const failed = (await f.done).params as { turn: { status: string } }
+  assert.equal(failed.turn.status, 'failed')
+  const source = await readCodexRecoveryHistory(f.client, f.threadId, { conversationId: 'images', archiveImages: true })
+  assert.equal(source.items.filter((item) => item.type === 'imageView').length, 53)
+  assert.ok(source.text.includes(imagePath))
+  const { thread } = await f.client.request<{ thread: { id: string } }>('thread/start', {
+    cwd: f.root, approvalPolicy: 'never', sandbox: 'read-only',
+  })
+  const completed = new Promise<CodexJsonRpcMessage>((resolve) => {
+    const receive = (event: CodexJsonRpcMessage) => {
+      if (event.method !== 'turn/completed' || (event.params as { threadId?: string })?.threadId !== thread.id) return
+      f.client.off('notification', receive)
+      resolve(event)
+    }
+    f.client.on('notification', receive)
+  })
+  await f.client.request('turn/start', { threadId: thread.id, clientUserMessageId: 'image-recovery-seed',
+    input: [recoveryHistoryInput(source.text), { type: 'text', text: 'Continue from the last completed step.', text_elements: [] }] })
+  assert.equal(((await completed).params as { turn: { status: string } }).turn.status, 'completed')
+  assert.equal(f.requests.length, 9)
+  const input = (f.requests[8] as { input: unknown[] }).input
+  const serialized = JSON.stringify(input)
+  assert.ok(serialized.includes(imagePath) && serialized.includes('Synthetic compatibility check'))
+  assert.doesNotMatch(serialized, /"type":"input_image"|"type":"function_call"/)
+  const original = await readCodexRecoveryHistory(f.client, f.threadId)
+  assert.equal(original.text, source.text, 'the original native history remains intact')
 })
 
 test('bundled app-server command output is archived before native and Radius persistence caps', {

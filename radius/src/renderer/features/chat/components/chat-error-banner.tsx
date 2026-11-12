@@ -1,6 +1,6 @@
 /**
  * BrowserShellChatErrorBanner — popover-style error banner shown above
- * the chat input when `useChatSession` reports a non-credits error.
+ * the chat input when `useChatSession` reports an agent error.
  *
  * Mirrors the desktop's `ChatErrorBanner.tsx` shape:
  *   - Classifies via `classifyChatError` from `@inspector/chat-core`.
@@ -9,8 +9,7 @@
  *   - Wires `retryOnReconnect` for `network_error` so the retry fires
  *     once the browser regains connectivity.
  *   - Cmd/Ctrl+Enter triggers a manual retry while the banner is shown.
- *   - Suppresses `credits_exhausted` (browser-shell has no credits UX
- *     yet; matches the desktop's deferral to `CreditsExhaustedBanner`).
+ *   - Preserves the underlying error message for every agent and category.
  *   - Provider labels resolved via `getProviderLabel` so the bundled
  *     runtime gets product copy while backend-specific provider ids can
  *     still pass through.
@@ -49,7 +48,7 @@ interface BetaHeadersActionState {
 }
 
 function getProviderErrorTitle(providerLabel: string | null): string {
-  return providerLabel ? `${providerLabel} Error` : 'AI Provider Error'
+  return providerLabel ? `${providerLabel} Error` : 'Agent Error'
 }
 
 function getCopy(
@@ -79,33 +78,14 @@ function getCopy(
       }
     case 'claude_code_beta_headers':
       return {
-        title: 'Something went wrong',
-        description: 'We couldn’t send your message. Try again to continue.',
+        title: 'Claude Code Error',
+        description: propagatedProviderMessage ?? classified.description,
       }
     case 'inspector_outage':
     default:
-      if (propagatedProviderMessage) {
-        return {
-          title: getProviderErrorTitle(providerLabel),
-          description: propagatedProviderMessage,
-        }
-      }
       return {
-        title: 'Internal Error',
-        description: (
-          <>
-            Make sure you&apos;ve properly connected to your agent, or{' '}
-            <a
-              href="https://discord.gg/example"
-              target="_blank"
-              rel="noreferrer noopener"
-              className="font-medium text-neutral-700 underline underline-offset-2 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-neutral-100"
-            >
-              contact support
-            </a>{' '}
-            if this issue persists.
-          </>
-        ),
+        title: getProviderErrorTitle(providerLabel),
+        description: propagatedProviderMessage ?? 'The agent stopped without providing an error message.',
       }
   }
 }
@@ -179,7 +159,9 @@ export function BrowserShellChatErrorBanner({
         setBetaHeadersActionState({
           error,
           pending: false,
-          failure: 'That didn’t work. Please try again.',
+          failure: getPropagatedProviderErrorMessage(
+            actionError instanceof Error ? actionError.message : String(actionError),
+          ) ?? 'The settings update failed without providing an error message.',
         })
       }
     } finally {
@@ -231,10 +213,7 @@ export function BrowserShellChatErrorBanner({
 
   const propagatedProviderMessage = getPropagatedProviderErrorMessage(error?.message)
 
-  // Credits exhausted falls through to a future credits banner; suppress
-  // here so we don't show two stacked surfaces for the same condition. Pi
-  // provider failures with explicit message text still use this popup so the
-  // user sees the actionable provider response.
+  // Preserve explicit credits errors too; no provider prefix is required.
   if (classified?.category === 'credits_exhausted' && !propagatedProviderMessage) {
     return null
   }
@@ -266,7 +245,7 @@ export function BrowserShellChatErrorBanner({
           </span>
         </div>
 
-        <p className="mt-1.5 text-sm leading-snug text-neutral-500 dark:text-neutral-400">
+        <p role="alert" className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-snug text-neutral-500 dark:text-neutral-400">
           {betaHeadersActionError ?? copy?.description}
         </p>
       </div>

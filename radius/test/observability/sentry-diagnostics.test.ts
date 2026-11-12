@@ -28,7 +28,7 @@ test('diagnostic sampling overrides dropped parents while normal accounts inheri
   assert.equal(sentryDiagnosticTraceSampleRate(false, 1, inherit), 0.5)
 })
 
-test('noise and dedupe filters are bypassed only while diagnostics is active', () => {
+test('ordinary noise and dedupe filters are bypassed only while diagnostics is active', () => {
   let active = false
   const event = { message: 'net::ERR_CONNECTION_REFUSED' }
   for (const name of ['EventFilters', 'InboundFilters', 'Dedupe']) {
@@ -42,6 +42,18 @@ test('noise and dedupe filters are bypassed only while diagnostics is active', (
   }
   const privacy = { name: 'PrivacyFilter', processEvent: () => null }
   assert.equal(withSentryDiagnosticFilter(privacy, () => true), privacy)
+})
+
+test('explicit chat failures bypass noise filters while retaining dedupe', () => {
+  const event = { message: 'Failed to fetch', tags: { component: 'chat', failureStage: 'stream' },
+    fingerprint: ['chat-agent-error', 'Error', '', 'Failed to fetch'] }
+  for (const name of ['EventFilters', 'InboundFilters', 'Dedupe']) {
+    const integration = { name, processEvent: (value: unknown) => { assert.equal(typeof value, 'object'); return null } }
+    const wrapped = withSentryDiagnosticFilter(integration, () => false)
+    assert.equal(wrapped.processEvent(event), name === 'Dedupe' ? null : event)
+    assert.equal(wrapped.processEvent({ ...event, fingerprint: undefined }), null)
+    assert.equal(wrapped.processEvent({ ...event, tags: { component: 'other' } }), null)
+  }
 })
 
 test('a late initial session cannot re-enable diagnostics after sign-out', async () => {

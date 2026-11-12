@@ -47,6 +47,8 @@ export type AssistantItem = {
   segmentId: string
   text: string
   isFinal: boolean
+  /** A bounded historical projection shortened this text; durable messages may recover it. */
+  textTruncated?: boolean
   phase?: 'commentary' | 'partial_answer' | 'final_answer'
   delivery?: 'async'
   /** Provider item start or first text arrival; anchors the work-header timing. */

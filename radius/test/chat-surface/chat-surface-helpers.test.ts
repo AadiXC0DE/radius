@@ -548,21 +548,20 @@ test('getPropagatedProviderErrorMessage preserves known Pi provider failures', (
   )
   assert.equal(
     getPropagatedProviderErrorMessage('Provider request failed:\ninvalid image_url'),
-    'Provider request failed: invalid image_url',
+    'Provider request failed:\ninvalid image_url',
   )
 })
 
-test('getPropagatedProviderErrorMessage keeps unknown internal errors generic', () => {
-  assert.equal(getPropagatedProviderErrorMessage('Something completely unexpected'), null)
+test('getPropagatedProviderErrorMessage preserves errors without a provider prefix', () => {
+  assert.equal(getPropagatedProviderErrorMessage('Something completely unexpected'), 'Something completely unexpected')
   assert.equal(getPropagatedProviderErrorMessage(''), null)
 })
 
-test('getPropagatedProviderErrorMessage truncates long provider messages', () => {
+test('getPropagatedProviderErrorMessage preserves the complete error message', () => {
   const message = `Provider request failed: ${'x'.repeat(700)}`
   const propagated = getPropagatedProviderErrorMessage(message)
 
-  assert.equal(propagated?.endsWith('…'), true)
-  assert.equal(propagated?.length, 601)
+  assert.equal(propagated, message)
 })
 
 test('buildPendingPermissionSurface hoists the latest permission tool out of transcript runs', () => {
