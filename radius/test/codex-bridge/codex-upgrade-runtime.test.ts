@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -18,6 +19,7 @@ import { CodexRecoveryImageStore } from '../../src/main/lib/codex/recovery-image
 // loopback and CODEX_HOME is isolated; no credentials or live inference are used.
 const binary = process.env.RADIUS_CODEX_UPGRADE_TEST_BINARY
 type FixtureEvent = Record<string, unknown>
+const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`
 
 function message(id: string, text: string, phase: 'partial_answer' | 'final_answer') {
   return { id, type: 'message', role: 'assistant', status: 'completed', phase,
@@ -95,7 +97,8 @@ stream_max_retries = 2
 request_max_retries = 0
 `)
   const client = new CodexAppServerClient({ command: binary, cwd: root, env: {
-    PATH: process.env.PATH, HOME: process.env.HOME, CODEX_HOME: home,
+    // Guest/host login-shell setup must not pollute the deterministic tool output.
+    PATH: process.env.PATH, HOME: root, ZDOTDIR: root, CODEX_HOME: home,
     RADIUS_HOME: join(root, 'radius-home'), OTEL_SDK_DISABLED: 'true',
   } })
   clients.push(client)
@@ -254,10 +257,15 @@ test('bundled app-server continues oversized archived history and can read saved
   skip: !binary, timeout: 60_000,
 }, async (t) => {
   let archivePath = ''
+  let archiveLine = 0
+  const readArchive = 'const lines=require("node:fs").readFileSync(process.argv[1],"utf8").split("\\n"); '
+    + 'const value=JSON.parse(lines[Number(process.argv[2])-1]).aggregatedOutput; '
+    + 'console.log("ARCHIVE_ITEMS="+lines.length); '
+    + 'console.log("ARCHIVE_FIELD_SHA256="+require("node:crypto").createHash("sha256").update(value).digest("hex"))'
   const f = await fixture(t, (index) => completedResponse(`archive-${index}`, index === 1 ? [
     { type: 'function_call', id: 'read-archive', call_id: 'read-archive', name: 'exec_command',
-      arguments: JSON.stringify({ cmd: `python3 -c 'import sys; print("ARCHIVE_ITEMS=" + str(sum(1 for _ in open(sys.argv[1]))))' '${archivePath.replace(/'/g, "'\\''")}'`,
-        max_output_tokens: 100 }) },
+      arguments: JSON.stringify({ cmd: `${shellQuote(process.execPath)} -e ${shellQuote(readArchive)} ${shellQuote(archivePath)} ${archiveLine}`,
+        login: false, max_output_tokens: 100 }) },
   ] : [message('continued', 'Continued after reading the saved completed work.', 'final_answer')]))
   const sourceItems = [
     { type: 'userMessage', content: [{ type: 'text', text: 'Continue the completed work.' }] },
@@ -280,10 +288,21 @@ test('bundled app-server continues oversized archived history and can read saved
     imageStore: new CodexRecoveryImageStore(join(f.root, 'images')),
     store: new CodexCommandOutputStore(join(f.root, 'outputs')),
   })
-  const header = JSON.parse(history.text.split('\n')[0])
+  const [header, ...entries] = history.text.split('\n').map(line => JSON.parse(line))
   archivePath = header.path
+  const archivedText = await readFile(archivePath, 'utf8')
+  const archived = archivedText.split('\n').map(line => JSON.parse(line))
+  const referenced = entries.find(item => item.aggregatedOutput?.archiveField === 'aggregatedOutput')
+  assert.ok(referenced, 'verbose native outputs are replaced at field level before excerpt selection')
+  archiveLine = referenced.archiveLine
+  const output = archived[archiveLine - 1].aggregatedOutput
+  assert.equal(typeof output, 'string')
+  const outputHash = createHash('sha256').update(output).digest('hex')
   assert.ok(history.text.length <= MAX_RECOVERY_SEED_CHARACTERS)
-  assert.ok((await readFile(archivePath, 'utf8')).length > 2_000_000)
+  assert.ok(archivedText.length > 2_000_000)
+  assert.equal(archived.length, history.items.length)
+  assert.equal(header.includedItems, entries.length)
+  assert.deepEqual(entries.map(item => item.archiveLine), entries.map(item => item.archiveLine).sort((a, b) => a - b))
   assert.equal(JSON.stringify(capture ?? sourceItems), before)
   await f.client.request('turn/start', { threadId: f.threadId, clientUserMessageId: 'large-history-seed',
     input: [recoveryHistoryInput(history.text), { type: 'text', text: 'Continue the interrupted task.', text_elements: [] }] })
@@ -293,6 +312,12 @@ test('bundled app-server continues oversized archived history and can read saved
   assert.ok(request.includes(archivePath))
   assert.doesNotMatch(request, /"type":"input_image"/)
   assert.ok(JSON.stringify(f.requests[1]).includes(`ARCHIVE_ITEMS=${history.items.length}`), 'native tools can read the complete saved history')
+  assert.ok(JSON.stringify(f.requests[1]).includes(`ARCHIVE_FIELD_SHA256=${outputHash}`), 'the native tool retrieves the exact saved field through its reference')
+  t.diagnostic(JSON.stringify({ pages: page, readableItems: history.items.length,
+    archiveCharacters: archivedText.length, seedCharacters: history.text.length, includedItems: entries.length,
+    fieldReferences: entries.reduce((count, item) => count + Object.values(item).filter(value =>
+      value && typeof value === 'object' && 'archiveField' in value).length, 0),
+    sourceUnchanged: true, completed: true, nativeArchiveReadVerified: true, replayedTools: 0 }))
   const saved = await readCodexRecoveryHistory(f.client, f.threadId, {
     conversationId: 'oversized-fixture', historyStore: new CodexRecoveryHistoryStore(join(f.root, 'history')),
     store: new CodexCommandOutputStore(join(f.root, 'outputs')),
@@ -306,7 +331,8 @@ test('bundled app-server command output is archived before native and Radius per
   const output = `START${'x'.repeat(250_000)}END\n`
   const f = await fixture(t, (index) => completedResponse(`large-output-${index}`, index === 1 ? [
     { type: 'function_call', id: 'exec-output', call_id: 'exec-output', name: 'exec_command',
-      arguments: JSON.stringify({ cmd: `python3 -c "print('START' + 'x' * 250000 + 'END')"`, max_output_tokens: 300_000 }) },
+      arguments: JSON.stringify({ cmd: `${shellQuote(process.execPath)} -e 'console.log("START" + "x".repeat(250000) + "END")'`,
+        login: false, max_output_tokens: 300_000 }) },
   ] : [message('final', 'Command completed.', 'final_answer')]))
   await f.start()
   await f.done
