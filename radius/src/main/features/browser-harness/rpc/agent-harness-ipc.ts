@@ -113,6 +113,12 @@ export function registerAgentHarnessIpcHandlers(): void {
         void import('@main/lib/codex/command-output-store.ts')
           .then(({ CodexCommandOutputStore }) => new CodexCommandOutputStore().deleteConversation(payload.conversationId))
           .catch(() => {})
+        void import('@main/lib/codex/recovery-history-store.ts')
+          .then(({ CodexRecoveryHistoryStore }) => new CodexRecoveryHistoryStore().deleteConversation(payload.conversationId))
+          .catch(() => {})
+        void import('@main/lib/codex/recovery-images.ts')
+          .then(({ CodexRecoveryImageStore }) => new CodexRecoveryImageStore().deleteConversation(payload.conversationId))
+          .catch(() => {})
         void import('@main/lib/claude-code/session-manager.ts')
           .then(({ stopClaudeCodeSessionForConversation }) =>
             stopClaudeCodeSessionForConversation(payload.conversationId, reason))

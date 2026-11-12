@@ -11,6 +11,10 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 export class CodexRecoveryHistoryStore {
   constructor(private readonly root = radiusBrowserStatePath('codex-recovery-history')) {}
 
+  deleteConversation(conversationId: string): void {
+    rmSync(path.join(this.root, hash(conversationId)), { recursive: true, force: true })
+  }
+
   buildSeed(lines: readonly string[], conversationId: string, threadId: string): string {
     const text = lines.join('\n')
     if (text.length <= MAX_RECOVERY_SEED_CHARACTERS) return text
