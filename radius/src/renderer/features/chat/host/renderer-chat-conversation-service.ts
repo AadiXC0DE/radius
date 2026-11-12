@@ -652,8 +652,9 @@ export class RendererChatConversationService {
     if (entry.profileId && entry.profileId !== profileId) return null
     if (!entry.profileId && entry.scopeId.startsWith('no-project:')
       && !entry.scopeId.startsWith(`no-project:${profileId}:`)) return null
-    const project = entry.workspaceKind === 'project' && entry.projectPath
-      ? createProjectRecord(entry.projectPath, entry.projectLabel, entry.lastUsedAt) : null
+    const projectPath = entry.projectPath?.trim() || projectPathFromScopeId(entry.scopeId)
+    const project = entry.workspaceKind === 'project' && projectPath
+      ? createProjectRecord(projectPath, entry.projectLabel, entry.lastUsedAt) : null
     const base: BrowserShellChatConversation = {
       id: entry.conversationId, label: entry.label, labelSource: 'seed',
       createdAt: entry.createdAt, lastUsedAt: entry.lastUsedAt, lastMessageAt: entry.lastMessageAt,

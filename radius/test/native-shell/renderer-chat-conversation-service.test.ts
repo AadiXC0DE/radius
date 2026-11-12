@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
+import { SqliteChatConversationIndexStore } from '../../src/main/lib/chat/chat-conversation-index.ts'
 
 import { createEmptyChatConversationsState } from '../../src/renderer/features/chat/context/chat-conversations-state.ts'
 import {
@@ -95,6 +100,29 @@ test('restored chat recovers its durable identity and original scope in a new ta
   assert.equal(restored?.conversation.createdAt, 10)
   assert.equal(extras.getExtras(7)?.persistenceRootPath, '/saved/chat')
   assert.equal(service.selectConversationForTab(request)?.conversation.id, durableEntry.conversationId)
+})
+
+test('restored project chat recovers its folder from an index entry created by history save', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'chat-project-recovery-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const db = openAgentChatDatabase({ dbPath: join(dir, 'chat.sqlite') })
+  const index = new SqliteChatConversationIndexStore(db)
+  const projectPath = '/saved/project'
+  const scopeId = `scope:project:${projectPath}`
+  index.touchFromHistorySave({ sessionId: 'project-chat', scopeId, persistenceRootPath: projectPath, updatedAt: 20 })
+  const entry = index.getByConversationId('project-chat')
+  assert.equal(entry?.workspaceKind, 'project')
+  assert.equal(entry?.projectPath, undefined, 'history saves do not persist a separate project_path')
+  const state = new MutableChatState(chatState())
+  const extras = new MutableTabExtras({ 7: { profileId: 'profile-1' } })
+  const service = new RendererChatConversationService(state, extras)
+  const restored = await service.recoverConversationForTab({ browserTabId: 7, profileId: 'profile-1',
+    conversationId: 'project-chat' }, () => true, async () => entry)
+  assert.equal(restored?.scopeId, scopeId)
+  assert.equal(restored?.conversation.workspace?.kind, 'project')
+  assert.equal(restored?.conversation.workspace?.cwdPath, projectPath)
+  assert.equal(extras.getExtras(7)?.projectPath, projectPath)
+  assert.equal(extras.getExtras(7)?.persistenceRootPath, projectPath)
 })
 
 test('restore lookup rejects missing and foreign chats without creating a conversation', async () => {
