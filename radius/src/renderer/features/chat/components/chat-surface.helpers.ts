@@ -6,6 +6,8 @@
  */
 
 import type * as React from 'react'
+import * as agentErrorModule from '@inspector/chat-core/agent-error'
+
 import { parseAsyncQuestionReplies, asyncQuestionRepliesDisplayText, type AsyncQuestionReply } from '@shared/chat/async-question-replies'
 
 import type { ChatInputPromptHistoryEntry, PageReferenceLike } from '@inspector/chat-ui'
@@ -25,6 +27,8 @@ import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import { CODEX_BRIDGE_PROVIDER_ID } from '@shared/codex/codex-bridge-runtime'
 import { CURSOR_AGENT_PROVIDER_ID } from '@shared/cursor/cursor-agent-runtime'
+
+const { getAgentErrorDetails } = (Reflect.get(agentErrorModule, 'default') ?? agentErrorModule) as typeof agentErrorModule
 
 // 1x1 transparent gif used as a fallback when an attachment preview URL
 // can't be resolved (rather than rendering a broken-image icon).
@@ -553,27 +557,9 @@ export function buildProviderConnectionStatus(
   )
 }
 
-const PROVIDER_ERROR_MESSAGE_PATTERNS = [
-  /^Provider request failed:/i,
-  /^Provider stream disconnected\b/i,
-  /^Inference provider\b/i,
-  /^The inference provider\b/i,
-  /^No API key for provider:/i,
-] as const
-
-const MAX_PROPAGATED_PROVIDER_ERROR_MESSAGE_LENGTH = 600
-
-/**
- * Pi/provider failures already arrive with user-actionable `message` text.
- * Keep unknown app/runtime errors generic, but preserve these known provider
- * prefixes so the popup above the chat input explains the actual failure.
- */
+/** Preserve every agent's actual failure, including nested provider JSON. */
 export function getPropagatedProviderErrorMessage(message: string | null | undefined): string | null {
-  const normalized = message?.replace(/\s+/g, ' ').trim()
-  if (!normalized) return null
-  if (!PROVIDER_ERROR_MESSAGE_PATTERNS.some((pattern) => pattern.test(normalized))) return null
-  if (normalized.length <= MAX_PROPAGATED_PROVIDER_ERROR_MESSAGE_LENGTH) return normalized
-  return `${normalized.slice(0, MAX_PROPAGATED_PROVIDER_ERROR_MESSAGE_LENGTH).trimEnd()}…`
+  return getAgentErrorDetails(message).message
 }
 
 function findCompletedPlanInTool(item: ToolItem, turnIndex: number): CompletedPlanSurface | null {

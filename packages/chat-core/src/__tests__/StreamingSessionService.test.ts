@@ -5,6 +5,7 @@ import type {
   ChatMessageMetadata,
   ChatRequest,
   ChatTransport,
+  ChatTelemetry,
   MessageBuilder,
   UIMessageChunk,
 } from '@inspector/contracts'
@@ -92,6 +93,35 @@ function createMessageBuilder(): MessageBuilder<ChatMessage, ChatMessageMetadata
 }
 
 describe('StreamingSessionServiceImpl', () => {
+  it.each([
+    new Error(JSON.stringify({ error: { message: 'Image count exceeded', type: 'invalid_request_error', code: 'image_limit' } })),
+    { error: { message: 'Image count exceeded', type: 'invalid_request_error', code: 'image_limit' } },
+  ])('preserves error details in session state and both telemetry callbacks (%j)', async (failure) => {
+    const streams: Parameters<NonNullable<ChatTelemetry['onStreamingFailed']>>[0][] = []
+    const runs: Parameters<NonNullable<ChatTelemetry['errorRun']>>[0][] = []
+    const service = new StreamingSessionServiceImpl<ChatMessage, ChatMessageMetadata>({
+      transport: { async send() { throw failure } },
+      hostCapabilities: {},
+      messageBuilder: createMessageBuilder(),
+      telemetry: { onStreamingFailed: (payload) => { streams.push(payload) }, errorRun: (payload) => { runs.push(payload) } },
+    })
+    service.getOrCreateSession('scope', 'failure')
+    await service.sendMessage('scope', 'failure', { text: 'Inspect images' }, {
+      body: { model: 'gpt-6-astra', provider: 'codex-bridge' },
+    })
+    const state = service.getSession('scope', 'failure')?.state
+    expect(state?.status).toBe('error')
+    expect(state?.error?.message).toContain('Image count exceeded')
+    expect(streams).toHaveLength(1)
+    expect(runs).toHaveLength(1)
+    for (const payload of [...streams, ...runs]) {
+      expect(payload).toMatchObject({ errorType: 'invalid_request_error', errorCode: 'image_limit',
+        provider: 'codex-bridge', model: 'gpt-6-astra' })
+    }
+    expect(streams[0].errorMessage).toBe('Image count exceeded')
+    expect(runs[0].message).toBe('Image count exceeded')
+  })
+
   it.each([false, true])('preserves the edited turn stamp across background gaps (rollback snapshot: %s)', async (withRollback) => {
     const requests: ChatRequest<ChatMessage>[] = []
     const service = new StreamingSessionServiceImpl<ChatMessage, ChatMessageMetadata>({

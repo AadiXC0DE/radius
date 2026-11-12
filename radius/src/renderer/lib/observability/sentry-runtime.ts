@@ -2,6 +2,7 @@ import * as Sentry from '@sentry/electron/renderer'
 import { init as reactInit } from '@sentry/react'
 import { getRadiusCoreSentryDiagnostics } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
 import { createChatDeliveryReporter, recordChatDeliveryDiagnostic, setChatDeliveryReporter } from '@shared/observability/chat-delivery-diagnostics'
+import { shouldFilterRendererExtensionError } from '@shared/observability/chat-failure-sentry-filter'
 import {
   sentryDiagnosticTraceSampleRate,
   trackSentryDiagnosticState,
@@ -69,14 +70,7 @@ export function initSentryRenderer(): void {
           tags: buildRadiusBrowserSentryTags(metadata),
         },
         beforeSend(event) {
-          const frames = event.exception?.values?.[0]?.stacktrace?.frames
-          if (!fullDiagnostics() &&
-            frames?.some(
-              (frame) =>
-                frame.filename?.includes('chrome-extension://') ||
-                frame.filename?.includes('moz-extension://'),
-            )
-          ) {
+          if (!fullDiagnostics() && shouldFilterRendererExtensionError(event)) {
             return null
           }
           return event
