@@ -9,7 +9,7 @@ import { setTimeout, clearTimeout } from 'node:timers'
 import { log } from 'node:console'
 import { createRequire } from 'node:module'
 
-test('production chat paints context before its app chunk and keeps it through hydration', {
+test('production chat preserves seeded controls through hydration and reordered host snapshots', {
   skip: !process.env.RADIUS_ELECTRON_EXEC_PATH || !process.env.RADIUS_CHAT_BUILD,
   timeout: 60_000,
 }, async () => {
@@ -47,6 +47,6 @@ test('production chat paints context before its app chunk and keeps it through h
   const report = JSON.parse(reportText)
   assert.equal(code, 0, `${runDir}\n${JSON.stringify(report)}\n${output.slice(-3000)}`)
   assert.equal(report.passed, true)
-  assert.equal(report.cases.length, 2)
+  assert.equal(report.cases.length, 5)
   log(`Production page-context first-paint evidence: ${runDir}`)
 })

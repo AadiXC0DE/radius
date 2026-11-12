@@ -1493,6 +1493,10 @@ function ChatInternalPage({
     [projectAttachmentPath, recentProjects],
   )
   const composerProjectPath = projectAttachmentPath ?? context?.identity.projectPath ?? null
+  const matchesCreationProject = Boolean(chatCreationSeed?.project && (
+    projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
+    || (composerProjectPath && chatCreationScopeKey(composerProjectPath) === chatCreationSeed.project.scopeKey)
+  ))
   const worktreeStatus = resolveSurfaceWorktreeStatus(
     projectAttachment.worktreeStatus,
     attachedRecentProject?.worktreeStatus,
@@ -1502,10 +1506,11 @@ function ChatInternalPage({
   const isWorktreeCreating = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'creating'
   const isWorktreeFailed = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'failed'
   const isWorktreeUnavailable = isWorktreeCreating || isWorktreeFailed
+  // The attachment placeholder is presentation only. Starting a workflow for
+  // it accepts the bridge's initial empty-path reset as a resolved Git result.
   const branchWorkflowProjectPath = isWorktreeUnavailable
     ? null
     : composerProjectPath
-    ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
   const {
     branchOptions,
     branchNames,
@@ -2121,8 +2126,10 @@ function ChatInternalPage({
   const shouldUseStartComposerController = isStartSurface
   const shouldRenderStartComposerControls = isStartSurface && !isStartSubmitPending
   const projectAttachmentWorkspace = React.useMemo(
-    () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
-    [attachedRecentProject, projectAttachment],
+    () => workspaceMetadataWithFallback(projectAttachment, workspaceMetadataWithFallback(
+      attachedRecentProject, matchesCreationProject ? chatCreationSeed?.project : null,
+    )),
+    [attachedRecentProject, projectAttachment, matchesCreationProject],
   )
   const composerProjectLabel = projectAttachment.projectLabel
     ?? context?.identity.projectLabel
@@ -2146,9 +2153,16 @@ function ChatInternalPage({
   const canRenderTerminalDock = Boolean(terminalConversationId)
   const shouldReserveTerminalDockSpace = canRenderTerminalDock && isTerminalOpen && !isStartSurface
   const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
+  // Git and attachment snapshots arrive independently. A ready Git snapshot
+  // cannot retire the creation seed until it belongs to this destination.
+  const hasResolvedSurfaceBranch = surfaceGit?.status === 'ready' && (
+    composerProjectPath ? surfaceGit.projectPath === composerProjectPath
+      : Boolean(matchesCreationProject && surfaceGit.projectPath
+        && chatCreationScopeKey(surfaceGit.projectPath) === chatCreationSeed?.project?.scopeKey)
+  )
   const composerBranchName = hasResolvedBranchStatus
     ? currentBranch
-    : surfaceGit?.projectPath === composerProjectPath && surfaceGit.status === 'ready'
+    : hasResolvedSurfaceBranch
       ? surfaceGit.currentBranch
       : null
   const branchTriggerLabel = pendingBranchName
@@ -2159,8 +2173,7 @@ function ChatInternalPage({
         ? 'Branch unavailable'
         : branchError
           ? 'Branch unavailable'
-          : composerBranchName ?? (!hasResolvedBranchStatus && surfaceGit?.status !== 'ready' && chatCreationSeed?.project && (projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
-            || (composerProjectPath && chatCreationScopeKey(composerProjectPath) === chatCreationSeed.project.scopeKey))
+          : composerBranchName ?? (!hasResolvedBranchStatus && !hasResolvedSurfaceBranch && matchesCreationProject
             ? creationBranchLabel(chatCreationSeed) : null) ?? BRANCH_TRIGGER_LABEL_FALLBACK
   React.useEffect(() => {
     if (!chatCreationSeed || newtabTabSnapshot.browserTabId === null
@@ -2168,12 +2181,12 @@ function ChatInternalPage({
     recordChatCreationSeedCheck('scope', chatCreationSeed.project
       ? Boolean(composerProjectPath && chatCreationScopeKey(composerProjectPath) === chatCreationSeed.project.scopeKey)
       : !hasAttachedProject)
-    if (hasResolvedBranchStatus || surfaceGit?.status === 'ready') {
+    if (hasResolvedBranchStatus || hasResolvedSurfaceBranch) {
       recordChatCreationSeedCheck('branch', chatCreationSeed.branch === null ? null
         : chatCreationSeed.branch === composerBranchName)
     }
   }, [newtabTabSnapshot.browserTabId, projectAttachment.projectPath, composerProjectPath,
-    hasAttachedProject, hasResolvedBranchStatus, surfaceGit?.status, composerBranchName])
+    hasAttachedProject, hasResolvedBranchStatus, hasResolvedSurfaceBranch, composerBranchName])
   const isBranchControlLoading = isWorktreeCreating
   const isBranchControlDisabled = isWorktreeUnavailable || isSwitchingBranch
   const showBranchControl = hasAttachedProject

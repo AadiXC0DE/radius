@@ -9,7 +9,7 @@ const PARAM = 'radiusChatCreation'
 export interface ChatCreationSeed {
   version: 1
   generation: string
-  project: { label: string; scopeKey: string; status?: 'ready' | 'creating' | 'failed' | 'deleting' } | null
+  project: { label: string; scopeKey: string; workspaceKind?: 'project' | 'worktree'; status?: 'ready' | 'creating' | 'failed' | 'deleting' } | null
   branch: string | null
   defaultBrowserPrompt: 'visible' | 'dismissed' | 'unknown'
 }
@@ -37,9 +37,12 @@ export function readChatCreationSeed(rawUrl: string): ChatCreationSeed | null {
       || (seed.project !== null && (!seed.project || typeof seed.project.label !== 'string'
         || typeof seed.project.scopeKey !== 'string' || !/^[0-9a-f]{8}$/.test(seed.project.scopeKey)
         || !seed.project.label.trim() || seed.project.label.length > 1024
+        || (seed.project.workspaceKind !== undefined && !['project', 'worktree'].includes(seed.project.workspaceKind))
         || (seed.project.status !== undefined && !['ready', 'creating', 'failed', 'deleting'].includes(seed.project.status))))) return null
     return { version: 1, generation: seed.generation,
-      project: seed.project ? { label: seed.project.label, scopeKey: seed.project.scopeKey, ...(seed.project.status ? { status: seed.project.status } : {}) } : null,
+      project: seed.project ? { label: seed.project.label, scopeKey: seed.project.scopeKey,
+        ...(seed.project.workspaceKind ? { workspaceKind: seed.project.workspaceKind } : {}),
+        ...(seed.project.status ? { status: seed.project.status } : {}) } : null,
       branch: seed.project ? seed.branch : null, defaultBrowserPrompt: seed.defaultBrowserPrompt }
   } catch { return null }
 }

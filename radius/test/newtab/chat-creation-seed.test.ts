@@ -43,3 +43,13 @@ test('existing conversations and subagents are not seeded as new chats', () => {
   })
   assert.deepEqual(readChatCreationSeed(withChatCreationSeed(fresh, seed)), seed)
 })
+
+
+test('project and worktree glyph identities survive seed roundtrips without requiring a worktree status', () => {
+  for (const workspaceKind of ['project', 'worktree'] as const) {
+    const typedSeed = { ...seed, project: { label: 'Workspace', scopeKey: seed.project!.scopeKey, workspaceKind } }
+    assert.deepEqual(readChatCreationSeed(withChatCreationSeed('radius://newtab/', typedSeed)), typedSeed)
+  }
+  const invalid = { ...seed, project: { ...seed.project, workspaceKind: 'unknown' } }
+  assert.equal(readChatCreationSeed(`radius://newtab/?radiusChatCreation=${encodeURIComponent(JSON.stringify(invalid))}`), null)
+})

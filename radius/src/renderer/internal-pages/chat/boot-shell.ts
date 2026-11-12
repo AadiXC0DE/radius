@@ -1,4 +1,5 @@
 import { creationBranchLabel, type ChatCreationSeed } from '@shared/chat/chat-creation-seed'
+import { isWorktreeWorkspace } from '@renderer/features/workspaces/lib/workspace-metadata'
 /**
  * Plain-DOM first-paint shell for the chat surface (the Radius newtab).
  *
@@ -126,6 +127,18 @@ const FOLDER_PLUS_ICON = lucideSvg(
   + '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   14,
   1.8,
+)
+const FOLDER_ICON = lucideSvg(
+  '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  14, 1.8,
+)
+const WORKTREE_ICON = lucideSvg(
+  '<path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/>',
+  14, 1.8,
+).replace('<svg ', '<svg style="transform:rotate(90deg)" ')
+const BRANCH_ICON = lucideSvg(
+  '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  15, 1.8,
 )
 const CHEVRON_DOWN_ICON = lucideSvg('<path d="m6 9 6 6 6-6"/>', 14, 1.8)
 const ZAP_ICON_PATH = '<path d="M4 14a1 1 0 0 1-.78-1.63l9-11a.5.5 0 0 1 .87.48l-1.69 6.2A1 1 0 0 0 12.37 9H20a1 1 0 0 1 .78 1.63l-9 11a.5.5 0 0 1-.87-.48l1.69-6.2A1 1 0 0 0 11.63 14z"/>'
@@ -281,14 +294,17 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pa
 
 function startProjectControlsMarkup(projectAttachment?: NewtabTabSnapshot['projectAttachment'], creationSeed?: ChatCreationSeed | null): string {
   const label = escapeHtml(projectAttachment?.projectLabel?.trim() || 'Work in a project')
+  const hasProject = Boolean(projectAttachment?.projectPath || creationSeed?.project)
+  const projectIcon = isWorktreeWorkspace(projectAttachment) || isWorktreeWorkspace(creationSeed?.project)
+    ? WORKTREE_ICON : hasProject ? FOLDER_ICON : FOLDER_PLUS_ICON
   return (
     `<div class="newtab-controls chat-input-project-strip"><div class="newtab-menu-anchor">`
     + `<button type="button" class="newtab-bottom-control newtab-project-control" aria-haspopup="menu" aria-expanded="false" title="${label}">`
-    + FOLDER_PLUS_ICON
+    + projectIcon
     + `<span class="newtab-control-label">${label}</span>`
     + CHEVRON_DOWN_ICON
-     + `</button></div>`
-    + (creationSeed?.project ? `<div class="newtab-menu-anchor"><button type="button" class="newtab-bottom-control newtab-branch-control" aria-haspopup="menu" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg><span>${escapeHtml(creationBranchLabel(creationSeed) ?? 'Loading')}</span>${CHEVRON_DOWN_ICON}</button></div>` : '')
+    + `</button></div>`
+    + (creationSeed?.project ? `<div class="newtab-menu-anchor"><button type="button" class="newtab-bottom-control newtab-branch-control" aria-haspopup="menu" aria-expanded="false">${BRANCH_ICON}<span>${escapeHtml(creationBranchLabel(creationSeed) ?? 'Loading')}</span>${CHEVRON_DOWN_ICON}</button></div>` : '')
     + `</div>`
   )
 }

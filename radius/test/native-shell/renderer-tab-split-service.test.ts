@@ -50,6 +50,7 @@ test('fresh split panes seed the live native worktree group even when renderer m
           assert.equal(extras?.workspaceId, undefined)
           assert.equal(extras?.activeConversationId, undefined)
           assert.equal(new URL(url!).searchParams.get('projectLabel'), entry === 'blank' ? null : 'Worktree')
+          assert.equal(readChatCreationSeed(url!)?.project?.workspaceKind, entry === 'blank' ? undefined : 'worktree')
           seeded = true
           return splitCreateOutcome(after, 9)
         } },

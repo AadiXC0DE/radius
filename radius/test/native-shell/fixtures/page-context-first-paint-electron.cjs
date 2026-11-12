@@ -10,7 +10,7 @@ const { withWorkspaceTabPresentation, withChatCreationSeed, chatCreationScopeKey
 const buildDir = process.env.RADIUS_CHAT_BUILD
 app.setPath('userData', join(runDir, 'profile'))
 app.on('window-all-closed', () => {})
-const report = { cases: [], errors: [], hiddenWindowsOnly: true, hostSnapshotsDelivered: 0 }
+const report = { cases: [], errors: [], hiddenWindowsOnly: true, hostSnapshotsDelivered: 0, regressions: [] }
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function waitFor(check, label) {
   for (let i = 0; i < 500; i++) { if (await check()) return; await pause(10) }
@@ -44,9 +44,11 @@ const rect = `(() => {
   const card = surface?.querySelector('[data-attachment-card]');
   const input = surface?.querySelector('[data-chat-input-shell]');
   const r = element => {const x=element?.getBoundingClientRect();return x?{x:x.x,y:x.y,width:x.width,height:x.height}:null};
+  const icon = selector => {const svg=surface?.querySelector(selector+' svg'); return svg ? {glyph:svg.innerHTML.replace(/ data-[^=]+=["'][^"']*["']/g,''),transform:getComputedStyle(svg).transform}:null};
   return {card:r(card),input:r(input),title:card?.querySelector('[data-attachment-card-title]')?.textContent,
     projectLabel:surface?.querySelector('.newtab-project-control')?.textContent,
     branch:surface?.querySelector('.newtab-branch-control')?.textContent,
+    projectIcon:icon('.newtab-project-control'),branchIcon:icon('.newtab-branch-control'),
     banner:surface?.querySelector('.newtab-default-browser-prompt')?.textContent,
     start:surface?.classList.contains('internal-chat-surface--start'),url:location.href,
     editor:Boolean(document.querySelector('#app .ProseMirror'))};
@@ -62,12 +64,25 @@ app.whenReady().then(async () => {
       const type = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'image/svg+xml'
       return new Response(readFileSync(join(buildDir, 'assets', file)), { headers: { 'Content-Type': type } })
     }
-    // Supply only the transport boundary; intentionally deliver no snapshots.
+    // Supply only the transport boundary; withhold snapshots until hydration.
     // The production page still runs its real boot, shim, React and composer.
-    const bridge = '<script>window.contentViewPage={info:null,onMessage:()=>()=>{},postMessage:()=>{}};</script>'
+    const bridge = `<script>(() => {
+      const listeners=new Map(); window.__commands=[];
+      window.__emit=(channel,payload)=>{for(const fn of listeners.get(channel)||[])fn(payload)};
+      window.contentViewPage={info:null,onMessage:(channel,fn)=>{if(!listeners.has(channel))listeners.set(channel,new Set());listeners.get(channel).add(fn);return()=>listeners.get(channel).delete(fn)},
+        postMessage:(channel,payload)=>window.__commands.push({channel,payload})};
+    })()</script>`
     return new Response(html.replace('<head>', '<head>' + bridge), { headers: { 'Content-Type': 'text/html' } })
   })
-  for (const dismissBeforeHydration of [false, true]) {
+  for (const scenario of [
+    {workspaceKind:'project',pageContext:true,dismissBeforeHydration:false},
+    {workspaceKind:'project',pageContext:true,dismissBeforeHydration:true},
+    {workspaceKind:'worktree',pageContext:true,dismissBeforeHydration:false},
+    {workspaceKind:'project',pageContext:false,dismissBeforeHydration:false},
+    {workspaceKind:'worktree',pageContext:false,dismissBeforeHydration:false},
+  ]) {
+    const {workspaceKind,pageContext,dismissBeforeHydration}=scenario
+    const caseId = `${workspaceKind}-${pageContext}-${dismissBeforeHydration}`
     appRequested = false
     appGate = new Promise(resolve => { releaseApp = resolve })
     const window = new BrowserWindow({ show: false, width: 600, height: 720,
@@ -76,24 +91,28 @@ app.whenReady().then(async () => {
       if (event.level === 'error') report.errors.push(event.message)
     })
     try {
-      const seed = { chatId: `fresh-${dismissBeforeHydration}`, page: { kind: 'browser-tab', path: 'browser-tab',
+      const seed = { chatId: `fresh-${caseId}`, page: { kind: 'browser-tab', path: 'browser-tab',
         id: 'tab:7', tabId: 'tab:7', url: 'https://example.test/article', label: 'Article <with & context>' } }
       const fragment = new URLSearchParams({ radiusPageContext: JSON.stringify(seed) })
-      const workspace = { projectPath: '/repo/worktree', projectLabel: 'Worktree <with & context>' }
-      const creation = {version:1,generation:`birth-${dismissBeforeHydration}`,project:{label:workspace.projectLabel,scopeKey:chatCreationScopeKey(workspace.projectPath),status:'ready'},branch:'feature/seed',defaultBrowserPrompt:'visible'}
-      void window.loadURL(withChatCreationSeed(withWorkspaceTabPresentation(`radius://chat/?id=${seed.chatId}#${fragment}`, workspace),creation)).catch(error => report.errors.push(String(error)))
-      await waitFor(() => window.webContents.executeJavaScript('Boolean(document.querySelector("#radius-chat-boot-shell [data-attachment-card]"))').catch(() => false), 'boot context')
+      const workspace = { projectPath: '/repo/worktree', projectLabel: 'Worktree <with & context>', workspaceKind }
+      const creation = {version:1,generation:`birth-${caseId}`,project:{label:workspace.projectLabel,scopeKey:chatCreationScopeKey(workspace.projectPath),workspaceKind},branch:'feature/seed',defaultBrowserPrompt:'visible'}
+      const route = pageContext ? `radius://chat/?id=${seed.chatId}#${fragment}` : 'radius://chat/?newtab=1'
+      void window.loadURL(withChatCreationSeed(withWorkspaceTabPresentation(route, workspace),creation)).catch(error => report.errors.push(String(error)))
+      await waitFor(() => window.webContents.executeJavaScript('Boolean(document.querySelector("#radius-chat-boot-shell [data-chat-input-shell]"))').catch(() => false), 'boot context')
       assert.equal(appRequested, true)
       const initial = await window.webContents.executeJavaScript(rect)
-      assert.equal(initial.title, seed.page.label)
+      assert.equal(initial.title, pageContext ? seed.page.label : undefined)
       assert.ok(initial.projectLabel?.includes(workspace.projectLabel), 'boot project label must be seeded while React and host snapshots are blocked')
       assert.equal(initial.start, true)
       assert.ok(initial.branch?.includes('feature/seed'))
       assert.ok(initial.banner?.includes('Radius works best'))
-      assert.ok(initial.card.width > 0 && initial.card.height > 0)
+      if (pageContext) assert.ok(initial.card.width > 0 && initial.card.height > 0)
       assert.equal(initial.editor, false, 'card must exist while the entire React chunk is blocked')
       assert.equal(initial.url.includes('radiusPageContext'), false)
-      writeFileSync(join(runDir, `boot-${dismissBeforeHydration}.png`), await capturePainted(window))
+      writeFileSync(join(runDir, `boot-${caseId}.png`), await capturePainted(window))
+      // Sample every animation frame, including intermediate React renders.
+      await window.webContents.executeJavaScript(`window.__controlFrames=[];window.__controlProbe=true;
+        (function sample(){if(!window.__controlProbe)return;window.__controlFrames.push(${rect});requestAnimationFrame(sample)})()`);
       if (dismissBeforeHydration) await window.webContents.executeJavaScript('document.querySelector("[data-radius-boot-context-remove]").click()')
       releaseApp()
       try {
@@ -104,23 +123,88 @@ app.whenReady().then(async () => {
       }
       const hydrated = await window.webContents.executeJavaScript(rect)
       assert.ok(hydrated.projectLabel?.includes(workspace.projectLabel), 'hydration must retain the workspace seed before the first host snapshot')
+      for (const control of ['projectIcon','branchIcon']) {
+        assert.deepEqual(hydrated[control],initial[control],`${caseId}: boot and React must draw the same ${control}`)
+      }
       assert.equal(hydrated.branch, initial.branch)
       assert.equal(hydrated.banner, initial.banner)
       assert.equal(hydrated.start, true, 'fresh chat must not move from bottom to center after a host snapshot')
       if (dismissBeforeHydration) {
         assert.equal(hydrated.card, null, 'boot removal must survive the React handoff')
-      } else {
+      } else if (pageContext) {
         assert.equal(hydrated.title, initial.title)
         for (const dimension of ['x', 'y', 'width', 'height']) {
           assert.ok(Math.abs(initial.card[dimension] - hydrated.card[dimension]) <= 1,
             `card ${dimension} moved: ${JSON.stringify({ initial, hydrated })}`)
         }
       }
-      writeFileSync(join(runDir, `hydrated-${dismissBeforeHydration}.png`), await capturePainted(window))
+      const hydrationFrames = await window.webContents.executeJavaScript('window.__controlFrames.splice(0)')
+      for (const frame of hydrationFrames) {
+        for (const field of ['projectLabel','branch','projectIcon','branchIcon']) assert.deepEqual(frame[field],initial[field],`${caseId}: intermediate hydration ${field}`)
+      }
+      writeFileSync(join(runDir, `hydrated-${caseId}.png`), await capturePainted(window))
       assert.equal(window.isVisible(), false)
-      report.cases.push({ dismissBeforeHydration, initial, hydrated })
+      // The real bridge publishes this empty successful reset before its tab
+      // attachment resolves. It is not a detached-HEAD result for our project.
+      for (const response of [
+        {success:true,projectPath:'',currentBranch:null,branches:[]},
+        {success:true,projectPath:'/repo/other',currentBranch:'other',branches:[]},
+      ]) {
+        await window.webContents.executeJavaScript(`window.__emit('project-branches:updated',${JSON.stringify(response)})`)
+        await pause(80)
+        const view = await window.webContents.executeJavaScript(rect)
+        assert.equal(view.branch,initial.branch,`${caseId}: unresolved attachment must ignore unscoped workflow status`)
+      }
+      const stages = []
+      let priorBranch = hydrated.branch
+      const stage = async (name, git, expectedBranch, project = workspace) => {
+        await window.webContents.executeJavaScript('window.__controlFrames=[]')
+        const snapshot = { route: { chatId: seed.chatId, exists:true,label:'New Chat' },
+          runtime: { provider:'pi',model:'openai/gpt-5',intelligenceLevel:'medium',speed:'standard',permissionMode:'default' },
+          composer:{draft:'',queuedMessages:[]},session:{isStreaming:false,messages:[],messageCount:0},
+          surface:{project,git} }
+        await window.webContents.executeJavaScript(`window.__emit('chat:snapshot',${JSON.stringify(snapshot)})`)
+        report.hostSnapshotsDelivered++
+        await pause(80)
+        const view=await window.webContents.executeJavaScript(rect)
+        const presentedFrames = await window.webContents.executeJavaScript('window.__controlFrames.splice(0)')
+        for (const frame of presentedFrames) {
+          assert.ok([priorBranch,expectedBranch].includes(frame.branch),`${caseId}/${name}: transient branch ${frame.branch}`)
+          if (project?.projectPath !== '/repo/other') {
+            assert.deepEqual(frame.projectIcon,initial.projectIcon,`${caseId}/${name}: transient project icon`)
+            assert.deepEqual(frame.branchIcon,initial.branchIcon,`${caseId}/${name}: transient branch icon`)
+          }
+        }
+        priorBranch = expectedBranch
+        stages.push({name,presentedFrames:presentedFrames.length,...view})
+        if (project?.projectPath !== '/repo/other') {
+          assert.deepEqual(view.projectIcon,initial.projectIcon,`${caseId}/${name}: project glyph must survive host snapshots`)
+          assert.deepEqual(view.branchIcon,initial.branchIcon,`${caseId}/${name}: branch glyph must survive host snapshots`)
+        }
+        if (view.branch !== expectedBranch) report.regressions.push(`${name}: expected ${expectedBranch}, got ${view.branch}`)
+      }
+      const ready = {projectPath:workspace.projectPath,currentBranch:'feature/seed',defaultBranch:'main',dirtyFileCount:0,branches:[],status:'ready'}
+      const placeholder = {projectPath:'__attached__',projectLabel:workspace.projectLabel}
+      await stage('empty-first-snapshot',null,'feature/seed',null)
+      // Real ordering: the git snapshot can be ahead of the tab attachment.
+      await stage('git-ready-before-path',ready,'feature/seed',placeholder)
+      await stage('other-project-ready',{...ready,projectPath:'/repo/other',currentBranch:'other'},'feature/seed')
+      await stage('current-project-loading',{...ready,status:'loading',currentBranch:null},'feature/seed')
+      await stage('current-project-ready',ready,'feature/seed')
+      await stage('confirmed-branch-change',{...ready,currentBranch:'feature/next'},'feature/next')
+      await stage('confirmed-detached-head',{...ready,currentBranch:null},'Choose a branch')
+      for (const currentBranch of ['feature/workflow', null]) {
+        await window.webContents.executeJavaScript(`window.__emit('project-branches:updated',${JSON.stringify({success:true,projectPath:workspace.projectPath,currentBranch,branches:[]})})`)
+        await pause(80)
+        const view = await window.webContents.executeJavaScript(rect)
+        assert.equal(view.branch,currentBranch ?? 'Choose a branch','a scoped workflow response must replace the seed, including detached HEAD')
+      }
+      await stage('different-project',{...ready,projectPath:'/repo/other',currentBranch:'other'},'other',{projectPath:'/repo/other',projectLabel:'Other',workspaceKind:'project'})
+      await window.webContents.executeJavaScript('window.__controlProbe=false')
+      report.cases.push({ ...scenario, initial, hydrated, hydrationFrames:hydrationFrames.length, stages })
     } finally { releaseApp(); window.destroy() }
   }
+  assert.deepEqual(report.regressions, [], 'creation controls must remain consistent across hydration and staged snapshots')
   report.passed = true
   finish(0)
 }).catch(error => { report.error = error.stack; finish(1) })

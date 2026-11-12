@@ -7,6 +7,7 @@ import { getCachedProjectGitSurfaceStatus } from '../internal-pages/project-git-
 import type { BrowserShellTabExtras } from '../state/tab-extras-store'
 import { buildNewtabPresentationSeed } from './newtab-presentation-seed'
 import { rendererNewtabCommandService } from './renderer-newtab-command-service'
+import { resolveWorkspaceKind } from '@renderer/features/workspaces/lib/workspace-metadata'
 
 export function seedChatCreation(rawUrl: string, extras: BrowserShellTabExtras = {}): string {
   if (!isChatCreationUrl(rawUrl)) return rawUrl
@@ -22,6 +23,7 @@ export function seedChatCreation(rawUrl: string, extras: BrowserShellTabExtras =
   return withChatCreationSeed(url, {
     version: 1, generation: crypto.randomUUID(),
     project: extras.projectPath ? { scopeKey: chatCreationScopeKey(extras.projectPath), label: extras.projectLabel || extras.projectPath.split('/').filter(Boolean).at(-1) || 'Project',
+      workspaceKind: resolveWorkspaceKind(extras) ?? 'project',
       ...(extras.worktreeStatus ? { status: extras.worktreeStatus } : {}) } : null,
     branch: git?.currentBranch ?? null,
     defaultBrowserPrompt: status ? (status.isDefault || !status.canPrompt ? 'dismissed' : 'visible') : 'unknown',
