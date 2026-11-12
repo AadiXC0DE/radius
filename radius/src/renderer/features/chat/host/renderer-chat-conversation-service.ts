@@ -1,4 +1,5 @@
 import type { BrowserShellBrowserViewContext } from '@shared/chat/contracts'
+import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/history-contracts'
 import { getBrowserShellConversationScopeId } from '@shared/chat/conversation-scope'
 import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import {
@@ -631,6 +632,47 @@ export class RendererChatConversationService {
       },
     }))
     return { browserTabId: request.browserTabId, scopeId: found.scopeId, conversation: found.conversation }
+  }
+
+  /** Rebind a restored URL from durable history without creating a new chat.
+   * The caller fences document changes before any renderer state is mutated.
+   */
+  readonly recoverConversationForTab = async (
+    request: EnsureConversationRequest & { conversationId: string },
+    isCurrent: () => boolean,
+    lookup: (conversationId: string) => Promise<BrowserShellChatConversationIndexEntry | null> =
+      conversationId => window.browserShell.lookupChatConversation({ conversationId }),
+  ): Promise<ActiveConversationIdentity | null> => {
+    const entry = await lookup(request.conversationId)
+    if (!isCurrent()) return null
+    const existing = this.findConversationForTab(request)
+    if (existing) return this.selectConversationForTab(request)
+    if (!entry || entry.conversationId !== request.conversationId) return null
+    const profileId = request.profileId ?? this.getBrowserTabExtras(request.browserTabId)?.profileId
+    if (entry.profileId && entry.profileId !== profileId) return null
+    if (!entry.profileId && entry.scopeId.startsWith('no-project:')
+      && !entry.scopeId.startsWith(`no-project:${profileId}:`)) return null
+    const projectPath = entry.projectPath?.trim() || projectPathFromScopeId(entry.scopeId)
+    const project = entry.workspaceKind === 'project' && projectPath
+      ? createProjectRecord(projectPath, entry.projectLabel, entry.lastUsedAt) : null
+    const base: BrowserShellChatConversation = {
+      id: entry.conversationId, label: entry.label, labelSource: 'seed',
+      createdAt: entry.createdAt, lastUsedAt: entry.lastUsedAt, lastMessageAt: entry.lastMessageAt,
+    }
+    const conversation = project ? withProjectWorkspace(base, project)
+      : withScratchWorkspace(base, { persistenceRootPath: entry.persistenceRootPath })
+    this.state.setState(previous => ({
+      ...previous,
+      projectsById: project && !previous.projectsById[project.id]
+        ? { ...previous.projectsById, [project.id]: project } : previous.projectsById,
+      conversationsByScopeId: {
+        ...previous.conversationsByScopeId,
+        [entry.scopeId]: [...(previous.conversationsByScopeId[entry.scopeId] ?? []), conversation],
+      },
+    }))
+    // Keep the durable scope, which may contain the original tab ID. Recomputing
+    // it from this restored tab would load a different, empty SQLite session.
+    return this.selectConversationForTab({ ...request, persistenceRootPath: entry.persistenceRootPath })
   }
 
   readonly setConversationFaviconStatus = (

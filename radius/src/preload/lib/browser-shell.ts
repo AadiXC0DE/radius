@@ -477,9 +477,12 @@ import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings
 import {
   CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
   CHAT_CONVERSATIONS_UPSERT_CHANNEL,
+  CHAT_CONVERSATION_LOOKUP_CHANNEL,
   CHAT_HISTORY_LOAD_CHANNEL,
   CHAT_HISTORY_SAVE_CHANNEL,
   type BrowserShellPersistedChatSession,
+  type BrowserShellChatConversationIndexEntry,
+  type ChatConversationLookupRequest,
   type ChatConversationOpenFromHistoryRequest,
   type ChatConversationsUpsertRequest,
   type ChatConversationsUpsertResponse,
@@ -3013,6 +3016,9 @@ export const browserShell = {
   },
   upsertChatConversations: (request: ChatConversationsUpsertRequest) => {
     return ipcRenderer.invoke(CHAT_CONVERSATIONS_UPSERT_CHANNEL, request) as Promise<ChatConversationsUpsertResponse>
+  },
+  lookupChatConversation: (request: ChatConversationLookupRequest) => {
+    return ipcRenderer.invoke(CHAT_CONVERSATION_LOOKUP_CHANNEL, request) as Promise<BrowserShellChatConversationIndexEntry | null>
   },
   onOpenChatFromHistory,
   generateChatTitle: (request: GenerateChatTitleRequest) => {
