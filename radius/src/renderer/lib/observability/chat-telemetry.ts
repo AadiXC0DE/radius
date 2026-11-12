@@ -7,6 +7,7 @@ import { runtimeCatalogForProvider } from '@renderer/features/chat/runtime/brows
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 
 import { withSentryRenderer } from './sentry-runtime'
+import { captureChatFailure } from '@shared/observability/chat-failure-sentry'
 
 type Attrs = Record<string, string | number | boolean | null | undefined>
 
@@ -38,16 +39,6 @@ const breadcrumb = (
   withSentryRenderer((Sentry) => Sentry.addBreadcrumb({ category, data, level, message }))
 }
 
-const failureMessage = (
-  message: string,
-  payload: Record<string, unknown>,
-  tags?: Record<string, string>,
-): void => {
-  withSentryRenderer((Sentry) =>
-    Sentry.captureMessage(message, { extra: payload, level: 'error', tags }),
-  )
-}
-
 const captureError = (
   error: unknown,
   extra?: Record<string, unknown>,
@@ -73,10 +64,7 @@ export const browserShellChatTelemetry: ChatTelemetry = {
     })
   },
   onStreamingFailed(payload) {
-    failureMessage('Radius Browser chat streaming failed', payload, {
-      component: 'chat',
-      errorType: payload.errorType,
-    })
+    withSentryRenderer((Sentry) => captureChatFailure(Sentry, 'stream', payload))
     counter('chat.streaming_failed', { errorType: payload.errorType })
   },
   onStreamingCancelled(payload) {
@@ -128,7 +116,7 @@ export const browserShellChatTelemetry: ChatTelemetry = {
     })
   },
   errorRun(payload) {
-    failureMessage('Radius Browser chat run failed', payload, { component: 'chat.run' })
+    withSentryRenderer((Sentry) => captureChatFailure(Sentry, 'run', payload))
   },
   cancelRun(payload) {
     breadcrumb('chat.run', 'run-cancelled', payload)

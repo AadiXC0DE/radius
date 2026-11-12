@@ -506,6 +506,9 @@ export interface ChatTelemetry {
     sessionId: string
     errorType: string
     errorMessage: string
+    errorCode?: string
+    model?: string
+    provider?: string
     durationBeforeFailMs?: number
   }): void
   onStreamingCancelled?(payload: {
@@ -550,7 +553,14 @@ export interface ChatTelemetry {
     model?: string
     provider?: string
   }): Promise<void> | void
-  errorRun?(payload: { sessionKey: string; message: string }): Promise<void> | void
+  errorRun?(payload: {
+    sessionKey: string
+    message: string
+    errorType?: string
+    errorCode?: string
+    model?: string
+    provider?: string
+  }): Promise<void> | void
   cancelRun?(payload: { sessionKey: string }): void
 
   // ---- Checkpoint outcomes ----------------------------------------------

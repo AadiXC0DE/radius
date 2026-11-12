@@ -147,6 +147,7 @@ export function isContentSnippet(content: string, fileContent?: string): boolean
 // ============================================================================
 
 export { generateInstanceId, getSessionKey } from './ids'
+export { getAgentErrorDetails, type AgentErrorDetails } from './agent-error'
 export { notifyListeners } from './listeners'
 export { SyncBus } from './sync-bus'
 export { parseSSEStream } from './sse'
