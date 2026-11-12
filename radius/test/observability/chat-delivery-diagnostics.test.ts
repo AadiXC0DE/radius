@@ -85,3 +85,29 @@ test('a broken telemetry sink cannot interrupt delivery or settlement', async ()
     assert.equal((await pending).ok, true)
   } finally { outbox.dispose(); restore() }
 })
+
+test('workspace monitoring groups failures, counts resolutions, and excludes workspace contents', () => {
+  const captured: unknown[] = []
+  const metrics: unknown[] = []
+  const reporter = createChatDeliveryReporter({
+    captureMessage: (message, context) => captured.push({ message, ...context }),
+    metrics: { count: (_name, _value, options) => metrics.push(options) },
+  })
+  reporter('workspace.resolved', { browserTabId: 7, entryPoint: 'page-chat-split',
+    workspaceKind: 'worktree', workspaceSource: 'group', correctedTabProject: true })
+  const context = { browserTabId: 7, entryPoint: 'page-chat-split', cwdMatches: false,
+    projectPath: '/private/repo', sourceProjectPath: '/private/source', workspaceId: '/private/id',
+    url: 'https://private.test', error: new Error('/private/error'),
+  } as ChatDeliveryContext
+  reporter('workspace.binding_mismatch', context)
+  reporter('workspace.binding_mismatch', context)
+  assert.equal(captured.length, 1)
+  assert.equal(metrics.length, 3)
+  assert.deepEqual(metrics[0], { attributes: { stage: 'workspace.resolved',
+    entryPoint: 'page-chat-split', workspaceSource: 'group', workspaceKind: 'worktree' } })
+  assert.ok(!JSON.stringify(captured).includes('private'))
+  assert.match(JSON.stringify(captured), /chat-delivery.*workspace.binding_mismatch/)
+  reporter('workspace.unresolved', { workspaceSource: '/private/path', workspaceKind: '/private/path',
+    entryPoint: '/private/path' } as unknown as ChatDeliveryContext)
+  assert.ok(!JSON.stringify(captured).includes('private'))
+})

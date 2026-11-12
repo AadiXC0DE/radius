@@ -43,14 +43,14 @@ app.whenReady().then(async () => {
           requestBrowserFocus,getBrowserFocusIntent,isCurrentBrowserFocusIntent,resolveActiveGuestFocusMode,
           shouldFocusActiveGuest,splitInputFocusRequest,subscribeBrowserFocusIntent,publishBrowserFocusIntent,
           fanOutInternalPageMessage,RendererTabSplitService,TabWorkspaceModel,performOmnibarDefaultAction,
-          openPageChatSplit,RendererChatConversationService,createInitialBrowserShellChatHostState,buildNewtabTabSnapshot}=focusHelpers;
+          openPageChatSplit,buildTabGroupsFromNativeSnapshots,nativeMetadataForGroup,browserShellTabExtrasFromMetadata,RendererChatConversationService,createInitialBrowserShellChatHostState,buildNewtabTabSnapshot}=focusHelpers;
         const React={useCallback:fn=>fn},ns=window.webContents;
         const manager={list:()=>ns.getAll({adopt:true})},managerRef={current:manager};
         const initial=ns.getCurrentWindowSnapshot(),workspaceModel=new TabWorkspaceModel();
         workspaceModel.bindNativeCapabilities({readNativeSnapshot:()=>ns.getCurrentWindowSnapshot(),
           applyTransaction:transaction=>ns.applyTabTransaction(transaction),
           splitWithNewTab:(anchor,url,options)=>{const result=ns.applyTabTransaction({expectedRevision:options.expectedRevision,
-            operations:[{type:'createTab',ref:'tab',options:{url,active:true,placement:{after:anchor}}},
+            operations:[{type:'createTab',ref:'tab',options:{url,active:true,placement:{after:anchor},metadata:options.metadata}},
               {type:'splitTabs',anchorTab:anchor,targetTab:{ref:'tab'},options:{direction:options.direction}}]});
             return {tabId:result.createdTabs.tab.id,snapshot:result.snapshot,acceptedRevision:result.acceptedRevision,acceptedLayoutRevision:result.acceptedLayoutRevision}}});
         workspaceModel.restoreCommittedSnapshot(initial,{groups:[],splits:initial.layout});
@@ -79,13 +79,16 @@ app.whenReady().then(async () => {
         let pageChatId=null;
         requestBrowserFocus(initial.activeTabId,'address-bar');
         window.chatSplitProbe={async create(entry,direction){
-          if(entry==='page-context-group')ns.groupTabs([initial.activeTabId],{title:'Context group',color:'blue'});
+          if(entry!=='page-context')ns.groupTabs([initial.activeTabId],{title:'Context group',color:'blue',
+            metadata:nativeMetadataForGroup({id:'worktree',name:'Worktree',kind:'project-chat',
+              projectId:'project:%2Frepo%2Fworktree',workspaceKind:'worktree',tabIds:[initial.activeTabId],createdAt:1,collapsed:false})});
           const current=ns.getCurrentWindowSnapshot();
           workspaceModel.restoreCommittedSnapshot(current,{groups:[],splits:current.layout});
           if(entry.startsWith('page-context')){
             pageChatId='page-context-'+crypto.randomUUID();
             return openPageChatSplit({activeTabId:current.activeTabId,
               tabs:manager.list().map(h=>({tabId:h.id,url:h.url,title:'Source page'})),
+              tabGroups:buildTabGroupsFromNativeSnapshots(current.states.map(t=>({tabId:t.id,groupId:t.groupId})),current.groups),
               splitTabWithUrl:split.splitTabWithUrl},extras,()=>pageChatId,conversations);
           }
           const id=await(entry==='new-tab'?split.splitTabWithNewTab(direction):split.splitTabWithUrl(entry==='blank-picker'?'about:blank':'radius://chat/',direction));
@@ -98,6 +101,9 @@ app.whenReady().then(async () => {
         },release(){blocked=false;const r=pendingActiveGuestFocusRequestRef.current;if(r)tryFocusActiveContentView(r);return getBrowserFocusIntent()},
         read:()=>({intent:getBrowserFocusIntent(),pending:pendingActiveGuestFocusRequestRef.current!==null}),
         pageSnapshot:tabId=>buildNewtabTabSnapshot(tabId,extrasById[tabId]??null,null,x=>x),
+        workspace:tabId=>({native:browserShellTabExtrasFromMetadata(ns.getCurrentWindowSnapshot().states.find(t=>t.id===tabId)?.metadata),
+          conversation:Object.values(chatState.conversationsByScopeId).flat().find(c=>c.id===pageChatId)?.workspace,
+          extras:extrasById[tabId]}),
         chatIdentity:tabId=>({sourceConversation:chatState.activeConversationIdByBrowserTabId[initial.activeTabId]??null,
           newConversation:chatState.activeConversationIdByBrowserTabId[tabId],expected:pageChatId})};
         return true;
@@ -153,6 +159,17 @@ app.whenReady().then(async () => {
             placement.tabs.find(tab => tab.id !== tabId).groupId)
         }
       }
+      if (entry !== 'page-context') {
+        const workspace = await window.webContents.executeJavaScript(`chatSplitProbe.workspace(${tabId})`)
+        assert.equal(workspace.native.projectPath, '/repo/worktree')
+        assert.equal(workspace.native.workspaceKind, 'worktree')
+        assert.equal(workspace.native.persistenceRootPath, '/repo/worktree')
+        if (entry === 'page-context-group') {
+          assert.equal(workspace.conversation.kind, 'project')
+          assert.equal(workspace.conversation.cwdPath, '/repo/worktree')
+          assert.equal(workspace.extras.workspaceKind, 'worktree')
+        }
+      }
       if (!lateEditor) await chat.webContents.executeJavaScript('chatProbe.mount();true')
       window.setBrowserTabViewports(tabs.map((tab, index) => ({ webContentsHandleId: tab.webContentsHandleId, visible: true,
         bounds: { x: direction === 'right' ? index * 450 : 0, y: direction === 'down' ? index * 350 : 0,
@@ -171,7 +188,7 @@ app.whenReady().then(async () => {
         assert.deepEqual(removed.mentions, [])
         assert.deepEqual(removed.attachments, [])
       }
-      report.cases.push({ direction, entry, lateEditor, text: 'k', focusOwner: intent.target, pageContextVerified: pageContextCase })
+      report.cases.push({ direction, entry, lateEditor, text: 'k', focusOwner: intent.target, pageContextVerified: pageContextCase, workspaceVerified: entry !== 'page-context' })
     } finally { window.destroy() }
   }
   report.passed = true

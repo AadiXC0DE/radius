@@ -40,11 +40,14 @@ function fixture() {
   const calls: unknown[][] = []
   let nextId = 20
   const target = { activeTabId: 7 as number | null,
+    tabGroups: [] as Parameters<typeof openPageChatSplit>[0]['tabGroups'],
     tabs: [{ tabId: 7, url: 'https://example.test/article', title: 'An article', favicons: ['https://example.test/icon.png'] }],
-    splitTabWithUrl: async (...args: unknown[]) => { calls.push(args); return ++nextId },
+    splitTabWithUrl: async (...args: Parameters<Parameters<typeof openPageChatSplit>[0]['splitTabWithUrl']>) => {
+      calls.push(args); const id = ++nextId; args[2]?.onTabCreated?.(id); return id
+    },
   }
   let sequence = 0
-  const open = () => openPageChatSplit(target, extras, () => `new-chat-${++sequence}`, conversations)
+  const open = () => openPageChatSplit(target, extras, () => `new-chat-${++sequence}`, conversations, id => state.projectsById[id])
   return { target, extras, conversations, original, byId, calls, open, state: () => state }
 }
 
@@ -58,7 +61,9 @@ test('page chat creates one native right split and binds a fresh conversation on
   for (const [index, [url, direction, options]] of h.calls.entries()) {
     assert.equal(parseChatPageUrl(String(url)), `new-chat-${index + 1}`)
     assert.equal(direction, 'right')
-    assert.deepEqual(options, { anchorTabId: 7 })
+    assert.equal((options as { anchorTabId: number }).anchorTabId, 7)
+    assert.equal(typeof (options as { onTabCreated: unknown }).onTabCreated, 'function')
+    assert.equal((options as { tabExtras: BrowserShellTabExtras }).tabExtras.projectPath, '/repo/worktree')
   }
   assert.deepEqual(h.byId[7], sourceExtras)
   assert.equal(h.state().activeConversationIdByBrowserTabId[7], 'original')
@@ -77,9 +82,10 @@ test('source context is captured before split activation and internal pages rema
   for (const url of ['radius://chat/?id=original', 'radius://terminal/', 'about:blank', 'file:///tmp/example.html']) {
     const h = fixture()
     h.target.tabs[0]!.url = url
-    h.target.splitTabWithUrl = async () => {
+    h.target.splitTabWithUrl = async (_url, _direction, options) => {
       h.target.activeTabId = 99
       h.target.tabs[0]!.url = 'https://navigated.test/'
+      options?.onTabCreated?.(21)
       return 21
     }
     await h.open()
@@ -179,7 +185,7 @@ test('the native split URL contains context before creation ACK or the first met
   let release: (id: number) => void = () => {}
   h.target.splitTabWithUrl = (...args) => {
     h.calls.push(args)
-    return new Promise<number>(resolve => { release = resolve })
+    return new Promise<number>(resolve => { release = id => { args[2]?.onTabCreated?.(id); resolve(id) } })
   }
   const opening = h.open()
   const url = String(h.calls[0]?.[0])

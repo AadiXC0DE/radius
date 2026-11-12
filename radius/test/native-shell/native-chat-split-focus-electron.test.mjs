@@ -53,6 +53,8 @@ test('creating a chat split hands real native keyboard input to its Tiptap compo
       export * from './src/renderer/features/tabs/runtime/renderer-tab-split-service';
       export * from './src/renderer/features/tabs/workspace/tab-workspace-model';
       export * from './src/renderer/features/chat/open-page-chat-split';
+      export * from './src/renderer/features/tabs/groups/tab-groups';
+      export * from './src/renderer/features/tabs/state/tab-extras-store';
       export * from './src/renderer/features/chat/host/renderer-chat-conversation-service';
       export * from './src/renderer/features/chat/host/browser-shell-chat-host-state';
       export * from './src/renderer/features/tabs/runtime/renderer-newtab-snapshot-service';
@@ -70,7 +72,11 @@ test('creating a chat split hands real native keyboard input to its Tiptap compo
     '-framework', 'AppKit', '-DNAPI_VERSION=8', '-I', headers,
     join(import.meta.dirname, 'fixtures/native-keyboard-window-probe.mm'), '-o', join(runDir, 'window-probe.node')], { encoding: 'utf8' })
   assert.equal(compiled.status, 0, compiled.stderr)
-  const env = { ...process.env, RADIUS_CHAT_SPLIT_FOCUS_RUN_DIR: runDir }
+  const env = { ...process.env, RADIUS_CHAT_SPLIT_FOCUS_RUN_DIR: runDir,
+    ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([
+      { scheme: 'radius', privileges: { standard: true, secure: true } },
+    ]),
+  }
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(resolve(env.RADIUS_ELECTRON_EXEC_PATH), [join(import.meta.dirname,
     'fixtures/native-chat-split-focus-electron.cjs'), '--use-mock-keychain'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -89,5 +95,6 @@ test('creating a chat split hands real native keyboard input to its Tiptap compo
   assert.equal(report.cases.length, 16)
   assert(report.cases.every(entry => entry.text === 'k' && entry.focusOwner === 'chat-composer'))
   assert.equal(report.cases.filter(entry => entry.pageContextVerified).length, 4)
+  assert.equal(report.cases.filter(entry => entry.workspaceVerified).length, 14)
   log(`Chat split focus evidence: ${runDir}`)
 })

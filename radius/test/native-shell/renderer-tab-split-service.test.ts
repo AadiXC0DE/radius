@@ -17,10 +17,47 @@ import { openTerminalSplitDown } from '../../src/renderer/features/terminal/open
 import { parseTerminalPopoutPageUrl } from '../../src/shared/internal-pages/urls.ts'
 import { splitInputFocusRequest } from '../../src/renderer/features/tabs/lib/terminal-activation-focus.ts'
 import { browserShellTabExtrasFromMetadata } from '../../src/renderer/features/tabs/state/tab-extras-store.ts'
+import { nativeMetadataForGroup } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
 
 function handle(id: number): WebContentsHandle {
   return { id, isDestroyed: false } as unknown as WebContentsHandle
 }
+
+test('fresh split panes seed the live native worktree group even when renderer membership and tab extras are stale', async () => {
+  for (const entry of ['new-tab', 'url'] as const) {
+    const before = workspaceSnapshot()
+    const after = workspaceSnapshot({ orderedTabIds: [1, 2, 9], activeTabId: 9 })
+    const group = { id: 'worktree-group', kind: 'project-chat' as const, projectId: 'project:%2Frepo%2Fworktree',
+      workspaceKind: 'worktree' as const, name: 'Worktree', tabIds: [2], createdAt: 1, collapsed: false }
+    const native = nativeSnapshot(before, {
+      states: [{ id: 1, groupId: 5 }, { id: 2, groupId: -1 }] as BrowserShellElectronWebContentsCurrentWindowSnapshot['states'],
+      groups: [{ id: 5, groupId: 5, windowId: 1, collapsed: false, color: 'blue', shared: false,
+        metadata: nativeMetadataForGroup(group), title: 'Worktree' }],
+    })
+    const service = new RendererTabSplitService(() => ({ projectPath: '/wrong/project',
+      workspaceId: 'wrong', activeConversationId: 'existing', persistenceRootPath: '/wrong/scratch' }), () => undefined)
+    let seeded = false
+    service.bind({}, binding(before, {
+      tabManager: { list: () => [handle(1), handle(2), handle(9)] },
+      readNativeSnapshot: () => native,
+      workspaceModel: { ...binding(before).workspaceModel,
+        splitWithNewTab: (_anchor, _url, options) => {
+          const extras = browserShellTabExtrasFromMetadata(options?.metadata)
+          assert.equal(extras?.projectPath, '/repo/worktree')
+          assert.equal(extras?.persistenceRootPath, '/repo/worktree')
+          assert.equal(extras?.workspaceKind, 'worktree')
+          assert.equal(extras?.workspaceId, undefined)
+          assert.equal(extras?.activeConversationId, undefined)
+          seeded = true
+          return splitCreateOutcome(after, 9)
+        } },
+      onCommitted: () => assert.equal(seeded, true),
+    }))
+    const id = entry === 'new-tab' ? await service.splitTabWithNewTab('right')
+      : await service.splitTabWithUrl('about:blank', 'down')
+    assert.equal(id, 9)
+  }
+})
 
 function workspaceSnapshot(overrides: Partial<WorkspaceSnapshot> = {}): WorkspaceSnapshot {
   return {
