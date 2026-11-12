@@ -88,6 +88,55 @@ test('agent-initiated child runs augment rather than replace the parent historic
   assert.equal(merged[1], child)
 })
 
+test('restores empty and truncated final text only for the same durable turn, without duplicating work', () => {
+  const historical = buildHistoricalMessageAgentRuns([
+    { ...message('user', 'user', 'Question'), metadata: { turnId: 'turn' } },
+    message('answer', 'assistant', 'The complete final answer.'),
+  ], false)
+  assert.equal(historical[0].turnId, 'turn')
+  for (const text of ['', 'The complete\n… chat snapshot budget reached …']) {
+    const rich = { ...liveRun(0, text), turnId: 'turn' }
+    const assistant = rich.items[0]
+    assert.equal(assistant.kind, 'assistant')
+    if (assistant.kind !== 'assistant') continue
+    assistant.phase = 'final_answer'
+    if (text) assistant.textTruncated = true
+    const tool = { kind: 'tool' as const, key: 'tool', callId: 'tool', runId: rich.runId, label: 'Read', status: 'completed' as const }
+    rich.items.unshift(tool)
+    const restored = mergeHistoricalAndLiveAgentRuns(historical, [rich])
+    assert.equal(restored.length, 1)
+    assert.equal(restored[0].items.length, 2)
+    assert.equal(restored[0].items[0], tool)
+    const final = restored[0].items[1]
+    assert.equal(final.kind === 'assistant' && final.text, 'The complete final answer.')
+    assert.equal(assistant.text, text, 'the cached run remains unchanged')
+    assert.deepEqual(mergeHistoricalAndLiveAgentRuns(historical, restored), restored)
+  }
+})
+
+test('fallback recovery rejects retries, ambiguous identity, streaming and non-final text', () => {
+  const historical = buildHistoricalMessageAgentRuns([
+    { ...message('user', 'user', 'Question'), metadata: { turnId: 'old-turn' } },
+    message('answer', 'assistant', 'Old answer.'),
+  ], false)
+  for (const rich of [
+    { ...liveRun(0, ''), turnId: 'new-turn' },
+    liveRun(0, ''),
+    { ...liveRun(0, ''), turnId: 'old-turn', items: [{ ...liveRun(0, '').items[0], isFinal: false }] },
+    { ...liveRun(0, ''), turnId: 'old-turn', items: [{ ...liveRun(0, '').items[0], phase: 'commentary' as const }] },
+    { ...liveRun(0, ''), turnId: 'old-turn', items: [{ ...liveRun(0, '').items[0], phase: 'partial_answer' as const }] },
+    { ...liveRun(0, 'New complete answer.'), turnId: 'old-turn' },
+  ]) {
+    assert.equal(mergeHistoricalAndLiveAgentRuns(historical, [rich])[0], rich)
+  }
+  const withRunId = [{ ...historical[0], runId: 'old-run' }]
+  const rich = { ...liveRun(0, ''), turnId: 'old-turn' }
+  assert.equal(mergeHistoricalAndLiveAgentRuns(withRunId, [rich])[0], rich, 'known run identity must match too')
+  const sameRun = { ...rich, runId: 'old-run' }
+  const restored = mergeHistoricalAndLiveAgentRuns(withRunId, [sameRun])[0].items[0]
+  assert.equal(restored.kind === 'assistant' && restored.text, 'Old answer.')
+})
+
 test('uses only the latest durable assistant reply as the lightweight turn fallback', () => {
   const historical = buildHistoricalMessageAgentRuns([
     message('user-0', 'user', 'question'),
