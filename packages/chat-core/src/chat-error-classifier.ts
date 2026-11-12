@@ -1,3 +1,5 @@
+import { isImageCountLimitError } from './agent-error'
+
 // Inlined from inspector/app/lib/utils/error-detection so chat-core doesn't
 // have to depend on app-only utilities.
 const CREDITS_EXHAUSTED_KEYWORDS = [
@@ -26,6 +28,7 @@ export type ChatErrorCategory =
   | 'inspector_outage'
   | 'credits_exhausted'
   | 'claude_code_beta_headers'
+  | 'image_limit'
 
 export interface ClassifiedChatError {
   category: ChatErrorCategory
@@ -149,6 +152,10 @@ function hasProviderPrefix(message: string): boolean {
 export function classifyChatError(error: Error): ClassifiedChatError {
   const message = error.message || ''
   const provider = extractProvider(message)
+
+  if (isImageCountLimitError(error)) {
+    return { ...CLIENT_ERROR, category: 'image_limit', provider }
+  }
 
   if (isCreditsExhaustedError(message)) {
     return {

@@ -4,6 +4,13 @@ export interface AgentErrorDetails {
   code?: string
 }
 
+/** The provider's image-count rejection needs context recovery, not backoff. */
+export function isImageCountLimitError(error: unknown): boolean {
+  return /\bExceeded maximum number of images \(\d+\) allowed in the request\b/iu.test(
+    getAgentErrorDetails(error).message ?? '',
+  )
+}
+
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }

@@ -1,3 +1,7 @@
+/** The provider's image-count rejection needs context recovery, not backoff. */
+export function isImageCountLimitError(error) {
+    return /\bExceeded maximum number of images \(\d+\) allowed in the request\b/iu.test(getAgentErrorDetails(error).message ?? '');
+}
 function nonEmptyString(value) {
     return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }

@@ -10,7 +10,7 @@ type PendingCommandResult = {
 }
 
 type CommandResultContext = {
-  operation: 'question-answer' | 'resubmit'
+  operation: 'question-answer' | 'resubmit' | 'context-recovery'
   conversationId?: string
   turnId?: string
 }
@@ -38,7 +38,9 @@ export class ChatCommandResultWaiter {
           ok: false,
           error: context.operation === 'question-answer'
             ? 'Timed out waiting for chat to acknowledge your answer.'
-            : 'Timed out waiting for the host to accept the edited message.',
+            : context.operation === 'context-recovery'
+              ? 'Timed out waiting for the host to accept conversation recovery.'
+              : 'Timed out waiting for the host to accept the edited message.',
         })
       }, this.timeoutMs)
       this.pending.set(clientMessageId, { resolve, timeoutId, context })
@@ -74,7 +76,9 @@ export class ChatCommandResultWaiter {
         ok: false,
         error: pending.context.operation === 'question-answer'
           ? 'Chat surface closed before your answer was acknowledged.'
-          : 'Chat surface closed before the edited message was accepted.',
+          : pending.context.operation === 'context-recovery'
+            ? 'Chat surface closed before conversation recovery was accepted.'
+            : 'Chat surface closed before the edited message was accepted.',
       })
     }
     this.pending.clear()
