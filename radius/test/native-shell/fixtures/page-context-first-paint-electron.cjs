@@ -6,7 +6,7 @@ const { readFileSync, writeFileSync } = require('node:fs')
 const { join, basename } = require('node:path')
 const { URL, URLSearchParams } = require('node:url')
 const runDir = process.env.RADIUS_PAGE_CONTEXT_PAINT_RUN
-const { withWorkspaceTabPresentation } = require(join(runDir, 'workspace-presentation.cjs'))
+const { withWorkspaceTabPresentation, withChatCreationSeed, chatCreationScopeKey } = require(join(runDir, 'workspace-presentation.cjs'))
 const buildDir = process.env.RADIUS_CHAT_BUILD
 app.setPath('userData', join(runDir, 'profile'))
 app.on('window-all-closed', () => {})
@@ -46,6 +46,8 @@ const rect = `(() => {
   const r = element => {const x=element?.getBoundingClientRect();return x?{x:x.x,y:x.y,width:x.width,height:x.height}:null};
   return {card:r(card),input:r(input),title:card?.querySelector('[data-attachment-card-title]')?.textContent,
     projectLabel:surface?.querySelector('.newtab-project-control')?.textContent,
+    branch:surface?.querySelector('.newtab-branch-control')?.textContent,
+    banner:surface?.querySelector('.newtab-default-browser-prompt')?.textContent,
     start:surface?.classList.contains('internal-chat-surface--start'),url:location.href,
     editor:Boolean(document.querySelector('#app .ProseMirror'))};
 })()`
@@ -78,13 +80,16 @@ app.whenReady().then(async () => {
         id: 'tab:7', tabId: 'tab:7', url: 'https://example.test/article', label: 'Article <with & context>' } }
       const fragment = new URLSearchParams({ radiusPageContext: JSON.stringify(seed) })
       const workspace = { projectPath: '/repo/worktree', projectLabel: 'Worktree <with & context>' }
-      void window.loadURL(withWorkspaceTabPresentation(`radius://chat/?id=${seed.chatId}#${fragment}`, workspace)).catch(error => report.errors.push(String(error)))
+      const creation = {version:1,generation:`birth-${dismissBeforeHydration}`,project:{label:workspace.projectLabel,scopeKey:chatCreationScopeKey(workspace.projectPath),status:'ready'},branch:'feature/seed',defaultBrowserPrompt:'visible'}
+      void window.loadURL(withChatCreationSeed(withWorkspaceTabPresentation(`radius://chat/?id=${seed.chatId}#${fragment}`, workspace),creation)).catch(error => report.errors.push(String(error)))
       await waitFor(() => window.webContents.executeJavaScript('Boolean(document.querySelector("#radius-chat-boot-shell [data-attachment-card]"))').catch(() => false), 'boot context')
       assert.equal(appRequested, true)
       const initial = await window.webContents.executeJavaScript(rect)
       assert.equal(initial.title, seed.page.label)
       assert.ok(initial.projectLabel?.includes(workspace.projectLabel), 'boot project label must be seeded while React and host snapshots are blocked')
       assert.equal(initial.start, true)
+      assert.ok(initial.branch?.includes('feature/seed'))
+      assert.ok(initial.banner?.includes('Radius works best'))
       assert.ok(initial.card.width > 0 && initial.card.height > 0)
       assert.equal(initial.editor, false, 'card must exist while the entire React chunk is blocked')
       assert.equal(initial.url.includes('radiusPageContext'), false)
@@ -99,6 +104,8 @@ app.whenReady().then(async () => {
       }
       const hydrated = await window.webContents.executeJavaScript(rect)
       assert.ok(hydrated.projectLabel?.includes(workspace.projectLabel), 'hydration must retain the workspace seed before the first host snapshot')
+      assert.equal(hydrated.branch, initial.branch)
+      assert.equal(hydrated.banner, initial.banner)
       assert.equal(hydrated.start, true, 'fresh chat must not move from bottom to center after a host snapshot')
       if (dismissBeforeHydration) {
         assert.equal(hydrated.card, null, 'boot removal must survive the React handoff')

@@ -11,6 +11,8 @@ import * as profileChannels from '../../src/shared/profiles/channels'
 import * as chatText from '../../src/shared/appearance/chat-text'
 import * as chatBubble from '../../src/shared/appearance/chat-bubble'
 import * as sanitize from '../../src/shared/native-shell/sanitize'
+import * as latestPresentation from '../../src/shared/native-shell/latest-presentation'
+import * as chatCreationSeed from '../../src/shared/chat/chat-creation-seed'
 import * as geometry from '../../src/shared/native-shell/viewport-geometry-controller'
 import * as viewportGeometry from '../../src/main/features/native-shell/native-browser-shell-viewport-geometry'
 import * as viewportFocus from '../../src/main/features/native-shell/native-browser-shell-viewport-focus'
@@ -90,6 +92,10 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   // Run the production IPC handlers and all three production controllers.
   // Only Electron, the native presenter, and timer scheduling are replaced.
   const dependencies: Record<string, unknown> = {
+    './chat-creation-presentation': { prepareChatCreationDocument: () => null },
+    '@shared/chat/chat-creation-seed': chatCreationSeed,
+    '@shared/native-shell/latest-presentation': latestPresentation,
+    '@main/lib/observability/sentry-runtime': { withSentryMain: () => {} },
     './space-look-projection': spaceLookProjection,
     '@main/lib/observability/startup-readiness': { recordStartupReadiness: (phase: string) => diagnostics.push(phase) },
     '../profiles/window-manager/profile-space-presentation': {

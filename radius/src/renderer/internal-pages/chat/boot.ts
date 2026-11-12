@@ -1,3 +1,4 @@
+import { chatCreationSeed } from './creation-bootstrap'
 /**
  * Chat surface boot entry — the only JavaScript on the critical
  * first-paint path of the Radius newtab (the radius-core chat surface).
@@ -155,6 +156,7 @@ if (isChatRenderBenchmarkUrl() || isSubagentPage) {
   // as a pristine start surface. Only existing conversations wait at the
   // bottom for their transcript; boot and React must make the same decision.
   mountChatBootShell({
+    creationSeed: chatCreationSeed,
     projectAttachment: parseProjectAttachmentFromQuery(initialProjectAttachmentSource(null, window.location.search)),
     initialComposerFocus,
     startSurface: chatPageContextBootstrap.read().fresh || parseChatPageUrl(window.location.href) === null,

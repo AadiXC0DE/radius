@@ -1,3 +1,4 @@
+import { creationBranchLabel, type ChatCreationSeed } from '@shared/chat/chat-creation-seed'
 /**
  * Plain-DOM first-paint shell for the chat surface (the Radius newtab).
  *
@@ -13,9 +14,8 @@
  *     send button)
  *   - the "Work in a project" control row   (main.tsx `startComposerProjectControls`)
  *
- * The default-browser prompt is deliberately NOT rendered: the app only shows
- * it after the async `newtab:default-browser-status` message confirms it
- * should, so the settled first frame never contains it.
+ * Destination-specific branch and default-browser presentation come from the
+ * same birth seed as React; later host snapshots only refresh that state.
  *
  * The composer's editor slot is a real `<textarea>` that owns focus and
  * buffers keystrokes into `./prelaunch-composer` until the TipTap editor
@@ -233,7 +233,7 @@ function pageContextCardMarkup(page: ChatPageContextSeed['page'] | null | undefi
     + `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3"><path d="m18 6-12 12M6 6l12 12"/></svg></button></div></div>`
 }
 
-function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pageContext?: ChatPageContextSeed['page'] | null, startSurface = false, projectAttachment?: NewtabTabSnapshot['projectAttachment']): string {
+function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pageContext?: ChatPageContextSeed['page'] | null, startSurface = false, projectAttachment?: NewtabTabSnapshot['projectAttachment'], creationSeed?: ChatCreationSeed | null): string {
   const modelLabel = presentationSeed?.runtime.modelLabel ?? MODEL_SELECTOR_LABEL
   const intelligenceLabel = presentationSeed?.runtime.intelligenceLabel ?? EFFORT_LEVEL_LABEL
   const showIntelligence = presentationSeed?.runtime.showIntelligence !== false
@@ -242,7 +242,8 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pa
   const permissionMode = presentationSeed?.runtime.selection.permissionMode ?? 'default'
   return (
     `<div class="pointer-events-auto relative mx-auto w-full max-w-3xl">`
-    + (startSurface ? startProjectControlsMarkup(projectAttachment) : '')
+    + (startSurface && creationSeed?.defaultBrowserPrompt === 'visible' ? defaultBrowserPromptMarkup() : '')
+    + (startSurface ? startProjectControlsMarkup(projectAttachment, creationSeed) : '')
     + `<div data-chat-input-drop-zone="" class="pointer-events-none rounded-2xl transition-colors">`
     + `<div class="pointer-events-none relative overflow-visible px-2 pb-0.5 transition-all duration-120 ease-in-out">`
     + `<div data-chat-input-drop-zone="" class="rounded-2xl transition-colors">`
@@ -278,7 +279,7 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pa
   )
 }
 
-function startProjectControlsMarkup(projectAttachment?: NewtabTabSnapshot['projectAttachment']): string {
+function startProjectControlsMarkup(projectAttachment?: NewtabTabSnapshot['projectAttachment'], creationSeed?: ChatCreationSeed | null): string {
   const label = escapeHtml(projectAttachment?.projectLabel?.trim() || 'Work in a project')
   return (
     `<div class="newtab-controls chat-input-project-strip"><div class="newtab-menu-anchor">`
@@ -286,8 +287,14 @@ function startProjectControlsMarkup(projectAttachment?: NewtabTabSnapshot['proje
     + FOLDER_PLUS_ICON
     + `<span class="newtab-control-label">${label}</span>`
     + CHEVRON_DOWN_ICON
-    + `</button></div></div>`
+     + `</button></div>`
+    + (creationSeed?.project ? `<div class="newtab-menu-anchor"><button type="button" class="newtab-bottom-control newtab-branch-control" aria-haspopup="menu" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg><span>${escapeHtml(creationBranchLabel(creationSeed) ?? 'Loading')}</span>${CHEVRON_DOWN_ICON}</button></div>` : '')
+    + `</div>`
   )
+}
+
+function defaultBrowserPromptMarkup(): string {
+  return `<section class="newtab-default-browser-prompt" aria-label="Default browser suggestion"><div class="newtab-default-browser-copy"><span>Radius works best as your default browser</span></div><div class="newtab-default-browser-actions"><button type="button" class="newtab-default-browser-secondary">Try for 7 days</button><button type="button" class="newtab-default-browser-primary">Set default</button><button type="button" class="newtab-default-browser-dismiss" aria-label="Dismiss default browser suggestion"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m18 6-12 12M6 6l12 12"/></svg></button></div></section>`
 }
 
 function startScreenMarkup(projectAttachment?: NewtabTabSnapshot['projectAttachment']): string {
@@ -298,10 +305,6 @@ function startScreenMarkup(projectAttachment?: NewtabTabSnapshot['projectAttachm
   // `--settled` renders the logo in its resting state (no float-in): the boot
   // shell is a still of the settled first frame, and the app suppresses the
   // enter animation on the boot-shell hydration path the same way.
-  //
-  // No default-browser banner here: its visibility is only known from an
-  // async host status message (`newtab:default-browser-status`), so the app
-  // omits it until that status arrives and the boot shell omits it to match.
   return (
     `<div class="internal-chat-start-screen internal-chat-start-screen--settled">`
     + `<div class="internal-chat-start-greeting">${RADIUS_LOGO_MARK_SVG}<h1>${greeting}</h1></div>`
@@ -314,6 +317,7 @@ function bootShellMarkup(
   presentationSeed?: NewtabPresentationSeed | null,
   pageContext?: ChatPageContextSeed['page'] | null,
   projectAttachment?: NewtabTabSnapshot['projectAttachment'],
+  creationSeed?: ChatCreationSeed | null,
 ): string {
   const surfaceClass = startSurface
     ? 'internal-chat-surface internal-chat-surface--start'
@@ -332,7 +336,7 @@ function bootShellMarkup(
     + `<div class="absolute inset-y-0 left-0 min-w-0 overflow-hidden" style="right:0px">`
     + `<div class="absolute inset-0 overflow-hidden">${startSurface ? startScreenMarkup(projectAttachment) : internalPageLoadingMarkup('chat')}</div>`
     + `<div data-chat-input-frame="" class="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 pt-4" style="bottom:0px">`
-    + composerCardMarkup(presentationSeed, pageContext, startSurface, projectAttachment)
+    + composerCardMarkup(presentationSeed, pageContext, startSurface, projectAttachment, creationSeed)
     + `</div>`
     + `</div>`
     + `</div>`
@@ -471,6 +475,7 @@ export function mountChatBootShell(options: {
   pageContext?: ChatPageContextSeed['page'] | null
   onRemovePageContext?: (id: string) => void
   projectAttachment?: NewtabTabSnapshot['projectAttachment']
+  creationSeed?: ChatCreationSeed | null
 }): void {
   if (document.getElementById(BOOT_SHELL_ELEMENT_ID)) return
 
@@ -483,7 +488,7 @@ export function mountChatBootShell(options: {
   for (const [name, value] of accentStyleVars(accent)) {
     container.style.setProperty(name, value)
   }
-  container.innerHTML = bootShellMarkup(options.startSurface, options.presentationSeed, options.pageContext, options.projectAttachment)
+  container.innerHTML = bootShellMarkup(options.startSurface, options.presentationSeed, options.pageContext, options.projectAttachment, options.creationSeed)
 
   container.querySelector('[data-radius-boot-context-favicon]')?.addEventListener('error', (event) => {
     (event.currentTarget as HTMLImageElement).hidden = true
@@ -507,6 +512,15 @@ export function mountChatBootShell(options: {
     // Measure after the markup is live so the logo/composer sit exactly where
     // the app's measured layout (useInputFrameHeightVar) will put them.
     syncBootShellInputFrameGeometry(container)
+    const creationGeneration = options.creationSeed?.generation
+    if (creationGeneration) {
+      // The native handoff keeps its cover until this document has installed
+      // the birth state and crossed a render opportunity. The fork then owns
+      // actual surface/window presentation; this marker alone never reveals it.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        document.documentElement.dataset.radiusChatCreationReady = creationGeneration
+      }))
+    }
     window.addEventListener('resize', handleResize)
   }
 

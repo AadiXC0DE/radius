@@ -19,7 +19,7 @@ test('production chat paints context before its app chunk and keeps it through h
   const radius = resolve(import.meta.dirname, '../..')
   await build({ absWorkingDir: radius, bundle: true, platform: 'browser', format: 'cjs',
     tsconfig: 'tsconfig.web.json', outfile: join(runDir, 'workspace-presentation.cjs'),
-    stdin: { resolveDir: radius, contents: `export { withWorkspaceTabPresentation } from './src/renderer/features/tabs/lib/workspace-tab-descriptor';` } })
+    stdin: { resolveDir: radius, contents: `export { withWorkspaceTabPresentation } from './src/renderer/features/tabs/lib/workspace-tab-descriptor'; export { withChatCreationSeed, chatCreationScopeKey } from './src/shared/chat/chat-creation-seed';` } })
   const env = { ...process.env, RADIUS_PAGE_CONTEXT_PAINT_RUN: runDir,
     RADIUS_CHAT_BUILD: resolve(process.env.RADIUS_CHAT_BUILD),
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([{ scheme: 'radius', privileges: {

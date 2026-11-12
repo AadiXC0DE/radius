@@ -1,3 +1,6 @@
+import { recordChatCreationSeedCheck } from './creation-monitoring'
+import { chatCreationSeed } from './creation-bootstrap'
+import { creationBranchLabel, chatCreationScopeKey } from '@shared/chat/chat-creation-seed'
 import type { ReadSubagents } from '@inspector/chat-core'
 import { useComposerKeybindings } from '@renderer/features/chat/runtime/use-composer-keybindings'
 import { useChatModelFavorites } from '@renderer/features/chat/runtime/use-chat-model-favorites'
@@ -835,7 +838,7 @@ function ChatInternalPage({
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
-    React.useState<DefaultBrowserPromptState>('unknown')
+    React.useState<DefaultBrowserPromptState>(chatCreationSeed?.defaultBrowserPrompt ?? 'unknown')
   const [worktreePendingArchive, setWorktreePendingArchive] =
     React.useState<NewtabRecentProject | null>(null)
   const [worktreePendingDelete, setWorktreePendingDelete] =
@@ -1091,6 +1094,9 @@ function ChatInternalPage({
     },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
       logDefaultBrowserPromptDebug('[internal-chat:default-browser] status', { isDefault, canPrompt })
+      if (chatCreationSeed) recordChatCreationSeedCheck('default-browser',
+        chatCreationSeed.defaultBrowserPrompt === 'unknown' ? null
+          : (chatCreationSeed.defaultBrowserPrompt === 'visible') === (!isDefault && canPrompt))
       setDefaultBrowserPromptState((current) => {
         if (isDefault || !canPrompt) return 'dismissed'
         if (current === 'pending') return 'visible'
@@ -2145,7 +2151,21 @@ function ChatInternalPage({
         ? 'Branch unavailable'
         : branchError
           ? 'Branch unavailable'
-          : composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
+          : composerBranchName ?? (!hasResolvedBranchStatus && surfaceGit?.status !== 'ready' && chatCreationSeed?.project && (projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
+            || (composerProjectPath && chatCreationScopeKey(composerProjectPath) === chatCreationSeed.project.scopeKey))
+            ? creationBranchLabel(chatCreationSeed) : null) ?? BRANCH_TRIGGER_LABEL_FALLBACK
+  React.useEffect(() => {
+    if (!chatCreationSeed || newtabTabSnapshot.browserTabId === null
+      || projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH) return
+    recordChatCreationSeedCheck('scope', chatCreationSeed.project
+      ? Boolean(composerProjectPath && chatCreationScopeKey(composerProjectPath) === chatCreationSeed.project.scopeKey)
+      : !hasAttachedProject)
+    if (hasResolvedBranchStatus || surfaceGit?.status === 'ready') {
+      recordChatCreationSeedCheck('branch', chatCreationSeed.branch === null ? null
+        : chatCreationSeed.branch === composerBranchName)
+    }
+  }, [newtabTabSnapshot.browserTabId, projectAttachment.projectPath, composerProjectPath,
+    hasAttachedProject, hasResolvedBranchStatus, surfaceGit?.status, composerBranchName])
   const isBranchControlLoading = isWorktreeCreating
   const isBranchControlDisabled = isWorktreeUnavailable || isSwitchingBranch
   const showBranchControl = hasAttachedProject

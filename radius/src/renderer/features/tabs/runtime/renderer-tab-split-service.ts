@@ -1,3 +1,4 @@
+import { seedChatCreation } from './chat-creation-seed'
 import {
   buildRadiusCoreTerminalPopoutPageUrl,
   parseTerminalPopoutPageUrl,
@@ -376,7 +377,7 @@ export class RendererTabSplitService {
     const rawUrl = binding.resolveBlankTabUrl('new-tab')
     if (!rawUrl) return null
     const metadata = this.newTabMetadata(binding, before, anchorTabId)
-    const url = withWorkspaceTabPresentation(rawUrl, browserShellTabExtrasFromMetadata(metadata))
+    const url = seedChatCreation(withWorkspaceTabPresentation(rawUrl, browserShellTabExtrasFromMetadata(metadata)), browserShellTabExtrasFromMetadata(metadata))
     binding.workspaceModel.clearAutoLastTabReplacement()
     const anchor = anchorTabId === null
       ? null
@@ -429,7 +430,7 @@ export class RendererTabSplitService {
     const metadata = options.tabExtras
       ? browserShellMetadataWithTabExtras(undefined, options.tabExtras, false)
       : this.newTabMetadata(binding, before, anchorTabId)
-    const url = withWorkspaceTabPresentation(splitTabUrl(rawValue), browserShellTabExtrasFromMetadata(metadata))
+    const url = seedChatCreation(withWorkspaceTabPresentation(splitTabUrl(rawValue), browserShellTabExtrasFromMetadata(metadata)), browserShellTabExtrasFromMetadata(metadata))
     const anchor = anchorTabId === null
       ? null
       : binding.tabManager.list().find((handle) => handle.id === anchorTabId) ?? null

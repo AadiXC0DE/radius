@@ -1,3 +1,4 @@
+import { readChatCreationSeed, stripChatCreationSeed } from '../../src/shared/chat/chat-creation-seed.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -505,7 +506,8 @@ test('new-tab split falls back to one revision-fenced active create when no anch
       ...binding(before).workspaceModel,
       clearAutoLastTabReplacement: () => calls.push(['clear-auto-replacement']),
       createActiveTab: async (url, options) => {
-        calls.push(['create-active', url, options])
+        assert.ok(readChatCreationSeed(url!))
+        calls.push(['create-active', stripChatCreationSeed(url!), options])
         return createOutcome(after, 9)
       },
     },
@@ -523,7 +525,7 @@ test('new-tab split falls back to one revision-fenced active create when no anch
   ])
   assert.equal(commits[0]?.kind, 'split-tab-with-new-tab')
   assert.equal(commits[0]?.tabId, 9)
-  assert.equal(commits[0]?.targetUrl, 'radius://newtab/')
+  assert.equal(stripChatCreationSeed(commits[0]!.targetUrl!), 'radius://newtab/')
 })
 
 test('new chat splits preserve a cold destination and hand focus to the committed pane on both axes', async () => {
@@ -546,7 +548,9 @@ test('new chat splits preserve a cold destination and hand focus to the committe
           },
         },
         onCommitted: commit => {
-          requests.push(splitInputFocusRequest(commit, handles[1], after.activeTabId))
+          const request = splitInputFocusRequest(commit, handles[1], after.activeTabId)!
+          assert.ok(readChatCreationSeed(request.targetUrl!))
+          requests.push({ ...request, targetUrl: stripChatCreationSeed(request.targetUrl!) })
         },
       }))
       assert.equal(await (entry === 'new-tab'
