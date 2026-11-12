@@ -57,6 +57,52 @@ test('confirmed creation persists one Space and retries selection without duplic
   assert.equal(writes, 1)
 })
 
+for (const stage of ['prepare', 'select', 'claimed'] as const) test(`cancelling creation during ${stage} retires only the unfinished draft`, async () => {
+  const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
+  const start = source.indexOf('async function createBrowserSpace(')
+  const end = source.indexOf('\nfunction beginBrowserSpaceCreation', start)
+  const code = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const registry = new SpaceRegistry({ profiles: () => [{ id: 'work', name: 'Work', avatar: '', partition: 'persist:work', createdAtMs: 1 }],
+    load: () => null, save() {} })
+  registry.list()
+  const drafts = new Map()
+  const aborted = new AbortController()
+  let finish!: () => void, entered!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  const started = new Promise<void>(resolve => { entered = resolve })
+  let stalling = true
+  const selected: string[] = [], cancelled: string[] = []
+  const context = vm.createContext({ spaceRegistry: registry, createdSpaceDrafts: drafts,
+    profileSpaces: {
+      prepareCollection: async () => { if (stalling && stage === 'prepare') { entered(); await pending } },
+      cancelPending: (windowId: number, id: string) => { assert.equal(windowId, 1); cancelled.push(id) },
+      discardUnclaimedSpace: () => stage !== 'claimed',
+    },
+    spaceForWindow: () => registry.get('work'), getWindowContext: () => ({ mode: 'browser' }),
+    refreshNativeProfileSpaces() {}, selectBrowserSpace: async (_: unknown, id: string, signal: AbortSignal) => {
+      if (stalling) { assert.equal(signal, aborted.signal); entered(); await pending; signal.throwIfAborted() }
+      selected.push(id)
+    }, window: { id: 1 }, input: { profileId: 'work', name: 'Research', color: 'purple' }, signal: aborted.signal,
+  })
+  vm.runInContext(code, context)
+  const first = vm.runInContext('createBrowserSpace(window, input, "old", signal)', context)
+  const rejected = assert.rejects(first, { name: 'AbortError' })
+  await started
+  const oldId = drafts.get('1:old').space.id
+  aborted.abort()
+  await rejected // Cancellation must finish even while readiness is unresolved.
+  assert.deepEqual(cancelled, [oldId])
+  assert.equal(Boolean(registry.get(oldId)), stage === 'claimed')
+  assert.equal(drafts.has('1:old'), stage === 'claimed')
+  stalling = false
+  const newer = await vm.runInContext('createBrowserSpace(window, input, "new")', context)
+  finish()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(selected, [newer.id], 'Old readiness must never select a cancelled Space')
+  assert(registry.get(newer.id))
+  assert.equal(drafts.get('1:new').completed, true)
+})
+
 test('startup restores only the selected Space, even with several windows in the shared Profile', async () => {
   const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
   const start = source.indexOf('async function restoreInitialBrowserWindows(')

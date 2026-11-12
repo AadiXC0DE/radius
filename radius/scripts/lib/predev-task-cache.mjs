@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { performance } from 'node:perf_hooks'
 import {
   existsSync,
   lstatSync,
@@ -123,6 +124,7 @@ export function runCachedTask({
   force = false,
   run,
 }) {
+  const started = performance.now()
   const fingerprint = taskFingerprint({ name, inputs, metadataInputs })
   const stamp = readStamp(stampPath)
   const completeOutputs = outputsExist(outputs) && outputTreesExist(outputTrees)
@@ -135,22 +137,29 @@ export function runCachedTask({
     && completeOutputs
     && (stamp?.outputFingerprint ?? null) === currentOutputFingerprint
   ) {
-    console.log(`[predev] ${label} up-to-date, skipping`)
+    console.log(`[predev] ${label} up-to-date, skipping (${Math.round(performance.now() - started)}ms)`)
     return 'skipped'
   }
 
-  console.log(`[predev] preparing ${label}`)
-  run()
-  if (!outputsExist(outputs) || !outputTreesExist(outputTrees)) {
-    rmSync(stampPath, { force: true })
-    const missing = [...outputs, ...outputTrees]
-      .filter((outputPath) => !existsSync(outputPath))
-    throw new Error(`${label} did not produce expected output(s): ${missing.join(', ')}`)
+  const reason = force ? 'forced' : !stamp ? 'no successful build stamp'
+    : !completeOutputs ? 'missing outputs' : stamp.fingerprint !== fingerprint
+      ? 'inputs changed' : 'output tree changed'
+  console.log(`[predev] preparing ${label} (${reason})`)
+  rmSync(stampPath, { force: true })
+  function finish() {
+    if (!outputsExist(outputs) || !outputTreesExist(outputTrees)) {
+      const missing = [...outputs, ...outputTrees]
+        .filter((outputPath) => !existsSync(outputPath))
+      throw new Error(`${label} did not produce expected output(s): ${missing.join(', ')}`)
+    }
+    writeStamp(stampPath, {
+      stampVersion: STAMP_VERSION,
+      fingerprint,
+      outputFingerprint: outputTreeFingerprint(name, outputTrees),
+    })
+    console.log(`[predev] ${label} ready (${Math.round(performance.now() - started)}ms)`)
+    return 'built'
   }
-  writeStamp(stampPath, {
-    stampVersion: STAMP_VERSION,
-    fingerprint,
-    outputFingerprint: outputTreeFingerprint(name, outputTrees),
-  })
-  return 'built'
+  const result = run()
+  return result && typeof result.then === 'function' ? result.then(finish) : finish()
 }

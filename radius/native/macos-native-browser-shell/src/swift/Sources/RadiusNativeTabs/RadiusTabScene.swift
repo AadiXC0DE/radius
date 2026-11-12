@@ -103,10 +103,11 @@ public enum RadiusTabSceneBuilder {
       )
     }
 
+    let rowsByGroupID = rows.reduce(into: [String: [RadiusTabPresentationItem]]()) { result, row in
+      if let groupID = row.groupId, row.kind != .groupSpacer { result[groupID, default: []].append(row) }
+    }
     let groupSurfaces = state.tabGroups.compactMap { group -> RadiusTabGroupSurface? in
-      let groupRows = rows.filter {
-        $0.groupId == group.id && $0.kind != .groupSpacer
-      }
+      let groupRows = rowsByGroupID[group.id] ?? []
       guard let first = groupRows.first, let last = groupRows.last else { return nil }
       let bottomPadding = last.kind == .groupHeader
         ? 0

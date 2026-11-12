@@ -180,19 +180,28 @@ final class RadiusNativeSpacePageHost {
     let region = RadiusNativeSpaceTransition.region(in: home.bounds)
     let frame = home.convert(region, to: container)
     if surface.frame != frame {
-      settle()
-      surface.frame = frame
-      surface.track.frame = surface.bounds
-      for item in entries.values {
-        item.container.frame = CGRect(x: item.slot * frame.width, y: 0, width: frame.width, height: frame.height)
-        item.page.setFrameOrigin(.init(x: 0, y: -region.minY))
+      let resized = surface.frame.size != frame.size
+      // Drawer travel moves the viewport without changing page-local geometry.
+      // Settle an interrupted swipe once, not every display tick: settling
+      // refreshes every retained page's controls, backgrounds and input state.
+      if resized || isAnimating || isInteracting { settle() }
+      if resized {
+        surface.frame = frame
+        surface.track.frame = surface.bounds
+        for item in entries.values {
+          item.container.frame = CGRect(x: item.slot * frame.width, y: 0, width: frame.width, height: frame.height)
+          item.page.setFrameOrigin(.init(x: 0, y: -region.minY))
+        }
+        commitPosition()
+      } else {
+        surface.setFrameOrigin(frame.origin)
       }
-      commitPosition()
     }
     if surface.alphaValue != home.alphaValue { surface.alphaValue = home.alphaValue }
-    surface.isHidden = !eligible || region.isEmpty || home.alphaValue == 0
-    surface.setAccessibilityHidden(surface.isHidden)
-    updateSearchText()
+    let hidden = !eligible || region.isEmpty || home.alphaValue == 0
+    if surface.isHidden != hidden { surface.isHidden = hidden }
+    if surface.isAccessibilityHidden() != hidden { surface.setAccessibilityHidden(hidden) }
+    if searchTextTransition != nil { updateSearchText() }
   }
 
   @discardableResult

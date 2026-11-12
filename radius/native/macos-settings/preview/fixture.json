@@ -915,6 +915,52 @@
               "value": "sidebar"
             }
           }
+        ],
+        "appIconOptions": [
+          {
+            "id": "powder",
+            "label": "Powder blue relief",
+            "imagePath": "@assets/app-icons/powder.png",
+            "selected": false,
+            "actionPayload": {
+              "type": "update-preference",
+              "key": "appIcon",
+              "value": "powder"
+            }
+          },
+          {
+            "id": "cobalt",
+            "label": "Cobalt enamel",
+            "imagePath": "@assets/app-icons/cobalt.png",
+            "selected": false,
+            "actionPayload": {
+              "type": "update-preference",
+              "key": "appIcon",
+              "value": "cobalt"
+            }
+          },
+          {
+            "id": "ink",
+            "label": "Ink blue ceramic",
+            "imagePath": "@assets/app-icons/ink.png",
+            "selected": false,
+            "actionPayload": {
+              "type": "update-preference",
+              "key": "appIcon",
+              "value": "ink"
+            }
+          },
+          {
+            "id": "glacier",
+            "label": "Glacier inlay",
+            "imagePath": "@assets/app-icons/glacier.png",
+            "selected": false,
+            "actionPayload": {
+              "type": "update-preference",
+              "key": "appIcon",
+              "value": "glacier"
+            }
+          }
         ]
       }
     },

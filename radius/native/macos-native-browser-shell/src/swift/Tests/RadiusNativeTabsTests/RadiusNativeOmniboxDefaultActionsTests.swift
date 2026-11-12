@@ -17,6 +17,19 @@ private func paletteRequest() -> RadiusNativeOmniboxShowRequest {
 }
 
 final class RadiusNativeOmniboxDefaultActionsTests: XCTestCase {
+  func testSuggestedSitesFollowActionsAndRemainSelectableWithoutTyping() throws {
+    var session = RadiusNativeOmniboxSession(request: paletteRequest(), allowsZeroPrefixResults: true)
+    let site = RadiusNativeOmniboxSuggestion(id: "site", title: "Example", url: "https://example.test", type: "history-url")
+    _ = session.apply(.init(suggestions: paletteRows + [site]))
+    XCTAssertEqual(session.suggestions, paletteRows + [site])
+    _ = session.selectSuggestion(at: paletteRows.count)
+    XCTAssertEqual(session.submitResponse()?.selectedSuggestion?.id, site.id)
+    _ = session.edit(displayValue: "typed")
+    XCTAssertTrue(session.suggestions.isEmpty)
+    _ = session.edit(displayValue: "")
+    XCTAssertEqual(session.suggestions, paletteRows)
+  }
+
   func testActionsAppearOnFirstFrameWithoutAQueryOrResultRoundTrip() {
     let session = RadiusNativeOmniboxSession(request: paletteRequest(), allowsZeroPrefixResults: true)
     XCTAssertEqual(session.suggestions, paletteRows)
@@ -156,12 +169,12 @@ final class RadiusNativeOmniboxDefaultActionsEditorTests: XCTestCase {
     XCTAssertTrue(editor.show(
       request: paletteRequest(), onInput: { _ in }, onResolve: { responses.append($0) }))
     XCTAssertEqual(editor.debugSuggestionCount, 3)
-    XCTAssertEqual(editor.debugFrameHeight, 216)
+    XCTAssertEqual(editor.debugFrameHeight, 248)
     editor.debugReplaceText("x")
     XCTAssertEqual(editor.debugSuggestionCount, 0)
-    XCTAssertEqual(editor.debugFrameHeight, 72)
+    XCTAssertEqual(editor.debugFrameHeight, 110)
     editor.debugReplaceText("")
-    XCTAssertEqual(editor.debugFrameHeight, 216)
+    XCTAssertEqual(editor.debugFrameHeight, 248)
     if let directory = ProcessInfo.processInfo.environment["RADIUS_PALETTE_TEST_RENDER_DIR"] {
       editor.layoutSubtreeIfNeeded()
       let bitmap = try XCTUnwrap(editor.bitmapImageRepForCachingDisplay(in: editor.bounds))

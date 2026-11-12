@@ -2,6 +2,7 @@ import AppKit
 
 enum RadiusNativeRaisedSurfaceStyle {
   case tab
+  case selectedTab
   case floatingPanel
 }
 
@@ -10,9 +11,8 @@ enum RadiusNativeTabSurfaceComponents {
   case fill
 }
 
-/// A light-catching surface over the sidebar's existing live glass. Deliberately
-/// not another backdrop filter per tab: translucency retains the profile hint,
-/// while a hairline rim and two small shadows give selection a raised shape.
+/// Painted hover/panel finish and the opaque accessibility fallback for selection.
+/// The selected tab uses a live native material instead of these gradients.
 struct RadiusNativeTabSelectionPaint: Equatable {
   let fill: [RadiusNativeRGBA]
   let rim: [RadiusNativeRGBA]
@@ -21,7 +21,8 @@ struct RadiusNativeTabSelectionPaint: Equatable {
   let bevel: [RadiusNativeRGBA]?
 
   static func resolve(dark: Bool, reduceTransparency: Bool, increaseContrast: Bool,
-    appearance: RadiusNativeTabAppearance, style: RadiusNativeRaisedSurfaceStyle = .tab) -> Self {
+    appearance: RadiusNativeTabAppearance, style: RadiusNativeRaisedSurfaceStyle = .tab,
+    components: RadiusNativeTabSurfaceComponents = .all) -> Self {
     let base = appearance.activeSurface(dark: dark)
     let panel = style == .floatingPanel
     let solid = reduceTransparency || increaseContrast
@@ -30,8 +31,12 @@ struct RadiusNativeTabSelectionPaint: Equatable {
       green: base.green + (1 - base.green) * 0.12,
       blue: base.blue + (1 - base.blue) * 0.12) : base
     let edge = dark ? RadiusNativeRGBA.white : .black
+    // Hover sits on the existing glass as a quiet, flat wash. It must not
+    // borrow selection's bright gradient or appear to be another raised tile.
+    let hover = edge.withAlpha(dark ? 0.08 : 0.06)
     return .init(
-      fill: solid ? [base.withAlpha(1), base.withAlpha(1), base.withAlpha(1)] : [
+      fill: solid ? [base.withAlpha(1), base.withAlpha(1), base.withAlpha(1)]
+        : components == .fill ? [hover, hover, hover] : [
         top.withAlpha(panel ? (dark ? 0.76 : 0.90) : (dark ? 0.70 : 0.80)),
         base.withAlpha(dark ? 0.50 : 0.59),
         base.withAlpha(dark ? 0.62 : 0.69),
@@ -76,6 +81,8 @@ final class RadiusNativeTabSelectionSurface: NSView {
   private var currentPaint: RadiusNativeTabSelectionPaint?
   private var components = RadiusNativeTabSurfaceComponents.all
   private var paintedComponents: RadiusNativeTabSurfaceComponents?
+  private var paintedSurfaceStyle: RadiusNativeRaisedSurfaceStyle?
+  private(set) var glassView: RadiusNativeGlassEffectView?
   var debugFillColors: [CGColor]? { fill.isHidden ? nil : fill.colors as? [CGColor] }
 
   /// Replace only the pixels already covered by the moving selection. Keep
@@ -161,17 +168,40 @@ final class RadiusNativeTabSelectionSurface: NSView {
   func applyEnvironment(reduceTransparency: Bool, increaseContrast: Bool) {
     let paint = selected ? RadiusNativeTabSelectionPaint.resolve(dark: dark,
       reduceTransparency: reduceTransparency, increaseContrast: increaseContrast,
-      appearance: visualStyle, style: surfaceStyle) : nil
-    guard paint != currentPaint || components != paintedComponents else { return }
+      appearance: visualStyle, style: surfaceStyle, components: components) : nil
+    guard paint != currentPaint || components != paintedComponents ||
+      surfaceStyle != paintedSurfaceStyle else { return }
     currentPaint = paint
     paintedComponents = components
+    paintedSurfaceStyle = surfaceStyle
     // The row's existing 80 ms opacity animation owns motion, including its
     // interruption and Reduced Motion path. Never start per-layer animations.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    fill.isHidden = paint == nil
-    rim.isHidden = paint == nil || components == .fill
-    for shadow in shadows { shadow.isHidden = paint == nil || components == .fill }
+    let nativeSelection = paint != nil && surfaceStyle == .selectedTab && components == .all &&
+      !reduceTransparency && !increaseContrast
+    if surfaceStyle == .selectedTab && components == .fill {
+      // A newly created active row can be handed to the shared glide after
+      // initialization. Retire its standalone effect rather than retaining one
+      // hidden material per formerly selected tab.
+      glassView?.removeFromSuperview()
+      glassView = nil
+    }
+    if nativeSelection {
+      if glassView == nil {
+        // Only the shared selection and standalone drag replicas need an effect.
+        // Hover fills never allocate a backdrop filter for every sidebar row.
+        let glass = RadiusNativeGlassEffectView(frame: bounds, placement: .overlay, cornerRadius: radius)
+        addSubview(glass)
+        glassView = glass
+      }
+      glassView?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+      glassView?.applyEnvironment(reduceTransparency: false, increaseContrast: false)
+    }
+    glassView?.isHidden = !nativeSelection
+    fill.isHidden = paint == nil || nativeSelection
+    rim.isHidden = paint == nil || components == .fill || nativeSelection
+    for shadow in shadows { shadow.isHidden = paint == nil || components == .fill || nativeSelection }
     if let paint {
       fill.colors = paint.fill.map(\.chromeCGColor)
       rim.colors = paint.rim.map(\.chromeCGColor)
@@ -196,7 +226,7 @@ final class RadiusNativeTabSelectionSurface: NSView {
         layer.shadowOffset = .init(width: shadow.offsetX, height: shadow.offsetY)
       }
     }
-    bevel?.isHidden = paint?.bevel == nil || components == .fill
+    bevel?.isHidden = paint?.bevel == nil || components == .fill || nativeSelection
     CATransaction.commit()
   }
 
@@ -206,6 +236,8 @@ final class RadiusNativeTabSelectionSurface: NSView {
     CATransaction.setDisableActions(true)
     layer?.masksToBounds = false
     layer?.cornerRadius = radius
+    glassView?.frame = bounds
+    glassView?.setCornerRadius(radius)
     fill.frame = bounds
     fill.cornerRadius = radius
     updateFillExclusion()

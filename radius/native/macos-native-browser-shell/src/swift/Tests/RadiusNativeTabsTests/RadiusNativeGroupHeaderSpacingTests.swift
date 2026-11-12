@@ -164,7 +164,7 @@ final class RadiusNativeGroupHeaderSpacingTests: XCTestCase {
           let controls = header.accessibleControls
           let disclosure = controls[1], action = controls[2]
           XCTAssertEqual(action.frame.maxX, header.bounds.maxX - 7)
-          XCTAssertEqual(action.frame.minX - disclosure.frame.maxX, 9)
+          XCTAssertEqual(action.frame.minX - disclosure.frame.maxX, 2)
           XCTAssertEqual(action.frame.midY, disclosure.frame.midY)
           XCTAssertEqual(action.frame.size, CGSize(width: 22, height: 22))
           XCTAssertEqual(action.alphaValue, 1)

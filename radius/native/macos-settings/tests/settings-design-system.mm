@@ -1,6 +1,32 @@
 // Compile the real settings controller in a standalone AppKit test process.
 // N-API callbacks remain unset; no user preferences or credentials are read.
+#import <AppKit/AppKit.h>
+static NSString* capturedSettingsAction;
+#define RADIUS_SETTINGS_STUB_ACTION(json) capturedSettingsAction=[json copy]
 #import "../src/macos_settings_bridge.mm"
+
+@interface RadiusAppIconMotionProbe : RadiusSettingsAppIconPicker
+@property(nonatomic, strong) NSMutableArray<NSDictionary*>* samples;
+@end
+@implementation RadiusAppIconMotionProbe
+- (void)advanceSettlementAtTime:(CFTimeInterval)now {
+  BOOL running=self.settling; [super advanceSettlementAtTime:now];
+  if (running) [self.samples addObject:@{@"time":@(now),@"position":@(self.position)}];
+}
+@end
+
+@interface RadiusAppIconScrollEvent : NSEvent
+@property(nonatomic) CGFloat testDelta;
+@property(nonatomic) NSEventPhase testPhase;
+@property(nonatomic) NSEventPhase testMomentum;
+@end
+@implementation RadiusAppIconScrollEvent
+- (CGFloat)scrollingDeltaX { return self.testDelta; }
+- (CGFloat)scrollingDeltaY { return 0; }
+- (BOOL)hasPreciseScrollingDeltas { return YES; }
+- (NSEventPhase)phase { return self.testPhase; }
+- (NSEventPhase)momentumPhase { return self.testMomentum; }
+@end
 
 static void Check(BOOL condition, NSString* message) {
   if (!condition) {
@@ -950,6 +976,84 @@ int main(int argc, char** argv) {
     [appearanceRows addObject:[@{@"id":@"new-row",@"label":@"New setting",@"value":@"Available"} mutableCopy]];
     [appearanceController updateWithSnapshotJson:JsonString(appearanceFixture)];
     Check(appearanceController.appearancePicker!=persistentPicker && Label(appearanceController.paneContainer,@"New setting")!=nil,@"Structural settings changes still rebuild the Appearance pane");
+    { // Exercise the real icon detail route, browsing, application, and refresh.
+    NSMutableArray* appIcons=appearanceFixture[@"panes"][@"appearance"][@"tabs"][@"appIconOptions"];
+    NSString* assetsRoot=[[[fixturePath stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"../../../assets"] stringByStandardizingPath];
+    for (NSMutableDictionary* icon in appIcons) icon[@"imagePath"]=[assetsRoot stringByAppendingPathComponent:[icon[@"imagePath"] substringFromIndex:8]];
+    [appearanceController updateWithSnapshotJson:JsonString(appearanceFixture)];
+    [appearanceController openAppIcons:nil];
+    RadiusSettingsAppIconPicker* iconPicker=appearanceController.appIconPicker;
+    Check(iconPicker && iconPicker.options.count==4 && [iconPicker.previewId isEqual:@"powder"] && iconPicker.chooseButton.enabled,@"Only four approved icons are offered; a retired icon is not silently selected");
+    for (RadiusSettingsAppIconTile* tile in iconPicker.tiles) Check(tile.image!=nil,@"Every bundled icon loads");
+    capturedSettingsAction=nil;
+    [iconPicker browseIndex:1 animated:NO];
+    Check(capturedSettingsAction==nil && [iconPicker.previewId isEqual:@"cobalt"] && iconPicker.chooseButton.enabled,@"Browsing previews artwork without changing the preference");
+    [iconPicker.chooseButton performClick:nil];
+    NSDictionary* iconAction=ParseSnapshotJson(capturedSettingsAction);
+    Check([iconAction[@"type"] isEqual:@"update-preference"] && [iconAction[@"key"] isEqual:@"appIcon"] && [iconAction[@"value"] isEqual:@"cobalt"],@"Choose dispatches the real icon preference action");
+    for (NSMutableDictionary* icon in appIcons) icon[@"selected"]=@([icon[@"id"] isEqual:@"cobalt"]);
+    [appearanceController updateWithSnapshotJson:JsonString(appearanceFixture)];
+    Check(appearanceController.appIconPicker==iconPicker && !iconPicker.chooseButton.enabled && [iconPicker.chooseButton.title isEqual:@"In the Dock"],@"Preference acknowledgement retains the carousel and updates Dock status");
+    [appearanceController settingsGoBack:nil]; Check(!appearanceController.showingAppIcons && !appearanceController.appIconPicker,@"Back returns to Appearance");
+    [appearanceController settingsGoForward:nil]; Check([appearanceController.appIconPicker.previewId isEqual:@"cobalt"],@"Forward restores the previewed icon");
+    iconPicker=appearanceController.appIconPicker;
+    [iconPicker browseIndex:-1 animated:NO]; Check([iconPicker.previewId isEqual:@"powder"],@"Carousel clamps its first icon");
+    [iconPicker browseIndex:100 animated:NO]; Check([iconPicker.previewId isEqual:@"glacier"],@"Carousel clamps its last icon");
+    [iconPicker browseIndex:1 animated:NO]; capturedSettingsAction=nil;
+    [iconPicker beginGesture]; [iconPicker trackDelta:-[iconPicker iconStride]*0.25];
+    Check(fabs(iconPicker.position-1.25)<0.001 && !iconPicker.chooseButton.enabled && capturedSettingsAction==nil,@"Every fractional swipe delta moves the gallery immediately without applying an icon");
+    CGFloat quarterWidth=iconPicker.tiles[1].frame.size.width;
+    [iconPicker trackDelta:-[iconPicker iconStride]*0.25];
+    Check(fabs(iconPicker.position-1.5)<0.001 && iconPicker.tiles[1].frame.size.width<quarterWidth,@"Scale and perspective change continuously between icons");
+    CGFloat swipePosition=iconPicker.position;
+    [appearanceController updateWithSnapshotJson:JsonString(appearanceFixture)];
+    Check(iconPicker==appearanceController.appIconPicker && iconPicker.position==swipePosition && iconPicker.trackingGesture,@"Snapshot refresh preserves an active gesture");
+    [iconPicker endGesture];
+    Check(iconPicker.position==swipePosition && iconPicker.settling,@"Release begins settling from the exact gesture position");
+    iconPicker.settleStart=CACurrentMediaTime()-RadiusAppIconSettleDuration/2;
+    [iconPicker advanceSettlementAtTime:CACurrentMediaTime()];
+    Check(iconPicker.position>swipePosition && iconPicker.position<2,@"Settle advances through intermediate frames");
+    CGFloat interrupted=iconPicker.position;
+    [iconPicker beginGesture]; Check(!iconPicker.settling && fabs(iconPicker.position-interrupted)<0.1,@"A fresh gesture interrupts settlement without jumping to its destination");
+    [iconPicker trackDelta:10000]; Check(iconPicker.position<0 && iconPicker.position>=-0.28,@"Leading edge rubber-band stays bounded");
+    [iconPicker endGesture]; [iconPicker advanceSettlementAtTime:iconPicker.settleStart+1];
+    Check(iconPicker.position==0 && !iconPicker.settling,@"Leading edge settles exactly on Powder");
+    [iconPicker beginGesture]; [iconPicker trackDelta:-10000]; Check(iconPicker.position>3 && iconPicker.position<=3.28001,@"Trailing edge rubber-band stays bounded");
+    [iconPicker endGesture]; [iconPicker advanceSettlementAtTime:iconPicker.settleStart+1];
+    Check(iconPicker.position==3 && [iconPicker.previewId isEqual:@"glacier"],@"Trailing edge settles exactly on Glacier");
+    [iconPicker browseIndex:0 animated:NO]; [iconPicker browseIndex:2 animated:YES];
+    [iconPicker viewWillMoveToWindow:nil];
+    Check(!iconPicker.frameLink && !iconPicker.frameTimer && !iconPicker.settling,@"Leaving the picker tears down animation drivers");
+    [iconPicker browseIndex:0 animated:NO];
+    RadiusAppIconScrollEvent* wheel=[RadiusAppIconScrollEvent new]; wheel.testPhase=NSEventPhaseBegan; wheel.testDelta=-15;
+    [iconPicker scrollWheel:wheel]; CGFloat firstDelta=iconPicker.position;
+    Check(firstDelta>0 && firstDelta<1,@"Small precise scroll events are never held behind a threshold");
+    wheel.testPhase=NSEventPhaseChanged; wheel.testDelta=-20; [iconPicker scrollWheel:wheel];
+    Check(iconPicker.position>firstDelta,@"Subsequent precise deltas advance continuously");
+    wheel.testPhase=NSEventPhaseEnded; wheel.testDelta=0; [iconPicker scrollWheel:wheel];
+    wheel.testPhase=NSEventPhaseNone; wheel.testMomentum=NSEventPhaseBegan; wheel.testDelta=-20; [iconPicker scrollWheel:wheel];
+    Check(iconPicker.trackingGesture && !iconPicker.settling,@"Native momentum takes ownership from finger release");
+    wheel.testMomentum=NSEventPhaseEnded; wheel.testDelta=0; [iconPicker scrollWheel:wheel];
+    [iconPicker advanceSettlementAtTime:iconPicker.settleStart+1];
+    Check(!iconPicker.trackingGesture && !iconPicker.settling,@"Momentum termination settles without leaving animation running");
+    if (argc>2 && strcmp(argv[1],"--app-icon-motion")==0) {
+      const char* displayId=getenv("CODEX_VIRTUAL_DISPLAY_ID"); Check(displayId!=nullptr,@"Motion probe requires a leased virtual display");
+      NSScreen* display=nil; for (NSScreen* candidate in NSScreen.screens) if ([candidate.deviceDescription[@"NSScreenNumber"] unsignedIntValue]==strtoul(displayId,nullptr,10)) display=candidate;
+      Check(display!=nil,@"Motion probe finds its leased display");
+      NSWindow* window=appearanceController.window;
+      [window setFrameOrigin:NSMakePoint(NSMinX(display.frame)+40,NSMaxY(display.frame)-window.frame.size.height-40)];
+      Check(NSContainsRect(display.frame,window.frame),@"Motion window fits wholly on the virtual display");
+      RadiusAppIconMotionProbe* probe=[[RadiusAppIconMotionProbe alloc] initWithFrame:iconPicker.frame]; probe.options=iconPicker.options; probe.samples=[NSMutableArray array];
+      [iconPicker removeFromSuperview]; [appearanceController.paneContainer addSubview:probe]; [window orderFront:nil];
+      NSDate* warmup=[NSDate dateWithTimeIntervalSinceNow:0.15]; while (warmup.timeIntervalSinceNow>0) [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+      [probe browseIndex:0 animated:NO]; [probe browseIndex:1 animated:YES];
+      NSDate* deadline=[NSDate dateWithTimeIntervalSinceNow:1]; while (probe.settling && deadline.timeIntervalSinceNow>0) [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+      Check(probe.samples.count>=12 && probe.position==1 && !probe.settling,@"Live display-synced settlement produces intermediate frames and finishes exactly");
+      CGFloat previous=-1; for (NSDictionary* sample in probe.samples) { CGFloat position=[sample[@"position"] doubleValue]; Check(position>=previous && position<=1,@"Live settlement moves monotonically without overshoot"); previous=position; }
+      NSData* samples=[NSJSONSerialization dataWithJSONObject:probe.samples options:NSJSONWritingPrettyPrinted error:nil]; [samples writeToFile:[NSString stringWithUTF8String:argv[2]] atomically:YES];
+      NSLog(@"App icon motion: %lu display-synced frames",(unsigned long)probe.samples.count); [window orderOut:nil]; [probe removeFromSuperview];
+    }
+    }
     // Exercise the production Sync renderer with a fixture, without account or key access.
     NSString* syncFixturePath = [[NSString stringWithUTF8String:__FILE__].stringByDeletingLastPathComponent stringByAppendingPathComponent:@"../preview/fixture.json"];
     NSMutableDictionary* syncFixture = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:syncFixturePath] options:NSJSONReadingMutableContainers error:nil];

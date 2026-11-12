@@ -4,16 +4,22 @@ import { parseCreateSpaceInput, type CreateSpaceInput } from '@shared/profiles/s
 /** Window-owned Space commands do not need a round trip through its renderer. */
 export class NativeSpaceCommandRouter {
   private readonly seen = new Set<string>()
+  private readonly creations = new Map<string, AbortController>()
 
   constructor(private readonly host: {
     current: () => NativeBrowserShellState | null
     select: (spaceId: string) => Promise<void>
     reorder?: (spaceIds: string[]) => Promise<void>
-    create?: (input: CreateSpaceInput, draftId: string) => Promise<void>
+    create?: (input: CreateSpaceInput, draftId: string, signal: AbortSignal) => Promise<void>
     acknowledge: (result: NativeBrowserShellCommandResult) => void
   }) {}
 
-  async dispatch(intent: Extract<NativeBrowserShellIntent, { action: 'select-space' | 'create-space' | 'reorder-spaces' }>): Promise<void> {
+  dispose(): void {
+    for (const controller of this.creations.values()) controller.abort()
+    this.creations.clear()
+  }
+
+  async dispatch(intent: Extract<NativeBrowserShellIntent, { action: 'select-space' | 'create-space' | 'cancel-space-creation' | 'reorder-spaces' }>): Promise<void> {
     const state = this.host.current()
     if (!state || state.shellId !== intent.shellId || this.seen.has(intent.commandId)) return
     this.seen.add(intent.commandId)
@@ -30,6 +36,7 @@ export class NativeSpaceCommandRouter {
         : intent.action === 'reorder-spaces' ? !this.host.reorder || intent.spaceIds.length !== state.spaces?.length
           || new Set(intent.spaceIds).size !== intent.spaceIds.length
           || intent.spaceIds.some(id => !state.spaces?.some(space => space.id === id))
+        : intent.action === 'cancel-space-creation' ? !intent.draftId || intent.draftId.length > 128
         : !this.host.create || !createInput || !intent.draftId || intent.draftId.length > 128
           || !state.spaceCreation?.profiles.some(profile => profile.id === intent.profileId))) {
       status = 'rejected'
@@ -38,7 +45,16 @@ export class NativeSpaceCommandRouter {
       try {
         if (intent.action === 'select-space') await this.host.select(intent.spaceId)
         else if (intent.action === 'reorder-spaces') await this.host.reorder?.(intent.spaceIds)
-        else if (intent.action === 'create-space' && this.host.create && createInput) await this.host.create(createInput, intent.draftId)
+        else if (intent.action === 'cancel-space-creation') this.creations.get(intent.draftId)?.abort()
+        else if (intent.action === 'create-space' && this.host.create && createInput) {
+          if (this.creations.has(intent.draftId)) throw new Error('This Space is already being created.')
+          const controller = new AbortController()
+          this.creations.set(intent.draftId, controller)
+          try { await this.host.create(createInput, intent.draftId, controller.signal) }
+          finally {
+            if (this.creations.get(intent.draftId) === controller) this.creations.delete(intent.draftId)
+          }
+        }
       }
       catch (error) {
         status = 'failed'

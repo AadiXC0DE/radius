@@ -41,7 +41,7 @@ test('Make-launched backends isolate Next output from Radial', async () => {
   )
   assert.match(
     makefile,
-    /\(cd website && PORT=\$\(BACKEND_PORT\) INSPECTOR_NEXT_DIST_DIR=\.next-radius/,
+    /\(cd website && SKIP_RADIUS_DOCS="\$\$\{SKIP_RADIUS_DOCS:-1\}" PORT=\$\(BACKEND_PORT\) INSPECTOR_NEXT_DIST_DIR=\.next-radius/,
   )
   assert.match(nextConfig, /process\.env\.INSPECTOR_NEXT_DIST_DIR\?\.trim\(\)/)
   assert.match(

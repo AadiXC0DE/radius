@@ -600,8 +600,10 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       var observedIntermediateFrame = false
       for collapsed in [true, false] {
         toggle.performClick(nil)
+        let duration = collapsed ? RadiusNativeMotionConfiguration.sidebarDismissDurationMilliseconds
+          : RadiusNativeMotionConfiguration.sidebarRevealDurationMilliseconds
         for _ in 0..<9 {
-          now += RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 8_000
+          now += duration / 8_000
           clock.advance()
           assertFooterLayout(footer, scroll: scroll, sidebar: sidebar)
           XCTAssertEqual(footer.map(\.frame.minX), footerX,

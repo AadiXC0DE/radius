@@ -80,7 +80,7 @@ export class SpaceRegistry {
     if (icon === null) throw new Error('Choose a valid Space icon.')
     const look = patch.look === undefined ? undefined : parseSpaceLook(patch.look)
     if (look === null) throw new Error('Choose a valid Space look.')
-    const updated = { ...current, ...(icon ? { icon } : {}), name: input.name, color: input.color,
+    const updated = { ...current, ...(icon !== undefined ? { icon: icon || undefined } : {}), name: input.name, color: input.color,
       ...(look ? { look } : patch.color === undefined ? {} : { look: defaultSpaceLook(input.color) }) }
     this.commit(this.spaces.map(space => space.id === id ? updated : space))
     if (patch.look !== undefined || patch.color !== undefined) this.lookPreviews.delete(id)

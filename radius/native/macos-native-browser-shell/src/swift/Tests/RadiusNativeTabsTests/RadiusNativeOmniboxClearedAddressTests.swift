@@ -112,7 +112,7 @@ final class RadiusNativeOmniboxClearedAddressEditorTests: XCTestCase {
       XCTAssertEqual(events.last?.value, "")
       XCTAssertEqual(field.string, "")
       XCTAssertEqual(editor.debugSuggestionCount, 2)
-      XCTAssertEqual(editor.debugFrameHeight, 168)
+      XCTAssertEqual(editor.debugFrameHeight, 210)
       XCTAssertTrue(responses.isEmpty, "Clearing text must not open a tab")
       XCTAssertTrue(editor.reanchor(anchorRect: request.anchorRect, accentColor: "#007aff", appearance: dark ? "dark" : "light"))
       XCTAssertTrue(editor.update(.init(appearance: dark ? "dark" : "light",

@@ -555,7 +555,7 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
       return load()?.showSpaceIconEditor?.(handle, JSON.stringify({ icon }), json => {
         try {
           const parsed = parseSpaceIcon(JSON.parse(json)?.icon)
-          if (parsed) onChoose(parsed)
+          if (parsed !== null) onChoose(parsed)
         } catch { /* Ignore malformed native payloads. */ }
       }) ?? false
     },

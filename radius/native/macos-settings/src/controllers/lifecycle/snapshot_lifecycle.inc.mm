@@ -154,6 +154,8 @@
     NSDictionary* snapshot = ParseSnapshotJson(snapshotJson);
     if (!snapshot) return NO;
 
+    NSArray* nextIcons=NativeArray(SnapshotPane(snapshot,@"appearance")[@"tabs"][@"appIconOptions"]);
+    BOOL retainAppIcons=self.showingAppIcons && self.appIconPicker && nextIcons.count && [self.selectedPaneId isEqual:@"appearance"];
     BOOL retainAppearance=[self.selectedPaneId isEqual:@"appearance"] && self.appearancePicker &&
       [[self segmentedStructureForPane:SnapshotPane(self.snapshot,@"appearance")]
         isEqual:[self segmentedStructureForPane:SnapshotPane(snapshot,@"appearance")]];
@@ -167,7 +169,9 @@
     [self applyAppearanceFromSnapshot];
     [self rebuildToolbar];
     NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"account");
-    if (retainAppearance) {
+    if (retainAppIcons) {
+      self.appIconPicker.options=nextIcons;
+    } else if (retainAppearance) {
       [self selectAppearancePreference:NativeString(snapshot[@"appearance"],@"system")];
     } else if (retainSegments && [self updateSegmentedRowsInPlace:pane]) {
       // Keep the control, material surfaces, and running Core Animation timeline.

@@ -292,6 +292,7 @@ export type NativeSettingsTabLayoutOptionSnapshot = {
 
 export type NativeSettingsTabsPaneSnapshot = {
   layoutOptions: NativeSettingsTabLayoutOptionSnapshot[]
+  appIconOptions?: NativeSettingsTabLayoutOptionSnapshot[]
 }
 
 export type NativeSettingsProfileItemSnapshot = {
@@ -406,6 +407,7 @@ export type NativeSettingsAction =
   | {
       type: 'update-preference'
       key:
+        | 'appIcon'
         | 'themePreference'
         | 'devToolsMode'
         | 'suppressNextjsOverlay'
@@ -413,6 +415,7 @@ export type NativeSettingsAction =
         | 'openAtLogin'
         | 'keepMacAwake'
         | 'warnBeforeQuitting'
+        | 'spaceSwipeHaptics'
         | 'updateAutomatically'
         | 'preferredEditor'
         | 'addCoAuthorTrailer'

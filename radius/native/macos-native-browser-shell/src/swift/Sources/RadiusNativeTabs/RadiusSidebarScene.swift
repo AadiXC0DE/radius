@@ -59,12 +59,15 @@ public enum RadiusSidebarSceneBuilder {
     // Without a group header, the retained selection needs a complete inset
     // container rather than the expanded tree's deep leading indentation.
     let compactGroupInset = CGFloat(metrics.groupBackgroundBottomPadding)
-    let baseScene = RadiusTabSceneBuilder.build(
+    // The sidebar supplies its own section geometry and group surfaces. Avoid
+    // constructing the intermediate scene's unused primitives and surfaces.
+    let baseRows = RadiusTabLayoutEngine.presentationItems(
       state: state,
-      style: style,
+      contentWidth: contentWidth,
+      metrics: metrics,
       previewEmptyGroupIds: previewEmptyGroupIds
     )
-    let pinnedRows = baseScene.rows
+    let pinnedRows = baseRows
       .filter { $0.kind == .pinnedTab }
       .map { item in
         item.withFrame(item.frame.offsetBy(dx: 0, dy: CGFloat(metrics.sidebarHeaderHeight)))
@@ -85,7 +88,7 @@ public enum RadiusSidebarSceneBuilder {
         : max(0, pinnedSectionHeight - 6))
 
     let pinnedGroupIds = Set(state.tabGroups.filter(\.pinned).map(\.id))
-    let scrollBaseRows = baseScene.rows.filter { $0.kind != .pinnedTab }
+    let scrollBaseRows = baseRows.filter { $0.kind != .pinnedTab }
     let pinnedGroupRows = scrollBaseRows.filter { row in
       row.groupId.map(pinnedGroupIds.contains) == true
     }
@@ -239,9 +242,12 @@ public enum RadiusSidebarSceneBuilder {
     let groupsById = state.tabGroups.reduce(into: [String: RadiusNativeTabGroup]()) {
       if $0[$1.id] == nil { $0[$1.id] = $1 }
     }
+    let rowsByGroupID = rows.reduce(into: [String: [RadiusTabPresentationItem]]()) { result, row in
+      if let groupID = row.groupId, row.kind != .groupSpacer { result[groupID, default: []].append(row) }
+    }
     let groupSurfaces = state.tabGroups.compactMap { group -> RadiusTabGroupSurface? in
       guard groupsById[group.id] != nil else { return nil }
-      let groupRows = rows.filter { $0.groupId == group.id && $0.kind != .groupSpacer }
+      let groupRows = rowsByGroupID[group.id] ?? []
       guard let first = groupRows.first, let last = groupRows.last else { return nil }
       let topPadding = sectionsByGroupId[group.id]?.collapsed == true ? compactGroupInset : 0
       let bottomPadding =

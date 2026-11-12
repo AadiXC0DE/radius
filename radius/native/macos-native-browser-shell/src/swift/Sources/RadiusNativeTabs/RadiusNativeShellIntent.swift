@@ -108,6 +108,7 @@ public enum RadiusNativeShellIntent: Sendable {
   case reorderSpaces(spaceIds: [String])
   case selectSpace(spaceId: String)
   case createSpace(draftId: String, profileId: String, name: String, color: String)
+  case cancelSpaceCreation(draftId: String)
   case openTabSearch(anchorRect: CGRect)
   case openDownloads(anchorRect: CGRect)
   case runAppUpdate(updateAction: RadiusNativeAppUpdateAction)
@@ -187,6 +188,7 @@ public enum RadiusNativeShellIntent: Sendable {
     case .reorderSpaces: .reorderSpaces
     case .selectSpace: .selectSpace
     case .createSpace: .createSpace
+    case .cancelSpaceCreation: .cancelSpaceCreation
     case .openTabSearch: .openTabSearch
     case .openDownloads: .openDownloads
     case .runAppUpdate: .runAppUpdate
@@ -245,6 +247,7 @@ public enum RadiusNativeShellIntent: Sendable {
       .reorderSpaces,
       .selectSpace,
       .createSpace,
+      .cancelSpaceCreation,
       .openTabSearch,
       .openDownloads,
       .runAppUpdate,
@@ -382,6 +385,8 @@ public enum RadiusNativeShellIntent: Sendable {
       payload["profileId"] = profileId
       payload["name"] = name
       payload["color"] = color
+    case .cancelSpaceCreation(let draftId):
+      payload["draftId"] = draftId
     case .runAppUpdate(let updateAction):
       payload["updateAction"] = updateAction.rawValue
     case .newWorktreeInSection(let sectionId):

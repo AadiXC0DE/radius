@@ -1,6 +1,7 @@
 import AppKit
 
 enum RadiusNativeOmniboxRowMetrics {
+  static let iconSize: CGFloat = 16
   static let iconX: CGFloat = 13
   static let textX: CGFloat = 37
   static let trailingInset: CGFloat = 12
@@ -166,8 +167,10 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
   private let shortcutBackground = NSView()
   private let titleLabel = RadiusNativeTextField(labelWithString: "")
   private let splitHintLabel = RadiusNativeOmniboxShortcutLabel(labelWithString: "")
+  private let kindLabel = RadiusNativeTextField(labelWithString: "")
   private var isDefaultAction = false
   private var hintRequiresSelection = false
+  private var splitModifierHeld = false
   private var iconOptics = RadiusNativeActionIconOptics()
   private var splitHintContentWidth: CGFloat = 0
   private var splitHintPreferredWidth: CGFloat = 0
@@ -222,6 +225,11 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
     splitHintLabel.setAccessibilityElement(false)
     splitHintLabel.isHidden = true
     addSubview(splitHintLabel)
+    kindLabel.font = .systemFont(ofSize: 12)
+    kindLabel.alignment = .right
+    kindLabel.setAccessibilityElement(false)
+    kindLabel.setAccessibilityIdentifier("radius.omnibar.result-kind")
+    addSubview(kindLabel)
     deleteButton.isBordered = false
     deleteButton.imagePosition = .imageOnly
     deleteButton.image = NSImage(
@@ -243,7 +251,7 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard let hit = super.hitTest(point) else { return nil }
-    // The title, larger icon and trailing hint are all one action target.
+    // The title, icon and trailing hint are all one action target.
     return isDefaultAction ? self : hit
   }
 
@@ -253,8 +261,9 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
       usesTailLayout
       ? tailSuggestionTextX(contentsPrefix: tailContentsPrefix)
       : RadiusNativeOmniboxRowMetrics.textX
+    let iconSize = RadiusNativeOmniboxRowMetrics.iconSize
     iconView.frame = CGRect(
-      x: RadiusNativeOmniboxRowMetrics.iconX, y: (bounds.height - 16) / 2, width: 16, height: 16)
+      x: RadiusNativeOmniboxRowMetrics.iconX, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
     var accessoryRight = bounds.width - RadiusNativeOmniboxRowMetrics.trailingInset
     let minimumAccessoryX = textX + 90
     deleteButton.isHidden = !wantsDeleteButton
@@ -302,8 +311,9 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
       layer?.cornerRadius = RadiusNativeOmniboxPanelLayout.paletteRowCornerRadius
     }
     if isDefaultAction {
-      iconView.frame = CGRect(x: 12, y: (bounds.height - 20) / 2, width: 20, height: 20)
-      iconBackground.frame = iconView.frame.insetBy(dx: -2, dy: -2)
+      iconView.frame = CGRect(x: 22 - iconSize / 2, y: (bounds.height - iconSize) / 2,
+        width: iconSize, height: iconSize)
+      iconBackground.frame = CGRect(x: 10, y: (bounds.height - 24) / 2, width: 24, height: 24)
       let titleX: CGFloat = 44
       let trailingX = max(titleX, bounds.width - 16)
       // Reserve stable space for either modifier label without displacing the title.
@@ -313,7 +323,7 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
           max(0, trailingX - titleX - 90 - 12))
       let chipX = trailingX - chipWidth
       let hasHint = chipWidth > padding * 2
-      let showsHint = hasHint && (!hintRequiresSelection || selected)
+      let showsHint = hasHint && (!hintRequiresSelection || (selected && splitModifierHeld))
       shortcutBackground.isHidden = !showsHint
       splitHintLabel.isHidden = !showsHint
       // Reserve title space, but fit both the chip and centered glyphs to the
@@ -323,7 +333,11 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
       shortcutBackground.frame = CGRect(x: trailingX - backgroundWidth,
         y: (bounds.height - RadiusNativeOmniboxRowMetrics.shortcutChipHeight) / 2,
         width: backgroundWidth, height: RadiusNativeOmniboxRowMetrics.shortcutChipHeight)
-      let titleRight = hasHint ? chipX - 12 : trailingX
+      let kindWidth: CGFloat = kindLabel.stringValue.isEmpty ? 0 : min(90, max(0, trailingX - titleX - 102))
+      kindLabel.frame = CGRect(x: trailingX - kindWidth, y: (bounds.height - 16) / 2, width: kindWidth, height: 16)
+      kindLabel.isHidden = showsHint
+      let accessoryWidth = max(hasHint ? chipWidth : 0, kindWidth)
+      let titleRight = trailingX - accessoryWidth - (accessoryWidth > 0 ? 12 : 0)
       titleLabel.frame = CGRect(
         x: titleX, y: floor((bounds.height - textHeight) / 2),
         width: max(0, titleRight - titleX), height: textHeight)
@@ -409,10 +423,14 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
     self.tabSwitchActionConfirmed = tabSwitchActionConfirmed
     self.accessibilityAppearance = accessibilityAppearance
     isDefaultAction = commandPalette && suggestion.isPaletteAction
-    // Split guidance follows the one active row (pointer or keyboard). Actual
-    // command shortcuts remain visible on every row for discoverability.
+    // Split guidance lives in the footer. Rows only confirm the split action
+    // while Command is held; command shortcuts remain visible on every row.
     hintRequiresSelection = isDefaultAction && !suggestion.isCommandAction
+    splitModifierHeld = commandHeld
     iconBackground.isHidden = !isDefaultAction
+    kindLabel.stringValue = isDefaultAction && !suggestion.isActionsEmptyState ? RadiusNativeOmniboxPaletteOrganization.kind(suggestion) : ""
+    kindLabel.textColor = secondary
+    kindLabel.isHidden = !isDefaultAction
     layer?.actions = ["backgroundColor": NSNull(), "borderColor": NSNull(), "borderWidth": NSNull()]
     let presentation = RadiusNativeOmniboxRowPresentation(suggestion: suggestion, commandHeld: commandHeld)
     wantsDeleteButton = presentation.isDeletable
@@ -547,7 +565,7 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
         ))
     }
     let hasHint = isDefaultAction && !presentation.affordance.isEmpty
-    splitHintLabel.isHidden = !hasHint || (hintRequiresSelection && !selected)
+    splitHintLabel.isHidden = !hasHint || (hintRequiresSelection && (!selected || !splitModifierHeld))
     shortcutBackground.isHidden = splitHintLabel.isHidden
     // Keep measuring hidden hints so hover/selection never shifts the title.
     splitHintLabel.update(text: hasHint ? presentation.affordance : "", color: secondaryText)
@@ -612,7 +630,7 @@ private final class RadiusNativeOmniboxSuggestionRow: NSControl {
       let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
       if isDefaultAction {
         iconView.image = symbol == "terminal" ? RadiusNativeOmniboxTerminalGlyph.image
-          : image?.withSymbolConfiguration(.init(pointSize: 20, weight: .regular))
+          : image?.withSymbolConfiguration(.init(pointSize: RadiusNativeOmniboxRowMetrics.iconSize, weight: .regular))
         iconOptics = RadiusNativeActionIconOptics.forSymbol(symbol)
         iconView.contentTintColor = templateIconTint
       } else {
@@ -746,10 +764,12 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private let cardView = RadiusNativeOmniboxCardView()
   private let panelPaintView = RadiusNativeOmniboxPanelPaintView(frame: .zero)
   private let searchIcon = NSImageView()
+  private let actionPreviewFileIcon = RadiusNativeFileIconView(frame: .zero)
+  private var actionPreviewIdentity: String?
   private let scopeLabel = RadiusNativeTextField(labelWithString: "")
   private let scopeSeparator = NSView()
   private let actionsBadge = RadiusNativeOmniboxActionsBadge(frame: .zero)
-  private let inputDivider = NSView()
+  private let footer = RadiusNativeOmniboxFooterView(frame: .zero)
   private let textField = RadiusNativeOmniboxTextField(frame: .zero)
   private let submitButton = RadiusNativeOmniboxSubmitButton(frame: .zero)
   private let suggestionScrollView = NSScrollView()
@@ -768,6 +788,12 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private var sectionLabels: [Int: NSTextField] = [:]
   private var sectionDividers: [Int: NSView] = [:]
   private var isTabSearch: Bool { session?.subactionPath.first == "tabs" }
+  private var usesGroupedList: Bool { commandPalette || isTabSearch }
+  private var presentedSectionTitles: [String?] {
+    let suggestions = session?.suggestions ?? []
+    return isTabSearch ? suggestions.map(\.sectionTitle)
+      : commandPalette ? RadiusNativeOmniboxPaletteOrganization.headings(suggestions) : []
+  }
   private var request: RadiusNativeOmniboxShowRequest?
   private var session: RadiusNativeOmniboxSession?
   private var outsideClickMonitor: Any?
@@ -840,7 +866,10 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       accessibilityDescription: nil
     )
     searchIcon.imageScaling = .scaleProportionallyDown
+    searchIcon.setAccessibilityIdentifier("radius.omnibar.search-icon")
     cardView.addSubview(searchIcon)
+    actionPreviewFileIcon.isHidden = true
+    cardView.addSubview(actionPreviewFileIcon)
 
     scopeLabel.font = .systemFont(ofSize: 13)
     scopeLabel.lineBreakMode = .byTruncatingTail
@@ -851,7 +880,6 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     scopeSeparator.layer?.cornerRadius = 0.5
     scopeSeparator.setAccessibilityIdentifier("radius.omnibar.scope-separator")
     cardView.addSubview(scopeSeparator)
-    inputDivider.wantsLayer = true; cardView.addSubview(inputDivider)
 
     textField.setAccessibilityIdentifier("radius.omnibar.input")
     textField.setAccessibilityLabel("Address and search")
@@ -872,6 +900,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     submitButton.action = #selector(submitPressed)
     submitButton.setAccessibilityLabel("Search or navigate")
     cardView.addSubview(submitButton)
+    footer.onSubmit = { [weak self] in self?.submit() }
+    footer.onToggleActions = { [weak self] in _ = self?.toggleActions() }
+    cardView.addSubview(footer)
 
     suggestionListView.isHidden = true
     suggestionListView.addSubview(selectionHighlight)
@@ -1004,7 +1035,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       reduceTransparency: currentAccessibilityAppearance.reduceTransparency)
     let scopeWidth = measuredScopeWidth()
     let actionsMode = session?.isActionsMode == true
-    searchIcon.frame = CGRect(x: 21, y: 21, width: 16, height: 16)
+    let iconSize = RadiusNativeOmniboxRowMetrics.iconSize
+    searchIcon.frame = CGRect(x: 29 - iconSize / 2, y: 29 - iconSize / 2, width: iconSize, height: iconSize)
+    actionPreviewFileIcon.frame = searchIcon.frame
     actionsBadge.isHidden = !actionsMode
     if scopeWidth > 0 {
       scopeLabel.isHidden = actionsMode
@@ -1020,18 +1053,20 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       scopeWidth: scopeWidth, actionsMode: actionsMode)
     textField.font = .systemFont(ofSize: commandPalette ? 16 : 13)
     let visibleSuggestionCount = session?.suggestions.count ?? 0
-    inputDivider.isHidden = !commandPalette || visibleSuggestionCount == 0
-    inputDivider.frame = CGRect(x: 12, y: 59, width: max(0, cardView.bounds.width - 24), height: 1)
-    let groupedLayout = RadiusNativeOmniboxTabSearchLayout(suggestions: isTabSearch ? session?.suggestions ?? [] : [],
-      width: max(0, cardView.bounds.width - 16), commandPalette: commandPalette)
-    let listHeight = isTabSearch ? groupedLayout.height : commandPalette
+    let sectionTitles = presentedSectionTitles
+    let groupedLayout = RadiusNativeOmniboxTabSearchLayout(suggestions: usesGroupedList ? session?.suggestions ?? [] : [],
+      width: max(0, cardView.bounds.width - 16), commandPalette: commandPalette,
+      sectionTitles: usesGroupedList ? sectionTitles : nil)
+    let listHeight = usesGroupedList ? groupedLayout.height : commandPalette
       ? CGFloat(visibleSuggestionCount) * RadiusNativeOmniboxPanelLayout.paletteRowPitch
       : RadiusNativeOmniboxPanelLayout.listHeight(suggestionCount: visibleSuggestionCount)
     suggestionScrollView.frame = RadiusNativeOmniboxPanelLayout.listViewport(
       cardBounds: cardView.bounds, suggestionCount: visibleSuggestionCount)
     if commandPalette {
-      suggestionScrollView.frame = CGRect(x: 8, y: 64, width: max(0, cardView.bounds.width - 16),
-        height: min(listHeight, max(0, cardView.bounds.height - 72)))
+      suggestionScrollView.frame = CGRect(x: 8, y: RadiusNativeOmniboxPanelLayout.paletteListTop,
+        width: max(0, cardView.bounds.width - 16),
+        height: min(listHeight, max(0, cardView.bounds.height - RadiusNativeOmniboxPanelLayout.paletteListTop
+          - RadiusNativeOmniboxPanelLayout.paletteFooterHeight - 8)))
     }
     suggestionListView.frame = CGRect(
       x: 0,
@@ -1041,15 +1076,15 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     )
     for label in sectionLabels.values { label.isHidden = true }
     for divider in sectionDividers.values { divider.isHidden = true }
-    resultFrames = isTabSearch ? groupedLayout.rows : (0..<visibleSuggestionCount).map { index in
+    resultFrames = usesGroupedList ? groupedLayout.rows : (0..<visibleSuggestionCount).map { index in
       CGRect(x: 0,
         y: CGFloat(index) * (commandPalette ? RadiusNativeOmniboxPanelLayout.paletteRowPitch : RadiusNativeOmniboxPanelLayout.rowPitch),
         width: suggestionListView.bounds.width,
         height: commandPalette ? RadiusNativeOmniboxPanelLayout.paletteRowHeight : RadiusNativeOmniboxPanelLayout.rowHeight)
     }
-    if isTabSearch {
+    if usesGroupedList {
       for index in groupedLayout.rows.indices {
-        if let heading = groupedLayout.headings[index], let title = session?.suggestions[index].sectionTitle {
+        if let heading = groupedLayout.headings[index], let title = sectionTitles[index] {
           if title.isEmpty {
             let divider = sectionDividers[index] ?? NSView()
             if sectionDividers[index] == nil {
@@ -1063,7 +1098,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
           } else {
             let label = sectionLabels[index] ?? NSTextField(labelWithString: "")
             if sectionLabels[index] == nil {
-              label.font = .systemFont(ofSize: 11, weight: .semibold)
+              label.font = .systemFont(ofSize: 11, weight: .medium)
               label.textColor = .secondaryLabelColor
               suggestionListView.addSubview(label)
               sectionLabels[index] = label
@@ -1074,10 +1109,12 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
           }
         }
       }
-      reconcileVisibleRows()
-    } else {
-      for row in rows where resultFrames.indices.contains(row.index) { row.frame = resultFrames[row.index] }
     }
+    if isTabSearch { reconcileVisibleRows() }
+    else { for row in rows where resultFrames.indices.contains(row.index) { row.frame = resultFrames[row.index] } }
+    footer.isHidden = !commandPalette
+    footer.frame = CGRect(x: 0, y: max(0, cardView.bounds.height - RadiusNativeOmniboxPanelLayout.paletteFooterHeight),
+      width: cardView.bounds.width, height: RadiusNativeOmniboxPanelLayout.paletteFooterHeight)
     submitButton.frame = RadiusNativeOmniboxPanelLayout.submitButton(cardBounds: cardView.bounds)
     submitButton.isHidden = commandPalette
     if suggestionScrollView.contentSize != previousViewportSize {
@@ -1383,8 +1420,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private func normalizedFrame(_ rawFrame: CGRect, suggestionCount: Int) -> CGRect? {
     guard let frame = RadiusNativeOmniboxPanelLayout(anchor: rawFrame, suggestionCount: suggestionCount,
       parentIsFlipped: superview?.isFlipped ?? true, commandPalette: commandPalette,
-      groupedListHeight: isTabSearch ? RadiusNativeOmniboxTabSearchLayout(
-        suggestions: session?.suggestions ?? [], width: rawFrame.width, commandPalette: commandPalette).height : nil)?.paintInParent else { return nil }
+      groupedListHeight: usesGroupedList ? RadiusNativeOmniboxTabSearchLayout(
+        suggestions: session?.suggestions ?? [], width: rawFrame.width, commandPalette: commandPalette,
+        sectionTitles: presentedSectionTitles).height : nil)?.paintInParent else { return nil }
     return RadiusNativeTextRendering.alignedFrame(frame, in: superview)
   }
 
@@ -1413,8 +1451,6 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     searchIcon.contentTintColor = panelTheme.lens.omniboxNSColor
     updateScopePresentation()
     scopeSeparator.layer?.backgroundColor = panelTheme.scopeSeparator.chromeCGColor
-    inputDivider.layer?.backgroundColor = panelTheme.inputDivider(
-      increasedContrast: currentAccessibilityAppearance.increasedContrast).chromeCGColor
     submitButton.update(theme: panelTheme, accent: panelAccent, enabled: !(session?.rawValue ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     if currentAccessibilityAppearance.reduceMotion { panelPaintView.settle(); submitButton.settle() }
@@ -1471,12 +1507,24 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
         : "Type greater-than to search Actions.")
     submitButton.setAccessibilityLabel(session.isActionsMode ? "Run action" : "Search or navigate")
     textField.placeholderString =
-      session.scope?.placeholder ?? request?.placeholder ?? (session.actionsTabEnabled
+      session.scope?.placeholder ?? request?.placeholder ?? (!commandPalette && session.actionsTabEnabled
         ? "Search or enter URL. Tab for actions" : "Search or enter URL")
     // Compose the final value before touching NSText. Resetting to the literal
     // first loses the selected suffix and paints a blank-completion frame.
-    let completed = applyInlineCompletionIfAvailable()
-    if !completed && !preserveEditorValue && !isComposing {
+    let actionPreview = session.previewingSelection && session.selectedSuggestion?.isPaletteAction == true
+      && session.selectedSuggestion?.isActionsEmptyState != true
+      ? session.selectedSuggestion : nil
+    if actionPreview == nil { actionPreviewIdentity = nil }
+    updateSearchIcon(for: actionPreview)
+    let completed = actionPreview == nil && applyInlineCompletionIfAvailable()
+    if let actionPreview, !isComposing {
+      // Preview the action without changing the query used to filter or submit.
+      // Select it once; theme/flags/result refreshes must preserve user caret moves.
+      if actionPreviewIdentity != actionPreview.stableIdentity || textField.stringValue != actionPreview.title {
+        setEditorValue(actionPreview.title, selection: NSRange(location: 0, length: (actionPreview.title as NSString).length))
+      }
+      actionPreviewIdentity = actionPreview.stableIdentity
+    } else if !completed && !preserveEditorValue && !isComposing {
       let currentRange = textField.currentEditor()?.selectedRange
       let ownsInlineSelection = inlineCompletionRange != nil && currentRange == inlineCompletionRange
       // A click/caret move belongs to the user, not a provider result update.
@@ -1488,6 +1536,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     if !isTabSearch {
       for (index, row) in rows.enumerated() { configure(row, at: index, commandHeld: commandHeld) }
     }
+    updateFooter(commandHeld: commandHeld ?? (NSApp.currentEvent?.modifierFlags.contains(.command) == true))
     suggestionListView.isHidden = session.suggestions.isEmpty
     suggestionScrollView.isHidden = session.suggestions.isEmpty
     textField.setAccessibilityExpanded(!session.suggestions.isEmpty)
@@ -1538,6 +1587,36 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     } else {
       let location = min(request?.initialSelectionStart ?? valueLength, valueLength)
       editor.selectedRange = NSRange(location: location, length: 0)
+    }
+  }
+
+  private func updateSearchIcon(for suggestion: RadiusNativeOmniboxSuggestion?) {
+    searchIcon.isHidden = false
+    actionPreviewFileIcon.isHidden = true
+    searchIcon.contentTintColor = panelTheme.lens.omniboxNSColor
+    guard let suggestion else {
+      searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+      return
+    }
+    switch RadiusNativeOmniboxRowPresentation(suggestion: suggestion).icon {
+    case .systemSymbol(let symbol):
+      searchIcon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    case .terminal:
+      searchIcon.image = RadiusNativeOmniboxTerminalGlyph.image
+    case .projectFolder:
+      searchIcon.image = RadiusNativeProjectFolderIcon.image(expanded: false)
+      searchIcon.contentTintColor = nil
+    case .fileType(let descriptor):
+      searchIcon.isHidden = true
+      actionPreviewFileIcon.configure(descriptor, dark: request?.appearance == "dark",
+        increasedContrast: currentAccessibilityAppearance.increasedContrast)
+      actionPreviewFileIcon.isHidden = false
+    case .faviconDataURI(let uri, let fallback):
+      searchIcon.image = radiusImage(fromDataURI: uri)
+        ?? NSImage(systemSymbolName: fallback, accessibilityDescription: nil)
+      searchIcon.contentTintColor = nil
+    case .none:
+      searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
     }
   }
 
@@ -1674,6 +1753,8 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       let event = session.selectSuggestion(at: index)
     else { return }
     self.session = session
+    // Pointer selection is immediate, including interruption of keyboard motion.
+    selectionHighlight.reset()
     render(selectInitialText: false)
     onInput?(event)
   }
@@ -1682,6 +1763,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     guard permitsCommittedInteraction,
       let session, session.suggestions.indices.contains(index)
     else { return false }
+    let takingOverKeyboard = keyboardSelectionActive
     if keyboardSelectionActive {
       guard event.type == .mouseMoved,
         lastPointerSelectionLocation != event.locationInWindow
@@ -1691,6 +1773,11 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     lastPointerSelectionLocation = event.locationInWindow
     if session.selectedIndex != index || !session.selectionHighlightVisible || !session.previewingSelection {
       selectSuggestion(at: index)
+    } else if takingOverKeyboard {
+      // The pointer may enter the keyboard animation's destination row.
+      // Snap the existing highlight without rebuilding the row list or editor.
+      selectionHighlight.reset()
+      updateSelectionHighlight()
     }
     return !finished && !keyboardSelectionActive
   }
@@ -1737,15 +1824,29 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     return true
   }
 
-  private func handleTab() -> Bool {
+  private func updateFooter(commandHeld: Bool) {
+    guard let session else { return }
+    let selected = session.selectedSuggestion
+    let split = selected?.isPaletteAction == true && selected?.isCommandAction != true && selected?.affordance != nil
+    let primary: String
+    if split && commandHeld { primary = "Split right" }
+    else if selected?.subaction != nil { primary = "Open" }
+    else if selected?.isPaletteAction == true { primary = selected?.isCommandAction == true ? "Run command" : "Open" }
+    else { primary = "Search or open" }
+    let toggleAvailable = session.isActionsMode || (session.actionsTabEnabled && session.scope == nil)
+    footer.update(primaryTitle: primary, enabled: selected?.actionDisabledReason == nil &&
+      (selected != nil || !session.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
+      actionsTitle: toggleAvailable ? (session.isActionsMode ? "Search" : "Actions") : nil,
+      hint: split ? "⌘↵  Open in split" : "↑↓  Navigate", dark: request?.appearance == "dark")
+  }
+
+  private func toggleActions() -> Bool {
     guard permitsCommittedInteraction, var session else { return false }
     if session.isActionsMode {
       clearScope(preservingDisplayValue: false)
       return true
     }
-    if session.actionsTabEnabled && session.scope == nil &&
-      (session.displayValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-        !session.hasUserEditedInput) {
+    if session.actionsTabEnabled && session.scope == nil {
       let transition = panelPaintView.captureActionsTransition()
       let event = session.enterActions()
       self.session = session
@@ -1753,6 +1854,15 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       panelPaintView.animateActionsTransition(from: transition, reducedMotion: currentAccessibilityAppearance.reduceMotion)
       onInput?(event)
       return true
+    }
+    return false
+  }
+
+  private func handleTab() -> Bool {
+    guard permitsCommittedInteraction, var session else { return false }
+    if session.isActionsMode || (session.actionsTabEnabled && session.scope == nil &&
+      (session.displayValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !session.hasUserEditedInput)) {
+      return toggleActions()
     }
     if !session.displayValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       session.confirmSelectedTabSwitchIfAvailable()
@@ -1905,6 +2015,10 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
         let key = event.charactersIgnoringModifiers?.lowercased()
       else { return event }
       let shifted = flags.contains(.shift)
+      if key == "k", !shifted, self.toggleActions() {
+        self.window?.makeFirstResponder(self.textField)
+        return nil
+      }
       if key == "z", !shifted, self.externalEditUndoManager.canUndo {
         self.externalEditUndoManager.undo()
         return nil

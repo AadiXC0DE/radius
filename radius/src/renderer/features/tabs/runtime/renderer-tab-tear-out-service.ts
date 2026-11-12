@@ -7,6 +7,7 @@ import {
   findSlotContainingTab,
   visibleTabIds,
 } from '../lib/tab-slots'
+import { nativeMetadataForGroup } from '../groups/tab-groups'
 import type { TabManager } from './tab-manager'
 import type { TabWorkspaceModel, WorkspaceSnapshot } from '../workspace/tab-workspace-model'
 import type {
@@ -210,9 +211,30 @@ export class RendererTabTearOutService {
     })
   }
 
+  readonly moveToSpace = async (
+    target: { tabId: number } | { groupId: string },
+    spaceId: string,
+    pointer: ScreenPoint,
+    rect: ScreenRect,
+  ): Promise<void> => {
+    const options: BeginPreviewOptions = { alphaOverride: 0, initialPhase: 'lifting' }
+    const preview = 'tabId' in target
+      ? await this.beginTabTearOutPreview(target.tabId, pointer, rect, options)
+      : await this.beginTabGroupTearOutPreview(target.groupId, pointer, rect, options)
+    if (!preview) return
+    try {
+      if ('tabId' in target) await this.commitTabTearOut(preview.previewSessionId, target.tabId, spaceId)
+      else await this.commitTabGroupTearOut(preview.previewSessionId, target.groupId, spaceId)
+    } catch (error) {
+      await this.cancelTabTearOutPreview(preview.previewSessionId)
+      throw error
+    }
+  }
+
   readonly commitTabTearOut = async (
     previewSessionId: string,
     tabId: number,
+    targetSpaceId?: string,
   ): Promise<void> => {
     const binding = this.binding
     const owner = this.owner
@@ -243,10 +265,10 @@ export class RendererTabTearOutService {
           slots: [sourceSlot],
           activeSlotId: sourceSlot.id,
           focusedCellId,
-        })
+        }) as TearOutTabLayoutState
       : undefined
     const blockTabIdSet = new Set(tabSnapshots.map((snapshot) => snapshot.tabId))
-    const closeSourceWindow = binding.tabManager.list()
+    const closeSourceWindow = !targetSpaceId && binding.tabManager.list()
       .every((handle) => blockTabIdSet.has(handle.id))
     this.sourceClosePending = closeSourceWindow
     // Keep the live handle, layout and shortcut target until Chromium emits
@@ -256,6 +278,7 @@ export class RendererTabTearOutService {
     try {
       await binding.browserShell.commitTabTearOut({
         closeSourceWindow,
+        ...(targetSpaceId ? { targetSpaceId } : {}),
         ...(transferLayout ? { layout: transferLayout } : {}),
         previewSessionId,
         sourceRevision: workspace.nativeRevision,
@@ -271,6 +294,7 @@ export class RendererTabTearOutService {
   readonly commitTabGroupTearOut = async (
     previewSessionId: string,
     groupId: string,
+    targetSpaceId?: string,
   ): Promise<void> => {
     const binding = this.binding
     const owner = this.owner
@@ -279,13 +303,24 @@ export class RendererTabTearOutService {
     const group = this.buildGroupSnapshot(binding, groupId)
     if (!group) return
     const groupTabIds = new Set(group.tabs.map((tab) => tab.tabId))
-    const closeSourceWindow = binding.tabManager.list()
+    const groupSlots = workspace.splits.slots.filter(slot => visibleTabIds(slot.root).every(id => groupTabIds.has(id)))
+    const activeSlot = groupSlots.find(slot => slot.id === workspace.splits.activeSlotId) ?? groupSlots[0]
+    const layout = targetSpaceId && activeSlot ? cloneTabSlotsState({
+      slots: groupSlots,
+      activeSlotId: activeSlot.id,
+      focusedCellId: workspace.splits.focusedCellId && findLeaf(activeSlot.root, workspace.splits.focusedCellId)
+        ? workspace.splits.focusedCellId
+        : findLeafByTabId(activeSlot.root, visibleTabIds(activeSlot.root)[0])?.id ?? null,
+    }) as TearOutTabLayoutState : undefined
+    const closeSourceWindow = !targetSpaceId && binding.tabManager.list()
       .every((handle) => groupTabIds.has(handle.id))
     this.sourceClosePending = closeSourceWindow
     try {
       await binding.browserShell.commitTabTearOut({
         closeSourceWindow,
+        ...(targetSpaceId ? { targetSpaceId } : {}),
         group,
+        ...(layout ? { layout } : {}),
         previewSessionId,
         sourceRevision: workspace.nativeRevision,
         transferToken: `group:${group.id}:${Date.now()}`,
@@ -327,6 +362,7 @@ export class RendererTabTearOutService {
       .filter((tab): tab is TearOutTabSnapshot => Boolean(tab))
     if (tabs.length === 0) return null
     return {
+      metadata: nativeMetadataForGroup(group, source.tabGroups),
       collapsed: group.collapsed,
       ...(group.color ? { color: group.color } : {}),
       id: group.id,

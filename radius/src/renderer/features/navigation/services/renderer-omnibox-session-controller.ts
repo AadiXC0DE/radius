@@ -92,6 +92,7 @@ export interface RendererOmniboxSessionBeginOptions extends RendererOmniboxSessi
 }
 
 type ActiveSession = RendererOmniboxSessionBeginOptions & {
+  suggestedSites?: OmnibarOverlaySuggestion[]
   subaction?: OmnibarSubactionRequest
   subactionRows?: OmnibarOverlaySuggestion[]
   actionsMode?: boolean
@@ -306,7 +307,7 @@ export class RendererOmniboxSessionController {
     this.stopBrowserQueries(active.webContents)
     if (!this.dependencies.queryState.retargetEmpty(promptId)) return false
     this.dependencies.presentation.resetPrompt(promptId)
-    const defaults = [...(active.defaultActions ?? [])]
+    const defaults = [...(active.defaultActions ?? []), ...(active.suggestedSites ?? [])]
     this.dependencies.queryState.storeSuggestions(defaults)
     void this.updateOverlay(promptId, defaults, {
       selection: null,
@@ -314,6 +315,7 @@ export class RendererOmniboxSessionController {
     }).catch((error) => {
       this.host.reportError('[address-bar] native omnibar retarget failed', { reason, error })
     })
+    this.refreshEmptySuggestions(active)
     return true
   }
 
@@ -321,7 +323,10 @@ export class RendererOmniboxSessionController {
     const active = this.session(promptId)
     if (!active) return
     if (active.actionsMode) return
-    if (active.defaultActions && !active.initialValue.trim()) return
+    if (active.defaultActions && !active.initialValue.trim()) {
+      this.refreshEmptySuggestions(active)
+      return
+    }
     const usesStreamingSession = active.canUseStreamingSession &&
       this.startChromiumSession(active, active.initialValue)
     if (
@@ -394,14 +399,16 @@ export class RendererOmniboxSessionController {
     }
     if (!transition.trimmedInput) {
       this.stopBrowserQueries(active.webContents)
-      const defaults = [...(active.defaultActions ?? [])]
+      const defaults = [...(active.defaultActions ?? []), ...(active.suggestedSites ?? [])]
       this.dependencies.queryState.storeSuggestions(defaults)
       void this.updateOverlay(active.promptId, defaults, {
         selection: null,
         defaultIndex: null,
       })
+      this.refreshEmptySuggestions(active)
       return
     }
+    active.suggestedSites = undefined
     if (this.dependencies.queryState.suggestions.some(row => row.paletteAction)) {
       this.dependencies.queryState.storeSuggestions([])
       void this.updateOverlay(active.promptId, [], { selection: null, defaultIndex: null })
@@ -632,6 +639,45 @@ export class RendererOmniboxSessionController {
     )
   }
 
+  private refreshEmptySuggestions(active: ActiveSession): void {
+    if (!active.defaultActions || active.actionsMode) return
+    void this.requestUpdate(active, this.dependencies.queryState.input).catch(error => {
+      this.host.reportError('[address-bar] suggested sites failed', error)
+    })
+  }
+
+  private async loadSuggestedSites(active: ActiveSession, input: string, inputVersion: number) {
+    const defaults = [...(active.defaultActions ?? [])]
+    const current = () => this.active === active && !active.actionsMode &&
+      this.dependencies.queryState.isCurrentInput({ promptId: active.promptId, input, inputVersion,
+        isPromptCurrent: active.isPromptCurrent })
+    if (!active.suggestedSites && active.defaultActions && active.webContents?.omnibox?.suggest) {
+      try {
+        const result = await active.webContents.omnibox.suggest(
+          this.buildSuggestParams(active, input, { focusType: 'zero-suggest', preventInlineAutocomplete: true }))
+        if (!current()) return null
+        const mapped = await this.dependencies.resultMapper.map({ result, input, promptId: active.promptId,
+          searchProvider: active.searchProvider, webContents: active.webContents,
+          lastSearchDescription: this.dependencies.queryState.searchDescription })
+        if (!current()) return null
+        const seen = new Set<string>()
+        active.suggestedSites = mapped.suggestions.filter(row => {
+          const url = row.url
+          if (row.paletteAction || !url || !/^https?:\/\//i.test(url) || seen.has(url)) return false
+          seen.add(url)
+          return true
+        }).slice(0, Math.max(0, Math.min(4, MAX_OMNIBAR_SUGGESTION_ROWS - defaults.length)))
+          .map(row => ({ ...row, sectionTitle: undefined }))
+      } catch {
+        // Keep local actions usable when the native provider has no suggestions.
+      }
+    }
+    if (!current()) return null
+    const next = [...defaults, ...(active.suggestedSites ?? [])]
+    this.dependencies.queryState.storeSuggestions(next)
+    return next
+  }
+
   private async loadSuggestions(
     active: ActiveSession,
     query: string,
@@ -646,9 +692,7 @@ export class RendererOmniboxSessionController {
     const trimmed = query.trim()
     const inputVersion = options.inputVersion ?? this.dependencies.queryState.inputVersion
     if (!trimmed) {
-      const defaults = [...(active.defaultActions ?? [])]
-      this.dependencies.queryState.storeSuggestions(defaults)
-      return defaults
+      return this.loadSuggestedSites(active, input, inputVersion)
     }
     const isCurrentRequest = () => this.dependencies.queryState.isCurrentInput({
       promptId: active.promptId,
@@ -970,6 +1014,10 @@ export class RendererOmniboxSessionController {
       isPromptCurrent: () => active.isPromptCurrent(active.promptId),
     })
     if (deletion.status !== 'deleted') return
+    if (active.suggestedSites) {
+      const remaining = new Set(deletion.suggestions.map(row => row.id))
+      active.suggestedSites = active.suggestedSites.filter(row => remaining.has(row.id))
+    }
     this.dependencies.queryState.storeSuggestions(deletion.suggestions)
     await this.updateOverlay(active.promptId, deletion.suggestions, {
       selection: null,

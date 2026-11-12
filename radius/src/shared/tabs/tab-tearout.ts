@@ -103,6 +103,7 @@ export interface TearOutChatTransfer {
 }
 
 export interface TearOutGroupSnapshot {
+  metadata?: unknown
   collapsed: boolean
   color?: string
   id: string
@@ -252,6 +253,7 @@ export interface GetTearOutSplitIntentRequest {
 }
 
 export interface CommitTearOutPreviewRequest {
+  targetSpaceId?: string
   chatTransfer?: TearOutChatTransfer
   closeSourceWindow: boolean
   group?: TearOutGroupSnapshot

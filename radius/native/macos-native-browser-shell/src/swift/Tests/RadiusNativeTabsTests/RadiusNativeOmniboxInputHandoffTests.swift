@@ -122,7 +122,8 @@ final class RadiusNativeOmniboxInputHandoffTests: XCTestCase {
       XCTAssertEqual(editor.debugSelectedIndex, 0)
       try enter(chat, in: window)
       XCTAssertTrue(window.firstResponder === fieldEditor)
-      XCTAssertEqual(editor.debugTextValue, "")
+      XCTAssertEqual(editor.debugTextValue, "New Terminal")
+      XCTAssertEqual(fieldEditor.selectedRange(), NSRange(location: 0, length: "New Terminal".utf16.count))
       XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.insertNewline(_:))))
       XCTAssertEqual(responses().first?.selectedSuggestion?.id, "terminal")
     }

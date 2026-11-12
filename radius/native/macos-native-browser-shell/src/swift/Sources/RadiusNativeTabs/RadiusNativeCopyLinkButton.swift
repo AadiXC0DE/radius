@@ -8,6 +8,8 @@ final class RadiusNativeCopyLinkButton: RadiusNativeSidebarActionButton {
   static let confirmationDuration: TimeInterval = 1.2
   // Core Animation stores CATransition under this key, regardless of forKey.
   private static let transitionKey = kCATransition
+  private static let drawKey = "radius.copy-link.draw"
+  private let checkmarkLayer = CAShapeLayer()
   private var resetWorkItem: DispatchWorkItem?
   private var tabId: Int?
   private var url = ""
@@ -27,10 +29,59 @@ final class RadiusNativeCopyLinkButton: RadiusNativeSidebarActionButton {
     setAccessibilityLabel("Copy Link")
     setAccessibilityIdentifier("radius.sidebar.copy-link")
     RadiusNativeTooltip.install(on: self, title: "Copy Link", shortcut: "⌘⇧C")
+    checkmarkLayer.name = "radius.copy-link.checkmark"
+    checkmarkLayer.fillColor = nil
+    checkmarkLayer.lineWidth = 1.5
+    checkmarkLayer.lineCap = .round
+    checkmarkLayer.lineJoin = .round
+    checkmarkLayer.isHidden = true
+    layer?.addSublayer(checkmarkLayer)
+    update(dark: false)
     isEnabled = false
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   deinit { resetWorkItem?.cancel() }
+  override var isFlipped: Bool { true }
+
+  override func update(dark: Bool, surface: Surface = .plain) {
+    super.update(dark: dark, surface: .urlBar)
+    // Give the AppKit symbol and the custom stroke the same explicit tint.
+    contentTintColor = NSColor(cgColor: RadiusNativeURLBarTheme(dark: dark).muted.chromeCGColor)
+    updateCheckmark()
+  }
+
+  override func layout() {
+    super.layout()
+    updateCheckmark()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updateCheckmark()
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow == nil { resetCopyFeedback() }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  private func updateCheckmark() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    checkmarkLayer.frame = bounds
+    checkmarkLayer.contentsScale = window?.backingScaleFactor ?? 2
+    let path = CGMutablePath()
+    let origin = CGPoint(x: bounds.midX - 8, y: bounds.midY - 8)
+    path.move(to: CGPoint(x: origin.x + 3, y: origin.y + 8))
+    // Button layers use flipped coordinates: the elbow is below the endpoints.
+    path.addLine(to: CGPoint(x: origin.x + 7, y: origin.y + 12))
+    path.addLine(to: CGPoint(x: origin.x + 13, y: origin.y + 4))
+    checkmarkLayer.path = path
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      checkmarkLayer.strokeColor = (contentTintColor ?? .secondaryLabelColor).cgColor
+    }
+    CATransaction.commit()
+  }
 
   func updateLink(tabId: Int?, url: String, reducedMotion: Bool) {
     self.reducedMotion = reducedMotion
@@ -38,7 +89,10 @@ final class RadiusNativeCopyLinkButton: RadiusNativeSidebarActionButton {
     self.tabId = tabId
     self.url = url
     isEnabled = tabId != nil && !url.isEmpty
-    if reducedMotion { layer?.removeAnimation(forKey: Self.transitionKey) }
+    if reducedMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      layer?.removeAnimation(forKey: Self.transitionKey)
+      checkmarkLayer.removeAnimation(forKey: Self.drawKey)
+    }
   }
 
   @discardableResult
@@ -68,14 +122,29 @@ final class RadiusNativeCopyLinkButton: RadiusNativeSidebarActionButton {
   }
 
   private func presentConfirmation(_ copied: Bool, animated: Bool) {
-    guard showsCopyConfirmation != copied else { return }
+    guard showsCopyConfirmation != copied || copied else { return }
     showsCopyConfirmation = copied
     layer?.removeAnimation(forKey: Self.transitionKey)
-    image = NSImage(systemSymbolName: copied ? "checkmark" : "link",
-      accessibilityDescription: copied ? "Link copied" : "Copy Link")
+    checkmarkLayer.removeAnimation(forKey: Self.drawKey)
+    image = copied ? nil : NSImage(systemSymbolName: "link", accessibilityDescription: "Copy Link")
+    updateCheckmark()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    checkmarkLayer.isHidden = !copied
+    checkmarkLayer.strokeEnd = 1
+    CATransaction.commit()
     RadiusNativeTooltip.install(on: self, title: copied ? "Copied" : "Copy Link", shortcut: "⌘⇧C")
     setAccessibilityValue(copied ? "Copied" : nil)
-    if animated, !reducedMotion, window != nil {
+    if animated, !reducedMotion, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, window != nil {
+      if copied {
+        let draw = CABasicAnimation(keyPath: "strokeEnd")
+        draw.fromValue = 0
+        draw.toValue = 1
+        draw.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+        draw.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        checkmarkLayer.add(draw, forKey: Self.drawKey)
+        return
+      }
       let transition = CATransition()
       transition.type = .fade
       transition.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000

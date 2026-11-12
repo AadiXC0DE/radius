@@ -32,6 +32,7 @@ test('tab context menu model preserves legacy ordering, capabilities, and target
     '-',
     'New Group with Tab',
     'Move to Group',
+    'Move to Space',
     'Move to Window',
     '-',
     'Add to Bookmarks...',
@@ -85,6 +86,7 @@ test('group context menu model follows managed capability flags', () => {
     '-',
     'Rename Group',
     'Unpin Group',
+    'Move to Space',
     'Ungroup',
     '-',
     'Open in Finder',
@@ -135,4 +137,24 @@ test('sidebar background and project section menus preserve their existing polic
     '-',
     'Close Project',
   ])
+})
+
+test('tab and group menus offer other Spaces and preserve destination identity', () => {
+  for (const target of [{ tabId: 7 }, { groupId: 'group', groupTabIds: [7, 8] }]) {
+    const menu = buildTabContextMenuModel({ ...target, screenX: 0, screenY: 0,
+      currentSpaceId: 'current', spaces: [{ id: 'current', name: 'Current' }, { id: 'work', name: 'Work' }] })
+    const item = menu.items.find(item => item.kind === 'submenu' && item.label === 'Move to Space')
+    assert(item?.kind === 'submenu')
+    assert.equal(item.enabled, true)
+    assert.deepEqual(item.items.map(item => item.label), ['Work'])
+    assert.deepEqual(tabContextMenuResponseForItem(item.items[0]), {
+      action: 'tabId' in target ? 'move-tab-to-space' : 'move-group-to-space', targetSpaceId: 'work',
+    })
+  }
+  for (const target of [{ tabId: 7 }, { groupId: 'group', groupTabIds: [] }]) {
+    const menu = buildTabContextMenuModel({ ...target, screenX: 0, screenY: 0 })
+    const item = menu.items.find(item => item.kind === 'submenu' && item.label === 'Move to Space')
+    assert(item?.kind === 'submenu')
+    assert.equal(item.enabled, false)
+  }
 })

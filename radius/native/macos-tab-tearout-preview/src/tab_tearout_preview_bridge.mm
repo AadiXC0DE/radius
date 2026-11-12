@@ -1196,6 +1196,7 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   _dashLayer.fillColor = NSColor.clearColor.CGColor;
   _dashLayer.strokeColor = SplitDropZoneDashColor(_darkMode, 0.34).CGColor;
   _dashLayer.lineWidth = 2.5;
+  _dashLayer.lineCap = kCALineCapRound;
   _dashLayer.lineDashPattern = @[ @7, @7 ];
   [_glassSurface.paintLayer addSublayer:_dashLayer];
 

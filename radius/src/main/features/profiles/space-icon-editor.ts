@@ -19,7 +19,7 @@ export function openSpaceIconEditor(options: {
     try {
       if (!registry.get(spaceId) || window.isDestroyed()) { bridge.closeSpaceIconEditor(); return }
       const parsed = parseSpaceIcon(icon)
-      if (!parsed) return
+      if (parsed === null) return
       registry.update(spaceId, { icon: parsed })
       options.saved()
     } catch (error) { options.reportError(error) }

@@ -694,6 +694,7 @@ export async function dispatchNativeBrowserShellIntent({
       await effects.selectSpace(intent.spaceId)
       return accepted()
     case 'create-space':
+    case 'cancel-space-creation':
       return rejected('Space creation must be handled by the owning browser window.')
     case 'open-downloads':
       return await effects.openDownloads(intent)

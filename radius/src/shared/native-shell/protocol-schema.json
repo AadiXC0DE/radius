@@ -1,6 +1,6 @@
 {
   "name": "RadiusNativeBrowserShell",
-  "protocolVersion": 55,
+  "protocolVersion": 56,
   "channels": {
     "show": "native-browser-shell:show",
     "update": "native-browser-shell:update",
@@ -79,6 +79,7 @@
       "shellId",
       "profileName",
       "spaces",
+      "spaceSwipeHaptics",
       "spaceCreation",
       "spaceLook",
       "accentColor",
@@ -324,7 +325,7 @@
     ]
   },
   "stateFixture": {
-    "protocolVersion": 55,
+    "protocolVersion": 56,
     "revision": 17,
     "nativeRevision": 13,
     "nativeLayoutRevision": 5,
@@ -1174,6 +1175,11 @@
       "action": "create-space",
       "fields": ["draftId", "profileId", "name", "color"],
       "example": {"draftId": "draft-work", "profileId": "work", "name": "Project", "color": "purple"}
+    },
+    {
+      "action": "cancel-space-creation",
+      "fields": ["draftId"],
+      "example": {"draftId": "draft-work"}
     },
     {
       "action": "open-profile-menu",

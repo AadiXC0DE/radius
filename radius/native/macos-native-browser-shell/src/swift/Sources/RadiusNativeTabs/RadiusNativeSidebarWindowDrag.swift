@@ -142,7 +142,11 @@ final class RadiusNativeShellDocumentView: NSView {
   override func isAccessibilityElement() -> Bool { true }
   override func accessibilityRole() -> NSAccessibility.Role? { .list }
   override func accessibilityLabel() -> String? { "Open tabs" }
-  override func accessibilityChildren() -> [Any]? { subviews.filter { !$0.isHidden } }
+  override func accessibilityChildren() -> [Any]? {
+    // The controller supplies semantic order, including pins hosted outside
+    // the scroll document. Do not replace it with subview insertion order.
+    super.accessibilityChildren() ?? subviews.filter { !$0.isHidden }
+  }
 }
 
 /// A short document leaves a blank clip region below its final row. Preserve

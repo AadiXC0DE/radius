@@ -34,7 +34,7 @@ final class RadiusNativeOmniboxGlassTests: XCTestCase {
             let glassAlpha: CGFloat = glass?.usesLiquidGlass == true ? 0 : CGFloat(theme.glassTint.alpha)
             XCTAssertEqual(fill?.fillColor?.alpha, shouldUseGlass ? glassAlpha : 1)
             XCTAssertEqual(fill?.path?.boundingBoxOfPath, card)
-            XCTAssertEqual(fill?.lineWidth, palette ? 0 : contrast ? 1.5 : 0)
+            XCTAssertEqual(fill?.lineWidth, contrast ? 1.5 : 0)
           }
         }
       }

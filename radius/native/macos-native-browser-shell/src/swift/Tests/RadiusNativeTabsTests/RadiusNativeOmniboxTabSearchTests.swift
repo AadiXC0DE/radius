@@ -57,7 +57,7 @@ final class RadiusNativeOmniboxTabSearchTests: XCTestCase {
     let panel = try XCTUnwrap(RadiusNativeOmniboxPanelLayout(
       anchor: .init(x: 0, y: 0, width: 720, height: 900), suggestionCount: suggestions.count,
       commandPalette: true, groupedListHeight: grouped.height))
-    XCTAssertEqual(panel.cardInParent.height, RadiusNativeOmniboxPanelLayout.paletteHeight(suggestionCount: suggestions.count))
+    XCTAssertEqual(panel.cardInParent.height, RadiusNativeOmniboxPanelLayout.paletteHeight(suggestionCount: suggestions.count) + 48)
     XCTAssertGreaterThan(grouped.height, panel.cardInParent.height)
     XCTAssertTrue(grouped.rows.allSatisfy { $0.height == RadiusNativeOmniboxPanelLayout.paletteRowHeight })
   }

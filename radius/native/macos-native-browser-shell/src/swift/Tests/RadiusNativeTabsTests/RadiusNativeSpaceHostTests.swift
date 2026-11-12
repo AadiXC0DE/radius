@@ -394,6 +394,45 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     }
   }
 
+  func testDrawerTranslationDoesNotResettleOrRelayoutRetainedPages() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 700),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let root = try XCTUnwrap(window.contentView)
+    let home = NSView(frame: .init(x: 0, y: 0, width: 290, height: 700))
+    root.addSubview(home)
+    let host = RadiusNativeSpacePageHost()
+    let pages = (0..<8).map { _ in RadiusNativeSpacePageView(frame: home.bounds) }
+    for (index, page) in pages.enumerated() { host.register(page, in: home, presented: index == 0) }
+    defer { pages.forEach { host.unregister($0) } }
+    var resets = 0
+    for page in pages { page.onCreationTranslation = { _ in resets += 1 } }
+    let frames = pages.map(\.frame)
+    let containers = pages.map { $0.superview!.frame }
+    let start = host.surface.frame
+    for x in [-40.0, -100, -180, -100, 0] {
+      home.setFrameOrigin(.init(x: x, y: 0))
+      host.update(pages[0], eligible: true)
+      XCTAssertEqual(host.surface.frame, start.offsetBy(dx: x, dy: 0))
+      XCTAssertEqual(pages.map(\.frame), frames)
+      XCTAssertEqual(pages.map { $0.superview!.frame }, containers)
+      XCTAssertTrue(host.surface.acceptsPageInput)
+    }
+    XCTAssertEqual(resets, 0, "Translation must not refresh every retained Space's header and backdrop")
+    XCTAssertTrue(host.select(pages[1], direction: 1, animated: true))
+    home.setFrameOrigin(.init(x: -20, y: 0))
+    host.update(pages[1], eligible: true)
+    XCTAssertFalse(host.isAnimating, "Moving the drawer still settles an interrupted Space swipe")
+    XCTAssertTrue(host.surface.acceptsPageInput)
+    home.setFrameSize(.init(width: 320, height: 700))
+    host.update(pages[1], eligible: true)
+    XCTAssertEqual(host.surface.frame.width, 320)
+    XCTAssertEqual(pages[1].frame.width, 320)
+    XCTAssertTrue(pages.allSatisfy { $0.superview!.frame.width == 320 })
+  }
+
   func testPersistentPagesNeverLeaveTheirContainerDuringMotionOrReversal() throws {
     _ = NSApplication.shared
     let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 700),

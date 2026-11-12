@@ -2,6 +2,8 @@
 node_modules/
 out/
 .tsbuild/
+.swift-build/
+native/.radius-build.lock
 build/
 !resources/build/
 !resources/build/entitlements.mac.plist

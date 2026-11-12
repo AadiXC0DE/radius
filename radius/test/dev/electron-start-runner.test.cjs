@@ -185,3 +185,22 @@ test('the main-process stdio guard treats a closed PTY as a normal shutdown cond
   const source = readFileSync(stdioGuard, 'utf8')
   assert.match(source, /error\.code === 'EPIPE' \|\| error\.code === 'EIO'/)
 })
+
+test('dev compiler receives no source-map publishing token while runtime reporting remains configured', {
+  skip: process.platform === 'win32',
+}, (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'radius-dev-sentry-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const bin = path.join(root, 'node_modules', '.bin', 'electron-vite')
+  mkdirSync(path.dirname(bin), { recursive: true })
+  writeFileSync(bin, `#!/usr/bin/env node
+console.log(JSON.stringify({ hasPublishingToken: Boolean(process.env.SENTRY_AUTH_TOKEN), dsn: process.env.SENTRY_DSN }))
+`, { mode: 0o755 })
+  const output = execFileSync(process.execPath, [devRunner], {
+    cwd: root,
+    env: { ...process.env, SENTRY_AUTH_TOKEN: 'fixture-token', SENTRY_DSN: 'fixture-dsn',
+      RADIUS_ELECTRON_VITE_DEV_DRY_RUN: '', ELECTRON_CLI_ARGS: '[]' },
+    encoding: 'utf8',
+  })
+  assert.deepEqual(JSON.parse(output), { hasPublishingToken: false, dsn: 'fixture-dsn' })
+})

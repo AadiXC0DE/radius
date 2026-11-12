@@ -81,7 +81,6 @@ static napi_value ShowSpaceAppearanceEditor(napi_env env, napi_callback_info inf
     picker.onChoose = ^(NSString* value) {
       if (weakPopover != gSpaceThemePopover) return;
       SpaceEditorEmit(@{@"icon":value});
-      [weakPopover performClose:nil];
     };
     editor = picker; search = picker.search;
   } else {

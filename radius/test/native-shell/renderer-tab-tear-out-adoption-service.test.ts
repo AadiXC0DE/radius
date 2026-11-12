@@ -429,6 +429,7 @@ test('existing-window split adoption merges the transferred slot with target lay
 })
 
 test('group adoption forwards preserved group id and product metadata in the transfer', async () => {
+  const metadata = { radius: { group: { id: 'group-product', name: 'Moved group', createdAt: 123, pinned: true } } }
   const pending: PendingTearOutAdoption = {
     previewSessionId: 'preview-1',
     sourceRevision: 73,
@@ -438,6 +439,7 @@ test('group adoption forwards preserved group id and product metadata in the tra
       id: 'group-product',
       name: 'Moved group',
       nativeGroupId: 77,
+      metadata,
       tabs: [tabSnapshot(42, false), tabSnapshot(43)],
     },
     transferToken: 'transfer-1',
@@ -458,6 +460,7 @@ test('group adoption forwards preserved group id and product metadata in the tra
   assert.equal(transferOptions.group?.collapsed, true)
   assert.equal(transferOptions.group?.color, 'blue')
   assert.equal(transferOptions.group?.title, 'Moved group')
+  assert.deepEqual(transferOptions.group?.metadata, metadata)
   assert.equal(
     ((transferOptions.group?.metadata as { radius?: { group?: { id?: string } } })
       ?.radius?.group?.id),
