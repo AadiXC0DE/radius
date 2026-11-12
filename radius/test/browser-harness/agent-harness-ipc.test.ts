@@ -68,7 +68,7 @@ test('the disposal handler retains child captures on close and invalidates them 
     const compiled = ts.transpileModule(ipc, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
     runInNewContext(compiled, { exports, process, require: (id: string) => {
       if (id === 'electron') return { ipcMain: { handle() {}, on(_channel: unknown, handler: typeof onDispose) { onDispose = handler } } }
-      if (id.endsWith('subagent-store.ts')) return { CodexSubagentStore: class extends CodexSubagentStore { constructor() { super(root) } } }
+      if (id.endsWith('subagent-store.ts')) return { SubagentStore: class extends CodexSubagentStore { constructor() { super(root) } } }
       if (id === '../session/index.ts') return { browserSessions: { disposeByConversation: async () => {} } }
       return {}
     } })
