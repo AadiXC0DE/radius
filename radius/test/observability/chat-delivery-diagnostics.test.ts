@@ -111,3 +111,16 @@ test('workspace monitoring groups failures, counts resolutions, and excludes wor
     entryPoint: '/private/path' } as unknown as ChatDeliveryContext)
   assert.ok(!JSON.stringify(captured).includes('private'))
 })
+
+
+test('native workspace seed diagnostics retain bounded dimensions without private metadata', () => {
+  const events: unknown[] = []
+  const reporter = createChatDeliveryReporter({ captureMessage: (message, context) => events.push({ message, ...context }) })
+  reporter('workspace.binding_mismatch', { browserTabId: 7, entryPoint: 'tab-metadata-sync',
+    workspaceSource: 'native', workspaceKind: 'worktree', reason: 'initial-workspace-seed', metadataMatches: false,
+    projectPath: '/private/worktree', workspaceId: 'private-id' } as ChatDeliveryContext)
+  assert.equal(events.length, 1)
+  assert.match(JSON.stringify(events), /tab-metadata-sync/)
+  assert.match(JSON.stringify(events), /native/)
+  assert.ok(!JSON.stringify(events).includes('private'))
+})

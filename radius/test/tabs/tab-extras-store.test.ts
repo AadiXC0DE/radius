@@ -306,3 +306,27 @@ test('initial native persistent metadata replaces stale renderer extras', () => 
     },
   )
 })
+
+test('a creation workspace seed beats profile-only bootstrap without a native persistent id', () => {
+  const metadataExtras = { profileId: 'profile', projectPath: '/repo/worktree', workspaceKind: 'worktree' as const }
+  assert.deepEqual(resolveBrowserShellTabExtrasSync(undefined,
+    { metadataExtras, storedExtras: { profileId: 'profile' } }, false),
+  { effectiveExtras: metadataExtras, replaceStoredExtras: true })
+})
+
+test('creation seed adoption preserves intentional local bindings and later detachments', () => {
+  const metadataExtras = { profileId: 'profile', projectPath: '/repo/worktree' }
+  for (const storedExtras of [
+    { profileId: 'profile', activeConversationId: 'existing' },
+    { profileId: 'profile', persistenceRootPath: 'scratch:existing' },
+    { profileId: 'profile', projectPath: '/different/worktree' },
+    { profileId: 'different-profile' },
+  ]) {
+    assert.deepEqual(resolveBrowserShellTabExtrasSync(undefined, { metadataExtras, storedExtras }, false),
+      { effectiveExtras: storedExtras, replaceStoredExtras: false })
+  }
+  const detached = { profileId: 'profile' }
+  assert.deepEqual(resolveBrowserShellTabExtrasSync(
+    { metadataExtras, storedExtras: metadataExtras }, { metadataExtras, storedExtras: detached }, false),
+  { effectiveExtras: detached, replaceStoredExtras: false })
+})

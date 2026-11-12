@@ -51,6 +51,7 @@ test('creating a chat split hands real native keyboard input to its Tiptap compo
       export * from './src/renderer/features/navigation/services/renderer-omnibox-default-actions';
       export * from './src/renderer/features/tabs/internal-pages/newtab-host-bridge-helpers';
       export * from './src/renderer/features/tabs/runtime/renderer-tab-split-service';
+      export * from './src/renderer/features/tabs/runtime/renderer-tab-metadata-sync-service';
       export * from './src/renderer/features/tabs/workspace/tab-workspace-model';
       export * from './src/renderer/features/chat/open-page-chat-split';
       export * from './src/renderer/features/tabs/groups/tab-groups';

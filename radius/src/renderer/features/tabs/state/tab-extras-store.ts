@@ -179,9 +179,17 @@ export function resolveBrowserShellTabExtrasSync(
     ? !browserShellTabExtrasEqual(previous.storedExtras, current.storedExtras)
     : false
 
+  // Fresh native tabs can publish their workspace before a persistent id is
+  // minted. The chat host's profile bootstrap is not a competing workspace
+  // edit; importing this seed must happen before the first write-back.
+  const adoptWorkspaceSeed = Boolean(current.metadataExtras?.projectPath)
+    && tabExtrasHaveOnlyProfile(current.storedExtras)
+    && (!current.metadataExtras?.profileId || !current.storedExtras?.profileId
+      || current.metadataExtras.profileId === current.storedExtras.profileId)
+
   const preferMetadata = previous
     ? metadataChanged && !storedExtrasChanged && !metadataIsWriteEcho
-    : metadataHasPersistentTabIdentity || current.storedExtras === undefined
+    : metadataHasPersistentTabIdentity || current.storedExtras === undefined || adoptWorkspaceSeed
   const effectiveExtras = preferMetadata
     ? current.metadataExtras
     : current.storedExtras ?? current.metadataExtras
@@ -192,6 +200,10 @@ export function resolveBrowserShellTabExtrasSync(
       preferMetadata &&
       !browserShellTabExtrasEqual(current.metadataExtras, current.storedExtras),
   }
+}
+
+export function tabExtrasHaveOnlyProfile(extras: BrowserShellTabExtras | undefined): boolean {
+  return Object.entries(extras ?? {}).every(([key, value]) => key === 'profileId' || value === undefined)
 }
 
 function canUseStorage(): boolean {

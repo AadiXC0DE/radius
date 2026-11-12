@@ -42,7 +42,7 @@ app.whenReady().then(async () => {
         const {focusTerminalContentView,focusNativeContentView,activeGuestFocusCellId,findSlotContainingCell,findLeaf,
           requestBrowserFocus,getBrowserFocusIntent,isCurrentBrowserFocusIntent,resolveActiveGuestFocusMode,
           shouldFocusActiveGuest,splitInputFocusRequest,subscribeBrowserFocusIntent,publishBrowserFocusIntent,
-          fanOutInternalPageMessage,RendererTabSplitService,TabWorkspaceModel,performOmnibarDefaultAction,
+          fanOutInternalPageMessage,RendererTabSplitService,RendererTabMetadataSyncService,TabWorkspaceModel,performOmnibarDefaultAction,
           openPageChatSplit,buildTabGroupsFromNativeSnapshots,nativeMetadataForGroup,browserShellTabExtrasFromMetadata,RendererChatConversationService,createInitialBrowserShellChatHostState,buildNewtabTabSnapshot}=focusHelpers;
         const React={useCallback:fn=>fn},ns=window.webContents;
         const manager={list:()=>ns.getAll({adopt:true})},managerRef={current:manager};
@@ -71,9 +71,13 @@ app.whenReady().then(async () => {
         ${runtime}
         const split=new RendererTabSplitService();split.bind({}, {workspaceModel,tabManager:manager,
           resolveBlankTabUrl:()=> 'radius://chat/',onCommitted,readNativeSnapshot:()=>ns.getCurrentWindowSnapshot()});
-        let chatState=createInitialBrowserShellChatHostState();const extrasById={};
+        let chatState=createInitialBrowserShellChatHostState();const extrasById={},extrasListeners=new Set();
         const extras={getSnapshot:()=>extrasById,getExtras:id=>extrasById[id],
-          updateExtras:(id,patch)=>(extrasById[id]={...extrasById[id],...patch}),removeExtras:id=>delete extrasById[id]};
+          updateExtras:(id,patch)=>{extrasById[id]={...extrasById[id],...patch};for(const listener of extrasListeners)listener();return extrasById[id]},
+          replacePersistedExtras:(id,value)=>{extrasById[id]=value;for(const listener of extrasListeners)listener();return value},
+          subscribe:listener=>{extrasListeners.add(listener);return()=>extrasListeners.delete(listener)},
+          removeExtras:id=>delete extrasById[id]};
+        const metadataSync=new RendererTabMetadataSyncService({extras}),metadataOwner={};
         const conversations=new RendererChatConversationService({getSnapshot:()=>chatState,
           setState:update=>{chatState=typeof update==='function'?update(chatState):update;return true}},extras);
         let pageChatId=null;
@@ -92,6 +96,13 @@ app.whenReady().then(async () => {
               splitTabWithUrl:split.splitTabWithUrl},extras,()=>pageChatId,conversations);
           }
           const id=await(entry==='new-tab'?split.splitTabWithNewTab(direction):split.splitTabWithUrl(entry==='blank-picker'?'about:blank':'radius://chat/',direction));
+          // The real chat host bootstraps profile-only extras before the first
+          // metadata reconciliation. Exercise that writer, not just creation.
+          extras.updateExtras(id,{profileId:'profile'});
+          metadataSync.bind(metadataOwner,{
+            getSnapshot:()=>({tabs:ns.getCurrentWindowSnapshot().states.map(s=>({tabId:s.id,pinned:false,metadata:s.metadata})),
+              tabGroups:[],getWebContentsById:id=>manager.list().find(h=>h.id===id)}),subscribe:()=>()=>{}
+          },{updateObservedState:()=>{}});
           if(entry==='blank-picker'){
             requestBrowserFocus(id,'address-bar');
             await performOmnibarDefaultAction('new-chat',{anchorTabId:id,groupId:null,replaceBlankTab:true},false,
@@ -164,6 +175,9 @@ app.whenReady().then(async () => {
         assert.equal(workspace.native.projectPath, '/repo/worktree')
         assert.equal(workspace.native.workspaceKind, 'worktree')
         assert.equal(workspace.native.persistenceRootPath, '/repo/worktree')
+        assert.equal(workspace.extras.projectPath, '/repo/worktree')
+        const pageSnapshot = await window.webContents.executeJavaScript(`chatSplitProbe.pageSnapshot(${tabId})`)
+        assert.equal(pageSnapshot.projectAttachment.projectPath, '/repo/worktree')
         if (entry === 'page-context-group') {
           assert.equal(workspace.conversation.kind, 'project')
           assert.equal(workspace.conversation.cwdPath, '/repo/worktree')

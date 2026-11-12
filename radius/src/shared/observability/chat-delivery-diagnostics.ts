@@ -28,7 +28,7 @@ export type ChatDeliveryStage = keyof typeof issueLevels
   | 'stream.attached' | 'stream.ended'
   | 'workspace.resolved' | 'workspace.bound'
 
-export type ChatWorkspaceEntryPoint = 'page-chat-split' | 'new-split' | 'chat-current' | 'chat-new-tab' | 'chat-split'
+export type ChatWorkspaceEntryPoint = 'page-chat-split' | 'new-split' | 'chat-current' | 'chat-new-tab' | 'chat-split' | 'tab-metadata-sync'
 
 // Deliberately excludes prompts, attachments, metadata payloads, paths, URLs,
 // and arbitrary exception messages. The allowlist also applies at runtime.
@@ -53,7 +53,7 @@ export interface ChatDeliveryContext {
   active?: boolean
   documentVisible?: boolean
   entryPoint?: ChatWorkspaceEntryPoint
-  workspaceSource?: 'group' | 'tab' | 'scratch'
+  workspaceSource?: 'group' | 'tab' | 'scratch' | 'native'
   workspaceKind?: 'project' | 'worktree' | 'scratch'
   correctedTabProject?: boolean
   cwdMatches?: boolean
@@ -68,8 +68,8 @@ const contextKeys: ReadonlyArray<keyof ChatDeliveryContext> = [
 ]
 
 const workspaceDimensions: Record<string, readonly string[]> = {
-  entryPoint: ['page-chat-split', 'new-split', 'chat-current', 'chat-new-tab', 'chat-split'],
-  workspaceSource: ['group', 'tab', 'scratch'],
+  entryPoint: ['page-chat-split', 'new-split', 'chat-current', 'chat-new-tab', 'chat-split', 'tab-metadata-sync'],
+  workspaceSource: ['group', 'tab', 'scratch', 'native'],
   workspaceKind: ['project', 'worktree', 'scratch'],
 }
 
