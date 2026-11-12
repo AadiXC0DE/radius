@@ -7,7 +7,7 @@ import type { BeginSpaceOperation, SpaceOperation, SpaceOperationAttributes } fr
 export interface ProfileSpaceWindow { id: number; isDestroyed(): boolean }
 
 export class ProfileSpaceSwitchCancelledError extends Error {
-  constructor() { super('The Space switch was cancelled.'); this.name = 'ProfileSpaceSwitchCancelledError' }
+  constructor(options?: ErrorOptions) { super('The Space switch was cancelled.', options); this.name = 'ProfileSpaceSwitchCancelledError' }
 }
 
 export interface ProfileSpacesHost<W extends ProfileSpaceWindow> {
@@ -86,7 +86,12 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
   private ready(window: W): Promise<void> {
     let pending = this.readiness.get(window.id)
     if (!pending) {
-      pending = Promise.resolve().then(() => this.host.ready(window))
+      pending = Promise.resolve().then(() => this.host.ready(window)).catch(error => {
+        // Readiness adapters can reject with their original error on teardown.
+        // Preserve cancellation through every operation sharing this wait.
+        if (window.isDestroyed()) throw new ProfileSpaceSwitchCancelledError({ cause: error })
+        throw error
+      })
       this.readiness.set(window.id, pending)
       void pending.finally(() => {
         if (this.readiness.get(window.id) === pending) this.readiness.delete(window.id)

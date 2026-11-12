@@ -630,3 +630,32 @@ test('coalesced collection preparation emits one timed operation and reports nat
   await assert.rejects(f.controller.prepareCollection(source), /native readiness failed/)
   assert.deepEqual(events.map(event => event.outcome), ['succeeded', 'failed'])
 })
+
+for (const operation of ['switch', 'prepare-transfer', 'prepare-collection'] as const) {
+  test(`${operation} reports a target closed during readiness as cancellation`, async () => {
+    const events: Array<{ operation: string; outcome: string }> = []
+    const begin: BeginSpaceOperation = operation => ({ finish: outcome => { events.push({ operation, outcome }) } })
+    const f = operation === 'prepare-collection' ? collectionFixture(begin) : fixture(false, ['a', 'b'], begin)
+    let rejectReady!: (error: Error) => void
+    f.waits.set('b', new Promise<void>((_resolve, reject) => { rejectReady = reject }))
+    const source = f.windows[0]
+    const pending = operation === 'switch' ? f.controller.switchTo(source, 'b')
+      : operation === 'prepare-transfer' ? f.controller.prepareTransferTarget(source, 'b')
+        : f.controller.prepareCollection(source)
+    const rejected = assert.rejects(pending, { name: 'ProfileSpaceSwitchCancelledError' })
+    await new Promise(resolve => setImmediate(resolve))
+    f.windows.find(window => window.profile === 'b')!.destroyed = true
+    rejectReady(new Error('Space was closed before it was ready.'))
+    await rejected
+    assert.deepEqual(events, [{ operation, outcome: 'cancelled' }])
+  })
+}
+
+test('readiness failures in a live target preserve the error and failed outcome', async () => {
+  const outcomes: string[] = []
+  const f = fixture(false, ['a', 'b'], () => ({ finish: outcome => { outcomes.push(outcome) } }))
+  const failure = new Error('native attachment failed')
+  f.waits.set('b', Promise.reject(failure))
+  await assert.rejects(f.controller.switchTo(f.windows[0], 'b'), error => error === failure)
+  assert.deepEqual(outcomes, ['failed'])
+})
