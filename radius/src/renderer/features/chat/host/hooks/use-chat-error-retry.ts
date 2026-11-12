@@ -1,13 +1,12 @@
 import * as React from 'react'
 
 import type { ChatMessage } from '@inspector/contracts'
-import * as agentErrorModule from '@inspector/chat-core/agent-error'
 
 import { getLastRetryableUserMessageText } from '../../components/chat-surface.helpers'
+import { getCodexImageLimitRecoveryInput } from '../chat-error-recovery'
 import type { useBrowserShellChatSession } from './use-browser-shell-chat-session'
 
 type Session = ReturnType<typeof useBrowserShellChatSession>
-const { isImageCountLimitError } = (Reflect.get(agentErrorModule, 'default') ?? agentErrorModule) as typeof agentErrorModule
 
 /**
  * Build the chat surface's "Retry" button handler.
@@ -24,15 +23,13 @@ export function useChatErrorRetry(
 ): () => void {
   const recoveryInFlight = React.useRef<Session['error']>(null)
   return React.useCallback(() => {
-    if (session.chatContext.runtime.provider === 'codex-bridge' && isImageCountLimitError(session.error)) {
+    const recoveryInput = getCodexImageLimitRecoveryInput(session.chatContext.runtime.provider, session.error)
+    if (recoveryInput) {
       const error = session.error
       if (recoveryInFlight.current === error) return
       recoveryInFlight.current = error
       session.clearError()
-      void session.sendMessage({
-        text: 'Continue the interrupted task from the last completed step. Use the recovered conversation and tool results; do not repeat actions that already succeeded. Reopen earlier images only if needed.',
-        metadata: { codexContextRecovery: 'image-limit' },
-      }).finally(() => {
+      void session.sendMessage(recoveryInput).finally(() => {
         if (recoveryInFlight.current === error) recoveryInFlight.current = null
       })
       return

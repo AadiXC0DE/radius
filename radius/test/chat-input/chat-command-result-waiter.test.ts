@@ -73,3 +73,16 @@ test('chat command waiter times out when the host never responds', async () => {
   assert.equal(result.ok, false)
   assert.match(result.error ?? '', /Timed out waiting for the host/)
 })
+
+test('context recovery requires an explicit receipt and reports recovery-specific timeouts', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const waiter = new ChatCommandResultWaiter(1_000)
+  t.after(() => waiter.dispose())
+  const pending = waiter.wait('recovery-1', { operation: 'context-recovery', conversationId: 'chat-1' })
+  waiter.reconcile(new Set(['recovery-1']), 'chat-1')
+  t.mock.timers.tick(1_000)
+  assert.match((await pending).error!, /accept conversation recovery/)
+  const closing = waiter.wait('recovery-2', { operation: 'context-recovery' })
+  waiter.dispose()
+  assert.match((await closing).error!, /conversation recovery was accepted/)
+})

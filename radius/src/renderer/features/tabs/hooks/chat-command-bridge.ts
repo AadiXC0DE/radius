@@ -412,6 +412,8 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       chatId: message.chatId,
       ...(type === 'steer' && typeof message.expectedTurnId === 'string' ? { expectedTurnId: message.expectedTurnId } : {}),
       ...(message.preserveDraft === true ? { preserveDraft: true } : {}),
+      ...(type === 'send' && message.codexContextRecovery === 'image-limit'
+        ? { codexContextRecovery: 'image-limit' as const } : {}),
       ...(typeof message.clientMessageId === 'string' ? { clientMessageId: message.clientMessageId } : {}),
       ...(runtime ? { runtime } : {}),
       text,
@@ -1899,6 +1901,7 @@ export function installChatCommandBridge(
         provider: session.context.runtime.provider,
         model: session.context.runtime.model,
         ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
+        ...(command.codexContextRecovery ? { codexContextRecovery: command.codexContextRecovery } : {}),
         ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
         ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
         ...(command.quoteAttachments?.length ? { quoteAttachments: command.quoteAttachments } : {}),
@@ -1984,9 +1987,11 @@ export function installChatCommandBridge(
     void sendPromise.then(() => {
       settleResubmitResult({
         ok: false,
-        error: command.preserveDraft
-          ? 'Your answer was not accepted. Please try again.'
-          : 'The edited message ended before the host accepted it.',
+        error: command.codexContextRecovery
+          ? 'The conversation recovery ended before the host accepted it.'
+          : command.preserveDraft
+            ? 'Your answer was not accepted. Please try again.'
+            : 'The edited message ended before the host accepted it.',
       })
       const isStreaming = BrowserShellStreamingSessionService.isStreaming(
         session.context.identity.scopeId,
