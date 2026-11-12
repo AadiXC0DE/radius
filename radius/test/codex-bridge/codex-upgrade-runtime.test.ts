@@ -11,6 +11,8 @@ import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-ca
 import { readCodexRecoveryHistory, recoveryHistoryInput } from '../../src/main/lib/codex/thread-recovery.ts'
 import { openChatTurnJournal } from '../../src/main/lib/chat/chat-turn-journal.ts'
 import { CodexCommandOutputStore, type CommandOutputArchive } from '../../src/main/lib/codex/command-output-store.ts'
+import { CodexRecoveryHistoryStore, MAX_RECOVERY_SEED_CHARACTERS } from '../../src/main/lib/codex/recovery-history-store.ts'
+import { CodexRecoveryImageStore } from '../../src/main/lib/codex/recovery-images.ts'
 
 // Explicitly opt in with the pinned executable. All model responses come from
 // loopback and CODEX_HOME is isolated; no credentials or live inference are used.
@@ -72,7 +74,8 @@ async function fixture(t: TestContext, responseEvents: (requestIndex: number) =>
     }
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))
-    await rm(root, { recursive: true, force: true })
+    // Native background plugin setup can briefly finish writing after exit.
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -245,6 +248,56 @@ test('bundled app-server recovers image-limit history into a text-only seed with
   assert.doesNotMatch(serialized, /"type":"input_image"|"type":"function_call"/)
   const original = await readCodexRecoveryHistory(f.client, f.threadId)
   assert.equal(original.text, source.text, 'the original native history remains intact')
+})
+
+test('bundled app-server continues oversized archived history and can read saved results', {
+  skip: !binary, timeout: 60_000,
+}, async (t) => {
+  let archivePath = ''
+  const f = await fixture(t, (index) => completedResponse(`archive-${index}`, index === 1 ? [
+    { type: 'function_call', id: 'read-archive', call_id: 'read-archive', name: 'exec_command',
+      arguments: JSON.stringify({ cmd: `python3 -c 'import sys; print("ARCHIVE_ITEMS=" + str(sum(1 for _ in open(sys.argv[1]))))' '${archivePath.replace(/'/g, "'\\''")}'`,
+        max_output_tokens: 100 }) },
+  ] : [message('continued', 'Continued after reading the saved completed work.', 'final_answer')]))
+  const sourceItems = [
+    { type: 'userMessage', content: [{ type: 'text', text: 'Continue the completed work.' }] },
+    ...Array.from({ length: 604 }, (_, i) => ({ type: 'commandExecution', id: `completed-${i}`,
+      command: 'already-ran', aggregatedOutput: 'x'.repeat(9_000), exitCode: 0 })),
+  ]
+  // An optional private local capture exercises incident data without committing
+  // it or sending it to a provider. Inference remains the loopback fixture above.
+  const capturePath = process.env.RADIUS_CODEX_RECOVERY_HISTORY_CAPTURE
+  const capture = capturePath ? JSON.parse(await readFile(capturePath, 'utf8')) : null
+  const before = JSON.stringify(capture ?? sourceItems)
+  let page = 0
+  const sourceClient = { request: async (method: string) => capture
+    ? method === 'thread/read' ? capture.response : capture.pages[page++]
+    : { thread: { id: 'oversized-source', turns: [{ items: sourceItems }] } }
+  } as Parameters<typeof readCodexRecoveryHistory>[0]
+  const history = await readCodexRecoveryHistory(sourceClient, capture?.response.thread.id ?? 'oversized-source', {
+    conversationId: 'oversized-fixture', archiveImages: true,
+    historyStore: new CodexRecoveryHistoryStore(join(f.root, 'history')),
+    imageStore: new CodexRecoveryImageStore(join(f.root, 'images')),
+    store: new CodexCommandOutputStore(join(f.root, 'outputs')),
+  })
+  const header = JSON.parse(history.text.split('\n')[0])
+  archivePath = header.path
+  assert.ok(history.text.length <= MAX_RECOVERY_SEED_CHARACTERS)
+  assert.ok((await readFile(archivePath, 'utf8')).length > 2_000_000)
+  assert.equal(JSON.stringify(capture ?? sourceItems), before)
+  await f.client.request('turn/start', { threadId: f.threadId, clientUserMessageId: 'large-history-seed',
+    input: [recoveryHistoryInput(history.text), { type: 'text', text: 'Continue the interrupted task.', text_elements: [] }] })
+  assert.equal(((await f.done).params as { turn: { status: string } }).turn.status, 'completed')
+  assert.equal(f.requests.length, 2, 'only the new archive read runs; earlier tools are not replayed')
+  const request = JSON.stringify(f.requests[0])
+  assert.ok(request.includes(archivePath))
+  assert.doesNotMatch(request, /"type":"input_image"/)
+  assert.ok(JSON.stringify(f.requests[1]).includes(`ARCHIVE_ITEMS=${history.items.length}`), 'native tools can read the complete saved history')
+  const saved = await readCodexRecoveryHistory(f.client, f.threadId, {
+    conversationId: 'oversized-fixture', historyStore: new CodexRecoveryHistoryStore(join(f.root, 'history')),
+    store: new CodexCommandOutputStore(join(f.root, 'outputs')),
+  })
+  assert.ok(saved.items.some(item => item.type === 'userMessage' && item.clientId === 'large-history-seed'))
 })
 
 test('bundled app-server command output is archived before native and Radius persistence caps', {
