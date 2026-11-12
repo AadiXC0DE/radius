@@ -1,4 +1,4 @@
-import { isChatAgentFailureEvent } from './chat-failure-sentry-filter'
+import { isChatAgentFailureEvent } from './chat-failure-sentry-filter.ts'
 
 export const SENTRY_DIAGNOSTICS_GET_STATE_CHANNEL = 'browser-shell:sentry-diagnostics:get-state'
 export const SENTRY_DIAGNOSTICS_CHANGED_EVENT = 'browser-shell:sentry-diagnostics:changed'

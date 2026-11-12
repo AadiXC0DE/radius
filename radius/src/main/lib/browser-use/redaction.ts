@@ -5,6 +5,9 @@ import type { ToolResult } from './types.ts'
 // data still travels through `details` so callers that need the full structure get it; the
 // `text` rendering and any nested image fields show only metadata.
 export const AX_TREE_PLACEHOLDER = '[accessibility tree rendered below]'
+// Attached to every projected observation, so it is kept short; the harness
+// skill documents the full set of ways to read controls.
+const MODEL_OBSERVATION_OMITTED_NOTE = 'controls/text/headings/visibleDom omitted; act on [ref=eN] via tab.ax.*, or read tab.visibleDom() / tab.radiuswright.controls()'
 
 /**
  * A page observation the in-page helper produced with an accessibility tree.
@@ -62,7 +65,7 @@ function projectObservationForModel(record: Record<string, unknown> & { ax: { te
     ...(ax.truncated === true
       ? { axTruncated: 'tree cut at the character budget; call tab.ax.get({ maxChars }) or tab.ax.get({ root: "eN" }) for more' }
       : {}),
-    omitted: 'controls, text, headings and visibleDom are not in model context; act on [ref=eN] with tab.ax.click/fill/press, use tab.visibleDom() or browser_observe({ visibleDom: true }) for node ids and rects, tab.radiuswright.controls() for the control list',
+    omitted: MODEL_OBSERVATION_OMITTED_NOTE,
   }
   return output
 }
@@ -85,6 +88,120 @@ export function collectAxTrees(value: unknown, out: string[] = [], depth = 0): s
     collectAxTrees(entry, out, depth + 1)
   }
   return out
+}
+
+const TAB_IDENTITY_KEYS = ['webContentsId', 'targetId', 'browserTabId', 'tabId'] as const
+
+/**
+ * A harness tab/target record, as opposed to an arbitrary object a
+ * browser_run cell returned: only the former has its favicon dropped, so a
+ * cell that deliberately reads a page's icon URL still gets its value back.
+ */
+function isTabIdentityRecord(record: Record<string, unknown>): boolean {
+  return TAB_IDENTITY_KEYS.some((key) => key in record)
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+}
+
+function isAssertionRecord(record: Record<string, unknown>): boolean {
+  return typeof record.ok === 'boolean' && typeof record.matcher === 'string'
+}
+
+/**
+ * An assertion already carries the compared text as `actual` / `expected`;
+ * `textComparison` restates it three more times with offsets. A passing
+ * assertion keeps only a truncation flag. A failing one keeps what explains the
+ * mismatch: which text source was read, how it was normalised, and the raw or
+ * normalised strings where they differ from the top-level ones.
+ */
+function compactTextComparison(assertion: Record<string, unknown>, comparison: unknown): Record<string, unknown> | undefined {
+  const record = asRecord(comparison)
+  if (!record) return undefined
+  const actual = asRecord(record.actual)
+  const rawActual = asRecord(record.rawActual)
+  const expected = asRecord(record.expected)
+  const truncated = [actual, rawActual, expected].some((part) => part?.truncated === true)
+  if (assertion.ok === true) return truncated ? { truncated: true } : undefined
+  return {
+    ...(typeof record.source === 'string' ? { source: record.source } : {}),
+    ...(typeof record.normalization === 'string' ? { normalization: record.normalization } : {}),
+    ...(typeof rawActual?.value === 'string' && rawActual.value !== actual?.value ? { rawActual: rawActual.value } : {}),
+    ...(typeof expected?.value === 'string' && expected.value !== assertion.expected ? { normalizedExpected: expected.value } : {}),
+    ...(truncated ? { truncated: true } : {}),
+  }
+}
+
+type LabelledEntry = { kind: string; label: string }
+
+function isLabelledEntry(value: unknown): value is LabelledEntry {
+  const record = asRecord(value)
+  return record !== null && typeof record.kind === 'string' && typeof record.label === 'string'
+    && Object.keys(record).length === 2
+}
+
+function isKeyValueEntry(value: unknown): value is { key: string; value: string } {
+  const record = asRecord(value)
+  return record !== null && typeof record.key === 'string' && typeof record.value === 'string'
+    && Object.keys(record).length === 2
+}
+
+/** `[{kind, label}]` -> `{ kind: [labels] }`: same content, no repeated keys. */
+function groupLabelsByKind(entries: unknown[]): unknown {
+  if (entries.length === 0 || !entries.every(isLabelledEntry)) return redactedBrowserHarnessValue(entries)
+  const grouped: Record<string, string[]> = {}
+  for (const entry of entries as LabelledEntry[]) (grouped[entry.kind] ??= []).push(entry.label)
+  return grouped
+}
+
+function isPageFacts(record: Record<string, unknown>): boolean {
+  return Array.isArray(record.appliedFilters) || Array.isArray(record.availableFilters)
+    || Array.isArray(record.urlParams) || 'resultCount' in record
+}
+
+/**
+ * The per-result `observed` page facts, in a tighter rendering. Nothing the
+ * skill tells the agent to read is removed: filter labels and URL params stay,
+ * only their wrapping changes, and `url` / `title` are dropped just when the
+ * sibling `tab` already states the same value.
+ */
+function compactPageFacts(facts: Record<string, unknown>, tab: Record<string, unknown> | null): Record<string, unknown> {
+  const output: Record<string, unknown> = {}
+  for (const [key, current] of Object.entries(facts)) {
+    if ((key === 'url' || key === 'title') && tab && typeof current === 'string' && tab[key] === current) continue
+    if ((key === 'appliedFilters' || key === 'availableFilters') && Array.isArray(current)) {
+      output[key] = groupLabelsByKind(current)
+      continue
+    }
+    if (key === 'urlParams' && Array.isArray(current) && current.every(isKeyValueEntry)) {
+      output[key] = current.map((param) => `${param.key}=${param.value}`)
+      continue
+    }
+    output[key] = redactedBrowserHarnessValue(current)
+  }
+  return output
+}
+
+function withoutAssertionEvidence(assertion: unknown): unknown {
+  if (!assertion || typeof assertion !== 'object') return assertion
+  const { evidence: _sourceEvidence, evidenceJson: _sourcePacket, ...result } = assertion as Record<string, unknown>
+  return result
+}
+
+function assertionsKey(assertions: unknown[]): string {
+  return JSON.stringify(assertions.map(withoutAssertionEvidence))
+}
+
+/** Assertion arrays the cell itself returned (`result.assertions`, or one level down). */
+function assertionArraysIn(result: unknown): Set<string> {
+  const keys = new Set<string>()
+  const top = asRecord(result)
+  if (!top) return keys
+  for (const record of [top, ...Object.values(top).map(asRecord)]) {
+    if (record && Array.isArray(record.assertions) && record.assertions.length > 0) keys.add(assertionsKey(record.assertions))
+  }
+  return keys
 }
 
 export function redactedBrowserHarnessValue(value: unknown): unknown {
@@ -117,6 +234,22 @@ export function redactedBrowserHarnessValue(value: unknown): unknown {
       output.base64 = '[base64 data omitted]'
       continue
     }
+    // Tab identity carries the favicon for the chat UI, which reads it from
+    // `details`. The model never needs it, and as a data: URI it was 21% of
+    // all tool-result text on fleet-250-1111-gpt61sol-900s-r1.
+    if (key === 'favicon' && isTabIdentityRecord(record)) continue
+    if (key === 'textComparison' && isAssertionRecord(record)) {
+      const compact = compactTextComparison(record, current)
+      if (compact && Object.keys(compact).length > 0) output.textComparison = compact
+      continue
+    }
+    if (key === 'observed') {
+      const facts = asRecord(current)
+      if (facts && isPageFacts(facts)) {
+        output.observed = compactPageFacts(facts, asRecord(record.tab))
+        continue
+      }
+    }
     if (key === 'text' && typeof current === 'string' && mimeType) {
       output.text = '[clipboard text omitted ' + current.length + ' chars]'
       continue
@@ -148,14 +281,16 @@ export function redactedBrowserHarnessValue(value: unknown): unknown {
       continue
     }
     if (key === 'actionTrace' && Array.isArray(current)) {
-      output.actionTrace = current.map(modelVisibleActionTraceEntry)
+      const tab = asRecord(record.tab)
+      output.actionTrace = current.map((entry) => modelVisibleActionTraceEntry(entry, tab))
       continue
     }
     // Reviewer-only record of reads (see BrowserRunReviewRecorder).
     if (key === 'reviewTrace' && Array.isArray(current)) continue
     if (key === 'reviewEvidence') continue
     if (key === 'verificationLedger' && Array.isArray(current)) {
-      output.verificationLedger = current.map(modelVisibleVerificationEntry)
+      const returned = assertionArraysIn(record.result)
+      output.verificationLedger = current.map((entry) => modelVisibleVerificationEntry(entry, returned))
       continue
     }
     output[key] = redactedBrowserHarnessValue(current)
@@ -174,9 +309,10 @@ const MODEL_OMITTED_ACTION_TRACE_EVIDENCE_KEYS = new Set(['observation', 'screen
 // Reviewer-only context (timestamps, pointer points, read geometry). Dropped
 // without a placeholder: it exists for people replaying the run, and the model
 // view must stay byte-identical whether or not it was recorded.
-const MODEL_DROPPED_ACTION_TRACE_KEYS = new Set(['review'])
+// `startedAtMs` is an absolute wall-clock stamp; `elapsedMs` stays.
+const MODEL_DROPPED_ACTION_TRACE_KEYS = new Set(['review', 'startedAtMs'])
 
-function modelVisibleActionTraceEntry(entry: unknown): unknown {
+function modelVisibleActionTraceEntry(entry: unknown, tab: Record<string, unknown> | null = null): unknown {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     return redactedBrowserHarnessValue(entry)
   }
@@ -184,6 +320,11 @@ function modelVisibleActionTraceEntry(entry: unknown): unknown {
   const output: Record<string, unknown> = {}
   for (const [key, current] of Object.entries(record)) {
     if (MODEL_DROPPED_ACTION_TRACE_KEYS.has(key)) continue
+    // The page the action ran on is the result's `tab` unless it navigated away.
+    if ((key === 'url' || key === 'title') && tab && typeof current === 'string' && tab[key] === current) continue
+    // The CSS path of the element acted on. The agent addressed it by `target`
+    // already; the path only helps when the action failed and needs another route.
+    if (key === 'node_id' && record.ok === true && 'target' in record) continue
     if (MODEL_OMITTED_ACTION_TRACE_EVIDENCE_KEYS.has(key) && current && typeof current === 'object') {
       output[key] = '[per-action ' + key + ' omitted from model context; retained in artifact log]'
       continue
@@ -199,7 +340,7 @@ function modelVisibleActionTraceEntry(entry: unknown): unknown {
 // in `details` for the artifact log and the substrate-native judge.
 const MODEL_OMITTED_VERIFICATION_KEYS = new Set(['observed', 'screenshot', 'image'])
 
-function modelVisibleVerificationEntry(entry: unknown): unknown {
+function modelVisibleVerificationEntry(entry: unknown, returnedAssertions: ReadonlySet<string> = new Set()): unknown {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     return redactedBrowserHarnessValue(entry)
   }
@@ -207,11 +348,10 @@ function modelVisibleVerificationEntry(entry: unknown): unknown {
   const output: Record<string, unknown> = {}
   for (const [key, current] of Object.entries(record)) {
     if (key === 'assertions' && Array.isArray(current)) {
-      output[key] = current.map((assertion) => {
-        if (!assertion || typeof assertion !== 'object') return redactedBrowserHarnessValue(assertion)
-        const { evidence: _sourceEvidence, evidenceJson: _sourcePacket, ...result } = assertion
-        return redactedBrowserHarnessValue(result)
-      })
+      // A cell that returns its checkpoint puts the same assertions in `result`.
+      output[key] = current.length > 0 && returnedAssertions.has(assertionsKey(current))
+        ? `[the same ${current.length} assertion(s) as in result]`
+        : current.map((assertion) => redactedBrowserHarnessValue(withoutAssertionEvidence(assertion)))
       continue
     }
     if (MODEL_OMITTED_VERIFICATION_KEYS.has(key) && current && typeof current === 'object') {
@@ -226,7 +366,8 @@ function modelVisibleVerificationEntry(entry: unknown): unknown {
 export function toolText(value: unknown): string {
   if (typeof value === 'string') return value
   try {
-    const json = JSON.stringify(redactedBrowserHarnessValue(value), null, 2)
+    // Compact on purpose: two-space indentation was 8% of all tool-result text.
+    const json = JSON.stringify(redactedBrowserHarnessValue(value))
     const trees = collectAxTrees(value)
     if (!trees.length) return json
     // The tree is rendered as plain indented text after the JSON so the model

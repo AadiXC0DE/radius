@@ -168,7 +168,7 @@ test('a browser_run result that returns an observation object is projected the s
     activeElement: null, focusedElement: null, headings: [], controls: [{ node_id: 'css:big' }], dialogs: [], popovers: [], toasts: [], text: 'BLOB', dom: {}, visibleDom: { controls: [{ node_id: 'css:big' }] },
   }
   const text = toolText({ ok: true, result: { obs: observation, count: 3 } })
-  assert.match(text, /"count": 3/)
+  assert.match(text, /"count":3/)
   assert.doesNotMatch(text, /css:big|BLOB/)
   assert.match(text, /- button "Save" \[ref=e5\]/)
 })

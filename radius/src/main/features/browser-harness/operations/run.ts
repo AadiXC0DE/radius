@@ -20,6 +20,7 @@ import {
   diffBrowserHarnessTargets,
   normalizeBrowserHarnessTab,
 } from './browser-harness-observation.ts'
+import { captchaSkillInjectionFor } from './captcha-skill-injection.ts'
 import { domainSkillDisclosureForUrl } from './domain-skill-disclosure.ts'
 import {
   captureBrowserScreenshot,
@@ -87,11 +88,17 @@ export async function runCode(
   })
   const afterTargets = getTargetSnapshots(context)
   const domainSkillAvailable = await domainSkillDisclosureForUrl(context, session, wc.getURL())
+  // The cell may have selected another page (browser.tabs.open / claim); probe
+  // the one the agent is on now. Reads activePage directly so a closed page
+  // is not replaced by this check.
+  const currentPage = session.activePage?.isLive() ? session.activePage : null
+  const captchaSkill = await captchaSkillInjectionFor(session, currentPage?.wc ?? wc)
   return {
     ...result,
     tab: normalizeBrowserHarnessTab(context, wc),
     targetDelta: diffBrowserHarnessTargets(beforeTargets, afterTargets),
     ...(domainSkillAvailable ? { domainSkillAvailable } : {}),
+    ...(captchaSkill ? { captchaSkill } : {}),
     ...(created ? { opened: normalizedOpenedPage(page), background: true } : {}),
   }
 }
