@@ -65,9 +65,9 @@ test('Claude Code beta-header error action persists compatibility mode before re
       }))
     })
 
-    assert.match(dom.window.document.body.textContent ?? '', /Something went wrong/)
-    assert.match(dom.window.document.body.textContent ?? '', /We couldn’t send your message\. Try again to continue\./)
-    assert.doesNotMatch(dom.window.document.body.textContent ?? '', /beta headers|Anthropic|HIPAA/i)
+    assert.match(dom.window.document.body.textContent ?? '', /Claude Code Error/)
+    assert.ok(dom.window.document.body.textContent?.includes(HIPAA_CONTEXT_MANAGEMENT_ERROR.message))
+    assert.match(dom.window.document.body.textContent ?? '', /HIPAA/)
     const bannerActions = Array.from(dom.window.document.querySelectorAll('button')).filter(
       (button) => button.textContent?.trim(),
     )
@@ -142,18 +142,9 @@ test('Claude Code beta-header error action persists compatibility mode before re
     })
 
     const genericBannerText = dom.window.document.body.textContent ?? ''
-    assert.match(genericBannerText, /Internal Error/)
-    assert.match(
-      genericBannerText,
-      /Make sure you've properly connected to your agent, or contact support if this issue persists\./,
-    )
-    assert.doesNotMatch(genericBannerText, /We couldn’t send your message/)
-    const supportLink = dom.window.document.querySelector<HTMLAnchorElement>(
-      'a[href="https://discord.gg/example"]',
-    )
-    assert.ok(supportLink)
-    assert.equal(supportLink.textContent?.trim(), 'contact support')
-    assert.equal(supportLink.target, '_blank')
+    assert.match(genericBannerText, /Agent Error/)
+    assert.match(genericBannerText, /unexpected renderer failure/)
+    assert.doesNotMatch(genericBannerText, /Make sure you've properly connected|Internal Error/)
 
     const genericAction = Array.from(dom.window.document.querySelectorAll('button')).find(
       (button) => button.textContent?.trim().startsWith('Try again'),
@@ -177,6 +168,30 @@ test('Claude Code beta-header error action persists compatibility mode before re
       'retry',
       'retry',
     ])
+
+    const imageLimit = 'Exceeded maximum number of images (50) allowed in the request.'
+    const cases = [
+      [JSON.stringify({ error: { message: imageLimit, type: 'invalid_request_error' } }), imageLimit],
+      ['spawn /missing/codex ENOENT', 'spawn /missing/codex ENOENT'],
+      ['Cursor Agent exited with code 1', 'Cursor Agent exited with code 1'],
+      ['OpenCode provider authentication failed', 'OpenCode provider authentication failed'],
+      ['Provider request failed: 402 Insufficient Balance', 'Provider request failed: 402 Insufficient Balance'],
+      ['Insufficient quota for this organization', 'Insufficient quota for this organization'],
+      ['Failed to fetch: provider connection reset', 'Failed to fetch: provider connection reset'],
+      ['Long failure: ' + 'x'.repeat(900), 'Long failure: ' + 'x'.repeat(900)],
+      ['<script>untrusted error text</script>', '<script>untrusted error text</script>'],
+      ['', 'The agent stopped without providing an error message.'],
+    ]
+    for (const [message, expected] of cases) {
+      await act(async () => {
+        root.render(React.createElement(BrowserShellChatErrorBanner, {
+          error: new Error(message), onRetry: () => {}, onDismiss: () => {},
+        }))
+      })
+      assert.equal(rootElement.querySelector('[role="alert"]')?.textContent, expected)
+      assert.doesNotMatch(rootElement.textContent ?? '', /Internal Error|properly connected to your agent/)
+      assert.equal(rootElement.querySelector('script'), null, 'error text cannot execute markup')
+    }
 
     // Native Codex incomplete responses already have an actionable inline
     // failure. Neither a generic popup nor its retry shortcut should replay it.

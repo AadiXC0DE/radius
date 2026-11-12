@@ -11,6 +11,7 @@ import {
   readRadiusBrowserSentryDsn,
   shouldEnableRadiusBrowserSentry,
   RADIUS_BROWSER_SENTRY_DSN,
+  RADIUS_BROWSER_SENTRY_EVAL_ENVIRONMENT,
   RADIUS_BROWSER_SENTRY_IGNORE_ERRORS_MAIN,
 } from '@shared/observability/sentry-config'
 import { getRadiusBrowserBuildMetadata } from '@main/lib/build-metadata'
@@ -128,10 +129,13 @@ export function initSentryMain(): void {
     }
   }
 
+  // Agent-harness (eval) launches report under their own environment so
+  // their errors never count against a release channel's real users.
+  const harnessRun = process.env.INSPECTOR_AGENT_HARNESS === '1'
   try {
     Sentry.init({
       dsn,
-      environment: getRadiusBrowserSentryEnvironment(metadata, app.isPackaged),
+      environment: harnessRun ? RADIUS_BROWSER_SENTRY_EVAL_ENVIRONMENT : getRadiusBrowserSentryEnvironment(metadata, app.isPackaged),
       release: buildRadiusBrowserSentryRelease(app.getVersion()),
       tracesSampler: ({ inheritOrSampleWith }) => sentryDiagnosticTraceSampleRate(
         fullDiagnostics, app.isPackaged ? 0.3 : 1, inheritOrSampleWith,
@@ -156,6 +160,14 @@ export function initSentryMain(): void {
       ignoreErrors: [...RADIUS_BROWSER_SENTRY_IGNORE_ERRORS_MAIN],
     })
     Sentry.setTags(buildRadiusBrowserSentryTags(metadata))
+    if (harnessRun) {
+      // Renderer events are forwarded through this process carrying the
+      // build's channel; restamp them too.
+      Sentry.addEventProcessor((event) => ({ ...event, environment: RADIUS_BROWSER_SENTRY_EVAL_ENVIRONMENT }))
+      Sentry.setTag('agentHarness', 'true')
+      const harnessRunId = process.env.INSPECTOR_AGENT_HARNESS_RUN_ID?.trim()
+      if (harnessRunId) Sentry.setTag('agentHarnessRun', harnessRunId)
+    }
     if (startupProfiler) {
       profilingSetup = Promise.resolve()
       Sentry.setTag('mainProfiling', 'ready')

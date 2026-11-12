@@ -4,6 +4,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { EventEmitter } from 'node:events'
+import { spaceForInitialBrowserWindow } from '../../src/main/features/profiles/window-manager/profile-space-selection'
 import { SpaceRegistry } from '../../src/main/features/profiles/registry/space-registry'
 import { ProfileSpacesController } from '../../src/main/features/profiles/window-manager/profile-spaces-controller'
 import { SpaceSessionRouter } from '../../src/main/features/profiles/window-manager/space-session-router'
@@ -118,7 +119,7 @@ test('startup restores only the selected Space, even with several windows in the
   const ownId = registry.newWindowSessionId(selected.id)
   const windows = [{ id: 'legacy', tabs: [] }, { id: ownId, tabs: [] }]
   const restored: string[] = []
-  const context = vm.createContext({ startupDebug() {}, restoreUpdateRestartBrowserWindows: async () => false,
+  const context = vm.createContext({ spaceForInitialBrowserWindow, startupDebug() {}, restoreUpdateRestartBrowserWindows: async () => false,
     getSpaceSessionRouter: () => ({ additionalStartupRoots: () => [] }), reserveBrowserSessionRestore() {},
     readLastActiveSpace: () => selected.id, spaceRegistry: registry, resolveProfileId: () => 'work',
     readTabSessionWindows: (id: string) => { assert.equal(id, 'work'); return windows },

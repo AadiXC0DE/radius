@@ -1,3 +1,5 @@
+import type { WebContents } from 'electron'
+
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
 import { browserSessions } from '../session/index.ts'
@@ -9,6 +11,7 @@ import {
   type BrowserHarnessObservation,
 } from './browser-harness-observation.ts'
 import { captureBrowserScreenshot } from './browser-harness-observe-ops.ts'
+import { captchaSkillInjectionFor } from './captcha-skill-injection.ts'
 import { statePart, withTimeout } from './browser-harness-utils.ts'
 
 import { observe } from './shared.ts'
@@ -23,8 +26,19 @@ export async function observeBrowser(
   context: RadiusAgentHostBrowserHarnessContext | undefined,
   input: unknown,
 ): Promise<Record<string, unknown>> {
+  const session = browserSessions.for(context)
+  const wc = (await session.ensureActivePage(context)).wc
+  const result = await observeActivePage(context, wc, input)
+  const captchaSkill = await captchaSkillInjectionFor(session, wc)
+  return captchaSkill ? { ...result, captchaSkill } : result
+}
+
+async function observeActivePage(
+  context: RadiusAgentHostBrowserHarnessContext | undefined,
+  wc: WebContents,
+  input: unknown,
+): Promise<Record<string, unknown>> {
   const parsed = parseBrowserObserveInput(input)
-  const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
   // Evidence frames: the judge's per-step proof used to come from the agent's
   // decisive checkpoint, captured after the page had settled. Without
   // checkpoints the harness captures the frame itself; `quietMs` makes it wait

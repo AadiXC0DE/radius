@@ -44,7 +44,8 @@ export const SNAPSHOT_AGENTRUNS_BUDGET: SnapshotAgentRunsBudget = {
  * The per-field cap targets heavy NON-PROSE fields — tool result/args/streaming
  * output and expanded-view histories. Top-level assistant/thinking prose is not
  * subject to that per-field cap. The aggregate budget reserves the model's
- * structure before shortening content, so it cannot erase item kinds or IDs.
+ * structure, then assistant text (newest first), before tool/reasoning content.
+ * Oversized assistant text is explicitly marked so restoration can recover it.
  *
  * Non-mutating: returns new objects and leaves the caller's store entries (which
  * feed the live render) untouched. Capping is deterministic, so two snapshots with
@@ -77,11 +78,26 @@ export function capAgentRunsForSnapshot(
   }
   const stringBudget = { remaining: maxTotalStringChars }
   const admittedRuns = reserveSnapshotStructure(perFieldCapped, stringBudget)
+  const assistantText = new Map<AgentEventItem, string>()
+  // A final reply usually follows the largest tool outputs. Reserve prose
+  // before walking content in display order, or those outputs can erase it.
+  for (let runIndex = admittedRuns.length - 1; runIndex >= 0; runIndex -= 1) {
+    const items = admittedRuns[runIndex].items
+    for (let itemIndex = items.length - 1; itemIndex >= 0; itemIndex -= 1) {
+      const item = items[itemIndex]
+      if (item.kind === 'assistant') assistantText.set(item, boundedString(item.text, stringBudget))
+    }
+  }
   const cappedRuns = admittedRuns.map((run) => ({
     ...run,
-    items: run.items.map((item) => mapItemContent(item, (content) => (
-      deepLimitStringChars(content, stringBudget, new WeakSet())
-    ))),
+    items: run.items.map((item) => {
+      const capped = mapItemContent(item, (content) => (
+        deepLimitStringChars(content, stringBudget, new WeakSet())
+      ), assistantText.get(item))
+      return item.kind === 'assistant' && capped.kind === 'assistant' && capped.text !== item.text
+        ? { ...capped, textTruncated: true }
+        : capped
+    }),
   }))
   if (usage) {
     Object.assign(usage, {
@@ -112,13 +128,21 @@ interface StringBudgetState {
 type SnapshotItem = AgentEventItem | ThinkingSegment
 
 /** Only content may be shortened; unlisted fields are preserved by default. */
-function mapItemContent<T extends SnapshotItem>(item: T, mapContent: (value: unknown) => unknown): T {
+function mapItemContent<T extends SnapshotItem>(
+  item: T,
+  mapContent: (value: unknown) => unknown,
+  reservedAssistantText?: string,
+): T {
   const next: Record<string, unknown> = { ...item }
   for (const field of [
     'text', 'message', 'label', 'payload', 'streamingContent',
     'thinkingHistory', 'activityHistory', 'details',
   ]) {
-    if (Object.prototype.hasOwnProperty.call(next, field)) next[field] = mapContent(next[field])
+    if (Object.prototype.hasOwnProperty.call(next, field)) {
+      next[field] = field === 'text' && reservedAssistantText !== undefined
+        ? reservedAssistantText
+        : mapContent(next[field])
+    }
   }
   if (item.kind === 'tool' && Array.isArray(item.contentHistory)) {
     next.contentHistory = item.contentHistory.map((entry) => ({

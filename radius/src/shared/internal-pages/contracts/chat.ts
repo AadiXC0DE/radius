@@ -290,8 +290,9 @@ export type ChatPageCommand =
       type: 'send'
       chatId: string
       clientMessageId?: string
-      /** Card replies preserve the independent composer draft and request a delivery acknowledgement. */
+      /** Card replies and recovery preserve the composer draft and request a delivery acknowledgement. */
       preserveDraft?: boolean
+      codexContextRecovery?: 'image-limit'
       runtime?: Partial<BrowserShellRuntimeSelection>
       text: string
       htmlContent?: string

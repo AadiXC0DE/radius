@@ -1,7 +1,7 @@
 {
   "name": "radiusbrowser",
   "productName": "Radius",
-  "version": "0.1.100-nightly.2",
+  "version": "0.1.100-nightly.10",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "type": "module",
@@ -141,7 +141,7 @@
     "test:profiles": "tsx --tsconfig tsconfig.test.json --test test/profiles/*.test.ts",
     "test:spaces": "tsx --tsconfig tsconfig.test.json --test test/keybindings/profile-space-shortcuts.test.ts test/profiles/profile-spaces-controller.test.ts test/profiles/profile-spaces-window.test.ts test/profiles/profile-menu-command.test.ts test/profiles/space-creation-flow.test.ts test/profiles/space-projection.test.ts test/profiles/renderer-profiles-store.test.ts test/native-shell/native-spaces-routing.test.ts test/native-shell/native-shell-readiness.test.ts test/native-shell/native-browser-shell-lifecycle.test.ts && node --test test/profiles/profile-spaces-electron.test.mjs test/profiles/space-creation-canvas-electron.test.mjs",
     "test:replay": "tsx --test test/replay/*.test.ts",
-    "test:observability": "tsx --test test/observability/*.test.ts",
+    "test:observability": "tsx --tsconfig tsconfig.test.json --test test/observability/*.test.ts",
     "test:process-env": "tsx --tsconfig tsconfig.test.json --test test/process-env/*.test.ts",
     "test:keybindings": "tsx --tsconfig tsconfig.test.json --test test/keybindings/*.test.ts",
     "test:settings:native": "bash ./scripts/test-native-settings-design.sh",

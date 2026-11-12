@@ -787,6 +787,7 @@ import {
   registerContentBlockingHandlers,
 } from '@main/features/content-blocking/content-blocking'
 import { initializeContentBlockingForSkippedOnboarding } from '@main/features/content-blocking/content-blocking-startup'
+import { applyConfiguredSecureDns, applyPrivacySecurityDefaults, secureDnsModeFromPreferences } from '@main/features/content-blocking/privacy-security-defaults'
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
 import { registerDialogPlaygroundHandlers } from '@main/features/dialogs/dialog-playground'
@@ -1141,7 +1142,7 @@ import {
   setAppearancePreference,
 } from '@main/features/appearance/appearance-controller'
 import { watchRadiusSettingsToml } from '@main/features/settings/radius-settings-toml'
-import { openRadiusConfigInTab } from '@main/features/settings/radius-config'
+import { getRadiusConfig, openRadiusConfigInTab } from '@main/features/settings/radius-config'
 import { applyConfiguredContentBlocking, setConfiguredContentBlocking } from '@main/features/settings/content-blocking-config'
 import {
   BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
@@ -1208,7 +1209,7 @@ import { presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { getProfileColorDefinition } from '@shared/profiles/palette'
 import type { BrowserShellSpace, CreateSpaceInput } from '@shared/profiles/spaces'
-import { spaceIdForProfileSelection } from '@main/features/profiles/window-manager/profile-space-selection'
+import { spaceIdForProfileSelection, spaceForInitialBrowserWindow } from '@main/features/profiles/window-manager/profile-space-selection'
 import { createProfileSpaceShortcutHandlers } from '@main/features/profiles/window-manager/profile-space-shortcuts'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -1771,7 +1772,7 @@ async function selectBrowserSpace(source: BrowserWindow, spaceId: string, signal
 
 async function selectBrowserProfileSpace(source: BrowserWindow, profileId: string): Promise<OpenProfileWindowResult> {
   const spaceId = spaceIdForProfileSelection(spaceRegistry.list(), profileId, spaceForWindow(activeProfileSpaceWindow(source))?.id ?? null)
-  if (!spaceId) throw new Error('This Profile has no available Space.')
+  if (!spaceId) throw new Error('This Profile has no Space. Choose it for a new or existing Space in Settings.')
   return selectBrowserSpace(source, spaceId)
 }
 
@@ -2019,10 +2020,11 @@ function resolveProfileId(profileId?: string): string {
   const focusedNormalProfileId = focusedProfileId && !isPrivateBrowsingProfileId(focusedProfileId)
     ? focusedProfileId
     : null
-  return explicitProfileId
-    ?? focusedNormalProfileId
+  if (explicitProfileId) return explicitProfileId
+  const preferred = focusedNormalProfileId
     ?? profileRegistry.getDefaultProfileId()
     ?? ensureDefaultProfile(profileRegistry).id
+  return spaceForInitialBrowserWindow(spaceRegistry.list(), undefined, preferred)?.profileId ?? preferred
 }
 
 function profileIdShouldPersistBrowserState(profileId: string | null): boolean {
@@ -4003,7 +4005,10 @@ function refreshApplicationMenu(): void {
     },
     keepInDock: keepRadiusInDock,
     isDefaultBrowser: () => getDefaultBrowserStatus().isDefault,
-    listProfiles: () => profileRegistry.listProfiles(),
+    listProfiles: () => {
+      const usedProfiles = new Set(spaceRegistry.list().map(space => space.profileId))
+      return profileRegistry.listProfiles().filter(profile => usedProfiles.has(profile.id))
+    },
     getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
     listRecentChats: () => {
       if (!applicationMenuChatConversationIndex) return []
@@ -4360,6 +4365,10 @@ function openProfileWindow(profileId: string): OpenProfileWindowResult {
   const profile = profileRegistry.getProfile(profileId)
   if (!profile) {
     throw new Error(`Unknown profile: ${profileId}`)
+  }
+
+  if (!spaceRegistry.list().some(space => space.profileId === profileId)) {
+    throw new Error('This Profile has no Space. Choose it for a new or existing Space in Settings.')
   }
 
   const { window, created } = profileWindowManager.focusOrCreateProfileWindow(profileId, (nextProfileId) => {
@@ -5440,8 +5449,7 @@ async function restoreInitialBrowserWindows(
   }
 
   const lastSpace = readLastActiveSpace()
-  const selectedSpace = (lastSpace ? spaceRegistry.get(lastSpace) : null)
-    ?? spaceRegistry.get(resolveProfileId())
+  const selectedSpace = spaceForInitialBrowserWindow(spaceRegistry.list(), lastSpace, resolveProfileId())
   if (!selectedSpace) throw new Error('No initial Space is available.')
   const profileId = selectedSpace.profileId
   const restoredWindows = readTabSessionWindows(profileId)
@@ -5650,8 +5658,15 @@ async function importFromAnotherBrowser(options: {
       setDefaultProfile: (profileId) => {
         profileRegistry.setDefaultProfile(profileId)
       },
-      openProfileWindow,
+      openProfileWindow: profileId => {
+        if (spaceRegistry.list().some(space => space.profileId === profileId)) return openProfileWindow(profileId)
+        // Importing sign-ins need not create a browser Space. Keep the source
+        // window and let the user choose where to use the imported Profile.
+        openSettingsWindow({ profileId, section: 'spaces' })
+        return undefined
+      },
       closeSourceWindow: ({ importedWindowId }) => {
+        if (importedWindowId === null) return
         closeBrowserImportSourceWindow({
           sourceWindow: focusedWindow,
           importedWindowId,
@@ -5671,22 +5686,12 @@ async function importFromAnotherBrowser(options: {
   }
 }
 
-async function createProfileFromPrompt(name: string, sourceWindowId?: number): Promise<string> {
-  const source = typeof sourceWindowId === 'number' && Number.isSafeInteger(sourceWindowId)
-    ? BrowserWindow.fromId(sourceWindowId) : focusedBrowserShellWindowForShortcut({})
-  const profile = createProfile({
-    name,
-  })
-  // Announce the registry mutation before any cold target attaches its shell.
+async function createProfileFromPrompt(name: string): Promise<string> {
+  const profile = createProfile({ name })
   broadcastProfilesUpdated()
   await prepareProfileBuiltIns(profile)
-  const activeSource = source ? profileSpaces.activeWindowFor(source) : null
-  const sourceProfile = activeSource && !activeSource.isDestroyed()
-    ? profileWindowManager.getWindowProfileId(activeSource.id) : null
-  if (activeSource && sourceProfile && profileRegistry.getProfile(sourceProfile)) {
-    await profileSpaces.prepareCollection(activeSource)
-    await profileSpaces.switchTo(activeSource, profile.id)
-  } else openProfileWindow(profile.id)
+  // Profiles own sign-ins. They become visible browser Spaces only when the
+  // user chooses them for a new Space or reassigns an existing one.
   refreshApplicationMenu()
   refreshSettingsWindow({ profileId: profile.id, section: 'profiles' })
   broadcastProfilesUpdated()
@@ -5739,8 +5744,9 @@ async function deleteProfileFromSettings(profileId: string): Promise<string | nu
     throw new Error('Unable to find that profile.')
   }
 
-  const fallbackProfileId = profiles.find((profile) => profile.id !== profileId)?.id
-    ?? profileRegistry.getDefaultProfileId()
+  const remainingSpace = spaceRegistry.list().find(space => space.profileId !== profileId)
+  if (!remainingSpace) throw new Error('Move a Space to another Profile before deleting this Profile.')
+  const fallbackProfileId = remainingSpace.profileId
   if (!fallbackProfileId) {
     throw new Error('Unable to choose a remaining profile.')
   }
@@ -6295,6 +6301,7 @@ app.on('session-created', (browserSession) => {
     browserSession,
     process.env[SKIP_STARTUP_NUX_ENV] === '1',
   )
+  applyPrivacySecurityDefaults(browserSession)
 })
 
 app.whenReady().then(async () => {
@@ -6302,6 +6309,7 @@ app.whenReady().then(async () => {
     session.defaultSession,
     process.env[SKIP_STARTUP_NUX_ENV] === '1',
   )
+  applyPrivacySecurityDefaults(session.defaultSession)
   startupDebug('main:when-ready:start', {
     windowCount: BrowserWindow.getAllWindows().length,
   })
@@ -6332,6 +6340,7 @@ app.whenReady().then(async () => {
     for (const profile of profileRegistry.listProfiles()) {
       if (!profile.offTheRecord) applyConfiguredContentBlocking(profile.id, session.fromPartition(profile.partition))
     }
+    applyConfiguredSecureDns(session.defaultSession, secureDnsModeFromPreferences(getRadiusConfig().read().preferences))
     broadcastSettingsPreferencesUpdated()
     broadcastProfilesUpdated()
   })
@@ -6353,6 +6362,7 @@ app.whenReady().then(async () => {
   for (const profile of profileRegistry.listProfiles()) {
     if (!profile.offTheRecord) applyConfiguredContentBlocking(profile.id, session.fromPartition(profile.partition))
   }
+  applyConfiguredSecureDns(session.defaultSession, secureDnsModeFromPreferences(getRadiusConfig().read().preferences))
   if (await runHarnessChromeCookieSeedIfRequested()) {
     // Seed-builder run: cookies imported into the default profile and flushed to
     // disk. Quit before opening any window so the harness can clone the seed.
@@ -6523,7 +6533,7 @@ app.whenReady().then(async () => {
     deleteSpace: async spaceId => {
       if (deletingSpaceIds.size) throw new Error('A Space is already being deleted. Try again when it finishes.')
       const space = spaceRegistry.get(spaceId)
-      if (!space || !spaceRegistry.canRemove(spaceId)) throw new Error('Keep at least one Space for this Profile. Create another Space first.')
+      if (!space || !spaceRegistry.canRemove(spaceId)) throw new Error('Keep at least one Space in Radius. Create another Space first.')
       const sessions = (readTabSessionProfile(space.profileId)?.windows ?? [])
         .filter(saved => spaceRegistry.spaceForSession(space.profileId, saved.id)?.id === spaceId)
       deletingSpaceIds.add(spaceId)
@@ -6541,7 +6551,7 @@ app.whenReady().then(async () => {
         getSpaceDownloadSettings().set(spaceId, null)
       } finally { deletingSpaceIds.delete(spaceId) }
     },
-    onSpacesChanged: refreshNativeProfileSpaces,
+    onSpacesChanged: () => { refreshNativeProfileSpaces(); refreshApplicationMenu() },
     onSpaceLookPreview: () => publishNativeProfileSpaces(),
     openSpace: async (spaceId, sourceWindowId) => {
       const source = (sourceWindowId ? BrowserWindow.fromId(sourceWindowId) : null) ?? focusedBrowserShellWindowForShortcut({})

@@ -55,8 +55,13 @@ export function buildHistoricalMessageAgentRuns(
         }
         return
       }
-      currentTurnIndex = nextTurnIndex
-      nextTurnIndex += 1
+      const stampedIndex = message.metadata?.activeTurnIndex
+      currentTurnIndex = typeof stampedIndex === 'number' && Number.isInteger(stampedIndex) && stampedIndex >= 0
+        ? stampedIndex : nextTurnIndex
+      nextTurnIndex = Math.max(nextTurnIndex, currentTurnIndex + 1)
+      if (typeof message.metadata?.turnId === 'string') {
+        turnIdByTurnIndex.set(currentTurnIndex, message.metadata.turnId)
+      }
       return
     }
     if (message.role !== 'assistant') return
@@ -76,6 +81,9 @@ export function buildHistoricalMessageAgentRuns(
       ? message.metadata.callId
       : `message-segment-${message.id}`
     const turnIndex = Math.max(0, currentTurnIndex)
+    const restoredLayout = message.metadata?.restoredTurnLayout as { turnId?: unknown } | undefined
+    const turnId = message.metadata?.turnId ?? restoredLayout?.turnId
+    if (typeof turnId === 'string') turnIdByTurnIndex.set(turnIndex, turnId)
     const run: AgentRunEntry = {
       key: `message-run-${message.id}`,
       runId,
@@ -106,7 +114,23 @@ export function buildHistoricalMessageAgentRuns(
       runs[existingRunIndex] = run
     }
   })
-  return runs
+  // Steers can be persisted after the assistant placeholder even though they
+  // arrived before its final text. A settled fallback must consume those
+  // boundaries before the answer, just like the rich event projection.
+  const steeringCounts = steeringMessageCountsByTurnIndex(messages, runs)
+  return runs.map(run => {
+    if (isStreaming && run.turnIndex === currentTurnIndex) return run
+    const count = steeringCounts.get(run.turnIndex) ?? 0
+    if (!count) return run
+    return { ...run, items: [
+      ...Array.from({ length: count }, (_, ordinal) => ({
+        kind: 'system' as const, key: `${run.key}:steer:${ordinal}`, runId: run.runId,
+        level: 'info' as const, display: 'status' as const, presentation: 'steering' as const,
+        message: 'Steered conversation',
+      })),
+      ...run.items,
+    ] }
+  })
 }
 
 function steeringMessageCountsByTurnIndex(
@@ -124,8 +148,10 @@ function steeringMessageCountsByTurnIndex(
   for (const message of messages) {
     if (message.role !== 'user') continue
     if (message.metadata?.delivery !== 'steer') {
-      currentTurnIndex = nextTurnIndex
-      nextTurnIndex += 1
+      const stampedIndex = message.metadata?.activeTurnIndex
+      currentTurnIndex = typeof stampedIndex === 'number' && Number.isInteger(stampedIndex) && stampedIndex >= 0
+        ? stampedIndex : nextTurnIndex
+      nextTurnIndex = Math.max(nextTurnIndex, currentTurnIndex + 1)
       continue
     }
     const stampedTurnId = typeof message.metadata.turnId === 'string'
@@ -297,6 +323,27 @@ function transcriptTurnIndex(run: AgentRunEntry): number {
     : run.turnIndex
 }
 
+/** Recover only a completed, damaged answer whose durable identity is known. */
+function recoverHistoricalAssistantText(run: AgentRunEntry, historical: AgentRunEntry | undefined): AgentRunEntry {
+  if (!historical || run.origin === 'agent') return run
+  if (historical.turnId && run.turnId && historical.turnId !== run.turnId) return run
+  const sameRun = historical.runId === run.runId
+  const sameTurn = Boolean(historical.turnId && historical.turnId === run.turnId)
+  // An unstamped message uses its own synthetic key as runId. If the provider
+  // stamped a real runId, require that too: a retry must not borrow old prose.
+  if (!sameRun && (!sameTurn || historical.runId !== historical.key)) return run
+  const durable = historical.items.at(-1)
+  if (durable?.kind !== 'assistant' || !durable.isFinal || !durable.text.trim()) return run
+  const index = run.items.findLastIndex((item) => item.kind === 'assistant')
+  const item = run.items[index]
+  if (item?.kind !== 'assistant' || !item.isFinal
+    || item.phase === 'commentary' || item.phase === 'partial_answer'
+    || (item.text.trim() && !item.textTruncated)) return run
+  const items = run.items.slice()
+  items[index] = { ...item, text: durable.text, textTruncated: false }
+  return { ...run, items }
+}
+
 /**
  * Merge bounded rich event runs over the durable message projection per turn.
  *
@@ -316,10 +363,11 @@ export function mergeHistoricalAndLiveAgentRuns(
   for (const run of liveRuns) {
     if (run.origin !== 'agent') liveRootTurnIndexes.add(run.turnIndex)
   }
+  const historicalByTurnIndex = new Map(historicalRuns.map((run) => [run.turnIndex, run]))
 
   const merged = [
     ...historicalRuns.filter((run) => !liveRootTurnIndexes.has(run.turnIndex)),
-    ...liveRuns,
+    ...liveRuns.map((run) => recoverHistoricalAssistantText(run, historicalByTurnIndex.get(run.turnIndex))),
   ]
   return merged
     .map((run, order) => ({ run, order }))

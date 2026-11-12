@@ -59,6 +59,7 @@ import type {
 import type { ActiveConversationIdentity } from '@renderer/features/chat/context/chat-conversations-state'
 import { resolvePendingReplacementIndex } from '@renderer/features/chat/components/chat-surface.helpers'
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
+import { rendererChatConversationService } from '@renderer/features/chat/host/renderer-chat-conversation-service'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import {
   browserShellQueuedMessagesStore,
@@ -412,6 +413,8 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       chatId: message.chatId,
       ...(type === 'steer' && typeof message.expectedTurnId === 'string' ? { expectedTurnId: message.expectedTurnId } : {}),
       ...(message.preserveDraft === true ? { preserveDraft: true } : {}),
+      ...(type === 'send' && message.codexContextRecovery === 'image-limit'
+        ? { codexContextRecovery: 'image-limit' as const } : {}),
       ...(typeof message.clientMessageId === 'string' ? { clientMessageId: message.clientMessageId } : {}),
       ...(runtime ? { runtime } : {}),
       text,
@@ -828,6 +831,8 @@ export function installChatCommandBridge(
   // it doesn't need to — and never touches the connection-level command listener.
   let boundSessionKey: string | null = null
   let historyBindingGeneration = 0
+  const pendingConversationLookups = new Map<string, Promise<void>>()
+  const completedConversationLookups = new Set<string>()
   const pendingHistoryLoads = new Map<string, { generation: number; promise: Promise<void> }>()
   const loadedHistorySessions = new Set<string>()
   // The page confirms it can receive messages by posting its first `ready`
@@ -844,6 +849,7 @@ export function installChatCommandBridge(
   }
   const resetDocumentReadyState = () => {
     pageReadyForDocument = false
+    completedConversationLookups.clear()
     clearHostReadySnapshotFallback()
   }
   const initializingHistorySessions = new Set<string>()
@@ -1559,6 +1565,33 @@ export function installChatCommandBridge(
       return
     }
     const selected = selectConversationForSurface(activeTab, effectiveChatId)
+    const lookupGeneration = historyBindingGeneration
+    const request = { ...getRequest(activeTab), conversationId: effectiveChatId }
+    const lookupKey = JSON.stringify([lookupGeneration, request.profileId, activeTab.tabId, effectiveChatId])
+    if (!selected && !completedConversationLookups.has(lookupKey)) {
+      if (!pendingConversationLookups.has(lookupKey)) {
+        const isCurrent = () => {
+          const currentTab = getTab()
+          return !disposed && historyBindingGeneration === lookupGeneration
+            && currentTab?.tabId === activeTab.tabId
+            && (getSurfaceBinding()?.conversationId
+              ?? resolveReadyChatIdForActiveTab(currentTab, getDeps().getBrowserTabExtras)) === effectiveChatId
+            && getRequest(currentTab).profileId === request.profileId
+        }
+        const pending = rendererChatConversationService.recoverConversationForTab(request, isCurrent)
+          .then(() => {
+            if (!isCurrent()) return
+            completedConversationLookups.add(lookupKey)
+            handleReady(effectiveChatId, refreshHistory, source)
+          })
+          .catch(error => warnChatSendDebug('chat-bridge:conversation-recovery-failed', {
+            chatId: effectiveChatId, message: error instanceof Error ? error.message : String(error),
+          }))
+          .finally(() => pendingConversationLookups.delete(lookupKey))
+        pendingConversationLookups.set(lookupKey, pending)
+      }
+      return
+    }
     const context = resolveSelectedChatContext(selected)
     const seed = getPendingSeedForBrowserTab(activeTab.tabId)
     logChatSendDebug('chat-bridge:ready-chat-selected', {
@@ -1899,6 +1932,7 @@ export function installChatCommandBridge(
         provider: session.context.runtime.provider,
         model: session.context.runtime.model,
         ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
+        ...(command.codexContextRecovery ? { codexContextRecovery: command.codexContextRecovery } : {}),
         ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
         ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
         ...(command.quoteAttachments?.length ? { quoteAttachments: command.quoteAttachments } : {}),
@@ -1984,9 +2018,11 @@ export function installChatCommandBridge(
     void sendPromise.then(() => {
       settleResubmitResult({
         ok: false,
-        error: command.preserveDraft
-          ? 'Your answer was not accepted. Please try again.'
-          : 'The edited message ended before the host accepted it.',
+        error: command.codexContextRecovery
+          ? 'The conversation recovery ended before the host accepted it.'
+          : command.preserveDraft
+            ? 'Your answer was not accepted. Please try again.'
+            : 'The edited message ended before the host accepted it.',
       })
       const isStreaming = BrowserShellStreamingSessionService.isStreaming(
         session.context.identity.scopeId,

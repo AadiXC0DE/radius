@@ -118,4 +118,66 @@ final class RadiusNativeTabHoverAnchorTests: XCTestCase {
       XCTAssertNil(controller.nativeHoverAnchor(for: 999))
     }
   }
+
+  func testTabHoverSourcesDoNotAlsoInstallPlainTextTooltips() throws {
+    try withShell { _, _, split, single, _ in
+      let panes = try split.item.segments.map {
+        try XCTUnwrap(split.contextMenuSourceView(forTabId: $0.tabId))
+      }
+      let sources: [NSView] = [split, single] + panes
+      // Also remove an entry left by an earlier realization of the row.
+      for source in sources {
+        RadiusNativeTooltip.install(on: source, title: "Stale tab tooltip")
+      }
+      for _ in 0..<2 {
+        RadiusNativeSidebarTooltips.update(in: split)
+        RadiusNativeSidebarTooltips.update(in: single)
+        for source in sources {
+          XCTAssertNil(RadiusNativeTooltip.content(for: source))
+          XCTAssertNil(source.toolTip)
+          XCTAssertFalse((source.accessibilityLabel() ?? "").isEmpty,
+            "Removing duplicate hover text must preserve the accessible tab title")
+        }
+        XCTAssertTrue(descendants(single).contains {
+          RadiusNativeTooltip.content(for: $0)?.title == "Close Tab"
+        }, "Child action controls retain their own tooltips")
+      }
+    }
+  }
+
+  func testSingleChatTabDoesNotRegisterATextTooltipAnywhereInTheSidebar() throws {
+    _ = NSApplication.shared
+    let window = RadiusNativeHoverTestWindow(
+      contentRect: .init(x: -12000, y: -12000, width: 1100, height: 840),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let canvas = try XCTUnwrap(window.contentView)
+    let source = NSView(frame: canvas.bounds)
+    canvas.addSubview(source)
+    let suite = "SingleChatTooltip.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    let state = RadiusNativeBrowserShellState(shellId: suite, activeTabId: 1,
+      sidebarWidth: 330, tabs: [.init(tabId: 1, title: "New Chat", active: true)])
+    let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
+      intentHandler: { _ in }, sidebarPreferenceStore: .init(defaults: defaults),
+      applicationIsActive: { true })
+    controller.debugSetReducedMotion(true)
+    defer {
+      controller.detach(); window.close(); defaults.removePersistentDomain(forName: suite)
+    }
+    XCTAssertTrue(controller.attach())
+    canvas.layoutSubtreeIfNeeded()
+    window.orderFront(nil)
+    let views = descendants(canvas)
+    let row = try XCTUnwrap(views.compactMap { $0 as? RadiusNativeTabRowView }
+      .first { $0.item.tabIds == [1] })
+    XCTAssertEqual(row.accessibilityLabel(), "New Chat")
+    for view in views {
+      XCTAssertNotEqual(RadiusNativeTooltip.content(for: view)?.title, "New Chat",
+        "No child or full-height ancestor may register the tab title as a footer tooltip")
+      XCTAssertNotEqual(view.toolTip, "New Chat")
+    }
+    XCTAssertNotNil(controller.nativeHoverAnchor(for: 1),
+      "The interactive hover card still has its tab-row anchor")
+  }
 }

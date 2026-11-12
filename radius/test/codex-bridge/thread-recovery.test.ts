@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { BrowserShellChatEndPayload, BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
 import { runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import { codexVendorTriple } from '../../src/main/lib/codex/app-server-client.ts'
-import { getCodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
+import { CodexBridgeThreadStore, getCodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
+import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
+import { CodexRecoveryImageStore } from '../../src/main/lib/codex/recovery-images.ts'
+import { CodexRecoveryHistoryStore, MAX_RECOVERY_SEED_CHARACTERS } from '../../src/main/lib/codex/recovery-history-store.ts'
 import { isInvalidEncryptedContent, readCodexRecoveryHistory, readCodexStagedRecoveryHistory } from '../../src/main/lib/codex/thread-recovery.ts'
 
 let root: string
@@ -28,7 +31,7 @@ after(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-async function fixture() {
+async function fixture(extraItems: unknown[] = []) {
   const dir = await mkdtemp(join(root, 'case-'))
   const statePath = join(dir, 'state.json')
   const controlPath = join(dir, 'control.json')
@@ -39,6 +42,7 @@ async function fixture() {
     { type: 'agentMessage', id: 'a', text: 'Original answer' },
     { type: 'commandExecution', id: 'tool', command: 'create-file', aggregatedOutput: 'Already created', exitCode: 0 },
     { type: 'reasoning', id: 'r', encrypted_content: 'DO_NOT_REPLAY' },
+    ...extraItems,
   ] } }))
   const binary = join(dir, 'resources', 'codex', `${process.platform}-${process.arch}`, 'vendor', codexVendorTriple(process.platform, process.arch)!, 'bin', 'codex')
   await mkdir(dirname(binary), { recursive: true })
@@ -96,7 +100,9 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
           runtime: { provider: 'codex-bridge', model: 'codex-bridge/gpt-5.6-sol', intelligenceLevel: 'medium', speed: 'standard', agentExecutionMode: 'project', permissionMode: 'ask' },
           openBrowserTabs: [],
         },
-        request: { scopeId: 'test', messages: [{ id: requestId, role: 'user', parts: [{ type: 'text', text: `Current request ${sequence}` }] }] },
+        request: { scopeId: 'test', messages: [{ id: requestId, role: 'user',
+          metadata: control.recover ? { codexContextRecovery: 'image-limit' } : undefined,
+          parts: [{ type: 'text', text: `Current request ${sequence}` }] }] },
       }
       const ends: BrowserShellChatEndPayload[] = []
       const notices: unknown[] = []
@@ -127,6 +133,92 @@ test('real bridge quarantines rejected context, recovers readable history once, 
   for (const text of ['Original request', 'Original answer', 'create-file', 'Already created']) assert.ok(recovered.includes(text))
   assert.ok(!recovered.includes('DO_NOT_REPLAY'))
   assert.equal(starts[2].params.input.length, 1, 'normal continuation does not resend the history seed')
+})
+
+const IMAGE_LIMIT = 'Exceeded maximum number of images (50) allowed in the request.'
+const IMAGE_LIMIT_JSON = JSON.stringify({ error: { message: IMAGE_LIMIT, type: 'invalid_request_error', param: 'input', code: null } })
+
+test('image-limit retry keeps the exact error, original history, and completed work in a fresh thread', async () => {
+  const h = await fixture([{ type: 'imageView', id: 'image', path: '/saved/screenshot.png' }])
+  const first = await h.run({ error: IMAGE_LIMIT_JSON })
+  assert.equal(first.end.message, IMAGE_LIMIT_JSON, 'actual provider error remains available to UI and Sentry')
+  assert.equal(h.store.getRecovery(h.conversationId)?.reason, 'image-limit')
+  assert.equal((await h.protocol()).filter((m) => m.method === 'turn/start').length, 1, 'no automatic replay')
+  const retry = await h.run({ recover: true })
+  assert.equal(retry.end.ok, true)
+  assert.match(JSON.stringify(retry.notices), /image-limit/)
+  assert.doesNotMatch(JSON.stringify(retry.notices), /encrypted/)
+  assert.equal(h.store.getCodexThreadId(h.conversationId), 'replacement-1')
+  assert.equal((await h.run()).end.ok, true)
+  const protocol = await h.protocol()
+  const starts = protocol.filter((m) => m.method === 'turn/start')
+  const seed = starts[1].params.input[0].text
+  for (const text of ['Original request', 'Original answer', 'Already created', '/saved/screenshot.png']) assert.ok(seed.includes(text))
+  assert.match(seed, /before repeating any action/)
+  assert.equal(starts[2].params.input.length, 1, 'recovery history is seeded once')
+  assert.ok(protocol.every((m) => !['thread/rollback', 'thread/revert', 'thread/compact/start'].includes(m.method)))
+})
+
+test('explicit image recovery handles a failure from an older build without a stored rejection', async () => {
+  const h = await fixture()
+  assert.equal(h.store.getRecovery(h.conversationId), null)
+  assert.equal((await h.run({ recover: true })).end.ok, true)
+  assert.equal(h.store.getCodexThreadId(h.conversationId), 'replacement-1')
+})
+
+for (const exit of ['before-seed', 'after-seed']) {
+  test(`image recovery survives restart ${exit} and preserves the accepted seed`, async () => {
+    const h = await fixture()
+    await h.run({ error: IMAGE_LIMIT_JSON })
+    assert.equal((await h.run({ recover: true, exit })).end.ok, false)
+    assert.equal(h.store.getRecovery(h.conversationId)?.reason, 'image-limit')
+    assert.equal((await h.run({ recover: true })).end.ok, true)
+    const protocol = await h.protocol()
+    assert.equal(protocol.filter((m) => m.method === 'thread/start').length, 1)
+    const last = protocol.filter((m) => m.method === 'turn/start').at(-1)
+    assert.equal(last.params.input.length, exit === 'before-seed' ? 2 : 1)
+  })
+}
+
+test('image recovery files inline pixels before applying the readable-history size bound', async () => {
+  const data = Buffer.alloc(1_600_000, 7).toString('base64')
+  const item = { type: 'dynamicToolCall', id: 'browser', contentItems: [
+    { type: 'image', data, mimeType: 'image/png' },
+    { type: 'inputImage', imageUrl: `data:image/png;base64,${data}` },
+    { type: 'text', text: 'Screenshot of the completed action' },
+  ] }
+  const client = { request: async () => ({ thread: { id: 'source', turns: [{ items: [item] }] } }) } as Parameters<typeof readCodexRecoveryHistory>[0]
+  const recovered = await readCodexRecoveryHistory(client, 'source', {
+    conversationId: 'images', archiveImages: true, imageStore: new CodexRecoveryImageStore(join(root, 'images')),
+  })
+  assert.ok(recovered.text.length < 2000)
+  assert.ok(!recovered.text.includes('data:image/') && !recovered.text.includes(data))
+  const restored = JSON.parse(recovered.text)
+  assert.equal(restored.contentItems[0].data, restored.contentItems[1].imageUrl, 'identical images share an archive path')
+  assert.equal((await readFile(restored.contentItems[0].data)).toString('base64'), data)
+  assert.equal(item.contentItems[0].data, data, 'native source is never mutated')
+  const blocked = join(root, 'not-a-directory')
+  await writeFile(blocked, 'blocked')
+  await assert.rejects(readCodexRecoveryHistory(client, 'source', {
+    conversationId: 'images', archiveImages: true, imageStore: new CodexRecoveryImageStore(blocked),
+  }), (error: Error) => {
+    assert.match(error.message, /could not save an earlier image/)
+    assert.ok(error.cause instanceof Error)
+    assert.ok(error.message.includes(error.cause.message), 'the message sent to UI and Sentry keeps the actual filesystem error')
+    return true
+  })
+})
+
+test('existing recovery records migrate with their encrypted-context reason and staged seed intact', () => {
+  const db = openAgentChatDatabase({ dbPath: ':memory:' })
+  db.exec(`CREATE TABLE codex_bridge_thread_recoveries (
+    conversation_id TEXT PRIMARY KEY, source_thread_id TEXT NOT NULL,
+    replacement_thread_id TEXT, seed_message_id TEXT
+  ); INSERT INTO codex_bridge_thread_recoveries VALUES ('chat', 'source', 'replacement', 'seed');`)
+  const store = new CodexBridgeThreadStore(db)
+  assert.deepEqual({ ...store.getRecovery('chat') }, {
+    sourceThreadId: 'source', replacementThreadId: 'replacement', seedMessageId: 'seed', reason: 'invalid-encrypted-content',
+  })
 })
 
 test('generic resume failure retains the mapping and does not silently start an empty thread', async () => {
@@ -177,7 +269,7 @@ test('encrypted failure detection is narrow and supports structured RPC errors',
   assert.ok(!isInvalidEncryptedContent('DeploymentNotFound'))
 })
 
-test('paginated history requests every page and rejects unsupported or oversized items', async () => {
+test('paginated history requests every page and rejects unsupported items', async () => {
   const calls: unknown[] = []
   const client = { request: async (method: string, params: { cursor?: string }) => {
     calls.push(params)
@@ -187,10 +279,96 @@ test('paginated history requests every page and rejects unsupported or oversized
   } } as Parameters<typeof readCodexRecoveryHistory>[0]
   assert.equal((await readCodexRecoveryHistory(client, 'source')).items.length, 2)
   assert.equal(calls.length, 3)
-  for (const type of ['futureItem', 'agentMessage']) {
-    const bad = { request: async () => ({ thread: { id: 'source', turns: [{ items: [{ type, text: type === 'agentMessage' ? 'x'.repeat(2_000_001) : '' }] }] } }) } as Parameters<typeof readCodexRecoveryHistory>[0]
-    await assert.rejects(readCodexRecoveryHistory(bad, 'source'), /unsupported|too large/)
-  }
+  const bad = { request: async () => ({ thread: { id: 'source', turns: [{ items: [{ type: 'futureItem' }] }] } }) } as Parameters<typeof readCodexRecoveryHistory>[0]
+  await assert.rejects(readCodexRecoveryHistory(bad, 'source'), /unsupported/)
+})
+
+test('large paginated history archives every complete item and seeds bounded recent work and messages', async () => {
+  const history = [
+    { type: 'userMessage', id: 'request', content: [{ type: 'text', text: 'Keep the completed edits' }] },
+    ...Array.from({ length: 604 }, (_, i) => ({ type: 'commandExecution', id: `cmd-${i}`, command: `completed-command-${i}`,
+      aggregatedOutput: `result-${i}: ${'x'.repeat(8_000)}`, exitCode: 0 })),
+    { type: 'agentMessage', id: 'answer', text: 'The file is already saved; continue verification.' },
+  ]
+  const original = JSON.stringify(history)
+  let pages = 0
+  const client = { request: async (method: string, params: { cursor?: string }) => {
+    if (method === 'thread/read') return { thread: { id: 'source', historyMode: 'paginated', turns: [] } }
+    pages++
+    const offset = Number(params.cursor ?? 0)
+    return { data: history.slice(offset, offset + 100).map(item => ({ item })),
+      nextCursor: offset + 100 < history.length ? String(offset + 100) : null }
+  } } as Parameters<typeof readCodexRecoveryHistory>[0]
+  const result = await readCodexRecoveryHistory(client, 'source', { conversationId: 'large-history' })
+  assert.equal(pages, 7)
+  assert.equal(result.items.length, history.length)
+  assert.ok(result.text.length <= MAX_RECOVERY_SEED_CHARACTERS)
+  const [header, ...excerpt] = result.text.split('\n').map(line => JSON.parse(line))
+  assert.equal(header.totalItems, history.length)
+  assert.equal(header.includedItems, excerpt.length)
+  assert.match(header.note, /before repeating any earlier action/)
+  const archived = await readFile(header.path, 'utf8')
+  assert.equal(archived, history.map(item => JSON.stringify(item)).join('\n'))
+  assert.equal(JSON.stringify(history), original)
+  assert.match(result.text, /Keep the completed edits/)
+  assert.match(result.text, /already saved/)
+  assert.match(result.text, /completed-command-603/)
+  assert.deepEqual(excerpt.map(item => item.archiveLine), excerpt.map(item => item.archiveLine).sort((a, b) => a - b))
+  assert.equal((await stat(header.path)).mode & 0o777, 0o600)
+  assert.equal((await stat(dirname(header.path))).mode & 0o777, 0o700)
+  const again = await readCodexRecoveryHistory(client, 'source', { conversationId: 'large-history' })
+  assert.equal(again.text, result.text, 'retries reuse the immutable content-addressed archive')
+})
+
+test('one oversized message is preserved completely, with only an explicit preview in the seed', async () => {
+  const item = { type: 'agentMessage', text: `first ${'界'.repeat(2_000_001)} last` }
+  const client = { request: async () => ({ thread: { id: 'source', turns: [{ items: [item] }] } }) } as Parameters<typeof readCodexRecoveryHistory>[0]
+  const result = await readCodexRecoveryHistory(client, 'source')
+  const [header, preview] = result.text.split('\n').map(line => JSON.parse(line))
+  assert.ok(result.text.length <= MAX_RECOVERY_SEED_CHARACTERS)
+  assert.equal(await readFile(header.path, 'utf8'), JSON.stringify(item))
+  assert.match(preview.preview, /first/)
+  assert.match(preview.preview, /last/)
+  assert.equal(preview.archiveLine, 1)
+})
+
+test('archive failure keeps the underlying filesystem error and does not return a partial seed', async () => {
+  const blocked = join(root, 'blocked-history-archive')
+  await writeFile(blocked, 'file')
+  const item = { type: 'agentMessage', text: 'x'.repeat(MAX_RECOVERY_SEED_CHARACTERS) }
+  const client = { request: async () => ({ thread: { id: 'source', turns: [{ items: [item] }] } }) } as Parameters<typeof readCodexRecoveryHistory>[0]
+  await assert.rejects(readCodexRecoveryHistory(client, 'source', {
+    conversationId: 'blocked', historyStore: new CodexRecoveryHistoryStore(blocked),
+  }), (error: Error) => {
+    assert.match(error.message, /could not save the complete readable history/)
+    assert.ok(error.cause instanceof Error)
+    assert.ok(error.message.includes(error.cause.message))
+    assert.equal(item.text.length, MAX_RECOVERY_SEED_CHARACTERS)
+    return true
+  })
+})
+
+test('large-history bridge recovery survives restart after seed acceptance without replaying the seed', async () => {
+  const h = await fixture([{ type: 'commandExecution', id: 'huge-output', command: 'completed-command',
+    aggregatedOutput: 'x'.repeat(5_000_000), exitCode: 0 }])
+  await h.run({ error: IMAGE_LIMIT_JSON })
+  const retry = await h.run({ recover: true, exit: 'after-seed' })
+  assert.equal(retry.end.ok, false)
+  assert.equal((await h.run({ recover: true })).end.ok, true)
+  const protocol = await h.protocol()
+  const starts = protocol.filter(m => m.method === 'turn/start')
+  assert.ok(starts[1].params.input[0].text.length < MAX_RECOVERY_SEED_CHARACTERS + 1_000)
+  assert.match(starts[1].params.input[0].text, /recoveryHistoryArchive/)
+  assert.equal(starts[2].params.input.length, 1)
+  assert.equal(protocol.filter(m => m.method === 'thread/start').length, 1)
+  assert.equal(h.store.getCodexThreadId(h.conversationId), 'replacement-1')
+})
+
+test('staged seed identity remains readable even when later native output is oversized', async () => {
+  const items = [{ type: 'userMessage', clientId: 'accepted-seed', content: [] },
+    { type: 'commandExecution', aggregatedOutput: 'x'.repeat(3_000_000) }]
+  const client = { request: async () => ({ thread: { id: 'replacement', turns: [{ items }] } }) } as Parameters<typeof readCodexRecoveryHistory>[0]
+  assert.equal((await readCodexStagedRecoveryHistory(client, 'replacement', {}))?.items[0].clientId, 'accepted-seed')
 })
 
 for (const failure of ['resumeError', 'startError', 'error']) {

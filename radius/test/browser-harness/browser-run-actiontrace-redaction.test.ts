@@ -51,9 +51,13 @@ test('per-action observation evidence is stripped from the model-visible browser
   assert.match(modelText, /omitted from model context; retained in artifact log/)
 
   // Lightweight action metadata is still useful feedback and must survive.
-  assert.match(modelText, /"action": "CLICK"/)
+  assert.match(modelText, /"action":"CLICK"/)
   assert.match(modelText, /role \\"button\\"|role \"button\"/)
-  assert.match(modelText, /css:#go/)
+  assert.match(modelText, /<button id=/)
+  // The CSS path of a successful action is dropped (the agent addressed the
+  // element by `target`); model-text-compaction.test.ts covers the failed case,
+  // where it is kept as another route to the element.
+  assert.doesNotMatch(modelText, /css:#go/)
 })
 
 test('full per-action evidence is preserved in details for artifact logging', () => {
