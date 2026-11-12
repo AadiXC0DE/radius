@@ -8,7 +8,7 @@ import { CodexRecoveryHistoryStore, MAX_RECOVERY_SEED_CHARACTERS } from '../../s
 test('replacing verbose tool fields retains every entry before considering an excerpt', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'recovery-fields-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const items = [
+  const items: Record<string, unknown>[] = [
     { type: 'userMessage', id: 'request', content: [{ type: 'text', text: 'Preserve every completed action.' }] },
     ...Array.from({ length: 140 }, (_, i) => ({ type: 'commandExecution', id: `tool-${i}`,
       command: `completed-command-${i}`, status: 'completed', exitCode: i % 2,
@@ -52,7 +52,7 @@ test('verbose command details and other tool payloads become field references ev
     { type: 'subAgentActivity', result: large },
     { type: 'webSearch', action: { query: large } },
   ]
-  const items = cases.map((item, i) => ({ ...item, id: `tool-${i}`, status: 'completed' }))
+  const items: Record<string, unknown>[] = cases.map((item, i) => ({ ...item, id: `tool-${i}`, status: 'completed' }))
   const lines = items.map(item => JSON.stringify(item))
   assert.ok(lines.join('\n').length < MAX_RECOVERY_SEED_CHARACTERS)
   const [header, ...recovered] = new CodexRecoveryHistoryStore(root).buildSeed(lines, 'conversation', 'thread').split('\n').map(line => JSON.parse(line))
