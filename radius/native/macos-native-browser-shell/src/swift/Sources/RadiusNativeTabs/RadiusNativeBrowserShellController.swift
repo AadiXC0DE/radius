@@ -763,7 +763,7 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
   }
 }
 
-private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
+private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, RadiusNativeTabHoverCardProviding {
   var shortcutNumber: Int? { didSet { if shortcutNumber != oldValue { updatePresentation() } } }
   private(set) var segment: RadiusTabSegmentPresentation
   var segmentIndex = 0 { didSet { if segmentIndex != oldValue { needsLayout = true } } }
@@ -1073,7 +1073,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView {
   }
 }
 
-final class RadiusNativeTabRowView: RadiusNativeInteractiveView {
+final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTabHoverCardProviding {
   var shortcutNumber: Int? { didSet { if shortcutNumber != oldValue { invalidatePresentation() } } }
   private var isUpdatingPresentation = false
   var hitTestingEnabled = true
