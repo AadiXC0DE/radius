@@ -35,3 +35,14 @@ test('shortcuts follow visible saved order, custom bindings and real tab counts'
   assert.deepEqual(result.items.map(s => [s.id, s.shortcut, s.tabCount, s.icon]), [['s1', '⌃5', 7, '🧪'], ['s2', undefined, 0, '🧪']])
   assert.equal(result.nextShortcut, '⌃3')
 })
+
+
+test('last-profile Space deletion is enabled while unused profiles remain choices', () => {
+  const available = [...profiles, { ...profiles[0], id: 'work', name: 'Work' }, { ...profiles[0], id: 'unused', name: 'Unused' }]
+  const spaces = ['personal', 'work'].map(profileId => ({ id: profileId, profileId, name: profileId, color: 'blue' as const, createdAtMs: 1 }))
+  const snapshot = buildSpaceSettingsSnapshot(spaces, available, 'unused')
+  assert(snapshot.items.every(space => space.canDelete))
+  assert(snapshot.profiles.some(profile => profile.id === 'unused'))
+  assert.equal(snapshot.defaultProfileId, 'unused')
+  assert.equal(buildSpaceSettingsSnapshot(spaces.slice(0, 1), available).items[0].canDelete, false)
+})

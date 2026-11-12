@@ -41,7 +41,7 @@ test('the Space control begins an in-sidebar draft without creating a Profile or
     { presentationTarget: 'native-shell-profile-control' }), /Only the browser shell/)
 })
 
-test('confirmed creation prepares the Profile and complete collection before selecting its originating surface', async () => {
+test('creating a Profile prepares its sign-ins without creating or selecting a Space', async () => {
   const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
   const start = source.indexOf('async function createProfileFromPrompt(')
   const end = source.indexOf('\nasync function renameProfileFromSettings', start)
@@ -63,6 +63,55 @@ test('confirmed creation prepares the Profile and complete collection before sel
     refreshApplicationMenu() {}, refreshSettingsWindow() {},
   })
   vm.runInContext(code, context)
-  assert.equal(await vm.runInContext('createProfileFromPrompt("My Space", 17)', context), 'new')
-  assert.deepEqual(events, ['create:My Space', 'publish', 'prepare', 'prepare-collection', 'switch:new', 'publish'])
+  assert.equal(await vm.runInContext('createProfileFromPrompt("Work")', context), 'new')
+  assert.deepEqual(events, ['create:Work', 'publish', 'prepare', 'publish'])
+})
+
+test('unused profiles remain in the profile API but not the browser switcher menu', async () => {
+  const source = readFileSync(new URL('../../src/main/features/profiles/ipc/register-profile-ipc.ts', import.meta.url), 'utf8')
+  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
+  const profiles = [{ id: 'used', name: 'Used' }, { id: 'unused', name: 'Unused' }]
+  const handlers = new Map<string, Function>(), menus: Array<{ profiles: Array<{ id: string }> }> = []
+  const exports = {} as { registerProfileIpc: Function }
+  vm.runInNewContext(code, { exports, process: { platform: 'darwin' }, require: (name: string) => {
+    if (name === 'electron') return { BrowserWindow: { fromWebContents: () => ({ id: 1 }) },
+      ipcMain: { handle: (id: string, handler: Function) => handlers.set(id, handler), on() {} } }
+    if (name.endsWith('/channels')) return channels
+    if (name.endsWith('/spaces')) return spaceChannels
+    if (name.endsWith('/profile-registry')) return { getProfileRegistry: () => ({ listProfiles: () => profiles }) }
+    if (name.endsWith('/profile-window-manager')) return { getProfileWindowManager: () => ({ getWindowProfileId: () => 'used' }) }
+    if (name.endsWith('/register-profile-space-ipc')) return { registerProfileSpaceIpc() {} }
+    if (name.endsWith('/native-settings-bridge')) return { createMacNativeSettingsBridge: () => ({
+      isAvailable: () => true, showProfileMenu: (menu: typeof menus[number]) => { menus.push(menu); return {} },
+    }) }
+    if (name.endsWith('/palette')) return { resolveProfileColor: () => ({ hex: '#123456' }) }
+    return {}
+  } })
+  exports.registerProfileIpc({ listSpaces: () => [{ profileId: 'used' }] })
+  assert.deepEqual(Array.from(handlers.get(channels.PROFILE_LIST_CHANNEL)!()), profiles)
+  await handlers.get(channels.PROFILE_SHOW_SWITCHER_MENU_CHANNEL)!({ sender: {} }, {})
+  assert.deepEqual(Array.from(menus[0].profiles, profile => profile.id), ['used'])
+})
+
+test('importing an unused Profile retains the source window and opens Space settings', async () => {
+  const { runBrowserImportLaunch } = await import('../../src/main/features/profiles/import/browser-import-launch')
+  const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
+  const start = source.indexOf('async function importFromAnotherBrowser(')
+  const end = source.indexOf('\nasync function createProfileFromPrompt', start)
+  const code = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const settings: Array<{ profileId: string; section: string }> = []
+  const context = vm.createContext({
+    BrowserWindow: { getFocusedWindow: () => ({ id: 1 }) }, runBrowserImportLaunch,
+    runChromeBrowserImportWizard: async () => [{ id: 'imported' }], devForceChromeImportAccess: false,
+    profileRegistry: {}, spaceRegistry: { list: () => [{ profileId: 'current' }] },
+    openProfileWindow: () => assert.fail('Do not implicitly open an unused profile'),
+    closeBrowserImportSourceWindow: () => assert.fail('Do not close the source without a replacement window'),
+    openSettingsWindow: (options: typeof settings[number]) => settings.push(options),
+    refreshApplicationMenu() {}, refreshSettingsWindow() {},
+    dialog: { showMessageBox: () => assert.fail('Import should succeed') },
+  })
+  vm.runInContext(code, context)
+  const result = await vm.runInContext('importFromAnotherBrowser({ mode: "in-app" })', context)
+  assert.equal(result.importedProfileId, 'imported')
+  assert.deepEqual(settings.map(options => [options.profileId, options.section]), [['imported', 'spaces']])
 })
