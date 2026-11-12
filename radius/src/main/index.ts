@@ -787,7 +787,7 @@ import {
   registerContentBlockingHandlers,
 } from '@main/features/content-blocking/content-blocking'
 import { initializeContentBlockingForSkippedOnboarding } from '@main/features/content-blocking/content-blocking-startup'
-import { applyPrivacySecurityDefaults } from '@main/features/content-blocking/privacy-security-defaults'
+import { applyConfiguredSecureDns, applyPrivacySecurityDefaults, secureDnsModeFromPreferences } from '@main/features/content-blocking/privacy-security-defaults'
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
 import { registerDialogPlaygroundHandlers } from '@main/features/dialogs/dialog-playground'
@@ -1142,7 +1142,7 @@ import {
   setAppearancePreference,
 } from '@main/features/appearance/appearance-controller'
 import { watchRadiusSettingsToml } from '@main/features/settings/radius-settings-toml'
-import { openRadiusConfigInTab } from '@main/features/settings/radius-config'
+import { getRadiusConfig, openRadiusConfigInTab } from '@main/features/settings/radius-config'
 import { applyConfiguredContentBlocking, setConfiguredContentBlocking } from '@main/features/settings/content-blocking-config'
 import {
   BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
@@ -6335,6 +6335,7 @@ app.whenReady().then(async () => {
     for (const profile of profileRegistry.listProfiles()) {
       if (!profile.offTheRecord) applyConfiguredContentBlocking(profile.id, session.fromPartition(profile.partition))
     }
+    applyConfiguredSecureDns(session.defaultSession, secureDnsModeFromPreferences(getRadiusConfig().read().preferences))
     broadcastSettingsPreferencesUpdated()
     broadcastProfilesUpdated()
   })
@@ -6356,6 +6357,7 @@ app.whenReady().then(async () => {
   for (const profile of profileRegistry.listProfiles()) {
     if (!profile.offTheRecord) applyConfiguredContentBlocking(profile.id, session.fromPartition(profile.partition))
   }
+  applyConfiguredSecureDns(session.defaultSession, secureDnsModeFromPreferences(getRadiusConfig().read().preferences))
   if (await runHarnessChromeCookieSeedIfRequested()) {
     // Seed-builder run: cookies imported into the default profile and flushed to
     // disk. Quit before opening any window so the harness can clone the seed.
