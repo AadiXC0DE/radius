@@ -187,10 +187,10 @@ test('failed runtime cells retain the successful prefix and failing operation wi
     assert.equal(result.ok, false)
     assert.match(String(result.error), /unsupported option "force"/)
     const progress = result.partialProgress as any
-    assert.equal(progress.inputDispatch.count, 0)
-    assert.ok(progress.operations.some((op: any) => op.method.endsWith('.getAttribute') && op.status === 'returned'))
-    assert.ok(progress.operations.some((op: any) => op.method.endsWith('.fill') && op.status === 'threw'))
-    assert.ok((result.reviewEvidence as any).operations.length > 0)
+    assert.deepEqual(progress, { inputDispatched: false })
+    const operations = (result.reviewEvidence as any).operations
+    assert.ok(operations.some((op: any) => op.method.endsWith('.getAttribute') && op.status === 'returned'))
+    assert.ok(operations.some((op: any) => op.method.endsWith('.fill') && op.status === 'threw'))
   })
 })
 

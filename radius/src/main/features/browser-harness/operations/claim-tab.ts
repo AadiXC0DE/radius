@@ -52,7 +52,7 @@ export async function claimTab(
     // browser target: undo the commit and refuse, as the no-turn path does.
     if (isChatSurfaceUrl(live.tab.url)) {
       await agentTabsController.release(context, { tabId: live.tab.tabId }).catch(() => {})
-      throw new Error('browser_claim_tab cannot claim the chat page target. Pick a page tab from browser_tabs (or open one with the Radius CLI) and claim that browserTabId.')
+      throw new Error('browser_claim_tab cannot claim the chat page target. Pick a page tab from browser_tabs (or open one with the Radius CLI) and claim that tab\'s targetId.')
     }
     const page = await bindClaimedSnapshotToSession(context, live.tab)
     const target = normalizeBrowserHarnessTab(context, page.wc)
