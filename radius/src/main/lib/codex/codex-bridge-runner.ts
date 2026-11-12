@@ -980,7 +980,8 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
           // and Sentry; Try again starts an explicit recovery continuation.
         } catch (error) {
           warnHarnessRuntime('codex:recovery-state-write-failed', { error })
-          payload = { ...payload, message: `${payload.message ?? 'Codex rejected its saved context.'}\nRadius could not record recovery state. The conversation is preserved. Check available disk space and retry.` }
+          const detail = error instanceof Error ? error.message : String(error)
+          payload = { ...payload, message: `${payload.message ?? 'Codex rejected its saved context.'}\nRadius could not record recovery state: ${detail}. The conversation is preserved. Check available disk space and retry.` }
         }
       }
       emitHarnessDiagnostic({ source: 'codex-bridge', requestId, category: `turn.failure.${category}`,

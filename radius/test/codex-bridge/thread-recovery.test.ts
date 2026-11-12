@@ -200,7 +200,12 @@ test('image recovery files inline pixels before applying the readable-history si
   await writeFile(blocked, 'blocked')
   await assert.rejects(readCodexRecoveryHistory(client, 'source', {
     conversationId: 'images', archiveImages: true, imageStore: new CodexRecoveryImageStore(blocked),
-  }), /could not save an earlier image/)
+  }), (error: Error) => {
+    assert.match(error.message, /could not save an earlier image/)
+    assert.ok(error.cause instanceof Error)
+    assert.ok(error.message.includes(error.cause.message), 'the message sent to UI and Sentry keeps the actual filesystem error')
+    return true
+  })
 })
 
 test('existing recovery records migrate with their encrypted-context reason and staged seed intact', () => {

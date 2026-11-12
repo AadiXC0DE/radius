@@ -22,7 +22,8 @@ export class CodexRecoveryImageStore {
         writeFileSync(temporary, Buffer.from(data, 'base64'), { mode: 0o600, flag: 'wx' })
         renameSync(temporary, file)
       } catch (cause) {
-        throw new Error('Codex image recovery could not save an earlier image. The original conversation is unchanged.', { cause })
+        const detail = cause instanceof Error ? cause.message : String(cause)
+        throw new Error(`Codex image recovery could not save an earlier image: ${detail}. The original conversation is unchanged.`, { cause })
       } finally {
         try { rmSync(temporary, { force: true }) } catch { /* Keep the original save error. */ }
       }
