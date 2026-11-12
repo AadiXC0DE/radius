@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { buildChatPageUrl } from '../../src/shared/chat/chat-url.ts'
 import { createEmptyChatConversationsState } from '../../src/renderer/features/chat/context/chat-conversations-state.ts'
 import {
   RendererChatConversationService,
 } from '../../src/renderer/features/chat/host/renderer-chat-conversation-service.ts'
 import type { BrowserShellChatHostState } from '../../src/renderer/features/chat/host/browser-shell-chat-host-state.ts'
+import type { BrowserShellChatConversationIndexEntry } from '../../src/shared/chat/history-contracts.ts'
 import type {
   RendererChatHostStateUpdate,
 } from '../../src/renderer/features/chat/host/renderer-chat-host-store.ts'
@@ -76,6 +76,64 @@ function chatState(overrides: Partial<BrowserShellChatHostState> = {}): BrowserS
     ...overrides,
   }
 }
+
+const durableEntry: BrowserShellChatConversationIndexEntry = {
+  conversationId: 'saved-chat', sessionId: 'saved-chat', scopeId: 'no-project:profile-1:99',
+  persistenceRootPath: '/saved/chat', label: 'Saved conversation',
+  workspaceKind: 'scratch', profileId: 'profile-1', createdAt: 10, lastUsedAt: 20, updatedAt: 20,
+}
+
+test('restored chat recovers its durable identity and original scope in a new tab', async () => {
+  const state = new MutableChatState(chatState())
+  const extras = new MutableTabExtras({ 7: { profileId: 'profile-1' } })
+  const service = new RendererChatConversationService(state, extras)
+  const request = { browserTabId: 7, profileId: 'profile-1', conversationId: durableEntry.conversationId }
+  assert.equal(service.selectConversationForTab(request), null)
+  const restored = await service.recoverConversationForTab(request, () => true, async () => durableEntry)
+  assert.equal(restored?.scopeId, durableEntry.scopeId, 'must not recompute scope with tab 7')
+  assert.equal(restored?.conversation.label, durableEntry.label)
+  assert.equal(restored?.conversation.createdAt, 10)
+  assert.equal(extras.getExtras(7)?.persistenceRootPath, '/saved/chat')
+  assert.equal(service.selectConversationForTab(request)?.conversation.id, durableEntry.conversationId)
+})
+
+test('restore lookup rejects missing and foreign chats without creating a conversation', async () => {
+  for (const entry of [null, { ...durableEntry, profileId: 'other-profile' },
+    { ...durableEntry, conversationId: 'other-chat' },
+    { ...durableEntry, profileId: undefined, scopeId: 'no-project:other-profile:99' }]) {
+    const state = new MutableChatState(chatState())
+    const service = new RendererChatConversationService(state, new MutableTabExtras({}))
+    const before = state.getSnapshot()
+    assert.equal(await service.recoverConversationForTab({ browserTabId: 7, profileId: 'profile-1',
+      conversationId: durableEntry.conversationId }, () => true, async () => entry), null)
+    assert.equal(state.getSnapshot(), before)
+  }
+})
+
+test('late restore lookup cannot rebind a navigated, reloaded or disposed surface', async () => {
+  const state = new MutableChatState(chatState())
+  const service = new RendererChatConversationService(state, new MutableTabExtras({}))
+  let current = true
+  let resolve!: (entry: BrowserShellChatConversationIndexEntry) => void
+  const result = service.recoverConversationForTab({ browserTabId: 7, profileId: 'profile-1',
+    conversationId: durableEntry.conversationId }, () => current, () => new Promise(done => { resolve = done }))
+  const before = state.getSnapshot()
+  current = false
+  resolve(durableEntry)
+  assert.equal(await result, null)
+  assert.equal(state.getSnapshot(), before)
+})
+
+test('restore lookup preserves a live conversation created while the index read was pending', async () => {
+  const state = new MutableChatState(chatState())
+  const service = new RendererChatConversationService(state, new MutableTabExtras({}))
+  const request = { browserTabId: 7, profileId: 'profile-1', conversationId: durableEntry.conversationId }
+  let resolve!: (entry: BrowserShellChatConversationIndexEntry) => void
+  const result = service.recoverConversationForTab(request, () => true, () => new Promise(done => { resolve = done }))
+  service.createConversationWithId({ ...request, label: 'Newer live title' })
+  resolve(durableEntry)
+  assert.equal((await result)?.conversation.label, 'Newer live title')
+})
 
 test('conversation presentation and draft mutations are owned outside React', () => {
   const conversation = {

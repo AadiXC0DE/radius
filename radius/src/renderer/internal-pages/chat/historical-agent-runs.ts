@@ -55,8 +55,10 @@ export function buildHistoricalMessageAgentRuns(
         }
         return
       }
-      currentTurnIndex = nextTurnIndex
-      nextTurnIndex += 1
+      const stampedIndex = message.metadata?.activeTurnIndex
+      currentTurnIndex = typeof stampedIndex === 'number' && Number.isInteger(stampedIndex) && stampedIndex >= 0
+        ? stampedIndex : nextTurnIndex
+      nextTurnIndex = Math.max(nextTurnIndex, currentTurnIndex + 1)
       if (typeof message.metadata?.turnId === 'string') {
         turnIdByTurnIndex.set(currentTurnIndex, message.metadata.turnId)
       }
@@ -112,7 +114,23 @@ export function buildHistoricalMessageAgentRuns(
       runs[existingRunIndex] = run
     }
   })
-  return runs
+  // Steers can be persisted after the assistant placeholder even though they
+  // arrived before its final text. A settled fallback must consume those
+  // boundaries before the answer, just like the rich event projection.
+  if (isStreaming) return runs
+  const steeringCounts = steeringMessageCountsByTurnIndex(messages, runs)
+  return runs.map(run => {
+    const count = steeringCounts.get(run.turnIndex) ?? 0
+    if (!count) return run
+    return { ...run, items: [
+      ...Array.from({ length: count }, (_, ordinal) => ({
+        kind: 'system' as const, key: `${run.key}:steer:${ordinal}`, runId: run.runId,
+        level: 'info' as const, display: 'status' as const, presentation: 'steering' as const,
+        message: 'Steered conversation',
+      })),
+      ...run.items,
+    ] }
+  })
 }
 
 function steeringMessageCountsByTurnIndex(
@@ -130,8 +148,10 @@ function steeringMessageCountsByTurnIndex(
   for (const message of messages) {
     if (message.role !== 'user') continue
     if (message.metadata?.delivery !== 'steer') {
-      currentTurnIndex = nextTurnIndex
-      nextTurnIndex += 1
+      const stampedIndex = message.metadata?.activeTurnIndex
+      currentTurnIndex = typeof stampedIndex === 'number' && Number.isInteger(stampedIndex) && stampedIndex >= 0
+        ? stampedIndex : nextTurnIndex
+      nextTurnIndex = Math.max(nextTurnIndex, currentTurnIndex + 1)
       continue
     }
     const stampedTurnId = typeof message.metadata.turnId === 'string'

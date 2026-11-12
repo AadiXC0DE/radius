@@ -37,6 +37,25 @@ function liveRun(turnIndex: number, text: string, origin?: 'agent'): AgentRunEnt
   }
 }
 
+test('settled fallback places saved steering boundaries before the final answer', () => {
+  const messages = [
+    { ...message('user', 'user', 'Question'), metadata: { turnId: 'turn', activeTurnIndex: 7 } },
+    message('answer', 'assistant', 'Final answer after all four follow-ups'),
+    ...Array.from({ length: 4 }, (_, index) => ({ ...message(`steer-${index}`, 'user', `Follow-up ${index}`),
+      metadata: { delivery: 'steer' as const, turnId: 'turn' } })),
+  ]
+  const [run] = buildHistoricalMessageAgentRuns(messages, false)
+  assert.equal(run.turnIndex, 7)
+  assert.deepEqual(run.items.map(item => item.kind), ['system', 'system', 'system', 'system', 'assistant'])
+  assert.ok(run.items.slice(0, 4).every(item => item.kind === 'system' && item.presentation === 'steering'))
+  const final = run.items.at(-1)
+  assert.equal(final?.kind === 'assistant' && final.text, 'Final answer after all four follow-ups')
+  assert.deepEqual(buildHistoricalMessageAgentRuns(messages, true)[0].items.map(item => item.kind), ['assistant'],
+    'live optimistic follow-ups retain their existing placement')
+  const rich = { ...liveRun(7, 'Rich final answer'), turnId: 'turn' }
+  assert.equal(mergeHistoricalAndLiveAgentRuns([run], [rich])[0], rich, 'rich projection replaces synthetic markers')
+})
+
 test('prioritizes deterministic plans inside the rich viewport runway first', () => {
   const allTurnIndexes = Array.from({ length: 10 }, (_, turnIndex) => turnIndex)
 
