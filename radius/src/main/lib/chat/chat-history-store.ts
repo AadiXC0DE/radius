@@ -305,10 +305,16 @@ export class SqliteChatHistoryStore {
     const messages = recoverChatHistoryReplies(this.db, request.sessionId, savedMessages)
     const layouts = await prepareChatTurnRestorationLayouts(this.db, request.sessionId)
     let turnIndex = -1
+    let nextTurnIndex = 0
     const finalAssistantByTurn = new Map<number, SqliteChatHistoryMessage>()
     for (const message of messages) {
       const metadata = isRecord(message.metadata) ? message.metadata : {}
-      if (message.role === 'user' && metadata.delivery !== 'steer') turnIndex += 1
+      if (message.role === 'user' && metadata.delivery !== 'steer') {
+        const stampedIndex = metadata.activeTurnIndex
+        turnIndex = typeof stampedIndex === 'number' && Number.isInteger(stampedIndex) && stampedIndex >= 0
+          ? stampedIndex : nextTurnIndex
+        nextTurnIndex = Math.max(nextTurnIndex, turnIndex + 1)
+      }
       if (message.role === 'assistant' && turnIndex >= 0) finalAssistantByTurn.set(turnIndex, message)
     }
     for (const [index, message] of finalAssistantByTurn) {

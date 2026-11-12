@@ -117,9 +117,9 @@ export function buildHistoricalMessageAgentRuns(
   // Steers can be persisted after the assistant placeholder even though they
   // arrived before its final text. A settled fallback must consume those
   // boundaries before the answer, just like the rich event projection.
-  if (isStreaming) return runs
   const steeringCounts = steeringMessageCountsByTurnIndex(messages, runs)
   return runs.map(run => {
+    if (isStreaming && run.turnIndex === currentTurnIndex) return run
     const count = steeringCounts.get(run.turnIndex) ?? 0
     if (!count) return run
     return { ...run, items: [

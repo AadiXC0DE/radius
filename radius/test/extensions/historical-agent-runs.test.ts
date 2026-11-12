@@ -52,6 +52,11 @@ test('settled fallback places saved steering boundaries before the final answer'
   assert.equal(final?.kind === 'assistant' && final.text, 'Final answer after all four follow-ups')
   assert.deepEqual(buildHistoricalMessageAgentRuns(messages, true)[0].items.map(item => item.kind), ['assistant'],
     'live optimistic follow-ups retain their existing placement')
+  const continued = buildHistoricalMessageAgentRuns([...messages,
+    { ...message('next-user', 'user', 'Continue the chat'), metadata: { activeTurnIndex: 8 } },
+  ], true)
+  assert.deepEqual(continued[0].items.map(item => item.kind), ['system', 'system', 'system', 'system', 'assistant'],
+    'starting a new turn must not move follow-ups in earlier settled turns')
   const rich = { ...liveRun(7, 'Rich final answer'), turnId: 'turn' }
   assert.equal(mergeHistoricalAndLiveAgentRuns([run], [rich])[0], rich, 'rich projection replaces synthetic markers')
 })

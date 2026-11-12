@@ -69,6 +69,11 @@ test('recovered answer follows steering in its own turn and respects main-assign
   const runs = buildHistoricalMessageAgentRuns(loaded as ChatMessage[], false)
   assert.deepEqual(runs.map(run => run.turnIndex), [5, 8])
   assert.deepEqual(runs[0].items.map(item => item.kind), ['system', 'assistant'])
+  await f.store.save({ ...f.request, state: { messages } })
+  const restored = await f.store.load(f.request)
+  const recovered = restored.messages.find(message => message.id === 'assistant-request-turn') as ChatMessage | undefined
+  assert.equal((recovered?.metadata?.restoredTurnLayout as { turnId?: string } | undefined)?.turnId, 'turn',
+    'the recovered reply must receive the layout for its main-assigned index, not its position in compacted history')
 })
 
 test('recovery excludes retracted messages and never resurrects an older replacement', async t => {
