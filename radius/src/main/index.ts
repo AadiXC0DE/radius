@@ -787,6 +787,7 @@ import {
   registerContentBlockingHandlers,
 } from '@main/features/content-blocking/content-blocking'
 import { initializeContentBlockingForSkippedOnboarding } from '@main/features/content-blocking/content-blocking-startup'
+import { applyPrivacySecurityDefaults } from '@main/features/content-blocking/privacy-security-defaults'
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
 import { registerDialogPlaygroundHandlers } from '@main/features/dialogs/dialog-playground'
@@ -6295,6 +6296,7 @@ app.on('session-created', (browserSession) => {
     browserSession,
     process.env[SKIP_STARTUP_NUX_ENV] === '1',
   )
+  applyPrivacySecurityDefaults(browserSession)
 })
 
 app.whenReady().then(async () => {
@@ -6302,6 +6304,7 @@ app.whenReady().then(async () => {
     session.defaultSession,
     process.env[SKIP_STARTUP_NUX_ENV] === '1',
   )
+  applyPrivacySecurityDefaults(session.defaultSession)
   startupDebug('main:when-ready:start', {
     windowCount: BrowserWindow.getAllWindows().length,
   })
