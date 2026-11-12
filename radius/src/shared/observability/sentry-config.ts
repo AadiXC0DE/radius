@@ -2,6 +2,9 @@ export const RADIUS_BROWSER_APP_ID = 'radiusbrowser'
 export const RADIUS_BROWSER_SENTRY_DSN =
   ''
 export const RADIUS_BROWSER_SENTRY_PROJECT = 'radius'
+// Environment for agent-harness (eval fleet) launches, kept apart from the
+// release channels real users report under.
+export const RADIUS_BROWSER_SENTRY_EVAL_ENVIRONMENT = 'eval'
 
 export type RadiusBrowserSentryMetadata = {
   releaseLane?: string
