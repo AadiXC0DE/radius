@@ -6,6 +6,35 @@ import Testing
 
 @Suite("Native tab context menu", .serialized)
 struct RadiusNativeContextMenuTests {
+  @Test("menu symbols become fixed-size template images without changing actions")
+  @MainActor
+  func menuIconPresentation() throws {
+    let request = try JSONDecoder().decode(RadiusNativeContextMenuRequest.self, from: Data("""
+      {"presentationTarget":"native-shell-tab","tabId":1,"items":[
+        {"kind":"action","label":"Pin","action":"pin-tab","symbolName":"pin"},
+        {"kind":"action","label":"Add to Bookmarks...","action":"bookmark-tab","enabled":false,"symbolName":"bookmark"},
+        {"kind":"submenu","label":"Move to Window","symbolName":"macwindow","items":[
+          {"kind":"action","label":"New Window","action":"move-tab-to-new-window"}
+        ]},
+        {"kind":"action","label":"Close Other Tabs","action":"close-other-tabs"}
+      ]}
+      """.utf8))
+    let menu = RadiusNativeContextMenuSession(request: request,
+      sourceView: NSView(frame: CGRect(x: 0, y: 0, width: 300, height: 40)),
+      anchorPoint: nil).buildMenu(title: "Tab")
+    #expect(menu.items.map(\.title) == ["Pin", "Add to Bookmarks...", "Move to Window", "Close Other Tabs"])
+    for item in menu.items.prefix(3) {
+      let image = try #require(item.image)
+      #expect(image.isTemplate)
+      #expect(image.representations.contains { $0 is NSBitmapImageRep })
+      #expect(image.size == CGSize(width: 14, height: 14))
+      #expect(image.tiffRepresentation != nil)
+    }
+    #expect(!menu.items[1].isEnabled)
+    #expect(menu.items[2].submenu?.items.first?.title == "New Window")
+    #expect(menu.items[3].image == nil)
+  }
+
   @MainActor
   private final class MenuObservation {
     var items: [String] = []
@@ -200,6 +229,20 @@ struct RadiusNativeContextMenuTests {
     #expect(close.modifiers == [.command])
     #expect(copy.key == "c")
     #expect(copy.modifiers == [.command, .shift])
+  }
+
+  @Test("Space submenu targets survive native decoding and response encoding")
+  func spaceTargetRoundTrip() throws {
+    let item = try JSONDecoder().decode(RadiusNativeContextMenuItem.self, from: Data(
+      #"{"kind":"action","action":"move-group-to-space","targetSpaceId":"work"}"#.utf8
+    ))
+    #expect(item.targetSpaceId == "work")
+    let response = RadiusNativeContextMenuResponse(action: item.action, handledInNative: nil,
+      targetGroupId: nil, targetSavedGroupId: nil, targetBookmarkFolderId: nil, targetSpaceId: item.targetSpaceId)
+    let decoded = try JSONDecoder().decode(RadiusNativeContextMenuResponse.self, from: JSONEncoder().encode(response))
+    #expect(decoded.targetSpaceId == "work")
+    #expect(decoded.action == "move-group-to-space")
+    #expect(response.markingHandledInNative().targetSpaceId == "work")
   }
 
   @Test("semantic response encoding preserves submenu targets")

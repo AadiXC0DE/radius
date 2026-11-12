@@ -1,3 +1,4 @@
+import { buildAppIconOptions } from './app-icon-snapshot'
 import { arrangeNativeSettingsPanes } from '@shared/settings/presentation'
 import { syncSettingsRows, syncSettingsState } from '@main/features/sync/sync-settings'
 import { join } from 'node:path'
@@ -1365,6 +1366,7 @@ export async function buildNativeSettingsSnapshot(
           toolbarLabel: pane.toolbarLabel,
           toolbarIcon: pane.toolbarIcon,
           tabs: {
+            appIconOptions: process.platform === 'darwin' ? buildAppIconOptions(preferences.appIcon, resolveBrowserShellAssetPath) : [],
             layoutOptions: [
               {
                 id: 'top-of-window',

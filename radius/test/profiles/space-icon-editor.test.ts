@@ -33,12 +33,12 @@ test('standalone icon choice saves only the clicked Space and publishes immediat
   const f = fixture()
   assert.equal(f.open(), true)
   assert.equal(f.read().saves, 0, 'Opening or cancelling does not change the icon')
-  for (const icon of ['🚀', 'symbol:leaf', '👩🏽‍💻']) {
+  for (const icon of ['🚀', 'symbol:leaf', '', '👩🏽‍💻']) {
     f.choose(icon)
     assert.equal(f.read().space?.icon, icon)
   }
   f.choose('not an icon'); f.choose('symbol:../invalid')
-  assert.equal(f.read().saves, 3)
+  assert.equal(f.read().saves, 4)
   assert.deepEqual(f.read().failures, [])
 })
 

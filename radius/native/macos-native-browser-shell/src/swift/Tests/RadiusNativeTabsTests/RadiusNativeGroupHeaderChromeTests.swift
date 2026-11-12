@@ -67,11 +67,11 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
     XCTAssertEqual(plain.disclosure, .zero)
     let project = model(projectID: "project").geometry(in: bounds)
     XCTAssertEqual(project.trailing, plain.trailing)
-    XCTAssertEqual(project.disclosure, CGRect(x: 144, y: 6, width: 22, height: 22))
-    XCTAssertEqual(project.title, CGRect(x: 34, y: 0, width: 106, height: 34))
+    XCTAssertEqual(project.disclosure, CGRect(x: 151, y: 6, width: 22, height: 22))
+    XCTAssertEqual(project.title, CGRect(x: 34, y: 0, width: 113, height: 34))
     let tree = model(projectID: "project", workspace: "worktree").geometry(in: bounds)
-    XCTAssertEqual(tree.worktree, CGRect(x: 126, y: 10, width: 14, height: 14))
-    XCTAssertEqual(tree.title, CGRect(x: 34, y: 0, width: 88, height: 34))
+    XCTAssertEqual(tree.worktree, CGRect(x: 133, y: 10, width: 14, height: 14))
+    XCTAssertEqual(tree.title, CGRect(x: 34, y: 0, width: 95, height: 34))
   }
 
   func testHeaderBoundsOriginsAndNarrowTitleDoNotChangeControlSizes() {
@@ -102,7 +102,7 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
           XCTAssertEqual(header.frame.width - boxes.trailing.maxX, 7)
           XCTAssertEqual(boxes.trailing.size, CGSize(width: 22, height: 22))
           if projectID != nil {
-            XCTAssertEqual(boxes.trailing.minX - boxes.disclosure.maxX, 9)
+            XCTAssertEqual(boxes.trailing.minX - boxes.disclosure.maxX, 2)
             XCTAssertEqual(boxes.disclosure.midY, boxes.trailing.midY)
           }
         }
@@ -130,6 +130,10 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
             XCTAssertEqual(header.frame.minX + boxes.trailing.midX, section.frame.maxX - 18,
               accuracy: 0.001, "New Chat must align with the section plus at width \(width)")
             XCTAssertEqual(boxes.trailing.size, CGSize(width: 22, height: 22))
+            let menu = RadiusNativeProjectSectionControls.menuFrame(in: section.frame)
+            XCTAssertEqual(menu.midX, section.frame.maxX - 42, accuracy: 0.001)
+            XCTAssertEqual(header.frame.minX + boxes.disclosure.midX, menu.midX,
+              accuracy: 0.001, "Disclosure must align with the section menu at width \(width)")
             let plainGroup = RadiusNativeTabGroup(id: "plain", name: "Group", tabIds: [1])
             let plainBoxes = RadiusNativeGroupHeaderChrome(group: plainGroup, collapsed: collapsed, preview: .init())
               .geometry(in: CGRect(origin: .zero, size: header.frame.size),
@@ -256,10 +260,10 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
   }
 
   func testGroupContainerColorsRetainNativeDragVisibilityOwnership() {
-    XCTAssertEqual(RadiusNativeGroupHeaderPalette.container(dark: false, appearance: .radiusDefaults), .white.withAlpha(0.32))
-    XCTAssertEqual(RadiusNativeGroupHeaderPalette.container(dark: true, appearance: .radiusDefaults).alpha, 0.0672, accuracy: 1e-12)
-    XCTAssertEqual(RadiusNativeGroupHeaderPalette.border(dark: false), .rgb255(23, 23, 23, alpha: 0.08))
-    XCTAssertEqual(RadiusNativeGroupHeaderPalette.border(dark: true), .rgb255(245, 245, 245, alpha: 0.08))
+    XCTAssertEqual(RadiusNativeGroupHeaderPalette.container(dark: false, appearance: .radiusDefaults), .white.withAlpha(0.20))
+    XCTAssertEqual(RadiusNativeGroupHeaderPalette.container(dark: true, appearance: .radiusDefaults).alpha, 0.042, accuracy: 1e-12)
+    XCTAssertEqual(RadiusNativeGroupHeaderPalette.border(dark: false), .white.withAlpha(0.28))
+    XCTAssertEqual(RadiusNativeGroupHeaderPalette.border(dark: true), .white.withAlpha(0.10))
   }
 
   func testCollapsedPreviewUsesNativeSlotProjectionAndSurvivesSceneAndDragCopies() throws {

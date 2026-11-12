@@ -813,6 +813,10 @@ export class RendererTabContentRuntimeService {
     ...args: Parameters<RendererTabTearOutService['cancelTabTearOutPreview']>
   ) => this.tabTearOut.cancelTabTearOutPreview(...args)
 
+  readonly moveToSpace = (
+    ...args: Parameters<RendererTabTearOutService['moveToSpace']>
+  ) => this.tabTearOut.moveToSpace(...args)
+
   readonly commitTabTearOut = (
     ...args: Parameters<RendererTabTearOutService['commitTabTearOut']>
   ) => this.tabTearOut.commitTabTearOut(...args)
@@ -884,6 +888,7 @@ export class RendererTabContentRuntimeService {
       | 'cancelTabTearOutPreview'
       | 'commitTabGroupTearOut'
       | 'commitTabTearOut'
+      | 'moveToSpace'
       | 'getInFlightTabIds'
       | 'isSourceClosePending'
       | 'markTabsAdopted'

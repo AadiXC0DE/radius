@@ -11,6 +11,9 @@
 @property(nonatomic, weak) NSTextField* pageChromeTitle;
 @property(nonatomic, strong) NSMutableArray<NSDictionary*>* navigationHistory;
 @property(nonatomic) NSUInteger navigationIndex;
+@property(nonatomic) BOOL showingAppIcons;
+@property(nonatomic, weak) RadiusSettingsAppIconPicker* appIconPicker;
+@property(nonatomic, copy) NSString* appIconPreviewId;
 @property(nonatomic, copy) NSString* syncDetail;
 @property(nonatomic, strong) id navigationKeyMonitor;
 @property(nonatomic, weak) NSView* accountIdentityCard;

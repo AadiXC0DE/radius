@@ -135,6 +135,35 @@ final class RadiusNativeOmniboxActionsBadgeTests: XCTestCase {
     }
   }
 
+  func testHoverPreviewsTheActionIconAndSelectsItsNameWithoutFiltering() throws {
+    let (window, editor) = try makeEditor()
+    defer { window.close() }
+    let input = try XCTUnwrap(try view("radius.omnibar.input", in: editor) as? NSTextField)
+    let field = try XCTUnwrap(input.currentEditor() as? NSTextView)
+    let icon = try XCTUnwrap(try view("radius.omnibar.search-icon", in: editor) as? NSImageView)
+    let lens = icon.image?.tiffRepresentation
+    let row = try view("radius.omnibar.suggestion.restore", in: editor)
+    let hover = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
+      modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+      eventNumber: 1, trackingNumber: 1, userData: nil))
+    row.mouseEntered(with: hover)
+    XCTAssertEqual(editor.debugTextValue, "Reopen Closed Tab")
+    XCTAssertEqual(field.selectedRange(), NSRange(location: 0, length: "Reopen Closed Tab".utf16.count))
+    XCTAssertEqual(editor.debugSuggestionCount, 4, "A preview must not filter the action catalog")
+    XCTAssertNotEqual(icon.image?.tiffRepresentation, lens)
+    field.setSelectedRange(NSRange(location: 2, length: 0))
+    editor.debugSetCommandHeld(true)
+    XCTAssertEqual(field.selectedRange(), NSRange(location: 2, length: 0), "A modifier repaint preserves the user's caret")
+    editor.debugMoveSelection(by: 1)
+    XCTAssertEqual(editor.debugTextValue, "Next Tab")
+    XCTAssertEqual(field.selectedRange(), NSRange(location: 0, length: "Next Tab".utf16.count))
+    field.insertText("close", replacementRange: field.selectedRange())
+    XCTAssertEqual(editor.debugTextValue, "close")
+    XCTAssertEqual(editor.debugSuggestionCount, 2)
+    XCTAssertEqual(icon.image?.tiffRepresentation, lens)
+    XCTAssertFalse(window.isVisible)
+  }
+
   func testResolvedColorsMeetWhiteTextContrastAcrossTheSRGBCube() {
     func linear(_ channel: Double) -> Double {
       channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)

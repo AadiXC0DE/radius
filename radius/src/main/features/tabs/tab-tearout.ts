@@ -186,10 +186,12 @@ type TearOutPreviewSession = {
     reject: (error: Error) => void
   }
   /**
-   * Armed after document readiness. A claim is not an ownership commit:
+   * Bounds cold startup first, then ACK after the receiver claims the handoff.
+   * A claim is not an ownership commit:
    * failure can cancel only while the native source still owns every tab.
    */
   adoptAckTimeoutId?: ReturnType<typeof setTimeout>
+  startAdoptionAckTimeout?: () => void
   stopWatchingAdoptionTarget?: () => void
 }
 
@@ -211,7 +213,8 @@ const tabBarLayoutCache = new Map<number, TabBarLayoutCacheEntry>()
  *  hit-test, defending against missed window-move polls. */
 const TAB_BAR_LAYOUT_STALE_MS = 5_000
 
-/** Deadline after document readiness for an uncommitted handoff to fail. */
+// Match the existing Space startup bound; this is not an input delay.
+const TEAROUT_STARTUP_TIMEOUT_MS = 30_000
 const TEAROUT_ADOPT_ACK_TIMEOUT_MS = 5_000
 
 /** Tracks which window currently holds an active cross-window hover for a
@@ -410,6 +413,12 @@ export function cleanupTabTearOutState(windowId: number): void {
   pendingAdoptions.delete(windowId)
 }
 
+/** Read by Space preparation so construction, refresh, and native attach
+ * all respect the same pending handoff barrier. */
+export function hasPendingTabTearOut(windowId: number): boolean {
+  return pendingAdoptions.has(windowId)
+}
+
 export function registerTabTearOutHandlers(
   createWindow: CreateTearOutWindow,
   getWindowProfileId: (windowId: number) => string | null,
@@ -420,6 +429,8 @@ export function registerTabTearOutHandlers(
    * whether the user is hovering an existing window's strip.
    */
   getWindowsForProfile: (profileId: string) => BrowserWindow[],
+  onWindowAdopted: (window: BrowserWindow) => void = () => {},
+  prepareSpaceTarget?: (source: BrowserWindow, spaceId: string) => Promise<BrowserWindow>,
 ): void {
   onRampartPreviewPolicyChanged(() => {
     if (!rampartPreviewPolicy().enabled) return
@@ -476,12 +487,9 @@ export function registerTabTearOutHandlers(
   }
 
 
-  /**
-   * A new destination must finish loading its document before the bootstrap
-   * deadline starts. Explicit load/crash/close failures still return an
-   * uncommitted transfer immediately. Committed transfers keep the destination
-   * alive even when its renderer has not acknowledged presentation yet.
-   */
+  /** Document readiness precedes async renderer imports and runtime mounting.
+   * Keep startup bounded separately, and start the short transfer deadline
+   * only when the receiver consumes the pending handoff. */
   function watchAdoptionTarget(
     previewSessionId: string,
     session: TearOutPreviewSession,
@@ -494,7 +502,7 @@ export function registerTabTearOutHandlers(
     const stopWatching = () => {
       if (stopped) return
       stopped = true
-      targetContents.removeListener('dom-ready', onDocumentReady)
+      session.startAdoptionAckTimeout = undefined
       targetContents.removeListener('did-fail-load', onLoadFailed)
       targetContents.removeListener('render-process-gone', onTargetFailed)
       adoptingWindow.removeListener('closed', onTargetClosed)
@@ -522,28 +530,26 @@ export function registerTabTearOutHandlers(
       // Subframe failures and superseded navigations do not fail the host.
       if (isMainFrame && errorCode !== -3) onTargetFailed()
     }
-    const onDocumentReady = () => {
+    const armTimeout = (milliseconds: number) => {
       if (stopped || targetContents.isDestroyed()) return
-      // The constructor's empty document is not the destination shell.
-      const url = targetContents.getURL()
-      if (!url || url === 'about:blank') return
-      targetContents.removeListener('dom-ready', onDocumentReady)
-      if (pendingAdoptions.get(adoptingWindowId)?.previewSessionId !== previewSessionId) return
+      if (session.adoptAckTimeoutId !== undefined) clearTimeout(session.adoptAckTimeoutId)
       session.adoptAckTimeoutId = setTimeout(() => {
         session.adoptAckTimeoutId = undefined
         onTargetFailed()
-      }, TEAROUT_ADOPT_ACK_TIMEOUT_MS)
+      }, milliseconds)
+    }
+    session.startAdoptionAckTimeout = () => {
+      // Repeated consume calls must not extend the acknowledgement deadline.
+      session.startAdoptionAckTimeout = undefined
+      armTimeout(TEAROUT_ADOPT_ACK_TIMEOUT_MS)
     }
     session.stopWatchingAdoptionTarget = stopWatching
     targetContents.on('did-fail-load', onLoadFailed)
     targetContents.on('render-process-gone', onTargetFailed)
     adoptingWindow.on('closed', onTargetClosed)
-    if (session.targetWindow === adoptingWindow) {
-      targetContents.on('dom-ready', onDocumentReady)
-    } else {
-      // A live drop target has already published its document's tab strip.
-      onDocumentReady()
-    }
+    armTimeout(session.targetWindow === adoptingWindow
+      ? TEAROUT_STARTUP_TIMEOUT_MS
+      : TEAROUT_ADOPT_ACK_TIMEOUT_MS)
   }
 
   function buildHoverTabSnapshot(
@@ -1169,10 +1175,26 @@ export function registerTabTearOutHandlers(
     },
   )
 
-  ipcMain.handle(TEAROUT_PREVIEW_COMMIT_CHANNEL, (_event, request: CommitTearOutPreviewRequest) => {
+  ipcMain.handle(TEAROUT_PREVIEW_COMMIT_CHANNEL, async (event, request: CommitTearOutPreviewRequest) => {
     const session = tearOutPreviewSessions.get(request.previewSessionId)
     if (!session) {
       throw new Error(`No tear-out preview session found for commit: ${request.previewSessionId}`)
+    }
+
+    const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+    if (!sourceWindow || sourceWindow.id !== session.sourceWindowId) throw new Error('Invalid tab transfer source.')
+    let spaceTarget: BrowserWindow | undefined
+    if (request.targetSpaceId) {
+      if (!prepareSpaceTarget) throw new Error('Space transfers are unavailable.')
+      spaceTarget = await prepareSpaceTarget(sourceWindow, request.targetSpaceId)
+      if (spaceTarget.isDestroyed() || sourceWindow.isDestroyed()
+        || spaceTarget.id === sourceWindow.id
+        || getWindowProfileId(spaceTarget.id) !== session.sourceProfileId
+        || tearOutPreviewSessions.get(request.previewSessionId) !== session) {
+        throw new Error('This Space is no longer available for the transfer.')
+      }
+      if (session.targetWindow || session.committedCrossWindow) return session.commitCompletion?.promise
+      if (pendingAdoptions.has(spaceTarget.id)) throw new Error('A tab transfer to this Space is already in progress.')
     }
 
     // A repeated release must not start another handoff or reject a transfer
@@ -1190,11 +1212,15 @@ export function registerTabTearOutHandlers(
     session.commitCompletion = { promise, resolve, reject }
 
     // Existing windows receive the handoff without allocating another one.
-    const crossWindowHover = session.crossWindowHover
+    const crossWindowHover = spaceTarget ? {
+      targetWindowId: spaceTarget.id,
+      tabInsertionIndex: spaceTarget.getBrowserTabs().length,
+      insertionIndex: spaceTarget.getBrowserTabs().length,
+    } : session.crossWindowHover
     if (crossWindowHover) {
       const adoptingWindow = BrowserWindow.fromId(crossWindowHover.targetWindowId)
       if (adoptingWindow && !adoptingWindow.isDestroyed()) {
-        session.closeSourceWindow = request.closeSourceWindow
+        session.closeSourceWindow = !spaceTarget && request.closeSourceWindow
         session.committedCrossWindow = { adoptingWindowId: adoptingWindow.id }
         // Clear hover so a stray late update does not fire a leave event
         // back into the (about-to-adopt) target window.
@@ -1222,7 +1248,7 @@ export function registerTabTearOutHandlers(
           previewSessionId: request.previewSessionId,
           insertionIndex: crossWindowHover.insertionIndex,
         }
-        publishTearOutTargetPresentation(adoptingWindow, {
+        if (!spaceTarget) publishTearOutTargetPresentation(adoptingWindow, {
           action: 'commit',
           ...commitPayload,
         })
@@ -1294,6 +1320,7 @@ export function registerTabTearOutHandlers(
         if (!adoptingWindow.isVisible()) {
           adoptingWindow.show()
         }
+        onWindowAdopted(adoptingWindow)
       }
       return
     }
@@ -1322,6 +1349,7 @@ export function registerTabTearOutHandlers(
       targetWindow.showInactive()
     }
     cleanupPreviewSession(request.previewSessionId, undefined, 'commit')
+    if (targetWindow && !targetWindow.isDestroyed()) onWindowAdopted(targetWindow)
 
     const sourceWindow = BrowserWindow.fromId(session.sourceWindowId)
     if (session.closeSourceWindow && sourceWindow && !sourceWindow.isDestroyed() &&
@@ -1342,6 +1370,7 @@ export function registerTabTearOutHandlers(
     const session = pending && tearOutPreviewSessions.get(pending.previewSessionId)
     if (session) {
       session.adoptionClaimed = true
+      session.startAdoptionAckTimeout?.()
     }
     return pending
   })

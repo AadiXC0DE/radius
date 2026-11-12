@@ -11,16 +11,19 @@ const {
   statSync,
   writeFileSync,
 } = require('node:fs')
-const { spawn } = require('node:child_process')
+const { spawn, spawnSync } = require('node:child_process')
 const { createHash } = require('node:crypto')
 const { homedir, tmpdir } = require('node:os')
+const { performance } = require('node:perf_hooks')
 const path = require('node:path')
 const { localElectronHeaders, headerIdentity } = require('./lib/local-electron-headers.cjs')
 const { downloadText, downloadFile } = require('./lib/native-header-download.cjs')
+const { buildConcurrency, mapLimited } = require('./lib/build-concurrency.cjs')
+const { withDevBuildLock } = require('./lib/dev-build-lock.cjs')
 
 // Bump when the build args/flags or stamp shape change so all callers
 // invalidate their caches on next run.
-const STAMP_VERSION = 3
+const STAMP_VERSION = 4
 const STAMP_FILENAME = '.radius-stamp.json'
 
 const appRoot = path.join(__dirname, '..')
@@ -76,6 +79,16 @@ let headersIdentity
 const configuredHeadersDir = process.env.npm_config_nodedir || ''
 
 const forceRebuild = process.env.RADIUS_FORCE_REBUILD_NATIVE === '1'
+const concurrency = buildConcurrency(process.env.RADIUS_NATIVE_BUILD_CONCURRENCY)
+const buildEnvironment = Object.fromEntries([
+  'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'CPPFLAGS', 'LDFLAGS', 'SDKROOT',
+  'DEVELOPER_DIR', 'MACOSX_DEPLOYMENT_TARGET', 'npm_config_arch', 'npm_config_debug',
+].map((key) => [key, process.env[key] || '']))
+const toolchain = ['clang', 'swift'].map((compiler) => {
+  const result = spawnSync('xcrun', [compiler, '--version'], { encoding: 'utf8' })
+  if (result.error || result.status !== 0) throw new Error(`Cannot identify ${compiler} toolchain`)
+  return result.stdout.trim()
+})
 
 const radiusNativeAddonDirs = existsSync(nativeRoot)
   ? readdirSync(nativeRoot, { withFileTypes: true })
@@ -106,6 +119,8 @@ function walkSync(rootDir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name)
       if (entry.isDirectory()) {
+        if (['.build', '.git', 'node_modules'].includes(entry.name)) continue
+        if (path.relative(rootDir, full) === path.join('swift', 'Tests')) continue
         stack.push(full)
       } else if (entry.isFile()) {
         out.push(full)
@@ -155,6 +170,11 @@ function computeFingerprint(addonDir) {
     electronPackageVersion,
     electronHeadersVersion,
     headersIdentity,
+    buildEnvironment: path.basename(addonDir) === 'macos-native-browser-shell'
+      ? { ...buildEnvironment, RADIUS_SWIFT_INCREMENTAL: process.env.RADIUS_SWIFT_INCREMENTAL === '1' ? '1' : '0' }
+      : buildEnvironment,
+    toolchain,
+    bindingSha256: fileSha256(bindingGyp),
     targetName,
     inputs,
   }
@@ -186,33 +206,70 @@ function fingerprintsEqual(a, b) {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
-function isUpToDate(addonDir, fingerprint) {
-  if (!fingerprint.targetName) return false
-  const stamp = readStamp(addonDir)
-  if (!stamp) return false
-  if (!fingerprintsEqual(stamp, fingerprint)) return false
-  const productPath = path.join(addonDir, 'build', 'Release', `${fingerprint.targetName}.node`)
-  return existsSync(productPath)
+function buildConfiguration(fingerprint) {
+  if (!fingerprint) return null
+  const configuration = { ...fingerprint }
+  delete configuration.inputs
+  return configuration
 }
 
-function runOne(addonDir, relativeAddonDir, headersDirectory) {
+function staleReason(addonDir, fingerprint) {
+  if (forceRebuild) return 'forced rebuild'
+  if (!fingerprint.targetName) return 'missing target name'
+  const stamp = readStamp(addonDir)
+  if (!stamp) return 'no successful build stamp'
+  if (!fingerprintsEqual(buildConfiguration(stamp), buildConfiguration(fingerprint))) {
+    return 'build configuration or Electron headers changed'
+  }
+  if (!fingerprintsEqual(stamp.inputs, fingerprint.inputs)) {
+    const changed = [...new Set([...Object.keys(stamp.inputs), ...Object.keys(fingerprint.inputs)])]
+      .filter((file) => stamp.inputs[file] !== fingerprint.inputs[file])
+    return `inputs changed: ${changed[0]}${changed.length > 1 ? ` (+${changed.length - 1})` : ''}`
+  }
+  const productPath = path.join(addonDir, 'build', 'Release', `${fingerprint.targetName}.node`)
+  if (!existsSync(productPath)) return 'native binary missing'
+  if (path.basename(addonDir) === 'macos-native-browser-shell'
+    && !existsSync(path.join(addonDir, 'build', 'Release', 'libRadiusNativeTabs.dylib'))) {
+    return 'Swift library missing'
+  }
+  return null
+}
+
+function runOne(addonDir, relativeAddonDir, headersDirectory, fingerprint) {
+  const incremental = !forceRebuild && fingerprintsEqual(
+    buildConfiguration(readStamp(addonDir)), buildConfiguration(fingerprint),
+  )
+  // A failed/interrupted build must never leave a successful stamp behind.
+  rmSync(stampPath(addonDir), { force: true })
+  if (incremental && path.basename(addonDir) === 'macos-native-browser-shell') {
+    // Ask SwiftPM to check its full dependency graph, including newly added Swift
+    // files that are not yet in binding.gyp's explicit action input list.
+    rmSync(path.join(addonDir, 'build', 'swift', 'libRadiusNativeTabs.dylib'), { force: true })
+  }
   return new Promise((resolve) => {
     const start = Date.now()
+    console.log(`[native] starting ${relativeAddonDir}; compiler output will follow when it finishes`)
     const child = spawn(
       nodeGypBin,
       [
-        'rebuild',
+        ...(incremental ? ['configure', 'build'] : ['rebuild']),
         '--directory',
         addonDir,
         `--target=${electronHeadersVersion}`,
         `--nodedir=${headersDirectory}`,
+        '--jobs=2',
       ],
       { cwd: appRoot, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] },
     )
     const chunks = []
+    const progressTimer = setInterval(() => {
+      console.log(`[native] still building ${relativeAddonDir} (${Math.round((Date.now() - start) / 1000)}s elapsed)`)
+    }, 10_000)
+    progressTimer.unref()
     child.stdout.on('data', (c) => chunks.push(c))
     child.stderr.on('data', (c) => chunks.push(c))
     child.on('error', (err) => {
+      clearInterval(progressTimer)
       resolve({
         addonDir,
         relativeAddonDir,
@@ -222,6 +279,7 @@ function runOne(addonDir, relativeAddonDir, headersDirectory) {
       })
     })
     child.on('close', (code) => {
+      clearInterval(progressTimer)
       resolve({
         addonDir,
         relativeAddonDir,
@@ -295,10 +353,21 @@ async function ensureElectronHeadersTarball() {
   const baseUrl = electronHeadersDistUrl.replace(/\/+$/, '')
   const filename = `node-v${electronHeadersArtifactVersion}-headers.tar.gz`
   const versionDir = `v${electronHeadersArtifactVersion}`
-  const cacheDir = path.join(homedir(), 'Library', 'Caches', 'radius-electron-headers', versionDir)
+  const cacheDir = path.join(process.env.RADIUS_ELECTRON_HEADERS_CACHE_DIR
+    || path.join(homedir(), 'Library', 'Caches', 'radius-electron-headers'), versionDir)
   const tarballPath = path.join(cacheDir, filename)
   const shasumsUrl = `${baseUrl}/${versionDir}/SHASUMS256.txt`
   const tarballUrl = `${baseUrl}/${versionDir}/${filename}`
+  const verifiedPath = `${tarballPath}.verified.json`
+  if (process.env.RADIUS_REFRESH_ELECTRON_HEADERS !== '1') {
+    try {
+      const verified = JSON.parse(readFileSync(verifiedPath, 'utf8'))
+      if (verified.url === tarballUrl && verified.sha256 === fileSha256(tarballPath)) {
+        electronHeadersTarball = tarballPath
+        return
+      }
+    } catch { /* Missing/corrupt cache: verify against the publisher below. */ }
+  }
   const checksums = parseShasums(await downloadText(shasumsUrl))
   const expected = checksums.get(filename)
   if (!expected) {
@@ -314,6 +383,9 @@ async function ensureElectronHeadersTarball() {
     throw new Error(`[native] ${filename} checksum ${actual} does not match ${expected}`)
   }
   electronHeadersTarball = tarballPath
+  const temporaryPath = `${verifiedPath}.${process.pid}.tmp`
+  writeFileSync(temporaryPath, JSON.stringify({ url: tarballUrl, sha256: actual }))
+  renameSync(temporaryPath, verifiedPath)
 }
 
 function flushAddonOutput(result) {
@@ -329,6 +401,7 @@ function flushAddonOutput(result) {
 // --- main ---
 
 async function main() {
+  const start = performance.now()
   if (!configuredHeadersDir) await ensureElectronHeadersTarball()
   headersIdentity = headerIdentity({
     version: electronHeadersVersion,
@@ -338,6 +411,13 @@ async function main() {
     local: localHeaders,
     arch: process.env.npm_config_arch || process.arch,
   })
+  if (configuredHeadersDir) {
+    headersIdentity.configuredDirectory = path.resolve(configuredHeadersDir)
+    headersIdentity.configuredHeadersSha256 = createHash('sha256')
+      .update(walkSync(path.join(configuredHeadersDir, 'include', 'node')).sort()
+        .map((file) => `${path.relative(configuredHeadersDir, file)}:${fileSha256(file)}`).join('\n'))
+      .digest('hex')
+  }
   if (localHeaders) console.log(`[native] exact local Electron: ${localHeaders.execPath}`)
 
   const skipped = []
@@ -348,23 +428,24 @@ async function main() {
     const relativeAddonDir = path.relative(appRoot, addonDir)
     const fingerprint = computeFingerprint(addonDir)
     fingerprints.set(addonDir, fingerprint)
-    if (!forceRebuild && isUpToDate(addonDir, fingerprint)) {
+    const reason = staleReason(addonDir, fingerprint)
+    if (!reason) {
       console.log(`[native] ${relativeAddonDir} up-to-date, skipping`)
       skipped.push(relativeAddonDir)
       continue
     }
-    toBuild.push({ addonDir, relativeAddonDir })
+    toBuild.push({ addonDir, relativeAddonDir, reason })
   }
 
   if (toBuild.length === 0) {
-    console.log(`[native] all ${addonDirs.length} addon(s) up-to-date`)
+    console.log(`[native] all ${addonDirs.length} addon(s) up-to-date (${Math.round(performance.now() - start)}ms)`)
     return
   }
 
-  for (const { relativeAddonDir } of toBuild) {
+  for (const { relativeAddonDir, reason } of toBuild) {
     console.log(
       `[native] rebuilding ${relativeAddonDir} for Electron ${electronPackageVersion} ` +
-        `(headers ${electronHeadersVersion})`,
+        `(headers ${electronHeadersVersion}; ${reason})`,
     )
   }
   // `rebuild --tarball` always re-extracts, even after an explicit install.
@@ -391,28 +472,18 @@ async function main() {
     if (!existsSync(path.join(headersDirectory, 'include', 'node', 'common.gypi'))) {
       throw new Error(`[native] installed Electron headers are incomplete: ${headersDirectory}`)
     }
-    console.log(`[native] running ${toBuild.length} rebuild(s) in parallel...`)
-    results = await Promise.all(
-      toBuild.map(({ addonDir, relativeAddonDir }) => runOne(addonDir, relativeAddonDir, headersDirectory)),
+    console.log(`[native] building ${toBuild.length} addon(s), concurrency ${concurrency}...`)
+    results = await mapLimited(
+      toBuild, concurrency,
+      async ({ addonDir, relativeAddonDir }) => {
+        const result = await runOne(addonDir, relativeAddonDir, headersDirectory, fingerprints.get(addonDir))
+        flushAddonOutput(result)
+        if (result.status === 0) writeStamp(addonDir, fingerprints.get(addonDir))
+        return result
+      },
     )
   } finally {
     if (headersCacheDirectory) rmSync(headersCacheDirectory, { recursive: true, force: true })
-  }
-
-  for (const result of results) {
-    flushAddonOutput(result)
-  }
-
-  for (const result of results) {
-    if (result.status === 0) {
-      try {
-        writeStamp(result.addonDir, fingerprints.get(result.addonDir))
-      } catch (err) {
-        console.error(
-          `[native] failed to write stamp for ${result.relativeAddonDir}: ${err.message ?? err}`,
-        )
-      }
-    }
   }
 
   const failures = results.filter((r) => r.status !== 0)
@@ -432,7 +503,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+withDevBuildLock(path.join(nativeRoot, '.radius-build.lock'), 'native', main).catch((err) => {
   console.error('[native] unexpected error:', err)
   process.exit(1)
 })

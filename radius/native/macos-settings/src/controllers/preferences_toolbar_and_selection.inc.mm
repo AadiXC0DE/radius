@@ -68,6 +68,9 @@
     } else if (self.selectedSpaceId.length) route[@"spaceId"] = self.selectedSpaceId;
   }
   if ([self.selectedPaneId isEqual:@"sync"] && self.syncDetail.length) route[@"syncDetail"] = self.syncDetail;
+  if ([self.selectedPaneId isEqual:@"appearance"] && self.showingAppIcons) {
+    route[@"appIcons"]=@YES; route[@"appIconPreviewId"]=self.appIconPicker.previewId ?: self.appIconPreviewId ?: @"";
+  }
   return route;
 }
 - (void)saveSettingsRoute {
@@ -77,6 +80,8 @@
 }
 - (void)applySettingsRoute:(NSDictionary*)route {
   self.selectedPaneId = NativeString(route[@"paneId"], @"general");
+  self.showingAppIcons=[route[@"appIcons"] boolValue];
+  self.appIconPreviewId=NativeString(route[@"appIconPreviewId"],@"");
   self.syncDetail = NativeString(route[@"syncDetail"], @"");
   self.selectedSpaceId = NativeString(route[@"spaceId"],@"");
   self.creatingSpace = [route[@"spaceDraft"] boolValue];
@@ -107,7 +112,7 @@
   [self saveSettingsRoute];
   NSDictionary* current = self.navigationHistory[self.navigationIndex];
   BOOL same = YES;
-  for (NSString* key in @[@"paneId",@"profileId",@"agentId",@"profileDraft",@"spaceId",@"spaceDraft",@"syncDetail"]) {
+  for (NSString* key in @[@"paneId",@"profileId",@"agentId",@"profileDraft",@"spaceId",@"spaceDraft",@"syncDetail",@"appIcons"]) {
     if (![(current[key] ?: @"") isEqual:(route[key] ?: @"")]) same = NO;
   }
   if (same) return;
@@ -179,7 +184,7 @@
     InvokeActionCallback(JsonString(@{@"type":@"select-section",@"section":self.selectedPaneId}));
   } else if (![newPaneId isEqual:self.selectedPaneId]) {
     [self saveSettingsRoute]; self.selectedPaneId = newPaneId;
-    self.syncDetail = @"";
+    self.syncDetail = @""; self.showingAppIcons=NO;
     self.selectedSpaceId = @""; self.creatingSpace = NO;
     self.showingProfileDetail = NO; self.creatingProfile = NO; self.showingChatDetail = NO;
     self.settingsSidebar.selectedPaneId = newPaneId; [self.settingsSidebar synchronizeSelection];
@@ -199,6 +204,8 @@
   self.chatProviderTableAgents = nil;
   self.chatProviderBottomBar = nil;
   self.chatDetailContainer = nil;
+  if (self.appIconPicker) self.appIconPreviewId=self.appIconPicker.previewId;
+  self.appIconPicker=nil;
 
   for (NSView* sub in self.paneContainer.subviews.copy) {
     if ([sub isKindOfClass:[MetalHeroView class]]) {

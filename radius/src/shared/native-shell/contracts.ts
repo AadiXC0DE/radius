@@ -245,6 +245,7 @@ export interface NativeBrowserShellState {
   shellId: string
   profileName: string
   spaces?: NativeBrowserShellSpace[]
+  spaceSwipeHaptics?: boolean
   spaceCreation?: NativeBrowserShellSpaceCreation
   spaceLook?: SpaceLook
   accentColor: string
@@ -514,6 +515,7 @@ export type NativeBrowserShellIntent = NativeBrowserShellIntentEnvelope & (
   | { action: 'reorder-spaces'; spaceIds: string[] }
   | { action: 'select-space'; spaceId: string }
   | { action: 'create-space'; draftId: string; profileId: string; name: string; color: string }
+  | { action: 'cancel-space-creation'; draftId: string }
   | {
       action: 'open-profile-menu'
       anchorRect: NativeBrowserShellAnchorRect

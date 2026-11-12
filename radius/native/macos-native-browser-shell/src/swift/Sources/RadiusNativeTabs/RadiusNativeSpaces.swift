@@ -188,17 +188,30 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
   override var acceptsFirstResponder: Bool { isEnabled }
   override var isEnabled: Bool { didSet { refreshDot() } }
   override var mouseDownCanMoveWindow: Bool { false }
-  // Keep the original dot style for Spaces without a chosen icon.
+  var interactionBackgroundColor: NSColor {
+    guard isEnabled && (hovered || pressed || keyboardFocused) else { return .clear }
+    return (dark ? NSColor.white : NSColor.black)
+      .withAlphaComponent(dark ? (pressed ? 0.12 : 0.08) : (pressed ? 0.10 : 0.06))
+  }
+
+  private func drawInteractionBackground(in bounds: NSRect) {
+    let side = max(0, min(24, bounds.width - 2, bounds.height - 2))
+    let plate = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+    interactionBackgroundColor.setFill()
+    NSBezierPath(roundedRect: plate, xRadius: 6, yRadius: 6).fill()
+  }
+
   override func draw(_ dirtyRect: NSRect) {
-    guard !compactIcon else { return }
-    drawIcon(in: bounds)
+    if compactIcon || !hasIcon { drawInteractionBackground(in: bounds) }
+    else { drawIcon(in: bounds) }
   }
 
   func drawIcon(in bounds: NSRect) {
     guard let icon = space?.icon, !icon.isEmpty else { return }
+    drawInteractionBackground(in: bounds)
     let weight = presentedSelectionWeight
     let showPending = showsPendingFeedback
-    if weight > 0 || hovered || pressed || keyboardFocused || showPending {
+    if weight > 0 || keyboardFocused || showPending {
       let side = min(24, bounds.width-2)
       let plate = CGRect(x: bounds.midX-side/2, y: bounds.midY-12, width: side, height: 24)
       NSColor.radiusHex(space?.color ?? "", fallback: .controlAccentColor)
@@ -222,7 +235,8 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
       let image = NSImage(systemSymbolName: String(icon.dropFirst(7)), accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(paletteColors: [ink]))
       image?.isTemplate = false
-      image?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: space?.active == true ? 1 : 0.45)
+      image?.draw(in: rect, from: .zero, operation: .sourceOver,
+        fraction: space?.active == true ? 1 : 0.45, respectFlipped: true, hints: nil)
     } else if space?.active != true, let image = Self.grayscaleEmoji(icon) {
       image.draw(in: CGRect(x: bounds.midX-12, y: bounds.midY-12, width: 24, height: 24),
         from: .zero, operation: .sourceOver, fraction: 0.55, respectFlipped: true, hints: nil)
@@ -274,7 +288,7 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
   private func refreshDot(animated: Bool = true) {
     guard let space else { return }
     dot.isHidden = hasIcon && !compactIcon
-    if hasIcon { needsDisplay = true }
+    needsDisplay = true
     onIconReveal?(self, revealsCompactIcon)
     let previous = dot.presentation()?.backgroundColor ?? dot.backgroundColor
     let highContrast = self.highContrast

@@ -16,6 +16,31 @@ function fixture() {
   return { state, intent }
 }
 
+test('cancellation aborts only the matching live draft and cannot be sent by another owner', async () => {
+  const { state, intent: base } = fixture()
+  const signals = new Map<string, AbortSignal>()
+  const results: NativeBrowserShellCommandResult[] = []
+  const router = new NativeSpaceCommandRouter({ current: () => state, select: async () => {},
+    create: async (_, id, signal) => {
+      signals.set(id, signal)
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    }, acknowledge: result => results.push(result) })
+  const create = (id: string) => router.dispatch({ ...base, commandId: `create-${id}`, action: 'create-space',
+    draftId: id, profileId: 'work', name: 'Research', color: 'purple' })
+  const first = create('first'), second = create('second')
+  const cancel = { ...base, commandId: 'cancel', action: 'cancel-space-creation' as const, draftId: 'first' }
+  await router.dispatch({ ...cancel, shellId: 'foreign', commandId: 'foreign' })
+  assert.equal(signals.get('first')?.aborted, false)
+  await router.dispatch(cancel)
+  assert.equal(signals.get('first')?.aborted, true)
+  assert.equal(signals.get('second')?.aborted, false)
+  await first
+  assert.equal(results.find(result => result.commandId === 'cancel')?.status, 'accepted')
+  router.dispose()
+  assert.equal(signals.get('second')?.aborted, true)
+  await second
+})
+
 test('main-owned Space routing is immediate, identity-fenced and deduplicated', async () => {
   const { state, intent } = fixture()
   const selected: string[] = [], results: NativeBrowserShellCommandResult[] = []

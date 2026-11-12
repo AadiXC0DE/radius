@@ -4,12 +4,12 @@ import { generalSettingsUpdateRow } from '@shared/updates/native-update-presenta
 import type { NativeSettingsPreferences } from './settings-preferences-store'
 
 export function buildGeneralSettingsRows(preferences: Pick<NativeSettingsPreferences,
-  'keepMacAwake' | 'warnBeforeQuitting' | 'updateAutomatically'>, updates: BrowserShellUpdateState, runtime: {
+  'keepMacAwake' | 'warnBeforeQuitting' | 'updateAutomatically' | 'spaceSwipeHaptics'>, updates: BrowserShellUpdateState, runtime: {
   downloads: { defaultDirectory: string; promptForDownload: boolean; defaultDirectoryPref?: { userModifiable?: boolean }; promptForDownloadPref?: { userModifiable?: boolean } }
   openAtLogin: boolean
   loginSupported: boolean
 }): NativeSettingsInfoRowSnapshot[] {
-  const toggle = (id: string, label: string, key: 'keepMacAwake' | 'warnBeforeQuitting' | 'updateAutomatically', description?: string): NativeSettingsInfoRowSnapshot => ({
+  const toggle = (id: string, label: string, key: 'keepMacAwake' | 'warnBeforeQuitting' | 'updateAutomatically' | 'spaceSwipeHaptics', description?: string): NativeSettingsInfoRowSnapshot => ({
     id, label, kind: 'checkbox', description, checkboxValue: preferences[key],
     actionPayload: { type: 'update-preference', key, value: !preferences[key] },
   })
@@ -26,6 +26,7 @@ export function buildGeneralSettingsRows(preferences: Pick<NativeSettingsPrefere
       actionPayload: { type: 'update-preference', key: 'openAtLogin', value: !runtime.openAtLogin } },
     toggle('keep-mac-awake', 'Keep Mac Awake', 'keepMacAwake', 'While plugged in, so tasks keep running.'),
     toggle('warn-before-quitting', 'Warn Before Quitting', 'warnBeforeQuitting'),
+    toggle('space-swipe-haptics', 'Space Swipe Haptics', 'spaceSwipeHaptics', 'Feel a subtle tick when swiping between spaces.'),
     { id: 'general-downloads', label: '', kind: 'section-header' },
     { id: 'default-download-directory', label: 'Save downloads to', description: runtime.downloads.defaultDirectory,
       buttonLabel: 'Change…', buttonEnabled: runtime.downloads.defaultDirectoryPref?.userModifiable !== false,

@@ -25,10 +25,12 @@ struct RadiusNativeContextMenuItem: Decodable, Equatable, Sendable {
   let enabled: Bool
   let action: String?
   let accelerator: String?
+  let symbolName: String?
   let color: String?
   let targetGroupId: String?
   let targetSavedGroupId: String?
   let targetBookmarkFolderId: String?
+  let targetSpaceId: String?
   let items: [RadiusNativeContextMenuItem]
 
   private enum CodingKeys: String, CodingKey {
@@ -38,10 +40,12 @@ struct RadiusNativeContextMenuItem: Decodable, Equatable, Sendable {
     case enabled
     case action
     case accelerator
+    case symbolName
     case color
     case targetGroupId
     case targetSavedGroupId
     case targetBookmarkFolderId
+    case targetSpaceId
     case items
   }
 
@@ -59,8 +63,11 @@ struct RadiusNativeContextMenuItem: Decodable, Equatable, Sendable {
       .map { String($0.prefix(128)) }
     accelerator = try values.decodeIfPresent(String.self, forKey: .accelerator)
       .map { String($0.prefix(128)) }
+    symbolName = try values.decodeIfPresent(String.self, forKey: .symbolName)
+      .map { String($0.prefix(128)) }
     color = try values.decodeIfPresent(String.self, forKey: .color)
       .map { String($0.prefix(32)) }
+    targetSpaceId = try values.decodeIfPresent(String.self, forKey: .targetSpaceId)
     targetGroupId = try values.decodeIfPresent(String.self, forKey: .targetGroupId)
       .map { String($0.prefix(512)) }
     targetSavedGroupId = try values.decodeIfPresent(String.self, forKey: .targetSavedGroupId)
@@ -125,9 +132,10 @@ struct RadiusNativeContextMenuResponse: Codable, Equatable, Sendable {
   let targetGroupId: String?
   let targetSavedGroupId: String?
   let targetBookmarkFolderId: String?
+  var targetSpaceId: String? = nil
 
   private enum CodingKeys: String, CodingKey {
-    case action, handledInNative, targetGroupId, targetSavedGroupId, targetBookmarkFolderId
+    case action, handledInNative, targetGroupId, targetSavedGroupId, targetBookmarkFolderId, targetSpaceId
   }
 
   func encode(to encoder: Encoder) throws {
@@ -136,6 +144,7 @@ struct RadiusNativeContextMenuResponse: Codable, Equatable, Sendable {
     // cancellation explicitly so it cannot be mistaken for that failure.
     try values.encode(action, forKey: .action)
     try values.encodeIfPresent(handledInNative, forKey: .handledInNative)
+    try values.encodeIfPresent(targetSpaceId, forKey: .targetSpaceId)
     try values.encodeIfPresent(targetGroupId, forKey: .targetGroupId)
     try values.encodeIfPresent(targetSavedGroupId, forKey: .targetSavedGroupId)
     try values.encodeIfPresent(targetBookmarkFolderId, forKey: .targetBookmarkFolderId)
@@ -155,7 +164,8 @@ struct RadiusNativeContextMenuResponse: Codable, Equatable, Sendable {
       handledInNative: true,
       targetGroupId: targetGroupId,
       targetSavedGroupId: targetSavedGroupId,
-      targetBookmarkFolderId: targetBookmarkFolderId
+      targetBookmarkFolderId: targetBookmarkFolderId,
+      targetSpaceId: targetSpaceId
     )
   }
 }
@@ -259,7 +269,8 @@ private final class RadiusNativeContextMenuPayload: NSObject {
       handledInNative: nil,
       targetGroupId: item.targetGroupId,
       targetSavedGroupId: item.targetSavedGroupId,
-      targetBookmarkFolderId: item.targetBookmarkFolderId
+      targetBookmarkFolderId: item.targetBookmarkFolderId,
+      targetSpaceId: item.targetSpaceId
     )
   }
 }
@@ -310,7 +321,7 @@ final class RadiusNativeContextMenuSession: NSObject {
     menu?.cancelTrackingWithoutAnimation()
   }
 
-  private func buildMenu(title: String) -> NSMenu {
+  func buildMenu(title: String) -> NSMenu {
     let menu = NSMenu(title: title)
     menu.autoenablesItems = false
     menu.allowsContextMenuPlugIns = false
@@ -344,6 +355,8 @@ final class RadiusNativeContextMenuSession: NSObject {
         menuItem.representedObject = RadiusNativeContextMenuPayload(item: item)
         if let color = item.color {
           menuItem.image = groupDotImage(color: color)
+        } else {
+          menuItem.image = tabMenuImage(for: item)
         }
         menu.addItem(menuItem)
       case .submenu:
@@ -351,6 +364,7 @@ final class RadiusNativeContextMenuSession: NSObject {
         let menuItem = NSMenuItem(title: item.label, action: nil, keyEquivalent: "")
         menuItem.isEnabled = item.enabled
         menuItem.identifier = NSUserInterfaceItemIdentifier(item.identifier)
+        menuItem.image = tabMenuImage(for: item)
         let submenu = NSMenu(title: item.label)
         submenu.autoenablesItems = false
         submenu.appearance = menu.appearance
@@ -362,6 +376,26 @@ final class RadiusNativeContextMenuSession: NSObject {
     while menu.items.last?.isSeparatorItem == true {
       menu.removeItem(at: menu.items.count - 1)
     }
+  }
+
+  private func tabMenuImage(for item: RadiusNativeContextMenuItem) -> NSImage? {
+    guard let symbol = item.symbolName else { return nil }
+    guard let symbolImage = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+      .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular))
+    else { return nil }
+    // Keep menu images in a fixed gutter and materialize the symbol as a
+    // template image, matching the bitmap images used by Electron menus.
+    let image = NSImage(size: CGSize(width: 14, height: 14), flipped: false) { bounds in
+      let scale = min(bounds.width / symbolImage.size.width, bounds.height / symbolImage.size.height)
+      let size = CGSize(width: symbolImage.size.width * scale, height: symbolImage.size.height * scale)
+      symbolImage.draw(in: CGRect(x: bounds.midX - size.width / 2,
+        y: bounds.midY - size.height / 2, width: size.width, height: size.height))
+      return true
+    }
+    guard let data = image.tiffRepresentation, let rasterImage = NSImage(data: data) else { return nil }
+    rasterImage.size = image.size
+    rasterImage.isTemplate = true
+    return rasterImage
   }
 
   private func groupDotImage(color value: String) -> NSImage {

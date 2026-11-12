@@ -3,7 +3,7 @@ import QuartzCore
 
 /// One selection rectangle in sidebar coordinates. Pinned tiles and scrolling
 /// rows have different clip spaces, so two complementary projections paint the
-/// same complete selection surface. Fill, shadow and rim travel together;
+/// same native glass selection surface. The material travels with its geometry;
 /// stationary hover fills exclude this surface instead of fading out early.
 @MainActor
 final class RadiusNativeTabSelectionGlide {
@@ -136,7 +136,8 @@ final class RadiusNativeTabSelectionGlide {
     pinnedClip.isHidden = !targetPinned && (!isAnimating || !sourceShowsPinned)
     documentSurface.isHidden = targetPinned && (!isAnimating || !sourceShowsDocument)
     for surface in [pinnedSurface, documentSurface] {
-      surface.configure(selected: true, dark: dark, cornerRadius: radius, appearance: appearance)
+      surface.configure(selected: true, dark: dark, cornerRadius: radius, appearance: appearance,
+        style: .selectedTab)
       surface.layoutSubtreeIfNeeded()
     }
     onPresentationChanged?()

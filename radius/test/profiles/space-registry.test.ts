@@ -12,6 +12,20 @@ function fixture(initial: unknown = null) {
     save: next => { data = structuredClone(next) }, uuid: () => `id-${++sequence}`, now: () => 10 })
   return { registry, saved: () => data as SpaceStoreData }
 }
+test('Dot clears an emoji or symbol, persists across reload, and preserves the Space color', () => {
+  const f = fixture()
+  const space = f.registry.create({ profileId: 'default', name: 'Work', color: 'purple', icon: '🧪' })
+  for (const icon of ['🧪', 'symbol:leaf']) {
+    f.registry.update(space.id, { icon })
+    assert.equal(f.registry.update(space.id, { name: 'Work' }).icon, icon, 'Omitting icon preserves it')
+    assert.equal(f.registry.update(space.id, { icon: '' }).icon, undefined)
+    const reloaded = new SpaceRegistry({ profiles: () => profiles, load: f.saved, save() {} })
+    assert.equal(reloaded.get(space.id)?.icon, undefined)
+    assert.equal(reloaded.get(space.id)?.color, 'purple')
+  }
+  assert.equal(f.registry.create({ profileId: 'default', name: 'Dot', color: 'blue', icon: '' }).icon, undefined)
+})
+
 test('legacy windows belong to the initial Space without rewriting tab or Profile data', () => {
   const f = fixture()
   assert.equal(f.registry.spaceForSession('default', 'window-legacy')?.id, 'default')

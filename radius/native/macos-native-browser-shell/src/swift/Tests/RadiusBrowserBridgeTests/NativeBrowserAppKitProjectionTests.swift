@@ -48,7 +48,7 @@ final class NativeBrowserAppKitProjectionTests: XCTestCase {
   @MainActor func testBrowserObservationReplacesStaleProductTabAuthorityWithoutRounding() async throws {
     let value = try await observation()
     let state = try projection(value, shell: .init(nativeRevision: 1, nativeLayoutRevision: 1,
-      shellId: "test", profileName: "Profile", accentColor: "#123456", dark: true, activeTabId: 999,
+      shellId: "test", profileName: "Profile", spaceSwipeHaptics: false, accentColor: "#123456", dark: true, activeTabId: 999,
       tabs: [.init(tabId: 999, title: "invented", active: true),
              .init(tabId: 100, title: "old title", pinned: true, favicons: ["fixture-icon"],
                faviconStatus: .streaming) ]))
@@ -64,6 +64,7 @@ final class NativeBrowserAppKitProjectionTests: XCTestCase {
     XCTAssertEqual(state.tabs[0].url, value.activeNavigation?.visibleURL)
     XCTAssertEqual(state.tabs[0].canGoBack, value.activeNavigation?.flags.contains(.backButtonEnabled))
     XCTAssertTrue(state.tabs[1].muted)
+    XCTAssertFalse(state.spaceSwipeHaptics)
     XCTAssertEqual(state.profileName, "Profile")
     XCTAssertEqual(state.accentColor, "#123456")
     XCTAssertTrue(state.dark)

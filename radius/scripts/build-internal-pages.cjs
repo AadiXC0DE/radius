@@ -12,6 +12,7 @@ const {
 } = require('node:fs')
 const { spawn } = require('node:child_process')
 const path = require('node:path')
+const { buildConcurrency, mapLimited } = require('./lib/build-concurrency.cjs')
 
 // Bump when the build args/inputs or stamp shape change so all callers
 // invalidate their caches on next run.
@@ -138,6 +139,7 @@ function computePageFingerprint(pageName, sharedFp) {
   const pageInputs = walkSync(pageDir)
   return {
     stampVersion: STAMP_VERSION,
+    sourceMaps: Boolean(process.env.SENTRY_AUTH_TOKEN),
     shared: sharedFp,
     page: mtimesRelativeTo(pageInputs, pageDir),
   }
@@ -287,25 +289,16 @@ async function main() {
   for (const pageName of toBuild) {
     console.log(`[internal-pages] rebuilding ${pageName}`)
   }
-  console.log(`[internal-pages] running ${toBuild.length} build(s) in parallel...`)
+  const concurrency = buildConcurrency(process.env.RADIUS_PAGE_BUILD_CONCURRENCY)
+  console.log(`[internal-pages] building ${toBuild.length} page(s), concurrency ${concurrency}...`)
 
-  const results = await Promise.all(toBuild.map((pageName) => runOne(pageName)))
-
-  for (const result of results) {
+  const results = await mapLimited(toBuild, concurrency, async pageName => {
+    rmSync(stampPath(pageName), { force: true })
+    const result = await runOne(pageName)
     flushPageOutput(result)
-  }
-
-  for (const result of results) {
-    if (result.status === 0) {
-      try {
-        writeStamp(result.pageName, fingerprints.get(result.pageName))
-      } catch (err) {
-        console.error(
-          `[internal-pages] failed to write stamp for ${result.pageName}: ${err.message ?? err}`,
-        )
-      }
-    }
-  }
+    if (result.status === 0) writeStamp(pageName, fingerprints.get(pageName))
+    return result
+  })
 
   const failures = results.filter((r) => r.status !== 0)
 

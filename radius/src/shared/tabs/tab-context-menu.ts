@@ -28,6 +28,8 @@ export const TAB_CONTEXT_MENU_ACTIONS = [
   'close-tabs-to-right',
   'copy-tab-url',
   'move-tab-to-new-window',
+  'move-tab-to-space',
+  'move-group-to-space',
   'reopen-closed-tab',
   'add-tab-to-group',
   'new-tab-in-group',
@@ -96,6 +98,8 @@ export type TabContextMenuShowRequest = {
   canSaveGroup?: boolean
   canMoveGroupLeft?: boolean
   canMoveGroupRight?: boolean
+  currentSpaceId?: string
+  spaces?: { id: string; name: string }[]
   groups?: TabContextMenuGroupOption[]
   bookmarkFolders?: TabContextMenuBookmarkFolderOption[]
   canDeleteGroup?: boolean
@@ -122,6 +126,7 @@ export type TabContextMenuShowResponse = {
   action: TabContextMenuAction | null
   handledInMain?: boolean
   handledInNative?: boolean
+  targetSpaceId?: string
   targetGroupId?: string
   targetSavedGroupId?: string
   targetBookmarkFolderId?: string
@@ -134,7 +139,9 @@ export type TabContextMenuActionItem = {
   enabled: boolean
   action: TabContextMenuAction
   accelerator?: string
+  symbolName?: string
   color?: string
+  targetSpaceId?: string
   targetGroupId?: string
   targetSavedGroupId?: string
   targetBookmarkFolderId?: string
@@ -145,6 +152,7 @@ export type TabContextMenuSubmenuItem = {
   identifier: string
   label: string
   enabled: boolean
+  symbolName?: string
   items: TabContextMenuActionItem[]
 }
 

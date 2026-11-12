@@ -36,7 +36,7 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
       animated: true, reducedMotion: reduced)
   }
 
-  func testLiveSelectionCompositeMatchesOriginalSurface() throws {
+  func testLiveSelectionCompositeMatchesStandaloneNativeGlass() throws {
     let environment = ProcessInfo.processInfo.environment
     guard let displayID = environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init),
       let output = environment["RADIUS_SELECTION_COLOR_ARTIFACTS"] else {
@@ -78,7 +78,7 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
       sidebar.layer?.backgroundColor = (dark
         ? NSColor(srgbRed: 36.0/255, green: 36.0/255, blue: 44.0/255, alpha: 1)
         : NSColor(srgbRed: 228.0/255, green: 228.0/255, blue: 228.0/255, alpha: 1)).cgColor
-      baseline.configure(selected: true, dark: dark, cornerRadius: 12, appearance: .radiusDefaults)
+      baseline.configure(selected: true, dark: dark, cornerRadius: 12, appearance: .radiusDefaults, style: .selectedTab)
       rowFill.configure(selected: true, dark: dark, cornerRadius: 12, appearance: .radiusDefaults, components: .fill)
       glide.select(id: "selected", frame: rowFill.frame, pinned: false, cornerRadius: 12,
         dark: dark, appearance: .radiusDefaults, animated: false, reducedMotion: true)
@@ -102,6 +102,91 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
         XCTAssertEqual(actual.blueComponent, reference.blueComponent, accuracy: 2.0/255)
       }
     }
+  }
+
+  func testLiveSidebarKeepsOnlySharedGlassAcrossRepeatedTabSelection() throws {
+    let environment = ProcessInfo.processInfo.environment
+    guard let displayID = environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init),
+      let output = environment["RADIUS_SELECTION_COLOR_ARTIFACTS"] else {
+      throw XCTSkip("Requires an owned virtual display and output directory")
+    }
+    let screen = try XCTUnwrap(NSScreen.screens.first {
+      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+    })
+    let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let window = NSWindow(contentRect: .init(x: screen.frame.minX + 60,
+      y: screen.frame.minY + 60, width: 880, height: 640), styleMask: [.borderless],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    XCTAssertTrue(screen.frame.contains(window.frame))
+    let root = try XCTUnwrap(window.contentView)
+    let source = NSView(frame: root.bounds)
+    root.addSubview(source)
+    let suite = "LiveSelectionGlass.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let titles = ["Mail", "Calendar", "Design library", "Radius tab materials", "Project notes", "Research"]
+    func state(_ active: Int, dark: Bool, revision: Int, loading: Bool = false) -> RadiusNativeBrowserShellState {
+      .init(revision: revision, shellId: "live-selection-glass", profileName: "Radius",
+        dark: dark, activeTabId: active,
+        singlePaneLayout: .init(enabled: true, targetWebContentsId: active),
+        addressBarPresentation: .init(tabId: active, url: "https://example.test/\(active)",
+          loading: loading, loadProgress: loading ? 0.06 : 1),
+        tabs: (1...70).map { id in
+          .init(tabId: id, title: id <= titles.count ? titles[id - 1] : "Reference \(id)",
+            url: "https://example.test/\(id)", active: id == active, pinned: id <= 2,
+            loading: id == active && loading, canGoBack: true, canGoForward: true)
+        }, tabGroups: [.init(id: "design", name: "Design", tabIds: [3, 4, 5], projectId: "design")])
+    }
+    let controller = RadiusNativeBrowserShellController(sourceView: source,
+      state: state(4, dark: false, revision: 0), intentDelivery: .legacyJSON { _ in },
+      sidebarPreferenceStore: .init(defaults: defaults))
+    XCTAssertTrue(controller.attach())
+    defer { controller.detach() }
+    controller.debugSetReducedMotion(true)
+    func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    window.orderFront(nil)
+    let addressSurface = try XCTUnwrap(descendants(root).compactMap { $0 as? RadiusNativeURLBarSurfaceView }.first)
+    let addressGlass = try XCTUnwrap(addressSurface.subviews.first as? RadiusNativeGlassEffectView)
+    let addressFrame = addressSurface.frame
+    var revision = 0
+    for dark in [false, true] {
+      for active in Array(1...70) + [4] {
+        revision += 1
+        controller.update(state: state(active, dark: dark, revision: revision, loading: true), animated: false)
+        root.layoutSubtreeIfNeeded()
+        XCTAssertTrue(descendants(root).contains { $0 === addressSurface })
+        XCTAssertTrue(addressGlass.superview === addressSurface)
+        XCTAssertEqual(addressSurface.frame, addressFrame)
+        revision += 1
+        controller.update(state: state(active, dark: dark, revision: revision, loading: false), animated: false)
+        root.layoutSubtreeIfNeeded()
+        XCTAssertTrue(descendants(root).contains { $0 === addressSurface })
+        XCTAssertEqual(addressSurface.frame, addressFrame)
+        let surfaces = descendants(root).compactMap { $0 as? RadiusNativeTabSelectionSurface }
+        let glassOwners = surfaces.filter { $0.glassView != nil }
+        XCTAssertEqual(glassOwners.count, 2, "Tab count and selection history must not accumulate native effects")
+        XCTAssertTrue(glassOwners.allSatisfy { $0.identifier?.rawValue.hasPrefix("radius.tab.selection-glide.") == true })
+      }
+      if let scroll = descendants(root).compactMap({ $0 as? NSScrollView }).first(where: { scroll in
+        scroll.documentView.map { descendants($0).contains { $0 is RadiusNativeTabRowView } } ?? false
+      }) {
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+      }
+      root.displayIfNeeded()
+      CATransaction.flush()
+      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+      try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+      let path = URL(fileURLWithPath: output).appendingPathComponent("sidebar-\(dark ? "dark" : "light").png")
+      let capture = Process()
+      capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+      capture.arguments = ["-x", "-o", "-l", String(window.windowNumber), path.path]
+      try capture.run(); capture.waitUntilExit()
+      XCTAssertEqual(capture.terminationStatus, 0)
+    }
+    XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
   }
 
   func testShortAndLongTripsHaveTheSameDeadlineAndProportionalSpeed() {
@@ -191,9 +276,14 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
       let pinnedFrame = glide.pinnedSurface.convert(glide.pinnedSurface.bounds, to: sidebar)
       let normalFrame = glide.documentSurface.convert(glide.documentSurface.bounds, to: sidebar)
       XCTAssertEqual(pinnedFrame, normalFrame, "Two clip spaces, one logical rectangle")
-      XCTAssertNotNil(glide.pinnedSurface.debugFillColors)
-      XCTAssertEqual(glide.pinnedSurface.debugFillColors, glide.documentSurface.debugFillColors,
-        "Both projections carry the complete fill throughout the crossing")
+      XCTAssertNil(glide.pinnedSurface.debugFillColors)
+      XCTAssertNil(glide.documentSurface.debugFillColors)
+      let pinnedGlass = try XCTUnwrap(glide.pinnedSurface.glassView)
+      let documentGlass = try XCTUnwrap(glide.documentSurface.glassView)
+      XCTAssertFalse(pinnedGlass.isHidden)
+      XCTAssertFalse(documentGlass.isHidden)
+      XCTAssertEqual(pinnedGlass.cornerRadius, documentGlass.cornerRadius,
+        "Both projections carry the same native material geometry throughout the crossing")
       XCTAssertGreaterThan(try XCTUnwrap(glide.documentSurface.layer?.zPosition), 0.25)
       XCTAssertEqual(glide.pinnedSurface.superview!.frame.maxY, scroll.frame.minY)
       XCTAssertNil(glide.pinnedSurface.hitTest(.zero))
@@ -380,8 +470,10 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
     XCTAssertEqual(selection.frame, destination)
     XCTAssertEqual(lastRow.debugBackgroundFillColors, hoverColors,
       "The landed selection must have exactly the hover fill")
-    XCTAssertEqual((selection as? RadiusNativeTabSelectionSurface)?.debugFillColors, hoverColors,
-      "The moving surface carries the original fill, replacing covered hover pixels")
+    let selectedSurface = try XCTUnwrap(selection as? RadiusNativeTabSelectionSurface)
+    XCTAssertNil(selectedSurface.debugFillColors)
+    XCTAssertFalse(try XCTUnwrap(selectedSurface.glassView).isHidden,
+      "Native glass replaces covered hover pixels without another painted fill")
     XCTAssertEqual(controller.debugRowFrameInRoot(for: last.id), lastFrame)
     controller.detach()
     XCTAssertEqual(clock.activeCount, 0)

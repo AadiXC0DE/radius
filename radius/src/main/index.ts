@@ -770,7 +770,7 @@ import {
   WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL,
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
-import { createDevelopmentDockIconPath } from '@main/lib/dev-dock-icon'
+import { createAppIconController } from '@main/features/appearance/app-icon-controller'
 import { keepRadiusInDock, scheduleMacOSDockRepair } from '@main/lib/macos-dock-integration'
 import { browserSync } from '@main/features/sync/sync-service'
 import { refreshSyncSettingsWindow } from '@main/features/settings/settings-router'
@@ -1098,7 +1098,7 @@ import { registerBrowserHarnessFeature } from '@main/features/browser-harness/re
 import { browserSessions } from '@main/features/browser-harness/session/index'
 import { closeNativeBrowserSurfaceForWindow } from '@main/features/browser-surfaces/native-surface-coordinator'
 import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
-import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
+import { cleanupTabTearOutState, hasPendingTabTearOut, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
 import {
   showWindowRespectingActivationMode,
@@ -1640,7 +1640,7 @@ const spaceIdsByWindow = new Map<number, string>()
 const spaceCreationRequests = new Map<number, number>()
 const deletingSpaceIds = new Set<string>()
 const changingSpaceProfileIds = new Set<string>()
-const createdSpaceDrafts = new Map<string, { input: string; space: BrowserShellSpace }>()
+const createdSpaceDrafts = new Map<string, { input: string; space: BrowserShellSpace; completed?: boolean }>()
 // Only never-visited speculative windows are disposable. Claiming one removes
 // it from this set before it can receive user input or normal close semantics.
 const speculativeSpaceWindows = new Set<number>()
@@ -1745,6 +1745,7 @@ const profileSpaces = createProfileSpaces({
   },
   create: createSpaceRuntime,
   collection: {
+    canPrepare: window => !hasPendingTabTearOut(window.id),
     ids: () => spaceRegistry.list().filter(space => !deletingSpaceIds.has(space.id)).map(space => space.id),
     create: (id, source) => createSpaceRuntime(id, source, true),
     claimed: claimSpaceSession,
@@ -1758,13 +1759,13 @@ const profileSpaces = createProfileSpaces({
   },
 })
 
-async function selectBrowserSpace(source: BrowserWindow, spaceId: string): Promise<OpenProfileWindowResult> {
+async function selectBrowserSpace(source: BrowserWindow, spaceId: string, signal?: AbortSignal): Promise<OpenProfileWindowResult> {
   if (deletingSpaceIds.size || profileSpaceIsClosing(source)) throw new Error('The browser surface is closing.')
   if (getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in browser windows.')
   const space = spaceRegistry.get(spaceId)
   const profile = space && profileRegistry.getProfile(space.profileId)
   if (!space || !profile) throw new Error('The selected Space no longer exists.')
-  const result = await profileSpaces.switchTo(source, spaceId)
+  const result = await profileSpaces.switchTo(source, spaceId, signal)
   return { windowId: result.window.id, created: result.created, profile: withProfileNewtabOverride(profile) ?? profile }
 }
 
@@ -1774,7 +1775,8 @@ async function selectBrowserProfileSpace(source: BrowserWindow, profileId: strin
   return selectBrowserSpace(source, spaceId)
 }
 
-async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput, draftId: string): Promise<BrowserShellSpace> {
+async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput, draftId: string, signal?: AbortSignal): Promise<BrowserShellSpace> {
+  signal?.throwIfAborted()
   if (!spaceForWindow(source) || getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in regular browser windows.')
   const key = `${source.id}:${draftId}`
   const fingerprint = JSON.stringify(input)
@@ -1785,9 +1787,32 @@ async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput
     createdSpaceDrafts.set(key, draft)
     refreshNativeProfileSpaces()
   }
-  await profileSpaces.prepareCollection(source)
-  await selectBrowserSpace(source, draft.space.id)
-  return draft.space
+  let onAbort: (() => void) | undefined
+  const cancelled = signal ? new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+  }) : null
+  const wait = <T>(operation: Promise<T>): Promise<T> => cancelled ? Promise.race([operation, cancelled]) : operation
+  try {
+    signal?.throwIfAborted()
+    await wait(profileSpaces.prepareCollection(source))
+    signal?.throwIfAborted()
+    await wait(selectBrowserSpace(source, draft.space.id, signal))
+    draft.completed = true
+    return draft.space
+  } catch (error) {
+    if (signal?.aborted && !draft.completed && (!createdSpaceDrafts.has(key) || createdSpaceDrafts.get(key) === draft)) {
+      profileSpaces.cancelPending(source.id, draft.space.id)
+      if (spaceRegistry.canRemove(draft.space.id) && profileSpaces.discardUnclaimedSpace(draft.space.id)) {
+        spaceRegistry.remove(draft.space.id)
+        createdSpaceDrafts.delete(key)
+        refreshNativeProfileSpaces()
+      }
+    }
+    throw error
+  } finally {
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
+  }
 }
 
 function beginBrowserSpaceCreation(source: BrowserWindow): void {
@@ -2601,6 +2626,8 @@ function refreshNewtabOverrideSessionRefreshListeners(): void {
 
 function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPreferences>): void {
   applyGeneralRuntimeSettings(updates)
+  if ('appIcon' in updates) applySelectedAppIcon()
+  if ('spaceSwipeHaptics' in updates) publishNativeProfileSpaces()
   if ('updateAutomatically' in updates) refreshAutomaticUpdateSettings()
   if ('disableExtensionNewtabOverrides' in updates) {
     registerExtensionWindowCreateHandlers()
@@ -6205,16 +6232,15 @@ function registerPagePopupHandlers(): void {
 installTextContextMenu()
 registerWorkOSAuthProtocol()
 
-function setDevelopmentDockIcon(): void {
-  if (app.isPackaged || process.platform !== 'darwin' || !app.dock) return
+const updateDockIcon = createAppIconController({
+  load: (id) => nativeImage.createFromPath(resolveBrowserShellAssetPath(`app-icons/${id}.png`)),
+  apply: (image) => app.dock!.setIcon(image),
+})
 
-  setDevelopmentDockIconFrame(createDevelopmentDockIconPath(app.getAppPath()))
-}
-
-function setDevelopmentDockIconFrame(iconPath: string): void {
-  const icon = nativeImage.createFromPath(iconPath)
-  if (!icon.isEmpty()) {
-    app.dock.setIcon(icon.resize({ width: 512, height: 512 }))
+function applySelectedAppIcon(): void {
+  if (process.platform !== 'darwin' || !app.dock) return
+  if (!updateDockIcon(getNativeSettingsPreferences().appIcon)) {
+    console.warn('[app-icon] Selected artwork unavailable; keeping the default or last valid icon.')
   }
 }
 
@@ -6319,7 +6345,7 @@ app.whenReady().then(async () => {
     resolvedTheme: initialAppearance.resolvedTheme,
     revision: initialAppearance.revision,
   })
-  setDevelopmentDockIcon()
+  applySelectedAppIcon()
   scheduleStartupRadiusCommandRepair()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
@@ -6638,6 +6664,24 @@ app.whenReady().then(async () => {
     createAndRegisterManagedWindow,
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
     (profileId) => profileWindowManager.getWindowsForProfile(profileId),
+    window => {
+      void profileSpaces.prepareCollection(window).catch(error => {
+        console.error('[spaces] Could not prepare Spaces after tab handoff', error)
+      })
+    },
+    async (source, spaceId) => {
+      const current = spaceForWindow(source)
+      const target = spaceRegistry.get(spaceId)
+      if (!current || !target || current.id === target.id || current.profileId !== target.profileId
+        || deletingSpaceIds.size || profileSpaceIsClosing(source) || getWindowContext(source).mode !== 'browser') {
+        throw new Error('This Space is no longer available for the transfer.')
+      }
+      const window = await profileSpaces.prepareTransferTarget(source, spaceId)
+      if (spaceRegistry.get(spaceId)?.profileId !== current.profileId || deletingSpaceIds.has(spaceId)) {
+        throw new Error('This Space changed while preparing the transfer.')
+      }
+      return window
+    },
   )
   registerPagePopupHandlers()
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
@@ -6728,11 +6772,12 @@ app.whenReady().then(async () => {
           if (!opened) reportError(new Error('The Space theme editor could not be opened. Please restart Radius and try again.'))
         },
         reportError: error => { void dialog.showMessageBox(window.isDestroyed() ? undefined : window, {
-          type: 'error', message: 'Could not change Space profile',
+          type: 'error', message: 'Could not update Space',
           detail: error instanceof Error ? error.message : String(error),
         }) },
       })
-      // Position the last item above the footer so the menu opens upward.
+      // Anchor the last native menu item above the footer control so the menu
+      // grows upward. AppKit handles menu sizing and screen-edge constraints.
       if (items.length) Menu.buildFromTemplate(items).popup({ window,
         x: Math.round(anchor.x), y: Math.round(anchor.y - 16), positioningItem: items.length - 1 })
     },
@@ -6750,7 +6795,8 @@ app.whenReady().then(async () => {
       run: expectedAction => runBrowserShellNativeUpdateAction({ expectedAction }),
     },
     selectSpace: async (source, spaceId) => { await selectBrowserSpace(source, spaceId) },
-    createSpace: async (source, input, draftId) => { await createBrowserSpace(source, input, draftId) },
+    createSpace: async (source, input, draftId, signal) => { await createBrowserSpace(source, input, draftId, signal) },
+    spaceSwipeHaptics: () => getNativeSettingsPreferences().spaceSwipeHaptics,
     spacesForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
       const activeId = window ? spaceForWindow(window)?.id ?? null : null
@@ -7322,7 +7368,15 @@ app.whenReady().then(async () => {
   registerTabSearchHandlers()
   registerSplitWithTabHandlers()
   registerTabHoverCardHandlers()
-  registerTabContextMenuHandlers()
+  registerTabContextMenuHandlers(source => {
+    const current = spaceForWindow(source)
+    return {
+      currentSpaceId: current?.id,
+      spaces: current && getWindowContext(source).mode === 'browser'
+        ? spaceRegistry.list().filter(space => space.profileId === current.profileId && !deletingSpaceIds.has(space.id))
+        : [],
+    }
+  })
   registerTooltipHandlers()
   registerBrowserShortcuts({
     mainHandlers: {

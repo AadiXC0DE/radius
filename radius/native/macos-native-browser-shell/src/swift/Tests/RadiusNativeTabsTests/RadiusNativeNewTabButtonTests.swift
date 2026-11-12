@@ -14,10 +14,11 @@ final class RadiusNativeNewTabButtonTests: XCTestCase {
       windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
   }
 
-  private func withButton(dark: Bool = false, split: Bool = false,
+  private func withButton(dark: Bool = false, split: Bool = false, screen: NSScreen? = nil,
     _ body: (NSView, NSView, RadiusNativeTabRowView, NSWindow, () -> [String], RadiusNativeBrowserShellController) throws -> Void
   ) throws {
-    let window = RadiusNativeHoverTestWindow(contentRect: .init(x: -12000, y: -12000, width: 1000, height: 600),
+    let window = RadiusNativeHoverTestWindow(contentRect: .init(x: screen.map { $0.frame.minX + 60 } ?? -12000,
+      y: screen.map { $0.frame.minY + 60 } ?? -12000, width: 1000, height: 600),
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -62,7 +63,8 @@ final class RadiusNativeNewTabButtonTests: XCTestCase {
       $0.item.kind == .tab && $0.item.active
     })
     try body(button, background, selectedTab, window, { actions }, controller)
-    XCTAssertTrue(NSScreen.screens.allSatisfy { !$0.frame.intersects(window.frame) })
+    if let screen { XCTAssertTrue(screen.frame.contains(window.frame)) }
+    else { XCTAssertTrue(NSScreen.screens.allSatisfy { !$0.frame.intersects(window.frame) }) }
   }
 
   func testIdleIsTransparentAndHoverUsesTheThemeInBothAppearances() throws {
@@ -218,45 +220,76 @@ final class RadiusNativeNewTabButtonTests: XCTestCase {
     file: StaticString = #filePath, line: UInt = #line
   ) throws -> RadiusNativeTabSelectionSurface {
     let surface = try XCTUnwrap(button.subviews.compactMap { $0 as? RadiusNativeTabSelectionSurface }.first,
-      "New Tab must reuse the selected-tab glass surface", file: file, line: line)
+      "New Tab retains its native glass surface", file: file, line: line)
     XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0, file: file, line: line)
-    let layers = try XCTUnwrap(surface.layer?.sublayers, file: file, line: line)
-    XCTAssertTrue(layers.allSatisfy { !$0.isHidden }, file: file, line: line)
-    let fill = try XCTUnwrap(layers.compactMap { $0 as? CAGradientLayer }.first, file: file, line: line)
+    let glass = try XCTUnwrap(surface.glassView, file: file, line: line)
+    XCTAssertFalse(glass.isHidden, file: file, line: line)
+    XCTAssertNil(surface.debugFillColors, "Native glass replaces the painted gradient", file: file, line: line)
     if let selectedTab {
       let selection = try XCTUnwrap(selectedTab.selectionManagedExternally
         ? selectedTab.superview?.subviews.first { $0.identifier?.rawValue == "radius.tab.selection-glide.document" } as? RadiusNativeTabSelectionSurface
         : selectedTab.subviews.compactMap { $0 as? RadiusNativeTabSelectionSurface }.first)
-      let selectedFill = try XCTUnwrap(selection.layer?.sublayers?.compactMap { $0 as? CAGradientLayer }.first)
-      XCTAssertEqual(fill.colors as? [CGColor], selectedFill.colors as? [CGColor], file: file, line: line)
-      XCTAssertEqual(fill.cornerRadius, selectedFill.cornerRadius, file: file, line: line)
+      XCTAssertEqual(glass.cornerRadius, try XCTUnwrap(selection.glassView).cornerRadius, file: file, line: line)
     }
     XCTAssertNil(surface.hitTest(.init(x: 20, y: 17)), file: file, line: line)
     XCTAssertFalse(surface.isAccessibilityElement(), file: file, line: line)
     return surface
   }
 
-  func testPaletteUsesSelectedTabGlassAndReusesItAcrossSessions() throws {
+  func testPaletteRetainsNativeGlassAndReusesItAcrossSessions() throws {
     for dark in [false, true] {
       try withButton(dark: dark) { button, background, selectedTab, _, _, controller in
         XCTAssertTrue(controller.showOmnibox(request: request("glass"), inputHandler: { _ in }, resolveHandler: { _ in }))
         button.layoutSubtreeIfNeeded()
         let surface = try assertPaletteGlass(button, background: background, matches: selectedTab)
-        let layers = try XCTUnwrap(surface.layer?.sublayers)
+        let glass = try XCTUnwrap(surface.glassView)
         XCTAssertEqual(surface.frame, button.bounds)
         for increaseContrast in [false, true] {
           surface.applyEnvironment(reduceTransparency: true, increaseContrast: increaseContrast)
-          let fill = try XCTUnwrap(layers.compactMap { $0 as? CAGradientLayer }.first)
-          XCTAssertTrue(try XCTUnwrap(fill.colors as? [CGColor]).allSatisfy { $0.alpha == 1 })
+          XCTAssertTrue(glass.isHidden)
+          XCTAssertTrue(try XCTUnwrap(surface.debugFillColors).allSatisfy { $0.alpha == 1 })
         }
         XCTAssertTrue(controller.hideOmnibox(promptId: "glass"))
-        XCTAssertTrue(layers.allSatisfy(\.isHidden))
+        XCTAssertTrue(glass.isHidden)
+        XCTAssertNil(surface.debugFillColors)
         XCTAssertTrue(controller.showOmnibox(request: request("glass-again"), inputHandler: { _ in }, resolveHandler: { _ in }))
         XCTAssertTrue(try assertPaletteGlass(button, background: background, matches: selectedTab) === surface)
-        XCTAssertEqual(surface.layer?.sublayers, layers)
-        XCTAssertTrue(layers.allSatisfy { $0.animationKeys()?.isEmpty ?? true })
+        XCTAssertTrue(surface.glassView === glass)
+        XCTAssertTrue(glass.layer?.animationKeys()?.isEmpty ?? true)
       }
     }
+  }
+
+  func testLiveNewTabPaletteGlass() throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let displayID = env["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init),
+      let output = env["RADIUS_NEW_TAB_BUTTON_IMAGES"] else {
+      throw XCTSkip("Requires an owned virtual display and output directory")
+    }
+    let screen = try XCTUnwrap(NSScreen.screens.first {
+      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+    })
+    let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+    for dark in [false, true] {
+      try withButton(dark: dark, screen: screen) { button, background, selectedTab, window, _, controller in
+        XCTAssertTrue(screen.frame.contains(window.frame))
+        window.orderFront(nil)
+        XCTAssertTrue(controller.showOmnibox(request: request("live-glass"), inputHandler: { _ in }, resolveHandler: { _ in }))
+        window.contentView?.layoutSubtreeIfNeeded()
+        try assertPaletteGlass(button, background: background, matches: selectedTab)
+        window.contentView?.displayIfNeeded(); CATransaction.flush()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        capture.arguments = ["-x", "-o", "-l", String(window.windowNumber),
+          URL(fileURLWithPath: output).appendingPathComponent("newtab-\(dark ? "dark" : "light").png").path]
+        try capture.run(); capture.waitUntilExit()
+        XCTAssertEqual(capture.terminationStatus, 0)
+        XCTAssertTrue(controller.hideOmnibox(promptId: "live-glass"))
+      }
+    }
+    XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
   }
 
   func testOpenPaletteFillSurvivesPointerExitTypingAndResizeThenEscapeClearsIt() throws {

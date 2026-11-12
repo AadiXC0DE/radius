@@ -31,7 +31,7 @@ final class RadiusNativeNavigationAppearanceTests: XCTestCase {
             else { XCTAssertLessThan(color.redComponent, 0.15, label) }
             XCTAssertEqual(color.redComponent, color.greenComponent, accuracy: 0.001)
             XCTAssertEqual(color.redComponent, color.blueComponent, accuracy: 0.001)
-            XCTAssertEqual(color.alphaComponent, button.isEnabled ? 0.72 : 0.46, accuracy: 0.001)
+            XCTAssertEqual(color.alphaComponent, button.isEnabled ? (button.state == .on ? 1 : 0.72) : 0.46, accuracy: 0.001)
             XCTAssertEqual(button.alphaValue, button.isEnabled ? 1 : 0.38, accuracy: 0.001)
           }
         }

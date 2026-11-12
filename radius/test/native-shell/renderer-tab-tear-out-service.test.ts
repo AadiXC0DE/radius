@@ -365,3 +365,42 @@ test('a delayed destination keeps the last tab usable and clears the close latch
   assert.equal(service.isSourceClosePending(), false)
   assert.deepEqual(harness.handles().map((entry) => entry.id), [1, 2])
 })
+
+test('Move to Space transfers split tabs and groups without closing the source Space', async () => {
+  for (const target of [{ tabId: 2 }, { groupId: 'group-1' }]) {
+    const original = snapshot({ tabGroups: [{ id: 'group-1', name: 'Research', color: 'blue',
+      nativeGroupId: 42, collapsed: true, pinned: true, kind: 'project-chat', managed: true, projectId: 'project', tabIds: [1, 2] }] })
+    const harness = createBinding(original)
+    const service = new RendererTabTearOutService()
+    service.bind({}, harness.binding)
+    await service.moveToSpace(target, 'work', { x: 10, y: 20 }, { x: 0, y: 0, width: 100, height: 30 })
+    const request = harness.hostCalls.find(call => call[0] === 'commit')?.[1] as CommitTearOutPreviewRequest
+    assert.equal(request.targetSpaceId, 'work')
+    assert.equal(request.closeSourceWindow, false)
+    assert.equal(request.sourceRevision, 10)
+    assert.deepEqual(request.layout, original.splitLayout)
+    if ('groupId' in target) {
+      assert.equal(request.group?.name, 'Research')
+      assert.equal(request.group?.nativeGroupId, 42)
+      assert.equal(request.group?.collapsed, true)
+      const metadata = request.group?.metadata as { radius: { group: { pinned: boolean; projectId: string; managed: boolean } } }
+      assert.equal(metadata.radius.group.pinned, true)
+      assert.equal(metadata.radius.group.projectId, 'project')
+      assert.equal(metadata.radius.group.managed, true)
+      assert.deepEqual(request.group?.tabs.map(tab => tab.tabId), [1, 2])
+    } else assert.deepEqual(request.tabs?.map(tab => tab.tabId), [1, 2])
+    assert.deepEqual(harness.handles().map(handle => handle.id), [1, 2])
+    assert.equal(service.isSourceClosePending(), false)
+  }
+})
+
+test('failed Space moves clean up their hidden preview and retain source tabs', async () => {
+  const harness = createBinding(snapshot(), { commit: async () => { throw Error('Space deleted') } })
+  const service = new RendererTabTearOutService()
+  service.bind({}, harness.binding)
+  await assert.rejects(service.moveToSpace({ tabId: 1 }, 'deleted', { x: 0, y: 0 },
+    { x: 0, y: 0, width: 100, height: 30 }), /Space deleted/)
+  assert.equal(harness.hostCalls.at(-1)?.[0], 'cancel')
+  assert.deepEqual(harness.handles().map(handle => handle.id), [1, 2])
+  assert.equal(service.isSourceClosePending(), false)
+})

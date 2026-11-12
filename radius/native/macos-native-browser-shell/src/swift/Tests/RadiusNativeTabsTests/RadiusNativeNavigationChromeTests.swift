@@ -1,10 +1,56 @@
-import CoreGraphics
+import AppKit
 import XCTest
 
 @testable import RadiusNativeTabs
 
 @MainActor
 final class RadiusNativeNavigationChromeTests: XCTestCase {
+  func testCreationSlidesPageActionsWithTheirGlassAndRestoresAfterCancel() throws {
+    let controls = RadiusNativeNavigationControlsView(
+      frame: RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: 300))
+    controls.sidebarLayout = true
+    let tab = RadiusNativeTab(tabId: 1, title: "Page", active: true, canGoBack: true, canGoForward: true)
+    var actions = 0, toggles = 0
+    controls.onNavigateBack = { actions += 1 }
+    controls.onNavigateForward = { actions += 1 }
+    controls.onReload = { actions += 1 }
+    controls.onToggleSidebar = { toggles += 1 }
+    controls.update(activeTab: tab, sidebarCollapsed: false, dark: false)
+    controls.layoutSubtreeIfNeeded()
+    let pageActions = controls.subviews.filter {
+      ["radius.toolbar.navigate-back", "radius.toolbar.navigate-forward", "radius.toolbar.reload"]
+        .contains($0.accessibilityIdentifier())
+    }
+    XCTAssertEqual(pageActions.count, 3)
+    let glass = try XCTUnwrap(controls.subviews.first { $0.identifier?.rawValue == "radius.toolbar.navigation-glass" })
+    let toggle = try XCTUnwrap(controls.subviews.first { $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar" })
+    let frames = pageActions.map(\.frame)
+    for translation: CGFloat in [-15, -80, -30] {
+      controls.presentSpaceCreation(translation: translation, hidden: false)
+      controls.update(activeTab: tab, sidebarCollapsed: false, dark: false)
+      controls.layoutSubtreeIfNeeded()
+      for view in pageActions + [glass] {
+        XCTAssertEqual(view.layer?.transform.m41, translation)
+        XCTAssertTrue(view.isAccessibilityHidden())
+        XCTAssertFalse(view.isHidden)
+      }
+      XCTAssertEqual(pageActions.map(\.frame), frames)
+      XCTAssertEqual(toggle.layer?.transform.m41, 0)
+      controls.debugPerformNavigateBack(); controls.debugPerformNavigateForward(); controls.debugPerformReload()
+      XCTAssertEqual(actions, 0, "Moving controls cannot act at their stale model coordinates")
+    }
+    controls.presentSpaceCreation(translation: 0, hidden: true)
+    controls.update(activeTab: tab, sidebarCollapsed: false, dark: false)
+    controls.layoutSubtreeIfNeeded()
+    XCTAssertTrue((pageActions + [glass]).allSatisfy(\.isHidden))
+    controls.debugPerformToggleSidebar()
+    XCTAssertEqual(toggles, 1)
+    controls.presentSpaceCreation(translation: 0, hidden: false)
+    XCTAssertTrue(pageActions.allSatisfy { !$0.isHidden && !$0.isAccessibilityHidden() })
+    controls.debugPerformNavigateBack(); controls.debugPerformNavigateForward(); controls.debugPerformReload()
+    XCTAssertEqual(actions, 3)
+  }
+
   func testDownloadsSitsImmediatelyAfterSidebarToggleWithoutOverlappingNavigation() {
     let controls = RadiusNativeNavigationControlsView(frame: .zero)
     let downloads = RadiusNativeDownloadsControlView(frame: .zero)

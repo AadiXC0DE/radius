@@ -47,7 +47,7 @@ final class RadiusNativeOmniboxActionsTests: XCTestCase {
   }
 
   @MainActor
-  func testTabEntersActionsFromSelectedAddressWithOnlyPlaceholderDiscovery() throws {
+  func testTabEntersActionsFromSelectedAddressWithModeDiscovery() throws {
     for commandPalette in [false, true] {
       for initial in ["", "https://example.test/path"] {
         let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 800, height: 600),
@@ -65,7 +65,7 @@ final class RadiusNativeOmniboxActionsTests: XCTestCase {
           onInput: { events.append($0) }, onResolve: { responses.append($0) }))
         let field = try XCTUnwrap(descendants(editor).compactMap { $0 as? NSTextField }
           .first { $0.isEditable })
-        XCTAssertEqual(field.placeholderString, "Search or enter URL. Tab for actions")
+        XCTAssertEqual(field.placeholderString, commandPalette ? "Search or enter URL" : "Search or enter URL. Tab for actions")
         XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 0, length: initial.utf16.count))
         XCTAssertFalse(descendants(editor).contains { $0.accessibilityIdentifier() == "radius.omnibar.actions" })
         editor.layoutSubtreeIfNeeded()
@@ -84,7 +84,7 @@ final class RadiusNativeOmniboxActionsTests: XCTestCase {
         XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.insertTab(_:))))
         XCTAssertEqual(events.last?.scopeActive, false)
         XCTAssertEqual(editor.debugTextValue, initial)
-        XCTAssertEqual(field.placeholderString, "Search or enter URL. Tab for actions")
+        XCTAssertEqual(field.placeholderString, commandPalette ? "Search or enter URL" : "Search or enter URL. Tab for actions")
         XCTAssertTrue(responses.isEmpty, "Tab toggles mode without navigating or closing the menu")
         XCTAssertFalse(window.isVisible)
       }

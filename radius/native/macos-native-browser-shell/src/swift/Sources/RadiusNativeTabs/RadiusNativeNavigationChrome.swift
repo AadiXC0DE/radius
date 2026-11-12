@@ -7,11 +7,11 @@ import AppKit
 private enum RadiusNativeNavigationGlyphs {
   static let side: CGFloat = 20
   private static let artwork: [String: String] = [
-    "sidebar.left": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M3 7C3 5.89543 3.89543 5 5 5H19C20.1046 5 21 5.89543 21 7V17C21 18.1046 20.1046 19 19 19H5C3.89543 19 3 18.1046 3 17V7Z" stroke="#000" stroke-width="2" stroke-linejoin="round"/><path d="M10 5V12V19" stroke="#000" stroke-width="2" stroke-linejoin="round"/><path d="M6 8.5H7M6 11.5H7" stroke="#000" stroke-width="2" stroke-linecap="round"/></svg>"##,
-    "arrow.clockwise": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M19.5165 14.6667C18.4182 17.7738 15.4549 20 11.9717 20C7.5534 20 3.97168 16.4183 3.97168 12C3.97168 7.58172 7.5534 4 11.9717 4C15.0676 4 17 5.5 19 8" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 4V8H15" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
-    "xmark": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M5 5L19 19M19 5L5 19" stroke="#000" stroke-width="2" stroke-linecap="round"/></svg>"##,
-    "arrow.left": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M10 6L4 12L10 18" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12H20" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
-    "arrow.right": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M14 6L20 12L14 18" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 12H4" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+    "sidebar.left": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M3 7C3 5.89543 3.89543 5 5 5H19C20.1046 5 21 5.89543 21 7V17C21 18.1046 20.1046 19 19 19H5C3.89543 19 3 18.1046 3 17V7Z" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 5V12V19" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><path d="M6 8.5H7M6 11.5H7" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##,
+    "arrow.clockwise": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M19.5165 14.6667C18.4182 17.7738 15.4549 20 11.9717 20C7.5534 20 3.97168 16.4183 3.97168 12C3.97168 7.58172 7.5534 4 11.9717 4C15.0676 4 17 5.5 19 8" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 4V8H15" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+    "xmark": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M5 5L19 19M19 5L5 19" stroke="#000" stroke-width="1.5" stroke-linecap="round"/></svg>"##,
+    "arrow.left": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M10 6L4 12L10 18" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12H20" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+    "arrow.right": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M14 6L20 12L14 18" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 12H4" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
   ]
   private static let images: [String: NSImage] = artwork.compactMapValues { svg in
     guard let image = NSImage(data: Data(svg.utf8)) else { return nil }
@@ -27,6 +27,7 @@ private enum RadiusNativeNavigationGlyphs {
 
 
 struct RadiusNativeNavigationChromeGeometry {
+  static let controlCornerRadius: CGFloat = 10
   static let contentInset: CGFloat = 6
   static let controlInset: CGFloat = 6
   static let buttonSize = CGFloat(RadiusNativeShellProtocol.navigationControlsHeight)
@@ -169,6 +170,8 @@ struct RadiusNativePermissionPromptPresentationGate {
 
 final class RadiusNativeNavigationButton: NSButton, RadiusNativeSidebarPointerTarget {
   var dark = false { didSet { updatePresentation() } }
+  var selected = false { didSet { updatePresentation() } }
+  private var pressed = false
   private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
   private var trackingAreaRef: NSTrackingArea?
 
@@ -177,7 +180,7 @@ final class RadiusNativeNavigationButton: NSButton, RadiusNativeSidebarPointerTa
     isBordered = false
     imagePosition = .imageOnly
     imageScaling = .scaleProportionallyDown
-    focusRingType = .none
+    focusRingType = .exterior
     wantsLayer = true
     layer?.cornerRadius = 6
   }
@@ -212,7 +215,18 @@ final class RadiusNativeNavigationButton: NSButton, RadiusNativeSidebarPointerTa
 
   func reconcileSidebarPointerHover(at point: NSPoint?) {
     hovered = RadiusNativeSidebarPointer.contains(point, in: self)
-    updatePresentation()
+    updatePresentation(animated: true)
+  }
+
+  override func highlight(_ flag: Bool) {
+    super.highlight(flag)
+    pressed = flag
+    updatePresentation(animated: true)
+  }
+
+  override func layout() {
+    super.layout()
+    layer?.cornerRadius = min(RadiusNativeNavigationChromeGeometry.controlCornerRadius, min(bounds.width, bounds.height) / 2)
   }
 
   private func reconcileCurrentPointer() {
@@ -242,7 +256,7 @@ final class RadiusNativeNavigationButton: NSButton, RadiusNativeSidebarPointerTa
     }
   }
 
-  func updatePresentation() {
+  func updatePresentation(animated: Bool = false) {
     // AppKit can resolve dynamic labelColor against the host/system appearance
     // while Radius uses a different theme. Keep symbol and layer ink explicit,
     // like the adjacent URL-bar actions, including before window attachment.
@@ -250,11 +264,24 @@ final class RadiusNativeNavigationButton: NSButton, RadiusNativeSidebarPointerTa
     let ink = NSColor(srgbRed: foreground.red, green: foreground.green,
       blue: foreground.blue, alpha: foreground.alpha)
     alphaValue = isEnabled ? 1 : 0.38
-    contentTintColor = ink.withAlphaComponent(isEnabled ? 0.72 : 0.46)
-    layer?.backgroundColor =
-      hovered && isEnabled
-      ? ink.withAlphaComponent(dark ? 0.12 : 0.07).cgColor
+    contentTintColor = ink.withAlphaComponent(isEnabled ? (selected ? 1 : 0.72) : 0.46)
+    let background = (hovered || pressed) && isEnabled
+      ? ink.withAlphaComponent(dark ? (pressed ? 0.18 : 0.12) : (pressed ? 0.12 : 0.07)).cgColor
       : NSColor.clear.cgColor
+    let previous = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
+    guard layer?.backgroundColor != background else { return }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    layer?.backgroundColor = background
+    CATransaction.commit()
+    layer?.removeAnimation(forKey: "radius.navigation.feedback")
+    if animated, isEnabled, window != nil, let previous,
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      let fade = CABasicAnimation(keyPath: "backgroundColor")
+      fade.fromValue = previous; fade.toValue = background
+      fade.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+      fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      layer?.add(fade, forKey: "radius.navigation.feedback")
+    }
   }
 }
 
@@ -279,9 +306,21 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   private let backButton = RadiusNativeNavigationButton()
   private let forwardButton = RadiusNativeNavigationButton()
   private let reloadButton = RadiusNativeNavigationButton()
+  private let sidebarGlass = RadiusNativeGlassEffectView(placement: .overlay)
+  private let navigationGlass = RadiusNativeGlassEffectView(placement: .overlay)
+  private var creationTranslation: CGFloat = 0
+  private var creationPageVisible = false
+  private var creationActionsEnabled = true
+  private var pageActionsInteractive: Bool {
+    creationActionsEnabled && !creationPageVisible && abs(creationTranslation) < 0.01
+  }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
+    sidebarGlass.identifier = .init("radius.toolbar.sidebar-glass")
+    navigationGlass.identifier = .init("radius.toolbar.navigation-glass")
+    addSubview(sidebarGlass)
+    addSubview(navigationGlass)
     configure(
       sidebarButton,
       symbol: "sidebar.left",
@@ -320,6 +359,10 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
+    if !pageActionsInteractive, let hit,
+      [backButton, forwardButton, reloadButton].contains(where: { hit === $0 || hit.isDescendant(of: $0) }) {
+      return nil
+    }
     // The sidebar layout stretches between the toggle and navigation buttons.
     // Its empty space belongs to the sidebar's existing, gated window-drag
     // receiver below us; actual controls (including disabled ones) keep hits.
@@ -360,6 +403,41 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     } else {
       backButton.isHidden = false
       forwardButton.isHidden = false
+      reloadButton.isHidden = compactSplit
+    }
+    sidebarGlass.isHidden = sidebarButton.isHidden || compactSplit
+    sidebarGlass.setControlFrame(sidebarButton.frame)
+    sidebarGlass.setCornerRadius(RadiusNativeNavigationChromeGeometry.controlCornerRadius)
+    // One material for the visible navigation cluster, never one per arrow.
+    let navigationFrames = [backButton, forwardButton, reloadButton].filter { !$0.isHidden }.map(\.frame)
+    navigationGlass.isHidden = navigationFrames.isEmpty
+    navigationGlass.setControlFrame(navigationFrames.reduce(CGRect.null) { $0.union($1) })
+    navigationGlass.setCornerRadius(min(RadiusNativeNavigationChromeGeometry.controlCornerRadius,
+      min(navigationGlass.bounds.width, navigationGlass.bounds.height) / 2))
+    applyCreationPresentation()
+  }
+
+  func presentSpaceCreation(translation: CGFloat, hidden: Bool, interactive: Bool = true) {
+    let visibilityChanged = creationPageVisible != hidden
+    creationTranslation = translation
+    creationPageVisible = hidden
+    creationActionsEnabled = interactive
+    if visibilityChanged {
+      // Visibility changes only at entry/exit. Finger samples change compositor
+      // transforms directly and never relayout the navigation controls.
+      needsLayout = true
+      layoutSubtreeIfNeeded()
+    }
+    applyCreationPresentation()
+  }
+
+  private func applyCreationPresentation() {
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    for view in [backButton as NSView, forwardButton, reloadButton, navigationGlass] {
+      view.layer?.transform = CATransform3DMakeTranslation(creationTranslation, 0, 0)
+      if creationPageVisible { view.isHidden = true }
+      view.setAccessibilityHidden(!pageActionsInteractive || view.isHidden)
     }
   }
 
@@ -378,6 +456,10 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     forwardButton.setAccessibilityIdentifier("radius.toolbar.navigate-forward\(suffix)")
     reloadButton.setAccessibilityIdentifier("radius.toolbar.reload\(suffix)")
     sidebarButton.setAccessibilityValue(sidebarCollapsed ? "Collapsed" : "Expanded")
+    sidebarButton.selected = !sidebarCollapsed
+    sidebarButton.state = sidebarCollapsed ? .off : .on
+    sidebarGlass.updateControlAppearance(dark: dark)
+    navigationGlass.updateControlAppearance(dark: dark)
     backButton.isEnabled = activeTab?.canGoBack == true
     forwardButton.isEnabled = activeTab?.canGoForward == true
     reloadButton.isEnabled = activeTab != nil
@@ -392,6 +474,7 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
       button.updatePresentation()
     }
     needsLayout = true
+    applyCreationPresentation()
   }
 
   var debugBackEnabled: Bool { backButton.isEnabled }
@@ -427,19 +510,23 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   }
 
   @objc private func toggleSidebarPressed() { onToggleSidebar?() }
-  @objc private func navigateBackPressed() { onNavigateBack?() }
-  @objc private func navigateForwardPressed() { onNavigateForward?() }
-  @objc private func reloadPressed() { onReload?() }
+  @objc private func navigateBackPressed() { if pageActionsInteractive { onNavigateBack?() } }
+  @objc private func navigateForwardPressed() { if pageActionsInteractive { onNavigateForward?() } }
+  @objc private func reloadPressed() { if pageActionsInteractive { onReload?() } }
 }
 
 final class RadiusNativeSplitControlView: RadiusNativeInteractiveView {
   var onOpenMenu: ((NSView) -> Void)?
 
   private let button = RadiusNativeURLBarActionButton(kind: .split)
+  private let glass = RadiusNativeGlassEffectView(placement: .overlay)
   private let accessibilityIdentifierBase = "radius.toolbar.split-with-tab"
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
+    glass.identifier = .init("radius.toolbar.split-glass")
+    addSubview(glass)
+    button.floatingMaterial = true
     RadiusNativeTooltip.install(on: button, title: "Split with tab")
     button.setAccessibilityLabel("Split with tab")
     button.setAccessibilityIdentifier(accessibilityIdentifierBase)
@@ -457,10 +544,12 @@ final class RadiusNativeSplitControlView: RadiusNativeInteractiveView {
   override func layout() {
     super.layout()
     button.frame = bounds
+    glass.setControlFrame(bounds)
   }
 
   func update(dark: Bool, enabled: Bool, accessibilityScope: String? = nil) {
     button.update(dark: dark, enabled: enabled)
+    glass.updateControlAppearance(dark: dark)
     button.setAccessibilityIdentifier(
       accessibilityScope.map { "\(accessibilityIdentifierBase).\($0)" }
         ?? accessibilityIdentifierBase

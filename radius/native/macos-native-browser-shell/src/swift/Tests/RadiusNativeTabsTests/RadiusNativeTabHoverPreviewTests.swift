@@ -110,7 +110,7 @@ final class RadiusNativeTabHoverPreviewTests: XCTestCase {
       XCTAssertEqual(image.layer?.cornerRadius, 6)
       XCTAssertEqual(image.accessibilityLabel(), "Preview of Example page")
       XCTAssertEqual(card.subviews.filter { $0 is RadiusNativeGlassEffectView }.count, 1)
-      XCTAssertEqual(card.subviews.filter { $0 is RadiusNativeTabSelectionSurface }.count, 1)
+      XCTAssertEqual(card.subviews.filter { $0 is RadiusNativeTabSelectionSurface }.count, 0)
       let labels = card.subviews.compactMap { $0 as? NSTextField }
       XCTAssertTrue(labels.allSatisfy { $0.frame.minY > image.frame.maxY && card.bounds.contains($0.frame) })
       XCTAssertEqual(card.debugActionButtonIDs, ["pin", "bookmark", "split"])

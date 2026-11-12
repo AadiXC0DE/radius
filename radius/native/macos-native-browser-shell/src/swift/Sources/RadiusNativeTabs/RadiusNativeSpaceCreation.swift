@@ -618,10 +618,10 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     let foreground: NSColor = dark ? .white : .black
     profilePicker.refreshPresentation(foreground: foreground, dark: dark)
     themePicker.refreshPresentation(foreground: foreground, dark: dark)
-    cancelButton.isEnabled = !pending
+    cancelButton.isEnabled = true
     cancelButton.attributedTitle = NSAttributedString(string: "Cancel", attributes: [
       .font: NSFont.systemFont(ofSize: 13),
-      .foregroundColor: pending ? NSColor.disabledControlTextColor : NSColor.secondaryLabelColor])
+      .foregroundColor: NSColor.secondaryLabelColor])
     cancelButton.update(dark: dark, surface: .toolbar)
   }
   func controlTextDidChange(_ notification: Notification) { refreshControls() }
@@ -644,7 +644,7 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     pending = true; refreshControls()
     onCreate?(draftId, profileId, nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), color)
   }
-  @objc private func cancel() { if !pending { dismissProfileInfo(); onCancel?() } }
+  @objc private func cancel() { dismissProfileInfo(); onCancel?() }
   override func cancelOperation(_ sender: Any?) {
     if profileInfoPopover?.isShown == true { dismissProfileInfo() }
     else { cancel() }

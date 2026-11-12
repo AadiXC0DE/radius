@@ -85,7 +85,17 @@ static NSUserInterfaceItemIdentifier RadiusSpaceIconItemIdentifier=@"space-icon"
 - (void)selectCategory:(NSButton*)sender {self.category=sender.tag;self.tabs.selectedSegment=0;[self rebuildGrid];}
 - (void)selectTab:(id)sender {self.category=0;[self rebuildGrid];}
 - (void)controlTextDidChange:(NSNotification*)note {[self rebuildGrid];}
-- (void)choose:(NSButton*)sender {if(self.onChoose)self.onChoose(sender.identifier);}
+- (void)choose:(NSButton*)sender {
+  self.selectedIcon=sender.identifier;
+  NSUInteger selected=[self.entries indexOfObjectPassingTest:^BOOL(NSArray* entry,NSUInteger index,BOOL* stop){return [entry[0] isEqual:self.selectedIcon];}];
+  if(selected!=NSNotFound) self.collection.selectionIndexPaths=[NSSet setWithObject:[NSIndexPath indexPathForItem:selected inSection:0]];
+  for(NSCollectionViewItem* item in self.collection.visibleItems) {
+    NSButton* button=(NSButton*)item.view;
+    button.state=[button.identifier isEqual:self.selectedIcon] ? NSControlStateValueOn : NSControlStateValueOff;
+    button.needsDisplay=YES;
+  }
+  if(self.onChoose)self.onChoose(self.selectedIcon);
+}
 - (void)rebuildGrid {
   for (NSView* view in self.subviews) if ([view isKindOfClass:RadiusSettingsActionButton.class] && view.tag>=1 && view.tag<=8) {
     NSButton* category=(NSButton*)view;category.state=self.tabs.selectedSegment==0 && self.category==category.tag ? NSControlStateValueOn : NSControlStateValueOff;category.needsDisplay=YES;

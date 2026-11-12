@@ -37,3 +37,32 @@ struct RadiusTabDragProjectionCache {
 
   mutating func reset() { key = nil; value = nil; buildCount = 0 }
 }
+
+/// Whole-group previews have the same gesture lifetime as tab previews. The
+/// target row's pointer-space frame is not an input to the scene projector.
+struct RadiusGroupDragProjectionCache {
+  private struct Key: Equatable {
+    let state: RadiusNativeBrowserShellState
+    let groupID: String
+    let index: Int
+    let pinned: Bool
+    let sectionIndex: Int
+    let style: RadiusNativeTabStyle
+  }
+  private var key: Key?
+  private var value: RadiusGroupDragProjectedScene?
+  private(set) var buildCount = 0
+
+  mutating func project(state: RadiusNativeBrowserShellState, groupId: String,
+                        drop: RadiusResolvedGroupDrop, style: RadiusNativeTabStyle) -> RadiusGroupDragProjectedScene? {
+    let next = Key(state: state, groupID: groupId, index: drop.index,
+      pinned: drop.targetPinned, sectionIndex: drop.targetSectionIndex, style: style)
+    if key == next { return value }
+    value = RadiusGroupDragSceneProjector.project(state: state, groupId: groupId, drop: drop, style: style)
+    key = next
+    buildCount += 1
+    return value
+  }
+
+  mutating func reset() { key = nil; value = nil; buildCount = 0 }
+}

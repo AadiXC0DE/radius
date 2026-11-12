@@ -14,6 +14,7 @@ export function parseContextMenuResponse(
     const parsed = JSON.parse(json) as {
       action?: unknown
       handledInNative?: unknown
+      targetSpaceId?: unknown
       targetGroupId?: unknown
       targetSavedGroupId?: unknown
       targetBookmarkFolderId?: unknown
@@ -27,6 +28,8 @@ export function parseContextMenuResponse(
     }
     return {
       action: parsed.action as TabContextMenuShowResponse['action'],
+      ...(typeof parsed.targetSpaceId === 'string' && parsed.targetSpaceId
+        ? { targetSpaceId: parsed.targetSpaceId } : {}),
       ...(parsed.handledInNative === true ? { handledInNative: true } : {}),
       ...(typeof parsed.targetGroupId === 'string' && parsed.targetGroupId
         ? { targetGroupId: parsed.targetGroupId }

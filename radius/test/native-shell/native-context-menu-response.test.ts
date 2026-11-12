@@ -18,7 +18,7 @@ test('missing or malformed native replies remain failures, not successful dismis
 test('project settings and other semantic menu actions keep native ownership and stable targets', () => {
   for (const action of TAB_CONTEXT_MENU_ACTIONS) {
     const response = { action, handledInNative: true, targetGroupId: 'group',
-      targetSavedGroupId: 'saved', targetBookmarkFolderId: 'folder' }
+      targetSavedGroupId: 'saved', targetBookmarkFolderId: 'folder', targetSpaceId: 'space' }
     assert.deepEqual(parseContextMenuResponse(JSON.stringify(response)), response)
   }
 })

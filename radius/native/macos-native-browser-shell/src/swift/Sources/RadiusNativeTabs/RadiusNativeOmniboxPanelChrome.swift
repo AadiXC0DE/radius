@@ -80,14 +80,16 @@ struct RadiusNativeOmniboxSubmitPaint: Equatable, Sendable {
 }
 
 struct RadiusNativeOmniboxPanelLayout: Equatable, Sendable {
-  static let paletteRowCornerRadius = RadiusNativeOmniboxPanelTheme.paletteRadius - 8
+  static let paletteRowCornerRadius: CGFloat = 8
   static let sideInset: CGFloat = 24
   static let bottomInset: CGFloat = 64
   static let rowsTop: CGFloat = 58
   static let rowHeight: CGFloat = 36
   static let rowPitch: CGFloat = 41
-  static let paletteRowHeight: CGFloat = 44
-  static let paletteRowPitch: CGFloat = 48
+  static let paletteRowHeight: CGFloat = 36
+  static let paletteRowPitch: CGFloat = 38
+  static let paletteListTop: CGFloat = 58
+  static let paletteFooterHeight: CGFloat = 44
   static let maximumRows = 8
   let cardInParent: CGRect
   let paintInParent: CGRect
@@ -98,7 +100,7 @@ struct RadiusNativeOmniboxPanelLayout: Equatable, Sendable {
     guard Self.valid(anchor) else { return nil }
     let maxHeight = anchor.height > 0 ? max(96, anchor.height) : 456
     let card = CGRect(x: anchor.minX, y: anchor.minY, width: max(320, anchor.width),
-      height: min(maxHeight, groupedListHeight.map { 72 + min(CGFloat(Self.maximumRows) * Self.paletteRowPitch, $0) }
+      height: min(maxHeight, groupedListHeight.map { Self.paletteListTop + Self.paletteFooterHeight + 8 + min(CGFloat(Self.maximumRows) * Self.paletteRowPitch + 48, $0) }
         ?? (commandPalette ? Self.paletteHeight(suggestionCount: suggestionCount) : Self.height(suggestionCount: suggestionCount))))
     // This view is flipped, but an independent AppKit host need not be. Keep
     // the interactive card in the supplied parent coordinates in either case.
@@ -115,7 +117,7 @@ struct RadiusNativeOmniboxPanelLayout: Equatable, Sendable {
   }
 
   static func paletteHeight(suggestionCount: Int) -> CGFloat {
-    64 + CGFloat(min(maximumRows, max(0, suggestionCount))) * paletteRowPitch + 8
+    paletteListTop + CGFloat(min(maximumRows, max(0, suggestionCount))) * paletteRowPitch + paletteFooterHeight + 8
   }
   static func valid(_ rect: CGRect) -> Bool {
     rect.origin.x.isFinite && rect.origin.y.isFinite && rect.size.width.isFinite && rect.size.height.isFinite

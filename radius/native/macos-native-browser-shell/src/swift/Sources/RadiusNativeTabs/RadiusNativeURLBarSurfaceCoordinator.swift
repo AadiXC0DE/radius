@@ -17,20 +17,23 @@ struct RadiusNativeURLBarSurfaceSnapshot {
 /// observations and semantic commands continue through the existing binding.
 @MainActor
 final class RadiusNativeURLBarSurfaceCoordinator {
-  private var sidebarFrames: [RadiusNativeURLBarTarget: CGRect] = [:]
-  private var surfaces: [RadiusNativeURLBarTarget: RadiusNativeURLBarSurfaceView] = [:]
+  private var sidebarFrames: [ObjectIdentifier: CGRect] = [:]
+  private var surfaces: [ObjectIdentifier: RadiusNativeURLBarSurfaceView] = [:]
 
   func update(root: NSView, above reference: NSView, snapshots: [RadiusNativeURLBarSurfaceSnapshot],
     floatingSidebar: Bool = false) {
-    let keys = Set(snapshots.map(\.target))
+    // The visible address control owns the material, not the selected tab.
+    // Rebinding a tab must not tear down and reinitialize NSGlassEffectView.
+    let keys = Set(snapshots.map { ObjectIdentifier($0.activation) })
     sidebarFrames.removeAll(keepingCapacity: true)
     for snapshot in snapshots {
-      let surface = surfaces[snapshot.target] ?? RadiusNativeURLBarSurfaceView(frame: .zero)
-      if surfaces[snapshot.target] == nil {
-        surfaces[snapshot.target] = surface
+      let key = ObjectIdentifier(snapshot.activation)
+      let surface = surfaces[key] ?? RadiusNativeURLBarSurfaceView(frame: .zero)
+      if surfaces[key] == nil {
+        surfaces[key] = surface
         root.addSubview(surface, positioned: .above, relativeTo: reference)
       }
-      if snapshot.flags.sidebar { sidebarFrames[snapshot.target] = snapshot.frameInRoot }
+      if snapshot.flags.sidebar { sidebarFrames[key] = snapshot.frameInRoot }
       surface.layer?.zPosition = floatingSidebar && snapshot.flags.sidebar
         ? RadiusNativeChromeLayer.floatingSidebarControls : RadiusNativeChromeLayer.urlSurface
       surface.update(root: root, frameInRoot: snapshot.frameInRoot, target: snapshot.target,
@@ -59,12 +62,18 @@ final class RadiusNativeURLBarSurfaceCoordinator {
   }
 
   func setSplitMenuTarget(_ target: RadiusNativeURLBarTarget?) {
-    for (key, surface) in surfaces { surface.setSplitMenuOpen(key == target) }
+    for surface in surfaces.values {
+      surface.setSplitMenuOpen(target.map { surface.matches(tabID: $0.tabID, cellID: $0.cellID) } ?? false)
+    }
   }
   func setPopoverSources(bookmark: NSView?, permission: NSView?) {
     for surface in surfaces.values { surface.setPopoverSources(bookmark: bookmark, permission: permission) }
   }
-  func hide(_ target: RadiusNativeURLBarTarget) { surfaces[target]?.isHidden = true }
+  func hide(_ target: RadiusNativeURLBarTarget) {
+    for surface in surfaces.values where surface.matches(tabID: target.tabID, cellID: target.cellID) {
+      surface.isHidden = true
+    }
+  }
   func removeAll() {
     for surface in surfaces.values { surface.removeFromSuperview() }
     surfaces.removeAll()

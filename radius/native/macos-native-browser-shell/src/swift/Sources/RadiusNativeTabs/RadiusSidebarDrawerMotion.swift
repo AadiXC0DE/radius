@@ -12,6 +12,7 @@ final class RadiusSidebarDrawerMotion {
   private let ease: BasicAnimation<Double>
   private var fromFrame: CGRect
   private var target: CGRect
+  private var presentationTarget: CGRect
   private var elapsed: Double = 0
   private var duration: Double = 0
   private var revealing = false
@@ -19,7 +20,7 @@ final class RadiusSidebarDrawerMotion {
 
   init(view: NSView, clock: RadiusRowAnimationClock) {
     self.view = view; self.clock = clock
-    fromFrame = view.frame; target = view.frame
+    fromFrame = view.frame; target = view.frame; presentationTarget = view.frame
     spring = SpringAnimation(initialValue: 0, environment: view)
     spring.configure(response: RadiusNativeMotionConfiguration.sidebarSpringResponse,
       dampingRatio: RadiusNativeMotionConfiguration.sidebarSpringDampingRatio)
@@ -47,6 +48,20 @@ final class RadiusSidebarDrawerMotion {
       finish(); return
     }
     fromFrame = current
+    presentationTarget = frame
+    // Collapsing selects the inset floating layout immediately, but its top
+    // inset must not pull the departing tabs down. Install that geometry only
+    // after the drawer is offscreen. Keep the width stable too: interpolating
+    // the floating gutter would resize every retained page on every tick.
+    // A reveal adopts its destination geometry before entering.
+    if frame.maxX <= 0 {
+      presentationTarget.origin.x = -current.width
+      presentationTarget.origin.y = current.minY
+      presentationTarget.size = current.size
+    } else if current.maxX <= 0 {
+      fromFrame.origin.y = frame.minY
+      fromFrame.size = frame.size
+    }
     // Pin/unpin changes only the card's inset. Reserve the bounce for a reveal
     // from offscreen; reversals start at the actual frame without extra travel.
     revealing = frame.minX >= 0 && current.minX < 0
@@ -72,10 +87,10 @@ final class RadiusSidebarDrawerMotion {
   private func present(_ value: Double) {
     let t = CGFloat(value)
     view?.frame = CGRect(
-      x: fromFrame.minX + (target.minX - fromFrame.minX) * t,
-      y: fromFrame.minY + (target.minY - fromFrame.minY) * t,
-      width: fromFrame.width + (target.width - fromFrame.width) * t,
-      height: fromFrame.height + (target.height - fromFrame.height) * t)
+      x: fromFrame.minX + (presentationTarget.minX - fromFrame.minX) * t,
+      y: fromFrame.minY + (presentationTarget.minY - fromFrame.minY) * t,
+      width: fromFrame.width + (presentationTarget.width - fromFrame.width) * t,
+      height: fromFrame.height + (presentationTarget.height - fromFrame.height) * t)
   }
 
   private func finish() {

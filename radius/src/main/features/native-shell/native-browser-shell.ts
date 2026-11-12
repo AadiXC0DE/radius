@@ -88,6 +88,7 @@ type NativeBrowserShellOwner = {
   geometryRetryAttempts: number
   publishedThemeColor?: string
   latestGeometry: NativeBrowserShellGeometry | null
+  spaceCommands?: NativeSpaceCommandRouter | null
 }
 
 const owners = new Map<string, NativeBrowserShellOwner>()
@@ -499,6 +500,7 @@ export function requestNativeBrowserShellSplitMenu(sender: WebContents): boolean
 
 export function registerNativeBrowserShellHandlers(options: {
   spacesForSender?: (sender: WebContents) => NativeBrowserShellState['spaces']
+  spaceSwipeHaptics?: () => boolean
   pageReadinessChanged?: (window: BrowserWindow, ready: boolean) => void
   spaceCreationForSender?: (sender: WebContents) => NativeBrowserShellState['spaceCreation']
   spaceLookForSender?: (sender: WebContents) => SpaceLook | null
@@ -511,7 +513,7 @@ export function registerNativeBrowserShellHandlers(options: {
     subscribe: (listener: (state: BrowserShellUpdateState) => void) => () => void
     run: (action: NativeSidebarUpdatePresentation['action']) => Promise<BrowserShellUpdateActionResult>
   }
-  createSpace?: (source: BrowserWindow, input: CreateSpaceInput, draftId: string) => Promise<void>
+  createSpace?: (source: BrowserWindow, input: CreateSpaceInput, draftId: string, signal: AbortSignal) => Promise<void>
 } = {}): () => void {
   const bridge = getNativeBrowserShellBridge()
   options.updates?.subscribe((state) => {
@@ -559,6 +561,7 @@ export function registerNativeBrowserShellHandlers(options: {
     return siteColors.get(page) ?? null
   }
   const projectSpaces = (state: NativeBrowserShellState, sender: WebContents) => {
+    state.spaceSwipeHaptics = options.spaceSwipeHaptics?.() ?? true
     if (options.spacesForSender) state.spaces = options.spacesForSender(sender)
     if (options.spaceCreationForSender) state.spaceCreation = options.spaceCreationForSender(sender)
     const accent = options.spaceAccentForSender?.(sender)
@@ -599,6 +602,7 @@ export function registerNativeBrowserShellHandlers(options: {
         owner.sender.removeListener('did-start-navigation', owner.onNavigation)
       }
       owners.delete(shellId)
+      owner.spaceCommands?.dispose()
       notifyPresentation(owner)
     }
     return hide ? bridge.hide(shellId) : owner !== undefined
@@ -703,9 +707,10 @@ export function registerNativeBrowserShellHandlers(options: {
           !sourceWindow.isDestroyed() && sourceWindow.webContents === sender ? owner.state : null,
         select: spaceId => selectSpace(sourceWindow, spaceId),
         reorder: options.reorderSpaces ? ids => options.reorderSpaces!(sourceWindow, ids) : undefined,
-        create: createSpace ? (input, draftId) => createSpace(sourceWindow, input, draftId) : undefined,
+        create: createSpace ? (input, draftId, signal) => createSpace(sourceWindow, input, draftId, signal) : undefined,
         acknowledge: result => { bridge.acknowledgeCommand(state.shellId, result) },
       }) : null
+      owner.spaceCommands = spaceCommands
       const updateCommands = options.updates ? new NativeUpdateCommandRouter({
         current: () => owners.get(state.shellId) === owner && !sender.isDestroyed() &&
           !sourceWindow.isDestroyed() ? owner.state : null,
@@ -728,7 +733,7 @@ export function registerNativeBrowserShellHandlers(options: {
               void updateCommands?.dispatch(intent)
               return
             }
-            if ((intent.action === 'select-space' || intent.action === 'create-space' || intent.action === 'reorder-spaces') && spaceCommands) {
+            if ((intent.action === 'select-space' || intent.action === 'create-space' || intent.action === 'cancel-space-creation' || intent.action === 'reorder-spaces') && spaceCommands) {
               void spaceCommands.dispatch(intent)
               return
             }
@@ -862,6 +867,7 @@ export function registerNativeBrowserShellHandlers(options: {
       if (owner.sender.isDestroyed()) continue
       const next = projectSpaces({ ...owner.state }, owner.sender)
       if (JSON.stringify(next.spaces) === JSON.stringify(owner.state.spaces)
+        && next.spaceSwipeHaptics === owner.state.spaceSwipeHaptics
         && JSON.stringify(next.spaceCreation) === JSON.stringify(owner.state.spaceCreation)
         && next.accentColor === owner.state.accentColor && next.dark === owner.state.dark
         && JSON.stringify(next.spaceLook) === JSON.stringify(owner.state.spaceLook)) continue

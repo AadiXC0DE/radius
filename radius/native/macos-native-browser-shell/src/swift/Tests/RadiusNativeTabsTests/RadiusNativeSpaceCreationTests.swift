@@ -37,6 +37,28 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     .init(id: "work", name: "Default"), .init(id: "personal", name: "Personal"),
   ])
 
+  func testCreationCueUsesTheBackgroundThemeAndContrastingPlus() throws {
+    for dark in [false, true] {
+      for hex in ["#7851A9", "#F4C542"] {
+        let look = RadiusNativeSpaceLook(appearance: "inherit", colors: [.init(hex: hex, x: 0.3, y: 0.5)],
+          glass: true, transparency: 1, grain: 0, shiftWithTabs: false, takeSiteColor: false, drawings: "none")
+        let accent = RadiusNativeSpaceCreationEdgeView.themeAccent(look: look, fallback: .systemBlue)
+        XCTAssertEqual(accent, NSColor.radiusHex(hex, fallback: .systemBlue))
+        let cue = RadiusNativeSpaceCreationEdgeView(frame: .init(x: 0, y: 0, width: 85, height: 700))
+        cue.reducedMotion = true
+        cue.update(excess: RadiusNativeSpaceCreationOverdrag.activationDistance, dark: dark, accent: accent)
+        let layers = try XCTUnwrap(cue.subviews.first?.layer?.sublayers)
+        let ring = try XCTUnwrap(layers.first { $0.name == "creation.progress" } as? CAShapeLayer)
+        let plus = try XCTUnwrap(layers.first { $0.name == "creation.plus" } as? CAShapeLayer)
+        let color = try XCTUnwrap(NSColor(cgColor: try XCTUnwrap(ring.strokeColor))?.usingColorSpace(.sRGB))
+        XCTAssertNotEqual(color.redComponent, color.blueComponent, "The armed button retains the theme hue")
+        let glyph = try XCTUnwrap(NSColor(cgColor: try XCTUnwrap(plus.strokeColor))?.usingColorSpace(.sRGB))
+        XCTAssertEqual(glyph.redComponent, hex == "#F4C542" || dark ? 0 : 1)
+      }
+    }
+    XCTAssertEqual(RadiusNativeSpaceCreationEdgeView.themeAccent(look: nil, fallback: .systemGreen), .systemGreen)
+  }
+
   func testDraftCanPrepareWithoutInstallingAFieldEditorDuringTheSlide() throws {
     _ = NSApplication.shared
     let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 320, height: 700),
@@ -217,19 +239,89 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     view.createButton.performClick(nil); view.createButton.performClick(nil)
     XCTAssertEqual(created, [[draft, "work", "Research", "blue"]])
     XCTAssertTrue(view.pending)
-    XCTAssertFalse(view.cancelButton.isEnabled)
+    XCTAssertTrue(view.cancelButton.isEnabled)
     view.cancelOperation(nil)
-    XCTAssertEqual(cancellations, 0)
+    XCTAssertEqual(cancellations, 1)
     view.complete(error: "Retry")
     view.createButton.performClick(nil)
     XCTAssertEqual(created.last?.first, draft, "Retries keep the idempotency key")
     view.complete(error: nil)
     view.cancelButton.performClick(nil)
-    XCTAssertEqual(cancellations, 1)
+    XCTAssertEqual(cancellations, 2)
     view.begin(options: options, dark: true)
     XCTAssertNotEqual(view.draftId, draft)
     XCTAssertEqual(view.nameField.stringValue, "")
     XCTAssertFalse(view.createButton.isEnabled)
+  }
+
+  func testPendingCancellationRetiresLateResultsWithoutAffectingTheNextDraft() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 800),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let content = try XCTUnwrap(window.contentView)
+    let source = NSView(frame: content.bounds)
+    content.addSubview(source)
+    let state = RadiusNativeBrowserShellState(revision: 1, shellId: "cancel-creation",
+      spaces: [.init(id: "work", name: "Work", color: "#7DAFEF", active: true)],
+      spaceCreation: options, activeTabId: 7, sidebarWidth: 320,
+      singlePaneLayout: .init(enabled: true, targetWebContentsId: 7),
+      tabs: [.init(tabId: 7, title: "Page", url: "https://example.test", active: true)])
+    var intents: [[String: Any]] = []
+    let suite = "RadiusNativeSpaceCreationTests.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
+      intentHandler: { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults))
+    XCTAssertTrue(controller.attach())
+    defer { controller.detach() }
+    controller.debugSetReducedMotion(true)
+    func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+      if let result = view as? T { return result }
+      return view.subviews.lazy.compactMap { find(type, in: $0) }.first
+    }
+    let form = try XCTUnwrap(find(RadiusNativeSpaceCreationView.self, in: content))
+    let plus = try XCTUnwrap(find(RadiusNativeAddSpaceButton.self, in: content))
+    func submit(_ name: String) throws -> [String: Any] {
+      plus.sendAction(plus.action!, to: plus.target)
+      XCTAssertFalse(form.isHidden)
+      form.nameField.stringValue = name
+      form.controlTextDidChange(.init(name: NSControl.textDidChangeNotification))
+      form.createButton.performClick(nil)
+      XCTAssertTrue(form.pending)
+      return try XCTUnwrap(intents.last)
+    }
+    func acknowledge(_ command: [String: Any], status: String) throws -> Bool {
+      let result: [String: Any] = ["protocolVersion": command["protocolVersion"]!, "shellId": state.shellId,
+        "commandId": command["commandId"]!, "sourceRevision": command["sourceRevision"]!,
+        "sourceNativeRevision": command["sourceNativeRevision"]!,
+        "sourceNativeLayoutRevision": command["sourceNativeLayoutRevision"]!, "status": status]
+      return controller.acknowledge(commandResult: try JSONDecoder().decode(RadiusNativeShellCommandResult.self,
+        from: JSONSerialization.data(withJSONObject: result)))
+    }
+    let old = try submit("Cancelled")
+    XCTAssertTrue(form.cancelButton.isEnabled)
+    form.cancelButton.performClick(nil)
+    XCTAssertTrue(form.isHidden)
+    XCTAssertEqual(intents.last?["action"] as? String, "cancel-space-creation")
+    XCTAssertEqual(intents.last?["draftId"] as? String, old["draftId"] as? String)
+    let current = try submit("Keep this draft")
+    XCTAssertNotEqual(current["draftId"] as? String, old["draftId"] as? String)
+    for status in ["accepted", "failed"] {
+      XCTAssertFalse(try acknowledge(old, status: status))
+      XCTAssertTrue(form.pending)
+      XCTAssertFalse(form.isHidden)
+      XCTAssertEqual(form.nameField.stringValue, "Keep this draft")
+    }
+    XCTAssertTrue(try acknowledge(current, status: "accepted"))
+    XCTAssertTrue(form.isHidden)
+    XCTAssertEqual(intents.filter { $0["action"] as? String == "cancel-space-creation" }.count, 1)
+    let escaped = try submit("Escape me")
+    form.cancelOperation(nil)
+    XCTAssertTrue(form.isHidden)
+    XCTAssertEqual(intents.last?["draftId"] as? String, escaped["draftId"] as? String)
+    XCTAssertEqual(intents.last?["action"] as? String, "cancel-space-creation")
   }
 
   func testCreateButtonUsesCustomThemeAndKeepsItAcrossValidationAndProfileUpdates() throws {
@@ -485,7 +577,10 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     let source = NSView(frame: canvas.bounds); canvas.addSubview(source)
     let state = RadiusNativeBrowserShellState(shellId: "creation-overdrag",
       spaces: [.init(id: "only", name: "Default", color: "#7DAFEF", active: true)],
-      spaceCreation: options, sidebarWidth: 260)
+      spaceCreation: options,
+      spaceLook: .init(appearance: "inherit", colors: [.init(hex: "#B47FE8", x: 0.4, y: 0.5)],
+        glass: true, transparency: 1, grain: 0, shiftWithTabs: false, takeSiteColor: false, drawings: "none"),
+      sidebarWidth: 260)
     var intents: [[String: Any]] = []
     var geometries: [RadiusNativeBrowserGeometry] = []
     let suite = "RadiusNativeSpaceCreationOverdragTests.\(UUID().uuidString)"
@@ -506,6 +601,12 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     }
     let form = try XCTUnwrap(find(RadiusNativeSpaceCreationView.self, in: canvas))
     let footer = try XCTUnwrap(find(RadiusNativeSpacesView.self, in: canvas))
+    let navigation = try XCTUnwrap(find(RadiusNativeNavigationControlsView.self, in: canvas))
+    let pageActions = navigation.subviews.filter {
+      ["radius.toolbar.navigate-back", "radius.toolbar.navigate-forward", "radius.toolbar.reload"]
+        .contains($0.accessibilityIdentifier())
+    }
+    XCTAssertEqual(pageActions.count, 3)
     let pager = RadiusNativeSpacePageHost.forWindow(window)
     @discardableResult
     func send(_ dx: CGFloat = 0, phase: NSEvent.Phase = .began,
@@ -534,6 +635,15 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
 
     XCTAssertNil(send(-80, time: 1))
     XCTAssertFalse(pager.creationEdge.isHidden)
+    for action in pageActions {
+      XCTAssertEqual(action.layer?.transform.m41 ?? 0, -pager.position * pager.surface.bounds.width, accuracy: 0.001)
+      XCTAssertFalse(action.isHidden)
+      XCTAssertTrue(action.isAccessibilityHidden())
+    }
+    let glow = try XCTUnwrap(pager.creationEdge.layer?.sublayers?.first as? CAGradientLayer)
+    let glowColor = try XCTUnwrap((glow.colors as? [CGColor])?.first)
+    let rgb = try XCTUnwrap(NSColor(cgColor: glowColor)?.usingColorSpace(.sRGB))
+    XCTAssertEqual(rgb.redComponent, 180.0 / 255, accuracy: 0.001, "The cue follows the saved purple background, not the old blue Space dot")
     XCTAssertTrue(form.isHidden)
     XCTAssertNil(send(phase: .ended, time: 2))
     pager.settle()
@@ -582,7 +692,7 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     try captureSidebar("armed-edge")
     XCTAssertNil(send(phase: .ended, time: 6.2))
     XCTAssertFalse(form.isHidden, "Release includes stationary hold time without changed samples")
-    XCTAssertEqual(geometries.last?.spaceCreationActive, true)
+    XCTAssertEqual(geometries.last?.spaceCreationActive, false, "The outgoing page stays mounted until its header leaves")
     XCTAssertEqual(pager.position, releasePosition, "Opening continues from the finger's release position")
     let draftID = form.draftId
     for (phase, time) in [(NSEvent.Phase.began, 6.21), (.changed, 6.3), (.ended, 6.4)] {
@@ -591,12 +701,15 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     }
     pager.settle()
     XCTAssertEqual(pager.position, 1)
+    XCTAssertEqual(geometries.last?.spaceCreationActive, true)
+    XCTAssertTrue(pageActions.allSatisfy { $0.isHidden && $0.isAccessibilityHidden() })
     try captureSidebar("created-draft")
     assertSavedSpaceUnchanged()
     form.cancelButton.sendAction(form.cancelButton.action!, to: form.cancelButton.target)
     pager.settle()
     XCTAssertTrue(form.isHidden)
     XCTAssertEqual(geometries.last?.spaceCreationActive, false)
+    XCTAssertTrue(pageActions.allSatisfy { !$0.isHidden && CATransform3DIsIdentity($0.layer!.transform) })
 
     controller.debugSetReducedMotion(true)
     XCTAssertNil(send(-180, time: 7))
@@ -605,6 +718,7 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     XCTAssertNil(send(phase: .ended, time: 7.2))
     XCTAssertFalse(form.isHidden)
     XCTAssertFalse(pager.isAnimating)
+    XCTAssertTrue(pageActions.allSatisfy(\.isHidden))
     assertSavedSpaceUnchanged()
     XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
   }
@@ -684,10 +798,13 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     XCTAssertFalse(draftPage.isHidden)
     XCTAssertEqual(pager.position, 0)
     XCTAssertEqual(form.color, "blue", "Inherit the active Space, not a hard-coded purple")
+    navigation.debugPerformNavigateBack(); navigation.debugPerformReload()
+    XCTAssertTrue(intents.isEmpty, "Creation gates page actions before the first display tick")
     let dockFrame = dots.frame
     controller.update(state: state, animated: false)
     XCTAssertTrue(pager.isAnimating, "Unrelated state echoes must not snap the slide")
     XCTAssertEqual(dots.frame, dockFrame)
+    pager.settle()
     dots.layoutSubtreeIfNeeded()
     XCTAssertFalse(form.isHidden)
     if let editor = form.nameField.currentEditor() as? NSTextView {

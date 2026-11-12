@@ -413,7 +413,7 @@ struct RadiusNativeSpacesTests {
     }
   }
 
-  @Test @MainActor func fillOnlyHoverIsDarkerWithoutChangingGeometryOrAddingChrome() throws {
+  @Test @MainActor func hoverBackgroundPreservesDotGeometryAndClearsOnExit() throws {
     let window = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 100, height: 100),
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -433,7 +433,7 @@ struct RadiusNativeSpacesTests {
         #expect(button.focusRingType == .none)
         #expect(button.dot.borderWidth == 0 && button.layer?.borderWidth == 0)
         #expect(button.layer?.sublayers?.count == 1)
-        #expect((button.layer?.backgroundColor?.alpha ?? 0) == 0)
+        #expect(button.interactionBackgroundColor.alphaComponent == 0)
         let event = try #require(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [],
           timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
         button.mouseEntered(with: event)
@@ -443,9 +443,10 @@ struct RadiusNativeSpacesTests {
         #expect(hovered.greenComponent < before.greenComponent)
         #expect(hovered.blueComponent < before.blueComponent)
         #expect(button.dot.frame == frame)
-        #expect((button.layer?.backgroundColor?.alpha ?? 0) == 0)
+        #expect(button.interactionBackgroundColor.alphaComponent == (dark ? 0.08 : 0.06))
         #expect(button.dot.borderWidth == 0 && button.layer?.borderWidth == 0)
         button.mouseExited(with: event)
+        #expect(button.interactionBackgroundColor.alphaComponent == 0)
         #expect(button.dot.backgroundColor == restingFill)
         if !selected {
           // Changing an inactive Space's theme must not color its dot.

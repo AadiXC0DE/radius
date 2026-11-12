@@ -39,6 +39,15 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     (0..<count).map { .init(id: "s\($0)", name: "Space \($0)", color: "#7788aa", active: $0 == active) }
   }
 
+  func testHapticPreferenceDefaultsAndSurvivesTransportAndSidebarChanges() throws {
+    let legacy = try JSONDecoder().decode(RadiusNativeBrowserShellState.self, from: Data(#"{"shellId":"legacy"}"#.utf8))
+    XCTAssertTrue(legacy.spaceSwipeHaptics)
+    let disabled = RadiusNativeBrowserShellState(shellId: "disabled", spaceSwipeHaptics: false)
+    let decoded = try JSONDecoder().decode(RadiusNativeBrowserShellState.self, from: JSONEncoder().encode(disabled))
+    XCTAssertFalse(decoded.spaceSwipeHaptics)
+    XCTAssertFalse(RadiusNativeSidebarPresentationState(sidebarWidth: 300).applying(to: decoded).spaceSwipeHaptics)
+  }
+
   func testTrackingOnlyReportsTranslationAndReleaseConsumesMomentum() {
     for sign: CGFloat in [-1, 1] {
       var swipe = RadiusNativeSpaceSwipe()
@@ -314,7 +323,7 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = RadiusNativeSidebarPreferenceStore(defaults: defaults)
     func state(_ active: Int, collapsed: Bool = false, fullscreen: Bool = false) -> RadiusNativeBrowserShellState {
-      .init(shellId: "swipe-\(active)", spaces: spaces(active: active),
+      .init(shellId: "swipe-\(active)", spaces: spaces(active: active), spaceSwipeHaptics: active == 1,
         spaceCreation: .init(profileId: "same-profile", profiles: [.init(id: "same-profile", name: "Default")]),
         spaceLook: .init(appearance: "inherit",
           colors: [.init(hex: active == 1 ? "#FF2200" : "#0022FF", x: 0.3, y: 0.7)],
@@ -325,6 +334,9 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
       intentHandler: { intents.append($0) }, sidebarPreferenceStore: store)
     let b = RadiusNativeBrowserShellController(sourceView: second, state: state(2),
       intentHandler: { intents.append($0) }, sidebarPreferenceStore: store)
+    var hapticTicks = 0
+    a.performSpaceSwipeHaptic = { hapticTicks += 1 }
+    b.performSpaceSwipeHaptic = { hapticTicks += 1 }
     XCTAssertTrue(a.attach()); XCTAssertTrue(b.attach())
     defer { a.detach(); b.detach() }
     XCTAssertTrue(b.setSpacePresented(false))
@@ -385,10 +397,12 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     // Exercise the installed local monitor, not just the routing entrypoint.
     NSApplication.shared.sendEvent(sample(-35, phase: .changed, timestamp: 1.025))
     XCTAssertTrue(intents.isEmpty, "Keep the source selected until fingers lift")
+    XCTAssertEqual(hapticTicks, 0, "Tracking, peeks and cancellation stay silent")
     let releasePosition = pager.position
     let releasePaint = paints[0].samples
     NSApplication.shared.sendEvent(sample(0, phase: .ended, timestamp: 1.03))
     XCTAssertEqual(intents.compactMap { $0["spaceId"] as? String }, ["s2"])
+    XCTAssertEqual(hapticTicks, 1, "A committed swipe gives one light tick")
     XCTAssertEqual(intents.last?["action"] as? String, "select-space")
     XCTAssertEqual(intents.last?["shellId"] as? String, "swipe-1")
     XCTAssertTrue(b.presentSpace(from: a, direction: 1))
@@ -400,6 +414,7 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     XCTAssertNil(b.handleSpaceSwipeEvent(sample(160)))
     XCTAssertNil(b.handleSpaceSwipeEvent(sample(0, phase: .ended)))
     XCTAssertEqual(intents.compactMap { $0["spaceId"] as? String }, ["s2", "s1"])
+    XCTAssertEqual(hapticTicks, 1, "Momentum and swipes with haptics disabled stay silent")
     a.debugSetReducedMotion(true)
     XCTAssertTrue(a.presentSpace(from: b, direction: -1))
     XCTAssertTrue(paints.allSatisfy { $0.samples.isEmpty && $0.isHidden }, "Reduced Motion settles immediately")

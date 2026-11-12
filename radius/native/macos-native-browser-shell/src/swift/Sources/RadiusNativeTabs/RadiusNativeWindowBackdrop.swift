@@ -102,6 +102,22 @@ final class RadiusNativeWindowBackdropView: NSView {
   let glassView: RadiusNativeGlassEffectView
   private let requiresOpaqueBackground: Bool
   private let exclusionMask = CAShapeLayer()
+  private(set) var sidebarCoverage: CGRect?
+
+  /// Keep the existing window material behind a departing docked sidebar.
+  /// Extend the same mask over the resized page without replacing the material.
+  /// Keep coverage in the same mask path used by the resting window glass.
+  func setSidebarCoverage(_ rect: CGRect?) {
+    guard sidebarCoverage != rect else { return }
+    sidebarCoverage = rect
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    if let paintedPath { exclusionMask.path = presentationPath(paintedPath) }
+    CATransaction.commit()
+  }
+  private func presentationPath(_ path: CGPath) -> CGPath {
+    guard let sidebarCoverage else { return path }
+    return path.union(CGPath(rect: sidebarCoverage, transform: nil))
+  }
   private let tintView = RadiusNativeWindowTintView(frame: .zero)
   private let spaceLookView = RadiusNativeSpaceLookView(frame: .zero)
   let spacePresentationView = RadiusNativeSpaceBackdropPresentationView(frame: .zero)
@@ -177,7 +193,11 @@ final class RadiusNativeWindowBackdropView: NSView {
   init(frame frameRect: NSRect, placement: RadiusNativeGlassEffectView.Placement = .window,
     cornerRadius: CGFloat = 0, opaque: Bool = false) {
     requiresOpaqueBackground = opaque
-    glassView = RadiusNativeGlassEffectView(placement: placement, cornerRadius: cornerRadius)
+    // Window ground must sample behind the window. NSGlassEffectView samples
+    // resized page layers inside it, causing a color/opacity jump on Cmd+S.
+    // Keep Liquid Glass for the small overlay/control surfaces.
+    glassView = RadiusNativeGlassEffectView(placement: placement, cornerRadius: cornerRadius,
+      preferLiquidGlass: placement != .window)
     super.init(frame: frameRect)
     wantsLayer = true
     exclusionMask.fillColor = NSColor.black.cgColor
@@ -203,6 +223,7 @@ final class RadiusNativeWindowBackdropView: NSView {
   }
 
   func updateSpaceLook(_ look: RadiusNativeSpaceLook?, dark: Bool) {
+    guard spaceLookView.look != look || spaceLookView.dark != dark else { return }
     spaceLookView.look = look; spaceLookView.dark = dark
     refreshEnvironment()
   }
@@ -282,7 +303,7 @@ final class RadiusNativeWindowBackdropView: NSView {
     guard path != paintedPath || exclusionMask.frame != bounds || exclusionMask.contentsScale != scale else { return }
     paintedPath = path
     CATransaction.begin(); CATransaction.setDisableActions(true)
-    exclusionMask.frame = bounds; exclusionMask.path = path
+    exclusionMask.frame = bounds; exclusionMask.path = presentationPath(path)
     exclusionMask.contentsScale = scale
     glassView.frame = bounds; tintView.frame = bounds; spaceLookView.frame = bounds
     spacePresentationView.frame = bounds

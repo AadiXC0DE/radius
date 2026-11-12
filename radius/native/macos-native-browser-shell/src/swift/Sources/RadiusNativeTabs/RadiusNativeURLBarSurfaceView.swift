@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 
-/// One real URL surface per native tab/cell. It owns presentation, not browser
+/// One persistent URL surface per visible address control. It owns presentation, not browser
 /// state or commands. All supplied coordinates originate in native geometry.
 final class RadiusNativeURLBarSurfaceView: RadiusNativeInteractiveView {
   struct ActionPlacement {
@@ -20,14 +20,24 @@ final class RadiusNativeURLBarSurfaceView: RadiusNativeInteractiveView {
   var acceptsSpaceInput = true
   private var hintWidth: CGFloat = 0
   private var shortcutsEnabled = false
-  private var background: RadiusNativeRGBA?
+  private let glass = RadiusNativeGlassEffectView(placement: .overlay, cornerRadius: 10)
   private var showingActions = false
   private var bookmarkPopoverOpen = false
   private var permissionPopoverOpen = false
 
   override init(frame: NSRect) {
     super.init(frame: frame)
-    wantsLayer = true; layer?.cornerRadius = 9; layer?.masksToBounds = true
+    wantsLayer = true
+    // A quieter, squarer version of the Settings search field's native glass.
+    // Fade only the material so text, actions, and accessibility fallback stay crisp.
+    glass.identifier = NSUserInterfaceItemIdentifier("radius.toolbar.url-glass")
+    glass.frame = bounds
+    glass.autoresizingMask = [.width, .height]
+    glass.effectView.alphaValue = 0.45
+    if let material = glass.effectView as? NSVisualEffectView {
+      material.state = .followsWindowActiveState
+    }
+    addSubview(glass)
     focusHint.stringValue = "⌘L to focus"
     focusHint.font = .systemFont(ofSize: 11, weight: .regular)
     focusHint.lineHeight = 16
@@ -56,7 +66,12 @@ final class RadiusNativeURLBarSurfaceView: RadiusNativeInteractiveView {
               theme: RadiusNativeURLBarTheme, flags: RadiusNativeURLBarVisibility,
               shortcutsEnabled: Bool, activation: RadiusNativeOmniboxActivationView,
               actions: [ActionPlacement], textTrailingReserve: CGFloat) {
+    if binding.target != target {
+      bookmarkPopoverOpen = false
+      permissionPopoverOpen = false
+    }
     binding.bind(target); self.theme = theme; self.flags = flags
+    glass.appearance = NSAppearance(named: theme.dark || theme.privateBrowsing ? .darkAqua : .aqua)
     self.shortcutsEnabled = shortcutsEnabled; self.activation = activation; self.actions = actions
     frame = superview?.convert(frameInRoot, from: root) ?? frameInRoot
     if activation.superview !== self { addSubview(activation, positioned: .below, relativeTo: focusHint) }
@@ -83,7 +98,7 @@ final class RadiusNativeURLBarSurfaceView: RadiusNativeInteractiveView {
     guard flags.splitMenuOpen != open else { return }
     flags.splitMenuOpen = open
     for entry in actions where entry.kind == .split {
-      (entry.view.subviews.first as? RadiusNativeURLBarActionButton)?.setMenuOpen(open)
+      (entry.view.subviews.first(where: { $0 is RadiusNativeURLBarActionButton }) as? RadiusNativeURLBarActionButton)?.setMenuOpen(open)
     }
     refreshInteraction(animated: false)
   }
@@ -102,6 +117,7 @@ final class RadiusNativeURLBarSurfaceView: RadiusNativeInteractiveView {
 
   override func layout() {
     super.layout()
+    glass.frame = bounds
     activation?.frame = bounds
     focusHint.frame = CGRect(x: max(0, bounds.width-12-hintWidth), y: (bounds.height-16)/2,
       width: max(0, min(hintWidth, bounds.width-12)), height: 16)
@@ -164,31 +180,32 @@ final class RadiusNativeURLBarSurfaceView: RadiusNativeInteractiveView {
         CATransaction.begin(); CATransaction.setDisableActions(true); layer.opacity = target; CATransaction.commit()
         if animated && !reduceMotion && window != nil {
           let animation = CABasicAnimation(keyPath: "opacity")
-          animation.fromValue = from; animation.toValue = target; animation.duration = 0.1
+          animation.fromValue = from; animation.toValue = target; animation.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
           animation.timingFunction = CAMediaTimingFunction(controlPoints: 0, 0, 0.2, 1)
           layer.add(animation, forKey: "radius.urlbar.actions.opacity")
         }
       } else if reduceMotion { layer.removeAnimation(forKey: "radius.urlbar.actions.opacity") }
       // Render-only opacity preserves the native focus/AX tree. Pointer routing
       // is explicit above, so an invisible action never intercepts URL clicks.
-      if let button = entry.view.subviews.first as? RadiusNativeURLBarActionButton {
+      if let button = entry.view.subviews.first(where: { $0 is RadiusNativeURLBarActionButton }) as? RadiusNativeURLBarActionButton {
         if entry.kind == .bookmark { button.setMenuOpen(bookmarkPopoverOpen) }
         if entry.kind == .site { button.setMenuOpen(permissionPopoverOpen) }
         button.refreshPointer()
       }
     }
     focusHint.isHidden = !effective.hintVisible(shortcutsEnabled: shortcutsEnabled, zoomVisible: activation?.showsZoomIndicator == true)
-    let next = effective.backgroundVisible ? theme.hover : .clear
-    if next != background, let layer {
-      let from = layer.presentation()?.backgroundColor ?? layer.backgroundColor
-      background = next; layer.removeAnimation(forKey: "radius.urlbar.surface.background")
-      CATransaction.begin(); CATransaction.setDisableActions(true); layer.backgroundColor = next.chromeCGColor; CATransaction.commit()
+    let next: Float = effective.backgroundVisible && !isHidden ? 1 : 0
+    if let layer = glass.layer, layer.opacity != next {
+      let from = layer.presentation()?.opacity ?? layer.opacity
+      layer.removeAnimation(forKey: "radius.urlbar.surface.opacity")
+      CATransaction.begin(); CATransaction.setDisableActions(true); layer.opacity = next; CATransaction.commit()
       if animated && !reduceMotion && window != nil {
-        let animation = CABasicAnimation(keyPath: "backgroundColor")
-        animation.fromValue = from; animation.toValue = next.chromeCGColor; animation.duration = 0.15
+        let animation = CABasicAnimation(keyPath: "opacity")
+        animation.fromValue = from; animation.toValue = next
+        animation.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
         animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
-        layer.add(animation, forKey: "radius.urlbar.surface.background")
+        layer.add(animation, forKey: "radius.urlbar.surface.opacity")
       }
-    } else if reduceMotion { layer?.removeAnimation(forKey: "radius.urlbar.surface.background") }
+    } else if reduceMotion { glass.layer?.removeAnimation(forKey: "radius.urlbar.surface.opacity") }
   }
 }

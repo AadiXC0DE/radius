@@ -64,6 +64,10 @@ export function parseNativeBrowserShellIntent(raw: string): NativeBrowserShellIn
       return input && typeof value.draftId === 'string' && value.draftId.length > 0 && value.draftId.length <= 128
         ? { ...envelope, action: 'create-space', ...input, draftId: value.draftId } : null
     }
+    if (value.action === 'cancel-space-creation') {
+      return typeof value.draftId === 'string' && value.draftId.length > 0 && value.draftId.length <= 128
+        ? { ...envelope, action: 'cancel-space-creation', draftId: value.draftId } : null
+    }
     if (
       value.action === 'activate-tab' ||
       value.action === 'close-tab' ||

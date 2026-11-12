@@ -1,3 +1,4 @@
+import { rendererTabContentRuntimeService } from '../runtime/renderer-tab-content-runtime-service'
 import {
   type CSSProperties,
   type Dispatch,
@@ -2720,6 +2721,8 @@ export const TabsBar = memo(function TabsBar() {
       state.createGroupWithTab(tabId)
     } else if (result.action === 'add-tab-to-group' && result.targetGroupId) {
       state.addTabToGroup(tabId, result.targetGroupId)
+    } else if (result.action === 'move-tab-to-space' && result.targetSpaceId) {
+      await rendererTabContentRuntimeService.moveToSpace({ tabId }, result.targetSpaceId, point, sourceRect)
     } else if (result.action === 'move-tab-to-new-window') {
       void state.beginTabTearOutPreview(tabId, point, sourceRect, {
         alphaOverride: 0,
@@ -2757,6 +2760,7 @@ export const TabsBar = memo(function TabsBar() {
       event.stopPropagation()
       const state = contextMenuStateRef.current
       const point = getScreenPointFromMouse(event)
+      const sourceRect = getScreenRect(event.currentTarget.getBoundingClientRect())
       const result = await window.browserShell.showTabContextMenu(
         buildGroupContextMenuShowRequest({
           group,
@@ -2767,6 +2771,8 @@ export const TabsBar = memo(function TabsBar() {
       )
       if (result.action === 'new-tab-in-group') {
         void state.addTabToGroupRight(group.id)
+      } else if (result.action === 'move-group-to-space' && result.targetSpaceId) {
+        await rendererTabContentRuntimeService.moveToSpace({ groupId: group.id }, result.targetSpaceId, point, sourceRect)
       } else if (result.action === 'copy-group-links') {
         await copyTabGroupLinks(group.id, groupContextMenuStateRef.current)
       } else if (result.action === 'create-worktree') {

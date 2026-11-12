@@ -857,6 +857,7 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
     nativeLayoutRevision: finiteNumber(input.nativeLayoutRevision, 0, 0, Number.MAX_SAFE_INTEGER),
     shellId,
     profileName: String(input.profileName ?? 'Profile').slice(0, 160),
+    spaceSwipeHaptics: input.spaceSwipeHaptics !== false,
     spaceCreation: {
       profileId: typeof input.spaceCreation?.profileId === 'string' ? input.spaceCreation.profileId.slice(0, 256) : '',
       requestId: finiteNumber(input.spaceCreation?.requestId, 0, 0, Number.MAX_SAFE_INTEGER),

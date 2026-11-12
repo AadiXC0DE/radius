@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import ScreenCaptureKit
 @testable import RadiusNativeTabs
 
 @MainActor
@@ -21,7 +22,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     var geometries: [RadiusNativeBrowserGeometry] = []
     var intents: [[String: Any]] = []
 
-    init(collapsed: Bool = false, automaticallyDriven: Bool = false, windowControls: Bool = false) throws {
+    init(collapsed: Bool = false, automaticallyDriven: Bool = false, windowControls: Bool = false, tabCount: Int = 1, dark: Bool = false) throws {
       _ = NSApplication.shared
       window = PointerWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 720),
         styleMask: windowControls ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
@@ -35,10 +36,10 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       clock = automaticallyDriven ? RadiusRowAnimationClock()
         : RadiusRowAnimationClock(now: { time.value }, automaticallyDriven: false)
       state = .init(revision: 1, nativeRevision: 1, nativeLayoutRevision: 1,
-        shellId: "sidebar-toggle-motion", sidebarCollapsed: collapsed,
+        shellId: "sidebar-toggle-motion", dark: dark, sidebarCollapsed: collapsed,
         activeTabId: 1, sidebarWidth: 290,
         singlePaneLayout: .init(layoutRevision: 1, enabled: true, targetWebContentsId: 1),
-        tabs: [.init(tabId: 1, title: "Owned test page", url: "https://example.test", active: true)])
+        tabs: (1...tabCount).map { .init(tabId: $0, title: "Owned test page \($0)", url: "https://example.test/\($0)", active: $0 == 1) })
       // Captures are installed after initialization; no external page or app is opened.
       var recordGeometry: ((RadiusNativeBrowserGeometry) -> Void)?
       var recordIntent: (([String: Any]) -> Void)?
@@ -88,6 +89,140 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     }
   }
 
+  func testToggleWorkWithDenseRetainedPages() throws {
+    guard ProcessInfo.processInfo.environment["RADIUS_SIDEBAR_TOGGLE_BENCHMARK"] == "1" else {
+      throw XCTSkip("Opt-in CPU benchmark; does not measure compositor frame delivery")
+    }
+    let f = try Fixture(windowControls: true, tabCount: 200)
+    defer { f.close() }
+    XCTAssertTrue(f.controller.setSpacePresented(true))
+    let host = RadiusNativeSpacePageHost.forWindow(f.window)
+    let root = try XCTUnwrap(f.window.contentView)
+    var extraPages: [RadiusNativeSpacePageView] = []
+    for _ in 0..<8 {
+      let home = NSView(frame: .init(x: 0, y: 0, width: 290, height: 720))
+      root.addSubview(home)
+      let page = RadiusNativeSpacePageView(frame: home.bounds)
+      host.register(page, in: home, presented: false)
+      extraPages.append(page)
+    }
+    defer { extraPages.forEach { host.unregister($0) } }
+    var inputs: [Double] = [], frames: [Double] = []
+    for iteration in 0..<24 {
+      var start = CACurrentMediaTime()
+      XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+      if iteration >= 4 { inputs.append((CACurrentMediaTime() - start) * 1000) }
+      for _ in 0..<12 {
+        start = CACurrentMediaTime()
+        f.advance(0.01)
+        root.layoutSubtreeIfNeeded()
+        if iteration >= 4 { frames.append((CACurrentMediaTime() - start) * 1000) }
+      }
+      f.settle()
+    }
+    func p95(_ samples: [Double]) -> Double { samples.sorted()[Int(Double(samples.count - 1) * 0.95)] }
+    print("SIDEBAR_TOGGLE_CPU input_p95_ms=\(p95(inputs)) frame_p95_ms=\(p95(frames))")
+  }
+
+  func testDockedMaterialPixelsStayStableWhenCommandToggleStarts() async throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let directory = env["RADIUS_SIDEBAR_MATERIAL_EVIDENCE"],
+      let displayID = env["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init) else {
+      throw XCTSkip("Opt-in ScreenCaptureKit check on the leased virtual display")
+    }
+    guard CGPreflightScreenCaptureAccess() else { throw XCTSkip("Screen recording access is unavailable") }
+    let screen = try XCTUnwrap(NSScreen.screens.first {
+      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+    })
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    for dark in [false, true] {
+      let f = try Fixture(tabCount: 200, dark: dark)
+      defer { f.window.orderOut(nil); f.close() }
+      f.window.setFrameOrigin(.init(x: screen.frame.minX + 40, y: screen.frame.minY + 40))
+      XCTAssertTrue(screen.frame.contains(f.window.frame))
+      f.window.orderFrontRegardless()
+      NSApplication.shared.unhideWithoutActivation()
+      XCTAssertTrue(f.controller.setSpacePresented(true))
+      // Let AppKit finish the initial window/material appearance before
+      // measuring the input transition itself.
+      try await Task.sleep(for: .milliseconds(600))
+      let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+      let window = try XCTUnwrap(content.windows.first { $0.windowID == f.window.windowNumber })
+      let filter = SCContentFilter(desktopIndependentWindow: window)
+      let scale = f.window.backingScaleFactor
+      func capture(_ name: String) async throws -> NSBitmapImageRep {
+        let rect = f.controller.debugSidebarFrameInRoot.intersection(.init(origin: .zero, size: f.window.contentView!.bounds.size))
+        let config = SCStreamConfiguration()
+        config.sourceRect = rect
+        config.width = Int(rect.width * scale); config.height = Int(rect.height * scale)
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        let bitmap = NSBitmapImageRep(cgImage: try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config))
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to:
+          URL(fileURLWithPath: directory).appendingPathComponent("\(dark ? "dark" : "light")-\(name).png"))
+        return bitmap
+      }
+      let initial = try await capture("initial")
+      f.refresh()
+      try await Task.sleep(for: .milliseconds(100))
+      let before = try await capture("before")
+      print("SIDEBAR_INITIAL dark=\(dark) initial=\(String(describing: initial.colorAt(x: Int(3 * scale), y: Int(350 * scale)))) stable=\(String(describing: before.colorAt(x: Int(3 * scale), y: Int(350 * scale))))")
+      XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+      // The manual clock holds the first frame while WindowServer composites
+      // the new viewport reservation. Compare the actual material, not cacheDisplay.
+      try await Task.sleep(for: .milliseconds(60))
+      let after = try await capture("pressed")
+      var maximumChange = 0.0
+      for y in [250, 350, 450, 550] {
+        let a = try XCTUnwrap(before.colorAt(x: Int(3 * scale), y: Int(CGFloat(y) * scale))?.usingColorSpace(.sRGB))
+        let b = try XCTUnwrap(after.colorAt(x: Int(3 * scale), y: Int(CGFloat(y) * scale))?.usingColorSpace(.sRGB))
+        maximumChange = max(maximumChange, abs(a.redComponent - b.redComponent),
+          abs(a.greenComponent - b.greenComponent), abs(a.blueComponent - b.blueComponent))
+      }
+      print("SIDEBAR_MATERIAL dark=\(dark) maximum_channel_change=\(maximumChange)")
+      XCTAssertLessThan(maximumChange, 0.035, "Pressing Command+S must not change the sidebar material")
+      f.advance(f.dismissDuration / 4)
+      try await Task.sleep(for: .milliseconds(60))
+      _ = try await capture("moving")
+      f.settle()
+    }
+  }
+
+  func testCommandToggleKeepsDockedMaterialAndWindowCoordinatesThroughDismissal() throws {
+    for dark in [false, true] {
+      let f = try Fixture(tabCount: 200, dark: dark)
+      defer { f.close() }
+      let root = try f.view("radius.native-shell.root")
+      let glass = try XCTUnwrap(root.subviews.compactMap { $0 as? RadiusNativeWindowBackdropView }.first)
+      let floating = try f.view("radius.native-shell.floating-sidebar-backdrop")
+      let windowMaterial = try XCTUnwrap(glass.glassView.effectView as? NSVisualEffectView)
+      XCTAssertEqual(windowMaterial.blendingMode, .behindWindow)
+      let appearance = glass.spaceAppearance
+      let tint = glass.presentedTintColors
+      let material = glass.glassView.effectView
+      let frame = glass.frame
+      XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
+      for _ in 0..<7 {
+        XCTAssertTrue(floating.isHidden, "Command+S must not insert an opaque floating background")
+        XCTAssertEqual(glass.spaceAppearance, appearance)
+        XCTAssertEqual(glass.presentedTintColors, tint)
+        XCTAssertTrue(glass.glassView.effectView === material)
+        XCTAssertEqual(glass.frame, frame, "Keep gradients and glass in window coordinates")
+        XCTAssertEqual(glass.sidebarCoverage, f.controller.debugSidebarFrameInRoot.intersection(root.bounds))
+        XCTAssertEqual(glass.layer?.zPosition, RadiusNativeChromeLayer.floatingSidebarBackdrop)
+        f.advance(f.dismissDuration / 8)
+        f.refresh()
+      }
+      f.settle()
+      XCTAssertNil(glass.sidebarCoverage)
+      XCTAssertEqual(glass.layer?.zPosition, 0)
+      XCTAssertTrue(f.controller.revealCollapsedSidebarOverlay())
+      f.settle()
+      XCTAssertFalse(floating.isHidden, "Hover reveal still uses its legible floating ground")
+      XCTAssertNil(glass.sidebarCoverage)
+    }
+  }
+
   func testShortcutHideAndShowSurviveUnanimatedStateRefresh() throws {
     let f = try Fixture()
     defer { f.close() }
@@ -131,6 +266,8 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       let opacity = f.controller.debugSidebarOpacity
       XCTAssertGreaterThan(moving.minX, -296)
       XCTAssertLessThan(moving.minX, 6)
+      XCTAssertEqual(moving.minY, 6, accuracy: 0.001)
+      XCTAssertEqual(moving.height, 708, accuracy: 0.001)
       XCTAssertEqual(backdrop.frame, moving)
       XCTAssertEqual(backdrop.alphaValue, opacity, accuracy: 0.000001)
       XCTAssertFalse(backdrop.isHidden)
@@ -145,6 +282,32 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       XCTAssertEqual(f.clock.activeCount, 0)
     }
     XCTAssertTrue(f.intents.isEmpty)
+  }
+
+  func testShortcutAndButtonDrawerTravelKeepsTabsAtTheSameHeight() throws {
+    for useButton in [false, true] {
+      let f = try Fixture()
+      defer { f.close() }
+      let toggle = try XCTUnwrap(try f.view("radius.toolbar.toggle-sidebar") as? NSButton)
+      let rowID = "slot:tab:1"
+      let originalRow = try XCTUnwrap(f.controller.debugRowFrameInRoot(for: rowID))
+      for collapsed in [true, false] {
+        if useButton { toggle.performClick(nil) }
+        else { XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut()) }
+        let duration = collapsed ? f.dismissDuration : f.revealDuration
+        for _ in 0..<7 {
+          f.advance(duration / 8)
+          let row = try XCTUnwrap(f.controller.debugRowFrameInRoot(for: rowID))
+          XCTAssertEqual(row.minY, originalRow.minY, accuracy: 0.001)
+          XCTAssertEqual(row.height, originalRow.height, accuracy: 0.001)
+          XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minY, 0, accuracy: 0.001)
+          XCTAssertEqual(f.controller.debugSidebarFrameInRoot.width, 290, accuracy: 0.001,
+            "The floating gutter must not resize the page tree during drawer travel")
+          f.refresh()
+        }
+        f.settle()
+      }
+    }
   }
 
   func testRevealHasSmallOvershootAndHeaderTracksEveryFrame() throws {
@@ -388,6 +551,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     let moving = f.controller.debugSidebarFrameInRoot
     let opacity = f.controller.debugSidebarOpacity
     XCTAssertLessThan(moving.minX, 0)
+    XCTAssertEqual(moving.minY, 0, accuracy: 0.001)
     XCTAssertTrue(f.controller.requestSidebarToggleFromShortcut())
     XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
     XCTAssertEqual(f.controller.debugSidebarOpacity, opacity)
@@ -395,6 +559,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     XCTAssertEqual(f.controller.debugSidebarFrameInRoot, moving)
     f.advance(f.duration / 4)
     XCTAssertGreaterThan(f.controller.debugSidebarFrameInRoot.minX, moving.minX)
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minY, 0, accuracy: 0.001)
     f.settle()
     XCTAssertEqual(f.controller.debugSidebarFrameInRoot, CGRect(x: 0, y: 0, width: 290, height: 720))
     XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
@@ -471,8 +636,9 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
       height: try XCTUnwrap(Double(env["CODEX_VIRTUAL_DISPLAY_POINT_BOUNDS_HEIGHT"] ?? "")))
     guard screen.frame == bounds else { return XCTFail("Live screen does not match the independent display lease") }
     let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    let f = try Fixture(automaticallyDriven: true, windowControls: true)
+    let f = try Fixture(automaticallyDriven: true, windowControls: true, tabCount: 200)
     defer { f.window.orderOut(nil); f.close() }
+    XCTAssertTrue(f.controller.setSpacePresented(true))
     let frame = CGRect(x: bounds.minX + 40, y: bounds.minY + 40, width: 1000, height: 720)
     guard bounds.contains(frame) else { return XCTFail("Owned window must fit entirely on the virtual display") }
     f.window.setFrame(frame, display: false)

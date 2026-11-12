@@ -85,7 +85,11 @@ final class RadiusNativeWindowBackdropTests: XCTestCase {
           for active in [false, true] {
             backdrop.applyEnvironment(active: active, reduceTransparency: false, increaseContrast: false)
             XCTAssertFalse(tintView.isHidden, "The profile color must remain visible over Liquid Glass, not only the older material")
-            XCTAssertTrue(backdrop.subviews.last === tintView)
+            let tintIndex = try XCTUnwrap(backdrop.subviews.firstIndex { $0 === tintView })
+            let glassIndex = try XCTUnwrap(backdrop.subviews.firstIndex { $0 === backdrop.glassView })
+            XCTAssertGreaterThan(tintIndex, glassIndex)
+            XCTAssertTrue(backdrop.subviews.dropFirst(tintIndex + 1).allSatisfy(\.isHidden),
+              "Inactive Space transition surfaces must not obscure the tint")
             XCTAssertFalse(effect.isHidden, "Keep the live glass/blur under the translucent theme hint")
             XCTAssertTrue(backdrop.glassView.effectView === effect)
             let colors = try XCTUnwrap(tint.colors as? [CGColor])

@@ -8,6 +8,19 @@ import type {
 } from '@shared/tabs/tab-context-menu'
 import { getDefaultShortcutAccelerator } from '@shared/shortcuts/contracts'
 
+const TAB_ACTION_SYMBOLS: Partial<Record<TabContextMenuAction, string>> = {
+  'pin-tab': 'pin',
+  'unpin-tab': 'pin.slash',
+  'open-as-split': 'rectangle.split.2x1',
+  'new-group-with-tab': 'folder.badge.plus',
+  'bookmark-tab': 'bookmark',
+  'copy-tab-url': 'link',
+  'rename-tab': 'pencil',
+  'mute-tab': 'speaker.slash',
+  'unmute-tab': 'speaker.wave.2',
+  'close-tab': 'xmark',
+}
+
 function actionItem(
   action: TabContextMenuAction,
   label: string,
@@ -19,6 +32,7 @@ function actionItem(
     label,
     enabled: true,
     action,
+    ...(TAB_ACTION_SYMBOLS[action] ? { symbolName: TAB_ACTION_SYMBOLS[action] } : {}),
     ...options,
   }
 }
@@ -33,6 +47,7 @@ export function tabContextMenuResponseForItem(
 ): TabContextMenuShowResponse {
   return {
     action: item.action,
+    ...(item.targetSpaceId ? { targetSpaceId: item.targetSpaceId } : {}),
     ...(item.targetGroupId ? { targetGroupId: item.targetGroupId } : {}),
     ...(item.targetSavedGroupId ? { targetSavedGroupId: item.targetSavedGroupId } : {}),
     ...(item.targetBookmarkFolderId
@@ -48,6 +63,21 @@ export function buildTabContextMenuModel(
   const availableGroups = (request.groups ?? []).filter((group) => {
     return group.id && group.id !== request.groupId
   })
+
+  const moveToSpace = (action: 'move-tab-to-space' | 'move-group-to-space'): TabContextMenuItem => {
+    const spaces = (request.spaces ?? []).filter(space => space.id && space.id !== request.currentSpaceId)
+    return {
+      kind: 'submenu',
+      identifier: 'radius.context-menu.submenu.move-to-space',
+      label: 'Move to Space',
+      symbolName: 'square.grid.2x2',
+      enabled: spaces.length > 0 && (action === 'move-tab-to-space' || Boolean(request.groupTabIds?.length)),
+      items: spaces.map(space => ({
+        ...actionItem(action, space.name, { targetSpaceId: space.id }),
+        identifier: `radius.context-menu.space.${space.id}`,
+      })),
+    }
+  }
 
   if (request.sectionId) {
     items.push(actionItem('create-worktree', 'New Worktree', {
@@ -87,6 +117,7 @@ export function buildTabContextMenuModel(
       items.push({
         kind: 'submenu',
         identifier: 'radius.context-menu.submenu.move-to-group',
+        symbolName: 'folder',
         label: 'Move to Group',
         enabled: true,
         items: availableGroups.map((group) => ({
@@ -98,9 +129,11 @@ export function buildTabContextMenuModel(
         })),
       })
     }
+    items.push(moveToSpace('move-tab-to-space'))
     items.push({
       kind: 'submenu',
       identifier: 'radius.context-menu.submenu.move-to-window',
+      symbolName: 'macwindow',
       label: 'Move to Window',
       enabled: true,
       items: [actionItem('move-tab-to-new-window', 'New Window')],
@@ -156,6 +189,7 @@ export function buildTabContextMenuModel(
         request.groupPinned ? 'Unpin Group' : 'Pin Group',
       ))
     }
+    items.push(moveToSpace('move-group-to-space'))
     if (request.groupTabIds?.length) {
       items.push(actionItem('ungroup-group', 'Ungroup'))
     }

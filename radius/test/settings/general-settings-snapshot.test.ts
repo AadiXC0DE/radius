@@ -4,7 +4,7 @@ import { buildGeneralSettingsRows } from '../../src/main/features/settings/gener
 import { withNativeSettingsUpdateState } from '../../src/shared/updates/native-update-presentation'
 import type { BrowserShellUpdateState } from '../../src/shared/updates/contracts'
 import type { NativeSettingsSnapshot } from '../../src/shared/settings/types'
-const preferences = { keepMacAwake: false, warnBeforeQuitting: true, updateAutomatically: true }
+const preferences = { keepMacAwake: false, warnBeforeQuitting: true, updateAutomatically: true, spaceSwipeHaptics: true }
 const state = { status: 'no-update', currentVersion: '1.2.3', channel: 'stable', requestedChannel: 'stable', updateChecksEnabled: true, buildMetadata: {} } as BrowserShellUpdateState
 const runtime = { openAtLogin: true, loginSupported: true, downloads: { defaultDirectory: '/Downloads', promptForDownload: false } }
 test('General reflects runtime state and exposes real actions in three groups', () => {
@@ -31,4 +31,13 @@ test('live update events refresh General without probing any other settings', ()
   assert.equal(next.panes.general.rows?.find(row => row.id === 'nightly-builds')?.checkboxValue, true)
   assert.deepEqual(next.panes.general.rows?.find(row => row.id === 'general-update')?.actionPayload, { type: 'install-update' })
   assert.equal(next.panes.general.rows?.find(row => row.id === 'keep-mac-awake'), general.rows.find(row => row.id === 'keep-mac-awake'))
+})
+
+test('space swipe haptics toggle reflects both values and sends the inverse action', () => {
+  for (const enabled of [true, false]) {
+    const row = buildGeneralSettingsRows({ ...preferences, spaceSwipeHaptics: enabled }, state, runtime)
+      .find(row => row.id === 'space-swipe-haptics')
+    assert.equal(row?.checkboxValue, enabled)
+    assert.deepEqual(row?.actionPayload, { type: 'update-preference', key: 'spaceSwipeHaptics', value: !enabled })
+  }
 })
