@@ -232,6 +232,87 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     XCTAssertFalse(view.createButton.isEnabled)
   }
 
+  func testCreateButtonUsesCustomThemeAndKeepsItAcrossValidationAndProfileUpdates() throws {
+    let view = RadiusNativeSpaceCreationView(frame: .init(x: 0, y: 0, width: 320, height: 600))
+    for dark in [false, true] {
+      for hex in ["#E8DACB", "#31204F", "#999999", "#D5E3F2"] {
+        let look = RadiusNativeSpaceLook(appearance: "inherit", colors: [.init(hex: hex, x: 0.3, y: 0.5)],
+          glass: true, transparency: 1, grain: 0, shiftWithTabs: false, takeSiteColor: false, drawings: "none")
+        view.begin(options: options, dark: dark, sourceColor: "blue", sourceLook: look)
+        let expected = resolvedActionColor(hex)
+        XCTAssertFalse(view.createButton.isEnabled)
+        XCTAssertEqual(view.createButton.accentColor, expected)
+        XCTAssertEqual(view.createButton.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor,
+          .white)
+        view.nameField.stringValue = "Custom theme"
+        view.profilePicker.selectItem(at: 1)
+        view.update(options: options, dark: !dark)
+        XCTAssertTrue(view.createButton.isEnabled)
+        XCTAssertEqual(view.createButton.accentColor, expected)
+        let painted = try XCTUnwrap(view.createButton.layer?.backgroundColor)
+        let rgb = try XCTUnwrap(NSColor(cgColor: painted)?.usingColorSpace(.sRGB))
+        XCTAssertEqual(rgb.redComponent, expected.redComponent, accuracy: 0.002)
+        XCTAssertEqual(rgb.greenComponent, expected.greenComponent, accuracy: 0.002)
+        XCTAssertEqual(rgb.blueComponent, expected.blueComponent, accuracy: 0.002)
+        view.themePicker.selectItem(at: 2) // Explicitly choose Green.
+        view.themePicker.sendAction(view.themePicker.action!, to: view.themePicker.target)
+        view.update(options: options, dark: dark)
+        XCTAssertEqual(view.createButton.accentColor, resolvedActionColor("#7BD3A0"))
+      }
+    }
+    view.begin(options: options, dark: false, sourceColor: "blue")
+    XCTAssertEqual(view.createButton.accentColor, resolvedActionColor("#7DAFEF"),
+      "Starting another draft must not retain the previous custom color")
+  }
+
+  private func resolvedActionColor(_ hex: String) -> NSColor {
+    let source = NSColor.radiusHex(hex, fallback: .systemBlue).usingColorSpace(.sRGB)!
+    let fill = RadiusNativeActionColor.resolve(.init(
+      red: source.redComponent, green: source.greenComponent, blue: source.blueComponent),
+      increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+    return NSColor(srgbRed: fill.red, green: fill.green, blue: fill.blue, alpha: 1)
+  }
+
+  func testCreateButtonKeepsWhiteTextReadableWhenHoveredAndPressed() throws {
+    for dark in [false, true] {
+      for hex in ["#E8DACB", "#999999", "#D5E3F2", "#7BD3A0"] {
+        let window = HoverWindow(contentRect: .init(x: 0, y: 0, width: 320, height: 600),
+          styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = RadiusNativeSpaceCreationView(frame: .init(x: 0, y: 0, width: 320, height: 600))
+        window.contentView?.addSubview(view)
+        let look = RadiusNativeSpaceLook(appearance: "inherit", colors: [.init(hex: hex, x: 0.3, y: 0.5)],
+          glass: true, transparency: 1, grain: 0, shiftWithTabs: false, takeSiteColor: false, drawings: "none")
+        view.begin(options: options, dark: dark, sourceColor: "blue", sourceLook: look)
+        view.nameField.stringValue = "Readable action"
+        view.update(options: options, dark: dark)
+        view.layoutSubtreeIfNeeded()
+        let button = view.createButton
+        XCTAssertTrue(button.isEnabled)
+        let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
+          modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil,
+          eventNumber: 1, trackingNumber: 1, userData: nil))
+        let normal = button.layer?.backgroundColor
+        button.mouseEntered(with: event)
+        XCTAssertNotEqual(button.layer?.backgroundColor, normal)
+        for pressed in [false, true] {
+          button.highlight(pressed)
+          let fill = try XCTUnwrap(NSColor(cgColor: XCTUnwrap(button.layer?.backgroundColor))?.usingColorSpace(.sRGB))
+          let luminance = RadiusNativeActionColor.luminance(.init(
+            red: fill.redComponent, green: fill.greenComponent, blue: fill.blueComponent))
+          XCTAssertGreaterThanOrEqual(1.05 / (luminance + 0.05),
+            NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 7 : 4.5)
+          XCTAssertEqual(button.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, .white)
+        }
+        button.highlight(false)
+        button.mouseExited(with: event)
+        XCTAssertEqual(button.layer?.backgroundColor, normal)
+        XCTAssertFalse(window.isVisible)
+      }
+    }
+  }
+
   func testInheritsEverySourceSpaceThemeAndKeepsExplicitChangesAcrossUpdates() {
     let view = RadiusNativeSpaceCreationView(frame: .init(x: 0, y: 0, width: 320, height: 600))
     var createdColor: String?
@@ -577,8 +658,8 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     XCTAssertTrue(canvas.isHidden)
     XCTAssertTrue(form.isHidden)
     XCTAssertFalse(plus.isHidden)
-    XCTAssertEqual(plus.superview!.bounds.width - plus.frame.maxX, 8)
-    XCTAssertEqual(plus.frame.size, CGSize(width: 32, height: 32))
+    XCTAssertEqual(plus.frame.maxX, RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: 320).maxX)
+    XCTAssertEqual(plus.frame.size, CGSize(width: 24, height: 24))
     XCTAssertEqual(plus.title, "")
     XCTAssertEqual(plus.imagePosition, .imageOnly)
     XCTAssertEqual(plus.accessibilityIdentifier(), "radius.native-shell.add-space")
@@ -592,7 +673,7 @@ final class RadiusNativeSpaceCreationTests: XCTestCase {
     XCTAssertEqual(plus.frame, plusFrame, "Updates never displace the New Space entry point")
     XCTAssertFalse(update.frame.intersects(plus.frame))
     XCTAssertEqual(update.frame.minX, RadiusNativeSpacesLayout.edgeInset)
-    XCTAssertEqual(plus.superview!.bounds.maxX - plus.frame.maxX, RadiusNativeSpacesLayout.edgeInset)
+    XCTAssertEqual(plus.frame.maxX, RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: 320).maxX)
     controller.updateAppUpdate(.init())
     plus.sendAction(plus.action!, to: plus.target)
     let pager = RadiusNativeSpacePageHost.forWindow(window)

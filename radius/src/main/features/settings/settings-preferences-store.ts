@@ -34,6 +34,12 @@ export type NativeSettingsPreferences = {
   devToolsMode: 'inline' | 'popout'
   suppressNextjsOverlay: boolean
   enabledCursorModels: string[]
+  openAtLogin: boolean
+  keepMacAwake: boolean
+  warnBeforeQuitting: boolean
+  updateAutomatically: boolean
+  defaultDownloadDirectory: string
+  askWhereToSaveDownloads: boolean
   preferredEditor: PreferredEditor
   addCoAuthorTrailer: boolean
   defaultCloneDirectory: string
@@ -121,6 +127,12 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   devToolsMode: 'inline',
   suppressNextjsOverlay: false,
   enabledCursorModels: [],
+  openAtLogin: false,
+  keepMacAwake: false,
+  warnBeforeQuitting: true,
+  updateAutomatically: false,
+  defaultDownloadDirectory: '',
+  askWhereToSaveDownloads: false,
   preferredEditor: DEFAULT_PREFERRED_EDITOR,
   addCoAuthorTrailer: true,
   defaultCloneDirectory: '',
@@ -165,6 +177,12 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     enabledCursorModels: Array.isArray(next.enabledCursorModels)
       ? next.enabledCursorModels.filter((value): value is string => typeof value === 'string')
       : [],
+    openAtLogin: next.openAtLogin === true,
+    keepMacAwake: next.keepMacAwake === true,
+    warnBeforeQuitting: next.warnBeforeQuitting !== false,
+    updateAutomatically: next.updateAutomatically === true,
+    defaultDownloadDirectory: typeof next.defaultDownloadDirectory === 'string' ? next.defaultDownloadDirectory : '',
+    askWhereToSaveDownloads: next.askWhereToSaveDownloads === true,
     preferredEditor: parsePreferredEditor(next.preferredEditor),
     addCoAuthorTrailer: Boolean(next.addCoAuthorTrailer),
     defaultCloneDirectory: typeof next.defaultCloneDirectory === 'string' ? next.defaultCloneDirectory : '',

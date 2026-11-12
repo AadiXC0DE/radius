@@ -13,6 +13,7 @@
 - (void)moveShortcutSelectionBy:(NSInteger)delta;
 - (void)moveShortcutSelectionToBeginning;
 - (void)moveShortcutSelectionToEnd;
+- (void)recordSelectedShortcut;
 @end
 
 @interface ClickThroughTextField : NSTextField
@@ -85,9 +86,12 @@ static ClickThroughTextField* ShortcutListLabel(NSString* string) {
 
 @interface ShortcutListView : FlippedView
 @property(nonatomic, weak) id<ShortcutListNavigationDelegate> navigationDelegate;
+@property(nonatomic, weak) NSButton* selectedRow;
 @end
 
 @implementation ShortcutListView
+- (BOOL)becomeFirstResponder { self.selectedRow.state = NSControlStateValueOn; return YES; }
+- (BOOL)resignFirstResponder { self.selectedRow.state = NSControlStateValueOff; return YES; }
 - (BOOL)acceptsFirstResponder {
   return YES;
 }
@@ -101,6 +105,7 @@ static ClickThroughTextField* ShortcutListLabel(NSString* string) {
 }
 
 - (void)keyDown:(NSEvent*)event {
+  if (event.keyCode == 36 || event.keyCode == 49) { [self.navigationDelegate recordSelectedShortcut]; return; }
   if (event.keyCode == 125) {
     [self.navigationDelegate moveShortcutSelectionBy:1];
     return;
@@ -526,6 +531,11 @@ static BOOL ViewOwnsCurrentHitForEvent(NSView* view, NSEvent* event) {
 @end
 
 @implementation ProfileColorDotView
+- (BOOL)isAccessibilityElement { return YES; }
+- (NSString*)accessibilityRole { return NSAccessibilityButtonRole; }
+- (BOOL)accessibilityPerformPress {
+  return self.target && self.action && [NSApp sendAction:self.action to:self.target from:self];
+}
 - (BOOL)isFlipped {
   return YES;
 }
@@ -562,6 +572,10 @@ static BOOL ViewOwnsCurrentHitForEvent(NSView* view, NSEvent* event) {
 @end
 
 @implementation ProfileListRowView
+- (void)rightMouseDown:(NSEvent*)event {
+  NSMenu* menu = [self menuForEvent:event];
+  if (menu) RadiusSettingsPresentMenu(menu,self); else [super rightMouseDown:event];
+}
 - (BOOL)acceptsFirstMouse:(NSEvent*)event {
   (void)event;
   return YES;

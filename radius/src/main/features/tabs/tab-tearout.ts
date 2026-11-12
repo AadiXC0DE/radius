@@ -2,6 +2,7 @@ import { rampartPreviewPolicy, onRampartPreviewPolicyChanged } from '../rampart/
 import { randomUUID } from 'crypto'
 import { BrowserWindow, ipcMain, nativeImage, screen } from 'electron'
 import {
+  getNativeBrowserShellTheme,
   getNativeBrowserShellTearOutTargetLayout,
   nativeBrowserShellTearOutSource,
   updateNativeBrowserShellTearOutTarget,
@@ -558,7 +559,8 @@ export function registerTabTearOutHandlers(
   }
 
   function getSessionAppearance(session: TearOutPreviewSession): NativeAppearance {
-    return getNativeAppearanceForWindow(
+    const theme = getNativeBrowserShellTheme(session.sourceWindowId)
+    return theme ? theme.dark ? 'dark' : 'light' : getNativeAppearanceForWindow(
       BrowserWindow.fromId(session.sourceWindowId) ?? session.targetWindow,
     )
   }
@@ -848,9 +850,10 @@ export function registerTabTearOutHandlers(
         committedCrossWindow: null,
       })
 
+      const sourceTheme = getNativeBrowserShellTheme(sourceWindow.id)
       const started = tearOutPreviewBridge.startPreview(previewSessionId, sourceHost.getNativeWindowHandle(), {
-        accentColor: request.accentColor,
-        appearance: getNativeAppearanceForWindow(sourceWindow),
+        accentColor: sourceTheme?.accentColor ?? request.accentColor,
+        appearance: sourceTheme ? sourceTheme.dark ? 'dark' : 'light' : getNativeAppearanceForWindow(sourceWindow),
         alphaOverride: nativeSource ? 0 : request.alphaOverride,
         bounds: previewBounds,
         debugTuning: getTabTearOutDebugConfig(),
@@ -881,6 +884,7 @@ export function registerTabTearOutHandlers(
         tearOutPreviewBridge.updatePreview(previewSessionId, {
           contentSnapshotDataUrl,
           appearance: getSessionAppearance(session),
+          accentColor: getNativeBrowserShellTheme(session.sourceWindowId)?.accentColor,
         })
       }).catch((error: unknown) => {
         console.warn('[browser-shell] tear-out preview capture delivery failed', { previewSessionId, error })
@@ -987,6 +991,7 @@ export function registerTabTearOutHandlers(
       tearOutPreviewBridge.updatePreview(request.previewSessionId, {
         alphaOverride: request.alphaOverride,
         appearance: getSessionAppearance(session),
+        accentColor: getNativeBrowserShellTheme(session.sourceWindowId)?.accentColor,
         bounds: nextPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
@@ -1047,6 +1052,7 @@ export function registerTabTearOutHandlers(
       // subsequent sliding-phase updates without re-sending the field.
       tearOutPreviewBridge.updatePreview(request.previewSessionId, {
         appearance: getSessionAppearance(session),
+        accentColor: getNativeBrowserShellTheme(session.sourceWindowId)?.accentColor,
         bounds: liftedPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
@@ -1060,6 +1066,7 @@ export function registerTabTearOutHandlers(
       // bounds + alpha restore.
       tearOutPreviewBridge.updatePreview(request.previewSessionId, {
         appearance: getSessionAppearance(session),
+        accentColor: getNativeBrowserShellTheme(session.sourceWindowId)?.accentColor,
         bounds: liftedPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
@@ -1075,6 +1082,7 @@ export function registerTabTearOutHandlers(
       // `idle`: standard lifted-follow update.
       tearOutPreviewBridge.updatePreview(request.previewSessionId, {
         appearance: getSessionAppearance(session),
+        accentColor: getNativeBrowserShellTheme(session.sourceWindowId)?.accentColor,
         bounds: liftedPanelBounds,
         debugTuning: getTabTearOutDebugConfig(),
         debugRunId: session.debugRunId,
@@ -1125,6 +1133,7 @@ export function registerTabTearOutHandlers(
       return tearOutPreviewBridge.returnToDockedReplica(request.previewSessionId, {
         alphaOverride: request.alphaOverride,
         appearance: getSessionAppearance(session),
+        accentColor: getNativeBrowserShellTheme(session.sourceWindowId)?.accentColor,
         bounds: dockedBounds,
       })
     },

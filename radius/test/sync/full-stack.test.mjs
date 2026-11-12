@@ -12,11 +12,12 @@ import process from 'node:process'
 import console from 'node:console'
 import { launch, redisCommand, waitFor } from './full-stack-support.mjs'
 
+const nativeBookmarks = process.env.RADIUS_SYNC_TEST_BOOKMARKS !== '0'
 const root = resolve(import.meta.dirname, '../../..')
 const websiteRequire = createRequire(new URL('../../../website/package.json', import.meta.url))
 const { build } = websiteRequire('esbuild')
 
-test('two Electron services enroll, converge and recover through signed HTTP + durable Redis CAS', {
+test(`two Electron services enroll, converge and recover through signed HTTP + durable Redis CAS (${nativeBookmarks ? 'with native bookmarks' : 'profiles and remote tabs'})`, {
   timeout: 180000,
 }, async () => {
   assert(process.env.RADIUS_SYNC_REDIS_SERVER, 'Set RADIUS_SYNC_REDIS_SERVER to a local valkey-server or redis-server executable')
@@ -24,8 +25,7 @@ test('two Electron services enroll, converge and recover through signed HTTP + d
   assert.equal(environment.status, 0, environment.stderr)
   const settings = Object.fromEntries(environment.stdout.split('\n').filter(line => /^[A-Z_]+=/.test(line)).map(line => { const i = line.indexOf('='); return [line.slice(0, i), line.slice(i + 1)] }))
   const executable = process.env.RADIUS_ELECTRON_EXEC_PATH || settings.RADIUS_ELECTRON_EXEC_PATH
-  const receipt = JSON.parse(await readFile(settings.LOCAL_ELECTRON_BUILD_RECEIPT, 'utf8'))
-  const version = process.env.RADIUS_SYNC_EXPECT_ELECTRON_VERSION || receipt.binary.version.replace(/^v/, '')
+  const version = process.env.RADIUS_SYNC_EXPECT_ELECTRON_VERSION || JSON.parse(await readFile(settings.LOCAL_ELECTRON_BUILD_RECEIPT, 'utf8')).binary.version.replace(/^v/, '')
   const directory = await mkdtemp(join(tmpdir(), 'radius-sync-stack-'))
   // macOS Unix-domain sockets have a short path limit.
   const socket = join(directory, 'redis.sock')
@@ -66,6 +66,8 @@ test('two Electron services enroll, converge and recover through signed HTTP + d
     const backend = await server.call('ready')
     const peerFile = join(directory, 'peer.cjs')
     const boundaries = {
+      // Persistence remains real; keep unrelated production telemetry offline.
+      '@main/lib/observability/sentry-runtime': 'export function withSentryMain() {}',
       '@main/lib/workos-auth': `export async function getWorkOSAuthSession() { return { authenticated: true, user: { id: process.env.SYNC_TEST_USER } }; } export async function getWorkOSAuthAccessToken() { return process.env.SYNC_TEST_TOKEN; }`,
       '@main/lib/agent-runtime/open-path': `export async function openFileInRadiusTab() { throw new Error('Not used in sync fixture'); }`,
       '@main/features/downloads/session': 'export function registerDownloadsForSession() {}',
@@ -110,13 +112,14 @@ test('two Electron services enroll, converge and recover through signed HTTP + d
     const sync = async (...instances) => { for (const instance of instances) { await instance.call('sync'); const s = await instance.call('status'); assert.equal(s.error, undefined) } }
     await sync(a, b)
     assert.equal(Object.keys((await server.call('account')).documents).filter(id => !id.startsWith('device:')).length, 0)
+    if (!nativeBookmarks) await assert.rejects(a.call('category', { category: 'bookmarks', enabled: true }), /does not yet support bookmark sync/)
     const id = randomUUID(), folder = randomUUID()
     const nodes = [{ id: folder, parent: 'bar', index: 0, title: 'Private research folder', url: '' }, { id, parent: folder, index: 0, title: 'Confidential fixture title', url: 'https://example.test/private-research' }]
-    await a.call('bookmarks', { profileId: pa.id, nodes })
+    if (nativeBookmarks) await a.call('bookmarks', { profileId: pa.id, nodes })
     await settingsAction(a, 'publish', { profileId: pa.id }, { confirm: false })
     assert.deepEqual((await a.call('status')).state.profiles, {})
     await settingsAction(a, 'publish', { profileId: pa.id }, { confirm: true })
-    await a.call('category', { category: 'bookmarks', enabled: true })
+    if (nativeBookmarks) await a.call('category', { category: 'bookmarks', enabled: true })
     await a.call('category', { category: 'tabs', enabled: true })
     await a.call('tabs', { profileId: pa.id, tabs: [
       { id: 'tab-0', browserTabId: 101, url: 'https://example.test/remote-tab', title: 'Remote tab', restoreDisposition: 'immediate' },
@@ -126,14 +129,14 @@ test('two Electron services enroll, converge and recover through signed HTTP + d
     await sync(a, b, a, b)
     const remoteId = (await a.call('status')).state.profiles[pa.id]
     await b.call('download', { remoteId })
-    await b.call('category', { category: 'bookmarks', enabled: true })
+    if (nativeBookmarks) await b.call('category', { category: 'bookmarks', enabled: true })
     await b.call('category', { category: 'tabs', enabled: true })
     await sync(b, a, b)
     let sb = await b.call('status')
     const pb = sb.profiles.find(p => sb.state.profiles[p.id] === remoteId)
     assert(pb)
     const canonical = nodes => nodes.sort((a, b) => a.id.localeCompare(b.id))
-    assert.deepEqual(canonical(await b.call('bookmarks', { profileId: pb.id })), canonical(nodes))
+    if (nativeBookmarks) assert.deepEqual(canonical(await b.call('bookmarks', { profileId: pb.id })), canonical(nodes))
     const deviceA = (await a.call('status')).state.engine.deviceId
     assert.deepEqual(sb.documents[`tabs:${deviceA}:${remoteId}`].tabs, [{ url: 'https://example.test/remote-tab', title: 'Remote tab' }])
     const rows = await b.call('rows')
@@ -159,27 +162,29 @@ test('two Electron services enroll, converge and recover through signed HTTP + d
     const deviceB = sb.state.engine.deviceId
     await assert.rejects(settingsAction(b, 'join', {}, { file: wrongFile }), /recovery file does not match/)
     assert.equal((await b.call('status')).state.engine.deviceId, deviceB)
-    console.log('SYNC_STACK: enrolled, native data converged, wrong recovery rejected')
+    console.log('SYNC_STACK: enrolled, profile data and remote tabs converged, wrong recovery rejected')
 
-    // Excluding a URL is reversible even after the originating process restarts.
-    await a.call('bookmarks', { profileId: pa.id, nodes: nodes.map(n => n.id === id ? { ...n, title: 'Local-only fixture', url: 'file:///private/sync-round-trip' } : n) })
-    await sync(a, b, a, b)
-    assert.equal((await a.call('bookmarks', { profileId: pa.id })).find(n => n.id === id).url, 'file:///private/sync-round-trip')
-    assert(!(await b.call('bookmarks', { profileId: pb.id })).some(n => n.id === id))
-    assert(!JSON.stringify((await a.call('status')).documents).includes('file:///private'))
-    await a.stop(); a = await peer('a')
-    await a.call('bookmarks', { profileId: pa.id, nodes })
-    await sync(a, b, a, b)
-    assert.deepEqual(canonical(await a.call('bookmarks', { profileId: pa.id })), canonical(nodes))
-    assert.deepEqual(canonical(await b.call('bookmarks', { profileId: pb.id })), canonical(nodes))
-    console.log('SYNC_STACK: local-only bookmark round trip survived process restart')
+    if (nativeBookmarks) {
+      // Excluding a URL is reversible even after the originating process restarts.
+      await a.call('bookmarks', { profileId: pa.id, nodes: nodes.map(n => n.id === id ? { ...n, title: 'Local-only fixture', url: 'file:///private/sync-round-trip' } : n) })
+      await sync(a, b, a, b)
+      assert.equal((await a.call('bookmarks', { profileId: pa.id })).find(n => n.id === id).url, 'file:///private/sync-round-trip')
+      assert(!(await b.call('bookmarks', { profileId: pb.id })).some(n => n.id === id))
+      assert(!JSON.stringify((await a.call('status')).documents).includes('file:///private'))
+      await a.stop(); a = await peer('a')
+      await a.call('bookmarks', { profileId: pa.id, nodes })
+      await sync(a, b, a, b)
+      assert.deepEqual(canonical(await a.call('bookmarks', { profileId: pa.id })), canonical(nodes))
+      assert.deepEqual(canonical(await b.call('bookmarks', { profileId: pb.id })), canonical(nodes))
+      console.log('SYNC_STACK: local-only bookmark round trip survived process restart')
+    }
 
     // Independent offline changes, native deletion against an offline rename.
     await server.call('offline', { value: true })
     await a.call('preferences', { profileId: pa.id, values: { name: 'Offline name' } })
     await b.call('preferences', { profileId: pb.id, values: { color: 'purple' } })
-    await a.call('bookmarks', { profileId: pa.id, nodes: nodes.filter(n => n.id !== id) })
-    await b.call('bookmarks', { profileId: pb.id, nodes: nodes.map(n => n.id === id ? { ...n, title: 'Offline rename' } : n) })
+    if (nativeBookmarks) await a.call('bookmarks', { profileId: pa.id, nodes: nodes.filter(n => n.id !== id) })
+    if (nativeBookmarks) await b.call('bookmarks', { profileId: pb.id, nodes: nodes.map(n => n.id === id ? { ...n, title: 'Offline rename' } : n) })
     await a.call('sync'); await b.call('sync')
     assert((await a.call('status')).error)
     await b.stop(); b = await peer('b')
@@ -189,7 +194,7 @@ test('two Electron services enroll, converge and recover through signed HTTP + d
     sb = await b.call('status')
     assert.equal(sb.profiles.find(p => p.id === pb.id).name, 'Offline name')
     assert.equal((await a.call('status')).profiles.find(p => p.id === pa.id).color, 'purple')
-    assert(!(await b.call('bookmarks', { profileId: pb.id })).some(n => n.id === id))
+    if (nativeBookmarks) assert(!(await b.call('bookmarks', { profileId: pb.id })).some(n => n.id === id))
     console.log('SYNC_STACK: offline edits and process restart converged')
 
     // A lost HTTP reply retries byte-identical ciphertext after real disk reload.
@@ -239,7 +244,7 @@ test('two Electron services enroll, converge and recover through signed HTTP + d
     await a.call('account', { user: 'other_user', token: other.token })
     assert.equal((await a.call('status')).state, undefined)
     const security = await server.call('security')
-    console.log('SYNC_FULL_STACK_PASSED', JSON.stringify({ electron: version, peers: 2, settingsActions: true, nativeBookmarks: true, diskRestart: true, durableDatabaseRestart: true, ...security }))
+    console.log('SYNC_FULL_STACK_PASSED', JSON.stringify({ electron: version, peers: 2, settingsActions: true, nativeBookmarks, diskRestart: true, durableDatabaseRestart: true, ...security }))
   } finally {
     await Promise.all(peers.map(peer => peer.stop()))
     await server?.stop()

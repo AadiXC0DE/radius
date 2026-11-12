@@ -714,7 +714,7 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.match(nativeBridge, /RadiusNuxAuthTextFieldFrameForHost\(NSRect hostBounds, CGFloat y, CGFloat height, CGFloat extraRightInset\)/)
   assert.match(nativeBridge, /NSWidth\(hostBounds\) - RadiusNuxAuthTextInsetX - RadiusNuxAuthTextFieldRightInsetX - extraRightInset/)
   assert.doesNotMatch(nativeBridge, /RadiusNuxAuthTextContentRect|RadiusNuxConfigureSingleLineFieldEditor/)
-  assert.doesNotMatch(nativeBridge, /textContainerInset|lineFragmentPadding|bulkIncrease/)
+  assert.doesNotMatch(readBrowserShellSource('native/macos-settings/src/ui/nux_auth_controls.inc.mm'), /textContainerInset|lineFragmentPadding|bulkIncrease/)
   assert.match(nativeBridge, /NSMakeRect\(14\.0, 10\.0, NSWidth\(self\.bounds\) - 28\.0, 15\.0\)/)
   assert.match(nativeBridge, /RadiusNuxAuthTextFieldFrameForHost\(frame, 10\.0, 36\.0, \[self trailingAccessoryInset\]\)/)
   assert.match(nativeBridge, /CGFloat accessoryInset = \[self trailingAccessoryInset\]/)

@@ -85,8 +85,10 @@ export type NativeTabPreviewUpdatePayload = {
 } | {
   /** Capture-only updates cannot move the pointer-owned panel. */
   contentSnapshotDataUrl: string
+  accentColor?: string
   appearance?: 'light' | 'dark'
 } | {
+  accentColor?: string
   appearance?: 'light' | 'dark'
   bounds: ScreenRect
   debugTuning?: TabTearOutDebugConfig
@@ -113,6 +115,7 @@ export type NativeTabPreviewUpdatePayload = {
 }
 
 export type NativeTabPreviewReturnToDockedPayload = {
+  accentColor?: string
   /** Optional final NSPanel alpha while returned to docked replica. */
   alphaOverride?: number
   appearance?: 'light' | 'dark'

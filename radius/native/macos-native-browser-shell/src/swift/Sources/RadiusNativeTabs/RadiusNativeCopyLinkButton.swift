@@ -26,7 +26,7 @@ final class RadiusNativeCopyLinkButton: RadiusNativeSidebarActionButton {
     imageScaling = .scaleProportionallyDown
     setAccessibilityLabel("Copy Link")
     setAccessibilityIdentifier("radius.sidebar.copy-link")
-    toolTip = "Copy Link"
+    RadiusNativeTooltip.install(on: self, title: "Copy Link", shortcut: "⌘⇧C")
     isEnabled = false
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -73,7 +73,7 @@ final class RadiusNativeCopyLinkButton: RadiusNativeSidebarActionButton {
     layer?.removeAnimation(forKey: Self.transitionKey)
     image = NSImage(systemSymbolName: copied ? "checkmark" : "link",
       accessibilityDescription: copied ? "Link copied" : "Copy Link")
-    toolTip = copied ? "Copied" : "Copy Link"
+    RadiusNativeTooltip.install(on: self, title: copied ? "Copied" : "Copy Link", shortcut: "⌘⇧C")
     setAccessibilityValue(copied ? "Copied" : nil)
     if animated, !reducedMotion, window != nil {
       let transition = CATransition()

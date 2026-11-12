@@ -27,6 +27,29 @@ final class RadiusNativeTrafficLights: NSObject {
   private weak var titlebarContainer: NSView?
   private var originalTitlebarHeight: CGFloat = 0
   private var originalContainerHeight: CGFloat = 0
+  private var horizontalOffset: CGFloat = 0
+  private var visible = true
+  private var applying = false
+  private var repairScheduled = false
+  private var observedViews: [GeometryObservation] = []
+
+  @MainActor
+  private final class GeometryObservation {
+    weak var view: NSView?
+    let postedFrames: Bool
+    let postedBounds: Bool
+    init(_ view: NSView) {
+      self.view = view
+      postedFrames = view.postsFrameChangedNotifications
+      postedBounds = view.postsBoundsChangedNotifications
+      view.postsFrameChangedNotifications = true
+      view.postsBoundsChangedNotifications = true
+    }
+    func restore() {
+      view?.postsFrameChangedNotifications = postedFrames
+      view?.postsBoundsChangedNotifications = postedBounds
+    }
+  }
 
   static func forWindow(_ window: NSWindow) -> RadiusNativeTrafficLights {
     if let existing = objc_getAssociatedObject(window, &associationKey) as? RadiusNativeTrafficLights { return existing }
@@ -39,36 +62,98 @@ final class RadiusNativeTrafficLights: NSObject {
     self.window = window
     super.init()
     refreshWindowButtons()
+    // AppKit's sharing indicator can rebuild or lay out the titlebar without
+    // resizing the window or producing a new Radius shell state.
+    NotificationCenter.default.addObserver(self, selector: #selector(windowDidUpdate),
+      name: NSWindow.didUpdateNotification, object: window)
   }
 
+  deinit { NotificationCenter.default.removeObserver(self) }
+
   func present(in root: NSView, horizontalOffset: CGFloat, visible: Bool) {
-    refreshWindowButtons()
     presentingRoot = root
+    self.horizontalOffset = horizontalOffset
+    self.visible = visible
+    applyPresentation()
+  }
+
+  private func applyPresentation() {
+    guard !applying, let root = presentingRoot, root.window === window else { return }
+    applying = true
+    defer { applying = false }
+    refreshWindowButtons()
+    observeGeometry(in: root)
     // macOS 26 can reset titlebar geometry when visibility changes. Apply it
     // before positioning, then keep enough titlebar height for the 26pt center.
-    for original in originals { original.button.isHidden = !visible }
+    for original in originals where original.button.isHidden != !visible { original.button.isHidden = !visible }
     guard let titlebar, let titlebarContainer,
       !root.isDescendant(of: titlebarContainer) else { return }
-    resizeAtTop(titlebarContainer, height: max(originalContainerHeight, 52))
-    resizeAtTop(titlebar, height: max(originalTitlebarHeight, 52))
+    // Preserve any extra space AppKit needs for a sharing/accessory indicator.
+    // Only enforce our minimum, including after AppKit removes that accessory.
+    resizeAtTop(titlebarContainer, height: max(max(originalContainerHeight, 52), titlebarContainer.frame.height))
+    resizeAtTop(titlebar, height: max(max(originalTitlebarHeight, 52), titlebar.frame.height))
     for original in originals {
       guard let parent = original.parent, original.button.superview === parent else { continue }
       let frame = CGRect(x: horizontalOffset + 16 + CGFloat(original.index) * 23,
         y: 26 - original.frame.height / 2,
         width: original.frame.width, height: original.frame.height)
-      original.button.frame = parent.convert(frame, from: root)
+      let target = parent.convert(frame, from: root)
+      if original.button.frame != target { original.button.frame = target }
     }
   }
 
   func restore(from root: NSView) {
     guard presentingRoot === root else { return }
+    // Revoke ownership before restoring AppKit geometry so notifications and
+    // an already queued repair cannot pull fullscreen/detached controls back.
+    presentingRoot = nil
+    stopObservingGeometry()
     refreshWindowButtons()
     if let titlebarContainer { resizeAtTop(titlebarContainer, height: originalContainerHeight) }
     if let titlebar { resizeAtTop(titlebar, height: originalTitlebarHeight) }
     for original in originals where original.button.superview === original.parent {
       original.button.frame = original.frame
     }
-    presentingRoot = nil
+  }
+
+  @objc private func windowDidUpdate() {
+    applyPresentation()
+  }
+
+  @objc private func geometryDidChange() {
+    guard !applying, presentingRoot != nil, !repairScheduled else { return }
+    repairScheduled = true
+    // Wait until the current AppKit layout has finished rather than fighting
+    // it midway through positioning the native sharing/titlebar controls.
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.repairScheduled = false
+      self.applyPresentation()
+    }
+  }
+
+  private func observeGeometry(in root: NSView) {
+    let views = [root, titlebar, titlebarContainer].compactMap { $0 } + originals.map(\.button)
+    guard views.map(ObjectIdentifier.init) != observedViews.compactMap({ $0.view.map(ObjectIdentifier.init) }) else { return }
+    stopObservingGeometry()
+    for view in views {
+      observedViews.append(GeometryObservation(view))
+      for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
+        NotificationCenter.default.addObserver(self, selector: #selector(geometryDidChange), name: name, object: view)
+      }
+    }
+  }
+
+  private func stopObservingGeometry() {
+    for observation in observedViews {
+      if let view = observation.view {
+        for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
+          NotificationCenter.default.removeObserver(self, name: name, object: view)
+        }
+      }
+      observation.restore()
+    }
+    observedViews.removeAll()
   }
 
   private func refreshWindowButtons() {

@@ -96,6 +96,8 @@ export type BrowserShellProfileImportSummary = {
 }
 
 export type BrowserShellProfileRecord = {
+  /** Window-local Space appearance projection; never stored in the Profile registry. */
+  spaceColorHex?: string
   id: string
   name: string
   avatar: string

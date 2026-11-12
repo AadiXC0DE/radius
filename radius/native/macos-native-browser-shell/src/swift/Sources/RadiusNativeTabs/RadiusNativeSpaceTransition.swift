@@ -9,6 +9,7 @@ final class RadiusNativeSpacePageView: NSView {
   var onRestore: (() -> Void)?
   var onCreationTranslation: ((CGFloat) -> Void)?
   var onInputEligibilityChanged: ((Bool) -> Void)?
+  var stationaryElements: (() -> [RadiusNativeSpaceStationaryElement])?
   var acceptsSpaceInput = true {
     didSet {
       if acceptsSpaceInput != oldValue {

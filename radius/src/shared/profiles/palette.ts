@@ -12,6 +12,7 @@ export type ProfileColorDefinition = {
   id: ProfileColorId
   hex: string
   label: string
+  isSpaceColor?: boolean
 }
 
 export const PROFILE_COLOR_PALETTE: readonly ProfileColorDefinition[] = [
@@ -47,10 +48,13 @@ export function getProfileLoaderColor(colorHex: string, colorId?: string): strin
 }
 
 export function resolveProfileColor(
-  profile: { id: string; color?: string | null } | null | undefined,
+  profile: { id: string; color?: string | null; spaceColorHex?: string } | null | undefined,
 ): ProfileColorDefinition {
   if (!profile) {
     return getProfileColorDefinition(DEFAULT_PROFILE_COLOR_ID)
+  }
+  if (profile.spaceColorHex && /^#[0-9a-f]{6}$/i.test(profile.spaceColorHex)) {
+    return { ...getProfileColorDefinition(profile.color), hex: profile.spaceColorHex, isSpaceColor: true }
   }
   if (profile.color && isProfileColorId(profile.color)) {
     return getProfileColorDefinition(profile.color)

@@ -158,6 +158,12 @@ function stringValue(value: unknown, label: string): string {
   return value.trim()
 }
 
+/** Read the release-pinned package version without installing or launching an agent. */
+export function resolveAgentRuntimeVersion(options: AgentRuntimeInstallerOptions): string {
+  const manifest = readManifest(resolveManifestPath(options))
+  return stringValue(manifest.agents[options.agentId]?.version, `agents.${options.agentId}.version`)
+}
+
 function stringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.map((entry) => String(entry || '').trim()).filter(Boolean)

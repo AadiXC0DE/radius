@@ -155,7 +155,7 @@ test('renderer appearance wiring uses persisted settings and private root state'
   assert.match(contracts, /revision: number/)
 })
 
-test('native settings expose an Account Appearance menu backed by themePreference without a General tab', () => {
+test('native settings expose a dedicated Appearance picker backed by themePreference', () => {
   const registry = source('src/shared/settings/registry.ts')
   const snapshot = source('src/main/features/settings/settings-snapshot-builder.ts')
   const router = source('src/main/features/settings/settings-router.ts')
@@ -165,13 +165,14 @@ test('native settings expose an Account Appearance menu backed by themePreferenc
   const types = source('src/shared/settings/types.ts')
 
   assert.match(registry, /\{ id: 'account', label: 'Account', icon: 'account' \}/)
-  assert.doesNotMatch(registry, /id: 'general'/)
-  assert.match(snapshot, /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account',\s+'sync',\s+'tabs'/)
-  assert.doesNotMatch(snapshot, /'general'/)
+  assert.match(registry, /id: 'appearance'/)
+  assert.match(snapshot, /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'general', 'appearance'/)
+  assert.match(snapshot, /arrangeNativeSettingsPanes\(panes\)/)
   assert.match(snapshot, /case 'account':[\s\S]*rows: \[[\s\S]*sectionHeader\('appearance-header', 'Appearance'\)[\s\S]*infoRow\('theme-preference', 'Appearance'[\s\S]*buildThemePreferenceMenuOptions/)
   assert.match(account, /NSDictionary\* appearanceRow = RowWithId\(rows, @"theme-preference"\)/)
-  assert.match(account, /popup\.action = @selector\(settingsPopupSelectionChanged:\)/)
-  assert.match(account, /settingsMenuIconImageForOption:option label:optionLabel/)
+  assert.match(account, /RadiusSettingsSegmentedControl segmentedControlWithLabels:/)
+  assert.match(account, /action:@selector\(settingsSegmentSelectionChanged:\)/)
+  assert.match(account, /objc_setAssociatedObject\(picker, kSegmentPayloadsKey, payloads/)
   assert.match(snapshot, /key: 'themePreference' as const/)
   assert.match(snapshot, /systemSymbol: 'circle\.lefthalf\.filled'/)
   assert.match(router, /action\.key === 'themePreference'[\s\S]*setAppearancePreference\(action\.value\)/)
@@ -186,13 +187,13 @@ test('native settings expose an Account Appearance menu backed by themePreferenc
     lifecycle.indexOf('- (BOOL)updateAppearanceWithJson:'),
     lifecycle.indexOf('- (BOOL)showWithSnapshotJson:'),
   )
-  assert.match(appearanceUpdate, /selectAppearancePopupPreference:preference/)
+  assert.match(appearanceUpdate, /selectAppearancePreference:preference/)
   assert.match(appearanceUpdate, /refreshAccountAppearanceSurfaces/)
   assert.doesNotMatch(appearanceUpdate, /rebuildToolbar/)
   assert.doesNotMatch(appearanceUpdate, /rebuildPaneContent/)
-  assert.match(account, /self\.appearancePopup = popup/)
+  assert.match(source('native/macos-settings/src/controllers/render_rows.inc.mm'), /self\.appearancePicker = segmented/)
   assert.match(account, /refreshAccountAppearanceSurfaces/)
-  assert.doesNotMatch(types, /\| 'general'/)
+  assert.match(types, /\| 'appearance'/)
   assert.match(types, /export type ThemePreference = 'light' \| 'dark' \| 'system'/)
 })
 
@@ -210,24 +211,19 @@ test('native settings dark appearance uses shared adaptive surfaces', () => {
   assert.match(drawing, /SettingsViewUsesDarkAppearance\(view\) \? 0\.12 : 0\.18/)
   assert.match(drawing, /SettingsListFooterSeparator\(CGFloat width, NSView\* appearanceSourceView\)/)
 
-  assert.match(rows, /SettingsCardBackgroundColorForView\(self\.paneContainer\)/)
-  assert.match(rows, /SettingsCardBorderColorForView\(self\.paneContainer\)/)
-  assert.doesNotMatch(rows, /card\.layer\.backgroundColor = HexColor\(0xE9E8EF\)/)
+  const designSystem = source('native/macos-settings/src/ui/settings_design_system.inc.mm')
+  assert.match(rows, /RadiusSettingsGroup\(/)
+  assert.match(account, /RadiusSettingsGroup\(/)
+  assert.match(designSystem, /SettingsCardBackgroundColorForView\(self\)/)
+  assert.match(designSystem, /viewDidChangeEffectiveAppearance/)
+  assert.match(designSystem, /accessibilityDisplayShouldIncreaseContrast/)
 
-  assert.match(account, /SettingsCardBackgroundColorForView\(self\.paneContainer\)/)
-  assert.match(account, /SettingsCardBorderColorForView\(self\.paneContainer\)/)
-  assert.doesNotMatch(account, /card\.layer\.backgroundColor = HexColor\(0xE9E8EF\)/)
-
-  assert.match(profiles, /SettingsListBackgroundColorForView\(self\.paneContainer\)/)
-  assert.match(profiles, /SettingsListFooterBackgroundColorForView\(listContainer\)/)
-  assert.match(profiles, /listContainer\.layer\.masksToBounds = YES/)
-  assert.match(chat, /SettingsListBackgroundColorForView\(self\.paneContainer\)/)
-  assert.match(chat, /SettingsCardBackgroundColorForView\(self\.paneContainer\)/)
+  assert.match(profiles, /RadiusSettingsGroup\(/)
+  assert.match(chat, /RadiusSettingsGroup\(/)
+  assert.match(shortcuts, /RadiusSettingsGroup\(/)
   assert.doesNotMatch(chat, /color:HexColor\(0x312D2D\)/)
   assert.doesNotMatch(chat, /card\.layer\.backgroundColor = HexColor\(0xE9E8EF\)/)
 
-  assert.match(shortcuts, /SettingsListBackgroundColorForView\(self\.paneContainer\)/)
-  assert.match(shortcuts, /SettingsListBorderColorForView\(self\.paneContainer\)/)
 })
 
 test('browser import flow text and titles stay NUX-styled across appearances', () => {

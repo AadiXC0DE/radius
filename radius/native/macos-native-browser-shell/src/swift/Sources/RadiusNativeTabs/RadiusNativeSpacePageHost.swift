@@ -1,6 +1,15 @@
 import AppKit
 import QuartzCore
 
+/// Matching is based on visible content and page-local geometry, never native
+/// tab IDs: the same pinned destination has a different owner in each Space.
+@MainActor
+struct RadiusNativeSpaceStationaryElement {
+  let content: [[String]]
+  let frame: CGRect
+  let views: [NSView]
+}
+
 /// Opt-in, window-scoped home for retained profile sidebar pages. The legacy
 /// cross-window pager still uses leases; a stable host must never reparent a
 /// dense NSTextField tree in the input, display-tick, or completion path.
@@ -62,6 +71,8 @@ final class RadiusNativeSpacePageHost {
     let container = RadiusNativeSpaceLayerContainer(frame: .zero)
     weak var home: NSView?
     weak var spacesView: RadiusNativeSpacesView?
+    weak var backdrop: RadiusNativeWindowBackdropView?
+    weak var floatingBackdrop: RadiusNativeWindowBackdropView?
     let autoresizingMask: NSView.AutoresizingMask
     var slot: CGFloat = 0
     var eligible = true
@@ -106,6 +117,7 @@ final class RadiusNativeSpacePageHost {
   private var swipeReducedMotion = false
   private var searchTextTransition: (outgoing: ObjectIdentifier, incoming: ObjectIdentifier, direction: CGFloat)?
   private var searchTextProgress: CGFloat = 0
+  private var stationaryLayers: [(CALayer, CATransform3D)] = []
   /// Preserve release intent even when an unready neighbour cannot be painted.
   var swipeTranslation: CGFloat? {
     isInteracting ? -requestedSwipePosition * surface.bounds.width : nil
@@ -120,7 +132,8 @@ final class RadiusNativeSpacePageHost {
   init(clock: RadiusRowAnimationClock? = nil) { self.clock = clock ?? RadiusRowAnimationClock() }
 
   func register(_ page: RadiusNativeSpacePageView, in home: NSView, presented: Bool,
-    spacesView: RadiusNativeSpacesView? = nil, searchText: (() -> NSTextField?)? = nil) {
+    spacesView: RadiusNativeSpacesView? = nil, searchText: (() -> NSTextField?)? = nil,
+    backdrop: RadiusNativeWindowBackdropView? = nil, floatingBackdrop: RadiusNativeWindowBackdropView? = nil) {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     let id = ObjectIdentifier(page)
@@ -132,6 +145,7 @@ final class RadiusNativeSpacePageHost {
       }
     }
     let entry = Entry(page: page, home: home, spacesView: spacesView, searchText: searchText)
+    entry.backdrop = backdrop; entry.floatingBackdrop = floatingBackdrop
     entries[id] = entry
     spacesView?.setSelectionPresentation(spaceIndicatorWeights)
     page.autoresizingMask = []
@@ -304,7 +318,7 @@ final class RadiusNativeSpacePageHost {
   private func updateCreationEdge(excess: CGFloat) {
     // Keep the released cue in its last geometry while the draft takes over.
     // Recomputing it from the full-page slide would expand it or erase it.
-    guard !departingCreationEdge else { return }
+    guard !departingCreationEdge, creationEdgeEnabled || !creationEdge.isHidden else { return }
     guard let container = surface.superview, let selected,
       let home = entries[selected]?.home else { creationEdge.isHidden = true; return }
     if creationEdge.superview == nil {
@@ -350,6 +364,7 @@ final class RadiusNativeSpacePageHost {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     clock.stop(self)
+    restoreStationaryElements()
     searchTextTransition = nil
     isInteracting = false
     departingCreationEdge = false
@@ -403,6 +418,53 @@ final class RadiusNativeSpacePageHost {
     // the compositor translation changes. Input/AX remain gated until settle.
     surface.track.layer?.sublayerTransform = CATransform3DMakeTranslation(
       -value * surface.bounds.width - surface.track.frame.minX, 0, 0)
+    updateStationaryElements()
+  }
+
+  private func restoreStationaryElements() {
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    for (layer, transform) in stationaryLayers { layer.transform = transform }
+    stationaryLayers.removeAll(keepingCapacity: true)
+  }
+
+  private func updateStationaryElements() {
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    restoreStationaryElements()
+    guard motion == .interaction else { return }
+    let pair = visible.compactMap { entries[$0] }.filter {
+      $0.eligible && abs($0.slot - position) < 1
+    }.sorted { $0.slot < $1.slot }
+    guard pair.count == 2, pair[1].slot - pair[0].slot == 1 else { return }
+    let left = pair[0].page.stationaryElements?() ?? []
+    var right = pair[1].page.stationaryElements?() ?? []
+    // Two complementary clips must meet on a backing-pixel boundary. Otherwise
+    // their separately antialiased edges leave a faint one-pixel seam in shared
+    // stationary paint. Preserve the continuous gesture position and only snap
+    // the compositor translation when matching elements are actually present.
+    let scale = surface.window?.backingScaleFactor ?? 1
+    let pageOffset = (-position * surface.bounds.width * scale).rounded() / scale
+    for element in left {
+      guard let index = right.firstIndex(where: {
+        $0.content == element.content && $0.frame == element.frame
+      }) else { continue }
+      let match = right.remove(at: index)
+      surface.track.layer?.sublayerTransform = CATransform3DMakeTranslation(
+        pageOffset - surface.track.frame.minX, 0, 0)
+      for (entry, item) in [(pair[0], element), (pair[1], match)] {
+        let translation = -pageOffset - entry.slot * surface.bounds.width
+        for view in item.views {
+          guard let layer = view.layer else { continue }
+          let transform = layer.transform
+          stationaryLayers.append((layer, transform))
+          layer.transform = CATransform3DTranslate(transform, translation, 0, 0)
+        }
+      }
+    }
+    // Each page retains its own clip and input ownership. Their complementary
+    // clips reveal one stationary item across the moving seam, with no snapshot,
+    // reparenting, duplicate hit target, or per-frame AppKit layout.
   }
 
   private func updateSearchText() {
@@ -433,6 +495,23 @@ final class RadiusNativeSpacePageHost {
     // Each retained shell has a fixed footer. Give the incoming footer the
     // same live sample so presentation handoff cannot jump ahead of the page.
     for entry in entries.values { entry.spacesView?.setSelectionPresentation(weights) }
+    // The window and floating sidebar paint the same sample in every retained
+    // shell, including the destination before the root-view handoff on release.
+    let samples = weights.map { weights in
+      let paints = entries.values.compactMap { entry -> RadiusNativeSpaceBackdropSample? in
+        guard let id = entry.spaceId, let weight = weights[id], weight > 0,
+          let backdrop = entry.backdrop, entry.eligible else { return nil }
+        return .init(appearance: backdrop.spaceAppearance, weight: weight)
+      }
+      // A creation draft has no saved theme. Keep the remaining source paint
+      // at full strength rather than fading the entire glass toward clear.
+      let total = paints.reduce(CGFloat(0)) { $0 + $1.weight }
+      return paints.map { RadiusNativeSpaceBackdropSample(appearance: $0.appearance, weight: $0.weight / total) }
+    }
+    for entry in entries.values {
+      entry.backdrop?.setSpacePresentation(samples)
+      entry.floatingBackdrop?.setSpacePresentation(samples)
+    }
   }
 
   private func commitPosition() {
@@ -462,11 +541,14 @@ final class RadiusNativeSpacePageHost {
   }
 
   func unregister(_ page: RadiusNativeSpacePageView) {
+    restoreStationaryElements()
     let id = ObjectIdentifier(page)
     guard let entry = entries.removeValue(forKey: id) else { return }
     entry.searchPresentation.restore()
     page.onCreationTranslation?(0)
     entry.spacesView?.setSelectionPresentation(nil)
+    entry.backdrop?.setSpacePresentation(nil)
+    entry.floatingBackdrop?.setSpacePresentation(nil)
     if selected == id || (isAnimating && visible.contains(id)) { settle() }
     visible.remove(id)
     if isInteracting { _ = presentSwipePosition() }

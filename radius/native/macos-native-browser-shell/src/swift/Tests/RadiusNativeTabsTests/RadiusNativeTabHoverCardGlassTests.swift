@@ -14,56 +14,45 @@ final class RadiusNativeTabHoverCardGlassTests: XCTestCase {
     return try JSONDecoder().decode(RadiusNativeTabHoverCardRequest.self, from: data)
   }
 
-  private func surface(_ card: NSView) throws -> RadiusNativeTabSelectionSurface {
-    try XCTUnwrap(card.subviews.compactMap { $0 as? RadiusNativeTabSelectionSurface }.first,
-      "Hover cards must share the selected-tab surface, not just the base material")
+  private func material(_ card: NSView) throws -> RadiusNativeGlassEffectView {
+    try XCTUnwrap(card.subviews.first as? RadiusNativeGlassEffectView)
   }
 
-  private func gradients(_ surface: NSView) -> [CAGradientLayer] {
-    (surface.layer?.sublayers ?? []).compactMap { $0 as? CAGradientLayer }
-  }
-
-  func testHoverCardUsesTheSelectedTabPaintOverOneLiveMaterial() throws {
+  func testHoverCardUsesOneUncoveredNativeGlassMaterial() throws {
     let card = RadiusNativeTabHoverCardContentView(request: try request())
     for dark in [false, true, false] {
       card.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
       card.layoutSubtreeIfNeeded()
-      let paint = try surface(card)
-      let material = try XCTUnwrap(card.subviews.first as? RadiusNativeGlassEffectView)
+      let glass = try material(card)
       XCTAssertEqual(card.subviews.filter { $0 is RadiusNativeGlassEffectView }.count, 1)
-      XCTAssertTrue(card.subviews[1] === paint, "Text and controls stay above the decoration")
-      let expected = RadiusNativeTabSelectionPaint.resolve(dark: dark,
-        reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
-        increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
-        appearance: .radiusDefaults)
-      let layers = gradients(paint)
-      XCTAssertEqual(layers.count, 2)
-      XCTAssertEqual(layers[0].colors as? [CGColor], expected.fill.map(\.chromeCGColor))
-      XCTAssertEqual(layers[1].colors as? [CGColor], expected.rim.map(\.chromeCGColor))
-      XCTAssertEqual(layers[0].cornerRadius, material.cornerRadius)
-      XCTAssertEqual(paint.frame, card.bounds)
+      XCTAssertFalse(card.subviews.contains { $0 is RadiusNativeTabSelectionSurface },
+        "Painted selection fills must not cover the live backdrop")
+      XCTAssertEqual(glass.appearance?.name, dark ? .darkAqua : .aqua)
+      XCTAssertEqual(glass.cornerRadius, RadiusNativeTabHoverCardPresentation.cornerRadius)
+      XCTAssertEqual(glass.frame, card.bounds)
       XCTAssertEqual(card.layer?.backgroundColor?.alpha ?? 0, 0)
-      XCTAssertFalse(paint.isAccessibilityElement())
-      XCTAssertFalse((card.accessibilityChildren() as? [NSView] ?? []).contains { $0 === paint })
-      XCTAssertNil(paint.hitTest(.init(x: 20, y: 20)))
+      if #available(macOS 26.0, *) {
+        let native = try XCTUnwrap(glass.effectView as? NSGlassEffectView)
+        XCTAssertEqual(native.style, .regular)
+        XCTAssertNil(native.tintColor)
+      }
+      XCTAssertFalse((card.accessibilityChildren() as? [NSView] ?? []).contains { $0 === glass })
+      XCTAssertNil(glass.hitTest(.init(x: 20, y: 20)))
     }
   }
 
-  func testUpdatesAndAppearanceChangesReusePaintWithoutLosingActions() throws {
+  func testUpdatesAndAppearanceChangesReuseGlassWithoutLosingActions() throws {
     let card = RadiusNativeTabHoverCardContentView(request: try request())
-    let paint = try surface(card)
-    let layers = try XCTUnwrap(paint.layer?.sublayers)
-    let material = card.subviews[0]
+    let glass = try material(card)
+    let effect = glass.effectView
     var clicked: [String] = []
     card.onButtonClick = { id, _ in clicked.append(id) }
     for count in [1, 3, 32, 1] {
       card.apply(try request(count: count))
       card.layoutSubtreeIfNeeded()
-      XCTAssertTrue(try surface(card) === paint)
-      XCTAssertTrue(card.subviews[0] === material)
-      XCTAssertEqual(paint.layer?.sublayers, layers)
-      XCTAssertEqual(paint.frame, card.bounds)
-      XCTAssertEqual(material.frame, card.bounds)
+      XCTAssertTrue(try material(card) === glass)
+      XCTAssertTrue(glass.effectView === effect)
+      XCTAssertEqual(glass.frame, card.bounds)
       XCTAssertEqual(card.debugActionButtonIDs, ["pin", "bookmark", "split"])
       let controls = card.subviews.filter { $0.accessibilityRole() == .button }
       XCTAssertEqual(controls.count, 3)
@@ -74,7 +63,6 @@ final class RadiusNativeTabHoverCardGlassTests: XCTestCase {
         XCTAssertTrue(card.bounds.contains(control.frame))
         XCTAssertTrue(control.accessibilityPerformPress())
       }
-      XCTAssertTrue(layers.allSatisfy { $0.animationKeys()?.isEmpty ?? true })
     }
     XCTAssertEqual(clicked, Array(repeating: ["pin", "bookmark", "split"], count: 4).flatMap { $0 })
     card.prepareForRemoval()
@@ -82,22 +70,18 @@ final class RadiusNativeTabHoverCardGlassTests: XCTestCase {
 
   func testAccessibilityProducesSolidReadableGlassWithoutReplacingIt() throws {
     let card = RadiusNativeTabHoverCardContentView(request: try request())
+    let glass = try material(card)
     for dark in [false, true] {
       card.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-      let paint = try surface(card)
-      let material = try XCTUnwrap(card.subviews.first as? RadiusNativeGlassEffectView)
-      let layers = gradients(paint)
       for (reduced, contrast) in [(true, false), (false, true), (true, true), (false, false)] {
-        material.applyEnvironment(reduceTransparency: reduced, increaseContrast: contrast)
-        paint.applyEnvironment(reduceTransparency: reduced, increaseContrast: contrast)
-        XCTAssertEqual(material.usesOpaqueFallback, reduced || contrast)
-        let fill = try XCTUnwrap(layers[0].colors as? [CGColor])
-        XCTAssertEqual(fill.allSatisfy { $0.alpha == 1 }, reduced || contrast)
-        if contrast {
-          XCTAssertTrue(try XCTUnwrap(layers[1].colors as? [CGColor]).allSatisfy { $0.alpha == 0.65 })
-        }
+        glass.applyEnvironment(reduceTransparency: reduced, increaseContrast: contrast)
+        XCTAssertEqual(glass.usesOpaqueFallback, reduced || contrast)
+        XCTAssertEqual(glass.effectView.isHidden, reduced || contrast)
+        let fallback = try XCTUnwrap(glass.subviews.last)
+        XCTAssertEqual(fallback.isHidden, !(reduced || contrast))
+        XCTAssertEqual(fallback.layer?.backgroundColor?.alpha, 1)
       }
-      XCTAssertTrue(try surface(card) === paint)
+      XCTAssertTrue(try material(card) === glass)
     }
   }
 

@@ -1,5 +1,31 @@
 import AppKit
 
+/// YabDesign toolbar glyphs (MIT, Office Commun). See THIRD_PARTY_NOTICES.md.
+/// Preserve the original 24-unit artwork; a 20-point canvas gives the sidebar
+/// a 16.7 × 13.3-point ink footprint instead of the taller SF Symbol.
+@MainActor
+private enum RadiusNativeNavigationGlyphs {
+  static let side: CGFloat = 20
+  private static let artwork: [String: String] = [
+    "sidebar.left": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M3 7C3 5.89543 3.89543 5 5 5H19C20.1046 5 21 5.89543 21 7V17C21 18.1046 20.1046 19 19 19H5C3.89543 19 3 18.1046 3 17V7Z" stroke="#000" stroke-width="2" stroke-linejoin="round"/><path d="M10 5V12V19" stroke="#000" stroke-width="2" stroke-linejoin="round"/><path d="M6 8.5H7M6 11.5H7" stroke="#000" stroke-width="2" stroke-linecap="round"/></svg>"##,
+    "arrow.clockwise": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M19.5165 14.6667C18.4182 17.7738 15.4549 20 11.9717 20C7.5534 20 3.97168 16.4183 3.97168 12C3.97168 7.58172 7.5534 4 11.9717 4C15.0676 4 17 5.5 19 8" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 4V8H15" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+    "xmark": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M5 5L19 19M19 5L5 19" stroke="#000" stroke-width="2" stroke-linecap="round"/></svg>"##,
+    "arrow.left": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M10 6L4 12L10 18" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12H20" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+    "arrow.right": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M14 6L20 12L14 18" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 12H4" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+  ]
+  private static let images: [String: NSImage] = artwork.compactMapValues { svg in
+    guard let image = NSImage(data: Data(svg.utf8)) else { return nil }
+    image.size = NSSize(width: side, height: side)
+    image.isTemplate = true
+    return image
+  }
+
+  static func image(_ name: String, label: String) -> NSImage? {
+    images[name] ?? NSImage(systemSymbolName: name, accessibilityDescription: label)
+  }
+}
+
+
 struct RadiusNativeNavigationChromeGeometry {
   static let contentInset: CGFloat = 6
   static let controlInset: CGFloat = 6
@@ -265,14 +291,14 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     )
     configure(
       backButton,
-      symbol: "chevron.left",
+      symbol: "arrow.left",
       label: "Back",
       identifier: "radius.toolbar.navigate-back",
       action: #selector(navigateBackPressed)
     )
     configure(
       forwardButton,
-      symbol: "chevron.right",
+      symbol: "arrow.right",
       label: "Forward",
       identifier: "radius.toolbar.navigate-forward",
       action: #selector(navigateForwardPressed)
@@ -356,11 +382,10 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     forwardButton.isEnabled = activeTab?.canGoForward == true
     reloadButton.isEnabled = activeTab != nil
     let loading = activeTab?.loading == true
-    reloadButton.image = NSImage(
-      systemSymbolName: loading ? "xmark" : "arrow.clockwise",
-      accessibilityDescription: loading ? "Stop" : "Reload"
+    reloadButton.image = RadiusNativeNavigationGlyphs.image(
+      loading ? "xmark" : "arrow.clockwise", label: loading ? "Stop" : "Reload"
     )
-    reloadButton.toolTip = loading ? "Stop loading" : "Reload this page"
+    RadiusNativeTooltip.install(on: reloadButton, title: loading ? "Stop loading" : "Reload this page")
     reloadButton.setAccessibilityLabel(loading ? "Stop" : "Reload")
     for button in [sidebarButton, backButton, forwardButton, reloadButton] {
       button.dark = dark
@@ -392,8 +417,8 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     identifier: String,
     action: Selector
   ) {
-    button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-    button.toolTip = label
+    button.image = RadiusNativeNavigationGlyphs.image(symbol, label: label)
+    RadiusNativeTooltip.install(on: button, title: label)
     button.setAccessibilityLabel(label)
     button.setAccessibilityIdentifier(identifier)
     button.target = self
@@ -415,7 +440,7 @@ final class RadiusNativeSplitControlView: RadiusNativeInteractiveView {
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
-    button.toolTip = "Split with tab"
+    RadiusNativeTooltip.install(on: button, title: "Split with tab")
     button.setAccessibilityLabel("Split with tab")
     button.setAccessibilityIdentifier(accessibilityIdentifierBase)
     button.target = self
@@ -478,7 +503,7 @@ final class RadiusNativeCloseSplitControlView: RadiusNativeInteractiveView {
       systemSymbolName: "xmark",
       accessibilityDescription: "Close split tab"
     )
-    button.toolTip = "Close split tab"
+    RadiusNativeTooltip.install(on: button, title: "Close split tab")
     button.setAccessibilityLabel("Close split tab")
     button.setAccessibilityIdentifier(accessibilityIdentifierBase)
     button.target = self
@@ -765,7 +790,7 @@ final class RadiusNativeTerminalControlView: RadiusNativeInteractiveView {
       systemSymbolName: "terminal",
       accessibilityDescription: "Toggle terminal"
     )
-    button.toolTip = "Toggle terminal"
+    RadiusNativeTooltip.install(on: button, title: "Toggle terminal")
     button.setAccessibilityLabel("Toggle terminal")
     button.setAccessibilityIdentifier("radius.toolbar.toggle-terminal")
     button.target = self
@@ -818,7 +843,7 @@ final class RadiusNativeDiffControlView: RadiusNativeInteractiveView {
       systemSymbolName: "doc.text.magnifyingglass",
       accessibilityDescription: "Open diff viewer"
     )
-    button.toolTip = "View diffs"
+    RadiusNativeTooltip.install(on: button, title: "View diffs")
     button.setAccessibilityLabel("Open diff viewer")
     button.setAccessibilityIdentifier("radius.toolbar.open-diff")
     button.target = self

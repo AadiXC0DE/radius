@@ -1,84 +1,199 @@
-#pragma mark - NSToolbar
+#pragma mark - Settings Navigation
 
+// Snapshot names remain toolbarItems for bridge compatibility; their presentation
+// is owned by the reusable sidebar, not an NSToolbar.
 - (void)rebuildToolbar {
-  [self.toolbarItemIdentifiers removeAllObjects];
-
-  NSArray<NSDictionary*>* items = SnapshotToolbarItems(self.snapshot);
-  for (NSDictionary* item in items) {
-    NSString* itemId = NativeString(DictionaryValue(item, @"id"), @"unknown");
-    [self.toolbarItemIdentifiers addObject:itemId];
-  }
-
-  NSToolbar* toolbar = [[NSToolbar alloc] initWithIdentifier:@"SettingsToolbar"];
-  toolbar.delegate = self;
-  toolbar.displayMode = NSToolbarDisplayModeIconAndLabel;
-  toolbar.allowsUserCustomization = NO;
-  toolbar.selectedItemIdentifier = self.selectedPaneId ?: @"account";
-  self.window.toolbar = toolbar;
-}
-
-- (NSArray<NSToolbarItemIdentifier>*)toolbarAllowedItemIdentifiers:(NSToolbar*)toolbar {
-  return self.toolbarItemIdentifiers;
-}
-
-- (NSArray<NSToolbarItemIdentifier>*)toolbarDefaultItemIdentifiers:(NSToolbar*)toolbar {
-  return self.toolbarItemIdentifiers;
-}
-
-- (NSArray<NSToolbarItemIdentifier>*)toolbarSelectableItemIdentifiers:(NSToolbar*)toolbar {
-  return self.toolbarItemIdentifiers;
-}
-
-- (NSToolbarItem*)toolbar:(NSToolbar*)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)itemIdentifier willBeInsertedIntoToolbar:(BOOL)flag {
-  NSToolbarItem* item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
-  item.target = self;
-  item.action = @selector(toolbarItemClicked:);
-
-  NSString* paneId = PaneIdForToolbarItem(self.snapshot, itemIdentifier);
-  NSDictionary* pane = SnapshotPane(self.snapshot, paneId);
-  item.label = NativeString(DictionaryValue(pane, @"toolbarLabel"), NativeString(DictionaryValue(pane, @"label"), itemIdentifier));
-
-  NSString* sfSymbol = NativeString(DictionaryValue(pane, @"toolbarIcon"), @"gearshape");
-  if (@available(macOS 11.0, *)) {
-    NSImage* image = [NSImage imageWithSystemSymbolName:sfSymbol accessibilityDescription:item.label];
-    if (@available(macOS 12.0, *)) {
-      NSImageSymbolConfiguration* config = [NSImageSymbolConfiguration configurationWithPointSize:18.0 weight:NSFontWeightRegular];
-      image = [image imageWithSymbolConfiguration:config] ?: image;
+  NSMutableArray<NSDictionary*>* items = [NSMutableArray array];
+  for (NSDictionary* item in SnapshotToolbarItems(self.snapshot)) {
+    NSString* itemId = NativeString(item[@"id"], @"unknown");
+    NSString* paneId = PaneIdForToolbarItem(self.snapshot, itemId);
+    NSDictionary* pane = SnapshotPane(self.snapshot, paneId);
+    NSString* label = NativeString(pane[@"toolbarLabel"], NativeString(pane[@"label"], itemId));
+    NSMutableArray<NSString*>* terms = [NSMutableArray arrayWithObject:label];
+    for (NSDictionary* row in NativeArray(pane[@"rows"]) ?: @[]) {
+      [terms addObject:NativeString(row[@"label"], @"")];
+      [terms addObject:NativeString(row[@"description"], @"")];
     }
-    if (image) item.image = image;
+    [items addObject:@{
+      @"paneId" : paneId,
+      @"group" : [@[@"chat", @"spaces", @"profiles"] containsObject:paneId] ? @"agents"
+        : [@[@"privacy", @"extensions", @"advanced"] containsObject:paneId] ? @"system"
+        : [@[@"account", @"about"] containsObject:paneId] ? @"application" : @"browser",
+      @"label" : label,
+      @"icon" : NativeString(pane[@"toolbarIcon"], @"gearshape"),
+      @"searchText" : [terms componentsJoinedByString:@" "],
+    }];
   }
-
-  return item;
-}
-
-- (void)toolbarItemClicked:(NSToolbarItem*)sender {
-  NSString* paneId = PaneIdForToolbarItem(self.snapshot, sender.itemIdentifier);
-  [self selectPane:paneId emitAction:YES];
+  self.settingsSidebar.items = items;
+  self.settingsSidebar.selectedPaneId = self.selectedPaneId;
+  [self.settingsSidebar reloadItems];
 }
 
 #pragma mark - Pane Selection
 
-- (void)selectPane:(NSString*)paneId emitAction:(BOOL)emitAction {
-  NSString* newPaneId = paneId ?: @"account";
-  BOOL changed = ![newPaneId isEqualToString:(self.selectedPaneId ?: @"")];
-  self.selectedPaneId = newPaneId;
-
-  if (changed) {
-    self.window.toolbar.selectedItemIdentifier = newPaneId;
-
-    [self rebuildPaneContent];
+- (CGFloat)settingsContentTopInset {
+  return [self.selectedPaneId isEqual:@"shortcuts"] ? 104 : RadiusSettingsChromeHeight;
+}
+- (NSSize)settingsViewportSize {
+  NSSize size = self.scrollView.contentSize; size.height -= [self settingsContentTopInset]; return size;
+}
+- (void)settingsScrollDidChange:(NSNotification*)notification {
+  NSDictionary* pane = SnapshotPane(self.snapshot,self.selectedPaneId);
+  BOOL intro = [@[@"spaces",@"profiles",@"chat",@"about"] containsObject:pane[@"kind"]] || [pane[@"introTitle"] length];
+  self.pageChromeTitle.hidden = ![self.selectedPaneId isEqual:@"shortcuts"] && self.scrollView.contentView.bounds.origin.y < (intro ? 120 : 20-RadiusSettingsChromeHeight);
+}
+// History stores destinations, including nested details, rather than sidebar IDs.
+- (NSScrollView*)settingsDetailScrollView {
+  for (NSView* view in self.chatDetailContainer.subviews) {
+    if ([view isKindOfClass:NSScrollView.class]) return (NSScrollView*)view;
   }
+  return nil;
+}
+- (NSDictionary*)currentSettingsRoute {
+  NSMutableDictionary* route = [@{@"paneId":self.selectedPaneId ?: @"general",
+    @"scroll":NSStringFromPoint(self.scrollView.contentView.bounds.origin)} mutableCopy];
+  if ([self.selectedPaneId isEqual:@"profiles"] && self.creatingProfile) { route[@"profileDraft"] = @YES; route[@"draftName"] = self.profileDraftName ?: @""; }
+  if ([self.selectedPaneId isEqual:@"profiles"] && !self.creatingProfile && self.showingProfileDetail && self.selectedProfileId.length) route[@"profileId"] = self.selectedProfileId;
+  if ([self.selectedPaneId isEqual:@"chat"] && self.showingChatDetail && self.selectedChatAgentId.length) {
+    route[@"agentId"] = self.selectedChatAgentId;
+    NSScrollView* detail = [self settingsDetailScrollView];
+    if (detail) route[@"detailScroll"] = NSStringFromPoint(detail.contentView.bounds.origin);
+  }
+  if ([self.selectedPaneId isEqual:@"spaces"]) {
+    if (self.creatingSpace) {
+      route[@"spaceDraft"] = @YES; route[@"spaceDraftName"] = self.spaceDraftName ?: @"";
+      if (self.spaceDraftLook) route[@"spaceDraftLook"] = self.spaceDraftLook;
+      if (self.spaceDraftIcon) route[@"spaceDraftIcon"] = self.spaceDraftIcon;
+      route[@"spaceDraftProfileId"] = self.spaceDraftProfileId ?: @""; route[@"spaceDraftColorId"] = self.spaceDraftColorId ?: @"blue";
+    } else if (self.selectedSpaceId.length) route[@"spaceId"] = self.selectedSpaceId;
+  }
+  if ([self.selectedPaneId isEqual:@"sync"] && self.syncDetail.length) route[@"syncDetail"] = self.syncDetail;
+  return route;
+}
+- (void)saveSettingsRoute {
+  if (!self.navigationHistory.count) {
+    self.navigationHistory = [NSMutableArray arrayWithObject:[self currentSettingsRoute]]; self.navigationIndex = 0;
+  } else self.navigationHistory[self.navigationIndex] = [self currentSettingsRoute];
+}
+- (void)applySettingsRoute:(NSDictionary*)route {
+  self.selectedPaneId = NativeString(route[@"paneId"], @"general");
+  self.syncDetail = NativeString(route[@"syncDetail"], @"");
+  self.selectedSpaceId = NativeString(route[@"spaceId"],@"");
+  self.creatingSpace = [route[@"spaceDraft"] boolValue];
+  if (self.creatingSpace) {
+    self.spaceDraftName = NativeString(route[@"spaceDraftName"],@"");
+    self.spaceDraftLook = NativeDictionary(route[@"spaceDraftLook"]);
+    self.spaceDraftIcon = NativeString(route[@"spaceDraftIcon"],@"");
+    self.spaceDraftProfileId = NativeString(route[@"spaceDraftProfileId"],@"");
+    self.spaceDraftColorId = NativeString(route[@"spaceDraftColorId"],@"blue");
+  }
+  self.creatingProfile = [route[@"profileDraft"] boolValue];
+  if (self.creatingProfile) self.profileDraftName = NativeString(route[@"draftName"],@"");
+  self.showingProfileDetail = self.creatingProfile || [route[@"profileId"] length] > 0;
+  self.showingChatDetail = [route[@"agentId"] length] > 0;
+  if (self.showingProfileDetail) { self.selectedProfileId = route[@"profileId"]; self.profileSelectionCleared = NO; }
+  if (self.showingChatDetail) self.selectedChatAgentId = route[@"agentId"];
+  self.settingsSidebar.selectedPaneId = self.selectedPaneId; [self.settingsSidebar synchronizeSelection];
+  [self.scrollView.contentView scrollToPoint:NSMakePoint(0,-[self settingsContentTopInset])];
+  [self rebuildPaneContent];
+  [self.scrollView.contentView scrollToPoint:NSPointFromString(NativeString(route[@"scroll"],NSStringFromPoint(NSMakePoint(0,-[self settingsContentTopInset]))))];
+  [self.scrollView reflectScrolledClipView:self.scrollView.contentView];
+  NSScrollView* detail = [self settingsDetailScrollView];
+  if (detail) { [detail.contentView scrollToPoint:NSPointFromString(NativeString(route[@"detailScroll"],@"{0, 0}"))]; [detail reflectScrolledClipView:detail.contentView]; }
+  // Deleted destinations normalize to the list, never a different item's detail.
+  self.navigationHistory[self.navigationIndex] = [self currentSettingsRoute];
+}
+- (void)visitSettingsRoute:(NSDictionary*)route {
+  [self saveSettingsRoute];
+  NSDictionary* current = self.navigationHistory[self.navigationIndex];
+  BOOL same = YES;
+  for (NSString* key in @[@"paneId",@"profileId",@"agentId",@"profileDraft",@"spaceId",@"spaceDraft",@"syncDetail"]) {
+    if (![(current[key] ?: @"") isEqual:(route[key] ?: @"")]) same = NO;
+  }
+  if (same) return;
+  while (self.navigationHistory.count > self.navigationIndex+1) [self.navigationHistory removeLastObject];
+  [self.navigationHistory addObject:route]; self.navigationIndex = self.navigationHistory.count-1;
+  [self applySettingsRoute:route];
+}
+- (BOOL)handleSettingsNavigationKeyEvent:(NSEvent*)event {
+  if (event.type != NSEventTypeKeyDown) return NO;
+  NSEventModifierFlags modifiers = event.modifierFlags &
+    (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift);
+  if (modifiers != NSEventModifierFlagCommand) return NO;
+  NSString* key = event.charactersIgnoringModifiers;
+  BOOL back = [key isEqualToString:@"["];
+  if (!back && ![key isEqualToString:@"]"]) return NO;
+  NSWindow* source = event.window;
+  NSWindow* root = source;
+  while (root && root != self.window) root = root.parentWindow ?: root.sheetParent;
+  if (root != self.window) return NO;
 
-  if (!emitAction) return;
-  InvokeActionCallback(JsonString(@{
-    @"type" : @"select-section",
-    @"section" : self.selectedPaneId,
-  }));
+  // Recording owns every chord, even those also used by settings navigation.
+  if ([source.firstResponder isKindOfClass:ShortcutRecorderControl.class] &&
+      [(ShortcutRecorderControl*)source.firstResponder recordingShortcut]) {
+    [(ShortcutRecorderControl*)source.firstResponder performKeyEquivalent:event];
+    return YES;
+  }
+  // Consume at history boundaries and behind modal UI as well: these keys
+  // must never fall through to an unrelated browser window.
+  for (NSWindow* window = source; window != self.window; window = window.parentWindow ?: window.sheetParent) {
+    if (![window isKindOfClass:RadiusSettingsMenuPanel.class] &&
+        ![window isKindOfClass:RadiusSettingsPopoverWindow.class]) return YES;
+  }
+  if (self.window.attachedSheet || NSApp.modalWindow) return YES;
+  for (NSWindow* child in self.window.childWindows) {
+    if (![child isKindOfClass:RadiusSettingsMenuPanel.class] &&
+        ![child isKindOfClass:RadiusSettingsPopoverWindow.class]) return YES;
+  }
+  if (back) [self settingsGoBack:nil]; else [self settingsGoForward:nil];
+  return YES;
+}
+- (BOOL)prepareForSettingsHistoryNavigation {
+  if (![self.window makeFirstResponder:nil]) return NO;
+  for (NSWindow* child in self.window.childWindows.copy) {
+    if ([child isKindOfClass:RadiusSettingsMenuPanel.class])
+      [((RadiusSettingsMenuPanel*)child).owner dismissChoices];
+    else if ([child isKindOfClass:RadiusSettingsPopoverWindow.class])
+      [((RadiusSettingsPopoverWindow*)child).owner performClose:nil];
+  }
+  return YES;
+}
+- (void)settingsGoBack:(id)sender {
+  if (self.navigationIndex == 0) return;
+  if (![self prepareForSettingsHistoryNavigation]) return;
+  [self saveSettingsRoute]; self.navigationIndex--;
+  [self applySettingsRoute:self.navigationHistory[self.navigationIndex]];
+  InvokeActionCallback(JsonString(@{@"type":@"select-section",@"section":self.selectedPaneId}));
+}
+- (void)settingsGoForward:(id)sender {
+  if (self.navigationIndex+1 >= self.navigationHistory.count) return;
+  if (![self prepareForSettingsHistoryNavigation]) return;
+  [self saveSettingsRoute]; self.navigationIndex++;
+  [self applySettingsRoute:self.navigationHistory[self.navigationIndex]];
+  InvokeActionCallback(JsonString(@{@"type":@"select-section",@"section":self.selectedPaneId}));
+}
+- (void)selectPane:(NSString*)paneId emitAction:(BOOL)emitAction {
+  NSString* newPaneId = paneId ?: @"general";
+  if (emitAction) {
+    [self visitSettingsRoute:@{@"paneId":newPaneId}];
+    InvokeActionCallback(JsonString(@{@"type":@"select-section",@"section":self.selectedPaneId}));
+  } else if (![newPaneId isEqual:self.selectedPaneId]) {
+    [self saveSettingsRoute]; self.selectedPaneId = newPaneId;
+    self.syncDetail = @"";
+    self.selectedSpaceId = @""; self.creatingSpace = NO;
+    self.showingProfileDetail = NO; self.creatingProfile = NO; self.showingChatDetail = NO;
+    self.settingsSidebar.selectedPaneId = newPaneId; [self.settingsSidebar synchronizeSelection];
+    [self.scrollView.contentView scrollToPoint:NSMakePoint(0,-[self settingsContentTopInset])]; [self rebuildPaneContent];
+    self.navigationHistory[self.navigationIndex] = [self currentSettingsRoute];
+  }
 }
 
 #pragma mark - Pane Content
 
 - (void)rebuildPaneContent {
+  NSMutableDictionary* segmentMotion = [NSMutableDictionary dictionary];
+  RadiusSettingsCaptureSegmentMotion(self.paneContainer,segmentMotion);
+  for (NSView* view in self.pageChrome.subviews.copy) [view removeFromSuperview];
   self.chatProviderListContainer = nil;
   self.chatProviderTableView = nil;
   self.chatProviderTableAgents = nil;
@@ -94,10 +209,20 @@
 
   NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"account");
   if (!pane) return;
+  self.window.title = NativeString(pane[@"label"], @"Settings");
 
   NSString* kind = NativeString(pane[@"kind"], @"electron-fallback");
   NSString* paneId = NativeString(pane[@"id"], self.selectedPaneId ?: @"account");
-  BOOL isChatPane = [kind isEqualToString:@"chat"];
+  CGFloat inset = [self settingsContentTopInset];
+  CGFloat previousInset = self.scrollView.contentInsets.top;
+  NSPoint scrollOrigin = self.scrollView.contentView.bounds.origin;
+  self.scrollView.contentInsets = NSEdgeInsetsMake(inset,0,0,0);
+  self.scrollView.scrollerInsets = NSEdgeInsetsMake(inset,0,0,0);
+  NSRect chromeFrame = self.pageChrome.frame;
+  chromeFrame.origin.y += chromeFrame.size.height-inset; chromeFrame.size.height = inset;
+  self.pageChrome.frame = chromeFrame;
+  if (previousInset != inset) [self.scrollView.contentView scrollToPoint:NSMakePoint(scrollOrigin.x,scrollOrigin.y+previousInset-inset)];
+  BOOL isChatPane = [kind isEqualToString:@"chat"] && self.showingChatDetail;
   self.scrollView.hasVerticalScroller = !isChatPane;
   self.scrollView.verticalScrollElasticity = isChatPane ? NSScrollElasticityNone : NSScrollElasticityAutomatic;
 
@@ -107,6 +232,10 @@
     [self renderTabsPane:pane];
   } else if ([kind isEqualToString:@"shortcuts"]) {
     [self renderShortcutsPane:pane];
+  } else if ([kind isEqualToString:@"sync"]) {
+    [self renderSyncPane:pane];
+  } else if ([kind isEqualToString:@"spaces"]) {
+    [self renderSpacesPane:pane];
   } else if ([kind isEqualToString:@"profiles"]) {
     [self renderProfilesPane:pane];
   } else if ([kind isEqualToString:@"chat"]) {
@@ -122,13 +251,30 @@
   }
 
   [self.paneContainer setFrameSize:NSMakeSize(
-                                     self.scrollView.contentSize.width,
-                                     MAX(self.scrollView.contentSize.height, self.paneContainer.frame.size.height))];
+                                     self.settingsViewportSize.width,
+                                     MAX(self.settingsViewportSize.height, self.paneContainer.frame.size.height))];
 
-  self.scrollView.hasVerticalScroller = !isChatPane && self.paneContainer.frame.size.height > self.scrollView.contentSize.height + 1.0;
+  self.scrollView.hasVerticalScroller = !isChatPane && self.paneContainer.frame.size.height > self.settingsViewportSize.height + 1.0;
+
+  RadiusSettingsRestoreSegmentMotion(self.paneContainer,segmentMotion);
 
   // The profile pane rebuild may have replaced the dot view that the colour
   // popover is anchored to; re-anchor it to the new dot so picking colours in
   // succession doesn't auto-dismiss the popover.
   [self rebindOpenProfileColorPopoverIfNeeded];
+  [self rebindSpaceLook];
+  if (self.spaceIconPopover.isShown && !self.spaceIconPopover.anchor.window) [self.spaceIconPopover performClose:nil];
+  if (!self.navigationHistory.count) [self saveSettingsRoute];
+  RadiusSettingsNavigationControl* navigation = [[RadiusSettingsNavigationControl alloc] initWithFrame:NSMakeRect(8,7,76,38)];
+  navigation.back.target=self; navigation.back.action=@selector(settingsGoBack:);
+  navigation.forward.target=self; navigation.forward.action=@selector(settingsGoForward:);
+  navigation.back.toolTip = @"Back (⌘[)";
+  navigation.forward.toolTip = @"Forward (⌘])";
+  navigation.back.enabled=self.navigationIndex>0;
+  navigation.forward.enabled=self.navigationIndex+1<self.navigationHistory.count;
+  [self.pageChrome addSubview:navigation];
+  NSTextField* title = [NSTextField labelWithString:self.window.title];
+  title.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold]; title.textColor = NSColor.secondaryLabelColor;
+  title.frame = NSMakeRect(90,17,self.pageChrome.bounds.size.width-150,20);
+  [self.pageChrome addSubview:title]; self.pageChromeTitle = title; [self settingsScrollDidChange:nil];
 }

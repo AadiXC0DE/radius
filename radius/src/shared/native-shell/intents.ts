@@ -41,6 +41,19 @@ export function parseNativeBrowserShellIntent(raw: string): NativeBrowserShellIn
       sourceNativeLayoutRevision,
       shellId,
     } as const
+    if (value.action === 'open-space-context-menu') {
+      const spaceId = typeof value.spaceId === 'string' ? value.spaceId : ''
+      const anchorRect = parseAnchorRect(value.anchorRect)
+      return spaceId && spaceId.length <= 256 && anchorRect
+        ? { ...envelope, action: 'open-space-context-menu', spaceId, anchorRect } : null
+    }
+    if (value.action === 'reorder-spaces') {
+      const ids = value.spaceIds
+      return Array.isArray(ids) && ids.length > 1 && ids.length <= 100
+        && ids.every(id => typeof id === 'string' && id.length > 0 && id.length <= 256)
+        && new Set(ids).size === ids.length
+        ? { ...envelope, action: 'reorder-spaces', spaceIds: ids } : null
+    }
     if (value.action === 'select-space') {
       const spaceId = typeof value.spaceId === 'string' ? value.spaceId : ''
       return spaceId && spaceId.length <= 256

@@ -28,6 +28,7 @@ export interface RendererProfilesHost {
   getCurrentProfileSync: () => CurrentProfileContext | null
   listProfiles: () => Promise<BrowserShellProfileRecord[]>
   onProfilesUpdated: (listener: () => void) => () => void
+  onSpaceThemeUpdated?: (listener: (colorHex: string) => void) => () => void
   openProfileWindow: (profileId: string) => Promise<OpenProfileWindowResult>
   switchProfile: (profileId: string) => Promise<OpenProfileWindowResult>
   reportRefreshFallback: (detail: {
@@ -44,6 +45,7 @@ export function createWindowRendererProfilesHost(): RendererProfilesHost {
     getCurrentProfileSync,
     listProfiles,
     onProfilesUpdated,
+    onSpaceThemeUpdated: listener => window.browserShell?.profiles?.onSpaceThemeUpdated?.(listener) ?? (() => {}),
     openProfileWindow,
     switchProfile,
     reportRefreshFallback: (detail) => {
@@ -102,6 +104,8 @@ export class RendererProfilesStore {
   private snapshot: RendererProfilesSnapshot
   private readonly listeners = new Set<() => void>()
   private unsubscribeHost: (() => void) | null = null
+  private unsubscribeTheme: (() => void) | null = null
+  private latestThemeColor: string | undefined
   private refreshGeneration = 0
 
   constructor(private readonly host: RendererProfilesHost) {
@@ -127,6 +131,14 @@ export class RendererProfilesStore {
     if (shouldActivate) {
       void this.refreshProfiles()
       try {
+        this.unsubscribeTheme = this.host.onSpaceThemeUpdated?.(colorHex => {
+          if (!/^#[0-9a-f]{6}$/i.test(colorHex)) return
+          this.latestThemeColor = colorHex
+          const profile = this.snapshot.currentProfile
+          if (!profile || profile.spaceColorHex === colorHex) return
+          this.snapshot = { ...this.snapshot, currentProfile: { ...profile, spaceColorHex: colorHex } }
+          for (const listener of this.listeners) listener()
+        }) ?? null
         this.unsubscribeHost = this.host.onProfilesUpdated(() => {
           void this.refreshProfiles()
         })
@@ -140,12 +152,15 @@ export class RendererProfilesStore {
       this.listeners.delete(listener)
       if (this.listeners.size !== 0) return
       this.unsubscribeHost?.()
+      this.unsubscribeTheme?.()
+      this.unsubscribeTheme = null
       this.unsubscribeHost = null
     }
   }
 
   readonly refreshProfiles = async (): Promise<void> => {
     const generation = ++this.refreshGeneration
+    const themeAtStart = this.latestThemeColor
     const [currentResult, profilesResult] = await Promise.allSettled([
       withProfileTimeout(
         'getCurrentProfile',
@@ -162,7 +177,9 @@ export class RendererProfilesStore {
       ? profilesResult.value
       : this.snapshot.profiles
     const resolvedCurrentProfile = currentResult.status === 'fulfilled'
-      ? currentResult.value.profile
+      ? currentResult.value.profile && this.latestThemeColor !== themeAtStart
+        ? { ...currentResult.value.profile, spaceColorHex: this.latestThemeColor }
+        : currentResult.value.profile
       : null
     const nextCurrentProfile = resolvedCurrentProfile
       ?? this.snapshot.currentProfile

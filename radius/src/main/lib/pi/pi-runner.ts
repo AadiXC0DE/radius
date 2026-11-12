@@ -351,6 +351,8 @@ export async function steerPiRun(requestId: string, message: string, images?: Ra
   await radiusAgentHostManager.steerPiTurn(requestId, message, images)
 }
 
+export function hasActivePiRuns(): boolean { return activeRuns.size > 0 }
+
 export function resetIdlePiSessions(): void {
   radiusAgentHostManager.resetIdlePiSessions()
 }

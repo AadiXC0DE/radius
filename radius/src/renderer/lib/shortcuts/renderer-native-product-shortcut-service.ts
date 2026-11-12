@@ -15,6 +15,7 @@ import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { isNewtabUrl } from '@shared/internal-pages/urls'
 import { openTerminalSplitDown } from '@renderer/features/terminal/open-terminal-split-down'
 import { openPageChatSplit } from '@renderer/features/chat/open-page-chat-split'
+import { rendererSiteToolbarService } from '@renderer/features/navigation/services/renderer-site-toolbar-service'
 import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
 import {
   rendererBrowserShortcutRegistry,
@@ -63,6 +64,8 @@ export class RendererNativeProductShortcutService {
     >,
     private readonly host: RendererNativeProductShortcutHost,
     private readonly openPageChat: typeof openPageChatSplit = openPageChatSplit,
+    private readonly openSiteSettings: (tabId: number) => Promise<unknown> =
+      (tabId) => rendererSiteToolbarService.openMenuFromShortcut(tabId),
   ) {}
 
   update(source: Pick<NativeBrowserShellTabsSource, 'getSnapshot'>): void {
@@ -115,7 +118,10 @@ export class RendererNativeProductShortcutService {
         return
       case 'chat.focus-composer':
         if (!activeTab) return
-        if (!isNewtabUrl(activeTab.url) && parseChatPageUrl(activeTab.url) === null) return
+        if (!isNewtabUrl(activeTab.url) && parseChatPageUrl(activeTab.url) === null) {
+          this.runAsync(id, this.openSiteSettings(activeTab.tabId))
+          return
+        }
         this.runtime.focusActiveTabSurfaceFromShortcut('chat-composer')
     }
   }

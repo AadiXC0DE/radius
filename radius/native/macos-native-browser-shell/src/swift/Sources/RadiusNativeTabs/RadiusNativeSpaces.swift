@@ -1,26 +1,30 @@
 import AppKit
 import QuartzCore
+import CoreImage
 
 public struct RadiusNativeSpace: Codable, Equatable, Sendable {
   public let id: String
   public let name: String
+  public let icon: String?
+  public let shortcut: String?
   public let color: String
   public let active: Bool
 
-  public init(id: String, name: String, color: String, active: Bool) {
-    self.id = id; self.name = name; self.color = color; self.active = active
+  public init(id: String, name: String, color: String, active: Bool, icon: String? = nil, shortcut: String? = nil) {
+    self.id = id; self.name = name; self.color = color; self.active = active; self.icon = icon; self.shortcut = shortcut
   }
 
   static func normalized(_ values: [Self]) -> [Self] {
     var seen = Set<String>()
     return values.prefix(100).filter { !$0.id.isEmpty && $0.id.count <= 256 && seen.insert($0.id).inserted }
-      .map { .init(id: $0.id, name: String($0.name.prefix(160)), color: String($0.color.prefix(32)), active: $0.active) }
+      .map { .init(id: $0.id, name: String($0.name.prefix(160)), color: String($0.color.prefix(32)), active: $0.active, icon: $0.icon.map { String($0.prefix(64)) }, shortcut: $0.shortcut.map { String($0.prefix(64)) }) }
   }
 }
 
 enum RadiusNativeSpacesLayout {
-  static let targetWidth: CGFloat = 24
+  static let targetWidth: CGFloat = 28
   static let minimumTargetWidth: CGFloat = 12
+  static let minimumIconTargetWidth: CGFloat = 20
   static let height: CGFloat = 32
   static let dotDiameter: CGFloat = 6
   static let minimumDotDiameter: CGFloat = 4
@@ -30,6 +34,11 @@ enum RadiusNativeSpacesLayout {
   // right. Both keep the same 32pt target and footer baseline.
   static let edgeInset: CGFloat = 8
   static let utilityWidth: CGFloat = height
+  static func utilityControlFrame(in slot: CGRect) -> CGRect {
+    let diameter = max(0, min(24, min(slot.width, slot.height)))
+    return CGRect(x: slot.midX - diameter / 2, y: slot.midY - diameter / 2,
+      width: diameter, height: diameter)
+  }
   static let bottomInset: CGFloat = edgeInset
   static let utilityGap: CGFloat = 4
 
@@ -93,20 +102,21 @@ final class RadiusNativeAddSpaceButton: RadiusNativeSidebarActionButton {
     super.init(frame: frame)
     title = ""
     image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+      .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
     imagePosition = .imageOnly
     imageScaling = .scaleProportionallyDown
     setButtonType(.momentaryPushIn)
+    layer?.cornerRadius = 12
     setAccessibilityIdentifier("radius.native-shell.add-space")
     setAccessibilityLabel("Create a Space")
     setAccessibilityHelp("Open a temporary Space. Nothing is saved until you choose Create Space.")
-    toolTip = "Create a Space"
+    RadiusNativeTooltip.install(on: self, title: "Create a Space", above: true)
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   func update(dark: Bool, creatingSpace: Bool, accent: NSColor, enabled: Bool) {
     isEnabled = enabled
-    super.update(dark: dark, surface: creatingSpace ? .placeholder : .plain)
+    super.update(dark: dark, surface: .toolbar)
     contentTintColor = !enabled ? .disabledControlTextColor
       : creatingSpace ? accent : (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.55)
     setAccessibilityValue(creatingSpace ? "Creating a Space" : nil)
@@ -115,6 +125,38 @@ final class RadiusNativeAddSpaceButton: RadiusNativeSidebarActionButton {
 
 @MainActor
 final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget {
+  private static let monochromeEmoji = NSCache<NSString, NSImage>()
+  private static let emojiImageContext = CIContext(options: [.useSoftwareRenderer: false])
+
+  private static func grayscaleEmoji(_ icon: String) -> NSImage? {
+    if let cached = monochromeEmoji.object(forKey: icon as NSString) { return cached }
+    guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 48, pixelsHigh: 48,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+      let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+    NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = context
+    context.cgContext.scaleBy(x: 2, y: 2)
+    let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15)]
+    let size = (icon as NSString).size(withAttributes: attrs)
+    (icon as NSString).draw(at: CGPoint(x: (24-size.width)/2, y: (24-size.height)/2), withAttributes: attrs)
+    NSGraphicsContext.restoreGraphicsState()
+    guard let cg = bitmap.cgImage else { return nil }
+    let gray = CIImage(cgImage: cg).applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+    guard let output = emojiImageContext.createCGImage(gray, from: gray.extent) else { return nil }
+    let image = NSImage(cgImage: output, size: NSSize(width: 24, height: 24))
+    monochromeEmoji.countLimit = 128; monochromeEmoji.setObject(image, forKey: icon as NSString)
+    return image
+  }
+
+  var onIconReveal: ((RadiusNativeSpaceButton, Bool) -> Void)?
+  var compactIcon = false { didSet { if oldValue != compactIcon { refreshDot(); needsDisplay = true } } }
+  var revealsCompactIcon: Bool { compactIcon && (hovered || keyboardFocused) && space?.icon?.isEmpty == false }
+  var hasIcon: Bool { space?.icon?.isEmpty == false }
+  var onDragStart: ((NSPoint) -> Bool)?
+  var onDragMove: ((NSPoint) -> Void)?
+  var onDragEnd: ((Bool) -> Void)?
+  private var pressOrigin: NSPoint?
+  private var reordering = false
   var onStep: ((Int) -> Void)?
   var onManage: (() -> Void)?
   let dot = CALayer()
@@ -146,14 +188,57 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
   override var acceptsFirstResponder: Bool { isEnabled }
   override var isEnabled: Bool { didSet { refreshDot() } }
   override var mouseDownCanMoveWindow: Bool { false }
-  // No NSButton cell chrome: only the dot is ever painted.
-  override func draw(_ dirtyRect: NSRect) {}
+  // Keep the original dot style for Spaces without a chosen icon.
+  override func draw(_ dirtyRect: NSRect) {
+    guard !compactIcon else { return }
+    drawIcon(in: bounds)
+  }
+
+  func drawIcon(in bounds: NSRect) {
+    guard let icon = space?.icon, !icon.isEmpty else { return }
+    let weight = presentedSelectionWeight
+    let showPending = showsPendingFeedback
+    if weight > 0 || hovered || pressed || keyboardFocused || showPending {
+      let side = min(24, bounds.width-2)
+      let plate = CGRect(x: bounds.midX-side/2, y: bounds.midY-12, width: side, height: 24)
+      NSColor.radiusHex(space?.color ?? "", fallback: .controlAccentColor)
+        .withAlphaComponent(showPending ? 0.08 : 0.08 + weight*0.12 + (pressed ? 0.06 : 0)).setFill()
+      NSBezierPath(roundedRect: plate, xRadius: 6, yRadius: 6).fill()
+      // Pending switches use the plate fill; only keyboard focus needs an outline.
+      if keyboardFocused {
+        NSColor.controlAccentColor.withAlphaComponent(0.65).setStroke()
+        let outline = NSBezierPath(roundedRect: plate.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        outline.lineWidth = 1; outline.stroke()
+      }
+    }
+    let rect = CGRect(x: bounds.midX-9, y: bounds.midY-9, width: 18, height: 18)
+    if icon.hasPrefix("symbol:") {
+      // Pale custom themes still need a readable glyph; the plate carries the
+      // unmodified theme color while the symbol blends toward the current ink.
+      let accent = NSColor.radiusHex(space?.color ?? "", fallback: .secondaryLabelColor)
+      let ink = space?.active == true
+        ? accent.blended(withFraction: 0.55, of: dark ? .white : .black) ?? accent
+        : (dark ? NSColor.white : NSColor.black)
+      let image = NSImage(systemSymbolName: String(icon.dropFirst(7)), accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(paletteColors: [ink]))
+      image?.isTemplate = false
+      image?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: space?.active == true ? 1 : 0.45)
+    } else if space?.active != true, let image = Self.grayscaleEmoji(icon) {
+      image.draw(in: CGRect(x: bounds.midX-12, y: bounds.midY-12, width: 24, height: 24),
+        from: .zero, operation: .sourceOver, fraction: 0.55, respectFlipped: true, hints: nil)
+    } else {
+      let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 15)]
+      let size = (icon as NSString).size(withAttributes: attrs)
+      (icon as NSString).draw(at: CGPoint(x: bounds.midX-size.width/2, y: bounds.midY-size.height/2), withAttributes: attrs)
+    }
+  }
 
   func configure(_ space: RadiusNativeSpace, dark: Bool, pending: Bool = false) {
     let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     guard self.space != space || self.dark != dark || self.pending != pending || highContrast != contrast else { return }
-    self.space = space; self.dark = dark; self.pending = pending; highContrast = contrast
-    toolTip = pending ? "Opening \(space.name)…" : space.active ? "\(space.name) — current Space" : "Switch to \(space.name)"
+    self.space = space; needsDisplay = true; self.dark = dark; self.pending = pending; highContrast = contrast
+    let label = pending ? "Opening \(space.name)…" : space.active ? space.name : "Switch to \(space.name)"
+    RadiusNativeTooltip.install(on: self, title: label, shortcut: space.shortcut, above: true)
     setAccessibilityLabel(space.name)
     setAccessibilityHelp(pending ? "Opening this Space. Your current Space stays available until it is ready."
       : "Use Left and Right to switch Spaces. Use the plus button to create a Space.")
@@ -172,6 +257,12 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     layoutDot()
   }
 
+  // A swipe owns the selection appearance through settlement. A late command
+  // acknowledgement must not put an already-selected tile back into loading.
+  private var showsPendingFeedback: Bool {
+    pending && selectionWeight == nil && space?.active != true
+  }
+
   private var presentedSelectionWeight: CGFloat { selectionWeight ?? (space?.active == true ? 1 : 0) }
 
   func setRestingDotDiameter(_ diameter: CGFloat) {
@@ -182,8 +273,11 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
 
   private func refreshDot(animated: Bool = true) {
     guard let space else { return }
+    dot.isHidden = hasIcon && !compactIcon
+    if hasIcon { needsDisplay = true }
+    onIconReveal?(self, revealsCompactIcon)
     let previous = dot.presentation()?.backgroundColor ?? dot.backgroundColor
-    let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    let highContrast = self.highContrast
     let active = isEnabled && (hovered || pressed || keyboardFocused)
     let neutral = NSColor(calibratedWhite: dark ? (highContrast ? 0.88 : 0.68) : (highContrast ? 0.25 : 0.48), alpha: 1)
     let accent = NSColor.radiusHex(space.color, fallback: .controlAccentColor)
@@ -194,14 +288,13 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     let next = color.withAlphaComponent(isEnabled ? 1 : 0.4).cgColor
     let changed = dot.backgroundColor != next
     // Pending feedback must not replace the finger-driven fill at release.
-    let showPending = pending && selectionWeight == nil
+    let showPending = showsPendingFeedback
     CATransaction.begin(); CATransaction.setDisableActions(true)
     dot.backgroundColor = showPending ? NSColor.clear.cgColor : next
     dot.borderWidth = showPending ? 1.5 : 0
     dot.borderColor = accent.cgColor
     CATransaction.commit()
-    let reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    if !animated || reducedMotion || showPending || selectionWeight != nil { dot.removeAnimation(forKey: "fill") }
+    if !animated || showPending || selectionWeight != nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { dot.removeAnimation(forKey: "fill") }
     else if changed {
       dot.removeAnimation(forKey: "fill")
       guard let previous, window != nil else { return }
@@ -261,6 +354,35 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     if accepted { keyboardFocused = false; refreshDot() }
     return accepted
   }
+  override func mouseDown(with event: NSEvent) {
+    guard isEnabled else { return }
+    if event.modifierFlags.contains(.control) { _ = accessibilityPerformShowMenu(); return }
+    pressOrigin = event.locationInWindow
+    reordering = false
+    highlight(true)
+  }
+  override func mouseDragged(with event: NSEvent) {
+    guard let origin = pressOrigin else { return }
+    if !reordering && hypot(event.locationInWindow.x-origin.x, event.locationInWindow.y-origin.y) >= 4 {
+      reordering = onDragStart?(origin) == true
+    }
+    if reordering { onDragMove?(event.locationInWindow) }
+  }
+  override func mouseUp(with event: NSEvent) {
+    guard pressOrigin != nil else { return }
+    pressOrigin = nil
+    highlight(false)
+    if reordering {
+      reordering = false
+      onDragMove?(event.locationInWindow)
+      onDragEnd?(false)
+    } else if bounds.contains(convert(event.locationInWindow, from: nil)) {
+      _ = sendAction(action, to: target)
+    }
+  }
+  func cancelReorderTracking() {
+    pressOrigin = nil; reordering = false; highlight(false)
+  }
   override func rightMouseDown(with event: NSEvent) { _ = accessibilityPerformShowMenu() }
   override func isAccessibilitySelected() -> Bool { space?.active == true }
   override func accessibilityPerformShowMenu() -> Bool {
@@ -268,6 +390,10 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     onManage(); return true
   }
   override func keyDown(with event: NSEvent) {
+    if reordering {
+      if event.keyCode == 53 { cancelReorderTracking(); onDragEnd?(true) }
+      return
+    }
     if event.keyCode == 123 { onStep?(-1) }
     else if event.keyCode == 124 { onStep?(1) }
     else if event.keyCode == 125 { _ = accessibilityPerformShowMenu() }
@@ -279,15 +405,47 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
 @MainActor
 final class RadiusNativeSpacesView: NSView {
   private final class Strip: NSView { override var isFlipped: Bool { true } }
+  // This single overlay paints over the compact strip without changing hit
+  // targets. Pointer events still reach the dot underneath, including neighbors.
+  private final class IconReveal: NSView {
+    weak var source: RadiusNativeSpaceButton?
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+      NSColor.windowBackgroundColor.setFill()
+      NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 4), xRadius: 7, yRadius: 7).fill()
+      source?.drawIcon(in: bounds)
+    }
+  }
   private final class Scroller: NSScrollView {
+    var onScroll: (() -> Void)?
     override func scrollWheel(with event: NSEvent) {
       guard let documentView, documentView.bounds.width > contentSize.width else { super.scrollWheel(with: event); return }
       let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
       let maximum = max(0, documentView.bounds.width - contentSize.width)
       contentView.scroll(to: CGPoint(x: min(maximum, max(0, contentView.bounds.minX - delta)), y: 0))
       reflectScrolledClipView(contentView)
+      onScroll?()
     }
   }
+  var onReorder: (([String]) -> Void)?
+  private struct ReorderDrag {
+    let id: String
+    let original: [String]
+    var order: [String]
+    let width: CGFloat
+    let startX: CGFloat
+    let availableWidth: CGFloat
+    let grabOffset: CGFloat
+    var pointer: NSPoint
+  }
+  private var reorderDrag: ReorderDrag?
+  private var pendingOrder: [String]?
+  private var pendingOriginalOrder: [String]?
+  private weak var reorderPreviousResponder: NSResponder?
+  private var reorderScrollTimer: Timer?
+  private var lastScrollTime: TimeInterval = 0
+  var onContextMenu: ((String, NSView) -> Void)?
   var onSelect: ((String) -> Void)?
   var onManage: (() -> Void)?
   private var spaces: [RadiusNativeSpace] = []
@@ -299,6 +457,7 @@ final class RadiusNativeSpacesView: NSView {
   var pendingSpaceID: String? { didSet { if oldValue != pendingSpaceID { needsLayout = true } } }
   private let scroll = Scroller()
   private let strip = Strip()
+  private let iconReveal = IconReveal()
   override var isFlipped: Bool { true }
   override var mouseDownCanMoveWindow: Bool { false }
   var menuAnchorView: NSView {
@@ -316,6 +475,17 @@ final class RadiusNativeSpacesView: NSView {
     scroll.verticalScrollElasticity = .none
     scroll.documentView = strip
     addSubview(scroll)
+    iconReveal.isHidden = true
+    iconReveal.setAccessibilityElement(false)
+    addSubview(iconReveal)
+    scroll.onScroll = { [weak self] in
+      guard let self else { return }
+      self.iconReveal.isHidden = true
+      self.iconReveal.source = nil
+      for button in self.buttons.values {
+        button.reconcileSidebarPointerHover(at: self.window?.mouseLocationOutsideOfEventStream)
+      }
+    }
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -333,6 +503,11 @@ final class RadiusNativeSpacesView: NSView {
     guard !configured || self.spaces != normalized || self.dark != dark || lastContrast != contrast else { return }
     lastContrast = contrast
     configured = true
+    let ids = normalized.map(\.id)
+    if let drag = reorderDrag, ids != drag.original { finishReorder(cancelled: true) }
+    if let pendingOrder, ids == pendingOrder || ids != pendingOriginalOrder {
+      self.pendingOrder = nil; pendingOriginalOrder = nil
+    }
     self.spaces = normalized; self.dark = dark
     isHidden = self.spaces.isEmpty
     setAccessibilityElement(true)
@@ -343,7 +518,16 @@ final class RadiusNativeSpacesView: NSView {
   }
   override func layout() {
     super.layout()
-    let visible = spaces
+    if let drag = reorderDrag {
+      if bounds.width != drag.availableWidth { finishReorder(cancelled: true) }
+      else {
+        for space in spaces { buttons[space.id]?.configure(space, dark: dark, pending: pendingSpaceID == space.id) }
+        updateReorder(at: drag.pointer, animated: false)
+        return
+      }
+    }
+    let byID = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
+    let visible = pendingOrder?.compactMap { byID[$0] } ?? spaces
     let ids = Set(visible.map(\.id))
     for (id, button) in buttons where !ids.contains(id) { button.removeFromSuperview(); buttons.removeValue(forKey: id) }
     let density = RadiusNativeSpacesLayout.density(count: visible.count, availableWidth: bounds.width)
@@ -364,19 +548,153 @@ final class RadiusNativeSpacesView: NSView {
       let maxX = startX + CGFloat(offset + 1) * density.targetWidth
       let frame = CGRect(x: minX, y: 0, width: maxX - minX, height: bounds.height)
       if button.frame != frame { button.frame = frame }
+      button.onIconReveal = { [weak self] button, reveal in self?.revealIcon(for: button, reveal: reveal) }
+      button.compactIcon = density.targetWidth < RadiusNativeSpacesLayout.minimumIconTargetWidth
       button.setRestingDotDiameter(density.dotDiameter)
       button.setSelectionWeight(selectionPresentation.map { $0[space.id] ?? 0 })
       button.configure(space, dark: dark, pending: pendingSpaceID == space.id)
       button.target = self; button.action = #selector(selectSpace(_:))
-      button.onManage = { [weak self] in self?.onManage?() }
+      button.onDragStart = { [weak self] point in self?.beginReorder(spaceId: space.id, at: point) ?? false }
+      button.onDragMove = { [weak self] point in self?.updateReorder(at: point) }
+      button.onDragEnd = { [weak self] cancelled in self?.finishReorder(cancelled: cancelled) }
+      button.onManage = { [weak self, weak button] in
+        guard let button else { return }
+        self?.onContextMenu?(space.id, button)
+      }
       button.onStep = { [weak self] delta in
         guard let self, !self.spaces.isEmpty else { return }
         let index = self.spaces.firstIndex(where: { $0.id == space.id }) ?? 0
         self.onSelect?(self.spaces[(index + delta + self.spaces.count) % self.spaces.count].id)
       }
     }
+    if let source = iconReveal.source {
+      revealIcon(for: source, reveal: source.superview != nil && source.revealsCompactIcon)
+    }
     setAccessibilityChildren(visible.compactMap { buttons[$0.id] })
   }
+  private func revealIcon(for button: RadiusNativeSpaceButton, reveal: Bool) {
+    guard reorderDrag == nil, reveal, !button.visibleRect.isEmpty else {
+      if iconReveal.source === button { iconReveal.isHidden = true; iconReveal.source = nil }
+      return
+    }
+    let rect = convert(button.bounds, from: button)
+    let width = min(bounds.width, RadiusNativeSpacesLayout.targetWidth)
+    iconReveal.frame = CGRect(x: min(max(0, rect.midX - width / 2), max(0, bounds.width - width)),
+      y: 0, width: width, height: bounds.height)
+    iconReveal.source = button
+    iconReveal.isHidden = false
+    iconReveal.needsDisplay = true
+  }
+  // Pointer tracking is immediate. Only displaced neighbors use the shared
+  // interaction animation; the dragged button never changes width or scale.
+  @discardableResult
+  func beginReorder(spaceId: String, at point: NSPoint) -> Bool {
+    guard reorderDrag == nil, pendingOrder == nil, spaces.count > 1,
+      let button = buttons[spaceId], button.frame.width > 0 else { return false }
+    let ids = spaces.map(\.id)
+    let startX = buttons.values.map { $0.frame.minX }.min() ?? 0
+    reorderDrag = ReorderDrag(id: spaceId, original: ids, order: ids,
+      width: button.frame.width, startX: startX, availableWidth: bounds.width,
+      grabOffset: strip.convert(point, from: nil).x-button.frame.minX, pointer: point)
+    iconReveal.isHidden = true; iconReveal.source = nil
+    RadiusNativeTooltip.suspend(on: button, true)
+    strip.addSubview(button, positioned: .above, relativeTo: nil)
+    reorderPreviousResponder = window?.firstResponder
+    window?.makeFirstResponder(button)
+    lastScrollTime = ProcessInfo.processInfo.systemUptime
+    let timer = Timer(timeInterval: 1.0/60.0, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.scrollDuringReorder() }
+    }
+    reorderScrollTimer = timer; RunLoop.main.add(timer, forMode: .common)
+    return true
+  }
+
+  func updateReorder(at point: NSPoint, animated: Bool = true) {
+    guard var drag = reorderDrag, let dragged = buttons[drag.id] else { return }
+    drag.pointer = point
+    let x = strip.convert(point, from: nil).x-drag.grabOffset
+    let center = x+drag.width/2
+    let destination = min(drag.order.count-1, max(0, Int(floor((center-drag.startX)/drag.width))))
+    let oldOrder = drag.order
+    drag.order.removeAll { $0 == drag.id }; drag.order.insert(drag.id, at: destination)
+    reorderDrag = drag
+    // Do not retarget neighbor animations for every pixel of pointer movement.
+    if drag.order != oldOrder || !animated {
+      let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = shouldAnimate ? RadiusNativeMotionConfiguration.interactionDurationMilliseconds/1_000 : 0
+        for (index, id) in drag.order.enumerated() where id != drag.id {
+          guard let button = buttons[id] else { continue }
+          let frame = CGRect(x: drag.startX+CGFloat(index)*drag.width, y: 0, width: drag.width, height: bounds.height)
+          if shouldAnimate { button.animator().frame = frame } else { button.frame = frame }
+        }
+      }
+    }
+    dragged.frame = CGRect(x: min(max(drag.startX, x), drag.startX+CGFloat(drag.order.count-1)*drag.width),
+      y: 0, width: drag.width, height: bounds.height)
+  }
+
+  private func scrollDuringReorder() {
+    guard let drag = reorderDrag else { return }
+    let now = ProcessInfo.processInfo.systemUptime
+    let elapsed = min(0.05, now-lastScrollTime); lastScrollTime = now
+    let point = convert(drag.pointer, from: nil)
+    guard point.y >= -24 && point.y <= bounds.height+24 else { return }
+    let edge = min(24, bounds.width/4)
+    let speed: CGFloat = point.x < edge ? -min(1, (edge-point.x)/edge)
+      : point.x > bounds.width-edge ? min(1, (point.x-bounds.width+edge)/edge) : 0
+    let maxX = max(0, strip.bounds.width-scroll.contentSize.width)
+    let next = min(maxX, max(0, scroll.contentView.bounds.minX+speed*220*elapsed))
+    guard next != scroll.contentView.bounds.minX else { return }
+    scroll.contentView.scroll(to: CGPoint(x: next, y: 0)); scroll.reflectScrolledClipView(scroll.contentView)
+    updateReorder(at: drag.pointer)
+  }
+
+  func finishReorder(cancelled: Bool) {
+    guard let drag = reorderDrag else { return }
+    reorderDrag = nil
+    reorderScrollTimer?.invalidate(); reorderScrollTimer = nil
+    let button = buttons[drag.id]
+    let releasedFrame = button?.frame
+    button?.cancelReorderTracking()
+    if let button { RadiusNativeTooltip.suspend(on: button, false) }
+    if window?.firstResponder === button { window?.makeFirstResponder(reorderPreviousResponder) }
+    reorderPreviousResponder = nil
+    let point = convert(drag.pointer, from: nil)
+    let commit = !cancelled && bounds.insetBy(dx: -32, dy: -32).contains(point) && drag.order != drag.original
+    if commit { pendingOrder = drag.order; pendingOriginalOrder = drag.original }
+    needsLayout = true; layoutSubtreeIfNeeded()
+    if let button, let releasedFrame, releasedFrame.width == button.frame.width,
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      let destination = button.frame
+      button.frame = releasedFrame
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds/1_000
+        button.animator().frame = destination
+      }
+    }
+    if commit { onReorder?(drag.order) }
+  }
+
+  func completeReorder(accepted: Bool) {
+    if accepted, let pendingOrder {
+      let byID = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, $0) })
+      spaces = pendingOrder.compactMap { byID[$0] }
+    }
+    pendingOrder = nil; pendingOriginalOrder = nil
+    needsLayout = true
+  }
+
+  @objc private func cancelReorderForWindow() { finishReorder(cancelled: true) }
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    finishReorder(cancelled: true)
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
+    super.viewWillMove(toWindow: newWindow)
+    if let newWindow {
+      NotificationCenter.default.addObserver(self, selector: #selector(cancelReorderForWindow), name: NSWindow.didResignKeyNotification, object: newWindow)
+    }
+  }
+
   @objc private func selectSpace(_ button: RadiusNativeSpaceButton) {
     guard let space = button.space else { return }
     onSelect?(space.id)

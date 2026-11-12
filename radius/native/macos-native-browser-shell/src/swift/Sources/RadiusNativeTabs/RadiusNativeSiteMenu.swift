@@ -23,6 +23,7 @@ struct RadiusNativeSiteMenuThreatProtection: Decodable, Equatable, Sendable {
 }
 
 struct RadiusNativeSiteMenuRequest: Decodable, Equatable, Sendable {
+  let pageActions: Bool
   let sourceTabId: Int?
   let sourceCellId: String?
   let url: String
@@ -33,6 +34,7 @@ struct RadiusNativeSiteMenuRequest: Decodable, Equatable, Sendable {
   let threatProtection: RadiusNativeSiteMenuThreatProtection?
 
   private enum CodingKeys: String, CodingKey {
+    case presentation
     case sourceTabId
     case sourceCellId
     case url
@@ -45,6 +47,7 @@ struct RadiusNativeSiteMenuRequest: Decodable, Equatable, Sendable {
 
   init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
+    pageActions = try values.decodeIfPresent(String.self, forKey: .presentation) == "page-actions"
     let decodedSourceTabId = try values.decodeIfPresent(Int.self, forKey: .sourceTabId)
     sourceTabId = decodedSourceTabId.map { $0 > 0 ? $0 : nil } ?? nil
     let decodedSourceCellId = String(

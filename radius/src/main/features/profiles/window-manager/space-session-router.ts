@@ -135,6 +135,27 @@ export class SpaceSessionRouter {
     return result
   }
 
+  reassignProfile(spaceId: string, profileId: string, sessions: ReadonlyMap<string, string>): () => void {
+    const previous = this.surfaces.map(surface => surface.map(ref => ({ ...ref })))
+    const next = this.surfaces.map(surface => surface.map(ref => ref.spaceId === spaceId ? {
+      ...ref, profileId, sessionId: sessions.get(ref.sessionId) ?? (ref.sessionId.startsWith(`space:${encodeURIComponent(spaceId)}:`)
+        ? ref.sessionId : `space:${encodeURIComponent(spaceId)}:migrated-${encodeURIComponent(ref.sessionId)}`),
+    } : { ...ref }))
+    const keys = next.flat().map(key)
+    if (new Set(keys).size !== keys.length) throw new Error('Space session assignment collision.')
+    const apply = (state: Assignment[][]) => {
+      this.host.save({ version: 1, surfaces: state })
+      this.owners.clear()
+      this.surfaces.forEach((surface, index) => {
+        surface.splice(0, surface.length, ...state[index])
+        for (const ref of surface) this.owners.set(key(ref), surface)
+      })
+    }
+    apply(next)
+    // Used only by the synchronous catalog commit; no other routing can intervene.
+    return () => apply(previous)
+  }
+
   forget(ref: SpaceSessionReference): void {
     const surface = this.owners.get(key(ref))
     if (!surface) return

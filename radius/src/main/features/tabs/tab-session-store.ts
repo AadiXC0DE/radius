@@ -207,9 +207,9 @@ function clearProfileSnapshot(profileId: string | null): boolean {
 
 export function writeTabSessionProfileSnapshot(
   profileId: string | null,
-  snapshot: BrowserShellProfileTabSessionSnapshot,
+  snapshot: BrowserShellProfileTabSessionSnapshot | null,
 ): boolean {
-  return writeProfileSnapshot(profileId, snapshot)
+  return snapshot ? writeProfileSnapshot(profileId, snapshot) : clearProfileSnapshot(profileId)
 }
 
 function writeProfileWindowSnapshot(
@@ -299,8 +299,8 @@ export function readTabSessionWindows(profileId: string | null): BrowserShellPro
 }
 
 /** Preserve last-active metadata for consumers selecting a single session. */
-export function readTabSessionProfile(profileId: string): BrowserShellProfileTabSessionSnapshot | null {
-  return readProfileSnapshot(profileId)
+export function readTabSessionProfile(profileId: string, strict = false): BrowserShellProfileTabSessionSnapshot | null {
+  return readProfileSnapshot(profileId, strict)
 }
 
 /** Reconciliation must preserve saved tabs even when their Space is inactive. */

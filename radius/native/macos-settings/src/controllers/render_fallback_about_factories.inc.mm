@@ -32,23 +32,20 @@
 - (void)renderAboutPane:(NSDictionary*)pane {
   NSArray* rows = [pane[@"rows"] isKindOfClass:[NSArray class]] ? pane[@"rows"] : @[];
   CGFloat paneWidth = self.paneContainer.bounds.size.width;
-  CGFloat y = 28.0;
-
-  // --- App name (centered) ---
-  NSTextField* nameLabel = [NSTextField labelWithString:NativeString(pane[@"heroTitle"], @"Radius")];
-  nameLabel.font = [NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
-  nameLabel.textColor = [NSColor labelColor];
-  nameLabel.alignment = NSTextAlignmentCenter;
-  nameLabel.frame = NSMakeRect(0, y, paneWidth, 22.0);
-  [self.paneContainer addSubview:nameLabel];
-  y += 30.0;
-
-  // --- Info rows (centered key-value pairs) ---
-  CGFloat labelWidth = 100.0;
-  CGFloat gap = 8.0;
-  CGFloat valueWidth = 200.0;
-  CGFloat tableWidth = labelWidth + gap + valueWidth;
-  CGFloat tableOriginX = floor((paneWidth - tableWidth) / 2.0);
+  RadiusSettingsGroupView* hero = RadiusSettingsGroup(NSMakeRect(20,20,paneWidth-40,208),YES);
+  [self.paneContainer addSubview:hero];
+  NSString* version = NativeString(RowWithId(rows,@"app-version")[@"value"],@"");
+  RadiusSettingsIntro(hero,NativeString(pane[@"heroTitle"],@"Radius"),version,@"about",@"globe");
+  NSString* year = [NSString stringWithFormat:@"%ld",(long)[NSCalendar.currentCalendar component:NSCalendarUnitYear fromDate:NSDate.date]];
+  NSTextField* copyright = RadiusSettingsNote([NSString stringWithFormat:@"© %@ Sandbox Technologies, Inc.",year],NSMakeRect(20,174,paneWidth-80,18));
+  copyright.alignment = NSTextAlignmentCenter; [hero addSubview:copyright];
+  CGFloat y = 258;
+  RadiusSettingsGroupView* details = RadiusSettingsGroup(NSMakeRect(20,238,paneWidth-40,100),YES);
+  [self.paneContainer addSubview:details];
+  CGFloat labelWidth = 160;
+  CGFloat gap = 8;
+  CGFloat valueWidth = paneWidth-60-labelWidth-gap;
+  CGFloat tableOriginX = 30;
 
   for (NSDictionary* row in rows) {
     NSString* kind = NativeString(row[@"kind"], @"info");
@@ -83,7 +80,7 @@
       labelField.frame = NSMakeRect(tableOriginX, y + 5.0, labelWidth, 16.0);
       [self.paneContainer addSubview:labelField];
 
-      NSPopUpButton* popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(tableOriginX + labelWidth + gap, y, valueWidth, 26.0) pullsDown:NO];
+      NSPopUpButton* popup = [[RadiusSettingsPopUpButton alloc] initWithFrame:NSMakeRect(tableOriginX + labelWidth + gap, y, valueWidth, 26.0) pullsDown:NO];
       popup.enabled = buttonEnabled;
       popup.identifier = [@"radius.settings." stringByAppendingString:NativeString(row[@"id"], @"")];
       popup.target = self;
@@ -103,6 +100,7 @@
         if (optionLabel.length == 0) continue;
         [popup addItemWithTitle:optionLabel];
         NSMenuItem* item = popup.lastItem;
+        item.toolTip = NativeString(option[@"description"], @"");
         NSDictionary* optionActionPayload = ActionPayloadForRow(option);
         if (optionActionPayload) {
           objc_setAssociatedObject(item, kActionPayloadKey, optionActionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -212,15 +210,7 @@
 
   y += 16.0;
 
-  // --- Copyright (centered) ---
-  NSString* year = [NSString stringWithFormat:@"%ld", (long)[[NSCalendar currentCalendar] component:NSCalendarUnitYear fromDate:[NSDate date]]];
-  NSTextField* copyright = [NSTextField labelWithString:[NSString stringWithFormat:@"© %@ Sandbox Technologies, Inc.", year]];
-  copyright.font = [NSFont systemFontOfSize:11];
-  copyright.textColor = [NSColor tertiaryLabelColor];
-  copyright.alignment = NSTextAlignmentCenter;
-  copyright.frame = NSMakeRect(0, y, paneWidth, 14.0);
-  [self.paneContainer addSubview:copyright];
-  y += 28.0;
+  details.frame = NSMakeRect(20,238,paneWidth-40,MAX(44,y-238));
 
   [self.paneContainer setFrameSize:NSMakeSize(paneWidth, y)];
 }
@@ -237,13 +227,13 @@
 
 - (NSTextField*)makeSecondaryLabel:(NSString*)text {
   NSTextField* label = [NSTextField labelWithString:text ?: @""];
-  label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+  label.font = [NSFont systemFontOfSize:13];
   label.textColor = [NSColor secondaryLabelColor];
   return label;
 }
 
 - (NSButton*)makeButton:(NSString*)title action:(SEL)action {
-  NSButton* button = [NSButton buttonWithTitle:title target:self action:action];
+  RadiusSettingsActionButton* button = [RadiusSettingsActionButton buttonWithTitle:title target:self action:action];
   button.bezelStyle = NSBezelStyleRounded;
   button.controlSize = NSControlSizeRegular;
   button.font = [NSFont systemFontOfSize:13];
@@ -252,13 +242,10 @@
 }
 
 - (NSButton*)makePrimaryActionButton:(NSString*)title action:(SEL)action {
-  NSButton* button = [NSButton buttonWithTitle:title target:self action:action];
-  button.bordered = NO;
-  button.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-  button.wantsLayer = YES;
-  button.layer.cornerRadius = 8.0;
-  button.layer.backgroundColor = [NSColor blackColor].CGColor;
-  button.contentTintColor = [NSColor whiteColor];
+  RadiusSettingsActionButton* button = [RadiusSettingsActionButton buttonWithTitle:title target:self action:action];
+  button.prominent = YES;
+  button.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+  [button sizeToFit];
   return button;
 }
 
@@ -347,39 +334,9 @@
 }
 
 - (NSView*)makeProfileSheetCancelControlWithFrame:(NSRect)frame {
-  HoverableFillView* container = [[HoverableFillView alloc] initWithFrame:frame];
-  container.wantsLayer = YES;
-  container.layer.cornerRadius = 10.0;
-  container.restingColor = [self profileSheetCancelRestingColor];
-  container.hoverColor = [self profileSheetCancelHoverColor];
-
-  NSTextField* label = [NSTextField labelWithString:@"Cancel"];
-  label.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium];
-  label.textColor = [NSColor labelColor];
-  label.alignment = NSTextAlignmentCenter;
-  label.frame = NSMakeRect(12, 8, 52, 18);
-  [container addSubview:label];
-
-  NSTextField* escLabel = [NSTextField labelWithString:@"esc"];
-  escLabel.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
-  escLabel.textColor = [NSColor tertiaryLabelColor];
-  escLabel.alignment = NSTextAlignmentCenter;
-  escLabel.wantsLayer = YES;
-  escLabel.layer.cornerRadius = 5.0;
-  escLabel.layer.masksToBounds = YES;
-  escLabel.layer.backgroundColor = [self profileSheetKeycapBackgroundColor].CGColor;
-  escLabel.textColor = [self profileSheetKeycapTextColor];
-  escLabel.frame = NSMakeRect(frame.size.width - 38, 10, 26, 14);
-  [container addSubview:escLabel];
-
-  NSButton* button = [NSButton buttonWithTitle:@"" target:self action:@selector(cancelProfileSheet:)];
-  button.frame = container.bounds;
-  button.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  button.bordered = NO;
-  button.keyEquivalent = @"\e";
-  [container addSubview:button];
-
-  return container;
+  RadiusSettingsActionButton* button = [RadiusSettingsActionButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelProfileSheet:)];
+  button.frame = NSMakeRect(frame.origin.x,frame.origin.y,frame.size.width,RadiusSettingsControlHeight);
+  button.keyEquivalent = @"\e"; return button;
 }
 
 - (void)adjustTrailingReturnGlyphForButton:(NSButton*)button baselineOffset:(CGFloat)baselineOffset {
@@ -411,7 +368,8 @@
   self.profileSheetConfirmButton = nil;
   self.profileSheetMode = nil;
   self.profileSheetProfileItem = nil;
-  [self.window endSheet:sheet];
+  if ([sheet isKindOfClass:RadiusSettingsCardPanel.class]) [(RadiusSettingsCardPanel*)sheet dismissCard];
+  else [self.window endSheet:sheet];
 }
 
 - (void)updateProfileSheetConfirmButtonState {
@@ -434,7 +392,7 @@
 }
 
 - (NSPanel*)makeProfileSheetWithSize:(NSSize)size {
-  NSPanel* sheet = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+  NSPanel* sheet = [[RadiusSettingsCardPanel alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
                                               styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
@@ -451,98 +409,14 @@
   return sheet;
 }
 
-- (void)showCreateProfileSheet:(id)sender {
-  if (!self.window) return;
-  if ([self.profileSheetMode isEqualToString:@"create"] && self.profileSheet) {
-    [self.profileSheet makeFirstResponder:self.profileSheetInput];
-    return;
-  }
-  [self closeProfileSheet];
-
-  NSPanel* sheet = [self makeProfileSheetWithSize:NSMakeSize(455, 220)];
-  NSView* content = sheet.contentView;
-
-  NSTextField* title = [NSTextField labelWithString:@"Create a Profile"];
-  title.font = [NSFont systemFontOfSize:16 weight:NSFontWeightBold];
-  title.frame = NSMakeRect(24, 158, 407, 24);
-  [content addSubview:title];
-
-  NSView* inputBackground = [self makeProfileSheetInputBackgroundWithFrame:NSMakeRect(24, 108, 407, 36)];
-  [content addSubview:inputBackground];
-
-  NSTextField* input = [[NSTextField alloc] initWithFrame:NSMakeRect(12, 8, 383, 20)];
-  [self configureProfileSheetInput:input placeholder:@"Name"];
-  [inputBackground addSubview:input];
-
-  [content addSubview:[self makeProfileSheetCancelControlWithFrame:NSMakeRect(205, 34, 112, 34)]];
-
-  NSButton* confirmButton = [self makePrimaryActionButton:@"Okay ↩" action:@selector(confirmCreateProfileSheet:)];
-  confirmButton.frame = NSMakeRect(329, 34, 102, 34);
-  confirmButton.keyEquivalent = @"\r";
-  [self adjustTrailingReturnGlyphForButton:confirmButton baselineOffset:-1.0];
-  [content addSubview:confirmButton];
-
-  self.profileSheet = sheet;
-  self.profileSheetInput = input;
-  self.profileSheetConfirmButton = confirmButton;
-  self.profileSheetMode = @"create";
-  id sourceWindowId = DictionaryValue(DictionaryValue(self.snapshot, @"metadata"), @"sourceWindowId");
-  self.profileSheetSourceWindowId = [sourceWindowId isKindOfClass:NSNumber.class] ? sourceWindowId : nil;
-  self.profileSheetProfileItem = nil;
-  [self updateProfileSheetConfirmButtonState];
-
-  [self.window beginSheet:sheet
-        completionHandler:^(NSModalResponse returnCode) {
-          [sheet orderOut:nil];
-        }];
-  [sheet makeFirstResponder:input];
-  (void)sender;
-}
+- (void)showCreateProfileSheet:(id)sender { [self showCreateProfilePage:sender]; }
 
 - (void)showRenameProfileSheet:(id)sender {
-  NSDictionary* profileItem = [self currentSelectedProfileItem];
-  NSString* profileId = NativeString(DictionaryValue(profileItem, @"id"), @"");
-  if (!self.window || profileId.length == 0) return;
-  [self closeProfileSheet];
-
-  NSPanel* sheet = [self makeProfileSheetWithSize:NSMakeSize(455, 220)];
-  NSView* content = sheet.contentView;
-
-  NSTextField* title = [NSTextField labelWithString:@"Rename Profile"];
-  title.font = [NSFont systemFontOfSize:16 weight:NSFontWeightBold];
-  title.frame = NSMakeRect(24, 158, 407, 24);
-  [content addSubview:title];
-
-  NSView* inputBackground = [self makeProfileSheetInputBackgroundWithFrame:NSMakeRect(24, 108, 407, 36)];
-  [content addSubview:inputBackground];
-
-  NSTextField* input = [[NSTextField alloc] initWithFrame:NSMakeRect(12, 8, 383, 20)];
-  input.stringValue = NativeString(DictionaryValue(profileItem, @"name"), @"");
-  [self configureProfileSheetInput:input placeholder:nil];
-  [inputBackground addSubview:input];
-
-  [content addSubview:[self makeProfileSheetCancelControlWithFrame:NSMakeRect(205, 34, 112, 34)]];
-
-  NSButton* confirmButton = [self makePrimaryActionButton:@"Okay ↩" action:@selector(confirmRenameProfileSheet:)];
-  confirmButton.frame = NSMakeRect(329, 34, 102, 34);
-  confirmButton.keyEquivalent = @"\r";
-  [self adjustTrailingReturnGlyphForButton:confirmButton baselineOffset:-1.0];
-  [content addSubview:confirmButton];
-
-  self.profileSheet = sheet;
-  self.profileSheetInput = input;
-  self.profileSheetConfirmButton = confirmButton;
-  self.profileSheetMode = @"rename";
-  self.profileSheetProfileItem = profileItem;
-  [self updateProfileSheetConfirmButtonState];
-
-  [self.window beginSheet:sheet
-        completionHandler:^(NSModalResponse returnCode) {
-          [sheet orderOut:nil];
-        }];
-  [self.window makeFirstResponder:input];
-  [input selectText:nil];
-  (void)sender;
+  NSDictionary* profile = [self currentSelectedProfileItem];
+  if (![profile[@"id"] length]) return;
+  [self visitSettingsRoute:@{@"paneId":@"profiles",@"profileId":profile[@"id"]}];
+  [self.window makeFirstResponder:self.profileNameField];
+  [self.profileNameField selectText:nil];
 }
 
 - (void)showDeleteProfileSheet:(id)sender {
@@ -556,7 +430,7 @@
   NSPanel* sheet = [self makeProfileSheetWithSize:NSMakeSize(455, 305)];
   NSView* content = sheet.contentView;
 
-  NSTextField* title = [NSTextField labelWithString:[NSString stringWithFormat:@"Are you sure you want to delete \"%@\"?", profileName]];
+  NSTextField* title = [NSTextField wrappingLabelWithString:[NSString stringWithFormat:@"Are you sure you want to delete \"%@\"?", profileName]];
   title.font = [NSFont systemFontOfSize:16 weight:NSFontWeightBold];
   title.preferredMaxLayoutWidth = 407.0;
   title.frame = NSMakeRect(24, 222, 407, 42);
@@ -579,16 +453,14 @@
 
   NSTextField* input = [[NSTextField alloc] initWithFrame:NSMakeRect(12, 8, 383, 20)];
   [self configureProfileSheetInput:input placeholder:profileName];
+  input.accessibilityLabel = @"Profile name to confirm deletion";
   [inputBackground addSubview:input];
 
   [content addSubview:[self makeProfileSheetCancelControlWithFrame:NSMakeRect(175, 24, 112, 34)]];
 
-  NSButton* confirmButton = [self makePrimaryActionButton:@"Delete Profile ↩" action:@selector(confirmDeleteProfileSheet:)];
-  confirmButton.frame = NSMakeRect(299, 24, 132, 34);
-  confirmButton.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
-  confirmButton.layer.backgroundColor = [NSColor systemRedColor].CGColor;
+  NSButton* confirmButton = [self makePrimaryActionButton:@"Delete Profile" action:@selector(confirmDeleteProfileSheet:)];
+  confirmButton.frame = NSMakeRect(299, 24, 132, RadiusSettingsControlHeight);
   confirmButton.keyEquivalent = @"\r";
-  [self adjustTrailingReturnGlyphForButton:confirmButton baselineOffset:-1.0];
   [content addSubview:confirmButton];
 
   self.profileSheet = sheet;
@@ -598,11 +470,8 @@
   self.profileSheetProfileItem = profileItem;
   [self updateProfileSheetConfirmButtonState];
 
-  [self.window beginSheet:sheet
-        completionHandler:^(NSModalResponse returnCode) {
-          [sheet orderOut:nil];
-        }];
-  [self.window makeFirstResponder:input];
+  [(RadiusSettingsCardPanel*)sheet presentInWindow:self.window];
+  [sheet makeFirstResponder:input];
   (void)sender;
 }
 
@@ -643,8 +512,7 @@
 - (void)showProfilesMenu:(NSButton*)sender {
   NSMenu* menu = [self buildProfileContextMenuForItem:[self currentSelectedProfileItem]];
   if (!menu) return;
-  NSPoint point = NSMakePoint(NSMaxX(sender.bounds), NSMaxY(sender.bounds));
-  [menu popUpMenuPositioningItem:nil atLocation:point inView:sender];
+  RadiusSettingsPresentMenu(menu, sender);
 }
 
 // Right-click handler invoked by ProfileListRowView.menuForEvent:. We move

@@ -123,3 +123,30 @@ test('closed sessions relinquish associations; corrupt/duplicate associations ar
   f.router.forget(root)
   assert.deepEqual(f.state()!.surfaces, [])
 })
+
+test('changing a Space Profile preserves each surface association across restart', () => {
+  const f = fixture()
+  const root = f.ref('default')
+  f.router.remember(root)
+  const previous = f.router.select(root, f.research).reference
+  const snapshot = saved(previous.sessionId, 3)
+  f.profiles.set('default', { version: 3, windows: [snapshot], lastActiveWindowId: snapshot.id })
+  f.registry.setProfile(f.research.id, 'default')
+  f.router.reassignProfile(f.research.id, 'default', new Map([[previous.sessionId, snapshot.id]]))
+  const selected = f.router.select(root, f.registry.get(f.research.id)!)
+  assert.equal(selected.reference.profileId, 'default')
+  assert.equal(selected.saved?.tabs.length, 3)
+  const restarted = new SpaceSessionRouter(f.host)
+  assert.equal(restarted.select(root, f.registry.get(f.research.id)!).saved?.id, snapshot.id)
+})
+
+test('a failed catalog switch can roll back routing before any async work', () => {
+  const f = fixture(), root = f.ref('default')
+  f.router.remember(root)
+  const previous = f.router.select(root, f.research).reference
+  const before = structuredClone(f.state())
+  const rollback = f.router.reassignProfile(f.research.id, 'default', new Map())
+  rollback()
+  assert.deepEqual(f.state(), before)
+  assert.equal(f.router.select(root, f.research).reference.profileId, previous.profileId)
+})

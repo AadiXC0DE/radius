@@ -27,6 +27,7 @@ const OWNED_SHORTCUTS = [
   'tabs.reload-bypass-cache',
   'tabs.reopen-closed',
   'tabs.split-right',
+  'tabs.split-down',
 ] as const satisfies readonly BrowserShortcutId[]
 
 export interface RendererNativeBrowserShortcutServiceHost {
@@ -106,8 +107,9 @@ export class RendererNativeBrowserShortcutService {
         this.runAsync(id, snapshot.restoreLastRecentlyClosedEntry())
         return
       case 'tabs.split-right':
+      case 'tabs.split-down':
         if (activeTabId === null || !snapshot.tabs.some((tab) => tab.tabId === activeTabId)) return
-        this.runAsync(id, snapshot.splitTabWithNewTab('right', { anchorTabId: activeTabId }))
+        this.runAsync(id, snapshot.splitTabWithNewTab(id === 'tabs.split-down' ? 'down' : 'right', { anchorTabId: activeTabId }))
     }
   }
 

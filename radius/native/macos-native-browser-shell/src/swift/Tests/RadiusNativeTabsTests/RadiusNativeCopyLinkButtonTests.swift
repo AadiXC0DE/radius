@@ -27,13 +27,16 @@ final class RadiusNativeCopyLinkButtonTests: XCTestCase {
     XCTAssertEqual(pasteboard.string(forType: .string), "https://example.test/")
     XCTAssertTrue(button.showsCopyConfirmation)
     XCTAssertFalse(button.image === originalImage)
-    XCTAssertEqual(button.toolTip, "Copied")
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.title, "Copied")
     XCTAssertEqual(button.accessibilityValue() as? String, "Copied")
     XCTAssertEqual(button.accessibilityLabel(), "Copy Link")
+    XCTAssertNil(button.toolTip)
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.shortcut, "⌘⇧C")
     XCTAssertEqual(button.frame, originalFrame)
     button.resetCopyFeedback()
     XCTAssertFalse(button.showsCopyConfirmation)
-    XCTAssertEqual(button.toolTip, "Copy Link")
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.shortcut, "⌘⇧C")
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.title, "Copy Link")
     XCTAssertNil(button.accessibilityValue())
     XCTAssertEqual(button.frame, originalFrame)
   }
@@ -44,7 +47,8 @@ final class RadiusNativeCopyLinkButtonTests: XCTestCase {
     button.writeLink = { _ in false }
     XCTAssertFalse(button.copyLink())
     XCTAssertFalse(button.showsCopyConfirmation)
-    XCTAssertEqual(button.toolTip, "Copy Link")
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.shortcut, "⌘⇧C")
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.title, "Copy Link")
     XCTAssertNil(button.accessibilityValue())
   }
 
@@ -115,6 +119,7 @@ final class RadiusNativeCopyLinkButtonTests: XCTestCase {
     XCTAssertTrue(button.showsCopyConfirmation, "The first click's timer must not clear the second click")
     try await Task.sleep(nanoseconds: 800_000_000)
     XCTAssertFalse(button.showsCopyConfirmation)
-    XCTAssertEqual(button.toolTip, "Copy Link")
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.shortcut, "⌘⇧C")
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.title, "Copy Link")
   }
 }

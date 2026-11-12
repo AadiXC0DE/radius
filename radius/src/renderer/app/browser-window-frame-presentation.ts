@@ -45,8 +45,8 @@ export function useBrowserWindowFramePresentation() {
   ).context
   const profileColor = resolveProfileColor(currentProfile)
   const profileFrameStyle = React.useMemo(
-    () => buildProfileFrameStyle(profileColor.hex, profileColor.id),
-    [profileColor.hex, profileColor.id],
+    () => buildProfileFrameStyle(profileColor.hex, profileColor.isSpaceColor ? '' : profileColor.id),
+    [profileColor.hex, profileColor.id, profileColor.isSpaceColor],
   )
   const frameStyle = React.useMemo(
     () => buildPwaFrameStyle(profileFrameStyle, windowContext),

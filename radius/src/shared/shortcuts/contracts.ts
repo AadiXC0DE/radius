@@ -111,6 +111,7 @@ export type BrowserShortcutId =
   | 'tabs.move-right'
   | 'tabs.split'
   | 'tabs.split-right'
+  | 'tabs.split-down'
   | 'tabs.search'
   // Worktrees
   | 'worktrees.new'
@@ -246,8 +247,9 @@ const profileSwitchEntries: BrowserShortcutDefinition[] = Array.from(
     return {
       id: `profiles.switch-${n}` as BrowserShortcutId,
       accelerator: `Control+${n}`,
-      label: `Switch to Profile ${n}`,
-      description: `Open the browser window for profile ${n}.`,
+      label: `Switch to Space ${n}`,
+      description: `Switch to Space ${n} in sidebar order.`,
+      target: 'main',
       category: 'profiles',
     }
   },
@@ -406,6 +408,16 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     menu: { menuId: 'view', order: 28 },
   },
   {
+    id: 'tabs.split-down',
+    accelerator: null,
+    defaultAccelerators: { darwin: 'Command+Shift+D' },
+    label: 'Add Split Below',
+    description: 'Open and focus a new tab below the active pane.',
+    category: 'tabs',
+    target: 'renderer',
+    menu: { menuId: 'view', order: 27 },
+  },
+  {
     id: 'tabs.search',
     accelerator: 'CommandOrControl+Shift+A',
     label: 'Search Tabs',
@@ -446,8 +458,8 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   {
     id: 'chat.focus-composer',
     accelerator: 'CommandOrControl+E',
-    label: 'Focus Chat Input',
-    description: 'Focus the chat input on the active chat tab.',
+    label: 'Site Settings / Focus Chat Input',
+    description: 'Open site settings on browser tabs or focus the input on chat tabs.',
     category: 'view',
     menu: { menuId: 'view', order: 38 },
   },
@@ -591,6 +603,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   {
     id: 'theme.toggle',
     accelerator: 'CommandOrControl+Shift+D',
+    defaultAccelerators: { darwin: null },
     label: 'Toggle Dark Mode',
     description: 'Toggle the app theme.',
     category: 'view',

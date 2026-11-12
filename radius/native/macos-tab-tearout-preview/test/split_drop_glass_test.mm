@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <dlfcn.h>
+#include <initializer_list>
 
 @protocol SplitDropFixture
 - (instancetype)initWithFrame:(NSRect)frame label:(NSString*)label fillLeft:(BOOL)left baseVisualSize:(NSSize)size;
@@ -80,7 +81,7 @@ int main(int argc, const char* argv[]) {
           assert([view isMagnetActive] == active.boolValue);
           assert(fabs(CGRectGetMidX(card.frame) - cardCenter.x) < 1e-6);
           assert(fabs(CGRectGetMidY(card.frame) - cardCenter.y) < 1e-6);
-          assert(fabs(tint.opacity - (active.boolValue ? dark.boolValue ? .20 : .13 : 0)) < 1e-6);
+          assert(fabs(tint.opacity - (active.boolValue ? dark.boolValue ? .20 : .13 : dark.boolValue ? .06 : .04)) < 1e-6);
           CAAnimation* fade = [tint animationForKey:@"radius.split-drop.accent"];
           if (fade) assert(fabs(fade.duration - .08) < 1e-6);
           assert(NSEqualRects(label.frame, labelFrame) && NSEqualRects(icon.frame, iconFrame));
@@ -88,6 +89,25 @@ int main(int argc, const char* argv[]) {
           [view setMagnetProgress:.8 active:active.boolValue];
           assert((fade == nil) == ([tint animationForKey:@"radius.split-drop.accent"] == nil));
         }
+        auto luminance = [](NSColor* value) {
+          NSColor* c=[value colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+          auto linear=[](double v) { return v<=.04045 ? v/12.92 : pow((v+.055)/1.055,2.4); };
+          return .2126*linear(c.redComponent)+.7152*linear(c.greenComponent)+.0722*linear(c.blueComponent);
+        };
+        for (double r : {0.,.25,.5,.75,1.}) for (double g : {0.,.25,.5,.75,1.}) for (double b : {0.,.25,.5,.75,1.}) {
+          NSColor* accent=[NSColor colorWithSRGBRed:r green:g blue:b alpha:1];
+          [view setAccentColor:accent];
+          for (NSNumber* active in @[@NO,@YES]) {
+            [view setMagnetProgress:.9 active:active.boolValue];
+            double amount=active.boolValue ? (dark.boolValue?.20:.13) : (dark.boolValue?.06:.04);
+            double base=dark.boolValue?.30:.95;
+            double bg=luminance([NSColor colorWithSRGBRed:base*(1-amount)+r*amount green:base*(1-amount)+g*amount blue:base*(1-amount)+b*amount alpha:1]);
+            double fg=luminance(label.textColor);
+            assert((MAX(bg,fg)+.05)/(MIN(bg,fg)+.05)>=4.5-1e-6);
+            assert([icon.contentTintColor isEqual:label.textColor]);
+          }
+        }
+        [view setAccentColor:[NSColor colorWithSRGBRed:.2 green:.45 blue:.9 alpha:1]];
         for (NSNumber* size in @[@0, @1, @127, @128, @129, @180, @348]) {
           [view setFrameSize:NSMakeSize(size.doubleValue, size.doubleValue)]; [view layout];
           assert(std::isfinite(card.bounds.size.width) && card.bounds.size.width >= 0);

@@ -305,6 +305,7 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
   }
   private(set) var draftId = UUID().uuidString
   private(set) var color = "blue"
+  private var inheritedThemeAccent: NSColor?
   private(set) var pending = false
   private var dark = false
   private var options = RadiusNativeSpaceCreationOptions()
@@ -508,6 +509,7 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
   }
 
   func begin(options: RadiusNativeSpaceCreationOptions, dark: Bool, sourceColor: String = "blue",
+    sourceLook: RadiusNativeSpaceLook? = nil,
     focusNameField: Bool = true) {
     dismissProfileInfo()
     // Projected Space colors are hex values; creation intents use palette ids.
@@ -515,6 +517,8 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     let theme = Self.themes.first { $0.id == sourceColor.lowercased() || $0.hex.lowercased() == sourceColor.lowercased() }
       ?? Self.themes.first { $0.id == "blue" }!
     draftId = UUID().uuidString; color = theme.id; pending = false
+    inheritedThemeAccent = sourceLook?.valid == true
+      ? sourceLook?.colors.first.map { NSColor.radiusHex($0.hex, fallback: .controlAccentColor) } : nil
     nameField.stringValue = ""; errorLabel.stringValue = ""
     themePicker.item(at: 0)?.title = "Theme: \(theme.name)"
     isHidden = false
@@ -599,9 +603,14 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     let selectedProfile = profilePicker.selectedItem?.representedObject as? String
     let validProfile = options.profiles.contains { $0.id == selectedProfile }
     createButton.isEnabled = !pending && !name.isEmpty && name.utf16.count <= 80 && validProfile
+    let source = (inheritedThemeAccent ?? NSColor.radiusHex(colorHex, fallback: .controlAccentColor))
+      .usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0.38, green: 0.36, blue: 0.66, alpha: 1)
+    let accent = RadiusNativeActionColor.resolve(.init(
+      red: source.redComponent, green: source.greenComponent, blue: source.blueComponent),
+      increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     createButton.attributedTitle = NSAttributedString(string: pending ? "Creating…" : "Create Space", attributes: [
       .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.white])
-    createButton.accentColor = NSColor.radiusHex(colorHex, fallback: .controlAccentColor)
+    createButton.accentColor = NSColor(srgbRed: accent.red, green: accent.green, blue: accent.blue, alpha: 1)
     createButton.update(dark: dark, surface: .accent)
     createButton.alphaValue = createButton.isEnabled ? 1 : 0.5
     nameField.isEditable = !pending; profilePicker.isEnabled = !pending; themePicker.isEnabled = !pending
@@ -626,6 +635,7 @@ final class RadiusNativeSpaceCreationView: NSView, NSTextFieldDelegate, NSPopove
     guard let selected = themePicker.selectedItem?.representedObject as? String,
       let theme = Self.themes.first(where: { $0.id == selected }) else { return }
     color = selected; themePicker.item(at: 0)?.title = "Theme: \(theme.name)"
+    inheritedThemeAccent = nil
     refreshControls(); needsDisplay = true; onThemeChanged?()
   }
   @objc private func create() {

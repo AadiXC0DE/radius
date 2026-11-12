@@ -34,6 +34,19 @@ static NSView* Find(NSView* view, NSString* identifier) {
   return nil;
 }
 
+static NSView* FindNative(NSView* root, NSString* identifier) {
+  // Native shell roots are direct siblings of Chromium's content view. Do not
+  // traverse webpage accessibility providers when measuring a native gesture.
+  for(NSView* child in root.subviews) {
+    if([child.identifier isEqualToString:identifier]) return child;
+  }
+  for(NSView* child in root.subviews) {
+    if([NSStringFromClass(child.class) containsString:@"RadiusNativeTabs"]) {
+      if(NSView* found=Find(child,identifier)) return found;
+    }
+  }
+  return nil;
+}
 static NSView* FindFavicon(NSView* view) {
   if ([NSStringFromClass(view.class) hasSuffix:@"RadiusNativeTabFaviconView"]) return view;
   for (NSView* child in view.subviews) {
@@ -68,31 +81,53 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
     napi_throw_error(env, nullptr, "Probe is restricted to the owned Spaces fixture");
     return nullptr;
   }
-  [window.contentView layoutSubtreeIfNeeded];
-  NSView* control = Find(window.contentView, [NSString stringWithUTF8String:value]);
+  if (!strcmp(command, "isolate-sidebar")) {
+    NSMutableDictionary* arguments=[[NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain] mutableCopy];
+    arguments[@"radius.native-sidebar.presentation.version"]=@2;
+    arguments[@"radius.native-sidebar.presentation.collapsed"]=@NO;
+    arguments[@"radius.native-sidebar.presentation.width"]=@260;
+    [NSUserDefaults.standardUserDefaults setVolatileDomain:arguments forName:NSArgumentDomain];
+    napi_get_boolean(env, true, &result); return result;
+  }
+  const bool swipeCommand = !strcmp(command, "swipe") || !strcmp(command, "swipe-state");
+  if(!swipeCommand) [window.contentView layoutSubtreeIfNeeded];
+  NSView* control = swipeCommand ? nil : Find(window.contentView, [NSString stringWithUTF8String:value]);
   if (!strcmp(command, "favicon")) control = FindFavicon(control);
-  if (!strcmp(command, "swipe") || !strcmp(command, "swipe-state")) {
+  if (swipeCommand) {
+    double eventMilliseconds = 0;
+    static __weak NSView* swipeSidebar;
+    static __weak NSView* swipeFooter;
+    static __weak NSView* swipeSurface;
+    if(!swipeSidebar || swipeSidebar.window!=window || swipeSidebar.isHiddenOrHasHiddenAncestor) {
+      swipeSidebar=FindNative(window.contentView,@"radius.native-shell.sidebar");
+      swipeFooter=FindNative(window.contentView,@"radius.native-shell.spaces");
+    }
+    if(!swipeSurface || swipeSurface.window!=window) {
+      swipeSurface=FindNative(window.contentView,@"radius.space.page-host");
+      if(!swipeSurface) swipeSurface=FindNative(window.contentView,@"radius.space.transition");
+    }
     if (!strcmp(command, "swipe")) {
       NSDictionary* input = [NSJSONSerialization JSONObjectWithData:
         [[NSString stringWithUTF8String:value] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-      NSView* sidebar = Find(window.contentView, @"radius.native-shell.sidebar");
+      NSView* sidebar = swipeSidebar;
       SpaceSwipeEvent* event = [SpaceSwipeEvent new];
       event.targetWindow = window;
       event.point = [sidebar convertPoint:NSMakePoint(100, 300) toView:nil];
       event.dx = [input[@"dx"] doubleValue];
       event.scrollPhase = (NSEventPhase)[input[@"phase"] unsignedIntegerValue];
+      double start=NSProcessInfo.processInfo.systemUptime;
       [NSApp sendEvent:event];
+      eventMilliseconds=(NSProcessInfo.processInfo.systemUptime-start)*1000;
     }
-    NSView* surface = Find(window.contentView, @"radius.space.page-host");
-    if (!surface) surface = Find(window.contentView, @"radius.space.transition");
+    NSView* surface = swipeSurface;
     NSView* track = surface.subviews.firstObject;
-    NSView* footer = Find(window.contentView, @"radius.native-shell.spaces");
+    NSView* footer = swipeFooter;
     NSMutableDictionary* dots = [NSMutableDictionary dictionary];
     for (NSView* button in footer.accessibilityChildren) {
       CALayer* dot = button.layer.sublayers.firstObject;
       if (dot && button.accessibilityIdentifier) dots[button.accessibilityIdentifier] = @(dot.bounds.size.width);
     }
-    NSDictionary* state = @{ @"offset": @(track.frame.origin.x + track.layer.sublayerTransform.m41),
+    NSDictionary* state = @{ @"eventMilliseconds": @(eventMilliseconds), @"offset": @(track.frame.origin.x + track.layer.sublayerTransform.m41),
       @"width": @(surface.bounds.size.width), @"actuallyKey": @(window.isKeyWindow),
       @"windowID": @(window.windowNumber), @"dots": dots };
     NSString* json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:state options:0 error:nil]

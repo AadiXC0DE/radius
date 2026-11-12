@@ -12,8 +12,10 @@ export class AppQuitLifecycle {
   private generation = 0
 
   constructor(private readonly actions: {
+    confirm?(): Promise<boolean>
     prepare(): Promise<void>
     cleanup(): Promise<void>
+    closingWindows?(): void
     requestQuit(): void
     requested(): void
     cancelled(): void
@@ -27,8 +29,17 @@ export class AppQuitLifecycle {
     if (this.phase !== 'idle') return
     this.phase = 'preparing'
     const generation = ++this.generation
-    void Promise.resolve().then(() => this.actions.prepare()).then(() => {
+    void Promise.resolve().then(async () => {
+      if (this.actions.confirm && !await this.actions.confirm()) {
+        ++this.generation
+        this.phase = 'idle'
+        this.actions.cancelled()
+        return
+      }
+      await this.actions.prepare()
+    }).then(() => {
       if (generation !== this.generation) return
+      this.actions.closingWindows?.()
       this.phase = 'voting'
       this.scheduleQuit(generation)
     }).catch(error => {

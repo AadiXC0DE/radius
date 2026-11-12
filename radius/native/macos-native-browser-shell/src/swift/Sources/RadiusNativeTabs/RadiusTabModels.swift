@@ -477,6 +477,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
   public let shellId: String
   public let profileName: String
   public let spaces: [RadiusNativeSpace]
+  public let spaceLook: RadiusNativeSpaceLook?
   public let spaceCreation: RadiusNativeSpaceCreationOptions
   public let accentColor: String
   public let dark: Bool
@@ -516,6 +517,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     case profileName
     case spaces
     case spaceCreation
+    case spaceLook
     case accentColor
     case dark
     case privateWindow
@@ -550,6 +552,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     profileName: String = "Profile",
     spaces: [RadiusNativeSpace] = [],
     spaceCreation: RadiusNativeSpaceCreationOptions = .init(),
+    spaceLook: RadiusNativeSpaceLook? = nil,
     accentColor: String = "#7c5cff",
     dark: Bool = false,
     privateWindow: Bool = false,
@@ -583,6 +586,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     self.profileName = profileName
     self.spaces = spaces
     self.spaceCreation = spaceCreation
+    self.spaceLook = spaceLook?.valid == true ? spaceLook : nil
     self.accentColor = accentColor
     self.dark = dark
     self.privateWindow = privateWindow
@@ -631,6 +635,8 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     profileName = try values.decodeIfPresent(String.self, forKey: .profileName) ?? "Profile"
     spaces = RadiusNativeSpace.normalized(try values.decodeIfPresent([RadiusNativeSpace].self, forKey: .spaces) ?? [])
     spaceCreation = try values.decodeIfPresent(RadiusNativeSpaceCreationOptions.self, forKey: .spaceCreation) ?? .init()
+    let decodedLook = try? values.decodeIfPresent(RadiusNativeSpaceLook.self, forKey: .spaceLook)
+    spaceLook = decodedLook?.valid == true ? decodedLook : nil
     accentColor = try values.decodeIfPresent(String.self, forKey: .accentColor) ?? "#7c5cff"
     dark = try values.decodeIfPresent(Bool.self, forKey: .dark) ?? false
     privateWindow = try values.decodeIfPresent(Bool.self, forKey: .privateWindow) ?? false
@@ -705,6 +711,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     try values.encode(profileName, forKey: .profileName)
     try values.encode(spaces, forKey: .spaces)
     try values.encode(spaceCreation, forKey: .spaceCreation)
+    try values.encodeIfPresent(spaceLook, forKey: .spaceLook)
     try values.encode(accentColor, forKey: .accentColor)
     try values.encode(dark, forKey: .dark)
     try values.encode(privateWindow, forKey: .privateWindow)

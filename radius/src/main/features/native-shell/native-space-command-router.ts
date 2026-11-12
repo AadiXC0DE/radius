@@ -8,11 +8,12 @@ export class NativeSpaceCommandRouter {
   constructor(private readonly host: {
     current: () => NativeBrowserShellState | null
     select: (spaceId: string) => Promise<void>
+    reorder?: (spaceIds: string[]) => Promise<void>
     create?: (input: CreateSpaceInput, draftId: string) => Promise<void>
     acknowledge: (result: NativeBrowserShellCommandResult) => void
   }) {}
 
-  async dispatch(intent: Extract<NativeBrowserShellIntent, { action: 'select-space' | 'create-space' }>): Promise<void> {
+  async dispatch(intent: Extract<NativeBrowserShellIntent, { action: 'select-space' | 'create-space' | 'reorder-spaces' }>): Promise<void> {
     const state = this.host.current()
     if (!state || state.shellId !== intent.shellId || this.seen.has(intent.commandId)) return
     this.seen.add(intent.commandId)
@@ -26,6 +27,9 @@ export class NativeSpaceCommandRouter {
       intent.sourceRevision > state.revision || intent.sourceNativeRevision > state.nativeRevision ||
       intent.sourceNativeLayoutRevision > state.nativeLayoutRevision ||
       (intent.action === 'select-space' ? !state.spaces?.some(space => space.id === intent.spaceId)
+        : intent.action === 'reorder-spaces' ? !this.host.reorder || intent.spaceIds.length !== state.spaces?.length
+          || new Set(intent.spaceIds).size !== intent.spaceIds.length
+          || intent.spaceIds.some(id => !state.spaces?.some(space => space.id === id))
         : !this.host.create || !createInput || !intent.draftId || intent.draftId.length > 128
           || !state.spaceCreation?.profiles.some(profile => profile.id === intent.profileId))) {
       status = 'rejected'
@@ -33,7 +37,8 @@ export class NativeSpaceCommandRouter {
     } else {
       try {
         if (intent.action === 'select-space') await this.host.select(intent.spaceId)
-        else if (this.host.create && createInput) await this.host.create(createInput, intent.draftId)
+        else if (intent.action === 'reorder-spaces') await this.host.reorder?.(intent.spaceIds)
+        else if (intent.action === 'create-space' && this.host.create && createInput) await this.host.create(createInput, intent.draftId)
       }
       catch (error) {
         status = 'failed'

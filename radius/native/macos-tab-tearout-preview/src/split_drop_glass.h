@@ -103,7 +103,7 @@
   [_tint removeAnimationForKey:@"radius.split-drop.accent"];
   [CATransaction begin]; [CATransaction setDisableActions:YES];
   _tint.backgroundColor = [accent colorWithAlphaComponent:1].CGColor;
-  _tint.opacity = active ? (dark ? .20 : .13) : 0;
+  _tint.opacity = active ? (dark ? .20 : .13) : (dark ? .06 : .04);
   [CATransaction commit];
   [self refreshEnvironment:nil];
   if (animated && !appearanceChanged && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {

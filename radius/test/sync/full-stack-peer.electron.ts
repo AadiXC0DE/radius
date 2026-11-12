@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { browserSync as service } from '../../src/main/features/sync/sync-service'
 import type { SyncCategory } from '../../src/main/features/sync/sync-service'
-import { handleSyncSettingsAction, syncSettingsRows } from '../../src/main/features/sync/sync-settings'
+import { handleSyncSettingsAction, syncSettingsRows, syncSettingsState } from '../../src/main/features/sync/sync-settings'
 import { getProfileRegistry } from '../../src/main/features/profiles/registry/profile-registry'
 import { createProfile } from '../../src/main/features/profiles/import/create-or-import-profile'
 import { getRadiusConfig } from '../../src/main/features/settings/radius-config'
@@ -62,7 +62,7 @@ process.on('message', async message => {
       const addon = createRequire(__filename)(process.env.SYNC_TEST_SETTINGS_ADDON!)
       const snapshot = { selectedPaneId: 'sync', selectedToolbarItemId: 'sync', toolbarItems: SETTINGS_NATIVE_TOOLBAR_ITEMS,
         appearance: 'light', resolvedAppearance: 'light', metadata: {}, panes: { sync: {
-          id: 'sync', label: 'Sync', title: 'Encrypted Sync', toolbarLabel: 'Sync', toolbarIcon: 'icloud', kind: 'rows', rows: syncSettingsRows(),
+          id: 'sync', label: 'Sync', title: 'Encrypted Sync', toolbarLabel: 'Sync', toolbarIcon: 'arrow.triangle.2.circlepath', kind: 'sync', sync: syncSettingsState(), rows: syncSettingsRows(),
         } } }
       try {
         assert(addon.showSettingsWindow(JSON.stringify(snapshot), { onAction: () => {} }))

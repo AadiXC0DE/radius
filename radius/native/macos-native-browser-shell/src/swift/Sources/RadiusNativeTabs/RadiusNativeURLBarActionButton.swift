@@ -148,7 +148,10 @@ final class RadiusNativeURLBarActionButton: NSButton {
       let base = permissionKind.flatMap { kind in permissionHost.map { "\(kind) permission requested for \($0)" } } ?? "Site settings"
       label = theme.privateBrowsing ? "\(base) (private browsing)" : base
     }
-    toolTip = label; setAccessibilityLabel(label)
+    if kind == .site {
+      RadiusNativeTooltip.install(on: self, title: label, shortcut: "⌘E")
+    } else { toolTip = label }
+    setAccessibilityLabel(label)
     if kind == .bookmark { setAccessibilityValue(bookmarked ? "Bookmarked" : "Not bookmarked") }
     else if kind == .site || kind == .split { setAccessibilityValue(menuOpen ? "Menu open" : "Menu closed") }
     guard let layer else { return }

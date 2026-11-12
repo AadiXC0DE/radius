@@ -353,7 +353,7 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
       let frames = rows.map(\.frame)
       let usesGlass = !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         && !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-      let expectedAlpha: CGFloat = usesGlass ? (dark ? 0.30 : 0.38) : 1
+      let expectedAlpha: CGFloat = usesGlass ? (dark ? 0.24 : 0.13) : 1
       XCTAssertEqual(try XCTUnwrap(highlight.layer?.backgroundColor).alpha, expectedAlpha, accuracy: 0.001)
       let hover = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
         modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,

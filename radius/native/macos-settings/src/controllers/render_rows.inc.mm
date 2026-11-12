@@ -1,96 +1,50 @@
 #pragma mark - Rendering: Rows (section-specific panes)
 
+- (NSMenu*)settingsSubmenuForOptions:(NSArray*)options {
+  NSMenu* menu = [[NSMenu alloc] init]; menu.autoenablesItems = NO;
+  for (NSDictionary* option in options) {
+    if ([option[@"separatorBefore"] boolValue] && menu.numberOfItems) [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:NativeString(option[@"label"],@"") action:@selector(performNativeRowAction:) keyEquivalent:@""];
+    item.target = self; item.enabled = ![option[@"disabled"] boolValue]; item.toolTip = NativeString(option[@"description"],@"");
+    item.image = [self settingsMenuIconImageForOption:option label:item.title];
+    item.state = [option[@"selected"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+    objc_setAssociatedObject(item,kActionPayloadKey,ActionPayloadForRow(option),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (NativeArray(option[@"children"]).count) item.submenu = [self settingsSubmenuForOptions:option[@"children"]];
+    [menu addItem:item];
+  }
+  return menu;
+}
+
 - (void)renderDiaPrivacyPane:(NSDictionary*)pane {
-  NSArray* rows = [pane[@"rows"] isKindOfClass:[NSArray class]] ? pane[@"rows"] : @[];
-  CGFloat width = self.paneContainer.bounds.size.width;
-  CGFloat labelX = floor((width - 292.0) / 2.0);
-  CGFloat labelWidth = 92.0;
-  CGFloat controlX = labelX + labelWidth + 16.0;
-  CGFloat controlWidth = 300.0;
-  CGFloat y = 32.0;
-  CGFloat rowGap = 24.0;
-
-  NSTextField* blockingLabel = [NSTextField labelWithString:@"Blocking:"];
-  blockingLabel.font = [NSFont systemFontOfSize:13];
-  blockingLabel.textColor = NSColor.labelColor;
-  blockingLabel.alignment = NSTextAlignmentRight;
-  blockingLabel.frame = NSMakeRect(labelX, y + 2.0, labelWidth, 18.0);
-  [self.paneContainer addSubview:blockingLabel];
-
-  NSButton* (^addBlockingCheckbox)(NSDictionary*, NSString*, CGFloat, BOOL, CGFloat) =
-    ^NSButton*(NSDictionary* row, NSString* fallbackTitle, CGFloat rowY, BOOL enabled, CGFloat indent) {
-      NSButton* checkbox = [NSButton checkboxWithTitle:NativeString(DictionaryValue(row, @"label"), fallbackTitle)
-                                                target:self
-                                                action:@selector(performNativeCheckboxAction:)];
-      checkbox.font = [NSFont systemFontOfSize:13];
-      checkbox.state = [DictionaryValue(row, @"checkboxValue") boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-      checkbox.enabled = enabled && ActionPayloadForRow(row) != nil;
-      objc_setAssociatedObject(checkbox, kActionPayloadKey, ActionPayloadForRow(row), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      checkbox.frame = NSMakeRect(controlX + indent, rowY, controlWidth - indent, 20.0);
-      [self.paneContainer addSubview:checkbox];
-      return checkbox;
-    };
-
-  NSDictionary* contentBlockingRow = RowWithId(rows, @"enable-content-blocking");
-  BOOL contentBlockingEnabled = [DictionaryValue(contentBlockingRow, @"checkboxValue") boolValue];
-  addBlockingCheckbox(contentBlockingRow, @"Content blocking", y, YES, 0.0);
-
-  NSDictionary* blockAdsRow = RowWithId(rows, @"block-ads");
-  addBlockingCheckbox(blockAdsRow, @"Block ads", y + rowGap, contentBlockingEnabled, 20.0);
-
-  NSDictionary* blockTrackersRow = RowWithId(rows, @"block-trackers");
-  addBlockingCheckbox(blockTrackersRow, @"Block trackers", y + rowGap * 2.0, contentBlockingEnabled, 20.0);
-
-  NSDictionary* cookieRow = RowWithId(rows, @"block-cookie-banners");
-  addBlockingCheckbox(cookieRow, @"Block cookie banners", y + rowGap * 3.0, contentBlockingEnabled, 20.0);
-
-  NSDictionary* advancedRow = RowWithId(rows, @"advanced-privacy-settings");
-  NSButton* advanced = [self makeButton:NativeString(DictionaryValue(advancedRow, @"buttonLabel"), @"Advanced Settings")
-                                 action:@selector(performNativeRowAction:)];
-  objc_setAssociatedObject(advanced, kActionPayloadKey, ActionPayloadForRow(advancedRow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  advanced.frame = NSMakeRect(controlX, y + rowGap * 4.0 - 3.0, 136.0, 24.0);
-  [self.paneContainer addSubview:advanced];
-
-  CGFloat dataY = y + rowGap * 6.0;
-  NSTextField* dataLabel = [NSTextField labelWithString:@"Data:"];
-  dataLabel.font = [NSFont systemFontOfSize:13];
-  dataLabel.textColor = NSColor.labelColor;
-  dataLabel.alignment = NSTextAlignmentRight;
-  dataLabel.frame = NSMakeRect(labelX, dataY + 2.0, labelWidth, 18.0);
-  [self.paneContainer addSubview:dataLabel];
-
-  NSDictionary* shareRow = RowWithId(rows, @"share-content-data");
-  NSButton* share = [NSButton checkboxWithTitle:NativeString(DictionaryValue(shareRow, @"label"), @"Share content data to help improve Radius")
-                                         target:self
-                                         action:@selector(performNativeCheckboxAction:)];
-  share.font = [NSFont systemFontOfSize:13];
-  share.state = [DictionaryValue(shareRow, @"checkboxValue") boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-  objc_setAssociatedObject(share, kActionPayloadKey, ActionPayloadForRow(shareRow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  share.frame = NSMakeRect(controlX, dataY, controlWidth, 20.0);
-  [self.paneContainer addSubview:share];
-
-  NSTextField* shareDescription = [NSTextField wrappingLabelWithString:NativeString(DictionaryValue(shareRow, @"description"), @"")];
-  shareDescription.font = [NSFont systemFontOfSize:13];
-  shareDescription.textColor = NSColor.labelColor;
-  shareDescription.frame = NSMakeRect(controlX + 20.0, dataY + 18.0, controlWidth - 20.0, 36.0);
-  [self.paneContainer addSubview:shareDescription];
-
-  [self.paneContainer setFrameSize:NSMakeSize(width, 330.0)];
+  NSArray* rows = NativeArray(pane[@"rows"]) ?: @[];
+  BOOL blockingEnabled = [RowWithId(rows, @"enable-content-blocking")[@"checkboxValue"] boolValue];
+  NSMutableArray* presentationRows = [NSMutableArray array];
+  for (NSDictionary* row in rows) {
+    NSMutableDictionary* presented = [row mutableCopy];
+    if ([@[ @"block-ads", @"block-trackers", @"block-cookie-banners" ] containsObject:row[@"id"]]) {
+      presented[@"enabled"] = @(blockingEnabled);
+    }
+    [presentationRows addObject:presented];
+  }
+  NSMutableDictionary* presentation = [pane mutableCopy];
+  presentation[@"rows"] = presentationRows;
+  [self renderRowsPane:presentation];
 }
 
 - (void)renderRowsPane:(NSDictionary*)pane {
   NSArray* rows = [pane[@"rows"] isKindOfClass:[NSArray class]] ? pane[@"rows"] : @[];
   CGFloat width = self.paneContainer.bounds.size.width;
-  CGFloat sidePadding = 20.0;
+  CGFloat sidePadding = RadiusSettingsPageInset;
   CGFloat contentWidth = width - (sidePadding * 2.0);
-  CGFloat rowHeight = 36.0;
+  CGFloat rowHeight = RadiusSettingsRowHeight;
   // Captioned rows have a label and at least one line of description.
-  CGFloat captionedRowHeight = 54.0;
-  CGFloat cardPaddingH = 16.0;
-  CGFloat cardCornerRadius = 10.0;
+  CGFloat captionedRowHeight = RadiusSettingsCaptionedRowHeight;
+  CGFloat cardPaddingH = RadiusSettingsGroupInset;
   CGFloat innerWidth = contentWidth - (cardPaddingH * 2.0);
   CGFloat (^segmentWidthForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
-    CGFloat segmentWidth = 64.0;
+    NSUInteger count = SegmentOptionsForRow(row).count;
+    if ([row[@"segmentControlWidth"] doubleValue] > 6 && count) return ([row[@"segmentControlWidth"] doubleValue]-6)/count;
+    CGFloat segmentWidth = count == 3 ? (212.0-6)/3 : 64.0;
     for (NSDictionary* option in SegmentOptionsForRow(row)) {
       NSString* segmentLabel = NativeString(DictionaryValue(option, @"label"), @"");
       CGSize size = [segmentLabel sizeWithAttributes:@{NSFontAttributeName : [NSFont systemFontOfSize:13]}];
@@ -98,17 +52,42 @@
     }
     return segmentWidth;
   };
-  CGFloat (^captionHeightForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+  CGFloat (^textWidthForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    CGFloat iconInset = NativeString(row[@"leadingIcon"], @"").length ? 38 : 0;
+    if ([row[@"checkboxValue"] isKindOfClass:NSNumber.class] || [row[@"toggleValue"] isKindOfClass:NSNumber.class]) {
+      CGFloat accessories = MenuOptionsForRow(row).count ? 140 : 0;
+      if (NativeString(row[@"shortcutCommandId"],@"").length) accessories += 100;
+      return MAX(1,innerWidth - 60.0 - iconInset - accessories);
+    }
+    CGFloat available = innerWidth - iconInset;
+    if ([@[@"input", @"slider", @"stepper"] containsObject:row[@"kind"]]) available -= 230;
     NSUInteger segmentCount = SegmentOptionsForRow(row).count;
-    if (segmentCount == 0) return 15.0;
-    CGFloat controlWidth = segmentWidthForRow(row) * (CGFloat)segmentCount + 6.0;
-    CGFloat captionWidth = MAX(1.0, innerWidth - controlWidth - 20.0);
-    NSTextField* measurement = [NSTextField wrappingLabelWithString:RowCaptionText(row)];
-    measurement.font = [NSFont systemFontOfSize:11];
-    return MAX(15.0, ceil([measurement.cell cellSizeForBounds:NSMakeRect(0, 0, captionWidth, CGFLOAT_MAX)].height));
+    if (segmentCount > 0) available -= segmentWidthForRow(row) * segmentCount + 26.0;
+    if (MenuOptionsForRow(row).count > 0) available -= MIN(210.0, MAX(132.0, innerWidth * 0.48)) + 20.0;
+    NSString* button = NativeString(row[@"buttonLabel"], @"");
+    if (button.length > 0) {
+      NSButton* measurement = [self makeButton:button action:@selector(performNativeRowAction:)];
+      available -= MAX(80.0, measurement.frame.size.width + 12.0) + 20.0;
+    }
+    if (NativeString(row[@"value"], @"").length > 0 && segmentCount == 0 && MenuOptionsForRow(row).count == 0) {
+      available = MIN(available, innerWidth * 0.5);
+    }
+    return MAX(1.0, available);
+  };
+  CGFloat (^captionHeightForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    NSTextField* measurement = [NSTextField wrappingLabelWithString:RadiusSettingsCaption(row)];
+    measurement.font = [NSFont systemFontOfSize:12];
+    return MAX(15.0, ceil([measurement.cell cellSizeForBounds:NSMakeRect(0, 0, textWidthForRow(row), CGFLOAT_MAX)].height));
   };
   CGFloat (^heightForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
-    return RowCaptionText(row).length > 0 ? captionedRowHeight + captionHeightForRow(row) - 15.0 : rowHeight;
+    if ([row[@"kind"] isEqual:@"editor"]) return 196;
+    if ([row[@"kind"] isEqual:@"note"]) {
+      NSTextField* measurement = RadiusSettingsNote(NativeString(row[@"label"], @""), NSZeroRect);
+      return ceil([measurement.cell cellSizeForBounds:NSMakeRect(0,0,innerWidth,CGFLOAT_MAX)].height) + 20;
+    }
+    CGFloat height = RadiusSettingsCaption(row).length > 0 ? captionedRowHeight + captionHeightForRow(row) - 15.0 : ([row[@"compact"] boolValue] ? 40 : rowHeight);
+    if (SegmentOptionsForRow(row).count) height = MAX(height, 52);
+    return height;
   };
 
   // Group rows by section headers
@@ -135,7 +114,10 @@
     }
   }
 
-  CGFloat y = 12.0;
+  CGFloat y = RadiusSettingsPageInset;
+  if (NativeString(pane[@"introTitle"], @"").length) {
+    y = RadiusSettingsIntro(self.paneContainer, pane[@"introTitle"], NativeString(pane[@"introDescription"], @""), NativeString(pane[@"id"], @"about"), NativeString(pane[@"toolbarIcon"], @"gearshape"));
+  }
 
   for (NSDictionary* section in sections) {
     NSString* title = NativeString(section[@"title"], @"");
@@ -144,13 +126,13 @@
 
     // Section header label (left-aligned, above the card)
     if (title.length > 0) {
-      if (y > 16.0) y += 8.0;
+      if (y > RadiusSettingsPageInset && y != 177) y += RadiusSettingsSectionGap - RadiusSettingsStackGap;
       NSTextField* header = [NSTextField labelWithString:title];
-      header.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
-      header.textColor = [NSColor secondaryLabelColor];
-      header.frame = NSMakeRect(sidePadding, y, contentWidth, 16.0);
+      header.font = [NSFont systemFontOfSize:13];
+      header.textColor = [NSColor labelColor];
+      header.frame = NSMakeRect(sidePadding + cardPaddingH, y, contentWidth - cardPaddingH * 2, 16.0);
       [self.paneContainer addSubview:header];
-      y += 24.0;
+      y += 26.0;
     }
 
     // Calculate card height
@@ -160,19 +142,11 @@
     }
 
     // Card background (rounded rect, Apple Settings style)
-    NSView* card = [[NSView alloc] initWithFrame:NSMakeRect(sidePadding, y, contentWidth, cardHeight)];
-    card.wantsLayer = YES;
-    card.layer.backgroundColor = SettingsCardBackgroundColorForView(self.paneContainer).CGColor;
-    card.layer.cornerRadius = cardCornerRadius;
-    card.layer.borderColor = SettingsCardBorderColorForView(self.paneContainer).CGColor;
-    card.layer.borderWidth = 1.0;
+    RadiusSettingsGroupView* card = RadiusSettingsGroup(NSMakeRect(sidePadding, y, contentWidth, cardHeight), YES);
     [self.paneContainer addSubview:card];
 
     // Render rows inside card
-    // Sync is a sequential setup/status flow. Its snapshot is ordered from top
-    // to bottom; retain the legacy coordinate convention for other panes.
-    BOOL syncTopToBottom = [NativeString(pane[@"id"], @"") isEqualToString:@"sync"];
-    CGFloat rowY = syncTopToBottom ? cardHeight : 0.0;
+    CGFloat rowY = 0.0;
 
     for (NSUInteger i = 0; i < sectionRows.count; i++) {
       NSDictionary* row = sectionRows[i];
@@ -185,56 +159,146 @@
       NSDictionary* actionPayload = ActionPayloadForRow(row);
       NSArray<NSDictionary*>* menuOptions = MenuOptionsForRow(row);
       NSArray<NSDictionary*>* segmentOptions = SegmentOptionsForRow(row);
-      NSString* caption = RowCaptionText(row);
+      NSString* caption = RadiusSettingsCaption(row);
+      if ([row[@"id"] isEqual:@"default-download-directory"]) caption = [caption stringByAbbreviatingWithTildeInPath];
       CGFloat thisRowHeight = heightForRow(row);
-      if (syncTopToBottom) rowY -= thisRowHeight;
 
       // Separator between rows
       if (i > 0) {
-        NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(cardPaddingH, syncTopToBottom ? rowY + thisRowHeight : rowY, innerWidth, 1.0)];
-        separator.wantsLayer = YES;
-        separator.layer.backgroundColor = SettingsSeparatorColorForView(self.paneContainer, 0.15).CGColor;
+        NSView* separator = [[RadiusSettingsDividerView alloc] initWithFrame:NSMakeRect(cardPaddingH, rowY, innerWidth, 0.5)];
         [card addSubview:separator];
       }
 
-      // Controls stay vertically centred in the row. On a captioned row the
-      // label moves up to make room for the caption beneath it (the card is
-      // not flipped, so "beneath" is the smaller y).
-      CGFloat centerY = rowY + floor((thisRowHeight - 18.0) / 2.0);
-      CGFloat labelY = caption.length > 0 ? rowY + thisRowHeight - 9.0 - 18.0 : centerY;
+      RadiusSettingsRowView* rowView = [[RadiusSettingsRowView alloc]
+        initWithFrame:NSMakeRect(0, rowY, contentWidth, thisRowHeight)];
+      [card addSubview:rowView];
+      // Each row owns its label, description and controls in reading order.
+      CGFloat centerY = floor((thisRowHeight - 18.0) / 2.0);
+      CGFloat labelY = caption.length > 0 ? 9.0 : centerY;
+      NSString* leadingIcon = NativeString(row[@"leadingIcon"], @"");
+      CGFloat textPadding = cardPaddingH + (leadingIcon.length ? 38 : 0);
+      if (leadingIcon.length) {
+        NSRect iconFrame = NSMakeRect(cardPaddingH, (thisRowHeight - 28) / 2, 28, 28);
+        if ([leadingIcon isEqual:@"app-icon"]) {
+          NSImageView* icon = [[NSImageView alloc]initWithFrame:iconFrame]; icon.image = [NSImage imageNamed:NSImageNameApplicationIcon];
+          icon.imageScaling = NSImageScaleProportionallyUpOrDown; [rowView addSubview:icon];
+        } else {
+          RadiusSettingsIconView* icon = [[RadiusSettingsIconView alloc] initWithFrame:iconFrame paneId:NativeString(pane[@"id"], @"about") symbol:leadingIcon];
+          [rowView addSubview:icon];
+        }
+      }
       NSTextField* captionField = nil;
       if (caption.length > 0) {
-        captionField = segmentOptions.count > 0 ? [NSTextField wrappingLabelWithString:caption]
-                                                : [NSTextField labelWithString:caption];
-        captionField.font = [NSFont systemFontOfSize:11];
+        captionField = [NSTextField wrappingLabelWithString:caption];
+        captionField.font = [NSFont systemFontOfSize:12];
         captionField.textColor = [NSColor secondaryLabelColor];
-        captionField.lineBreakMode = segmentOptions.count > 0 ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
+        captionField.lineBreakMode = NSLineBreakByWordWrapping;
         CGFloat captionHeight = captionHeightForRow(row);
         // Width is set below once the row's trailing controls are placed.
-        captionField.frame = NSMakeRect(cardPaddingH, labelY - captionHeight - 1.0, innerWidth - 30.0, captionHeight);
-        [card addSubview:captionField];
+        captionField.frame = NSMakeRect(textPadding, labelY + 18.0, textWidthForRow(row), captionHeight);
       }
 
-      if (([kind isEqualToString:@"checkbox"] && [checkboxValue isKindOfClass:[NSNumber class]]) || [toggleValue isKindOfClass:[NSNumber class]]) {
+      if ([kind isEqual:@"note"]) {
+        [rowView addSubview:RadiusSettingsNote(label, NSMakeRect(cardPaddingH, 10, innerWidth, thisRowHeight - 20))];
+      } else if ([kind isEqual:@"radio"]) {
+        RadiusSettingsChoiceRow* choice = [RadiusSettingsChoiceRow buttonWithTitle:label target:self action:@selector(performNativeRowAction:)];
+        choice.detail = caption; choice.frame = rowView.bounds;
+        choice.state = [row[@"selected"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+        choice.accessibilityRole = NSAccessibilityRadioButtonRole; choice.accessibilityValue = @([row[@"selected"] boolValue]);
+        choice.accessibilityLabel = label; choice.accessibilityHelp = caption;
+        choice.enabled = actionPayload != nil && (!row[@"enabled"] || [row[@"enabled"] boolValue]);
+        objc_setAssociatedObject(choice,kActionPayloadKey,actionPayload,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [rowView addSubview:choice];
+      } else if ([kind isEqual:@"editor"]) {
+        NSTextField* heading = [self makePrimaryLabel:label]; heading.frame = NSMakeRect(10,10,innerWidth,18); [rowView addSubview:heading];
+        RadiusSettingsTextEditor* editor = [[RadiusSettingsTextEditor alloc] initWithFrame:NSMakeRect(10,36,innerWidth,150)];
+        editor.editor.string = NativeString(row[@"inputValue"],@""); editor.editor.accessibilityLabel = label;
+        editor.editor.delegate = (id<NSTextViewDelegate>)self;
+        objc_setAssociatedObject(editor.editor,kActionPayloadKey,actionPayload,OBJC_ASSOCIATION_RETAIN_NONATOMIC); [rowView addSubview:editor];
+      } else if ([kind isEqual:@"disclosure"]) {
+        RadiusSettingsDisclosureButton* button = [RadiusSettingsDisclosureButton buttonWithTitle:label target:self action:@selector(performNativeRowAction:)];
+        button.detail = caption; button.symbol = leadingIcon;
+        button.frame = rowView.bounds; button.enabled = actionPayload != nil && (!row[@"enabled"] || [row[@"enabled"] boolValue]);
+        button.accessibilityLabel = label; button.accessibilityHelp = caption;
+        objc_setAssociatedObject(button, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // The disclosure owns the leading artwork and label as one click target.
+        for (NSView* view in rowView.subviews.copy) [view removeFromSuperview];
+        [rowView addSubview:button];
+      } else if ([kind isEqual:@"input"] || [kind isEqual:@"slider"] || [kind isEqual:@"stepper"]) {
+        NSTextField* labelField = [self makePrimaryLabel:label];
+        labelField.frame = NSMakeRect(textPadding, labelY, textWidthForRow(row), 18);
+        [rowView addSubview:labelField]; if (captionField) [rowView addSubview:captionField];
+        NSControl* input;
+        if ([kind isEqual:@"slider"]) {
+          RadiusSettingsSlider* slider = [RadiusSettingsSlider sliderWithValue:[row[@"inputValue"] doubleValue] minValue:[row[@"minimum"] doubleValue] maxValue:row[@"maximum"] ? [row[@"maximum"] doubleValue] : 100 target:self action:@selector(settingsValueChanged:)];
+          slider.controlSize = NSControlSizeSmall;
+          NSTextField* value = [self makeSecondaryLabel:@""]; value.alignment = NSTextAlignmentRight;
+          value.frame = NSMakeRect(contentWidth-cardPaddingH-42,(thisRowHeight-18)/2,42,18); [rowView addSubview:value];
+          slider.valueLabel = value; slider.valueSuffix = NativeString(row[@"valueSuffix"],@""); slider.valuePrecision = [row[@"valuePrecision"] integerValue]; [slider updateValueLabel]; input = slider;
+        } else if ([kind isEqual:@"stepper"]) {
+          RadiusSettingsValueStepper* stepper = [[RadiusSettingsValueStepper alloc] initWithFrame:NSZeroRect];
+          stepper.minimum = [row[@"minimum"] doubleValue]; stepper.maximum = row[@"maximum"] ? [row[@"maximum"] doubleValue] : 100;
+          stepper.step = row[@"step"] ? MAX(0.001,[row[@"step"] doubleValue]) : 1;
+          stepper.valueSuffix = NativeString(row[@"valueSuffix"],@""); stepper.valuePrecision = [row[@"valuePrecision"] integerValue];
+          stepper.doubleValue = [row[@"inputValue"] doubleValue]; stepper.target = self; stepper.action = @selector(settingsValueChanged:); input = stepper;
+        } else {
+          RadiusSettingsTextField* field = [[RadiusSettingsTextField alloc] initWithFrame:NSZeroRect];
+          field.stringValue = NativeString(row[@"inputValue"], @"");
+          field.placeholderString = NativeString(row[@"placeholder"], @"");
+          field.target = self; field.action = @selector(settingsValueChanged:); input = field;
+        }
+        input.frame = NSMakeRect(contentWidth - cardPaddingH - 220, (thisRowHeight - 32) / 2, 220, 32);
+        if ([kind isEqual:@"slider"]) input.frame = NSMakeRect(contentWidth-cardPaddingH-212,(thisRowHeight-24)/2,160,24);
+        if ([kind isEqual:@"stepper"]) input.frame = NSMakeRect(contentWidth-cardPaddingH-112,(thisRowHeight-28)/2,112,28);
+        input.enabled = actionPayload != nil && (!row[@"enabled"] || [row[@"enabled"] boolValue]); input.accessibilityLabel = label;
+        objc_setAssociatedObject(input, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [rowView addSubview:input];
+      } else if (([kind isEqualToString:@"checkbox"] && [checkboxValue isKindOfClass:[NSNumber class]]) || [toggleValue isKindOfClass:[NSNumber class]]) {
         // Checkbox/toggle row: label on left, checkbox on right
         BOOL isChecked = [checkboxValue isKindOfClass:[NSNumber class]]
                            ? [checkboxValue boolValue]
                            : [toggleValue boolValue];
 
         NSTextField* labelField = [self makePrimaryLabel:label];
-        labelField.frame = NSMakeRect(cardPaddingH, labelY, innerWidth - 30.0, 18.0);
-        [card addSubview:labelField];
+        labelField.font = [NSFont systemFontOfSize:13];
+        labelField.frame = NSMakeRect(textPadding, labelY, textWidthForRow(row), 18.0);
+        [rowView addSubview:labelField];
+        if (captionField) [rowView addSubview:captionField];
 
-        NSButton* checkbox = [NSButton checkboxWithTitle:@"" target:self action:@selector(performNativeCheckboxAction:)];
+        NSSwitch* checkbox = [[NSSwitch alloc] initWithFrame:NSZeroRect];
+        checkbox.controlSize = [row[@"compact"] boolValue] ? NSControlSizeMini : NSControlSizeSmall;
+        [checkbox sizeToFit];
+        checkbox.target = self;
+        checkbox.action = @selector(performNativeCheckboxAction:);
+        checkbox.accessibilityLabel = label;
+        checkbox.accessibilityHelp = caption;
+        checkbox.enabled = actionPayload != nil && (!row[@"enabled"] || [row[@"enabled"] boolValue]);
         checkbox.state = isChecked ? NSControlStateValueOn : NSControlStateValueOff;
         objc_setAssociatedObject(checkbox, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        checkbox.frame = NSMakeRect(contentWidth - cardPaddingH - 20.0, centerY, 20.0, 18.0);
-        [card addSubview:checkbox];
+        NSSize switchSize = checkbox.frame.size;
+        checkbox.frame = NSMakeRect(contentWidth - cardPaddingH - switchSize.width, floor((thisRowHeight - switchSize.height) / 2), switchSize.width, switchSize.height);
+        [rowView addSubview:checkbox];
+        CGFloat accessoryRight = checkbox.frame.origin.x - 8;
+        if (menuOptions.count) {
+          RadiusSettingsPopUpButton* popup = [[RadiusSettingsPopUpButton alloc] initWithFrame:NSMakeRect(accessoryRight-132,(thisRowHeight-26)/2,132,26) pullsDown:NO];
+          popup.menu = [self settingsSubmenuForOptions:menuOptions]; popup.target = self; popup.action = @selector(settingsPopupSelectionChanged:);
+          popup.accessibilityLabel = [label stringByAppendingString:@" options"]; popup.font = [NSFont systemFontOfSize:13];
+          for (NSMenuItem* item in popup.itemArray) if (item.state == NSControlStateValueOn) { [popup selectItem:item]; break; }
+          [rowView addSubview:popup]; accessoryRight -= 140;
+        }
+        NSString* commandId = NativeString(row[@"shortcutCommandId"],@"");
+        if (commandId.length) {
+          ShortcutRecorderControl* recorder = [[ShortcutRecorderControl alloc] initWithFrame:NSMakeRect(accessoryRight-92,(thisRowHeight-28)/2,92,28)];
+          recorder.compactKeycaps = YES; recorder.commandId = commandId; recorder.title = NativeString(row[@"shortcutDisplay"],@"");
+          recorder.accessibilityLabel = [label stringByAppendingString:@" shortcut"]; [rowView addSubview:recorder];
+        }
       } else {
         // Info row: label on left, value + control on right
         NSTextField* labelField = [self makePrimaryLabel:label];
-        labelField.frame = NSMakeRect(cardPaddingH, labelY, innerWidth * 0.5, 18.0);
-        [card addSubview:labelField];
+        labelField.font = [NSFont systemFontOfSize:13];
+        labelField.frame = NSMakeRect(textPadding, labelY, textWidthForRow(row), 18.0);
+        [rowView addSubview:labelField];
+        if (captionField) [rowView addSubview:captionField];
 
         CGFloat rightEdge = contentWidth - cardPaddingH;
 
@@ -256,13 +320,14 @@
           }
           if (segmentLabels.count > 0) {
             NSSegmentedControl* segmented =
-              [NSSegmentedControl segmentedControlWithLabels:segmentLabels
+              [RadiusSettingsSegmentedControl segmentedControlWithLabels:segmentLabels
                                                 trackingMode:NSSegmentSwitchTrackingSelectOne
                                                       target:self
                                                       action:@selector(settingsSegmentSelectionChanged:)];
             segmented.segmentStyle = NSSegmentStyleRounded;
             segmented.controlSize = NSControlSizeRegular;
             segmented.font = [NSFont systemFontOfSize:13];
+            segmented.identifier = [NSString stringWithFormat:@"%@:%@",self.selectedPaneId ?: @"rows",row[@"id"] ?: label];
             segmented.accessibilityLabel = label;
             segmented.accessibilityHelp = caption;
             segmented.toolTip = caption;
@@ -271,20 +336,23 @@
               [segmented setWidth:segmentWidth forSegment:(NSInteger)segmentIndex];
             }
             CGFloat controlWidth = segmentWidth * (CGFloat)segmentLabels.count + 6.0;
-            segmented.frame = NSMakeRect(rightEdge - controlWidth, centerY - 4.0, controlWidth, 24.0);
+            segmented.frame = NSMakeRect(rightEdge - controlWidth, floor((thisRowHeight - 32.0) / 2), controlWidth, 32.0);
             segmented.selectedSegment = selectedSegment;
             objc_setAssociatedObject(segmented, kSegmentPayloadsKey, segmentPayloads, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            [card addSubview:segmented];
+            [rowView addSubview:segmented];
+            if ([row[@"id"] isEqual:@"theme-preference"]) self.appearancePicker = segmented;
             rightEdge = rightEdge - controlWidth - 8.0;
           }
         }
 
         if (menuOptions.count > 0) {
           CGFloat popupWidth = MIN(210.0, MAX(132.0, innerWidth * 0.48));
-          NSPopUpButton* popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(rightEdge - popupWidth, centerY - 5.0, popupWidth, 26.0) pullsDown:NO];
+          NSPopUpButton* popup = [[RadiusSettingsPopUpButton alloc] initWithFrame:NSMakeRect(rightEdge - popupWidth, centerY - 5.0, popupWidth, 26.0) pullsDown:NO];
           popup.target = self;
           popup.action = @selector(settingsPopupSelectionChanged:);
           popup.controlSize = NSControlSizeRegular;
+          popup.bordered = NO;
+          popup.accessibilityLabel = label;
           popup.font = [NSFont systemFontOfSize:13];
           popup.imagePosition = NSImageLeft;
           popup.imageScaling = NSImageScaleProportionallyDown;
@@ -306,6 +374,9 @@
             }
             [popup addItemWithTitle:optionLabel];
             NSMenuItem* item = popup.lastItem;
+            item.toolTip = NativeString(option[@"description"], @"");
+            item.enabled = ![option[@"disabled"] boolValue];
+            if (NativeArray(option[@"children"]).count) item.submenu = [self settingsSubmenuForOptions:option[@"children"]];
             NSImage* itemImage = [self settingsMenuIconImageForOption:option label:optionLabel];
             if (itemImage) {
               item.image = itemImage;
@@ -329,7 +400,7 @@
             item.state = NSControlStateValueOff;
           }
 
-          [card addSubview:popup];
+          [rowView addSubview:popup];
           rightEdge = rightEdge - popupWidth - 8.0;
         }
 
@@ -337,8 +408,10 @@
           NSButton* btn = [self makeButton:buttonLabel action:@selector(performNativeRowAction:)];
           objc_setAssociatedObject(btn, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
           CGFloat btnWidth = MAX(80.0, btn.frame.size.width + 12.0);
-          btn.frame = NSMakeRect(rightEdge - btnWidth, centerY - 3.0, btnWidth, 24.0);
-          [card addSubview:btn];
+          btn.frame = NSMakeRect(rightEdge - btnWidth, floor((thisRowHeight - RadiusSettingsControlHeight) / 2), btnWidth, RadiusSettingsControlHeight);
+          btn.enabled = actionPayload != nil && (!row[@"buttonEnabled"] || [row[@"buttonEnabled"] boolValue]);
+          if ([btn isKindOfClass:RadiusSettingsActionButton.class]) ((RadiusSettingsActionButton*)btn).prominent = [row[@"prominent"] boolValue] || [row[@"buttonStyle"] isEqual:@"primary"];
+          [rowView addSubview:btn];
           rightEdge = rightEdge - btnWidth - 8.0;
         }
 
@@ -348,21 +421,21 @@
           valueField.lineBreakMode = NSLineBreakByTruncatingTail;
           CGFloat valueX = cardPaddingH + innerWidth * 0.5 + 8.0;
           valueField.frame = NSMakeRect(valueX, centerY, rightEdge - valueX, 18.0);
-          [card addSubview:valueField];
+          [rowView addSubview:valueField];
         }
 
         if (captionField) {
           // Let the caption run up to the trailing controls instead of a fixed share.
           NSRect captionFrame = captionField.frame;
-          captionFrame.size.width = MAX(0.0, rightEdge - 12.0 - cardPaddingH);
+          captionFrame.size.width = textWidthForRow(row);
           captionField.frame = captionFrame;
         }
       }
 
-      if (!syncTopToBottom) rowY += thisRowHeight;
+      rowY += thisRowHeight;
     }
 
-    y += cardHeight + 12.0;
+    y += cardHeight + RadiusSettingsStackGap;
   }
 
   [self.paneContainer setFrameSize:NSMakeSize(self.paneContainer.frame.size.width, y + 16.0)];

@@ -1,17 +1,18 @@
 import AppKit
 import QuartzCore
 
-/// Separate material and shadow for the transient sidebar. The normal sidebar
-/// continues to share the window's glass; the overlay owns only its card.
+/// Opaque themed ground and shadow for the transient sidebar. The normal
+/// sidebar continues to share the window's glass; the overlay owns its card.
 @MainActor
 final class RadiusNativeFloatingSidebarBackdrop: NSView {
-  static let cornerRadius: CGFloat = 12
-  static let windowInset: CGFloat = 6
+  // Match the page beneath the drawer so its corners cannot peek through.
+  static let cornerRadius = RadiusNativePageCorners.radius
+  static let windowInset = RadiusNativeBrowserGeometryEngine.outerInset
   // Docked rows have this glass gap before the browser card. Carry it into
   // the floating card as trailing space, without changing content widths.
   static let trailingSpace: CGFloat = RadiusNativeBrowserGeometryEngine.outerInset
-  private let material = RadiusNativeWindowBackdropView(frame: .zero,
-    placement: .overlay, cornerRadius: RadiusNativeFloatingSidebarBackdrop.cornerRadius)
+  let material = RadiusNativeWindowBackdropView(frame: .zero,
+    placement: .overlay, cornerRadius: RadiusNativeFloatingSidebarBackdrop.cornerRadius, opaque: true)
   private let border = CAShapeLayer()
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -34,8 +35,9 @@ final class RadiusNativeFloatingSidebarBackdrop: NSView {
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  func update(theme: RadiusNativeWindowGlassTheme, dark: Bool) {
+  func update(theme: RadiusNativeWindowGlassTheme, dark: Bool, look: RadiusNativeSpaceLook? = nil) {
     material.updateTheme(theme, dark: dark)
+    material.updateSpaceLook(look, dark: dark)
     layer?.shadowOpacity = dark ? 0.20 : 0.14
     border.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.16)
       : NSColor.black.withAlphaComponent(0.12)).cgColor

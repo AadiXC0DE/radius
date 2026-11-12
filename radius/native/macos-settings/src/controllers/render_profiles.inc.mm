@@ -35,310 +35,132 @@
   return items.firstObject;
 }
 
+- (void)showProfilesList:(id)sender {
+  [self visitSettingsRoute:@{@"paneId":@"profiles"}];
+}
+
+- (CGFloat)renderProfileRows:(NSArray*)rows atY:(CGFloat)y {
+  FlippedView* parent = self.paneContainer;
+  FlippedView* content = [[FlippedView alloc] initWithFrame:NSMakeRect(0,y-20,parent.bounds.size.width,0)];
+  self.paneContainer = content; [self renderRowsPane:@{@"id":@"profiles",@"rows":rows}]; self.paneContainer = parent;
+  [parent addSubview:content];
+  CGFloat bottom = y;
+  for (NSView* view in content.subviews) bottom = MAX(bottom,NSMaxY(view.frame)+content.frame.origin.y);
+  return bottom;
+}
+- (void)showCreateProfilePage:(id)sender {
+  [self visitSettingsRoute:@{@"paneId":@"profiles",@"profileDraft":@YES,@"draftName":@""}];
+  [self.window makeFirstResponder:self.profileNameField];
+}
+- (void)cancelProfileDraft:(id)sender {
+  [self.window makeFirstResponder:nil];
+  if (self.navigationIndex > 0) [self settingsGoBack:nil]; else [self selectPane:@"profiles" emitAction:YES];
+  // A cancelled draft is not a forward destination.
+  while (self.navigationHistory.count > self.navigationIndex+1) [self.navigationHistory removeLastObject];
+  [self rebuildPaneContent];
+}
+- (void)createProfileFromPage:(id)sender {
+  NSString* name = [self.profileNameField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (!self.creatingProfile || !name.length) return;
+  NSMutableDictionary* payload = [@{@"type":@"create-profile",@"name":name} mutableCopy];
+  NSNumber* source = NativeDictionary(self.snapshot[@"metadata"])[@"sourceWindowId"];
+  if ([source isKindOfClass:NSNumber.class]) payload[@"sourceWindowId"] = source;
+  [self cancelProfileDraft:nil]; EmitActionPayload(payload);
+}
+- (void)commitInlineProfileName:(NSTextField*)sender {
+  if (self.creatingProfile) { self.profileDraftName = sender.stringValue; return; }
+  NSString* profileId = objc_getAssociatedObject(sender,kActionPayloadKey);
+  NSString* value = [sender.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSDictionary* item = nil;
+  for (NSDictionary* candidate in [self profileItemsForPane:SnapshotPane(self.snapshot,@"profiles")]) if ([candidate[@"id"] isEqual:profileId]) item = candidate;
+  if (!item) return;
+  if (!value.length) { sender.stringValue = NativeString(item[@"name"],@""); return; }
+  if ([value isEqual:sender.identifier]) return;
+  sender.identifier = value;
+  if (![value isEqual:item[@"name"]]) EmitActionPayload(@{@"type":@"rename-profile",@"profileId":profileId,@"name":value});
+}
 - (void)renderProfilesPane:(NSDictionary*)pane {
-  CGFloat paneWidth = self.paneContainer.bounds.size.width;
-  CGFloat sidePadding = 28.0;
-  CGFloat listWidth = 240.0;
-  CGFloat detailX = sidePadding + listWidth + 16.0;
-  CGFloat detailWidth = paneWidth - detailX - sidePadding;
-  CGFloat paneHeight = MAX(self.scrollView.contentSize.height, 340.0);
-
-  FlippedView* listContainer = [[FlippedView alloc] initWithFrame:NSMakeRect(sidePadding, 20, listWidth, paneHeight - 28)];
-  listContainer.wantsLayer = YES;
-  listContainer.layer.backgroundColor = SettingsListBackgroundColorForView(self.paneContainer).CGColor;
-  listContainer.layer.cornerRadius = 8.0;
-  listContainer.layer.borderColor = SettingsListBorderColorForView(self.paneContainer).CGColor;
-  listContainer.layer.borderWidth = 0.5;
-  listContainer.layer.masksToBounds = YES;
-  [self.paneContainer addSubview:listContainer];
-
-  NSArray<NSDictionary*>* profileItems = [self profileItemsForPane:pane];
-  NSDictionary* selectedProfile = [self selectedProfileItemForPane:pane];
-  self.selectedProfileId = NativeString(DictionaryValue(selectedProfile, @"id"), @"");
-
-  // Fallback palette for legacy snapshots that don't carry `colorHex` per item.
-  // Real palette comes from the snapshot's `panes.profiles.profiles.colorOptions`.
-  NSArray* fallbackDotColors = @[
-    [NSColor systemTealColor],
-    [NSColor systemGreenColor],
-    [NSColor darkGrayColor],
-    [NSColor systemPinkColor],
-  ];
-
-  CGFloat innerWidth = listContainer.frame.size.width;
-  CGFloat bottomBarHeight = 34.0;
-  CGFloat containerHeight = listContainer.frame.size.height;
-  CGFloat listViewportHeight = containerHeight - bottomBarHeight;
-
-  NSColor* selectionBlue = HexColor(0x0076F9);
-  NSColor* separatorGray = SettingsSeparatorColorForView(self.paneContainer, 0.18);
-  BOOL hasSelectedProfile = selectedProfile != nil;
-
-  NSScrollView* profilesListScrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, innerWidth, listViewportHeight)];
-  profilesListScrollView.borderType = NSNoBorder;
-  profilesListScrollView.hasVerticalScroller = YES;
-  profilesListScrollView.hasHorizontalScroller = NO;
-  profilesListScrollView.autohidesScrollers = YES;
-  profilesListScrollView.drawsBackground = NO;
-  profilesListScrollView.scrollerStyle = NSScrollerStyleOverlay;
-  [listContainer addSubview:profilesListScrollView];
-
-  FlippedView* profilesListContent = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, innerWidth, listViewportHeight)];
-  profilesListContent.wantsLayer = YES;
-  profilesListContent.layer.backgroundColor = SettingsListBackgroundColorForView(self.paneContainer).CGColor;
-  profilesListScrollView.documentView = profilesListContent;
-
-  CGFloat listY = 0.0;
-  for (NSUInteger i = 0; i < profileItems.count; i++) {
-    NSDictionary* item = profileItems[i];
-    NSString* profileId = NativeString(DictionaryValue(item, @"id"), @"");
-    NSString* name = NativeString(DictionaryValue(item, @"name"), @"Profile");
-    BOOL isDefault = [DictionaryValue(item, @"isDefault") respondsToSelector:@selector(boolValue)] && [DictionaryValue(item, @"isDefault") boolValue];
-    BOOL isSelected = [profileId isEqualToString:self.selectedProfileId ?: @""];
-    CGFloat rowHeight = isDefault ? 44.0 : 32.0;
-
-    ProfileListRowView* rowView = [[ProfileListRowView alloc] initWithFrame:NSMakeRect(0, listY, innerWidth, rowHeight)];
-    rowView.wantsLayer = YES;
-    rowView.target = self;
-    rowView.action = @selector(profileRowMouseDown:);
-    rowView.menuAction = @selector(menuForProfileRow:);
-    objc_setAssociatedObject(rowView, kActionPayloadKey, profileId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (isSelected) {
-      rowView.layer.backgroundColor = selectionBlue.CGColor;
-    }
-
-    NSColor* textColor = isSelected ? [NSColor whiteColor] : [NSColor labelColor];
-
-    PassthroughLabel* nameLabel = [[PassthroughLabel alloc] initWithFrame:NSMakeRect(12, isDefault ? 20 : 7, innerWidth - 48, 18)];
-    nameLabel.editable = NO;
-    nameLabel.selectable = NO;
-    nameLabel.bordered = NO;
-    nameLabel.bezeled = NO;
-    nameLabel.drawsBackground = NO;
-    nameLabel.stringValue = name;
-    nameLabel.font = [NSFont systemFontOfSize:13 weight:(isSelected ? NSFontWeightSemibold : NSFontWeightRegular)];
-    nameLabel.textColor = textColor;
-    nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    [rowView addSubview:nameLabel];
-
-    if (isDefault) {
-      PassthroughLabel* subtitleLabel = [[PassthroughLabel alloc] initWithFrame:NSMakeRect(12, 4, innerWidth - 48, 14)];
-      subtitleLabel.editable = NO;
-      subtitleLabel.selectable = NO;
-      subtitleLabel.bordered = NO;
-      subtitleLabel.bezeled = NO;
-      subtitleLabel.drawsBackground = NO;
-      subtitleLabel.stringValue = @"Default Profile";
-      subtitleLabel.font = [NSFont systemFontOfSize:11];
-      subtitleLabel.textColor = isSelected ? [[NSColor whiteColor] colorWithAlphaComponent:0.75] : [[NSColor labelColor] colorWithAlphaComponent:0.55];
-      [rowView addSubview:subtitleLabel];
-    }
-
-    NSString* colorHex = NativeString(DictionaryValue(item, @"colorHex"), @"");
-    NSColor* dotColor = colorHex.length > 0
-                          ? HexStringColor(colorHex, fallbackDotColors[i % fallbackDotColors.count])
-                          : fallbackDotColors[i % fallbackDotColors.count];
-    // Same visual structure as the picker swatches: a transparent outer view
-    // (only its border ring is visible when selected) with the actual colour
-    // drawn as a smaller inset sublayer, leaving empty space between the
-    // colour fill and any outer ring.
-    const CGFloat dotOuterSize = 18.0;
-    const CGFloat dotColorInset = 2.0;
-    const CGFloat dotInnerSize = dotOuterSize - dotColorInset * 2;
-    ProfileColorDotView* dot = [[ProfileColorDotView alloc] initWithFrame:NSMakeRect(innerWidth - 26 - 2, isDefault ? 13 : 7, dotOuterSize, dotOuterSize)];
-    dot.wantsLayer = YES;
-    dot.layer.cornerRadius = dotOuterSize / 2.0;
-    dot.layer.backgroundColor = NSColor.clearColor.CGColor;
-    dot.toolTip = @"Change profile color";
-    dot.target = self;
-    dot.action = @selector(showProfileColorPopover:);
-    objc_setAssociatedObject(dot, kActionPayloadKey, profileId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-    CALayer* innerColor = [CALayer layer];
-    innerColor.frame = NSMakeRect(dotColorInset, dotColorInset, dotInnerSize, dotInnerSize);
-    innerColor.cornerRadius = dotInnerSize / 2.0;
-    innerColor.backgroundColor = dotColor.CGColor;
-    [dot.layer addSublayer:innerColor];
-
-    // Selected row gets a white outline at the outer edge so the colour reads
-    // as floating inside a halo against the blue selection background.
-    if (isSelected) {
-      dot.layer.borderColor = [NSColor whiteColor].CGColor;
-      dot.layer.borderWidth = 1.5;
-    }
-
-    [rowView addSubview:dot];
-
-    [profilesListContent addSubview:rowView];
-    listY += rowHeight;
-
-    if (i < profileItems.count - 1) {
-      NSView* rowSeparator = [[NSView alloc] initWithFrame:NSMakeRect(12, listY, innerWidth - 24, 1)];
-      rowSeparator.wantsLayer = YES;
-      rowSeparator.layer.backgroundColor = separatorGray.CGColor;
-      [profilesListContent addSubview:rowSeparator];
-      listY += 1.0;
-    }
+  CGFloat width = self.paneContainer.bounds.size.width;
+  CGFloat cardWidth = width-40;
+  NSArray* items = [self profileItemsForPane:pane];
+  if (self.showingProfileDetail && !self.creatingProfile) {
+    BOOL exists = NO;
+    for (NSDictionary* item in items) if ([item[@"id"] isEqual:self.selectedProfileId]) exists = YES;
+    if (!exists) self.showingProfileDetail = NO;
   }
-
-  if (listY < listViewportHeight) {
-    ProfileListWhitespaceView* blankSpaceView = [[ProfileListWhitespaceView alloc] initWithFrame:NSMakeRect(0, listY, innerWidth, listViewportHeight - listY)];
-    blankSpaceView.wantsLayer = YES;
-    blankSpaceView.layer.backgroundColor = NSColor.clearColor.CGColor;
-    blankSpaceView.target = self;
-    blankSpaceView.action = @selector(profileListWhitespaceMouseDown:);
-    [profilesListContent addSubview:blankSpaceView];
-  }
-
-  [profilesListContent setFrameSize:NSMakeSize(innerWidth, MAX(listY, listViewportHeight))];
-
-  CGFloat bottomBarY = containerHeight - bottomBarHeight;
-  FlippedView* bottomBar = [[FlippedView alloc] initWithFrame:NSMakeRect(0, bottomBarY, innerWidth, bottomBarHeight)];
-  bottomBar.wantsLayer = YES;
-  bottomBar.layer.backgroundColor = SettingsListFooterBackgroundColorForView(listContainer).CGColor;
-
-  [bottomBar addSubview:SettingsListFooterSeparator(innerWidth, listContainer)];
-
-  CGFloat btnW = 30.0;
-  CGFloat btnH = 26.0;
-  CGFloat btnY = floor((bottomBarHeight - btnH) / 2.0) + 1.0;
-
-  HoverableRowView* addWrap = [[HoverableRowView alloc] initWithFrame:NSMakeRect(2, btnY, btnW, btnH)];
-  addWrap.wantsLayer = YES;
-  addWrap.layer.cornerRadius = 4.0;
-  NSButton* addBtn = [NSButton buttonWithTitle:@"+" target:self action:@selector(showCreateProfileSheet:)];
-  addBtn.bordered = NO;
-  addBtn.font = [NSFont systemFontOfSize:17 weight:NSFontWeightRegular];
-  addBtn.contentTintColor = [NSColor secondaryLabelColor];
-  addBtn.frame = NSMakeRect(0, 0, btnW, btnH);
-  [addWrap addSubview:addBtn];
-  [bottomBar addSubview:addWrap];
-
-  HoverableRowView* removeWrap = [[HoverableRowView alloc] initWithFrame:NSMakeRect(2 + btnW, btnY, btnW, btnH)];
-  removeWrap.wantsLayer = YES;
-  removeWrap.layer.cornerRadius = 4.0;
-  NSButton* removeBtn = [NSButton buttonWithTitle:@"\u2013" target:self action:@selector(showDeleteProfileSheet:)];
-  removeBtn.bordered = NO;
-  removeBtn.font = [NSFont systemFontOfSize:17 weight:NSFontWeightRegular];
-  removeBtn.contentTintColor = [NSColor secondaryLabelColor];
-  removeBtn.enabled = profileItems.count > 1 && hasSelectedProfile;
-  removeBtn.frame = NSMakeRect(0, 0, btnW, btnH);
-  [removeWrap addSubview:removeBtn];
-  [bottomBar addSubview:removeWrap];
-
-  HoverableRowView* moreWrap = [[HoverableRowView alloc] initWithFrame:NSMakeRect(innerWidth - btnW - 4, btnY, btnW, btnH)];
-  moreWrap.wantsLayer = YES;
-  moreWrap.layer.cornerRadius = 4.0;
-  NSButton* moreBtn = [NSButton buttonWithTitle:@"\u2026" target:self action:@selector(showProfilesMenu:)];
-  moreBtn.bordered = NO;
-  moreBtn.font = [NSFont systemFontOfSize:17 weight:NSFontWeightRegular];
-  moreBtn.contentTintColor = [NSColor secondaryLabelColor];
-  moreBtn.enabled = hasSelectedProfile;
-  moreBtn.frame = NSMakeRect(0, 0, btnW, btnH);
-  [moreWrap addSubview:moreBtn];
-  [bottomBar addSubview:moreWrap];
-
-  [listContainer addSubview:bottomBar];
-
-  ProfileListWhitespaceView* detailBackground = [[ProfileListWhitespaceView alloc] initWithFrame:NSMakeRect(detailX, 20, detailWidth, paneHeight - 28)];
-  detailBackground.wantsLayer = YES;
-  detailBackground.layer.backgroundColor = NSColor.clearColor.CGColor;
-  detailBackground.target = self;
-  detailBackground.action = @selector(profileListWhitespaceMouseDown:);
-  [self.paneContainer addSubview:detailBackground];
-
-  NSArray* iconBgColors = @[
-    [NSColor systemBlueColor],
-    [NSColor systemYellowColor],
-    [NSColor systemGreenColor],
-    [NSColor systemOrangeColor],
-  ];
-
-  NSArray* rows = [pane[@"rows"] isKindOfClass:[NSArray class]] ? pane[@"rows"] : @[];
-  CGFloat detailY = 20.0;
-
-  for (NSUInteger ri = 0; ri < rows.count; ri++) {
-    NSDictionary* row = rows[ri];
-    NSString* label = NativeString(row[@"label"], @"");
-    NSString* sfSymbolName = NativeString(row[@"value"], @"gearshape");
-    NSDictionary* actionPayload = ActionPayloadForRow(row);
-
-    HoverableRowView* detailRow = [[HoverableRowView alloc] initWithFrame:NSMakeRect(detailX + 4, detailY, detailWidth - 4, 36)];
-    detailRow.wantsLayer = YES;
-    detailRow.layer.cornerRadius = 6.0;
-    detailRow.alphaValue = hasSelectedProfile ? 1.0 : 0.58;
-    if (actionPayload && hasSelectedProfile) {
-      objc_setAssociatedObject(detailRow, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      NSClickGestureRecognizer* detailRowClickRecognizer = [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(profileDetailRowClicked:)];
-      [detailRow addGestureRecognizer:detailRowClickRecognizer];
+  NSDictionary* selected = self.creatingProfile ? nil : [self selectedProfileItemForPane:pane];
+  if (!self.creatingProfile) self.selectedProfileId = NativeString(selected[@"id"],@"");
+  if (!selected && !self.creatingProfile) self.showingProfileDetail = NO;
+  NSString* title = self.creatingProfile ? @"New Profile" : self.showingProfileDetail ? NativeString(selected[@"name"],@"Profile") : @"Profiles";
+  NSString* subtitle = self.creatingProfile ? @"Separate browsing data, sign-ins and preferences." : self.showingProfileDetail ? ([selected[@"isDefault"] boolValue] ? @"Default profile" : @"Separate browsing data and preferences") : @"Separate browsing data, sign-ins and preferences.";
+  CGFloat y = RadiusSettingsIntro(self.paneContainer,title,subtitle,@"profiles",@"person.crop.rectangle");
+  if (!self.showingProfileDetail) {
+    RadiusSettingsGroupView* list = RadiusSettingsGroup(NSMakeRect(20,y,cardWidth,44*(items.count+1)),YES); [self.paneContainer addSubview:list];
+    CGFloat rowY = 0;
+    for (NSDictionary* item in items) {
+      NSString* profileId = NativeString(item[@"id"],@"");
+      ProfileListRowView* row = [[ProfileListRowView alloc] initWithFrame:NSMakeRect(0,rowY,cardWidth,44)];
+      row.target = self; row.action = @selector(profileRowMouseDown:); row.menuAction = @selector(menuForProfileRow:);
+      objc_setAssociatedObject(row,kActionPayloadKey,profileId,OBJC_ASSOCIATION_COPY_NONATOMIC); [list addSubview:row];
+      RadiusSettingsDisclosureButton* button = [RadiusSettingsDisclosureButton buttonWithTitle:NativeString(item[@"name"],@"Profile") target:self action:@selector(profileRowMouseDown:)];
+      button.frame = row.bounds; button.symbol = @"person.crop.rectangle"; button.accessibilityLabel = button.title;
+      objc_setAssociatedObject(button,kActionPayloadKey,profileId,OBJC_ASSOCIATION_COPY_NONATOMIC); [row addSubview:button];
+      rowY += 44; [list addSubview:[[RadiusSettingsDividerView alloc] initWithFrame:NSMakeRect(10,rowY,cardWidth-20,0.5)]];
     }
-
-    if (@available(macOS 11.0, *)) {
-      NSColor* bgColor = hasSelectedProfile
-                           ? iconBgColors[ri % iconBgColors.count]
-                           : [iconBgColors[ri % iconBgColors.count] colorWithAlphaComponent:0.5];
-      NSView* iconBg = [[NSView alloc] initWithFrame:NSMakeRect(8, 4, 28, 28)];
-      iconBg.wantsLayer = YES;
-      iconBg.layer.cornerRadius = 6.0;
-      iconBg.layer.backgroundColor = bgColor.CGColor;
-      [detailRow addSubview:iconBg];
-
-      NSImage* icon = [NSImage imageWithSystemSymbolName:sfSymbolName accessibilityDescription:label];
-      if (icon) {
-        NSImageView* iconView = [[NSImageView alloc] initWithFrame:NSMakeRect(4, 4, 20, 20)];
-        iconView.image = icon;
-        iconView.contentTintColor = [NSColor whiteColor];
-        [iconBg addSubview:iconView];
+    RadiusSettingsActionButton* add = [RadiusSettingsActionButton buttonWithTitle:@"＋  Add Profile" target:self action:@selector(showCreateProfilePage:)];
+    add.accessibilityLabel = @"Add Profile"; add.plain = YES; add.frame = NSMakeRect(cardWidth-130,rowY+8,120,28); add.autoresizingMask = NSViewMinXMargin; [list addSubview:add];
+    RadiusSettingsActionButton* import = [RadiusSettingsActionButton buttonWithTitle:@"Import Profile…" target:self action:@selector(performNativeRowAction:)];
+    import.accessibilityLabel = @"Import Profile"; import.toolTip = @"Import a profile from another browser";
+    import.plain = YES; import.frame = NSMakeRect(cardWidth-260,rowY+8,120,28); import.autoresizingMask = NSViewMinXMargin;
+    objc_setAssociatedObject(import,kActionPayloadKey,@{@"type":@"import-chrome-profile"},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [list addSubview:import];
+    y += list.frame.size.height+10;
+    NSMutableArray* defaults = [NSMutableArray array];
+    for (NSDictionary* item in items) [defaults addObject:@{@"id":item[@"id"],@"label":item[@"name"],@"selected":item[@"isDefault"] ?: @NO,@"actionPayload":@{@"type":@"set-default-profile",@"profileId":item[@"id"]}}];
+    if (defaults.count) y = [self renderProfileRows:@[@{@"label":@"Default profile when creating a new space",@"menuOptions":defaults}] atY:y];
+  } else {
+    RadiusSettingsGroupView* identity = RadiusSettingsGroup(NSMakeRect(20,y,cardWidth,44),YES); [self.paneContainer addSubview:identity];
+    NSTextField* label = [self makePrimaryLabel:@"Name"]; label.frame = NSMakeRect(10,13,180,18); [identity addSubview:label];
+    RadiusSettingsInlineTextField* name = [[RadiusSettingsInlineTextField alloc] initWithFrame:NSMakeRect(cardWidth-190,9,180,26)];
+    name.stringValue = self.creatingProfile ? self.profileDraftName ?: @"" : NativeString(selected[@"name"],@""); name.placeholderString = @"Profile name";
+    name.identifier = name.stringValue; name.accessibilityLabel = @"Profile name"; name.target = self; name.action = @selector(commitInlineProfileName:); name.delegate = self;
+    objc_setAssociatedObject(name,kActionPayloadKey,self.selectedProfileId ?: @"",OBJC_ASSOCIATION_COPY_NONATOMIC); [identity addSubview:name]; self.profileNameField = name;
+    y += 54;
+    y = [self renderProfileRows:@[@{@"label":@"Sign-ins",@"description":@"Browsing data and sign-ins are separate for each profile.",@"value":@"Separate"}] atY:y]+10;
+    if (self.creatingProfile) {
+      RadiusSettingsActionButton* cancel = [RadiusSettingsActionButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelProfileDraft:)];
+      cancel.frame = NSMakeRect(width-240,y+10,80,28); cancel.keyEquivalent = @"\e"; [self.paneContainer addSubview:cancel];
+      RadiusSettingsActionButton* create = [RadiusSettingsActionButton buttonWithTitle:@"Create Profile" target:self action:@selector(createProfileFromPage:)];
+      create.prominent = YES; create.frame = NSMakeRect(width-150,y+10,130,28); create.keyEquivalent = @"\r";
+      create.enabled = [[name.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] length]>0;
+      [self.paneContainer addSubview:create]; self.profileCreateButton = create; y += 48;
+    } else {
+      NSMutableArray* rows = [NSMutableArray array];
+      for (NSDictionary* source in NativeArray(pane[@"rows"]) ?: @[]) {
+        NSMutableDictionary* row = [source mutableCopy]; row[@"kind"] = @"disclosure"; row[@"leadingIcon"] = NativeString(row[@"value"],@"gearshape"); row[@"value"] = @"";
+        NSMutableDictionary* payload = [ActionPayloadForRow(row) mutableCopy]; if (payload) { payload[@"profileId"] = self.selectedProfileId; row[@"actionPayload"] = payload; }
+        [rows addObject:row];
       }
+      y = [self renderProfileRows:rows atY:y]+10;
+      RadiusSettingsGroupView* browsing = RadiusSettingsGroup(NSMakeRect(20,y,cardWidth,44),YES); [self.paneContainer addSubview:browsing];
+      NSTextField* browsingLabel = [self makePrimaryLabel:@"Browsing data"]; browsingLabel.frame = NSMakeRect(10,13,200,18); [browsing addSubview:browsingLabel];
+      NSButton* clear = [self makeButton:@"Clear…" action:@selector(openElectronSectionFromButton:)]; clear.identifier = @"profiles"; clear.frame = NSMakeRect(cardWidth-100,8,90,28); [browsing addSubview:clear]; y += 54;
+      RadiusSettingsGroupView* deletion = RadiusSettingsGroup(NSMakeRect(20,y,cardWidth,54),YES); [self.paneContainer addSubview:deletion];
+      NSTextField* deleteLabel = [self makePrimaryLabel:@"Delete Profile"]; deleteLabel.frame = NSMakeRect(10,9,cardWidth-120,18); [deletion addSubview:deleteLabel];
+      [deletion addSubview:RadiusSettingsNote(@"Remove this profile and its browsing data.",NSMakeRect(10,27,cardWidth-120,17))];
+      NSButton* remove = [self makeButton:@"Delete…" action:@selector(showDeleteProfileSheet:)]; remove.frame = NSMakeRect(cardWidth-100,13,90,28); remove.enabled = items.count>1; [deletion addSubview:remove]; y += 54;
+      RadiusSettingsActionButton* more = [RadiusSettingsActionButton buttonWithTitle:@"•••" target:self action:@selector(showProfilesMenu:)]; more.plain = YES; more.accessibilityLabel = @"Profile options"; more.frame = NSMakeRect(width-48,12,28,28); [self.pageChrome addSubview:more];
     }
-
-    NSTextField* labelField = [NSTextField labelWithString:label];
-    labelField.font = [NSFont systemFontOfSize:13];
-    labelField.textColor = hasSelectedProfile ? [NSColor labelColor] : [NSColor secondaryLabelColor];
-    labelField.frame = NSMakeRect(44, 10, detailWidth - 100, 18);
-    [detailRow addSubview:labelField];
-
-    if (@available(macOS 11.0, *)) {
-      NSImage* arrow = [NSImage imageWithSystemSymbolName:@"arrow.up.forward" accessibilityDescription:@""];
-      if (arrow) {
-        NSImageView* arrowView = [[NSImageView alloc] initWithFrame:NSMakeRect(detailRow.frame.size.width - 24, 12, 12, 12)];
-        arrowView.image = arrow;
-        arrowView.contentTintColor = [NSColor tertiaryLabelColor];
-        [detailRow addSubview:arrowView];
-      }
-    }
-
-    [self.paneContainer addSubview:detailRow];
-    detailY += 40.0;
   }
-
-  NSButton* clearBtn = [self makeButton:@"Clear Browsing Data\u2026" action:@selector(openElectronSectionFromButton:)];
-  clearBtn.identifier = @"profiles";
-  [clearBtn sizeToFit];
-  clearBtn.frame = NSMakeRect(
-    detailX + detailWidth - clearBtn.frame.size.width - 32,
-    paneHeight - 44,
-    clearBtn.frame.size.width + 16,
-    28);
-  clearBtn.enabled = hasSelectedProfile;
-  clearBtn.alphaValue = hasSelectedProfile ? 1.0 : 0.58;
-  [self.paneContainer addSubview:clearBtn];
-
-  [self.paneContainer setFrameSize:NSMakeSize(paneWidth, paneHeight)];
+  [self.paneContainer setFrameSize:NSMakeSize(width,MAX(self.settingsViewportSize.height,y+20))];
 }
 
 - (void)profileRowMouseDown:(NSView*)sender {
-  // The row view's mouseDown fires this. If the user clicked the colour dot,
-  // the dot's own mouseDown ran first and consumed the event — we never
-  // reach this method in that case, so no extra guard is needed. Clicks on
-  // labels (NSTextField) or empty padding inside the row do bubble up here
-  // because labels don't override mouseDown to consume it.
+  // Whole-row disclosure and context menu share the same profile identity.
   id associatedProfileId = objc_getAssociatedObject(sender, kActionPayloadKey);
   NSString* profileId = [associatedProfileId isKindOfClass:[NSString class]] ? (NSString*)associatedProfileId : @"";
-  if (profileId.length == 0 || [profileId isEqualToString:self.selectedProfileId ?: @""]) return;
-  self.profileSelectionCleared = NO;
-  self.selectedProfileId = profileId;
-  [self rebuildPaneContent];
+  if (profileId.length == 0) return;
+  [self visitSettingsRoute:@{@"paneId":@"profiles",@"profileId":profileId}];
 }
 
 - (void)profileListWhitespaceMouseDown:(NSView*)sender {
@@ -472,7 +294,7 @@
   viewController.view = contentView;
 
   [self.profileColorPopover performClose:nil];
-  NSPopover* popover = [[NSPopover alloc] init];
+  NSPopover* popover = [[RadiusSettingsPopover alloc] init];
   popover.behavior = NSPopoverBehaviorTransient;
   popover.animates = YES;
   popover.contentViewController = viewController;

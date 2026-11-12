@@ -612,7 +612,6 @@ final class RadiusNativeTabHoverCardContentView: NSView {
   private let tooltip = RadiusNativeTabHoverCardTooltip()
   private let glassBackdrop = RadiusNativeGlassEffectView(
     placement: .detachedPopover, cornerRadius: RadiusNativeTabHoverCardPresentation.cornerRadius)
-  private let selectionSurface = RadiusNativeTabSelectionSurface()
   private(set) var preferredSize: CGSize = .zero
 
   var debugActionButtonIDs: [String] { actionButtons.map(\.buttonId) }
@@ -627,10 +626,6 @@ final class RadiusNativeTabHoverCardContentView: NSView {
     glassBackdrop.frame = bounds
     glassBackdrop.autoresizingMask = [.width, .height]
     addSubview(glassBackdrop)
-    // Keep the live material underneath the same raised paint used by selected tabs.
-    selectionSurface.frame = bounds
-    selectionSurface.autoresizingMask = [.width, .height]
-    addSubview(selectionSurface)
     updateGlassPresentation()
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
@@ -648,7 +643,6 @@ final class RadiusNativeTabHoverCardContentView: NSView {
   override func layout() {
     super.layout()
     glassBackdrop.frame = bounds
-    selectionSurface.frame = bounds
     for button in actionButtons { button.frame.origin.y = bounds.height - 32 }
   }
 
@@ -664,12 +658,10 @@ final class RadiusNativeTabHoverCardContentView: NSView {
   }
 
   private func updateGlassPresentation() {
-    selectionSurface.configure(
-      selected: true,
-      dark: isDark(),
-      cornerRadius: RadiusNativeTabHoverCardPresentation.cornerRadius,
-      appearance: .radiusDefaults
-    )
+    // The shared native material owns the fill and rim. An additional painted
+    // selection surface obscures the backdrop and makes the card look opaque.
+    glassBackdrop.appearance = NSAppearance(named: isDark() ? .darkAqua : .aqua)
+    glassBackdrop.setTintColor(nil)
   }
 
   override func updateTrackingAreas() {
@@ -752,7 +744,7 @@ final class RadiusNativeTabHoverCardContentView: NSView {
     displayedItems = currentDisplayItems
     for button in actionButtons { button.prepareForRemoval() }
     actionButtons.removeAll()
-    subviews.filter { $0 !== glassBackdrop && $0 !== selectionSurface }
+    subviews.filter { $0 !== glassBackdrop }
       .forEach { $0.removeFromSuperview() }
 
     let cardWidth = RadiusNativeTabHoverCardPresentation.cardWidth
@@ -909,7 +901,7 @@ final class RadiusNativeTabHoverCardContentView: NSView {
     cursorY += buttonHeight + 2
     preferredSize = CGSize(width: cardWidth, height: cursorY)
     frame.size = preferredSize
-    setAccessibilityChildren(subviews.filter { $0 !== glassBackdrop && $0 !== selectionSurface })
+    setAccessibilityChildren(subviews.filter { $0 !== glassBackdrop })
     needsLayout = true
   }
 

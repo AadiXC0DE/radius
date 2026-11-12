@@ -11,7 +11,7 @@ import console from 'node:console'
 import { setTimeout, clearTimeout } from 'node:timers'
 
 const auditDragLabel = process.env.RADIUS_CURSOR_DRAG_LABEL_AUDIT === '1'
-test(auditDragLabel ? 'Native drag input tracks correctly and the action label stays stable near the viewport edge'
+test(process.env.RADIUS_CHAT_THEME_ONLY === '1' ? 'Space themes match real chat CSS and native overlays in light, dark and private appearance' : auditDragLabel ? 'Native drag input tracks correctly and the action label stays stable near the viewport edge'
   : 'Cua cursor and action tag visibly follow the window theme over native browser tabs', {
   skip: process.platform !== 'darwin' || !process.env.RADIUS_ELECTRON_EXEC_PATH || !process.env.CODEX_VIRTUAL_DISPLAY_ID,
   timeout: 60_000,

@@ -144,68 +144,74 @@ function splitRightFixture() {
   }
 }
 
-test('split right uses the latest singular active pane, not another highlighted split member', async () => {
-  const fixture = splitRightFixture()
-  const run = fixture.registry.get('tabs.split-right')!
-  assert.equal(typeof run, 'function')
-  run()
-  fixture.update({ activeTabId: 3 })
-  run()
-  await Promise.resolve()
-  assert.deepEqual(fixture.calls, [
-    ['right', { anchorTabId: 7 }],
-    ['right', { anchorTabId: 3 }],
-  ])
-  assert.deepEqual(fixture.failures, [])
-  fixture.service.stop()
-  assert.equal(fixture.registry.get('tabs.split-right'), undefined)
-  run()
-  assert.equal(fixture.calls.length, 2)
-})
-
-test('split right ignores missing anchors and reports native rejection without fallback creation', async () => {
-  const fixture = splitRightFixture()
-  const run = fixture.registry.get('tabs.split-right')!
-  for (const activeTabId of [null, 999]) {
-    fixture.update({ activeTabId })
+for (const [shortcutId, direction, accelerator] of [
+  ['tabs.split-right', 'right', 'Command+D'],
+  ['tabs.split-down', 'down', 'Command+Shift+D'],
+] as const) {
+  test(`${direction} split uses the latest singular active pane`, async () => {
+    const fixture = splitRightFixture()
+    const run = fixture.registry.get(shortcutId)!
+    assert.equal(typeof run, 'function')
     run()
-  }
-  assert.deepEqual(fixture.calls, [])
-  const rejection = new Error('native rejected split')
-  fixture.update({ activeTabId: 7, splitTabWithNewTab: async () => { throw rejection } })
-  run()
-  await Promise.resolve()
-  assert.deepEqual(fixture.failures, [['tabs.split-right', rejection]])
-  fixture.service.stop()
-})
+    fixture.update({ activeTabId: 3 })
+    run()
+    await Promise.resolve()
+    assert.deepEqual(fixture.calls, [
+      [direction, { anchorTabId: 7 }],
+      [direction, { anchorTabId: 3 }],
+    ])
+    assert.deepEqual(fixture.failures, [])
+    fixture.service.stop()
+    assert.equal(fixture.registry.get(shortcutId), undefined)
+    run()
+    assert.equal(fixture.calls.length, 2)
+  })
 
-test('command-d creates only one split when main and the focused page both report the keypress', async () => {
-  const fixture = splitRightFixture()
-  let main: (event: BrowserShortcutTriggerEvent) => void = () => {}
-  let page: (event: WebsiteKeybindingEventDetail) => void = () => {}
-  const scheduled: Array<() => void> = []
-  let legacyCalls = 0
-  const release = fixture.registry.register('tabs.split-right', {}, () => { legacyCalls += 1 }, 'feature')
-  const entry = {
-    ...getShortcut('tabs.split-right')!, normalizedAccelerator: 'Command+D',
-    conflictPolicy: 'radius-first', normalizedAlternateAccelerators: [],
-  } as BrowserShortcutSnapshotEntry
-  const transport = new RendererBrowserShortcutTransport(fixture.registry, {
-    addWebsiteKeybindingListener: listener => { page = listener; return () => {} },
-    onBrowserShortcut: listener => { main = listener; return () => {} },
-    dispatchUnhandled: () => { throw new Error('unhandled shortcut') }, now: () => 100,
-    schedule: callback => { scheduled.push(callback) }, confirmWebsiteConflict: () => false,
-    setKeybindingConflictPolicy: async () => {}, runBrowserShortcut: async () => { throw new Error('loop') },
-  }, { ensureSubscription: () => {}, findWebsiteEntry: accelerator => accelerator === 'Command+D' ? entry : null })
-  transport.start()
-  page({ accelerator: 'Command+D', defaultPrevented: true })
-  main({ id: 'tabs.split-right' })
-  scheduled.splice(0).forEach(callback => callback())
-  await Promise.resolve()
-  assert.deepEqual(fixture.calls, [['right', { anchorTabId: 7 }]])
-  assert.equal(legacyCalls, 0)
-  assert.deepEqual(fixture.failures, [])
-  transport.dispose()
-  release()
-  fixture.service.stop()
-})
+  test(`${direction} split ignores missing anchors and reports native rejection without fallback creation`, async () => {
+    const fixture = splitRightFixture()
+    const run = fixture.registry.get(shortcutId)!
+    for (const activeTabId of [null, 999]) {
+      fixture.update({ activeTabId })
+      run()
+    }
+    assert.deepEqual(fixture.calls, [])
+    const rejection = new Error('native rejected split')
+    fixture.update({ activeTabId: 7, splitTabWithNewTab: async () => { throw rejection } })
+    run()
+    await Promise.resolve()
+    assert.deepEqual(fixture.failures, [[shortcutId, rejection]])
+    fixture.service.stop()
+  })
+
+  test(`${accelerator} creates only one split when main and the focused page both report the keypress`, async () => {
+    const fixture = splitRightFixture()
+    let main: (event: BrowserShortcutTriggerEvent) => void = () => {}
+    let page: (event: WebsiteKeybindingEventDetail) => void = () => {}
+    const scheduled: Array<() => void> = []
+    let legacyCalls = 0
+    const release = fixture.registry.register(shortcutId, {}, () => { legacyCalls += 1 }, 'feature')
+    const entry = {
+      ...getShortcut(shortcutId)!, normalizedAccelerator: accelerator,
+      conflictPolicy: 'radius-first', normalizedAlternateAccelerators: [],
+    } as BrowserShortcutSnapshotEntry
+    const transport = new RendererBrowserShortcutTransport(fixture.registry, {
+      addWebsiteKeybindingListener: listener => { page = listener; return () => {} },
+      onBrowserShortcut: listener => { main = listener; return () => {} },
+      dispatchUnhandled: () => { throw new Error('unhandled shortcut') }, now: () => 100,
+      schedule: callback => { scheduled.push(callback) }, confirmWebsiteConflict: () => false,
+      setKeybindingConflictPolicy: async () => {}, runBrowserShortcut: async () => { throw new Error('loop') },
+    }, { ensureSubscription: () => {}, findWebsiteEntry: candidate => candidate === accelerator ? entry : null })
+    transport.start()
+    page({ accelerator, defaultPrevented: true })
+    main({ id: shortcutId })
+    scheduled.splice(0).forEach(callback => callback())
+    await Promise.resolve()
+    assert.deepEqual(fixture.calls, [[direction, { anchorTabId: 7 }]])
+    assert.equal(legacyCalls, 0)
+    assert.deepEqual(fixture.failures, [])
+    transport.dispose()
+    release()
+    fixture.service.stop()
+  })
+
+}

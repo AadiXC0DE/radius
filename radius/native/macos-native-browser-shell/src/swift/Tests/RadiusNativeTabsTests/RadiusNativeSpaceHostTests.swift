@@ -13,7 +13,7 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     let suite = "NativeSpaceHost.\(UUID().uuidString)"
     let defaults: UserDefaults
 
-    init() throws {
+    init(sharedPinned: Bool = false, pinnedActive: Bool = false, sharedPinnedCount: Int = 1) throws {
       _ = NSApplication.shared
       defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
       window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 700),
@@ -24,8 +24,12 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
         let state = RadiusNativeBrowserShellState(revision: 1, nativeRevision: 1,
           nativeLayoutRevision: 1, shellId: "space-\(index)",
           spaces: (0..<3).map { .init(id: "p\($0)", name: "Profile \($0)", color: "#7788aa", active: $0 == index) },
-          activeTabId: index + 1, sidebarWidth: 260,
-          tabs: [.init(tabId: index + 1, title: "Space \(index) tab", url: "about:blank", active: true)])
+          activeTabId: pinnedActive ? 100 + index : index + 1, sidebarWidth: 260,
+          tabs: [.init(tabId: index + 1, title: "Space \(index) tab", url: "about:blank", active: !pinnedActive)]
+            + (sharedPinned ? (0..<sharedPinnedCount).map { pin in
+              .init(tabId: 100 * (pin + 1) + index, title: "Shared pin \(pin)", url: "https://example.test/\(pin)",
+                active: pinnedActive && pin == 0, pinned: true)
+            } : []))
         states.append(state)
         let controller = RadiusNativeBrowserShellController(sourceView: container, state: state,
           intentDelivery: .legacyJSON { [weak self] in self?.intents.append($0) },
@@ -47,6 +51,220 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
       window.close()
       defaults.removePersistentDomain(forName: suite)
     }
+  }
+
+  func testIdenticalPinsProjectsAndTabsChromeStayFixedAcrossSwipeAndReversal() throws {
+    for active in [false, true] {
+      let f = try Fixture(sharedPinned: true, pinnedActive: active, sharedPinnedCount: 2); defer { f.close() }
+      let host = RadiusNativeSpacePageHost.forWindow(f.window)
+      func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+      let pages = try (0..<3).map { index in
+        try XCTUnwrap(descendants(host.surface).compactMap { $0 as? RadiusNativeSpacePageView }.first { page in
+          descendants(page).compactMap { $0 as? RadiusNativeTabRowView }.contains { $0.item.tabIds == [100 + index] }
+        })
+      }
+      let pins = try pages.map { page in
+        try XCTUnwrap(descendants(page).compactMap { $0 as? RadiusNativeTabRowView }.first { $0.item.pinned })
+      }
+      let parents = pins.map(\.superview)
+      let originalFrames = pins.map(\.frame)
+      func assertStationary(_ indices: [Int]) throws {
+        for index in indices {
+          let page = pages[index]
+          let elements = try XCTUnwrap(page.stationaryElements?())
+          XCTAssertEqual(elements.count, 6, "Pins, projects, divider, Tabs header, and New Tab")
+          for kind in ["projectsBoundary", "tabsHeader", "newTab"] {
+            XCTAssertEqual(elements.filter { $0.content.first?.first == kind }.count, 1)
+          }
+          let pageTranslation = try XCTUnwrap(page.superview?.layer).sublayerTransform.m41
+            + (host.surface.track.layer?.sublayerTransform.m41 ?? 0)
+          for element in elements {
+            for view in element.views {
+              XCTAssertEqual((view.layer?.transform.m41 ?? 0) + pageTranslation, 0, accuracy: 0.001,
+                "Space \(index), \(element.content), view \(view.identifier?.rawValue ?? String(describing: type(of: view)))")
+            }
+          }
+          XCTAssertEqual(pins[index].frame, originalFrames[index])
+          XCTAssertTrue(pins[index].superview === parents[index])
+          XCTAssertFalse(page.acceptsSpaceInput)
+          for row in descendants(page).compactMap({ $0 as? RadiusNativeTabRowView }) where !row.item.pinned {
+            XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(row.layer).transform),
+              "Ordinary tabs continue travelling with their Space")
+          }
+        }
+      }
+      let spaces = f.states[0].spaces
+      for translation: CGFloat in [-1, -65, -130, -259, -40] {
+        host.trackSwipe(from: pages[0], spaces: spaces, translation: translation)
+        try assertStationary([0, 1])
+      }
+      host.cancelSwipe(from: pages[0], animated: false)
+      XCTAssertTrue(pins.allSatisfy { CATransform3DIsIdentity($0.layer!.transform) })
+      XCTAssertTrue(pages[0].acceptsSpaceInput)
+      f.shells.forEach { $0.debugSetReducedMotion(false) }
+      host.trackSwipe(from: pages[0], spaces: spaces, translation: -100)
+      XCTAssertTrue(f.shells[1].presentSpace(from: f.shells[0], direction: 1))
+      try assertStationary([0, 1])
+      host.trackSwipe(from: pages[1], spaces: f.states[1].spaces, translation: 20)
+      try assertStationary([0, 1])
+      host.settle()
+      XCTAssertTrue(pins.allSatisfy { CATransform3DIsIdentity($0.layer!.transform) })
+      for page in pages {
+        for element in page.stationaryElements?() ?? [] {
+          XCTAssertTrue(element.views.allSatisfy { CATransform3DIsIdentity($0.layer!.transform) })
+        }
+      }
+      XCTAssertTrue(pages[1].acceptsSpaceInput)
+    }
+  }
+
+  func testFloatingSidebarStationaryRowsHaveNoClippingGapAtThePageSeam() throws {
+    let f = try Fixture(); defer { f.close() }
+    XCTAssertTrue(f.shells[0].requestSidebarToggleFromShortcut())
+    XCTAssertTrue(f.shells[0].revealCollapsedSidebarOverlay())
+    XCTAssertTrue(f.shells[1].presentSpace(from: f.shells[0], direction: 1))
+    XCTAssertTrue(f.shells[0].presentSpace(from: f.shells[1], direction: -1))
+    let host = RadiusNativeSpacePageHost.forWindow(f.window)
+    func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    let pages = descendants(host.surface).compactMap { $0 as? RadiusNativeSpacePageView }
+      .filter { $0.stationaryElements != nil }
+    let source = try XCTUnwrap(pages.first { $0.acceptsSpaceInput })
+    XCTAssertGreaterThan(host.surface.bounds.width, 260, "Exercise the floating glass gutter")
+    host.trackSwipe(from: source, spaces: f.states[0].spaces, translation: -130.25)
+    for page in pages where !page.isHidden {
+      let document = try XCTUnwrap(descendants(page).compactMap { $0 as? RadiusNativeShellDocumentView }.first)
+      let clip = try XCTUnwrap(document.superview as? NSClipView)
+      let scroll = try XCTUnwrap(clip.superview as? NSScrollView)
+      for view in [document, clip, scroll] as [NSView] {
+        XCTAssertEqual(view.bounds.width, host.surface.bounds.width, accuracy: 0.001,
+          "Nested clips must meet at the same seam as the moving pages")
+      }
+      let divider = try XCTUnwrap(page.stationaryElements?().first { $0.content.first?.first == "projectsBoundary" })
+      XCTAssertLessThan(divider.frame.maxX, 260, "Widening transparent clips must not widen visible rows")
+    }
+    if let displayID = ProcessInfo.processInfo.environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init) {
+      let screen = try XCTUnwrap(NSScreen.screens.first {
+        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+      })
+      let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+      f.window.setFrameOrigin(.init(x: screen.frame.minX + 40, y: screen.frame.minY + 40))
+      XCTAssertTrue(screen.frame.contains(f.window.frame))
+      f.window.orderFront(nil)
+      f.window.contentView?.displayIfNeeded()
+      RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+      host.surface.layoutSubtreeIfNeeded()
+      let placeholders = try pages.filter { !$0.isHidden }.map { page in
+        try XCTUnwrap(page.stationaryElements?().first { $0.content.first?.first == "projects-empty" })
+      }
+      XCTAssertEqual(placeholders.count, 2)
+      // Solid test ink makes a missing seam column measurable.
+      for item in placeholders {
+        let view = try XCTUnwrap(item.views.first)
+        view.subviews.forEach { $0.isHidden = true }
+        view.layer?.cornerRadius = 0
+        view.layer?.backgroundColor = NSColor.red.cgColor
+      }
+      for translation: CGFloat in [-60, -130.25, -200.5, -100.75] {
+        host.trackSwipe(from: source, spaces: f.states[0].spaces, translation: translation)
+        let scale = f.window.backingScaleFactor
+        let width = Int(host.surface.bounds.width * scale), height = Int(host.surface.bounds.height * scale)
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
+          bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        context.scaleBy(x: scale, y: scale)
+        try XCTUnwrap(host.surface.layer).render(in: context)
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let fullestRow = (0..<height).map { y in
+          (0..<width).filter { x in
+            bytes[(y * width + x) * 4] > 240 && bytes[(y * width + x) * 4 + 1] < 10
+          }.count
+        }.max()
+        XCTAssertEqual(fullestRow, Int(placeholders[0].frame.width * scale),
+          "No missing strip when the seam crosses the stationary placeholder at \(translation)")
+      }
+      f.window.orderOut(nil)
+      XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
+    }
+    host.cancelSwipe(from: source, animated: false)
+  }
+
+  func testStationaryMatchingRequiresSameContentAndPositionAndRestoresOnRemoval() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 700),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let home = try XCTUnwrap(window.contentView)
+    let host = RadiusNativeSpacePageHost()
+    let pages = (0..<2).map { _ in RadiusNativeSpacePageView(frame: home.bounds) }
+    let tiles = pages.map { page in
+      let tile = NSView(frame: .init(x: 40, y: 110, width: 60, height: 40))
+      tile.wantsLayer = true; tile.layer?.backgroundColor = NSColor.red.cgColor
+      page.addSubview(tile)
+      return tile
+    }
+    var content = ["same", "same"]
+    let spaces = (0..<2).map { RadiusNativeSpace(id: "s\($0)", name: "Space", color: "#7788aa", active: $0 == 0) }
+    defer { pages.forEach { host.unregister($0) }; window.close() }
+    for index in pages.indices {
+      home.addSubview(pages[index])
+      pages[index].stationaryElements = {
+        [.init(content: [[content[index]]], frame: tiles[index].frame, views: [tiles[index]])]
+      }
+      host.register(pages[index], in: home, presented: index == 0)
+      host.update(pages[index], eligible: true, spaceId: "s\(index)")
+    }
+    func swipe() { host.trackSwipe(from: pages[0], spaces: spaces, translation: -130) }
+    swipe()
+    if let displayID = ProcessInfo.processInfo.environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init) {
+      let screen = try XCTUnwrap(NSScreen.screens.first {
+        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+      })
+      let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+      window.setFrameOrigin(.init(x: screen.frame.minX + 40, y: screen.frame.minY + 40))
+      XCTAssertTrue(screen.frame.contains(window.frame))
+      window.orderFront(nil)
+      home.displayIfNeeded()
+      RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+      // Render the real compositor tree while the page seam crosses the tile.
+      // Two counter-translated copies must paint exactly one complete rectangle.
+      host.surface.layoutSubtreeIfNeeded()
+      for translation: CGFloat in [-20, -160, -190, -200, -210, -240] {
+        host.trackSwipe(from: pages[0], spaces: spaces, translation: translation)
+        let width = Int(host.surface.bounds.width), height = Int(host.surface.bounds.height)
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
+          bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        try XCTUnwrap(host.surface.layer).render(in: context)
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        var paintedX: [Int] = []
+        for y in 0..<height {
+          for x in 0..<width where bytes[(y * width + x) * 4] > 240
+            && bytes[(y * width + x) * 4 + 1] < 10 {
+            paintedX.append(x)
+          }
+        }
+        XCTAssertEqual(paintedX.min(), 40, "translation \(translation)")
+        XCTAssertEqual(paintedX.max(), 99, "translation \(translation)")
+        XCTAssertEqual(paintedX.count, 60 * 40, "No clipping gap or duplicate tile at the seam")
+      }
+      window.orderOut(nil)
+      XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
+    }
+    content[1] = "different"
+    swipe()
+    XCTAssertTrue(tiles.allSatisfy { CATransform3DIsIdentity($0.layer!.transform) })
+    content[1] = "same"
+    tiles[1].frame.origin.y += 1
+    swipe()
+    XCTAssertTrue(tiles.allSatisfy { CATransform3DIsIdentity($0.layer!.transform) })
+    tiles[1].frame.origin.y -= 1
+    swipe()
+    XCTAssertFalse(CATransform3DIsIdentity(tiles[0].layer!.transform))
+    host.unregister(pages[1])
+    XCTAssertTrue(tiles.allSatisfy { CATransform3DIsIdentity($0.layer!.transform) })
+    XCTAssertTrue(tiles[1].superview === pages[1])
+    host.cancelSwipe(from: pages[0], animated: false)
+    XCTAssertFalse(window.isVisible)
   }
 
   func testRetainedShellsShareOneWindowAndOnlySelectionIsInteractive() throws {
@@ -78,6 +296,37 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     XCTAssertFalse(a.shells[2].presentSpace(from: a.shells[0], direction: 1))
     XCTAssertTrue(a.shells[1].isSpacePresented)
     XCTAssertFalse(a.shells[2].isSpacePresented)
+  }
+
+  func testWarmSpaceReusesCompletedLayoutButInheritedSidebarChangesRelayout() throws {
+    let f = try Fixture(); defer { f.close() }
+    let target = f.shells[1]
+    XCTAssertTrue(target.presentSpace(from: f.shells[0], direction: 1))
+    XCTAssertEqual(target.spaceLayoutReuseCount, 1)
+    XCTAssertTrue(f.shells[0].presentSpace(from: target, direction: -1))
+    XCTAssertTrue(f.shells[0].requestSidebarToggleFromShortcut())
+    XCTAssertTrue(target.presentSpace(from: f.shells[0], direction: 1))
+    XCTAssertEqual(target.spaceLayoutReuseCount, 1, "Inherited collapse must update geometry")
+    XCTAssertTrue(f.shells[0].presentSpace(from: target, direction: -1))
+    XCTAssertTrue(target.presentSpace(from: f.shells[0], direction: 1))
+    XCTAssertEqual(target.spaceLayoutReuseCount, 2, "The completed collapsed layout is reusable")
+  }
+
+  func testWarmSpaceRetainsHiddenTabUpdatesAndInvalidatesChangedBounds() throws {
+    let f = try Fixture(); defer { f.close() }
+    let target = f.shells[1]
+    let updated = RadiusNativeBrowserShellState(revision: 2, nativeRevision: 2,
+      nativeLayoutRevision: 2, shellId: "space-1", spaces: f.states[1].spaces,
+      activeTabId: 22, sidebarWidth: 260,
+      tabs: [.init(tabId: 22, title: "Updated hidden tab", url: "about:blank", active: true)])
+    target.update(state: updated, animated: false)
+    XCTAssertTrue(target.presentSpace(from: f.shells[0], direction: 1))
+    XCTAssertEqual(target.state.activeTabId, 22)
+    XCTAssertEqual(target.spaceLayoutReuseCount, 1)
+    XCTAssertTrue(f.shells[0].presentSpace(from: target, direction: -1))
+    f.roots[1].bounds.size.width -= 100
+    XCTAssertTrue(target.presentSpace(from: f.shells[0], direction: 1))
+    XCTAssertEqual(target.spaceLayoutReuseCount, 1, "Resized roots cannot reuse old geometry")
   }
 
   func testRetainedChromeCanReturnToItsOwnWindowWithoutReplacingItsController() throws {
@@ -234,12 +483,20 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
       home.addSubview(footer); footer.layoutSubtreeIfNeeded()
       return footer
     }
+    let backdrops = ids.indices.map { index in
+      let backdrop = RadiusNativeWindowBackdropView(frame: home.bounds)
+      backdrop.updateSpaceLook(.init(appearance: "inherit",
+        colors: [.init(hex: ["#FF0000", "#00FF00", "#0000FF"][index], x: 0.5, y: 0.5)],
+        glass: true, transparency: 1, grain: 0.1, shiftWithTabs: false,
+        takeSiteColor: false, drawings: "none"), dark: false)
+      return backdrop
+    }
     let dots = footers.map { ($0.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton } }
     func widths(_ index: Int) -> [CGFloat] { dots[index].map { $0.dot.frame.width } }
     defer { pages.forEach { host.unregister($0) }; window.close() }
     for i in pages.indices {
       home.addSubview(pages[i])
-      host.register(pages[i], in: home, presented: i == 1, spacesView: footers[i])
+      host.register(pages[i], in: home, presented: i == 1, spacesView: footers[i], backdrop: backdrops[i])
       host.update(pages[i], eligible: true, spaceId: ids[i])
     }
     let parents = pages.map(\.superview)
@@ -254,6 +511,13 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
       XCTAssertEqual(pages.map(\.superview), parents)
       let fraction = abs(translation) / 260
       let destination = translation > 0 ? 0 : 2
+      let samples = backdrops[1].spacePresentationView.samples
+      XCTAssertEqual(samples.first { $0.appearance == backdrops[1].spaceAppearance }?.weight ?? 0,
+        1 - fraction, accuracy: 0.001)
+      XCTAssertEqual(samples.first { $0.appearance == backdrops[destination].spaceAppearance }?.weight ?? 0,
+        fraction, accuracy: 0.001)
+      XCTAssertEqual(backdrops[0].spacePresentationView.samples, samples)
+      XCTAssertEqual(backdrops[2].spacePresentationView.samples, samples)
       XCTAssertEqual(widths(1)[1], 8 - 2 * fraction, accuracy: 0.001)
       XCTAssertEqual(widths(1)[destination], 6 + 2 * fraction, accuracy: 0.001)
       XCTAssertEqual(widths(0), widths(1), "Retained footers must agree before presentation handoff")
@@ -271,9 +535,11 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     now += 0.02; clock.advance()
     let interruptedPosition = host.position
     let interruptedWidths = widths(1)
+    let interruptedPaint = backdrops[1].spacePresentationView.samples
     host.trackSwipe(from: pages[1], spaces: spaces, translation: 0)
     XCTAssertEqual(host.position, interruptedPosition, "A new swipe takes over the live settling position")
     XCTAssertEqual(widths(1), interruptedWidths)
+    XCTAssertEqual(backdrops[1].spacePresentationView.samples, interruptedPaint)
     host.cancelSwipe(from: pages[1], animated: true)
     now += 0.1; clock.advance()
     XCTAssertEqual(host.position, 0)
@@ -285,7 +551,9 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     host.trackSwipe(from: pages[1], spaces: spaces, translation: -80)
     let releasePosition = host.position
     let releaseWidths = widths(1)
+    let releasePaint = backdrops[1].spacePresentationView.samples
     XCTAssertTrue(host.select(pages[2], direction: 1, animated: true))
+    XCTAssertEqual(backdrops[2].spacePresentationView.samples, releasePaint)
     XCTAssertEqual(host.position, releasePosition, "Selection continues at the finger's release position")
     XCTAssertEqual(widths(2), releaseWidths, "Incoming footer must not jump to fully selected on release")
     now += 0.02; clock.advance()
@@ -296,6 +564,7 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     XCTAssertFalse(pages[2].isHidden)
     XCTAssertTrue(pages[0].isHidden && pages[1].isHidden)
     XCTAssertEqual(widths(2), [6, 6, 8])
+    XCTAssertTrue(backdrops.allSatisfy { $0.spacePresentationView.samples.isEmpty })
     host.trackSwipe(from: pages[2], spaces: spaces, translation: -80)
     XCTAssertEqual(host.position, 0, "Last space cannot reveal an empty slot")
     host.trackSwipe(from: pages[2], spaces: spaces, translation: 80)
@@ -306,6 +575,7 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     XCTAssertFalse(host.isAnimating, "Reduced Motion cancels without delayed cleanup")
     XCTAssertTrue(host.surface.acceptsPageInput)
     XCTAssertEqual(widths(2), [6, 6, 8])
+    XCTAssertTrue(backdrops.allSatisfy { $0.spacePresentationView.samples.isEmpty })
     XCTAssertFalse(window.isVisible)
   }
 
@@ -330,9 +600,12 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     footer.update(spaces: spaces, dark: false)
     home.addSubview(footer); footer.layoutSubtreeIfNeeded()
     let dots = (footer.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
+    let backdrop = RadiusNativeWindowBackdropView(frame: home.bounds)
+    backdrop.updateTheme(.init(accentColor: .rgb255(120, 100, 210)), dark: false)
     for page in [left, last, draft] {
       home.addSubview(page)
-      host.register(page, in: home, presented: page === last, spacesView: page === last ? footer : nil)
+      host.register(page, in: home, presented: page === last, spacesView: page === last ? footer : nil,
+        backdrop: page === last ? backdrop : nil)
     }
     host.update(left, eligible: true, spaceId: "left")
     host.update(last, eligible: true, spaceId: "last")
@@ -386,6 +659,9 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     now += 0.08; clock.advance()
     XCTAssertTrue(host.isAnimating, "Full-page creation has a longer settling tail than short feedback")
     XCTAssertFalse(arrived, "Focus/completion waits until the page lands")
+    XCTAssertEqual(backdrop.spacePresentationView.samples.map(\.weight), [1],
+      "Sliding into a creation draft must not fade the background glass away")
+    XCTAssertEqual(backdrop.glassView.alphaValue, 1)
     XCTAssertGreaterThan(host.position, releasePosition)
     XCTAssertLessThan(host.position, 1)
     XCTAssertEqual(headerX, -host.position * 260, accuracy: 0.00001, "Header and page share the release clock")

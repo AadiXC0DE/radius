@@ -20,6 +20,7 @@ function harness() {
   const created: FakeWindow[] = []
   const panels: Array<{ method: string; args: unknown[] }> = []
   let nextId = 1
+  let theme: { accentColor: string; dark: boolean } | undefined
   let creationError: Error | undefined
   let pendingAtBootstrap: boolean | undefined
   let capture = async () => ({ isEmpty: () => true })
@@ -86,6 +87,7 @@ function harness() {
         profileSpaceHost: (window: FakeWindow) => hosts.get(window.id) ?? window,
       }
       if (name.endsWith('/native-browser-shell')) return {
+        getNativeBrowserShellTheme: () => theme,
         getNativeBrowserShellTearOutTargetLayout: () => undefined,
         nativeBrowserShellTearOutSource: () => null,
         updateNativeBrowserShellTearOutTarget: () => false,
@@ -134,6 +136,7 @@ function harness() {
   })
   return {
     source, created, panels, timers, tab, call, begin,
+    setTheme: (value: { accentColor: string; dark: boolean }) => { theme = value },
     addWindow: () => new FakeWindow(),
     setHost: (host: FakeWindow) => { hosts.set(source.id, host); source.visible = false },
     pendingAtBootstrap: () => pendingAtBootstrap,
@@ -159,10 +162,13 @@ test('split preview uses the moved visible Space host while the source retains t
   const h = harness()
   const host = h.addWindow()
   h.setHost(host)
+  h.setTheme({ accentColor: '#a26cd4', dark: false })
   host.bounds = { x: 700, y: 350, width: 1400, height: 900 }
   const { previewSessionId } = await h.begin()
   const start = h.panels.find(entry => entry.method === 'startPreview')!
   assert.deepEqual(start.args[1], host.getNativeWindowHandle())
+  assert.equal((start.args[2] as { accentColor: string }).accentColor, '#a26cd4')
+  assert.equal((start.args[2] as { appearance: string }).appearance, 'light')
   assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }), 'right')
   assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }, host), null)
   h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId })

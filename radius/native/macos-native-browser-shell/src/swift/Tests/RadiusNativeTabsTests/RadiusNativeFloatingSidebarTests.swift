@@ -193,7 +193,9 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
           XCTAssertGreaterThan(backdrop.layer?.shadowOpacity ?? 0, 0)
           XCTAssertNotNil(backdrop.layer?.shadowPath)
           let material = try XCTUnwrap(backdrop.subviews.first as? RadiusNativeWindowBackdropView)
-          XCTAssertEqual(material.glassView.cornerRadius, 12)
+          XCTAssertEqual(material.glassView.cornerRadius, RadiusNativePageCorners.radius)
+          XCTAssertTrue(material.glassView.isHidden, "The floating sidebar must not blur page content")
+          XCTAssertEqual(material.layer?.backgroundColor?.alpha, 1, "Page text cannot show through the themed ground")
           if let fallback = material.glassView.effectView as? NSVisualEffectView {
             XCTAssertEqual(fallback.blendingMode, .withinWindow)
             XCTAssertNotNil(fallback.maskImage)
@@ -204,7 +206,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
           let sidebar = try XCTUnwrap(descendants(canvas).first {
             $0.accessibilityIdentifier() == "radius.native-shell.sidebar"
           })
-          XCTAssertEqual(sidebar.layer?.cornerRadius, 12)
+          XCTAssertEqual(sidebar.layer?.cornerRadius, RadiusNativePageCorners.radius)
           XCTAssertNil(sidebar.hitTest(sidebar.convert(.init(x: 0.5, y: 0.5), to: sidebar.superview)))
           for identifier in ["radius.toolbar.toggle-sidebar", "radius.toolbar.site-settings", "radius.native-shell.add-space"] {
             let button = try XCTUnwrap(descendants(canvas).first { $0.accessibilityIdentifier() == identifier })
@@ -594,7 +596,6 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       let footer = try footerViews(in: sidebar)
       let scroll = try XCTUnwrap(descendants(sidebar).first { ($0 as? NSScrollView)?.documentView?.accessibilityLabel() == "Open tabs" })
       let footerX = footer.map(\.frame.minX)
-      let scrollWidth = scroll.frame.width
       controller.debugSetReducedMotion(false)
       var observedIntermediateFrame = false
       for collapsed in [true, false] {
@@ -605,13 +606,17 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
           assertFooterLayout(footer, scroll: scroll, sidebar: sidebar)
           XCTAssertEqual(footer.map(\.frame.minX), footerX,
             "Sidebar dismissal must not shift footer controls within the sidebar")
-          XCTAssertEqual(scroll.frame.width, scrollWidth, accuracy: 0.001)
+          XCTAssertEqual(scroll.frame.width, sidebar.bounds.width, accuracy: 1)
           if sidebar.frame.minX < 0 && sidebar.frame.maxX > 0 {
             observedIntermediateFrame = true
           }
         }
-        XCTAssertEqual(sidebar.frame.minY, 0, accuracy: 0.1)
-        XCTAssertEqual(sidebar.frame.height, canvas.bounds.height, accuracy: 0.1)
+        // Finish the PR's spring before asserting settled geometry; the short
+        // interaction interval above only samples its intermediate frames.
+        for _ in 0..<180 { now += 1.0 / 60; clock.advance() }
+        let inset = collapsed ? RadiusNativeFloatingSidebarBackdrop.windowInset : 0
+        XCTAssertEqual(sidebar.frame.minY, inset, accuracy: 0.1)
+        XCTAssertEqual(sidebar.frame.height, canvas.bounds.height - 2 * inset, accuracy: 0.1)
         XCTAssertFalse(controller.debugFloatingSidebarVisible)
         XCTAssertEqual(controller.debugSidebarOpacity, collapsed ? 0 : 1)
         assertFooterLayout(footer, scroll: scroll, sidebar: sidebar, tolerance: 0.001)
@@ -644,12 +649,12 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
           if floating { XCTAssertTrue(controller.revealCollapsedSidebarOverlay()) }
           for update in [false, true, false] {
             controller.updateAppUpdate(.init(visible: update, enabled: update))
-            XCTAssertEqual(plus.frame.midX, contentWidth - 24)
+            XCTAssertEqual(plus.frame.midX, contentWidth - 14)
             XCTAssertEqual(spaces.frame.midX, contentWidth / 2)
             XCTAssertEqual(plus.frame.midY, spaces.frame.midY)
             XCTAssertEqual(sidebar.bounds.maxY - plus.frame.midY, 24)
             let presentationGutter = floating ? RadiusNativeFloatingSidebarBackdrop.trailingSpace : 0
-            XCTAssertEqual(sidebar.bounds.maxX - plus.frame.maxX, 8 + presentationGutter)
+            XCTAssertEqual(sidebar.bounds.maxX - plus.frame.maxX, 2 + presentationGutter)
           }
         }
       }
@@ -670,7 +675,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     // is fractional. Allow that sub-point alignment in flight, but require
     // exact original padding at the settled integer frame.
     for view in footer {
-      XCTAssertEqual(sidebar.bounds.maxY - view.frame.maxY, 8,
+      XCTAssertEqual(sidebar.bounds.maxY - view.frame.maxY, 24 - view.frame.height / 2,
         accuracy: tolerance, "Footer must remain anchored to the card, not its pre-animation height", file: file, line: line)
       XCTAssertEqual(view.frame.midY, sidebar.bounds.maxY - 24, accuracy: tolerance, file: file, line: line)
     }

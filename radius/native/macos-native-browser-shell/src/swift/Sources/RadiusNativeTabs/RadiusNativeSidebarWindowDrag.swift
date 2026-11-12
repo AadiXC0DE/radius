@@ -174,6 +174,13 @@ final class RadiusNativeShellClipView: NSClipView {
 @MainActor
 final class RadiusNativeShellScrollView: NSScrollView {
   var onBackgroundMouseDown: RadiusNativeSidebarWindowDrag.Handler?
+  var contentHitWidth: CGFloat?
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // The wider transparent clip joins moving pages; the fixed glass gutter
+    // still belongs to the sidebar background for dragging and pointer input.
+    if let contentHitWidth, convert(point, from: superview).x >= contentHitWidth { return nil }
+    return super.hitTest(point)
+  }
   // This scroller shares phased input with a MainActor-owned space pager.
   // AppKit's concurrent responsive-scrolling path must not claim that stream
   // independently. Declare the contract explicitly rather than relying on a

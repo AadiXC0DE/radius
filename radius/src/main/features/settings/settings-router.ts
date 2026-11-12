@@ -1,5 +1,9 @@
-import { existsSync } from 'node:fs'
+import { setGeneralDownloadSettings } from './general-download-settings'
+import { getSpaceDownloadSettings } from './space-download-settings'
+import { applySpaceSettingsAction } from './space-settings-actions'
 import { handleSyncSettingsAction } from '@main/features/sync/sync-settings'
+import { existsSync } from 'node:fs'
+import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { basename, join } from 'node:path'
 
 import { app, BrowserWindow, dialog, nativeImage, session, shell, type NativeImage, type Session } from 'electron'
@@ -131,6 +135,11 @@ let profileSettingsHandlers: {
   setDefaultProfile: (profileId: string) => Promise<string | null> | string | null
   setProfileColor: (profileId: string, color: string) => Promise<string | null> | string | null
   importChromeProfile: () => Promise<void> | void
+  onSpacesChanged?: () => void
+  onSpaceLookPreview?: () => void
+  setSpaceProfile?: (spaceId: string, profileId: string) => Promise<void>
+  deleteSpace?: (spaceId: string) => Promise<void>
+  openSpace?: (spaceId: string, sourceWindowId?: number) => Promise<void>
   onPreferencesChanged?: (updates: Record<string, unknown>) => void
 } | null = null
 
@@ -677,9 +686,19 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
 
 async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void> {
   switch (action.type) {
-    case 'browser-sync':
-      await handleSyncSettingsAction(action)
-      macPresenter?.refresh(latestMacOptions, { preserveFocus: true })
+    case 'browser-sync': {
+      const operation = handleSyncSettingsAction(action)
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+      try { await operation } finally { scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' }) }
+      return
+    }
+    case 'set-default-download-directory':
+      setGeneralDownloadSettings({ defaultDirectory: action.directory })
+      scheduleMacPresenterRefresh()
+      return
+    case 'set-ask-download-location':
+      setGeneralDownloadSettings({ promptForDownload: action.value })
+      scheduleMacPresenterRefresh()
       return
     case 'open-radius-config': {
       const config = getRadiusConfig()
@@ -1056,6 +1075,38 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       latestMacOptions = { ...latestMacOptions, section: 'shortcuts' }
       scheduleMacPresenterRefresh()
       return
+    case 'create-space':
+    case 'update-space':
+    case 'preview-space-look':
+    case 'reorder-spaces': {
+      const result = applySpaceSettingsAction(action, getSpaceRegistry())
+      if (result === 'preview') { profileSettingsHandlers?.onSpaceLookPreview?.(); return }
+      if (action.type === 'create-space') broadcastSettingsPreferences()
+      profileSettingsHandlers?.onSpacesChanged?.()
+      latestMacOptions = { ...latestMacOptions, section: 'spaces' }
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'set-space-download-directory':
+      if (!getSpaceRegistry().get(action.spaceId)) throw new Error('The selected Space no longer exists.')
+      getSpaceDownloadSettings().set(action.spaceId, action.directory)
+      scheduleMacPresenterRefresh()
+      return
+    case 'set-space-profile':
+      if (!profileSettingsHandlers?.setSpaceProfile) throw new Error('Space sign-in selection is unavailable.')
+      await profileSettingsHandlers.setSpaceProfile(action.spaceId, action.profileId)
+      profileSettingsHandlers.onSpacesChanged?.()
+      scheduleMacPresenterRefresh()
+      return
+    case 'delete-space':
+      if (!profileSettingsHandlers?.deleteSpace) throw new Error('Space deletion is unavailable.')
+      await profileSettingsHandlers.deleteSpace(action.spaceId)
+      profileSettingsHandlers.onSpacesChanged?.()
+      scheduleMacPresenterRefresh()
+      return
+    case 'open-space':
+      await profileSettingsHandlers?.openSpace?.(action.spaceId, action.sourceWindowId ?? latestMacOptions?.sourceWindowId)
+      return
     case 'create-profile':
       latestMacOptions = {
         ...latestMacOptions,
@@ -1130,6 +1181,10 @@ function broadcastSettingsPreferences(): void {
   }
 }
 
+export async function setSpaceProfileFromMenu(spaceId: string, profileId: string): Promise<void> {
+  await handleMacNativeAction({ type: 'set-space-profile', spaceId, profileId })
+}
+
 export function openSettingsWindow(options?: SettingsWindowShowOptions): unknown {
   if (process.platform !== 'darwin') {
     notifyNoElectronSettingsWindow()
@@ -1195,9 +1250,9 @@ export function closeSettingsWindow(): void {
   void stopPiConfigRefreshWatcher()
 }
 
-/** Background sync must not create a settings presenter or probe agent auth. */
+/** Refresh an open Sync pane without opening settings or probing agent credentials. */
 export function refreshSyncSettingsWindow(): void {
-  if (!macPresenter || (latestMacOptions?.section && !['account', 'sync'].includes(latestMacOptions.section))) return
+  if (!macPresenter || latestMacOptions?.section !== 'sync') return
   scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
 }
 
@@ -1231,6 +1286,11 @@ export function configureProfileSettingsActions(handlers: {
   setDefaultProfile: (profileId: string) => Promise<string | null> | string | null
   setProfileColor: (profileId: string, color: string) => Promise<string | null> | string | null
   importChromeProfile: () => Promise<void> | void
+  onSpacesChanged?: () => void
+  onSpaceLookPreview?: () => void
+  setSpaceProfile?: (spaceId: string, profileId: string) => Promise<void>
+  deleteSpace?: (spaceId: string) => Promise<void>
+  openSpace?: (spaceId: string, sourceWindowId?: number) => Promise<void>
   onPreferencesChanged?: (updates: Record<string, unknown>) => void
 }): void {
   profileSettingsHandlers = handlers

@@ -89,10 +89,8 @@ export default function ProfileSwitcherButton({
     }
   }, [currentProfile, handleManageProfiles, openProfileWindow, switchProfile])
 
-  // ⌃1..⌃9 jump to the n-th profile. The actual handlers live in
-  // App.tsx's `<BrowserShortcutsProvider>` so they fire from any
-  // browser-shell window — including when a <contentview> has focus,
-  // which a window-keydown listener cannot see.
+  // Numbered shortcuts resolve live Space order through the main-process
+  // switcher, independently of this Profile menu and its sign-in identities.
 
   if (variant === 'icon') {
     return (

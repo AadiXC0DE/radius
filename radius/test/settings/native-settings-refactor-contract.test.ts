@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 
 const root = process.cwd()
@@ -26,8 +26,12 @@ function walkIncFiles(directory: string): string[] {
   return out.sort()
 }
 
-function importedSlices(source: string): string[] {
-  return [...source.matchAll(/#import "([^"]+\.inc\.mm)"/g)].map((match) => match[1])
+function importedSlices(source: string, directory = nativeRoot, ancestors = new Set<string>()): string[] {
+  return [...source.matchAll(/#import "([^"]+\.inc\.mm)"/g)].flatMap((match) => {
+    const path = join(directory, match[1])
+    assert.ok(!ancestors.has(path), `Cyclic settings import: ${path}`)
+    return [relative(nativeRoot, path), ...importedSlices(readFileSync(path, 'utf8'), dirname(path), new Set([...ancestors, path]))]
+  })
 }
 
 test('macos settings bridge is a thin entrypoint over imported implementation slices', () => {

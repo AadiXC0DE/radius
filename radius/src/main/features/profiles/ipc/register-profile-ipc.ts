@@ -63,6 +63,7 @@ type RegisterProfileIpcDeps = {
   openPrivateWindow: () => BrowserShellOpenPrivateWindowResponse | Promise<BrowserShellOpenPrivateWindowResponse>
   openSettings: (options: SettingsWindowShowOptions) => unknown
   setProfileColor: (profileId: string, color: string) => BrowserShellProfileRecord | null
+  spaceColorForWindow?: (window: BrowserWindow) => string | undefined
   decorateProfile?: (profile: BrowserShellProfileRecord | null) => BrowserShellProfileRecord | null
   onProfilesChanged?: () => void
 }
@@ -89,7 +90,9 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
     const profile = profileId
       ? getProfileRegistry().getProfile(profileId) ?? getPrivateBrowsingProfile(profileId)
       : null
-    return { profile: deps.decorateProfile?.(profile) ?? profile }
+    const decorated = deps.decorateProfile?.(profile) ?? profile
+    const spaceColorHex = window ? deps.spaceColorForWindow?.(window) : undefined
+    return { profile: decorated && spaceColorHex ? { ...decorated, spaceColorHex } : decorated }
   }
 
   ipcMain.handle(PROFILE_LIST_CHANNEL, (): BrowserShellProfileRecord[] => {

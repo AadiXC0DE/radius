@@ -15,6 +15,7 @@ const executable = ts.transpileModule(readFileSync(
 for (const [shortcutId, defaultKey, remappedKey] of [
   ['terminal.split-down', 'Command+J', 'Command+Alt+J'],
   ['tabs.split-right', 'Command+D', 'Command+Alt+D'],
+  ['tabs.split-down', 'Command+Shift+D', 'Command+Alt+Shift+D'],
 ] as const) {
 test(`main ${defaultKey} registration targets ${shortcutId} and respects focus, remapping and disable`, () => {
   const registered = new Map<string, () => void>()

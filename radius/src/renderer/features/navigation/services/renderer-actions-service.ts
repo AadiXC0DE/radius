@@ -42,6 +42,7 @@ export function readRendererActionCatalog(promptId: string, includeHidden = fals
   const available = new Set(bindings.commands.filter(command => rendererBrowserShortcutRegistry.get(command.id)).map(command => command.id))
   return [picker, ...buildActionCatalog(promptId, resolved, bindings, rendererActionContext(
     state, rendererProfilesStore.getSnapshot(), available, hasRecentlyClosed,
+    Number(settingsPreferencesStore.getSnapshot().preferences.spaceCount ?? 0),
   ), recent)]
 }
 

@@ -316,6 +316,9 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     func state(_ active: Int, collapsed: Bool = false, fullscreen: Bool = false) -> RadiusNativeBrowserShellState {
       .init(shellId: "swipe-\(active)", spaces: spaces(active: active),
         spaceCreation: .init(profileId: "same-profile", profiles: [.init(id: "same-profile", name: "Default")]),
+        spaceLook: .init(appearance: "inherit",
+          colors: [.init(hex: active == 1 ? "#FF2200" : "#0022FF", x: 0.3, y: 0.7)],
+          glass: true, transparency: 1, grain: 0.1, shiftWithTabs: false, takeSiteColor: false, drawings: "none"),
         sidebarCollapsed: collapsed, sidebarWidth: 260, contentFullscreen: fullscreen)
     }
     let a = RadiusNativeBrowserShellController(sourceView: source, state: state(1),
@@ -353,11 +356,23 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     form.cancelButton.performClick(nil)
     XCTAssertTrue(intents.isEmpty)
     let pager = RadiusNativeSpacePageHost.forWindow(window)
+    let paints = descendants(canvas).compactMap { $0 as? RadiusNativeSpaceBackdropPresentationView }
+    XCTAssertEqual(paints.count, 4, "Both retained windows and floating sidebars participate")
     XCTAssertNil(a.handleSpaceSwipeEvent(sample(-25)))
     XCTAssertTrue(pager.isInteracting)
+    let peek = try XCTUnwrap(paints.first?.samples)
+    XCTAssertEqual(peek.count, 2)
+    XCTAssertTrue(paints.allSatisfy { $0.samples == peek })
+    XCTAssertEqual(peek.first { $0.appearance.look?.colors.first?.hex == "#0022FF" }?.weight ?? 0,
+      pager.position, accuracy: 0.001)
     XCTAssertEqual(pager.position, 25 / pager.surface.bounds.width, accuracy: 0.001)
     XCTAssertNil(a.handleSpaceSwipeEvent(sample(0, phase: .cancelled)))
-    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    // A newly attached virtual display may deliver its first tick late. Wait
+    // for completion; the deterministic host tests verify the 80 ms curve.
+    let cancelDeadline = Date().addingTimeInterval(1)
+    while pager.isAnimating && Date() < cancelDeadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
     XCTAssertEqual(pager.position, 0)
     XCTAssertFalse(pager.isInteracting)
     XCTAssertTrue(intents.isEmpty)
@@ -371,11 +386,13 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     NSApplication.shared.sendEvent(sample(-35, phase: .changed, timestamp: 1.025))
     XCTAssertTrue(intents.isEmpty, "Keep the source selected until fingers lift")
     let releasePosition = pager.position
+    let releasePaint = paints[0].samples
     NSApplication.shared.sendEvent(sample(0, phase: .ended, timestamp: 1.03))
     XCTAssertEqual(intents.compactMap { $0["spaceId"] as? String }, ["s2"])
     XCTAssertEqual(intents.last?["action"] as? String, "select-space")
     XCTAssertEqual(intents.last?["shellId"] as? String, "swipe-1")
     XCTAssertTrue(b.presentSpace(from: a, direction: 1))
+    XCTAssertTrue(paints.allSatisfy { $0.samples == releasePaint }, "Root handoff preserves the exact blend")
     XCTAssertEqual(pager.position, releasePosition, "Native selection cannot restart the slide")
     XCTAssertNil(b.handleSpaceSwipeEvent(sample(-200, phase: [], momentum: .changed)))
     XCTAssertEqual(intents.count, 1, "A new shell must inherit the already-consumed horizontal tail")
@@ -385,6 +402,7 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     XCTAssertEqual(intents.compactMap { $0["spaceId"] as? String }, ["s2", "s1"])
     a.debugSetReducedMotion(true)
     XCTAssertTrue(a.presentSpace(from: b, direction: -1))
+    XCTAssertTrue(paints.allSatisfy { $0.samples.isEmpty && $0.isHidden }, "Reduced Motion settles immediately")
     XCTAssertNil(a.handleSpaceSwipeEvent(sample(200, phase: [], momentum: .ended)))
     XCTAssertEqual(intents.count, 2, "Reduced Motion must keep the same one-Space-per-gesture behavior")
     XCTAssertFalse(window.isKeyWindow)

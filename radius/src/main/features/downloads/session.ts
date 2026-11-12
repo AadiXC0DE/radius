@@ -1,3 +1,4 @@
+import { applyGeneralDownloadSettings } from '@main/features/settings/general-download-settings'
 import { app, session } from 'electron'
 
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
@@ -24,6 +25,7 @@ export function registerDownloadsForSession(
     : profileOrScope.partition
   const profile = typeof profileOrScope === 'string' ? undefined : profileOrScope
 
+  applyGeneralDownloadSettings(ses)
   downloadService.installSession(ses, scopeId, {
     importedDownloadHistoryAtMs: profile ? getImportedDownloadHistoryAtMs(profile) : undefined,
   })

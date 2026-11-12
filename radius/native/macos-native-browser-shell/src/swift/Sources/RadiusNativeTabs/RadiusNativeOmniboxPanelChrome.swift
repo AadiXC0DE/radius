@@ -14,15 +14,15 @@ struct RadiusNativeOmniboxPanelTheme: Equatable, Sendable {
   var glassTint: RadiusNativeRGBA { surface.withAlpha(dark ? 0.18 : 0.12) }
   func paletteRowBackground(accent: RadiusNativeRGBA, selected: Bool,
     reduceTransparency: Bool, increasedContrast: Bool) -> RadiusNativeRGBA {
-    let color = selected ? mix(accent, .white, amount: dark ? 0.10 : 0.24) : accent
+    let color = RadiusNativeActionColor.resolve(accent)
+    let ink = dark ? mix(color, .white, amount: 0.48) : color
+    let opacity = selected ? (dark ? 0.24 : 0.13) : (dark ? 0.12 : 0.07)
     if usesGlass(reduceTransparency: reduceTransparency, increasedContrast: increasedContrast) {
-      // Let the popup's existing material show through; keep foreground text
-      // and icons fully opaque and avoid a second blur surface for each row.
-      return color.withAlpha(selected ? (dark ? 0.30 : 0.38) : 0.12)
+      return ink.withAlpha(opacity)
     }
-    // Accessible solid-card mode must not introduce new transparency in rows.
-    return selected ? color.withAlpha(1) : mix(surface, accent, amount: 0.12).withAlpha(1)
+    return mix(surface, ink, amount: increasedContrast ? 0.25 : opacity).withAlpha(1)
   }
+
   var primary: RadiusNativeRGBA { dark ? rgba(0.94, 0.91, 0.99) : rgba(0.09, 0.09, 0.09) }
   var lens: RadiusNativeRGBA { dark ? rgba(0.70, 0.66, 0.80) : rgba(0.46, 0.46, 0.46) }
   var scopeSeparator: RadiusNativeRGBA {

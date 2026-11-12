@@ -185,3 +185,29 @@ test('a transient refresh failure retains all known Spaces and current identity'
   assert.equal(source.getSnapshot().currentProfile?.id, 'b')
   assert.deepEqual(source.getSnapshot().profiles.map(profile => profile.id), ['a', 'b', 'c'])
 })
+
+
+test('Space color pushes are window-local, do not reload Profiles, and win over stale reads', async () => {
+  const pending = deferred<{ profile: BrowserShellProfileRecord }>()
+  let receive: ((hex: string) => void) | undefined
+  let reads = 0, disposed = false
+  const source = new RendererProfilesStore(host({
+    getCurrentProfile: () => { reads++; return pending.promise },
+    onSpaceThemeUpdated: callback => { receive = callback; return () => { disposed = true } },
+  }))
+  const other = new RendererProfilesStore(host())
+  const otherBefore = other.getSnapshot()
+  const stop = source.subscribe(() => {})
+  await Promise.resolve()
+  receive!('#FABC12')
+  assert.equal(source.getSnapshot().currentProfile?.spaceColorHex, '#FABC12')
+  assert.equal(other.getSnapshot(), otherBefore)
+  receive!('#54545C')
+  receive!('invalid')
+  assert.equal(source.getSnapshot().currentProfile?.spaceColorHex, '#54545C')
+  assert.equal(reads, 1, 'preview pushes must not re-fetch Profiles')
+  pending.resolve({ profile: { ...profile('seed'), spaceColorHex: '#7DAFEF' } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(source.getSnapshot().currentProfile?.spaceColorHex, '#54545C')
+  stop(); assert.equal(disposed, true)
+})

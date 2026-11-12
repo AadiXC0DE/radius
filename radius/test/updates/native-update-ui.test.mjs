@@ -11,7 +11,7 @@ function loadModule(path, mocks = {}, platform = 'darwin') {
   }).outputText
   const exports = {}
   vm.runInNewContext(executable, {
-    exports, console, setTimeout, clearTimeout, process: { platform, arch: 'arm64', env: {} },
+    exports, console, setTimeout, clearTimeout, setInterval: () => ({ unref() {} }), clearInterval() {}, process: { platform, arch: 'arm64', env: {} },
     require(name) {
       assert.ok(name in mocks, `Unexpected dependency: ${name}`)
       return mocks[name]
@@ -102,13 +102,10 @@ function settingsSnapshot() {
     selectedPaneId: 'about', metadata: { profileId: 'personal' },
     panes: {
       chat: { id: 'chat', rows: [] },
-      about: { id: 'about', rows: [
-        { id: 'app-version', value: initialState.currentVersion },
-        { id: 'update-channel', menuOptions: [
-          { id: 'stable', label: 'Stable', selected: true },
-          { id: 'nightly', label: 'Early Access', selected: false },
-        ] },
-        { id: 'check-for-updates', reserveStatusAccessory: true },
+      about: { id: 'about', rows: [{ id: 'app-version', value: initialState.currentVersion }] },
+      general: { id: 'general', rows: [
+        presentationModule.generalSettingsUpdateRow(initialState),
+        { id: 'nightly-builds', checkboxValue: false },
       ] },
     },
   }
@@ -119,14 +116,14 @@ test('native update refresh patches only update rows and preserves channel selec
   const updated = presentationModule.withNativeSettingsUpdateState(original, state({ status: 'downloading', progress: 37 }))
   assert.equal(updated.panes.chat, original.panes.chat)
   assert.equal(updated.metadata, original.metadata)
-  assert.equal(updated.panes.about.rows[0], original.panes.about.rows[0])
-  const channel = updated.panes.about.rows[1]
-  assert.equal(channel.value, 'Early Access')
-  assert.equal(channel.menuOptions[1].selected, true)
-  assert.equal(channel.buttonEnabled, false)
-  assert.equal(original.panes.about.rows[1].menuOptions[1].selected, false, 'do not mutate the prior snapshot')
-  assert.equal(updated.panes.about.rows[2].buttonLabel, 'Downloading Update 37%…')
-  assert.equal(updated.panes.about.rows[2].reserveStatusAccessory, true)
+  assert.equal(updated.panes.about, original.panes.about, 'update progress leaves diagnostics untouched')
+  const channel = updated.panes.general.rows[1]
+  assert.equal(channel.checkboxValue, true)
+  assert.equal(channel.enabled, false)
+  assert.equal(channel.actionPayload.channel, 'stable')
+  assert.equal(original.panes.general.rows[1].checkboxValue, false, 'do not mutate the prior snapshot')
+  assert.equal(updated.panes.general.rows[0].buttonLabel, 'Downloading Update 37%…')
+  assert.equal(updated.panes.general.rows[0].reserveStatusAccessory, true)
 })
 
 test('native progress refresh avoids auth probes and slow snapshots cannot rewind updater state', async () => {
@@ -157,7 +154,7 @@ test('native progress refresh avoids auth probes and slow snapshots cannot rewin
   presenter.refreshUpdateState(current)
   builds[1](settingsSnapshot())
   await new Promise(setImmediate)
-  assert.equal(published.at(-1).panes.about.rows[2].actionPayload.type, 'install-update')
+  assert.equal(published.at(-1).panes.general.rows[0].actionPayload.type, 'install-update')
   presenter.close()
   const count = published.length
   presenter.refreshUpdateState(state({ status: 'no-update' }))
@@ -165,7 +162,7 @@ test('native progress refresh avoids auth probes and slow snapshots cannot rewin
   assert.equal(closed, true)
 })
 
-function controllerHarness(initial = state()) {
+function controllerHarness(initial = state(), runtime = { enabled: false, idleSeconds: 0 }) {
   let current = initial
   let options
   const calls = []
@@ -198,17 +195,19 @@ function controllerHarness(initial = state()) {
   }
   const controller = loadModule('main/lib/updates/update-controller.ts', {
     electron: {
-      app: { getVersion: () => current.currentVersion, isReady: () => false },
+      app: { getVersion: () => current.currentVersion, isReady: () => false, once() {} },
       BrowserWindow: { getAllWindows: () => [] },
       ipcMain: { handle() {} },
+      powerMonitor: { getSystemIdleTime: () => runtime.idleSeconds },
     },
-    'electron-updater': { default: { autoUpdater: {} } },
+    'electron-updater': { __esModule: true, default: { autoUpdater: {} } },
     '@sandbox-technologies/release-kit/electron': {
       createReleaseKitElectronProductUpdates(_product, input) { options = input; return sdk },
     },
     '@shared/updates/contracts': {},
     '@shared/updates/native-update-presentation': presentationModule,
-    '@main/features/settings/settings-preferences-store': {},
+    '@main/features/settings/settings-preferences-store': { getNativeSettingsPreferences: () => ({ updateAutomatically: runtime.enabled }) },
+    '@main/features/settings/general-runtime-policy': loadModule('main/features/settings/general-runtime-policy.ts'),
     '@main/lib/build-metadata': { getRadiusBrowserBuildMetadata: () => current.buildMetadata },
     '@main/lib/install-id': { getInstallId: () => 'test-install' },
     './release-kit-product': { radiusReleaseKitProduct: {} },
@@ -303,5 +302,34 @@ for (const platform of ['darwin', 'win32']) {
       assert.equal(item.label, getNativeUpdatePresentation(current).buttonLabel)
       assert.equal(item.enabled, getNativeUpdatePresentation(current).enabled)
     }
+  })
+}
+
+test('failed session preparation aborts installation', async () => {
+  const { controller, calls } = controllerHarness(state({ status: 'ready-to-install', canInstall: true }))
+  controller.setupBrowserShellAutoUpdater({ beforeInstall: async () => { throw new Error('snapshot failed') } })
+  await assert.rejects(controller.installBrowserShellUpdate(), /snapshot failed/)
+  assert.equal(calls.some(([action]) => action === 'install'), false)
+})
+
+for (const change of ['activity', 'disabled', 'busy']) {
+  test(`automatic restart rechecks ${change} after saving the session`, async () => {
+    const runtime = { enabled: true, idleSeconds: 300 }
+    let busy = false
+    let cancelled = false
+    const { controller, calls } = controllerHarness(state({ status: 'ready-to-install', canInstall: true }), runtime)
+    controller.setupBrowserShellAutoUpdater({
+      canInstallAutomatically: () => !busy,
+      cancelInstall: () => { cancelled = true },
+      beforeInstall: async () => {
+        if (change === 'activity') runtime.idleSeconds = 0
+        if (change === 'disabled') runtime.enabled = false
+        if (change === 'busy') busy = true
+      },
+    })
+    const result = await controller.installBrowserShellUpdate({ automatic: true })
+    assert.equal(result.ok, false)
+    assert.equal(cancelled, true)
+    assert.equal(calls.some(([action]) => action === 'install'), false)
   })
 }

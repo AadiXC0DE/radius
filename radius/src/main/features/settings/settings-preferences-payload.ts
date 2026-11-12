@@ -1,3 +1,4 @@
+import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { getPiRuntimeModelOverrides } from '@main/lib/pi/pi-auth'
 import { listRuntimeManagedAgentRuntimeCatalogs } from '@main/lib/agent-runtime/extensions/service'
 import { debugHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log'
@@ -73,6 +74,7 @@ export function getSettingsPreferencesPayload(): Record<string, unknown> {
     ...rendererPreferences,
     actionsConfiguration: getRadiusConfig().read().actions ?? {},
     actionKeybindings: getBrowserKeybindingsSnapshot(),
+    spaceCount: getSpaceRegistry().list().length,
     configurationPath: getRadiusConfig().path,
     configurationError: getRadiusConfig().diagnostic,
     appearanceSnapshot: getAppearanceSnapshot(),

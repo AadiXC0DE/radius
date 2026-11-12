@@ -5,6 +5,7 @@ import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
 
+import * as spaceLookProjection from '../../src/main/features/native-shell/space-look-projection'
 import * as contracts from '../../src/shared/native-shell/contracts'
 import * as chatText from '../../src/shared/appearance/chat-text'
 import * as chatBubble from '../../src/shared/appearance/chat-bubble'
@@ -88,6 +89,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   // Run the production IPC handlers and all three production controllers.
   // Only Electron, the native presenter, and timer scheduling are replaced.
   const dependencies: Record<string, unknown> = {
+    './space-look-projection': spaceLookProjection,
     '@main/lib/observability/startup-readiness': { recordStartupReadiness: (phase: string) => diagnostics.push(phase) },
     '../profiles/window-manager/profile-space-presentation': {
       stableProfileWindowEnabled: stableHost,
@@ -95,6 +97,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
         ? { getNativeWindowHandle: () => hostHandle, getContentBounds: window.getContentBounds } : source,
       activeProfileSpaceWindow: (source: typeof window) => retained ? null : source,
     },
+    '@shared/profiles/channels': { SPACE_THEME_UPDATED_EVENT: 'browser-shell:space-theme-updated' },
     '@shared/appearance/chat-text': chatText,
     '@shared/appearance/chat-bubble': chatBubble,
     electron: {
@@ -185,7 +188,7 @@ test('native sidebar receives updater state and runs updates without a renderer 
   await new Promise(setImmediate)
   assert.deepEqual(runtime.updateActions, ['download-update'])
   assert.equal(runtime.acknowledged.at(-1)?.status, 'accepted')
-  assert.equal(runtime.forwarded.length, 0)
+  assert.equal(runtime.forwarded.filter(event => (event as unknown[])[0] !== 'browser-shell:space-theme-updated').length, 0)
   runtime.destroy()
   const updates = runtime.updatePresentations.length
   runtime.emitUpdate({ status: 'ready-to-install', canInstall: true })

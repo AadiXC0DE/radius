@@ -75,3 +75,21 @@ test('creation validates the actual Profile, never a Space alias, and acknowledg
   }
   assert.equal(creations.length, 1)
 })
+
+test('footer reorders validate the visible permutation, save once, and report storage failure', async () => {
+  const { state, intent: base } = fixture()
+  const results: NativeBrowserShellCommandResult[] = [], orders: string[][] = []
+  const router = new NativeSpaceCommandRouter({ current: () => state, select: async () => assert.fail('Reorder cannot switch Spaces'),
+    reorder: async ids => { orders.push(ids); if (orders.length > 1) throw new Error('disk full') },
+    acknowledge: result => results.push(result) })
+  const ids = state.spaces!.map(space => space.id).reverse()
+  const intent = { ...base, action: 'reorder-spaces' as const, spaceIds: ids }
+  await router.dispatch(intent); await router.dispatch(intent)
+  assert.deepEqual(orders, [ids]); assert.equal(results.at(-1)?.status, 'accepted')
+  for (const invalid of [[], [ids[0], ids[0]], ['foreign', ...ids.slice(1)]]) {
+    await router.dispatch({ ...intent, commandId: JSON.stringify(invalid), spaceIds: invalid })
+    assert.equal(results.at(-1)?.status, 'rejected')
+  }
+  await router.dispatch({ ...intent, commandId: 'retry' })
+  assert.equal(results.at(-1)?.status, 'failed'); assert.equal(results.at(-1)?.message, 'disk full')
+})

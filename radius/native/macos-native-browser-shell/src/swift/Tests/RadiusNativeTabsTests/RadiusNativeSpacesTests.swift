@@ -4,6 +4,76 @@ import Testing
 
 @Suite("Profile Spaces")
 struct RadiusNativeSpacesTests {
+  @Test @MainActor func sidebarTooltipsFollowButtonsAndExcludeNewTab() {
+    let root = NSView()
+    let reload = NSButton(); reload.setAccessibilityLabel("Reload")
+    let newTab = NSButton(); newTab.setAccessibilityLabel("New tab"); newTab.toolTip = "New tab"
+    let custom = NSButton(); custom.setAccessibilityLabel("Settings"); custom.toolTip = "Settings (⌘,)"
+    [reload, newTab, custom].forEach { root.addSubview($0) }
+    RadiusNativeSidebarTooltips.update(in: root)
+    #expect(reload.toolTip == nil && newTab.toolTip == nil && custom.toolTip == nil)
+    #expect(RadiusNativeTooltip.content(for: reload)?.title == "Reload")
+    #expect(RadiusNativeTooltip.content(for: newTab) == nil)
+    #expect(RadiusNativeTooltip.content(for: custom)?.title == "Settings (⌘,)")
+    reload.setAccessibilityLabel("Stop")
+    RadiusNativeSidebarTooltips.update(in: root)
+    #expect(RadiusNativeTooltip.content(for: reload)?.title == "Stop")
+    let space = RadiusNativeSpaceButton(frame: .init(x: 0, y: 0, width: 28, height: 32))
+    space.configure(.init(id: "work", name: "Work", color: "#123456", active: true, icon: "🌱", shortcut: "⌃2"), dark: false)
+    #expect(space.toolTip == nil)
+    #expect(RadiusNativeTooltip.content(for: space)?.title == "Work")
+    #expect(RadiusNativeTooltip.content(for: space)?.shortcut == "⌃2")
+    root.addSubview(space)
+    RadiusNativeSidebarTooltips.update(in: root)
+    #expect(RadiusNativeTooltip.content(for: space)?.shortcut == "⌃2")
+  }
+
+  @Test @MainActor func reorderKeepsPointerOffsetWidthAndSelectionAcrossEchoes() throws {
+    let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 180, height: 32))
+    let spaces = ["a", "b", "c"].map { RadiusNativeSpace(id: $0, name: $0, color: "#7788aa", active: $0 == "a", icon: "🧪") }
+    var commits: [[String]] = []; var selections: [String] = []
+    view.onReorder = { commits.append($0) }; view.onSelect = { selections.append($0) }
+    view.update(spaces: spaces, dark: false); view.layoutSubtreeIfNeeded()
+    let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
+    let dragged = try #require(buttons.first { $0.space?.id == "b" })
+    let original = dragged.frame
+    let down = dragged.convert(.init(x: 5, y: 16), to: nil)
+    #expect(view.beginReorder(spaceId: "b", at: down))
+    let moved = NSPoint(x: down.x+23, y: down.y)
+    view.updateReorder(at: moved)
+    #expect(dragged.frame.width == original.width && dragged.frame.minX == original.minX+23)
+    view.update(spaces: spaces, dark: false); view.needsLayout = true; view.layoutSubtreeIfNeeded()
+    #expect(dragged.frame.minX == original.minX+23 && dragged.frame.width == original.width)
+    #expect(buttons.first { $0.space?.active == true }?.space?.id == "a")
+    view.finishReorder(cancelled: false)
+    #expect(commits == [["a", "c", "b"]] && selections.isEmpty)
+    view.update(spaces: spaces, dark: false); view.layoutSubtreeIfNeeded()
+    #expect((view.accessibilityChildren() ?? []).compactMap { ($0 as? RadiusNativeSpaceButton)?.space?.id } == ["a", "c", "b"])
+    view.completeReorder(accepted: false); view.layoutSubtreeIfNeeded()
+    #expect((view.accessibilityChildren() ?? []).compactMap { ($0 as? RadiusNativeSpaceButton)?.space?.id } == ["a", "b", "c"])
+    #expect(view.beginReorder(spaceId: "b", at: down))
+    view.updateReorder(at: moved); view.finishReorder(cancelled: true)
+    #expect(commits.count == 1 && selections.isEmpty)
+  }
+
+  @Test @MainActor func reorderCancelsOnMembershipOrWidthChanges() throws {
+    let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 72, height: 32))
+    let spaces = (0..<8).map { RadiusNativeSpace(id: "s\($0)", name: "Space", color: "#7788aa", active: $0 == 0) }
+    var commits = 0; view.onReorder = { _ in commits += 1 }
+    view.update(spaces: spaces, dark: false); view.layoutSubtreeIfNeeded()
+    let dragged = try #require((view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }.first)
+    let down = dragged.convert(.init(x: 4, y: 16), to: nil)
+    #expect(view.beginReorder(spaceId: "s0", at: down))
+    view.updateReorder(at: .init(x: down.x+20, y: down.y))
+    #expect(dragged.frame.width == 12)
+    view.update(spaces: Array(spaces.dropLast()), dark: false); view.layoutSubtreeIfNeeded()
+    view.finishReorder(cancelled: false); #expect(commits == 0)
+    #expect(view.beginReorder(spaceId: "s0", at: down))
+    view.updateReorder(at: .init(x: down.x+20, y: down.y))
+    view.frame.size.width = 140; view.needsLayout = true; view.layoutSubtreeIfNeeded()
+    view.finishReorder(cancelled: false); #expect(commits == 0)
+  }
+
   @Test @MainActor func heldDragSurvivesStateEchoPendingFeedbackAndFooterLayout() throws {
     for dark in [false, true] {
       let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 100, height: 32))
@@ -34,6 +104,62 @@ struct RadiusNativeSpacesTests {
     }
   }
 
+  @Test @MainActor func iconSwipeFramesIgnorePendingOutlineAndLateAcknowledgement() throws {
+    func pixels(_ button: RadiusNativeSpaceButton) throws -> Data {
+      let image = NSImage(size: .init(width: 32, height: 32))
+      image.lockFocus()
+      button.drawIcon(in: .init(x: 0, y: 0, width: 32, height: 32))
+      image.unlockFocus()
+      return try #require(image.tiffRepresentation)
+    }
+    for dark in [false, true] {
+      for icon in ["🧪", "symbol:leaf"] {
+        let button = RadiusNativeSpaceButton(frame: .init(x: 0, y: 0, width: 32, height: 32))
+        let destination = RadiusNativeSpace(id: "b", name: "Next", color: "#e25680", active: false, icon: icon)
+        for weight: CGFloat in [0, 0.25, 0.5, 0.75, 1] {
+          button.configure(destination, dark: dark)
+          button.setSelectionWeight(weight)
+          let expected = try pixels(button)
+          button.configure(destination, dark: dark, pending: true)
+          #expect(try pixels(button) == expected, "Pending release cannot change the icon's swipe frame")
+          #expect(button.dot.borderWidth == 0)
+        }
+        let committed = RadiusNativeSpace(id: "b", name: "Next", color: "#e25680", active: true, icon: icon)
+        button.configure(committed, dark: dark, pending: true)
+        button.setSelectionWeight(nil)
+        let awaitingAcknowledgement = try pixels(button)
+        #expect(button.dot.borderWidth == 0)
+        button.configure(committed, dark: dark)
+        #expect(try pixels(button) == awaitingAcknowledgement, "Late acknowledgement cannot flash an outline")
+        button.configure(destination, dark: dark, pending: true)
+        #expect(button.dot.borderWidth == 1.5, "Ordinary pending selection still has feedback")
+      }
+    }
+  }
+
+  @Test @MainActor func crowdedIconsCollapseToDotsAndRevealWithoutReflow() {
+    let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 72, height: 32))
+    let spaces = (0..<8).map { RadiusNativeSpace(id: "s\($0)", name: "Space \($0)",
+      color: "#7788aa", active: $0 == 0, icon: $0 == 0 ? "🧪" : "symbol:leaf") }
+    view.update(spaces: spaces, dark: false); view.layoutSubtreeIfNeeded()
+    let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
+    #expect(buttons.count == 8)
+    #expect(buttons.allSatisfy { $0.frame.width == 12 && !$0.dot.isHidden && $0.compactIcon })
+    let frames = buttons.map(\.frame)
+    let updated = spaces.map { RadiusNativeSpace(id: $0.id, name: $0.name,
+      color: "#CC4466", active: $0.active, icon: $0.icon) }
+    view.update(spaces: updated, dark: true); view.layoutSubtreeIfNeeded()
+    #expect(buttons.map(\.frame) == frames)
+    #expect(buttons.allSatisfy { !$0.dot.isHidden })
+    #expect(buttons[0].becomeFirstResponder())
+    #expect(buttons[0].revealsCompactIcon)
+    #expect(buttons.map(\.frame) == frames, "Revealing artwork cannot shift hit targets")
+    #expect(buttons[0].resignFirstResponder())
+    #expect(!buttons[0].revealsCompactIcon)
+    view.frame.size.width = 240; view.layoutSubtreeIfNeeded()
+    #expect(buttons.allSatisfy { $0.frame.width == 28 && $0.dot.isHidden && !$0.compactIcon })
+  }
+
   @Test @MainActor func pendingSpaceGivesImmediateFeedbackWithoutLyingAboutSelection() {
     let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 100, height: 32))
     let spaces = [RadiusNativeSpace(id: "a", name: "Current", color: "#7788aa", active: true),
@@ -44,14 +170,14 @@ struct RadiusNativeSpacesTests {
     #expect(buttons[0].isAccessibilitySelected())
     #expect(!buttons[1].isAccessibilitySelected())
     #expect(buttons[1].dot.borderWidth == 1.5)
-    #expect(buttons[1].toolTip == "Opening Next…")
+    #expect(RadiusNativeTooltip.content(for: buttons[1])?.title == "Opening Next…")
     let frames = buttons.map(\.frame)
     view.update(spaces: spaces, dark: false); view.layoutSubtreeIfNeeded()
     #expect(buttons.map(\.frame) == frames)
     #expect(buttons[1].dot.borderWidth == 1.5, "An unchanged state echo preserves pending feedback")
     view.pendingSpaceID = nil; view.layoutSubtreeIfNeeded()
     #expect(buttons[1].dot.borderWidth == 0)
-    #expect(buttons[1].toolTip == "Switch to Next")
+    #expect(RadiusNativeTooltip.content(for: buttons[1])?.title == "Switch to Next")
   }
   @Test func oneStableDotPerSavedSpaceWithoutACreationDot() {
     for count in [0, 1, 2, 3, 4, 20, 100] {
@@ -75,7 +201,8 @@ struct RadiusNativeSpacesTests {
     var selected: String?
     var managed = 0
     view.onSelect = { selected = $0 }
-    view.onManage = { managed += 1 }
+    var contextSpace: String?
+    view.onContextMenu = { id, _ in managed += 1; contextSpace = id }
     view.update(spaces: spaces, dark: true)
     view.layoutSubtreeIfNeeded()
     let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
@@ -94,7 +221,10 @@ struct RadiusNativeSpacesTests {
     #expect(managed == 0)
     #expect(view.menuAnchorView === active)
     #expect(active.accessibilityPerformShowMenu())
-    #expect(managed == 1)
+    #expect(managed == 1 && contextSpace == "s2")
+    let inactive = buttons.first(where: { $0.space?.id == "s1" })!
+    #expect(inactive.accessibilityPerformShowMenu())
+    #expect(contextSpace == "s1" && selected == "s2")
     view.update(spaces: Array(spaces.prefix(1)), dark: false)
     view.layoutSubtreeIfNeeded()
     #expect(!view.isHidden)
@@ -120,7 +250,7 @@ struct RadiusNativeSpacesTests {
         let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }.sorted { $0.frame.minX < $1.frame.minX }
         #expect(buttons.count == RadiusNativeSpacesLayout.dotCount(count))
         #expect(!view.isHidden)
-        let pitch = min(24, max(12, view.bounds.width / CGFloat(count)))
+        let pitch = min(28, max(12, view.bounds.width / CGFloat(count)))
         #expect(abs((buttons.first!.frame.midX + buttons.last!.frame.midX) / 2
           - max(view.bounds.width, CGFloat(count) * pitch) / 2) < 0.001)
         for pair in zip(buttons, buttons.dropFirst()) {
@@ -133,9 +263,9 @@ struct RadiusNativeSpacesTests {
 
   @Test func densityCompressesContinuouslyBeforeOverflow() {
     let roomy = RadiusNativeSpacesLayout.density(count: 5, availableWidth: 240)
-    #expect(roomy.targetWidth == 24 && roomy.dotDiameter == 6)
+    #expect(roomy.targetWidth == 28 && roomy.dotDiameter == 6)
     let intermediate = RadiusNativeSpacesLayout.density(count: 16, availableWidth: 240)
-    #expect(intermediate.targetWidth == 15 && intermediate.dotDiameter == 4.5)
+    #expect(intermediate.targetWidth == 15 && intermediate.dotDiameter == 4.375)
     let compact = RadiusNativeSpacesLayout.density(count: 20, availableWidth: 240)
     #expect(compact.targetWidth == 12 && compact.dotDiameter == 4)
     for count in [21, 40, 100] {
@@ -163,8 +293,8 @@ struct RadiusNativeSpacesTests {
       let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
       let first = try #require(buttons.first)
       if let original { #expect(first === original) } else { original = first }
-      let pitch = min(24, 240 / CGFloat(count))
-      let diameter = 4 + (pitch - 12) / 6
+      let pitch = min(28, 240 / CGFloat(count))
+      let diameter = 4 + (pitch - 12) / 8
       #expect(first.dot.frame.width == 8, "The selected Space remains a visible landmark")
       for button in buttons.dropFirst() {
         #expect(abs(button.frame.width - pitch) < 0.001)
@@ -178,7 +308,7 @@ struct RadiusNativeSpacesTests {
       view.setFrameSize(.init(width: width, height: 32)); view.layoutSubtreeIfNeeded()
       let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
       #expect(abs(buttons[1].frame.width - width / 20) < 0.001)
-      #expect(abs(buttons[1].dot.frame.width - (4 + (width / 20 - 12) / 6)) < 0.001)
+      #expect(abs(buttons[1].dot.frame.width - (4 + (width / 20 - 12) / 8)) < 0.001)
     }
   }
 

@@ -82,6 +82,22 @@ final class RadiusNativeGlassEffectView: NSView {
     }
   }
 
+  /// Toolbar islands share one capsule geometry and theme. Their controls stay
+  /// above the material as siblings, including at compact sidebar widths.
+  func setControlFrame(_ frame: CGRect) {
+    let frame = frame.isNull || frame.isInfinite ? .zero : frame
+    self.frame = frame
+    setCornerRadius(min(frame.width, frame.height) / 2)
+  }
+
+  func updateControlAppearance(dark: Bool) {
+    appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    setTintColor(nil)
+    // Keep toolbar chrome quieter than tab selection. Fade only the native
+    // material; sibling icons and the opaque accessibility fallback stay crisp.
+    effectView.alphaValue = 0.45
+  }
+
   func applyEnvironment(reduceTransparency: Bool, increaseContrast: Bool) {
     usesOpaqueFallback = reduceTransparency || increaseContrast
     CATransaction.begin(); CATransaction.setDisableActions(true)

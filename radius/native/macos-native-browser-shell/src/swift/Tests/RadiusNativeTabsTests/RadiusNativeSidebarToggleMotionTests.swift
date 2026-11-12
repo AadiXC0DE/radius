@@ -236,7 +236,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
         let toggleFrame = toggle.convert(toggle.bounds, to: root)
         let frame = close.convert(close.bounds, to: root)
         XCTAssertEqual(frame.midY, toggleFrame.midY, accuracy: 0.001)
-        XCTAssertEqual(frame.minX - toggleFrame.minX, 16 - 78, accuracy: 0.001)
+        XCTAssertEqual(frame.minX - toggleFrame.minX, 16 - RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: 260).minX, accuracy: 0.001)
         XCTAssertFalse(close.isHidden)
         XCTAssertLessThanOrEqual(close.visibleRect.minY, close.bounds.minY)
         XCTAssertGreaterThanOrEqual(close.visibleRect.maxY, close.bounds.maxY,

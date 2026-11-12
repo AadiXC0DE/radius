@@ -13,12 +13,14 @@ import {
   type RendererBrowserShortcutRegistry,
 } from './renderer-browser-shortcut-registry'
 
-const PROFILE_SHORTCUTS = Array.from({ length: 9 }, (_, index) => ({
-  id: `profiles.switch-${index + 1}` as BrowserShortcutId,
-  index,
-}))
+const SPACE_SHORTCUTS: BrowserShortcutId[] = [
+  ...Array.from({ length: 9 }, (_, index) => `profiles.switch-${index + 1}` as BrowserShortcutId),
+  'spaces.previous',
+  'spaces.next',
+]
 
 export interface RendererApplicationShortcutServiceHost {
+  runBrowserShortcut: (id: BrowserShortcutId) => Promise<unknown>
   reportFailure: (operation: string, error: unknown) => void
 }
 
@@ -38,7 +40,7 @@ export class RendererApplicationShortcutService {
     private readonly registry: Pick<RendererBrowserShortcutRegistry, 'register'>,
     private readonly profiles: Pick<
       RendererProfilesStore,
-      'getSnapshot' | 'openProfileWindow' | 'subscribe'
+      'getSnapshot' | 'subscribe'
     >,
     private readonly appearance: Pick<
       RendererAppearanceStore,
@@ -51,8 +53,8 @@ export class RendererApplicationShortcutService {
     if (this.unsubscribeProfiles || this.unsubscribeAppearance) return
     this.unsubscribeProfiles = this.profiles.subscribe(this.reconcileThemeShortcut)
     this.unsubscribeAppearance = this.appearance.subscribe(() => {})
-    this.releases = PROFILE_SHORTCUTS.map(({ id, index }) => (
-      this.registry.register(id, this.owner, () => this.openProfile(index))
+    this.releases = SPACE_SHORTCUTS.map(id => (
+      this.registry.register(id, this.owner, () => this.switchSpace(id))
     ))
     this.reconcileThemeShortcut()
   }
@@ -88,12 +90,11 @@ export class RendererApplicationShortcutService {
       .catch((error) => this.host.reportFailure('theme.toggle', error))
   }
 
-  private openProfile(index: number): void {
-    const profile = this.profiles.getSnapshot().profiles[index]
-    if (!profile) return
-    void this.profiles
-      .openProfileWindow(profile.id)
-      .catch((error) => this.host.reportFailure(`profiles.switch-${index + 1}`, error))
+  private switchSpace(id: BrowserShortcutId): void {
+    // Main owns the window, live Space order, private-window guard, and
+    // retained-surface switch. A renderer Profile list is not a Space list.
+    void this.host.runBrowserShortcut(id)
+      .catch(error => this.host.reportFailure(id, error))
   }
 }
 
@@ -103,6 +104,7 @@ export const rendererApplicationShortcutService =
     rendererProfilesStore,
     rendererAppearanceStore,
     {
+      runBrowserShortcut: id => window.browserShell.runBrowserShortcut(id, { source: 'keyboard' }),
       reportFailure: (operation, error) => {
         console.error(`[browser-shortcuts] ${operation} failed`, error)
       },

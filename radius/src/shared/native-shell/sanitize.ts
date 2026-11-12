@@ -1,3 +1,5 @@
+import { parseSpaceIcon } from '../profiles/spaces'
+import { parseSpaceLook } from '../profiles/space-look'
 import {
   NATIVE_BROWSER_SHELL_COMMAND_STATUSES,
   NATIVE_BROWSER_SHELL_PAGE_ZOOM_COMMANDS,
@@ -862,10 +864,13 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
         profile && typeof profile.id === 'string' && profile.id && profile.id.length <= 256
           ? [{ id: profile.id, name: String(profile.name ?? 'Profile').slice(0, 160) }] : []) : [],
     },
+    ...(parseSpaceLook(input.spaceLook) ? { spaceLook: parseSpaceLook(input.spaceLook)! } : {}),
     spaces: Array.isArray(input.spaces) ? input.spaces.slice(0, 100).flatMap((space, index, all) => {
       if (!space || typeof space.id !== 'string' || !space.id || space.id.length > 256
         || all.findIndex(other => other?.id === space.id) !== index) return []
       return [{ id: space.id, name: String(space.name ?? 'Space').slice(0, 160),
+        ...(parseSpaceIcon(space.icon) ? { icon: parseSpaceIcon(space.icon)! } : {}),
+        ...(typeof space.shortcut === 'string' ? { shortcut: space.shortcut.slice(0, 64) } : {}),
         color: /^#[0-9a-f]{6}$/i.test(space.color) ? space.color : '#808080', active: space.active === true }]
     }) : [],
     accentColor: String(input.accentColor ?? '#7c5cff').slice(0, 16),

@@ -1,3 +1,4 @@
+import type { SpaceLook } from '../profiles/space-look'
 import {
   NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL,
   NATIVE_BROWSER_SHELL_BOOKMARK_BAR_COMMANDS,
@@ -245,6 +246,7 @@ export interface NativeBrowserShellState {
   profileName: string
   spaces?: NativeBrowserShellSpace[]
   spaceCreation?: NativeBrowserShellSpaceCreation
+  spaceLook?: SpaceLook
   accentColor: string
   dark: boolean
   /** Private chat uses its own bubble surface instead of the profile tint. */
@@ -274,6 +276,8 @@ export interface NativeBrowserShellState {
 
 export type NativeBrowserShellTabCommand = typeof NATIVE_BROWSER_SHELL_TAB_COMMANDS[number]
 export interface NativeBrowserShellSpace {
+  shortcut?: string
+  icon?: string
   id: string
   name: string
   color: string
@@ -506,6 +510,8 @@ export type NativeBrowserShellIntent = NativeBrowserShellIntentEnvelope & (
   | { action: 'new-tab' | 'add-project' | 'clear-tabs' | 'run-update' }
   | { action: 'set-sidebar-collapsed'; collapsed: boolean }
   | { action: 'run-app-update'; updateAction: 'download-update' | 'install-update' }
+  | { action: 'open-space-context-menu'; spaceId: string; anchorRect: NativeBrowserShellAnchorRect }
+  | { action: 'reorder-spaces'; spaceIds: string[] }
   | { action: 'select-space'; spaceId: string }
   | { action: 'create-space'; draftId: string; profileId: string; name: string; color: string }
   | {

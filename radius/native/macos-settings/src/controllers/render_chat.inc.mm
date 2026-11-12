@@ -286,6 +286,10 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   NSString* requestedStyle = style ?: @"";
   BOOL forcedSecondary = ChatProviderButtonTitlePrefersSecondaryStyle(title);
   NSString* buttonStyle = forcedSecondary ? @"secondary" : requestedStyle;
+  if ([button isKindOfClass:RadiusSettingsActionButton.class]) {
+    ((RadiusSettingsActionButton*)button).prominent = ![buttonStyle isEqual:@"secondary"] && ![buttonStyle isEqual:@"menu"];
+    ((RadiusSettingsActionButton*)button).plain = [buttonStyle isEqual:@"menu"];
+  }
 
   if ([buttonStyle isEqualToString:@"menu"]) {
     button.title = @"\u22EF";
@@ -399,9 +403,9 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   FlippedView* card = [[FlippedView alloc] initWithFrame:NSMakeRect(cardX, y, cardWidth, height)];
   card.wantsLayer = YES;
   card.layer.backgroundColor = SettingsCardBackgroundColorForView(document).CGColor;
-  card.layer.cornerRadius = 8.0;
+  card.layer.cornerRadius = RadiusSettingsGroupRadius;
   card.layer.borderColor = SettingsCardBorderColorForView(document).CGColor;
-  card.layer.borderWidth = 1.0;
+  card.layer.borderWidth = 0.0;
   [document addSubview:card];
   return card;
 }
@@ -477,25 +481,23 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     NSDictionary* lane = NativeDictionary(setupLanes[index]);
     NSString* label = NativeString(DictionaryValue(lane, @"label"), @"");
     NSString* laneId = NativeString(DictionaryValue(lane, @"id"), @"");
-    NSString* displayLabel = label.length > 0 ? label : laneId;
+    NSString* displayLabel = [label isEqualToString:@"CLI"] ? @"CLI login" : (label.length > 0 ? label : laneId);
     [labels addObject:displayLabel];
     [laneIds addObject:laneId];
     if ([laneId isEqualToString:selectedLaneId]) selectedSegment = (NSInteger)index;
   }
 
-  NSSegmentedControl* selector =
-    [NSSegmentedControl segmentedControlWithLabels:labels
-                                      trackingMode:NSSegmentSwitchTrackingSelectOne
-                                            target:self
-                                            action:@selector(selectActiveChatSetupLaneFromSegment:)];
-  selector.frame = NSMakeRect(0.0, y, width, 28.0);
-  selector.segmentStyle = NSSegmentStyleRounded;
-  selector.controlSize = NSControlSizeRegular;
+  CGFloat selectorWidth = MIN(width, 280.0);
+  RadiusSettingsSegmentedControl* selector = [[RadiusSettingsSegmentedControl alloc]
+    initWithFrame:NSMakeRect((width-selectorWidth)/2.0, y, selectorWidth, 28.0)];
+  selector.segmentCount = labels.count;
+  selector.trackingMode = NSSegmentSwitchTrackingSelectOne;
+  selector.target = self;
+  selector.action = @selector(selectActiveChatSetupLaneFromSegment:);
+  selector.identifier = [@"chat-auth-method-" stringByAppendingString:agentId];
+  selector.accessibilityLabel = @"Authentication method";
+  for (NSUInteger index = 0; index < labels.count; index++) [selector setLabel:labels[index] forSegment:index];
   selector.selectedSegment = selectedSegment;
-  CGFloat segmentWidth = floor(MAX(0.0, width) / MAX(1.0, (CGFloat)setupLanes.count));
-  for (NSUInteger index = 0; index < setupLanes.count; index++) {
-    [selector setWidth:segmentWidth forSegment:(NSInteger)index];
-  }
   objc_setAssociatedObject(selector, kChatSetupLaneAgentIdKey, agentId ?: @"", OBJC_ASSOCIATION_COPY_NONATOMIC);
   objc_setAssociatedObject(selector, kChatSetupLaneRuntimeProviderKey, runtimeProvider ?: @"", OBJC_ASSOCIATION_COPY_NONATOMIC);
   objc_setAssociatedObject(selector, kChatSetupLaneIdsKey, laneIds, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -747,7 +749,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   HoverableRowView* addWrap = [[HoverableRowView alloc] initWithFrame:NSMakeRect(2, btnY, btnW, btnH)];
   addWrap.wantsLayer = YES;
   addWrap.layer.cornerRadius = 4.0;
-  NSButton* addProviderButton = [NSButton buttonWithTitle:@"+" target:self action:@selector(performNativeRowAction:)];
+  NSButton* addProviderButton = [RadiusSettingsActionButton buttonWithTitle:@"+" target:self action:@selector(performNativeRowAction:)];
   addProviderButton.bordered = NO;
   addProviderButton.font = [NSFont systemFontOfSize:17 weight:NSFontWeightRegular];
   addProviderButton.contentTintColor = [NSColor secondaryLabelColor];
@@ -762,7 +764,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   HoverableRowView* removeWrap = [[HoverableRowView alloc] initWithFrame:NSMakeRect(2 + btnW, btnY, btnW, btnH)];
   removeWrap.wantsLayer = YES;
   removeWrap.layer.cornerRadius = 4.0;
-  NSButton* removeButton = [NSButton buttonWithTitle:@"\u2013" target:self action:@selector(performNativeRowAction:)];
+  NSButton* removeButton = [RadiusSettingsActionButton buttonWithTitle:@"\u2013" target:self action:@selector(performNativeRowAction:)];
   removeButton.bordered = NO;
   removeButton.font = [NSFont systemFontOfSize:17 weight:NSFontWeightRegular];
   removeButton.contentTintColor = [NSColor secondaryLabelColor];
@@ -779,7 +781,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   HoverableRowView* moreWrap = [[HoverableRowView alloc] initWithFrame:NSMakeRect(innerWidth - btnW - 4, btnY, btnW, btnH)];
   moreWrap.wantsLayer = YES;
   moreWrap.layer.cornerRadius = 4.0;
-  NSButton* moreButton = [NSButton buttonWithTitle:@"\u2026" target:self action:@selector(showChatAgentMenu:)];
+  NSButton* moreButton = [RadiusSettingsActionButton buttonWithTitle:@"\u2026" target:self action:@selector(showChatAgentMenu:)];
   moreButton.bordered = NO;
   moreButton.font = [NSFont systemFontOfSize:17 weight:NSFontWeightRegular];
   moreButton.contentTintColor = [NSColor secondaryLabelColor];
@@ -808,7 +810,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   CGFloat containerHeight = listContainer.frame.size.height;
   CGFloat listViewportHeight = containerHeight - bottomBarHeight;
 
-  NSScrollView* scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, innerWidth, listViewportHeight)];
+  NSScrollView* scrollView = [[RadiusSettingsOverlayScrollView alloc] initWithFrame:NSMakeRect(0, 0, innerWidth, listViewportHeight)];
   scrollView.borderType = NSNoBorder;
   scrollView.hasVerticalScroller = NO;
   scrollView.hasHorizontalScroller = NO;
@@ -892,6 +894,12 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     id buttonEnabledValue = DictionaryValue(lane, @"buttonEnabled");
     BOOL buttonEnabled = [buttonEnabledValue respondsToSelector:@selector(boolValue)] ? [buttonEnabledValue boolValue] : YES;
     NSString* buttonStyle = NativeString(DictionaryValue(lane, @"buttonStyle"), @"secondary");
+    if (ChatProviderIsConfigured(lane) && !apiKeyEditable && apiKeyRemovePayload.count) {
+      buttonLabel = @"Disconnect";
+      actionPayload = apiKeyRemovePayload;
+      buttonEnabled = YES;
+      buttonStyle = @"secondary";
+    }
     BOOL hasPrimaryButton = buttonLabel.length > 0 && actionPayload;
     CGFloat buttonWidth = ChatProviderActionButtonWidth(buttonLabel);
     BOOL hasAccessoryButton = buttonAccessoryLabel.length > 0 && buttonAccessoryPayload;
@@ -915,8 +923,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
                                           document:document];
     CGFloat innerX = 16.0;
     CGFloat innerWidth = MAX(0.0, card.frame.size.width - (innerX * 2.0));
-    CGFloat badgeWidth = ChatProviderStatusBadgeWidth(ChatProviderStatusLabel(lane));
-    CGFloat titleWidth = MAX(0.0, innerWidth - badgeWidth - 12.0);
+    CGFloat titleWidth = innerWidth;
 
     if (showsDetailRows) {
       CGFloat rowHeight = 34.0;
@@ -956,7 +963,6 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
                                               color:[NSColor labelColor]
                                               frame:NSMakeRect(innerX, 14.0, titleWidth, 18.0)];
       [card addSubview:labelField];
-      [self addChatStatusBadgeForRow:lane inCard:card yPos:12.0];
 
       NSTextField* detailField = [self makeChatLabel:description
                                                 font:[NSFont systemFontOfSize:12]
@@ -992,7 +998,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
       CGFloat actionButtonX = innerX + fieldWidth + 10.0;
       NSButton* removeButton = nil;
       if (showsApiKeyRemoveButton) {
-        removeButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+        removeButton = [RadiusSettingsActionButton buttonWithTitle:@"" target:self action:nil];
         removeButton.frame = NSMakeRect(actionButtonX, 97.0, removeButtonWidth, 30.0);
         [self applyChatButtonStyle:@"secondary" title:@"Remove" enabled:YES toButton:removeButton];
         removeButton.action = @selector(removeChatApiKeyFromButton:);
@@ -1005,7 +1011,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
         actionButtonX += removeButtonWidth + kChatApiKeyActionButtonGap;
       }
 
-      NSButton* saveButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+      NSButton* saveButton = [RadiusSettingsActionButton buttonWithTitle:@"" target:self action:nil];
       saveButton.frame = NSMakeRect(actionButtonX, 97.0, saveButtonWidth, 30.0);
       [self applyChatButtonStyle:@"secondary" title:apiKeySaveButtonLabel enabled:YES toButton:saveButton];
       saveButton.action = @selector(saveChatApiKeyFromButton:);
@@ -1013,7 +1019,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
       AttachChatApiKeyActionControls(apiKeyField, saveButton, removeButton);
       [card addSubview:saveButton];
     } else if (hasPrimaryButton && !showsPrimaryButtonBelowCard) {
-      NSButton* button = [NSButton buttonWithTitle:@"" target:self action:nil];
+      NSButton* button = [RadiusSettingsActionButton buttonWithTitle:@"" target:self action:nil];
       CGFloat actionY = stacksButtons ? 84.0 : cardHeight - 40.0;
       CGFloat totalButtonWidth = buttonWidth + (hasAccessoryButton && !stacksButtons ? accessoryWidth + 8.0 : 0.0);
       CGFloat buttonX = card.frame.size.width - totalButtonWidth - 16.0;
@@ -1028,7 +1034,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
       [card addSubview:button];
 
       if (hasAccessoryButton) {
-        NSButton* accessoryButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+        NSButton* accessoryButton = [RadiusSettingsActionButton buttonWithTitle:@"" target:self action:nil];
         accessoryButton.frame = stacksButtons
                                   ? NSMakeRect(innerX, actionY + 36.0, innerWidth, 28.0)
                                   : NSMakeRect(buttonX + buttonWidth + 8.0, actionY, accessoryWidth, 28.0);
@@ -1065,7 +1071,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
       CGFloat saveButtonX = MAX(0.0, width - saveButtonWidth);
       NSButton* removeButton = nil;
       if (showsApiKeyRemoveButton) {
-        removeButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+        removeButton = [RadiusSettingsActionButton buttonWithTitle:@"" target:self action:nil];
         removeButton.frame = NSMakeRect(
           MAX(0.0, saveButtonX - removeButtonWidth - kChatApiKeyActionButtonGap),
           saveButtonY,
@@ -1081,7 +1087,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
         [document addSubview:removeButton];
       }
 
-      NSButton* saveButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+      NSButton* saveButton = [RadiusSettingsActionButton buttonWithTitle:@"" target:self action:nil];
       saveButton.frame = NSMakeRect(saveButtonX, saveButtonY, saveButtonWidth, 30.0);
       [self applyChatButtonStyle:@"secondary" title:apiKeySaveButtonLabel enabled:YES toButton:saveButton];
       saveButton.action = @selector(saveChatApiKeyFromButton:);
@@ -1093,7 +1099,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
 
     if (showsPrimaryButtonBelowCard) {
       CGFloat buttonY = y + 8.0;
-      NSButton* button = [NSButton buttonWithTitle:@"" target:self action:nil];
+      NSButton* button = [RadiusSettingsActionButton buttonWithTitle:@"" target:self action:nil];
       button.frame = NSMakeRect(MAX(0.0, width - buttonWidth), buttonY, buttonWidth, 28.0);
       [self applyChatButtonStyle:buttonStyle title:buttonLabel enabled:buttonEnabled toButton:button];
       objc_setAssociatedObject(button, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1126,7 +1132,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   CGFloat buttonWidth = ChatProviderActionButtonWidth(buttonLabel);
   CGFloat buttonX = MAX(0.0, width - buttonWidth);
 
-  NSButton* button = [NSButton buttonWithTitle:@"" target:self action:nil];
+  NSButton* button = [RadiusSettingsActionButton buttonWithTitle:@"" target:self action:nil];
   button.frame = NSMakeRect(buttonX, y, buttonWidth, 28.0);
   [self applyChatButtonStyle:@"secondary" title:buttonLabel enabled:YES toButton:button];
   objc_setAssociatedObject(button, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1135,7 +1141,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   if (description.length > 0) {
     const CGFloat helpButtonSize = 24.0;
     const CGFloat helpButtonGap = 4.0;
-    NSButton* helpButton = [NSButton buttonWithTitle:@"" target:self action:@selector(showChatAdvancedSetupHelp:)];
+    NSButton* helpButton = [RadiusSettingsActionButton buttonWithTitle:@"" target:self action:@selector(showChatAdvancedSetupHelp:)];
     helpButton.frame = NSMakeRect(
       MAX(0.0, buttonX - helpButtonSize - helpButtonGap), y + 2.0, helpButtonSize, helpButtonSize);
     helpButton.bordered = NO;
@@ -1195,7 +1201,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
                                           frame:NSMakeRect(0.0, labelY, MAX(0.0, width - popupWidth - 10.0), labelHeight)];
   [document addSubview:labelField];
 
-  NSPopUpButton* popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(MAX(0.0, width - popupWidth), popupY, popupWidth, popupHeight) pullsDown:NO];
+  NSPopUpButton* popup = [[RadiusSettingsPopUpButton alloc] initWithFrame:NSMakeRect(MAX(0.0, width - popupWidth), popupY, popupWidth, popupHeight) pullsDown:NO];
   popup.target = self;
   popup.action = @selector(settingsPopupSelectionChanged:);
   popup.controlSize = NSControlSizeRegular;
@@ -1213,6 +1219,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     if (optionLabel.length == 0) continue;
     [popup addItemWithTitle:optionLabel];
     NSMenuItem* item = popup.lastItem;
+        item.toolTip = NativeString(option[@"description"], @"");
     NSDictionary* optionActionPayload = ActionPayloadForRow(option);
     if (optionActionPayload) {
       objc_setAssociatedObject(item, kActionPayloadKey, optionActionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1262,9 +1269,10 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   [container addSubview:detail];
 
   CGFloat detailScrollHeight = frame.size.height;
-  NSScrollView* detailScrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, detailScrollHeight)];
+  NSScrollView* detailScrollView = [[RadiusSettingsOverlayScrollView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, detailScrollHeight)];
   detailScrollView.borderType = NSNoBorder;
-  detailScrollView.hasVerticalScroller = NO;
+  detailScrollView.hasVerticalScroller = YES;
+  detailScrollView.scrollerStyle = NSScrollerStyleOverlay;
   detailScrollView.hasHorizontalScroller = NO;
   detailScrollView.autohidesScrollers = YES;
   detailScrollView.drawsBackground = NO;
@@ -1276,12 +1284,50 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   detailScrollView.documentView = detailDocument;
   [detail addSubview:detailScrollView];
 
-  CGFloat y = 0.0;
+  NSString* caption = NativeString(agent[@"description"],@"");
+  NSString* runtimeVersion = NativeString(agent[@"runtimeVersion"],@"");
+  if (runtimeVersion.length) {
+    NSString* versionLabel = [agent[@"id"] isEqual:@"claude-code"] ? @"Agent SDK version" : @"Version";
+    caption = [NSString stringWithFormat:@"%@%@%@ %@",caption,caption.length ? @"\n" : @"",versionLabel,runtimeVersion];
+  }
+  CGFloat y = RadiusSettingsIntro(detailDocument,NativeString(agent[@"label"],@"Agent"),caption,@"chat",@"sparkles",NativeString(agent[@"logo"],NativeString(agent[@"id"],@"")));
+  if (setupLanes.count == 0 && ActionPayloadForRow(agent)) {
+    NSButton* action = [self makeButton:NativeString(agent[@"buttonLabel"],@"Manage") action:@selector(performNativeRowAction:)];
+    objc_setAssociatedObject(action,kActionPayloadKey,ActionPayloadForRow(agent),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    action.frame = NSMakeRect((frame.size.width-action.frame.size.width)/2,y,action.frame.size.width,28);
+    [detailDocument addSubview:action]; y += 38;
+  }
   y = [self addChatSetupLanesSection:setupLanes
                                agent:agent
                              startY:y
                               width:frame.size.width
                            document:detailDocument];
+  // Keep actions formerly exposed by the list menu on the agent's detail page.
+  // Setup/auth controls already render the primary and lane-specific actions.
+  NSString* selectedLaneId = [self selectedSetupLaneIdForAgentId:NativeString(agent[@"id"],@"") setupLanes:setupLanes];
+  NSDictionary* selectedLane = [self setupLaneWithId:selectedLaneId setupLanes:setupLanes];
+  NSMutableArray* visiblePayloads = [NSMutableArray array];
+  for (NSString* key in @[@"actionPayload",@"buttonAccessoryActionPayload",@"disconnectActionPayload"]) {
+    NSDictionary* payload = NativeDictionary(selectedLane[key]);
+    BOOL isApiKeyRemoval = [key isEqual:@"disconnectActionPayload"];
+    if (payload && (!isApiKeyRemoval || ChatProviderIsConfigured(selectedLane))) [visiblePayloads addObject:payload];
+  }
+  if (setupLanes.count == 0 && ActionPayloadForRow(agent)) [visiblePayloads addObject:ActionPayloadForRow(agent)];
+  NSArray* detailActions = @[
+    @{@"label":NativeString(agent[@"secondaryActionLabel"],@"More Options"),@"payload":NativeDictionary(agent[@"secondaryActionPayload"]) ?: @{}},
+    @{@"label":@"Disconnect",@"payload":[self disconnectPayloadForAgent:agent] ?: @{}}
+  ];
+  for (NSDictionary* item in detailActions) {
+    NSDictionary* payload = item[@"payload"];
+    if (!payload.count || [payload[@"type"] isEqual:@"noop"] || [visiblePayloads containsObject:payload]) continue;
+    NSButton* action = [self makeButton:item[@"label"] action:@selector(performNativeRowAction:)];
+    action.enabled = item[@"enabled"] ? [item[@"enabled"] boolValue] : YES;
+    action.accessibilityLabel = item[@"label"];
+    objc_setAssociatedObject(action,kActionPayloadKey,payload,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    action.frame = NSMakeRect(MAX(0,frame.size.width-action.frame.size.width),y,action.frame.size.width,28);
+    [detailDocument addSubview:action]; y += 38;
+    [visiblePayloads addObject:payload];
+  }
   BOOL hasAdvancedSetupAction = [self chatAdvancedSetupHasAction:advancedSetup];
   CGFloat advancedSetupY = hasAdvancedSetupAction ? detailScrollHeight - 42.0 : detailScrollHeight;
   CGFloat permissionsHeight = [self chatPermissionsControlHeightForAgent:agent];
@@ -1310,6 +1356,8 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   FlippedView* detailContainer = self.chatDetailContainer;
   if (!detailContainer) return;
 
+  NSMutableDictionary* segmentMotion = [NSMutableDictionary dictionary];
+  RadiusSettingsCaptureSegmentMotion(detailContainer, segmentMotion);
   for (NSView* subview in detailContainer.subviews.copy) {
     [subview removeFromSuperview];
   }
@@ -1317,127 +1365,64 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   [self addChatDetailForAgent:agent
                       atFrame:detailContainer.bounds
                     container:detailContainer];
+  RadiusSettingsRestoreSegmentMotion(detailContainer, segmentMotion);
 }
 
-- (CGFloat)addChatExtraRows:(NSArray*)extraRows
-                    startY:(CGFloat)startY
-                      width:(CGFloat)paneWidth {
-  CGFloat extraY = startY;
-  CGFloat extraPadding = 28.0;
-  CGFloat extraRowHeight = 36.0;
-  CGFloat extraCardPadH = 16.0;
-  CGFloat extraContentWidth = paneWidth - (extraPadding * 2.0);
+- (CGFloat)addChatExtraRows:(NSArray*)rows startY:(CGFloat)y width:(CGFloat)width {
+  RadiusSettingsPageView* host = [[RadiusSettingsPageView alloc] initWithFrame:NSMakeRect(0,y,width,0)];
+  FlippedView* original = self.paneContainer; self.paneContainer = host;
+  [self renderRowsPane:@{@"id":@"chat",@"rows":rows}]; self.paneContainer = original;
+  [original addSubview:host]; return y + host.frame.size.height;
+}
 
-  NSMutableArray<NSDictionary*>* extraSections = [NSMutableArray array];
-  NSMutableDictionary* currentExtraSection = nil;
-  for (NSDictionary* row in extraRows) {
-    NSString* kind = NativeString(row[@"kind"], @"info");
-    if ([kind isEqualToString:@"section-header"]) {
-      currentExtraSection = [@{
-        @"title" : NativeString(row[@"label"], @""),
-        @"rows" : [NSMutableArray array],
-      } mutableCopy];
-      [extraSections addObject:currentExtraSection];
-    } else if (currentExtraSection) {
-      [currentExtraSection[@"rows"] addObject:row];
-    }
-  }
-
-  for (NSDictionary* section in extraSections) {
-    NSString* title = NativeString(section[@"title"], @"");
-    NSArray* sectionRows = section[@"rows"];
-    if (sectionRows.count == 0) continue;
-
-    if (title.length > 0) {
-      NSTextField* header = [NSTextField labelWithString:title];
-      header.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
-      header.textColor = [NSColor secondaryLabelColor];
-      header.frame = NSMakeRect(extraPadding, extraY, extraContentWidth, 16.0);
-      [self.paneContainer addSubview:header];
-      extraY += 22.0;
-    }
-
-    CGFloat cardHeight = extraRowHeight * sectionRows.count;
-    NSView* card = [[NSView alloc] initWithFrame:NSMakeRect(extraPadding, extraY, extraContentWidth, cardHeight)];
-    card.wantsLayer = YES;
-    card.layer.backgroundColor = SettingsCardBackgroundColorForView(self.paneContainer).CGColor;
-    card.layer.cornerRadius = 8.0;
-    card.layer.borderColor = SettingsCardBorderColorForView(self.paneContainer).CGColor;
-    card.layer.borderWidth = 1.0;
-    [self.paneContainer addSubview:card];
-
-    CGFloat rowY = 0.0;
-    CGFloat innerWidth = extraContentWidth - (extraCardPadH * 2.0);
-    for (NSUInteger i = 0; i < sectionRows.count; i++) {
-      NSDictionary* row = sectionRows[i];
-      NSString* label = NativeString(row[@"label"], @"");
-      id checkboxValue = row[@"checkboxValue"];
-      NSDictionary* actionPayload = ActionPayloadForRow(row);
-
-      if (i > 0) {
-        NSView* sep = [[NSView alloc] initWithFrame:NSMakeRect(extraCardPadH, rowY, innerWidth, 1.0)];
-        sep.wantsLayer = YES;
-        sep.layer.backgroundColor = SettingsSeparatorColorForView(self.paneContainer, 0.15).CGColor;
-        [card addSubview:sep];
-      }
-
-      CGFloat centerY = rowY + floor((extraRowHeight - 18.0) / 2.0);
-      NSTextField* labelField = [self makePrimaryLabel:label];
-      labelField.frame = NSMakeRect(extraCardPadH, centerY, innerWidth - 30.0, 18.0);
-      [card addSubview:labelField];
-
-      if ([checkboxValue isKindOfClass:[NSNumber class]]) {
-        NSButton* checkbox = [NSButton checkboxWithTitle:@"" target:self action:@selector(performNativeCheckboxAction:)];
-        checkbox.state = [checkboxValue boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-        objc_setAssociatedObject(checkbox, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        checkbox.frame = NSMakeRect(extraContentWidth - extraCardPadH - 20.0, centerY, 20.0, 18.0);
-        [card addSubview:checkbox];
-      }
-
-      rowY += extraRowHeight;
-    }
-
-    extraY += cardHeight + 12.0;
-  }
-
-  return extraY;
+- (void)showChatAgentsList:(id)sender { [self visitSettingsRoute:@{@"paneId":@"chat"}]; }
+- (void)showChatAgentDetail:(id)sender {
+  NSString* agentId = objc_getAssociatedObject(sender,kActionPayloadKey);
+  if (![agentId isKindOfClass:NSString.class]) return;
+  [self visitSettingsRoute:@{@"paneId":@"chat",@"agentId":agentId}];
 }
 
 - (void)renderChatPane:(NSDictionary*)pane {
   @try {
     CGFloat paneWidth = self.paneContainer.bounds.size.width;
-    CGFloat sidePadding = 24.0;
-    CGFloat listWidth = MIN(240.0, MAX(216.0, floor(paneWidth * 0.38)));
-    CGFloat detailGap = 24.0;
-    CGFloat detailX = sidePadding + listWidth + detailGap;
-    CGFloat detailWidth = paneWidth - detailX - sidePadding;
-    CGFloat paneHeight = MAX(self.scrollView.contentSize.height, 340.0);
-
+    CGFloat sidePadding = RadiusSettingsPageInset;
+    CGFloat paneHeight = MAX(self.settingsViewportSize.height,340);
+    CGFloat contentWidth = paneWidth-2*sidePadding;
+    if (self.showingChatDetail && ![self chatAgentWithId:self.selectedChatAgentId inPane:pane]) self.showingChatDetail = NO;
     NSDictionary* selectedAgent = [self selectedChatAgentForPane:pane];
-
-    FlippedView* listContainer = [[FlippedView alloc] initWithFrame:NSMakeRect(sidePadding, 20, listWidth, paneHeight - 28)];
-    listContainer.wantsLayer = YES;
-    listContainer.layer.backgroundColor = SettingsListBackgroundColorForView(self.paneContainer).CGColor;
-    listContainer.layer.cornerRadius = 8.0;
-    listContainer.layer.borderColor = SettingsListBorderColorForView(self.paneContainer).CGColor;
-    listContainer.layer.borderWidth = 0.5;
-    listContainer.layer.masksToBounds = YES;
-    [self.paneContainer addSubview:listContainer];
-
-    [self addChatProviderListToContainer:listContainer pane:pane selectedAgent:selectedAgent];
-
-    FlippedView* detailContainer = [[FlippedView alloc] initWithFrame:NSMakeRect(detailX, 20, detailWidth, paneHeight - 28)];
-    detailContainer.wantsLayer = YES;
-    detailContainer.layer.backgroundColor = NSColor.clearColor.CGColor;
-    self.chatDetailContainer = detailContainer;
-    [self.paneContainer addSubview:detailContainer];
-    [self refreshChatDetailForAgent:selectedAgent];
-
-    NSArray* extraRows = NativeArray(DictionaryValue(pane, @"rows")) ?: @[];
     CGFloat contentHeight = paneHeight;
-    if (extraRows.count > 0) {
-      CGFloat extraY = [self addChatExtraRows:extraRows startY:paneHeight + 8.0 width:paneWidth];
-      contentHeight = MAX(paneHeight, extraY + 16.0);
+    if (!selectedAgent) self.showingChatDetail = NO;
+    // Keep the existing detail renderer and incremental setup/auth refreshes.
+    // Only navigation and outer geometry change.
+    if (self.showingChatDetail) {
+      FlippedView* list = [[FlippedView alloc] initWithFrame:NSMakeRect(20,40,contentWidth,100)];
+      list.hidden = YES; [self.paneContainer addSubview:list];
+      [self addChatProviderListToContainer:list pane:pane selectedAgent:selectedAgent];
+      FlippedView* detail = [[FlippedView alloc] initWithFrame:NSMakeRect(20,0,contentWidth,paneHeight-20)];
+      self.chatDetailContainer = detail; [self.paneContainer addSubview:detail]; [self refreshChatDetailForAgent:selectedAgent];
+    } else {
+      self.chatDetailContainer = nil; self.chatProviderTableView = nil;
+      CGFloat y = RadiusSettingsIntro(self.paneContainer,NativeString(pane[@"title"],@"AI"),@"Choose agents, connect accounts, and customize conversations.",@"chat",@"sparkles");
+      NSArray* defaults = [self chatDefaultOptionsForPane:pane];
+      if (defaults.count) y = [self addChatExtraRows:@[@{@"label":@"Default agent",@"menuOptions":defaults}] startY:y-20 width:paneWidth];
+      NSArray* agents = [self chatAgentRowsForPane:pane];
+      RadiusSettingsGroupView* group = RadiusSettingsGroup(NSMakeRect(20,y,contentWidth,54*agents.count),YES);
+      [self.paneContainer addSubview:group]; CGFloat rowY = 0;
+      for (NSDictionary* agent in agents) {
+        NSString* agentId = NativeString(agent[@"id"], @"");
+        RadiusSettingsDisclosureButton* button = [RadiusSettingsDisclosureButton buttonWithTitle:NativeString(agent[@"label"],agentId) target:self action:@selector(showChatAgentDetail:)];
+        button.detail = ChatProviderConnectionLabel(agent); button.symbol = @"sparkles";
+        button.artwork.agentLogoId = NativeString(agent[@"logo"],agentId);
+        button.frame = NSMakeRect(0,rowY,contentWidth,54); button.accessibilityLabel = button.title;
+        button.accessibilityHelp = @"Open settings for this agent";
+        objc_setAssociatedObject(button,kActionPayloadKey,agentId,OBJC_ASSOCIATION_COPY_NONATOMIC); [group addSubview:button];
+        rowY += 54;
+        if (rowY < group.bounds.size.height) [group addSubview:[[RadiusSettingsDividerView alloc] initWithFrame:NSMakeRect(10,rowY,contentWidth-20,0.5)]];
+      }
+      y += group.frame.size.height+10;
+      NSArray* extra = NativeArray(pane[@"rows"]) ?: @[];
+      if (extra.count) y = [self addChatExtraRows:extra startY:y width:paneWidth];
+      contentHeight = MAX(contentHeight,y+20);
     }
 
     [self.paneContainer setFrameSize:NSMakeSize(paneWidth, contentHeight)];

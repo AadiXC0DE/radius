@@ -120,8 +120,9 @@ class RadiusNativeSidebarActionButton: NSButton, RadiusNativeSidebarPointerTarge
     let background: NSColor
     switch surface {
     case .accent:
+      // Darken the palette accent so hover preserves its white-label contrast.
       background = accentColor.blended(withFraction: pressed ? 0.16 : active ? 0.08 : 0,
-        of: pressed ? .black : .white) ?? accentColor
+        of: .black) ?? accentColor
     case .text:
       background = .clear
     case .plain:
