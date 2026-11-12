@@ -8,7 +8,7 @@ import test, { type TestContext } from 'node:test'
 import type { RuntimeAgentCanonicalEventInput } from '../../src/main/lib/agent-runtime/extensions/types.ts'
 import { CodexAppServerClient, type CodexJsonRpcMessage } from '../../src/main/lib/codex/app-server-client.ts'
 import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-canonical-events.ts'
-import { readCodexRecoveryHistory } from '../../src/main/lib/codex/thread-recovery.ts'
+import { readCodexRecoveryHistory, recoveryHistoryInput } from '../../src/main/lib/codex/thread-recovery.ts'
 import { openChatTurnJournal } from '../../src/main/lib/chat/chat-turn-journal.ts'
 import { CodexCommandOutputStore, type CommandOutputArchive } from '../../src/main/lib/codex/command-output-store.ts'
 
@@ -200,6 +200,51 @@ test('bundled app-server can exceed the provider image limit within one native t
   const errors = f.notifications.filter((event) => event.method === 'error')
   assert.equal(errors.length, 1, 'the count-limit rejection fails terminally without image-pruning recovery')
   assert.equal((errors[0].params as { willRetry: boolean }).willRetry, false)
+})
+
+test('bundled app-server recovers image-limit history into a text-only seed without replaying image tools', {
+  skip: !binary, timeout: 60_000,
+}, async (t) => {
+  const batches = [6, 6, 8, 4, 12, 12, 5]
+  const failure = 'Exceeded maximum number of images (50) allowed in the request.'
+  const f = await fixture(t, (index) => {
+    if (index === 8) return { httpError: { error: { message: failure, type: 'invalid_request_error', param: 'input', code: null } } }
+    if (index > 8) return completedResponse(`recovered-${index}`, [message('recovered', 'Continued from completed work.', 'final_answer')])
+    return completedResponse(`images-${index}`, Array.from({ length: batches[index - 1] }, (_, offset) => ({
+      type: 'function_call', id: `image-${index}-${offset}`, call_id: `image-${index}-${offset}`,
+      name: 'view_image', arguments: JSON.stringify({ path: imagePath }),
+    })))
+  })
+  const imagePath = join(f.root, 'probe.png')
+  await writeFile(imagePath, Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64'))
+  await f.start()
+  const failed = (await f.done).params as { turn: { status: string } }
+  assert.equal(failed.turn.status, 'failed')
+  const source = await readCodexRecoveryHistory(f.client, f.threadId, { conversationId: 'images', archiveImages: true })
+  assert.equal(source.items.filter((item) => item.type === 'imageView').length, 53)
+  assert.ok(source.text.includes(imagePath))
+  const { thread } = await f.client.request<{ thread: { id: string } }>('thread/start', {
+    cwd: f.root, approvalPolicy: 'never', sandbox: 'read-only',
+  })
+  const completed = new Promise<CodexJsonRpcMessage>((resolve) => {
+    const receive = (event: CodexJsonRpcMessage) => {
+      if (event.method !== 'turn/completed' || (event.params as { threadId?: string })?.threadId !== thread.id) return
+      f.client.off('notification', receive)
+      resolve(event)
+    }
+    f.client.on('notification', receive)
+  })
+  await f.client.request('turn/start', { threadId: thread.id, clientUserMessageId: 'image-recovery-seed',
+    input: [recoveryHistoryInput(source.text), { type: 'text', text: 'Continue from the last completed step.', text_elements: [] }] })
+  assert.equal(((await completed).params as { turn: { status: string } }).turn.status, 'completed')
+  assert.equal(f.requests.length, 9)
+  const input = (f.requests[8] as { input: unknown[] }).input
+  const serialized = JSON.stringify(input)
+  assert.ok(serialized.includes(imagePath) && serialized.includes('Synthetic compatibility check'))
+  assert.doesNotMatch(serialized, /"type":"input_image"|"type":"function_call"/)
+  const original = await readCodexRecoveryHistory(f.client, f.threadId)
+  assert.equal(original.text, source.text, 'the original native history remains intact')
 })
 
 test('bundled app-server command output is archived before native and Radius persistence caps', {

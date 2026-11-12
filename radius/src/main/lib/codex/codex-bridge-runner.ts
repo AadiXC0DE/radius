@@ -55,9 +55,9 @@ import { createCodexRuntimeConfiguration } from './codex-runtime-extension.ts'
 import { captureCodexPrompt } from './prompt-capture.ts'
 import { getRadiusSkillsDir } from '@main/lib/skills/skills-service.ts'
 import { RADIUS_BROWSER_USE_SKILL_ID } from '@main/lib/browser-use/skill-reference.ts'
-import { getCodexBridgeThreadStore } from './thread-map.ts'
+import { getCodexBridgeThreadStore, type CodexContextRecoveryReason } from './thread-map.ts'
 import { CodexSubagentTracker } from './subagent-tracker.ts'
-import { classifyCodexFailure, CODEX_RECOVERY_NOTICE, isInvalidEncryptedContent, readCodexRecoveryHistory, readCodexStagedRecoveryHistory, recoveryHistoryInput } from './thread-recovery.ts'
+import { classifyCodexFailure, CODEX_RECOVERY_NOTICE, CODEX_IMAGE_RECOVERY_NOTICE, codexContextRecoveryReason, readCodexRecoveryHistory, readCodexStagedRecoveryHistory, recoveryHistoryInput } from './thread-recovery.ts'
 import {
   CodexAppServerClient,
   type CodexJsonRpcMessage,
@@ -763,6 +763,7 @@ async function ensureCodexThread(args: {
   settings: Record<string, unknown>
   dynamicToolsRegistered?: boolean
   recoveryInput?: ReturnType<typeof recoveryHistoryInput>
+  recoveryReason?: CodexContextRecoveryReason
   thread?: CodexThreadResponse['thread']
 }> {
   const store = getCodexBridgeThreadStore()
@@ -774,6 +775,12 @@ async function ensureCodexThread(args: {
   }).thread
   const conversationId = args.request.conversationId
   let existingThreadId = store.getCodexThreadId(conversationId)
+  // The explicit Try again action also recovers failures from before this
+  // version recorded rejection state. Only the current user input can request it.
+  const currentUserMessage = [...(args.request.request.messages ?? [])].reverse().find((message) => message.role === 'user')
+  if (existingThreadId && currentUserMessage?.metadata?.codexContextRecovery === 'image-limit') {
+    store.markRejected(conversationId, existingThreadId, 'image-limit')
+  }
   const recovery = store.getRecovery(conversationId)
   if (recovery && (existingThreadId === recovery.sourceThreadId || existingThreadId === recovery.replacementThreadId)) {
     // A previous process may have died after the seed was persisted but before
@@ -789,7 +796,7 @@ async function ensureCodexThread(args: {
       }
       existingThreadId = recovery.replacementThreadId
     } else {
-      const history = await readCodexRecoveryHistory(args.client, recovery.sourceThreadId, { conversationId })
+      const history = await readCodexRecoveryHistory(args.client, recovery.sourceThreadId, { conversationId, archiveImages: recovery.reason === 'image-limit' })
       const recoveryInput = recoveryHistoryInput(history.text)
       const response = recovery.replacementThreadId && replacementHistory
         ? await args.client.request<CodexThreadResponse>('thread/resume', { ...settings, threadId: recovery.replacementThreadId })
@@ -799,7 +806,7 @@ async function ensureCodexThread(args: {
       if (!store.stageRecovery(conversationId, recovery.sourceThreadId, threadId, args.clientUserMessageId, recovery.replacementThreadId)) {
         throw new Error('Codex conversation changed during recovery. No turn was started in the replacement session.')
       }
-      return { threadId, settings, thread: response.thread, sessionState: 'recover', recoveryInput,
+      return { threadId, settings, thread: response.thread, sessionState: 'recover', recoveryInput, recoveryReason: recovery.reason,
         dynamicToolsRegistered: !(recovery.replacementThreadId && replacementHistory),
         modelId: response.model ?? codexModelFromRuntimeModel(args.request.context.runtime.model,
           args.request.context.runtime.credentialSource ?? args.nativeConfig?.credentialSource) ?? 'codex' }
@@ -835,7 +842,8 @@ async function ensureCodexThread(args: {
         error,
       })
       // A failed resume is not permission to silently discard provider history.
-      if (isInvalidEncryptedContent(error)) store.markRejected(conversationId, existingThreadId)
+      const reason = codexContextRecoveryReason(error)
+      if (reason) store.markRejected(conversationId, existingThreadId, reason)
       throw error
     }
   }
@@ -950,25 +958,29 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   let failureStage = 'initialize'
   let providerExitCode: number | null = null
   let providerExitSignal: NodeJS.Signals | null = null
-  let encryptedContextRejected = false
+  let contextRecoveryReason: CodexContextRecoveryReason | undefined
 
   const finish = (payload: BrowserShellChatEndPayload): void => {
     if (turnFinished) return
     turnFinished = true
     if (!payload.ok && payload.reason !== 'aborted') {
-      const category = encryptedContextRejected ? 'invalid-encrypted-content' : classifyCodexFailure(payload.message ?? '')
-      if (category === 'invalid-encrypted-content') {
+      const category = contextRecoveryReason ?? classifyCodexFailure(payload.message ?? '')
+      if (category === 'invalid-encrypted-content' || category === 'image-limit') {
         try {
           const store = getCodexBridgeThreadStore()
           if (active.threadId && store.getCodexThreadId(request.conversationId) === active.threadId) {
-            store.markRejected(request.conversationId, active.threadId)
+            store.markRejected(request.conversationId, active.threadId, category)
           }
           // Retain an uncommitted replacement: the next run must inspect its
           // history before deciding whether its seed was accepted.
-          payload = { ...payload, message: 'Codex rejected its saved context (invalid_encrypted_content). Send another message to recover the readable conversation in a fresh session. No actions were automatically retried.' }
+          if (category === 'invalid-encrypted-content') {
+            payload = { ...payload, message: `${payload.message ?? 'invalid_encrypted_content'}\nSend another message to recover the readable conversation in a fresh session. No actions were automatically retried.` }
+          }
+          // Image-limit errors keep the exact provider message for the banner
+          // and Sentry; Try again starts an explicit recovery continuation.
         } catch (error) {
           warnHarnessRuntime('codex:recovery-state-write-failed', { error })
-          payload = { ...payload, message: 'Codex rejected its saved context, and Radius could not record recovery state. The conversation is preserved. Check available disk space and retry.' }
+          payload = { ...payload, message: `${payload.message ?? 'Codex rejected its saved context.'}\nRadius could not record recovery state. The conversation is preserved. Check available disk space and retry.` }
         }
       }
       emitHarnessDiagnostic({ source: 'codex-bridge', requestId, category: `turn.failure.${category}`,
@@ -1056,7 +1068,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         // failures and interruptions both arrive as turn/completed. An
         // interruption can carry an error (for example, tooManyDenials).
         const params = message.params as { turn?: { status?: string; error?: { message?: string } } } | undefined
-        encryptedContextRejected = isInvalidEncryptedContent(params?.turn?.error)
+        contextRecoveryReason = codexContextRecoveryReason(params?.turn?.error)
         if (active.threadId) {
           try {
             getCodexBridgeThreadStore().commitRecovery(request.conversationId, active.threadId)
@@ -1086,7 +1098,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
           }
         }
         const params = message.params as { message?: string; error?: { message?: string } } | undefined
-        encryptedContextRejected = isInvalidEncryptedContent(params?.error ?? params?.message)
+        contextRecoveryReason = codexContextRecoveryReason(params?.error ?? params?.message)
         finish({
           ok: false,
           reason: active.aborted ? 'aborted' : 'error',
@@ -1220,7 +1232,10 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     modelId = thread.modelId
     if (thread.recoveryInput) {
       turnInput.input.unshift(thread.recoveryInput)
-      emitCanonicalEvents(sink, [normalizer.systemNotice(CODEX_RECOVERY_NOTICE, { reason: 'invalid-encrypted-content', source: 'readable-history' })], modelId)
+      emitCanonicalEvents(sink, [normalizer.systemNotice(
+        thread.recoveryReason === 'image-limit' ? CODEX_IMAGE_RECOVERY_NOTICE : CODEX_RECOVERY_NOTICE,
+        { reason: thread.recoveryReason, source: 'readable-history' },
+      )], modelId)
     }
     mark('thread-ensured', { sessionState: thread.sessionState, modelId })
     debugHarnessRuntime('codex:session-ready', {
@@ -1279,7 +1294,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       finish({ ok: true })
     }
   } catch (error) {
-    encryptedContextRejected = isInvalidEncryptedContent(error)
+    contextRecoveryReason = codexContextRecoveryReason(error)
     warnHarnessRuntime('codex:turn-failed', {
       failureStage: 'app-server-turn',
       requestId,

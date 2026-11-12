@@ -271,6 +271,8 @@ export interface ResolvedAttachmentContent {
 }
 
 export interface ChatMessageMetadata {
+  /** Explicit recovery continuation requested by the Codex error banner. */
+  codexContextRecovery?: 'image-limit'
   runId?: string
   callId?: string
   clientMessageId?: string
