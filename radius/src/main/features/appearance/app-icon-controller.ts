@@ -1,4 +1,4 @@
-import { normalizeAppIconId, type AppIconId } from '@shared/settings/app-icons'
+import { DEFAULT_APP_ICON_ID, normalizeAppIconId, type AppIconId } from '@shared/settings/app-icons'
 
 type IconImage = { isEmpty(): boolean }
 
@@ -13,8 +13,8 @@ export function createAppIconController<Image extends IconImage>(adapter: {
     if (requested === applied) return true
     let id = requested
     let image = adapter.load(id)
-    if (image.isEmpty() && id !== 'default') {
-      id = 'default'
+    if (image.isEmpty() && id !== DEFAULT_APP_ICON_ID) {
+      id = DEFAULT_APP_ICON_ID
       image = adapter.load(id)
     }
     if (image.isEmpty()) return false
