@@ -129,6 +129,98 @@ final class RadiusNativeWindowChromeTests: XCTestCase {
     XCTAssertTrue(close.superview === titlebar)
   }
 
+  @MainActor
+  func testTitlebarRelayoutRepairsWithoutAnotherShellUpdateAndStopsAfterRestore() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 640),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { XCTAssertFalse(window.isVisible); window.close() }
+    let root = try XCTUnwrap(window.contentView)
+    let buttons = try RadiusNativeWindowChromePolicy.trafficLightButtonTypes.map {
+      try XCTUnwrap(window.standardWindowButton($0))
+    }
+    let parent = try XCTUnwrap(buttons[0].superview)
+    let container = try XCTUnwrap(parent.superview)
+    let originalFrames = buttons.map(\.frame)
+    let views = [root, parent, container] + buttons
+    let frameNotifications = views.map(\.postsFrameChangedNotifications)
+    let lights = RadiusNativeTrafficLights.forWindow(window)
+    lights.present(in: root, horizontalOffset: 6, visible: true)
+    let expected = buttons.map { $0.convert($0.bounds, to: root) }
+
+    // The sharing accessory can require more titlebar room. Keep that room,
+    // while still retaining Radius's traffic-light placement and real buttons.
+    container.setFrameSize(.init(width: container.frame.width, height: 84))
+    parent.setFrameSize(.init(width: parent.frame.width, height: 80))
+    NotificationCenter.default.post(name: NSWindow.didUpdateNotification, object: window)
+    XCTAssertEqual(container.frame.height, 84)
+    XCTAssertEqual(parent.frame.height, 80)
+    XCTAssertEqual(buttons.map { $0.convert($0.bounds, to: root) }, expected)
+
+    // Reproduce the titlebar reset when the native sharing accessory exits:
+    // AppKit shrinks its containers and puts the real controls at the top.
+    container.setFrameSize(.init(width: container.frame.width, height: 28))
+    parent.setFrameSize(.init(width: parent.frame.width, height: 22))
+    for (index, button) in buttons.enumerated() {
+      button.setFrameOrigin(.init(x: 780 + index * 20, y: 4))
+    }
+    XCTAssertNotEqual(buttons.map { $0.convert($0.bounds, to: root) }, expected)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    XCTAssertEqual(buttons.map { $0.convert($0.bounds, to: root) }, expected)
+    XCTAssertTrue(buttons.allSatisfy { $0.superview === parent })
+    XCTAssertEqual(parent.frame.height, 52)
+    XCTAssertEqual(container.frame.height, 52)
+
+    // No independent animation or endlessly rescheduled repair after settling.
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    XCTAssertEqual(buttons.map { $0.convert($0.bounds, to: root) }, expected)
+    buttons[0].setFrameOrigin(.zero) // queue a repair, then relinquish ownership
+    lights.restore(from: root)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    NotificationCenter.default.post(name: NSWindow.didUpdateNotification, object: window)
+    XCTAssertEqual(buttons.map(\.frame), originalFrames)
+    XCTAssertEqual(views.map(\.postsFrameChangedNotifications), frameNotifications)
+  }
+
+  @MainActor
+  func testNativeWindowUpdateAdoptsReplacementControlsAndLatestSpacePresentation() throws {
+    _ = NSApplication.shared
+    let window = RebuildingWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 640),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { XCTAssertFalse(window.isVisible); window.close() }
+    let root = try XCTUnwrap(window.contentView)
+    let second = NSView(frame: root.bounds); root.addSubview(second)
+    let types = RadiusNativeWindowChromePolicy.trafficLightButtonTypes
+    let oldButtons = try types.map { try XCTUnwrap(window.standardWindowButton($0)) }
+    let parent = try XCTUnwrap(oldButtons[0].superview)
+    let lights = RadiusNativeTrafficLights.forWindow(window)
+    lights.present(in: root, horizontalOffset: 0, visible: true)
+    oldButtons[0].setFrameOrigin(.zero) // old Space schedules a repair
+    lights.present(in: second, horizontalOffset: -40, visible: false)
+    for (index, type) in types.enumerated() {
+      oldButtons[index].removeFromSuperview()
+      let replacement = NSButton(frame: .init(x: 780 + index * 20, y: 4, width: 14, height: 14))
+      parent.addSubview(replacement)
+      window.replacementButtons[type] = replacement
+    }
+    NotificationCenter.default.post(name: NSWindow.didUpdateNotification, object: window)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    for (index, type) in types.enumerated() {
+      let button = try XCTUnwrap(window.standardWindowButton(type))
+      XCTAssertEqual(button.convert(button.bounds, to: second).minX, -24 + CGFloat(index) * 23, accuracy: 0.001)
+      XCTAssertEqual(button.convert(button.bounds, to: second).midY, 26, accuracy: 0.001)
+      XCTAssertTrue(button.isHidden, "A system update must preserve the collapsed sidebar's visibility")
+      XCTAssertTrue(button.superview === parent)
+    }
+    lights.restore(from: root) // outgoing Space cannot reclaim the new one
+    XCTAssertTrue(window.replacementButtons.values.allSatisfy(\.isHidden))
+    lights.restore(from: second)
+  }
+
   func testExpandedSidebarShowsTrafficLights() {
     XCTAssertTrue(
       RadiusNativeWindowChromePolicy.trafficLightsVisible(

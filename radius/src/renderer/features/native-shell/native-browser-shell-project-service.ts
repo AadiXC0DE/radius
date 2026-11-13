@@ -1,3 +1,4 @@
+import { NEWTAB_URL } from '@shared/internal-pages/urls'
 import type { BrowserShellPickProjectDirectoryResponse } from '@shared/chat/contracts'
 import type { NativeBrowserShellState } from '@shared/native-shell/contracts'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
@@ -62,7 +63,9 @@ export class NativeBrowserShellProjectService {
       const normalizedPath = result.path.replace(/[\\/]+$/, '')
       const projectLabel = normalizedPath.split(/[\\/]/).pop() || result.path
       const actions = this.getActions()
-      const tabId = await actions.addTab()
+      // The folder is already chosen. An unspecified destination means an
+      // interactive New Tab command and opens the tab selector/address bar.
+      const tabId = await actions.addTab(NEWTAB_URL)
       if (tabId === null) {
         return { status: 'rejected', message: 'A project tab could not be created.' }
       }

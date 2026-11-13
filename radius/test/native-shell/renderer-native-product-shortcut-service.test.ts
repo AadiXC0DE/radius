@@ -63,6 +63,8 @@ test('native product shortcuts resolve the latest active tab and project section
         calls.push({ action: `failure:${operation}`, value: error })
       },
     },
+    undefined,
+    async (tabId) => { calls.push({ action: 'site-settings', value: tabId }) },
   )
 
   service.update({ getSnapshot: () => current })
@@ -100,7 +102,12 @@ test('native product shortcuts resolve the latest active tab and project section
   registry.get('worktrees.new')?.()
   registry.get('chat.attach-project')?.()
   registry.get('chat.focus-composer')?.()
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 4)
+  assert.deepEqual(calls.at(-1), { action: 'site-settings', value: 9 })
+
+  current = snapshot({ activeTabId: 99, tabs: [], tabGroups: [] })
+  registry.get('chat.focus-composer')?.()
+  assert.equal(calls.length, 4, 'A stale active tab cannot open another tab’s settings')
 
   current = snapshot({
     activeTabId: 11,

@@ -18,6 +18,8 @@ export interface ProfileSpacesHost<W extends ProfileSpaceWindow> {
   diagnostic?: (phase: string, window: W, source?: W) => void
   /** A published collection is prepared in full, independently of selection. */
   collection?: {
+    /** A cold tab handoff must finish before unrelated runtimes start. */
+    canPrepare?(source: W): boolean
     ids(): readonly string[]
     create(spaceId: string, source: W): W
     discard(window: W): void
@@ -94,7 +96,7 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
   async prepareCollection(source: W): Promise<void> {
     const collection = this.host.collection
     const sourceSpace = this.host.spaceId(source)
-    if (!collection || !sourceSpace || source.isDestroyed()) return
+    if (!collection || !sourceSpace || source.isDestroyed() || collection.canPrepare?.(source) === false) return
     const surface = this.surfaceFor(source, sourceSpace)
     if (surface.preparing) return surface.preparing
     this.host.diagnostic?.('space-collection:begin', source)
@@ -215,7 +217,31 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     await this.switchTo(source, ids[(index + direction + ids.length) % ids.length])
   }
 
-  async switchTo(source: W, spaceId: string): Promise<{ window: W; created: boolean }> {
+  /** Retain a destination for tab adoption without changing the visible Space. */
+  async prepareTransferTarget(source: W, spaceId: string): Promise<W> {
+    const sourceSpace = this.host.spaceId(source)
+    if (source.isDestroyed() || !sourceSpace || !this.host.hasSpace(spaceId) || sourceSpace === spaceId) {
+      throw new Error('This Space is no longer available.')
+    }
+    const surface = this.surfaceFor(source, sourceSpace)
+    if (this.host.collection) await this.prepareCollection(source)
+    let target = surface.windows.get(spaceId)
+    if (!target || target.isDestroyed()) {
+      target = this.host.create(spaceId, source)
+      surface.windows.set(spaceId, target)
+      this.surfaces.set(target.id, surface)
+    }
+    await this.ready(target)
+    if (source.isDestroyed() || target.isDestroyed() || !this.host.hasSpace(spaceId)
+      || this.surfaces.get(source.id) !== surface || surface.windows.get(spaceId) !== target) {
+      throw new ProfileSpaceSwitchCancelledError()
+    }
+    if (surface.prewarmed.delete(target)) (this.host.collection ?? this.host.prewarm)?.claimed?.(target)
+    return target
+  }
+
+  async switchTo(source: W, spaceId: string, signal?: AbortSignal): Promise<{ window: W; created: boolean }> {
+    signal?.throwIfAborted()
     const sourceSpace = this.host.spaceId(source)
     if (source.isDestroyed() || !sourceSpace || !this.host.hasSpace(sourceSpace)
       || !this.host.hasSpace(spaceId)) throw new Error('This Space is no longer available.')
@@ -227,7 +253,7 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     surface.cancelPrewarm?.(); surface.cancelPrewarm = undefined
     surface.requestedSpaceId = spaceId
     try {
-      return await this.performSwitch(source, sourceSpace, spaceId, surface, generation)
+      return await this.performSwitch(source, sourceSpace, spaceId, surface, generation, signal)
     } finally {
       if (surface.generation === generation) {
         surface.requestedSpaceId = null
@@ -237,7 +263,7 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
   }
 
   private async performSwitch(source: W, sourceSpace: string, spaceId: string,
-    surface: Surface<W>, generation: number): Promise<{ window: W; created: boolean }> {
+    surface: Surface<W>, generation: number, signal?: AbortSignal): Promise<{ window: W; created: boolean }> {
     if (this.host.collection && !surface.published.has(spaceId)) {
       throw new Error('This Space has not been published in the prepared collection.')
     }
@@ -251,22 +277,26 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
       this.surfaces.set(target.id, surface)
     }
     if (!target) throw new Error('Unable to create Space.')
-    if (surface.prewarmed.delete(target)) {
-      (this.host.collection ?? this.host.prewarm)?.claimed?.(target)
-    }
     // Coalesce only in-flight readiness; a retained renderer can later reload.
     await this.ready(target)
     // Serialize OS ownership changes, not user intent. A newer request may
     // prepare while an earlier handoff is running; only the latest proceeds.
     // A failed handoff rolls back in the host and does not poison the next one.
     if (surface.presentation) await surface.presentation.catch(() => {})
+    signal?.throwIfAborted()
     if (surface.generation !== generation || source.isDestroyed() || target.isDestroyed()
       || !this.host.hasSpace(spaceId)) throw new ProfileSpaceSwitchCancelledError()
     const from = surface.active
     if (from.isDestroyed()) throw new ProfileSpaceSwitchCancelledError()
     if (from === target) { this.host.selected(spaceId); return { window: target, created } }
-    surface.presentingTarget = target
-    const presentation = Promise.resolve().then(() => this.host.present(from, target))
+    const presentation = Promise.resolve().then(() => {
+      signal?.throwIfAborted()
+      surface.presentingTarget = target
+      if (surface.prewarmed.delete(target)) {
+        (this.host.collection ?? this.host.prewarm)?.claimed?.(target)
+      }
+      return this.host.present(from, target)
+    })
     surface.presentation = presentation
     try {
       await presentation
@@ -298,12 +328,32 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     return [...surface.windows.values()].filter(candidate => candidate !== window && !candidate.isDestroyed())
   }
 
-  cancelPending(windowId: number): void {
+  cancelPending(windowId: number, spaceId?: string): void {
     const surface = this.surfaces.get(windowId)
-    if (!surface) return
+    if (!surface || (spaceId !== undefined && surface.requestedSpaceId !== spaceId)) return
     surface.generation++
     surface.requestedSpaceId = null
     surface.cancelPrewarm?.(); surface.cancelPrewarm = undefined
+  }
+
+  /** Roll back only never-opened runtimes of a cancelled creation. A Space
+   * already claimed by another window belongs to the user and must survive. */
+  discardUnclaimedSpace(spaceId: string): boolean {
+    const targets = [...new Set(this.surfaces.values())].flatMap(surface => {
+      const target = surface.windows.get(spaceId)
+      return target ? [{ surface, target }] : []
+    })
+    if (targets.some(({ surface, target }) => surface.active === target
+      || surface.presentingTarget === target || !surface.prewarmed.has(target))) return false
+    for (const { surface, target } of targets) {
+      surface.published.delete(spaceId)
+      surface.readinessRevision++
+      // A discarded runtime may never report readiness. Let the next draft
+      // prepare the remaining collection without joining that obsolete wait.
+      surface.preparing = undefined
+      this.discardPrewarm(surface, target)
+    }
+    return true
   }
 
   forget(windowId: number, options: { activeWindow?: W | null; dissolve?: boolean; persistSelection?: boolean } = {}): void {

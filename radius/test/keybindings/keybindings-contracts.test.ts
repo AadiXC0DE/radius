@@ -448,3 +448,16 @@ test('Radius internal pages participate in website shortcut fallback', async () 
   assert.match(preloadSource, /location\.protocol === 'chrome:'/)
   assert.match(preloadSource, /location\.protocol === 'devtools:'/)
 })
+
+
+test('command-shift-d splits below on Mac and no longer toggles the theme', () => {
+  const split = getShortcut('tabs.split-down')!
+  assert.equal(getDefaultShortcutAccelerator(split.id, 'darwin'), 'Command+Shift+D')
+  assert.equal(getDefaultShortcutAccelerator('theme.toggle', 'darwin'), null)
+  assert.equal(split.target, 'renderer')
+  assert.equal(getDefaultConflictPolicy(split), 'radius-first')
+  const effective = Object.fromEntries(BROWSER_SHORTCUTS.map(shortcut => [
+    shortcut.id, getDefaultShortcutAccelerator(shortcut.id, 'darwin'),
+  ]))
+  assert.deepEqual(buildConflictList(split.id, 'Command+Shift+D', effective, 'darwin'), [])
+})

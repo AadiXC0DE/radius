@@ -372,6 +372,7 @@ function buildImportedTabsSnapshot(
       const index = importedTabs.length
       importedTabs.push({
         url: navigation.url.trim(),
+        sourceSessionId: tab.id,
         ...(navigation.title ? { title: navigation.title } : {}),
         ...(tab.groupId ? { groupId: tab.groupId } : {}),
         ...(tab.pinned && !tab.groupId ? { pinned: true } : {}),

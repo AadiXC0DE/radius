@@ -14,7 +14,7 @@ test('parallel addon builds consume one private header install without re-extrac
   const root = mkdtempSync(path.join(tmpdir(), 'radius-header-install-test-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(path.join(root, 'scripts/lib'), { recursive: true })
-  for (const file of ['rebuild-native-addons.cjs', 'lib/local-electron-headers.cjs', 'lib/native-header-download.cjs']) {
+  for (const file of ['rebuild-native-addons.cjs', 'lib/local-electron-headers.cjs', 'lib/native-header-download.cjs', 'lib/build-concurrency.cjs', 'lib/dev-build-lock.cjs']) {
     cpSync(path.join(appRoot, 'scripts', file), path.join(root, 'scripts', file))
   }
   mkdirSync(path.join(root, 'node_modules/electron'), { recursive: true })

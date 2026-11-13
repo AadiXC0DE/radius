@@ -104,8 +104,11 @@ public enum RadiusNativeShellIntent: Sendable {
   case addProject
   case clearTabs
   case openProfileMenu(anchorRect: CGRect)
+  case openSpaceContextMenu(spaceId: String, anchorRect: CGRect)
+  case reorderSpaces(spaceIds: [String])
   case selectSpace(spaceId: String)
   case createSpace(draftId: String, profileId: String, name: String, color: String)
+  case cancelSpaceCreation(draftId: String)
   case openTabSearch(anchorRect: CGRect)
   case openDownloads(anchorRect: CGRect)
   case runAppUpdate(updateAction: RadiusNativeAppUpdateAction)
@@ -181,8 +184,11 @@ public enum RadiusNativeShellIntent: Sendable {
     case .addProject: .addProject
     case .clearTabs: .clearTabs
     case .openProfileMenu: .openProfileMenu
+    case .openSpaceContextMenu: .openSpaceContextMenu
+    case .reorderSpaces: .reorderSpaces
     case .selectSpace: .selectSpace
     case .createSpace: .createSpace
+    case .cancelSpaceCreation: .cancelSpaceCreation
     case .openTabSearch: .openTabSearch
     case .openDownloads: .openDownloads
     case .runAppUpdate: .runAppUpdate
@@ -237,8 +243,11 @@ public enum RadiusNativeShellIntent: Sendable {
       .addProject,
       .clearTabs,
       .openProfileMenu,
+      .openSpaceContextMenu,
+      .reorderSpaces,
       .selectSpace,
       .createSpace,
+      .cancelSpaceCreation,
       .openTabSearch,
       .openDownloads,
       .runAppUpdate,
@@ -364,6 +373,11 @@ public enum RadiusNativeShellIntent: Sendable {
       .openTabSearch(let anchorRect),
       .openDownloads(let anchorRect):
       payload["anchorRect"] = Self.jsonObject(anchorRect)
+    case .openSpaceContextMenu(let spaceId, let anchorRect):
+      payload["spaceId"] = spaceId
+      payload["anchorRect"] = Self.jsonObject(anchorRect)
+    case .reorderSpaces(let spaceIds):
+      payload["spaceIds"] = spaceIds
     case .selectSpace(let spaceId):
       payload["spaceId"] = spaceId
     case .createSpace(let draftId, let profileId, let name, let color):
@@ -371,6 +385,8 @@ public enum RadiusNativeShellIntent: Sendable {
       payload["profileId"] = profileId
       payload["name"] = name
       payload["color"] = color
+    case .cancelSpaceCreation(let draftId):
+      payload["draftId"] = draftId
     case .runAppUpdate(let updateAction):
       payload["updateAction"] = updateAction.rawValue
     case .newWorktreeInSection(let sectionId):

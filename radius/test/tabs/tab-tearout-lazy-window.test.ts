@@ -5,13 +5,14 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import test from 'node:test'
 import ts from 'typescript'
+import { ProfileSpacesController } from '../../src/main/features/profiles/window-manager/profile-spaces-controller'
 import * as channels from '../../src/shared/tabs/tab-tearout'
 
 const nodeRequire = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '../..')
 
 // Run the actual main-process handlers; fake only Electron and the native panel.
-function harness() {
+function harness(spaceCount = 1) {
   const handlers = new Map<string, Function>()
   const timers = new Map<Function, number>()
   let now = 0
@@ -86,6 +87,7 @@ function harness() {
         profileSpaceHost: (window: FakeWindow) => hosts.get(window.id) ?? window,
       }
       if (name.endsWith('/native-browser-shell')) return {
+        getNativeBrowserShellTheme: () => undefined,
         getNativeBrowserShellTearOutTargetLayout: () => undefined,
         nativeBrowserShellTearOutSource: () => null,
         updateNativeBrowserShellTearOutTarget: () => false,
@@ -116,6 +118,20 @@ function harness() {
     const result = handlers.get(channel)!(event, request)
     return channel === channels.TEAROUT_HAS_PENDING_CHANNEL ? event.returnValue : result
   }
+  const spaceIds = new Map<FakeWindow, string>()
+  const companions: FakeWindow[] = []
+  const spaces = new ProfileSpacesController<FakeWindow>({
+    spaceId: window => spaceIds.get(window) ?? 'space-0',
+    hasSpace: () => true,
+    create: () => { throw new Error('Unexpected selection') },
+    ready: async () => {}, present: async () => {}, selected: () => {},
+    collection: {
+      canPrepare: window => !main.hasPendingTabTearOut(window.id),
+      ids: () => Array.from({ length: spaceCount }, (_, i) => `space-${i}`),
+      create: id => { const window = new FakeWindow(); spaceIds.set(window, id); companions.push(window); return window },
+      discard: window => window.close(), changed: () => {},
+    },
+  })
   main.registerTabTearOutHandlers((options: any) => {
     if (creationError) throw creationError
     const target = new FakeWindow()
@@ -125,15 +141,17 @@ function harness() {
     created.push(target)
     options.beforeLoad?.(target)
     pendingAtBootstrap = call(channels.TEAROUT_HAS_PENDING_CHANNEL, {}, target)
+    void spaces.prepareCollection(target).catch(() => {})
     return target
-  }, () => 'production-profile-copy', () => [...windows.values()])
+  }, () => 'production-profile-copy', () => [...windows.values()], (target: FakeWindow) => { void spaces.prepareCollection(target).catch(() => {}) })
   const tab = { id: 81, active: true, title: 'Existing chat', url: 'radius://chat/?id=fixture', favicons: [] }
   const begin = () => call(channels.TEAROUT_PREVIEW_BEGIN_CHANNEL, {
     tab, pointer: { x: 150, y: 120 }, tabRect: { x: 110, y: 110, width: 200, height: 36 },
     initialPhase: 'reordering',
   })
   return {
-    source, created, panels, timers, tab, call, begin,
+    source, created, panels, timers, tab, call, begin, spaces, companions,
+    queueAdoption: main.queuePendingTabAdoption,
     addWindow: () => new FakeWindow(),
     setHost: (host: FakeWindow) => { hosts.set(source.id, host); source.visible = false },
     pendingAtBootstrap: () => pendingAtBootstrap,
@@ -314,17 +332,17 @@ test('a late drag cancellation cannot close a destination that already claimed t
   assert.equal(h.source.destroyed, true)
 })
 
-test('a cold group destination keeps its pending transfer until its shell document is ready', async () => {
+test('a cold group destination bounds startup separately from receiver acknowledgement', async () => {
   const h = harness()
   const { previewSessionId } = await h.begin()
   const group = { id: 'project-group', nativeGroupId: 7, tabs: [{ webContentsId: 81 }, { webContentsId: 82 }] }
   h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, group, closeSourceWindow: true })
   const target = h.created[0]
-  assert.equal(h.timers.size, 0)
+  assert.equal(h.timers.size, 1)
   target.webContents.emit('dom-ready') // Constructor's about:blank is not shell readiness.
-  h.advanceTime(30_000)
+  h.advanceTime(6_000)
   h.call(channels.TEAROUT_PREVIEW_CANCEL_CHANNEL, { previewSessionId })
-  assert.equal(h.timers.size, 0)
+  assert.equal(h.timers.size, 1)
   assert.equal(target.destroyed, false)
   assert.equal(h.call(channels.TEAROUT_HAS_PENDING_CHANNEL, {}, target), true)
   assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null)
@@ -375,7 +393,7 @@ test('subframe failure or a superseded load does not cancel the destination shel
   target.webContents.emit('did-fail-load', {}, -3, 'aborted', target.url, true)
   assert.equal(target.destroyed, false)
   h.documentReady()
-  h.advanceTime(5_000)
+  h.advanceTime(30_000)
   assert.equal(target.destroyed, true, 'a ready but unconsumed shell still expires')
   assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null)
   assert.equal(target.webContents.eventNames().length, 0)
@@ -487,4 +505,107 @@ test('a claimed but untransferred handoff times out safely against actual native
   assert.deepEqual(h.source.nativeTabIds, [81])
   assert.equal(h.source.destroyed, false)
   assert.equal(target.destroyed, true)
+})
+
+
+test('a six-second renderer startup accepts its tab before starting the other six Spaces', async () => {
+  const h = harness(7)
+  h.source.nativeTabIds = [81]
+  const { previewSessionId } = await h.begin()
+  const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
+  void commit.catch(() => {})
+  const target = h.created[0]
+  h.documentReady()
+  // Exercise refresh and native-page-ready callers as well as construction.
+  await h.spaces.prepareCollection(target)
+  assert.equal(h.companions.length, 0, 'unrelated Space startup must not compete with tab acceptance')
+  h.advanceTime(6_000)
+  assert.equal(target.destroyed, false, 'document readiness is not receiver readiness')
+  const pending = h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
+  assert(pending)
+  h.source.nativeTabIds = []
+  target.nativeTabIds = [81]
+  h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, pending, target)
+  await commit
+  await h.spaces.prepareCollection(target)
+  assert.equal(target.visible, true)
+  assert.equal(h.companions.length, 6)
+  assert.equal(h.timers.size, 0)
+  assert.equal(target.listenerCount('closed'), 0)
+})
+
+test('a failed cold receiver closes only its destination without starting other Spaces', async () => {
+  const h = harness(7)
+  h.source.nativeTabIds = [81]
+  const { previewSessionId } = await h.begin()
+  const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
+  const rejected = assert.rejects(commit, /not accepted/)
+  const target = h.created[0]
+  await h.spaces.prepareCollection(target)
+  h.documentReady()
+  h.advanceTime(30_000)
+  await rejected
+  assert.equal(h.companions.length, 0)
+  assert.equal(target.destroyed, true)
+  assert.deepEqual(h.source.nativeTabIds, [81])
+  assert.equal(h.timers.size, 0)
+  assert.equal(target.listenerCount('closed'), 0)
+})
+
+test('receiver claims get five seconds once and cannot extend the deadline by polling', async () => {
+  const h = harness()
+  h.source.nativeTabIds = [81]
+  const { previewSessionId } = await h.begin()
+  const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, {
+    previewSessionId, tab: { ...h.tab, webContentsId: 81 }, closeSourceWindow: true,
+  })
+  const rejected = assert.rejects(commit, /not accepted/)
+  const target = h.created[0]
+  h.documentReady()
+  h.advanceTime(6_000)
+  assert.equal(target.destroyed, false)
+  h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
+  h.advanceTime(4_999)
+  h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
+  assert.equal(target.destroyed, false)
+  h.advanceTime(1)
+  await rejected
+  assert.equal(target.destroyed, true)
+  assert.deepEqual(h.source.nativeTabIds, [81])
+})
+
+test('forty failed cold starts leave no handoff listeners, timers, companions, or lost source tabs', async () => {
+  const h = harness(7)
+  h.source.nativeTabIds = [81]
+  for (let i = 0; i < 40; i++) {
+    const { previewSessionId } = await h.begin()
+    const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, {
+      previewSessionId, tab: { ...h.tab, webContentsId: 81 }, closeSourceWindow: true,
+    })
+    const rejected = assert.rejects(commit, /not accepted/)
+    const target = h.created.at(-1)!
+    await h.spaces.prepareCollection(target)
+    // No dom-ready: even a document that never loads has a startup bound.
+    h.advanceTime(30_000)
+    await rejected
+    assert.equal(target.destroyed, true)
+    assert.equal(target.listenerCount('closed'), 0)
+    assert.equal(target.webContents.eventNames().length, 0)
+    assert.equal(h.timers.size, 0)
+    assert.equal(h.companions.length, 0)
+    assert.deepEqual(h.source.nativeTabIds, [81])
+  }
+})
+
+
+test('external handoffs release the same Space preparation barrier after acceptance', async () => {
+  const h = harness(7)
+  const target = h.addWindow()
+  h.queueAdoption(target, { tab: { ...h.tab, webContentsId: 81 } })
+  await h.spaces.prepareCollection(target)
+  assert.equal(h.companions.length, 0)
+  const pending = h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
+  h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, pending, target)
+  await h.spaces.prepareCollection(target)
+  assert.equal(h.companions.length, 6)
 })

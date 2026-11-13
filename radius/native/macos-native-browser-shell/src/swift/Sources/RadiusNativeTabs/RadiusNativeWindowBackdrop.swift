@@ -100,8 +100,47 @@ private final class RadiusNativeWindowTintView: NSView {
 @MainActor
 final class RadiusNativeWindowBackdropView: NSView {
   let glassView: RadiusNativeGlassEffectView
+  private let requiresOpaqueBackground: Bool
   private let exclusionMask = CAShapeLayer()
+  private(set) var sidebarCoverage: CGRect?
+
+  /// Keep the existing window material behind a departing docked sidebar.
+  /// Extend the same mask over the resized page without replacing the material.
+  /// Keep coverage in the same mask path used by the resting window glass.
+  func setSidebarCoverage(_ rect: CGRect?) {
+    guard sidebarCoverage != rect else { return }
+    sidebarCoverage = rect
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    if let paintedPath { exclusionMask.path = presentationPath(paintedPath) }
+    CATransaction.commit()
+  }
+  private func presentationPath(_ path: CGPath) -> CGPath {
+    guard let sidebarCoverage else { return path }
+    return path.union(CGPath(rect: sidebarCoverage, transform: nil))
+  }
   private let tintView = RadiusNativeWindowTintView(frame: .zero)
+  private let spaceLookView = RadiusNativeSpaceLookView(frame: .zero)
+  let spacePresentationView = RadiusNativeSpaceBackdropPresentationView(frame: .zero)
+  var spaceAppearance: RadiusNativeSpaceBackdropAppearance {
+    .init(theme: theme, look: spaceLookView.look, dark: spaceLookView.look == nil ? dark : spaceLookView.dark)
+  }
+
+  func setSpacePresentation(_ samples: [RadiusNativeSpaceBackdropSample]?) {
+    let next = samples ?? []
+    guard spacePresentationView.samples != next else { return }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    let wasPresenting = !spacePresentationView.samples.isEmpty
+    spacePresentationView.samples = next
+    if wasPresenting != !next.isEmpty { refreshEnvironment() }
+    else { updatePresentedGlassOpacity() }
+    CATransaction.commit()
+  }
+  private var presentationReducesTransparency = false
+  private func updatePresentedGlassOpacity() {
+    let next: CGFloat = !spacePresentationView.samples.isEmpty && !presentationReducesTransparency
+      ? spacePresentationView.samples.reduce(0) { $0 + ($1.appearance.look?.glass == false ? 0 : $1.weight) } : 1
+    if glassView.alphaValue != next { glassView.alphaValue = next }
+  }
   private var paintedPath: CGPath?
   private var theme = RadiusNativeWindowGlassTheme(accentColor: .clear)
   private var dark = false
@@ -152,8 +191,13 @@ final class RadiusNativeWindowBackdropView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   init(frame frameRect: NSRect, placement: RadiusNativeGlassEffectView.Placement = .window,
-    cornerRadius: CGFloat = 0) {
-    glassView = RadiusNativeGlassEffectView(placement: placement, cornerRadius: cornerRadius)
+    cornerRadius: CGFloat = 0, opaque: Bool = false) {
+    requiresOpaqueBackground = opaque
+    // Window ground must sample behind the window. NSGlassEffectView samples
+    // resized page layers inside it, causing a color/opacity jump on Cmd+S.
+    // Keep Liquid Glass for the small overlay/control surfaces.
+    glassView = RadiusNativeGlassEffectView(placement: placement, cornerRadius: cornerRadius,
+      preferLiquidGlass: placement != .window)
     super.init(frame: frameRect)
     wantsLayer = true
     exclusionMask.fillColor = NSColor.black.cgColor
@@ -163,6 +207,12 @@ final class RadiusNativeWindowBackdropView: NSView {
     tintView.autoresizingMask = [.width, .height]
     addSubview(glassView)
     addSubview(tintView)
+    spaceLookView.autoresizingMask = [.width, .height]
+    spaceLookView.setAccessibilityHidden(true)
+    addSubview(spaceLookView, positioned: .below, relativeTo: tintView)
+    spacePresentationView.autoresizingMask = [.width, .height]
+    spacePresentationView.isHidden = true
+    addSubview(spacePresentationView)
     setAccessibilityIdentifier("radius.native-shell.window-glass")
     setAccessibilityHidden(true)
   }
@@ -170,6 +220,12 @@ final class RadiusNativeWindowBackdropView: NSView {
   deinit {
     NotificationCenter.default.removeObserver(self)
     NSWorkspace.shared.notificationCenter.removeObserver(self)
+  }
+
+  func updateSpaceLook(_ look: RadiusNativeSpaceLook?, dark: Bool) {
+    guard spaceLookView.look != look || spaceLookView.dark != dark else { return }
+    spaceLookView.look = look; spaceLookView.dark = dark
+    refreshEnvironment()
   }
 
   func updateTheme(_ theme: RadiusNativeWindowGlassTheme, dark: Bool) {
@@ -205,11 +261,24 @@ final class RadiusNativeWindowBackdropView: NSView {
   func applyEnvironment(active: Bool, reduceTransparency: Bool, increaseContrast: Bool) {
     glassView.solidColor = dark ? NSColor(srgbRed: 30/255, green: 30/255, blue: 32/255, alpha: 1)
       : NSColor(srgbRed: 246/255, green: 246/255, blue: 248/255, alpha: 1)
+    // Floating navigation needs a legible ground over arbitrary page content.
+    // Keep the saved theme artwork above it, including live swipe blends.
+    layer?.backgroundColor = requiresOpaqueBackground ? glassView.solidColor.cgColor : nil
     glassView.applyEnvironment(reduceTransparency: reduceTransparency, increaseContrast: increaseContrast)
     // One low-alpha theme wash keeps the profile hint consistent across glass
     // materials and both sidebar modes. The live material stays underneath;
     // leave its own tint unset so the color is not applied twice.
-    tintView.isHidden = false
+    let presenting = !spacePresentationView.samples.isEmpty
+    spacePresentationView.isHidden = !presenting
+    spacePresentationView.updateEnvironment(active: active, reduceTransparency: reduceTransparency,
+      increaseContrast: increaseContrast)
+    spaceLookView.isHidden = presenting
+    tintView.isHidden = presenting || spaceLookView.look != nil
+    spaceLookView.reduceTransparency = reduceTransparency
+    spaceLookView.increaseContrast = increaseContrast
+    glassView.isHidden = requiresOpaqueBackground || (!presenting && spaceLookView.look?.glass == false && !reduceTransparency)
+    presentationReducesTransparency = reduceTransparency
+    updatePresentedGlassOpacity()
     let paint = theme.paint(dark: dark, active: active,
       reduceTransparency: reduceTransparency, increaseContrast: increaseContrast)
     guard currentPaint != paint else { return }
@@ -234,9 +303,10 @@ final class RadiusNativeWindowBackdropView: NSView {
     guard path != paintedPath || exclusionMask.frame != bounds || exclusionMask.contentsScale != scale else { return }
     paintedPath = path
     CATransaction.begin(); CATransaction.setDisableActions(true)
-    exclusionMask.frame = bounds; exclusionMask.path = path
+    exclusionMask.frame = bounds; exclusionMask.path = presentationPath(path)
     exclusionMask.contentsScale = scale
-    glassView.frame = bounds; tintView.frame = bounds
+    glassView.frame = bounds; tintView.frame = bounds; spaceLookView.frame = bounds
+    spacePresentationView.frame = bounds
     isHidden = path.isEmpty
     CATransaction.commit()
   }

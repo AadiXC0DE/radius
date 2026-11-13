@@ -16,6 +16,7 @@ import {
   buildGroupContextMenuShowRequest,
   buildTabContextMenuShowRequest,
 } from '@renderer/features/tabs/lib/tab-context-menu-request'
+import type { RendererTabTearOutService } from '@renderer/features/tabs/runtime/renderer-tab-tear-out-service'
 import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
 import type { RendererProjectCommandPort } from '@renderer/features/tabs/runtime/renderer-project-command-service'
 import type { NativeBrowserShellIntent, NativeBrowserShellState } from '@shared/native-shell/contracts'
@@ -76,6 +77,7 @@ export type NativeBrowserShellContextMenuActions = Pick<
 }
 
 export interface NativeBrowserShellContextMenuHost {
+  moveToSpace: RendererTabTearOutService['moveToSpace']
   addBookmarkToFolder: typeof addBookmarkToFolder
   getWindowScreenOrigin: () => { x: number; y: number }
   listBookmarkFolders: typeof listBookmarkFoldersForTab
@@ -86,8 +88,11 @@ export interface NativeBrowserShellContextMenuHost {
   writeClipboard: (value: string) => Promise<void>
 }
 
-export function createWindowNativeBrowserShellContextMenuHost(): NativeBrowserShellContextMenuHost {
+export function createWindowNativeBrowserShellContextMenuHost(
+  moveToSpace: RendererTabTearOutService['moveToSpace'],
+): NativeBrowserShellContextMenuHost {
   return {
+    moveToSpace,
     addBookmarkToFolder,
     getWindowScreenOrigin: () => ({ x: window.screenX, y: window.screenY }),
     listBookmarkFolders: listBookmarkFoldersForTab,
@@ -244,6 +249,8 @@ export class NativeBrowserShellContextMenuService {
       actions.createGroupWithTab(intent.tabId)
     } else if (result.action === 'add-tab-to-group' && result.targetGroupId) {
       actions.addTabToGroup(intent.tabId, result.targetGroupId)
+    } else if (result.action === 'move-tab-to-space' && result.targetSpaceId) {
+      await this.moveToSpace({ tabId: intent.tabId }, result.targetSpaceId, intent)
     } else if (result.action === 'move-tab-to-new-window') {
       const origin = this.host.getWindowScreenOrigin()
       const point = {
@@ -264,6 +271,22 @@ export class NativeBrowserShellContextMenuService {
         if (preview) void actions.commitTabTearOut(preview.previewSessionId, intent.tabId)
       })
     }
+  }
+
+  private async moveToSpace(
+    target: { tabId: number } | { groupId: string },
+    spaceId: string,
+    intent: OpenTabContextMenuIntent | OpenGroupContextMenuIntent,
+  ): Promise<void> {
+    const origin = this.host.getWindowScreenOrigin()
+    await this.host.moveToSpace(target, spaceId, {
+      x: origin.x + intent.point.x,
+      y: origin.y + intent.point.y,
+    }, {
+      ...intent.anchorRect,
+      x: origin.x + intent.anchorRect.x,
+      y: origin.y + intent.anchorRect.y,
+    })
   }
 
   async openGroup(intent: OpenGroupContextMenuIntent): Promise<void> {
@@ -292,6 +315,8 @@ export class NativeBrowserShellContextMenuService {
       void actions.addTabToGroupRight(group.id).then((tabId) => {
         if (tabId !== null) void actions.setActiveTab(tabId)
       })
+    } else if (result.action === 'move-group-to-space' && result.targetSpaceId) {
+      await this.moveToSpace({ groupId: group.id }, result.targetSpaceId, intent)
     } else if (result.action === 'copy-group-links') {
       const memberIds = new Set(group.tabIds)
       const links = actions.tabs.filter((tab) => memberIds.has(tab.tabId))

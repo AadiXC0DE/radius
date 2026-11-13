@@ -6,61 +6,42 @@ import XCTest
 final class RadiusNativeOmniboxRaisedGlassTests: XCTestCase {
   private let card = CGRect(x: 24, y: 0, width: 720, height: 216)
 
-  private func surface(_ paint: RadiusNativeOmniboxPanelPaintView) throws -> RadiusNativeTabSelectionSurface {
-    try XCTUnwrap(paint.subviews.compactMap { $0 as? RadiusNativeTabSelectionSurface }.first,
-      "The command palette should share the selected-tab raised glass finish")
+  private func surface(_ paint: RadiusNativeOmniboxPanelPaintView) throws -> RadiusNativeGlassEffectView {
+    try XCTUnwrap(paint.subviews.compactMap { $0 as? RadiusNativeGlassEffectView }.first)
   }
 
-  func testPaletteUsesTheSharedRaisedFinishOverOneLiveMaterial() throws {
+  func testPaletteUsesOneUncoveredNativeMaterial() throws {
     let paint = RadiusNativeOmniboxPanelPaintView(frame: .init(x: 0, y: 0, width: 768, height: 280))
     for dark in [false, true, false] {
       let theme = RadiusNativeOmniboxPanelTheme(dark: dark, commandPalette: true)
       paint.update(card: card, theme: theme, increasedContrast: false)
-      paint.layoutSubtreeIfNeeded()
-      let raised = try surface(paint)
-      XCTAssertFalse(raised.isHidden)
-      XCTAssertEqual(raised.frame, card)
-      let expected = RadiusNativeTabSelectionPaint.resolve(dark: dark,
-        reduceTransparency: false, increaseContrast: false, appearance: .radiusDefaults, style: .floatingPanel)
-      let gradients = (raised.layer?.sublayers ?? []).compactMap { $0 as? CAGradientLayer }
-      XCTAssertEqual(gradients.count, 3)
-      XCTAssertEqual(gradients[0].colors as? [CGColor], expected.fill.map(\.chromeCGColor))
-      XCTAssertEqual(gradients[1].colors as? [CGColor], expected.bevel?.map(\.chromeCGColor))
-      XCTAssertEqual(gradients[2].colors as? [CGColor], expected.rim.map(\.chromeCGColor))
-      XCTAssertEqual(gradients[0].cornerRadius, theme.cornerRadius)
-      XCTAssertEqual(theme.cornerRadius, 20)
-      XCTAssertEqual((gradients[2].mask as? CAShapeLayer)?.lineWidth, 1.5)
-      XCTAssertEqual(paint.subviews.filter { $0 is RadiusNativeGlassEffectView }.count, 1)
-      XCTAssertNil(raised.hitTest(.init(x: 100, y: 60)))
-      XCTAssertFalse(raised.isAccessibilityElement())
+      let glass = try surface(paint)
+      XCTAssertFalse(glass.isHidden)
+      XCTAssertEqual(glass.frame, card)
+      XCTAssertEqual(glass.cornerRadius, theme.cornerRadius)
+      XCTAssertFalse(paint.subviews.contains { $0 is RadiusNativeTabSelectionSurface },
+        "A painted gradient must not cover native glass")
+      if #available(macOS 26.0, *) { XCTAssertNil((glass.effectView as? NSGlassEffectView)?.tintColor) }
       XCTAssertNil(paint.hitTest(.init(x: 100, y: 60)))
     }
   }
 
-  func testReuseResizeAndAccessibilityDoNotLeaveAnOldFinishBehind() throws {
+  func testReuseResizeAndAccessibilityRetainOneMaterial() throws {
     let paint = RadiusNativeOmniboxPanelPaintView(frame: .init(x: 0, y: 0, width: 768, height: 280))
     let theme = RadiusNativeOmniboxPanelTheme(dark: false, commandPalette: true)
     paint.update(card: card, theme: theme, increasedContrast: false)
-    let raised = try surface(paint)
-    let layers = raised.layer?.sublayers
+    let glass = try surface(paint)
     for (reduced, contrast) in [(true, false), (false, true), (true, true), (false, false)] {
       let smaller = CGRect(x: 24, y: 0, width: 360, height: 120)
       paint.update(card: smaller, theme: theme, increasedContrast: contrast, reduceTransparency: reduced)
-      paint.layoutSubtreeIfNeeded()
-      XCTAssertTrue(try surface(paint) === raised)
-      XCTAssertEqual(raised.layer?.sublayers, layers)
-      XCTAssertEqual(raised.frame, smaller)
-      let fill = try XCTUnwrap(layers?.compactMap { $0 as? CAGradientLayer }.first)
-      XCTAssertEqual(try XCTUnwrap(fill.colors as? [CGColor]).allSatisfy { $0.alpha == 1 }, reduced || contrast)
-      let bevel = try XCTUnwrap(layers?.first { $0.name == "radius.surface.inner-bevel" })
-      XCTAssertEqual(bevel.isHidden, reduced || contrast)
+      XCTAssertTrue(try surface(paint) === glass)
+      XCTAssertEqual(glass.isHidden, reduced || contrast)
+      XCTAssertEqual(glass.frame, smaller)
+      let fill = try XCTUnwrap(paint.layer?.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
+      XCTAssertEqual(fill.fillColor?.alpha, reduced || contrast ? 1 : 0)
     }
     paint.reset()
-    XCTAssertTrue(raised.isHidden)
-    paint.update(card: card, theme: .init(dark: false), increasedContrast: false)
-    XCTAssertTrue(raised.isHidden, "Inline address-bar styling is not changed by this request")
-    paint.update(card: card, theme: theme, increasedContrast: false)
-    XCTAssertFalse(raised.isHidden)
+    XCTAssertTrue(glass.isHidden)
   }
 
   func testPanelBevelHasFixedOpticalDepthAcrossSizesAndDoesNotChangeTabStyling() throws {
@@ -125,11 +106,11 @@ final class RadiusNativeOmniboxRaisedGlassTests: XCTestCase {
   func testRealPaletteKeepsTextKeyboardAndPointerTargetsAboveTheRaisedPaint() throws {
     for dark in [false, true] {
       for width: CGFloat in [360, 720] {
-        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: width + 80, height: 320),
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: width + 80, height: 400),
           styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let canvas = Canvas(frame: .init(x: 0, y: 0, width: width + 80, height: 320))
+        let canvas = Canvas(frame: .init(x: 0, y: 0, width: width + 80, height: 400))
         canvas.wantsLayer = true
         canvas.layer?.backgroundColor = (dark
           ? NSColor(srgbRed: 0.16, green: 0.17, blue: 0.19, alpha: 1)
@@ -160,7 +141,7 @@ final class RadiusNativeOmniboxRaisedGlassTests: XCTestCase {
         for action in actions {
           let row = try XCTUnwrap(descendants(editor).first { $0.accessibilityLabel() == action.title })
           XCTAssertEqual(row.layer?.cornerRadius, RadiusNativeOmniboxPanelLayout.paletteRowCornerRadius)
-          XCTAssertEqual(RadiusNativeOmniboxPanelLayout.paletteRowCornerRadius, 12)
+          XCTAssertEqual(RadiusNativeOmniboxPanelLayout.paletteRowCornerRadius, 8)
           let center = canvas.convert(.init(x: row.bounds.midX, y: row.bounds.midY), from: row)
           let hit = try XCTUnwrap(canvas.hitTest(center))
           raised.isHidden = true

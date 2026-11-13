@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useMemo, useEffect, useLayoutEffect } from 'react'
+import React, { useState, useRef, useCallback, useMemo, useEffect, useEffectEvent, useLayoutEffect } from 'react'
 import { AnimatePresence, LazyMotion, domAnimation, m } from 'framer-motion'
 import { Columns2, Info, Search } from 'lucide-react'
 import {
@@ -36,6 +36,7 @@ import {
 } from '@renderer/features/navigation/services/renderer-omnibox-window-controller'
 
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
+const OPEN_ACTIVE_SITE_MENU_EVENT = 'browser-shell:open-active-site-menu'
 const ADDRESS_BAR_INACTIVE_HOVER_STYLE = {
   '--address-bar-hover-bg': 'var(--browser-chrome-hover-bg)',
   borderColor: 'transparent',
@@ -696,6 +697,14 @@ function AddressBar({
       setSiteMenuOpen(false)
     }
   }, [dispatchSiteMenuAction, getAdsBlocked, getAutoPipEnabled, siteMenuAvailable, url, webContents])
+
+  const handleOpenActiveSiteMenu = useEffectEvent(() => {
+    if (shortcutsEnabled && !siteMenuOpen) void handleOpenSiteMenu()
+  })
+  useEffect(() => {
+    window.addEventListener(OPEN_ACTIVE_SITE_MENU_EVENT, handleOpenActiveSiteMenu)
+    return () => window.removeEventListener(OPEN_ACTIVE_SITE_MENU_EVENT, handleOpenActiveSiteMenu)
+  }, [])
 
   useLayoutEffect(() => {
     nativeOmniboxWindowController.update(nativeOmniboxSurfaceOwner, {

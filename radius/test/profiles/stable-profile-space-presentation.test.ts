@@ -285,3 +285,44 @@ test('final host unload veto leaves a reusable host without resurrecting closed 
   assert.equal(f.surface.interceptClose(f.a), false)
   f.surface.attach(f.a, new Window(4))
 })
+
+for (const target of ['host', 'active', 'inactive'] as const) {
+  test(`deleting the ${target} Space closes only its runtime and retains other Spaces`, async () => {
+    const a = new Window(1), b = new Window(2), c = new Window(3)
+    const closed: number[] = [], shown: number[] = []
+    let result: ReturnType<StableProfileSpacePresentation<Window>['closed']>
+    const presentation = new StableProfileSpacePresentation<Window>({ present: () => true, focus() {} }, {
+      cancelSwitches() {}, async ready() {}, hide() {}, show(w) { shown.push(w.id) }, selected() {}, rehost() {}, reportError(e) { throw e },
+      async requestClose(w) { assert.equal(presentation.interceptClose(w), false); closed.push(w.id); w.destroyed = true; result = presentation.closed(w.id); return true },
+    })
+    presentation.attach(a, b); presentation.attach(a, c); presentation.present(a, b)
+    const removed = target === 'host' ? a : target === 'active' ? b : c
+    assert.equal(await presentation.closeMember(removed), true)
+    assert.deepEqual(closed, [removed.id])
+    const remaining = [a, b, c].filter(w => w !== removed)
+    assert.equal(result!.hostClosed, false)
+    for (const survivor of remaining) {
+      assert.equal(survivor.destroyed, false)
+      assert.deepEqual(presentation.members(survivor), remaining)
+      assert.equal(presentation.isClosing(survivor), false)
+    }
+    assert.equal(presentation.host(remaining[0]), target === 'host' ? b : a)
+    const from = presentation.active(remaining[0]), to = remaining.find(w => w !== from)!
+    presentation.present(from, to)
+    assert.equal(presentation.active(to), to)
+    assert.ok(shown.length)
+  })
+}
+test('a native unload veto preserves the Space and presentation', async () => {
+  const a = new Window(1), b = new Window(2)
+  const presentation = new StableProfileSpacePresentation<Window>({ present: () => true, focus() {} }, {
+    cancelSwitches() {}, async ready() {}, hide() {}, show() {}, selected() {}, rehost() {}, reportError(e) { throw e },
+    async requestClose() { return false },
+  })
+  presentation.attach(a, b); presentation.present(a, b)
+  assert.equal(await presentation.closeMember(a), false)
+  assert.equal(presentation.host(b), a)
+  assert.equal(presentation.active(a), b)
+  assert.equal(presentation.isClosing(a), false)
+  assert.equal(presentation.interceptClose(a), true)
+})

@@ -77,13 +77,17 @@ test('download recencies are scoped to the owning profile partition', () => {
   assert.match(nativePopoverSource, /downloadService\.clear\(this\.activeScopeId\)/)
 })
 
-test('browser downloads leave file destination management to Chromium', () => {
+test('default browser downloads leave file destination management to Chromium', () => {
   const source = readSource('src/main/features/downloads/download-service.ts')
 
   assert.doesNotMatch(source, /function resolveDownloadsDirectory\(\)/)
   assert.doesNotMatch(source, /function resolveUniqueDownloadPath\(/)
   assert.doesNotMatch(source, /BSHELL_DOWNLOADS_DIR/)
   assert.doesNotMatch(source, /setSavePath\(/)
+  assert.match(source, /this\.spaceDestination\.apply\(item, directory\)/)
+  assert.match(source, /ses\.getDownloadPrefs\(\)\.promptForDownload/)
+  assert.match(source, /item\.setSaveDialogOptions\(/)
+  assert.ok(source.indexOf('this.spaceDestination.apply') < source.indexOf("if (typeof snapshotSession.getDownloadSnapshots === 'function') return"))
 })
 
 test('download history stays on Chromium WebUI, not a Radius Core page', () => {

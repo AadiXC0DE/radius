@@ -1,3 +1,5 @@
+import { parseSpaceLook, type SpaceLook } from '@shared/profiles/space-look'
+import { parseSpaceIcon } from '@shared/profiles/spaces'
 import type {
   NativeSettingsAction,
   NativeSettingsSnapshot,
@@ -12,6 +14,10 @@ import { loadNativeModule, parseNativeAction } from '@main/lib/native/load-nativ
 import { CHROME_ACCESS_OUTCOMES, type ChromeAccessOutcome } from '@shared/observability/browser-import-flow-telemetry'
 
 type NativeBridgeModule = {
+  showSpaceIconEditor?: (handle: Buffer, json: string, onAction: (json: string) => void) => boolean
+  closeSpaceIconEditor?: () => boolean
+  showSpaceThemeEditor?: (handle: Buffer, json: string, onAction: (json: string) => void) => boolean
+  closeSpaceThemeEditor?: () => boolean
   showSettingsWindow: (
     snapshotJson: string,
     callbacks?: { onAction?: (actionJson: string) => void; onClose?: () => void },
@@ -42,6 +48,7 @@ type NativeBridgeModule = {
     safariArchivePath?: string
   }
   showBrowserImportProgress: (dataJson: string) => boolean
+  readImportContact?: () => Promise<string>
   requestChromeImportAccess?: (defaultPath: string) => boolean
   restoreChromeImportAccess?: () => boolean
   showBrowserImportOverwriteConfirmation?: (dataJson: string) => boolean
@@ -280,7 +287,13 @@ export type SiteMenuResult = {
   action: SiteMenuAction | null
 }
 
+export type SpaceThemeEditorAction = { type: 'preview' | 'commit'; look: SpaceLook | null }
+
 export type MacNativeSettingsBridge = {
+  showSpaceIconEditor: (handle: Buffer, icon: string, onChoose: (icon: string) => void) => boolean
+  closeSpaceIconEditor: () => boolean
+  showSpaceThemeEditor: (handle: Buffer, look: SpaceLook, onAction: (action: SpaceThemeEditorAction) => void) => boolean
+  closeSpaceThemeEditor: () => boolean
   showWindow: (
     snapshot: NativeSettingsSnapshot,
     callbacks?: { onAction?: (action: NativeSettingsAction) => void; onClose?: () => void },
@@ -323,6 +336,7 @@ export type MacNativeSettingsBridge = {
     importItemIds?: string[]
     importItems?: BrowserImportDialogItem[]
   }) => boolean
+  readImportContact: () => Promise<string>
   requestChromeImportAccess: (defaultPath: string) => boolean
   restoreChromeImportAccess: () => boolean
   showBrowserImportOverwriteConfirmation: (data: {
@@ -539,6 +553,26 @@ function load(): NativeBridgeModule | null {
 
 export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
   return {
+    showSpaceIconEditor(handle, icon, onChoose) {
+      return load()?.showSpaceIconEditor?.(handle, JSON.stringify({ icon }), json => {
+        try {
+          const parsed = parseSpaceIcon(JSON.parse(json)?.icon)
+          if (parsed !== null) onChoose(parsed)
+        } catch { /* Ignore malformed native payloads. */ }
+      }) ?? false
+    },
+    closeSpaceIconEditor() { return load()?.closeSpaceIconEditor?.() ?? false },
+    showSpaceThemeEditor(handle, look, onAction) {
+      return load()?.showSpaceThemeEditor?.(handle, JSON.stringify({ look }), json => {
+        try {
+          const action = JSON.parse(json) as { type?: unknown; look?: unknown }
+          if (action.type !== 'preview' && action.type !== 'commit') return
+          const parsed = parseSpaceLook(action.look)
+          if (parsed || (action.type === 'preview' && action.look === null)) onAction({ type: action.type, look: parsed })
+        } catch { /* Ignore malformed native payloads. */ }
+      }) ?? false
+    },
+    closeSpaceThemeEditor() { return load()?.closeSpaceThemeEditor?.() ?? false },
     showWindow(snapshot, callbacks) {
       const mod = load()
       if (!mod) return false
@@ -640,6 +674,11 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
           onChromeAccessEvent?.(outcome as ChromeAccessOutcome, Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0)
         } catch { /* Diagnostics must not unwind the native modal loop. */ }
       })
+    },
+    async readImportContact() {
+      const mod = load()
+      if (!mod?.readImportContact) throw new Error('Rebuild Radius to enable Contacts import.')
+      return mod.readImportContact()
     },
     requestChromeImportAccess(defaultPath) {
       const mod = load()

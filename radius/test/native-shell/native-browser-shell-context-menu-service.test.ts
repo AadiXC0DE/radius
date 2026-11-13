@@ -50,6 +50,9 @@ function makeHost(
   calls: string[],
 ): NativeBrowserShellContextMenuHost {
   return {
+    moveToSpace: async (target, spaceId, point, rect) => {
+      calls.push(`move-space:${JSON.stringify(target)}:${spaceId}:${point.x}:${point.y}:${rect.x}:${rect.y}`)
+    },
     addBookmarkToFolder: async () => {},
     getWindowScreenOrigin: () => ({ x: 100, y: 200 }),
     listBookmarkFolders: async () => [],
@@ -415,5 +418,17 @@ test('window context menu host copies through IPC even when the document is unfo
     else Reflect.deleteProperty(globalThis, 'window')
     if (priorNavigator) Object.defineProperty(globalThis, 'navigator', priorNavigator)
     else Reflect.deleteProperty(globalThis, 'navigator')
+  }
+})
+
+test('native tab and group menus route Space moves with the selected destination', async () => {
+  for (const group of [false, true]) {
+    const calls: string[] = []
+    const service = new NativeBrowserShellContextMenuService(() => makeActions(calls),
+      makeHost({ action: group ? 'move-group-to-space' : 'move-tab-to-space', targetSpaceId: 'work' }, calls),
+      makeHoverCard(calls), makeProjects(calls))
+    if (group) await service.openGroup(groupIntent())
+    else await service.openTab(tabIntent())
+    assert(calls.includes(`move-space:${group ? '{"groupId":"group-1"}' : '{"tabId":1}'}:work:130:235:110:220`))
   }
 })

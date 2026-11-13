@@ -19,12 +19,12 @@ final class RadiusNativeDownloadsControlTests: XCTestCase {
     XCTAssertGreaterThan(enlargedFrame.width, originalFrame.width)
     XCTAssertGreaterThanOrEqual(enlargedFrame.height, originalFrame.height)
     XCTAssertEqual(control.debugIconFrame.midX, control.bounds.midX, accuracy: 0.5)
-    XCTAssertEqual(button.frame, control.bounds)
+    XCTAssertEqual(button.frame, RadiusNativeSpacesLayout.utilityControlFrame(in: control.bounds))
   }
 
   func testThickerProgressKeepsAClearGapBelowTheCircle() {
     let control = RadiusNativeDownloadsControlView(frame: .zero)
-    for size in [CGSize(width: 28, height: 28), CGSize(width: 42, height: 32)] {
+    for size in [CGSize(width: 32, height: 32), CGSize(width: 42, height: 32)] {
       control.frame.size = size
       for progress in [0.1, 0.5, 1.0] {
         control.update(presentation: .init(visible: true, showProgress: true, progress: progress),
@@ -100,26 +100,24 @@ final class RadiusNativeDownloadsControlTests: XCTestCase {
     }
   }
 
-  func testHoverMatchesNavigationButtonsWithoutChangingTheHitTarget() throws {
+  func testPressMatchesFooterButtonsWithoutChangingTheHitTarget() throws {
     let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
     let button = try XCTUnwrap(control.subviews.compactMap { $0 as? NSButton }.first)
-    let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
-      modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil,
-      eventNumber: 1, trackingNumber: 1, userData: nil))
+
 
     for dark in [false, true] {
       control.update(presentation: .init(visible: true), dark: dark)
       let frame = button.frame
       XCTAssertEqual(button.layer?.backgroundColor?.alpha, 0)
-      button.mouseEntered(with: event)
+      button.highlight(true)
       let color = try XCTUnwrap(button.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?
         .usingColorSpace(.sRGB))
-      XCTAssertEqual(color.alphaComponent, dark ? 0.12 : 0.07, accuracy: 0.001)
+      XCTAssertEqual(color.alphaComponent, dark ? 0.20 : 0.14, accuracy: 0.001)
       if dark { XCTAssertGreaterThan(color.redComponent, 0.9) }
       else { XCTAssertLessThan(color.redComponent, 0.15) }
-      XCTAssertEqual(button.layer?.cornerRadius, 6)
+      XCTAssertEqual(button.layer?.cornerRadius, 12)
       XCTAssertEqual(button.frame, frame)
-      button.mouseExited(with: event)
+      button.highlight(false)
       XCTAssertEqual(button.layer?.backgroundColor?.alpha, 0)
       XCTAssertEqual(button.frame, frame)
     }

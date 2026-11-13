@@ -14,15 +14,15 @@ struct RadiusNativeOmniboxPanelTheme: Equatable, Sendable {
   var glassTint: RadiusNativeRGBA { surface.withAlpha(dark ? 0.18 : 0.12) }
   func paletteRowBackground(accent: RadiusNativeRGBA, selected: Bool,
     reduceTransparency: Bool, increasedContrast: Bool) -> RadiusNativeRGBA {
-    let color = selected ? mix(accent, .white, amount: dark ? 0.10 : 0.24) : accent
+    let color = RadiusNativeActionColor.resolve(accent)
+    let ink = dark ? mix(color, .white, amount: 0.48) : color
+    let opacity = selected ? (dark ? 0.24 : 0.13) : (dark ? 0.12 : 0.07)
     if usesGlass(reduceTransparency: reduceTransparency, increasedContrast: increasedContrast) {
-      // Let the popup's existing material show through; keep foreground text
-      // and icons fully opaque and avoid a second blur surface for each row.
-      return color.withAlpha(selected ? (dark ? 0.30 : 0.38) : 0.12)
+      return ink.withAlpha(opacity)
     }
-    // Accessible solid-card mode must not introduce new transparency in rows.
-    return selected ? color.withAlpha(1) : mix(surface, accent, amount: 0.12).withAlpha(1)
+    return mix(surface, ink, amount: increasedContrast ? 0.25 : opacity).withAlpha(1)
   }
+
   var primary: RadiusNativeRGBA { dark ? rgba(0.94, 0.91, 0.99) : rgba(0.09, 0.09, 0.09) }
   var lens: RadiusNativeRGBA { dark ? rgba(0.70, 0.66, 0.80) : rgba(0.46, 0.46, 0.46) }
   var scopeSeparator: RadiusNativeRGBA {
@@ -80,14 +80,16 @@ struct RadiusNativeOmniboxSubmitPaint: Equatable, Sendable {
 }
 
 struct RadiusNativeOmniboxPanelLayout: Equatable, Sendable {
-  static let paletteRowCornerRadius = RadiusNativeOmniboxPanelTheme.paletteRadius - 8
+  static let paletteRowCornerRadius: CGFloat = 8
   static let sideInset: CGFloat = 24
   static let bottomInset: CGFloat = 64
   static let rowsTop: CGFloat = 58
   static let rowHeight: CGFloat = 36
   static let rowPitch: CGFloat = 41
-  static let paletteRowHeight: CGFloat = 44
-  static let paletteRowPitch: CGFloat = 48
+  static let paletteRowHeight: CGFloat = 36
+  static let paletteRowPitch: CGFloat = 38
+  static let paletteListTop: CGFloat = 58
+  static let paletteFooterHeight: CGFloat = 44
   static let maximumRows = 8
   let cardInParent: CGRect
   let paintInParent: CGRect
@@ -98,7 +100,7 @@ struct RadiusNativeOmniboxPanelLayout: Equatable, Sendable {
     guard Self.valid(anchor) else { return nil }
     let maxHeight = anchor.height > 0 ? max(96, anchor.height) : 456
     let card = CGRect(x: anchor.minX, y: anchor.minY, width: max(320, anchor.width),
-      height: min(maxHeight, groupedListHeight.map { 72 + min(CGFloat(Self.maximumRows) * Self.paletteRowPitch, $0) }
+      height: min(maxHeight, groupedListHeight.map { Self.paletteListTop + Self.paletteFooterHeight + 8 + min(CGFloat(Self.maximumRows) * Self.paletteRowPitch + 48, $0) }
         ?? (commandPalette ? Self.paletteHeight(suggestionCount: suggestionCount) : Self.height(suggestionCount: suggestionCount))))
     // This view is flipped, but an independent AppKit host need not be. Keep
     // the interactive card in the supplied parent coordinates in either case.
@@ -115,7 +117,7 @@ struct RadiusNativeOmniboxPanelLayout: Equatable, Sendable {
   }
 
   static func paletteHeight(suggestionCount: Int) -> CGFloat {
-    64 + CGFloat(min(maximumRows, max(0, suggestionCount))) * paletteRowPitch + 8
+    paletteListTop + CGFloat(min(maximumRows, max(0, suggestionCount))) * paletteRowPitch + paletteFooterHeight + 8
   }
   static func valid(_ rect: CGRect) -> Bool {
     rect.origin.x.isFinite && rect.origin.y.isFinite && rect.size.width.isFinite && rect.size.height.isFinite

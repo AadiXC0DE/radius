@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app, BrowserWindow, screen } from 'electron'
 import radiusPackage from '../../../package.json'
+import { appQuitPresentation } from '../../../src/main/windows/app-quit-presentation'
 import { AppQuitLifecycle, observeWindowQuitCancellation } from '../../../src/main/windows/app-quit-lifecycle'
 import { StableProfileSpacePresentation } from '../../../src/main/features/profiles/window-manager/stable-profile-space-presentation'
 import { requestProfileWindowClose } from '../../../src/main/features/profiles/window-manager/request-profile-window-close'
@@ -33,12 +34,13 @@ app.whenReady().then(async () => {
   let quitting = false
   const lifecycle = new AppQuitLifecycle({
     prepare: async () => { report.preparationCount++ },
+    closingWindows: () => appQuitPresentation.begin(BrowserWindow.getAllWindows()),
     cleanup: async () => {
       assert.equal(BrowserWindow.getAllWindows().length, 0, 'Do not tear down services before all unload votes')
       report.cleanupCount++
     },
     requestQuit: () => app.quit(), requested: () => { quitting = true },
-    cancelled: () => { quitting = false }, failed: fail,
+    cancelled: () => { quitting = false; appQuitPresentation.cancel() }, failed: fail,
   })
   app.on('before-quit', event => lifecycle.beforeQuit(event))
   app.on('will-quit', event => {
@@ -68,6 +70,10 @@ app.whenReady().then(async () => {
     assert(bounds.x >= d.x && bounds.y >= d.y && bounds.x + bounds.width <= d.x + d.width && bounds.y + bounds.height <= d.y + d.height)
     assert.equal(w.isVisible(), false)
     const id = w.id
+    w.on('close', () => {
+      if (quitting) assert(BrowserWindow.getAllWindows().every(window => !window.isVisible()),
+        'No Space teardown may be visible during application quit')
+    })
     w.on('closed', () => presentation.closed(id))
     observeWindowQuitCancellation(w, () => {
       if (!lifecycle.cancel()) return

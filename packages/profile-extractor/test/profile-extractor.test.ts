@@ -1401,15 +1401,9 @@ test('discovery code does not touch Keychain or encrypted safe storage APIs', ()
   assert.doesNotMatch(discoverySource, /readDiaEncryptedPinnedTabsSnapshot/)
 })
 
-test('Dia encrypted tab group SQL filters groups from closed windows', () => {
-  const source = readFileSync(resolve(import.meta.dirname, '../src/profile-extractor.ts'), 'utf8')
-  const start = source.indexOf('const DIA_GROUP_TABS_SQL')
-  const end = source.indexOf('function diaEncryptedGroupId')
-  assert.ok(start >= 0, 'missing Dia tab group SQL')
-  assert.ok(end > start, 'missing Dia tab group SQL end')
-  const sql = source.slice(start, end)
-  assert.match(sql, /JOIN nodes window_node/)
-  assert.match(sql, /window_node\.deleted_at IS NULL/)
+test('Dia tree query excludes deleted nodes before traversing parent links', () => {
+  const source = readFileSync(resolve(import.meta.dirname, '../src/dia-tab-tree.ts'), 'utf8')
+  assert.match(source, /FROM nodes WHERE deleted_at IS NULL/)
 })
 
 function functionSource(source: string, name: string): string {

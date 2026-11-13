@@ -1,3 +1,4 @@
+import { normalizeAppIconId, type AppIconId } from '@shared/settings/app-icons'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 
@@ -29,11 +30,19 @@ import { mergeModelFavorites, parseModelFavorites } from '@shared/chat/model-fav
 
 export type NativeSettingsPreferences = {
   chatModelFavorites: Record<string, boolean>
+  appIcon: AppIconId
   themePreference: ThemePreference
   tabLayout: TabLayoutPreference
   devToolsMode: 'inline' | 'popout'
   suppressNextjsOverlay: boolean
   enabledCursorModels: string[]
+  openAtLogin: boolean
+  keepMacAwake: boolean
+  warnBeforeQuitting: boolean
+  spaceSwipeHaptics: boolean
+  updateAutomatically: boolean
+  defaultDownloadDirectory: string
+  askWhereToSaveDownloads: boolean
   preferredEditor: PreferredEditor
   addCoAuthorTrailer: boolean
   defaultCloneDirectory: string
@@ -116,11 +125,19 @@ function parseStringRecord(value: unknown): Record<string, string> {
 
 const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   chatModelFavorites: {},
+  appIcon: 'default',
   themePreference: 'system',
   tabLayout: 'sidebar',
   devToolsMode: 'inline',
   suppressNextjsOverlay: false,
   enabledCursorModels: [],
+  openAtLogin: false,
+  keepMacAwake: false,
+  warnBeforeQuitting: true,
+  spaceSwipeHaptics: true,
+  updateAutomatically: false,
+  defaultDownloadDirectory: '',
+  askWhereToSaveDownloads: false,
   preferredEditor: DEFAULT_PREFERRED_EDITOR,
   addCoAuthorTrailer: true,
   defaultCloneDirectory: '',
@@ -158,6 +175,7 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
 
   return {
     chatModelFavorites: parseModelFavorites(next.chatModelFavorites),
+    appIcon: normalizeAppIconId(next.appIcon),
     themePreference: parseThemePreference(input?.themePreference ?? next.themePreference ?? 'system'),
     tabLayout: parseTabLayoutPreference(input?.tabLayout ?? next.tabLayout),
     devToolsMode: next.devToolsMode === 'popout' ? 'popout' : 'inline',
@@ -165,6 +183,13 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     enabledCursorModels: Array.isArray(next.enabledCursorModels)
       ? next.enabledCursorModels.filter((value): value is string => typeof value === 'string')
       : [],
+    openAtLogin: next.openAtLogin === true,
+    keepMacAwake: next.keepMacAwake === true,
+    warnBeforeQuitting: next.warnBeforeQuitting !== false,
+    spaceSwipeHaptics: next.spaceSwipeHaptics !== false,
+    updateAutomatically: next.updateAutomatically === true,
+    defaultDownloadDirectory: typeof next.defaultDownloadDirectory === 'string' ? next.defaultDownloadDirectory : '',
+    askWhereToSaveDownloads: next.askWhereToSaveDownloads === true,
     preferredEditor: parsePreferredEditor(next.preferredEditor),
     addCoAuthorTrailer: Boolean(next.addCoAuthorTrailer),
     defaultCloneDirectory: typeof next.defaultCloneDirectory === 'string' ? next.defaultCloneDirectory : '',

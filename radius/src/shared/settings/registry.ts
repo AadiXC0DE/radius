@@ -7,43 +7,57 @@ import type {
 } from './types'
 
 export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
+  { id: 'general', label: 'General', icon: 'sliders' },
+  { id: 'appearance', label: 'Appearance', icon: 'tabs' },
+  { id: 'extensions', label: 'Extensions', icon: 'cpu' },
   { id: 'account', label: 'Account', icon: 'account' },
   { id: 'tabs', label: 'Tabs', icon: 'tabs' },
   { id: 'privacy', label: 'Privacy', icon: 'privacy' },
+  { id: 'passwords', label: 'Passwords', icon: 'key' },
+  { id: 'autofill', label: 'Autofill', icon: 'creditcard' },
   { id: 'profiles', label: 'Profiles', icon: 'users' },
+  { id: 'spaces', label: 'Spaces', icon: 'tabs' },
   { id: 'memory', label: 'Memory', icon: 'memory' },
-  { id: 'chat', label: 'Agents', icon: 'providers' },
+  { id: 'chat', label: 'AI', icon: 'providers' },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard' },
-  { id: 'advanced', label: 'Advanced', icon: 'sliders' },
-  { id: 'about', label: 'Info', icon: 'info' },
+  { id: 'advanced', label: 'Developers', icon: 'sliders' },
+  { id: 'about', label: 'About', icon: 'info' },
 ]
 
 export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
+  { id: 'saved-data', label: 'Saved in Radius', groupId: 'passwords', icon: 'key', showInSidebar: false, showInNativeGroup: false },
+  { id: 'passwords', label: 'Passwords', groupId: 'passwords', icon: 'key', aliases: ['password', 'password-manager'], showInSidebar: true, showInNativeGroup: true },
+  { id: 'autofill', label: 'Autofill', groupId: 'autofill', icon: 'creditcard', aliases: ['cards', 'addresses', 'payments'], showInSidebar: true, showInNativeGroup: true },
+  { id: 'imports', label: 'Bring In', groupId: 'general', icon: 'users', aliases: ['import', 'bring-in'], showInSidebar: false, showInNativeGroup: false },
   { id: 'sync', label: 'Sync', groupId: 'account', icon: 'sliders', aliases: ['devices'], showInSidebar: true, showInNativeGroup: true },
+  { id: 'spaces', label: 'Spaces', groupId: 'spaces', icon: 'tabs', aliases: ['space'], showInSidebar: true, showInNativeGroup: true },
+  { id: 'general', label: 'General', groupId: 'general', icon: 'sliders', aliases: ['preferences'], showInSidebar: true, showInNativeGroup: true },
+  { id: 'appearance', label: 'Appearance', groupId: 'appearance', icon: 'tabs', aliases: ['tabs', 'tab', 'layout', 'theme', 'display'], showInSidebar: true, showInNativeGroup: true },
+  { id: 'extensions', label: 'Extensions', groupId: 'extensions', icon: 'cpu', aliases: ['extension', 'addons'], showInSidebar: true, showInNativeGroup: true },
   {
     id: 'account',
     label: 'Account',
     groupId: 'account',
     icon: 'account',
     aliases: ['user', 'login'],
-    showInSidebar: true,
-    showInNativeGroup: true,
+    showInSidebar: false,
+    showInNativeGroup: false,
   },
   {
     id: 'tabs',
     label: 'Tabs',
     groupId: 'tabs',
     icon: 'tabs',
-    aliases: ['tab', 'layout'],
-    showInSidebar: true,
-    showInNativeGroup: true,
+    aliases: [],
+    showInSidebar: false,
+    showInNativeGroup: false,
   },
   {
     id: 'privacy',
     label: 'Privacy',
     groupId: 'privacy',
     icon: 'privacy',
-    aliases: ['security', 'permissions', 'passwords'],
+    aliases: ['security', 'permissions'],
     showInSidebar: true,
     showInNativeGroup: true,
   },
@@ -67,7 +81,7 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
   },
   {
     id: 'chat',
-    label: 'Agents',
+    label: 'AI',
     groupId: 'chat',
     icon: 'providers',
     aliases: ['provider', 'providers', 'inference', 'models', 'ai'],
@@ -76,7 +90,7 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
   },
   {
     id: 'agents',
-    label: 'Agents',
+    label: 'AI',
     groupId: 'agents',
     icon: 'cpu',
     aliases: ['ai', 'mcp', 'skills'],
@@ -94,7 +108,7 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
   },
   {
     id: 'advanced',
-    label: 'Advanced',
+    label: 'Developers',
     groupId: 'advanced',
     icon: 'sliders',
     aliases: ['beta', 'project'],
@@ -103,7 +117,7 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
   },
   {
     id: 'about',
-    label: 'Info',
+    label: 'About',
     groupId: 'about',
     icon: 'info',
     aliases: ['about', 'version', 'updates'],
@@ -113,27 +127,26 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
 ]
 
 export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
-  ['account'],
-  ['sync'],
-  ['tabs'],
-  ['privacy'],
-  ['profiles'],
-  ['chat'],
-  ['shortcuts'],
-  ['advanced'],
+  ['general', 'appearance', 'sync', 'shortcuts'],
+  ['chat', 'spaces', 'profiles'],
+  ['passwords', 'autofill', 'privacy', 'extensions', 'advanced'],
   ['about'],
 ]
 
 export const SETTINGS_NATIVE_TOOLBAR_ITEMS: NativeSettingsToolbarItemSnapshot[] = [
-  { id: 'account', label: 'Account', paneId: 'account', icon: 'person.crop.rectangle' },
-  { id: 'sync', label: 'Sync', paneId: 'sync', icon: 'icloud' },
-  { id: 'tabs', label: 'Tabs', paneId: 'tabs', icon: 'square.on.square' },
-  { id: 'privacy', label: 'Privacy', paneId: 'privacy', icon: 'hand.raised' },
-  { id: 'profiles', label: 'Profiles', paneId: 'profiles', icon: 'person.2' },
-  { id: 'chat', label: 'Agents', paneId: 'chat', icon: 'character.cursor.ibeam' },
+  { id: 'general', label: 'General', paneId: 'general', icon: 'gearshape' },
+  { id: 'appearance', label: 'Appearance', paneId: 'appearance', icon: 'circle.lefthalf.filled' },
+  { id: 'sync', label: 'Sync', paneId: 'sync', icon: 'arrow.triangle.2.circlepath' },
   { id: 'shortcuts', label: 'Shortcuts', paneId: 'shortcuts', icon: 'keyboard' },
-  { id: 'advanced', label: 'Advanced', paneId: 'advanced', icon: 'slider.horizontal.3' },
-  { id: 'about', label: 'Info', paneId: 'about', icon: 'info.circle' },
+  { id: 'chat', label: 'AI', paneId: 'chat', icon: 'character.cursor.ibeam' },
+  { id: 'spaces', label: 'Spaces', paneId: 'spaces', icon: 'square.stack.3d.up' },
+  { id: 'profiles', label: 'Profiles', paneId: 'profiles', icon: 'person.2' },
+  { id: 'passwords', label: 'Passwords', paneId: 'passwords', icon: 'key' },
+  { id: 'autofill', label: 'Autofill', paneId: 'autofill', icon: 'creditcard' },
+  { id: 'privacy', label: 'Privacy', paneId: 'privacy', icon: 'hand.raised' },
+  { id: 'extensions', label: 'Extensions', paneId: 'extensions', icon: 'puzzlepiece.extension' },
+  { id: 'advanced', label: 'Developers', paneId: 'advanced', icon: 'slider.horizontal.3' },
+  { id: 'about', label: 'About', paneId: 'about', icon: 'info.circle' },
 ]
 
 export const SETTINGS_SECTION_LABELS = Object.fromEntries(
@@ -169,14 +182,14 @@ const SETTINGS_ALIAS_LOOKUP = SETTINGS_SECTION_DEFINITIONS.reduce(
 )
 
 export function normalizeSettingsSection(section?: string): SettingsSectionId {
-  if (!section) return 'account'
+  if (!section) return 'general'
   if (section in SETTINGS_ALIAS_LOOKUP) {
     return SETTINGS_ALIAS_LOOKUP[section]
   }
   if (section in SETTINGS_SECTIONS_BY_ID) {
     return section as SettingsSectionId
   }
-  return 'account'
+  return 'general'
 }
 
 export function getSettingsGroupForSection(section: SettingsSectionId): SettingsGroupId {
@@ -190,5 +203,5 @@ export function getSectionsForGroup(groupId: SettingsGroupId): SettingsSectionId
 export function getNativeToolbarItemIdForSection(section?: string): string {
   const normalizedSection = normalizeSettingsSection(section)
   const item = SETTINGS_NATIVE_TOOLBAR_ITEMS.find((toolbarItem) => toolbarItem.paneId === normalizedSection)
-  return item?.id ?? 'account'
+  return item?.id ?? 'general'
 }

@@ -25,7 +25,8 @@ import {
   discoverBrowserImportsWithGrantedAccess,
 } from './browser-import-discovery-background.ts'
 import { runBrowserImport } from './browser-import-orchestrator'
-import { prepareBrowserSecretImportAccess } from './browser-secret-import'
+import { ImportContext } from '@main/features/settings/import-data/context'
+import { readDiaEncryptedPinnedTabsSnapshot } from './dia-sqlcipher-tabs'
 import {
   arcSidebarCacheKeyForItemId,
   faviconForUrl,
@@ -38,6 +39,7 @@ import { getProfileWindowManager } from '@main/features/profiles/window-manager/
 import { captureBrowserImportFlowEvent } from '@main/lib/observability/browser-import-sentry-adapter'
 
 const BROWSER_CARD_COLORS: Record<BrowserImportSource, number> = {
+  aside: 0x777777, comet: 0x218A8A, edge: 0x0078D7, vivaldi: 0xEF3939, chromium: 0x4285F4, helium: 0xC68A21, zen: 0xC68A21,
   arc: 0x5646E8,
   dia: 0x1F8A70,
   chrome: 0x4285F4,
@@ -480,16 +482,18 @@ export async function runBrowserImportWizard(
   const startedAt = Date.now()
   const presentationMode = options.presentationMode ?? 'standalone'
   captureBrowserImportFlowEvent('wizard', 'started', { presentationMode })
+  const context = new ImportContext()
   try {
-    return await runBrowserImportWizardFlow(options)
+    return await runBrowserImportWizardFlow(options, context)
   } catch (error) {
     captureBrowserImportFlowEvent('wizard', 'failed', { presentationMode, elapsedMs: Date.now() - startedAt }, error)
     throw error
-  }
+  } finally { await context.dispose() }
 }
 
 async function runBrowserImportWizardFlow(
   options: BrowserImportWizardOptions,
+  context: ImportContext,
 ): Promise<BrowserShellProfileRecord[]> {
   let discovered = options.discovered ?? await discoverBrowserImportsInBackground()
   const bridge = createMacNativeSettingsBridge()
@@ -614,7 +618,10 @@ async function runBrowserImportWizardFlow(
     bridge.closeBrowserImportDialog()
     return []
   }
-  const diaTabsRefresh = await refreshDiaPinnedTabsForSelectedProfiles(selectedProfiles)
+  const diaTabsRefresh = await refreshDiaPinnedTabsForSelectedProfiles(selectedProfiles, {
+    prepareSafeStoragePassword: async () => '',
+    readEncryptedPinnedTabsSnapshot: async (root, profile) => readDiaEncryptedPinnedTabsSnapshot(root, profile, await context.key('dia')),
+  })
   selectedProfiles = diaTabsRefresh.profiles
   if (diaTabsRefresh.warnings.length > 0) {
     await dialog.showMessageBox({
@@ -674,10 +681,6 @@ async function runBrowserImportWizardFlow(
     await waitForImportProgressPaint()
   }
 
-  let secretImportAvailableSources: Set<BrowserImportSource> | null = null
-  const canUsePreparedSecretImport = (profile: DiscoveredBrowserImportProfile) =>
-    !secretImportAvailableSources || secretImportAvailableSources.has(profile.browser)
-
   const importOptionsForProfile = (profile: DiscoveredBrowserImportProfile) => {
     if (profile.browser === 'safari') {
       return {
@@ -697,49 +700,15 @@ async function runBrowserImportWizardFlow(
     }
 
     return {
-      cookies: canImportCookies(profile) && canUsePreparedSecretImport(profile),
-      passwords: canImportPasswords(profile) && canUsePreparedSecretImport(profile),
-      creditCards: canImportCreditCards(profile) && canUsePreparedSecretImport(profile),
+      cookies: canImportCookies(profile),
+      passwords: canImportPasswords(profile),
+      creditCards: canImportCreditCards(profile),
       siteStorage: false,
       downloadHistory: isChromiumImportSource(profile.browser) &&
         profileSupportsSurface(profile, 'downloadHistory'),
       extensions: isChromiumImportSource(profile.browser) &&
         profileSupportsSurface(profile, 'extensions'),
     }
-  }
-
-  const requestedSecretProfiles = selectedProfiles.filter((profile) =>
-    canImportCookies(profile) || canImportPasswords(profile) || canImportCreditCards(profile),
-  )
-  if (requestedSecretProfiles.length > 0) {
-    const secretAccess = await prepareBrowserSecretImportAccess(
-      requestedSecretProfiles.map((profile) => ({
-        sourceBrowser: profile.browser,
-        importOptions: {
-          cookies: canImportCookies(profile),
-          passwords: canImportPasswords(profile),
-          creditCards: canImportCreditCards(profile),
-        },
-      })),
-    )
-    const secretAccessWarnings = [...secretAccess.warnings]
-    if (secretAccessWarnings.length > 0) {
-      await dialog.showMessageBox({
-        type: 'warning',
-        message: 'Some passwords and cookies could not be read',
-        detail: [
-          ...secretAccessWarnings.slice(0, 3),
-          'Other selected browser data will still be imported.',
-        ].join('\n'),
-      })
-    }
-    secretImportAvailableSources = new Set(secretAccess.availableSources)
-    const unavailableSourceCount = new Set(requestedSecretProfiles
-      .filter(profile => !secretImportAvailableSources?.has(profile.browser))
-      .map(profile => profile.browser)).size
-    captureBrowserImportFlowEvent('secret-access', unavailableSourceCount > 0 ? 'unavailable' : 'completed', {
-      presentationMode, unavailableSourceCount, warningCount: secretAccessWarnings.length,
-    })
   }
 
   const importInputProfiles = selectedProfiles.map((profile) => ({
@@ -756,7 +725,7 @@ async function runBrowserImportWizardFlow(
 
   let importResult: Awaited<ReturnType<typeof runBrowserImport>>
   try {
-    importResult = await runBrowserImport({ profiles: importInputProfiles })
+    importResult = await runBrowserImport({ profiles: importInputProfiles }, context)
   } finally {
     bridge.closeBrowserImportDialog()
   }

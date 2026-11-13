@@ -42,15 +42,9 @@ final class RadiusNativeOmniboxActionsBadge: NSView {
     accessibility: RadiusNativeOmniboxAccessibilityAppearance) {
     label.stringValue = title
     setAccessibilityLabel("\(title) mode")
-    // The profile's accent is authoritative, including after a live reanchor.
-    let fill = accent.withAlpha(1)
-    func linear(_ channel: Double) -> Double {
-      channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
-    }
-    let luminance = 0.2126 * linear(fill.red) + 0.7152 * linear(fill.green) + 0.0722 * linear(fill.blue)
-    // Preserve the reference's white label on colored themes; very pale themes
-    // and Increase Contrast need a dark label instead of white-on-yellow/white.
-    label.textColor = luminance > (accessibility.increasedContrast ? 0.179 : 0.55) ? .black : .white
+    let fill = RadiusNativeActionColor.resolve(accent,
+      increasedContrast: accessibility.increasedContrast)
+    label.textColor = .white
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer?.backgroundColor = fill.chromeCGColor

@@ -437,6 +437,8 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
 
   private let allowsZeroPrefixResults: Bool
   private let defaultActions: [RadiusNativeOmniboxSuggestion]
+  private var suggestedSites: [RadiusNativeOmniboxSuggestion] = []
+  private var defaultSuggestions: [RadiusNativeOmniboxSuggestion] { defaultActions + suggestedSites }
   private var actions: [RadiusNativeOmniboxSuggestion]
   private let actionsAvailable: Bool
   public let actionsTabEnabled: Bool
@@ -549,6 +551,13 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
 
     scope = normalizedScope(update.scope)
     let previousIdentity = selectedSuggestion?.stableIdentity
+    // Empty-query batches carry the local actions alongside provider sites.
+    // A delayed typed-query batch cannot become the next empty palette.
+    if !defaultActions.isEmpty, userTypedRawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      update.suggestions.contains(where: \.isPaletteAction) {
+      suggestedSites = Array(update.suggestions.filter { !$0.isPaletteAction }
+        .prefix(max(0, RadiusNativeOmniboxMaximumVisibleSuggestions - defaultActions.count)))
+    }
     let shouldShowSuggestions =
       (!defaultActions.isEmpty && userTypedRawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) ||
       (allowsZeroPrefixResults && update.sessionId?.isEmpty == false) || (hasUserEditedInput
@@ -556,7 +565,7 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
         || scope != nil))
     suggestions =
       !defaultActions.isEmpty && userTypedRawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      ? defaultActions
+      ? defaultSuggestions
       : shouldShowSuggestions
       ? Array(update.suggestions.filter { !$0.isPaletteAction }
         .prefix(RadiusNativeOmniboxMaximumVisibleSuggestions))
@@ -603,9 +612,10 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
     hasUserEditedInput = true
     if !defaultActions.isEmpty {
       if nextRawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        suggestions = defaultActions
-      } else if suggestions.contains(where: \.isPaletteAction) {
-        suggestions = []
+        suggestions = defaultSuggestions
+      } else {
+        suggestedSites = []
+        if suggestions.contains(where: \.isPaletteAction) { suggestions = [] }
       }
     }
     self.preventInlineAutocomplete = preventInlineAutocomplete
@@ -771,7 +781,7 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
       previewingSelection = false
       hasUserEditedInput = inputWasEditedBeforeActions
       inlineCompletionValue = nil
-      suggestions = rawValue.isEmpty ? defaultActions : []
+      suggestions = rawValue.isEmpty ? defaultSuggestions : []
       selectedIndex = defaultSelectionIndex(in: suggestions)
       selectionHighlightVisible = selectedIndex != nil
       return RadiusNativeOmniboxInputEvent(promptId: promptId, value: rawValue, type: "input",

@@ -180,6 +180,7 @@ mac:
   # phase. Repository build commands never receive notarization credentials.
   notarize: false
   extendInfo:
+    NSContactsUsageDescription: "Bring the addresses from your My Card into Radius when you choose Import."
     ElectronTeamID: "B4BHNQSDZ5"
     # LaunchServices requires HTML support as well as HTTP/HTTPS to classify
     # Radius as a web browser. electron-builder merges these with fileAssociations.

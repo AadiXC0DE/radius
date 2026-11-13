@@ -1,3 +1,7 @@
+import { isChromiumImportSource } from '@shared/profiles/import-sources'
+import { ImportContext } from '@main/features/settings/import-data/context'
+import { ChromiumImportReader } from '@main/features/settings/import-data/chromium-reader'
+import { ChromiumDestinationWriter } from '@main/features/settings/import-data/writer'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
@@ -385,15 +389,41 @@ export async function importBrowserSecretsToProfile(options: {
   stores: Pick<BrowserShellProfileImportStores, 'cookies' | 'passwords' | 'creditCards'>
   allowKeychainPrompt?: boolean
   conflictPolicy?: PasswordConflictPolicy
+  context?: ImportContext
 }): Promise<BrowserSecretImportResult> {
   const requestedSurfaces = SECRET_IMPORT_SURFACES.filter((surface) => options.stores[surface] === true)
   if (requestedSurfaces.length === 0) {
     return { imported: [], counts: {}, skipped: {}, warnings: [], warningDetails: [] }
   }
 
-  if (options.sourceBrowser !== 'safari') {
-    return convertBrowserSecretsToProfile(options)
+  if (isChromiumImportSource(options.sourceBrowser)) {
+    if (options.allowKeychainPrompt === false) return { imported: [], counts: {}, skipped: {}, warnings: ['Confirm Bring In to unlock the selected browser data.'] }
+    const context = options.context ?? new ImportContext()
+    const writer = new ChromiumDestinationWriter(session.fromPartition(options.profile.partition))
+    const reader = new ChromiumImportReader(options.sourceBrowser, options.sourceProfilePath, context)
+    const result: BrowserSecretImportResult = { imported: [], counts: {}, skipped: {}, warnings: [], warningDetails: [] }
+    try {
+      for (const surface of requestedSurfaces) {
+        try {
+          const source = await reader.read(surface === 'creditCards' ? 'cards' : surface)
+          const saved = await writer.write(source.batch)
+          result.counts[surface] = saved.count
+          result.skipped[surface] = source.skipped + saved.skipped
+          if (saved.count) result.imported.push(surface)
+          result.warnings.push(...saved.warnings)
+          if (source.skipped) result.warnings.push(`Some ${surface} could not be read from the source browser.`)
+          if (result.skipped[surface]) result.warningDetails!.push({ surface, count: result.skipped[surface]!, reason: 'Entries were duplicates, unreadable, or rejected by the destination.' })
+        } catch {
+          result.warnings.push(`Couldn’t import ${surface}. Allow access to the source browser and try again.`)
+        }
+      }
+      return result
+    } finally {
+      await writer.close()
+      if (!options.context) await context.dispose()
+    }
   }
+  if (options.sourceBrowser !== 'safari') return convertBrowserSecretsToProfile(options)
 
   const browserSession: BrowserProfileDataImportSession = session.fromPartition(options.profile.partition)
   if (typeof browserSession.importBrowserProfileData !== 'function') {

@@ -1037,6 +1037,33 @@ NSColor* SplitDropZoneDashColor(BOOL darkMode, CGFloat alpha) {
       : [NSColor colorWithWhite:0.54 alpha:alpha];
 }
 
+// Preserve the theme hue, adjusting only as far toward black/white as needed
+// for 4.5:1 label contrast against the composited glass surface.
+static double SplitThemeLuminance(double r, double g, double b) {
+  auto linear = [](double c) { return c <= .04045 ? c / 12.92 : pow((c + .055) / 1.055, 2.4); };
+  return .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b);
+}
+static NSColor* SplitDropZoneReadableAccent(NSColor* accent, BOOL dark, BOOL active) {
+  NSColor* rgb = [accent colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  double channels[] = {rgb.redComponent, rgb.greenComponent, rgb.blueComponent};
+  double amount = active ? (dark ? .20 : .13) : (dark ? .06 : .04);
+  double base = dark ? .30 : .95;
+  double surface = SplitThemeLuminance(base*(1-amount)+channels[0]*amount,
+    base*(1-amount)+channels[1]*amount, base*(1-amount)+channels[2]*amount);
+  auto contrast = [&](double fraction) {
+    double target = dark ? 1 : 0;
+    double ink = SplitThemeLuminance(channels[0]*(1-fraction)+target*fraction,
+      channels[1]*(1-fraction)+target*fraction, channels[2]*(1-fraction)+target*fraction);
+    return (MAX(ink,surface)+.05)/(MIN(ink,surface)+.05);
+  };
+  double low=0, high=1;
+  if (contrast(0) >= 4.5) high=0;
+  else for (int step=0;step<24;step++) { double mid=(low+high)/2; if(contrast(mid)>=4.5)high=mid;else low=mid; }
+  double target=dark?1:0;
+  return [NSColor colorWithSRGBRed:channels[0]*(1-high)+target*high
+    green:channels[1]*(1-high)+target*high blue:channels[2]*(1-high)+target*high alpha:1];
+}
+
 @interface BSSplitDropZoneView : NSView
 - (instancetype)initWithFrame:(NSRect)frameRect label:(NSString*)label;
 - (instancetype)initWithFrame:(NSRect)frameRect
@@ -1169,6 +1196,7 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   _dashLayer.fillColor = NSColor.clearColor.CGColor;
   _dashLayer.strokeColor = SplitDropZoneDashColor(_darkMode, 0.34).CGColor;
   _dashLayer.lineWidth = 2.5;
+  _dashLayer.lineCap = kCALineCapRound;
   _dashLayer.lineDashPattern = @[ @7, @7 ];
   [_glassSurface.paintLayer addSublayer:_dashLayer];
 
@@ -1203,6 +1231,9 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   if ([_accentColor isEqual:accentColor]) return;
   _accentColor = accentColor;
   [_glassSurface configureDark:_darkMode active:_active accent:_accentColor animated:NO];
+  NSColor* ink = SplitDropZoneReadableAccent(_accentColor,_darkMode,_active);
+  _iconView.contentTintColor = ink; _labelView.textColor = ink;
+  _dashLayer.strokeColor = [ink colorWithAlphaComponent:_active ? .92 : .34+(.22*_magnetProgress)].CGColor;
 }
 
 - (void)setDarkMode:(BOOL)darkMode {
@@ -1211,14 +1242,12 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   }
   _darkMode = darkMode;
   NSColor* accentColor = _accentColor ?: ResolvedSystemAccentColor();
-  NSColor* resolvedColor = _active ? accentColor : SplitDropZoneNeutralColor(_darkMode);
+  NSColor* resolvedColor = SplitDropZoneReadableAccent(accentColor,_darkMode,_active);
   _iconView.contentTintColor = resolvedColor;
   _labelView.textColor = resolvedColor;
   [_glassSurface configureDark:_darkMode active:_active accent:accentColor animated:NO];
   _cardLayer.shadowOpacity = (_darkMode ? 0.22 : 0.14) + (0.04 * _magnetProgress);
-  _dashLayer.strokeColor = (_active
-      ? accentColor
-      : SplitDropZoneDashColor(_darkMode, 0.34 + (0.22 * _magnetProgress))).CGColor;
+  _dashLayer.strokeColor = [resolvedColor colorWithAlphaComponent:_active ? .92 : .34+(.22*_magnetProgress)].CGColor;
 }
 
 - (BOOL)isMagnetActive {
@@ -1245,17 +1274,14 @@ NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
   _magnetProgress = clampedProgress;
   _active = active;
 
-  NSColor* neutralColor = SplitDropZoneNeutralColor(_darkMode);
   NSColor* accentColor = _accentColor ?: ResolvedSystemAccentColor();
-  NSColor* resolvedColor = active ? accentColor : neutralColor;
+  NSColor* resolvedColor = SplitDropZoneReadableAccent(accentColor,_darkMode,active);
   _iconView.contentTintColor = resolvedColor;
   _labelView.textColor = resolvedColor;
 
   const CGFloat scale = 1.0 + ((active ? 0.085 : 0.012) * clampedProgress);
   const CGFloat borderAlpha = active ? 0.92 : (0.34 + (0.22 * clampedProgress));
-  NSColor* dashColor = active
-      ? accentColor
-      : SplitDropZoneDashColor(_darkMode, borderAlpha);
+  NSColor* dashColor = [resolvedColor colorWithAlphaComponent:borderAlpha];
   const CGFloat contentScale = MAX(0.62, MIN(1.0, _cardLayer.bounds.size.width / MAX(1.0, _baseVisualSize.width)));
   if (activeChanged) [_glassSurface configureDark:_darkMode active:active accent:accentColor animated:YES];
 

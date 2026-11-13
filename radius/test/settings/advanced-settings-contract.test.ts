@@ -95,10 +95,10 @@ const NATIVE_CHAT_RENDER_SOURCE = readFileSync(
   'utf8',
 )
 
-test('native settings expose a WorkOS account pane first', () => {
+test('native settings hide the account tab while retaining internal account data', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'account'[\s\S]*'tabs'[\s\S]*'privacy'[\s\S]*'profiles'[\s\S]*'chat'[\s\S]*'shortcuts'[\s\S]*'advanced'[\s\S]*'about'/,
+    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'general', 'appearance', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'privacy',[\s\S]*'extensions', 'advanced', 'about'/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -241,9 +241,9 @@ test('tabs settings disable top-of-window layout as coming soon', () => {
     SETTINGS_SNAPSHOT_SOURCE,
     /id: 'sidebar',\s+label: 'Sidebar'[\s\S]*?actionPayload: \{\s+type: 'update-preference',\s+key: 'tabLayout',\s+value: 'sidebar'/,
   )
-  assert.match(
+  assert.doesNotMatch(
     SETTINGS_SNAPSHOT_SOURCE,
-    /case 'tabs':[\s\S]*rows: \[[\s\S]*infoRow\('bookmark-bar-visibility', 'Show Bookmarks Bar'[\s\S]*menuOptions: buildBookmarkBarVisibilityMenuOptions\(preferences\.bookmarkBarVisibility\)/,
+    /Show Bookmarks Bar|buildBookmarkBarVisibilityMenuOptions/,
   )
   assert.doesNotMatch(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -255,155 +255,31 @@ test('tabs settings disable top-of-window layout as coming soon', () => {
   )
   assert.match(
     NATIVE_SETTINGS_SOURCE,
-    /if \(actionPayload && !isDisabled\)/,
+    /tile\.enabled = payload != nil && !\[option\[@"disabled"\] boolValue\]/,
   )
   assert.match(
     NATIVE_SETTINGS_SOURCE,
-    /badgeLabel\.length > 0[\s\S]*labelWithString:badgeLabel/,
+    /tile\.badge = NativeString\(option\[@"badgeLabel"\],@""\)/,
   )
   assert.match(
     NATIVE_SETTINGS_SOURCE,
-    /NSArray\* rows = NativeArray\(DictionaryValue\(pane, @"rows"\)\) \?: @\[\];/,
+    /NSArray\* rows = NativeArray\(pane\[@"rows"\]\) \?: @\[\];/,
   )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /CGFloat rowsY = y \+ maxOptionHeight \+ 8\.0;/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /CGFloat cardWidth = MIN\(totalWidth, MAX\(280\.0, paneWidth - 40\.0\)\);/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /CGFloat rowHeight = 34\.0;/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /BOOL hasSectionTitle = title\.length > 0;/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /CGFloat rowPaddingH = hasSectionTitle \? cardPaddingH : 0\.0;/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /currentRowHeight = MAX\(rowHeight, 2\.0 \+ \(22\.0 \* menuOptions\.count\)\);/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /CGFloat previewColumnX = previewStartX - cardX;/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /CGFloat firstPreviewRight = previewColumnX \+ previewWidth;/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /CGFloat secondPreviewX = firstPreviewRight \+ previewGap;/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /CGFloat topRadioY = rowY \+ \(\(menuOptions\.count - 1\) \* radioLineHeight\);/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /NSString\* labelWithColon = \[label hasSuffix:@":"\] \? label : \[label stringByAppendingString:@":"\];/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /labelField\.font = \[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold\];/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /labelField\.textColor = \[NSColor secondaryLabelColor\];/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /labelField\.alignment = NSTextAlignmentLeft;/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /NSMakeRect\(rowPaddingH, topRadioY \+ 2\.0, firstPreviewRight - rowPaddingH, 18\.0\);/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /NSButton\* radio = \[NSButton radioButtonWithTitle:optionLabel[\s\S]*action:@selector\(performNativeRowAction:\)\]/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /CGFloat radioX = secondPreviewX;/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /CGFloat radioY = rowY \+ \(\(menuOptions\.count - 1 - optionIndex\) \* radioLineHeight\);/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /radio\.state =[\s\S]*NSControlStateValueOn[\s\S]*NSControlStateValueOff;/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /objc_setAssociatedObject\(\s+radio,\s+kActionPayloadKey,\s+optionActionPayload,\s+OBJC_ASSOCIATION_RETAIN_NONATOMIC\);/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /if \(hasSectionTitle\) \{\s+card\.wantsLayer = YES;[\s\S]*card\.layer\.borderWidth = 1\.0;/,
-  )
-  assert.match(
-    NATIVE_SETTINGS_SOURCE,
-    /settingsPopupSelectionChanged:/,
-  )
+  // Tab previews keep their actions; ordinary controls use the shared renderer.
+  assert.match(NATIVE_SETTINGS_SOURCE, /renderRowsPane:@\{@"rows":rows\}/)
+  assert.match(NATIVE_SETTINGS_SOURCE, /RadiusSettingsPreviewChoice\* tile = \[RadiusSettingsPreviewChoice buttonWithTitle:/)
+  assert.match(NATIVE_SETTINGS_SOURCE, /settingsPopupSelectionChanged:/)
+
 })
 
-test('info settings expose app version and update channel dropdown', () => {
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /const NATIVE_TOOLBAR_SECTION_ORDER[\s\S]*'advanced',\s+'about',/,
-  )
-  assert.match(
-    SETTINGS_REGISTRY_SOURCE,
-    /\{ id: 'about', label: 'Info', paneId: 'about', icon: 'info\.circle' \}/,
-  )
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /case 'about':/,
-  )
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /infoRow\('app-version', 'Version'/,
-  )
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /infoRow\('update-channel', 'Channel'/,
-  )
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /const effectiveUpdateChannel = updateState\.requestedChannel/,
-  )
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /menuOptions: buildUpdateChannelMenuOptions\(effectiveUpdateChannel\)/,
-  )
-  assert.doesNotMatch(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /buildUpdateChannelMenuOptions\(preferences\.updateChannel\)/,
-  )
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /getBrowserShellUpdateChannelOptions/,
-  )
-  assert.match(
-    UPDATE_CONTROLLER_SOURCE,
-    /releaseKitUpdates\.getChannelOptions\(\)/,
-  )
-  assert.doesNotMatch(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /id: 'beta', label: 'Beta'/,
-  )
-  assert.doesNotMatch(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /id: 'internal', label: 'Internal'/,
-  )
+test('About contains read-only build and runtime diagnostics', () => {
+  const about = SETTINGS_SNAPSHOT_SOURCE.split("      case 'about':")[1].split('        break')[0]
+  assert.match(about, /kind: 'rows'/)
+  for (const id of ['app-version', 'build-channel', 'build-mode', 'platform', 'electron-version', 'engine', 'node-version', 'v8-version']) {
+    assert.ok(about.includes(`infoRow('${id}'`), id)
+  }
+  assert.doesNotMatch(about, /buttonLabel|menuOptions|actionPayload|heroTitle|updates-header/)
+  assert.match(about, /updateState.buildMetadata.releaseChannel/)
 })
 
 test('info settings suppress update failure alerts', () => {
@@ -456,19 +332,11 @@ test('renderer settings route update channel changes through the updater control
   )
 })
 
-test('info settings show real update actions and feedback without synthetic success timers', () => {
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /buttonLabel: updatePresentation.buttonLabel/,
-  )
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /statusAccessory: updatePresentation.statusAccessory/,
-  )
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /reserveStatusAccessory: true/,
-  )
+test('General settings show real update feedback without synthetic success timers', () => {
+  const presentation = readFileSync(join(process.cwd(), 'src/shared/updates/native-update-presentation.ts'), 'utf8')
+  assert.match(presentation, /statusAccessory: view.statusAccessory/)
+  assert.match(presentation, /reserveStatusAccessory: true/)
+  assert.match(presentation, /actionPayload: \{ type: view.action \}/)
   assert.doesNotMatch(
     SETTINGS_ROUTER_SOURCE,
     /SETTINGS_UPDATE_MIN_LOADING_MS/,
@@ -564,7 +432,7 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /detailScrollView\.hasVerticalScroller = NO;/,
+    /detailScrollView\.hasVerticalScroller = YES;\s+detailScrollView\.scrollerStyle = NSScrollerStyleOverlay;/,
   )
   assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -672,7 +540,7 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /listWidth = MIN\(240\.0, MAX\(216\.0, floor\(paneWidth \* 0\.38\)\)\)[\s\S]*detailGap = 24\.0/,
+    /if \(self\.showingChatDetail\)[\s\S]*refreshChatDetailForAgent:selectedAgent[\s\S]*RadiusSettingsDisclosureButton/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -854,7 +722,7 @@ test('native chat provider list scrolls without a visible scrollbar', () => {
   )
   assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
-    /NSScrollerStyleOverlay/,
+    /scrollView\.scrollerStyle = NSScrollerStyleOverlay/,
   )
 })
 
@@ -1519,7 +1387,7 @@ test('native settings list footers draw a continuous separator above controls', 
   )
   assert.equal(
     NATIVE_SETTINGS_SOURCE.match(/SettingsListFooterSeparator\(innerWidth, listContainer\)/g)?.length,
-    2,
+    1,
   )
 })
 

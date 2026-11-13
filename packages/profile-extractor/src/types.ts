@@ -151,6 +151,8 @@ export type ExtractedTab = {
   url: string
   title?: string
   sourceId?: string
+  sourceSessionId?: number
+  sourceSection?: 'favorites' | 'pinned' | 'tabs'
   groupId?: string
   pinned?: boolean
   windowId?: string
@@ -163,6 +165,11 @@ export type ExtractedTabGroup = {
   collapsed: boolean
   createdAt: number
   pinned?: boolean
+  sourceId?: string
+  parentId?: string
+  color?: string
+  icon?: string
+  orderIndex?: number
   tabIndexes: number[]
 }
 
@@ -175,6 +182,9 @@ export type ExtractedTabSplit = {
 }
 
 export type ExtractedTabsSnapshot = {
+  /** Complete source graph; stale session-only nodes must not be appended. */
+  sourceIsAuthoritative?: boolean
+  warnings?: string[]
   version: 1
   tabs: ExtractedTab[]
   groups: ExtractedTabGroup[]

@@ -93,6 +93,20 @@ test('a new user window cannot claim an old window session while preparing Space
   assert.notEqual(choice.reference.sessionId, 'legacy')
 })
 
+test('a newly imported Space claims its seed in the running browser exactly once', () => {
+  const f = fixture(), root = f.ref('default'), other = f.ref('default')
+  f.router.remember(root, { durable: true })
+  f.router.remember(other, { durable: true })
+  const imported = saved(`space:${encodeURIComponent(f.research.id)}:import`, 19)
+  f.profiles.set('work', { version: 3, lastActiveWindowId: imported.id, windows: [imported] })
+  const selected = f.router.select(root, f.research)
+  assert.equal(selected.saved, imported, 'First live Space preparation restores the imported tabs')
+  assert.equal(f.router.select(other, f.research).saved, null, 'Another browser window must not steal or clone the imported session')
+  const restarted = new SpaceSessionRouter(f.host)
+  assert.equal(restarted.select(root, f.research).saved?.id, imported.id)
+  assert.equal(restarted.select(other, f.research).saved, null)
+})
+
 test('a surface with an unsaved prepared Space still restarts as an independent surface', () => {
   const f = fixture(), roots = [f.ref('work'), f.ref('work')]
   f.profiles.set('work', { version: 3, lastActiveWindowId: roots[1].sessionId, windows: roots.map(root => saved(root.sessionId, 3)) })
@@ -122,4 +136,31 @@ test('closed sessions relinquish associations; corrupt/duplicate associations ar
   assert.throws(() => new SpaceSessionRouter({ ...f.host, load: () => ({ version: 1, surfaces: [f.state()!.surfaces[0], f.state()!.surfaces[0]] }) }), /Invalid/)
   f.router.forget(root)
   assert.deepEqual(f.state()!.surfaces, [])
+})
+
+test('changing a Space Profile preserves each surface association across restart', () => {
+  const f = fixture()
+  const root = f.ref('default')
+  f.router.remember(root)
+  const previous = f.router.select(root, f.research).reference
+  const snapshot = saved(previous.sessionId, 3)
+  f.profiles.set('default', { version: 3, windows: [snapshot], lastActiveWindowId: snapshot.id })
+  f.registry.setProfile(f.research.id, 'default')
+  f.router.reassignProfile(f.research.id, 'default', new Map([[previous.sessionId, snapshot.id]]))
+  const selected = f.router.select(root, f.registry.get(f.research.id)!)
+  assert.equal(selected.reference.profileId, 'default')
+  assert.equal(selected.saved?.tabs.length, 3)
+  const restarted = new SpaceSessionRouter(f.host)
+  assert.equal(restarted.select(root, f.registry.get(f.research.id)!).saved?.id, snapshot.id)
+})
+
+test('a failed catalog switch can roll back routing before any async work', () => {
+  const f = fixture(), root = f.ref('default')
+  f.router.remember(root)
+  const previous = f.router.select(root, f.research).reference
+  const before = structuredClone(f.state())
+  const rollback = f.router.reassignProfile(f.research.id, 'default', new Map())
+  rollback()
+  assert.deepEqual(f.state(), before)
+  assert.equal(f.router.select(root, f.research).reference.profileId, previous.profileId)
 })

@@ -91,52 +91,48 @@ static BOOL ShortcutEventHasModifier(NSEvent* event) {
 @property(nonatomic) BOOL recordingShortcut;
 @property(nonatomic) BOOL canResetShortcut;
 @property(nonatomic) BOOL hoveringShortcut;
-@property(nonatomic, strong) NSTrackingArea* hoverTrackingArea;
+@property(nonatomic) BOOL compactKeycaps;
+@property(nonatomic) BOOL filledKeycap;
+@property(nonatomic, weak) id optionsTarget;
+@property(nonatomic) SEL optionsAction;
+@property(nonatomic, strong) RadiusSettingsHoverTracker* hoverTracker;
 @end
 
 @implementation ShortcutRecorderControl
 
+- (id)accessibilityValue { return self.recordingShortcut ? @"Press a shortcut" : self.title; }
 - (BOOL)acceptsFirstResponder {
-  return YES;
+  return self.enabled;
 }
 - (BOOL)canBecomeKeyView {
-  return YES;
+  return self.enabled;
 }
 
 - (void)updateTrackingAreas {
   [super updateTrackingAreas];
-  if (self.hoverTrackingArea) {
-    [self removeTrackingArea:self.hoverTrackingArea];
+  if (!self.hoverTracker) {
+    self.hoverTracker = [[RadiusSettingsHoverTracker alloc] init]; self.hoverTracker.view = self;
+    __weak ShortcutRecorderControl* weakSelf = self;
+    self.hoverTracker.onChange = ^(BOOL hovered) {
+      ShortcutRecorderControl* owner = weakSelf;
+      if (owner.hoveringShortcut != hovered) { owner.hoveringShortcut = hovered; owner.needsDisplay = YES; }
+    };
   }
-  self.hoverTrackingArea = [[NSTrackingArea alloc]
-    initWithRect:NSZeroRect
-         options:(NSTrackingInVisibleRect |
-                   NSTrackingActiveInKeyWindow |
-                   NSTrackingMouseEnteredAndExited)
-           owner:self
-        userInfo:nil];
-  [self addTrackingArea:self.hoverTrackingArea];
+  [self.hoverTracker update];
 }
-
-- (void)mouseEntered:(NSEvent*)event {
-  (void)event;
-  self.hoveringShortcut = YES;
-  self.needsDisplay = YES;
-}
-
-- (void)mouseExited:(NSEvent*)event {
-  (void)event;
-  self.hoveringShortcut = NO;
-  self.needsDisplay = YES;
-}
+- (void)viewDidMoveToWindow { [super viewDidMoveToWindow]; [self updateTrackingAreas]; }
+- (void)viewDidMoveToSuperview { [super viewDidMoveToSuperview]; [self updateTrackingAreas]; }
+- (void)mouseEntered:(NSEvent*)event { [self.hoverTracker refresh]; }
+- (void)mouseExited:(NSEvent*)event { [self.hoverTracker refresh]; }
 
 - (NSRect)resetButtonRect {
-  if (!self.enabled || !self.canResetShortcut || !self.hoveringShortcut || self.recordingShortcut) return NSZeroRect;
+  if (self.filledKeycap || !self.enabled || !self.canResetShortcut || !self.hoveringShortcut || self.recordingShortcut) return NSZeroRect;
   const CGFloat size = 13.0;
   return NSMakeRect(self.bounds.size.width - size - 9.0, floor((self.bounds.size.height - size) / 2.0), size, size);
 }
 
 - (BOOL)becomeFirstResponder {
+  if (!self.enabled) return NO;
   self.recordingShortcut = YES;
   self.needsDisplay = YES;
   return YES;
@@ -173,10 +169,20 @@ static BOOL ShortcutEventHasModifier(NSEvent* event) {
 }
 
 - (BOOL)accessibilityPerformPress {
+  if (!self.enabled) return NO;
   [self beginRecording];
   return YES;
 }
 
+- (BOOL)showShortcutOptions {
+  if (!self.enabled || !self.optionsAction) return NO;
+  return [NSApp sendAction:self.optionsAction to:self.optionsTarget from:self];
+}
+- (void)rightMouseDown:(NSEvent*)event { [self showShortcutOptions]; }
+- (NSArray<NSAccessibilityCustomAction*>*)accessibilityCustomActions {
+  if (!self.enabled || !self.optionsAction) return @[];
+  return @[[[NSAccessibilityCustomAction alloc] initWithName:@"Shortcut options" target:self selector:@selector(showShortcutOptions)]];
+}
 - (void)flagsChanged:(NSEvent*)event {
   (void)event;
 }
@@ -189,6 +195,41 @@ static BOOL ShortcutEventHasModifier(NSEvent* event) {
 
 - (void)drawRect:(NSRect)dirtyRect {
   (void)dirtyRect;
+  if (self.filledKeycap) {
+    BOOL unassigned = !self.title.length || [self.title isEqual:@"Unassigned"];
+    NSBezierPath* capsule = [NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:5 yRadius:5];
+    [[NSColor.labelColor colorWithAlphaComponent:self.recordingShortcut ? 0.15 : self.hoveringShortcut ? 0.13 : unassigned ? 0.055 : 0.10] setFill];
+    [capsule fill];
+    if (self.recordingShortcut) {
+      [NSColor.keyboardFocusIndicatorColor setStroke]; capsule.lineWidth = 2; [capsule stroke];
+    }
+    NSString* text = self.recordingShortcut ? @"Press a shortcut" : unassigned ? @"Record Shortcut" : self.title;
+    NSMutableParagraphStyle* style = [[NSMutableParagraphStyle alloc] init]; style.alignment = NSTextAlignmentCenter;
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSDictionary* attributes = @{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:self.enabled ? (unassigned ? NSColor.secondaryLabelColor : NSColor.labelColor) : NSColor.tertiaryLabelColor,NSParagraphStyleAttributeName:style};
+    CGFloat height = [text sizeWithAttributes:attributes].height;
+    [text drawInRect:NSMakeRect(8,floor((self.bounds.size.height-height)/2),self.bounds.size.width-16,height) withAttributes:attributes];
+    return;
+  }
+  if (self.compactKeycaps && !self.recordingShortcut) {
+    NSString* display = self.title ?: @"";
+    if (display.length == 0 || [display isEqual:@"Unassigned"]) {
+      [@"Add Hotkey" drawAtPoint:NSMakePoint(0,7) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:NSColor.secondaryLabelColor}];
+    } else {
+      __block CGFloat x = 0;
+      [display enumerateSubstringsInRange:NSMakeRange(0,display.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString* key, NSRange range, NSRange enclosing, BOOL* stop) {
+        if ([key isEqual:@" "]) return;
+        NSDictionary* attributes = @{NSFontAttributeName:[NSFont systemFontOfSize:10 weight:NSFontWeightMedium],NSForegroundColorAttributeName:self.enabled ? NSColor.labelColor : NSColor.tertiaryLabelColor};
+        NSSize size = [key sizeWithAttributes:attributes]; CGFloat width = MAX(14,ceil(size.width)+4);
+        [[NSColor.labelColor colorWithAlphaComponent:0.09] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x,6,width,15) xRadius:4 yRadius:4] fill];
+        [key drawAtPoint:NSMakePoint(x+(width-size.width)/2,6+(15-size.height)/2) withAttributes:attributes]; x += width+3;
+      }];
+    }
+    NSRect reset = [self resetButtonRect];
+    if (!NSIsEmptyRect(reset)) [[NSImage imageWithSystemSymbolName:@"xmark.circle.fill" accessibilityDescription:nil] drawInRect:reset];
+    return;
+  }
   NSRect bounds = NSInsetRect(self.bounds, 0.5, 0.5);
   CGFloat radius = 5.0;
   NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:bounds xRadius:radius yRadius:radius];
@@ -255,7 +296,7 @@ static BOOL ShortcutEventHasModifier(NSEvent* event) {
 }
 
 - (void)keyDown:(NSEvent*)event {
-  if (self.commandId.length == 0) return;
+  if (!self.enabled || !self.recordingShortcut || self.commandId.length == 0) return;
   if (event.keyCode == 53) {
     [self finishRecording];
     return;

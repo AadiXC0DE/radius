@@ -1,3 +1,5 @@
+export const SPACE_THEME_UPDATED_EVENT = 'browser-shell:space-theme-updated'
+
 export const PROFILE_LIST_CHANNEL = 'browser-shell:profiles:list'
 export const PROFILE_CURRENT_CHANNEL = 'browser-shell:profiles:current'
 export const PROFILE_CURRENT_SYNC_CHANNEL = 'browser-shell:profiles:current-sync'

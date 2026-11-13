@@ -66,6 +66,15 @@ export function presentProfileSpace(source: BrowserWindow, target: BrowserWindow
   presentation.present(source as SpacePresentationWindow, target as SpacePresentationWindow)
 }
 
+export async function closeProfileSpaceMember(window: BrowserWindow): Promise<boolean> {
+  if (!presentation) return requestProfileWindowClose(window)
+  const host = presentation.host(window as SpacePresentationWindow)
+  const bounds = host.getBounds()
+  return presentation.closeMember(window as SpacePresentationWindow, replacement => {
+    if (host === window && replacement !== window) replacement.setBounds(bounds)
+  })
+}
+
 export function forgetProfileSpacePresentation(windowId: number) {
   return presentation?.closed(windowId) ?? null
 }

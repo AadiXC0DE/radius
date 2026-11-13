@@ -1,10 +1,18 @@
 import { promises as fs } from 'node:fs'
-import { dialog } from 'electron'
+import { dialog, session } from 'electron'
 import type { NativeSettingsAction, NativeSettingsInfoRowSnapshot } from '@shared/settings/types'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { browserSync, type SyncRecovery } from './sync-service'
 import { readSyncMap } from './sync-model'
 import { portableSyncUrl } from './sync-bookmarks'
+
+let syncSettingsActionInFlight = false
+
+export function syncSettingsState() {
+  const status = browserSync.status()
+  return { signedIn: status.signedIn, configured: Boolean(status.state), enabled: status.enabled,
+    busy: status.busy || syncSettingsActionInFlight, revoked: status.state?.revoked === true, error: status.error }
+}
 
 type Action = Extract<NativeSettingsAction, { type: 'browser-sync' }>
 const action = (operation: Action['operation'], options: Omit<Partial<Action>, 'type' | 'operation'> = {}): Action => ({ type: 'browser-sync', operation, ...options })
@@ -18,16 +26,18 @@ export function syncSettingsRows(): NativeSettingsInfoRowSnapshot[] {
   if (!status.signedIn) { rows.push({ id: 'sync-sign-in', label: 'Sign in to sync your devices', buttonLabel: 'Sign In', actionPayload: { type: 'connect-workos-auth' } }); return rows }
   const state = status.state
   if (!state) {
-    rows.push({ id: 'sync-create', label: 'First device', buttonLabel: 'Set Up Sync…', actionPayload: action('create') },
-      { id: 'sync-join', label: 'Already using sync?', buttonLabel: 'Connect with Recovery File…', actionPayload: action('join') })
+    rows.push({ id: 'sync-create', label: 'First device', buttonLabel: 'Turn On Sync', actionPayload: action('create') },
+      { id: 'sync-join', label: 'Already using sync?', buttonLabel: 'Already syncing on another device?', actionPayload: action('join') })
     return rows
   }
-  rows.push({ id: 'sync-enabled', label: status.enabled ? 'Pause on this device' : 'Resume on this device', buttonLabel: status.enabled ? 'Pause Sync' : 'Resume Sync', actionPayload: action(status.enabled ? 'pause' : 'resume') },
+  rows.push({ id: 'sync-enabled', label: status.enabled ? 'Pause on this device' : 'Resume on this device', buttonLabel: status.enabled ? 'Turn Off on This Device' : 'Turn On Sync', actionPayload: action(state.revoked ? 'join' : status.enabled ? 'pause' : 'resume') },
     { id: 'sync-reconnect', label: 'Reconnect or recover', buttonLabel: 'Choose Recovery File…', actionPayload: action('join') },
     { id: 'sync-export', label: 'Recovery file', description: 'Keep this file private; it unlocks your sync.', showsDescription: true, buttonLabel: 'Save Recovery File…', actionPayload: action('export') },
     { id: 'sync-now', label: 'Last successful sync', value: state.engine.lastSuccess ? new Date(state.engine.lastSuccess).toLocaleString() : 'Not yet synced', buttonLabel: 'Sync Now', buttonEnabled: status.enabled && !status.busy, actionPayload: action('now') })
   for (const [category, label] of [['preferences', 'Profile preferences'], ['bookmarks', 'Bookmarks and folders'], ['tabs', 'Tabs from other devices']] as const) rows.push({
     id: `sync-category-${category}`, label, kind: 'checkbox', checkboxValue: state.categories[category],
+    enabled: category !== 'bookmarks' || state.categories.bookmarks || typeof (session.defaultSession as unknown as { syncBookmarks?: unknown })?.syncBookmarks === 'function',
+    description: category === 'bookmarks' && typeof (session.defaultSession as unknown as { syncBookmarks?: unknown })?.syncBookmarks !== 'function' ? 'Bookmark sync requires a newer Radius browser engine.' : undefined,
     actionPayload: action('category', { category, enabled: !state.categories[category] }),
   })
   rows.push({ id: 'sync-profiles', label: 'Profiles on This Device', kind: 'section-header' })
@@ -45,7 +55,7 @@ export function syncSettingsRows(): NativeSettingsInfoRowSnapshot[] {
         ...profiles.filter(profile => !state.profiles[profile.id]).map(profile => ({ id: profile.id, label: `Merge with ${profile.name}`, actionPayload: action('link', { profileId: profile.id, remoteId }) }))] })
   }
   rows.push({ id: 'sync-devices', label: 'Devices', kind: 'section-header' })
-  for (const device of state.engine.devices.filter(device => !device.revokedAt)) {
+  for (const device of state.engine.devices.filter(device => !device.revokedAt).sort((a, b) => Number(b.id === state.engine.deviceId) - Number(a.id === state.engine.deviceId))) {
     const doc = state.engine.documents[`device:${device.id}`]
     const name = doc ? readSyncMap(doc.map).name : undefined
     rows.push({ id: `sync-device-${device.id}`, label: typeof name === 'string' ? name.slice(0, 100) : 'Radius device',
@@ -85,6 +95,12 @@ async function saveRecoveryFile(recovery: SyncRecovery): Promise<boolean> {
   return true
 }
 export async function handleSyncSettingsAction(request: Action): Promise<void> {
+  if (syncSettingsActionInFlight) return
+  syncSettingsActionInFlight = true
+  try { await performSyncSettingsAction(request) } finally { syncSettingsActionInFlight = false }
+}
+
+async function performSyncSettingsAction(request: Action): Promise<void> {
   switch (request.operation) {
     case 'details':
       await dialog.showMessageBox({ type: 'info', message: 'Browser Sync', detail: browserSync.status().error ?? 'Sync is ready.' })

@@ -118,21 +118,21 @@ final class RadiusNativeURLBarChromeTests: XCTestCase {
     XCTAssertEqual(RadiusNativeURLBarActionKind.split.glyph, .addressSplit)
     XCTAssertEqual(RadiusNativeURLBarActionKind.site.glyph, .addressSettings)
     XCTAssertEqual(RadiusNativeURLBarActionKind.install.strokeWidth(bookmarked: false), 2)
-    XCTAssertEqual(RadiusNativeURLBarActionKind.split.strokeWidth(bookmarked: false), 1)
+    XCTAssertEqual(RadiusNativeURLBarActionKind.split.strokeWidth(bookmarked: false), 1.8)
     XCTAssertEqual(RadiusNativeURLBarActionKind.site.strokeWidth(bookmarked: false), 0)
     XCTAssertEqual(RadiusNativeTabChromeGlyph.addressSettings.viewBox, 256)
     XCTAssertTrue(RadiusNativeTabChromeGlyph.addressSettings.filled)
     XCTAssertEqual(RadiusNativeTabChromeGlyph.privateHatGlasses.viewBox, 24)
   }
 
-  func testColumnsAspectRatioKeepsSixteenPointSquareCentered() {
+  func testSplitSharesNavigationGlyphSizeAndOtherActionsStayCentered() {
     let split = RadiusNativeURLBarActionKind.split
-    XCTAssertEqual(split.glyphViewport, CGSize(width: 20, height: 16))
+    XCTAssertEqual(split.glyphViewport, CGSize(width: 20, height: 20))
     for kind in RadiusNativeURLBarActionKind.allCases {
       XCTAssertEqual(kind.glyphFrame(in: CGRect(x: 0, y: 0, width: 24, height: 24)),
-        CGRect(x: 4, y: 4, width: 16, height: 16))
+        kind == .split ? CGRect(x: 2, y: 2, width: 20, height: 20) : CGRect(x: 4, y: 4, width: 16, height: 16))
       XCTAssertEqual(kind.glyphFrame(in: CGRect(x: 2.5, y: 8.5, width: 24, height: 24)),
-        CGRect(x: 6.5, y: 12.5, width: 16, height: 16))
+        kind == .split ? CGRect(x: 4.5, y: 10.5, width: 20, height: 20) : CGRect(x: 6.5, y: 12.5, width: 16, height: 16))
     }
   }
 

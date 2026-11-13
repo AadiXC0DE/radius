@@ -1,0 +1,1343 @@
+{
+  "appearance": "light",
+  "resolvedAppearance": "light",
+  "selectedPaneId": "appearance",
+  "toolbarItems": [
+    {
+      "id": "general",
+      "label": "General",
+      "paneId": "general",
+      "icon": "gearshape"
+    },
+    {
+      "id": "appearance",
+      "label": "Appearance",
+      "paneId": "appearance",
+      "icon": "circle.lefthalf.filled"
+    },
+    {
+      "id": "sync",
+      "label": "Sync",
+      "paneId": "sync",
+      "icon": "arrow.triangle.2.circlepath"
+    },
+    {
+      "id": "shortcuts",
+      "label": "Shortcuts",
+      "paneId": "shortcuts",
+      "icon": "keyboard"
+    },
+    {
+      "id": "chat",
+      "label": "AI",
+      "paneId": "chat",
+      "icon": "character.cursor.ibeam"
+    },
+    {
+      "id": "spaces",
+      "label": "Spaces",
+      "paneId": "spaces",
+      "icon": "square.stack.3d.up"
+    },
+    {
+      "id": "profiles",
+      "label": "Profiles",
+      "paneId": "profiles",
+      "icon": "person.2"
+    },
+    {
+      "id": "privacy",
+      "label": "Privacy",
+      "paneId": "privacy",
+      "icon": "hand.raised"
+    },
+    {
+      "id": "extensions",
+      "label": "Extensions",
+      "paneId": "extensions",
+      "icon": "puzzlepiece.extension"
+    },
+    {
+      "id": "advanced",
+      "label": "Developers",
+      "paneId": "advanced",
+      "icon": "slider.horizontal.3"
+    },
+    {
+      "id": "about",
+      "label": "About",
+      "paneId": "about",
+      "icon": "info.circle"
+    }
+  ],
+  "panes": {
+    "account": {
+      "id": "account",
+      "label": "Account",
+      "title": "Account",
+      "toolbarLabel": "Account",
+      "toolbarIcon": "person.crop.rectangle",
+      "kind": "account",
+      "rows": [],
+      "fields": [
+        {
+          "id": "name",
+          "label": "Name",
+          "value": "Radius Dev",
+          "buttonLabel": ""
+        },
+        {
+          "id": "email",
+          "label": "Email",
+          "value": "dev@radius.local",
+          "buttonLabel": ""
+        }
+      ]
+    },
+    "tabs": {
+      "id": "tabs",
+      "label": "Appearance",
+      "title": "Appearance",
+      "toolbarLabel": "Appearance",
+      "toolbarIcon": "circle.lefthalf.filled",
+      "kind": "tabs",
+      "rows": [
+        {
+          "id": "theme-preference",
+          "kind": "info",
+          "label": "Theme",
+          "value": "Light",
+          "segmentOptions": [
+            {
+              "id": "system",
+              "label": "System",
+              "selected": false,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "themePreference",
+                "value": "system"
+              }
+            },
+            {
+              "id": "light",
+              "label": "Light",
+              "selected": true,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "themePreference",
+                "value": "light"
+              }
+            },
+            {
+              "id": "dark",
+              "label": "Dark",
+              "selected": false,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "themePreference",
+                "value": "dark"
+              }
+            }
+          ],
+          "segmentControlWidth": 224
+        }
+      ],
+      "tabs": {
+        "layoutOptions": [
+          {
+            "id": "top-of-window",
+            "label": "Top of Window",
+            "imagePath": "@assets/settings/tabs/top_window_tabs.png",
+            "disabled": true,
+            "badgeLabel": "Coming soon"
+          },
+          {
+            "id": "sidebar",
+            "label": "Sidebar",
+            "imagePath": "@assets/settings/tabs/sidebar_tabs.png",
+            "selected": true,
+            "actionPayload": {
+              "type": "update-preference",
+              "key": "tabLayout",
+              "value": "sidebar"
+            }
+          }
+        ]
+      }
+    },
+    "privacy": {
+      "id": "privacy",
+      "label": "Privacy",
+      "title": "Privacy",
+      "toolbarLabel": "Privacy",
+      "toolbarIcon": "hand.raised",
+      "kind": "rows",
+      "rows": [
+        {
+          "id": "privacy-blocking-header",
+          "kind": "section-header",
+          "label": "Blocking"
+        },
+        {
+          "id": "enable-content-blocking",
+          "kind": "checkbox",
+          "label": "Content blocking",
+          "description": "",
+          "checkboxValue": true,
+          "actionPayload": {
+            "type": "update-content-blocking-preference",
+            "key": "enabled",
+            "value": false
+          }
+        },
+        {
+          "id": "block-ads",
+          "kind": "checkbox",
+          "label": "Block ads",
+          "description": "",
+          "checkboxValue": true,
+          "actionPayload": {
+            "type": "update-content-blocking-preference",
+            "key": "blockAds",
+            "value": false
+          }
+        },
+        {
+          "id": "block-trackers",
+          "kind": "checkbox",
+          "label": "Block trackers",
+          "description": "",
+          "checkboxValue": true,
+          "actionPayload": {
+            "type": "update-content-blocking-preference",
+            "key": "blockTrackers",
+            "value": false
+          }
+        },
+        {
+          "id": "block-cookie-banners",
+          "kind": "checkbox",
+          "label": "Block cookie banners",
+          "description": "",
+          "checkboxValue": false,
+          "actionPayload": {
+            "type": "update-content-blocking-preference",
+            "key": "blockCookieBanners",
+            "value": true
+          }
+        },
+        {
+          "id": "advanced-privacy-settings",
+          "label": "Advanced Settings",
+          "buttonLabel": "Advanced Settings",
+          "actionPayload": {
+            "type": "open-profile-url",
+            "url": "radius://settings/privacy"
+          }
+        },
+        {
+          "id": "privacy-data-header",
+          "kind": "section-header",
+          "label": "Data"
+        },
+        {
+          "id": "share-content-data",
+          "kind": "checkbox",
+          "label": "Share content data to help improve Radius",
+          "description": "This data will not be tied to your profile",
+          "checkboxValue": false,
+          "actionPayload": {
+            "type": "update-preference",
+            "key": "shareContentData",
+            "value": true
+          }
+        },
+        {
+          "id": "share-chat-telemetry",
+          "label": "Use my chats to improve Radius",
+          "kind": "checkbox",
+          "checkboxValue": false,
+          "description": "Share agent chat telemetry to help us improve Radius.",
+          "actionPayload": {
+            "type": "update-preference",
+            "key": "shareChatTelemetry",
+            "value": true
+          }
+        }
+      ]
+    },
+    "profiles": {
+      "id": "profiles",
+      "label": "Profiles",
+      "title": "Profiles",
+      "toolbarLabel": "Profiles",
+      "toolbarIcon": "person.2",
+      "kind": "profiles",
+      "rows": [
+        {
+          "id": "profile-history",
+          "label": "History",
+          "value": "clock",
+          "actionPayload": {
+            "type": "open-profile-url",
+            "profileId": "personal",
+            "url": "radius://history"
+          }
+        },
+        {
+          "id": "profile-passwords",
+          "label": "Passwords",
+          "value": "key",
+          "actionPayload": {
+            "type": "open-profile-url",
+            "profileId": "personal",
+            "url": "radius://password-manager"
+          }
+        },
+        {
+          "id": "profile-settings",
+          "label": "Browser Settings",
+          "value": "gearshape",
+          "actionPayload": {
+            "type": "open-profile-url",
+            "profileId": "personal",
+            "url": "radius://settings"
+          }
+        }
+      ],
+      "profiles": {
+        "items": [
+          {
+            "id": "personal",
+            "name": "Personal",
+            "isDefault": true,
+            "isSelected": true,
+            "colorHex": "#3296BF",
+            "colorId": "blue"
+          },
+          {
+            "id": "work",
+            "name": "Work",
+            "colorHex": "#9669B9",
+            "colorId": "purple"
+          }
+        ],
+        "colorOptions": [
+          {
+            "id": "blue",
+            "label": "Blue",
+            "hex": "#3296BF"
+          },
+          {
+            "id": "purple",
+            "label": "Purple",
+            "hex": "#9669B9"
+          },
+          {
+            "id": "green",
+            "label": "Green",
+            "hex": "#629A53"
+          }
+        ]
+      }
+    },
+    "chat": {
+      "id": "chat",
+      "label": "AI",
+      "title": "AI",
+      "toolbarLabel": "AI",
+      "toolbarIcon": "character.cursor.ibeam",
+      "kind": "chat",
+      "rows": [
+        {
+          "id": "ai-preferences-header",
+          "label": "Conversations",
+          "kind": "section-header"
+        },
+        {
+          "id": "default-chat-model",
+          "kind": "info",
+          "label": "Default model",
+          "value": "GPT-6",
+          "menuOptions": [
+            {
+              "id": "gpt-6",
+              "label": "GPT-6",
+              "selected": true,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "defaultChatModel",
+                "value": "gpt-6"
+              }
+            },
+            {
+              "id": "gpt-6.1",
+              "label": "GPT-6.1",
+              "selected": false,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "defaultChatModel",
+                "value": "gpt-6.1"
+              }
+            }
+          ]
+        },
+        {
+          "id": "default-chat-effort",
+          "label": "Default effort",
+          "menuOptions": [
+            {
+              "id": "low",
+              "label": "Low",
+              "selected": false,
+              "actionPayload": {
+                "type": "preview-preference",
+                "key": "default-effort",
+                "value": "low"
+              }
+            },
+            {
+              "id": "medium",
+              "label": "Medium",
+              "selected": true,
+              "actionPayload": {
+                "type": "preview-preference",
+                "key": "default-effort",
+                "value": "medium"
+              }
+            },
+            {
+              "id": "high",
+              "label": "High",
+              "selected": false,
+              "actionPayload": {
+                "type": "preview-preference",
+                "key": "default-effort",
+                "value": "high"
+              }
+            }
+          ]
+        },
+        {
+          "id": "enter-during-turn",
+          "label": "Follow-up behavior",
+          "description": "Choose how new messages are handled while an agent is working.",
+          "segmentOptions": [
+            {
+              "id": "queue",
+              "label": "Queue",
+              "selected": true,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "enterDuringTurn",
+                "value": "queue"
+              }
+            },
+            {
+              "id": "steer",
+              "label": "Steer",
+              "selected": false,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "enterDuringTurn",
+                "value": "steer"
+              }
+            }
+          ]
+        },
+        {
+          "id": "hide-reasoning-events",
+          "kind": "checkbox",
+          "label": "Hide reasoning events",
+          "description": "Hide intermediate reasoning events from agent chats.",
+          "checkboxValue": false,
+          "actionPayload": {
+            "type": "update-preference",
+            "key": "hideReasoningEvents",
+            "value": true
+          }
+        },
+        {
+          "id": "completion-sound",
+          "kind": "checkbox",
+          "label": "Agent Completion Sound",
+          "description": "",
+          "checkboxValue": true,
+          "actionPayload": {
+            "type": "update-preference",
+            "key": "agentCompletionSound",
+            "value": false
+          }
+        },
+        {
+          "id": "add-co-author-trailer",
+          "label": "Radius Browser commit attribution",
+          "kind": "checkbox",
+          "checkboxValue": true,
+          "description": "Add Radius Browser as a co-author when the agent creates Git commits.",
+          "actionPayload": {
+            "type": "update-preference",
+            "key": "addCoAuthorTrailer",
+            "value": false
+          }
+        }
+      ],
+      "chat": {
+        "placeholder": "Choose an agent",
+        "popupEnabled": true,
+        "defaultAgentOptions": [
+          {
+            "id": "codex",
+            "label": "Codex",
+            "logo": "codex",
+            "selected": true,
+            "actionPayload": {
+              "type": "set-default-chat-agent",
+              "agentId": "codex"
+            }
+          },
+          {
+            "id": "claude-code",
+            "label": "Claude Code",
+            "logo": "claude-code",
+            "selected": false,
+            "actionPayload": {
+              "type": "set-default-chat-agent",
+              "agentId": "claude-code"
+            }
+          },
+          {
+            "id": "cursor",
+            "label": "Cursor",
+            "logo": "cursor",
+            "selected": false,
+            "actionPayload": {
+              "type": "set-default-chat-agent",
+              "agentId": "cursor"
+            }
+          }
+        ],
+        "agentRows": [
+          {
+            "id": "codex",
+            "label": "Codex",
+            "logo": "codex",
+            "description": "OpenAI coding agent",
+            "overview": "A coding agent for your projects.",
+            "setupStatus": "configured",
+            "connected": true,
+            "runtimeLabel": "Codex",
+            "runtimeVersion": "0.164.0",
+            "models": [
+              "GPT-6"
+            ],
+            "buttonLabel": "Manage",
+            "actionPayload": {
+              "type": "open-agent-settings",
+              "agentId": "codex"
+            },
+            "setupLanes": [
+              {
+                "id": "codex-cli",
+                "label": "CLI",
+                "description": "Connect your subscription to use this agent.",
+                "setupStatus": "configured",
+                "buttonLabel": "Manage",
+                "buttonStyle": "secondary",
+                "disconnectActionPayload": {
+                  "type": "preview-agent-disconnect",
+                  "agentId": "codex",
+                  "setupLaneId": "codex-cli"
+                },
+                "actionPayload": {
+                  "type": "preview-agent-action",
+                  "agentId": "codex",
+                  "setupLaneId": "codex-cli"
+                },
+                "credentialType": "ambient",
+                "active": true
+              },
+              {
+                "id": "codex-api-key",
+                "label": "API Key",
+                "description": "Use a test value to preview API-key setup. No credentials are saved.",
+                "credentialType": "api-key",
+                "setupStatus": "missing",
+                "active": false,
+                "apiKeyEditable": true,
+                "apiKeyPlaceholder": "Test API key (preview only)",
+                "apiKeySaveButtonLabel": "Save",
+                "apiKeySaveActionPayload": {
+                  "type": "preview-agent-action",
+                  "agentId": "codex",
+                  "setupLaneId": "codex-api-key"
+                }
+              }
+            ],
+            "advancedSetup": {
+              "label": "Advanced setup",
+              "buttonLabel": "Advanced setup",
+              "description": "Manage the agent\u2019s native configuration.",
+              "actionPayload": {
+                "type": "preview-agent-advanced",
+                "agentId": "codex"
+              }
+            },
+            "activeSetupLaneId": "codex-cli",
+            "runtimeProvider": "codex-bridge"
+          },
+          {
+            "id": "claude-code",
+            "label": "Claude Code",
+            "logo": "claude-code",
+            "description": "Anthropic coding agent",
+            "runtimeVersion": "0.3.312",
+            "setupStatus": "not-configured",
+            "connected": false,
+            "buttonLabel": "Connect",
+            "actionPayload": {
+              "type": "connect-agent",
+              "agentId": "claude-code"
+            },
+            "setupLanes": [
+              {
+                "id": "claude-cli",
+                "label": "CLI",
+                "description": "Connect your subscription to use this agent.",
+                "setupStatus": "missing",
+                "buttonLabel": "Connect",
+                "buttonStyle": "secondary",
+                "actionPayload": {
+                  "type": "preview-agent-action",
+                  "agentId": "claude-code",
+                  "setupLaneId": "claude-cli"
+                },
+                "credentialType": "ambient",
+                "active": true
+              },
+              {
+                "id": "claude-api-key",
+                "label": "API Key",
+                "description": "Use a test value to preview API-key setup. No credentials are saved.",
+                "credentialType": "api-key",
+                "setupStatus": "missing",
+                "active": false,
+                "apiKeyEditable": true,
+                "apiKeyPlaceholder": "Test API key (preview only)",
+                "apiKeySaveButtonLabel": "Save",
+                "apiKeySaveActionPayload": {
+                  "type": "preview-agent-action",
+                  "agentId": "claude-code",
+                  "setupLaneId": "claude-api-key"
+                }
+              }
+            ],
+            "advancedSetup": {
+              "label": "Advanced setup",
+              "buttonLabel": "Advanced setup",
+              "description": "Manage the agent\u2019s native configuration.",
+              "actionPayload": {
+                "type": "preview-agent-advanced",
+                "agentId": "claude-code"
+              }
+            },
+            "activeSetupLaneId": "claude-cli",
+            "runtimeProvider": "claude-code"
+          },
+          {
+            "id": "cursor",
+            "label": "Cursor",
+            "logo": "cursor",
+            "description": "Cursor coding agent",
+            "runtimeProvider": "cursor",
+            "runtimeLabel": "Cursor Agent SDK",
+            "setupStatus": "missing",
+            "connected": false,
+            "buttonLabel": "Configure",
+            "actionPayload": {
+              "type": "open-agent-settings",
+              "agentId": "cursor"
+            },
+            "setupLanes": [
+              {
+                "id": "cursor-api-key",
+                "label": "API key",
+                "description": "Use a test value to preview connecting Cursor. No credentials are saved.",
+                "credentialType": "api-key",
+                "setupStatus": "missing",
+                "apiKeyEditable": true,
+                "apiKeyPlaceholder": "Test API key (preview only)",
+                "apiKeySaveButtonLabel": "Save",
+                "apiKeySaveActionPayload": {
+                  "type": "preview-agent-action",
+                  "agentId": "cursor"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "shortcuts": {
+      "id": "shortcuts",
+      "label": "Shortcuts",
+      "title": "Shortcuts",
+      "toolbarLabel": "Shortcuts",
+      "toolbarIcon": "keyboard",
+      "kind": "shortcuts",
+      "rows": [],
+      "shortcuts": {
+        "categories": [
+          {
+            "id": "tabs",
+            "label": "Tabs"
+          },
+          {
+            "id": "navigation",
+            "label": "Navigation"
+          }
+        ],
+        "commands": [
+          {
+            "id": "tabs.new",
+            "label": "New Tab",
+            "category": "tabs",
+            "accelerator": "Command+T",
+            "defaultAccelerator": "Command+T",
+            "editable": true,
+            "display": "\u2318T"
+          },
+          {
+            "id": "tabs.close",
+            "label": "Close Tab",
+            "category": "tabs",
+            "accelerator": "Command+W",
+            "defaultAccelerator": "Command+W",
+            "editable": true,
+            "display": "\u2318W"
+          },
+          {
+            "id": "navigation.back",
+            "label": "Go Back",
+            "category": "navigation",
+            "accelerator": "Command+[",
+            "defaultAccelerator": "Command+[",
+            "editable": true,
+            "display": "\u2318["
+          }
+        ],
+        "selectedCommandId": "tabs.new",
+        "selectedCategory": "all"
+      }
+    },
+    "advanced": {
+      "id": "advanced",
+      "label": "Developers",
+      "title": "Developers",
+      "toolbarLabel": "Developers",
+      "toolbarIcon": "slider.horizontal.3",
+      "kind": "rows",
+      "rows": [
+        {
+          "id": "radius-config",
+          "label": "Open config.toml",
+          "description": "Settings, shortcuts and Actions. Changes reload automatically.",
+          "buttonLabel": "Open\u2026",
+          "actionPayload": {
+            "type": "open-radius-config"
+          }
+        },
+        {
+          "id": "preferred-editor",
+          "kind": "info",
+          "label": "Default IDE",
+          "value": "Visual Studio Code",
+          "menuOptions": [
+            {
+              "id": "vscode",
+              "label": "Visual Studio Code",
+              "selected": true,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "preferredEditor",
+                "value": "vscode"
+              }
+            },
+            {
+              "id": "cursor",
+              "label": "Cursor",
+              "selected": false,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "preferredEditor",
+                "value": "cursor"
+              }
+            },
+            {
+              "id": "system",
+              "label": "System Default",
+              "selected": false,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "preferredEditor",
+                "value": "system"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "about": {
+      "id": "about",
+      "label": "About",
+      "title": "About",
+      "toolbarLabel": "About",
+      "toolbarIcon": "info.circle",
+      "kind": "rows",
+      "rows": [
+        {
+          "id": "app-header",
+          "label": "Build",
+          "kind": "section-header"
+        },
+        {
+          "id": "app-version",
+          "label": "Version",
+          "value": "Settings preview"
+        },
+        {
+          "id": "build-channel",
+          "label": "Build channel",
+          "value": "nightly"
+        },
+        {
+          "id": "build-mode",
+          "label": "Build type",
+          "value": "Development"
+        },
+        {
+          "id": "system-header",
+          "label": "Runtime",
+          "kind": "section-header"
+        },
+        {
+          "id": "platform",
+          "label": "Platform",
+          "value": "darwin (arm64)"
+        },
+        {
+          "id": "electron-version",
+          "label": "Electron",
+          "value": "44.2.0-sandbox.2.0.31"
+        },
+        {
+          "id": "engine",
+          "label": "Chromium",
+          "value": "Preview fixture"
+        },
+        {
+          "id": "node-version",
+          "label": "Node.js",
+          "value": "Preview fixture"
+        },
+        {
+          "id": "v8-version",
+          "label": "V8",
+          "value": "Preview fixture"
+        }
+      ]
+    },
+    "appearance": {
+      "id": "appearance",
+      "label": "Appearance",
+      "title": "Appearance",
+      "toolbarLabel": "Appearance",
+      "toolbarIcon": "circle.lefthalf.filled",
+      "kind": "tabs",
+      "rows": [
+        {
+          "id": "theme-preference",
+          "kind": "info",
+          "label": "Theme",
+          "value": "Light",
+          "segmentOptions": [
+            {
+              "id": "system",
+              "label": "System",
+              "selected": false,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "themePreference",
+                "value": "system"
+              }
+            },
+            {
+              "id": "light",
+              "label": "Light",
+              "selected": true,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "themePreference",
+                "value": "light"
+              }
+            },
+            {
+              "id": "dark",
+              "label": "Dark",
+              "selected": false,
+              "actionPayload": {
+                "type": "update-preference",
+                "key": "themePreference",
+                "value": "dark"
+              }
+            }
+          ],
+          "segmentControlWidth": 224
+        }
+      ],
+      "tabs": {
+        "layoutOptions": [
+          {
+            "id": "top-of-window",
+            "label": "Top of Window",
+            "imagePath": "@assets/settings/tabs/top_window_tabs.png",
+            "disabled": true,
+            "badgeLabel": "Coming soon"
+          },
+          {
+            "id": "sidebar",
+            "label": "Sidebar",
+            "imagePath": "@assets/settings/tabs/sidebar_tabs.png",
+            "selected": true,
+            "actionPayload": {
+              "type": "update-preference",
+              "key": "tabLayout",
+              "value": "sidebar"
+            }
+          }
+        ],
+        "appIconOptions": [
+          {
+            "id": "powder",
+            "label": "Powder blue relief",
+            "imagePath": "@assets/app-icons/powder.png",
+            "selected": false,
+            "actionPayload": {
+              "type": "update-preference",
+              "key": "appIcon",
+              "value": "powder"
+            }
+          },
+          {
+            "id": "cobalt",
+            "label": "Cobalt enamel",
+            "imagePath": "@assets/app-icons/cobalt.png",
+            "selected": false,
+            "actionPayload": {
+              "type": "update-preference",
+              "key": "appIcon",
+              "value": "cobalt"
+            }
+          },
+          {
+            "id": "ink",
+            "label": "Ink blue ceramic",
+            "imagePath": "@assets/app-icons/ink.png",
+            "selected": false,
+            "actionPayload": {
+              "type": "update-preference",
+              "key": "appIcon",
+              "value": "ink"
+            }
+          },
+          {
+            "id": "glacier",
+            "label": "Glacier inlay",
+            "imagePath": "@assets/app-icons/glacier.png",
+            "selected": false,
+            "actionPayload": {
+              "type": "update-preference",
+              "key": "appIcon",
+              "value": "glacier"
+            }
+          }
+        ]
+      }
+    },
+    "general": {
+      "id": "general",
+      "label": "General",
+      "title": "General",
+      "toolbarLabel": "General",
+      "toolbarIcon": "gearshape",
+      "kind": "rows",
+      "rows": [
+        {
+          "id": "general-update",
+          "label": "Radius 0.1.97",
+          "leadingIcon": "app-icon",
+          "description": "Up to date. Checked just now. Checks every hour.",
+          "buttonLabel": "Check Now",
+          "buttonEnabled": true,
+          "actionPayload": {
+            "type": "check-for-updates"
+          }
+        },
+        {
+          "id": "nightly-builds",
+          "label": "Nightly builds",
+          "description": "Install new builds before Stable.",
+          "kind": "checkbox",
+          "checkboxValue": false,
+          "actionPayload": {
+            "type": "set-update-channel",
+            "channel": "nightly"
+          }
+        },
+        {
+          "id": "update-automatically",
+          "label": "Update automatically",
+          "kind": "checkbox",
+          "checkboxValue": false,
+          "actionPayload": {
+            "type": "update-preference",
+            "key": "updateAutomatically",
+            "value": true
+          },
+          "description": "Restart Radius to install updates while your Mac is idle."
+        },
+        {
+          "id": "general-startup",
+          "label": "",
+          "kind": "section-header"
+        },
+        {
+          "id": "open-at-login",
+          "label": "Open at Login",
+          "kind": "checkbox",
+          "checkboxValue": false,
+          "actionPayload": {
+            "type": "update-preference",
+            "key": "openAtLogin",
+            "value": true
+          }
+        },
+        {
+          "id": "keep-mac-awake",
+          "label": "Keep Mac Awake",
+          "kind": "checkbox",
+          "checkboxValue": false,
+          "actionPayload": {
+            "type": "update-preference",
+            "key": "keepMacAwake",
+            "value": true
+          },
+          "description": "While plugged in, so tasks keep running."
+        },
+        {
+          "id": "warn-before-quitting",
+          "label": "Warn Before Quitting",
+          "kind": "checkbox",
+          "checkboxValue": true,
+          "actionPayload": {
+            "type": "update-preference",
+            "key": "warnBeforeQuitting",
+            "value": false
+          }
+        },
+        {
+          "id": "general-downloads",
+          "label": "",
+          "kind": "section-header"
+        },
+        {
+          "id": "default-download-directory",
+          "label": "Save downloads to",
+          "description": "~/Downloads",
+          "buttonLabel": "Change\u2026",
+          "actionPayload": {
+            "type": "choose-default-download-directory"
+          }
+        },
+        {
+          "id": "ask-download-location",
+          "label": "Ask where to save each file",
+          "kind": "checkbox",
+          "checkboxValue": false,
+          "actionPayload": {
+            "type": "set-ask-download-location",
+            "value": true
+          }
+        },
+        {
+          "id": "finder-file-uploads",
+          "label": "Choose files to upload in Finder",
+          "kind": "checkbox",
+          "checkboxValue": true,
+          "enabled": false,
+          "description": "Radius currently uses the macOS file picker for all uploads."
+        }
+      ]
+    },
+    "extensions": {
+      "id": "extensions",
+      "label": "Extensions",
+      "title": "Extensions",
+      "toolbarLabel": "Extensions",
+      "toolbarIcon": "puzzlepiece.extension",
+      "kind": "rows",
+      "rows": [
+        {
+          "id": "disable-extension-newtab-overrides",
+          "label": "Disable New Tab overrides",
+          "kind": "checkbox",
+          "checkboxValue": false,
+          "description": "Ignore extension New Tab Page overrides and keep Radius as the New Tab page.",
+          "actionPayload": {
+            "type": "update-preference",
+            "key": "disableExtensionNewtabOverrides",
+            "value": true
+          }
+        }
+      ]
+    },
+    "spaces": {
+      "id": "spaces",
+      "kind": "spaces",
+      "label": "Spaces",
+      "title": "Spaces",
+      "toolbarLabel": "Spaces",
+      "toolbarIcon": "square.stack.3d.up",
+      "spaces": {
+        "items": [
+          {
+            "id": "space-personal",
+            "name": "Personal",
+            "profileId": "personal",
+            "profileName": "Personal",
+            "colorId": "blue",
+            "colorHex": "#3296BF",
+            "icon": "\ud83c\udfe0",
+            "shortcut": "\u23031",
+            "tabCount": 5
+          },
+          {
+            "id": "space-projects",
+            "name": "Projects",
+            "profileId": "personal",
+            "profileName": "Personal",
+            "colorId": "purple",
+            "colorHex": "#9669B9",
+            "icon": "\ud83e\uddea",
+            "shortcut": "\u23032",
+            "tabCount": 0
+          },
+          {
+            "id": "space-work",
+            "name": "Work",
+            "profileId": "work",
+            "profileName": "Work",
+            "colorId": "green",
+            "colorHex": "#629A53",
+            "icon": "\ud83d\udcbc",
+            "shortcut": "\u23033",
+            "tabCount": 3
+          }
+        ],
+        "profiles": [
+          {
+            "id": "personal",
+            "name": "Personal"
+          },
+          {
+            "id": "work",
+            "name": "Work"
+          }
+        ],
+        "colorOptions": [
+          {
+            "id": "blue",
+            "label": "Blue",
+            "hex": "#3296BF"
+          },
+          {
+            "id": "purple",
+            "label": "Purple",
+            "hex": "#9669B9"
+          },
+          {
+            "id": "green",
+            "label": "Green",
+            "hex": "#629A53"
+          }
+        ],
+        "defaultProfileId": "personal",
+        "nextShortcut": "\u23034"
+      }
+    },
+    "sync": {
+      "id": "sync",
+      "label": "Sync",
+      "title": "Sync",
+      "kind": "sync",
+      "toolbarLabel": "Sync",
+      "toolbarIcon": "arrow.triangle.2.circlepath",
+      "sync": {
+        "signedIn": true,
+        "configured": false,
+        "enabled": false,
+        "busy": false,
+        "revoked": false
+      },
+      "rows": [
+        {
+          "id": "sync-status",
+          "label": "Browser Sync",
+          "value": "Off"
+        },
+        {
+          "id": "sync-create",
+          "label": "First device",
+          "buttonLabel": "Turn On Sync",
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "create"
+          }
+        },
+        {
+          "id": "sync-join",
+          "label": "Already using sync?",
+          "buttonLabel": "Already syncing on another device?",
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "join"
+          }
+        },
+        {
+          "id": "sync-enabled",
+          "label": "Sync on this device",
+          "buttonLabel": "Turn Off on This Device",
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "pause"
+          }
+        },
+        {
+          "id": "sync-reconnect",
+          "label": "Reconnect or recover",
+          "buttonLabel": "Choose Recovery File\u2026",
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "join"
+          }
+        },
+        {
+          "id": "sync-export",
+          "label": "Recovery file",
+          "buttonLabel": "Save Recovery File\u2026",
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "export"
+          }
+        },
+        {
+          "id": "sync-now",
+          "label": "Last successful sync",
+          "value": "Just now",
+          "buttonLabel": "Sync Now",
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "now"
+          }
+        },
+        {
+          "id": "sync-category-preferences",
+          "label": "Profile preferences",
+          "kind": "checkbox",
+          "checkboxValue": true,
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "category",
+            "category": "preferences",
+            "enabled": false
+          }
+        },
+        {
+          "id": "sync-category-bookmarks",
+          "label": "Bookmarks and folders",
+          "kind": "checkbox",
+          "checkboxValue": false,
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "category",
+            "category": "bookmarks",
+            "enabled": true
+          }
+        },
+        {
+          "id": "sync-category-tabs",
+          "label": "Tabs from other devices",
+          "kind": "checkbox",
+          "checkboxValue": false,
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "category",
+            "category": "tabs",
+            "enabled": true
+          }
+        },
+        {
+          "id": "sync-profile-personal",
+          "label": "Personal",
+          "value": "Local only",
+          "buttonLabel": "Sync This Profile\u2026",
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "publish",
+            "profileId": "personal"
+          }
+        },
+        {
+          "id": "sync-profile-work",
+          "label": "Work",
+          "value": "Local only",
+          "buttonLabel": "Sync This Profile\u2026",
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "publish",
+            "profileId": "work"
+          }
+        },
+        {
+          "id": "sync-device-preview-mac",
+          "label": "This Mac",
+          "value": "This device",
+          "buttonLabel": "Remove\u2026",
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "revoke",
+            "deviceId": "preview-mac"
+          }
+        },
+        {
+          "id": "sync-device-preview-laptop",
+          "label": "MacBook Pro",
+          "value": "Seen just now",
+          "buttonLabel": "Remove\u2026",
+          "actionPayload": {
+            "type": "browser-sync",
+            "operation": "revoke",
+            "deviceId": "preview-laptop"
+          }
+        },
+        {
+          "id": "sync-no-tabs",
+          "label": "No tabs from other connected profiles yet"
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "profileId": "personal"
+  }
+}

@@ -22,23 +22,25 @@ final class RadiusNativeTabSelectionGlassTests: XCTestCase {
     try XCTUnwrap(row.subviews.first { $0.identifier?.rawValue == "radius.tab.selection-surface" })
   }
 
-  func testSelectedRowsShareOneTranslucentRaisedSurfaceWithoutChangingLayout() throws {
+  func testSelectedRowsUseNativeGlassWithoutChangingLayoutOrHitTargets() throws {
     for dark in [false, true] {
       for kind in 0..<4 {
         let row = RadiusNativeTabRowView(item: item(grouped: kind == 1, pinned: kind == 2, split: kind == 3))
         row.dark = dark
         row.layoutSubtreeIfNeeded()
-        let background = try surface(row)
-        let gradients = (background.layer?.sublayers ?? []).compactMap { $0 as? CAGradientLayer }
-        XCTAssertEqual(gradients.count, 2, "One translucent fill and one fine edge highlight")
-        let fill = try XCTUnwrap(gradients.first)
-        let colors = try XCTUnwrap(fill.colors as? [CGColor])
-        XCTAssertEqual(colors.count, 3)
-        XCTAssertTrue(colors.allSatisfy { $0.alpha > 0.4 && $0.alpha < 0.9 })
-        XCTAssertNotEqual(colors.first, colors.last)
-        XCTAssertEqual(background.layer?.backgroundColor?.alpha ?? 0, 0,
-          "No solid backing may hide the theme-tinted glass")
+        let background = try XCTUnwrap(try surface(row) as? RadiusNativeTabSelectionSurface)
+        let glass = try XCTUnwrap(background.glassView)
+        XCTAssertFalse(glass.isHidden)
+        if #available(macOS 26.0, *) {
+          XCTAssertTrue(glass.effectView is NSGlassEffectView)
+        } else {
+          XCTAssertTrue(glass.effectView is NSVisualEffectView)
+        }
+        XCTAssertNil(background.debugFillColors, "Painted fill must not obscure the native material")
+        XCTAssertTrue((background.layer?.sublayers ?? []).filter { $0 !== glass.layer }.allSatisfy(\.isHidden))
+        XCTAssertEqual(background.layer?.backgroundColor?.alpha ?? 0, 0)
         XCTAssertEqual(background.frame, row.bounds)
+        XCTAssertEqual(glass.frame, background.bounds)
         XCTAssertFalse(background.layer?.masksToBounds ?? true)
         XCTAssertNil(background.hitTest(.init(x: 20, y: 17)))
         XCTAssertFalse(background.isAccessibilityElement())
@@ -48,38 +50,64 @@ final class RadiusNativeTabSelectionGlassTests: XCTestCase {
     }
   }
 
-  func testDeselectionRemovesTheBubbleAndReselectionReusesItsLayers() throws {
+  func testDeselectionHidesGlassAndReselectionReusesItsEffect() throws {
     let row = RadiusNativeTabRowView(item: item())
     row.layoutSubtreeIfNeeded()
-    let background = try surface(row)
-    let layers = try XCTUnwrap(background.layer?.sublayers)
+    let background = try XCTUnwrap(try surface(row) as? RadiusNativeTabSelectionSurface)
+    let glass = try XCTUnwrap(background.glassView)
     let frame = row.frame
     row.item = item(active: false)
     row.layoutSubtreeIfNeeded()
-    XCTAssertTrue(layers.allSatisfy(\.isHidden))
+    XCTAssertTrue(glass.isHidden)
     XCTAssertEqual(background.alphaValue, 0)
     row.item = item()
     row.layoutSubtreeIfNeeded()
     XCTAssertEqual(row.frame, frame)
-    XCTAssertTrue(try surface(row) === background)
-    XCTAssertEqual(background.layer?.sublayers, layers)
-    XCTAssertTrue(layers.allSatisfy { !$0.isHidden })
+    XCTAssertTrue(background.glassView === glass)
+    XCTAssertFalse(glass.isHidden)
     XCTAssertEqual(background.alphaValue, 1)
   }
 
-  func testDragGhostKeepsTheSameBubbleAndCornerGeometry() throws {
+  func testHoverAndExternallyManagedRowsDoNotAllocateTheirOwnGlass() throws {
+    let row = RadiusNativeTabRowView(item: item(active: false))
+    row.selectionManagedExternally = true
+    row.item = item()
+    row.layoutSubtreeIfNeeded()
+    let background = try XCTUnwrap(try surface(row) as? RadiusNativeTabSelectionSurface)
+    XCTAssertNil(background.glassView)
+    XCTAssertNotNil(background.debugFillColors)
+    row.item = item(active: false)
+    row.reconcilePointerHover(at: .zero)
+    XCTAssertNil(background.glassView)
+    XCTAssertNotNil(background.debugFillColors)
+  }
+
+  func testHandingAnActiveRowToTheSharedSelectionRetiresItsStandaloneEffect() throws {
+    let row = RadiusNativeTabRowView(item: item())
+    let background = try XCTUnwrap(try surface(row) as? RadiusNativeTabSelectionSurface)
+    XCTAssertNotNil(background.glassView)
+    row.selectionManagedExternally = true
+    XCTAssertNil(background.glassView)
+    for _ in 0..<30 {
+      row.item = item(active: false)
+      row.item = item()
+      XCTAssertNil(background.glassView)
+    }
+  }
+
+  func testDragGhostKeepsTheSameNativeMaterialAndCornerGeometry() throws {
     let sourceItem = item(grouped: true)
     let row = RadiusNativeTabRowView(item: sourceItem)
     let ghost = RadiusNativeTabRowView(item: RadiusTabDragPresentationBuilder.make(source: sourceItem).ghostItem)
     ghost.setDraggingPresentation(true)
     row.layoutSubtreeIfNeeded()
     ghost.layoutSubtreeIfNeeded()
-    let source = try surface(row), target = try surface(ghost)
+    let source = try XCTUnwrap(try surface(row) as? RadiusNativeTabSelectionSurface)
+    let target = try XCTUnwrap(try surface(ghost) as? RadiusNativeTabSelectionSurface)
     XCTAssertEqual(source.frame, target.frame)
-    let sourceFill = try XCTUnwrap(source.layer?.sublayers?.compactMap { $0 as? CAGradientLayer }.first)
-    let targetFill = try XCTUnwrap(target.layer?.sublayers?.compactMap { $0 as? CAGradientLayer }.first)
-    XCTAssertEqual(sourceFill.colors as? [CGColor], targetFill.colors as? [CGColor])
-    XCTAssertEqual(sourceFill.cornerRadius, targetFill.cornerRadius)
+    XCTAssertEqual(try XCTUnwrap(source.glassView).cornerRadius, try XCTUnwrap(target.glassView).cornerRadius)
+    XCTAssertFalse(try XCTUnwrap(target.glassView).isHidden)
+    XCTAssertNil(target.debugFillColors)
   }
 
   func testAccessibilityUsesAnOpaqueFillAndRestoresGlassWithoutRebuilding() throws {
@@ -88,30 +116,37 @@ final class RadiusNativeTabSelectionGlassTests: XCTestCase {
       row.dark = dark
       row.layoutSubtreeIfNeeded()
       let background = try XCTUnwrap(try surface(row) as? RadiusNativeTabSelectionSurface)
+      let glass = try XCTUnwrap(background.glassView)
       let layers = try XCTUnwrap(background.layer?.sublayers)
       let fill = try XCTUnwrap(layers.compactMap { $0 as? CAGradientLayer }.first)
       let rim = try XCTUnwrap(layers.compactMap { $0 as? CAGradientLayer }.last)
       for (reduceTransparency, increaseContrast) in [(true, false), (false, true), (true, true)] {
         background.applyEnvironment(reduceTransparency: reduceTransparency, increaseContrast: increaseContrast)
+        XCTAssertTrue(glass.isHidden)
+        XCTAssertFalse(fill.isHidden)
         XCTAssertTrue(try XCTUnwrap(fill.colors as? [CGColor]).allSatisfy { $0.alpha == 1 })
         if increaseContrast {
           XCTAssertTrue(try XCTUnwrap(rim.colors as? [CGColor]).allSatisfy { $0.alpha == 0.65 })
         }
       }
       background.applyEnvironment(reduceTransparency: false, increaseContrast: false)
-      XCTAssertTrue(try XCTUnwrap(fill.colors as? [CGColor]).allSatisfy { $0.alpha < 0.9 })
+      XCTAssertTrue(background.glassView === glass)
+      XCTAssertFalse(glass.isHidden)
+      XCTAssertTrue(fill.isHidden)
       XCTAssertEqual(background.layer?.sublayers, layers)
       XCTAssertTrue(layers.allSatisfy { $0.animationKeys()?.isEmpty ?? true })
     }
   }
 
-  func testRenderedSurfaceRetainsTheThemeUnderneathAtBothScales() throws {
+  func testPaintedHoverRetainsTheThemeUnderneathAtBothScales() throws {
     for dark in [false, true] {
       for scale in [1, 2] {
         let row = RadiusNativeTabRowView(item: item())
         row.dark = dark
         row.layoutSubtreeIfNeeded()
-        let surface = try surface(row)
+        let surface = try XCTUnwrap(try surface(row) as? RadiusNativeTabSelectionSurface)
+        surface.configure(selected: true, dark: dark, cornerRadius: 12,
+          appearance: .radiusDefaults, components: .fill)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
           pixelsWide: 320 * scale, pixelsHigh: 90 * scale, bitsPerSample: 8,
           samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -139,9 +174,6 @@ final class RadiusNativeTabSelectionGlassTests: XCTestCase {
         let l = try pixel(80, 45), r = try pixel(240, 45)
         XCTAssertGreaterThan(abs(l.greenComponent - r.greenComponent), 0.01,
           "The selected surface must not flatten the underlying theme into opaque white/gray")
-        let top = try pixel(80, 30), middle = try pixel(80, 45)
-        XCTAssertGreaterThan(top.redComponent, middle.redComponent,
-          "The top catches light so selection reads as a raised bubble")
         if let directory = ProcessInfo.processInfo.environment["RADIUS_TAB_GLASS_IMAGES"] {
           try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
           try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to:

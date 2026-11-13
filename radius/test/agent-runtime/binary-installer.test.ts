@@ -20,8 +20,26 @@ import {
   getAgentRuntimeValidationStats,
   resetAgentRuntimeValidationCache,
   resolveAgentRuntimeInstallMetadata,
+  resolveAgentRuntimeVersion,
   resolveInstalledAgentRuntimeExecutable,
 } from '../../src/main/lib/agent-runtime/binary-installer.ts'
+
+test('settings versions use packaged runtime metadata before development files without installing', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'radius-agent-version-'))
+  try {
+    const resourcesPath = path.join(root, 'packaged')
+    mkdirSync(path.join(resourcesPath, 'agent-runtimes'), { recursive: true })
+    mkdirSync(path.join(root, 'resources'), { recursive: true })
+    writeFileSync(path.join(resourcesPath, 'agent-runtimes', 'manifest.yaml'), 'schemaVersion: 1\nagents:\n  codex:\n    version: "1.2.3"\n  claude-code:\n    version: "0.4.5"\n')
+    writeFileSync(path.join(root, 'resources', 'agent-binaries.yaml'), 'schemaVersion: 1\nagents:\n  codex:\n    version: "9.9.9"\n')
+    assert.equal(resolveAgentRuntimeVersion({ agentId: 'codex', resourcesPath, cwd: root }), '1.2.3')
+    assert.equal(resolveAgentRuntimeVersion({ agentId: 'claude-code', resourcesPath, cwd: root }), '0.4.5')
+    assert.equal(resolveAgentRuntimeVersion({ agentId: 'codex', resourcesPath: '', cwd: root }), '9.9.9')
+    assert.throws(() => resolveAgentRuntimeVersion({ agentId: 'claude-code', resourcesPath: '', cwd: root }), /version must be a non-empty string/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 function fixtureArchive() {
   const root = mkdtempSync(path.join(tmpdir(), 'radius-agent-runtime-fixture-'))

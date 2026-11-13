@@ -92,6 +92,7 @@ import {
 
 export const DEFAULT_TAB_URL = NEWTAB_URL
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
+const OPEN_ACTIVE_SITE_MENU_EVENT = 'browser-shell:open-active-site-menu'
 export interface TabsContextProps {
   workspaceRevision: number
   nativeRevision: number
@@ -848,7 +849,10 @@ export function TabsContextProvider({
   useBrowserShortcut('chat.focus-composer', () => {
     const target = runtime.getWebContentsById(runtime.getActiveTabId())
     if (!target) return
-    if (!isNewtabUrl(target.url) && parseChatPageUrl(target.url) === null) return
+    if (!isNewtabUrl(target.url) && parseChatPageUrl(target.url) === null) {
+      window.dispatchEvent(new CustomEvent(OPEN_ACTIVE_SITE_MENU_EVENT))
+      return
+    }
     runtime.focusActiveTabSurface('chat-composer')
   })
   useBrowserShortcut('tabs.reload', () => {
@@ -893,6 +897,11 @@ export function TabsContextProvider({
     if (!activeTab) return
     void runtime.splitTabWithNewTab('right', { anchorTabId: activeTab.tabId })
       .catch(error => console.error('[browser-shortcuts] tabs.split-right failed', error))
+  })
+  useBrowserShortcut('tabs.split-down', () => {
+    if (!activeTab) return
+    void runtime.splitTabWithNewTab('down', { anchorTabId: activeTab.tabId })
+      .catch(error => console.error('[browser-shortcuts] tabs.split-down failed', error))
   })
   useBrowserShortcut('terminal.split-down', () => {
     void openTerminalSplitDown({

@@ -1,3 +1,5 @@
+import { mergeImportedTabSnapshots } from '@inspector/profile-extractor'
+import { CHROMIUM_IMPORT_SOURCES, isChromiumImportSource } from '@shared/profiles/import-sources'
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -67,20 +69,8 @@ type ChromiumProfileState = {
 }
 
 function sourceDisplayName(source: BrowserImportSource): string {
-  switch (source) {
-    case 'arc':
-      return 'Arc'
-    case 'dia':
-      return 'Dia'
-    case 'chrome':
-      return 'Google Chrome'
-    case 'brave':
-      return 'Brave'
-    case 'safari':
-      return 'Safari'
-    case 'firefox':
-      return 'Firefox'
-  }
+  if (isChromiumImportSource(source)) return CHROMIUM_IMPORT_SOURCES[source].name
+  return source === 'safari' ? 'Safari' : source === 'zen' ? 'Zen' : 'Firefox'
 }
 
 function isArcSystemProfile(source: BrowserImportSource, value: string | undefined): boolean {
@@ -130,11 +120,6 @@ function compareChromiumProfileDirectoryNames(
   return a.localeCompare(b, undefined, { numeric: true })
 }
 
-function isChromiumImportSource(
-  source: BrowserImportSource,
-): source is Extract<BrowserImportSource, 'arc' | 'dia' | 'chrome' | 'brave'> {
-  return source === 'arc' || source === 'dia' || source === 'chrome' || source === 'brave'
-}
 
 function accountDomainFromEmail(value?: string): string | undefined {
   const trimmed = trimmedString(value)
@@ -430,18 +415,22 @@ type ArcWorkspaceSnapshot = {
   snapshot: BrowserShellImportedTabsSnapshot
 }
 
+type ArcCollectedGroup = {
+  name: string
+  tabIndexes: number[]
+  sourceId?: string
+  parentId?: string
+  pinned?: boolean
+  orderIndex?: number
+}
+
 type ArcTabCollectorState = {
   tabs: BrowserShellImportedTabsSnapshot['tabs']
-  groups: Map<string, { name: string; tabIndexes: number[] }>
+  groups: Map<string, ArcCollectedGroup>
   splits: NonNullable<BrowserShellImportedTabsSnapshot['splits']>
   itemsById: Map<string, Record<string, unknown>>
   seenItemIds: Set<string>
   seenTabKeys: Map<string, number>
-}
-
-function arcImportedGroupId(name: string): string {
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
-  return `imported-${slug || 'group'}`
 }
 
 function addArcImportedTab(
@@ -462,7 +451,7 @@ function addArcImportedTab(
     return existingIndex
   }
 
-  const groupId = currentGroupName ? arcImportedGroupId(currentGroupName) : undefined
+  const groupId = currentGroupName ?? undefined
   const tabIndex = state.tabs.length
   state.tabs.push({
     url: normalizedUrl,
@@ -594,7 +583,16 @@ function collectArcItemById(
   const url = arcTabUrlFromItem(item)
   const title = valueAsString(item.title) ?? valueAsString(item.name)
   const isList = Boolean(recordValue(data, 'list')) || (childIds.length > 0 && title !== null)
-  const nextGroupName = !url && isList && title ? title : currentGroupName
+  let nextGroupName = currentGroupName
+  if (!url && isList && title) {
+    nextGroupName = `arc-${itemId}`
+    state.groups.set(nextGroupName, {
+      name: title ?? 'Untitled folder', sourceId: itemId,
+      ...(currentGroupName ? { parentId: currentGroupName } : {}),
+      ...(pinned ? { pinned: true } : {}),
+      orderIndex: state.tabs.length, tabIndexes: [],
+    })
+  }
   const tabIndexes: number[] = []
 
   if (url) {
@@ -700,7 +698,7 @@ function arcSpaceContainerRefs(space: Record<string, unknown>): Array<{ id: stri
 
 function snapshotFromCollectedArcTabs(
   tabs: BrowserShellImportedTabsSnapshot['tabs'],
-  groups: Map<string, { name: string; tabIndexes: number[] }>,
+  groups: Map<string, ArcCollectedGroup>,
   splits: NonNullable<BrowserShellImportedTabsSnapshot['splits']> = [],
 ): BrowserShellImportedTabsSnapshot {
   const groupedTabIndexes = new Set([...groups.values()].flatMap((group) => group.tabIndexes))
@@ -714,6 +712,7 @@ function snapshotFromCollectedArcTabs(
     }),
     groups: [...groups.entries()].map(([id, group]) => ({
       id,
+      ...group,
       name: group.name,
       collapsed: false,
       createdAt: Date.now(),
@@ -740,46 +739,34 @@ function snapshotWithLastSessionActiveTab(
 function collectArcTabs(
   value: unknown,
   tabs: BrowserShellImportedTabsSnapshot['tabs'],
-  groups: Map<string, { name: string; tabIndexes: number[] }>,
-  currentGroupName: string | null = null,
+  groups: Map<string, ArcCollectedGroup>,
+  currentGroupId: string | null = null,
+  pinned = false,
 ): void {
   if (Array.isArray(value)) {
-    for (const child of value) collectArcTabs(child, tabs, groups, currentGroupName)
+    for (const child of value) collectArcTabs(child, tabs, groups, currentGroupId, pinned)
     return
   }
   if (!isRecord(value)) return
-
   const title = valueAsString(value.title) ?? valueAsString(value.name)
-  const childEntries = [
-    value.children,
-    value.items,
-    value.tabs,
-    value.pinnedTabs,
-    value.sidebarItems,
-  ].filter((entry) => Array.isArray(entry))
-
+  const sourceId = valueAsString(value.id) ?? valueAsString(value.uuid)
   const objectType = `${value.type ?? value.kind ?? value.containerType ?? ''}`.toLowerCase()
-  const nextGroupName = childEntries.length > 0 && title && objectType.includes('folder')
-    ? title
-    : currentGroupName
-
+  const isPinned = pinned || value.pinned === true
+  let groupId = currentGroupId
+  if (objectType.includes('folder')) {
+    groupId = `arc-${sourceId ?? `legacy-folder-${groups.size}`}`
+    groups.set(groupId, {name: title ?? 'Untitled folder', tabIndexes: [], orderIndex: tabs.length,
+      ...(sourceId ? {sourceId} : {}), ...(currentGroupId ? {parentId:currentGroupId} : {}), ...(isPinned ? {pinned:true} : {})})
+  }
   const url = findFirstUrl(value.url ?? value.href ?? value.tab ?? value.data)
   if (url) {
-    const groupId = nextGroupName ? `imported-${nextGroupName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : undefined
     const tabIndex = tabs.length
-    tabs.push({
-      url,
-      ...(groupId ? { groupId } : {}),
-    })
-    if (groupId && nextGroupName) {
-      const group = groups.get(groupId) ?? { name: nextGroupName, tabIndexes: [] }
-      group.tabIndexes.push(tabIndex)
-      groups.set(groupId, group)
-    }
+    tabs.push({url, ...(title ? {title} : {}), ...(sourceId ? {sourceId} : {}),
+      ...(groupId ? {groupId} : {}), ...(isPinned ? {pinned:true} : {})})
+    if (groupId) groups.get(groupId)?.tabIndexes.push(tabIndex)
   }
-
-  for (const childArray of childEntries) {
-    collectArcTabs(childArray, tabs, groups, nextGroupName)
+  for (const key of ['children','items','tabs','pinnedTabs','sidebarItems']) {
+    if (Array.isArray(value[key])) collectArcTabs(value[key], tabs, groups, groupId, isPinned || key === 'pinnedTabs')
   }
 }
 
@@ -794,9 +781,8 @@ function arcLegacyWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorksp
     .map((space, index) => {
       if (!isRecord(space)) return null
       const tabs: BrowserShellImportedTabsSnapshot['tabs'] = []
-      const groups = new Map<string, { name: string; tabIndexes: number[] }>()
+      const groups = new Map<string, ArcCollectedGroup>()
       collectArcTabs(space, tabs, groups)
-      if (tabs.length === 0) return null
       const name = valueAsString(space.title) ?? valueAsString(space.name) ?? `Arc Space ${index + 1}`
       if (isArcSystemProfile('arc', name)) return null
       return {
@@ -823,7 +809,6 @@ function arcSidebarWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorks
       const id = valueAsString(item.id)
       if (id) itemsById.set(id, item)
     }
-    if (itemsById.size === 0) continue
 
     const spaces = objectEntriesFromMixedArray(container.spaces)
     for (const [index, space] of spaces.entries()) {
@@ -835,7 +820,7 @@ function arcSidebarWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorks
       seenSpaceIds.add(id)
 
       const tabs: BrowserShellImportedTabsSnapshot['tabs'] = []
-      const groups = new Map<string, { name: string; tabIndexes: number[] }>()
+      const groups = new Map<string, ArcCollectedGroup>()
       const state: ArcTabCollectorState = {
         tabs,
         groups,
@@ -847,11 +832,13 @@ function arcSidebarWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorks
 
       const topAppContainerId = arcTopAppContainerIdForSpace(container, space)
       if (topAppContainerId) {
-        collectArcItemById(topAppContainerId, state, null, true)
+        const indexes = collectArcItemById(topAppContainerId, state, null, true)
+        for (const index of indexes) state.tabs[index].sourceSection = 'favorites'
       }
       const spaceContainerRefs = arcSpaceContainerRefs(space)
       for (const ref of spaceContainerRefs) {
-        collectArcItemById(ref.id, state, null, ref.pinned)
+        const indexes = collectArcItemById(ref.id, state, null, ref.pinned)
+        for (const index of indexes) state.tabs[index].sourceSection ??= ref.pinned ? 'pinned' : 'tabs'
       }
       const snapshot = snapshotFromCollectedArcTabs(tabs, groups, state.splits)
       workspaces.push({
@@ -1198,6 +1185,7 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
       }
     }
     if (encryptedDiaSnapshot) {
+      warnings.push(...encryptedDiaSnapshot.warnings ?? [])
       refreshedProfiles.push({
         ...profile,
         pendingImportedTabsSnapshot: mergePinnedTabsByUrl(sessionSnapshot, encryptedDiaSnapshot),
@@ -1253,104 +1241,8 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
   }
 }
 
-function mergePinnedTabsByUrl(
-  snapshot: BrowserShellImportedTabsSnapshot,
-  pinnedSnapshot: BrowserShellImportedTabsSnapshot | null,
-): BrowserShellImportedTabsSnapshot {
-  if (!pinnedSnapshot || (pinnedSnapshot.tabs.length === 0 && pinnedSnapshot.groups.length === 0)) return snapshot
-  let changed = false
-  const tabs = [...snapshot.tabs]
-  const existingIndexesByUrl = new Map<string, number[]>()
-  for (const [index, tab] of tabs.entries()) {
-    const url = tab.url.trim()
-    if (!url) continue
-    const indexes = existingIndexesByUrl.get(url) ?? []
-    indexes.push(index)
-    existingIndexesByUrl.set(url, indexes)
-  }
-
-  const usedGroupedExistingIndexes = new Set<number>()
-  const incomingIndexToMergedIndex = new Map<number, number>()
-
-  for (const [incomingIndex, incomingTab] of pinnedSnapshot.tabs.entries()) {
-    const url = incomingTab.url.trim()
-    if (!url) continue
-
-    const existingIndexes = existingIndexesByUrl.get(url) ?? []
-    const groupedExistingIndexes = existingIndexes.filter((index) =>
-      !usedGroupedExistingIndexes.has(index) &&
-      (tabs[index]?.groupId === incomingTab.groupId || !tabs[index]?.groupId)
-    )
-    const existingIndex = incomingTab.groupId
-      ? groupedExistingIndexes.find((index) => !tabs[index]?.pinned)
-        ?? groupedExistingIndexes.find((index) => tabs[index]?.groupId === incomingTab.groupId)
-      : existingIndexes[0]
-
-    if (existingIndex !== undefined) {
-      if (incomingTab.groupId) usedGroupedExistingIndexes.add(existingIndex)
-      incomingIndexToMergedIndex.set(incomingIndex, existingIndex)
-      const existingTab = tabs[existingIndex]
-      if (!existingTab) continue
-      const nextTab = {
-        ...existingTab,
-        ...(incomingTab.pinned && !existingTab.pinned ? { pinned: true } : {}),
-        ...(incomingTab.groupId && existingTab.groupId !== incomingTab.groupId ? { groupId: incomingTab.groupId } : {}),
-        ...(incomingTab.title && !existingTab.title ? { title: incomingTab.title } : {}),
-        ...(incomingTab.sourceId && !existingTab.sourceId ? { sourceId: incomingTab.sourceId } : {}),
-      }
-      if (nextTab !== existingTab) {
-        tabs[existingIndex] = nextTab
-        changed = true
-      }
-      continue
-    }
-
-    const mergedIndex = tabs.length
-    incomingIndexToMergedIndex.set(incomingIndex, mergedIndex)
-    const indexes = existingIndexesByUrl.get(url) ?? []
-    indexes.push(mergedIndex)
-    existingIndexesByUrl.set(url, indexes)
-    changed = true
-    tabs.push({ ...incomingTab, url })
-  }
-
-  const groups = snapshot.groups.map((group) => ({
-    ...group,
-    tabIndexes: [...group.tabIndexes],
-  }))
-  const groupIndexesById = new Map(groups.map((group, index) => [group.id, index]))
-
-  for (const incomingGroup of pinnedSnapshot.groups) {
-    const mappedTabIndexes = incomingGroup.tabIndexes.flatMap((incomingIndex) => {
-      const mappedIndex = incomingIndexToMergedIndex.get(incomingIndex)
-      return mappedIndex === undefined ? [] : [mappedIndex]
-    })
-    if (mappedTabIndexes.length === 0) continue
-
-    const existingGroupIndex = groupIndexesById.get(incomingGroup.id)
-    if (existingGroupIndex !== undefined) {
-      const existingGroup = groups[existingGroupIndex]
-      if (!existingGroup) continue
-      const tabIndexes = [...existingGroup.tabIndexes]
-      for (const mappedIndex of mappedTabIndexes) {
-        if (!tabIndexes.includes(mappedIndex)) tabIndexes.push(mappedIndex)
-      }
-      if (tabIndexes.length !== existingGroup.tabIndexes.length) {
-        groups[existingGroupIndex] = { ...existingGroup, tabIndexes }
-        changed = true
-      }
-      continue
-    }
-
-    groupIndexesById.set(incomingGroup.id, groups.length)
-    groups.push({
-      ...incomingGroup,
-      tabIndexes: mappedTabIndexes,
-    })
-    changed = true
-  }
-
-  return changed ? { ...snapshot, tabs, groups } : snapshot
+export function mergePinnedTabsByUrl(snapshot: BrowserShellImportedTabsSnapshot, pinnedSnapshot: BrowserShellImportedTabsSnapshot | null): BrowserShellImportedTabsSnapshot {
+  return mergeImportedTabSnapshots(snapshot, pinnedSnapshot)
 }
 
 function discoverChromiumProfiles(config: ChromiumBrowserConfig): DiscoveredBrowserImportProfile[] {

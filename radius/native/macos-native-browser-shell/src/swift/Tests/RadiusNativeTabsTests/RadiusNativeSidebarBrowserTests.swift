@@ -138,6 +138,35 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
     }
   }
 
+  func testProjectsDisclosureFollowsWindowPointerWithoutTrackingEvents() throws {
+    try withController { controller, canvas, window, _ in
+      let toggle = try XCTUnwrap(descendants(canvas).first {
+        $0.accessibilityIdentifier() == "radius.native-shell.projects-toggle"
+      } as? NSButton)
+      let add = try XCTUnwrap(descendants(canvas).first {
+        $0.accessibilityIdentifier() == "radius.native-shell.add-project"
+      } as? NSButton)
+      @MainActor func move(to view: NSView) throws {
+        let point = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: point,
+          modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+          eventNumber: 1, clickCount: 0, pressure: 0))
+        _ = controller.handleSidebarOverlayEvent(event)
+      }
+      XCTAssertFalse(window.isKeyWindow)
+      XCTAssertNil(toggle.image)
+      try move(to: toggle)
+      XCTAssertNotNil(toggle.image, "Hover must reveal disclosure without a key-window tracking event")
+      try move(to: add)
+      XCTAssertNotNil(toggle.image, "Moving between header controls must retain disclosure")
+      try move(to: canvas)
+      XCTAssertNil(toggle.image, "Moving outside must clear hover even if mouseExited was missed")
+      toggle.performClick(nil)
+      try move(to: canvas)
+      XCTAssertNotNil(toggle.image, "Collapsed projects retain their expand affordance")
+    }
+  }
+
   func testCenteredPalettePointerHitsActionsThroughTheWholeShell() throws {
     for (action, commandHeld) in [
       ("new-terminal", false), ("new-chat", false),
@@ -233,7 +262,10 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
     for width in [CGFloat(180), 220, 290, 360] {
       let address = RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: width)
       let navigation = RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: width)
-      XCTAssertEqual(navigation, CGRect(x: 78, y: 12, width: width - 86, height: 28))
+      XCTAssertEqual(navigation.minX, 82)
+      XCTAssertEqual(navigation.maxX, address.maxX)
+      XCTAssertEqual(navigation.minY, 12)
+      XCTAssertEqual(navigation.height, 28)
       XCTAssertEqual(address.minY - navigation.maxY, 6)
       let chrome = RadiusNativeSidebarBrowserGeometry.toolbar(sidebarWidth: width)
       let metrics = RadiusNativeTabMetrics.radiusDefaults

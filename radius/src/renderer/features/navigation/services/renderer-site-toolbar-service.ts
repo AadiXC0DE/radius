@@ -108,10 +108,17 @@ export class RendererSiteToolbarService {
     this.publish()
   }
 
+  openMenuFromShortcut(tabId: number): Promise<boolean> {
+    // The native host resolves sourceTabId to the actual site control, including
+    // split panes. No renderer geometry exists for that AppKit-owned button.
+    return this.openMenu(tabId, { x: 0, y: 0, width: 0, height: 0 }, null, 'page-actions')
+  }
+
   async openMenu(
     tabId: number,
     anchorRect: NativeBrowserShellAnchorRect,
     sourceCellId: string | null = null,
+    presentation?: 'page-actions',
   ): Promise<boolean> {
     if (this.menuOpen) return false
     const target = this.target
@@ -121,7 +128,9 @@ export class RendererSiteToolbarService {
     this.menuOpen = true
     this.publish()
     try {
-      const [adsBlocked, autoPip, threatProtection] = await Promise.all([
+      const [adsBlocked, autoPip, threatProtection] = presentation === 'page-actions'
+        ? [false, false, undefined] as const
+        : await Promise.all([
         target.getAdsBlocked().catch(() => false),
         target.getAutoPipEnabled().catch(() => false),
         this.readThreatProtection(target.webContents),
@@ -131,6 +140,7 @@ export class RendererSiteToolbarService {
       const { host, secure } = this.describeUrl(target.url)
       const origin = this.host.getWindowScreenOrigin()
       const result = await this.host.showMenu({
+        ...(presentation ? { presentation } : {}),
         sourceTabId: tabId,
         sourceCellId,
         url: target.url,

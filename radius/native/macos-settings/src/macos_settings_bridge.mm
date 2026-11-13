@@ -1,4 +1,6 @@
 #import <AppKit/AppKit.h>
+#import <Contacts/Contacts.h>
+#include <string>
 #import <CoreImage/CoreImage.h>
 #import <CoreText/CoreText.h>
 #import <Metal/Metal.h>
@@ -21,6 +23,7 @@
 #import "common/drawing.inc.mm"
 #import "common/agent_window_mode.inc.mm"
 #import "common/interaction_motion.inc.mm"
+#import "common/hover_tracking.inc.mm"
 #import "common/chrome_import_access.inc.mm"
 #import "bridge/action_callbacks.inc.mm"
 #import "ui/shortcut_recorder.inc.mm"
@@ -29,7 +32,16 @@
 #import "bridge/browser_import_callbacks.inc.mm"
 #import "ui/metal_hero.inc.mm"
 #import "ui/browser_import_progress_hero.inc.mm"
+static void RadiusSettingsPresentMenu(NSMenu* menu, NSView* anchor);
 #import "ui/base_views.inc.mm"
+#import "ui/settings_icons.inc.mm"
+#import "ui/settings_materials.inc.mm"
+#import "ui/settings_navigation_controls.inc.mm"
+#import "ui/settings_design_system.inc.mm"
+#import "ui/settings_controls.inc.mm"
+#import "ui/settings_app_icon_picker.inc.mm"
+#import "ui/settings_color_editor.inc.mm"
+#import "ui/settings_space_controls.inc.mm"
 #import "ui/nux_fonts.inc.mm"
 #import "ui/nux_browser_import_host.inc.mm"
 #import "ui/nux_launch_overlay.inc.mm"
@@ -49,7 +61,9 @@
 #import "controllers/render_rows.inc.mm"
 #import "controllers/render_account.inc.mm"
 #import "controllers/render_chat.inc.mm"
+#import "controllers/render_sync.inc.mm"
 #import "controllers/render_profiles.inc.mm"
+#import "controllers/render_spaces.inc.mm"
 #import "controllers/render_fallback_about_factories.inc.mm"
 #import "controllers/actions.inc.mm"
 #import "controllers/lifecycle/snapshot_lifecycle.inc.mm"
@@ -57,10 +71,12 @@
 #import "controllers/dialogs/browser_import_dialog_window.inc.mm"
 #import "controllers/dialogs/browser_import_updates.inc.mm"
 #import "bridge/napi/settings_window.inc.mm"
+#import "bridge/napi/space_theme_editor.inc.mm"
 #import "menus/profile_menu_napi.inc.mm"
 #import "bridge/napi/browser_import.inc.mm"
 #import "bridge/napi/nux_host.inc.mm"
 #import "menus/extension_actions_menu_napi.inc.mm"
 #import "menus/site_menu_napi.inc.mm"
 #import "bridge/napi/certificate_panel.inc.mm"
+#import "bridge/napi/import_contacts.inc.mm"
 #import "bridge/napi/module_init.inc.mm"

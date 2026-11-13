@@ -5,6 +5,7 @@ import QuartzCore
 /// A containing URL surface supplies target identity and shared interaction state.
 final class RadiusNativeURLBarActionButton: NSButton {
   let kind: RadiusNativeURLBarActionKind
+  var floatingMaterial = false { didSet { needsLayout = true; refreshPaint(animated: false) } }
   private let glyphLayer = CAShapeLayer()
   private let badgeLayer = CALayer()
   private let badgeGlyphLayer = CAShapeLayer()
@@ -77,6 +78,7 @@ final class RadiusNativeURLBarActionButton: NSButton {
 
   override func layout() {
     super.layout()
+    if floatingMaterial { layer?.cornerRadius = min(bounds.width, bounds.height) / 2 }
     let frame = kind.glyphFrame(in: bounds), side = frame.width
     var transform = CGAffineTransform(translationX: frame.minX, y: frame.minY)
       .scaledBy(x: side/kind.glyph.viewBox, y: side/kind.glyph.viewBox)
@@ -148,17 +150,21 @@ final class RadiusNativeURLBarActionButton: NSButton {
       let base = permissionKind.flatMap { kind in permissionHost.map { "\(kind) permission requested for \($0)" } } ?? "Site settings"
       label = theme.privateBrowsing ? "\(base) (private browsing)" : base
     }
-    toolTip = label; setAccessibilityLabel(label)
+    if kind == .site {
+      RadiusNativeTooltip.install(on: self, title: label, shortcut: "⌘E")
+    } else { toolTip = label }
+    setAccessibilityLabel(label)
     if kind == .bookmark { setAccessibilityValue(bookmarked ? "Bookmarked" : "Not bookmarked") }
     else if kind == .site || kind == .split { setAccessibilityValue(menuOpen ? "Menu open" : "Menu closed") }
     guard let layer else { return }
     let previous = paint; paint = next
     let background = layer.presentation()?.backgroundColor ?? layer.backgroundColor
     CATransaction.begin(); CATransaction.setDisableActions(true)
-    layer.cornerRadius = 6; layer.backgroundColor = next.background.chromeCGColor
+    layer.cornerRadius = floatingMaterial ? min(bounds.width, bounds.height) / 2 : 6
+    layer.backgroundColor = next.background.chromeCGColor
     glyphLayer.fillColor = next.filled ? next.foreground.chromeCGColor : nil
     glyphLayer.strokeColor = kind == .site ? nil : next.foreground.chromeCGColor
-    glyphLayer.lineWidth = next.strokeWidth*16/kind.glyph.viewBox
+    glyphLayer.lineWidth = next.strokeWidth*kind.glyphFrame(in: bounds).width/kind.glyph.viewBox
     badgeLayer.isHidden = kind != .site || !theme.privateBrowsing
     badgeLayer.backgroundColor = theme.badgeBackground.chromeCGColor
     badgeLayer.borderColor = theme.chrome.chromeCGColor
@@ -171,7 +177,7 @@ final class RadiusNativeURLBarActionButton: NSButton {
     if animated && window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
       let animation = CABasicAnimation(keyPath: "backgroundColor")
       animation.fromValue = background; animation.toValue = next.background.chromeCGColor
-      animation.duration = 0.15
+      animation.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
       animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
       layer.add(animation, forKey: "radius.urlbar.action.background")
     }

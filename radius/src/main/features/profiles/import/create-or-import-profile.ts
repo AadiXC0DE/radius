@@ -1,3 +1,4 @@
+import { isChromiumImportSource } from '@shared/profiles/import-sources'
 import { basename } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -90,6 +91,7 @@ type BrowserProfileSession = Session & {
 
 const pendingStartupTabsImports = new Map<string, Promise<void>>()
 const BROWSER_IMPORT_SOURCE_LABELS: Record<BrowserImportSource, string> = {
+  aside: 'Aside', comet: 'Comet', edge: 'Edge', vivaldi: 'Vivaldi', chromium: 'Chromium', helium: 'Helium', zen: 'Zen',
   arc: 'Arc',
   dia: 'Dia',
   chrome: 'Chrome',
@@ -341,22 +343,19 @@ function seedImportedTabSessionForProfile(
 ): void {
   const tabSession = importedTabsSnapshotToTabSessionSnapshot(snapshot)
   if (!tabSession) return
-  try {
-    writeTabSessionProfileSnapshot(profileId, {
-      version: 3,
-      windows: [{
-        id: IMPORTED_STARTUP_WINDOW_ID,
-        updatedAt: Date.now(),
-        tabs: tabSession.tabs,
-        groups: tabSession.groups,
-        activeTabId: tabSession.activeTabId,
-        ...(tabSession.layout ? { layout: tabSession.layout } : {}),
-      }],
-      lastActiveWindowId: IMPORTED_STARTUP_WINDOW_ID,
-    })
-  } catch (error) {
-    console.warn('[browser-shell:profiles] failed to seed imported tab session', error)
-  }
+  const written = writeTabSessionProfileSnapshot(profileId, {
+    version: 3,
+    windows: [{
+      id: IMPORTED_STARTUP_WINDOW_ID,
+      updatedAt: Date.now(),
+      tabs: tabSession.tabs,
+      groups: tabSession.groups,
+      activeTabId: tabSession.activeTabId,
+      ...(tabSession.layout ? { layout: tabSession.layout } : {}),
+    }],
+    lastActiveWindowId: IMPORTED_STARTUP_WINDOW_ID,
+  })
+  if (!written) throw new Error('The browser engine could not preserve all imported tabs.')
 }
 
 function createOrImportProfileInternal(
@@ -506,10 +505,7 @@ export function importBrowserProfile(
   input: ImportBrowserProfileInput,
   registry: ProfileRegistry = getProfileRegistry(),
 ): BrowserShellProfileRecord {
-  const chromiumCompatible = input.sourceBrowser === 'arc' ||
-    input.sourceBrowser === 'dia' ||
-    input.sourceBrowser === 'chrome' ||
-    input.sourceBrowser === 'brave'
+  const chromiumCompatible = isChromiumImportSource(input.sourceBrowser)
   const safeImportOptions: BrowserShellProfileImportStores = {
     ...input.importOptions,
     tabs: false,

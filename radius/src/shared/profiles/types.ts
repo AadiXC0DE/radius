@@ -1,7 +1,7 @@
 import type { BrowserShellExtensionNewtabOverrideState } from '@shared/browser-extensions/newtab-overrides'
 import type { SearchProvider } from '@shared/navigation/intent'
 
-export type BrowserImportSource = 'arc' | 'dia' | 'chrome' | 'brave' | 'safari' | 'firefox'
+export type BrowserImportSource = import('./import-sources').ChromiumImportSource | 'safari' | 'firefox' | 'zen'
 
 export type BrowserImportSurface =
   | 'tabs'
@@ -47,6 +47,8 @@ export type BrowserShellImportedTabEntry = {
   url: string
   title?: string
   sourceId?: string
+  sourceSessionId?: number
+  sourceSection?: 'favorites' | 'pinned' | 'tabs'
   groupId?: string
   pinned?: boolean
   frozen?: boolean
@@ -61,6 +63,11 @@ export type BrowserShellImportedTabGroup = {
   collapsed: boolean
   createdAt: number
   pinned?: boolean
+  sourceId?: string
+  parentId?: string
+  color?: string
+  icon?: string
+  orderIndex?: number
   tabIndexes: number[]
 }
 
@@ -73,6 +80,9 @@ export type BrowserShellImportedTabSplit = {
 }
 
 export type BrowserShellImportedTabsSnapshot = {
+  /** Complete source graph; stale session-only nodes must not be appended. */
+  sourceIsAuthoritative?: boolean
+  warnings?: string[]
   version: 1
   tabs: BrowserShellImportedTabEntry[]
   groups: BrowserShellImportedTabGroup[]
@@ -96,6 +106,8 @@ export type BrowserShellProfileImportSummary = {
 }
 
 export type BrowserShellProfileRecord = {
+  /** Window-local Space appearance projection; never stored in the Profile registry. */
+  spaceColorHex?: string
   id: string
   name: string
   avatar: string

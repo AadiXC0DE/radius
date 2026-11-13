@@ -1,3 +1,4 @@
+import { defaultSpaceLook } from '../../src/shared/profiles/space-look'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { SpaceRegistry, type SpaceStoreData } from '../../src/main/features/profiles/registry/space-registry'
@@ -11,6 +12,20 @@ function fixture(initial: unknown = null) {
     save: next => { data = structuredClone(next) }, uuid: () => `id-${++sequence}`, now: () => 10 })
   return { registry, saved: () => data as SpaceStoreData }
 }
+test('Dot clears an emoji or symbol, persists across reload, and preserves the Space color', () => {
+  const f = fixture()
+  const space = f.registry.create({ profileId: 'default', name: 'Work', color: 'purple', icon: '🧪' })
+  for (const icon of ['🧪', 'symbol:leaf']) {
+    f.registry.update(space.id, { icon })
+    assert.equal(f.registry.update(space.id, { name: 'Work' }).icon, icon, 'Omitting icon preserves it')
+    assert.equal(f.registry.update(space.id, { icon: '' }).icon, undefined)
+    const reloaded = new SpaceRegistry({ profiles: () => profiles, load: f.saved, save() {} })
+    assert.equal(reloaded.get(space.id)?.icon, undefined)
+    assert.equal(reloaded.get(space.id)?.color, 'purple')
+  }
+  assert.equal(f.registry.create({ profileId: 'default', name: 'Dot', color: 'blue', icon: '' }).icon, undefined)
+})
+
 test('legacy windows belong to the initial Space without rewriting tab or Profile data', () => {
   const f = fixture()
   assert.equal(f.registry.spaceForSession('default', 'window-legacy')?.id, 'default')
@@ -52,4 +67,115 @@ test('a failed save leaves the in-memory catalog unchanged', () => {
 test('corrupt catalogs are never silently replaced with an empty catalog', () => {
   assert.throws(() => fixture({ version: 2, spaces: [] }), /not overwritten/)
   assert.throws(() => fixture({ version: 1, spaces: [{ id: 'bad' }] }), /not overwritten/)
+})
+
+test('settings edits preserve Space identity, Profile and existing sessions across reload', () => {
+  const f = fixture()
+  const space = f.registry.create({ profileId: 'default', name: 'Work', color: 'blue' })
+  const session = f.registry.newWindowSessionId(space.id)
+  const updated = f.registry.update(space.id, { name: ' Projects ', color: 'purple' })
+  assert.deepEqual(updated, { ...space, name: 'Projects', color: 'purple', look: defaultSpaceLook('purple') })
+  assert.equal(f.registry.spaceForSession('default', session)?.name, 'Projects')
+  const reloaded = new SpaceRegistry({ profiles: () => profiles, load: f.saved, save() {} })
+  assert.deepEqual(reloaded.get(space.id), updated)
+  assert.equal(reloaded.spaceForSession('default', session)?.id, space.id)
+  assert.equal(profiles[0].name, 'Default')
+})
+test('invalid settings edits and failed writes leave the Space unchanged', () => {
+  const f = fixture()
+  const original = f.registry.list()[0]
+  for (const patch of [{ name: ' ' }, { name: 'x'.repeat(81) }, { color: 'invalid' }]) {
+    assert.throws(() => f.registry.update(original.id, patch))
+    assert.deepEqual(f.registry.get(original.id), original)
+  }
+  assert.throws(() => f.registry.update('missing', { name: 'New' }))
+  const registry = new SpaceRegistry({ profiles: () => profiles, load: f.saved,
+    save() { throw new Error('disk full') } })
+  assert.throws(() => registry.update(original.id, { name: 'New' }), /disk full/)
+  assert.deepEqual(registry.get(original.id), original)
+})
+
+
+test('Space look and icons survive reload and never alias caller-owned objects', () => {
+  const f = fixture(), look = defaultSpaceLook('purple')
+  look.colors.push({ hex: '#123456', x: 0.8, y: 0.7 })
+  look.drawings = 'life'; look.grain = 0.4; look.shiftWithTabs = true
+  const space = f.registry.create({ profileId: 'default', name: 'Research', color: 'purple', icon: '🧪', look })
+  look.colors[0].hex = '#000000'; space.look!.colors[0].x = 0
+  const stored = f.registry.get(space.id)!
+  assert.notEqual(stored.look!.colors[0].hex, '#000000')
+  assert.notEqual(stored.look!.colors[0].x, 0)
+  const updated = f.registry.update(space.id, { icon: 'symbol:leaf', look: { ...stored.look, transparency: 0.3 } })
+  const reloaded = new SpaceRegistry({ profiles: () => profiles, load: f.saved, save() {} })
+  assert.deepEqual(reloaded.get(space.id), updated)
+  assert.equal(reloaded.project(space.id).find(s => s.id === space.id)?.icon, 'symbol:leaf')
+  for (const patch of [{ icon: 'two words' }, { look: { ...stored.look, colors: [] } }, { look: { ...stored.look, grain: NaN } }]) {
+    assert.throws(() => f.registry.update(space.id, patch))
+    assert.deepEqual(f.registry.get(space.id), updated)
+  }
+})
+
+test('reordering is durable, exact and atomic without changing sessions or profiles', () => {
+  const f = fixture()
+  const a = f.registry.create({ profileId: 'default', name: 'A', color: 'blue' })
+  const b = f.registry.create({ profileId: 'default', name: 'B', color: 'green' })
+  const session = f.registry.newWindowSessionId(a.id)
+  const order = [b.id, 'default', a.id]
+  f.registry.reorder(order)
+  assert.deepEqual(f.registry.list().map(s => s.id), order)
+  const reload = new SpaceRegistry({ profiles: () => profiles, load: f.saved, save() {} })
+  assert.deepEqual(reload.project(a.id).map(s => s.id), order)
+  assert.equal(reload.spaceForSession('default', session)?.id, a.id)
+  for (const invalid of [[a.id], [a.id, a.id, b.id], [a.id, b.id, 'missing']]) {
+    assert.throws(() => f.registry.reorder(invalid), /order changed/)
+    assert.deepEqual(f.registry.list().map(s => s.id), order)
+  }
+  const failed = new SpaceRegistry({ profiles: () => profiles, load: f.saved, save() { throw Error('disk full') } })
+  assert.throws(() => failed.reorder([...order].reverse()), /disk full/)
+  assert.deepEqual(failed.list().map(s => s.id), order)
+})
+
+
+test('live Look preview is isolated from disk and rolls back or commits atomically', () => {
+  const f = fixture(), space = f.registry.list()[0], look = defaultSpaceLook('green')
+  const before = structuredClone(f.saved())
+  f.registry.previewLook(space.id, look)
+  assert.deepEqual(f.registry.effectiveLook(space.id), look)
+  assert.deepEqual(f.saved(), before)
+  f.registry.previewLook(space.id, null)
+  assert.equal(f.registry.effectiveLook(space.id), null)
+  f.registry.previewLook(space.id, look)
+  f.registry.update(space.id, { look })
+  f.registry.previewLook(space.id, null)
+  assert.deepEqual(f.registry.effectiveLook(space.id), look)
+})
+
+test('deleting the original Space does not recreate it or reassign its sessions', () => {
+  const f = fixture()
+  const work = f.registry.create({ name: 'Work', color: 'blue', profileId: 'default' })
+  const deletedSession = f.registry.newWindowSessionId('default')
+  f.registry.remove('default')
+  const reloaded = new SpaceRegistry({ profiles: () => profiles, load: f.saved, save() {} })
+  assert.deepEqual(reloaded.list().map(space => space.id), [work.id])
+  assert.equal(reloaded.spaceForSession('default', deletedSession), null)
+  assert.equal(reloaded.spaceForSession('default', 'legacy-session'), null)
+  assert.equal(reloaded.canRemove(work.id), false)
+  assert.throws(() => reloaded.remove(work.id), /at least one/)
+})
+
+test('switching sign-in Profile retains Space identity and creates a fresh source entry when needed', () => {
+  let saved: SpaceStoreData | null = null
+  const available = [...profiles, { ...profiles[0], id: 'work', name: 'Work', partition: 'persist:work' }]
+  const registry = new SpaceRegistry({ profiles: () => available, load: () => saved, save: data => { saved = data }, uuid: () => 'replacement' })
+  registry.list()
+  registry.update('default', { icon: '🧪', name: 'Research' })
+  registry.setProfile('default', 'work')
+  assert.equal(registry.get('default')?.name, 'Research')
+  assert.equal(registry.get('default')?.icon, '🧪')
+  assert.equal(registry.get('default')?.profileId, 'work')
+  assert.equal(registry.list().filter(space => space.profileId === 'default').length, 1)
+  assert.equal(new Set(registry.list().map(space => space.id)).size, registry.list().length)
+  const reloaded = new SpaceRegistry({ profiles: () => available, load: () => saved, save() {} })
+  assert.equal(reloaded.get('default')?.profileId, 'work')
+  assert.throws(() => registry.setProfile('default', 'missing'), /existing Profile/)
 })

@@ -41,7 +41,6 @@ final class RadiusNativeOmniboxPanelPaintView: NSView {
   private let shadowView = RadiusNativeOmniboxShadowView(frame: .zero)
   private let glowView = RadiusNativeOmniboxGlowView(frame: .zero)
   private let glassView = RadiusNativeGlassEffectView(placement: .overlay)
-  private let raisedSurface = RadiusNativeTabSelectionSurface(frame: .zero)
   private let cardLayer = CAShapeLayer()
   private var card: CGRect = .zero
   private var theme = RadiusNativeOmniboxPanelTheme(dark: false)
@@ -54,10 +53,6 @@ final class RadiusNativeOmniboxPanelPaintView: NSView {
     super.init(frame: frame)
     wantsLayer = true; addSubview(shadowView); addSubview(glowView); addSubview(glassView); layer?.addSublayer(cardLayer)
     if #available(macOS 14.0, *) { clipsToBounds = false }
-    addSubview(raisedSurface)
-    raisedSurface.identifier = .init("radius.omnibar.raised-glass")
-    raisedSurface.layer?.zPosition = 2
-    raisedSurface.isHidden = true
     glassView.isHidden = true
     glassView.setAccessibilityIdentifier("radius.omnibar.glass")
     cardLayer.zPosition = 1
@@ -81,20 +76,13 @@ final class RadiusNativeOmniboxPanelPaintView: NSView {
     glassView.isHidden = !glass
     glassView.appearance = NSAppearance(named: theme.dark ? .darkAqua : .aqua)
     glassView.setCornerRadius(theme.cornerRadius)
-    glassView.setTintColor(theme.glassTint.omniboxNSColor)
+    glassView.setTintColor(theme.commandPalette ? nil : theme.glassTint.omniboxNSColor)
     glassView.applyEnvironment(reduceTransparency: reduceTransparency, increaseContrast: increasedContrast)
-    // Scale the shared tab finish for a floating panel: clearer bevel and
-    // contact shadows over the same single live material.
-    raisedSurface.frame = card
-    raisedSurface.isHidden = !theme.commandPalette
-    raisedSurface.configure(selected: theme.commandPalette, dark: theme.dark,
-      cornerRadius: theme.cornerRadius, appearance: .radiusDefaults, style: .floatingPanel)
-    raisedSurface.applyEnvironment(reduceTransparency: reduceTransparency, increaseContrast: increasedContrast)
     cardLayer.frame = bounds; cardLayer.contentsScale = window?.backingScaleFactor ?? 2
     cardLayer.path = RadiusNativeOmniboxPanelPath.rounded(card, radius: theme.cornerRadius)
     cardLayer.fillColor = (glass ? (glassView.usesLiquidGlass ? .clear : theme.glassTint) : theme.surface).chromeCGColor
-    // The shared surface supplies the palette rim; don't double-stroke it.
-    cardLayer.lineWidth = theme.commandPalette ? 0 : increasedContrast ? 1.5 : 0
+    // Native glass owns its edge; accessible opaque mode retains a clear rim.
+    cardLayer.lineWidth = increasedContrast ? 1.5 : 0
     cardLayer.strokeColor = glass
       ? NSColor.white.withAlphaComponent(theme.dark ? 0.20 : 0.65).cgColor
       : theme.primary.withAlpha(increasedContrast ? 0.8 : 0.22).chromeCGColor
@@ -135,7 +123,6 @@ final class RadiusNativeOmniboxPanelPaintView: NSView {
       fade.fromValue = 0; fade.toValue = 1; fade.duration = RadiusNativeOmniboxPanelTheme.revealDuration
       glassView.layer?.add(fade, forKey: "radius.omnibox.reveal")
       cardLayer.add(fade, forKey: "radius.omnibox.reveal")
-      raisedSurface.layer?.add(fade, forKey: "radius.omnibox.reveal")
       shadowView.isHidden = theme.actionsAccent != nil
       return
     }
@@ -163,10 +150,9 @@ final class RadiusNativeOmniboxPanelPaintView: NSView {
     glowView.settle()
     revealFence.cancel(); cardLayer.removeAnimation(forKey: "radius.omnibox.reveal")
     glassView.layer?.removeAnimation(forKey: "radius.omnibox.reveal")
-    raisedSurface.layer?.removeAnimation(forKey: "radius.omnibox.reveal")
     shadowView.isHidden = theme.actionsAccent != nil
   }
-  func reset() { settle(); glowView.reset(); configured = false; glassView.isHidden = true; raisedSurface.isHidden = true }
+  func reset() { settle(); glowView.reset(); configured = false; glassView.isHidden = true }
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
     settle()

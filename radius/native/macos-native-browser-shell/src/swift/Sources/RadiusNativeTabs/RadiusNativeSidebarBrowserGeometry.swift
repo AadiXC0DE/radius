@@ -19,7 +19,9 @@ enum RadiusNativeSidebarBrowserGeometry {
   static func navigation(sidebarWidth: CGFloat) -> CGRect {
     // Lower the controls slightly toward the traffic-light centerline without
     // moving the address field or changing the native button hit targets.
-    CGRect(x: 78, y: 12, width: max(0, sidebarWidth - 86), height: 28)
+    let left: CGFloat = 82
+    return CGRect(x: left, y: 12,
+      width: max(0, address(sidebarWidth: sidebarWidth).maxX - left), height: 28)
   }
 
   static func splitToolbar(address: CGRect, close: Bool) -> RadiusNativeToolbarGeometryLayout {

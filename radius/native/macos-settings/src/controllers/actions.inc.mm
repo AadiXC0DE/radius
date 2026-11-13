@@ -1,3 +1,12 @@
+- (void)settingsValueChanged:(NSControl*)sender {
+  NSDictionary* payload = objc_getAssociatedObject(sender, kActionPayloadKey);
+  if (!payload) return;
+  NSMutableDictionary* action = [payload mutableCopy];
+  if ([sender isKindOfClass:RadiusSettingsSlider.class]) [(RadiusSettingsSlider*)sender updateValueLabel];
+  action[@"value"] = ([sender isKindOfClass:NSSlider.class] || [sender isKindOfClass:RadiusSettingsValueStepper.class]) ? @(sender.doubleValue) : sender.stringValue;
+  InvokeActionCallback(JsonString(action));
+}
+
 #pragma mark - Actions
 
 - (void)cancelProfileSheet:(id)sender {
@@ -126,13 +135,46 @@
     [agentMenu addItem:disconnectItem];
   }
 
-  NSPoint point = NSMakePoint(NSMaxX(sender.bounds), NSMaxY(sender.bounds));
-  [agentMenu popUpMenuPositioningItem:nil atLocation:point inView:sender];
+  RadiusSettingsPresentMenu(agentMenu, sender);
 }
 
 - (void)performNativeRowAction:(id)sender {
   id associated = objc_getAssociatedObject(sender, kActionPayloadKey);
   if ([associated isKindOfClass:[NSDictionary class]]) {
+    if ([associated[@"type"] isEqual:@"choose-default-download-directory"]) {
+      NSOpenPanel* chooser = NSOpenPanel.openPanel;
+      chooser.canChooseDirectories = YES; chooser.canChooseFiles = NO; chooser.canCreateDirectories = YES;
+      chooser.allowsMultipleSelection = NO; chooser.prompt = @"Choose Folder";
+      NSDictionary* row = RowWithId(SnapshotPane(self.snapshot,@"general")[@"rows"],@"default-download-directory");
+      NSString* current = NativeString(row[@"description"],@"");
+      if (current.length) chooser.directoryURL = [NSURL fileURLWithPath:[current stringByExpandingTildeInPath] isDirectory:YES];
+      [chooser beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
+        if (result == NSModalResponseOK && chooser.URL.isFileURL) EmitActionPayload(@{@"type":@"set-default-download-directory",@"directory":chooser.URL.path});
+      }];
+      return;
+    }
+    if ([associated[@"type"] isEqual:@"select-section"]) {
+      [self selectPane:associated[@"section"] emitAction:YES]; return;
+    }
+    if ([associated[@"type"] isEqual:@"saved-data"] && [associated[@"operation"] isEqual:@"open"]) {
+      [self visitSettingsRoute:@{@"paneId":@"saved-data"}];
+      EmitActionPayload((NSDictionary*)associated);
+      return;
+    }
+    if ([associated[@"type"] isEqual:@"import-data"]) {
+      NSMutableDictionary* payload = [associated mutableCopy];
+      BOOL entry = [@[@"open",@"source"] containsObject:payload[@"operation"]];
+      if (entry && ![self.selectedPaneId isEqual:@"imports"] && SnapshotPane(self.snapshot,@"imports")) {
+        if ([self.selectedPaneId isEqual:@"profiles"] && self.showingProfileDetail && self.selectedProfileId.length)
+          payload[@"profileId"] = self.selectedProfileId;
+        [self visitSettingsRoute:@{@"paneId":@"imports"}];
+      } else if ([payload[@"operation"] isEqual:@"back"] && [self.selectedPaneId isEqual:@"imports"]) {
+        if (self.navigationIndex > 0) [self settingsGoBack:nil];
+        else [self selectPane:NativeString(SnapshotPane(self.snapshot,@"imports")[@"parentPaneId"],@"profiles") emitAction:YES];
+      }
+      EmitActionPayload(payload);
+      return;
+    }
     EmitActionPayload((NSDictionary*)associated);
     return;
   }
@@ -200,7 +242,7 @@
   NSViewController* viewController = [[NSViewController alloc] init];
   viewController.view = contentView;
   [self.chatAdvancedSetupHelpPopover performClose:nil];
-  NSPopover* popover = [[NSPopover alloc] init];
+  NSPopover* popover = [[RadiusSettingsPopover alloc] init];
   popover.behavior = NSPopoverBehaviorTransient;
   popover.animates = YES;
   popover.contentViewController = viewController;
@@ -341,7 +383,10 @@
   NSArray<NSDictionary*>* commands = [self shortcutCommandsForPane:pane];
   NSString* selectedCategory = self.selectedShortcutCategory.length > 0 ? self.selectedShortcutCategory : @"all";
   NSString* query = [self.shortcutSearchQuery ?: @"" stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;
-  NSArray<NSString*>* orderedCategories = @[ @"radius", @"file", @"edit", @"view", @"tabs", @"bookmarks", @"history", @"extensions", @"profiles", @"window", @"developer", @"help" ];
+  NSMutableOrderedSet* categoryOrder = [NSMutableOrderedSet orderedSet];
+  for (NSDictionary* category in NativeArray([self shortcutsDataForPane:pane][@"categories"]) ?: @[]) [categoryOrder addObject:NativeString(category[@"id"], @"")];
+  for (NSDictionary* command in commands) [categoryOrder addObject:NativeString(command[@"category"], @"")];
+  NSArray<NSString*>* orderedCategories = categoryOrder.array;
   NSMutableArray<NSDictionary*>* visibleCommands = [NSMutableArray array];
 
   for (NSString* categoryId in orderedCategories) {
@@ -349,13 +394,7 @@
     for (NSDictionary* command in commands) {
       NSString* commandCategory = NativeString(DictionaryValue(command, @"category"), @"");
       if (![commandCategory isEqualToString:categoryId]) continue;
-      if (query.length > 0) {
-        NSString* haystack = [NSString stringWithFormat:@"%@ %@",
-          NativeString(DictionaryValue(command, @"label"), @""),
-          NativeString(DictionaryValue(command, @"description"), @"")]
-                               .lowercaseString;
-        if ([haystack rangeOfString:query].location == NSNotFound) continue;
-      }
+      if (!RadiusSettingsShortcutMatches(command,query)) continue;
       [visibleCommands addObject:command];
     }
   }
@@ -363,10 +402,22 @@
   return visibleCommands;
 }
 
+- (void)recordSelectedShortcut {
+  for (NSView* group in self.shortcutListView.subviews) for (NSView* view in group.subviews) {
+    if ([view isKindOfClass:ShortcutRecorderControl.class] && [((ShortcutRecorderControl*)view).commandId isEqual:self.selectedShortcutCommandId]) {
+      [(ShortcutRecorderControl*)view beginRecording]; return;
+    }
+  }
+}
+
 - (void)focusShortcutListAfterRebuild {
   dispatch_async(dispatch_get_main_queue(), ^{
     if (self.shortcutListView && self.shortcutListView.window == self.window) {
       [self.window makeFirstResponder:self.shortcutListView];
+      for (NSView* group in self.shortcutListView.subviews) for (NSView* row in group.subviews) {
+        id commandId = objc_getAssociatedObject(row,kActionPayloadKey);
+        if ([commandId isKindOfClass:NSString.class] && [commandId isEqual:self.selectedShortcutCommandId]) [row scrollRectToVisible:row.bounds];
+      }
     }
   });
 }
@@ -466,10 +517,18 @@
     [menu addItem:item];
   }
 
-  NSPoint point = NSMakePoint(NSMaxX(sender.bounds), NSMaxY(sender.bounds));
-  [menu popUpMenuPositioningItem:nil atLocation:point inView:sender];
+  RadiusSettingsPresentMenu(menu, sender);
 }
 
+- (void)confirmResetAllShortcuts:(id)sender {
+  [self.shortcutResetPanel dismissCard];
+  self.shortcutResetPanel = [[RadiusSettingsQuestionPanel alloc] initWithTitle:@"Reset all shortcuts?" message:@"Restore the default shortcuts and remove your custom key assignments." placeholder:nil confirm:@"Reset All"];
+  self.shortcutResetPanel.completion = ^(NSString* value) { EmitActionPayload(@{@"type":@"reset-all-keybindings"}); };
+  [self.shortcutResetPanel presentInWindow:self.window];
+}
+- (void)showShortcutCategoryFromOverflow:(id)sender {
+  [self showShortcutCategoryMenu:(NSButton*)self.shortcutSearchField];
+}
 - (void)showShortcutOverflowMenu:(NSButton*)sender {
   NSMenu* menu = [[NSMenu alloc] init];
   menu.autoenablesItems = NO;
@@ -477,13 +536,15 @@
     menu.presentationStyle = NSMenuPresentationStyleRegular;
   }
 
-  NSMenuItem* resetAllItem = [[NSMenuItem alloc] initWithTitle:@"Reset All Shortcuts" action:@selector(performNativeRowAction:) keyEquivalent:@""];
+  NSMenuItem* resetAllItem = [[NSMenuItem alloc] initWithTitle:@"Reset All Shortcuts…" action:@selector(confirmResetAllShortcuts:) keyEquivalent:@""];
   resetAllItem.target = self;
   objc_setAssociatedObject(resetAllItem, kActionPayloadKey, @{@"type" : @"reset-all-keybindings"}, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   [menu addItem:resetAllItem];
+  [menu addItem:NSMenuItem.separatorItem];
+  NSMenuItem* filter = [[NSMenuItem alloc] initWithTitle:@"Filter by Category…" action:@selector(showShortcutCategoryFromOverflow:) keyEquivalent:@""];
+  filter.target = self; [menu addItem:filter];
 
-  NSPoint point = NSMakePoint(NSMaxX(sender.bounds), NSMaxY(sender.bounds));
-  [menu popUpMenuPositioningItem:nil atLocation:point inView:sender];
+  RadiusSettingsPresentMenu(menu, sender);
 }
 
 - (NSString*)shortcutPolicyTitle:(NSString*)policy {
@@ -493,6 +554,8 @@
 }
 
 - (void)showShortcutConflictPolicyMenu:(NSButton*)sender {
+  id rowCommandId = objc_getAssociatedObject(sender, kActionPayloadKey);
+  if ([rowCommandId isKindOfClass:NSString.class]) self.selectedShortcutCommandId = rowCommandId;
   NSString* commandId = self.selectedShortcutCommandId ?: @"";
   if (commandId.length == 0) return;
 
@@ -549,8 +612,7 @@
     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   [menu addItem:resetItem];
 
-  NSPoint point = NSMakePoint(NSMaxX(sender.bounds), NSMaxY(sender.bounds));
-  [menu popUpMenuPositioningItem:nil atLocation:point inView:sender];
+  RadiusSettingsPresentMenu(menu, sender);
 }
 
 - (void)clearSelectedShortcut:(id)sender {
@@ -576,7 +638,7 @@
   NSMenuItem* item = sender.selectedItem;
   id payload = objc_getAssociatedObject(item, kActionPayloadKey);
   if ([payload isKindOfClass:[NSDictionary class]]) {
-    EmitActionPayload((NSDictionary*)payload);
+    [self performNativeRowAction:item];
   }
 }
 
@@ -605,7 +667,22 @@
   EmitActionPayload(@{@"type" : @"noop", @"reason" : @"missing-checkbox-payload"});
 }
 
+- (void)controlTextDidEndEditing:(NSNotification*)notification {
+  if (notification.object == self.profileNameField) [self commitInlineProfileName:notification.object];
+  if (notification.object == self.spaceNameField) [self commitInlineSpaceName:notification.object];
+}
 - (void)controlTextDidChange:(NSNotification*)notification {
+  if (notification.object == self.spaceNameField && self.creatingSpace) {
+    self.spaceDraftName = self.spaceNameField.stringValue;
+    NSUInteger length = [self.spaceDraftName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length;
+    self.spaceCreateButton.enabled = length > 0 && length <= 80 && self.spaceDraftProfileId.length > 0;
+    return;
+  }
+  if (notification.object == self.profileNameField && self.creatingProfile) {
+    self.profileDraftName = self.profileNameField.stringValue;
+    self.profileCreateButton.enabled = [[self.profileDraftName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] length]>0;
+    return;
+  }
   if ([notification.object isKindOfClass:[NSTextField class]]) {
     NSTextField* field = (NSTextField*)notification.object;
     BOOL showsConfiguredMask = [objc_getAssociatedObject(field, kChatApiKeyConfiguredMaskKey) boolValue];
@@ -627,9 +704,11 @@
   }
   if (notification.object == self.shortcutSearchField) {
     self.shortcutSearchQuery = self.shortcutSearchField.stringValue ?: @"";
-    [self rebuildPaneContent];
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [self.window makeFirstResponder:self.shortcutSearchField];
-    });
+    [self rebuildShortcutResultsForPane:[self currentShortcutsPane]];
   }
+}
+- (void)textDidEndEditing:(NSNotification*)notification {
+  NSTextView* editor = notification.object;
+  NSMutableDictionary* payload = [objc_getAssociatedObject(editor,kActionPayloadKey) mutableCopy];
+  if (payload) { payload[@"value"] = editor.string; EmitActionPayload(payload); }
 }

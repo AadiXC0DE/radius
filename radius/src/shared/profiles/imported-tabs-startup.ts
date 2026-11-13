@@ -5,8 +5,8 @@ import type {
   BrowserShellImportedTabsSnapshot,
 } from './types'
 
-export const DEFAULT_IMPORTED_TABS_STARTUP_CAP = 13
-export const DEFAULT_IMPORTED_TABS_PINNED_CAP = 9
+export const DEFAULT_IMPORTED_TABS_STARTUP_CAP = Number.MAX_SAFE_INTEGER
+export const DEFAULT_IMPORTED_TABS_PINNED_CAP = Number.MAX_SAFE_INTEGER
 
 export const IMPORTED_STARTUP_GROUP_ID = 'imported-from-source'
 
@@ -28,13 +28,9 @@ function boundedInteger(value: number | undefined, fallback: number, minimum: nu
     : fallback
 }
 
-function importedGroupName(sourceLabel: string | undefined): string {
-  const label = sourceLabel?.trim() || 'Browser'
-  return `Imported from ${label}`
-}
-
 function cloneImportedTab(tab: BrowserShellImportedTabEntry): BrowserShellImportedTabEntry {
   return {
+    ...tab,
     url: tab.url,
     ...(tab.title ? { title: tab.title } : {}),
     ...(tab.sourceId ? { sourceId: tab.sourceId } : {}),
@@ -49,6 +45,7 @@ function cloneImportedTab(tab: BrowserShellImportedTabEntry): BrowserShellImport
 
 function cloneImportedGroup(group: BrowserShellImportedTabGroup): BrowserShellImportedTabGroup {
   return {
+    ...group,
     id: group.id,
     name: group.name,
     collapsed: group.collapsed,
@@ -74,6 +71,7 @@ function cloneImportedTabsSnapshot(
   snapshot: BrowserShellImportedTabsSnapshot,
 ): BrowserShellImportedTabsSnapshot {
   return {
+    ...snapshot,
     version: 1,
     tabs: snapshot.tabs.map(cloneImportedTab),
     groups: snapshot.groups.map(cloneImportedGroup),
@@ -186,7 +184,6 @@ function remapStartupSplits(
 function startupSnapshotFromIndexes(
   snapshot: BrowserShellImportedTabsSnapshot,
   selectedIndexes: readonly number[],
-  options: ImportedTabsStartupPlanOptions,
 ): BrowserShellImportedTabsSnapshot | undefined {
   if (selectedIndexes.length === 0) return undefined
 
@@ -210,25 +207,15 @@ function startupSnapshotFromIndexes(
       tab.discarded = true
       tab.autoDiscardable = true
     }
-    if (tab.pinned === true) {
-      delete tab.groupId
-      return tab
-    }
-    return {
-      ...tab,
-      groupId: IMPORTED_STARTUP_GROUP_ID,
-    }
+    return tab
   })
-  const unpinnedTabIndexes = tabs.flatMap((tab, index) => tab.pinned === true ? [] : [index])
-  const groups = unpinnedTabIndexes.length === 0
-    ? []
-    : [{
-        id: IMPORTED_STARTUP_GROUP_ID,
-        name: importedGroupName(options.sourceLabel),
-        collapsed: true,
-        createdAt: options.createdAtMs ?? Date.now(),
-        tabIndexes: unpinnedTabIndexes,
-      }]
+  const groups = snapshot.groups.map(group => ({
+    ...cloneImportedGroup(group),
+    tabIndexes: group.tabIndexes.flatMap(index => {
+      const mapped = indexBySourceIndex.get(index)
+      return mapped == null ? [] : [mapped]
+    }),
+  })).filter(group => group.tabIndexes.length > 0 || snapshot.groups.find(source => source.id === group.id)?.tabIndexes.length === 0)
 
   return {
     version: 1,
@@ -252,7 +239,7 @@ export function planImportedTabsForStartup(
   )
   const archiveSnapshot = cloneImportedTabsSnapshot(snapshot)
   const selectedIndexes = selectedStartupIndexes(snapshot, maxTabs, maxPinnedTabs)
-  const startupSnapshot = startupSnapshotFromIndexes(snapshot, selectedIndexes, options)
+  const startupSnapshot = startupSnapshotFromIndexes(snapshot, selectedIndexes)
 
   return {
     archiveSnapshot,

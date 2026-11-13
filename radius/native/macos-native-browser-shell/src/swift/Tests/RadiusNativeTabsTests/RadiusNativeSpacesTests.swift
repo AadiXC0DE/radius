@@ -4,6 +4,39 @@ import Testing
 
 @Suite("Profile Spaces")
 struct RadiusNativeSpacesTests {
+  @Test @MainActor func iconSwipeFramesIgnorePendingOutlineAndLateAcknowledgement() throws {
+    func pixels(_ button: RadiusNativeSpaceButton) throws -> Data {
+      let image = NSImage(size: .init(width: 32, height: 32))
+      image.lockFocus()
+      button.drawIcon(in: .init(x: 0, y: 0, width: 32, height: 32))
+      image.unlockFocus()
+      return try #require(image.tiffRepresentation)
+    }
+    for dark in [false, true] {
+      for icon in ["🧪", "symbol:leaf"] {
+        let button = RadiusNativeSpaceButton(frame: .init(x: 0, y: 0, width: 32, height: 32))
+        let destination = RadiusNativeSpace(id: "b", name: "Next", color: "#e25680", active: false, icon: icon)
+        for weight: CGFloat in [0, 0.25, 0.5, 0.75, 1] {
+          button.configure(destination, dark: dark)
+          button.setSelectionWeight(weight)
+          let expected = try pixels(button)
+          button.configure(destination, dark: dark, pending: true)
+          #expect(try pixels(button) == expected, "Pending release cannot change the icon's swipe frame")
+          #expect(button.dot.borderWidth == 0)
+        }
+        let committed = RadiusNativeSpace(id: "b", name: "Next", color: "#e25680", active: true, icon: icon)
+        button.configure(committed, dark: dark, pending: true)
+        button.setSelectionWeight(nil)
+        let awaitingAcknowledgement = try pixels(button)
+        #expect(button.dot.borderWidth == 0)
+        button.configure(committed, dark: dark)
+        #expect(try pixels(button) == awaitingAcknowledgement, "Late acknowledgement cannot flash an outline")
+        button.configure(destination, dark: dark, pending: true)
+        #expect(button.dot.borderWidth == 1.5, "Ordinary pending selection still has feedback")
+      }
+    }
+  }
+
   @Test @MainActor func heldDragSurvivesStateEchoPendingFeedbackAndFooterLayout() throws {
     for dark in [false, true] {
       let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 100, height: 32))
@@ -44,14 +77,14 @@ struct RadiusNativeSpacesTests {
     #expect(buttons[0].isAccessibilitySelected())
     #expect(!buttons[1].isAccessibilitySelected())
     #expect(buttons[1].dot.borderWidth == 1.5)
-    #expect(buttons[1].toolTip == "Opening Next…")
+    #expect(RadiusNativeTooltip.content(for: buttons[1])?.title == "Opening Next…")
     let frames = buttons.map(\.frame)
     view.update(spaces: spaces, dark: false); view.layoutSubtreeIfNeeded()
     #expect(buttons.map(\.frame) == frames)
     #expect(buttons[1].dot.borderWidth == 1.5, "An unchanged state echo preserves pending feedback")
     view.pendingSpaceID = nil; view.layoutSubtreeIfNeeded()
     #expect(buttons[1].dot.borderWidth == 0)
-    #expect(buttons[1].toolTip == "Switch to Next")
+    #expect(RadiusNativeTooltip.content(for: buttons[1])?.title == "Switch to Next")
   }
   @Test func oneStableDotPerSavedSpaceWithoutACreationDot() {
     for count in [0, 1, 2, 3, 4, 20, 100] {
@@ -120,7 +153,7 @@ struct RadiusNativeSpacesTests {
         let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }.sorted { $0.frame.minX < $1.frame.minX }
         #expect(buttons.count == RadiusNativeSpacesLayout.dotCount(count))
         #expect(!view.isHidden)
-        let pitch = min(24, max(12, view.bounds.width / CGFloat(count)))
+        let pitch = min(28, max(12, view.bounds.width / CGFloat(count)))
         #expect(abs((buttons.first!.frame.midX + buttons.last!.frame.midX) / 2
           - max(view.bounds.width, CGFloat(count) * pitch) / 2) < 0.001)
         for pair in zip(buttons, buttons.dropFirst()) {
@@ -133,9 +166,9 @@ struct RadiusNativeSpacesTests {
 
   @Test func densityCompressesContinuouslyBeforeOverflow() {
     let roomy = RadiusNativeSpacesLayout.density(count: 5, availableWidth: 240)
-    #expect(roomy.targetWidth == 24 && roomy.dotDiameter == 6)
+    #expect(roomy.targetWidth == 28 && roomy.dotDiameter == 6)
     let intermediate = RadiusNativeSpacesLayout.density(count: 16, availableWidth: 240)
-    #expect(intermediate.targetWidth == 15 && intermediate.dotDiameter == 4.5)
+    #expect(intermediate.targetWidth == 15 && intermediate.dotDiameter == 4.375)
     let compact = RadiusNativeSpacesLayout.density(count: 20, availableWidth: 240)
     #expect(compact.targetWidth == 12 && compact.dotDiameter == 4)
     for count in [21, 40, 100] {
@@ -163,8 +196,8 @@ struct RadiusNativeSpacesTests {
       let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
       let first = try #require(buttons.first)
       if let original { #expect(first === original) } else { original = first }
-      let pitch = min(24, 240 / CGFloat(count))
-      let diameter = 4 + (pitch - 12) / 6
+      let pitch = min(28, 240 / CGFloat(count))
+      let diameter = 4 + (pitch - 12) / 8
       #expect(first.dot.frame.width == 8, "The selected Space remains a visible landmark")
       for button in buttons.dropFirst() {
         #expect(abs(button.frame.width - pitch) < 0.001)
@@ -178,7 +211,7 @@ struct RadiusNativeSpacesTests {
       view.setFrameSize(.init(width: width, height: 32)); view.layoutSubtreeIfNeeded()
       let buttons = (view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }
       #expect(abs(buttons[1].frame.width - width / 20) < 0.001)
-      #expect(abs(buttons[1].dot.frame.width - (4 + (width / 20 - 12) / 6)) < 0.001)
+      #expect(abs(buttons[1].dot.frame.width - (4 + (width / 20 - 12) / 8)) < 0.001)
     }
   }
 
@@ -242,7 +275,7 @@ struct RadiusNativeSpacesTests {
     }
   }
 
-  @Test func plusKeepsTrailingSlotWithUpdatesDownloadsAndOverflow() {
+  @Test func plusKeepsTrailingSlotWhileUpdateOverridesDownloads() {
     for width: CGFloat in [180, 220, 260, 320, 600] {
       for update in [false, true] {
         for downloads in [false, true] {
@@ -252,13 +285,14 @@ struct RadiusNativeSpacesTests {
           #expect(footer.spaces.midX == width / 2)
           #expect(footer.spaces.width >= RadiusNativeSpacesLayout.targetWidth)
           let controls = [footer.addSpace, footer.spaces]
-            + (update ? [footer.update] : []) + (downloads ? [footer.downloads] : [])
+            + (update ? [footer.update] : []) + (downloads && !update ? [footer.downloads] : [])
           for (index, frame) in controls.enumerated() {
             #expect(CGRect(x: 0, y: 0, width: width, height: 700).contains(frame))
             for other in controls.dropFirst(index + 1) { #expect(!frame.intersects(other)) }
           }
           if update { #expect(footer.update.minX == 8) }
-          if downloads { #expect(footer.downloads.maxX + 4 == footer.addSpace.minX) }
+          if downloads && !update { #expect(footer.downloads.minX == 8) }
+          if update { #expect(footer.downloads.width == 0) }
         }
       }
     }
@@ -283,7 +317,7 @@ struct RadiusNativeSpacesTests {
     }
   }
 
-  @Test @MainActor func fillOnlyHoverIsDarkerWithoutChangingGeometryOrAddingChrome() throws {
+  @Test @MainActor func hoverBackgroundPreservesDotGeometryAndClearsOnExit() throws {
     let window = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 100, height: 100),
       styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -303,7 +337,7 @@ struct RadiusNativeSpacesTests {
         #expect(button.focusRingType == .none)
         #expect(button.dot.borderWidth == 0 && button.layer?.borderWidth == 0)
         #expect(button.layer?.sublayers?.count == 1)
-        #expect((button.layer?.backgroundColor?.alpha ?? 0) == 0)
+        #expect(button.interactionBackgroundColor.alphaComponent == 0)
         let event = try #require(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [],
           timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
         button.mouseEntered(with: event)
@@ -313,9 +347,10 @@ struct RadiusNativeSpacesTests {
         #expect(hovered.greenComponent < before.greenComponent)
         #expect(hovered.blueComponent < before.blueComponent)
         #expect(button.dot.frame == frame)
-        #expect((button.layer?.backgroundColor?.alpha ?? 0) == 0)
+        #expect(button.interactionBackgroundColor.alphaComponent == (dark ? 0.08 : 0.06))
         #expect(button.dot.borderWidth == 0 && button.layer?.borderWidth == 0)
         button.mouseExited(with: event)
+        #expect(button.interactionBackgroundColor.alphaComponent == 0)
         #expect(button.dot.backgroundColor == restingFill)
         if !selected {
           // Changing an inactive Space's theme must not color its dot.

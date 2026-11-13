@@ -179,7 +179,7 @@ test('Dia import overlays flushed favorites onto Chromium session tabs as pinned
   })
 })
 
-test('Dia import appends pinned favorites that are absent from Chromium session tabs', () => {
+test('Dia import preserves sidebar order including favorites absent from Chromium sessions', () => {
   withTempHome((home) => {
     const userDataPath = join(home, 'Library', 'Application Support', 'Dia', 'User Data')
     const profilePath = join(userDataPath, 'Default')
@@ -238,10 +238,10 @@ test('Dia import appends pinned favorites that are absent from Chromium session 
       url: tab.url,
       pinned: tab.pinned === true,
     })), [
+      { url: 'https://www.figma.com/login', pinned: true },
       { url: 'https://accounts.google.com/b/0/AddMailService', pinned: true },
       { url: 'https://www.reddit.com/', pinned: true },
       { url: 'https://arxiv.org/abs/2504.13587', pinned: false },
-      { url: 'https://www.figma.com/login', pinned: true },
     ])
   })
 })

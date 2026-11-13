@@ -13,6 +13,7 @@ export function rendererActionContext(
   profiles: Pick<RendererProfilesSnapshot, 'profiles' | 'currentProfile'>,
   availableRendererCommands: ReadonlySet<BrowserShortcutId>,
   hasRecentlyClosed: boolean,
+  spaceCount?: number,
 ): ActionContext {
   const tab = state?.tabs.find(tab => tab.tabId === state.activeTabId)
   const group = state?.tabGroups.find(group => tab && group.tabIds.includes(tab.tabId))
@@ -24,6 +25,7 @@ export function rendererActionContext(
     isChat: Boolean(tab && isChatComposerSurfaceUrl(tab.url)),
     isNewChat: Boolean(tab && isNewtabUrl(tab.url)),
     profileCount: profiles.profiles.length,
+    spaceCount,
     tabCount: state?.tabs.length ?? 0,
     tabSlotCount: state?.tabSlots.length ?? 0,
     activeTabIndex: state?.tabs.findIndex(tab => tab.tabId === state.activeTabId) ?? -1,

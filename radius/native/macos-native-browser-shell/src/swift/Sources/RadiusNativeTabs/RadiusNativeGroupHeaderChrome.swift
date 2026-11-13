@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 
 /// Presentation-only projection of the same visible slots as the tab list.
@@ -34,15 +34,22 @@ public struct RadiusNativeGroupFaviconPreview: Equatable, Sendable {
   }
 }
 
-/// Shared trailing column for section plus, project New Chat and group close actions.
+/// Shared columns for section menu/plus and project disclosure/New Chat actions.
 enum RadiusNativeProjectSectionControls {
   static let actionSize: CGFloat = 20
   static let actionRightInset: CGFloat = 8
+  static let actionCenterSpacing: CGFloat = 24
   static var actionCenterRightInset: CGFloat { actionRightInset + actionSize / 2 }
 
   static func actionFrame(in bounds: CGRect) -> CGRect {
     CGRect(x: max(bounds.minX, bounds.maxX - actionRightInset - actionSize),
       y: bounds.midY - actionSize / 2, width: actionSize, height: actionSize)
+  }
+
+  static func menuFrame(in bounds: CGRect) -> CGRect {
+    let action = actionFrame(in: bounds)
+    return CGRect(x: max(bounds.minX, action.minX - actionCenterSpacing),
+      y: action.minY, width: action.width, height: action.height)
   }
 }
 
@@ -97,14 +104,12 @@ struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
     let titleX = bounds.minX + normal.titleFrame.minX
     // Group close and project New Chat share the section plus's centerline,
     // correcting for the rows' outer insets without changing the click targets.
-    // Preserve the project disclosure position independently of that column.
-    let childControlCenterInset = CGFloat(metrics.groupedRightInset - metrics.groupHeaderRightInset
-      + appearance.trailingControlRightInset + appearance.closeControlSize / 2)
+    // The disclosure shares the section menu's centerline and icon spacing.
     let actionCenterInset = CGFloat(metrics.normalRightInset - metrics.groupHeaderRightInset)
       + RadiusNativeProjectSectionControls.actionCenterRightInset
     let trailing = CGRect(x: right - actionCenterInset - 11, y: y - 11, width: 22, height: 22)
-    let disclosure = project ? CGRect(x: right - childControlCenterInset - 37,
-      y: y - 11, width: 22, height: 22) : .zero
+    let disclosure = project ? trailing.offsetBy(
+      dx: -RadiusNativeProjectSectionControls.actionCenterSpacing, dy: 0) : .zero
     let titleEnd = project ? disclosure.minX : trailing.minX
     let badge = worktree ? CGRect(x: titleEnd - 18, y: y - 7, width: 14, height: 14) : .zero
     return .init(leading: leading, title: CGRect(x: titleX, y: bounds.minY,
@@ -127,9 +132,56 @@ enum RadiusNativeGroupHeaderPalette {
   static func primary(dark: Bool) -> RadiusNativeRGBA { .rgb255(dark ? 245 : 23, dark ? 245 : 23, dark ? 245 : 23) }
   static func container(dark: Bool, appearance: RadiusNativeTabAppearance) -> RadiusNativeRGBA {
     let hover = appearance.hoverSurface(dark: dark)
-    return hover.withAlpha(hover.alpha * 0.64)
+    return hover.withAlpha(hover.alpha * 0.4)
   }
-  static func border(dark: Bool) -> RadiusNativeRGBA { primary(dark: dark).withAlpha(0.08) }
+  static func border(dark: Bool) -> RadiusNativeRGBA { .white.withAlpha(dark ? 0.10 : 0.28) }
+}
+
+/// A shallow grouping surface over the sidebar's live material. Keep the
+/// selected tab as the raised glass layer; groups need neither another filter
+/// nor a drop shadow. Geometry and visibility remain owned by the tab scene.
+@MainActor
+final class RadiusNativeGroupSurfaceView: NSView {
+  private var dark = false
+  private var appearanceTokens = RadiusNativeTabAppearance.radiusDefaults
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    setAccessibilityHidden(true)
+    NSWorkspace.shared.notificationCenter.addObserver(self,
+      selector: #selector(refreshEnvironment),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  deinit { NSWorkspace.shared.notificationCenter.removeObserver(self) }
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  func configure(dark: Bool, appearance: RadiusNativeTabAppearance, cornerRadius: CGFloat) {
+    self.dark = dark
+    appearanceTokens = appearance
+    layer?.cornerRadius = cornerRadius
+    refreshEnvironment()
+  }
+
+  @objc private func refreshEnvironment() {
+    applyEnvironment(reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+      increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+  }
+
+  func applyEnvironment(reduceTransparency: Bool, increaseContrast: Bool) {
+    let opaque = reduceTransparency || increaseContrast
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    layer?.backgroundColor = (opaque ? appearanceTokens.activeSurface(dark: dark).withAlpha(1)
+      : RadiusNativeGroupHeaderPalette.container(dark: dark, appearance: appearanceTokens)).chromeCGColor
+    layer?.borderColor = (increaseContrast
+      ? RadiusNativeGroupHeaderPalette.primary(dark: dark).withAlpha(0.45)
+      : RadiusNativeGroupHeaderPalette.border(dark: dark)).chromeCGColor
+    layer?.borderWidth = increaseContrast ? 1 : 0.5
+    layer?.shadowOpacity = 0
+    CATransaction.commit()
+  }
 }
 
 /// A transient control press, not a browser-state or native revision model.

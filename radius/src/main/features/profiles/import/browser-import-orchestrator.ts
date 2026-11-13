@@ -1,3 +1,5 @@
+import { ImportContext } from '@main/features/settings/import-data/context'
+import { isChromiumImportSource } from '@shared/profiles/import-sources'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -7,7 +9,6 @@ import type {
   BrowserImportProfileResult,
   BrowserImportRunInput,
   BrowserImportRunResult,
-  BrowserImportSource,
   BrowserImportSurface,
   BrowserImportWarningDetail,
   BrowserShellProfileImportStores,
@@ -83,9 +84,7 @@ function defaultImportOptions(input: ImportBrowserProfileInput): BrowserShellPro
   }
 }
 
-function isChromiumSource(source: BrowserImportSource): source is Extract<BrowserImportSource, 'arc' | 'dia' | 'chrome' | 'brave'> {
-  return source === 'arc' || source === 'dia' || source === 'chrome' || source === 'brave'
-}
+const isChromiumSource = isChromiumImportSource
 
 function sensitiveImportPaths(input: ImportBrowserProfileInput): string[] {
   return [input.sourceProfilePath, input.sourceUserDataPath]
@@ -221,6 +220,7 @@ async function importBrowserSecrets(
   input: ImportBrowserProfileInput,
   profile: BrowserShellProfileRecord,
   summary: BrowserShellProfileImportSummary,
+  context?: ImportContext,
 ): Promise<void> {
   if (!summary.stores?.cookies && !summary.stores?.passwords && !summary.stores?.creditCards) return
 
@@ -244,6 +244,7 @@ async function importBrowserSecrets(
     },
     allowKeychainPrompt: true,
     conflictPolicy: 'skip',
+    context,
   })
 
   summary.imported = [...new Set([...summary.imported, ...result.imported])]
@@ -369,7 +370,7 @@ async function importBrowserExtensions(
   }
 }
 
-export async function runSingleBrowserImport(input: ImportBrowserProfileInput): Promise<BrowserImportProfileResult> {
+export async function runSingleBrowserImport(input: ImportBrowserProfileInput, context?: ImportContext): Promise<BrowserImportProfileResult> {
   const options = defaultImportOptions(input)
   const summary = buildInitialSummary(input, options)
   let importStage: BrowserImportTelemetryStage = 'profile-create'
@@ -409,7 +410,7 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
         importStage = 'secrets-import'
         captureBrowserImportStage(input.sourceBrowser, importStage, options)
       }
-      await importBrowserSecrets(input, profile, mergedSummary)
+      await importBrowserSecrets(input, profile, mergedSummary, context)
     }
     if (mergedSummary.stores?.extensions === true && isChromiumSource(input.sourceBrowser)) {
       importStage = 'extensions-import'
@@ -484,13 +485,16 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput): 
   }
 }
 
-export async function runBrowserImport(input: BrowserImportRunInput): Promise<BrowserImportRunResult> {
+export async function runBrowserImport(input: BrowserImportRunInput, sharedContext?: ImportContext): Promise<BrowserImportRunResult> {
   const profiles: BrowserImportProfileResult[] = []
-  for (const profileInput of input.profiles) {
-    await waitForImportProfileStageYield()
-    profiles.push(await runSingleBrowserImport(profileInput))
-    await waitForImportProfileStageYield()
-  }
+  const context = sharedContext ?? new ImportContext()
+  try {
+    for (const profileInput of input.profiles) {
+      await waitForImportProfileStageYield()
+      profiles.push(await runSingleBrowserImport(profileInput, context))
+      await waitForImportProfileStageYield()
+    }
+  } finally { if (!sharedContext) await context.dispose() }
   return {
     profiles,
     warnings: profiles.flatMap((profile) => profile.summary.warnings),

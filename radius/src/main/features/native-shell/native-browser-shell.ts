@@ -1,10 +1,14 @@
+import { SpaceLookProjection, spaceLookUsesDarkAppearance } from './space-look-projection'
+import type { SpaceLook } from '@shared/profiles/space-look'
 import { recordStartupReadiness } from '@main/lib/observability/startup-readiness'
 import type { CreateSpaceInput } from '@shared/profiles/spaces'
 import { profileSpaceHost, activeProfileSpaceWindow, stableProfileWindowEnabled } from '../profiles/window-manager/profile-space-presentation'
 import { chatTextColor } from '@shared/appearance/chat-text'
+import { SPACE_THEME_UPDATED_EVENT } from '@shared/profiles/channels'
 import { chatBubbleColor } from '@shared/appearance/chat-bubble'
 import {
   BrowserWindow,
+  nativeTheme,
   ipcMain,
   webContents as electronWebContents,
   type WebContents,
@@ -82,7 +86,9 @@ type NativeBrowserShellOwner = {
   agentControlFocus: NativeAgentControlFocusController
   geometryRetryTimer: ReturnType<typeof setTimeout> | null
   geometryRetryAttempts: number
+  publishedThemeColor?: string
   latestGeometry: NativeBrowserShellGeometry | null
+  spaceCommands?: NativeSpaceCommandRouter | null
 }
 
 const owners = new Map<string, NativeBrowserShellOwner>()
@@ -99,6 +105,12 @@ export function subscribeNativeBrowserShellPresentation(sender: WebContents, lis
 }
 
 function notifyPresentation(owner: NativeBrowserShellOwner): void {
+  // A small window-scoped push keeps previews live without reloading Profiles
+  // or broadcasting a different Space's theme to other browser windows.
+  if (owner.publishedThemeColor !== owner.state.accentColor && !owner.sender.isDestroyed()) {
+    owner.publishedThemeColor = owner.state.accentColor
+    owner.sender.send(SPACE_THEME_UPDATED_EVENT, owner.state.accentColor)
+  }
   if (!owner.sourceWindow.isDestroyed()) {
     owner.agentControlFocus.update(owner.state)
   }
@@ -136,6 +148,11 @@ function ownerForWindowId(windowId: number): NativeBrowserShellOwner | null {
     if (owner.sourceWindow.id === windowId) return owner
   }
   return null
+}
+
+export function getNativeBrowserShellTheme(windowId: number) {
+  const owner = ownerForWindowId(windowId)
+  return owner ? { accentColor: owner.state.accentColor, dark: owner.state.dark } : null
 }
 
 function ownerForSender(sender: WebContents): NativeBrowserShellOwner | null {
@@ -483,16 +500,20 @@ export function requestNativeBrowserShellSplitMenu(sender: WebContents): boolean
 
 export function registerNativeBrowserShellHandlers(options: {
   spacesForSender?: (sender: WebContents) => NativeBrowserShellState['spaces']
+  spaceSwipeHaptics?: () => boolean
   pageReadinessChanged?: (window: BrowserWindow, ready: boolean) => void
   spaceCreationForSender?: (sender: WebContents) => NativeBrowserShellState['spaceCreation']
+  spaceLookForSender?: (sender: WebContents) => SpaceLook | null
   spaceAccentForSender?: (sender: WebContents) => string | null
+  openSpaceMenu?: (source: BrowserWindow, spaceId: string, anchor: { x: number; y: number; width: number; height: number }) => void
+  reorderSpaces?: (source: BrowserWindow, spaceIds: string[]) => Promise<void>
   selectSpace?: (source: BrowserWindow, spaceId: string) => Promise<void>
   updates?: {
     getState: () => BrowserShellUpdateState
     subscribe: (listener: (state: BrowserShellUpdateState) => void) => () => void
     run: (action: NativeSidebarUpdatePresentation['action']) => Promise<BrowserShellUpdateActionResult>
   }
-  createSpace?: (source: BrowserWindow, input: CreateSpaceInput, draftId: string) => Promise<void>
+  createSpace?: (source: BrowserWindow, input: CreateSpaceInput, draftId: string, signal: AbortSignal) => Promise<void>
 } = {}): () => void {
   const bridge = getNativeBrowserShellBridge()
   options.updates?.subscribe((state) => {
@@ -503,11 +524,65 @@ export function registerNativeBrowserShellHandlers(options: {
       }
     }
   })
+  const lookProjections = new WeakMap<WebContents, Map<string, SpaceLookProjection>>()
+  const siteColors = new WeakMap<WebContents, string | null>()
+  let publishSpaces = () => {}
+  const watchSiteColor = (page: WebContents | null): string | null => {
+    if (!page || page.isDestroyed()) return null
+    if (!siteColors.has(page)) {
+      siteColors.set(page, null)
+      const setColor = (color: unknown) => {
+        const next = typeof color === 'string' && /^#[\da-f]{6}$/i.test(color) ? color : null
+        if (siteColors.get(page) !== next) { siteColors.set(page, next); publishSpaces() }
+      }
+      let navigationGeneration = 0
+      page.on('did-change-theme-color', (_event, color) => { navigationGeneration++; setColor(color) })
+      page.on('did-start-navigation', (_event, _url, inPlace, isMainFrame) => {
+        if (isMainFrame && !inPlace) { navigationGeneration++; setColor(null) }
+      })
+      const readThemeColor = () => {
+        const generation = navigationGeneration
+        // Resolve CSS color syntax and media-specific meta tags in the page's
+        // own color engine, then only admit the resulting RGB bytes.
+        void page.executeJavaScript(`(() => {
+          const meta = [...document.querySelectorAll('meta[name="theme-color"]')]
+            .find(item => !item.media || matchMedia(item.media).matches);
+          if (!meta || !CSS.supports('color', meta.content)) return null;
+          const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+          const context = canvas.getContext('2d'); if (!context) return null;
+          context.fillStyle = meta.content; context.fillRect(0, 0, 1, 1);
+          const bytes = context.getImageData(0, 0, 1, 1).data;
+          return bytes[3] ? '#' + [...bytes].slice(0, 3).map(value => value.toString(16).padStart(2, '0')).join('') : null;
+        })()`).then(color => { if (generation === navigationGeneration) setColor(color) }).catch(() => {})
+      }
+      page.on('did-finish-load', readThemeColor)
+      readThemeColor()
+    }
+    return siteColors.get(page) ?? null
+  }
   const projectSpaces = (state: NativeBrowserShellState, sender: WebContents) => {
+    state.spaceSwipeHaptics = options.spaceSwipeHaptics?.() ?? true
     if (options.spacesForSender) state.spaces = options.spacesForSender(sender)
     if (options.spaceCreationForSender) state.spaceCreation = options.spaceCreationForSender(sender)
     const accent = options.spaceAccentForSender?.(sender)
     if (accent) state.accentColor = accent
+    const look = options.spaceLookForSender?.(sender)
+    // Always resolve inheritance from the app, including removal of an override
+    // on a retained shell whose previous snapshot was already forced dark/light.
+    if (options.spaceLookForSender) state.dark = spaceLookUsesDarkAppearance(look, nativeTheme.shouldUseDarkColors, state.privateWindow === true)
+    delete state.spaceLook
+    if (look) {
+      let projections = lookProjections.get(sender)
+      if (!projections) { projections = new Map(); lookProjections.set(sender, projections) }
+      const id = state.spaces?.find(space => space.active)?.id ?? sender.id.toString()
+      let projection = projections.get(id)
+      if (!projection) { projection = new SpaceLookProjection(); projections.set(id, projection) }
+      const pageId = state.singlePaneLayout.targetWebContentsId
+        ?? state.activeTabId
+      const page = look.takeSiteColor && pageId ? electronWebContents.fromId(pageId) : null
+      state.spaceLook = projection.resolve(look, state.tabs.map(tab => tab.tabId), watchSiteColor(page ?? null))
+      state.accentColor = state.spaceLook.colors[0].hex
+    }
     return state
   }
 
@@ -527,6 +602,7 @@ export function registerNativeBrowserShellHandlers(options: {
         owner.sender.removeListener('did-start-navigation', owner.onNavigation)
       }
       owners.delete(shellId)
+      owner.spaceCommands?.dispose()
       notifyPresentation(owner)
     }
     return hide ? bridge.hide(shellId) : owner !== undefined
@@ -630,9 +706,11 @@ export function registerNativeBrowserShellHandlers(options: {
         current: () => owners.get(state.shellId) === owner && !sender.isDestroyed() &&
           !sourceWindow.isDestroyed() && sourceWindow.webContents === sender ? owner.state : null,
         select: spaceId => selectSpace(sourceWindow, spaceId),
-        create: createSpace ? (input, draftId) => createSpace(sourceWindow, input, draftId) : undefined,
+        reorder: options.reorderSpaces ? ids => options.reorderSpaces!(sourceWindow, ids) : undefined,
+        create: createSpace ? (input, draftId, signal) => createSpace(sourceWindow, input, draftId, signal) : undefined,
         acknowledge: result => { bridge.acknowledgeCommand(state.shellId, result) },
       }) : null
+      owner.spaceCommands = spaceCommands
       const updateCommands = options.updates ? new NativeUpdateCommandRouter({
         current: () => owners.get(state.shellId) === owner && !sender.isDestroyed() &&
           !sourceWindow.isDestroyed() ? owner.state : null,
@@ -645,11 +723,17 @@ export function registerNativeBrowserShellHandlers(options: {
         state,
         (intent) => {
           if (owners.get(state.shellId) === owner && !sender.isDestroyed()) {
+            if (intent.action === 'open-space-context-menu') {
+              if (!sourceWindow.isDestroyed() && owner.state.spaces?.some(space => space.id === intent.spaceId)) {
+                options.openSpaceMenu?.(sourceWindow, intent.spaceId, intent.anchorRect)
+              }
+              return
+            }
             if (intent.action === 'run-app-update') {
               void updateCommands?.dispatch(intent)
               return
             }
-            if ((intent.action === 'select-space' || intent.action === 'create-space') && spaceCommands) {
+            if ((intent.action === 'select-space' || intent.action === 'create-space' || intent.action === 'cancel-space-creation' || intent.action === 'reorder-spaces') && spaceCommands) {
               void spaceCommands.dispatch(intent)
               return
             }
@@ -777,18 +861,21 @@ export function registerNativeBrowserShellHandlers(options: {
   )
   // Registry mutations update retained/hidden windows synchronously, before a
   // later renderer IPC can publish a stale singleton bootstrap projection.
-  return () => {
+  publishSpaces = () => {
     if (!options.spacesForSender) return
     for (const owner of owners.values()) {
       if (owner.sender.isDestroyed()) continue
       const next = projectSpaces({ ...owner.state }, owner.sender)
       if (JSON.stringify(next.spaces) === JSON.stringify(owner.state.spaces)
+        && next.spaceSwipeHaptics === owner.state.spaceSwipeHaptics
         && JSON.stringify(next.spaceCreation) === JSON.stringify(owner.state.spaceCreation)
-        && next.accentColor === owner.state.accentColor) continue
+        && next.accentColor === owner.state.accentColor && next.dark === owner.state.dark
+        && JSON.stringify(next.spaceLook) === JSON.stringify(owner.state.spaceLook)) continue
       const previous = owner.state
       owner.state = next
       if (!bridge.update(next.shellId, next)) owner.state = previous
       notifyPresentation(owner)
     }
   }
+  return publishSpaces
 }

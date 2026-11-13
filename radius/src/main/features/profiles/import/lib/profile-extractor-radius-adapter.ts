@@ -118,9 +118,12 @@ export function toRadiusImportedTabsSnapshot(
 
   return {
     version: 1,
+    ...(snapshot.warnings?.length ? { warnings: [...snapshot.warnings] } : {}),
+    ...(snapshot.sourceIsAuthoritative ? { sourceIsAuthoritative: true } : {}),
     tabs: snapshot.tabs.map((tab) => {
       const favicon = faviconForImportedTab(tab, faviconLookup)
       return {
+        ...tab,
         url: tab.url,
         ...(tab.title ? { title: tab.title } : {}),
         ...(tab.sourceId ? { sourceId: tab.sourceId } : {}),
@@ -130,6 +133,7 @@ export function toRadiusImportedTabsSnapshot(
       }
     }),
     groups: snapshot.groups.map((group) => ({
+      ...group,
       id: group.id,
       name: group.name,
       collapsed: group.collapsed,

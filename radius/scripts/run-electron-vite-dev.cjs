@@ -24,7 +24,8 @@ if (process.env.RADIUS_ELECTRON_VITE_DEV_DRY_RUN === '1') {
 
 const child = spawn(electronViteBin, args, {
   stdio: 'inherit',
-  env: process.env,
+  // Dev rebuilds must not upload release source maps from a token in .env.
+  env: { ...process.env, SENTRY_AUTH_TOKEN: '' },
   detached: process.platform !== 'win32',
 })
 

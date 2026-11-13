@@ -143,6 +143,38 @@ int main() {
     Key(window, 36, @"\r");
     Check([Result()[@"decision"] isEqual:@"cancel"], "Return preserves a warning's safe default");
 
+    NSDictionary* deleteSpace = @{
+      @"fields" : @[], @"title" : @"Delete “Work”?",
+      @"detail" : @"Its tabs will close and its settings will be removed. The Profile and its sign-ins will stay.",
+      @"primaryLabel" : @"Delete", @"primaryKind" : @"danger",
+      @"cancelLabel" : @"Cancel", @"defaultAction" : @"cancel",
+      @"dismissesOnOutsideClick" : @NO, @"dialogStyle" : @"settings-modal",
+    };
+    for (NSString* appearance in @[@"light", @"dark"]) {
+      NSMutableDictionary* payload = [deleteSpace mutableCopy];
+      payload[@"appearance"] = appearance;
+      session = show(payload);
+      Check(window.contentView.subviews.lastObject == session.overlayView, "space confirmation sits above native content");
+      Check(session.defaultButton != session.primaryButton, "space deletion defaults to Cancel");
+      for (NSButton* button in session.actionButtons) {
+        CheckButtonLabelFits((BSWorktreeDialogButton*)button);
+        Check(NSContainsRect(session.dialogCard.bounds, button.frame), "space deletion actions fit the card");
+      }
+      Capture(session.dialogCard, [NSString stringWithFormat:@"delete-space-%@.png", appearance]);
+      NSPoint backdrop = [session.overlayView convertPoint:NSMakePoint(5, 5) toView:nil];
+      [session.overlayView mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:backdrop modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1]];
+      Check(!session.resolved, "space deletion ignores backdrop clicks");
+      Key(window, 36, @"\r");
+      Check([Result()[@"decision"] isEqual:@"cancel"], "Return cancels space deletion");
+      Check(!WorktreeDialogSessions()[@"test"], "space cancellation removes its overlay");
+    }
+    session = show(deleteSpace);
+    Key(window, 53, @"\e");
+    Check([Result()[@"decision"] isEqual:@"cancel"], "Escape cancels space deletion");
+    session = show(deleteSpace);
+    [session.primaryButton performClick:nil];
+    Check([Result()[@"decision"] isEqual:@"accept"], "explicit Delete confirms space deletion");
+
     // A download can finish navigating just after its warning is presented.
     // Reproduce the resulting native browser focus handoff after initial focus.
     NSTextView* page = [[NSTextView alloc] initWithFrame:NSMakeRect(20, 20, 400, 220)];

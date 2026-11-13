@@ -9,6 +9,7 @@ export interface ActionContext {
   isChat: boolean
   isNewChat: boolean
   profileCount: number
+  spaceCount?: number
   tabCount: number
   tabSlotCount: number
   activeTabIndex: number
@@ -26,9 +27,12 @@ export interface ActionContext {
 export function actionDisabledReason(id: string, context: ActionContext): string | undefined {
   if (id === 'spaces.previous' || id === 'spaces.next') {
     if (context.isPrivate) return 'Spaces are unavailable in private windows.'
-    if (context.profileCount < 2) return 'Add another Space first.'
+    if ((context.spaceCount ?? context.profileCount) < 2) return 'Add another Space first.'
   }
-  if (/^profiles\.switch-/.test(id) && Number(id.split('-').at(-1)) > context.profileCount) return 'This profile does not exist.'
+  if (/^profiles\.switch-/.test(id)) {
+    if (context.isPrivate) return 'Spaces are unavailable in private windows.'
+    if (Number(id.split('-').at(-1)) > (context.spaceCount ?? context.profileCount)) return 'This Space does not exist.'
+  }
   if (/^tabs\.select-/.test(id)) {
     const number = Number(id.split('-').at(-1))
     // Cmd+9 means the last slot, not a ninth tab. Split panes share one slot.

@@ -1,4 +1,6 @@
-import { cp, mkdir, rm } from 'node:fs/promises'
+import { isChromiumImportSource } from '@shared/profiles/import-sources'
+import { downloadStoreExtension } from './extension-store-package'
+import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
 import {
@@ -20,7 +22,6 @@ import type {
 import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 import {
   loadExtensionIntoSession,
-  persistExtensionPathForProfile,
 } from '@main/features/browser-extensions/extensions'
 
 type ExtensionSession = Session & {
@@ -33,10 +34,12 @@ export type BrowserExtensionImportResult = {
   importedCount: number
   skippedCount: number
   warnings: string[]
+  copiedCount?: number
+  storeCount?: number
 }
 
 function isChromiumExtensionImportSource(source: BrowserImportSource): boolean {
-  return source === 'arc' || source === 'dia' || source === 'chrome' || source === 'brave'
+  return isChromiumImportSource(source)
 }
 
 function importedExtensionPath(
@@ -57,11 +60,11 @@ async function copyExtensionForImport(
   profileId: string,
   installation: ChromiumExtensionInstallation,
 ): Promise<string> {
-  const destination = importedExtensionPath(profileId, installation)
-  await rm(destination, { recursive: true, force: true })
-  await mkdir(dirname(destination), { recursive: true })
-  await cp(installation.path, destination, { recursive: true })
-  return destination
+  const root = dirname(importedExtensionPath(profileId, installation))
+  await mkdir(root, { recursive: true })
+  const destination = await mkdtemp(resolve(root, 'copy-'))
+  try { await cp(installation.path, destination, { recursive: true }); return destination }
+  catch (error) { await rm(destination, { recursive: true, force: true }); throw error }
 }
 
 function serializeExtensionLabel(installation: ChromiumExtensionInstallation): string {
@@ -90,6 +93,8 @@ export async function importBrowserExtensionsToProfile(options: {
   sourceBrowser: BrowserImportSource
   sourceProfilePath: string
   profile: BrowserShellProfileRecord
+  extensionIds?: readonly string[]
+  skipExisting?: boolean
 }): Promise<BrowserExtensionImportResult> {
   if (!isChromiumExtensionImportSource(options.sourceBrowser)) {
     return { importedCount: 0, skippedCount: 0, warnings: [] }
@@ -104,6 +109,7 @@ export async function importBrowserExtensionsToProfile(options: {
   }
 
   const installations = discoverChromiumExtensions(options.sourceProfilePath)
+    .filter(item => !options.extensionIds || options.extensionIds.includes(item.id))
   if (installations.length === 0) {
     return { importedCount: 0, skippedCount: 0, warnings: [] }
   }
@@ -118,20 +124,31 @@ export async function importBrowserExtensionsToProfile(options: {
   }
 
   let importedCount = 0
+  let copiedCount = 0
+  let storeCount = 0
   let skippedCount = 0
   const warnings: string[] = []
 
   for (const installation of installations) {
     try {
-      const destination = await copyExtensionForImport(options.profile.id, installation)
-      const existing: Extension | undefined = ses.extensions.getExtension(installation.id)
-      const extension = existing ?? await loadExtensionIntoSession(options.profile.id, ses, {
-        path: destination,
-        allowFileAccess: true,
-      })
-
-      if (existing) {
-        persistExtensionPathForProfile(options.profile.id, destination)
+      if (options.skipExisting && ses.extensions.getExtension(installation.id)) {
+        skippedCount += 1
+        continue
+      }
+      let destination: string | undefined
+      let extension = ses.extensions.getExtension(installation.id)
+      if (extension) { skippedCount++; continue }
+      try {
+        destination = await downloadStoreExtension(installation, resolve(app.getPath('userData'), 'extensions', 'imported', options.profile.id))
+        extension = await loadExtensionIntoSession(options.profile.id, ses, { path: destination, allowFileAccess: installation.allowFileAccess === true })
+        storeCount++
+      } catch {
+        if (destination) await rm(destination, { recursive: true, force: true })
+        destination = await copyExtensionForImport(options.profile.id, installation)
+        try {
+          extension = await loadExtensionIntoSession(options.profile.id, ses, { path: destination, allowFileAccess: installation.allowFileAccess === true })
+          copiedCount++
+        } catch (error) { await rm(destination, { recursive: true, force: true }); throw error }
       }
       // Mirror the source browser's toolbar pinning. Profiles without recorded
       // pinning state fall back to pinned so imported extensions stay reachable
@@ -153,5 +170,5 @@ export async function importBrowserExtensionsToProfile(options: {
     }
   }
 
-  return { importedCount, skippedCount, warnings }
+  return { importedCount, skippedCount, warnings, copiedCount, storeCount }
 }

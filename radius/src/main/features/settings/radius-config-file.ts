@@ -1,3 +1,4 @@
+import { isAppIconId, type AppIconId } from '@shared/settings/app-icons'
 import { constants, copyFileSync, existsSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse } from 'smol-toml'
@@ -9,7 +10,7 @@ import { migrateRetiredTerminalConfig } from './retired-terminal-config'
 
 export type RadiusConfiguration = Record<string, unknown> & {
   version?: number
-  appearance?: { theme?: 'system' | 'light' | 'dark' }
+  appearance?: { theme?: 'system' | 'light' | 'dark'; app_icon?: AppIconId }
   preferences?: Record<string, unknown>
   chat?: Record<string, unknown>
   shortcuts?: Record<string, string[]>
@@ -18,12 +19,14 @@ export type RadiusConfiguration = Record<string, unknown> & {
 }
 
 export const RUNTIME_PREFERENCE_KEYS = new Set([
+  'defaultDownloadDirectory', 'openAtLogin',
   'agentHarnessModelCatalogs', 'agentHarnessModelCatalogsByCredentialSource',
   'agentHarnessModelCatalogActiveCacheKeys',
 ])
 
 export function preferenceConfigPath(key: string): string[] {
-  return key === 'themePreference' ? ['appearance', 'theme']
+  return key === 'appIcon' ? ['appearance', 'app_icon']
+    : key === 'themePreference' ? ['appearance', 'theme']
     : ['preferences', key.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`)]
 }
 
@@ -39,7 +42,7 @@ export function validateRadiusConfiguration(config: unknown): asserts config is 
     if (favorites !== undefined && (!isConfigRecord(favorites) || Object.values(favorites).some(value => typeof value !== 'boolean'))) {
       throw new Error('preferences.chat_model_favorites values must be booleans.')
     }
-    const booleanKeys = ['suppress_nextjs_overlay', 'add_co_author_trailer', 'agent_completion_sound', 'share_chat_telemetry', 'claude_code_disable_experimental_betas', 'hide_reasoning_events', 'disable_extension_newtab_overrides', 'arrow_keys_move_element', 'share_content_data', 'focus_mode_tabs_overlay']
+    const booleanKeys = ['keep_mac_awake', 'warn_before_quitting', 'space_swipe_haptics', 'update_automatically', 'ask_where_to_save_downloads', 'suppress_nextjs_overlay', 'add_co_author_trailer', 'agent_completion_sound', 'share_chat_telemetry', 'claude_code_disable_experimental_betas', 'hide_reasoning_events', 'disable_extension_newtab_overrides', 'arrow_keys_move_element', 'share_content_data', 'focus_mode_tabs_overlay']
     for (const key of booleanKeys) if (config.preferences[key] !== undefined && typeof config.preferences[key] !== 'boolean') throw new Error(`preferences.${key} must be true or false.`)
     for (const key of ['preferred_editor', 'default_clone_directory', 'update_channel']) if (config.preferences[key] !== undefined && typeof config.preferences[key] !== 'string') throw new Error(`preferences.${key} must be a string.`)
     for (const [key, allowed] of Object.entries({ tab_layout: ['sidebar'], dev_tools_mode: ['inline', 'popout'], bookmark_bar_visibility: ['always', 'newtab', 'never'], enter_during_turn: ['queue', 'steer'] })) {
@@ -66,6 +69,7 @@ export function validateRadiusConfiguration(config: unknown): asserts config is 
       if (profile.content_blocking !== undefined && (!isConfigRecord(profile.content_blocking) || Object.values(profile.content_blocking).some(value => typeof value !== 'boolean'))) throw new Error(`profiles.${id}.content_blocking values must be booleans.`)
     }
   }
+  if (isConfigRecord(config.appearance) && config.appearance.app_icon !== undefined && !isAppIconId(config.appearance.app_icon)) throw new Error('appearance.app_icon must name a bundled app icon.')
   if (isConfigRecord(config.appearance) && config.appearance.theme !== undefined && !['system', 'light', 'dark'].includes(String(config.appearance.theme))) throw new Error('appearance.theme must be system, light or dark.')
   if (isConfigRecord(config.chat)) {
     for (const [key, value] of Object.entries(config.chat)) {

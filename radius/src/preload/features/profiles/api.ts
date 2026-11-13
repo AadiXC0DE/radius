@@ -4,6 +4,7 @@ import type { BrowserShellProfilesApi } from '@shared/profiles/contracts'
 import { SPACES_LIST_CHANNEL, SPACE_CREATE_CHANNEL, SPACE_SWITCH_CHANNEL } from '@shared/profiles/spaces'
 
 import {
+  SPACE_THEME_UPDATED_EVENT,
   PROFILE_CREATE_CHANNEL,
   PROFILE_CONSUME_IMPORTED_TABS_CHANNEL,
   PROFILE_CURRENT_CHANNEL,
@@ -23,6 +24,13 @@ import {
 } from '@shared/profiles/channels'
 
 export const profilesApi: BrowserShellProfilesApi = {
+  onSpaceThemeUpdated(callback) {
+    const handler = (_event: Electron.IpcRendererEvent, colorHex: unknown) => {
+      if (typeof colorHex === 'string' && /^#[0-9a-f]{6}$/i.test(colorHex)) callback(colorHex)
+    }
+    ipcRenderer.on(SPACE_THEME_UPDATED_EVENT, handler)
+    return () => ipcRenderer.removeListener(SPACE_THEME_UPDATED_EVENT, handler)
+  },
   listSpaces: () => ipcRenderer.invoke(SPACES_LIST_CHANNEL),
   createSpace: (input, draftId) => ipcRenderer.invoke(SPACE_CREATE_CHANNEL, input, draftId),
   switchSpace: spaceId => ipcRenderer.invoke(SPACE_SWITCH_CHANNEL, spaceId),

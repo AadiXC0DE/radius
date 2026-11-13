@@ -432,7 +432,7 @@
     selectedIds = [NSMutableSet set];
     self.selectedProfileIdsByBrowser[@"arc"] = selectedIds;
   }
-  if ([sender respondsToSelector:@selector(state)] && [sender state] == NSControlStateValueOn) {
+  if ([sender respondsToSelector:@selector(state)] && [(NSButton*)sender state] == NSControlStateValueOn) {
     [selectedIds addObject:profileId];
   } else {
     [selectedIds removeObject:profileId];

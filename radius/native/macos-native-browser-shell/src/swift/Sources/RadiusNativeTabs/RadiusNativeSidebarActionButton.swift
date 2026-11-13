@@ -4,7 +4,7 @@ import QuartzCore
 /// Native Clear/section actions keep a stable hit target while providing the
 /// same light/dark hover feedback as the surrounding Radius sidebar controls.
 class RadiusNativeSidebarActionButton: NSButton, RadiusNativeSidebarPointerTarget {
-  enum Surface { case plain, raised, tile, toolbar, text, placeholder, accent }
+  enum Surface { case plain, raised, tile, toolbar, urlBar, text, placeholder, accent }
   private var tracking: NSTrackingArea?
   private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
   private var pressed = false
@@ -120,13 +120,17 @@ class RadiusNativeSidebarActionButton: NSButton, RadiusNativeSidebarPointerTarge
     let background: NSColor
     switch surface {
     case .accent:
+      // Darken the palette accent so hover preserves its white-label contrast.
       background = accentColor.blended(withFraction: pressed ? 0.16 : active ? 0.08 : 0,
-        of: pressed ? .black : .white) ?? accentColor
+        of: .black) ?? accentColor
     case .text:
       background = .clear
     case .plain:
       background = active
         ? NSColor.white.withAlphaComponent(dark ? (pressed ? 0.04 : 0.08) : (pressed ? 0.25 : 0.5)) : .clear
+    case .urlBar:
+      background = active
+        ? NSColor(cgColor: RadiusNativeURLBarTheme(dark: dark).hover.chromeCGColor) ?? .clear : .clear
     case .raised:
       background = NSColor(calibratedWhite: dark
         ? (pressed ? 0.20 : active ? 0.35 : 0.29)

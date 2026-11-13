@@ -28,11 +28,12 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
       bounds.fill()
     }
   }
-  private func withHeader(dark: Bool = false, collapsed: Bool = false,
+  private func withHeader(dark: Bool = false, collapsed: Bool = false, key: Bool = false,
     intentHandler: @escaping RadiusNativeIntentHandler = { _ in },
     _ body: @MainActor (NSView, NSView, NSImageView, NSView, NSWindow) throws -> Void) throws {
-    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 320, height: 400),
+    let window = PointerWindow(contentRect: .init(x: 0, y: 0, width: 320, height: 400),
       styleMask: [.borderless], backing: .buffered, defer: true)
+    window.key = key
     window.isReleasedWhenClosed = false
     window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     defer { window.close() }
@@ -87,6 +88,46 @@ final class RadiusNativeProjectHeaderHoverTests: XCTestCase {
       XCTAssertNotNil(icon.image, "Keep the glyph alive for its fade-out")
       XCTAssertEqual(icon.layer?.opacity, 0)
       XCTAssertNotNil(title.layer?.animation(forKey: "radius.project-hover.position"))
+    }
+  }
+
+  func testPointerToggleDoesNotLeaveKeyboardHighlightAfterExitOrWindowReactivation() throws {
+    for initiallyCollapsed in [false, true] {
+      try withHeader(collapsed: initiallyCollapsed, key: true) { header, title, icon, background, window in
+        for _ in 0..<2 {
+          // NSWindow makes the clicked disclosure first responder before
+          // delivering mouseDown. It can remain first responder after mouseUp.
+          XCTAssertTrue(window.makeFirstResponder(header))
+          header.mouseEntered(with: try hoverEvent(for: header))
+          let before = header.accessibilityValue() as? String
+          let point = header.convert(.init(x: 50, y: 17), to: nil)
+          for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, eventNumber: 1, clickCount: 1, pressure: 0))
+            if type == .leftMouseDown { header.mouseDown(with: event) }
+            else { header.mouseUp(with: event) }
+          }
+          XCTAssertNotEqual(header.accessibilityValue() as? String, before)
+          header.mouseExited(with: try hoverEvent(for: header, entered: false))
+          XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0)
+          XCTAssertEqual(icon.layer?.opacity, 0)
+          XCTAssertEqual(title.frame.minX, 8)
+          NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+          XCTAssertEqual(background.layer?.backgroundColor?.alpha, 0, "Environment refresh cannot resurrect mouse focus")
+        }
+        // Explicit keyboard focus still reveals the disclosure and focus fill.
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertTrue(window.makeFirstResponder(header))
+        XCTAssertEqual(icon.layer?.opacity, 1)
+        XCTAssertGreaterThan(background.layer?.backgroundColor?.alpha ?? 0, 0)
+        let before = header.accessibilityValue() as? String
+        header.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+          modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+          characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)))
+        XCTAssertNotEqual(header.accessibilityValue() as? String, before)
+        XCTAssertEqual(icon.layer?.opacity, 1)
+      }
     }
   }
 

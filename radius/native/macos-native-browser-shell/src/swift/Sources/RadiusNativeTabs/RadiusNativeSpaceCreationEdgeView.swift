@@ -26,6 +26,9 @@ final class RadiusNativeSpaceCreationEdgeView: NSView {
     indicator.layer?.addSublayer(circle)
     indicator.layer?.addSublayer(progressRing)
     indicator.layer?.addSublayer(plus)
+    circle.name = "creation.fill"
+    progressRing.name = "creation.progress"
+    plus.name = "creation.plus"
     indicator.setAccessibilityElement(false)
     addSubview(indicator)
     glow.type = .radial
@@ -41,6 +44,11 @@ final class RadiusNativeSpaceCreationEdgeView: NSView {
     isHidden = true
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  static func themeAccent(look: RadiusNativeSpaceLook?, fallback: NSColor) -> NSColor {
+    guard let look, look.valid, let color = look.colors.first else { return fallback }
+    return NSColor.radiusHex(color.hex, fallback: fallback)
+  }
 
   func update(excess: CGFloat, dark: Bool, accent: NSColor) {
     let wasArmed = armed
@@ -76,13 +84,15 @@ final class RadiusNativeSpaceCreationEdgeView: NSView {
     glow.colors = [accent.withAlphaComponent(0.22).cgColor, accent.withAlphaComponent(0).cgColor]
     glow.opacity = Float(reveal)
     circle.path = CGPath(ellipseIn: rect, transform: nil)
-    circle.fillColor = (dark ? NSColor.white : .black).withAlphaComponent(0.08 * reveal).cgColor
+    let ink = (accent.blended(withFraction: 0.25, of: dark ? .white : .black) ?? accent)
+      .usingColorSpace(.sRGB) ?? accent
+    circle.fillColor = ink.withAlphaComponent(0.12 * reveal).cgColor
     let path = CGMutablePath()
     path.addArc(center: .init(x: rect.midX, y: rect.midY), radius: armed ? 1.25 : 13.75,
       startAngle: -.pi / 2, endAngle: .pi * 1.5, clockwise: false)
     progressRing.path = path
     progressRing.lineWidth = armed ? 27.5 : 2.5
-    progressRing.strokeColor = (dark ? NSColor.white : .black).withAlphaComponent(0.65 * reveal).cgColor
+    progressRing.strokeColor = ink.withAlphaComponent((armed ? 1 : 0.8) * reveal).cgColor
     progressRing.strokeEnd = progress
     // Draw around the same geometric center as the ring; SF Symbols carry
     // alignment padding that NSImageView can include in its centering.
@@ -92,8 +102,14 @@ final class RadiusNativeSpaceCreationEdgeView: NSView {
     plusPath.move(to: .init(x: rect.midX, y: rect.midY - 7))
     plusPath.addLine(to: .init(x: rect.midX, y: rect.midY + 7))
     plus.path = plusPath
-    plus.strokeColor = (armed ? (dark ? NSColor.black : .white) : (dark ? NSColor.white : .black))
-      .withAlphaComponent(0.75).cgColor
+    func linear(_ channel: CGFloat) -> CGFloat {
+      channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+    }
+    let rgb = ink.usingColorSpace(.sRGB) ?? .black
+    let luminance = 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent)
+      + 0.0722 * linear(rgb.blueComponent)
+    let foreground: NSColor = (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? .black : .white
+    plus.strokeColor = (armed ? foreground : ink).cgColor
     plus.opacity = Float(reveal)
   }
 }

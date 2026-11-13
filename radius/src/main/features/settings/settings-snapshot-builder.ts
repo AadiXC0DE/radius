@@ -1,6 +1,14 @@
+import { getSettingsImportFlow } from './import-data/runtime'
+import { arrangeSettingsImports } from './import-data/presentation'
+import { buildSavedDataPane } from './saved-data-settings'
+import { getSavedDataLibrarySnapshot } from './saved-data-runtime'
+import { buildAppIconOptions } from './app-icon-snapshot'
+import { arrangeNativeSettingsPanes } from '@shared/settings/presentation'
+import { syncSettingsRows, syncSettingsState } from '@main/features/sync/sync-settings'
 import { join } from 'node:path'
-import { syncSettingsRows } from '@main/features/sync/sync-settings'
+import { release } from 'node:os'
 import { getRadiusConfig } from './radius-config'
+import { resolveAgentRuntimeVersion } from '@main/lib/agent-runtime/binary-installer'
 
 import { app, session, type Session } from 'electron'
 
@@ -18,7 +26,6 @@ import {
   type NativeSettingsPaneSnapshot,
   type NativeSettingsSnapshot,
   type NativeSettingsToolbarItemSnapshot,
-  type BookmarkBarVisibilityPreference,
   type ChatEnterDuringTurnPreference,
   type SettingsIconId,
   type SettingsSectionId,
@@ -31,6 +38,11 @@ import {
 } from '@shared/project-git/contracts'
 
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
+import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
+import { defaultDownloadDirectory, generalDownloadSession } from './general-download-settings'
+import { buildGeneralSettingsRows } from './general-settings-snapshot'
+import { getSpaceDownloadSettings } from './space-download-settings'
+import { buildSpaceSettingsSnapshot, spaceSettingsTabCounts } from './space-settings-snapshot'
 import { PROFILE_COLOR_PALETTE, resolveProfileColor } from '@shared/profiles/palette'
 import { getPiRuntimeModelOverrides } from '@main/lib/pi/pi-auth'
 import { PI_RUNTIME_PROVIDER_ID } from '@shared/chat/contracts'
@@ -44,7 +56,6 @@ import {
 import { getNativeSettingsPreferences, type NativeSettingsPreferences } from './settings-preferences-store'
 import { getAppearanceSnapshot } from '@main/features/appearance/appearance-controller'
 import { readRadiusDeclaredChatDefaults } from './radius-settings-toml'
-import { getNativeUpdatePresentation } from '@shared/updates/native-update-presentation'
 import {
   getNativeChatAgentConnectState,
   getNativeHarnessSetupLaneConnectState,
@@ -55,8 +66,6 @@ import { getWorkOSAuthUserDisplayName } from '@shared/workos-auth/user'
 import { BROWSER_SHORTCUT_CATEGORIES } from '@shared/shortcuts/contracts'
 import { getBrowserKeybindingsSnapshot } from '@main/lib/keybindings/keybindings-store'
 import {
-  getBrowserShellUpdateChannelLabel,
-  getBrowserShellUpdateChannelOptions,
   getBrowserShellUpdateState,
 } from '@main/lib/updates/update-controller'
 import {
@@ -103,6 +112,8 @@ type ElectronContentBlockingSession = Session & {
 }
 
 const NATIVE_ICON_TO_SF_SYMBOL: Record<SettingsIconId, string> = {
+  key: 'key',
+  creditcard: 'creditcard',
   account: 'person.crop.rectangle',
   tabs: 'square.on.square',
   privacy: 'hand.raised',
@@ -137,6 +148,10 @@ function nativePaneKindForSection(sectionId: SettingsSectionId): NativeSettingsP
       return 'shortcuts'
     case 'chat':
       return 'chat'
+    case 'sync':
+      return 'sync'
+    case 'spaces':
+      return 'spaces'
     case 'profiles':
       return 'profiles'
     case 'about':
@@ -147,24 +162,17 @@ function nativePaneKindForSection(sectionId: SettingsSectionId): NativeSettingsP
 }
 
 const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINITIONS
-  .filter((section) => section.showInSidebar)
+  .filter((section) => section.showInSidebar || section.id === 'tabs' || section.id === 'account')
   .map((section) => ({
     sectionId: section.id,
     toolbarLabel: section.label,
-    toolbarIcon: section.id === 'sync' ? 'icloud' : NATIVE_ICON_TO_SF_SYMBOL[section.icon] ?? 'gearshape',
+    toolbarIcon: section.id === 'sync' ? 'arrow.triangle.2.circlepath' : NATIVE_ICON_TO_SF_SYMBOL[section.icon] ?? 'gearshape',
     kind: nativePaneKindForSection(section.id),
   }))
 
 const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
-  'account',
-  'sync',
-  'tabs',
-  'privacy',
-  'profiles',
-  'chat',
-  'shortcuts',
-  'advanced',
-  'about',
+  'general', 'appearance', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'passwords', 'autofill', 'privacy',
+  'extensions', 'advanced', 'about',
 ]
 
 function resolveBrowserShellAssetPath(relativePath: string): string {
@@ -291,26 +299,6 @@ function buildPreferredEditorMenuOptions(preferredEditor: ProjectGitOpenFileExte
   }))
 }
 
-function getUpdateChannelLabel(channel: string): string {
-  return getBrowserShellUpdateChannelLabel(channel)
-}
-
-function buildUpdateChannelMenuOptions(selectedChannel: string) {
-  return updateChannelOptions().map((option) => ({
-    id: option.id,
-    label: option.label,
-    selected: option.id === selectedChannel,
-    actionPayload: {
-      type: 'set-update-channel' as const,
-      channel: option.id,
-    },
-  }))
-}
-
-function updateChannelOptions() {
-  return getBrowserShellUpdateChannelOptions()
-}
-
 function getThemePreferenceLabel(preference: ThemePreference): string {
   switch (preference) {
     case 'light':
@@ -337,37 +325,6 @@ function buildThemePreferenceMenuOptions(selectedPreference: ThemePreference) {
     actionPayload: {
       type: 'update-preference' as const,
       key: 'themePreference' as const,
-      value: option.id,
-    },
-  }))
-}
-
-function getBookmarkBarVisibilityLabel(preference: BookmarkBarVisibilityPreference): string {
-  switch (preference) {
-    case 'always':
-      return 'Always'
-    case 'never':
-      return 'Never'
-    case 'newtab':
-    default:
-      return 'On New Tab Only'
-  }
-}
-
-function buildBookmarkBarVisibilityMenuOptions(selectedPreference: BookmarkBarVisibilityPreference) {
-  const options: Array<{ id: BookmarkBarVisibilityPreference; label: string; systemSymbol: string }> = [
-    { id: 'always', label: 'Always', systemSymbol: 'bookmark' },
-    { id: 'newtab', label: 'On New Tab Only', systemSymbol: 'plus.square' },
-    { id: 'never', label: 'Never', systemSymbol: 'bookmark.slash' },
-  ]
-  return options.map((option) => ({
-    id: option.id,
-    label: option.label,
-    systemSymbol: option.systemSymbol,
-    selected: option.id === selectedPreference,
-    actionPayload: {
-      type: 'update-preference' as const,
-      key: 'bookmarkBarVisibility' as const,
       value: option.id,
     },
   }))
@@ -1148,6 +1105,14 @@ function buildNativeChatPane(options: {
       config.advancedSetup,
       activeLane?.id,
     )
+    let runtimeVersion: string | undefined
+    if (config.id === 'codex' || config.id === 'claude-code') {
+      try {
+        runtimeVersion = resolveAgentRuntimeVersion({ agentId: config.id })
+      } catch {
+        // A missing development manifest must not prevent opening settings.
+      }
+    }
     return {
       id: config.id,
       label: config.label,
@@ -1155,6 +1120,7 @@ function buildNativeChatPane(options: {
       description: config.description ?? config.runtimeLabel,
       ...(config.overview ? { overview: config.overview } : {}),
       runtimeLabel: config.runtimeLabel,
+      ...(runtimeVersion ? { runtimeVersion } : {}),
       ...(config.runtimeProvider ? { runtimeProvider: config.runtimeProvider } : {}),
       models: [...config.models],
       settingsItems: [...config.settings],
@@ -1274,8 +1240,6 @@ export async function buildNativeSettingsSnapshot(
     declaredChatDefaults?.intelligenceLevel,
   )
   const updateState = getBrowserShellUpdateState()
-  const effectiveUpdateChannel = updateState.requestedChannel
-  const updatePresentation = getNativeUpdatePresentation(updateState)
   const contentBlockingPrefs = getContentBlockingPrefsForSettings(options)
 
   // Harness auth is collected separately per setup lane below. Avoid running
@@ -1322,7 +1286,7 @@ export async function buildNativeSettingsSnapshot(
 
     switch (pane.sectionId) {
       case 'sync':
-        panes.sync = { id: 'sync', label, kind: 'rows', title: 'Encrypted Sync', toolbarLabel: 'Sync', toolbarIcon: 'icloud', rows: syncSettingsRows() }
+        panes.sync = { id: 'sync', label, kind: 'sync', title: 'Sync', toolbarLabel: 'Sync', toolbarIcon: 'arrow.triangle.2.circlepath', sync: syncSettingsState(), rows: syncSettingsRows() }
         break
       case 'account':
         panes.account = {
@@ -1346,7 +1310,7 @@ export async function buildNativeSettingsSnapshot(
                   value: workOSAuthSession.user.email,
                   buttonLabel: '',
                 },
-                { id: 'sync', label: 'Browser Sync', value: 'Encrypted across your devices', buttonLabel: 'Manage…', actionPayload: { type: 'select-section', section: 'sync' } },
+                { id: 'sync', label: 'Browser Sync', value: 'Manage your devices', buttonLabel: 'Manage…', actionPayload: { type: 'select-section', section: 'sync' } },
               ]
             : [
                 {
@@ -1408,6 +1372,7 @@ export async function buildNativeSettingsSnapshot(
           toolbarLabel: pane.toolbarLabel,
           toolbarIcon: pane.toolbarIcon,
           tabs: {
+            appIconOptions: process.platform === 'darwin' ? buildAppIconOptions(preferences.appIcon, resolveBrowserShellAssetPath) : [],
             layoutOptions: [
               {
                 id: 'top-of-window',
@@ -1429,12 +1394,7 @@ export async function buildNativeSettingsSnapshot(
               },
             ],
           },
-          rows: [
-            infoRow('bookmark-bar-visibility', 'Show Bookmarks Bar', {
-              value: getBookmarkBarVisibilityLabel(preferences.bookmarkBarVisibility),
-              menuOptions: buildBookmarkBarVisibilityMenuOptions(preferences.bookmarkBarVisibility),
-            }),
-          ],
+          rows: [],
         }
         break
 
@@ -1552,6 +1512,17 @@ export async function buildNativeSettingsSnapshot(
         }
         break
 
+      case 'spaces': {
+        const keybindings = getBrowserKeybindingsSnapshot()
+        panes.spaces = {
+          id: 'spaces', label: 'Spaces', title: 'Spaces', toolbarLabel: 'Spaces',
+          toolbarIcon: 'square.stack.3d.up', kind: 'spaces',
+          spaces: buildSpaceSettingsSnapshot(getSpaceRegistry().list(), getProfileRegistry().listProfiles(), options?.profileId,
+            Array.from({ length: 9 }, (_, i) => keybindings.commands.find(c => c.id === `profiles.switch-${i+1}`)?.display ?? ''), spaceSettingsTabCounts(), { defaultDirectory: defaultDownloadDirectory, directory: id => getSpaceDownloadSettings().get(id) }),
+        }
+        break
+
+      }
       case 'profiles':
         panes.profiles = {
           id: 'profiles',
@@ -1575,22 +1546,6 @@ export async function buildNativeSettingsSnapshot(
               actionPayload: {
                 type: 'open-profile-url',
                 url: 'radius://settings/security',
-                profileId: options?.profileId,
-              },
-            }),
-            infoRow('passwords', 'Passwords', {
-              value: 'key',
-              actionPayload: {
-                type: 'open-profile-url',
-                url: 'radius://password-manager/passwords',
-                profileId: options?.profileId,
-              },
-            }),
-            infoRow('credit-cards', 'Credit Cards', {
-              value: 'creditcard',
-              actionPayload: {
-                type: 'open-profile-url',
-                url: 'radius://settings/payments',
                 profileId: options?.profileId,
               },
             }),
@@ -1692,46 +1647,45 @@ export async function buildNativeSettingsSnapshot(
         panes.about = {
           id: 'about',
           label,
-          kind: 'about',
+          kind: 'rows',
           title: label,
           toolbarLabel: pane.toolbarLabel,
           toolbarIcon: pane.toolbarIcon,
-          heroTitle: 'Radius',
           rows: [
-            sectionHeader('app-header', 'Application'),
-            infoRow('app-version', 'Version', {
-              value: appVersion,
-            }),
-
-            sectionHeader('updates-header', 'Updates'),
-            infoRow('update-channel', 'Channel', {
-              value: getUpdateChannelLabel(effectiveUpdateChannel),
-              buttonEnabled: updatePresentation.enabled,
-              menuOptions: buildUpdateChannelMenuOptions(effectiveUpdateChannel),
-            }),
-            infoRow('check-for-updates', 'Update App', {
-              buttonLabel: updatePresentation.buttonLabel,
-              buttonEnabled: updatePresentation.enabled,
-              description: updatePresentation.detail,
-              statusAccessory: updatePresentation.statusAccessory,
-              reserveStatusAccessory: true,
-              actionPayload: { type: updatePresentation.action },
-            }),
-
-            sectionHeader('system-header', 'System'),
-            infoRow('platform', 'Platform', {
-              value: `${process.platform} ${process.arch}`,
-            }),
-            infoRow('engine', 'Chromium', {
-              value: process.versions.chrome,
-            }),
+            sectionHeader('app-header', 'Build'),
+            infoRow('app-version', 'Version', { value: appVersion }),
+            infoRow('build-channel', 'Build channel', { value: updateState.buildMetadata.releaseChannel }),
+            infoRow('build-mode', 'Build type', { value: app.isPackaged ? 'Packaged' : 'Development' }),
+            sectionHeader('system-header', 'Runtime'),
+            infoRow('platform', 'Platform', { value: `${process.platform} ${release()} (${process.arch})` }),
+            infoRow('electron-version', 'Electron', { value: process.versions.electron }),
+            infoRow('engine', 'Chromium', { value: process.versions.chrome }),
+            infoRow('node-version', 'Node.js', { value: process.versions.node }),
+            infoRow('v8-version', 'V8', { value: process.versions.v8 }),
           ],
         }
         break
     }
   }
 
-  const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === selectedPaneId) ? selectedPaneId : 'account'
+  panes.general = { id: 'general', label: 'General', title: 'General', toolbarLabel: 'General', toolbarIcon: 'gearshape', kind: 'rows',
+    rows: buildGeneralSettingsRows(preferences, updateState, {
+      downloads: generalDownloadSession(options?.profileId).getDownloadPrefs(),
+      openAtLogin: process.platform === 'darwin' && app.isPackaged ? app.getLoginItemSettings().openAtLogin : false,
+      loginSupported: process.platform === 'darwin' && app.isPackaged,
+    }),
+  }
+  arrangeNativeSettingsPanes(panes)
+  const savedDataProfiles = getProfileRegistry().listProfiles().filter(profile => !profile.offTheRecord)
+  for (const section of ['passwords', 'autofill'] as const) {
+    panes[section] = buildSavedDataPane(section, savedDataProfiles)
+  }
+  panes['saved-data'] = getSavedDataLibrarySnapshot()
+  arrangeSettingsImports(panes, getSettingsImportFlow())
+  for (const row of panes.imports.rows ?? []) if (row.id === 'safari-export-guide') row.imagePath = resolveBrowserShellAssetPath('settings/browser-import/safari-export-menu.png')
+
+  const toolbarPaneId = panes[selectedPaneId]?.parentPaneId ?? selectedPaneId
+  const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === toolbarPaneId) ? toolbarPaneId : 'general'
 
   return {
     selectedPaneId,
@@ -1743,6 +1697,8 @@ export async function buildNativeSettingsSnapshot(
     metadata: {
       profileId: options?.profileId,
       workspacePath: options?.workspacePath,
+      spaceId: options?.spaceId,
+      spaceEditor: options?.spaceEditor,
       createProfile: options?.createProfile,
       sourceWindowId: options?.sourceWindowId,
     },

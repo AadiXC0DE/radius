@@ -30,6 +30,7 @@ export type ProfileSwitcherMenuShowRequest = {
 }
 
 export type BrowserShellProfilesApi = {
+  onSpaceThemeUpdated?: (callback: (colorHex: string) => void) => () => void
   listSpaces: () => Promise<BrowserShellSpace[]>
   createSpace: (input: CreateSpaceInput, draftId: string) => Promise<BrowserShellSpace>
   switchSpace: (spaceId: string) => Promise<OpenProfileWindowResult>

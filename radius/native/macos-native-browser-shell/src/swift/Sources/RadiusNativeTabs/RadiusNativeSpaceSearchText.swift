@@ -53,6 +53,7 @@ final class RadiusNativeSpaceSearchText: NSView {
   }
 
   func restore() {
+    guard source != nil || superview != nil else { return }
     source?.isHidden = sourceWasHidden
     source = nil
     removeFromSuperview()

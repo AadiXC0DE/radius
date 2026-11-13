@@ -104,9 +104,10 @@ function harness(t: TestContext) {
   t.mock.method(rendererNativeBrowserShellTabsBridgeStore, 'subscribe', subscribe(bridgeListeners))
   t.mock.method(rendererProfilesStore, 'getSnapshot', () => profile)
   t.mock.method(rendererProfilesStore, 'subscribe', subscribe(profileListeners))
+  let spaceCount = 2
   const settings = settingsPreferencesStore.getSnapshot()
   t.mock.method(settingsPreferencesStore, 'getSnapshot', () => ({ ...settings, preferences: {
-    ...settings.preferences, actionKeybindings: keybindings,
+    ...settings.preferences, actionKeybindings: keybindings, spaceCount,
     actionsConfiguration: { pinned: ['profiles.switch-3'], overrides: { 'profiles.switch-3': { visible: true } } },
   } }))
   t.mock.method(settingsPreferencesStore, 'subscribe', subscribe(settingsListeners))
@@ -124,6 +125,7 @@ function harness(t: TestContext) {
     else Reflect.deleteProperty(globalThis, 'window')
   })
   return { current, profile, calls, registry, tabListeners, profileListeners, settingsListeners, bridgeListeners,
+    setSpaceCount: (value: number) => { spaceCount = value; for (const listener of settingsListeners) listener() },
     releaseCommand: (id: BrowserShortcutId) => releaseCommands.get(id)?.(),
     setRecentlyClosed: (value: boolean) => { recentlyClosed = value },
     emitTabs: () => { for (const listener of tabListeners) listener() },
@@ -131,7 +133,7 @@ function harness(t: TestContext) {
   }
 }
 
-test('an open catalog reacts to profiles, native tab/navigation state and handler lifecycle, then unsubscribes', async t => {
+test('an open catalog reacts to Spaces, profiles, native tab/navigation state and handler lifecycle, then unsubscribes', async t => {
   const h = harness(t)
   const updates: string[][] = []
   const dispose = subscribeRendererActionCatalog('prompt', rows => updates.push(ids(rows) as string[]))
@@ -143,8 +145,8 @@ test('an open catalog reacts to profiles, native tab/navigation state and handle
   assert.ok(current.includes('tabs.select-9'))
   assert.ok(!current.includes('nav.back'))
   assert.ok(!current.includes('tabs.reopen-closed'))
-  h.profile.profiles = [...h.profile.profiles, { ...h.profile.profiles[0], id: 'three' }]
-  h.emitProfiles()
+  // Adding a Space within an existing Profile makes its numbered command available.
+  h.setSpaceCount(3)
   h.current.tabs[0].canGoBack = true
   h.emitTabs()
   await setImmediate()
@@ -173,11 +175,11 @@ test('an open catalog reacts to profiles, native tab/navigation state and handle
   assert.equal(updates.length, count)
 })
 
-test('execution rechecks current context and cannot run a stale profile, page or restore command', async t => {
+test('execution rechecks current context and cannot run a stale Space, page or restore command', async t => {
   const h = harness(t)
   await performRendererAction('profiles.switch-2', 1)
   assert.deepEqual(h.calls, ['profiles.switch-2'])
-  h.profile.profiles = h.profile.profiles.slice(0, 1)
+  h.setSpaceCount(1)
   await assert.rejects(performRendererAction('profiles.switch-2', 1), /no longer available/)
   await assert.rejects(performRendererAction('nav.back', 1), /no longer available/)
   await assert.rejects(performRendererAction('tabs.reopen-closed', 1), /no longer available/)

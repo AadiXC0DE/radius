@@ -1,3 +1,4 @@
+import { startHistoryImports } from './features/settings/import-data/history-runtime'
 // Must be the first import: installs `error` listeners on stdout/stderr
 // before anything else can log, so a Ctrl+C teardown that closes the
 // parent pipe doesn't surface as an EPIPE uncaught exception popup.
@@ -6,6 +7,17 @@ import '@main/lib/swallow-stdio-epipe'
 // co.) that would turn native traps into event-loop livelocks instead of
 // crashes — install before any dependency can register one.
 import '@main/lib/observability/fatal-signal-guard-install'
+import { spaceContextMenuItems } from '@main/features/profiles/space-context-menu'
+import { confirmSpaceDeletion } from '@main/features/profiles/space-deletion'
+import { showNativeBrowserDialog } from '@main/features/dialogs/native-browser-dialog'
+import { openSpaceThemeEditor } from '@main/features/profiles/space-theme-editor'
+import { openSpaceIconEditor } from '@main/features/profiles/space-icon-editor'
+import { applyGeneralRuntimeSettings, initializeGeneralRuntimeSettings } from '@main/features/settings/general-runtime-settings'
+import { commitSpaceProfileChange } from '@main/features/profiles/registry/change-space-profile'
+import { getSpaceDownloadSettings } from '@main/features/settings/space-download-settings'
+import { downloadService } from '@main/features/downloads/download-service'
+import { configureSpaceSettingsTabCounts } from '@main/features/settings/space-settings-snapshot'
+import { spaceLookAccent } from '@shared/profiles/space-look'
 
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -19,7 +31,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
+import { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
 import { configureDevelopmentKeychain } from '@main/lib/development-keychain'
 import { electronClipboard } from '@main/lib/electron-clipboard'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
@@ -761,7 +773,7 @@ import {
   WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL,
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
-import { createDevelopmentDockIconPath } from '@main/lib/dev-dock-icon'
+import { createAppIconController } from '@main/features/appearance/app-icon-controller'
 import { keepRadiusInDock, scheduleMacOSDockRepair } from '@main/lib/macos-dock-integration'
 import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { browserSync } from '@main/features/sync/sync-service'
@@ -993,7 +1005,7 @@ import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import { registerChatVisualizationHandlers } from '@main/lib/chat/chat-visualization-ipc'
 import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { createBrowserShellFilePreviewUrl } from '@main/lib/files/file-preview-stream'
-import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
+import { prewarmPi, resetIdlePiSessions, hasActivePiRuns } from '@main/lib/pi/pi-runner'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
 import { registerWebAuthnAccountSelectionForAllProfiles } from '@main/features/profiles/session/webauthn-accounts'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
@@ -1074,6 +1086,7 @@ import {
   readTabSessionSnapshot,
   readTabSessionWindows,
   readTabSessionProfile,
+  writeTabSessionProfileSnapshot,
   registerTabSessionHandlers,
   removeTabSessionWindow,
 } from '@main/features/tabs/tab-session-store'
@@ -1088,7 +1101,7 @@ import { registerBrowserHarnessFeature } from '@main/features/browser-harness/re
 import { browserSessions } from '@main/features/browser-harness/session/index'
 import { closeNativeBrowserSurfaceForWindow } from '@main/features/browser-surfaces/native-surface-coordinator'
 import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
-import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
+import { cleanupTabTearOutState, hasPendingTabTearOut, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
 import {
   showWindowRespectingActivationMode,
@@ -1098,6 +1111,7 @@ import { createBrowserShellWindowOpenHandler } from '@main/windows/browser-shell
 import { createBrowserWindow } from '@main/windows/create-browser-window'
 import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
 import { AppQuitLifecycle, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
+import { appQuitPresentation } from '@main/windows/app-quit-presentation'
 import {
   applyTrafficLightPositionForPagePopup,
   applyTrafficLightPositionForLayout,
@@ -1107,6 +1121,7 @@ import {
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
 import {
   configureProfileSettingsActions,
+  setSpaceProfileFromMenu,
   openSettingsWindow,
   refreshSettingsWindow,
   setNativeDefaultChatEffort,
@@ -1190,12 +1205,13 @@ import { createProfileSpaces, readLastActiveSpace, waitForSpaceWindow } from '@m
 import {
   activeProfileSpaceWindow, attachProfileSpacePresentation, configureProfileSpacePresentation,
   forgetProfileSpacePresentation, presentProfileSpace, profileSpaceHost, stableProfileWindowEnabled,
-  installProfileSurfaceCloseHandler, profileSpaceIsClosing,
+  installProfileSurfaceCloseHandler, profileSpaceIsClosing, closeProfileSpaceMember,
 } from '@main/features/profiles/window-manager/profile-space-presentation'
 import { presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/features/native-shell/native-browser-shell'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { getProfileColorDefinition } from '@shared/profiles/palette'
 import type { BrowserShellSpace, CreateSpaceInput } from '@shared/profiles/spaces'
+import { spaceIdForProfileSelection } from '@main/features/profiles/window-manager/profile-space-selection'
 import { createProfileSpaceShortcutHandlers } from '@main/features/profiles/window-manager/profile-space-shortcuts'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -1209,6 +1225,7 @@ import {
   setBrowserShellDevUpdateButtonOverride,
   showBrowserShellDevUpdateProgressWindowPreview,
   setupBrowserShellAutoUpdater,
+  refreshAutomaticUpdateSettings,
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
 import { startStartupReadinessDiagnostics, recordStartupReadiness, recordUpdateRestartReadiness } from '@main/lib/observability/startup-readiness'
@@ -1624,7 +1641,9 @@ const profileWindowManager = getProfileWindowManager()
 const spaceRegistry = getSpaceRegistry()
 const spaceIdsByWindow = new Map<number, string>()
 const spaceCreationRequests = new Map<number, number>()
-const createdSpaceDrafts = new Map<string, { input: string; space: BrowserShellSpace }>()
+const deletingSpaceIds = new Set<string>()
+const changingSpaceProfileIds = new Set<string>()
+const createdSpaceDrafts = new Map<string, { input: string; space: BrowserShellSpace; completed?: boolean }>()
 // Only never-visited speculative windows are disposable. Claiming one removes
 // it from this set before it can receive user input or normal close semantics.
 const speculativeSpaceWindows = new Set<number>()
@@ -1729,7 +1748,8 @@ const profileSpaces = createProfileSpaces({
   },
   create: createSpaceRuntime,
   collection: {
-    ids: () => spaceRegistry.list().map(space => space.id),
+    canPrepare: window => !hasPendingTabTearOut(window.id),
+    ids: () => spaceRegistry.list().filter(space => !deletingSpaceIds.has(space.id)).map(space => space.id),
     create: (id, source) => createSpaceRuntime(id, source, true),
     claimed: claimSpaceSession,
     discard: window => { window.destroy() },
@@ -1742,17 +1762,24 @@ const profileSpaces = createProfileSpaces({
   },
 })
 
-async function selectBrowserSpace(source: BrowserWindow, spaceId: string): Promise<OpenProfileWindowResult> {
-  if (profileSpaceIsClosing(source)) throw new Error('The browser surface is closing.')
+async function selectBrowserSpace(source: BrowserWindow, spaceId: string, signal?: AbortSignal): Promise<OpenProfileWindowResult> {
+  if (deletingSpaceIds.size || profileSpaceIsClosing(source)) throw new Error('The browser surface is closing.')
   if (getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in browser windows.')
   const space = spaceRegistry.get(spaceId)
   const profile = space && profileRegistry.getProfile(space.profileId)
   if (!space || !profile) throw new Error('The selected Space no longer exists.')
-  const result = await profileSpaces.switchTo(source, spaceId)
+  const result = await profileSpaces.switchTo(source, spaceId, signal)
   return { windowId: result.window.id, created: result.created, profile: withProfileNewtabOverride(profile) ?? profile }
 }
 
-async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput, draftId: string): Promise<BrowserShellSpace> {
+async function selectBrowserProfileSpace(source: BrowserWindow, profileId: string): Promise<OpenProfileWindowResult> {
+  const spaceId = spaceIdForProfileSelection(spaceRegistry.list(), profileId, spaceForWindow(activeProfileSpaceWindow(source))?.id ?? null)
+  if (!spaceId) throw new Error('This Profile has no available Space.')
+  return selectBrowserSpace(source, spaceId)
+}
+
+async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput, draftId: string, signal?: AbortSignal): Promise<BrowserShellSpace> {
+  signal?.throwIfAborted()
   if (!spaceForWindow(source) || getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in regular browser windows.')
   const key = `${source.id}:${draftId}`
   const fingerprint = JSON.stringify(input)
@@ -1763,9 +1790,32 @@ async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput
     createdSpaceDrafts.set(key, draft)
     refreshNativeProfileSpaces()
   }
-  await profileSpaces.prepareCollection(source)
-  await selectBrowserSpace(source, draft.space.id)
-  return draft.space
+  let onAbort: (() => void) | undefined
+  const cancelled = signal ? new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+  }) : null
+  const wait = <T>(operation: Promise<T>): Promise<T> => cancelled ? Promise.race([operation, cancelled]) : operation
+  try {
+    signal?.throwIfAborted()
+    await wait(profileSpaces.prepareCollection(source))
+    signal?.throwIfAborted()
+    await wait(selectBrowserSpace(source, draft.space.id, signal))
+    draft.completed = true
+    return draft.space
+  } catch (error) {
+    if (signal?.aborted && !draft.completed && (!createdSpaceDrafts.has(key) || createdSpaceDrafts.get(key) === draft)) {
+      profileSpaces.cancelPending(source.id, draft.space.id)
+      if (spaceRegistry.canRemove(draft.space.id) && profileSpaces.discardUnclaimedSpace(draft.space.id)) {
+        spaceRegistry.remove(draft.space.id)
+        createdSpaceDrafts.delete(key)
+        refreshNativeProfileSpaces()
+      }
+    }
+    throw error
+  } finally {
+    if (onAbort) signal?.removeEventListener('abort', onAbort)
+  }
 }
 
 function beginBrowserSpaceCreation(source: BrowserWindow): void {
@@ -1779,11 +1829,20 @@ let refreshExtensionActionSessionListeners: RefreshExtensionActionSessionListene
 let refreshNewtabOverrideSessionListeners: () => void = () => {}
 let appQuitRequested = false
 const appQuitLifecycle = new AppQuitLifecycle({
+  confirm: async () => {
+    if (updateRestartWindowCloseGuarded || !getNativeSettingsPreferences().warnBeforeQuitting) return true
+    const result = await dialog.showMessageBox({ type: 'question', title: 'Quit Radius?', message: 'Quit Radius?',
+      detail: 'Your windows will close and running tasks will stop. Your tabs will be restored when you reopen Radius.',
+      buttons: ['Cancel', 'Quit'], defaultId: 0, cancelId: 0, noLink: true })
+    return result.response === 1
+  },
   prepare: prepareAppQuit,
+  closingWindows: () => appQuitPresentation.begin(BrowserWindow.getAllWindows()
+    .filter(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser')),
   cleanup: runAppQuitCleanup,
   requestQuit: () => app.quit(),
   requested: () => { appQuitRequested = true },
-  cancelled: () => { appQuitRequested = false },
+  cancelled: () => { appQuitRequested = false; appQuitPresentation.cancel() },
   failed: (error, phase) => {
     console.error(`[browser-shell] quit ${phase} failed`, error)
     // Only final cleanup runs after all native unload decisions accepted.
@@ -2569,6 +2628,10 @@ function refreshNewtabOverrideSessionRefreshListeners(): void {
 }
 
 function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPreferences>): void {
+  applyGeneralRuntimeSettings(updates)
+  if ('appIcon' in updates) applySelectedAppIcon()
+  if ('spaceSwipeHaptics' in updates) publishNativeProfileSpaces()
+  if ('updateAutomatically' in updates) refreshAutomaticUpdateSettings()
   if ('disableExtensionNewtabOverrides' in updates) {
     registerExtensionWindowCreateHandlers()
     broadcastProfilesUpdated()
@@ -3922,7 +3985,7 @@ function refreshApplicationMenu(): void {
     openProfileWindow: (profileId) => {
       const source = focusedBrowserShellWindowForShortcut({})
       if (source && spaceForWindow(source)) {
-        void selectBrowserSpace(source, profileId).catch(error => console.error('[spaces] Profile switch failed', error))
+        void selectBrowserProfileSpace(source, profileId).catch(error => console.error('[spaces] Profile switch failed', error))
       } else openProfileWindow(profileId)
     },
     createSpace: () => {
@@ -4064,11 +4127,12 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
       const closedProfileId = profileWindowManager.getWindowProfileId(windowId) ?? profileId
       const speculative = speculativeSpaceWindows.delete(windowId)
       unpersistedSpaceWindows.delete(windowId)
-      if ((!speculative || presentation?.closing) && !appQuitRequested && !updateRestartWindowCloseGuarded && details.tabSessionWindowId) {
+      const retainingForProfileChange = changingSpaceProfileIds.has(spaceIdsByWindow.get(windowId) ?? '')
+      if (!retainingForProfileChange && (!speculative || presentation?.closing) && !appQuitRequested && !updateRestartWindowCloseGuarded && details.tabSessionWindowId) {
         const spaceId = spaceIdsByWindow.get(windowId)
         if (spaceId) getSpaceSessionRouter().forget({ profileId: closedProfileId, spaceId, sessionId: details.tabSessionWindowId })
         const closedWindow = removeTabSessionWindow(closedProfileId, details.tabSessionWindowId)
-        if (closedWindow) {
+        if (closedWindow && (!spaceId || !deletingSpaceIds.has(spaceId))) {
           recordRecentlyClosedWindow(closedProfileId, { window: closedWindow })
         }
       }
@@ -4092,7 +4156,7 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
   const currentSpace = focused ? spaceForWindow(focused) : null
   const space = options.spaceId ? spaceRegistry.get(options.spaceId)
     : options.tabSessionWindowId ? spaceRegistry.spaceForSession(profileId, options.tabSessionWindowId)
-    : currentSpace?.profileId === profileId ? currentSpace : spaceRegistry.get(profileId)
+    : currentSpace?.profileId === profileId ? currentSpace : spaceRegistry.list().find(candidate => candidate.profileId === profileId)
   if (!space || space.profileId !== profileId) throw new Error('Invalid Profile for this Space.')
   const tabSessionWindowId = options.tabSessionWindowId ?? spaceRegistry.newWindowSessionId(space.id)
   options = { ...options, spaceId: space.id, tabSessionWindowId }
@@ -5745,6 +5809,28 @@ async function applySettingsPreferenceUpdates(updates: unknown): Promise<NativeS
   return getNativeSettingsPreferences()
 }
 
+async function deleteBrowserSpace(spaceId: string): Promise<void> {
+  if (deletingSpaceIds.size) throw new Error('A Space is already being deleted. Try again when it finishes.')
+  const space = spaceRegistry.get(spaceId)
+  if (!space || !spaceRegistry.canRemove(spaceId)) throw new Error('Keep at least one Space for this Profile. Create another Space first.')
+  const sessions = (readTabSessionProfile(space.profileId)?.windows ?? [])
+    .filter(saved => spaceRegistry.spaceForSession(space.profileId, saved.id)?.id === spaceId)
+  deletingSpaceIds.add(spaceId)
+  try {
+    const windows = BrowserWindow.getAllWindows().filter(window => !window.isDestroyed() && spaceForWindow(window)?.id === spaceId)
+    for (const window of windows) {
+      if (!window.isDestroyed() && !await closeProfileSpaceMember(window)) return
+    }
+    // Commit only after every native close accepted; the Profile partition remains intact.
+    spaceRegistry.remove(spaceId)
+    for (const saved of sessions) {
+      removeTabSessionWindow(space.profileId, saved.id)
+      getSpaceSessionRouter().forget({ profileId: space.profileId, spaceId, sessionId: saved.id })
+    }
+    getSpaceDownloadSettings().set(spaceId, null)
+  } finally { deletingSpaceIds.delete(spaceId) }
+}
+
 function registerSettingsHandlers(): void {
   ipcMain.handle('browser-shell:settings:open', (_event, options) => {
     return openSettingsWindow(options)
@@ -5901,6 +5987,7 @@ function registerSettingsHandlers(): void {
       profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
     })
     broadcastKeybindingsUpdated()
+    publishNativeProfileSpaces()
   })
 }
 
@@ -6170,16 +6257,15 @@ function registerPagePopupHandlers(): void {
 installTextContextMenu()
 registerWorkOSAuthProtocol()
 
-function setDevelopmentDockIcon(): void {
-  if (app.isPackaged || process.platform !== 'darwin' || !app.dock) return
+const updateDockIcon = createAppIconController({
+  load: (id) => nativeImage.createFromPath(resolveBrowserShellAssetPath(`app-icons/${id}.png`)),
+  apply: (image) => app.dock!.setIcon(image),
+})
 
-  setDevelopmentDockIconFrame(createDevelopmentDockIconPath(app.getAppPath()))
-}
-
-function setDevelopmentDockIconFrame(iconPath: string): void {
-  const icon = nativeImage.createFromPath(iconPath)
-  if (!icon.isEmpty()) {
-    app.dock.setIcon(icon.resize({ width: 512, height: 512 }))
+function applySelectedAppIcon(): void {
+  if (process.platform !== 'darwin' || !app.dock) return
+  if (!updateDockIcon(getNativeSettingsPreferences().appIcon)) {
+    console.warn('[app-icon] Selected artwork unavailable; keeping the default or last valid icon.')
   }
 }
 
@@ -6274,6 +6360,7 @@ app.whenReady().then(async () => {
     broadcastSettingsPreferencesUpdated()
     broadcastProfilesUpdated()
   })
+  startHistoryImports()
   const initialAppearance = initializeAppearanceController()
   onAppearanceSnapshotChanged((snapshot) => {
     updateNativeSettingsAppearance(snapshot)
@@ -6284,7 +6371,7 @@ app.whenReady().then(async () => {
     resolvedTheme: initialAppearance.resolvedTheme,
     revision: initialAppearance.revision,
   })
-  setDevelopmentDockIcon()
+  applySelectedAppIcon()
   scheduleStartupRadiusCommandRepair()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
@@ -6350,7 +6437,10 @@ app.whenReady().then(async () => {
   emitAgentAuthChanged()
   scheduleHarnessModelCatalogRefresh()
   onBrowserShellUpdateStateChanged(syncApplicationUpdateMenu)
+  initializeGeneralRuntimeSettings()
   setupBrowserShellAutoUpdater({
+    canInstallAutomatically: () => !hasActivePiRuns() && !appQuitRequested && !deletingSpaceIds.size
+      && !downloadService.list().some(download => download.status === 'progressing'),
     beforeInstall: prepareUpdateRestartBrowserRestore,
     cancelInstall: () => {
       recordUpdateRestartReadiness('cancelled')
@@ -6371,7 +6461,104 @@ app.whenReady().then(async () => {
       profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
     })
   })
+  configureSpaceSettingsTabCounts(() => {
+    const counts = new Map<string, number>()
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed()) continue
+      const space = spaceForWindow(window)
+      if (space) counts.set(space.id, (counts.get(space.id) ?? 0) + nativeTabsForCloseShortcut(window).length)
+    }
+    return counts
+  })
+  downloadService.setDownloadDirectoryResolver(contents => {
+    const window = BrowserWindow.fromWebContents(contents)
+    const space = window && spaceForWindow(window)
+    return space ? getSpaceDownloadSettings().get(space.id) : undefined
+  })
   configureProfileSettingsActions({
+    setSpaceProfile: async (spaceId, profileId) => {
+      if (deletingSpaceIds.size) throw new Error('A Space is being updated. Try again when it finishes.')
+      const space = spaceRegistry.get(spaceId)
+      const targetProfile = profileRegistry.getProfile(profileId)
+      if (!space || !targetProfile || targetProfile.offTheRecord) throw new Error('Choose an existing Profile for this Space.')
+      if (space.profileId === profileId) return
+      const windows = BrowserWindow.getAllWindows().filter(window => !window.isDestroyed() && spaceForWindow(window)?.id === spaceId)
+      const entries = windows.map(window => ({
+        window, sessionId: getTabSessionWindowId(window.id),
+        active: activeProfileSpaceWindow(window) === window,
+        bounds: profileSpaceHost(window).getNormalBounds(),
+        peers: BrowserWindow.getAllWindows().filter(peer => peer !== window && !peer.isDestroyed()
+          && profileSpaceHost(peer) === profileSpaceHost(window)),
+      }))
+      let saved: NonNullable<ReturnType<typeof readTabSessionProfile>>['windows'] = []
+      let moved: ReturnType<typeof commitSpaceProfileChange> = []
+      let committed = false
+      changingSpaceProfileIds.add(spaceId)
+      deletingSpaceIds.add(spaceId) // Suspend switches/prewarming until the session transfer commits.
+      try {
+        for (const window of windows) {
+          await waitForSpaceWindow(window)
+          await waitForNativeBrowserShell(window.webContents)
+          if (!await flushTabSessionForWindow(window)) throw new Error('Could not save this Space’s tabs. Try again before changing its sign-ins.')
+        }
+        saved = (readTabSessionProfile(space.profileId, true)?.windows ?? [])
+          .filter(window => spaceRegistry.spaceForSession(space.profileId, window.id)?.id === spaceId)
+        for (const window of windows) {
+          if (!window.isDestroyed() && !await closeProfileSpaceMember(window)) return
+        }
+        moved = commitSpaceProfileChange({ spaceId, previousProfileId: space.profileId, profileId, windows: saved }, {
+          read: id => readTabSessionProfile(id, true), write: writeTabSessionProfileSnapshot,
+          commitProfile: () => {
+            const rollbackRouting = getSpaceSessionRouter().reassignProfile(spaceId, profileId, new Map())
+            try { spaceRegistry.setProfile(spaceId, profileId) }
+            catch (error) { rollbackRouting(); throw error }
+          },
+        })
+        committed = true
+        // Metadata and destination are durable. Retire only the old Space's records.
+        for (const window of saved) removeTabSessionWindow(space.profileId, window.id)
+      } finally {
+        deletingSpaceIds.delete(spaceId)
+        changingSpaceProfileIds.delete(spaceId)
+        for (const entry of entries) {
+          if (!entry.window.isDestroyed()) continue
+          if (entry.sessionId) getSpaceSessionRouter().forget({ profileId: space.profileId, spaceId, sessionId: entry.sessionId })
+          const restored = committed ? moved.find(item => item.previousId === entry.sessionId)?.window
+            : saved.find(window => window.id === entry.sessionId)
+          const currentProfileId = committed ? profileId : space.profileId
+          const peer = entry.peers.find(window => !window.isDestroyed())
+          if (peer) {
+            const source = activeProfileSpaceWindow(peer)
+            const reference = spaceSessionReference(source)
+            if (!reference) throw new Error('The browser window closed while changing sign-ins. Reopen the Space to restore its saved tabs.')
+            if (restored) getSpaceSessionRouter().remember({ profileId: currentProfileId, spaceId, sessionId: restored.id }, { source: reference, durable: true })
+            if (entry.active) await profileSpaces.switchTo(source, spaceId)
+            else await profileSpaces.prepareCollection(source)
+          } else {
+            createAndRegisterManagedWindow({ profileId: currentProfileId, spaceId, bounds: entry.bounds,
+              ...(restored ? { tabSessionWindowId: restored.id, browserTabSessionWindow: {
+                version: 3, tabs: restored.tabs, groups: restored.groups, activeTabId: restored.activeTabId,
+                ...(restored.layout ? { layout: restored.layout } : {}),
+              } } : {}),
+            })
+          }
+        }
+        refreshNativeProfileSpaces()
+      }
+    },
+    deleteSpace: deleteBrowserSpace,
+    onSpacesChanged: refreshNativeProfileSpaces,
+    onSpaceLookPreview: () => publishNativeProfileSpaces(),
+    openSpace: async (spaceId, sourceWindowId) => {
+      const source = (sourceWindowId ? BrowserWindow.fromId(sourceWindowId) : null) ?? focusedBrowserShellWindowForShortcut({})
+      if (source && spaceForWindow(source) && getWindowContext(source).mode === 'browser') {
+        await selectBrowserSpace(source, spaceId)
+      } else {
+        const space = spaceRegistry.get(spaceId)
+        if (!space) throw new Error('The selected Space no longer exists.')
+        createAndRegisterManagedWindow({ profileId: space.profileId, spaceId: space.id })
+      }
+    },
     getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
     openProfileWindow,
     openUrlInProfile,
@@ -6451,13 +6638,19 @@ app.whenReady().then(async () => {
   registerWindowControlHandlers()
   registerProfileIpc({
     openProfileWindow,
-    switchSpace: (source, profileId) => selectBrowserSpace(source, profileId),
+    switchSpace: selectBrowserProfileSpace,
     listSpaces: () => spaceRegistry.list(),
     selectSpace: selectBrowserSpace,
     createSpace: createBrowserSpace,
     beginSpaceCreation: beginBrowserSpaceCreation,
     openPrivateWindow: () => openPrivateBrowsingWindow(),
     openSettings: (options) => openSettingsWindow(options),
+    spaceColorForWindow: window => {
+      const space = spaceForWindow(window)
+      if (!space) return undefined
+      const look = spaceRegistry.effectiveLook(space.id)
+      return look ? spaceLookAccent(look) : getProfileColorDefinition(space.color).hex
+    },
     decorateProfile: withProfileNewtabOverride,
     setProfileColor: (profileId, color) => profileRegistry.setProfileColor(profileId, color),
     onProfilesChanged: () => {
@@ -6477,6 +6670,24 @@ app.whenReady().then(async () => {
     createAndRegisterManagedWindow,
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
     (profileId) => profileWindowManager.getWindowsForProfile(profileId),
+    window => {
+      void profileSpaces.prepareCollection(window).catch(error => {
+        console.error('[spaces] Could not prepare Spaces after tab handoff', error)
+      })
+    },
+    async (source, spaceId) => {
+      const current = spaceForWindow(source)
+      const target = spaceRegistry.get(spaceId)
+      if (!current || !target || current.id === target.id || current.profileId !== target.profileId
+        || deletingSpaceIds.size || profileSpaceIsClosing(source) || getWindowContext(source).mode !== 'browser') {
+        throw new Error('This Space is no longer available for the transfer.')
+      }
+      const window = await profileSpaces.prepareTransferTarget(source, spaceId)
+      if (spaceRegistry.get(spaceId)?.profileId !== current.profileId || deletingSpaceIds.has(spaceId)) {
+        throw new Error('This Space changed while preparing the transfer.')
+      }
+      return window
+    },
   )
   registerPagePopupHandlers()
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
@@ -6531,6 +6742,71 @@ app.whenReady().then(async () => {
   registerSiteMenuHandlers()
   registerSidebarOverlayHandlers()
   publishNativeProfileSpaces = registerNativeBrowserShellHandlers({
+    reorderSpaces: async (_source, spaceIds) => {
+      spaceRegistry.reorderVisible(spaceIds)
+      refreshNativeProfileSpaces()
+      refreshSettingsWindow()
+    },
+    openSpaceMenu: (source, spaceId, anchor) => {
+      const window = profileSpaceHost(source)
+      if (window.isDestroyed()) return
+      const items = spaceContextMenuItems(spaceId, {
+        space: id => spaceRegistry.get(id), profiles: () => profileRegistry.listProfiles(),
+        openSettings: openSettingsWindow, setProfile: setSpaceProfileFromMenu, sourceWindowId: source.id,
+        canDelete: id => !deletingSpaceIds.size && spaceRegistry.canRemove(id),
+        deleteSpace: async id => {
+          await confirmSpaceDeletion(id, {
+            get: value => spaceRegistry.get(value), canDelete: value => !deletingSpaceIds.size && spaceRegistry.canRemove(value),
+            isCurrent: () => !source.isDestroyed() && !window.isDestroyed() && activeProfileSpaceWindow(source) === source,
+            confirm: async payload => {
+              const result = await showNativeBrowserDialog(source, payload)
+              if (result.decision !== 'show-failed') return result.decision === 'accept'
+              if (source.isDestroyed() || window.isDestroyed()) return false
+              const fallback = await dialog.showMessageBox(window, {
+                type: 'warning', message: payload.title, detail: payload.detail,
+                buttons: ['Cancel', 'Delete'], defaultId: 0, cancelId: 0, noLink: true,
+              })
+              return fallback.response === 1
+            },
+            remove: deleteBrowserSpace,
+          })
+          refreshNativeProfileSpaces()
+          refreshSettingsWindow()
+        },
+        removeIcon: id => {
+          if (window.isDestroyed()) return
+          spaceRegistry.update(id, { icon: '' })
+          refreshNativeProfileSpaces()
+          refreshSettingsWindow()
+        },
+        openIconEditor: id => {
+          const reportError = (error: unknown) => { void dialog.showMessageBox(window.isDestroyed() ? undefined : window, {
+            type: 'error', message: 'Could not change Space icon', detail: error instanceof Error ? error.message : String(error),
+          }) }
+          const opened = openSpaceIconEditor({ window, spaceId: id, registry: spaceRegistry,
+            bridge: createMacNativeSettingsBridge(),
+            saved: () => { refreshNativeProfileSpaces(); refreshSettingsWindow() }, reportError })
+          if (!opened) reportError(new Error('The Space icon picker could not be opened. Please restart Radius and try again.'))
+        },
+        openThemeEditor: id => {
+          const reportError = (error: unknown) => { void dialog.showMessageBox(window.isDestroyed() ? undefined : window, {
+            type: 'error', message: 'Could not edit Space theme', detail: error instanceof Error ? error.message : String(error),
+          }) }
+          const opened = openSpaceThemeEditor({ window, spaceId: id, registry: spaceRegistry,
+            bridge: createMacNativeSettingsBridge(), refresh: () => publishNativeProfileSpaces(),
+            saved: () => { refreshNativeProfileSpaces(); refreshSettingsWindow() }, reportError })
+          if (!opened) reportError(new Error('The Space theme editor could not be opened. Please restart Radius and try again.'))
+        },
+        reportError: error => { void dialog.showMessageBox(window.isDestroyed() ? undefined : window, {
+          type: 'error', message: 'Could not update Space',
+          detail: error instanceof Error ? error.message : String(error),
+        }) },
+      })
+      // Anchor the last native menu item above the footer control so the menu
+      // grows upward. AppKit handles menu sizing and screen-edge constraints.
+      if (items.length) Menu.buildFromTemplate(items).popup({ window,
+        x: Math.round(anchor.x), y: Math.round(anchor.y - 16), positioningItem: items.length - 1 })
+    },
     pageReadinessChanged: (window, ready) => {
       if (!ready) profileSpaces.invalidatePage(window)
       else if (!appQuitRequested && !profileSpaceIsClosing(window)) {
@@ -6545,14 +6821,18 @@ app.whenReady().then(async () => {
       run: expectedAction => runBrowserShellNativeUpdateAction({ expectedAction }),
     },
     selectSpace: async (source, spaceId) => { await selectBrowserSpace(source, spaceId) },
-    createSpace: async (source, input, draftId) => { await createBrowserSpace(source, input, draftId) },
+    createSpace: async (source, input, draftId, signal) => { await createBrowserSpace(source, input, draftId, signal) },
+    spaceSwipeHaptics: () => getNativeSettingsPreferences().spaceSwipeHaptics,
     spacesForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
       const activeId = window ? spaceForWindow(window)?.id ?? null : null
       const published = window ? profileSpaces.publishedSpaceIds(window) : new Set<string>()
       // Hidden shells need their own identity while constructing native pages.
       // Every other exposed dot must belong to the prepared collection.
-      return spaceRegistry.project(activeId).filter(space => space.id === activeId || published.has(space.id))
+      const keybindings = getBrowserKeybindingsSnapshot()
+      return spaceRegistry.project(activeId).map((space, index) => ({ ...space,
+        shortcut: keybindings.commands.find(command => command.id === `profiles.switch-${index+1}`)?.display,
+      })).filter(space => space.id === activeId || published.has(space.id))
     },
     spaceCreationForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
@@ -6561,16 +6841,20 @@ app.whenReady().then(async () => {
         profiles: space ? profileRegistry.listProfiles().filter(profile => !profile.offTheRecord)
           .map(profile => ({ id: profile.id, name: profile.name })) : [] }
     },
+    spaceLookForSender: sender => {
+      const window = BrowserWindow.fromWebContents(sender)
+      const space = window ? spaceForWindow(window) : null
+      return space ? spaceRegistry.effectiveLook(space.id) : null
+    },
     spaceAccentForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
       const space = window ? spaceForWindow(window) : null
-      return space ? getProfileColorDefinition(space.color).hex : null
+      return space ? space.look ? spaceLookAccent(space.look) : getProfileColorDefinition(space.color).hex : null
     },
   })
   registerBookmarkHandlers()
-  browserSync.start()
   browserSync.subscribe(refreshSyncSettingsWindow)
-  app.once('before-quit', () => browserSync.stop())
+  browserSync.start()
   const chatDatabase = openAgentChatDatabase()
   registerChatVisualizationHandlers(chatDatabase)
   const chatConversationIndex = new SqliteChatConversationIndexStore(chatDatabase)
@@ -6633,7 +6917,9 @@ app.whenReady().then(async () => {
     BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
     async (event, request: BrowserShellSaveTextFileRequest): Promise<BrowserShellSaveTextFileResponse> => {
       const content = String(request?.content ?? '')
-      const window = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+      // Sheets belong to the visible host, not the retained Space runtime.
+      const window = sourceWindow ? profileSpaceHost(sourceWindow) : null
       const options = {
         title: 'Save Plan',
         defaultPath: request?.defaultPath?.trim() || 'plan.md',
@@ -6675,7 +6961,9 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
     async (event): Promise<BrowserShellPickProjectDirectoryResponse> => {
-      const window = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+      // Sheets belong to the visible host, not the retained Space runtime.
+      const window = sourceWindow ? profileSpaceHost(sourceWindow) : null
       const result = window
         ? await dialog.showOpenDialog(window, {
             title: 'Choose Project for Chat',
@@ -6698,7 +6986,9 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     CHAT_PICK_FILES_CHANNEL,
     async (event): Promise<BrowserShellPickFilesResponse> => {
-      const window = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+      // Sheets belong to the visible host, not the retained Space runtime.
+      const window = sourceWindow ? profileSpaceHost(sourceWindow) : null
       const result = window
         ? await dialog.showOpenDialog(window, {
             title: 'Attach Files to Chat',
@@ -7104,7 +7394,15 @@ app.whenReady().then(async () => {
   registerTabSearchHandlers()
   registerSplitWithTabHandlers()
   registerTabHoverCardHandlers()
-  registerTabContextMenuHandlers()
+  registerTabContextMenuHandlers(source => {
+    const current = spaceForWindow(source)
+    return {
+      currentSpaceId: current?.id,
+      spaces: current && getWindowContext(source).mode === 'browser'
+        ? spaceRegistry.list().filter(space => space.profileId === current.profileId && !deletingSpaceIds.has(space.id))
+        : [],
+    }
+  })
   registerTooltipHandlers()
   registerBrowserShortcuts({
     mainHandlers: {
@@ -7301,6 +7599,7 @@ async function prepareAppQuit(): Promise<void> {
 }
 
 async function runAppQuitCleanup(): Promise<void> {
+  browserSync.stop()
   browserShellTerminalService.stopAll()
   shutdownProjectSettingsWatchers()
   const cleanup = Promise.allSettled([

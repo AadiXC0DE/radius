@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 public struct RadiusNativeUpdatePresentation: Codable, Equatable, Sendable {
   public let visible: Bool
@@ -28,6 +29,7 @@ public struct RadiusNativeUpdatePresentation: Codable, Equatable, Sendable {
 final class RadiusNativeUpdateControlView: NSView {
   var onActivate: (() -> Void)?
   let button = RadiusNativeCenteredSidebarActionButton(frame: .zero)
+  private let glass = RadiusNativeGlassEffectView(placement: .overlay)
   private let spinner = NSProgressIndicator(frame: .zero)
   private var presentation = RadiusNativeUpdatePresentation()
 
@@ -36,12 +38,17 @@ final class RadiusNativeUpdateControlView: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     isHidden = true
+    glass.identifier = .init("radius.native-shell.update-glass")
+    glass.clipsToBounds = false
+    glass.layer?.masksToBounds = false
+    glass.layer?.shadowOffset = .zero
+    glass.layer?.shadowRadius = 4
+    addSubview(glass)
     button.title = ""
-    button.focusRingType = .none
+    button.focusRingType = .exterior
     button.setButtonType(.momentaryPushIn)
     button.imageScaling = .scaleProportionallyDown
-    // The accent surface already dims the entire button when disabled.
-    (button.cell as? NSButtonCell)?.imageDimsWhenDisabled = false
+    (button.cell as? NSButtonCell)?.imageDimsWhenDisabled = true
     button.target = self; button.action = #selector(activate)
     button.setAccessibilityIdentifier("radius.native-shell.update")
     addSubview(button)
@@ -57,10 +64,13 @@ final class RadiusNativeUpdateControlView: NSView {
 
   override func layout() {
     super.layout()
-    let diameter = max(0, min(24, min(bounds.width, bounds.height)))
-    button.frame = CGRect(x: bounds.midX - diameter / 2, y: bounds.midY - diameter / 2,
-      width: diameter, height: diameter)
-    button.layer?.cornerRadius = diameter / 2
+    button.frame = RadiusNativeSpacesLayout.utilityControlFrame(in: bounds)
+    button.layer?.cornerRadius = button.frame.width / 2
+    glass.setControlFrame(button.frame)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    glass.layer?.shadowPath = CGPath(ellipseIn: glass.bounds, transform: nil)
+    CATransaction.commit()
     spinner.frame = CGRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14)
     updateContent()
   }
@@ -72,7 +82,18 @@ final class RadiusNativeUpdateControlView: NSView {
     button.toolTip = presentation.tooltip
     button.setAccessibilityLabel(presentation.tooltip)
     button.setAccessibilityValue(presentation.busy ? "In progress" : nil)
-    button.update(dark: dark, surface: .accent)
+    glass.updateControlAppearance(dark: dark)
+    // A steady halo draws attention without pulsing or obscuring the glass.
+    let accent = NSColor.systemBlue
+    glass.setTintColor(presentation.busy ? nil : accent.withAlphaComponent(0.12))
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    glass.layer?.shadowColor = accent.cgColor
+    glass.layer?.shadowOpacity = presentation.busy ? 0 : (dark ? 0.34 : 0.24)
+    CATransaction.commit()
+    button.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    spinner.appearance = button.appearance
+    button.update(dark: dark, surface: .toolbar)
     updateContent()
     needsLayout = true
   }
@@ -94,7 +115,7 @@ final class RadiusNativeUpdateControlView: NSView {
       accessibilityDescription: nil
     )?.withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
     button.imagePosition = .imageOnly
-    button.contentTintColor = .white
+    button.contentTintColor = presentation.busy ? .labelColor : .systemBlue
     spinner.isHidden = !animateProgress || isHidden
     if animateProgress && !isHidden && window != nil { spinner.startAnimation(nil) }
     else { spinner.stopAnimation(nil) }

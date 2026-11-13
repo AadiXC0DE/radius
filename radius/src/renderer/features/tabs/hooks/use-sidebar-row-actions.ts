@@ -1,3 +1,4 @@
+import { rendererTabContentRuntimeService } from '../runtime/renderer-tab-content-runtime-service'
 import {
   useCallback,
   useLayoutEffect,
@@ -348,6 +349,8 @@ export function useSidebarRowActions({
         createGroupWithTab(tabId)
       } else if (result.action === 'add-tab-to-group' && result.targetGroupId) {
         addTabToGroup(tabId, result.targetGroupId)
+      } else if (result.action === 'move-tab-to-space' && result.targetSpaceId) {
+        await rendererTabContentRuntimeService.moveToSpace({ tabId }, result.targetSpaceId, point, sourceRect)
       } else if (result.action === 'move-tab-to-new-window') {
         void beginTabTearOutPreview(tabId, point, sourceRect, {
           alphaOverride: 0,
@@ -425,6 +428,7 @@ export function useSidebarRowActions({
       event.preventDefault()
       event.stopPropagation()
       const point = getScreenPointFromMouse(event)
+      const sourceRect = getScreenRect(event.currentTarget.getBoundingClientRect())
       const result = await window.browserShell.showTabContextMenu(
         buildGroupContextMenuShowRequest({
           group,
@@ -435,6 +439,8 @@ export function useSidebarRowActions({
       )
       if (result.action === 'new-tab-in-group') {
         void handleAddTabToGroupRight(group.id)
+      } else if (result.action === 'move-group-to-space' && result.targetSpaceId) {
+        await rendererTabContentRuntimeService.moveToSpace({ groupId: group.id }, result.targetSpaceId, point, sourceRect)
       } else if (result.action === 'copy-group-links') {
         await copyTabGroupLinks(group.id, groupContextMenuStateRef.current)
       } else if (result.action === 'create-worktree') {

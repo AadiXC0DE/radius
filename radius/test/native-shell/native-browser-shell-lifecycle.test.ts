@@ -5,7 +5,9 @@ import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
 
+import * as spaceLookProjection from '../../src/main/features/native-shell/space-look-projection'
 import * as contracts from '../../src/shared/native-shell/contracts'
+import * as profileChannels from '../../src/shared/profiles/channels'
 import * as chatText from '../../src/shared/appearance/chat-text'
 import * as chatBubble from '../../src/shared/appearance/chat-bubble'
 import * as sanitize from '../../src/shared/native-shell/sanitize'
@@ -26,7 +28,7 @@ const executable = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 
-function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrowserShellSpace[], withUpdates = false, stableHost = false) {
+function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrowserShellSpace[], withUpdates = false, stableHost = false, spaceSwipeHaptics?: () => boolean) {
   let destroyed = false
   const diagnostics: string[] = []
   const forwarded: unknown[] = []
@@ -88,6 +90,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   // Run the production IPC handlers and all three production controllers.
   // Only Electron, the native presenter, and timer scheduling are replaced.
   const dependencies: Record<string, unknown> = {
+    './space-look-projection': spaceLookProjection,
     '@main/lib/observability/startup-readiness': { recordStartupReadiness: (phase: string) => diagnostics.push(phase) },
     '../profiles/window-manager/profile-space-presentation': {
       stableProfileWindowEnabled: stableHost,
@@ -95,6 +98,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
         ? { getNativeWindowHandle: () => hostHandle, getContentBounds: window.getContentBounds } : source,
       activeProfileSpaceWindow: (source: typeof window) => retained ? null : source,
     },
+    '@shared/profiles/channels': profileChannels,
     '@shared/appearance/chat-text': chatText,
     '@shared/appearance/chat-bubble': chatBubble,
     electron: {
@@ -129,7 +133,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     setTimeout: (callback: () => void) => { timers.add(callback); return callback },
     clearTimeout: (callback: () => void) => { timers.delete(callback) },
   })
-  const refreshSpaces = exports.registerNativeBrowserShellHandlers({ spacesForSender, updates: withUpdates ? {
+  const refreshSpaces = exports.registerNativeBrowserShellHandlers({ spacesForSender, spaceSwipeHaptics, updates: withUpdates ? {
     getState: () => updateState,
     subscribe: listener => { updateListener = listener; return () => { updateListener = undefined } },
     run: async action => { updateActions.push(action); return { ok: true, state: updateState } },
@@ -181,11 +185,12 @@ test('native sidebar receives updater state and runs updates without a renderer 
   assert.equal(runtime.updatePresentations.at(-1)?.label, 'Update')
   assert.equal(runtime.updatePresentations.at(-1)?.visible, true)
   assert.equal(runtime.published.length, snapshots, 'progress must not republish tab snapshots')
+  const forwardedBeforeClick = runtime.forwarded.length
   runtime.clickUpdate()
   await new Promise(setImmediate)
   assert.deepEqual(runtime.updateActions, ['download-update'])
   assert.equal(runtime.acknowledged.at(-1)?.status, 'accepted')
-  assert.equal(runtime.forwarded.length, 0)
+  assert.equal(runtime.forwarded.length, forwardedBeforeClick)
   runtime.destroy()
   const updates = runtime.updatePresentations.length
   runtime.emitUpdate({ status: 'ready-to-install', canInstall: true })
@@ -290,4 +295,20 @@ test('failed native shell presentation cleans up the owner and destroyed listene
   assertReleased(runtime)
   runtime.destroy()
   assert.deepEqual(runtime.hidden, [], 'do not hide a shell that was never shown')
+})
+
+test('space swipe haptics refresh retained shells and override stale renderer preferences', () => {
+  let enabled = true
+  const runtime = setup(true, () => [], false, false, () => enabled)
+  runtime.show()
+  assert.equal(runtime.published.at(-1)?.spaceSwipeHaptics, true)
+  enabled = false
+  runtime.refreshSpaces()
+  assert.equal(runtime.published.at(-1)?.spaceSwipeHaptics, false)
+  runtime.update([])
+  assert.equal(runtime.published.at(-1)?.spaceSwipeHaptics, false)
+  enabled = true
+  runtime.refreshSpaces()
+  assert.equal(runtime.published.at(-1)?.spaceSwipeHaptics, true)
+  runtime.destroy()
 })

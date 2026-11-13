@@ -38,9 +38,9 @@ test('omnibox glass keeps input separate and uses the shared interaction timing'
   assert.match(paint, /guard configured, !reducedMotion, window != nil/)
 })
 
-test('sidebar theme hint stays visible on every glass material without double tinting', () => {
+test('sidebar uses the Space look or profile tint without double tinting', () => {
   const backdrop = source('RadiusNativeWindowBackdrop')
-  assert.match(backdrop, /tintView\.isHidden = false/)
+  assert.match(backdrop, /tintView\.isHidden = spaceLookView\.look != nil/)
   assert.match(backdrop, /glassView\.setTintColor\(nil\)/)
   assert.match(backdrop, /glassView\.applyEnvironment\(reduceTransparency: reduceTransparency, increaseContrast: increaseContrast\)/)
   assert.doesNotMatch(backdrop, /tintView\.isHidden = glassView\.usesLiquidGlass/)

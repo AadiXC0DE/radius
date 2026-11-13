@@ -5,6 +5,7 @@ import {
   nativeTheme,
   type WebContents,
 } from 'electron'
+import { appQuitPresentation } from '@main/windows/app-quit-presentation'
 import { presentProfileSpaceClosePrompt, profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
 
 import {
@@ -376,7 +377,8 @@ export function registerJavaScriptDialogHandlers(): void {
         return { action: request.kind === 'beforeunload' ? 'accept' : 'cancel' }
       }
       const finishClosePrompt = request.kind === 'beforeunload'
-        ? presentProfileSpaceClosePrompt(sourceWindow) : null
+        ? (presentProfileSpaceClosePrompt(sourceWindow)
+          ?? appQuitPresentation.presentPrompt(profileSpaceHost(sourceWindow))) : null
       const response = await showTrackedJavaScriptDialog(sourceWindow, finishClosePrompt ? {
         ...request, presentationScope: 'window', pageViewportBounds: undefined, keyboardActive: true,
       } : request)

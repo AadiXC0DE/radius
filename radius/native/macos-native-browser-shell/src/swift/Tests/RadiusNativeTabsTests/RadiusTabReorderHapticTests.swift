@@ -13,6 +13,53 @@ final class RadiusTabReorderHapticTests: XCTestCase {
   }
 
   @MainActor
+  func testWholeGroupReorderingTicksOnlyWhenTheInsertionChanges() throws {
+    for pinned in [false, true] {
+      for collapsed in [false, true] {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 900),
+          styleMask: [.borderless], backing: .buffered, defer: false)
+        let canvas = try XCTUnwrap(window.contentView)
+        let host = NSView(frame: canvas.bounds)
+        canvas.addSubview(host)
+        let state = RadiusNativeBrowserShellState(shellId: "group-haptic", activeTabId: 1,
+          tabs: (1...6).map { .init(tabId: $0, title: "Tab \($0)") },
+          tabGroups: (0..<3).map {
+            .init(id: "g\($0)", name: "Group \($0)", tabIds: [$0 * 2 + 1, $0 * 2 + 2],
+              collapsed: collapsed, pinned: pinned)
+          })
+        var ticks = 0
+        let controller = RadiusNativeBrowserShellController(sourceView: host, state: state,
+          intentHandler: { _ in })
+        controller.performTabReorderHaptic = { ticks += 1 }
+        controller.debugSetReducedMotion(true)
+        XCTAssertTrue(controller.attach())
+        defer { controller.detach() }
+        canvas.layoutSubtreeIfNeeded()
+        let rows = descendants(RadiusNativeTabRowView.self, in: canvas)
+        let source = try XCTUnwrap(rows.first { $0.item.kind == .groupHeader && $0.item.groupId == "g0" })
+        let target = try XCTUnwrap(rows.last { $0.item.groupId == "g2" })
+        let press = source.convert(CGPoint(x: 60, y: source.bounds.midY), to: nil)
+        let destination = target.convert(CGPoint(x: 60, y: target.bounds.height * 0.85), to: nil)
+
+        source.mouseDown(with: event(.leftMouseDown, press))
+        XCTAssertEqual(ticks, 0, "Pressing a group stays silent")
+        source.mouseDragged(with: event(.leftMouseDragged, CGPoint(x: press.x, y: press.y - 8)))
+        XCTAssertEqual(ticks, 0, "Lifting within the original insertion slot stays silent")
+        source.mouseDragged(with: event(.leftMouseDragged, destination))
+        XCTAssertEqual(ticks, 1, "A group crossing an insertion boundary must tick")
+        for _ in 0..<30 { source.mouseDragged(with: event(.leftMouseDragged, destination)) }
+        XCTAssertEqual(ticks, 1, "Repeated samples in the same slot stay silent")
+        source.mouseDragged(with: event(.leftMouseDragged, press))
+        XCTAssertEqual(ticks, 2, "Returning to the original slot ticks once")
+        source.mouseUp(with: event(.leftMouseUp, press))
+        XCTAssertEqual(ticks, 2, "Release does not repeat the preview tick")
+        XCTAssertFalse(window.isVisible)
+      }
+    }
+  }
+
+  @MainActor
   func testTicksOncePerAcceptedReorderWithoutSelectionOrReleaseTicks() throws {
     for (pinned, grouped) in [(false, false), (true, false), (false, true)] {
       _ = NSApplication.shared

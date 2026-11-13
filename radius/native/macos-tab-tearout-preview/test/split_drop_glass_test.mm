@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <dlfcn.h>
+#include <initializer_list>
 
 @protocol SplitDropFixture
 - (instancetype)initWithFrame:(NSRect)frame label:(NSString*)label fillLeft:(BOOL)left baseVisualSize:(NSSize)size;

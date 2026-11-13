@@ -57,14 +57,14 @@ static BOOL SettingsViewUsesDarkAppearance(NSView* view) {
 
 static NSColor* SettingsCardBackgroundColorForView(NSView* view) {
   return SettingsViewUsesDarkAppearance(view)
-           ? [NSColor colorWithSRGBRed:0.180 green:0.158 blue:0.176 alpha:1.0]
-           : HexColor(0xE9E8EF);
+           ? HexColor(0x292929)
+           : HexColor(0xF7F7F7);
 }
 
 static NSColor* SettingsCardBorderColorForView(NSView* view) {
-  return SettingsViewUsesDarkAppearance(view)
-           ? [[NSColor whiteColor] colorWithAlphaComponent:0.10]
-           : HexColor(0xDCDBE2);
+  return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast
+           ? NSColor.separatorColor
+           : NSColor.clearColor;
 }
 
 static NSColor* SettingsListBackgroundColorForView(NSView* view) {

@@ -1,3 +1,4 @@
+import { NEWTAB_URL } from '@shared/internal-pages/urls'
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
@@ -4429,7 +4430,7 @@ function TabsSidebarComponent({ onEnterFocusMode }: Omit<TabsSidebarProps, 'coll
         if (!result.success || !result.path) return
         const normalizedPath = result.path.replace(/[\\/]+$/, '')
         const projectLabel = normalizedPath.split(/[\\/]/).pop() || result.path
-        const tabId = await addTab()
+        const tabId = await addTab(NEWTAB_URL)
         if (tabId === null) return
         attachProjectToBrowserTabAndGroup(tabId, result.path, projectLabel, {
           workspaceKind: 'project',

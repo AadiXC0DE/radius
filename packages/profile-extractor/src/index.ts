@@ -1,4 +1,5 @@
 export * from './types.js'
+export { mergeImportedTabSnapshots } from './tab-snapshot-merge.js'
 export {
   chromiumExtensionImportCompatibility,
   chromiumExtensionCount,
@@ -24,3 +25,5 @@ export {
   toRadiusDiscoveredBrowserImportProfile,
   toRadiusImportBrowserProfileInput,
 } from './radius-compat.js'
+
+export { DIA_TAB_TREE_SQL, diaTabTreeFromRows, type DiaImportedTree, type DiaImportedSpace } from './dia-tab-tree.js'

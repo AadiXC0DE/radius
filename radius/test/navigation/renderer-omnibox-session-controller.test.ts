@@ -192,12 +192,13 @@ test('leaving Actions restores navigation; removed actions and stale prompt repl
   assert.equal(h.starts.length, 1)
 })
 
-test('default palette does not start search until typing and restores actions after clearing', async () => {
+test('default palette loads zero-prefix sites and restores actions immediately after clearing', async () => {
   const h = createHarness({ startResult: true })
   h.controller.begin(h.beginOptions({ canUseStreamingSession: true, defaultActions: defaultRows, suggestions: defaultRows }))
   h.controller.startInitialWork('prompt-1')
   assert.equal(h.starts.length, 0)
-  assert.equal(h.suggestCalls.length, 0)
+  assert.equal(h.suggestCalls.length, 1)
+  assert.equal(h.suggestCalls[0].focusType, 'zero-suggest')
   h.controller.handleInput({ promptId: 'prompt-1', value: 'hello' })
   assert.equal(h.starts.length, 1)
   assert.deepEqual(h.queryState.suggestions, [])
@@ -206,8 +207,45 @@ test('default palette does not start search until typing and restores actions af
   assert(h.chromiumStops > 0)
   await h.starts[0].onResult({ result: result('hello') }, 'stale-session')
   await settleAsyncWork()
-  assert.deepEqual(h.queryState.suggestions, defaultRows)
-  assert.equal(h.suggestCalls.length, 0)
+  assert.deepEqual(h.queryState.suggestions.slice(0, defaultRows.length), defaultRows)
+  assert.equal(h.queryState.suggestions.at(-1)?.id, 'native-match')
+  assert.equal(h.suggestCalls.length, 2)
+})
+
+test('late suggested sites cannot replace typing, Actions, or a closed prompt', async () => {
+  for (const change of ['typing', 'actions', 'finish']) {
+    const pending = deferred<OmniboxSuggestionResult>()
+    const h = createHarness({ startResult: true, suggest: () => pending.promise })
+    h.controller.begin(h.beginOptions({ defaultActions: defaultRows, suggestions: defaultRows,
+      canUseStreamingSession: true, readActions: () => [] }))
+    h.controller.startInitialWork('prompt-1')
+    if (change === 'typing') h.controller.handleInput({ promptId: 'prompt-1', value: 'query' })
+    if (change === 'actions') h.controller.handleInput({ promptId: 'prompt-1', value: '> ',
+      scopeActive: true, scopeChanged: true, scope: { keyword: '>', label: 'Actions' } })
+    if (change === 'finish') h.controller.finish('prompt-1')
+    pending.resolve(result('', 'late-site'))
+    await settleAsyncWork()
+    assert(!h.presentationUpdates.some(update => update.suggestions.some(row => row.id === 'late-site')))
+  }
+})
+
+test('suggested sites deduplicate URLs, keep native selection identity and tolerate provider failures', async () => {
+  const h = createHarness({ suggest: async () => ({ ...result(''), suggestions: [
+    ...result('', 'site-a').suggestions, ...result('', 'site-a').suggestions,
+    ...result('', 'site-b').suggestions,
+  ] }) })
+  h.controller.begin(h.beginOptions({ defaultActions: defaultRows, suggestions: defaultRows }))
+  h.controller.startInitialWork('prompt-1')
+  await settleAsyncWork()
+  const sites = h.queryState.suggestions.slice(defaultRows.length)
+  assert.deepEqual(sites.map(row => row.id), ['site-a', 'site-b'])
+  assert.equal(sites[0].requestId, 'request-native-match')
+  assert.equal(sites[0].nativeLineIndex, 0)
+  const offline = createHarness({ suggest: async () => { throw new Error('unavailable') } })
+  offline.controller.begin(offline.beginOptions({ defaultActions: defaultRows, suggestions: defaultRows }))
+  offline.controller.startInitialWork('prompt-1')
+  await settleAsyncWork()
+  assert.deepEqual(offline.queryState.suggestions, defaultRows)
 })
 
 test('empty palette executes only a currently displayed action and passes the Command modifier', async () => {
@@ -251,8 +289,8 @@ test('clearing a prefilled search-page address restores executable actions and f
     assert(h.chromiumStops > 0)
     await h.starts[0].onResult({ result: result(initialValue) }, 'obsolete-search')
     await settleAsyncWork()
-    assert.deepEqual(h.queryState.suggestions, defaultRows)
-    assert.deepEqual(h.presentationUpdates.at(-1)?.suggestions, defaultRows)
+    assert.deepEqual(h.queryState.suggestions.slice(0, defaultRows.length), defaultRows)
+    assert.deepEqual(h.presentationUpdates.at(-1)?.suggestions.slice(0, defaultRows.length), defaultRows)
     assert.deepEqual(actions, [], 'Clearing is not a new-tab submission')
     assert.equal(await h.controller.handleResponse('prompt-1', {
       action: 'submit', value: '', selectedSuggestion: {

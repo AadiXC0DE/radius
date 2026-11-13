@@ -112,8 +112,13 @@ private struct RadiusTabSlotLeafDescriptor {
 private struct RadiusTabSlotDescriptor {
   let id: String
   let leaves: [RadiusTabSlotLeafDescriptor]
+  let tabIds: [Int]
 
-  var tabIds: [Int] { leaves.map(\.tabId) }
+  init(id: String, leaves: [RadiusTabSlotLeafDescriptor]) {
+    self.id = id
+    self.leaves = leaves
+    tabIds = leaves.map(\.tabId)
+  }
 }
 
 private extension RadiusNativeTabSlotNode {
@@ -174,10 +179,23 @@ public enum RadiusTabLayoutEngine {
           }
     }
 
-    let sortedSlots = slotDescriptors.sorted { left, right in
-      let leftRank = left.tabIds.compactMap { tabOrder[$0] }.min() ?? Int.max
-      let rightRank = right.tabIds.compactMap { tabOrder[$0] }.min() ?? Int.max
-      return leftRank < rightRank
+    let sortedSlots = slotDescriptors.map { slot in
+      (slot: slot, rank: slot.tabIds.compactMap { tabOrder[$0] }.min() ?? Int.max)
+    }.sorted { $0.rank < $1.rank }.map(\.slot)
+    // Preserve native order and the first descriptor for a given ID, without
+    // searching the entire slot list again for every row and group header.
+    let slotsByID = slotDescriptors.reduce(into: [String: RadiusTabSlotDescriptor]()) {
+      if $0[$1.id] == nil { $0[$1.id] = $1 }
+    }
+    var groupIDsByTabID: [Int: Set<String>] = [:]
+    for group in state.tabGroups {
+      for tabID in group.tabIds { groupIDsByTabID[tabID, default: []].insert(group.id) }
+    }
+    var slotsByGroupID: [String: [RadiusTabSlotDescriptor]] = [:]
+    for slot in sortedSlots {
+      var groupIDs = Set<String>()
+      for tabID in slot.tabIds { groupIDs.formUnion(groupIDsByTabID[tabID] ?? []) }
+      for groupID in groupIDs { slotsByGroupID[groupID, default: []].append(slot) }
     }
 
     var orderedDescriptors: [(
@@ -202,8 +220,7 @@ public enum RadiusTabLayoutEngine {
         slotID: String,
         tabIds: [Int],
         group: RadiusNativeTabGroup?
-      )] = sortedSlots.compactMap { candidate in
-        guard candidate.tabIds.contains(where: groupIDs.contains) else { return nil }
+      )] = (slotsByGroupID[group.id] ?? []).compactMap { candidate in
         // Collapse hides siblings, not the user's current page. Keep a selected
         // split as one intact row; browser selection and split membership remain
         // authoritative and the row keeps its identity through the transition.
@@ -355,10 +372,9 @@ public enum RadiusTabLayoutEngine {
       y += height + CGFloat(metrics.rowSpacing)
 
       if isGroupHeader, let group = descriptor.group {
-        let memberIDs = Set(group.tabIds)
         var previewSources: [String] = []
         var previewCount = 0
-        for slot in sortedSlots where slot.tabIds.contains(where: memberIDs.contains) {
+        for slot in slotsByGroupID[group.id] ?? [] {
           guard let tab = slot.tabIds.lazy.compactMap({ tabsById[$0] }).first else { continue }
           previewCount += 1
           if previewSources.count < 4 { previewSources.append(tab.favicons.first ?? "") }
@@ -422,8 +438,7 @@ public enum RadiusTabLayoutEngine {
         active: descriptor.tabIds.contains(state.activeTabId ?? -1),
         pinned: tab.pinned || descriptor.group?.pinned == true,
         collapsed: false,
-        segments: slotDescriptors
-          .first(where: { $0.id == descriptor.slotID })?
+        segments: slotsByID[descriptor.slotID]?
           .leaves
           .compactMap { leaf in
             guard let segmentTab = tabsById[leaf.tabId] else { return nil }

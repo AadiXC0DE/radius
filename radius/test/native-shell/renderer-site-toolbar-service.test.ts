@@ -111,6 +111,33 @@ test('site toolbar suppresses duplicate opens and ignores a stale menu response'
   assert.deepEqual(service.getSnapshot(), { menuOpen: false, revision: 3, tabId: 8 })
 })
 
+test('site shortcut opens the native page actions card without reading permission state', async () => {
+  let permissionReads = 0
+  const requests: Parameters<RendererSiteToolbarHost['showMenu']>[0][] = []
+  const menu = deferred<SiteMenuShowResponse>()
+  const service = new RendererSiteToolbarService({
+    getWindowScreenOrigin: () => ({ x: 100, y: 200 }),
+    showMenu: (request) => { requests.push(request); return menu.promise },
+    showCertificate: async () => ({ shown: true }),
+  })
+  service.updateTarget(target(9, {
+    getAdsBlocked: async () => { permissionReads++; return false },
+    getAutoPipEnabled: async () => { permissionReads++; return false },
+  }))
+  assert.equal(await service.openMenuFromShortcut(7), false)
+  const first = service.openMenuFromShortcut(9)
+  assert.equal(await service.openMenuFromShortcut(9), false)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0]?.sourceTabId, 9)
+  assert.equal(requests[0]?.presentation, 'page-actions')
+  assert.equal(permissionReads, 0)
+  assert.equal(requests[0]?.sourceCellId, null)
+  menu.resolve({ action: null })
+  assert.equal(await first, true)
+  assert.equal(service.getSnapshot().menuOpen, false)
+})
+
 test('site toolbar routes certificate and settings actions without owning their state', async () => {
   const actions: string[] = []
   const responses: SiteMenuShowResponse[] = [

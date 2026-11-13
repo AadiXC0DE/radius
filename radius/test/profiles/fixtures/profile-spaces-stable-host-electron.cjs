@@ -55,6 +55,10 @@ function makeWindow(id) {
     const tabs = w.getBrowserTabs(), p = profiles.find(p => p.id === id)
     const state = { ...seed, shellId: `retained-${id}`, revision: 1, nativeRevision: 1, nativeLayoutRevision: 1,
       profileName: p.name, accentColor: p.color, dark: process.env.RADIUS_SPACES_DARK === '1',
+      ...(process.env.RADIUS_SPACES_RAPID_SWIPE_TEST ? { spaceLook: {
+        appearance: 'inherit', colors: [{ hex: p.color, x: 0.2, y: 0.3 }, { hex: '#4265A8', x: 0.8, y: 0.8 }],
+        glass: true, transparency: 0.6, grain: 0.08, shiftWithTabs: false, takeSiteColor: false, drawings: 'none',
+      } } : {}),
       spaces: profiles.filter(p => p.id === id).map(p => ({ ...p, active: true })), sidebarWidth: 260, sidebarMinimumWidth: 180,
       sidebarCollapsed: false, contentFullscreen: false, browserContentHidden: false,
       activeTabId: tabs[0].webContentsHandleId, tabGroups: [], tabSections: [],
@@ -71,6 +75,7 @@ function makeWindow(id) {
         if (result.status !== 'accepted') errors.push(result.message)
         addon.acknowledgeNativeBrowserShellCommand(state.shellId, JSON.stringify(result))
       } })
+    if (process.env.RADIUS_SPACES_RAPID_SWIPE_TEST) probe(host.getNativeWindowHandle(), "isolate-sidebar", "")
     assert(addon.showNativeBrowserShell(state.shellId, host.getNativeWindowHandle(), JSON.stringify(state), raw => {
       const intent = JSON.parse(raw)
       if (intent.action === 'select-space') {
@@ -207,14 +212,65 @@ app.whenReady().then(async () => {
     writeFileSync(geometryPath, JSON.stringify(report.geometry))
     const recorder = spawn(process.env.RADIUS_SPACES_CAPTURE, ['--mode', 'duration', '--pid', String(process.pid),
       '--bundle-id', 'com.github.Electron', '--geometry-file', geometryPath, '--output-dir', join(dir, 'capture'),
-      '--ready-file', readyPath, '--duration', process.env.RADIUS_SPACES_SWIPE_TEST ? '8' : '2', '--fps', '100'], { stdio: ['ignore', 'pipe', 'pipe'] })
+      '--ready-file', readyPath, '--duration', process.env.RADIUS_SPACES_RAPID_SWIPE_TEST ? '8' : process.env.RADIUS_SPACES_SWIPE_TEST ? '8' : '2', '--fps', '100'], { stdio: ['ignore', 'pipe', 'pipe'] })
     let log = ''; recorder.stdout.on('data', d => { log += d }); recorder.stderr.on('data', d => { log += d })
     const complete = new Promise(resolve => recorder.once('exit', resolve))
     await until(() => existsSync(readyPath) || recorder.exitCode !== null, 'first sidebar capture frame')
     assert.equal(recorder.exitCode, null, log)
     assert.equal(Number(JSON.parse(readFileSync(readyPath, 'utf8')).windowID), report.geometry.windowID)
     report.motionEvent = JSON.parse(probe(handle, 'geometry', ''))
-    if (process.env.RADIUS_SPACES_SWIPE_TEST) {
+    if (process.env.RADIUS_SPACES_RAPID_SWIPE_TEST) {
+      const state = () => JSON.parse(probe(handle, 'swipe-state', ''))
+      const timings = [], gaps = []
+      report.rapidSwipeProgress = []
+      let missedCommits = 0
+      let lastSample = performance.now()
+      const swipe = (dx, phase) => {
+        const start = performance.now()
+        gaps.push(start - lastSample); lastSample = start
+        const result = JSON.parse(probe(handle, 'swipe', JSON.stringify({ dx, phase })))
+        timings.push(result.eventMilliseconds)
+        return result
+      }
+      const sampler = spawn('/usr/bin/sample', [String(process.pid), '3', '1', '-file', join(dir, 'swipe-sample.txt')], { stdio: 'ignore' })
+      const sampled = new Promise(resolve => sampler.once('exit', resolve))
+      const width = state().width
+      for (let cycle = 0; cycle < 36; cycle++) {
+        const sourceIndex = profiles.findIndex(p => p.id === active.profile)
+        const direction = sourceIndex === profiles.length-1 ? -1 : sourceIndex === 0 ? 1 : cycle % 2 ? 1 : -1
+        const destination = profiles[sourceIndex+direction].id
+        swipe(-direction, 1)
+        for (let frame = 0; frame < 8; frame++) {
+          swipe(-direction*(width*0.72-1)/8, 4)
+          await delay(8)
+        }
+        const released = swipe(0, 8)
+        report.rapidSwipeProgress.push({ cycle, source: profiles[sourceIndex].id, destination, active: active.profile, ...released })
+        const deadline = performance.now()+150
+        while (active.profile !== destination && performance.now()<deadline) await delay(5)
+        if (active.profile !== destination) {
+          missedCommits++
+          await controller.switchTo(active, destination)
+        }
+        // Interrupt the 80 ms settle with the next gesture.
+        await delay(8)
+      }
+      await delay(150)
+      assert.equal(probe(handle, 'inspect', 'radius.space.transition'), 'null')
+      // The user may switch unrelated apps during this isolated benchmark.
+      // Assert that our fixture never stole focus, not that their app stayed put.
+      assert.notEqual(probe(handle, 'foreground', ''), process.pid)
+      assert(report.rapidSwipeProgress.every(sample => !sample.actuallyKey))
+      const stats = samples => {
+        const sorted = [...samples].sort((a,b) => a-b)
+        return { count: sorted.length, median: sorted[Math.floor(sorted.length*0.5)],
+          p95: sorted[Math.floor(sorted.length*0.95)], max: sorted.at(-1) }
+      }
+      report.rapidSwipe = { gestures: 36, missedCommits, handlerMilliseconds: stats(timings), sampleGapMilliseconds: stats(gaps),
+        slowHandlerCount: timings.filter(t => t>8).length, finalSpace: active.profile }
+      await sampled
+      assert.equal(missedCommits, 0, "Every decisive swipe must select its neighbour")
+    } else if (process.env.RADIUS_SPACES_SWIPE_TEST) {
       await delay(300)
       const foreground = probe(handle, 'foreground', '')
       const state = () => JSON.parse(probe(handle, 'swipe-state', ''))

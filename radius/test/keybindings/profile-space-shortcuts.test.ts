@@ -48,7 +48,7 @@ class Window {
   isDestroyed() { return this.destroyed }
 }
 
-function fixture() {
+function fixture(commandIds: readonly contracts.BrowserShortcutId[] = ids) {
   const registered = new Map<string, () => void>()
   const windows = [new Window(1, 'a'), new Window(2, 'a')]
   let focused: Window | null = windows[0]
@@ -62,7 +62,7 @@ function fixture() {
     { id: 'a', name: 'A', createdAtMs: 1 },
     { id: 'b', name: 'B', createdAtMs: 2 },
   ] as BrowserShellProfileRecord[]
-  const keys = new Map<contracts.BrowserShortcutId, string | null>(ids.map(id => [id, contracts.getDefaultShortcutAccelerator(id, 'darwin')]))
+  const keys = new Map<contracts.BrowserShortcutId, string | null>(commandIds.map(id => [id, contracts.getDefaultShortcutAccelerator(id, 'darwin')]))
   const errors: unknown[] = [], presented: string[] = []
   const controller = new ProfileSpacesController({
     spaceId: (window: Window) => window.profile,
@@ -82,7 +82,7 @@ function fixture() {
     spaces: controller,
     onError: error => errors.push(error),
   })
-  const entries = () => ids.map(id => ({ ...contracts.getShortcut(id), accelerator: keys.get(id),
+  const entries = () => commandIds.map(id => ({ ...contracts.getShortcut(id), accelerator: keys.get(id),
     defaultAccelerator: contracts.getDefaultShortcutAccelerator(id, 'darwin'),
     normalizedAlternateAccelerators: [], conflictPolicy: 'radius-first' }))
   const modules: Record<string, unknown> = {
@@ -244,4 +244,50 @@ test('application Window menu exposes both Space commands through the same dispa
   assert.deepEqual(invoked, ids)
   const main = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
   assert.match(main, /registerBrowserShortcuts\(\{\s*mainHandlers:\s*\{[\s\S]*?\.\.\.createProfileSpaceShortcutHandlers\(/)
+})
+
+
+test('numbered commands use the current Space order and retain remappable IDs', async () => {
+  const source = new Window(1, 'a'), selected: string[] = []
+  let order = ['a', 'b', 'c']
+  const handlers = createProfileSpaceShortcutHandlers({ resolveWindow: () => source, isBrowserWindow: () => true,
+    spaceIds: () => order, spaces: { activeWindowFor: () => source, switchTo: async (_window: Window, id: string) => { selected.push(id) } } as never,
+    onError: error => { throw error } })
+  const options = { source: 'menu' } as BrowserShortcutDispatchOptions
+  handlers['profiles.switch-2']!(options); await flush()
+  order = ['c', 'a', 'b']
+  handlers['profiles.switch-2']!(options); await flush()
+  handlers['profiles.switch-9']!(options); await flush()
+  order = [] // private windows have no Space projection
+  handlers['profiles.switch-1']!(options); await flush()
+  assert.deepEqual(selected, ['b', 'a'])
+  assert.equal(contracts.getShortcut('profiles.switch-2')!.target, 'main')
+  assert.equal(contracts.getDefaultShortcutAccelerator('profiles.switch-2', 'darwin'), 'Control+2')
+})
+
+
+test('Control+number dispatch reuses the owning Space surface and respects remapping', async () => {
+  const f = fixture(['profiles.switch-1', 'profiles.switch-2', 'profiles.switch-9'])
+  const host = f.windows[0], other = f.windows[1]
+  f.registered.get('Control+2')!(); await flush()
+  const second = f.controller.activeWindowFor(host)
+  assert.equal(second.profile, 'b')
+  f.focus(second)
+  f.registered.get('Control+1')!(); await flush()
+  assert.equal(f.controller.activeWindowFor(host), host)
+  f.focus(host)
+  f.registered.get('Control+2')!(); await flush()
+  assert.equal(f.controller.activeWindowFor(host), second, 'reuse the existing Space surface')
+  assert.equal(f.controller.activeWindowFor(other), other, 'another browser host is untouched')
+  const surfaceCount = f.windows.length
+  f.registered.get('Control+9')!(); await flush()
+  assert.equal(f.windows.length, surfaceCount, 'an absent Space cannot open a window')
+
+  f.keys.set('profiles.switch-1', 'Control+Shift+1')
+  f.registry.refreshBrowserShortcuts()
+  assert.equal(f.registered.has('Control+1'), false)
+  f.focus(second)
+  f.registered.get('Control+Shift+1')!(); await flush()
+  assert.equal(f.controller.activeWindowFor(host), host)
+  assert.deepEqual(f.errors, [])
 })

@@ -27,13 +27,13 @@ final class RadiusNativeCopyLinkButtonTests: XCTestCase {
     XCTAssertEqual(pasteboard.string(forType: .string), "https://example.test/")
     XCTAssertTrue(button.showsCopyConfirmation)
     XCTAssertFalse(button.image === originalImage)
-    XCTAssertEqual(button.toolTip, "Copied")
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.title, "Copied")
     XCTAssertEqual(button.accessibilityValue() as? String, "Copied")
     XCTAssertEqual(button.accessibilityLabel(), "Copy Link")
     XCTAssertEqual(button.frame, originalFrame)
     button.resetCopyFeedback()
     XCTAssertFalse(button.showsCopyConfirmation)
-    XCTAssertEqual(button.toolTip, "Copy Link")
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.title, "Copy Link")
     XCTAssertNil(button.accessibilityValue())
     XCTAssertEqual(button.frame, originalFrame)
   }
@@ -44,7 +44,7 @@ final class RadiusNativeCopyLinkButtonTests: XCTestCase {
     button.writeLink = { _ in false }
     XCTAssertFalse(button.copyLink())
     XCTAssertFalse(button.showsCopyConfirmation)
-    XCTAssertEqual(button.toolTip, "Copy Link")
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.title, "Copy Link")
     XCTAssertNil(button.accessibilityValue())
   }
 
@@ -93,17 +93,76 @@ final class RadiusNativeCopyLinkButtonTests: XCTestCase {
     // delivers the accessibility announcement on a loaded test machine.
     button.layer?.speed = 0
     XCTAssertTrue(button.copyLink())
-    let transition = try XCTUnwrap(button.layer?.animation(forKey: kCATransition) as? CATransition)
-    XCTAssertEqual(transition.type, .fade)
-    XCTAssertEqual(transition.duration, RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
+    let checkmark = try XCTUnwrap(button.layer?.sublayers?.first { $0.name == "radius.copy-link.checkmark" } as? CAShapeLayer)
+    XCTAssertNil(button.image)
+    XCTAssertFalse(checkmark.isHidden)
+    XCTAssertEqual(checkmark.strokeEnd, 1)
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      let draw = try XCTUnwrap(checkmark.animation(forKey: "radius.copy-link.draw") as? CABasicAnimation)
+      XCTAssertEqual(draw.keyPath, "strokeEnd")
+      XCTAssertEqual(draw.fromValue as? Int, 0)
+      XCTAssertEqual(draw.toValue as? Int, 1)
+      XCTAssertEqual(draw.duration, RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
+    }
+    XCTAssertNil(button.layer?.animation(forKey: kCATransition))
     button.updateLink(tabId: 11, url: "https://example.test/", reducedMotion: true)
+    XCTAssertNil(checkmark.animation(forKey: "radius.copy-link.draw"))
     XCTAssertNil(button.layer?.animation(forKey: kCATransition))
     XCTAssertTrue(button.showsCopyConfirmation)
     button.resetCopyFeedback(animated: true)
     XCTAssertTrue(button.copyLink())
     XCTAssertTrue(button.showsCopyConfirmation)
     XCTAssertNil(button.layer?.animation(forKey: kCATransition))
+    XCTAssertNil(checkmark.animation(forKey: "radius.copy-link.draw"))
+    button.removeFromSuperview()
+    XCTAssertFalse(button.showsCopyConfirmation)
+    XCTAssertTrue(checkmark.isHidden)
     XCTAssertFalse(window.isVisible)
+  }
+
+  func testHoverMatchesSiteSettingsInBothAppearances() throws {
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 80, height: 80),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let button = makeButton()
+    window.contentView?.addSubview(button)
+    window.contentView?.layoutSubtreeIfNeeded()
+    let enter = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered,
+      location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+      context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+    for dark in [false, true] {
+      button.update(dark: dark)
+      button.mouseEntered(with: enter)
+      let sitePaint = RadiusNativeURLBarActionPaint.resolve(kind: .site,
+        theme: .init(dark: dark), enabled: true, hovered: true, menuOpen: false, bookmarked: false)
+      let actual = try XCTUnwrap(button.layer?.backgroundColor)
+      let expected = try XCTUnwrap(NSColor(cgColor: sitePaint.background.chromeCGColor))
+      XCTAssertEqual(NSColor(cgColor: actual), expected)
+      button.mouseExited(with: enter)
+      XCTAssertEqual(button.layer?.backgroundColor?.alpha, 0)
+    }
+  }
+
+  func testCheckmarkPointsUpAndSharesTheLinkTint() throws {
+    let button = makeButton()
+    XCTAssertTrue(button.isFlipped)
+    for dark in [false, true] {
+      button.update(dark: dark)
+      let linkTint = try XCTUnwrap(button.contentTintColor)
+      XCTAssertTrue(button.copyLink())
+      let checkmark = try XCTUnwrap(button.layer?.sublayers?.first { $0.name == "radius.copy-link.checkmark" } as? CAShapeLayer)
+      XCTAssertEqual(checkmark.strokeColor, linkTint.cgColor)
+      var points: [CGPoint] = []
+      try XCTUnwrap(checkmark.path).applyWithBlock { element in
+        points.append(element.pointee.points[0])
+      }
+      XCTAssertEqual(points.count, 3)
+      XCTAssertGreaterThan(points[1].y, points[0].y, "The elbow must descend in flipped coordinates")
+      XCTAssertLessThan(points[2].y, points[0].y, "The long stroke must rise above the start")
+      button.resetCopyFeedback()
+      XCTAssertEqual(button.contentTintColor, linkTint)
+    }
   }
 
   func testRepeatedCopyRestartsConfirmationDwellAndThenRestoresLink() async throws {
@@ -115,6 +174,6 @@ final class RadiusNativeCopyLinkButtonTests: XCTestCase {
     XCTAssertTrue(button.showsCopyConfirmation, "The first click's timer must not clear the second click")
     try await Task.sleep(nanoseconds: 800_000_000)
     XCTAssertFalse(button.showsCopyConfirmation)
-    XCTAssertEqual(button.toolTip, "Copy Link")
+    XCTAssertEqual(RadiusNativeTooltip.content(for: button)?.title, "Copy Link")
   }
 }

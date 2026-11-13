@@ -112,3 +112,52 @@ test('window cancellation observes final shell veto, native guest veto and destr
   assert.equal(window.listenerCount('browser-window-close-cancelled'), 0)
   assert.equal(window.listenerCount('close'), 0)
 })
+
+test('quit warning cancellation leaves windows and services running', async () => {
+  let accepted = false, prompts = 0
+  const { lifecycle, calls } = fixture({ confirm: async () => { prompts++; return accepted } })
+  lifecycle.beforeQuit(event()); lifecycle.beforeQuit(event())
+  await tick()
+  assert.equal(prompts, 1)
+  assert.equal(lifecycle.phase, 'idle')
+  assert.equal(calls.includes('save'), false)
+  assert.equal(calls.includes('cleanup'), false)
+  accepted = true
+  lifecycle.beforeQuit(event()); await tick()
+  assert.equal(lifecycle.phase, 'voting')
+  lifecycle.beforeQuit(event())
+  assert.equal(prompts, 2, 'native quit voting does not show the warning again')
+})
+
+
+test('quit hides windows only after saving and before Electron starts closing Spaces', async () => {
+  const order: string[] = []
+  let finishSave!: () => void
+  const { lifecycle } = fixture({
+    prepare: () => new Promise<void>(resolve => { finishSave = resolve }),
+    closingWindows: () => { order.push('hide') },
+    requestQuit: () => { order.push('native-close') },
+  })
+  lifecycle.beforeQuit(event())
+  await tick()
+  assert.deepEqual(order, [])
+  finishSave()
+  await tick()
+  assert.deepEqual(order, ['hide', 'native-close'])
+  lifecycle.beforeQuit(event())
+  assert.deepEqual(order, ['hide', 'native-close'], 'native voting must not repeat presentation teardown')
+})
+
+test('declined quit warning and failed saves never hide windows', async () => {
+  for (const overrides of [
+    { confirm: async () => false },
+    { prepare: async () => { throw new Error('save failed') } },
+  ]) {
+    const { lifecycle } = fixture({ ...overrides,
+      closingWindows: () => assert.fail('Keep the original window visible'),
+    })
+    lifecycle.beforeQuit(event())
+    await tick()
+    assert.equal(lifecycle.phase, 'idle')
+  }
+})

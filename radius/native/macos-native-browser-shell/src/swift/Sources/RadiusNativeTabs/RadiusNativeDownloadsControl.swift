@@ -1,37 +1,48 @@
 import AppKit
 import QuartzCore
 
+/// Paint-only overlay: the button owns input and accessibility above the frost.
+private final class RadiusNativeDownloadFrostView: NSView {
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 @MainActor
 final class RadiusNativeDownloadsControlView: NSView {
   var onOpen: (() -> Void)?
 
-  private let button = RadiusNativeNavigationButton(frame: .zero)
-  private let progressTrackLayer = CALayer()
+  private let button = RadiusNativeCenteredSidebarActionButton(frame: .zero)
+  private let glass = RadiusNativeGlassEffectView(placement: .overlay)
+  private let frostView = RadiusNativeDownloadFrostView(frame: .zero)
   private let progressFillLayer = CAGradientLayer()
-  private let shimmerContainer = CALayer()
-  private let shimmerIconMask = CALayer()
-  private let shimmerSweep = CAGradientLayer()
   private var presentation = RadiusNativeDownloadsPresentation()
   private var dark = false
   private var reducedMotion = false
 
-  // Completion feedback follows DOWNLOADS_COMPLETION_SHIMMER_MS, not the
-  // shorter interaction duration used for ordinary progress updates.
-  private static let completionShimmerDuration: CFTimeInterval = 0.52
-  private static let progressHeight: CGFloat = 3
-  // Grow downward from the existing top edge, preserving the icon clearance.
-  private static let progressBottomInset: CGFloat = 0
+  // Matches DOWNLOADS_COMPLETION_SHIMMER_MS: the existing completion phase
+  // now drains the native frost. The requested settle lasts longer than a tap.
+  private static let completionDrainDuration: CFTimeInterval = 0.48
+  // Progress arrives in discrete download events. The requested fluid motion
+  // bridges those events longer than tap feedback, retargeting from presentation.
+  static let progressResponseDuration: CFTimeInterval = 0.24
+  private var isDraining: Bool { presentation.shimmering && !presentation.showProgress }
 
   override var isFlipped: Bool { true }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
+    glass.identifier = .init("radius.native-shell.downloads-glass")
+    addSubview(glass)
+    frostView.wantsLayer = true
+    frostView.layer?.masksToBounds = true
+    frostView.setAccessibilityHidden(true)
+    addSubview(frostView)
 
     button.isBordered = false
     button.imagePosition = .imageOnly
     button.imageScaling = .scaleProportionallyDown
-    button.focusRingType = .none
+    button.focusRingType = .exterior
     button.image = NSImage(
       systemSymbolName: "arrow.down.circle",
       accessibilityDescription: "Downloads"
@@ -44,24 +55,15 @@ final class RadiusNativeDownloadsControlView: NSView {
     button.setAccessibilityIdentifier("radius.native-shell.downloads")
     addSubview(button)
 
-    progressTrackLayer.cornerRadius = Self.progressHeight / 2
-    progressFillLayer.cornerRadius = Self.progressHeight / 2
-    progressFillLayer.masksToBounds = true
+    // A translucent blue body and soft luminous edge rise inside the glass.
+    // Keep the frost below the icon and clip its glow to the rounded square.
     progressFillLayer.startPoint = CGPoint(x: 0.5, y: 0)
     progressFillLayer.endPoint = CGPoint(x: 0.5, y: 1)
-    progressFillLayer.locations = [0, 0.26, 0.58, 1]
-    progressFillLayer.borderWidth = 0.5
-    progressFillLayer.anchorPoint = CGPoint(x: 0, y: 0.5)
-    layer?.addSublayer(progressTrackLayer)
-    layer?.addSublayer(progressFillLayer)
-    shimmerContainer.mask = shimmerIconMask
-    shimmerContainer.masksToBounds = true
-    shimmerContainer.isHidden = true
-    shimmerSweep.startPoint = CGPoint(x: 0, y: 0.5)
-    shimmerSweep.endPoint = CGPoint(x: 1, y: 0.5)
-    shimmerSweep.locations = [0, 0.5, 1]
-    shimmerContainer.addSublayer(shimmerSweep)
-    button.layer?.addSublayer(shimmerContainer)
+    progressFillLayer.locations = [0, 0.18, 0.48, 1]
+    progressFillLayer.anchorPoint = CGPoint(x: 0.5, y: 1)
+    progressFillLayer.shadowRadius = 4
+    progressFillLayer.shadowOffset = .zero
+    frostView.layer?.addSublayer(progressFillLayer)
     updateAppearance()
   }
 
@@ -75,25 +77,17 @@ final class RadiusNativeDownloadsControlView: NSView {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     button.frame = bounds
-    let trackWidth = min(24, max(0, bounds.width - 12))
-    let trackFrame = CGRect(x: (bounds.width - trackWidth) / 2,
-      y: max(0, bounds.height - Self.progressHeight - Self.progressBottomInset),
-      width: trackWidth, height: Self.progressHeight)
-    progressTrackLayer.frame = trackFrame
-    // Both the model and presentation width grow around the same left edge.
-    let fraction = presentation.progressCompletionMs > 0 ? 1 : presentation.progress
+    let cornerRadius = RadiusNativeNavigationChromeGeometry.controlCornerRadius
+    button.layer?.cornerRadius = cornerRadius
+    glass.setControlFrame(button.frame)
+    glass.setCornerRadius(cornerRadius)
+    frostView.frame = bounds
+    frostView.layer?.cornerRadius = cornerRadius
+    // Bottom anchoring keeps the surface level stable while height animates.
+    let fraction = isDraining ? 0 : presentation.progressCompletionMs > 0 ? 1 : presentation.progress
     progressFillLayer.bounds = CGRect(x: 0, y: 0,
-      width: trackFrame.width * CGFloat(fraction), height: trackFrame.height)
-    progressFillLayer.position = CGPoint(x: trackFrame.minX, y: trackFrame.midY)
-
-    shimmerContainer.frame = button.cell?.imageRect(forBounds: button.bounds) ?? .zero
-    shimmerIconMask.frame = shimmerContainer.bounds
-    shimmerIconMask.contents = button.image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-    let sweepWidth = shimmerContainer.bounds.width * 0.6
-    shimmerSweep.bounds = CGRect(x: 0, y: 0, width: sweepWidth, height: shimmerContainer.bounds.height)
-    // Park outside the icon after the animation; no persistent highlight.
-    shimmerSweep.position = CGPoint(x: shimmerContainer.bounds.width + sweepWidth / 2,
-      y: shimmerContainer.bounds.midY)
+      width: bounds.width, height: bounds.height * CGFloat(fraction))
+    progressFillLayer.position = CGPoint(x: bounds.midX, y: bounds.maxY)
   }
 
   func update(
@@ -102,18 +96,19 @@ final class RadiusNativeDownloadsControlView: NSView {
     reducedMotion: Bool? = nil
   ) {
     let previous = self.presentation
-    let previousWidth = progressFillLayer.presentation()?.bounds.width ?? progressFillLayer.bounds.width
+    let previousHeight = progressFillLayer.presentation()?.bounds.height ?? progressFillLayer.bounds.height
     self.presentation = presentation
     self.dark = dark
     self.reducedMotion = reducedMotion ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    if self.reducedMotion || !presentation.visible || !presentation.showProgress {
+    if self.reducedMotion || !presentation.visible || (!presentation.showProgress && !isDraining) {
       progressFillLayer.removeAllAnimations()
     } else if presentation.progressCompletionMs <= 0 {
       progressFillLayer.removeAnimation(forKey: "completion")
     }
+    if !isDraining { progressFillLayer.removeAnimation(forKey: "drain") }
     isHidden = !presentation.visible
-    progressTrackLayer.isHidden = !presentation.showProgress
-    progressFillLayer.isHidden = !presentation.showProgress
+    frostView.isHidden = !presentation.showProgress && !(isDraining && !self.reducedMotion)
+    progressFillLayer.isHidden = frostView.isHidden
     button.setAccessibilityValue(
       presentation.showProgress
         ? "\(Int((presentation.progress * 100).rounded())) percent"
@@ -134,18 +129,18 @@ final class RadiusNativeDownloadsControlView: NSView {
       previous.visible, previous.showProgress,
       presentation.progress > previous.progress
     {
-      animateProgress(from: previousWidth, to: progressFillLayer.bounds.width,
-        duration: RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000,
+      animateProgress(from: previousHeight, to: progressFillLayer.bounds.height,
+        duration: Self.progressResponseDuration,
         key: "progress")
     } else if presentation.progress < previous.progress {
       progressFillLayer.removeAnimation(forKey: "progress")
     }
 
-    shimmerContainer.isHidden = self.reducedMotion || !presentation.visible || !presentation.shimmering
-    if !shimmerContainer.isHidden && !previous.shimmering {
-      animateShimmer()
-    } else if shimmerContainer.isHidden {
-      shimmerSweep.removeAnimation(forKey: "shimmer")
+    if !self.reducedMotion, presentation.visible, isDraining, !previous.shimmering {
+      progressFillLayer.removeAnimation(forKey: "progress")
+      progressFillLayer.removeAnimation(forKey: "completion")
+      animateProgress(from: previousHeight > 0 ? previousHeight : bounds.height, to: 0,
+        duration: Self.completionDrainDuration, key: "drain")
     }
   }
 
@@ -154,58 +149,49 @@ final class RadiusNativeDownloadsControlView: NSView {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     let foreground = dark ? NSColor.white : NSColor.black
-    button.dark = dark
-    progressTrackLayer.backgroundColor = foreground.withAlphaComponent(dark ? 0.16 : 0.10).cgColor
-    // A bright upper lip and deeper blue base give the thin pill glass-like
-    // depth. Keep all shading inside it: no glow can bridge the icon gap.
+    button.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    button.contentTintColor = foreground.withAlphaComponent(0.72)
+    button.update(dark: dark, surface: .toolbar)
+    glass.updateControlAppearance(dark: dark)
     progressFillLayer.colors = [
-      NSColor(srgbRed: dark ? 0.70 : 0.60, green: 0.88, blue: 1, alpha: 1).cgColor,
-      NSColor(srgbRed: 0.22, green: 0.66, blue: 1, alpha: 1).cgColor,
-      NSColor(srgbRed: 11.0 / 255.0, green: 130.0 / 255.0, blue: 1, alpha: 1).cgColor,
-      NSColor(srgbRed: 0.02, green: dark ? 0.38 : 0.32, blue: 0.80, alpha: 1).cgColor,
+      NSColor(srgbRed: 0.68, green: 0.91, blue: 1, alpha: dark ? 0.18 : 0.12).cgColor,
+      NSColor(srgbRed: 0.40, green: 0.78, blue: 1, alpha: dark ? 0.48 : 0.38).cgColor,
+      NSColor(srgbRed: 0.12, green: 0.57, blue: 1, alpha: dark ? 0.40 : 0.30).cgColor,
+      NSColor(srgbRed: 0.06, green: 0.40, blue: 0.94, alpha: dark ? 0.30 : 0.22).cgColor,
     ]
-    progressFillLayer.borderColor = NSColor.white.withAlphaComponent(dark ? 0.35 : 0.45).cgColor
-    shimmerSweep.colors = [NSColor.clear.cgColor,
-      NSColor.white.withAlphaComponent(dark ? 0.95 : 0.8).cgColor, NSColor.clear.cgColor]
+    progressFillLayer.shadowColor = NSColor(srgbRed: 0.12, green: 0.65, blue: 1, alpha: 1).cgColor
+    progressFillLayer.shadowOpacity = dark ? 0.45 : 0.32
   }
 
   private func animateProgressCompletion() {
-    let trackWidth = progressTrackLayer.bounds.width
-    guard trackWidth > 0 else { return }
-    let startWidth = trackWidth * CGFloat(presentation.progress)
+    let fullHeight = bounds.height
+    guard fullHeight > 0 else { return }
+    let startHeight = fullHeight * CGFloat(presentation.progress)
     progressFillLayer.removeAnimation(forKey: "progress")
-    animateProgress(from: startWidth, to: trackWidth,
+    animateProgress(from: startHeight, to: fullHeight,
       duration: presentation.progressCompletionMs / 1_000, key: "completion")
   }
 
-  private func animateProgress(from startWidth: CGFloat, to endWidth: CGFloat,
+  private func animateProgress(from startHeight: CGFloat, to endHeight: CGFloat,
     duration: CFTimeInterval, key: String) {
-    let animation = CABasicAnimation(keyPath: "bounds.size.width")
-    animation.fromValue = startWidth
-    animation.toValue = endWidth
+    let animation = CABasicAnimation(keyPath: "bounds.size.height")
+    animation.fromValue = startHeight
+    animation.toValue = endHeight
     animation.duration = duration
-    animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    animation.timingFunction = key == "drain"
+      ? CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
+      : CAMediaTimingFunction(name: .easeInEaseOut)
     progressFillLayer.add(animation, forKey: key)
   }
 
-  private func animateShimmer() {
-    guard shimmerContainer.bounds.width > 0 else { return }
-    let animation = CABasicAnimation(keyPath: "position.x")
-    animation.fromValue = -shimmerSweep.bounds.width / 2
-    animation.toValue = shimmerContainer.bounds.width + shimmerSweep.bounds.width / 2
-    animation.duration = Self.completionShimmerDuration
-    animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-    shimmerSweep.add(animation, forKey: "shimmer")
-  }
-
   var debugProgressFrame: CGRect { progressFillLayer.frame }
-  var debugProgressTrackFrame: CGRect { progressTrackLayer.frame }
+  var debugProgressTrackFrame: CGRect { frostView.frame }
   var debugProgressAnchorPoint: CGPoint { progressFillLayer.anchorPoint }
   var debugIconFrame: CGRect {
     button.convert(button.cell?.imageRect(forBounds: button.bounds) ?? .zero, to: self)
   }
   var debugProgressGradientColors: [CGColor] { progressFillLayer.colors as? [CGColor] ?? [] }
-  var debugProgressCornerRadius: CGFloat { progressFillLayer.cornerRadius }
+  var debugProgressCornerRadius: CGFloat { frostView.layer?.cornerRadius ?? 0 }
   var debugProgressShadowOpacity: Float { progressFillLayer.shadowOpacity }
   var debugCompletionAnimation: CABasicAnimation? {
     progressFillLayer.animation(forKey: "completion") as? CABasicAnimation
@@ -213,10 +199,9 @@ final class RadiusNativeDownloadsControlView: NSView {
   var debugProgressAnimation: CABasicAnimation? {
     progressFillLayer.animation(forKey: "progress") as? CABasicAnimation
   }
-  var debugShimmerAnimation: CABasicAnimation? {
-    shimmerSweep.animation(forKey: "shimmer") as? CABasicAnimation
+  var debugDrainAnimation: CABasicAnimation? {
+    progressFillLayer.animation(forKey: "drain") as? CABasicAnimation
   }
-  var debugShimmerMaskedToIcon: Bool { shimmerIconMask.contents != nil }
 
   var debugAccessibilityIdentifier: String? {
     button.accessibilityIdentifier()

@@ -21,6 +21,7 @@ export interface StableSpaceLifecycle<W> {
 
 export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
   private readonly surfaces = new Map<number, Surface<W>>()
+  private readonly removingMembers = new Set<number>()
   private readonly allowedCloses = new Set<number>()
   private readonly deactivationListeners = new Map<W, Set<() => void>>()
 
@@ -158,6 +159,35 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
     return pending
   }
 
+  /** Delete one Space runtime, preserving the retained surface and native unload vetoes. */
+  closeMember(window: W, prepareHost?: (host: W) => void): Promise<boolean> {
+    const surface = this.surfaces.get(window.id)
+    const lifecycle = this.lifecycle
+    if (!lifecycle) return Promise.reject(new Error('Space lifecycle unavailable.'))
+    if (!surface) return lifecycle.requestClose(window)
+    if (surface.closing) return Promise.reject(new Error('The browser surface is closing.'))
+    const pending = Promise.resolve().then(async () => {
+      lifecycle.cancelSwitches(surface.host)
+      await lifecycle.ready(window)
+      this.removingMembers.add(window.id)
+      this.allowedCloses.add(window.id)
+      try { return await lifecycle.requestClose(window) }
+      finally {
+        this.allowedCloses.delete(window.id)
+        this.removingMembers.delete(window.id)
+      }
+    }).finally(() => {
+      if (surface.closing === pending) surface.closing = null
+      if (!surface.host.isDestroyed() && !surface.active.isDestroyed()) {
+        prepareHost?.(surface.host)
+        lifecycle.selected(surface.active, true)
+        lifecycle.show(surface.host)
+      }
+    })
+    surface.closing = pending
+    return pending
+  }
+
   forget(window: W): void { this.closed(window.id) }
 
   /** Called synchronously at window teardown, before registry cleanup. Native
@@ -172,6 +202,34 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
     this.surfaces.delete(windowId)
     for (const member of surface.members) if (member.id === windowId) surface.members.delete(member)
     const hostClosed = surface.host.id === windowId
+    if (hostClosed && this.removingMembers.has(windowId) && surface.members.size) {
+      const survivors = [...surface.members].filter(member => !member.isDestroyed())
+      const replacement = survivors.includes(surface.active) ? surface.active : survivors[0]
+      if (replacement) {
+        try {
+          // Electron has returned all native presentation leases home at teardown.
+          for (const member of survivors) this.lifecycle?.rehost(member)
+          for (const member of survivors) {
+            if (member !== replacement && !member.setBrowserWindowPresentationHost(replacement)) {
+              throw new Error('Could not retain surviving Spaces in the replacement window.')
+            }
+          }
+          surface.host = replacement
+          surface.active = replacement
+          return { hostClosed: false, active: replacement, closing }
+        } catch (error) {
+          // Keep every survivor recoverable if native lease acquisition fails.
+          for (const member of survivors) {
+            member.setBrowserWindowPresentationHost(null)
+            this.surfaces.delete(member.id)
+            this.lifecycle?.rehost(member)
+            this.lifecycle?.show(member)
+          }
+          this.lifecycle?.reportError(error)
+          return { hostClosed: true, active: null, closing }
+        }
+      }
+    }
     if (hostClosed) {
       for (const member of surface.members) this.surfaces.delete(member.id)
       for (const member of surface.members) {

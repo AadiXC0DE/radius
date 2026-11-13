@@ -162,12 +162,50 @@ public struct RadiusNativeOmniboxRowPresentation: Equatable, Sendable {
   }
 }
 
+/// Presentation grouping never reorders provider-ranked results or adds a
+/// selectable row. Existing explicit section titles remain authoritative.
+enum RadiusNativeOmniboxPaletteOrganization {
+  static func category(_ suggestion: RadiusNativeOmniboxSuggestion) -> String {
+    if suggestion.isCommandAction {
+      if suggestion.actionId?.hasPrefix("files.") == true { return "Files" }
+      if suggestion.actionId?.hasPrefix("tabs.") == true { return "Tabs" }
+      return "Commands"
+    }
+    if suggestion.isPaletteAction { return "Suggested Actions" }
+    if suggestion.isOpenTabSuggestion { return "Open Tabs" }
+    let type = suggestion.type?.lowercased() ?? ""
+    if type.contains("bookmark") { return "Bookmarks" }
+    if type.contains("history") { return "History" }
+    return "Suggestions"
+  }
+
+  static func headings(_ suggestions: [RadiusNativeOmniboxSuggestion]) -> [String?] {
+    let isSuggestedPalette = suggestions.contains { $0.isPaletteAction && !$0.isCommandAction }
+    var previous: String?
+    return suggestions.map { suggestion in
+      let category = isSuggestedPalette && !suggestion.isPaletteAction ? "Suggested Sites" : category(suggestion)
+      defer { previous = category }
+      return suggestion.sectionTitle ?? (previous != category ? category : nil)
+    }
+  }
+
+  static func kind(_ suggestion: RadiusNativeOmniboxSuggestion) -> String {
+    if suggestion.isCommandAction { return suggestion.subaction != nil ? "Folder" : "Command" }
+    switch suggestion.paletteAction {
+    case "new-terminal", "new-terminal-in-group": return "Terminal"
+    case "new-chat", "new-chat-in-group", "new-chat-in-project": return "Chat"
+    case "contact-team": return "Support"
+    default: return "Tab"
+    }
+  }
+}
+
 /// Headings are not result rows: arrow keys never land on them.
 struct RadiusNativeOmniboxTabSearchLayout {
   let rows: [CGRect]
   let headings: [CGRect?]
   let height: CGFloat
-  init(suggestions: [RadiusNativeOmniboxSuggestion], width: CGFloat, commandPalette: Bool = true) {
+  init(suggestions: [RadiusNativeOmniboxSuggestion], width: CGFloat, commandPalette: Bool = true, sectionTitles: [String?]? = nil) {
     // Sections add headings, not a second density. Use the same selectable
     // rows and spacing as Files and every other action in this picker.
     let rowHeight = commandPalette ? RadiusNativeOmniboxPanelLayout.paletteRowHeight : RadiusNativeOmniboxPanelLayout.rowHeight
@@ -175,8 +213,8 @@ struct RadiusNativeOmniboxTabSearchLayout {
     var y: CGFloat = 0
     var rows: [CGRect] = []
     var headings: [CGRect?] = []
-    for suggestion in suggestions {
-      if let title = suggestion.sectionTitle {
+    for (index, suggestion) in suggestions.enumerated() {
+      if let title = sectionTitles?[index] ?? suggestion.sectionTitle {
         let height: CGFloat = title.isEmpty ? 9 : 24
         headings.append(CGRect(x: 12, y: y, width: max(0, width - 24), height: height))
         y += height

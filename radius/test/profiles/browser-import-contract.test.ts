@@ -133,7 +133,7 @@ test('secret stores are converted through Electron import APIs instead of direct
   assert.match(secrets, /function convertBrowserSecretsToProfile/)
   assert.match(secrets, /SECRET_IMPORT_SURFACES = \['cookies', 'passwords', 'creditCards'\] as const/)
   assert.match(secrets, /Credit card migration needs a Radius\/Electron autofill-card writer/)
-  assert.match(secrets, /if \(options\.sourceBrowser !== 'safari'\) \{\s*return convertBrowserSecretsToProfile\(options\)/)
+  assert.match(secrets, /new ChromiumImportReader/); assert.match(secrets, /new ChromiumDestinationWriter/)
   assert.match(profileExtractor, /decryptChromiumCookieString\(row\.__encrypted_value_hex, secret, host\)/)
   assert.match(secrets, /GOOGLE_BROWSER_BOUND_COOKIE_NAMES/)
   assert.match(secrets, /isBrowserBoundGoogleCookie\(cookie\)/)
@@ -185,8 +185,8 @@ test('browser import preloads imported startup tabs before the wizard closes', (
   assert.match(createOrImportProfile, /tabGroups: false/)
   assert.match(createOrImportProfile, /export async function waitForImportedStartupTabs/)
   assert.match(orchestrator, /await waitForImportedStartupTabs\(profile\.id\)/)
-  assert.match(dialog, /bridge\.showBrowserImportProgress\({[\s\S]*?await runBrowserImport\({ profiles: importInputProfiles }\)[\s\S]*?bridge\.closeBrowserImportDialog\(\)/)
-  assert.match(dialog, /bridge\.showBrowserImportProgress\({[\s\S]*?await waitForImportProgressPaint\(\)[\s\S]*?prepareBrowserSecretImportAccess[\s\S]*?await runBrowserImport\({ profiles: importInputProfiles }\)/)
+  assert.match(dialog, /bridge\.showBrowserImportProgress\({[\s\S]*?await runBrowserImport\({ profiles: importInputProfiles }, context\)[\s\S]*?bridge\.closeBrowserImportDialog\(\)/)
+  assert.match(dialog, /bridge\.showBrowserImportProgress\({[\s\S]*?await waitForImportProgressPaint\(\)[\s\S]*?await runBrowserImport\({ profiles: importInputProfiles }, context\)/)
   assert.match(dialog, /item\.id === 'safari-passwords'\) return options\.importPasswords/)
 })
 
@@ -256,7 +256,7 @@ test('Dia encrypted tab failures warn without aborting the remaining browser imp
   const dialog = readBrowserShellSource('src/main/features/profiles/import/browser-import-dialog.ts')
   const discovery = readBrowserShellSource('src/main/features/profiles/import/browser-import-discovery.ts')
 
-  assert.match(dialog, /const diaTabsRefresh = await refreshDiaPinnedTabsForSelectedProfiles\(selectedProfiles\)/)
+  assert.match(dialog, /const diaTabsRefresh = await refreshDiaPinnedTabsForSelectedProfiles\(selectedProfiles,/)
   assert.match(dialog, /selectedProfiles = diaTabsRefresh\.profiles/)
   assert.match(dialog, /message: 'Some Dia tabs could not be read'/)
   assert.match(dialog, /diaTabsRefresh\.warnings\.slice\(0, 4\)\.join\('\\n'\)/)
@@ -264,20 +264,13 @@ test('Dia encrypted tab failures warn without aborting the remaining browser imp
   assert.match(discovery, /catch \{[\s\S]*?warnings\.push\(diaEncryptedTabsWarning\(profile\)\)/)
 })
 
-test('protected-data permission failures skip secrets without cancelling the browser import', () => {
+test('protected-data failures stay within their selected store and dispose flow keys', () => {
+  const source = readBrowserShellSource('src/main/features/profiles/import/browser-secret-import.ts')
   const dialog = readBrowserShellSource('src/main/features/profiles/import/browser-import-dialog.ts')
-  const warningStart = dialog.indexOf("message: 'Some passwords and cookies could not be read'")
-  const availableSourcesAssignment = dialog.indexOf(
-    'secretImportAvailableSources = new Set(secretAccess.availableSources)',
-    warningStart,
-  )
-  const warningBody = dialog.slice(warningStart, availableSourcesAssignment)
-
-  assert.ok(warningStart >= 0)
-  assert.ok(availableSourcesAssignment > warningStart)
-  assert.match(warningBody, /Other selected browser data will still be imported/)
-  assert.doesNotMatch(warningBody, /return \[\]/)
-  assert.doesNotMatch(warningBody, /closeBrowserImportDialog/)
+  assert.match(source, /for \(const surface of requestedSurfaces\)/)
+  assert.match(source, /result\.warnings\.push\(`Couldn’t import/)
+  assert.match(dialog, /finally \{ await context\.dispose\(\)/)
+  assert.doesNotMatch(dialog, /prepareBrowserSecretImportAccess/)
 })
 
 test('Radius exposes multi-browser import IPC while keeping Chrome compatibility', () => {
@@ -321,12 +314,12 @@ test('Radius exposes multi-browser import IPC while keeping Chrome compatibility
   assert.match(dialog, /presentationMode,/)
   assert.doesNotMatch(dialog, /nuxBackdropAssets/)
   assert.match(dialog, /requestedSecretImport/)
-  assert.match(dialog, /prepareBrowserSecretImportAccess/)
+  assert.match(dialog, /new ImportContext/); assert.doesNotMatch(dialog, /prepareBrowserSecretImportAccess/)
   assert.match(dialog, /IMPORT_PROGRESS_PAINT_DELAY_MS/)
   assert.match(dialog, /function waitForImportProgressPaint/)
   assert.match(orchestrator, /IMPORT_PROFILE_STAGE_YIELD_MS = 16/)
   assert.match(orchestrator, /function waitForImportProfileStageYield/)
-  assert.match(orchestrator, /await waitForImportProfileStageYield\(\)[\s\S]*?await runSingleBrowserImport\(profileInput\)[\s\S]*?await waitForImportProfileStageYield\(\)/)
+  assert.match(orchestrator, /await waitForImportProfileStageYield\(\)[\s\S]*?await runSingleBrowserImport\(profileInput, context\)[\s\S]*?await waitForImportProfileStageYield\(\)/)
   assert.doesNotMatch(dialog, /safeStorage\.encryptString\('radius-browser-import-password-store-preflight'\)/)
   assert.doesNotMatch(dialog, /prepareTargetPasswordStoreAccess/)
   assert.match(dialog, /showBrowserImportProgress\({/)
@@ -612,24 +605,14 @@ test('Radius exposes multi-browser import IPC while keeping Chrome compatibility
   assert.match(nativeBridge, /CloseBrowserImportDialog/)
 })
 
-test('Safari archive import parses exported zip data and uses session-backed stores', () => {
+test('Safari onboarding uses the shared archive parser and destination writer', () => {
   const source = readBrowserShellSource('src/main/features/profiles/import/safari-archive-import.ts')
-
-  assert.match(source, /Bookmarks\.html/)
-  assert.match(source, /History\.json/)
-  assert.match(source, /Passwords\.csv/)
-  assert.match(source, /parseBookmarksHtml/)
-  assert.match(source, /parseHistoryJson/)
-  assert.match(source, /parsePasswordsCsv/)
+  assert.match(source, /parseSafariArchive/)
+  assert.match(source, /ChromiumDestinationWriter/)
   assert.match(source, /session\.fromPartition/)
-  assert.match(source, /importBookmarks/)
-  assert.match(source, /importHistory/)
-  assert.match(source, /flushProfileStores/)
-  assert.doesNotMatch(source, /BrowserWindow/)
-  assert.doesNotMatch(source, /executeJavaScript/)
-  assert.doesNotMatch(source, /<contentview/)
-  assert.match(source, /importPasswordEntriesToProfile/)
-  assert.match(source, /Imported From Safari/)
+  assert.match(source, /options\.stores\[surface\]/)
+  assert.match(source, /bytes\.fill\(0\)/)
+  assert.doesNotMatch(source, /writeFile|execFile|<contentview/)
 })
 
 test('secret import reads browser sqlite stores through the sqlite CLI', () => {

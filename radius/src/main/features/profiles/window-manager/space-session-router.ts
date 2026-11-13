@@ -5,7 +5,7 @@ export type SpaceSessionReference = { profileId: string; spaceId: string; sessio
 type Assignment = SpaceSessionReference & { durable: boolean }
 export type SpaceSessionRoutingState = { version: 1; surfaces: Assignment[][] }
 export type SpaceSessionDecision = {
-  reason: 'associated' | 'last-active' | 'newest' | 'new' | 'missing-associated' | 'unassigned'
+  reason: 'associated' | 'imported' | 'last-active' | 'newest' | 'new' | 'missing-associated' | 'unassigned'
   source: SpaceSessionReference
   space: Pick<BrowserShellSpace, 'id' | 'profileId'>
   selected: SpaceSessionReference | null
@@ -110,12 +110,17 @@ export class SpaceSessionRouter {
     if (!surface) throw new Error('Missing source Space session assignment')
     const candidates = this.candidates(space)
     const associated = surface.find(ref => ref.spaceId === space.id)
+    // Import seeds have no owning window yet. The first live surface may claim
+    // one without granting new windows access to unrelated saved sessions.
+    const imported = candidates.find(item => item.id === `space:${encodeURIComponent(space.id)}:import`
+      && !this.owners.has(key(this.reference(space, item.id))))
     const saved = associated ? candidates.find(item => item.id === associated.sessionId) ?? null
-      : this.legacyRestoreSurfaces.has(surface)
+      : imported ?? (this.legacyRestoreSurfaces.has(surface)
         ? candidates.find(item => !this.owners.has(key(this.reference(space, item.id)))) ?? null : null
+      )
     const reference = this.reference(space, associated?.sessionId ?? saved?.id ?? this.host.newSessionId(space.id))
     const reason = associated ? (!saved && associated.durable ? 'missing-associated' : 'associated')
-      : !saved ? 'new' : saved.id === this.host.readProfile(space.profileId)?.lastActiveWindowId ? 'last-active' : 'newest'
+      : !saved ? 'new' : saved === imported ? 'imported' : saved.id === this.host.readProfile(space.profileId)?.lastActiveWindowId ? 'last-active' : 'newest'
     this.remember(reference, { source, durable: Boolean(saved) })
     this.host.report({ source, space, selected: reference, candidates, saved, reason })
     return { reference, saved }
@@ -133,6 +138,27 @@ export class SpaceSessionRouter {
       result.push(this.select(durable, space).reference)
     }
     return result
+  }
+
+  reassignProfile(spaceId: string, profileId: string, sessions: ReadonlyMap<string, string>): () => void {
+    const previous = this.surfaces.map(surface => surface.map(ref => ({ ...ref })))
+    const next = this.surfaces.map(surface => surface.map(ref => ref.spaceId === spaceId ? {
+      ...ref, profileId, sessionId: sessions.get(ref.sessionId) ?? (ref.sessionId.startsWith(`space:${encodeURIComponent(spaceId)}:`)
+        ? ref.sessionId : `space:${encodeURIComponent(spaceId)}:migrated-${encodeURIComponent(ref.sessionId)}`),
+    } : { ...ref }))
+    const keys = next.flat().map(key)
+    if (new Set(keys).size !== keys.length) throw new Error('Space session assignment collision.')
+    const apply = (state: Assignment[][]) => {
+      this.host.save({ version: 1, surfaces: state })
+      this.owners.clear()
+      this.surfaces.forEach((surface, index) => {
+        surface.splice(0, surface.length, ...state[index])
+        for (const ref of surface) this.owners.set(key(ref), surface)
+      })
+    }
+    apply(next)
+    // Used only by the synchronous catalog commit; no other routing can intervene.
+    return () => apply(previous)
   }
 
   forget(ref: SpaceSessionReference): void {

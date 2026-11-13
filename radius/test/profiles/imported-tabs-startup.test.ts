@@ -2,9 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
-  DEFAULT_IMPORTED_TABS_PINNED_CAP,
-  DEFAULT_IMPORTED_TABS_STARTUP_CAP,
-  IMPORTED_STARTUP_GROUP_ID,
   planImportedTabsForStartup,
 } from '../../src/shared/profiles/imported-tabs-startup.ts'
 import type { BrowserShellImportedTabsSnapshot } from '../../src/shared/profiles/contracts.ts'
@@ -29,72 +26,21 @@ function importedTabsSnapshot(tabCount: number): BrowserShellImportedTabsSnapsho
   }
 }
 
-test('imported tabs startup plan caps live restore tabs and groups non-pinned tabs', () => {
-  const plan = planImportedTabsForStartup(importedTabsSnapshot(20), {
-    createdAtMs: 456,
-    sourceLabel: 'Dia',
-  })
-
-  assert.equal(plan.archiveSnapshot?.tabs.length, 20)
-  assert.deepEqual(plan.archiveSnapshot?.groups[0], {
-    id: 'source-group',
-    name: 'Source Group',
-    collapsed: true,
-    createdAt: 123,
-    tabIndexes: [12, 13, 14, 15],
-  })
-
-  const startup = plan.startupSnapshot
-  assert.ok(startup)
-  assert.equal(startup.tabs.length, DEFAULT_IMPORTED_TABS_STARTUP_CAP)
-  assert.equal(
-    startup.tabs.filter((tab) => tab.pinned === true).length,
-    DEFAULT_IMPORTED_TABS_PINNED_CAP,
-  )
-  assert.deepEqual(
-    startup.tabs.map((tab) => tab.url),
-    [
-      'https://example.com/0',
-      'https://example.com/1',
-      'https://example.com/2',
-      'https://example.com/3',
-      'https://example.com/4',
-      'https://example.com/5',
-      'https://example.com/6',
-      'https://example.com/7',
-      'https://example.com/8',
-      'https://example.com/12',
-      'https://example.com/13',
-      'https://example.com/14',
-      'https://example.com/15',
-    ],
-  )
-  assert.equal(startup.activeTabIndex, 10)
-  assert.deepEqual(startup.groups, [{
-    id: IMPORTED_STARTUP_GROUP_ID,
-    name: 'Imported from Dia',
-    collapsed: true,
-    createdAt: 456,
-    tabIndexes: [9, 10, 11, 12],
-  }])
-
+test('startup keeps every source tab, pin and group while loading background tabs on demand', () => {
+  const source = importedTabsSnapshot(200)
+  const plan = planImportedTabsForStartup(source, { sourceLabel: 'Dia' })
+  const startup = plan.startupSnapshot!
+  assert.equal(startup.tabs.length, 200)
+  assert.equal(startup.tabs.filter(tab => tab.pinned).length, 11)
+  assert.deepEqual(startup.tabs.map(tab => tab.url), source.tabs.map(tab => tab.url))
+  assert.deepEqual(startup.groups, source.groups)
+  assert.equal(startup.activeTabIndex, 13)
   for (const [index, tab] of startup.tabs.entries()) {
-    if (index === startup.activeTabIndex) {
-      assert.equal(tab.frozen, undefined, 'active imported startup tab should stay warm')
-      assert.equal(tab.discarded, undefined, 'active imported startup tab should stay loaded')
-      assert.equal(tab.autoDiscardable, undefined, 'active imported startup tab should not carry cold defaults')
-    } else {
-      assert.equal(tab.frozen, true, `background imported startup tab ${index} should be frozen`)
-      assert.equal(tab.discarded, true, `background imported startup tab ${index} should be discarded`)
-      assert.equal(tab.autoDiscardable, true, `background imported startup tab ${index} should be auto-discardable`)
-    }
-
-    if (tab.pinned === true) {
-      assert.equal(tab.groupId, undefined, `pinned tab ${index} should not be grouped`)
-    } else {
-      assert.equal(tab.groupId, IMPORTED_STARTUP_GROUP_ID)
-    }
+    assert.equal(tab.discarded, index === 13 ? undefined : true)
+    assert.equal(tab.frozen, index === 13 ? undefined : true)
+    assert.equal(tab.groupId, source.tabs[index].groupId)
   }
+  assert.deepEqual(plan.archiveSnapshot, source)
 })
 
 test('imported tabs startup plan omits the import group when only pinned tabs are live', () => {
@@ -123,7 +69,7 @@ test('imported tabs startup plan omits the import group when only pinned tabs ar
   assert.deepEqual(plan.startupSnapshot?.groups, [])
 })
 
-test('imported tabs startup plan uses Browser as the fallback import group label', () => {
+test('ordinary imported tabs stay outside groups', () => {
   const plan = planImportedTabsForStartup({
     version: 1,
     tabs: [{ url: 'https://example.com/unpinned' }],
@@ -131,5 +77,23 @@ test('imported tabs startup plan uses Browser as the fallback import group label
     activeTabIndex: 0,
   })
 
-  assert.equal(plan.startupSnapshot?.groups[0]?.name, 'Imported from Browser')
+  assert.deepEqual(plan.startupSnapshot?.groups, [])
+})
+
+test('native conversion keeps split position, pinned group placement and empty folder identity', async () => {
+  const { importedTabsSnapshotToTabSessionSnapshot } = await import('../../src/shared/profiles/imported-tabs-session')
+  const snapshot = importedTabsSnapshotToTabSessionSnapshot({version:1,tabs:[
+    {url:'https://pin.test',pinned:true,sourceId:'pin',sourceSection:'favorites'},
+    {url:'https://a.test',groupId:'pinned'},
+    {url:'https://before.test'}, {url:'https://left.test'}, {url:'https://right.test'},
+  ],groups:[
+    {id:'pinned',name:'Pinned folder',sourceId:'folder',pinned:true,collapsed:false,createdAt:1,tabIndexes:[1]},
+    {id:'empty',name:'Empty',parentId:'pinned',collapsed:false,createdAt:1,orderIndex:2,tabIndexes:[]},
+  ],splits:[{id:'split',axis:'horizontal',tabIndexes:[3,4],sizes:[0.6,0.4]}],activeTabIndex:4})!
+  assert.deepEqual(snapshot.layout?.slots.map(slot=>slot.id),['slot-imported-tab-0','slot-imported-tab-1','slot-imported-tab-2','slot-split'])
+  assert.equal(snapshot.layout?.activeSlotId,'slot-split')
+  assert.equal(snapshot.groups[1].preserveWhenEmpty,true)
+  assert.deepEqual((snapshot.groups[0].metadata as any).electronPersistentTabGroupPlacement,{sectionRank:1,sectionOrder:0})
+  assert.equal((snapshot.groups[1].metadata as any).radius.import.parentId,'pinned')
+  assert.equal((snapshot.tabs[0].metadata as any).radius.import.sourceId,'pin')
 })

@@ -1,3 +1,4 @@
+import { rendererTabContentRuntimeService } from '@renderer/features/tabs/runtime/renderer-tab-content-runtime-service'
 import { agentTabsOwnershipStore } from '@renderer/features/tabs/agent-tabs/agent-tabs-ownership-store'
 import { controlAgentTab } from '@renderer/features/tabs/agent-tabs/agent-tab-user-control'
 import { rendererOmniboxFocusedSessionService } from '@renderer/features/navigation/services/renderer-omnibox-focused-session-service'
@@ -471,7 +472,7 @@ function createWindowNativeBrowserShellApplicationServices(
   )
   const contextMenu = new NativeBrowserShellContextMenuService(
     () => getBinding().actions,
-    createWindowNativeBrowserShellContextMenuHost(),
+    createWindowNativeBrowserShellContextMenuHost(rendererTabContentRuntimeService.moveToSpace),
     hoverCard,
     project,
   )

@@ -1,3 +1,5 @@
+import type { SettingsImportAction } from './import-data'
+import type { SpaceLook } from '../profiles/space-look'
 import type {
   BrowserKeybindingsSnapshot,
   BrowserShortcutCategory,
@@ -20,31 +22,48 @@ import type { AgentPermissionSetting } from '@shared/chat/agent-permission-setti
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
 
 export type SettingsSectionId =
+  | 'imports'
+  | 'sync'
+  | 'general'
+  | 'appearance'
+  | 'extensions'
   | 'account'
   | 'sync'
   | 'tabs'
   | 'privacy'
+  | 'passwords'
+  | 'autofill'
+  | 'saved-data'
   | 'shortcuts'
   | 'chat'
   | 'memory'
   | 'agents'
   | 'profiles'
+  | 'spaces'
   | 'advanced'
   | 'about'
 
 export type SettingsGroupId =
+  | 'general'
+  | 'appearance'
+  | 'extensions'
   | 'account'
   | 'tabs'
   | 'privacy'
+  | 'passwords'
+  | 'autofill'
   | 'shortcuts'
   | 'chat'
   | 'memory'
   | 'agents'
   | 'profiles'
+  | 'spaces'
   | 'advanced'
   | 'about'
 
 export type SettingsIconId =
+  | 'key'
+  | 'creditcard'
   | 'account'
   | 'tabs'
   | 'privacy'
@@ -61,6 +80,8 @@ export type SettingsWindowShowOptions = {
   section?: string
   profileId?: string
   workspacePath?: string
+  spaceId?: string
+  spaceEditor?: 'icon' | 'rename' | 'theme'
   createProfile?: boolean
   sourceWindowId?: number
 }
@@ -155,6 +176,8 @@ export type NativeSettingsChatAgentSnapshot = {
   description?: string
   overview?: string
   runtimeLabel?: string
+  /** Release-pinned runtime package version; Claude uses the Agent SDK package version. */
+  runtimeVersion?: string
   runtimeProvider?: BrowserShellRuntimeProvider
   models?: string[]
   settingsItems?: string[]
@@ -203,7 +226,9 @@ export type NativeSettingsChatPaneSnapshot = {
   agentRows: NativeSettingsChatAgentSnapshot[]
 }
 
-export type NativeSettingsRowKind = 'info' | 'checkbox' | 'section-header'
+export type NativeSettingsRowKind =
+  | 'info' | 'checkbox' | 'section-header' | 'disclosure' | 'note'
+  | 'input' | 'slider' | 'stepper' | 'editor' | 'radio' | 'selection' | 'illustration'
 
 export type NativeSettingsMenuOptionSnapshot = {
   id: string
@@ -211,6 +236,9 @@ export type NativeSettingsMenuOptionSnapshot = {
   iconPath?: string
   iconPlateColor?: string
   systemSymbol?: string
+  description?: string
+  disabled?: boolean
+  children?: NativeSettingsMenuOptionSnapshot[]
   selected?: boolean
   /** Render a menu separator line above this option (group boundary). */
   separatorBefore?: boolean
@@ -219,12 +247,30 @@ export type NativeSettingsMenuOptionSnapshot = {
 
 export type NativeSettingsInfoRowSnapshot = {
   id: string
+  /** Show this ongoing import source only in its destination profile's detail. */
+  destinationProfileId?: string
+  sectionStyle?: 'card' | 'plain'
   label: string
   kind?: NativeSettingsRowKind
+  compact?: boolean
+  enabled?: boolean
+  leadingIcon?: string
+  imagePath?: string
+  selected?: boolean
+  inputValue?: string | number
+  placeholder?: string
+  minimum?: number
+  maximum?: number
+  step?: number
+  valueSuffix?: string
+  valuePrecision?: number
+  shortcutCommandId?: string
+  shortcutDisplay?: string
   description?: string
   value?: string
   buttonLabel?: string
   buttonEnabled?: boolean
+  prominent?: boolean
   buttonStyle?: 'primary' | 'secondary' | 'menu'
   statusAccessory?: 'none' | 'loading' | 'success'
   reserveStatusAccessory?: boolean
@@ -237,9 +283,10 @@ export type NativeSettingsInfoRowSnapshot = {
    * option should be `selected`; picking a segment emits its actionPayload.
    */
   segmentOptions?: NativeSettingsMenuOptionSnapshot[]
+  segmentControlWidth?: number
   /**
    * Render `description` as a caption under the label (the row grows to fit).
-   * Off by default: most rows keep the compact single-line layout.
+   * Captions appear by default when a description exists; false hides it.
    */
   showsDescription?: boolean
   action?: 'check-for-updates' | 'open-electron-section'
@@ -258,6 +305,7 @@ export type NativeSettingsTabLayoutOptionSnapshot = {
 
 export type NativeSettingsTabsPaneSnapshot = {
   layoutOptions: NativeSettingsTabLayoutOptionSnapshot[]
+  appIconOptions?: NativeSettingsTabLayoutOptionSnapshot[]
 }
 
 export type NativeSettingsProfileItemSnapshot = {
@@ -290,27 +338,43 @@ export type NativeSettingsShortcutsPaneSnapshot = BrowserKeybindingsSnapshot & {
 }
 
 export type NativeSettingsPaneKind =
+  | 'sync'
   | 'account'
   | 'tabs'
   | 'shortcuts'
   | 'about'
   | 'rows'
   | 'profiles'
+  | 'spaces'
   | 'electron-fallback'
   | 'chat'
 
 export type NativeSettingsPaneSnapshot = {
   id: SettingsSectionId
+  /** Keep the owning Settings section highlighted while a detail flow is open. */
+  parentPaneId?: SettingsSectionId
   label: string
   kind: NativeSettingsPaneKind
   title: string
   toolbarLabel: string
   toolbarIcon: string
   description?: string
+  introTitle?: string
+  introDescription?: string
   fields?: NativeSettingsFieldSnapshot[]
   rows?: NativeSettingsInfoRowSnapshot[]
+  /** Supplemental controls on the Profiles or Spaces list, outside item details. */
+  listRows?: NativeSettingsInfoRowSnapshot[]
+  sync?: { signedIn: boolean; configured: boolean; enabled: boolean; busy: boolean; revoked: boolean; error?: string }
   chat?: NativeSettingsChatPaneSnapshot
   tabs?: NativeSettingsTabsPaneSnapshot
+  spaces?: {
+    items: Array<{ id: string; name: string; profileId: string; profileName: string; originDescription?: string; signInsDescription?: string; linkedSpaceId?: string; colorId: string; colorHex: string; look: SpaceLook; icon?: string; shortcut?: string; tabCount?: number; downloadDirectory?: string; defaultDownloadDirectory?: string; canDelete?: boolean }>
+    profiles: Array<{ id: string; name: string }>
+    colorOptions: NativeSettingsProfileColorOptionSnapshot[]
+    defaultProfileId?: string
+    nextShortcut?: string
+  }
   profiles?: NativeSettingsProfilesPaneSnapshot
   shortcuts?: NativeSettingsShortcutsPaneSnapshot
   fallbackSection?: SettingsSectionId
@@ -336,12 +400,16 @@ export type NativeSettingsSnapshot = {
   metadata: {
     profileId?: string
     workspacePath?: string
+    spaceId?: string
+    spaceEditor?: 'icon' | 'rename' | 'theme'
     createProfile?: boolean
     sourceWindowId?: number
   }
 }
 
 export type NativeSettingsAction =
+  | SettingsImportAction
+  | { type: 'saved-data'; operation: 'open' | 'refresh' | 'search' | 'page'; kind: 'passwords' | 'autofill'; value?: string; page?: number }
   | { type: 'browser-sync'; operation: 'create' | 'join' | 'pause' | 'resume' | 'now' | 'export' | 'category' | 'publish' | 'unlink' | 'download' | 'link' | 'revoke' | 'details'; profileId?: string; remoteId?: string; deviceId?: string; category?: 'preferences' | 'bookmarks' | 'tabs'; enabled?: boolean }
   | { type: 'open-radius-config' }
   | { type: 'check-for-updates' }
@@ -358,10 +426,16 @@ export type NativeSettingsAction =
   | {
       type: 'update-preference'
       key:
+        | 'appIcon'
         | 'themePreference'
         | 'devToolsMode'
         | 'suppressNextjsOverlay'
         | 'enabledCursorModels'
+        | 'openAtLogin'
+        | 'keepMacAwake'
+        | 'warnBeforeQuitting'
+        | 'spaceSwipeHaptics'
+        | 'updateAutomatically'
         | 'preferredEditor'
         | 'addCoAuthorTrailer'
         | 'defaultCloneDirectory'
@@ -468,6 +542,16 @@ export type NativeSettingsAction =
       type: 'open-profile-window'
       profileId: string
     }
+  | { type: 'create-space'; profileId: string; name: string; color: string; look?: SpaceLook; icon?: string }
+  | { type: 'update-space'; spaceId: string; name?: string; color?: string; look?: SpaceLook; icon?: string }
+  | { type: 'reorder-spaces'; spaceIds: string[] }
+  | { type: 'preview-space-look'; spaceId: string; look: SpaceLook | null }
+  | { type: 'set-space-download-directory'; spaceId: string; directory: string | null }
+  | { type: 'choose-default-download-directory' }
+  | { type: 'set-default-download-directory'; directory: string }
+  | { type: 'set-ask-download-location'; value: boolean }
+  | { type: 'delete-space'; spaceId: string }
+  | { type: 'open-space'; spaceId: string; sourceWindowId?: number }
   | {
       type: 'create-profile'
       name: string

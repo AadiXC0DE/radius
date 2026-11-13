@@ -18,7 +18,9 @@ const standardProfile: BrowserShellProfileRecord = {
 
 test('application shortcuts resolve current profile and appearance state outside React', async () => {
   const registry = new RendererBrowserShortcutRegistry()
-  const opened: string[] = []
+  const dispatched: string[] = []
+  const failures: string[] = []
+  let dispatchError: Error | null = null
   const themes: string[] = []
   let profileListener: (() => void) | null = null
   let profileSnapshot = {
@@ -38,7 +40,6 @@ test('application shortcuts resolve current profile and appearance state outside
     registry,
     {
       getSnapshot: () => profileSnapshot,
-      openProfileWindow: async (id) => { opened.push(id) },
       subscribe: (listener) => {
         profileListener = listener
         return () => { profileListener = null }
@@ -56,14 +57,27 @@ test('application shortcuts resolve current profile and appearance state outside
       },
       subscribe: () => () => {},
     },
-    { reportFailure: () => {} },
+    {
+      runBrowserShortcut: async id => {
+        if (dispatchError) throw dispatchError
+        dispatched.push(id)
+      },
+      reportFailure: operation => { failures.push(operation) },
+    },
   )
 
   service.start()
-  registry.get('profiles.switch-2')?.()
+  const spaceCommands = [
+    ...Array.from({ length: 9 }, (_, index) => `profiles.switch-${index + 1}` as const),
+    'spaces.previous', 'spaces.next',
+  ] as const
+  for (const id of spaceCommands) {
+    assert.ok(registry.get(id), id)
+    registry.get(id)!()
+  }
   registry.get('theme.toggle')?.()
   await Promise.resolve()
-  assert.deepEqual(opened, ['profile-2'])
+  assert.deepEqual(dispatched, spaceCommands, 'Space commands forward to main even when the Profile list has fewer entries')
   assert.deepEqual(themes, ['dark'])
 
   profileSnapshot = {
@@ -73,6 +87,12 @@ test('application shortcuts resolve current profile and appearance state outside
   profileListener?.()
   assert.equal(registry.get('theme.toggle'), undefined)
 
+  dispatchError = new Error('Switch failed')
+  registry.get('profiles.switch-1')!()
+  await Promise.resolve()
+  assert.deepEqual(failures, ['profiles.switch-1'])
+  assert.deepEqual(dispatched, spaceCommands, 'Failed switching must not open a new window')
+
   service.dispose()
-  assert.equal(registry.get('profiles.switch-2'), undefined)
+  for (const id of spaceCommands) assert.equal(registry.get(id), undefined)
 })

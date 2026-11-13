@@ -35,14 +35,14 @@ enum RadiusNativeURLBarActionKind: String, CaseIterable, Sendable {
   var glyph: RadiusNativeTabChromeGlyph {
     switch self { case .install: .addressDownload; case .bookmark: .addressBookmark; case .split: .addressSplit; case .site: .addressSettings }
   }
-  var glyphViewport: CGSize { self == .split ? CGSize(width: 20, height: 16) : CGSize(width: 16, height: 16) }
+  var glyphViewport: CGSize { self == .split ? CGSize(width: 20, height: 20) : CGSize(width: 16, height: 16) }
   func glyphFrame(in bounds: CGRect) -> CGRect {
-    // SVG preserveAspectRatio centers a square viewBox in Columns2's20x16 viewport.
+    // The split toggle shares the navigation controls' 20-point glyph canvas.
     let side = min(glyphViewport.width, glyphViewport.height)
     return CGRect(x: bounds.midX-side/2, y: bounds.midY-side/2, width: side, height: side)
   }
   func strokeWidth(bookmarked: Bool) -> CGFloat {
-    switch self { case .install: 2; case .bookmark: bookmarked ? 1.5 : 1.75; case .split: 1; case .site: 0 }
+    switch self { case .install: 2; case .bookmark: bookmarked ? 1.5 : 1.75; case .split: 1.8; case .site: 0 }
   }
 }
 

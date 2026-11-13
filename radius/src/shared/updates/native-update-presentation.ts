@@ -85,29 +85,30 @@ export function getNativeUpdatePresentation(state: BrowserShellUpdateState): Nat
   return { ...base, detail: state.message ?? '' }
 }
 
+export function generalSettingsUpdateRow(state: BrowserShellUpdateState): NativeSettingsInfoRowSnapshot {
+  const view = getNativeUpdatePresentation(state)
+  const checked = state.lastCheckedAt ? new Date(state.lastCheckedAt) : null
+  const age = checked && Number.isFinite(checked.getTime()) ? Math.max(0, Math.floor((Date.now() - checked.getTime()) / 60000)) : null
+  const recency = age === null ? '' : age < 1 ? ' Checked just now.' : age < 60 ? ` Checked ${age} min ago.` : ` Checked ${Math.floor(age / 60)} hr ago.`
+  const detail = state.status === 'no-update' ? 'Up to date.' : view.detail
+  return { id: 'general-update', label: `Radius ${state.currentVersion}`, leadingIcon: 'app-icon',
+    description: `${detail}${recency}${state.updateChecksEnabled && !state.canDownload && !state.canInstall ? ' Checks every hour.' : ''}`.trim(),
+    buttonLabel: view.action === 'check-for-updates' && view.enabled ? 'Check Now' : view.buttonLabel,
+    buttonEnabled: view.enabled, statusAccessory: view.statusAccessory, reserveStatusAccessory: true,
+    actionPayload: { type: view.action },
+  }
+}
+
 // Progress must not rebuild Settings data or launch harness/auth probes.
 export function withNativeSettingsUpdateState(snapshot: NativeSettingsSnapshot, state: BrowserShellUpdateState): NativeSettingsSnapshot {
-  const about = snapshot.panes.about
-  if (!about) return snapshot
+  const general = snapshot.panes.general
+  if (!general) return snapshot
   const view = getNativeUpdatePresentation(state)
-  const rows = about.rows?.map((row): NativeSettingsInfoRowSnapshot => {
-    if (row.id === 'check-for-updates') {
-      return {
-        ...row, buttonLabel: view.buttonLabel, buttonEnabled: view.enabled,
-        description: view.detail, statusAccessory: view.statusAccessory,
-        actionPayload: { type: view.action },
-      }
-    }
-    if (row.id === 'update-channel') {
-      const menuOptions = row.menuOptions?.map(option => ({
-        ...option, selected: option.id === state.requestedChannel,
-      }))
-      return {
-        ...row, buttonEnabled: view.enabled, menuOptions,
-        value: menuOptions?.find(option => option.selected)?.label ?? row.value,
-      }
-    }
-    return row
-  })
-  return { ...snapshot, panes: { ...snapshot.panes, about: { ...about, rows } } }
+  const generalRows = general.rows?.map(row => row.id === 'general-update' ? generalSettingsUpdateRow(state)
+    : row.id === 'nightly-builds' ? { ...row, checkboxValue: state.requestedChannel === 'nightly',
+      enabled: view.enabled, actionPayload: { type: 'set-update-channel' as const, channel: state.requestedChannel === 'nightly' ? 'stable' as const : 'nightly' as const } }
+    : row)
+  return { ...snapshot, panes: { ...snapshot.panes,
+    general: { ...general, rows: generalRows },
+  } }
 }

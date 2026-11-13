@@ -6,6 +6,7 @@ import {
   type NativeBrowserShellProjectActions,
   type NativeBrowserShellProjectHost,
 } from '../../src/renderer/features/native-shell/native-browser-shell-project-service.ts'
+import { NEWTAB_URL } from '../../src/shared/internal-pages/urls.ts'
 import type { TabGroup } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
 
 function harness(
@@ -23,7 +24,8 @@ function harness(
     createdAt: 1,
   }]
   const actions = {
-    addTab: async () => {
+    addTab: async (url?: string) => {
+      assert.equal(url, NEWTAB_URL, 'Folder selection must open chat directly, not the interactive tab selector')
       calls.push('add-tab')
       return tabId
     },
@@ -75,7 +77,7 @@ function harness(
   }
 }
 
-test('project service creates a tab then attaches the selected project', async () => {
+test('project service opens chat directly without the tab selector, then attaches the selected project', async () => {
   const result = harness({ success: true, path: '/Users/dev/Radius/' })
 
   const command = await result.service.addProject()

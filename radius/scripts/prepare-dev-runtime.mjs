@@ -1,13 +1,18 @@
 #!/usr/bin/env node
+/* global AbortController */
 
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { performance } from 'node:perf_hooks'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import YAML from 'yaml'
 
 import { runCachedTask } from './lib/predev-task-cache.mjs'
+import { waitForDevBackend } from './wait-for-dev-backend.mjs'
+import { mapLimited } from './lib/build-concurrency.cjs'
+import { withDevBuildLock } from './lib/dev-build-lock.cjs'
 
 const scriptRoot = path.dirname(fileURLToPath(import.meta.url))
 const radiusRoot = path.resolve(scriptRoot, '..')
@@ -22,20 +27,28 @@ if (force) {
   process.env.RADIUS_FORCE_REBUILD_PI_RUNTIME_EXTENSION = '1'
 }
 
-function run(command, args, cwd = radiusRoot) {
-  const result = spawnSync(command, args, {
-    cwd,
-    env: process.env,
-    stdio: 'inherit',
+async function run(command, args, cwd = radiusRoot) {
+  const started = performance.now()
+  const label = path.basename(args[0] || command)
+  console.log(`[predev] starting ${label}`)
+  await new Promise((resolve, reject) => {
+    // Local preparation must not upload release source maps just because .env
+    // contains a publishing token. Runtime error reporting uses its own DSN.
+    const child = spawn(command, args, {
+      cwd, env: { ...process.env, SENTRY_AUTH_TOKEN: '',
+        RADIUS_SWIFT_INCREMENTAL: process.env.RADIUS_SWIFT_INCREMENTAL ?? '1' }, stdio: 'inherit',
+    })
+    child.once('error', reject)
+    child.once('close', (code, signal) => {
+      if (code === 0) resolve()
+      else reject(new Error(`${label} exited with ${signal || code}`))
+    })
   })
-  if (result.error) throw result.error
-  if (result.status !== 0) {
-    throw new Error(`${command} ${args.join(' ')} exited with status ${result.status ?? 'unknown'}`)
-  }
+  console.log(`[predev] ${label} finished (${Math.round(performance.now() - started)}ms)`)
 }
 
 function runNode(script, args = [], cwd = radiusRoot) {
-  run(process.execPath, [script, ...args], cwd)
+  return run(process.execPath, [script, ...args], cwd)
 }
 
 function stampPath(name) {
@@ -184,7 +197,7 @@ function prepareReleaseKitSdk() {
   const releaseKitRoot = path.join(repoRoot, 'release-kit')
   const cliRoot = path.join(releaseKitRoot, 'packages', 'cli')
   if (!existsSync(path.join(cliRoot, 'package.json'))) return
-  runCachedTask({
+  return runCachedTask({
     name: 'release-kit-sdk',
     label: 'ReleaseKit desktop SDK',
     stampPath: stampPath('release-kit-sdk'),
@@ -210,10 +223,9 @@ function prepareReleaseKitSdk() {
   })
 }
 
-function main() {
-  runNode(path.join(repoRoot, 'packages/ghostty-terminal/scripts/build-wasm.mjs'), ['--verify'])
+async function prepareManifests() {
   const manifestScript = path.join(scriptRoot, 'generate-agent-harness-manifests.mjs')
-  cachedNodeTask({
+  await cachedNodeTask({
     name: 'agent-harness-manifests',
     label: 'agent harness manifests',
     script: manifestScript,
@@ -223,9 +235,11 @@ function main() {
       ...generatedAgentHarnessFiles('config.toml', 'config.generated.ts'),
     ],
   })
+}
 
+async function prepareCli() {
   const cliBuildScript = path.join(cliRoot, 'scripts', 'build.mjs')
-  cachedNodeTask({
+  await cachedNodeTask({
     name: 'radius-cli-build',
     label: 'Radius CLI',
     script: cliBuildScript,
@@ -246,7 +260,7 @@ function main() {
   })
 
   const cliStageScript = path.join(scriptRoot, 'stage-radius-cli-runtime.mjs')
-  cachedNodeTask({
+  await cachedNodeTask({
     name: 'radius-cli-stage',
     label: 'Radius CLI runtime',
     script: cliStageScript,
@@ -267,13 +281,14 @@ function main() {
     ],
   })
 
-  prepareReleaseKitSdk()
+  await prepareReleaseKitSdk()
+}
 
-  runNode(path.join(scriptRoot, 'rebuild-native-addons.cjs'))
-  runNode(path.join(scriptRoot, 'build-internal-pages.cjs'))
+async function preparePages() {
+  await runNode(path.join(scriptRoot, 'build-internal-pages.cjs'))
 
   const webUiScript = path.join(scriptRoot, 'build-radius-webui-resources.cjs')
-  cachedNodeTask({
+  await cachedNodeTask({
     name: 'radius-webui-resources',
     label: 'Radius WebUI resources',
     script: webUiScript,
@@ -290,7 +305,7 @@ function main() {
   })
 
   const coreExtensionScript = path.join(scriptRoot, 'build-radius-core-extension.cjs')
-  cachedNodeTask({
+  await cachedNodeTask({
     name: 'radius-core-extension',
     label: 'Radius core extension',
     script: coreExtensionScript,
@@ -305,16 +320,18 @@ function main() {
     outputs: coreExtensionOutputs(),
     outputTrees: [path.join(radiusRoot, 'out', 'radius-core-extension')],
   })
+}
 
-  runNode(path.join(scriptRoot, 'build-pi-runtime-extension.cjs'))
+async function prepareAgentRuntimes() {
+  await runNode(path.join(scriptRoot, 'build-pi-runtime-extension.cjs'))
 
-  cachedNodeTask({
+  await cachedNodeTask({
     name: 'codex-runtime',
     label: 'Codex runtime',
     script: path.join(scriptRoot, 'stage-codex-runtime.mjs'),
     ...resolveCodexTask(),
   })
-  cachedNodeTask({
+  await cachedNodeTask({
     name: 'claude-code-runtime',
     label: 'Claude Code runtime',
     script: path.join(scriptRoot, 'stage-claude-code-runtime.mjs'),
@@ -322,8 +339,39 @@ function main() {
   })
 }
 
+async function prepareRuntime() {
+  // Generated manifests and the verified WASM are inputs of the page/runtime builds.
+  await mapLimited([
+    () => runNode(path.join(repoRoot, 'packages/ghostty-terminal/scripts/build-wasm.mjs'), ['--verify']),
+    prepareManifests,
+  ], 2, (task) => task())
+  await mapLimited([preparePages, prepareCli, prepareAgentRuntimes], 2, (task) => task())
+}
+
+async function main() {
+  const started = performance.now()
+  const controller = new AbortController()
+  const backend = process.env.RADIUS_DEV_BACKEND_URL
+    ? waitForDevBackend(process.env.RADIUS_DEV_BACKEND_URL, { signal: controller.signal })
+      .then(({ durationMs }) => console.log(`[predev] backend ready (${durationMs}ms)`))
+    : Promise.resolve()
+  const builds = mapLimited([
+    () => runNode(path.join(scriptRoot, 'rebuild-native-addons.cjs')),
+    prepareRuntime,
+  ], 2, (task) => task()).catch((error) => {
+    controller.abort(error)
+    throw error
+  })
+  // Drain every branch before returning, including on error. pnpm only launches
+  // Electron after this lifecycle hook and the backend check have succeeded.
+  const results = await Promise.allSettled([builds, backend])
+  const failed = results.find((result) => result.status === 'rejected')
+  if (failed) throw failed.reason
+  console.log(`[predev] runtime ready (${Math.round(performance.now() - started)}ms total)`)
+}
+
 try {
-  main()
+  await withDevBuildLock(path.join(cacheRoot, 'runtime.lock'), 'predev', main)
 } catch (error) {
   console.error('[predev] failed:', error instanceof Error ? error.message : error)
   process.exit(1)

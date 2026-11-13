@@ -127,6 +127,7 @@ export function registerSiteMenuHandlers(): void {
     SITE_MENU_SHOW_CHANNEL,
     (event, request: SiteMenuShowRequest): SiteMenuShowResponse => {
       const normalizedRequest: SiteMenuShowRequest = {
+        presentation: request?.presentation === 'page-actions' ? 'page-actions' : undefined,
         sourceTabId: Number.isInteger(request?.sourceTabId) && Number(request.sourceTabId) > 0
           ? Number(request.sourceTabId)
           : undefined,
@@ -165,7 +166,7 @@ export function registerSiteMenuHandlers(): void {
         if (normalizedRequest.sourceTabId !== undefined) return { action: null }
       }
 
-      if (!bridge.isAvailable()) return { action: null }
+      if (normalizedRequest.presentation === 'page-actions' || !bridge.isAvailable()) return { action: null }
 
       try {
         const result = bridge.showSiteMenu(normalizedRequest)

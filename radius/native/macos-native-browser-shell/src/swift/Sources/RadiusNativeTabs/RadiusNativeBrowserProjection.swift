@@ -176,7 +176,8 @@ enum RadiusNativeBrowserProjection {
     }
     return .init(revision: revision, nativeRevision: modelRevision, nativeLayoutRevision: layoutRevision,
       shellId: base.shellId, profileName: base.profileName, spaces: base.spaces,
-      spaceCreation: base.spaceCreation, accentColor: base.accentColor, dark: base.dark,
+      spaceSwipeHaptics: base.spaceSwipeHaptics,
+      spaceCreation: base.spaceCreation, spaceLook: base.spaceLook, accentColor: base.accentColor, dark: base.dark,
       sidebarCollapsed: base.sidebarCollapsed, activeTabId: activeID, sidebarWidth: base.sidebarWidth,
       sidebarMinimumWidth: base.sidebarMinimumWidth, contentFullscreen: base.contentFullscreen,
       contentFullscreenWebContentsId: base.contentFullscreenWebContentsId, browserContentHidden: base.browserContentHidden,

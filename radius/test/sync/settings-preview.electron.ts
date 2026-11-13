@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { syncSettingsRows } from '../../src/main/features/sync/sync-settings'
+import { syncSettingsRows, syncSettingsState } from '../../src/main/features/sync/sync-settings'
 import { SETTINGS_NATIVE_TOOLBAR_ITEMS } from '../../src/shared/settings/registry'
 
 const output = process.env.RADIUS_SYNC_PREVIEW_DIR
@@ -21,7 +21,7 @@ void app.whenReady().then(async () => {
   const addon = createRequire(__filename)(process.env.RADIUS_SYNC_SETTINGS_ADDON!)
   const snapshot = { selectedPaneId: 'sync', selectedToolbarItemId: 'sync', toolbarItems: SETTINGS_NATIVE_TOOLBAR_ITEMS,
     appearance: 'light', resolvedAppearance: 'light', metadata: {}, panes: {
-      sync: { id: 'sync', label: 'Sync', title: 'Encrypted Sync', toolbarLabel: 'Sync', toolbarIcon: 'icloud', kind: 'rows', rows: syncSettingsRows() },
+      sync: { id: 'sync', label: 'Sync', title: 'Encrypted Sync', toolbarLabel: 'Sync', toolbarIcon: 'arrow.triangle.2.circlepath', kind: 'sync', sync: syncSettingsState(), rows: syncSettingsRows() },
     } }
   assertShown(addon.showSettingsWindow(JSON.stringify(snapshot), { onAction: (action: string) => writeFileSync(join(output, 'action.json'), action) }))
   await new Promise(resolve => setTimeout(resolve, 750))

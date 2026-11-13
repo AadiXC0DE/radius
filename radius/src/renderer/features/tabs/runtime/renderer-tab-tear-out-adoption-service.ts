@@ -243,6 +243,7 @@ export class RendererTabTearOutAdoptionService {
         collapsed: pendingGroup.collapsed,
         ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
         ...nativeTabGroupTitleProperties(groupRecord, [...binding.workspaceModel.getLatest().groups, groupRecord]),
+        ...(pendingGroup.metadata !== undefined ? { metadata: pendingGroup.metadata } : {}),
       },
       ...(targetLayout ? { layout: targetLayout } : {}),
       cause: { source: 'radius', label: 'runtime.transfer-pending-tearout-group' },

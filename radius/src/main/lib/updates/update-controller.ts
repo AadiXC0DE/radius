@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { mayInstallAutomatically, AUTOMATIC_UPDATE_IDLE_SECONDS } from '@main/features/settings/general-runtime-policy'
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor } from 'electron'
 import electronUpdater from 'electron-updater'
 
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
@@ -19,6 +20,7 @@ import {
   type BrowserShellUpdateState,
 } from '@shared/updates/contracts'
 import {
+  getNativeSettingsPreferences,
   getNativeSettingsPreferenceOverrides,
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
@@ -114,7 +116,11 @@ function shouldDisarmUpdateRestartWindowCloseGuard(next: BrowserShellUpdateState
   return next.installInProgress !== true
 }
 
+let automaticDownloadAttempt: string | null = null
+
 function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
+  // Observe check transitions directly: a fast check can finish between timer ticks.
+  if (next.status === 'checking') automaticDownloadAttempt = null
   state = withRadiusUpdateState(next)
   if (
     (updateRestartPrepared || disarmUpdateRestartWindowCloseGuard) &&
@@ -122,6 +128,7 @@ function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellU
   ) {
     cancelPreparedBrowserShellUpdate()
   }
+  if (app.isReady()) autoUpdater.autoInstallOnAppQuit = getNativeSettingsPreferences().updateAutomatically
   syncUpdateProgressWindow(state)
   broadcastState(state)
   for (const listener of stateListeners) {
@@ -135,6 +142,7 @@ function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellU
 }
 
 const releaseKitUpdates = createReleaseKitElectronProductUpdates(radiusReleaseKitProduct, {
+  checkIntervalMs: 60 * 60 * 1000,
   app,
   autoUpdater,
   state: {
@@ -287,6 +295,7 @@ function maybeShowNativeUpdatePrompt(
   if (!app.isReady()) return
 
   const forced = nextState.status === 'forced-update-required' || nextState.forced === true
+  if (!forced && !options.manual && getNativeSettingsPreferences().updateAutomatically) return
   const versionKey = nextState.version ?? nextState.status
 
   if (nextState.status === 'no-update' && options.manual) {
@@ -423,6 +432,7 @@ async function prepareBrowserShellUpdateInstall(targetVersion?: string): Promise
   } catch (error) {
     cancelPreparedBrowserShellUpdate()
     console.warn('[updates] Failed to prepare browser session restore before install:', error)
+    throw error
   }
 }
 
@@ -464,12 +474,15 @@ export async function downloadBrowserShellUpdate(
   return installBrowserShellUpdate()
 }
 
-export function installBrowserShellUpdate(): Promise<BrowserShellUpdateActionResult> {
+export function installBrowserShellUpdate(options: { automatic?: boolean } = {}): Promise<BrowserShellUpdateActionResult> {
   if (updateInstallInFlight) return updateInstallInFlight
   // Set the single-flight promise before preparing: renderer and native entry
   // points can race while the session flush awaits its acknowledgement.
   updateInstallInFlight = Promise.resolve().then(async () => {
     const initial = releaseKitUpdates.getState()
+    if (options.automatic && !automaticRestartAllowed(initial)) {
+      return { ok: false, state, error: 'Automatic restart deferred while Radius is in use.' }
+    }
     if (initial.installInProgress || !updateStateCanInstall(initial)) {
       return toRadiusActionResult(releaseKitUpdates.install())
     }
@@ -478,6 +491,12 @@ export function installBrowserShellUpdate(): Promise<BrowserShellUpdateActionRes
     if (!updateStateCanInstall(latest) || latest.version !== initial.version) {
       cancelPreparedBrowserShellUpdate()
       return { ok: false, state: syncControllerState(latest), error: 'The update state changed. Please try again.' }
+    }
+    // Session preservation can await native acknowledgements. Recheck activity
+    // immediately before installing so returning to the Mac cancels the restart.
+    if (options.automatic && !automaticRestartAllowed(latest)) {
+      cancelPreparedBrowserShellUpdate()
+      return { ok: false, state, error: 'Automatic restart deferred while Radius is in use.' }
     }
     return installPreparedBrowserShellUpdate()
   }).finally(() => { updateInstallInFlight = null })
@@ -588,11 +607,53 @@ function registerUpdateIpc(): void {
   })
 }
 
+let canInstallAutomatically = () => false
+let automaticOperationInFlight = false
+let automaticInstallAttempt: string | null = null
+
+export function refreshAutomaticUpdateSettings(): void {
+  autoUpdater.autoInstallOnAppQuit = getNativeSettingsPreferences().updateAutomatically
+  if (!getNativeSettingsPreferences().updateAutomatically) {
+    automaticInstallAttempt = null; automaticDownloadAttempt = null
+  }
+}
+function automaticRestartAllowed(next: ReleaseKitElectronUpdateState): boolean {
+  return next.updateChecksEnabled && mayInstallAutomatically({
+    enabled: getNativeSettingsPreferences().updateAutomatically,
+    idleSeconds: powerMonitor.getSystemIdleTime(),
+    busy: !canInstallAutomatically(),
+    canInstall: updateStateCanInstall(next) && !next.installInProgress,
+  })
+}
+async function processAutomaticUpdate(): Promise<void> {
+  refreshAutomaticUpdateSettings()
+  const enabled = getNativeSettingsPreferences().updateAutomatically
+  const idleSeconds = powerMonitor.getSystemIdleTime()
+  if (idleSeconds < AUTOMATIC_UPDATE_IDLE_SECONDS) automaticInstallAttempt = null
+  if (!enabled || automaticOperationInFlight || !state.updateChecksEnabled) return
+  const version = state.version
+  if (!version) return
+  automaticOperationInFlight = true
+  try {
+    if (state.canDownload && automaticDownloadAttempt !== version && state.status !== 'downloading') {
+      automaticDownloadAttempt = version
+      await downloadBrowserShellUpdate({ installAfterDownload: false })
+    } else if (automaticInstallAttempt !== version && mayInstallAutomatically({ enabled, idleSeconds,
+      busy: !canInstallAutomatically(), canInstall: state.canInstall === true && !state.installInProgress })) {
+      automaticInstallAttempt = version
+      await installBrowserShellUpdate({ automatic: true })
+    }
+  } catch (error) { console.warn('[updates] Automatic update deferred', error) }
+  finally { automaticOperationInFlight = false }
+}
+
 export function setupBrowserShellAutoUpdater(options: {
+  canInstallAutomatically?: () => boolean
   beforeInstall?: (targetVersion?: string) => Promise<void> | void
   cancelInstall?: () => void
   armRestartWindowCloseGuard?: UpdateRestartWindowCloseGuardArm
 } = {}): void {
+  canInstallAutomatically = options.canInstallAutomatically ?? (() => false)
   beforeInstallBrowserShellUpdate = options.beforeInstall ?? null
   cancelInstallBrowserShellUpdate = options.cancelInstall ?? null
   armUpdateRestartWindowCloseGuard = options.armRestartWindowCloseGuard ?? null
@@ -600,4 +661,8 @@ export function setupBrowserShellAutoUpdater(options: {
   registered = true
   registerUpdateIpc()
   releaseKitUpdates.start()
+  refreshAutomaticUpdateSettings()
+  const automaticTimer = setInterval(() => { void processAutomaticUpdate() }, 30_000)
+  automaticTimer.unref()
+  app.once('will-quit', () => clearInterval(automaticTimer))
 }

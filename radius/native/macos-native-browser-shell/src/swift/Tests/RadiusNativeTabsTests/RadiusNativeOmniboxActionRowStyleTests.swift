@@ -57,7 +57,7 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
       let icon = try XCTUnwrap(row.subviews.compactMap { $0 as? NSImageView }.first)
       let labels = row.subviews.compactMap { $0 as? NSTextField }
       let title = try XCTUnwrap(labels.first { $0.stringValue.hasPrefix("New ") })
-      XCTAssertEqual(icon.frame.size, CGSize(width: 20, height: 20))
+      XCTAssertEqual(icon.frame.size, CGSize(width: 16, height: 16))
       let color = try XCTUnwrap(icon.contentTintColor?.usingColorSpace(.sRGB))
       XCTAssertEqual(color.redComponent, index == editor.debugSelectedIndex ? 0.24 : 0)
       XCTAssertEqual(color.greenComponent, color.redComponent)
@@ -207,7 +207,7 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     }
   }
 
-  func testOnlyTheHoveredOrKeyboardSelectedRowShowsItsSplitHint() throws {
+  func testSplitHintOnlyAppearsOnTheSelectedRowWhileCommandIsHeld() throws {
     for dark in [false, true] {
       for width: CGFloat in [360, 720] {
         let (window, editor) = makeEditor(dark: dark, width: width)
@@ -221,8 +221,8 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
             let chip = try XCTUnwrap(row.subviews.first {
               $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
             })
-            XCTAssertEqual(hint.isHidden, rowIndex != index)
-            XCTAssertEqual(chip.isHidden, rowIndex != index)
+            XCTAssertEqual(hint.isHidden, !held || rowIndex != index)
+            XCTAssertEqual(chip.isHidden, !held || rowIndex != index)
             XCTAssertEqual(hint.stringValue, held ? "Split right" : "Hold ⌘ to split")
             XCTAssertTrue(row.accessibilityCustomActions()?.contains { $0.name == "Open in Split" } == true,
               "Hiding the visual hint must not remove the accessible action")
@@ -289,7 +289,7 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
               let candidateChip = try XCTUnwrap(candidate.subviews.first {
                 $0.accessibilityIdentifier() == "radius.omnibar.action-shortcut-background"
               })
-              XCTAssertEqual(candidateChip.isHidden, candidateIndex != index)
+              XCTAssertEqual(candidateChip.isHidden, !held || candidateIndex != index)
             }
             let hint = try XCTUnwrap(row.subviews.compactMap { $0 as? NSTextField }.first {
               $0.stringValue == (held ? "Split right" : "Hold ⌘ to split")
@@ -353,7 +353,7 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
       let frames = rows.map(\.frame)
       let usesGlass = !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         && !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-      let expectedAlpha: CGFloat = usesGlass ? (dark ? 0.30 : 0.38) : 1
+      let expectedAlpha: CGFloat = usesGlass ? (dark ? 0.24 : 0.13) : 1
       XCTAssertEqual(try XCTUnwrap(highlight.layer?.backgroundColor).alpha, expectedAlpha, accuracy: 0.001)
       let hover = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
         modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
@@ -389,6 +389,42 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     }
   }
 
+  func testHoverSnapsImmediatelyAndCancelsKeyboardMotionWithoutRepeatedEdits() throws {
+    var time = 0.0
+    let clock = RadiusRowAnimationClock(now: { time }, automaticallyDriven: false)
+    let (window, editor) = makeEditor(selectionClock: clock)
+    defer { editor.dismissActiveSession() }
+    let rows = actionRows(editor)
+    let highlight = try XCTUnwrap(descendants(editor).compactMap { $0 as? RadiusNativeOmniboxSelectionHighlight }.first)
+    let input = try XCTUnwrap(descendants(editor).first { $0.accessibilityIdentifier() == "radius.omnibar.input" } as? NSTextField)
+    let field = try XCTUnwrap(input.currentEditor() as? NSTextView)
+    func hover(_ index: Int, time: TimeInterval) throws {
+      let point = rows[index].convert(NSPoint(x: 40, y: 18), to: nil)
+      rows[index].mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved,
+        location: point, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 0, pressure: 0)))
+    }
+    try hover(1, time: 1)
+    XCTAssertEqual(highlight.frame, rows[1].frame)
+    XCTAssertEqual(clock.activeCount, 0)
+    field.setSelectedRange(NSRange(location: 2, length: 0))
+    try hover(1, time: 2)
+    XCTAssertEqual(field.selectedRange(), NSRange(location: 2, length: 0), "Repeated motion within a row must not rewrite the preview")
+    editor.debugMoveSelection(by: -1)
+    time = 0.02
+    clock.advance()
+    try hover(0, time: 3)
+    XCTAssertEqual(highlight.frame, rows[0].frame)
+    XCTAssertEqual(clock.activeCount, 0, "Hover cancels motion even when entering its destination")
+    try hover(1, time: 4)
+    XCTAssertEqual(highlight.frame, rows[1].frame)
+    XCTAssertEqual(clock.activeCount, 0)
+    time = 1
+    clock.advance()
+    XCTAssertEqual(highlight.frame, rows[1].frame, "No delayed frame may move the highlight back")
+    XCTAssertFalse(window.isVisible)
+  }
+
   func testEveryEmptySearchActionHasAPassiveRoundedIconBackgroundWithoutMovingContent() throws {
     for dark in [false, true] {
       let (window, editor) = makeEditor(dark: dark, grouped: true)
@@ -407,7 +443,7 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
         let icon = try XCTUnwrap(row.subviews.compactMap { $0 as? NSImageView }.first)
         XCTAssertEqual(background.frame.midX, icon.frame.midX)
         XCTAssertEqual(background.frame.midY, icon.frame.midY)
-        XCTAssertEqual(icon.frame.size, CGSize(width: 20, height: 20))
+        XCTAssertEqual(icon.frame.size, CGSize(width: 16, height: 16))
         let title = try XCTUnwrap(row.subviews.compactMap { $0 as? NSTextField }.first {
           $0.stringValue.hasPrefix("New ")
         })
@@ -472,7 +508,7 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
           XCTAssertEqual(shortcutTile.isHidden, action.affordance == nil, action.id)
           let icon = try XCTUnwrap(row.subviews.compactMap { $0 as? NSImageView }.first)
           let optics = RadiusNativeActionIconOptics.forSymbol(RadiusNativeActionIcons.symbol(for: action.actionId))
-          XCTAssertEqual(icon.frame.size, CGSize(width: 20 * optics.scale, height: 20 * optics.scale))
+          XCTAssertEqual(icon.frame.size, CGSize(width: 16 * optics.scale, height: 16 * optics.scale))
           XCTAssertEqual(icon.frame.midX, iconTile.frame.midX)
           XCTAssertEqual(icon.frame.midY, iconTile.frame.midY)
           let title = try XCTUnwrap(row.subviews.compactMap { $0 as? NSTextField }.first {
@@ -520,98 +556,47 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     }
   }
 
-  func testInputDividerIsOpaqueNeutralGrayInBothAppearances() throws {
+  func testFooterDividerIsSubtleNeutralAndNeverTakesFocus() throws {
     for dark in [false, true] {
       let (window, editor) = makeEditor(dark: dark)
       defer { editor.dismissActiveSession() }
       let divider = try XCTUnwrap(descendants(editor).first {
-        !$0.isHidden && $0.frame.height == 1 && $0.frame.width > 300
+        $0.accessibilityIdentifier() == "radius.omnibar.footer.divider"
       })
       let color = try XCTUnwrap(NSColor(cgColor: try XCTUnwrap(divider.layer?.backgroundColor))?.usingColorSpace(.sRGB))
-      XCTAssertEqual(color.alphaComponent, 1)
-      XCTAssertEqual(color.redComponent, dark ? 0.36 : 0.76, accuracy: 0.001)
+      XCTAssertEqual(color.alphaComponent, 0.10, accuracy: 0.001)
       XCTAssertEqual(color.redComponent, color.greenComponent, accuracy: 0.001)
       XCTAssertEqual(color.greenComponent, color.blueComponent, accuracy: 0.001)
-      XCTAssertEqual(divider.frame.minX, 12)
       XCTAssertFalse(divider.acceptsFirstResponder)
       XCTAssertFalse(window.isVisible)
     }
   }
 
-  func testInputDividerTracksVisibleRowsThroughTypingResultsAndClear() throws {
-    for dark in [false, true] {
-      let (window, editor) = makeEditor(dark: dark)
-      defer { editor.dismissActiveSession() }
-      let divider = try XCTUnwrap(descendants(editor).first {
-        $0.frame.height == 1 && $0.frame.width > 300
-      })
-      let input = try XCTUnwrap(descendants(editor).first {
-        $0.accessibilityIdentifier() == "radius.omnibar.input"
-      })
-      let inputFrame = input.frame
-      XCTAssertEqual(actionRows(editor).count, 2)
-      XCTAssertFalse(divider.isHidden, "Default actions count as visible results")
-
-      for index in 0..<3 {
-        editor.debugReplaceText("query-\(index)")
-        XCTAssertTrue(actionRows(editor).isEmpty)
-        XCTAssertTrue(divider.isHidden, "Do not paint a divider while waiting for results")
-        XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
-        XCTAssertEqual(input.frame, inputFrame)
-
-        XCTAssertTrue(editor.update(.init(suggestions: [
-          .init(id: "result-\(index)", title: "Result", url: "https://example.test")
-        ])))
-        XCTAssertEqual(actionRows(editor).count, 1)
-        XCTAssertFalse(divider.isHidden)
-        if index == 0 { try render(editor, name: dark ? "divider-result-dark" : "divider-result-light") }
-
-        XCTAssertTrue(editor.update(.init(suggestions: [])))
-        XCTAssertTrue(actionRows(editor).isEmpty)
-        XCTAssertTrue(divider.isHidden, "An empty result update clears the divider")
-        XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
-        XCTAssertEqual(input.frame, inputFrame)
-        editor.debugSetCommandHeld(true)
-        XCTAssertTrue(divider.isHidden)
-        if index == 0 { try render(editor, name: dark ? "divider-empty-dark" : "divider-empty-light") }
-
-        editor.debugReplaceText("")
-        XCTAssertEqual(actionRows(editor).count, 2)
-        XCTAssertFalse(divider.isHidden, "Clearing the query restores the default action separator")
-      }
-      XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.cancelOperation(_:))))
-      XCTAssertFalse(editor.isSessionActive)
-      XCTAssertFalse(window.isVisible)
-    }
-  }
-
-  func testInputDividerStartsHiddenForEmptySessionsAndStaysHiddenInline() throws {
+  func testFooterPersistsThroughTypingAndResultsWithoutMovingTheInput() throws {
     let (window, editor) = makeEditor()
     defer { editor.dismissActiveSession() }
-    let divider = try XCTUnwrap(descendants(editor).first {
-      $0.frame.height == 1 && $0.frame.width > 300
-    })
-    for value in ["", "https://example.test/"] {
-      XCTAssertTrue(editor.show(request: .init(promptId: "empty",
-        anchorRect: .init(x: 40, y: 40, width: 720, height: 456),
-        initialValue: value, suggestions: []), onInput: { _ in }, onResolve: { _ in }))
+    let footer = try XCTUnwrap(descendants(editor).first { $0 is RadiusNativeOmniboxFooterView })
+    let input = try XCTUnwrap(descendants(editor).first { $0.accessibilityIdentifier() == "radius.omnibar.input" })
+    let inputFrame = input.frame
+    for index in 0..<3 {
+      editor.debugReplaceText("query-\(index)")
       XCTAssertTrue(actionRows(editor).isEmpty)
-      XCTAssertTrue(divider.isHidden, "No separator on the first frame without rows")
-      if value.isEmpty { try render(editor, name: "divider-empty-initial-light") }
+      XCTAssertFalse(footer.isHidden)
+      XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
+      XCTAssertEqual(input.frame, inputFrame)
+      XCTAssertTrue(editor.update(.init(suggestions: [.init(id: "result", title: "Result", url: "https://example.test")])))
+      XCTAssertEqual(actionRows(editor).count, 1)
+      XCTAssertFalse(footer.isHidden)
+      XCTAssertTrue(editor.update(.init(suggestions: [])))
+      editor.debugReplaceText("")
+      XCTAssertEqual(actionRows(editor).count, 2)
+      XCTAssertEqual(input.frame, inputFrame)
     }
-    XCTAssertTrue(editor.hide(promptId: "empty"))
+    XCTAssertTrue(editor.hide(promptId: "style"))
     editor.commandPalette = false
-    XCTAssertTrue(editor.show(request: .init(promptId: "inline",
-      anchorRect: .init(x: 40, y: 40, width: 720, height: 456),
-      initialValue: "example", suggestions: [
-        .init(id: "result", title: "Example", url: "https://example.test")
-      ]), onInput: { _ in }, onResolve: { _ in }))
-    editor.debugReplaceText("example query")
-    XCTAssertTrue(editor.update(.init(suggestions: [
-      .init(id: "result", title: "Example", url: "https://example.test")
-    ])))
-    XCTAssertEqual(actionRows(editor).count, 1)
-    XCTAssertTrue(divider.isHidden, "Inline presentation never uses the palette divider")
+    XCTAssertTrue(editor.show(request: .init(promptId: "inline", anchorRect: .init(x: 40, y: 40, width: 720, height: 456),
+      initialValue: "example", suggestions: []), onInput: { _ in }, onResolve: { _ in }))
+    XCTAssertTrue(footer.isHidden)
     XCTAssertFalse(window.isVisible)
   }
 

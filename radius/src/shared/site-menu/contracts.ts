@@ -30,6 +30,8 @@ export interface SiteMenuThreatProtectionSummary {
 }
 
 export interface SiteMenuShowRequest {
+  /** The toolbar's quick actions card; omission preserves the permissions menu. */
+  presentation?: 'page-actions'
   /** Exact native-shell source identity; omitted by legacy DOM callers. */
   sourceTabId?: number
   sourceCellId?: string | null

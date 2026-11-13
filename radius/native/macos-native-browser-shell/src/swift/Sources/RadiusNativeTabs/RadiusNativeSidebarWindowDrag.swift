@@ -142,7 +142,11 @@ final class RadiusNativeShellDocumentView: NSView {
   override func isAccessibilityElement() -> Bool { true }
   override func accessibilityRole() -> NSAccessibility.Role? { .list }
   override func accessibilityLabel() -> String? { "Open tabs" }
-  override func accessibilityChildren() -> [Any]? { subviews.filter { !$0.isHidden } }
+  override func accessibilityChildren() -> [Any]? {
+    // The controller supplies semantic order, including pins hosted outside
+    // the scroll document. Do not replace it with subview insertion order.
+    super.accessibilityChildren() ?? subviews.filter { !$0.isHidden }
+  }
 }
 
 /// A short document leaves a blank clip region below its final row. Preserve
@@ -174,6 +178,13 @@ final class RadiusNativeShellClipView: NSClipView {
 @MainActor
 final class RadiusNativeShellScrollView: NSScrollView {
   var onBackgroundMouseDown: RadiusNativeSidebarWindowDrag.Handler?
+  var contentHitWidth: CGFloat?
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // The wider transparent clip joins moving pages; the fixed glass gutter
+    // still belongs to the sidebar background for dragging and pointer input.
+    if let contentHitWidth, convert(point, from: superview).x >= contentHitWidth { return nil }
+    return super.hitTest(point)
+  }
   // This scroller shares phased input with a MainActor-owned space pager.
   // AppKit's concurrent responsive-scrolling path must not claim that stream
   // independently. Declare the contract explicitly rather than relying on a

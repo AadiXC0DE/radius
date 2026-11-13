@@ -72,6 +72,34 @@ test('idle prewarm is bounded, hidden, unselected and reused by an actual switch
   assert.equal(a.destroyed, false, 'previously visited runtimes are never disposable')
 })
 
+test('cancelling creation during readiness prevents selection and discards only unclaimed runtimes', async () => {
+  const f = fixture(true), source = f.windows[0]
+  f.controller.schedulePrewarm(source); await f.runIdle()
+  let finish!: () => void
+  f.waits.set('b', new Promise<void>(resolve => { finish = resolve }))
+  const cancellation = new AbortController()
+  const pending = f.controller.switchTo(source, 'b', cancellation.signal)
+  cancellation.abort()
+  f.controller.cancelPending(source.id, 'b')
+  assert.equal(f.controller.discardUnclaimedSpace('b'), true)
+  assert.equal(f.controller.discardUnclaimedSpace('a'), false)
+  finish()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.deepEqual(f.presentations, [])
+  assert.deepEqual(f.claimed, [])
+  assert.equal(f.windows[1].destroyed, true)
+  assert.equal(source.destroyed, false)
+})
+
+test('creation cleanup cannot destroy a Space that has already been opened', async () => {
+  const f = fixture(true), source = f.windows[0]
+  f.controller.schedulePrewarm(source); await f.runIdle()
+  const { window } = await f.controller.switchTo(source, 'b')
+  await f.controller.switchTo(window, 'a')
+  assert.equal(f.controller.discardUnclaimedSpace('b'), false)
+  assert.equal(window.destroyed, false)
+})
+
 test('both actual neighbours are prepared without selecting; obsolete unvisited pages are discarded', async () => {
   const f = fixture(true, ['b', 'a', 'c', 'd']), a = f.windows[0]
   f.controller.schedulePrewarm(a); await f.runIdle()
@@ -417,6 +445,26 @@ function collectionFixture() {
 
 const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve))
 
+test('a cancelled stalled collection does not block preparation of the next draft', async () => {
+  const f = collectionFixture(), source = f.windows[0]
+  await f.controller.prepareCollection(source)
+  let finish!: () => void
+  f.ids.push('cancelled')
+  f.waits.set('cancelled', new Promise(resolve => { finish = resolve }))
+  const old = f.controller.prepareCollection(source)
+  const rejected = assert.rejects(old, /cancelled/)
+  await nextTurn()
+  assert(f.controller.discardUnclaimedSpace('cancelled'))
+  f.ids.splice(f.ids.indexOf('cancelled'), 1)
+  f.ids.push('new-draft')
+  await f.controller.prepareCollection(source)
+  assert(f.controller.publishedSpaceIds(source).has('new-draft'))
+  assert(!f.controller.publishedSpaceIds(source).has('cancelled'))
+  finish()
+  await rejected
+  assert(f.controller.publishedSpaceIds(source).has('new-draft'), 'obsolete completion preserves the new collection')
+})
+
 test('a complete collection is constructed and published atomically before use', async () => {
   const f = collectionFixture(), source = f.windows[0]
   let finish!: () => void
@@ -506,4 +554,36 @@ test('selection cannot construct an unpublished space or wait on unrelated prepa
   await assert.rejects(f.controller.switchTo(f.controller.activeWindowFor(source), 'f'), /not been published/)
   finish(); await preparing
   assert.equal((await f.controller.switchTo(f.controller.activeWindowFor(source), 'f')).created, false)
+})
+
+test('tab transfer retains a prewarmed Space without selecting it or stealing another surface', async () => {
+  const f = fixture(true), source = f.windows[0]
+  f.controller.schedulePrewarm(source)
+  await f.runIdle()
+  const target = await f.controller.prepareTransferTarget(source, 'b')
+  assert.equal(target, f.windows[1])
+  assert.equal(target.visible, false)
+  assert.equal(f.controller.activeWindowFor(source), source)
+  assert.deepEqual(f.presentations, [])
+  assert.deepEqual(f.selected, [])
+  assert.deepEqual(f.claimed, [target.id])
+  assert.equal(f.controller.discardUnclaimedSpace('b'), false)
+  const otherSource = new Window(100, 'a')
+  const otherTarget = await f.controller.prepareTransferTarget(otherSource, 'b')
+  assert.notEqual(otherTarget, target)
+  await assert.rejects(f.controller.prepareTransferTarget(source, 'a'))
+  await assert.rejects(f.controller.prepareTransferTarget(source, 'deleted'))
+})
+
+test('deleting a Space while a transfer target becomes ready rejects the move', async () => {
+  const f = fixture(), source = f.windows[0]
+  let finish!: () => void
+  f.waits.set('b', new Promise<void>(resolve => { finish = resolve }))
+  const pending = f.controller.prepareTransferTarget(source, 'b')
+  f.profiles.delete('b')
+  finish()
+  await assert.rejects(pending)
+  assert.deepEqual(f.presentations, [])
+  assert.deepEqual(f.selected, [])
+  assert.equal(source.destroyed, false)
 })

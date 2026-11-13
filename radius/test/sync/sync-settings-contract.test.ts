@@ -8,7 +8,7 @@ test('Sync has a visible native settings pane and an Account entry point', () =>
   assert.equal(normalizeSettingsSection('devices'), 'sync')
   assert.equal(getNativeToolbarItemIdForSection('sync'), 'sync')
   const source = readFileSync(new URL('../../src/main/features/settings/settings-snapshot-builder.ts', import.meta.url), 'utf8')
-  assert.match(source, /panes\.sync = .*kind: 'rows'.*rows: syncSettingsRows\(\)/)
+  assert.match(source, /panes\.sync = .*kind: 'sync'.*rows: syncSettingsRows\(\)/)
   assert.match(source, /id: 'sync', label: 'Browser Sync'.*section: 'sync'/)
 })
 

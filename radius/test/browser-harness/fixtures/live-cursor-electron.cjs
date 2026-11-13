@@ -122,6 +122,9 @@ async function main() {
     report.passed = true
     return
   }
+  const runInput = run => withBrowserCursorActivity((targetId, activity) => updateBrowserHarnessCursorActivity(lease, targetId, activity), run,
+    undefined, shouldAnimateBrowserHarnessCursorInput)
+  if (process.env.RADIUS_CHAT_THEME_ONLY !== '1') {
   await tab.webContents.executeJavaScript(`window.inputEvents = []; for (const type of ['mousemove', 'mousedown', 'mouseup', 'wheel'])
     document.addEventListener(type, event => window.inputEvents.push({ type, x: event.clientX, y: event.clientY }))`)
   for (const color of ['#7DAFEF', '#E8590C']) {
@@ -197,8 +200,6 @@ async function main() {
     report.cases.push({ color, fill, pointerPixels, tagPixels, pageTextPixels, screenshot: path,
       travelDurationMs: inFlight.points.at(-1).t, arrivalMs, playbackClockPreserved: true, ...observed })
   }
-  const runInput = run => withBrowserCursorActivity((targetId, activity) => updateBrowserHarnessCursorActivity(lease, targetId, activity), run,
-    undefined, shouldAnimateBrowserHarnessCursorInput)
   await tab.webContents.executeJavaScript('window.inputEvents = []')
   probe(handle, 'trace-start')
   const dragStartedAt = performance.now()
@@ -279,6 +280,10 @@ async function main() {
   assert.equal(inspect().label, 'Verify active tasks', 'The next task replaces the retained description')
   assert.equal(inspect().accent, chatBubbleColor(state.accentColor, state.dark, state.privateWindow))
   report.cases.push({ name: 'canonical-label-lifecycle', ...inspect() })
+  } else {
+    emit('tool.started', { toolName: 'browser_run', args: { title: 'Verify active tasks' } })
+    await runInput(() => page.dispatchMouseMove({ x: 340, y: 280 }))
+  }
   // Put a real CSS chat bubble next to the native pointer, so the same capture
   // shows both renderers. Compare the composited CSS color, including private
   // chat's translucent bubble, instead of repeating the native mixing formula.
@@ -353,6 +358,11 @@ async function main() {
     assert(painted,
       `${profile.id}/${mode}: native label ${labelPixels} and CSS bubble ${bubblePixels} match in the screen capture`)
     report.cases.push({ name: `sent-message-theme-${profile.id}-${mode}`, chat, screenshot, labelPixels, bubblePixels, ...observed })
+  }
+  if (process.env.RADIUS_CHAT_THEME_ONLY === '1') {
+    assert.equal(win.isFocused(), false)
+    report.passed = true
+    return
   }
   probe(handle, 'reduce-motion')
   const reducedAt = performance.now()

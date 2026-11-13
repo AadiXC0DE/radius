@@ -70,16 +70,32 @@ function groupMenuIcon(color: string | undefined) {
   return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`)
 }
 
+function tabMenuIcon(symbolName: string | undefined) {
+  if (process.platform !== 'darwin' || !symbolName) return undefined
+  const symbol = nativeImage.createFromNamedImage(symbolName, { pointSize: 13, weight: 'regular' })
+  if (symbol.isEmpty()) return undefined
+  const icon = symbol.resize({ width: 14, height: 14 })
+  icon.setTemplateImage(true)
+  return icon
+}
+
 function electronMenuItems(
   items: TabContextMenuItem[],
   resolve: (response: TabContextMenuShowResponse) => void,
 ): MenuItemConstructorOptions[] {
+  const hasSymbols = process.platform === 'darwin'
+    && items.some((item) => item.kind !== 'separator' && item.symbolName)
   return items.map((item): MenuItemConstructorOptions => {
     if (item.kind === 'separator') return { type: 'separator' }
+    // Reserve the same icon gutter for related actions that have no symbol.
+    const icon = tabMenuIcon(item.symbolName) ?? (hasSymbols
+      ? nativeImage.createFromBitmap(Buffer.alloc(14 * 14 * 4), { width: 14, height: 14 })
+      : undefined)
     if (item.kind === 'submenu') {
       return {
         label: item.label,
         enabled: item.enabled,
+        ...(icon ? { icon } : {}),
         submenu: electronMenuItems(item.items, resolve),
       }
     }
@@ -89,7 +105,7 @@ function electronMenuItems(
       ...(item.accelerator
         ? { accelerator: item.accelerator, registerAccelerator: false }
         : {}),
-      ...(item.color ? { icon: groupMenuIcon(item.color) } : {}),
+      ...(item.color ? { icon: groupMenuIcon(item.color) } : icon ? { icon } : {}),
       click: () => resolve(tabContextMenuResponseForItem(item)),
     }
   })
@@ -121,7 +137,9 @@ function applyMainOwnedAction(
   return response
 }
 
-export function registerTabContextMenuHandlers(): void {
+export function registerTabContextMenuHandlers(
+  spaceOptions: (source: BrowserWindow) => Pick<TabContextMenuShowRequest, 'spaces' | 'currentSpaceId'> = () => ({}),
+): void {
   const nativeShellBridge = getNativeBrowserShellBridge()
   ipcMain.handle(
     TAB_CONTEXT_MENU_SHOW_CHANNEL,
@@ -149,6 +167,7 @@ export function registerTabContextMenuHandlers(): void {
         || request.presentationTarget === 'native-shell-section'
       const sanitizedRequest: TabContextMenuShowRequest = {
         ...request,
+        ...spaceOptions(sourceWindow),
         canOpenInFinder: finderTargetPath !== null,
         finderTargetPath,
         nativeAnchorPoint,

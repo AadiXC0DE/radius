@@ -1,3 +1,5 @@
+import { SpaceDownloadDestination } from './space-download-destination'
+import { presentInitialNavigationDownload } from './download-navigation'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -431,6 +433,11 @@ export class DownloadService {
   private readonly records = new Map<string, DownloadRecord>()
   private readonly updateListeners = new Set<DownloadUpdateListener>()
   private readonly testActionLog: DownloadTestActionLogEntry[] = []
+  private readonly spaceDestination = new SpaceDownloadDestination()
+  private resolveDownloadDirectory: (contents: Electron.WebContents) => string | undefined = () => undefined
+  setDownloadDirectoryResolver(resolve: (contents: Electron.WebContents) => string | undefined): void {
+    this.resolveDownloadDirectory = resolve
+  }
   private resolveWindowScope: DownloadWindowScopeResolver = () => null
 
   subscribe(listener: DownloadUpdateListener): () => void {
@@ -469,8 +476,28 @@ export class DownloadService {
     this.installedSessions.add(ses)
     this.sessionRefs.add(snapshotSession)
 
-    ses.on('will-download', (_event, item) => {
+    ses.on('will-download', (_event, item, contents) => {
       if (!isNewProgressingDownload(item)) return
+      if (contents && !contents.isDestroyed()) {
+        try {
+          const directory = this.resolveDownloadDirectory(contents)
+          if (directory && ses.getDownloadPrefs().promptForDownload) {
+            // Chromium owns Save As and collision handling when the user requests a prompt.
+            item.setSaveDialogOptions({ ...item.getSaveDialogOptions(), defaultPath: path.join(directory, path.basename(item.getFilename())) })
+          } else this.spaceDestination.apply(item, directory)
+        }
+        catch (error) {
+          // Never silently save into a different folder when a configured volume is missing.
+          item.cancel()
+          console.error('[downloads] Space destination unavailable', error)
+          void import('electron').then(({ dialog }) => dialog.showErrorBox('Download folder unavailable',
+            'Choose another folder in this Space’s settings, then try the download again.'))
+          return
+        }
+      }
+      if (contents && !contents.isDestroyed()) {
+        presentInitialNavigationDownload(contents, item.getURLChain())
+      }
       if (typeof snapshotSession.getDownloadSnapshots === 'function') return
 
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`

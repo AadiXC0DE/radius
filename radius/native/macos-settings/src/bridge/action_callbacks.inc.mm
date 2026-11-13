@@ -12,6 +12,12 @@ static void InvokeCloseCallback() {
 }
 
 static void InvokeActionCallback(NSString* actionJson) {
+#ifdef RADIUS_SETTINGS_STUB_ACTION
+  // Only the standalone developer executable defines this sink. The shipping
+  // addon continues through its N-API callback below.
+  RADIUS_SETTINGS_STUB_ACTION(actionJson);
+  return;
+#endif
   if (!gCallbackEnv || !gOnActionRef || !actionJson) return;
   napi_handle_scope scope;
   napi_open_handle_scope(gCallbackEnv, &scope);

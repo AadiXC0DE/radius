@@ -39,6 +39,15 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     (0..<count).map { .init(id: "s\($0)", name: "Space \($0)", color: "#7788aa", active: $0 == active) }
   }
 
+  func testHapticPreferenceDefaultsAndSurvivesTransportAndSidebarChanges() throws {
+    let legacy = try JSONDecoder().decode(RadiusNativeBrowserShellState.self, from: Data(#"{"shellId":"legacy"}"#.utf8))
+    XCTAssertTrue(legacy.spaceSwipeHaptics)
+    let disabled = RadiusNativeBrowserShellState(shellId: "disabled", spaceSwipeHaptics: false)
+    let decoded = try JSONDecoder().decode(RadiusNativeBrowserShellState.self, from: JSONEncoder().encode(disabled))
+    XCTAssertFalse(decoded.spaceSwipeHaptics)
+    XCTAssertFalse(RadiusNativeSidebarPresentationState(sidebarWidth: 300).applying(to: decoded).spaceSwipeHaptics)
+  }
+
   func testTrackingOnlyReportsTranslationAndReleaseConsumesMomentum() {
     for sign: CGFloat in [-1, 1] {
       var swipe = RadiusNativeSpaceSwipe()
@@ -314,14 +323,20 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = RadiusNativeSidebarPreferenceStore(defaults: defaults)
     func state(_ active: Int, collapsed: Bool = false, fullscreen: Bool = false) -> RadiusNativeBrowserShellState {
-      .init(shellId: "swipe-\(active)", spaces: spaces(active: active),
+      .init(shellId: "swipe-\(active)", spaces: spaces(active: active), spaceSwipeHaptics: active == 1,
         spaceCreation: .init(profileId: "same-profile", profiles: [.init(id: "same-profile", name: "Default")]),
+        spaceLook: .init(appearance: "inherit",
+          colors: [.init(hex: active == 1 ? "#FF2200" : "#0022FF", x: 0.3, y: 0.7)],
+          glass: true, transparency: 1, grain: 0.1, shiftWithTabs: false, takeSiteColor: false, drawings: "none"),
         sidebarCollapsed: collapsed, sidebarWidth: 260, contentFullscreen: fullscreen)
     }
     let a = RadiusNativeBrowserShellController(sourceView: source, state: state(1),
       intentHandler: { intents.append($0) }, sidebarPreferenceStore: store)
     let b = RadiusNativeBrowserShellController(sourceView: second, state: state(2),
       intentHandler: { intents.append($0) }, sidebarPreferenceStore: store)
+    var hapticTicks = 0
+    a.performSpaceSwipeHaptic = { hapticTicks += 1 }
+    b.performSpaceSwipeHaptic = { hapticTicks += 1 }
     XCTAssertTrue(a.attach()); XCTAssertTrue(b.attach())
     defer { a.detach(); b.detach() }
     XCTAssertTrue(b.setSpacePresented(false))
@@ -353,11 +368,23 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     form.cancelButton.performClick(nil)
     XCTAssertTrue(intents.isEmpty)
     let pager = RadiusNativeSpacePageHost.forWindow(window)
+    let paints = descendants(canvas).compactMap { $0 as? RadiusNativeSpaceBackdropPresentationView }
+    XCTAssertEqual(paints.count, 4, "Both retained windows and floating sidebars participate")
     XCTAssertNil(a.handleSpaceSwipeEvent(sample(-25)))
     XCTAssertTrue(pager.isInteracting)
+    let peek = try XCTUnwrap(paints.first?.samples)
+    XCTAssertEqual(peek.count, 2)
+    XCTAssertTrue(paints.allSatisfy { $0.samples == peek })
+    XCTAssertEqual(peek.first { $0.appearance.look?.colors.first?.hex == "#0022FF" }?.weight ?? 0,
+      pager.position, accuracy: 0.001)
     XCTAssertEqual(pager.position, 25 / pager.surface.bounds.width, accuracy: 0.001)
     XCTAssertNil(a.handleSpaceSwipeEvent(sample(0, phase: .cancelled)))
-    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    // A newly attached virtual display may deliver its first tick late. Wait
+    // for completion; the deterministic host tests verify the 80 ms curve.
+    let cancelDeadline = Date().addingTimeInterval(1)
+    while pager.isAnimating && Date() < cancelDeadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
     XCTAssertEqual(pager.position, 0)
     XCTAssertFalse(pager.isInteracting)
     XCTAssertTrue(intents.isEmpty)
@@ -370,12 +397,16 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     // Exercise the installed local monitor, not just the routing entrypoint.
     NSApplication.shared.sendEvent(sample(-35, phase: .changed, timestamp: 1.025))
     XCTAssertTrue(intents.isEmpty, "Keep the source selected until fingers lift")
+    XCTAssertEqual(hapticTicks, 0, "Tracking, peeks and cancellation stay silent")
     let releasePosition = pager.position
+    let releasePaint = paints[0].samples
     NSApplication.shared.sendEvent(sample(0, phase: .ended, timestamp: 1.03))
     XCTAssertEqual(intents.compactMap { $0["spaceId"] as? String }, ["s2"])
+    XCTAssertEqual(hapticTicks, 1, "A committed swipe gives one light tick")
     XCTAssertEqual(intents.last?["action"] as? String, "select-space")
     XCTAssertEqual(intents.last?["shellId"] as? String, "swipe-1")
     XCTAssertTrue(b.presentSpace(from: a, direction: 1))
+    XCTAssertTrue(paints.allSatisfy { $0.samples == releasePaint }, "Root handoff preserves the exact blend")
     XCTAssertEqual(pager.position, releasePosition, "Native selection cannot restart the slide")
     XCTAssertNil(b.handleSpaceSwipeEvent(sample(-200, phase: [], momentum: .changed)))
     XCTAssertEqual(intents.count, 1, "A new shell must inherit the already-consumed horizontal tail")
@@ -383,8 +414,10 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     XCTAssertNil(b.handleSpaceSwipeEvent(sample(160)))
     XCTAssertNil(b.handleSpaceSwipeEvent(sample(0, phase: .ended)))
     XCTAssertEqual(intents.compactMap { $0["spaceId"] as? String }, ["s2", "s1"])
+    XCTAssertEqual(hapticTicks, 1, "Momentum and swipes with haptics disabled stay silent")
     a.debugSetReducedMotion(true)
     XCTAssertTrue(a.presentSpace(from: b, direction: -1))
+    XCTAssertTrue(paints.allSatisfy { $0.samples.isEmpty && $0.isHidden }, "Reduced Motion settles immediately")
     XCTAssertNil(a.handleSpaceSwipeEvent(sample(200, phase: [], momentum: .ended)))
     XCTAssertEqual(intents.count, 2, "Reduced Motion must keep the same one-Space-per-gesture behavior")
     XCTAssertFalse(window.isKeyWindow)

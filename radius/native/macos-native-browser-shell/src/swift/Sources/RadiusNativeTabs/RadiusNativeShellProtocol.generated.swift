@@ -2,7 +2,7 @@
 import Foundation
 
 public enum RadiusNativeShellProtocol {
-  public static let version = 53
+  public static let version = 56
   public static let sidebarWidth: Double = 220
   public static let sidebarMinimumWidth: Double = 180
   public static let navigationControlsWidth: Double = 130
@@ -16,7 +16,9 @@ public enum RadiusNativeShellProtocol {
       "shellId",
       "profileName",
       "spaces",
+      "spaceSwipeHaptics",
       "spaceCreation",
+      "spaceLook",
       "accentColor",
       "dark",
       "privateWindow",
@@ -400,6 +402,13 @@ public enum RadiusNativeShellProtocol {
     ],
     "add-project": [],
     "clear-tabs": [],
+    "open-space-context-menu": [
+      "spaceId",
+      "anchorRect",
+    ],
+    "reorder-spaces": [
+      "spaceIds",
+    ],
     "select-space": [
       "spaceId",
     ],
@@ -408,6 +417,9 @@ public enum RadiusNativeShellProtocol {
       "profileId",
       "name",
       "color",
+    ],
+    "cancel-space-creation": [
+      "draftId",
     ],
     "open-profile-menu": [
       "anchorRect",
@@ -505,8 +517,11 @@ public enum RadiusNativeIntentAction: String, Codable, CaseIterable, Sendable {
   case splitMenuCommand = "split-menu-command"
   case addProject = "add-project"
   case clearTabs = "clear-tabs"
+  case openSpaceContextMenu = "open-space-context-menu"
+  case reorderSpaces = "reorder-spaces"
   case selectSpace = "select-space"
   case createSpace = "create-space"
+  case cancelSpaceCreation = "cancel-space-creation"
   case openProfileMenu = "open-profile-menu"
   case openTabSearch = "open-tab-search"
   case runAppUpdate = "run-app-update"
