@@ -1,3 +1,5 @@
+import { rendererChatRuntimeService } from '@renderer/features/chat/host/renderer-chat-runtime-service'
+import { isChatCreationUrl } from '@shared/chat/chat-creation-seed'
 import { seedChatCreation } from './chat-creation-seed'
 import {
   buildRadiusCoreTerminalPopoutPageUrl,
@@ -217,6 +219,7 @@ export class RendererTabSplitService {
     private readonly readExtras = browserShellTabExtrasStore.getExtras,
     private readonly readProject: (id: string) => ProjectRecord | undefined =
       id => rendererChatHostStore.getSnapshot().projectsById[id],
+    private readonly readRuntime = rendererChatRuntimeService.getRuntimeSelectionForTab,
   ) {}
 
   private newTabMetadata(
@@ -376,7 +379,11 @@ export class RendererTabSplitService {
     const expectedRevision = before.revision
     const rawUrl = binding.resolveBlankTabUrl('new-tab')
     if (!rawUrl) return null
-    const metadata = this.newTabMetadata(binding, before, anchorTabId)
+    const scope = browserShellTabExtrasFromMetadata(this.newTabMetadata(binding, before, anchorTabId))
+    const metadata = browserShellMetadataWithTabExtras(undefined, {
+      ...scope,
+      ...(anchorTabId !== null ? { startChatRuntime: this.readRuntime(anchorTabId) } : {}),
+    }, false)
     const url = seedChatCreation(withWorkspaceTabPresentation(rawUrl, browserShellTabExtrasFromMetadata(metadata)), browserShellTabExtrasFromMetadata(metadata))
     binding.workspaceModel.clearAutoLastTabReplacement()
     const anchor = anchorTabId === null
@@ -427,9 +434,13 @@ export class RendererTabSplitService {
         : null
     if (explicitAnchorTabId !== null && requestedAnchorTabId === null) return null
     const anchorTabId = requestedAnchorTabId ?? focusedLeaf(before.layout)?.tabId ?? before.activeTabId
-    const metadata = options.tabExtras
-      ? browserShellMetadataWithTabExtras(undefined, options.tabExtras, false)
-      : this.newTabMetadata(binding, before, anchorTabId)
+    const inheritedMetadata = options.tabExtras ? undefined : this.newTabMetadata(binding, before, anchorTabId)
+    const scope = options.tabExtras ?? browserShellTabExtrasFromMetadata(inheritedMetadata)
+    const metadata = isChatCreationUrl(splitTabUrl(rawValue)) && anchorTabId !== null
+      ? browserShellMetadataWithTabExtras(undefined, {
+          ...scope, startChatRuntime: scope?.startChatRuntime ?? this.readRuntime(anchorTabId),
+        }, false)
+      : options.tabExtras ? browserShellMetadataWithTabExtras(undefined, options.tabExtras, false) : inheritedMetadata
     const url = seedChatCreation(withWorkspaceTabPresentation(splitTabUrl(rawValue), browserShellTabExtrasFromMetadata(metadata)), browserShellTabExtrasFromMetadata(metadata))
     const anchor = anchorTabId === null
       ? null

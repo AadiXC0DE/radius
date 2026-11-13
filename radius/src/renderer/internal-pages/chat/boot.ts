@@ -103,16 +103,19 @@ const stagedPresentationSeed = readStagedNewtabPresentationSeed(
   { profileId: urlPresentationSeed?.profile.id },
 )
 const cachedPresentationSeed = readCachedNewtabPresentationSeed(presentationSeedStorage)
-const selectedPresentationSeed = selectNewtabPresentationSeed({
+const inheritedRuntimeSeed = chatCreationSeed?.runtimeInherited === true && urlPresentationSeed !== null
+const selectedPresentationSeed = inheritedRuntimeSeed
+  ? { seed: urlPresentationSeed, source: 'url' as const }
+  : selectNewtabPresentationSeed({
   urlSeed: urlPresentationSeed,
   stagedSeed: stagedPresentationSeed,
   cachedSeed: cachedPresentationSeed,
 })
 const presentationSeed = selectedPresentationSeed.seed
-if (stagedPresentationSeed && selectedPresentationSeed.source === 'url') {
+if (!inheritedRuntimeSeed && stagedPresentationSeed && selectedPresentationSeed.source === 'url') {
   clearStagedNewtabPresentationSeed(presentationSeedStorage, stagedPresentationSeed.generation)
 }
-if (presentationSeed) {
+if (presentationSeed && !inheritedRuntimeSeed) {
   cacheNewtabPresentationSeed(presentationSeedStorage, presentationSeed)
 }
 ;(window as Window & { __radiusNewtabPresentationSeed?: NewtabPresentationSeed })

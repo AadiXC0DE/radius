@@ -1404,7 +1404,9 @@ function ChatInternalPage({
         // A snapshot can consume the pending receipt before the route changes.
         // The submitted runtime still identifies this as the same surface.
         || firstSubmitRuntime !== null
-      if (!isFirstSubmitAdoption) {
+      const isInheritedSplitBirth = chatCreationSeed?.runtimeInherited === true
+        && chatPageContextBootstrap.read().seed?.chatId === chatId
+      if (!isFirstSubmitAdoption && !isInheritedSplitBirth) {
         setStartRuntimeOverride(null)
         setFirstSubmitRuntime(null)
         restoreStoredPageState(chatId)
@@ -1563,7 +1565,9 @@ function ChatInternalPage({
     snapshot?.route.chatId ?? null, snapshot?.runtime,
   )
   const [startRuntimeOverride, setStartRuntimeOverride] =
-    React.useState<BrowserShellRuntimeSelection | null>(null)
+    React.useState<BrowserShellRuntimeSelection | null>(() =>
+      chatCreationSeed?.runtimeInherited && BOOTSTRAP_PRESENTATION_SEED
+        ? BOOTSTRAP_PRESENTATION_SEED.runtime.selection : null)
   const [conversationRuntimeOverride, setConversationRuntimeOverride] =
     React.useState<{ chatId: string; runtime: BrowserShellRuntimeSelection } | null>(null)
   React.useEffect(() => {
@@ -1587,6 +1591,13 @@ function ChatInternalPage({
     const overrideRevision = localRuntimeOverride.revision ?? -1
     return overrideRevision > snapshotRevision ? localRuntimeOverride : snapshotRuntime
   }, [defaultRuntime, firstSubmitRuntime, localRuntimeOverride, snapshot?.runtime])
+  React.useEffect(() => {
+    debugHarnessSelection('internal-chat:runtime-presented', {
+      chatId: resolvedChatId, provider: runtime.provider, model: runtime.model,
+      intelligenceLevel: runtime.intelligenceLevel, speed: runtime.speed,
+      inherited: chatCreationSeed?.runtimeInherited === true,
+    })
+  }, [resolvedChatId, runtime.provider, runtime.model, runtime.intelligenceLevel, runtime.speed])
   const stageNextTabRuntimeDefaults = React.useCallback((
     patch: Partial<BrowserShellRuntimeSelection>,
   ) => {
@@ -1628,10 +1639,19 @@ function ChatInternalPage({
     })
   }, [resolvedChatId, snapshot?.runtime])
 
+  React.useEffect(() => {
+    if (!chatCreationSeed?.runtimeInherited || !snapshot?.runtime || !BOOTSTRAP_PRESENTATION_SEED) return
+    const expected = BOOTSTRAP_PRESENTATION_SEED.runtime.selection
+    const actual = snapshot.runtime
+    recordChatCreationSeedCheck('runtime', expected.provider === actual.provider && expected.model === actual.model
+      && expected.intelligenceLevel === actual.intelligenceLevel && expected.speed === actual.speed)
+  }, [snapshot?.runtime])
+
   const applyOptimisticRuntimePatch = React.useCallback((
     patch: Partial<BrowserShellRuntimeSelection>,
     source: string,
   ) => {
+    if (chatCreationSeed?.runtimeInherited) recordChatCreationSeedCheck('runtime', null)
     setFirstSubmitRuntime(null)
     const base = runtime
     const revision = (base.revision ?? 0) + 1
@@ -1659,7 +1679,8 @@ function ChatInternalPage({
       return
     }
     setStartRuntimeOverride(nextRuntime)
-  }, [resolvedChatId, runtime, setFirstSubmitRuntime])
+    postChatCommand({ type: 'select-start-runtime', runtime: nextRuntime })
+  }, [postChatCommand, resolvedChatId, runtime, setFirstSubmitRuntime])
 
   const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES

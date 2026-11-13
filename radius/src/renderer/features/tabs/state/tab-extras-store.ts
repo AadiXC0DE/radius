@@ -1,3 +1,5 @@
+import type { BrowserShellRuntimeSelection } from '@shared/chat/contracts'
+import { normalizeRuntimeSelection } from '@shared/internal-pages/newtab-presentation-seed'
 import { createExternalStore } from '../../../shared/state/create-external-store.ts'
 import { normalizeChatPageContextSeed, type ChatPageContextSeed } from '@shared/chat/chat-page-context'
 import type {
@@ -8,6 +10,8 @@ import type {
 export type BrowserShellTabExtras = {
   /** Initial page attachment for one chat route; dismissal lives in the page. */
   chatPageContext?: ChatPageContextSeed
+  /** Draft selection and initial runtime for a fresh conversation in this tab. */
+  startChatRuntime?: BrowserShellRuntimeSelection
   activeConversationId?: string
   profileId?: string
   projectPath?: string
@@ -85,7 +89,13 @@ export function browserShellTabExtrasFromMetadata(metadata: unknown): BrowserShe
   const worktreePath = stringValue(git?.['worktreePath'])
   const branch = stringValue(git?.['branch'])
   const chatPageContext = normalizeChatPageContextSeed(value['chatPageContext'])
+  const startChatRuntime = normalizeRuntimeSelection(value['startChatRuntime'])
+  const runtimeRevision = recordValue(value['startChatRuntime'])?.['revision']
+  if (startChatRuntime && typeof runtimeRevision === 'number' && Number.isSafeInteger(runtimeRevision) && runtimeRevision >= 0) {
+    startChatRuntime.revision = runtimeRevision
+  }
   const extras: BrowserShellTabExtras = {
+    ...(startChatRuntime ? { startChatRuntime } : {}),
     ...(chatPageContext ? { chatPageContext } : {}),
     ...(profileId ? { profileId } : {}),
     ...(projectPath ? { projectPath } : {}),
@@ -182,7 +192,7 @@ export function resolveBrowserShellTabExtrasSync(
   // Fresh native tabs can publish their workspace before a persistent id is
   // minted. The chat host's profile bootstrap is not a competing workspace
   // edit; importing this seed must happen before the first write-back.
-  const adoptWorkspaceSeed = Boolean(current.metadataExtras?.projectPath)
+  const adoptWorkspaceSeed = Boolean(current.metadataExtras?.projectPath || current.metadataExtras?.startChatRuntime)
     && tabExtrasHaveOnlyProfile(current.storedExtras)
     && (!current.metadataExtras?.profileId || !current.storedExtras?.profileId
       || current.metadataExtras.profileId === current.storedExtras.profileId)

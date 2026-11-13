@@ -3,7 +3,9 @@ import test from 'node:test'
 import { RendererChatConversationService } from '../../src/renderer/features/chat/host/renderer-chat-conversation-service'
 import { RendererChatContextService } from '../../src/renderer/features/chat/host/renderer-chat-context-service'
 import { createInitialBrowserShellChatHostState } from '../../src/renderer/features/chat/host/browser-shell-chat-host-state'
-import { resolveBrowserShellRuntimeSelection } from '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection'
+import { RendererChatRuntimeService } from '../../src/renderer/features/chat/host/renderer-chat-runtime-service'
+import { chatHostReducer } from '../../src/renderer/features/chat/host/browser-shell-chat-host-reducer'
+import { CHAT_HOST_REDUCER_DEPS } from '../../src/renderer/features/chat/host/browser-shell-chat-host-state'
 import { RendererChatTabRoutingService } from '../../src/renderer/features/tabs/runtime/renderer-chat-tab-routing-service'
 import { openPageChatSplit } from '../../src/renderer/features/chat/open-page-chat-split'
 import { projectIdForRootPath } from '../../src/renderer/features/chat/lib/chat-project-domain'
@@ -22,8 +24,10 @@ function fixture(sourceExtras: BrowserShellTabExtras = {}) {
   const conversations = new RendererChatConversationService({ getSnapshot: () => state,
     setState: update => { const next = typeof update === 'function' ? update(state) : update;
       const changed = next !== state; state = next; return changed } }, extras)
-  const runtime = { getRuntimeSelection: () => resolveBrowserShellRuntimeSelection({}),
-    beginConversationTurn: () => {}, setRuntimeSelection: () => {} }
+  const runtime = new RendererChatRuntimeService({ getSnapshot: () => state, dispatch: action => {
+    const next = chatHostReducer(state, action, CHAT_HOST_REDUCER_DEPS); state = next; return true
+  } }, { getSnapshot: () => ({ declaredChatDefaults: null }), subscribe: () => () => {} },
+  { getSnapshot: () => ({ statuses: null }), subscribe: () => () => {} }, extras)
   const contexts = new RendererChatContextService({ getSnapshot: () => state }, extras, runtime)
   const sent: BrowserShellChatContext[] = []
   const snapshot = { activeTabId: 7,
@@ -43,8 +47,8 @@ function fixture(sourceExtras: BrowserShellTabExtras = {}) {
     { enqueueMessage: context => { sent.push(context) }, generateTitle: async () => {}, publishContext: () => {} },
     id => state.projectsById[id])
   routing.bind({}, { getSnapshot: () => snapshot })
-  return { extras, conversations, contexts, routing, snapshot, sent, byId, state: () => state,
-    openPage: () => openPageChatSplit(snapshot, extras, () => 'new-page-chat', conversations, id => state.projectsById[id]) }
+  return { extras, conversations, contexts, runtime, routing, snapshot, sent, byId, state: () => state,
+    openPage: () => openPageChatSplit(snapshot, extras, () => 'new-page-chat', conversations, id => state.projectsById[id], runtime.getRuntimeSelectionForTab) }
 }
 
 test('page chat inherits a restored worktree group despite missing or stale tab metadata and an empty cache', async () => {
@@ -152,4 +156,30 @@ test('a rejected native split reports its phase without leaking the native error
     assert.match(JSON.stringify(events), /native-create-failed/)
     assert.ok(!JSON.stringify(events).includes('/private'))
   } finally { restore() }
+})
+
+
+test('split draft runtime survives conversation binding and the first queued send independently', async () => {
+  const selection = { provider: 'codex-bridge', model: 'codex-bridge/gpt-5.4', credentialSource: 'codex-config', intelligenceLevel: 'xhigh',
+    speed: 'fast', agentExecutionMode: 'project', permissionMode: 'ask', chatMode: 'agent' } as const
+  for (const pageContext of [false, true]) {
+    const h = fixture({ startChatRuntime: selection })
+    const source = structuredClone(h.byId[7])
+    const targetId = pageContext ? (await h.openPage())! : 7
+    if (pageContext) {
+      assert.deepEqual(h.byId[targetId].startChatRuntime, selection)
+      const identity = h.conversations.getSelectedConversationForTab({ browserTabId: targetId })!
+      assert.deepEqual(h.contexts.resolveChatContext(identity)!.runtime, selection)
+      h.snapshot.tabs.push({ tabId: targetId, url: 'radius://chat/?id=new-page-chat', title: 'New Chat' })
+    }
+    await h.routing.startChatInCurrentTab({ browserTabId: targetId,
+      initialMessage: { clientMessageId: `runtime-${pageContext}`, text: 'test', displayText: 'test' } })
+    assert.equal(h.sent.length, 1)
+    const actual = h.sent[0].runtime
+    for (const key of ['provider','model','intelligenceLevel','speed'] as const) assert.equal(actual[key], selection[key])
+    if (pageContext) {
+      h.runtime.setRuntimeSelection(h.sent[0].identity.conversationId, { intelligenceLevel: 'low', speed: 'standard' })
+      assert.deepEqual(h.byId[7], source)
+    }
+  }
 })

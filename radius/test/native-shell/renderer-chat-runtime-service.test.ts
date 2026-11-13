@@ -87,3 +87,41 @@ test('runtime defaults and committed turn state are resolved outside React', () 
   unsubscribe()
   assert.equal(service.dispose(), true)
 })
+
+
+test('draft and conversation selections are tab-local and copied without source revisions', () => {
+  let state = createInitialBrowserShellChatHostState()
+  const byId: Record<number, import('../../src/renderer/features/tabs/state/tab-extras-store').BrowserShellTabExtras> = {}
+  const extras = { getExtras: (id: number) => byId[id], updateExtras: (id: number, patch: Partial<typeof byId[number]>) =>
+    (byId[id] = { ...byId[id], ...patch }) }
+  const settings = new MutableSource({ declaredChatDefaults: null })
+  const service = new RendererChatRuntimeService({ getSnapshot: () => state, dispatch: action => {
+    state = chatHostReducer(state, action, CHAT_HOST_REDUCER_DEPS); return true
+  } }, settings, new MutableSource({ statuses: null }), extras)
+  const selection = { provider: 'codex-bridge', model: 'codex-bridge/gpt-5.4', credentialSource: 'codex-config', intelligenceLevel: 'xhigh',
+    speed: 'fast', agentExecutionMode: 'project', permissionMode: 'ask', chatMode: 'agent' } as const
+  service.setStartRuntimeSelection(7, { ...selection, revision: 17 })
+  assert.deepEqual(service.getRuntimeSelectionForTab(7), selection)
+  assert.notDeepEqual(service.getRuntimeSelectionForTab(8), selection)
+  service.setRuntimeSelection('source-chat', selection)
+  extras.updateExtras(7, { activeConversationId: 'source-chat' })
+  service.setRuntimeSelection('source-chat', { intelligenceLevel: 'low' })
+  assert.deepEqual(service.getRuntimeSelectionForTab(7), { ...selection, intelligenceLevel: 'low' })
+  assert.equal(settings.getSnapshot().declaredChatDefaults, null)
+})
+
+test('creation URL shows the same nondefault model, effort and fast mode as native metadata', async t => {
+  const { seedChatCreation } = await import('../../src/renderer/features/tabs/runtime/chat-creation-seed')
+  const { rendererProfilesStore } = await import('../../src/renderer/features/profiles/state/renderer-profiles-store')
+  const { readNewtabPresentationSeedFromUrl } = await import('../../src/shared/internal-pages/newtab-presentation-seed')
+  const profile = { id: 'profile', name: 'Profile', colorId: 'blue', createdAt: 1, updatedAt: 1 }
+  t.mock.method(rendererProfilesStore, 'getSnapshot', () => ({ ready: true, currentProfile: profile, profiles: [profile] }))
+  const startChatRuntime = { provider: 'codex-bridge', model: 'codex-bridge/gpt-5.4', credentialSource: 'codex-config',
+    intelligenceLevel: 'xhigh', speed: 'fast', agentExecutionMode: 'project', permissionMode: 'ask', chatMode: 'agent' } as const
+  const url = seedChatCreation('radius://chat/', { profileId: profile.id, startChatRuntime })
+  const seed = readNewtabPresentationSeedFromUrl(url)!
+  assert.deepEqual(seed.runtime.selection, startChatRuntime)
+  assert.equal(seed.runtime.modelLabel, 'GPT-5.4')
+  assert.equal(seed.runtime.intelligenceLabel, 'Extra High')
+  assert.equal(seed.runtime.showSpeed, true)
+})

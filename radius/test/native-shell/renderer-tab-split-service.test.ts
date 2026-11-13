@@ -580,7 +580,9 @@ test('URL-backed split seeds project metadata in the native transaction and publ
         assert.equal(anchor, 1)
         assert.equal(new URL(url!).searchParams.get('projectLabel'), 'Feature')
         assert.equal(new URL(url!).searchParams.get('projectAttached'), '1')
-        assert.deepEqual(browserShellTabExtrasFromMetadata(options?.metadata), tabExtras)
+        const { startChatRuntime, ...workspace } = browserShellTabExtrasFromMetadata(options?.metadata)!
+        assert.ok(startChatRuntime?.model)
+        assert.deepEqual(workspace, tabExtras)
         order.push('native')
         return splitCreateOutcome(after, 12)
       },
@@ -1012,4 +1014,29 @@ test('focus keeps pre-commit guest focus but skips Electron when the pane is alr
 
   await service.focusSplitCell('cell-2')
   assert.deepEqual(calls, ['prepare'])
+})
+
+
+test('both split commands capture the anchor runtime in native metadata before activation', async () => {
+  const runtime = { provider: 'codex-bridge', model: 'codex-bridge/gpt-5.5', intelligenceLevel: 'xhigh',
+    speed: 'fast', agentExecutionMode: 'project', permissionMode: 'ask', chatMode: 'agent' } as const
+  for (const method of ['new-tab', 'page-context'] as const) {
+    const before = workspaceSnapshot()
+    let captured = false
+    const service = new RendererTabSplitService(() => undefined, () => undefined, tabId => {
+      assert.equal(tabId, 1); return runtime
+    })
+    service.bind({}, binding(before, {
+      tabManager: { list: () => [handle(1), handle(2), handle(9)] },
+      workspaceModel: { ...binding(before).workspaceModel, splitWithNewTab: (_anchor, url, options) => {
+        assert.deepEqual(browserShellTabExtrasFromMetadata(options?.metadata)?.startChatRuntime, runtime)
+        assert.equal(readChatCreationSeed(url!)?.runtimeInherited, true)
+        captured = true
+        return splitCreateOutcome(workspaceSnapshot({ activeTabId: 9 }), 9)
+      } },
+      onCommitted: () => assert.equal(captured, true),
+    }))
+    assert.equal(await (method === 'new-tab' ? service.splitTabWithNewTab('right')
+      : service.splitTabWithUrl('radius://chat/', 'down')), 9)
+  }
 })

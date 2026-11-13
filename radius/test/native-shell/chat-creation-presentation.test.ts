@@ -67,3 +67,35 @@ test('same-document seed stripping does not cancel the birth hold', async () => 
   assert.equal(h.prepare(null), promise); assert.equal(h.metrics.length, 0)
   h.ready(); await promise
 })
+
+test('runtime seed monitoring reports one bounded mismatch and ignores later user choices', () => {
+  const monitoringSource = readFileSync(new URL('../../src/renderer/internal-pages/chat/creation-monitoring.ts', import.meta.url), 'utf8')
+  const monitoringCode = ts.transpileModule(monitoringSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  for (const firstResult of [false, true, null]) {
+    const warnings: unknown[] = [], metrics: unknown[] = []
+    const exports = {} as typeof import('../../src/renderer/internal-pages/chat/creation-monitoring')
+    vm.runInNewContext(monitoringCode, {
+      exports,
+      require: () => ({ withSentryRenderer: (callback: (sentry: unknown) => void) => callback({
+        captureMessage: (...args: unknown[]) => warnings.push(args),
+        metrics: { count: (...args: unknown[]) => metrics.push(args) },
+      }) }),
+    })
+    exports.recordChatCreationSeedCheck('runtime', firstResult)
+    exports.recordChatCreationSeedCheck('runtime', false)
+    exports.recordChatCreationSeedCheck('runtime', true)
+    assert.equal(metrics.length, 1)
+    assert.equal(warnings.length, firstResult === false ? 1 : 0)
+    assert.deepEqual(JSON.parse(JSON.stringify(metrics)), [['chat.creation.seed_check', 1, {
+      attributes: { field: 'runtime', result: firstResult === null ? 'unseeded' : firstResult ? 'matched' : 'changed' },
+    }]])
+    if (warnings.length) assert.deepEqual(JSON.parse(JSON.stringify(warnings)), [[
+      'Chat creation runtime differs from its birth seed', {
+        level: 'warning', tags: { component: 'chat-creation', field: 'runtime' },
+        fingerprint: ['chat-creation', 'runtime-seed-mismatch'],
+      },
+    ]], 'telemetry carries no model, effort, speed, workspace, or conversation values')
+  }
+})

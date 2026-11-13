@@ -32,6 +32,7 @@ export const CHAT_COMMAND_HANDLING: Record<ChatPageCommand['type'], true | strin
   'preview-tab': true,
   'open-link': true,
   'focus-chat-action': true,
+  'select-start-runtime': true,
   'select-runtime': true,
   'update-runtime': true,
   'generate-title': true,

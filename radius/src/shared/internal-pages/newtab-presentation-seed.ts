@@ -70,7 +70,7 @@ function isPermissionMode(value: unknown): value is BrowserShellPermissionMode {
   return value === 'auto-approve' || value === 'ask' || value === 'default' || value === 'bypass'
 }
 
-function normalizeRuntimeSelection(value: unknown): BrowserShellRuntimeSelection | null {
+export function normalizeRuntimeSelection(value: unknown): BrowserShellRuntimeSelection | null {
   if (!isRecord(value)) return null
   const provider = readString(value.provider)
   const model = readString(value.model)

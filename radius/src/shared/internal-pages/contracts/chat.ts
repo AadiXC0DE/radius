@@ -348,6 +348,7 @@ export type ChatPageCommand =
       actionKind: 'question' | 'plan'
       actionId: string
     }
+  | { type: 'select-start-runtime'; runtime: BrowserShellRuntimeSelection }
   | { type: 'select-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'set-default-chat-model'; model: string }

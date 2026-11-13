@@ -951,8 +951,14 @@ export class RendererChatConversationService {
         ...overflow,
         ...previousHistory.filter((candidate) => candidate.id !== conversation.id),
       ])
+      const initialRuntime = !existingConversation && !previous.runtimeByConversationId[nextConversation.id]
+        ? existingExtras?.startChatRuntime : undefined
       const nextState = {
         ...previous,
+        ...(initialRuntime ? {
+          runtimeByConversationId: { ...previous.runtimeByConversationId, [nextConversation.id]: initialRuntime },
+          runtimeSelectionRevision: previous.runtimeSelectionRevision + 1,
+        } : {}),
         projectsById,
         conversationsByScopeId: {
           ...previous.conversationsByScopeId,

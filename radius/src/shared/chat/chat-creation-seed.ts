@@ -9,6 +9,8 @@ const PARAM = 'radiusChatCreation'
 export interface ChatCreationSeed {
   version: 1
   generation: string
+  /** The runtime presentation is tab-local until its host snapshot arrives. */
+  runtimeInherited?: boolean
   project: { label: string; scopeKey: string; workspaceKind?: 'project' | 'worktree'; status?: 'ready' | 'creating' | 'failed' | 'deleting' } | null
   branch: string | null
   defaultBrowserPrompt: 'visible' | 'dismissed' | 'unknown'
@@ -32,6 +34,7 @@ export function readChatCreationSeed(rawUrl: string): ChatCreationSeed | null {
     if (!raw || raw.length > 8192) return null
     const seed = JSON.parse(raw) as ChatCreationSeed
     if (seed.version !== 1 || typeof seed.generation !== 'string' || !/^[\w:-]{1,100}$/.test(seed.generation)
+      || (seed.runtimeInherited !== undefined && typeof seed.runtimeInherited !== 'boolean')
       || !['visible', 'dismissed', 'unknown'].includes(seed.defaultBrowserPrompt)
       || (seed.branch !== null && (typeof seed.branch !== 'string' || seed.branch.length > 1024))
       || (seed.project !== null && (!seed.project || typeof seed.project.label !== 'string'
@@ -40,6 +43,7 @@ export function readChatCreationSeed(rawUrl: string): ChatCreationSeed | null {
         || (seed.project.workspaceKind !== undefined && !['project', 'worktree'].includes(seed.project.workspaceKind))
         || (seed.project.status !== undefined && !['ready', 'creating', 'failed', 'deleting'].includes(seed.project.status))))) return null
     return { version: 1, generation: seed.generation,
+      ...(seed.runtimeInherited ? { runtimeInherited: true } : {}),
       project: seed.project ? { label: seed.project.label, scopeKey: seed.project.scopeKey,
         ...(seed.project.workspaceKind ? { workspaceKind: seed.project.workspaceKind } : {}),
         ...(seed.project.status ? { status: seed.project.status } : {}) } : null,

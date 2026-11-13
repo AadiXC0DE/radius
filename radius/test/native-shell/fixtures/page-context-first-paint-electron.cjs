@@ -6,7 +6,7 @@ const { readFileSync, writeFileSync } = require('node:fs')
 const { join, basename } = require('node:path')
 const { URL, URLSearchParams } = require('node:url')
 const runDir = process.env.RADIUS_PAGE_CONTEXT_PAINT_RUN
-const { withWorkspaceTabPresentation, withChatCreationSeed, chatCreationScopeKey } = require(join(runDir, 'workspace-presentation.cjs'))
+const { withWorkspaceTabPresentation, withChatCreationSeed, chatCreationScopeKey, buildNewtabPresentationSeed, newtabPresentationSeedWithRuntimePatch, withNewtabPresentationSeed } = require(join(runDir, 'workspace-presentation.cjs'))
 const buildDir = process.env.RADIUS_CHAT_BUILD
 app.setPath('userData', join(runDir, 'profile'))
 app.on('window-all-closed', () => {})
@@ -38,6 +38,7 @@ const appFile = basename(boot.match(/import\("([^"]+)"\)/)[1])
 let releaseApp
 let appGate
 let appRequested = false
+let sharedDefaultSeed
 const rect = `(() => {
   const surface = document.querySelector('#radius-chat-boot-shell [data-browser-shell-chat-presentation]')
     || document.querySelector('#app [data-browser-shell-chat-presentation]');
@@ -46,6 +47,9 @@ const rect = `(() => {
   const r = element => {const x=element?.getBoundingClientRect();return x?{x:x.x,y:x.y,width:x.width,height:x.height}:null};
   const icon = selector => {const svg=surface?.querySelector(selector+' svg'); return svg ? {glyph:svg.innerHTML.replace(/ data-[^=]+=["'][^"']*["']/g,''),transform:getComputedStyle(svg).transform}:null};
   return {card:r(card),input:r(input),title:card?.querySelector('[data-attachment-card-title]')?.textContent,
+    model:surface?.querySelector('.t3-model-trigger .t3-control-label')?.textContent,
+    effort:surface?.querySelector('.t3-effort-trigger .t3-control-label')?.textContent,
+    fast:surface?.querySelector('.t3-speed-trigger')?.getAttribute('aria-pressed'),
     projectLabel:surface?.querySelector('.newtab-project-control')?.textContent,
     branch:surface?.querySelector('.newtab-branch-control')?.textContent,
     projectIcon:icon('.newtab-project-control'),branchIcon:icon('.newtab-branch-control'),
@@ -67,6 +71,8 @@ app.whenReady().then(async () => {
     // Supply only the transport boundary; withhold snapshots until hydration.
     // The production page still runs its real boot, shim, React and composer.
     const bridge = `<script>(() => {
+      localStorage.setItem('radius:newtab-presentation-seed:v1',${JSON.stringify(JSON.stringify(sharedDefaultSeed))});
+      localStorage.setItem('radius:newtab-staged-presentation-seed:v1',JSON.stringify({stagedAtMs:Date.now(),seed:${JSON.stringify(sharedDefaultSeed)}}));
       const listeners=new Map(); window.__commands=[];
       window.__emit=(channel,payload)=>{for(const fn of listeners.get(channel)||[])fn(payload)};
       window.contentViewPage={info:null,onMessage:(channel,fn)=>{if(!listeners.has(channel))listeners.set(channel,new Set());listeners.get(channel).add(fn);return()=>listeners.get(channel).delete(fn)},
@@ -95,15 +101,23 @@ app.whenReady().then(async () => {
         id: 'tab:7', tabId: 'tab:7', url: 'https://example.test/article', label: 'Article <with & context>' } }
       const fragment = new URLSearchParams({ radiusPageContext: JSON.stringify(seed) })
       const workspace = { projectPath: '/repo/worktree', projectLabel: 'Worktree <with & context>', workspaceKind }
-      const creation = {version:1,generation:`birth-${caseId}`,project:{label:workspace.projectLabel,scopeKey:chatCreationScopeKey(workspace.projectPath),workspaceKind},branch:'feature/seed',defaultBrowserPrompt:'visible'}
+      const runtime = {provider:'codex-bridge',model:'codex-bridge/gpt-5.4',credentialSource:'codex-config',intelligenceLevel:'xhigh',speed:'fast',agentExecutionMode:'project',permissionMode:'ask',chatMode:'agent'}
+      const presentation = newtabPresentationSeedWithRuntimePatch(buildNewtabPresentationSeed({id:'default',colorId:'blue',offTheRecord:false}, {declaredChatDefaults:null}), runtime)
+      sharedDefaultSeed = newtabPresentationSeedWithRuntimePatch(presentation, {...runtime,model:'codex-bridge/gpt-5.5',intelligenceLevel:'medium',speed:'standard'})
+      const creation = {version:1,runtimeInherited:true,generation:`birth-${caseId}`,project:{label:workspace.projectLabel,scopeKey:chatCreationScopeKey(workspace.projectPath),workspaceKind},branch:'feature/seed',defaultBrowserPrompt:'visible'}
       const route = pageContext ? `radius://chat/?id=${seed.chatId}#${fragment}` : 'radius://chat/?newtab=1'
-      void window.loadURL(withChatCreationSeed(withWorkspaceTabPresentation(route, workspace),creation)).catch(error => report.errors.push(String(error)))
+      void window.loadURL(withNewtabPresentationSeed(withChatCreationSeed(withWorkspaceTabPresentation(route, workspace),creation), presentation)).catch(error => report.errors.push(String(error)))
       await waitFor(() => window.webContents.executeJavaScript('Boolean(document.querySelector("#radius-chat-boot-shell [data-chat-input-shell]"))').catch(() => false), 'boot context')
       assert.equal(appRequested, true)
       const initial = await window.webContents.executeJavaScript(rect)
       assert.equal(initial.title, pageContext ? seed.page.label : undefined)
       assert.ok(initial.projectLabel?.includes(workspace.projectLabel), 'boot project label must be seeded while React and host snapshots are blocked')
       assert.equal(initial.start, true)
+      assert.equal(initial.model, '5.4')
+      assert.equal(initial.effort, 'Extra High')
+      assert.equal(initial.fast, 'true')
+      const cachedModel = await window.webContents.executeJavaScript(`JSON.parse(localStorage.getItem('radius:newtab-presentation-seed:v1')).runtime.selection.model`)
+      assert.equal(cachedModel,'codex-bridge/gpt-5.5','split selection must not overwrite shared defaults')
       assert.ok(initial.branch?.includes('feature/seed'))
       assert.ok(initial.banner?.includes('Radius works best'))
       if (pageContext) assert.ok(initial.card.width > 0 && initial.card.height > 0)
@@ -140,7 +154,7 @@ app.whenReady().then(async () => {
       }
       const hydrationFrames = await window.webContents.executeJavaScript('window.__controlFrames.splice(0)')
       for (const frame of hydrationFrames) {
-        for (const field of ['projectLabel','branch','projectIcon','branchIcon']) assert.deepEqual(frame[field],initial[field],`${caseId}: intermediate hydration ${field}`)
+        for (const field of ['projectLabel','branch','projectIcon','branchIcon','model','effort','fast']) assert.deepEqual(frame[field],initial[field],`${caseId}: intermediate hydration ${field}`)
       }
       writeFileSync(join(runDir, `hydrated-${caseId}.png`), await capturePainted(window))
       assert.equal(window.isVisible(), false)
@@ -155,12 +169,32 @@ app.whenReady().then(async () => {
         const view = await window.webContents.executeJavaScript(rect)
         assert.equal(view.branch,initial.branch,`${caseId}: unresolved attachment must ignore unscoped workflow status`)
       }
+      // A global default snapshot arriving before the tab's selected runtime
+      // must never replace the inherited controls.
+      await window.webContents.executeJavaScript(`window.__emit('newtab:global-snapshot',${JSON.stringify({
+        skills:[],recentProjects:[],archivedProjects:[],defaultRuntimeSelection:{...runtime,model:'codex-bridge/gpt-5.5',speed:'standard',intelligenceLevel:'medium'},
+        piRuntimeModelOverrides:{},agentHarnessRuntimeCatalogs:{},agentHarnessModelCatalogs:{}
+      })})`)
+      await pause(80)
+      const afterGlobal = await window.webContents.executeJavaScript(rect)
+      for (const field of ['model','effort','fast']) assert.equal(afterGlobal[field],initial[field],`global defaults replaced inherited ${field}`)
+      if (!pageContext) {
+        await window.webContents.executeJavaScript(`document.querySelector('#app .t3-speed-trigger').click()`)
+        await pause(80)
+        const selectionCommand = await window.webContents.executeJavaScript(`window.__commands.filter(x=>x.payload?.type==='select-start-runtime').at(-1)`)
+        assert.ok(selectionCommand, 'unsubmitted draft choices must reach the host before a split shortcut')
+        assert.equal(selectionCommand.payload.runtime.model,runtime.model)
+        assert.equal(selectionCommand.payload.runtime.intelligenceLevel,runtime.intelligenceLevel)
+        assert.equal(selectionCommand.payload.runtime.speed,'standard')
+        await window.webContents.executeJavaScript(`document.querySelector('#app .t3-speed-trigger').click()`)
+        await pause(80)
+      }
       const stages = []
       let priorBranch = hydrated.branch
       const stage = async (name, git, expectedBranch, project = workspace) => {
         await window.webContents.executeJavaScript('window.__controlFrames=[]')
         const snapshot = { route: { chatId: seed.chatId, exists:true,label:'New Chat' },
-          runtime: { provider:'pi',model:'openai/gpt-5',intelligenceLevel:'medium',speed:'standard',permissionMode:'default' },
+          runtime: {...runtime,revision:2},
           composer:{draft:'',queuedMessages:[]},session:{isStreaming:false,messages:[],messageCount:0},
           surface:{project,git} }
         await window.webContents.executeJavaScript(`window.__emit('chat:snapshot',${JSON.stringify(snapshot)})`)
@@ -169,6 +203,7 @@ app.whenReady().then(async () => {
         const view=await window.webContents.executeJavaScript(rect)
         const presentedFrames = await window.webContents.executeJavaScript('window.__controlFrames.splice(0)')
         for (const frame of presentedFrames) {
+          for (const field of ['model','effort','fast']) assert.equal(frame[field],initial[field],`${caseId}/${name}: runtime ${field} regressed`)
           assert.ok([priorBranch,expectedBranch].includes(frame.branch),`${caseId}/${name}: transient branch ${frame.branch}`)
           if (project?.projectPath !== '/repo/other') {
             assert.deepEqual(frame.projectIcon,initial.projectIcon,`${caseId}/${name}: transient project icon`)

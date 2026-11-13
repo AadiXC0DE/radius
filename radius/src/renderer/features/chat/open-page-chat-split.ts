@@ -5,6 +5,7 @@ import {
 } from '@renderer/features/tabs/state/tab-extras-store'
 import { buildRadiusCoreChatPageUrl } from '@shared/chat/chat-url'
 import { withChatPageContextSeed, type ChatPageContextSeed } from '@shared/chat/chat-page-context'
+import { rendererChatRuntimeService } from './host/renderer-chat-runtime-service'
 import { rendererChatConversationService } from './host/renderer-chat-conversation-service'
 import { rendererProfilesStore } from '@renderer/features/profiles/state/renderer-profiles-store'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
@@ -28,6 +29,7 @@ export async function openPageChatSplit(
   uniqueId: () => string = () => crypto.randomUUID(),
   conversations: Pick<typeof rendererChatConversationService, 'createConversationWithId'> = rendererChatConversationService,
   readProject: (id: string) => ProjectRecord | undefined = id => rendererChatHostStore.getSnapshot().projectsById[id],
+  readRuntime = rendererChatRuntimeService.getRuntimeSelectionForTab,
 ): Promise<number | null> {
   const anchorTabId = target.activeTabId
   const source = target.tabs.find(tab => tab.tabId === anchorTabId)
@@ -36,6 +38,7 @@ export async function openPageChatSplit(
   // Capture presentation and project scope before native activation changes.
   const sourceExtras = extras.getExtras(anchorTabId)
   const scope: BrowserShellTabExtras = {
+    startChatRuntime: readRuntime(anchorTabId),
     ...resolveNewChatWorkspace({ browserTabId: anchorTabId, tabGroups: target.tabGroups,
       extras: sourceExtras, readProject, entryPoint: 'page-chat-split' }),
     profileId: sourceExtras?.profileId ?? rendererProfilesStore.getSnapshot().currentProfile?.id,
