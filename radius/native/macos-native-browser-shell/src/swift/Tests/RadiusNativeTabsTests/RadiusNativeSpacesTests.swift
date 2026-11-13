@@ -170,14 +170,14 @@ struct RadiusNativeSpacesTests {
     #expect(buttons[0].isAccessibilitySelected())
     #expect(!buttons[1].isAccessibilitySelected())
     #expect(buttons[1].dot.borderWidth == 1.5)
-    #expect(RadiusNativeTooltip.content(for: buttons[1])?.title == "Opening Next…")
+    #expect(RadiusNativeTooltip.content(for: buttons[1])?.title == "Next")
     let frames = buttons.map(\.frame)
     view.update(spaces: spaces, dark: false); view.layoutSubtreeIfNeeded()
     #expect(buttons.map(\.frame) == frames)
     #expect(buttons[1].dot.borderWidth == 1.5, "An unchanged state echo preserves pending feedback")
     view.pendingSpaceID = nil; view.layoutSubtreeIfNeeded()
     #expect(buttons[1].dot.borderWidth == 0)
-    #expect(RadiusNativeTooltip.content(for: buttons[1])?.title == "Switch to Next")
+    #expect(RadiusNativeTooltip.content(for: buttons[1])?.title == "Next")
   }
   @Test func oneStableDotPerSavedSpaceWithoutACreationDot() {
     for count in [0, 1, 2, 3, 4, 20, 100] {
