@@ -34,6 +34,8 @@ export function buildTurnStallEvent(report: TurnStallReport) {
       noProgressMs: report.silentMs, turnAgeMs: age(state.turnStartedAt),
       lastCanonicalAgeMs: age(state.lastCanonicalAt), lastProgressKind: state.lastActivityKind,
       lastProgressSeq: state.lastActivitySeq, canonicalEventCount: state.eventCount,
+      // Keep numeric context usage outside Sentry's credential-key scrubber.
+      contextUsageCount: state.usedTokens,
       pendingToolCount: state.tools.size, pendingPermissionCount: state.permissions.size,
       omittedToolCount: Math.max(0, state.tools.size - pendingTools.length) + state.omittedTools,
       runtimePhase: context.runtimePhase, subscriberCount: context.subscriberCount,

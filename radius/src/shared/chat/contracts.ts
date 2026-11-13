@@ -20,6 +20,7 @@ import type {
   PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
+import type { HarnessFailureDetails } from './harness-failure'
 
 export const CHAT_PREWARM_CHANNEL = 'browser-shell:agent-chat:prewarm'
 export const CHAT_PICK_PROJECT_DIRECTORY_CHANNEL = 'browser-shell:agent-chat:pick-project-directory'
@@ -625,6 +626,7 @@ export interface BrowserShellChatEndPayload {
   reason?: 'completed' | 'aborted' | 'error' | 'unsupported-runtime'
   message?: string
   durationMs?: number
+  harnessFailure?: HarnessFailureDetails
 }
 
 export interface BrowserShellChatAuthFallbackPayload {

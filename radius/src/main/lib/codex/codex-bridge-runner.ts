@@ -1,5 +1,6 @@
 import { firstTurnPhaseTimer, logFirstTurnTiming } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import { classifyCodexAppServerLogLine, emitHarnessDiagnostic, isCodexTracingSpanNoise } from '@main/lib/agent-runtime/harness-diagnostics.ts'
+import { describeCodexAppServerFailure } from './app-server-failure.ts'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, resolve } from 'node:path'
 
@@ -1108,7 +1109,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         resolve()
       }
     })
-    client.on('exit', (code, signal) => {
+    client.on('exit', (code, signal, failure) => {
       providerExitCode = code
       providerExitSignal = signal
       if (!turnFinished) {
@@ -1118,7 +1119,8 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
           finish({
             ok: false,
             reason: active.aborted ? 'aborted' : 'error',
-            message: active.aborted ? undefined : `Codex app-server exited before the turn completed (${signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`}).`,
+            message: active.aborted ? undefined : describeCodexAppServerFailure(failure),
+            ...(active.aborted ? {} : { harnessFailure: failure }),
           })
         }
       }
@@ -1296,6 +1298,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     }
   } catch (error) {
     contextRecoveryReason = codexContextRecoveryReason(error)
+    // A request issued during the exit drain can reject as "closed" first.
+    // Preserve the terminal exit's diagnosis instead of letting that catch win.
+    await client.waitForPendingExit()
     warnHarnessRuntime('codex:turn-failed', {
       failureStage: 'app-server-turn',
       requestId,

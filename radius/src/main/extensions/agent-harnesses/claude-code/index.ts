@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
 import {
   clampClaudeCodeIntelligenceLevelForRuntimeModel,
@@ -192,26 +193,42 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     await clearUserClaudeCodeLegacyApiKey(scopeClaudeCodeEnvToHome(homeMode))
   },
   runLogin: async (setupLaneId, signal) => {
-    const { ensureClaudeCodeExecutable } = await import('../../../lib/claude-code/binary.ts')
-    const {
-      clearClaudeCliAuthStatusCache,
-      scopeClaudeCodeEnvToHome,
-    } = await import('../../../lib/claude-code/user-config.ts')
-    const claudePath = await ensureClaudeCodeExecutable()
-    const homeMode = claudeCodeHomeModeForSetupLane(setupLaneId)
-    const env = scopeClaudeCodeEnvToHome(homeMode)
-
-    clearClaudeCliAuthStatusCache()
+    const attemptId = randomUUID()
+    const startedAt = Date.now()
+    let phase: 'runtime-setup' | 'login-process' = 'runtime-setup'
     try {
-      await runHiddenCliLogin({
-        command: claudePath,
-        args: ['auth', 'login'],
-        label: 'Claude',
-        env,
-        signal,
-      })
-    } finally {
+      const { ensureClaudeCodeExecutable } = await import('../../../lib/claude-code/binary.ts')
+      const {
+        clearClaudeCliAuthStatusCache,
+        scopeClaudeCodeEnvToHome,
+      } = await import('../../../lib/claude-code/user-config.ts')
+      const claudePath = await ensureClaudeCodeExecutable()
+      const homeMode = claudeCodeHomeModeForSetupLane(setupLaneId)
+      const env = scopeClaudeCodeEnvToHome(homeMode)
+
       clearClaudeCliAuthStatusCache()
+      try {
+        phase = 'login-process'
+        await runHiddenCliLogin({
+          command: claudePath,
+          args: ['auth', 'login'],
+          label: 'Claude',
+          env,
+          signal,
+        })
+      } finally {
+        clearClaudeCliAuthStatusCache()
+      }
+    } catch (error) {
+      if (!signal?.aborted && !(error instanceof Error && error.name === 'AbortError')) {
+        try {
+          const { reportClaudeLoginFailureToSentry } = await import('../../../lib/observability/cli-login-failure-sentry.ts')
+          reportClaudeLoginFailureToSentry(error, { attemptId, phase, durationMs: Date.now() - startedAt })
+        } catch {
+          // Diagnostics must not replace the original login failure.
+        }
+      }
+      throw error
     }
   },
   openConfig: async (target, setupLaneId) => {
