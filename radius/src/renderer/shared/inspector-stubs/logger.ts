@@ -1,3 +1,10 @@
+type DiagnosticReporter = (level: 'warn' | 'error', tag: string, args: unknown[]) => void
+let diagnosticReporter: DiagnosticReporter | undefined
+export function setDiagnosticReporter(reporter: DiagnosticReporter): void { diagnosticReporter = reporter }
+function report(level: 'warn' | 'error', tag: string, args: unknown[]): void {
+  try { diagnosticReporter?.(level, tag, args) } catch { /* Best effort. */ }
+}
+
 // Stub for `@inspector/logger`. The chat-core package imports
 // `createLogger` to instrument streaming session events. In browser-shell
 // we route to plain console with a tag prefix; this avoids pulling in
@@ -18,8 +25,8 @@ function makeLogger(tag: string): LoggerLike {
   return {
     debug: (...args: unknown[]) => console.debug(prefix, ...args),
     info: (...args: unknown[]) => console.info(prefix, ...args),
-    warn: (...args: unknown[]) => console.warn(prefix, ...args),
-    error: (...args: unknown[]) => console.error(prefix, ...args),
+    warn: (...args: unknown[]) => { console.warn(prefix, ...args); report('warn', tag, args) },
+    error: (...args: unknown[]) => { console.error(prefix, ...args); report('error', tag, args) },
     log: (...args: unknown[]) => console.log(prefix, ...args),
     decorative: (message: string) => console.log(prefix, message),
     withTag: (childTag: string) => makeLogger(`${tag}:${childTag}`),

@@ -19,6 +19,7 @@ import { FakeSdkClient } from './fake-sdk-client.ts'
 import { ClaudeCodeSessionStore } from '../../src/main/lib/claude-code/session-map.ts'
 import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
 import { SubagentStore } from '../../src/main/lib/chat/subagent-store.ts'
+import type { TurnRuntimeDiagnostic } from '../../src/main/lib/observability/agent-turn-diagnostics'
 
 interface SinkRecorder {
   sink: RuntimeAgentTurnSink
@@ -124,6 +125,46 @@ function turnOpts(request: BrowserShellChatStartRequest, sink: RuntimeAgentTurnS
     sink,
   }
 }
+
+test('runtime diagnostics distinguish received, normalized and delivered frames, including suppressed notices', async (t) => {
+  const { manager, clients, clientOptions } = managerWithFakes()
+  t.after(() => manager.closeAll())
+  const recorder = recordingSink()
+  const signals: TurnRuntimeDiagnostic[] = []
+  recorder.sink.reportDiagnostic = (signal) => { signals.push(signal) }
+  const done = manager.startTurn(turnOpts(startRequest({ conversationId: 'diagnostic-boundaries' }), recorder.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  const callback = clientOptions[0].reportDiagnostic as (signal: TurnRuntimeDiagnostic) => void
+  callback({ kind: 'tool.pre-execution', toolId: 'call', toolName: 'Bash' })
+  clients[0].push({ type: 'system', subtype: 'init', claude_code_version: '2.1.286' })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: 'done', num_turns: 1 })
+  await done
+  assert.deepEqual(signals.slice(0, 4).map((signal) => signal.kind), ['tool.pre-execution', 'sdk.received', 'sdk.normalized', 'sdk.delivered'])
+  assert.equal(signals[1].runtimeVersion, '2.1.286')
+  assert.equal(signals[2].canonicalCount, 0)
+  assert.equal(signals[3].canonicalCount, 0)
+  const count = signals.length
+  callback({ kind: 'sdk.stderr', byteCount: 12 })
+  assert.equal(signals.length, count, 'late callbacks cannot attach to the ended turn')
+  const second = manager.startTurn(turnOpts(startRequest({ conversationId: 'diagnostic-boundaries' }), recorder.sink))
+  await waitUntil(() => clients[0].sent.length === 2)
+  assert.equal(signals[count].kind, 'sdk.metadata')
+  assert.equal(signals[count].runtimeVersion, '2.1.286', 'reused sessions retain the observed runtime version')
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: 'done', num_turns: 1 })
+  await second
+})
+
+test('diagnostic failures cannot turn successful provider results into failed turns', async (t) => {
+  const { manager, clients } = managerWithFakes()
+  t.after(() => manager.closeAll())
+  const recorder = recordingSink()
+  recorder.sink.reportDiagnostic = () => { throw new Error('diagnostics unavailable') }
+  const done = manager.startTurn(turnOpts(startRequest({ conversationId: 'diagnostic-errors' }), recorder.sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: 'done', num_turns: 1 })
+  await done
+  assert.deepEqual(recorder.ends, [{ ok: true, reason: undefined }])
+})
 
 for (const snapshotFirst of [false, true]) {
   test(`new agent holds its turn across task/snapshot ordering (snapshotFirst=${snapshotFirst})`, async (t) => {

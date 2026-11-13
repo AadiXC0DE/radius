@@ -11,6 +11,8 @@ import {
 
 import { resolveBundledClaudeCodePath } from './binary.ts'
 import { redactHarnessLogText } from '@main/lib/agent-runtime/harness-debug-log.ts'
+import type { TurnRuntimeDiagnostic } from '../observability/agent-turn-diagnostics'
+import { withClaudeTurnDiagnostics } from './turn-diagnostics'
 
 export interface ClaudeCodeUserInputImage {
   mimeType: string
@@ -104,6 +106,7 @@ export interface ClaudeCodeSdkClientOptions {
   executablePath?: string
   /** Options mapped from Radius runtime state (model, permissionMode, mcpServers, canUseTool, ...). */
   sdkOptions: Options
+  reportDiagnostic?: (signal: TurnRuntimeDiagnostic) => void
 }
 
 /**
@@ -139,7 +142,9 @@ export class ClaudeCodeSdkClient {
           }
         : {}),
     }
-    this.query = query({ prompt: this.input, options: sdkOptions })
+    this.query = query({ prompt: this.input, options: this.options.reportDiagnostic
+      ? withClaudeTurnDiagnostics(sdkOptions, this.options.reportDiagnostic)
+      : sdkOptions })
     return this.query
   }
 

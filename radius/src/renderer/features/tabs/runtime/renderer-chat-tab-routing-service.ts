@@ -40,7 +40,9 @@ import {
 } from '@renderer/features/tabs/internal-pages/newtab-events'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { SplitDirection } from '@renderer/features/tabs/lib/tab-slots'
-import type { ActiveConversationIdentity } from '@renderer/features/chat/context/chat-conversations-state'
+import type { ActiveConversationIdentity, ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
+import { rendererChatHostStore } from '@renderer/features/chat/host/renderer-chat-host-store'
+import { resolveNewChatWorkspace, assertNewChatWorkspace } from '@renderer/features/chat/lib/chat-workspace-inheritance'
 import type {
   BrowserShellChatMode,
   BrowserShellPermissionMode,
@@ -255,6 +257,8 @@ export class RendererChatTabRoutingService {
       generateTitle: maybeGenerateConversationTitle,
       publishContext: setBrowserShellChatContext,
     },
+    private readonly readProject: (id: string) => ProjectRecord | undefined =
+      id => rendererChatHostStore.getSnapshot().projectsById[id],
   ) {}
 
   bind(owner: object, source: ChatTabRoutingSource): void {
@@ -388,13 +392,21 @@ export class RendererChatTabRoutingService {
 
     const normalizedSeed = options.seedPrompt?.trim() || null
     const extras = this.conversations.getBrowserTabExtras(browserTabId)
+    const inheritsWorkspace = !transaction?.identity && !options.chatId &&
+      (options.forceNewConversation || !extras?.activeConversationId)
+    const scope = inheritsWorkspace ? resolveNewChatWorkspace({
+      browserTabId, tabGroups: snapshot.tabGroups, extras, readProject: this.readProject, entryPoint: 'chat-current',
+    }) : extras
     const request = {
       browserTabId,
       profileId: this.profiles.getSnapshot().currentProfile?.id ?? null,
-      projectPath: extras?.projectPath,
-      projectLabel: extras?.projectLabel,
+      projectPath: scope?.projectPath,
+      projectLabel: scope?.projectLabel,
       browsingSessionId: extras?.browsingSessionId,
-      persistenceRootPath: extras?.persistenceRootPath,
+      persistenceRootPath: scope?.persistenceRootPath,
+      workspaceKind: scope?.workspaceKind,
+      workspaceId: scope?.workspaceId,
+      sourceProjectPath: scope?.sourceProjectPath,
       label: DEFAULT_CHAT_CHROME_TITLE,
     }
     const identity = transaction?.identity ?? (options.forceNewConversation && !options.chatId
@@ -403,6 +415,9 @@ export class RendererChatTabRoutingService {
           ...request,
           conversationId: options.chatId,
         }))
+    if (inheritsWorkspace && options.forceNewConversation) {
+      assertNewChatWorkspace(scope ?? {}, identity, this.conversations.getBrowserTabExtras(browserTabId), 'chat-current')
+    }
     if (transaction) transaction.identity = identity
 
     const runtimeSelection = normalizeChatTabRuntime(options.runtime)
@@ -564,13 +579,20 @@ export class RendererChatTabRoutingService {
 
     const normalizedSeed = options.seedPrompt?.trim() || null
     const extras = this.conversations.getBrowserTabExtras(sourceTabId)
+    const scope = !options.chatId && !extras?.activeConversationId ? resolveNewChatWorkspace({
+      browserTabId: sourceTabId, tabGroups: snapshot.tabGroups, extras,
+      readProject: this.readProject, entryPoint: 'chat-new-tab',
+    }) : extras
     const request = {
       browserTabId: sourceTabId,
       profileId: this.profiles.getSnapshot().currentProfile?.id ?? null,
-      projectPath: extras?.projectPath,
-      projectLabel: extras?.projectLabel,
+      projectPath: scope?.projectPath,
+      projectLabel: scope?.projectLabel,
       browsingSessionId: extras?.browsingSessionId,
-      persistenceRootPath: extras?.persistenceRootPath,
+      persistenceRootPath: scope?.persistenceRootPath,
+      workspaceKind: scope?.workspaceKind,
+      workspaceId: scope?.workspaceId,
+      sourceProjectPath: scope?.sourceProjectPath,
       label: DEFAULT_CHAT_CHROME_TITLE,
     }
     const identity = this.conversations.openConversationForSurface({
@@ -609,13 +631,20 @@ export class RendererChatTabRoutingService {
     const direction = options.direction ?? 'right'
     const normalizedSeed = options.seedPrompt?.trim() || null
     const extras = this.conversations.getBrowserTabExtras(sourceBrowserTabId)
+    const scope = !options.chatId && !extras?.activeConversationId ? resolveNewChatWorkspace({
+      browserTabId: sourceBrowserTabId, tabGroups: snapshot.tabGroups, extras,
+      readProject: this.readProject, entryPoint: 'chat-split',
+    }) : extras
     const request = {
       browserTabId: sourceBrowserTabId,
       profileId: this.profiles.getSnapshot().currentProfile?.id ?? null,
-      projectPath: extras?.projectPath,
-      projectLabel: extras?.projectLabel,
+      projectPath: scope?.projectPath,
+      projectLabel: scope?.projectLabel,
       browsingSessionId: extras?.browsingSessionId,
-      persistenceRootPath: extras?.persistenceRootPath,
+      persistenceRootPath: scope?.persistenceRootPath,
+      workspaceKind: scope?.workspaceKind,
+      workspaceId: scope?.workspaceId,
+      sourceProjectPath: scope?.sourceProjectPath,
       label: DEFAULT_CHAT_CHROME_TITLE,
     }
     const identity = this.conversations.openConversationForSurface({

@@ -447,6 +447,11 @@ export class ExternalAgentHarnessProcessManager {
       void import('@main/lib/observability/sentry-runtime')
         .then(({ withSentryMain }) => {
           withSentryMain((Sentry) => {
+            if (diagnostic.level === 'warning' || diagnostic.level === 'error') {
+              Sentry.logger[diagnostic.level === 'warning' ? 'warn' : 'error']('agent.operational_warning', {
+                component: diagnostic.source, stage: diagnostic.category, requestId: diagnostic.requestId, extensionId: this.descriptor.manifest.id,
+              })
+            }
             Sentry.addBreadcrumb(buildHarnessDiagnosticBreadcrumb(diagnostic, this.descriptor.manifest.id))
           })
         })

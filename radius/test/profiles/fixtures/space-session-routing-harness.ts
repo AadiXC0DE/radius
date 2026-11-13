@@ -18,5 +18,6 @@ export function loadSpaceSessionRouting(context: Record<string, unknown>, source
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText
   context.spaceForInitialBrowserWindow ??= spaceForInitialBrowserWindow
+  context.beginSpaceOperation ??= () => ({ finish() {} })
   return vm.runInContext(`${code}\n({${[...names].join(',')}})`, vm.createContext(context))
 }

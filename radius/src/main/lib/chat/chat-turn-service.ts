@@ -1,3 +1,4 @@
+import { chatTurnSentryRecorder } from '@main/lib/observability/chat-turn-sentry'
 import { app, BrowserWindow, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -77,6 +78,7 @@ import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-
 import {
   BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS,
   createBrowserHarnessControlLease,
+  isBrowserHarnessControlLeaseActive,
   deactivateBrowserHarnessControlLease,
   reactivateBrowserHarnessControlLease,
   refreshBrowserHarnessControlLease,
@@ -127,7 +129,9 @@ import { chatSteerFileAttachments } from '@shared/chat/steer-attachments'
 import {
   checkTurnStall,
   createTurnStallState,
+  endTurnStall,
   noteTurnActivity,
+  noteTurnDiagnostic,
   type TurnStallContext,
   type TurnStallState,
 } from '@main/lib/observability/agent-turn-stall-monitor'
@@ -142,6 +146,7 @@ import {
 } from './chat-turn-index-assignment.ts'
 import { reportHarnessFailureToSentry } from '@main/lib/observability/agent-harness-failure-sentry'
 import { selectHarnessFailureDetails } from '@shared/chat/harness-failure'
+import { initializeTurnStallHostHealth } from '@main/lib/observability/agent-turn-stall-host-health'
 import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
 import type {
   RadiusAgentHostBrowserHarnessContext,
@@ -431,6 +436,11 @@ function turnStallContext(active: ActiveTurn): TurnStallContext {
     conversationId: active.conversationId,
     provider: active.source,
     model: active.modelId,
+    runtimePhase: active.phase,
+    pendingPermissionCount: active.pendingPermissions.size,
+    subscriberCount: [...active.subscribers.keys()].filter(contents => !contents.isDestroyed()).length,
+    hostDestroyed: active.webContents?.isDestroyed(),
+    browserControlActive: isBrowserHarnessControlLeaseActive(active.controlLease),
   }
 }
 
@@ -600,6 +610,7 @@ export class ChatTurnService {
 
   constructor(journal: ChatTurnJournal = openChatTurnJournal()) {
     this.journal = journal
+    initializeTurnStallHostHealth()
   }
 
   async startTurn(
@@ -2073,6 +2084,9 @@ export class ChatTurnService {
   /** The sink a runtime-extension harness drives for one turn's lifetime. */
   private buildRuntimeExtensionSink(active: ActiveTurn, extensionId: string): RuntimeAgentTurnSink {
     return {
+      reportDiagnostic: (signal) => {
+        if (this.activeByTurnId.get(active.turnId) === active) noteTurnDiagnostic(active.stall, signal)
+      },
       emitEvent: (event, eventModelId) => {
         logChatSendDebug('chat-turn-service:run-runtime-extension-event', {
           requestId: active.requestId,
@@ -2835,6 +2849,7 @@ export class ChatTurnService {
    * instrumentation inside the agent host (see chat-turn-recorder.ts).
    */
   private beginTurnTccTelemetry(active: ActiveTurn, origin: 'user' | 'agent'): void {
+    chatTurnSentryRecorder.start({ turnId: active.turnId, conversationId: active.conversationId, requestId: active.requestId, provider: active.source, model: active.modelId, startedAt: active.startedAt, trace: active.request.trace })
     if (active.source === PI_RUNTIME_PROVIDER_ID) return
     chatTurnTccTelemetryRecorder.beginTurn({
       turnId: active.turnId,
@@ -2857,6 +2872,7 @@ export class ChatTurnService {
     message: string | undefined,
     completedAt: number,
   ): void {
+    chatTurnSentryRecorder.finish(active.turnId, status, completedAt)
     void chatTurnTccTelemetryRecorder.finishTurn(active.turnId, {
       status,
       message,
@@ -2871,7 +2887,7 @@ export class ChatTurnService {
     if (events.length === 0) return
     updateBrowserHarnessCursorEvents(active.controlLease, events)
     for (const event of events) {
-      noteTurnActivity(active.stall, event as { kind: string; seq?: number; payload?: Record<string, unknown> }, turnStallContext(active), reportTurnStallToSentry)
+      noteTurnActivity(active.stall, event as { kind: string; seq?: number; status?: string; payload?: Record<string, unknown> }, turnStallContext(active), reportTurnStallToSentry)
     }
     // File-back large inline image bytes ONCE here, at the single fan-out point,
     // so BOTH the journal and the live renderer stream carry small refs instead
@@ -2883,6 +2899,7 @@ export class ChatTurnService {
     const refEvents = events.map((event) => this.journal.fileBackEventImages(event))
     this.journal.appendEvents(refEvents)
     chatTurnTccTelemetryRecorder.recordEvents(active.turnId, refEvents)
+    chatTurnSentryRecorder.record(active.turnId, refEvents)
     const payload: BrowserShellChatTurnEventsPayload = {
       turnId: active.turnId,
       events: refEvents,
@@ -3035,6 +3052,7 @@ export class ChatTurnService {
   }
 
   private disposeActiveTurn(active: ActiveTurn): void {
+    endTurnStall(active.stall, turnStallContext(active), reportTurnStallToSentry, 'disposed')
     logChatSendDebug('chat-turn-service:dispose-active-turn', {
       requestId: active.requestId,
       turnId: active.turnId,
@@ -3072,6 +3090,7 @@ export class ChatTurnService {
     // paths; this only drops a leftover record if a turn is disposed without
     // ever reaching an end payload.
     chatTurnTccTelemetryRecorder.abandonTurn(active.turnId)
+    chatTurnSentryRecorder.finish(active.turnId, 'cancelled')
   }
 }
 

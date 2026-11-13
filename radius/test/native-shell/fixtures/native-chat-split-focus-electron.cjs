@@ -42,15 +42,15 @@ app.whenReady().then(async () => {
         const {focusTerminalContentView,focusNativeContentView,activeGuestFocusCellId,findSlotContainingCell,findLeaf,
           requestBrowserFocus,getBrowserFocusIntent,isCurrentBrowserFocusIntent,resolveActiveGuestFocusMode,
           shouldFocusActiveGuest,splitInputFocusRequest,subscribeBrowserFocusIntent,publishBrowserFocusIntent,
-          fanOutInternalPageMessage,RendererTabSplitService,TabWorkspaceModel,performOmnibarDefaultAction,
-          openPageChatSplit,RendererChatConversationService,createInitialBrowserShellChatHostState,buildNewtabTabSnapshot}=focusHelpers;
+          fanOutInternalPageMessage,RendererTabSplitService,RendererTabMetadataSyncService,TabWorkspaceModel,performOmnibarDefaultAction,
+          openPageChatSplit,buildTabGroupsFromNativeSnapshots,nativeMetadataForGroup,browserShellTabExtrasFromMetadata,RendererChatConversationService,createInitialBrowserShellChatHostState,buildNewtabTabSnapshot}=focusHelpers;
         const React={useCallback:fn=>fn},ns=window.webContents;
         const manager={list:()=>ns.getAll({adopt:true})},managerRef={current:manager};
         const initial=ns.getCurrentWindowSnapshot(),workspaceModel=new TabWorkspaceModel();
         workspaceModel.bindNativeCapabilities({readNativeSnapshot:()=>ns.getCurrentWindowSnapshot(),
           applyTransaction:transaction=>ns.applyTabTransaction(transaction),
           splitWithNewTab:(anchor,url,options)=>{const result=ns.applyTabTransaction({expectedRevision:options.expectedRevision,
-            operations:[{type:'createTab',ref:'tab',options:{url,active:true,placement:{after:anchor}}},
+            operations:[{type:'createTab',ref:'tab',options:{url,active:true,placement:{after:anchor},metadata:options.metadata}},
               {type:'splitTabs',anchorTab:anchor,targetTab:{ref:'tab'},options:{direction:options.direction}}]});
             return {tabId:result.createdTabs.tab.id,snapshot:result.snapshot,acceptedRevision:result.acceptedRevision,acceptedLayoutRevision:result.acceptedLayoutRevision}}});
         workspaceModel.restoreCommittedSnapshot(initial,{groups:[],splits:initial.layout});
@@ -71,33 +71,50 @@ app.whenReady().then(async () => {
         ${runtime}
         const split=new RendererTabSplitService();split.bind({}, {workspaceModel,tabManager:manager,
           resolveBlankTabUrl:()=> 'radius://chat/',onCommitted,readNativeSnapshot:()=>ns.getCurrentWindowSnapshot()});
-        let chatState=createInitialBrowserShellChatHostState();const extrasById={};
+        let chatState=createInitialBrowserShellChatHostState();const extrasById={},extrasListeners=new Set();
         const extras={getSnapshot:()=>extrasById,getExtras:id=>extrasById[id],
-          updateExtras:(id,patch)=>(extrasById[id]={...extrasById[id],...patch}),removeExtras:id=>delete extrasById[id]};
+          updateExtras:(id,patch)=>{extrasById[id]={...extrasById[id],...patch};for(const listener of extrasListeners)listener();return extrasById[id]},
+          replacePersistedExtras:(id,value)=>{extrasById[id]=value;for(const listener of extrasListeners)listener();return value},
+          subscribe:listener=>{extrasListeners.add(listener);return()=>extrasListeners.delete(listener)},
+          removeExtras:id=>delete extrasById[id]};
+        const metadataSync=new RendererTabMetadataSyncService({extras}),metadataOwner={};
         const conversations=new RendererChatConversationService({getSnapshot:()=>chatState,
           setState:update=>{chatState=typeof update==='function'?update(chatState):update;return true}},extras);
         let pageChatId=null;
         requestBrowserFocus(initial.activeTabId,'address-bar');
         window.chatSplitProbe={async create(entry,direction){
-          if(entry==='page-context-group')ns.groupTabs([initial.activeTabId],{title:'Context group',color:'blue'});
+          if(entry!=='page-context')ns.groupTabs([initial.activeTabId],{title:'Context group',color:'blue',
+            metadata:nativeMetadataForGroup({id:'worktree',name:'Worktree',kind:'project-chat',
+              projectId:'project:%2Frepo%2Fworktree',workspaceKind:'worktree',tabIds:[initial.activeTabId],createdAt:1,collapsed:false})});
           const current=ns.getCurrentWindowSnapshot();
           workspaceModel.restoreCommittedSnapshot(current,{groups:[],splits:current.layout});
           if(entry.startsWith('page-context')){
             pageChatId='page-context-'+crypto.randomUUID();
             return openPageChatSplit({activeTabId:current.activeTabId,
               tabs:manager.list().map(h=>({tabId:h.id,url:h.url,title:'Source page'})),
+              tabGroups:buildTabGroupsFromNativeSnapshots(current.states.map(t=>({tabId:t.id,groupId:t.groupId})),current.groups),
               splitTabWithUrl:split.splitTabWithUrl},extras,()=>pageChatId,conversations);
           }
           const id=await(entry==='new-tab'?split.splitTabWithNewTab(direction):split.splitTabWithUrl(entry==='blank-picker'?'about:blank':'radius://chat/',direction));
+          // The real chat host bootstraps profile-only extras before the first
+          // metadata reconciliation. Exercise that writer, not just creation.
+          extras.updateExtras(id,{profileId:'profile'});
+          metadataSync.bind(metadataOwner,{
+            getSnapshot:()=>({tabs:ns.getCurrentWindowSnapshot().states.map(s=>({tabId:s.id,pinned:false,metadata:s.metadata})),
+              tabGroups:[],getWebContentsById:id=>manager.list().find(h=>h.id===id)}),subscribe:()=>()=>{}
+          },{updateObservedState:()=>{}});
           if(entry==='blank-picker'){
             requestBrowserFocus(id,'address-bar');
             await performOmnibarDefaultAction('new-chat',{anchorTabId:id,groupId:null,replaceBlankTab:true},false,
-              {tabs:manager.list().map(h=>({tabId:h.id,url:h.url})),tabGroups:[]},undefined,(tabId,url)=>loadAddress(url,{tabId}));
+              {tabs:manager.list().map(h=>({tabId:h.id,url:h.url,metadata:ns.getCurrentWindowSnapshot().states.find(s=>s.id===h.id)?.metadata})),tabGroups:[]},undefined,(tabId,url)=>loadAddress(url,{tabId}));
           }
           return id;
         },release(){blocked=false;const r=pendingActiveGuestFocusRequestRef.current;if(r)tryFocusActiveContentView(r);return getBrowserFocusIntent()},
         read:()=>({intent:getBrowserFocusIntent(),pending:pendingActiveGuestFocusRequestRef.current!==null}),
         pageSnapshot:tabId=>buildNewtabTabSnapshot(tabId,extrasById[tabId]??null,null,x=>x),
+        workspace:tabId=>({native:browserShellTabExtrasFromMetadata(ns.getCurrentWindowSnapshot().states.find(t=>t.id===tabId)?.metadata),
+          conversation:Object.values(chatState.conversationsByScopeId).flat().find(c=>c.id===pageChatId)?.workspace,
+          extras:extrasById[tabId]}),
         chatIdentity:tabId=>({sourceConversation:chatState.activeConversationIdByBrowserTabId[initial.activeTabId]??null,
           newConversation:chatState.activeConversationIdByBrowserTabId[tabId],expected:pageChatId})};
         return true;
@@ -153,6 +170,23 @@ app.whenReady().then(async () => {
             placement.tabs.find(tab => tab.id !== tabId).groupId)
         }
       }
+      if (entry !== 'page-context') {
+        const presentation = await chat.webContents.executeJavaScript('({attached:new URL(location.href).searchParams.get("projectAttached"),label:new URL(location.href).searchParams.get("projectLabel")})')
+        assert.equal(presentation.attached, '1', 'workspace must be seeded before any page snapshot')
+        assert.equal(presentation.label, 'Worktree')
+        const workspace = await window.webContents.executeJavaScript(`chatSplitProbe.workspace(${tabId})`)
+        assert.equal(workspace.native.projectPath, '/repo/worktree')
+        assert.equal(workspace.native.workspaceKind, 'worktree')
+        assert.equal(workspace.native.persistenceRootPath, '/repo/worktree')
+        assert.equal(workspace.extras.projectPath, '/repo/worktree')
+        const pageSnapshot = await window.webContents.executeJavaScript(`chatSplitProbe.pageSnapshot(${tabId})`)
+        assert.equal(pageSnapshot.projectAttachment.projectPath, '/repo/worktree')
+        if (entry === 'page-context-group') {
+          assert.equal(workspace.conversation.kind, 'project')
+          assert.equal(workspace.conversation.cwdPath, '/repo/worktree')
+          assert.equal(workspace.extras.workspaceKind, 'worktree')
+        }
+      }
       if (!lateEditor) await chat.webContents.executeJavaScript('chatProbe.mount();true')
       window.setBrowserTabViewports(tabs.map((tab, index) => ({ webContentsHandleId: tab.webContentsHandleId, visible: true,
         bounds: { x: direction === 'right' ? index * 450 : 0, y: direction === 'down' ? index * 350 : 0,
@@ -171,7 +205,7 @@ app.whenReady().then(async () => {
         assert.deepEqual(removed.mentions, [])
         assert.deepEqual(removed.attachments, [])
       }
-      report.cases.push({ direction, entry, lateEditor, text: 'k', focusOwner: intent.target, pageContextVerified: pageContextCase })
+      report.cases.push({ direction, entry, lateEditor, text: 'k', focusOwner: intent.target, pageContextVerified: pageContextCase, workspaceVerified: entry !== 'page-context' })
     } finally { window.destroy() }
   }
   report.passed = true

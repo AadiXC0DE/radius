@@ -2124,6 +2124,10 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var viewportPresentationEnabled = false
   private var viewportPresentation = RadiusNativeViewportPresentationGate()
   private var viewportLoadingViews: [Int: RadiusNativeViewportLoadingView] = [:]
+  private var hasPresentedBrowserCardChrome = false
+  private var presentedBrowserCardChromePlan: RadiusNativeBrowserCardChromePlan?
+  private var presentedWindowBackdropPath: CGPath?
+  private var chromeDeferredForPresentation = false
   private var browserCardChromePlan: RadiusNativeBrowserCardChromePlan?
   private var browserCardPresentationGate = RadiusNativeBrowserCardPresentationGate()
   private let navigationControlsView = RadiusNativeNavigationControlsView(frame: .zero)
@@ -2153,6 +2157,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var groupBackgroundExits: [String: UUID] = [:]
   private var splitPaneNavigationViews: [String: RadiusNativeNavigationControlsView] = [:]
   private var splitTitleHeaders: [String: RadiusNativeSplitTitleHeader] = [:]
+  private var pendingSplitTitleHeaders: [RadiusNativeFocusedSplitPaneToolbarContext] = []
+  private var pendingSplitDividers: [RadiusNativeSplitDividerGeometry] = []
+  private var pendingSplitChromeHidden = false
   private var splitPaneOmniboxActivationViews: [String: RadiusNativeOmniboxActivationView] = [:]
   private var splitPaneSplitControlViews: [String: RadiusNativeSplitControlView] = [:]
   private var splitPanePwaInstallControlViews: [String: RadiusNativePwaInstallControlView] = [:]
@@ -4580,6 +4587,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     omniboxEditorView.dismissActiveSession()
     urlBarSurfaces.removeAll()
     browserCardChromePlan = nil
+    resetChromePresentationDeferral()
     browserCardPresentationGate.clear()
     browserCardChromeView.update(nil)
     paneBackingView.update(nil, terminalFrames: [], dark: state.dark)
@@ -4838,11 +4846,8 @@ final class RadiusNativeBrowserShellController: NSObject {
       sizeOverrides: splitResizeSizeOverrides
     )
     let splitPaneGeometry = splitGeometry.panes
-    updateSplitResizeHandles(
-      splitGeometry.dividers,
-      dark: state.dark,
-      hidden: pageChromeHidden
-    )
+    pendingSplitDividers = splitGeometry.dividers
+    pendingSplitChromeHidden = pageChromeHidden
     windowBackdropView.frame = rootView.bounds
     pendingWindowBackdropPath = RadiusNativeWindowBackdropGeometry.path(
       bounds: rootView.bounds, card: browserGeometry.browserCardFrame,
@@ -4980,7 +4985,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         appearance: state.dark ? "dark" : "light"
       )
     }
-    updateSplitTitleHeaders(splitPaneToolbarContexts, hidden: pageChromeHidden)
+    pendingSplitTitleHeaders = splitPaneToolbarContexts
     // Sidebar-first panes have title headers, never duplicate address/navigation
     // controls. Keep legacy geometry support isolated from the active UI.
     let legacyPaneToolbarContexts = splitPaneToolbarContexts.filter { !$0.sidebarNavigation }
@@ -7551,7 +7556,8 @@ final class RadiusNativeBrowserShellController: NSObject {
         panes: panes.filter { visible.contains($0.tabID) && !terminals.contains($0.tabID) })
       updateViewportLoadingViews()
     }
-    if case .native = intentDelivery, !RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state) {
+    updateChromePresentationDeferral()
+    if case .native = intentDelivery, !chromeDeferredForPresentation, !RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state) {
       browserCardChromeView.isHidden = true
       for view in blankPageViews.values { view.isHidden = true }
     }
@@ -7568,6 +7574,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard viewportPresentationEnabled != enabled else { return true }
     viewportPresentationEnabled = enabled
     viewportPresentation = RadiusNativeViewportPresentationGate()
+    resetChromePresentationDeferral()
     updateViewportLoadingViews()
     lastGeometryLayout = nil
     layoutChrome(animated: false)
@@ -7578,7 +7585,29 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard viewportPresentationEnabled,
       viewportPresentation.acknowledge(sequence: sequence, tabID: tabID) else { return false }
     updateViewportLoadingViews()
+    updateChromePresentationDeferral()
+    presentBrowserCardChrome()
     return true
+  }
+
+  private func resetChromePresentationDeferral() {
+    chromeDeferredForPresentation = false
+    hasPresentedBrowserCardChrome = false
+    presentedBrowserCardChromePlan = nil
+    presentedWindowBackdropPath = nil
+  }
+
+  private func updateChromePresentationDeferral() {
+    // Geometry acceptance is not a presentation receipt. Both adapters keep
+    // the outgoing chrome (including a valid absence of chrome) until every
+    // destination pane presents. The fork continues to own pixel coverage.
+    chromeDeferredForPresentation = viewportPresentationEnabled
+      && browserCardChromePlan != nil && hasPresentedBrowserCardChrome
+      && !spaceCreationActive && !state.browserContentHidden
+      && !viewportPresentation.pending.isEmpty
+    if ProcessInfo.processInfo.environment["RADIUS_NATIVE_SHELL_TRACE"] == "1" {
+      print("[native-shell-trace] chrome defer=\(chromeDeferredForPresentation) enabled=\(viewportPresentationEnabled) hasPresented=\(hasPresentedBrowserCardChrome) plan=\(browserCardChromePlan != nil) pending=\(viewportPresentation.pending.map(\.tabID))")
+    }
   }
 
   private func updateViewportLoadingViews() {
@@ -7607,20 +7636,36 @@ final class RadiusNativeBrowserShellController: NSObject {
     // The committed empty state has no guest or layout target left to protect.
     // Paint its opaque replacement in this transaction; waiting for a round
     // trip exposes the terminal/main-renderer background after the last close.
-    if awaitingNativeGeometry && !RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state) {
+    if awaitingNativeGeometry && !chromeDeferredForPresentation && !RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state) {
       browserCardChromeView.isHidden = true
       for view in blankPageViews.values { view.isHidden = true }
     } else {
       // The legacy JSON adapter retains its existing geometry route during
       // migration. The native consumer never treats an emitted pose as accepted.
-      browserCardChromeView.update(browserCardChromePlan)
-      browserCardChromeView.isHidden = browserCardChromePlan == nil
+      let deferred = chromeDeferredForPresentation
+      let plan = deferred ? presentedBrowserCardChromePlan : browserCardChromePlan
+      let backdrop = deferred ? (presentedWindowBackdropPath ?? pendingWindowBackdropPath)
+        : (emptyCanvasBackdropPath ?? windowBackdropPath)
+      if !deferred {
+        hasPresentedBrowserCardChrome = true
+        presentedBrowserCardChromePlan = plan
+        presentedWindowBackdropPath = backdrop
+        // Headers and divider hit regions are separate root views, not part
+        // of the card layer. Commit them with the same presented geometry;
+        // otherwise rapid splits paint new headers over retained old pixels.
+        updateSplitTitleHeaders(pendingSplitTitleHeaders, hidden: pendingSplitChromeHidden)
+        updateSplitResizeHandles(pendingSplitDividers, dark: state.dark, hidden: pendingSplitChromeHidden)
+      }
+      browserCardChromeView.update(plan)
+      browserCardChromeView.isHidden = plan == nil
       for view in blankPageViews.values { view.isHidden = spaceCreationActive }
+
     }
     // Glass coverage still waits for the exact guest-removal/clip receipt.
     // The opaque empty card above it already covers the vacated content area.
-    windowBackdropView.update(path: awaitingNativeGeometry
-      ? pendingWindowBackdropPath : emptyCanvasBackdropPath ?? windowBackdropPath)
+    windowBackdropView.update(path: chromeDeferredForPresentation
+      ? (presentedWindowBackdropPath ?? pendingWindowBackdropPath) : awaitingNativeGeometry
+        ? pendingWindowBackdropPath : (emptyCanvasBackdropPath ?? windowBackdropPath))
   }
 
   func focusAgentControls(tabID: Int) -> Bool {

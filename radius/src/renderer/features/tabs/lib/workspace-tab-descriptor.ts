@@ -1,7 +1,8 @@
 import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import { normalizeProjectRootPath } from '@renderer/features/chat/lib/chat-project-domain'
-import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
+import { isChatPageUrl } from '@shared/chat/chat-url'
 import type { BrowserShellRecentWorkspaceRecord } from '@shared/workspaces/recent-workspaces'
 import type {
   BrowserShellWorkspaceRecord,
@@ -76,11 +77,20 @@ export function workspaceGroupLabelForStatus(
 }
 
 export function buildAttachedWorkspaceNewtabUrl(workspace: WorkspaceTabDescriptor): string {
-  const url = new URL(NEWTAB_URL)
+  return withWorkspaceTabPresentation(NEWTAB_URL, workspaceTabExtras(workspace))
+}
+
+/** Seed only first-paint presentation, never filesystem authority. Keep the
+ * conversation/page-context route intact and leave external newtab overrides alone. */
+export function withWorkspaceTabPresentation(rawUrl: string, extras?: BrowserShellTabExtras | null): string {
+  if (!extras?.projectPath || (!isNewtabUrl(rawUrl) && !isChatPageUrl(rawUrl))) return rawUrl
+  const url = new URL(rawUrl)
   url.searchParams.set('projectAttached', '1')
-  url.searchParams.set('projectLabel', workspaceLabelForTabDescriptor(workspace))
-  const worktreeStatus = worktreeStatusForTabDescriptor(workspace)
-  if (worktreeStatus) url.searchParams.set('worktreeStatus', worktreeStatus)
+  url.searchParams.set('projectLabel', workspaceLabelForTabDescriptor({
+    rootPath: extras.projectPath, label: extras.projectLabel ?? '',
+  }))
+  if (extras.worktreeStatus) url.searchParams.set('worktreeStatus', extras.worktreeStatus)
+  else url.searchParams.delete('worktreeStatus')
   return url.toString()
 }
 

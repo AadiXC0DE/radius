@@ -5,7 +5,8 @@
   "main": "./src/index.tsx",
   "types": "./src/index.tsx",
   "exports": {
-    ".": "./src/index.tsx"
+    ".": "./src/index.tsx",
+    "./glyphs": "./src/glyphs.ts"
   },
   "peerDependencies": {
     "react": "*"

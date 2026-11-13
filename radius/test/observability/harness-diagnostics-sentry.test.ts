@@ -8,7 +8,7 @@ import {
   parseHarnessDiagnosticLine,
 } from '../../src/main/lib/agent-runtime/harness-diagnostics.ts'
 import { buildHarnessDiagnosticBreadcrumb } from '../../src/main/lib/agent-runtime/harness-diagnostics-sentry.ts'
-import { buildTurnStallData } from '../../src/main/lib/observability/agent-turn-stall-data.ts'
+import { buildTurnStallEvent } from '../../src/main/lib/observability/agent-turn-stall-event.ts'
 import { buildHarnessFailureReport } from '../../src/main/lib/observability/agent-harness-failure-data.ts'
 import { selectHarnessFailureDetails } from '../../src/shared/chat/harness-failure.ts'
 import { CliLoginDiagnostics } from '../../src/main/lib/agent-runtime/cli-login-diagnostics.ts'
@@ -194,9 +194,9 @@ test('usage and timing survive all stall lifecycle payloads without changing can
   assert.deepEqual(passwordFilter({ usedTokens: 30_903 }), { usedTokens: null })
   assert.equal(passwordFilter(JSON.stringify({ usedTokens: 30_903 })), '[Filtered]')
   const state = createTurnStallState(0)
-  const reports: ReturnType<typeof buildTurnStallData>[] = []
+  const reports: ReturnType<typeof buildTurnStallEvent>['extra'][] = []
   let now = 0
-  const report = (event: TurnStallReport) => reports.push(buildTurnStallData(event, now, false))
+  const report = (event: TurnStallReport) => reports.push(buildTurnStallEvent(event).extra)
   noteTurnActivity(state, { kind: 'context.updated', seq: 1, payload: { usedTokens: 30_903 } }, context, report, 1_000)
   now = 100_000
   checkTurnStall(state, context, report, now)
@@ -212,24 +212,24 @@ test('usage and timing survive all stall lifecycle payloads without changing can
     assert.equal('usedTokens' in data, false)
     assert.deepEqual(passwordFilter(data), data)
     assert.equal(passwordFilter(JSON.stringify(data)), JSON.stringify(data))
-    assert.equal(data.requestId, context.requestId)
+    assert.match(data.requestId, /^[a-f0-9]{24}$/, 'correlation remains hashed at the event boundary')
+    assert.equal(data.requestId, reports[0].requestId)
   }
-  assert.equal(reports[0].silentMs, 99_000)
+  assert.equal(reports[0].noProgressMs, 100_000, 'context metadata is not provider progress')
   assert.equal(reports[0].turnAgeMs, 100_000)
-  assert.equal(reports[1].silentMs, 199_000)
+  assert.equal(reports[1].noProgressMs, 200_000)
   assert.equal(state.usedTokens, 30_903)
 })
 
 test('unknown usage remains distinct from zero and a tool started at time zero retains its age', () => {
   const state = createTurnStallState(0)
-  const report: TurnStallReport = { kind: 'stalled', silentMs: 90_000, state, context }
-  assert.equal(buildTurnStallData(report, 90_000, false).contextUsageCount, null)
+  const report: TurnStallReport = { kind: 'stalled', silentMs: 90_000, at: 90_000, state, context }
+  assert.equal(buildTurnStallEvent(report).extra.contextUsageCount, null)
   state.usedTokens = 0
-  state.pendingToolName = 'browser_run'
-  state.pendingToolStartedAt = 0
-  const data = buildTurnStallData(report, 90_000, false)
+  noteTurnActivity(state, { kind: 'tool.started', payload: { toolId: 'tool-1', toolName: 'browser_run' } }, context, () => {}, 0)
+  const data = buildTurnStallEvent(report).extra
   assert.equal(data.contextUsageCount, 0)
-  assert.equal(data.pendingToolMs, 90_000)
+  assert.equal(data.pendingTools[0].ageMs, 90_000)
   assert.equal(data.phase, 'tool')
 })
 

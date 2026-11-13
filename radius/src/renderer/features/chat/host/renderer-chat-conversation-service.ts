@@ -828,19 +828,29 @@ export class RendererChatConversationService {
     const scopeId = getBrowserShellConversationScopeId(request)
     const now = this.now()
     const currentState = this.currentState()
+    const existingExtras = this.tabExtras.getExtras(request.browserTabId)
+      ?? currentState.tabExtrasById[request.browserTabId]
     const rawRequestProject = request.projectPath?.trim()
       ? createProjectRecord(request.projectPath, request.projectLabel, now)
       : null
+    // Only matching extras may supply identity. A moved tab can still carry
+    // the previous workspace's metadata while the new group owns the cwd.
+    const matchingExtras = rawRequestProject && existingExtras?.projectPath &&
+      createProjectRecord(existingExtras.projectPath, null, now).id === rawRequestProject.id
+        ? existingExtras : undefined
     const requestProject = rawRequestProject
       ? createProjectRecord(
           rawRequestProject.rootPath,
           request.projectLabel ?? currentState.projectsById[rawRequestProject.id]?.label,
           now,
           currentState.projectsById[rawRequestProject.id],
+          {
+            kind: request.workspaceKind ?? matchingExtras?.workspaceKind,
+            workspaceId: request.workspaceId ?? matchingExtras?.workspaceId,
+            sourceProjectPath: request.sourceProjectPath ?? matchingExtras?.sourceProjectPath,
+          },
         )
       : null
-    const existingExtras = this.tabExtras.getExtras(request.browserTabId)
-      ?? currentState.tabExtrasById[request.browserTabId]
     const existingConversationForRequest =
       currentState.conversationsByScopeId[scopeId]?.find(
         (candidate) => candidate.id === request.conversationId,
@@ -941,8 +951,14 @@ export class RendererChatConversationService {
         ...overflow,
         ...previousHistory.filter((candidate) => candidate.id !== conversation.id),
       ])
+      const initialRuntime = !existingConversation && !previous.runtimeByConversationId[nextConversation.id]
+        ? existingExtras?.startChatRuntime : undefined
       const nextState = {
         ...previous,
+        ...(initialRuntime ? {
+          runtimeByConversationId: { ...previous.runtimeByConversationId, [nextConversation.id]: initialRuntime },
+          runtimeSelectionRevision: previous.runtimeSelectionRevision + 1,
+        } : {}),
         projectsById,
         conversationsByScopeId: {
           ...previous.conversationsByScopeId,

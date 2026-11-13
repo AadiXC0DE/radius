@@ -1,3 +1,4 @@
+import { observeOperation, ownedServiceTraceHeaders } from '@main/lib/observability/operation'
 import { randomBytes } from 'node:crypto'
 
 import { net } from 'electron'
@@ -426,6 +427,13 @@ async function postAuthJson(
   path: WorkOSAuthEndpoint,
   body: Record<string, unknown>,
 ): Promise<BrowserShellWorkOSAuthBackendResponse> {
+  return observeOperation(`auth.${path}`, () => postAuthJsonImpl(path, body))
+}
+
+async function postAuthJsonImpl(
+  path: WorkOSAuthEndpoint,
+  body: Record<string, unknown>,
+): Promise<BrowserShellWorkOSAuthBackendResponse> {
   const url = authRequestUrl(path)
   const startedAt = Date.now()
   authDebug('backend-request:start', {
@@ -445,7 +453,7 @@ async function postAuthJson(
     // same proxy/DNS/CA config the browser already used.
     response = await net.fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...ownedServiceTraceHeaders(url) },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(AUTH_HTTP_TIMEOUT_MS),
     })
@@ -594,7 +602,11 @@ function shouldRetryProviderAfterAuthenticationMethodMismatch(
   return provider === 'GitHubOAuth' && actualAuthenticationMethod !== 'GitHubOAuth'
 }
 
-export async function handleCallback(code: string, state: string | null): Promise<BrowserShellWorkOSAuthSession> {
+export function handleCallback(code: string, state: string | null): Promise<BrowserShellWorkOSAuthSession> {
+  return observeOperation('auth.callback', () => handleCallbackImpl(code, state))
+}
+
+async function handleCallbackImpl(code: string, state: string | null): Promise<BrowserShellWorkOSAuthSession> {
   const startedAt = Date.now()
   authDebug('callback:start', {
     hasCode: Boolean(code),

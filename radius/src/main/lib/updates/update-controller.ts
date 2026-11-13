@@ -1,3 +1,5 @@
+import { observeOperation } from '@main/lib/observability/operation'
+import { withSentryMain } from '@main/lib/observability/sentry-runtime'
 import { mayInstallAutomatically, AUTOMATIC_UPDATE_IDLE_SECONDS } from '@main/features/settings/general-runtime-policy'
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor } from 'electron'
 import electronUpdater from 'electron-updater'
@@ -121,7 +123,11 @@ let automaticDownloadAttempt: string | null = null
 function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellUpdateState {
   // Observe check transitions directly: a fast check can finish between timer ticks.
   if (next.status === 'checking') automaticDownloadAttempt = null
+  const previousStatus = typeof state === 'undefined' ? undefined : state.status
   state = withRadiusUpdateState(next)
+  if (previousStatus !== state.status) {
+    try { withSentryMain(Sentry => Sentry.logger.info('update.state_changed', { previousStatus, status: state.status, runningVersion: app.getVersion() })) } catch { /* Diagnostics cannot interrupt the updater. */ }
+  }
   if (
     (updateRestartPrepared || disarmUpdateRestartWindowCloseGuard) &&
     shouldDisarmUpdateRestartWindowCloseGuard(state)
@@ -409,7 +415,7 @@ export async function checkForBrowserShellUpdatesManually(options: {
     options,
     state,
   })
-  return toRadiusActionResult(await releaseKitUpdates.checkManually(options))
+  return toRadiusActionResult(await observeOperation('update.check', () => releaseKitUpdates.checkManually(options)))
 }
 
 export async function setBrowserShellUpdateChannel(
@@ -425,9 +431,10 @@ export async function setBrowserShellUpdateChannel(
 }
 
 async function prepareBrowserShellUpdateInstall(targetVersion?: string): Promise<void> {
-  if (!beforeInstallBrowserShellUpdate) return
+  const prepareRestore = beforeInstallBrowserShellUpdate
+  if (!prepareRestore) return
   try {
-    await beforeInstallBrowserShellUpdate(targetVersion)
+    await observeOperation('update.prepare_restore', async () => prepareRestore(targetVersion))
     updateRestartPrepared = true
   } catch (error) {
     cancelPreparedBrowserShellUpdate()
@@ -463,10 +470,10 @@ export async function downloadBrowserShellUpdate(
 ): Promise<BrowserShellUpdateActionResult> {
   const installAfterDownload = options.installAfterDownload !== false
   if (!installAfterDownload) {
-    return toRadiusActionResult(await releaseKitUpdates.download({ installAfterDownload: false }))
+    return toRadiusActionResult(await observeOperation('update.download', () => releaseKitUpdates.download({ installAfterDownload: false })))
   }
 
-  const downloadResult = await releaseKitUpdates.download({ installAfterDownload: false })
+  const downloadResult = await observeOperation('update.download', () => releaseKitUpdates.download({ installAfterDownload: false }))
   if (!downloadResult.ok || !updateStateCanInstall(downloadResult.state)) {
     return toRadiusActionResult(downloadResult)
   }

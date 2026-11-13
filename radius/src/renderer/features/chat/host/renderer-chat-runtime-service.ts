@@ -1,9 +1,11 @@
+import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import type { BrowserShellRuntimeSelection } from '@shared/chat/contracts'
 import type { DeclaredRuntimeDefaults } from '../runtime/browser-shell-runtime-selection'
 import {
   resolveBrowserShellRuntimeSelection,
   resolveRuntimeSelectionForConversation,
+  resolveInitialRuntimeSelection,
 } from '../runtime/browser-shell-runtime-selection'
 import { debugHarnessSelection } from '../debug/harness-selection-debug-log'
 import type { BrowserShellChatHostState } from './browser-shell-chat-host-state'
@@ -43,6 +45,7 @@ export class RendererChatRuntimeService {
     private readonly state: RendererChatRuntimeStateSource = rendererChatHostStore,
     private readonly settings: RendererChatRuntimeSettingsSource = settingsPreferencesStore,
     private readonly auth: RendererChatRuntimeAuthSource = rendererAgentAuthStatusStore,
+    private readonly tabExtras: Pick<typeof browserShellTabExtrasStore, 'getExtras' | 'updateExtras'> = browserShellTabExtrasStore,
   ) {}
 
   readonly getSnapshot = (): number => this.revision
@@ -84,6 +87,25 @@ export class RendererChatRuntimeService {
       status,
       { agentAuthStatuses: this.auth.getSnapshot().statuses },
     )
+  }
+
+  readonly getRuntimeSelectionForTab = (browserTabId: number): BrowserShellRuntimeSelection => {
+    const extras = this.tabExtras.getExtras(browserTabId)
+    const conversationId = extras?.activeConversationId
+      ?? this.state.getSnapshot().activeConversationIdByBrowserTabId[browserTabId]
+    const selection = conversationId ? this.getRuntimeSelection(conversationId)
+      : extras?.startChatRuntime
+        ? resolveBrowserShellRuntimeSelection({ patch: extras.startChatRuntime })
+        : resolveInitialRuntimeSelection(this.settings.getSnapshot().declaredChatDefaults, {
+            agentExecutionMode: 'project', agentAuthStatuses: this.auth.getSnapshot().statuses,
+          })
+    const { revision: _sourceRevision, ...runtime } = selection
+    return runtime
+  }
+
+  readonly setStartRuntimeSelection = (browserTabId: number, selection: BrowserShellRuntimeSelection): void => {
+    const runtime = resolveBrowserShellRuntimeSelection({ patch: selection })
+    this.tabExtras.updateExtras(browserTabId, { startChatRuntime: runtime })
   }
 
   readonly setRuntimeSelection = (

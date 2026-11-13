@@ -2,6 +2,14 @@ import { createConsola, type ConsolaInstance } from 'consola'
 
 export type { ConsolaInstance }
 
+type DiagnosticReporter = (level: 'warn' | 'error', tag: string, args: unknown[]) => void
+let diagnosticReporter: DiagnosticReporter | undefined
+
+/** Runs independently of console verbosity, including Vercel's silent production console. */
+export function setDiagnosticReporter(reporter: DiagnosticReporter): void {
+  diagnosticReporter = reporter
+}
+
 /** Extended logger with decorative log support (never muted, even in prod) */
 export type LoggerWithDecorative = ConsolaInstance & {
   decorative: (message: string) => void
@@ -32,7 +40,14 @@ const decorativeLogger = createConsola({
 export function createLogger(tag: string): LoggerWithDecorative {
   const log = logger.withTag(tag)
   const decorative = decorativeLogger.withTag(tag)
+  const warn = log.warn.bind(log)
+  const error = log.error.bind(log)
+  const report = (level: 'warn' | 'error', args: unknown[]) => {
+    try { diagnosticReporter?.(level, tag, args) } catch { /* Logging never changes the result. */ }
+  }
   return Object.assign(log, {
+    warn: (...args: unknown[]) => { report('warn', args); warn(args[0], ...args.slice(1)) },
+    error: (...args: unknown[]) => { report('error', args); error(args[0], ...args.slice(1)) },
     decorative: (message: string) => decorative.log(message),
   })
 }

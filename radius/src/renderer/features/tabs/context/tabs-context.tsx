@@ -915,6 +915,7 @@ export function TabsContextProvider({
     void openPageChatSplit({
       activeTabId: activeTab?.tabId ?? null,
       tabs: runtime.browser.tabs,
+      tabGroups: runtime.tabGroups,
       splitTabWithUrl: runtime.splitTabWithUrl,
     }).catch(error => console.error('[browser-shortcuts] chat.split-with-page failed', error))
   })

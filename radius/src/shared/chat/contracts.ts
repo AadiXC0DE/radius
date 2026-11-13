@@ -291,6 +291,8 @@ export interface BrowserShellChatContextPayload {
 }
 
 export interface BrowserShellChatStartRequest {
+  /** Validated trace context; never provider credentials or user content. */
+  trace?: { sentryTrace?: string; baggage?: string }
   requestId: string
   conversationId: string
   sessionId: string

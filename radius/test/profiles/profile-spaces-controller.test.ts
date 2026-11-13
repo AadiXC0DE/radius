@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { BeginSpaceOperation, SpaceOperationAttributes } from '../../src/main/lib/observability/space-lifecycle'
 import { ProfileSpacesController } from '../../src/main/features/profiles/window-manager/profile-spaces-controller.ts'
 
 class Window {
@@ -11,7 +12,7 @@ class Window {
   isDestroyed() { return this.destroyed }
 }
 
-function fixture(prewarming = false, order = ['a', 'b', 'c']) {
+function fixture(prewarming = false, order = ['a', 'b', 'c'], beginOperation?: BeginSpaceOperation) {
   const profiles = new Set(order)
   const windows = [new Window(1, 'a')]
   windows[0].visible = true
@@ -23,6 +24,7 @@ function fixture(prewarming = false, order = ['a', 'b', 'c']) {
   const idle = new Set<() => void>(), discarded: number[] = [], claimed: number[] = []
   const create = (id: string) => { const window = new Window(windows.length + 1, id); windows.push(window); return window }
   const controller = new ProfileSpacesController({
+    beginOperation,
     spaceId: (window: Window) => window.profile,
     hasSpace: id => profiles.has(id),
     create,
@@ -416,7 +418,7 @@ test('relative switching ignores missing, duplicate, private, closed and one-Spa
   assert.equal(f.controller.activeWindowFor(a).profile, 'b')
 })
 
-function collectionFixture() {
+function collectionFixture(beginOperation?: BeginSpaceOperation) {
   const ids = ['a', 'b', 'c', 'd', 'e']
   const windows = [new Window(1, 'a')]
   const waits = new Map<string, Promise<void>>()
@@ -427,6 +429,7 @@ function collectionFixture() {
     return window
   }
   const controller = new ProfileSpacesController<Window>({
+    beginOperation,
     spaceId: window => window.profile,
     hasSpace: id => ids.includes(id),
     create: () => { throw new Error('Selection must never construct a cold runtime') },
@@ -586,4 +589,73 @@ test('deleting a Space while a transfer target becomes ready rejects the move', 
   assert.deepEqual(f.presentations, [])
   assert.deepEqual(f.selected, [])
   assert.equal(source.destroyed, false)
+})
+
+
+test('lifecycle diagnostics distinguish superseded switches, presentation failures and transfer readiness', async () => {
+  const events: Array<{ operation: string; outcome: string; attributes?: SpaceOperationAttributes }> = []
+  const begin: BeginSpaceOperation = operation => ({ finish: (outcome, attributes) => { events.push({ operation, outcome, attributes }) } })
+  const f = fixture(false, ['a', 'b', 'c'], begin), source = f.windows[0]
+  let release!: () => void
+  f.waits.set('b', new Promise(resolve => { release = resolve }))
+  const obsolete = f.controller.switchTo(source, 'b')
+  const rejected = assert.rejects(obsolete, { name: 'ProfileSpaceSwitchCancelledError' })
+  await f.controller.switchTo(source, 'c')
+  release()
+  await rejected
+  assert.deepEqual(events.map(event => event.outcome), ['succeeded', 'cancelled'])
+  const active = f.windows.find(window => window.profile === 'c')!
+  f.fail()
+  await assert.rejects(f.controller.switchTo(active, 'a'), /presentation failed/)
+  assert.equal(events.at(-1)?.outcome, 'failed')
+  const destination = await f.controller.prepareTransferTarget(active, 'a')
+  assert.equal(events.at(-1)?.operation, 'prepare-transfer')
+  assert.equal(events.at(-1)?.outcome, 'succeeded')
+  assert.equal(events.at(-1)?.attributes?.targetWindowId, destination.id)
+})
+
+
+test('coalesced collection preparation emits one timed operation and reports native readiness failures', async () => {
+  const events: Array<{ operation: string; outcome: string; attributes?: SpaceOperationAttributes }> = []
+  let starts = 0
+  const begin: BeginSpaceOperation = operation => {
+    starts++
+    return { finish: (outcome, attributes) => { events.push({ operation, outcome, attributes }) } }
+  }
+  const f = collectionFixture(begin), source = f.windows[0]
+  await Promise.all([f.controller.prepareCollection(source), f.controller.prepareCollection(source)])
+  assert.equal(starts, 1)
+  assert.equal(events[0].attributes?.spaceCount, 5)
+  f.waits.set('b', Promise.reject(new Error('native readiness failed')))
+  await assert.rejects(f.controller.prepareCollection(source), /native readiness failed/)
+  assert.deepEqual(events.map(event => event.outcome), ['succeeded', 'failed'])
+})
+
+for (const operation of ['switch', 'prepare-transfer', 'prepare-collection'] as const) {
+  test(`${operation} reports a target closed during readiness as cancellation`, async () => {
+    const events: Array<{ operation: string; outcome: string }> = []
+    const begin: BeginSpaceOperation = operation => ({ finish: outcome => { events.push({ operation, outcome }) } })
+    const f = operation === 'prepare-collection' ? collectionFixture(begin) : fixture(false, ['a', 'b'], begin)
+    let rejectReady!: (error: Error) => void
+    f.waits.set('b', new Promise<void>((_resolve, reject) => { rejectReady = reject }))
+    const source = f.windows[0]
+    const pending = operation === 'switch' ? f.controller.switchTo(source, 'b')
+      : operation === 'prepare-transfer' ? f.controller.prepareTransferTarget(source, 'b')
+        : f.controller.prepareCollection(source)
+    const rejected = assert.rejects(pending, { name: 'ProfileSpaceSwitchCancelledError' })
+    await new Promise(resolve => setImmediate(resolve))
+    f.windows.find(window => window.profile === 'b')!.destroyed = true
+    rejectReady(new Error('Space was closed before it was ready.'))
+    await rejected
+    assert.deepEqual(events, [{ operation, outcome: 'cancelled' }])
+  })
+}
+
+test('readiness failures in a live target preserve the error and failed outcome', async () => {
+  const outcomes: string[] = []
+  const f = fixture(false, ['a', 'b'], () => ({ finish: outcome => { outcomes.push(outcome) } }))
+  const failure = new Error('native attachment failed')
+  f.waits.set('b', Promise.reject(failure))
+  await assert.rejects(f.controller.switchTo(f.windows[0], 'b'), error => error === failure)
+  assert.deepEqual(outcomes, ['failed'])
 })

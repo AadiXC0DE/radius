@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { diagnosticErrorCategory, diagnosticExitCode, emitTurnDiagnostic } from '../observability/agent-turn-diagnostics'
+import { claudeMessageDiagnostic } from './turn-diagnostics'
 import { basename } from 'node:path'
 
 import type {
@@ -137,6 +139,7 @@ interface TaskRegistryEntry {
 }
 
 interface ClaudeCodeSession {
+  runtimeVersion?: string
   conversationId: string
   cwd: string
   /** Options that cannot change on a live SDK process; mismatch ⇒ restart. */
@@ -874,6 +877,7 @@ export class ClaudeCodeSessionManager {
 
     const turn = session.currentTurn
     if (!turn || turn.requestId !== requestId) return
+    emitTurnDiagnostic(turn.sink.reportDiagnostic, { kind: 'interrupt.requested' })
     turn.aborted = true
     // User stop is total: the turn's background tasks are its unfinished work
     // items, so they stop with it, and nothing queued in the pump may mint a
@@ -998,6 +1002,7 @@ export class ClaudeCodeSessionManager {
     if (turn && subagentEvents.length) emitCanonicalEvents(turn.sink, subagentEvents, turn.modelId)
     session.subagents.close()
     if (turn) {
+      emitTurnDiagnostic(turn.sink.reportDiagnostic, { kind: 'sdk.closed' })
       cancelClaudeCodePlanResponsesForRequest(turn.requestId)
       this.finishTurn(session, turn, { ok: false, reason: 'aborted' })
     }
@@ -1308,6 +1313,7 @@ export class ClaudeCodeSessionManager {
       cwd: args.cwd,
       env: args.env,
       executablePath,
+      reportDiagnostic: (signal) => emitTurnDiagnostic(session?.currentTurn?.sink.reportDiagnostic, signal),
       sdkOptions: {
         ...args.options,
         ...(args.sdkModel ? { model: args.sdkModel } : {}),
@@ -1359,6 +1365,7 @@ export class ClaudeCodeSessionManager {
   private attachTurn(session: ClaudeCodeSession, turn: AttachedTurn): void {
     this.recordConversationActivity(session.conversationId)
     session.currentTurn = turn
+    if (session.runtimeVersion) emitTurnDiagnostic(turn.sink.reportDiagnostic, { kind: 'sdk.metadata', runtimeVersion: session.runtimeVersion })
     // A fresh human turn re-opens the conversation; follow-ups may mint again.
     if (turn.origin === 'human') session.suppressAgentTurns = false
     session.normalizer.setRunId(turn.runId)
@@ -1439,6 +1446,11 @@ export class ClaudeCodeSessionManager {
     const debugPump = Boolean(process.env.RADIUS_CLAUDE_CODE_DEBUG)
     try {
       for await (const message of session.client.start()) {
+        if (message.type === 'system' && message.subtype === 'init') session.runtimeVersion = message.claude_code_version
+        emitTurnDiagnostic(session.currentTurn?.sink.reportDiagnostic, claudeMessageDiagnostic(message))
+        if (message.type === 'result' && message.is_error) {
+          emitTurnDiagnostic(session.currentTurn?.sink.reportDiagnostic, { kind: 'sdk.error', errorCategory: diagnosticErrorCategory('result' in message ? message.result : ('errors' in message && Array.isArray(message.errors) ? message.errors.join('\n') : '')) })
+        }
         if (debugPump) {
           const record = message as { type?: string; subtype?: string; parent_tool_use_id?: string | null }
           debugHarnessRuntime('claude-code:pump-frame-received', {
@@ -1461,7 +1473,9 @@ export class ClaudeCodeSessionManager {
         }
         await this.handleMessage(session, message)
       }
+      emitTurnDiagnostic(session.currentTurn?.sink.reportDiagnostic, { kind: 'sdk.closed' })
     } catch (error) {
+      emitTurnDiagnostic(session.currentTurn?.sink.reportDiagnostic, { kind: 'sdk.error', errorCategory: diagnosticErrorCategory(error), exitCode: diagnosticExitCode(error) })
       if (!session.closed) {
         const messageText = error instanceof Error ? error.message : String(error)
         const turn = session.currentTurn
@@ -1528,6 +1542,7 @@ export class ClaudeCodeSessionManager {
     // state); emit only when a turn is attached to receive the events.
     const events = session.subagents.observe(message, session.normalizer.normalize(message),
       session.currentTurn?.requestId ?? session.lastStartRequest.requestId)
+    emitTurnDiagnostic(session.currentTurn?.sink.reportDiagnostic, { kind: 'sdk.normalized', canonicalCount: events.length })
     if (message.type === 'system' && (message.subtype === 'model_refusal_fallback' || message.subtype === 'model_refusal_no_fallback')) {
       const uuid = message.refused_user_message_uuid
       const prompt = uuid ? this.getPrompt(session.conversationId, uuid) : null
@@ -1560,6 +1575,7 @@ export class ClaudeCodeSessionManager {
     if (turn && events.length > 0) {
       emitCanonicalEvents(turn.sink, events, turn.modelId)
     }
+    emitTurnDiagnostic(turn?.sink.reportDiagnostic, { kind: 'sdk.delivered', canonicalCount: events.length })
     if (openedSnapshotTurn && turn) {
       this.finishTurn(session, turn, { ok: true })
     }

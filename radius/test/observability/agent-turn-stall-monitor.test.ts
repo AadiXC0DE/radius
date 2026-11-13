@@ -17,6 +17,57 @@ import {
 
 const context = { requestId: 'req', turnId: 'turn', runId: 'run', conversationId: 'conv', provider: 'codex-bridge', model: 'codex-bridge/gpt-5.6-sol' }
 
+test('streamed plan starts refresh progress without changing call age or ordinal', () => {
+  const state = createTurnStallState(0)
+  const event = { kind: 'tool.started', payload: { toolId: 'plan', toolName: 'CodexPlan' } }
+  noteTurnActivity(state, event, context, () => {}, 10)
+  noteTurnActivity(state, event, context, () => {}, 100)
+  assert.equal(state.tools.size, 1)
+  assert.equal(state.tools.get('plan')?.startedAt, 10)
+  assert.equal(state.tools.get('plan')?.lastProgressAt, 100)
+  assert.equal(state.tools.get('plan')?.alias, 'tool-1')
+  assert.equal(state.toolCounter, 1)
+})
+
+test('concurrent tools retain the oldest pending call and its progress after another call completes', () => {
+  const state = createTurnStallState(0)
+  const reports: TurnStallReport[] = []
+  const report = (value: TurnStallReport) => { reports.push(value) }
+  noteTurnActivity(state, { kind: 'tool.started', payload: { toolId: 'a', toolName: 'Bash' } }, context, report, 0)
+  noteTurnActivity(state, { kind: 'tool.started', payload: { toolId: 'b', toolName: 'browser_run' } }, context, report, 10)
+  noteTurnActivity(state, { kind: 'tool.output.delta', payload: { toolId: 'a', output: 'Private output' } }, context, report, 20)
+  noteTurnActivity(state, { kind: 'tool.completed', payload: { toolId: 'b' } }, context, report, 30)
+  noteTurnActivity(state, { kind: 'tool.completed', payload: {} }, context, report, 40)
+  assert.equal(state.tools.size, 1)
+  assert.equal(state.tools.values().next().value?.name, 'Bash')
+  assert.equal(state.tools.values().next().value?.startedAt, 0)
+  assert.equal(state.tools.get('a')?.lastProgressAt, 20)
+  checkTurnStall(state, context, report, 100_000)
+  noteTurnActivity(state, { kind: 'tool.completed', payload: { toolId: 'a' } }, context, report, 110_000)
+  assert.equal(state.tools.size, 0)
+  assert.equal(reports[0].state.tools.size, 1, 'Reported evidence is immutable after recovery')
+  assert.equal(reports[0].state.reportedAt, 100_000)
+  noteTurnActivity(state, { kind: 'turn.completed', status: 'completed' }, context, report, 120_000)
+  assert.deepEqual(reports.map(value => value.kind), ['stalled', 'recovered', 'ended-after-recovery'])
+  assert.doesNotMatch(JSON.stringify(reports), /Private output/)
+})
+
+test('local heartbeat gaps and permission waits are distinguishable from provider activity', () => {
+  const state = createTurnStallState(0)
+  const reports: TurnStallReport[] = []
+  const report = (value: TurnStallReport) => { reports.push(value) }
+  noteTurnActivity(state, { kind: 'turn.heartbeat' }, context, report, 15_000)
+  noteTurnActivity(state, { kind: 'turn.heartbeat' }, context, report, 150_000)
+  assert.equal(state.eventCount, 0)
+  assert.equal(state.lastHeartbeatGapMs, 135_000)
+  assert.equal(checkTurnStall(state, { ...context, pendingPermissionCount: 1 }, report, 150_000), false)
+  assert.equal(stallPhase(state, { ...context, pendingPermissionCount: 1 }), 'permission')
+  assert.equal(checkTurnStall(state, context, report, 150_001), true)
+  noteTurnActivity(state, { kind: 'turn.completed', status: 'cancelled' }, context, report, 160_000)
+  assert.equal(reports[1].kind, 'ended-stalled')
+  assert.equal(reports[1].outcome, 'cancelled')
+})
+
 test('a turn silent past the threshold is reported once, then a recovery is reported when events resume', () => {
   const reports: TurnStallReport[] = []
   const report = (r: TurnStallReport) => { reports.push(r) }
@@ -37,7 +88,7 @@ test('a turn silent past the threshold is reported once, then a recovery is repo
   assert.equal(state.usedTokens, 30_903)
   assert.equal(state.lastActivityKind, 'reasoning.started')
 
-  noteTurnActivity(state, { kind: 'tool.started', seq: 9, payload: { toolName: 'browser_run' } }, context, report, 287_000)
+  noteTurnActivity(state, { kind: 'tool.started', seq: 9, payload: { toolName: 'browser_run', toolId: 'browser-call' } }, context, report, 287_000)
   assert.equal(reports.length, 2)
   assert.equal(reports[1].kind, 'recovered')
   assert.equal(reports[1].silentMs, 275_000)
