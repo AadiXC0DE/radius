@@ -11,7 +11,7 @@
 //
 // The renderer asks the main process to show this overlay while the user holds
 // the modifier key. The panel renders over the embedded contentview because it
-// is a separate borderless NSPanel attached as a child of the source window.
+// is a separate borderless NSPanel positioned over the source window.
 // =============================================================================
 
 namespace {
@@ -34,22 +34,17 @@ NSString* const kBoundsKey = @"bounds";
 NSString* const kTabsKey = @"tabs";
 NSString* const kSelectedIndexKey = @"selectedIndex";
 
-NSRect DesktopFrame() {
-  NSRect frame = NSZeroRect;
-  for (NSScreen* screen in [NSScreen screens]) {
-    frame = NSEqualRects(frame, NSZeroRect) ? [screen frame]
-                                            : NSUnionRect(frame, [screen frame]);
-  }
-  return frame;
-}
-
 NSRect ScreenRectToCocoaRect(NSDictionary* dict) {
   const CGFloat x = [dict[@"x"] doubleValue];
   const CGFloat y = [dict[@"y"] doubleValue];
   const CGFloat width = [dict[@"width"] doubleValue];
   const CGFloat height = [dict[@"height"] doubleValue];
-  const NSRect desktop = DesktopFrame();
-  return NSMakeRect(x, NSMaxY(desktop) - y - height, width, height);
+  // Electron's desktop DIP origin is the primary display's top-left. AppKit's
+  // origin is that same display's bottom-left, even when another display is
+  // taller or sits above it. The desktop union (or mainScreen, which follows
+  // keyboard focus) is not the coordinate-system anchor. Keep values in points.
+  const NSRect primaryFrame = NSScreen.screens.firstObject.frame;
+  return NSMakeRect(x, NSMaxY(primaryFrame) - y - height, width, height);
 }
 
 NSDictionary* ParseJsonPayload(NSString* json) {
