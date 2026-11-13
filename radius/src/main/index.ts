@@ -753,6 +753,8 @@ import {
   setDefaultBrowser,
   startDefaultBrowserDebugServer,
 } from '@main/features/default-browser/default-browser'
+import { ExternalLinkWindowHistory } from '@main/features/default-browser/external-link-window-history'
+import { ExternalLinkDeliveryQueue } from '@main/features/default-browser/external-link-delivery-queue'
 import {
   extractExternalFilePathsFromArgv,
   handleExternalFileOpen,
@@ -1638,6 +1640,8 @@ type IncognitoOptInExtensionApi = {
 
 const profileRegistry = getProfileRegistry()
 const profileWindowManager = getProfileWindowManager()
+const externalLinkWindowHistory = new ExternalLinkWindowHistory()
+const externalLinkDeliveryQueue = new ExternalLinkDeliveryQueue()
 const spaceRegistry = getSpaceRegistry()
 const spaceIdsByWindow = new Map<number, string>()
 const spaceCreationRequests = new Map<number, number>()
@@ -4235,6 +4239,9 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
     isVisible: window.isVisible(),
     currentUrl: window.webContents.getURL(),
   })
+  // Observe real focus, not construction: hidden prewarming must not replace
+  // the external-link destination. Resolve the host's selected Space on use.
+  externalLinkWindowHistory.observe(window)
   window.on('focus', () => {
     if (stableProfileWindowEnabled) {
       profileSpaces.schedulePrewarm(activeProfileSpaceWindow(window))
@@ -5225,11 +5232,106 @@ function openPagePopupWindow(
   return { opened: true, windowId: popupWindow.id }
 }
 
-function openUrlInProfile(profileId: string, url: string): void {
-  const result = openProfileWindow(profileId)
-  const window = BrowserWindow.fromId(result.windowId)
-  if (!window) return
-  sendOpenUrlInTab(window, { url })
+function isExternalLinkWindow(window: BrowserWindow, profileId?: string): boolean {
+  if (window.isDestroyed() || profileSpaceIsClosing(window)) return false
+  const host = profileSpaceHost(window)
+  if (host.isDestroyed() || profileSpaceIsClosing(host) || speculativeSpaceWindows.has(host.id)) return false
+  if (getWindowContext(window).mode !== 'browser' || getWindowContext(host).mode !== 'browser') return false
+  const space = spaceForWindow(window)
+  return Boolean(space && !isPrivateBrowsingProfileId(space.profileId)
+    && profileRegistry.getProfile(space.profileId) && (!profileId || space.profileId === profileId))
+}
+
+function lastActiveExternalLinkWindow(profileId?: string): BrowserWindow | null {
+  const focused = BrowserWindow.getFocusedWindow()
+  const hosts = [...(focused ? [focused] : []), ...externalLinkWindowHistory.mostRecentFirst()]
+  for (const host of hosts) {
+    if (host.isDestroyed() || profileSpaceHost(host) !== host) continue
+    const selected = activeProfileSpaceWindow(host)
+    if (isExternalLinkWindow(selected, profileId)) return selected
+  }
+  return null
+}
+
+function resolveExternalLinkProfileId(profileId?: string): string {
+  if (profileId && !isPrivateBrowsingProfileId(profileId) && profileRegistry.getProfile(profileId)) return profileId
+  const window = lastActiveExternalLinkWindow()
+  const currentSpace = window ? spaceForWindow(window) : null
+  if (currentSpace) return currentSpace.profileId
+  // Only external navigation uses the saved Space when no real window has
+  // focus history (cold launch / all windows closed). Generic menus and window
+  // creation retain their own profile-selection policy.
+  const lastSpaceId = readLastActiveSpace()
+  const lastProfileId = lastSpaceId ? spaceRegistry.get(lastSpaceId)?.profileId : null
+  if (lastProfileId && !isPrivateBrowsingProfileId(lastProfileId) && profileRegistry.getProfile(lastProfileId)) return lastProfileId
+  const preferred = profileRegistry.getDefaultProfileId() ?? ensureDefaultProfile(profileRegistry).id
+  const spaces = spaceRegistry.list().filter(space => !isPrivateBrowsingProfileId(space.profileId)
+    && profileRegistry.getProfile(space.profileId))
+  return spaceForInitialBrowserWindow(spaces, undefined, preferred)?.profileId ?? preferred
+}
+
+function profileNavigationWindow(profileId: string): BrowserWindow | null {
+  const lastActive = lastActiveExternalLinkWindow(profileId)
+  if (lastActive) return lastActive
+  const windows = profileWindowManager.getWindowsForProfile(profileId)
+    .filter(window => isExternalLinkWindow(window, profileId))
+  const active = (window: BrowserWindow) => activeProfileSpaceWindow(profileSpaceHost(window)) === window
+  const lastSpaceId = readLastActiveSpace()
+  const selected = (window: BrowserWindow) => spaceForWindow(window)?.id === lastSpaceId
+  return windows.find(window => active(window) && profileSpaceHost(window).isFocused())
+    ?? windows.find(window => active(window) && selected(window))
+    ?? windows.find(window => active(window) && profileSpaceHost(window).isVisible())
+    ?? windows.find(selected)
+    ?? windows.find(active)
+    ?? windows[0]
+    ?? null
+}
+
+function openUrlInProfile(profileId: string, url: string): Promise<void> {
+  const open = async () => {
+    // An incoming navigation is not an explicit request for a new window.
+    // The canonical profile window may be a hidden, leased Space runtime.
+    let window = profileNavigationWindow(profileId)
+    if (!window) {
+      const profile = profileRegistry.getProfile(profileId)
+      if (!profile) throw new Error(`Unknown profile: ${profileId}`)
+      const lastSpaceId = readLastActiveSpace()
+      const lastSpace = lastSpaceId ? spaceRegistry.get(lastSpaceId) : null
+      window = createAndRegisterManagedWindow({
+        profileId,
+        ...(browserImportWindowRestore(profile, readTabSessionWindows(profileId)) ?? {}),
+        ...(lastSpace?.profileId === profileId ? { spaceId: lastSpace.id } : {}),
+      })
+    }
+    // Pin the destination at receipt, then serialize selection + delivery on
+    // its physical host. Parallel Space switches intentionally cancel older
+    // switches, but an earlier URL must never be cancelled by a later URL.
+    const target = window
+    return externalLinkDeliveryQueue.enqueue(profileSpaceHost(target).id, async () => {
+      await waitForSpaceWindow(target)
+      await waitForNativeBrowserShell(target.webContents)
+      await profileSpaces.prepareCollection(target)
+      const source = activeProfileSpaceWindow(profileSpaceHost(target))
+      if (source !== target) {
+        const space = spaceForWindow(target)
+        if (!space) throw new Error('The link’s Space is no longer available.')
+        await selectBrowserSpace(source, space.id)
+      }
+      const host = profileSpaceHost(target)
+      if (target.isDestroyed() || host.isDestroyed() || profileSpaceIsClosing(target)) {
+        throw new Error('The browser window closed before the link could open.')
+      }
+      // Wait for real document/chrome readiness before showing the physical host;
+      // never show the hidden source window or bypass cold-start preparation.
+      if (host.isMinimized()) host.restore()
+      showWindowRespectingActivationMode(host)
+      sendOpenUrlInTab(target, { url })
+    })
+  }
+  const pending = open()
+  // Settings/OS event callbacks may ignore the promise; keep failures observed.
+  void pending.catch(error => console.error('[browser-shell] Could not open incoming link', { profileId, error }))
+  return pending
 }
 
 function createPrivateBrowsingWindowForProfile(
@@ -6090,16 +6192,16 @@ app.on('open-url', (event, url) => {
     openWorkOSAuthCallbackUrl(url)
     return
   }
-  if (handleExternalFileOpenUrl(url, { openUrlInProfile, resolveProfileId })) {
+  if (handleExternalFileOpenUrl(url, { openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })) {
     return
   }
-  handleDefaultBrowserOpenUrl(url, { openUrlInProfile, resolveProfileId })
+  handleDefaultBrowserOpenUrl(url, { openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
 })
 
 if (process.platform === 'darwin') {
   app.on('open-file', (event, filePath) => {
     event.preventDefault()
-    handleExternalFileOpen(filePath, { openUrlInProfile, resolveProfileId })
+    handleExternalFileOpen(filePath, { openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
   })
 }
 
@@ -6629,10 +6731,10 @@ app.whenReady().then(async () => {
   }
   flushPendingWorkOSAuthCallbackUrls()
   for (const url of extractDefaultBrowserUrlsFromArgv(process.argv)) {
-    openDefaultBrowserUrl(url, { openUrlInProfile, resolveProfileId })
+    openDefaultBrowserUrl(url, { openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
   }
   for (const filePath of extractExternalFilePathsFromArgv(process.argv)) {
-    openExternalFilePath(filePath, { openUrlInProfile, resolveProfileId })
+    openExternalFilePath(filePath, { openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
   }
   startDefaultBrowserDebugServer()
   registerContentBlockingHandlers({
@@ -7517,8 +7619,8 @@ app.whenReady().then(async () => {
   } finally {
     // Even if restoring prior windows fails, mark routing ready and drain any queued
     // default-browser URLs so the handoff never stalls silently for the whole session.
-    markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId })
-    markExternalFileRoutingReady({ openUrlInProfile, resolveProfileId })
+    markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
+    markExternalFileRoutingReady({ openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
     startupDebug('main:after-restore-initial-windows', {
       windowCount: BrowserWindow.getAllWindows().length,
     })
