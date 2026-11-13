@@ -3,7 +3,7 @@ import type { WebContents } from 'electron'
 import { getSkill, stripSkillFrontmatter } from '../../../lib/skills/skills-service.ts'
 import { getBrowserPageSession } from '../page-session/index.ts'
 
-import { detectBotChallenge, type BotChallengeSignals } from './bot-challenge-detection.ts'
+import { detectBotChallenge, type BotChallengeSignals, BOT_CHALLENGE_PROBE_SOURCE } from './bot-challenge-detection.ts'
 import { withTimeout } from './browser-harness-utils.ts'
 
 const CAPTCHA_SKILL_ID = 'captcha-solver'
@@ -18,31 +18,14 @@ export type CaptchaSkillInjection = {
   instructions: string
 }
 
-// Runs in the page. Visible, widget-sized iframes only: the invisible
-// reCAPTCHA badge sits on many ordinary pages and is not a challenge.
-const PROBE_SOURCE = `(() => {
-  const text = (document.body && document.body.innerText) || ''
-  const frames = []
-  for (const el of document.querySelectorAll('iframe')) {
-    if (el.closest('.grecaptcha-badge')) continue
-    const r = el.getBoundingClientRect()
-    if (r.width < 200 || r.height < 60) continue
-    const style = getComputedStyle(el)
-    if (style.visibility === 'hidden' || style.display === 'none') continue
-    frames.push(((el.src || '') + ' ' + (el.title || '')).slice(0, 300))
-    if (frames.length >= 8) break
-  }
-  return { text: text.slice(0, 2000), textLength: text.length, frames }
-})()`
-
 async function probePage(wc: WebContents): Promise<BotChallengeSignals> {
   const base = { url: wc.getURL(), title: wc.getTitle() }
   try {
     const probed = await withTimeout(
-      Promise.resolve(getBrowserPageSession(wc).evaluatePageFunction(PROBE_SOURCE, [], { world: 'main', readonly: false })),
+      Promise.resolve(getBrowserPageSession(wc).evaluatePageFunction(BOT_CHALLENGE_PROBE_SOURCE, [], { world: 'main', readonly: false })),
       PROBE_TIMEOUT_MS,
       'captcha skill probe',
-    ) as Pick<BotChallengeSignals, 'text' | 'textLength' | 'frames'> | null
+    ) as Pick<BotChallengeSignals, 'text' | 'textLength' | 'frames' | 'largeFrames'> | null
     return { ...base, ...probed }
   } catch {
     return base
