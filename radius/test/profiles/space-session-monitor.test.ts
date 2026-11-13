@@ -6,9 +6,11 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import type { SpaceSessionDecision } from '../../src/main/features/profiles/window-manager/space-session-router'
 
-function monitor() {
+function monitor(throws = false) {
   const breadcrumbs: unknown[] = [], events: Array<{ message: string; context: Record<string, unknown> }> = []
-  const sentry = { addBreadcrumb: (value: unknown) => breadcrumbs.push(value),
+  const logs: unknown[] = []
+  const log = (message: string, attributes: unknown) => { if (throws) throw new Error('SDK unavailable'); logs.push({ message, attributes }) }
+  const sentry = { logger: { info: log, warn: log, error: log }, addBreadcrumb: (value: unknown) => breadcrumbs.push(value),
     captureMessage: (message: string, context: Record<string, unknown>) => events.push({ message, context }) }
   const require = createRequire(import.meta.url), exports = {}
   const code = ts.transpileModule(readFileSync(new URL('../../src/main/features/profiles/window-manager/space-session-monitor.ts', import.meta.url), 'utf8'), {
@@ -16,7 +18,7 @@ function monitor() {
   }).outputText
   vm.runInNewContext(code, { exports, require: (id: string) => id.endsWith('sentry-runtime')
     ? { withSentryMain: (run: (s: typeof sentry) => void) => run(sentry) } : require(id) })
-  return { api: exports as { reportSpaceSessionDecision(value: SpaceSessionDecision): void; reportSpaceSessionStorageFailure(operation: string): void }, breadcrumbs, events }
+  return { api: exports as { reportSpaceSessionDecision(value: SpaceSessionDecision): void; reportSpaceSessionStorageFailure(operation: string): void }, breadcrumbs, events, logs }
 }
 
 function decision(reason: SpaceSessionDecision['reason']): SpaceSessionDecision {
@@ -27,10 +29,12 @@ function decision(reason: SpaceSessionDecision['reason']): SpaceSessionDecision 
 }
 
 test('selection monitoring sends bounded structural evidence without browsing data or readable identifiers', () => {
-  const { api, breadcrumbs, events } = monitor()
+  const { api, breadcrumbs, events, logs } = monitor()
   api.reportSpaceSessionDecision(decision('last-active'))
   assert.equal(events.length, 0)
   assert.equal(breadcrumbs.length, 1)
+  assert.equal(logs.length, 1)
+  assert.doesNotMatch(JSON.stringify(logs), /private|Private|https:|secret|metadata|project|title/)
   const data = (breadcrumbs[0] as { data: { candidates: unknown[]; candidateCount: number; selectedCounts: { tabs: number } } }).data
   assert.equal(data.candidates.length, 20)
   assert.equal(data.candidateCount, 50)
@@ -72,4 +76,10 @@ test('native persistence failures report once per failure class and honor Sentry
   exports.reportTabSessionFailure('write', 'round-trip-mismatch')
   exports.reportTabSessionFailure('flush', 'failed')
   assert.equal(events.length, 3)
+})
+
+test('Sentry failures do not prevent restoring or persisting Space associations', () => {
+  const { api } = monitor(true)
+  assert.doesNotThrow(() => api.reportSpaceSessionDecision(decision('missing-associated')))
+  assert.doesNotThrow(() => api.reportSpaceSessionStorageFailure('write'))
 })

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
+import type { BeginSpaceOperation } from '../../src/main/lib/observability/space-lifecycle'
 
 const source = readFileSync(new URL('../../src/main/features/profiles/window-manager/profile-spaces.ts', import.meta.url), 'utf8')
 const executable = ts.transpileModule(source, {
@@ -11,6 +12,7 @@ const executable = ts.transpileModule(source, {
 }).outputText
 
 class Window extends EventEmitter {
+  id = 1
   closed = false
   visible = false
   full = false
@@ -48,11 +50,13 @@ class Window extends EventEmitter {
 
 function adapter() {
   const exports = {} as {
+    createProfileSpaces: (deps: { beginOperation: BeginSpaceOperation; ready(window: Window): Promise<void> }) => { ready(window: Window): Promise<void> }
     waitForSpaceWindow: (window: Window) => Promise<void>
     presentSpaceWindow: (source: Window, target: Window, prepare?: (source: Window, target: Window) => void) => Promise<void>
   }
   vm.runInNewContext(executable, { exports, setTimeout, clearTimeout, console,
     require: (name: string) => {
+      if (name === './profile-spaces-controller') return { ProfileSpacesController: class { constructor(host: object) { return host } } }
       if (name.endsWith('/agent-window-mode')) return {
         showWindowRespectingActivationMode: (window: Window) => { if (!window.failShow) window.visible = true },
         testWindowsMustRemainHidden: () => false,
@@ -162,3 +166,28 @@ test('a hidden retained Space becomes document-ready without receiving first pai
     await ready.catch(() => {})
   }
 })
+
+
+for (const stage of ['document', 'native-shell', 'complete', 'closed'] as const) {
+  test(`runtime readiness diagnostics identify ${stage} without changing the rejection`, async () => {
+    const events: Array<{ outcome: string; stage?: string }> = []
+    const window = new Window()
+    window.loaded = stage !== 'document'
+    window.closed = stage === 'closed'
+    const failure = new Error('native shell failed')
+    const host = adapter().createProfileSpaces({
+      beginOperation: operation => {
+        assert.equal(operation, 'runtime-ready')
+        return { finish: (outcome, attributes) => { events.push({ outcome, stage: attributes?.stage }) } }
+      },
+      ready: async () => { if (stage === 'native-shell') throw failure },
+    })
+    const pending = host.ready(window)
+    if (stage === 'document') window.webContents.emit('did-fail-load', {}, -2, 'failed', 'https://private.test', true)
+    if (stage === 'complete') await pending
+    else if (stage === 'native-shell') await assert.rejects(pending, error => error === failure)
+    else await assert.rejects(pending)
+    assert.deepEqual(events, [{ outcome: stage === 'complete' ? 'succeeded' : stage === 'closed' ? 'cancelled' : 'failed',
+      stage: stage === 'document' || stage === 'closed' ? 'document' : 'native-shell' }])
+  })
+}

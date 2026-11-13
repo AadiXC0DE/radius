@@ -1199,6 +1199,7 @@ import { createSpaceSessionRouter } from '@main/features/profiles/window-manager
 import { preparedSpaceHasContent } from '@main/features/profiles/window-manager/prepared-space-session'
 import { reportTabSessionFailure } from '@main/features/tabs/tab-session-monitor'
 import type { SpaceSessionReference } from '@main/features/profiles/window-manager/space-session-router'
+import { ProfileSpaceSwitchCancelledError } from '@main/features/profiles/window-manager/profile-spaces-controller'
 import { createProfileSpaces, readLastActiveSpace, waitForSpaceWindow } from '@main/features/profiles/window-manager/profile-spaces'
 import {
   activeProfileSpaceWindow, attachProfileSpacePresentation, configureProfileSpacePresentation,
@@ -1226,6 +1227,7 @@ import {
   refreshAutomaticUpdateSettings,
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
+import { beginSpaceOperation } from '@main/lib/observability/space-lifecycle'
 import { startStartupReadinessDiagnostics, recordStartupReadiness, recordUpdateRestartReadiness } from '@main/lib/observability/startup-readiness'
 import {
   captureNuxProductAnalyticsEvent,
@@ -1679,26 +1681,36 @@ function spaceForWindow(window: BrowserWindow): BrowserShellSpace | null {
   return id ? spaceRegistry.get(id) : spaceRegistry.spaceForSession(profileId, getTabSessionWindowId(window.id))
 }
 function createSpaceRuntime(spaceId: string, source: BrowserWindow, prewarmSpace = false): BrowserWindow {
-  const space = spaceRegistry.get(spaceId)
-  if (!space) throw new Error('The selected Space no longer exists.')
-  const profileId = space.profileId
-  const sourceSession = spaceSessionReference(source)
-  if (!sourceSession) throw new Error('Missing source Space session.')
-  const { reference, saved } = getSpaceSessionRouter().select(sourceSession, space)
-  return createAndRegisterManagedWindow({
-    profileId, spaceId, prewarmSpace, tabSessionWindowId: reference.sessionId,
-    show: false, bounds: profileSpaceHost(source).getNormalBounds(),
-    beforeLoad: window => {
-      try { attachProfileSpacePresentation(source, window) }
-      catch (error) { window.destroy(); throw error }
-    },
-    ...(saved ? {
-      tabSessionWindowId: saved.id,
-      browserTabSessionWindow: { version: 3, tabs: saved.tabs, groups: saved.groups,
-        activeTabId: saved.activeTabId, ...(saved.layout ? { layout: saved.layout } : {}) },
-    } : {}),
-  })
+  const operation = beginSpaceOperation('restore-runtime', { sourceWindowId: source.id, speculative: prewarmSpace })
+  try {
+    const space = spaceRegistry.get(spaceId)
+    if (!space) throw new Error('The selected Space no longer exists.')
+    const profileId = space.profileId
+    const sourceSession = spaceSessionReference(source)
+    if (!sourceSession) throw new Error('Missing source Space session.')
+    const { reference, saved } = getSpaceSessionRouter().select(sourceSession, space)
+    const window = createAndRegisterManagedWindow({
+      profileId, spaceId, prewarmSpace, tabSessionWindowId: reference.sessionId,
+      show: false, bounds: profileSpaceHost(source).getNormalBounds(),
+      beforeLoad: window => {
+        try { attachProfileSpacePresentation(source, window) }
+        catch (error) { window.destroy(); throw error }
+      },
+      ...(saved ? {
+        tabSessionWindowId: saved.id,
+        browserTabSessionWindow: { version: 3, tabs: saved.tabs, groups: saved.groups,
+          activeTabId: saved.activeTabId, ...(saved.layout ? { layout: saved.layout } : {}) },
+      } : {}),
+    })
+    operation.finish('succeeded', { targetWindowId: window.id, restored: Boolean(saved),
+      tabCount: saved?.tabs.length ?? 0, groupCount: saved?.groups.length ?? 0 })
+    return window
+  } catch (error) {
+    operation.finish('failed')
+    throw error
+  }
 }
+
 configureProfileSpacePresentation({
   present: (source, target) => {
     refreshNativeProfileSpaces()
@@ -1730,6 +1742,7 @@ configureProfileSpacePresentation({
   reportError: error => console.error('[spaces] Surface lifecycle failed', error),
 })
 const profileSpaces = createProfileSpaces({
+  beginOperation: beginSpaceOperation,
   diagnostic: (phase, window, source) => recordStartupReadiness(phase, { windowId: window.id, webContentsId: window.webContents.id, sourceWindowId: source?.id }),
   ...(stableProfileWindowEnabled ? { present: async (source: BrowserWindow, target: BrowserWindow) => {
     presentProfileSpace(source, target)
@@ -1777,42 +1790,52 @@ async function selectBrowserProfileSpace(source: BrowserWindow, profileId: strin
 }
 
 async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput, draftId: string, signal?: AbortSignal): Promise<BrowserShellSpace> {
-  signal?.throwIfAborted()
-  if (!spaceForWindow(source) || getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in regular browser windows.')
-  const key = `${source.id}:${draftId}`
-  const fingerprint = JSON.stringify(input)
-  let draft = createdSpaceDrafts.get(key)
-  if (draft && draft.input !== fingerprint) throw new Error('This Space was already created. Retry without changing the saved details.')
-  if (!draft) {
-    draft = { input: fingerprint, space: spaceRegistry.create(input) }
-    createdSpaceDrafts.set(key, draft)
-    refreshNativeProfileSpaces()
-  }
-  let onAbort: (() => void) | undefined
-  const cancelled = signal ? new Promise<never>((_, reject) => {
-    onAbort = () => reject(signal.reason)
-    signal.addEventListener('abort', onAbort, { once: true })
-  }) : null
-  const wait = <T>(operation: Promise<T>): Promise<T> => cancelled ? Promise.race([operation, cancelled]) : operation
+  const operation = beginSpaceOperation('create', { sourceWindowId: source.id })
+  let reusedDraft = false, rolledBack = false
   try {
     signal?.throwIfAborted()
-    await wait(profileSpaces.prepareCollection(source))
-    signal?.throwIfAborted()
-    await wait(selectBrowserSpace(source, draft.space.id, signal))
-    draft.completed = true
-    return draft.space
-  } catch (error) {
-    if (signal?.aborted && !draft.completed && (!createdSpaceDrafts.has(key) || createdSpaceDrafts.get(key) === draft)) {
-      profileSpaces.cancelPending(source.id, draft.space.id)
-      if (spaceRegistry.canRemove(draft.space.id) && profileSpaces.discardUnclaimedSpace(draft.space.id)) {
-        spaceRegistry.remove(draft.space.id)
-        createdSpaceDrafts.delete(key)
-        refreshNativeProfileSpaces()
-      }
+    if (!spaceForWindow(source) || getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in regular browser windows.')
+    const key = `${source.id}:${draftId}`
+    const fingerprint = JSON.stringify(input)
+    let draft = createdSpaceDrafts.get(key)
+    reusedDraft = Boolean(draft)
+    if (draft && draft.input !== fingerprint) throw new Error('This Space was already created. Retry without changing the saved details.')
+    if (!draft) {
+      draft = { input: fingerprint, space: spaceRegistry.create(input) }
+      createdSpaceDrafts.set(key, draft)
+      refreshNativeProfileSpaces()
     }
+    let onAbort: (() => void) | undefined
+    const cancelled = signal ? new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+    }) : null
+    const wait = <T>(operation: Promise<T>): Promise<T> => cancelled ? Promise.race([operation, cancelled]) : operation
+    try {
+      signal?.throwIfAborted()
+      await wait(profileSpaces.prepareCollection(source))
+      signal?.throwIfAborted()
+      await wait(selectBrowserSpace(source, draft.space.id, signal))
+      draft.completed = true
+      operation.finish('succeeded', { reusedDraft })
+      return draft.space
+    } catch (error) {
+      if (signal?.aborted && !draft.completed && (!createdSpaceDrafts.has(key) || createdSpaceDrafts.get(key) === draft)) {
+        profileSpaces.cancelPending(source.id, draft.space.id)
+        if (spaceRegistry.canRemove(draft.space.id) && profileSpaces.discardUnclaimedSpace(draft.space.id)) {
+          spaceRegistry.remove(draft.space.id)
+          rolledBack = true
+          createdSpaceDrafts.delete(key)
+          refreshNativeProfileSpaces()
+        }
+      }
+      throw error
+    } finally {
+      if (onAbort) signal?.removeEventListener('abort', onAbort)
+    }
+  } catch (error) {
+    operation.finish(signal?.aborted || error instanceof ProfileSpaceSwitchCancelledError ? 'cancelled' : 'failed', { reusedDraft, rolledBack })
     throw error
-  } finally {
-    if (onAbort) signal?.removeEventListener('abort', onAbort)
   }
 }
 

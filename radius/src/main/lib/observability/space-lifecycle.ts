@@ -1,0 +1,69 @@
+import { randomUUID } from 'node:crypto'
+import { performance } from 'node:perf_hooks'
+import { withSentryMain } from './sentry-runtime'
+
+export type SpaceOperation = 'restore-runtime' | 'runtime-ready' | 'prepare-collection' | 'switch' | 'create' | 'prepare-transfer'
+export type SpaceOperationOutcome = 'succeeded' | 'failed' | 'cancelled'
+export type SpaceOperationAttributes = {
+  windowId?: number
+  sourceWindowId?: number
+  targetWindowId?: number
+  spaceCount?: number
+  tabCount?: number
+  groupCount?: number
+  restored?: boolean
+  speculative?: boolean
+  created?: boolean
+  reusedDraft?: boolean
+  rolledBack?: boolean
+  stage?: 'document' | 'native-shell'
+}
+export type BeginSpaceOperation = (operation: SpaceOperation, attributes: SpaceOperationAttributes) => {
+  finish(outcome: SpaceOperationOutcome, attributes?: SpaceOperationAttributes): void
+}
+
+const numericFields = new Set(['windowId', 'sourceWindowId', 'targetWindowId', 'spaceCount', 'tabCount', 'groupCount'])
+const booleanFields = new Set(['restored', 'speculative', 'created', 'reusedDraft', 'rolledBack'])
+function project(input: SpaceOperationAttributes): Record<string, string | number | boolean> {
+  const result: Record<string, string | number | boolean> = {}
+  for (const [key, value] of Object.entries(input)) {
+    if (numericFields.has(key) && typeof value === 'number' && Number.isFinite(value)) result[key] = value
+    if (booleanFields.has(key) && typeof value === 'boolean') result[key] = value
+    if (key === 'stage' && (value === 'document' || value === 'native-shell')) result[key] = value
+  }
+  return result
+}
+
+const reportedFailures = new Set<string>()
+/** Lifecycle boundaries only, never per-frame state. Raw errors, Space names,
+ * URLs, paths and session payloads cannot pass this projection. */
+export const beginSpaceOperation: BeginSpaceOperation = (operation, attributes) => {
+  const operationId = randomUUID(), started = performance.now(), initial = project(attributes)
+  let finished = false
+  const emit = (outcome: 'started' | SpaceOperationOutcome, extra: SpaceOperationAttributes = {}) => {
+    try {
+      const data: Record<string, string | number | boolean> = { ...initial, ...project(extra), operation, operationId, outcome,
+        elapsedMs: Math.max(0, Math.round(performance.now() - started)) }
+      withSentryMain(Sentry => {
+        if (outcome === 'failed') Sentry.logger.error('radius.space.lifecycle', data)
+        else Sentry.logger.info('radius.space.lifecycle', data)
+        Sentry.addBreadcrumb({ category: 'space-lifecycle', message: operation,
+          level: outcome === 'failed' ? 'error' : 'info', data })
+        const key = `${operation}:${data.stage ?? 'operation'}`
+        if (outcome === 'failed' && !reportedFailures.has(key)) {
+          Sentry.captureMessage('Space lifecycle operation failed', {
+            level: 'error', fingerprint: ['space-lifecycle', operation, String(data.stage ?? 'operation')],
+            tags: { component: 'space-lifecycle', operation }, extra: data,
+          })
+          reportedFailures.add(key)
+        }
+      })
+    } catch { /* Diagnostics must never change Space ownership or readiness. */ }
+  }
+  emit('started')
+  return { finish(outcome, extra) {
+    if (finished) return
+    finished = true
+    emit(outcome, extra)
+  } }
+}
