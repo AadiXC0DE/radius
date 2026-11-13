@@ -1,3 +1,4 @@
+import { startChatSubmissionTrace } from '@renderer/lib/observability/chat-submission-trace'
 import type { ChatAttachment, ChatMessage, ChatRequest, ChatTransport, UIMessageChunk } from '@inspector/contracts'
 import {
   radiusAgentEventObserverRegistry,
@@ -700,14 +701,16 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       restartPolicy: request.restartPolicy ?? null,
     })
     const turnStartStartedAt = nowMs()
+    const submissionTrace = startChatSubmissionTrace(requestId)
     const startResult = await window.browserShell.chatTurnStart({
+      trace: submissionTrace.trace,
       requestId,
       conversationId: context.identity.conversationId,
       sessionId,
       chatTitle: extractChatTitle(request),
       context,
       request: withRuntimeRequestFields(request, context),
-    })
+    }).then(result => { submissionTrace.finish(result.ok); return result }, error => { submissionTrace.finish(false); throw error })
     debugChatSend('chat-transport:turn-start-response', {
       requestId,
       ok: startResult.ok,

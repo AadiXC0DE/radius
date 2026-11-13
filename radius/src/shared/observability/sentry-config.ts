@@ -7,6 +7,7 @@ export const RADIUS_BROWSER_SENTRY_PROJECT = 'radius'
 export const RADIUS_BROWSER_SENTRY_EVAL_ENVIRONMENT = 'eval'
 
 export type RadiusBrowserSentryMetadata = {
+  version?: string
   releaseLane?: string
   releaseChannel?: string
   updateChecksEnabled?: boolean
@@ -55,9 +56,11 @@ export function getRadiusBrowserSentryEnvironment(
   metadata: RadiusBrowserSentryMetadata,
   isPackaged: boolean,
 ): string {
+  if (!isPackaged) return 'local'
+  if (metadata.version?.includes('-nightly.')) return 'nightly'
   const env = metadata.releaseChannel?.trim()
   if (env) return env
-  return isPackaged ? 'production' : 'local'
+  return 'stable'
 }
 
 export function buildRadiusBrowserSentryTags(
