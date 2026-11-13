@@ -22,3 +22,16 @@ test('passive hooks preserve existing hooks and permissions, ignore subagents an
   assert.equal(reports[1].byteCount, 16)
   assert.doesNotMatch(JSON.stringify(reports[1]), /sensitive/)
 })
+
+test('subagent launcher hooks do not create calls with no canonical completion', async () => {
+  const reports: TurnRuntimeDiagnostic[] = []
+  const instrumented = withClaudeTurnDiagnostics({}, signal => { reports.push(signal) })
+  const args = { signal: new AbortController().signal }
+  for (const name of ['Agent', 'Task']) {
+    for (const event of ['PreToolUse', 'PostToolUse', 'PostToolUseFailure'] as const) {
+      const hook = instrumented.hooks![event]![0].hooks[0]
+      await hook({ hook_event_name: event, tool_name: name, tool_use_id: 'launcher', tool_input: {}, error: 'failed' } as any, 'launcher', args)
+    }
+  }
+  assert.deepEqual(reports, [])
+})

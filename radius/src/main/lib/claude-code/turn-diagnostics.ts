@@ -7,8 +7,10 @@ import {
 
 /** Compose passive hooks without changing user hooks or permission decisions. */
 export function withClaudeTurnDiagnostics(options: Options, emit: (signal: TurnRuntimeDiagnostic) => void): Options {
+  // Agent/Task calls are replaced by child lifecycle receipts with different IDs.
+  // Their hook IDs cannot be settled by canonical tool completion.
   const hook: HookCallback = async (input) => {
-    if (!input.agent_id && (input.hook_event_name === 'PreToolUse' || input.hook_event_name === 'PostToolUse' || input.hook_event_name === 'PostToolUseFailure') && input.tool_name !== 'ToolSearch') {
+    if (!input.agent_id && (input.hook_event_name === 'PreToolUse' || input.hook_event_name === 'PostToolUse' || input.hook_event_name === 'PostToolUseFailure') && !['ToolSearch', 'Agent', 'Task'].includes(input.tool_name)) {
       const args = input.tool_input && typeof input.tool_input === 'object' ? input.tool_input as Record<string, unknown> : {}
       emitTurnDiagnostic(emit, {
         kind: input.hook_event_name === 'PreToolUse' ? 'tool.pre-execution' : 'tool.result',
