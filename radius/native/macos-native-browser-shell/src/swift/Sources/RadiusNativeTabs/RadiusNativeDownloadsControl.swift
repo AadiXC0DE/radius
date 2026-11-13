@@ -5,7 +5,8 @@ import QuartzCore
 final class RadiusNativeDownloadsControlView: NSView {
   var onOpen: (() -> Void)?
 
-  private let button = RadiusNativeNavigationButton(frame: .zero)
+  private let button = RadiusNativeCenteredSidebarActionButton(frame: .zero)
+  private let glass = RadiusNativeGlassEffectView(placement: .overlay)
   private let progressTrackLayer = CALayer()
   private let progressFillLayer = CAGradientLayer()
   private let shimmerContainer = CALayer()
@@ -27,16 +28,20 @@ final class RadiusNativeDownloadsControlView: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
+    glass.identifier = .init("radius.native-shell.downloads-glass")
+    addSubview(glass)
 
     button.isBordered = false
     button.imagePosition = .imageOnly
     button.imageScaling = .scaleProportionallyDown
-    button.focusRingType = .none
+    button.focusRingType = .exterior
     button.image = NSImage(
       systemSymbolName: "arrow.down.circle",
       accessibilityDescription: "Downloads"
     )?.withSymbolConfiguration(.init(pointSize: 16, weight: .regular))
     button.image?.isTemplate = true
+    // Preserve two points of clearance above the progress track at 28pt.
+    (button.cell as? RadiusNativeCenteredSidebarImageCell)?.imageVerticalOffset = 0.5
     button.target = self
     button.action = #selector(openDownloads)
     button.toolTip = "Downloads"
@@ -75,6 +80,10 @@ final class RadiusNativeDownloadsControlView: NSView {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     button.frame = bounds
+    let cornerRadius = RadiusNativeNavigationChromeGeometry.controlCornerRadius
+    button.layer?.cornerRadius = cornerRadius
+    glass.setControlFrame(button.frame)
+    glass.setCornerRadius(cornerRadius)
     let trackWidth = min(24, max(0, bounds.width - 12))
     let trackFrame = CGRect(x: (bounds.width - trackWidth) / 2,
       y: max(0, bounds.height - Self.progressHeight - Self.progressBottomInset),
@@ -154,7 +163,10 @@ final class RadiusNativeDownloadsControlView: NSView {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     let foreground = dark ? NSColor.white : NSColor.black
-    button.dark = dark
+    button.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    button.contentTintColor = foreground.withAlphaComponent(0.72)
+    button.update(dark: dark, surface: .toolbar)
+    glass.updateControlAppearance(dark: dark)
     progressTrackLayer.backgroundColor = foreground.withAlphaComponent(dark ? 0.16 : 0.10).cgColor
     // A bright upper lip and deeper blue base give the thin pill glass-like
     // depth. Keep all shading inside it: no glow can bridge the icon gap.

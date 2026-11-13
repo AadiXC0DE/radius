@@ -1,4 +1,5 @@
 import { SpaceDownloadDestination } from './space-download-destination'
+import { presentInitialNavigationDownload } from './download-navigation'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -493,6 +494,7 @@ export class DownloadService {
             'Choose another folder in this Space’s settings, then try the download again.'))
           return
         }
+        presentInitialNavigationDownload(contents, item.getURLChain())
       }
       if (typeof snapshotSession.getDownloadSnapshots === 'function') return
 

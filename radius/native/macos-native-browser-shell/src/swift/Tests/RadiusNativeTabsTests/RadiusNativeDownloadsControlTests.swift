@@ -20,6 +20,10 @@ final class RadiusNativeDownloadsControlTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(enlargedFrame.height, originalFrame.height)
     XCTAssertEqual(control.debugIconFrame.midX, control.bounds.midX, accuracy: 0.5)
     XCTAssertEqual(button.frame, control.bounds)
+    let glass = try XCTUnwrap(control.subviews.compactMap { $0 as? RadiusNativeGlassEffectView }.first)
+    XCTAssertEqual(glass.frame, button.frame)
+    XCTAssertEqual(glass.cornerRadius, RadiusNativeNavigationChromeGeometry.controlCornerRadius)
+    XCTAssertNil(glass.hitTest(.init(x: 14, y: 14)))
   }
 
   func testThickerProgressKeepsAClearGapBelowTheCircle() {
@@ -62,7 +66,12 @@ final class RadiusNativeDownloadsControlTests: XCTestCase {
           hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = button.bounds.size
         bitmap.bitmapData?.initialize(repeating: 0, count: bitmap.bytesPerRow * bitmap.pixelsHigh)
-        button.cacheDisplay(in: button.bounds, to: bitmap)
+        // Measure the symbol itself, excluding the glass material behind it.
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        NSGraphicsContext.current?.cgContext.scaleBy(x: 2, y: 2)
+        (button.cell as? NSButtonCell)?.drawImage(image, withFrame: button.bounds, in: button)
+        NSGraphicsContext.restoreGraphicsState()
         var inkBounds = CGRect.null
         for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
           if (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 {
@@ -100,26 +109,23 @@ final class RadiusNativeDownloadsControlTests: XCTestCase {
     }
   }
 
-  func testHoverMatchesNavigationButtonsWithoutChangingTheHitTarget() throws {
+  func testPressMatchesToolbarButtonsWithoutChangingTheHitTarget() throws {
     let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
     let button = try XCTUnwrap(control.subviews.compactMap { $0 as? NSButton }.first)
-    let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
-      modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil,
-      eventNumber: 1, trackingNumber: 1, userData: nil))
 
     for dark in [false, true] {
       control.update(presentation: .init(visible: true), dark: dark)
       let frame = button.frame
       XCTAssertEqual(button.layer?.backgroundColor?.alpha, 0)
-      button.mouseEntered(with: event)
+      button.highlight(true)
       let color = try XCTUnwrap(button.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?
         .usingColorSpace(.sRGB))
-      XCTAssertEqual(color.alphaComponent, dark ? 0.12 : 0.07, accuracy: 0.001)
+      XCTAssertEqual(color.alphaComponent, dark ? 0.20 : 0.14, accuracy: 0.001)
       if dark { XCTAssertGreaterThan(color.redComponent, 0.9) }
       else { XCTAssertLessThan(color.redComponent, 0.15) }
-      XCTAssertEqual(button.layer?.cornerRadius, 6)
+      XCTAssertEqual(button.layer?.cornerRadius, RadiusNativeNavigationChromeGeometry.controlCornerRadius)
       XCTAssertEqual(button.frame, frame)
-      button.mouseExited(with: event)
+      button.highlight(false)
       XCTAssertEqual(button.layer?.backgroundColor?.alpha, 0)
       XCTAssertEqual(button.frame, frame)
     }

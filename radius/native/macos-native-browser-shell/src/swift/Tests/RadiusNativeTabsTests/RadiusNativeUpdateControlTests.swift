@@ -144,6 +144,17 @@ final class RadiusNativeUpdateControlTests: XCTestCase {
       if let control = view as? RadiusNativeAppUpdateControl { return control }
       return view.subviews.lazy.compactMap { updateControl(in: $0) }.first
     }
+    func downloadsControl(in view: NSView) -> RadiusNativeDownloadsControlView? {
+      if let control = view as? RadiusNativeDownloadsControlView { return control }
+      return view.subviews.lazy.compactMap { downloadsControl(in: $0) }.first
+    }
+    let downloads = try XCTUnwrap(downloadsControl(in: window.contentView!))
+    let navigation = try XCTUnwrap(downloads.superview as? RadiusNativeNavigationControlsView)
+    XCTAssertFalse(downloads.isHiddenOrHasHiddenAncestor)
+    XCTAssertEqual(downloads.frame.size, CGSize(width: 28, height: 28))
+    XCTAssertEqual(downloads.frame.maxX + RadiusNativeNavigationChromeGeometry.gap,
+      navigation.debugVisiblePageActionFrames.first?.minX)
+    let downloadsFrame = downloads.frame
     let control = try XCTUnwrap(updateControl(in: window.contentView!))
     XCTAssertFalse(control.isHidden)
     XCTAssertGreaterThan(control.frame.width, 0)
@@ -159,13 +170,12 @@ final class RadiusNativeUpdateControlTests: XCTestCase {
       $0.accessibilityIdentifier() == "radius.native-shell.add-space"
     })
     XCTAssertFalse(plus.isHidden)
-    XCTAssertEqual(plus.frame.size, CGSize(width: 32, height: 32))
-    XCTAssertEqual(sidebar.bounds.maxX - plus.frame.maxX, 8)
+    XCTAssertEqual(plus.frame.size, CGSize(width: 24, height: 24))
+    XCTAssertEqual(plus.frame.maxX, 318)
     XCTAssertFalse(sidebar.subviews.contains { $0.accessibilityIdentifier() == "radius.native-shell.tab-search" })
     let circle = control.convert(button.frame, to: sidebar)
     XCTAssertEqual(circle.minX, 12)
     XCTAssertEqual(sidebar.bounds.maxY - circle.maxY, 12)
-    XCTAssertEqual(circle.midX, sidebar.bounds.maxX - plus.frame.midX)
     XCTAssertEqual(circle.midY, plus.frame.midY)
     button.performClick(nil)
     XCTAssertEqual(intents.filter { $0["action"] as? String == "run-app-update" }.count, 1)
@@ -190,6 +200,8 @@ final class RadiusNativeUpdateControlTests: XCTestCase {
     controller.update(state: state(false), animated: false)
     controller.updateAppUpdate(.init())
     XCTAssertTrue(control.isHidden)
+    XCTAssertFalse(downloads.isHiddenOrHasHiddenAncestor)
+    XCTAssertEqual(downloads.frame, downloadsFrame)
     XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
   }
 }
