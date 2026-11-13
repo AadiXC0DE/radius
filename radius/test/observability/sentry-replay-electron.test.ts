@@ -43,7 +43,7 @@ test('Electron Replay captures masked layout and linked feedback without private
         Sentry.captureFeedback({message:'Explicit fixture feedback'});
         await replay.flush(); await replay.stop(); await Sentry.getClient().flush(3000);
       };`, resolveDir: process.cwd() }, outfile: join(root, 'renderer.js'), bundle: true, platform: 'browser' })
-    writeFileSync(join(root, 'page.html'), '<!doctype html><html><body><main id="replay-layout-fixture"><h1 title="PRIVATE_TITLE">PRIVATE_CHAT_TEXT</h1><input value="PRIVATE_INPUT"><textarea>PRIVATE_COMPOSER</textarea><pre>PRIVATE_CODE</pre><a href="https://example.com/PRIVATE_URL">PRIVATE_LINK</a><div contenteditable>PRIVATE_EDIT</div></main><script src="renderer.js"></script></body></html>')
+    writeFileSync(join(root, 'page.html'), '<!doctype html><html><body><main id="replay-layout-fixture"><h1 title="PRIVATE_TITLE">PRIVATE_CHAT_TEXT</h1><input value="PRIVATE_INPUT"><textarea>PRIVATE_COMPOSER</textarea><pre>PRIVATE_CODE</pre><section class="browser-shell-diff-panel" data-project-git-diff-conversation-id="PRIVATE_CONVERSATION"><div data-project-git-diff-file-path="PRIVATE_REPO/config.ts" data-project-git-diff-file-key="PRIVATE_KEY">PRIVATE_DIFF</div></section><div data-project-git-diff-file-path="PRIVATE_STANDALONE_PATH" data-project-git-diff-file-key="PRIVATE_STANDALONE_KEY">PRIVATE_FILE</div><a href="https://example.com/PRIVATE_URL">PRIVATE_LINK</a><div contenteditable>PRIVATE_EDIT</div></main><script src="renderer.js"></script></body></html>')
     const script = `const {app,BrowserWindow}=require('electron');
       const assert=require('node:assert/strict');
       app.setActivationPolicy('prohibited');app.setPath('userData',${JSON.stringify(join(root, 'profile'))});

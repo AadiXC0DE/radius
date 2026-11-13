@@ -52,6 +52,9 @@ export function observeOperation<T>(
       report(() => Sentry.logger.info(`${name}.started`, attributes))
       return run(Sentry, span)
     }))
+    // Sentry may return a separate chain that closes the span and forwards the
+    // rejection. Consume that chain even when the application promise wins.
+    if (observed) void Promise.resolve(observed).catch(() => {})
     // The application promise is authoritative if an SDK callback throws after invoking it.
     return pending ?? observed ?? run()
   } catch { return pending ?? run() }

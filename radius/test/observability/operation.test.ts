@@ -75,3 +75,30 @@ test('a throwing result classifier cannot change or repeat application work', as
   }, {}, { isSuccess() { throw new Error('classification failed') } }), result)
   assert.equal(calls, 1)
 })
+
+test('a separate Sentry span promise cannot leak handled operation failures', async () => {
+  const original = new Error('handled application failure')
+  let calls = 0
+  let spanFinished = false
+  const adapter = load({
+    startSpan(_options: unknown, callback: Function) {
+      return Promise.resolve(callback({})).finally(() => { spanFinished = true })
+    },
+    logger: { info() {}, error() {} },
+  })
+  await assert.rejects(adapter.observeOperation('test', async () => { calls++; throw original }), error => error === original)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls, 1)
+  assert.equal(spanFinished, true)
+})
+
+test('rejected SDK cleanup does not replace a successful operation', async () => {
+  const adapter = load({
+    startSpan(_options: unknown, callback: Function) {
+      return Promise.resolve(callback({})).then(() => { throw new Error('SDK cleanup failed') })
+    },
+    logger: { info() {} },
+  })
+  assert.equal(await adapter.observeOperation('test', async () => 42), 42)
+  await new Promise(resolve => setImmediate(resolve))
+})
