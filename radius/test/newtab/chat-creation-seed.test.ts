@@ -53,3 +53,15 @@ test('project and worktree glyph identities survive seed roundtrips without requ
   const invalid = { ...seed, project: { ...seed.project, workspaceKind: 'unknown' } }
   assert.equal(readChatCreationSeed(`radius://newtab/?radiusChatCreation=${encodeURIComponent(JSON.stringify(invalid))}`), null)
 })
+
+
+test('a confirmed empty branch stays unselected while an unresolved branch stays pending', () => {
+  const confirmed = { ...seed, branch: null, branchResolved: true }
+  const roundtrip = readChatCreationSeed(withChatCreationSeed('radius://chat/', confirmed))
+  assert.deepEqual(roundtrip, confirmed)
+  assert.equal(creationBranchLabel(roundtrip), 'Choose a branch')
+  assert.equal(creationBranchLabel({ ...confirmed, branchResolved: false }), 'Loading')
+  assert.equal(creationBranchLabel({ ...confirmed, project: { ...seed.project!, status: 'creating' } }), 'Loading')
+  assert.equal(creationBranchLabel({ ...confirmed, project: { ...seed.project!, status: 'failed' } }), 'Branch unavailable')
+  assert.equal(readChatCreationSeed(`radius://chat/?radiusChatCreation=${encodeURIComponent(JSON.stringify({ ...confirmed, branchResolved: 'ready' }))}`), null)
+})

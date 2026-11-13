@@ -6,7 +6,7 @@ const { readFileSync, writeFileSync } = require('node:fs')
 const { join, basename } = require('node:path')
 const { URL, URLSearchParams } = require('node:url')
 const runDir = process.env.RADIUS_PAGE_CONTEXT_PAINT_RUN
-const { withWorkspaceTabPresentation, withChatCreationSeed, chatCreationScopeKey, buildNewtabPresentationSeed, newtabPresentationSeedWithRuntimePatch, withNewtabPresentationSeed } = require(join(runDir, 'workspace-presentation.cjs'))
+const { applyRuntimeProviderModelsFromSettingsPreferences, createClaudeCodeModelCatalog, withWorkspaceTabPresentation, withChatCreationSeed, chatCreationScopeKey, buildNewtabPresentationSeed, newtabPresentationSeedWithRuntimePatch, withNewtabPresentationSeed } = require(join(runDir, 'workspace-presentation.cjs'))
 const buildDir = process.env.RADIUS_CHAT_BUILD
 app.setPath('userData', join(runDir, 'profile'))
 app.on('window-all-closed', () => {})
@@ -52,7 +52,7 @@ const rect = `(() => {
     fast:surface?.querySelector('.t3-speed-trigger')?.getAttribute('aria-pressed'),
     projectLabel:surface?.querySelector('.newtab-project-control')?.textContent,
     branch:surface?.querySelector('.newtab-branch-control')?.textContent,
-    projectIcon:icon('.newtab-project-control'),branchIcon:icon('.newtab-branch-control'),
+    projectIcon:icon('.newtab-project-control'),branchIcon:icon('.newtab-branch-control'),modelIcon:icon('.t3-model-trigger .t3-control-icon'),
     banner:surface?.querySelector('.newtab-default-browser-prompt')?.textContent,
     start:surface?.classList.contains('internal-chat-surface--start'),url:location.href,
     editor:Boolean(document.querySelector('#app .ProseMirror'))};
@@ -86,9 +86,15 @@ app.whenReady().then(async () => {
     {workspaceKind:'worktree',pageContext:true,dismissBeforeHydration:false},
     {workspaceKind:'project',pageContext:false,dismissBeforeHydration:false},
     {workspaceKind:'worktree',pageContext:false,dismissBeforeHydration:false},
+    {workspaceKind:'worktree',pageContext:true,dismissBeforeHydration:false,noBranch:true},
+    {workspaceKind:'worktree',pageContext:false,dismissBeforeHydration:false,noBranch:true},
+    {workspaceKind:'worktree',pageContext:true,dismissBeforeHydration:false,noBranch:true,claudeAlias:true},
+    {workspaceKind:'worktree',pageContext:false,dismissBeforeHydration:false,noBranch:true,claudeAlias:true},
   ]) {
-    const {workspaceKind,pageContext,dismissBeforeHydration}=scenario
-    const caseId = `${workspaceKind}-${pageContext}-${dismissBeforeHydration}`
+    const {workspaceKind,pageContext,dismissBeforeHydration,noBranch,claudeAlias}=scenario
+    const initialBranch = noBranch ? null : 'feature/seed'
+    const initialBranchLabel = noBranch ? 'Choose a branch' : 'feature/seed'
+    const caseId = `${workspaceKind}-${pageContext}-${dismissBeforeHydration}${noBranch ? '-no-branch' : ''}${claudeAlias ? '-claude-alias' : ''}`
     appRequested = false
     appGate = new Promise(resolve => { releaseApp = resolve })
     const window = new BrowserWindow({ show: false, width: 600, height: 720,
@@ -102,9 +108,17 @@ app.whenReady().then(async () => {
       const fragment = new URLSearchParams({ radiusPageContext: JSON.stringify(seed) })
       const workspace = { projectPath: '/repo/worktree', projectLabel: 'Worktree <with & context>', workspaceKind }
       const runtime = {provider:'codex-bridge',model:'codex-bridge/gpt-5.4',credentialSource:'codex-config',intelligenceLevel:'xhigh',speed:'fast',agentExecutionMode:'project',permissionMode:'ask',chatMode:'agent'}
+      const catalogs = {}
+      if (claudeAlias) {
+        const catalog = createClaudeCodeModelCatalog()
+        const model = catalog.models.find(model => model.id === 'claude-code/fable-5-1')
+        catalogs['claude-code'] = { ...catalog, models: [...catalog.models, { ...model, id: 'claude-code/fable', alias: true }] }
+        Object.assign(runtime, { provider: 'claude-code', model: 'claude-code/fable', credentialSource: 'claude-native-config', intelligenceLevel: 'high', speed: 'standard' })
+      }
+      applyRuntimeProviderModelsFromSettingsPreferences({ agentHarnessRuntimeCatalogs: catalogs })
       const presentation = newtabPresentationSeedWithRuntimePatch(buildNewtabPresentationSeed({id:'default',colorId:'blue',offTheRecord:false}, {declaredChatDefaults:null}), runtime)
-      sharedDefaultSeed = newtabPresentationSeedWithRuntimePatch(presentation, {...runtime,model:'codex-bridge/gpt-5.5',intelligenceLevel:'medium',speed:'standard'})
-      const creation = {version:1,runtimeInherited:true,generation:`birth-${caseId}`,project:{label:workspace.projectLabel,scopeKey:chatCreationScopeKey(workspace.projectPath),workspaceKind},branch:'feature/seed',defaultBrowserPrompt:'visible'}
+      sharedDefaultSeed = newtabPresentationSeedWithRuntimePatch(presentation, {...runtime,provider:'codex-bridge',credentialSource:'codex-config',model:'codex-bridge/gpt-5.5',intelligenceLevel:'medium',speed:'standard'})
+      const creation = {version:1,runtimeInherited:true,generation:`birth-${caseId}`,project:{label:workspace.projectLabel,scopeKey:chatCreationScopeKey(workspace.projectPath),workspaceKind},branch:initialBranch,branchResolved:true,defaultBrowserPrompt:'visible'}
       const route = pageContext ? `radius://chat/?id=${seed.chatId}#${fragment}` : 'radius://chat/?newtab=1'
       void window.loadURL(withNewtabPresentationSeed(withChatCreationSeed(withWorkspaceTabPresentation(route, workspace),creation), presentation)).catch(error => report.errors.push(String(error)))
       await waitFor(() => window.webContents.executeJavaScript('Boolean(document.querySelector("#radius-chat-boot-shell [data-chat-input-shell]"))').catch(() => false), 'boot context')
@@ -113,12 +127,13 @@ app.whenReady().then(async () => {
       assert.equal(initial.title, pageContext ? seed.page.label : undefined)
       assert.ok(initial.projectLabel?.includes(workspace.projectLabel), 'boot project label must be seeded while React and host snapshots are blocked')
       assert.equal(initial.start, true)
-      assert.equal(initial.model, '5.4')
-      assert.equal(initial.effort, 'Extra High')
-      assert.equal(initial.fast, 'true')
+      assert.equal(initial.model, claudeAlias ? 'Fable 5.1' : '5.4')
+      assert.equal(initial.effort, claudeAlias ? 'High' : 'Extra High')
+      assert.equal(initial.fast, claudeAlias ? undefined : 'true')
       const cachedModel = await window.webContents.executeJavaScript(`JSON.parse(localStorage.getItem('radius:newtab-presentation-seed:v1')).runtime.selection.model`)
       assert.equal(cachedModel,'codex-bridge/gpt-5.5','split selection must not overwrite shared defaults')
-      assert.ok(initial.branch?.includes('feature/seed'))
+      assert.equal(initial.branch,initialBranchLabel)
+      assert.ok(initial.modelIcon, 'model provider icon must paint before React loads')
       assert.ok(initial.banner?.includes('Radius works best'))
       if (pageContext) assert.ok(initial.card.width > 0 && initial.card.height > 0)
       assert.equal(initial.editor, false, 'card must exist while the entire React chunk is blocked')
@@ -137,7 +152,7 @@ app.whenReady().then(async () => {
       }
       const hydrated = await window.webContents.executeJavaScript(rect)
       assert.ok(hydrated.projectLabel?.includes(workspace.projectLabel), 'hydration must retain the workspace seed before the first host snapshot')
-      for (const control of ['projectIcon','branchIcon']) {
+      for (const control of ['projectIcon','branchIcon','modelIcon']) {
         assert.deepEqual(hydrated[control],initial[control],`${caseId}: boot and React must draw the same ${control}`)
       }
       assert.equal(hydrated.branch, initial.branch)
@@ -154,7 +169,7 @@ app.whenReady().then(async () => {
       }
       const hydrationFrames = await window.webContents.executeJavaScript('window.__controlFrames.splice(0)')
       for (const frame of hydrationFrames) {
-        for (const field of ['projectLabel','branch','projectIcon','branchIcon','model','effort','fast']) assert.deepEqual(frame[field],initial[field],`${caseId}: intermediate hydration ${field}`)
+        for (const field of ['projectLabel','branch','projectIcon','branchIcon','modelIcon','model','effort','fast']) assert.deepEqual(frame[field],initial[field],`${caseId}: intermediate hydration ${field}`)
       }
       writeFileSync(join(runDir, `hydrated-${caseId}.png`), await capturePainted(window))
       assert.equal(window.isVisible(), false)
@@ -172,13 +187,13 @@ app.whenReady().then(async () => {
       // A global default snapshot arriving before the tab's selected runtime
       // must never replace the inherited controls.
       await window.webContents.executeJavaScript(`window.__emit('newtab:global-snapshot',${JSON.stringify({
-        skills:[],recentProjects:[],archivedProjects:[],defaultRuntimeSelection:{...runtime,model:'codex-bridge/gpt-5.5',speed:'standard',intelligenceLevel:'medium'},
-        piRuntimeModelOverrides:{},agentHarnessRuntimeCatalogs:{},agentHarnessModelCatalogs:{}
+        skills:[],recentProjects:[],archivedProjects:[],defaultRuntimeSelection:sharedDefaultSeed.runtime.selection,
+        piRuntimeModelOverrides:{},agentHarnessRuntimeCatalogs:catalogs,agentHarnessModelCatalogs:{}
       })})`)
       await pause(80)
       const afterGlobal = await window.webContents.executeJavaScript(rect)
       for (const field of ['model','effort','fast']) assert.equal(afterGlobal[field],initial[field],`global defaults replaced inherited ${field}`)
-      if (!pageContext) {
+      if (!pageContext && !claudeAlias) {
         await window.webContents.executeJavaScript(`document.querySelector('#app .t3-speed-trigger').click()`)
         await pause(80)
         const selectionCommand = await window.webContents.executeJavaScript(`window.__commands.filter(x=>x.payload?.type==='select-start-runtime').at(-1)`)
@@ -203,7 +218,7 @@ app.whenReady().then(async () => {
         const view=await window.webContents.executeJavaScript(rect)
         const presentedFrames = await window.webContents.executeJavaScript('window.__controlFrames.splice(0)')
         for (const frame of presentedFrames) {
-          for (const field of ['model','effort','fast']) assert.equal(frame[field],initial[field],`${caseId}/${name}: runtime ${field} regressed`)
+          for (const field of ['model','effort','fast','modelIcon']) assert.deepEqual(frame[field],initial[field],`${caseId}/${name}: runtime ${field} regressed`)
           assert.ok([priorBranch,expectedBranch].includes(frame.branch),`${caseId}/${name}: transient branch ${frame.branch}`)
           if (project?.projectPath !== '/repo/other') {
             assert.deepEqual(frame.projectIcon,initial.projectIcon,`${caseId}/${name}: transient project icon`)
@@ -218,14 +233,14 @@ app.whenReady().then(async () => {
         }
         if (view.branch !== expectedBranch) report.regressions.push(`${name}: expected ${expectedBranch}, got ${view.branch}`)
       }
-      const ready = {projectPath:workspace.projectPath,currentBranch:'feature/seed',defaultBranch:'main',dirtyFileCount:0,branches:[],status:'ready'}
+      const ready = {projectPath:workspace.projectPath,currentBranch:initialBranch,defaultBranch:'main',dirtyFileCount:0,branches:[],status:'ready'}
       const placeholder = {projectPath:'__attached__',projectLabel:workspace.projectLabel}
-      await stage('empty-first-snapshot',null,'feature/seed',null)
+      await stage('empty-first-snapshot',null,initialBranchLabel,null)
       // Real ordering: the git snapshot can be ahead of the tab attachment.
-      await stage('git-ready-before-path',ready,'feature/seed',placeholder)
-      await stage('other-project-ready',{...ready,projectPath:'/repo/other',currentBranch:'other'},'feature/seed')
-      await stage('current-project-loading',{...ready,status:'loading',currentBranch:null},'feature/seed')
-      await stage('current-project-ready',ready,'feature/seed')
+      await stage('git-ready-before-path',ready,initialBranchLabel,placeholder)
+      await stage('other-project-ready',{...ready,projectPath:'/repo/other',currentBranch:'other'},initialBranchLabel)
+      await stage('current-project-loading',{...ready,status:'loading',currentBranch:null},initialBranchLabel)
+      await stage('current-project-ready',ready,initialBranchLabel)
       await stage('confirmed-branch-change',{...ready,currentBranch:'feature/next'},'feature/next')
       await stage('confirmed-detached-head',{...ready,currentBranch:null},'Choose a branch')
       for (const currentBranch of ['feature/workflow', null]) {

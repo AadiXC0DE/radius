@@ -46,6 +46,7 @@ import type { NewtabTabSnapshot } from '@shared/internal-pages/contracts/chat'
 import { hostnameOrUrl } from '@renderer/features/chat/input/browser-shell-url-labels'
 import { connectPageFocus, pageFocus } from '../shared/page-focus'
 import { internalPageLoadingMarkup } from '../shared/loading-placeholder'
+import { brandIconMarkup, type BrandIconName } from '@inspector/brand-icons/glyphs'
 
 const BOOT_SHELL_ELEMENT_ID = 'radius-chat-boot-shell'
 
@@ -157,12 +158,13 @@ function escapeHtml(value: string): string {
 }
 
 // T3-style controls reserve the same icon and text bounds before React mounts.
-function modelSelectorMarkup(label: string, effortLabel?: string): string {
+function modelSelectorMarkup(label: string, effortLabel?: string, modelIcon?: BrandIconName): string {
   const safeLabel = escapeHtml(label.replace(/^GPT[-\s]*/i, ''))
   const chevron = lucideSvg('<path d="m6 9 6 6 6-6"/>', 14, 2.25, 't3-control-chevron')
   const brain = lucideSvg('<path d="M12 18V5"/><path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/><path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5A4 4 0 0 0 5 14.5a4 4 0 1 0 7 3.5 4 4 0 1 0 7-3.5 4 4 0 0 0-1.402-8"/>', 16, 2, 't3-control-icon')
   return `<button type="button" class="t3-composer-control t3-model-trigger" aria-haspopup="dialog" aria-expanded="false" aria-label="Select model">`
-    + `<span class="t3-control-icon" aria-hidden="true"></span><span class="t3-control-label">${safeLabel}</span>${chevron}</button>`
+    + (modelIcon ? `<span class="t3-control-icon">${brandIconMarkup(modelIcon)}</span>` : '')
+    + `<span class="t3-control-label">${safeLabel}</span>${chevron}</button>`
     + (effortLabel ? `<button type="button" class="t3-composer-control t3-effort-trigger" aria-haspopup="menu" aria-expanded="false" aria-label="Reasoning effort">${brain}<span class="t3-control-label">${escapeHtml(effortLabel)}</span>${chevron}</button>` : '')
 }
 
@@ -284,7 +286,7 @@ function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pa
     + `</div>`
     + `<div data-chat-runtime-effort="${showIntelligence}" class="chat-input-toolbar-trailing flex min-w-0 items-center justify-end gap-1">`
     + (showSpeed ? speedToggleMarkup(speed) : '')
-    + modelSelectorMarkup(modelLabel, showIntelligence ? intelligenceLabel : undefined)
+    + modelSelectorMarkup(modelLabel, showIntelligence ? intelligenceLabel : undefined, presentationSeed?.runtime.modelIcon)
     + `<button type="button" disabled data-radius-boot-composer-send="" aria-label="Send message" `
     + `class="chat-input-send inline-flex items-center justify-center size-8 shrink-0 rounded-full bg-[var(--chat-input-send-bg)] text-[var(--chat-input-send-fg)] disabled:pointer-events-none disabled:opacity-50 transition-none">${ARROW_UP_ICON}</button>`
     + `</div></div></div></div>`

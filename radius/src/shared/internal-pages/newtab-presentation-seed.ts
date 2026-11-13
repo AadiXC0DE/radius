@@ -5,6 +5,7 @@ import type {
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import type { PiCodexIntelligenceLevel, PiCodexSpeed } from '@shared/pi/codex-runtime-settings'
+import type { BrandIconName } from '@inspector/brand-icons/glyphs'
 
 export const NEWTAB_PRESENTATION_SEED_QUERY_PARAM = 'radiusPresentationSeed'
 export const NEWTAB_PRESENTATION_SEED_STORAGE_KEY = 'radius:newtab-presentation-seed:v1'
@@ -26,6 +27,7 @@ export interface NewtabPresentationSeed {
   runtime: {
     selection: BrowserShellRuntimeSelection
     modelLabel: string
+    modelIcon?: BrandIconName
     intelligenceLabel: string
     intelligenceBars: number
     intelligenceTotalBars: number
@@ -111,6 +113,7 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
   const colorHex = readString(value.profile.colorHex)
   const selection = normalizeRuntimeSelection(value.runtime.selection)
   const modelLabel = readString(value.runtime.modelLabel)
+  const modelIcon = value.runtime.modelIcon
   const intelligenceLabel = readString(value.runtime.intelligenceLabel)
   const intelligenceBars = Number(value.runtime.intelligenceBars)
   const intelligenceTotalBars = Number(value.runtime.intelligenceTotalBars)
@@ -120,6 +123,7 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
     !isColorHex(colorHex) ||
     !selection ||
     !modelLabel ||
+    (modelIcon !== undefined && !['openai', 'claude', 'cursor', 'zai'].includes(modelIcon as string)) ||
     !intelligenceLabel ||
     !Number.isInteger(intelligenceBars) ||
     !Number.isInteger(intelligenceTotalBars) ||
@@ -140,6 +144,7 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
     runtime: {
       selection,
       modelLabel,
+      ...(modelIcon ? { modelIcon: modelIcon as BrandIconName } : {}),
       intelligenceLabel,
       intelligenceBars: Math.max(0, Math.min(normalizedIntelligenceTotalBars, intelligenceBars)),
       intelligenceTotalBars: normalizedIntelligenceTotalBars,

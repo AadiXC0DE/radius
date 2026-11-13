@@ -29,6 +29,7 @@ export function seedChatCreation(rawUrl: string, extras: BrowserShellTabExtras =
       workspaceKind: resolveWorkspaceKind(extras) ?? 'project',
       ...(extras.worktreeStatus ? { status: extras.worktreeStatus } : {}) } : null,
     branch: git?.currentBranch ?? null,
+    branchResolved: git?.success === true,
     defaultBrowserPrompt: status ? (status.isDefault || !status.canPrompt ? 'dismissed' : 'visible') : 'unknown',
   })
 }

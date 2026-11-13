@@ -122,6 +122,32 @@ test('creation URL shows the same nondefault model, effort and fast mode as nati
   const seed = readNewtabPresentationSeedFromUrl(url)!
   assert.deepEqual(seed.runtime.selection, startChatRuntime)
   assert.equal(seed.runtime.modelLabel, 'GPT-5.4')
+  assert.equal(seed.runtime.modelIcon, 'openai')
   assert.equal(seed.runtime.intelligenceLabel, 'Extra High')
   assert.equal(seed.runtime.showSpeed, true)
+})
+
+test('creation carries a successful empty branch lookup separately from a missing or failed lookup', async () => {
+  const { seedChatCreation } = await import('../../src/renderer/features/tabs/runtime/chat-creation-seed')
+  const { readChatCreationSeed, creationBranchLabel } = await import('../../src/shared/chat/chat-creation-seed')
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const projectPath = '/repo/detached-worktree'
+  try {
+    for (const response of [undefined, { success: false, projectPath, currentBranch: null },
+      { success: true, projectPath, currentBranch: null }, { success: true, projectPath, currentBranch: 'main' }]) {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+        addEventListener() {}, removeEventListener() {},
+        localStorage: { getItem: (key: string) => key === 'browser-shell.project-git.surface-state.v1'
+          ? JSON.stringify(response ? { [projectPath]: { response, updatedAt: 1 } } : {}) : null },
+      } })
+      const seed = readChatCreationSeed(seedChatCreation('radius://chat/', {
+        projectPath, projectLabel: 'Detached worktree', workspaceKind: 'worktree',
+      }))!
+      assert.equal(seed.branchResolved, response?.success === true)
+      assert.equal(creationBranchLabel(seed), response?.success ? response.currentBranch ?? 'Choose a branch' : 'Loading')
+    }
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
 })
