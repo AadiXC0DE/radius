@@ -56,4 +56,3 @@ export async function readSavedDataMetadata(partition: string, kind: SavedDataKi
     if (!window.isDestroyed()) window.destroy()
   }
 }
-

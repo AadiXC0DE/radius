@@ -42,4 +42,3 @@ enum RadiusNativeActionColor {
     return .init(red: base.red * lower, green: base.green * lower, blue: base.blue * lower)
   }
 }
-
