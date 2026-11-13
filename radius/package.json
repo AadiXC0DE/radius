@@ -1,7 +1,7 @@
 {
   "name": "radiusbrowser",
   "productName": "Radius",
-  "version": "0.1.100-nightly.10",
+  "version": "0.1.100-nightly.17",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "type": "module",
@@ -71,7 +71,7 @@
     "test:first-submit-motion": "tsx --tsconfig tsconfig.test.json --test test/chat-streaming/browser/first-submit-motion.test.ts",
     "test:first-submit-feedback": "tsx --tsconfig tsconfig.test.json --test test/chat-streaming/browser/first-submit-feedback.test.ts",
     "test:reconnect-geometry": "tsx --tsconfig tsconfig.test.json --test test/chat-streaming/browser/reconnect-geometry.test.ts",
-    "test:chat-pages": "tsx --tsconfig tsconfig.test.json --test test/chat-conversations/chat-page-route-change.test.tsx test/chat-provider/thinking-level-isolation.test.ts",
+    "test:chat-pages": "tsx --tsconfig tsconfig.test.json --test test/chat-conversations/chat-page-route-change.test.tsx test/chat-conversations/page-chat-split.test.ts test/chat-conversations/chat-workspace-inheritance.test.ts test/chat-provider/thinking-level-isolation.test.ts",
     "test:chat-delivery": "tsx --tsconfig tsconfig.test.json --test test/internal-pages/channel-coverage.test.ts test/internal-pages/first-chat-submit.test.ts test/internal-pages/newtab-host-bridge.test.ts test/chat-input/chat-command-result-waiter.test.ts",
     "test:chat-receipts-e2e": "RADIUS_CHAT_RECEIPTS_E2E=1 node --test test/internal-pages/chat-receipts-electron.test.mjs",
     "test:chat-blobs": "tsx --tsconfig tsconfig.test.json --test test/chat-blob-store.test.ts test/chat/*.test.ts",
@@ -223,7 +223,8 @@
     "tesseract.js": "^7.0.0",
     "ws": "^8.20.0",
     "zod": "4.3.6",
-    "onnxruntime-node": "1.30.0"
+    "onnxruntime-node": "1.30.0",
+    "@inspector/observability": "workspace:*"
   },
   "optionalDependencies": {
     "@img/sharp-darwin-arm64": "0.34.5",
@@ -240,7 +241,7 @@
     "@openai/codex": "0.164.0",
     "@sandbox-technologies/release-kit": "workspace:*",
     "@sandbox-technologies/radius-cli": "workspace:0.1.63",
-    "@sandbox-technologies/electron": "44.2.0-sandbox.2.0.32",
+    "@sandbox-technologies/electron": "44.2.0-sandbox.2.0.33",
     "@sentry/cli": "2.58.5",
     "@sentry/vite-plugin": "^5.1.1",
     "@tailwindcss/vite": "^4.0.0",
@@ -250,7 +251,7 @@
     "@types/react-dom": "^19.2.3",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^5.2.0",
-    "electron": "npm:@sandbox-technologies/electron@44.2.0-sandbox.2.0.32",
+    "electron": "npm:@sandbox-technologies/electron@44.2.0-sandbox.2.0.33",
     "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
     "eslint": "^9.39.4",

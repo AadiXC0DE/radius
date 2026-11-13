@@ -1,3 +1,4 @@
+import { chatTurnSentryRecorder } from '@main/lib/observability/chat-turn-sentry'
 import { app, BrowserWindow, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -2835,6 +2836,7 @@ export class ChatTurnService {
    * instrumentation inside the agent host (see chat-turn-recorder.ts).
    */
   private beginTurnTccTelemetry(active: ActiveTurn, origin: 'user' | 'agent'): void {
+    chatTurnSentryRecorder.start({ turnId: active.turnId, conversationId: active.conversationId, requestId: active.requestId, provider: active.source, model: active.modelId, startedAt: active.startedAt, trace: active.request.trace })
     if (active.source === PI_RUNTIME_PROVIDER_ID) return
     chatTurnTccTelemetryRecorder.beginTurn({
       turnId: active.turnId,
@@ -2857,6 +2859,7 @@ export class ChatTurnService {
     message: string | undefined,
     completedAt: number,
   ): void {
+    chatTurnSentryRecorder.finish(active.turnId, status, completedAt)
     void chatTurnTccTelemetryRecorder.finishTurn(active.turnId, {
       status,
       message,
@@ -2883,6 +2886,7 @@ export class ChatTurnService {
     const refEvents = events.map((event) => this.journal.fileBackEventImages(event))
     this.journal.appendEvents(refEvents)
     chatTurnTccTelemetryRecorder.recordEvents(active.turnId, refEvents)
+    chatTurnSentryRecorder.record(active.turnId, refEvents)
     const payload: BrowserShellChatTurnEventsPayload = {
       turnId: active.turnId,
       events: refEvents,
@@ -3073,6 +3077,7 @@ export class ChatTurnService {
     // paths; this only drops a leftover record if a turn is disposed without
     // ever reaching an end payload.
     chatTurnTccTelemetryRecorder.abandonTurn(active.turnId)
+    chatTurnSentryRecorder.finish(active.turnId, 'cancelled')
   }
 }
 

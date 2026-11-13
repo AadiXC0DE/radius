@@ -119,6 +119,7 @@ export function createProfileSpaces(deps: {
   selected: (id: string) => void
   ready?: (window: BrowserWindow) => Promise<void>
   diagnostic?: (phase: string, window: BrowserWindow, source?: BrowserWindow) => void
+  beginOperation?: ProfileSpacesHost<BrowserWindow>['beginOperation']
   collection?: ProfileSpacesHost<BrowserWindow>['collection']
   prewarm?: ProfileSpacesHost<BrowserWindow>['prewarm']
   prepareTransition?: (source: BrowserWindow, target: BrowserWindow) => void
@@ -126,17 +127,22 @@ export function createProfileSpaces(deps: {
 }): ProfileSpacesController<BrowserWindow> {
   return new ProfileSpacesController({ ...deps,
     ready: async window => {
+      const operation = deps.beginOperation?.('runtime-ready', { windowId: window.id })
+      let stage: 'document' | 'native-shell' = 'document'
       let phase = 'space-document'
       deps.diagnostic?.(`${phase}:wait`, window)
       try {
         await waitForSpaceWindow(window)
         deps.diagnostic?.(`${phase}:ready`, window)
+        stage = 'native-shell'
         phase = 'space-native-shell'
         deps.diagnostic?.(`${phase}:wait`, window)
         await deps.ready?.(window)
         deps.diagnostic?.(`${phase}:ready`, window)
+        operation?.finish('succeeded', { stage })
       } catch (error) {
         deps.diagnostic?.(`${phase}:failed`, window)
+        operation?.finish(window.isDestroyed() ? 'cancelled' : 'failed', { stage })
         throw error
       }
     },

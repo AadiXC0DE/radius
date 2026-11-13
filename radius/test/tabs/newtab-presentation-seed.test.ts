@@ -219,3 +219,13 @@ test('normal and private profile caches cannot read each other', () => {
   assert.equal(readCachedNewtabPresentationSeed(storage(normalValues))?.profile.id, 'default')
   assert.equal(readCachedNewtabPresentationSeed(storage(privateValues))?.profile.id, 'private')
 })
+
+test('model icon identity survives seed transport and rejects markup as an icon name', () => {
+  const seed = makeSeed()
+  for (const modelIcon of ['openai', 'claude', 'cursor', 'zai'] as const) {
+    const withIcon = createNewtabPresentationSeed({ ...seed, runtime: { ...seed.runtime, modelIcon } })
+    assert.equal(readNewtabPresentationSeedFromUrl(withNewtabPresentationSeed('radius://chat/', withIcon))?.runtime.modelIcon, modelIcon)
+    assert.notEqual(withIcon.generation, seed.generation)
+  }
+  assert.throws(() => createNewtabPresentationSeed({ ...seed, runtime: { ...seed.runtime, modelIcon: '<svg onload=bad>' as never } }))
+})

@@ -8,6 +8,7 @@ import {
 } from '@shared/internal-pages/newtab-presentation-seed'
 import type { SettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import thinkingLevelIndicator from '@inspector/chat-core/thinking-level-indicator'
+import { runtimeModelIconName } from '@renderer/features/chat/runtime/runtime-model-icon'
 import {
   resolveBrowserShellRuntimeSelection,
   resolveInitialRuntimeSelection,
@@ -36,6 +37,7 @@ function presentationRuntimeForSelection(
   return {
     selection,
     modelLabel,
+    modelIcon: runtimeModelIconName(selection),
     intelligenceLabel,
     intelligenceBars: intelligenceIndicator.filledBars,
     intelligenceTotalBars: intelligenceIndicator.totalBars,

@@ -46,7 +46,6 @@ import {
 import {
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
-  resolveInitialRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import {
   capabilitiesForRuntimeProvider,
@@ -101,6 +100,8 @@ import {
 import { debugProjectGitBranchSync } from '@renderer/features/project-git/debug/project-git-branch-sync-debug'
 import { setProjectGitDiffTabStatsFromFiles } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
+import { rendererChatRuntimeService } from '@renderer/features/chat/host/renderer-chat-runtime-service'
+import { normalizeRuntimeSelection } from '@shared/internal-pages/newtab-presentation-seed'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import { postAppearanceToInternalPage } from '@renderer/shared/appearance/internal-page-appearance-registry'
 import { dispatchNewtabReady } from '@renderer/features/tabs/internal-pages/newtab-events'
@@ -500,6 +501,11 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     }
     return { type, chatId: message.chatId }
   }
+  if (type === 'select-start-runtime') {
+    const runtime = normalizeRuntimeSelection(message.runtime)
+    const revision = toMessagePayload(message.runtime).revision
+    return runtime ? { type, runtime: { ...runtime, ...(typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {}) } } : null
+  }
   if (type === 'set-default-chat-model') {
     const model = typeof message.model === 'string' ? message.model.trim() : ''
     if (!model) return null
@@ -640,19 +646,12 @@ function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserT
   }
 }
 
-function buildStartRuntimeSelection() {
-  return resolveInitialRuntimeSelection(
-    settingsPreferencesStore.getSnapshot().declaredChatDefaults,
-    { agentExecutionMode: 'project' },
-  )
-}
-
 function buildStartComposerContext(
   activeTab: Pick<BrowserTab, 'tabId' | 'url'>,
   browserTabs: readonly BrowserShellHostBrowserTab[],
   profileId: string | null,
 ): NonNullable<MaybeChatContext> {
-  const runtime = buildStartRuntimeSelection()
+  const runtime = rendererChatRuntimeService.getRuntimeSelectionForTab(activeTab.tabId)
   const openBrowserTabs = browserTabs.map(browserTabContextFromHostTab)
   const currentBrowserTab = openBrowserTabs.find((tab) => tab.tabId === String(activeTab.tabId))
 
@@ -995,7 +994,7 @@ export function installChatCommandBridge(
         : {}),
       ...(selected ? { conversation: toConversationSnapshot(selected) } : {}),
       ...(context ? { context } : {}),
-      ...(context?.runtime ? { runtime: context.runtime } : {}),
+      ...(context?.runtime || extras?.startChatRuntime ? { runtime: context?.runtime ?? extras?.startChatRuntime } : {}),
       session: {
         isStreaming,
         faviconStatus,
@@ -2364,6 +2363,13 @@ export function installChatCommandBridge(
       getDeps().updateConversationInputState(session.identity.scopeId, session.identity.conversation.id, {
         inputValue: command.value,
       })
+      return { handled: true }
+    },
+    'select-start-runtime': (command) => {
+      const tab = getTab()
+      if (!tab || parseChatPageUrl(tab.url)) return { handled: false, reason: 'start runtime requires a draft tab' }
+      rendererChatRuntimeService.setStartRuntimeSelection(tab.tabId, command.runtime)
+      sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE)
       return { handled: true }
     },
     'select-runtime': handleRuntimeSelectionCommand,

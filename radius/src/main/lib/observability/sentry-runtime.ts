@@ -1,3 +1,8 @@
+import { sanitizeSentryEvent, sanitizeSentryLog } from '@inspector/observability'
+import { installOperationalWarningReporter, inDiagnosticCohort } from '@shared/observability/operational-warnings'
+import { installIngestionHealth } from './ingestion-health'
+import { startRuntimeHealth } from './runtime-health'
+import { installSentrySessionProtocol } from './sentry-session-protocol'
 import * as Sentry from '@sentry/electron/main'
 import { IPCMode } from '@sentry/electron/main'
 import { app, BrowserWindow, ipcMain, session, type Session } from 'electron'
@@ -65,21 +70,6 @@ export function setSentryDiagnosticUser(user: { id?: string } | null): void {
     })
 }
 
-// IMPORTANT: `@sentry/electron` reads `getSessions` once per integration
-// during init time (see radius/node_modules/@sentry/electron/main/ipc.js — the
-// protocol registration loop iterates `options.getSessions()` exactly once
-// during `setupIpc`). Profiles created AFTER Sentry init therefore won't
-// have the Sentry IPC protocol / preload / header-injection wired into
-// their partitioned session. Profile-window crash reports still surface
-// because the parent main process catches them, but renderer-side telemetry
-// emitted from a session created post-init may miss enriched headers.
-//
-// Follow-up: when a new profile partition is added at runtime
-// (`profile-registry.onProfileAdded`), re-invoke the relevant Sentry init
-// helpers for that session, or call `app.whenReady` → restart. For now we
-// accept the limitation: the default partition (the only one used during
-// most of the app lifetime) is always covered, and any other profile is
-// usually opened from the menu after Sentry init completes anyway.
 export function getRadiusBrowserSentrySessions(): Session[] {
   const sessions = new Set<Session>()
   sessions.add(session.defaultSession)
@@ -120,7 +110,8 @@ export function initSentryMain(): void {
   fullDiagnostics = isFullSentryDiagnosticsUser(diagnosticUser)
   let startupProfiler: ReturnType<typeof import('@sentry/profiling-node').nodeProfilingIntegration> | undefined
   let startupProfilerError: unknown
-  if (fullDiagnostics) {
+  const profilingCohort = inDiagnosticCohort(getInstallId(), 5)
+  if (fullDiagnostics || profilingCohort) {
     try {
       const { nodeProfilingIntegration } = createRequire(import.meta.url)('@sentry/profiling-node') as typeof import('@sentry/profiling-node')
       startupProfiler = nodeProfilingIntegration()
@@ -135,14 +126,21 @@ export function initSentryMain(): void {
   try {
     Sentry.init({
       dsn,
-      environment: harnessRun ? RADIUS_BROWSER_SENTRY_EVAL_ENVIRONMENT : getRadiusBrowserSentryEnvironment(metadata, app.isPackaged),
+      environment: harnessRun ? RADIUS_BROWSER_SENTRY_EVAL_ENVIRONMENT : getRadiusBrowserSentryEnvironment({ ...metadata, version: app.getVersion() }, app.isPackaged),
       release: buildRadiusBrowserSentryRelease(app.getVersion()),
       tracesSampler: ({ inheritOrSampleWith }) => sentryDiagnosticTraceSampleRate(
         fullDiagnostics, app.isPackaged ? 0.3 : 1, inheritOrSampleWith,
       ),
-      profilesSampler: () => fullDiagnostics ? 1 : 0,
+      profilesSampler: context => String(context.transactionContext?.op ?? '').startsWith('gen_ai') ? 0 : (fullDiagnostics || profilingCohort ? 1 : 0),
+      maxBreadcrumbs: 60,
+      maxValueLength: 1024,
+      beforeSend: sanitizeSentryEvent,
+      beforeSendTransaction: sanitizeSentryEvent,
+      beforeSendLog: sanitizeSentryLog,
+      sendClientReports: true,
       initialScope: { user: diagnosticUser ?? { id: getInstallId() }, tags: { fullDiagnostics: String(fullDiagnostics) } },
       enableLogs: true,
+      tracePropagationTargets: [/^https:\/\/(?:www\.)?(?:radiusbrowser\.com|tryinspector\.com|release-kit\.dev)(?:\/|$)/],
       ipcMode: IPCMode.Both,
       integrations: (integrations) => [
         ...integrations
@@ -159,7 +157,7 @@ export function initSentryMain(): void {
       },
       ignoreErrors: [...RADIUS_BROWSER_SENTRY_IGNORE_ERRORS_MAIN],
     })
-    Sentry.setTags(buildRadiusBrowserSentryTags(metadata))
+    Sentry.setTags({ ...buildRadiusBrowserSentryTags(metadata), 'profiling.cohort': String(profilingCohort) })
     if (harnessRun) {
       // Renderer events are forwarded through this process carrying the
       // build's channel; restamp them too.
@@ -168,6 +166,13 @@ export function initSentryMain(): void {
       const harnessRunId = process.env.INSPECTOR_AGENT_HARNESS_RUN_ID?.trim()
       if (harnessRunId) Sentry.setTag('agentHarnessRun', harnessRunId)
     }
+    installSentrySessionProtocol()
+    installIngestionHealth(Sentry)
+    installOperationalWarningReporter(console, (level, event, attributes) => Sentry.logger[level](event, attributes))
+    void app.whenReady().then(() => startRuntimeHealth(Sentry)).catch(() => { /* Optional runtime diagnostics. */ })
+    // Native stack sampling SIGSEGVs in the pinned Electron run-as-Node probe.
+    // Runtime health reports recovered main-thread blocks without native sampling.
+    Sentry.setTag('mainHangDetection', 'recovered-blocks')
     if (startupProfiler) {
       profilingSetup = Promise.resolve()
       Sentry.setTag('mainProfiling', 'ready')

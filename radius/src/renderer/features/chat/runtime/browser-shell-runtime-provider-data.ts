@@ -347,11 +347,11 @@ export function modelsForProvider(provider: BrowserShellRuntimeProvider): Runtim
 }
 
 /**
- * Align the renderer's bootstrap catalog with the resolved label carried by a
+ * Align the renderer's bootstrap catalog with the resolved controls carried by a
  * new-tab presentation seed. Internal chat pages do not have synchronous
  * access to the host's discovered catalog, so without this overlay React's
- * first render briefly falls back to the bundled label before the host
- * snapshot arrives.
+ * first render briefly falls back to bundled labels or hides effort/speed
+ * controls for a discovered alias. The host catalog replaces this overlay.
  */
 export function applyRuntimeProviderPresentationSeed(
   seed: NewtabPresentationSeed | null | undefined,
@@ -368,17 +368,21 @@ export function applyRuntimeProviderPresentationSeed(
 
   const existingIndex = catalog.models.findIndex((model) => model.id === modelId)
   const existingModel = existingIndex >= 0 ? catalog.models[existingIndex] : null
-  if (existingModel?.label === modelLabel) return
+  if (existingModel?.label === modelLabel
+    && existingModel.thinking === seed.runtime.showIntelligence
+    && existingModel.supportsPrioritySpeed === seed.runtime.showSpeed) return
 
-  const seededModel = existingModel
-    ? { ...existingModel, label: modelLabel }
-    : {
-        id: modelId,
-        runtimeModelId: modelId.slice(modelId.indexOf('/') + 1),
-        label: modelLabel,
-        credentialSource: seed.runtime.selection.credentialSource,
-        available: true,
-      }
+  const seededModel = {
+    ...(existingModel ?? {
+      id: modelId,
+      runtimeModelId: modelId.slice(modelId.indexOf('/') + 1),
+      credentialSource: seed.runtime.selection.credentialSource,
+      available: true,
+    }),
+    label: modelLabel,
+    thinking: seed.runtime.showIntelligence,
+    supportsPrioritySpeed: seed.runtime.showSpeed,
+  }
   const models = [...catalog.models]
   if (existingIndex >= 0) models[existingIndex] = seededModel
   else models.push(seededModel)

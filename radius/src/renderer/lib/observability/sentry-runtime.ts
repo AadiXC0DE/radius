@@ -1,3 +1,7 @@
+import { createFeedbackCorrelation } from './feedback-correlation'
+import { privateReplayOptions } from './replay-policy'
+import { setDiagnosticReporter } from '@inspector/logger'
+import { sanitizeSentryEvent, sanitizeSentryLog, safeErrorAttributes } from '@inspector/observability'
 import * as Sentry from '@sentry/electron/renderer'
 import { init as reactInit } from '@sentry/react'
 import { getRadiusCoreSentryDiagnostics } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
@@ -23,12 +27,13 @@ type FrameworkInit = NonNullable<Parameters<typeof Sentry.init>[1]>
 let initialized = false
 let enabled = false
 let diagnosticsEnabled = false
+const feedbackCorrelation = createFeedbackCorrelation()
 
 function fullDiagnostics(): boolean {
   return diagnosticsEnabled
 }
 
-export function initSentryRenderer(): void {
+export function initSentryRenderer(options: { feedback?: boolean } = {}): void {
   if (initialized) return
 
   const metadata = {
@@ -52,19 +57,27 @@ export function initSentryRenderer(): void {
     Sentry.init(
       {
         dsn,
-        environment: getRadiusBrowserSentryEnvironment(metadata, !import.meta.env.DEV),
+        environment: getRadiusBrowserSentryEnvironment({ ...metadata, version: __RADIUS_BROWSER_VERSION__ }, !import.meta.env.DEV),
         release: buildRadiusBrowserSentryRelease(__RADIUS_BROWSER_VERSION__),
         tracesSampler: ({ inheritOrSampleWith }) => sentryDiagnosticTraceSampleRate(
           fullDiagnostics(), 0.3, inheritOrSampleWith,
         ),
         enableLogs: true,
-        sendDefaultPii: true,
+        sendDefaultPii: false,
+        maxBreadcrumbs: 60,
+        maxValueLength: 1024,
+        beforeSendLog: sanitizeSentryLog,
+        beforeSendTransaction: sanitizeSentryEvent,
+        tracePropagationTargets: [/^https:\/\/(?:www\.)?(?:radiusbrowser\.com|tryinspector\.com|release-kit\.dev)(?:\/|$)/],
         integrations: (integrations) => [
           ...integrations.map((integration) => withSentryDiagnosticFilter(integration, fullDiagnostics)),
           Sentry.browserTracingIntegration(),
+          Sentry.eventLoopBlockIntegration({ threshold: 5_000, pollInterval: 1_000, captureStackTrace: false }),
+          Sentry.replayIntegration(privateReplayOptions),
+          Sentry.feedbackIntegration({ autoInject: options.feedback === true, showName: false, showEmail: false, useSentryUser: { name: '', email: '' }, enableScreenshot: false, buttonLabel: 'Report a problem', formTitle: 'Report a problem' }),
         ],
-        replaysSessionSampleRate: 0,
-        replaysOnErrorSampleRate: 0,
+        replaysSessionSampleRate: 0.005,
+        replaysOnErrorSampleRate: 0.01,
         ignoreErrors: [...RADIUS_BROWSER_SENTRY_IGNORE_ERRORS_RENDERER],
         initialScope: {
           tags: buildRadiusBrowserSentryTags(metadata),
@@ -73,11 +86,13 @@ export function initSentryRenderer(): void {
           if (!fullDiagnostics() && shouldFilterRendererExtensionError(event)) {
             return null
           }
-          return event
+          if (event.event_id && event.exception) feedbackCorrelation.remember(event.event_id)
+          return sanitizeSentryEvent(event)
         },
       },
       reactInit as FrameworkInit,
     )
+    Sentry.getClient()?.on('beforeSendFeedback', feedbackCorrelation.attach)
     // Electron's renderer SDK ignores initialScope; set this after init.
     Sentry.setTag('chatDeliveryRuntime', import.meta.env.DEV || __RADIUS_BROWSER_SENTRY_ENABLE_DEV__ ? 'development' : 'packaged')
     // Main owns the verified diagnostic state, including auth-read recovery.
@@ -90,6 +105,7 @@ export function initSentryRenderer(): void {
         Sentry.setTag('fullDiagnostics', String(active))
       })
     }
+    setDiagnosticReporter((level, component, args) => Sentry.logger[level]('renderer.operational_warning', { component, argumentCount: args.length, ...safeErrorAttributes(args.find(value => value instanceof Error)) }))
     setChatDeliveryReporter(createChatDeliveryReporter(Sentry))
     recordChatDeliveryDiagnostic('diagnostics.ready')
     initialized = true
