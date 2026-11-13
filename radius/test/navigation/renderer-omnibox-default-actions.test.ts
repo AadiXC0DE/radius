@@ -385,6 +385,23 @@ test('blank split terminal picks the group folder and binds the existing pane be
   }
 })
 
+test('blank split chat seeds its inherited workspace before navigation and without a new binding', async () => {
+  const h = projectFixture()
+  h.tabs.tabs = [{ ...h.tabs.tabs[0], url: 'about:blank' }]
+  let navigated = false
+  assert.equal(await performOmnibarDefaultAction('new-chat', { ...h.context, replaceBlankTab: true }, false,
+    h.tabs, undefined, (tabId, rawUrl) => {
+      const url = new URL(rawUrl)
+      assert.equal(tabId, 7)
+      assert.equal(url.searchParams.get('projectAttached'), '1')
+      assert.equal(url.searchParams.get('projectLabel'), 'Feature')
+      assert.equal(rawUrl.includes('/repos/'), false)
+      navigated = true
+    }, h.services), 7)
+  assert.equal(navigated, true)
+  assert.deepEqual([h.attached, h.started, h.calls, h.splits], [[], [], [], []])
+})
+
 test('split terminals reject stale group/project context before creating, binding or navigating', async () => {
   for (const replaceBlankTab of [false, true]) {
     for (const change of ['invalid', 'removed', 'replaced', 'group-rebound', 'ungrouped', 'moved', 'closed', 'navigated'] as const) {

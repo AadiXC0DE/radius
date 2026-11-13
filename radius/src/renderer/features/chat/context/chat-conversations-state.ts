@@ -58,6 +58,9 @@ export type EnsureConversationRequest = {
   profileId?: string | null
   projectPath?: string | null
   projectLabel?: string | null
+  workspaceKind?: BrowserShellTabExtras['workspaceKind']
+  workspaceId?: string
+  sourceProjectPath?: string
   browsingSessionId?: string | null
   persistenceRootPath?: string | null
   label?: string

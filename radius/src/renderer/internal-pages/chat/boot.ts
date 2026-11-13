@@ -1,3 +1,4 @@
+import { chatCreationSeed } from './creation-bootstrap'
 /**
  * Chat surface boot entry — the only JavaScript on the critical
  * first-paint path of the Radius newtab (the radius-core chat surface).
@@ -102,16 +103,19 @@ const stagedPresentationSeed = readStagedNewtabPresentationSeed(
   { profileId: urlPresentationSeed?.profile.id },
 )
 const cachedPresentationSeed = readCachedNewtabPresentationSeed(presentationSeedStorage)
-const selectedPresentationSeed = selectNewtabPresentationSeed({
+const inheritedRuntimeSeed = chatCreationSeed?.runtimeInherited === true && urlPresentationSeed !== null
+const selectedPresentationSeed = inheritedRuntimeSeed
+  ? { seed: urlPresentationSeed, source: 'url' as const }
+  : selectNewtabPresentationSeed({
   urlSeed: urlPresentationSeed,
   stagedSeed: stagedPresentationSeed,
   cachedSeed: cachedPresentationSeed,
 })
 const presentationSeed = selectedPresentationSeed.seed
-if (stagedPresentationSeed && selectedPresentationSeed.source === 'url') {
+if (!inheritedRuntimeSeed && stagedPresentationSeed && selectedPresentationSeed.source === 'url') {
   clearStagedNewtabPresentationSeed(presentationSeedStorage, stagedPresentationSeed.generation)
 }
-if (presentationSeed) {
+if (presentationSeed && !inheritedRuntimeSeed) {
   cacheNewtabPresentationSeed(presentationSeedStorage, presentationSeed)
 }
 ;(window as Window & { __radiusNewtabPresentationSeed?: NewtabPresentationSeed })
@@ -155,6 +159,7 @@ if (isChatRenderBenchmarkUrl() || isSubagentPage) {
   // as a pristine start surface. Only existing conversations wait at the
   // bottom for their transcript; boot and React must make the same decision.
   mountChatBootShell({
+    creationSeed: chatCreationSeed,
     projectAttachment: parseProjectAttachmentFromQuery(initialProjectAttachmentSource(null, window.location.search)),
     initialComposerFocus,
     startSurface: chatPageContextBootstrap.read().fresh || parseChatPageUrl(window.location.href) === null,

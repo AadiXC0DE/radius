@@ -89,6 +89,7 @@ async function runCase(direction, mode, dark, attempt) {
       dark, tabGroups: [], tabSections: [], sidebarCollapsed: false,
       chatPanel: { mode: 'closed', surfaceId: null, browserViewId: null, conversationId: null },
       tabs: window.getBrowserTabs().map(tab => ({ ...fixture.tabs[0], tabId: tab.webContentsHandleId,
+        agentControlId: undefined, // The protocol fixture's agent claim otherwise covers every guest.
         title: 'Split test', url: tab.url, loading: false, pinned: false, active: tab.webContentsHandleId === native.active, favicons: [] })),
       singlePaneLayout: { ...fixture.singlePaneLayout, enabled: single, targetWebContentsId: single ? native.active : null,
         layoutRevision: (state?.revision || 0) + 1, extensionActions: [], extensionToolbarVisible: false },

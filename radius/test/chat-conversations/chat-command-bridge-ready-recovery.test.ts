@@ -2,12 +2,51 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import vm from 'node:vm'
+import ts from 'typescript'
+import { parseChatPageUrl } from '../../src/shared/chat/chat-url'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 
 function readRadiusSource(path: string): string {
   return readFileSync(resolve(repoRoot, path), 'utf8')
 }
+
+test('draft runtime acknowledgment keeps the blank composer present and rejects conversation tabs', () => {
+  const source = readRadiusSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
+  const ast = ts.createSourceFile('bridge.ts', source, ts.ScriptTarget.Latest, true)
+  let handler: ts.Expression | undefined
+  const visit = (node: ts.Node) => {
+    if (ts.isPropertyAssignment(node) && ts.isStringLiteral(node.name)
+      && node.name.text === 'select-start-runtime') handler = node.initializer
+    ts.forEachChild(node, visit)
+  }
+  visit(ast)
+  assert.ok(handler, 'run the production draft command handler')
+  const executable = ts.transpileModule(`globalThis.handle = ${handler.getText(ast)}`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  let tab: { tabId: number; url: string } | null = { tabId: 4, url: 'radius://chat/' }
+  const calls: unknown[][] = []
+  const sandbox = {
+    getTab: () => tab, parseChatPageUrl, DEFAULT_CHAT_CHROME_TITLE: 'New Chat',
+    rendererChatRuntimeService: { setStartRuntimeSelection: (...args: unknown[]) => calls.push(['runtime', ...args]) },
+    sendChatSnapshot: (...args: unknown[]) => calls.push(['snapshot', ...args]),
+    handle: undefined as unknown as (command: unknown) => { handled: boolean },
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(executable, sandbox)
+  const runtime = { provider: 'codex-bridge', model: 'codex-bridge/gpt-5.4', intelligenceLevel: 'xhigh', speed: 'fast', revision: 3 }
+  const command = { type: 'select-start-runtime', runtime }
+  assert.equal(sandbox.handle(command).handled, true)
+  assert.deepEqual(calls, [['runtime', 4, runtime], ['snapshot', null, true, 'New Chat']],
+    'persist before acknowledging an existing blank composer, never a missing chat')
+  tab = { tabId: 4, url: 'radius://chat/?id=existing' }
+  assert.equal(sandbox.handle(command).handled, false)
+  tab = null
+  assert.equal(sandbox.handle(command).handled, false)
+  assert.equal(calls.length, 2, 'rejected commands do not change runtime or publish a snapshot')
+})
 
 test('chat bridge ready recovery keeps blank chat pages idle', () => {
   const bridgeSource = readRadiusSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')

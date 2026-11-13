@@ -18,6 +18,7 @@ const identity = {
     label: 'New Chat',
     createdAt: 1,
     lastUsedAt: 1,
+    workspace: { kind: 'project', cwdPath: '/repos/radius', projectId: 'project:%2Frepos%2Fradius' },
   },
 } as ActiveConversationIdentity
 
@@ -61,6 +62,7 @@ function createHarness(options: { enqueue?: () => unknown; navigate?: () => Prom
 
   const snapshot = {
     activeTabId: 7,
+    tabGroups: [],
     get tabs() { return tabs },
     addTab: async (url?: string, active?: boolean) => {
       order.push('add-tab')
@@ -193,7 +195,8 @@ test('new project chat starts in the captured tab and retains its project scope 
   assert.equal(await h.service.startChatInCurrentTab({ browserTabId: 7 }), 7)
   assert.deepEqual(h.createdConversations, [{ browserTabId: 7, profileId: 'profile-1',
     projectPath: '/repos/radius', projectLabel: 'Radius', browsingSessionId: 'browse-1',
-    persistenceRootPath: '/tmp/chat-7', label: 'New Chat' }])
+    persistenceRootPath: '/repos/radius', workspaceKind: undefined, workspaceId: undefined,
+    sourceProjectPath: undefined, label: 'New Chat' }])
   assert.deepEqual(h.order, ['create', 'select', 'replace'])
   assert.equal(h.navigations.length, 1)
 })

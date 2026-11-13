@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setChatDeliveryReporter } from '../../src/shared/observability/chat-delivery-diagnostics'
 
 import type { NativeBrowserShellTabsSourceSnapshot } from '../../src/renderer/features/native-shell/native-browser-shell-tabs-source.ts'
 import type { BrowserShellTabExtrasState } from '../../src/renderer/features/tabs/state/tab-extras-store.ts'
@@ -292,4 +293,32 @@ test('a failed native metadata write permits a later reconciliation to retry', a
   await Promise.resolve()
   assert.equal(writes, 2)
   service.release(owner)
+})
+
+test('new split workspace survives profile bootstrap before a persistent tab id exists', () => {
+  const extras = extrasSource({ 1: { profileId: 'profile' } })
+  const workspace = { profileId: 'profile', projectPath: '/repo/worktree', projectLabel: 'Worktree',
+    workspaceKind: 'worktree' as const, workspaceId: 'worktree-1', sourceProjectPath: '/repo',
+    persistenceRootPath: '/repo/worktree' }
+  const metadata = { electronPersistentTab: { kind: 'project' }, radius: { tabExtras: workspace } }
+  let writes = 0
+  const handle = { id: 1, isDestroyed: false, metadata,
+    setMetadata: () => { writes++; return true } }
+  const source = {
+    getSnapshot: () => ({ tabs: [{ tabId: 1, pinned: false, metadata }], tabGroups: [],
+      getWebContentsById: () => handle } as unknown as NativeBrowserShellTabsSourceSnapshot),
+    subscribe: () => () => {},
+  }
+  const service = new RendererTabMetadataSyncService({ extras, warn: () => {} })
+  const owner = {}
+  const events: unknown[] = []
+  const restore = setChatDeliveryReporter((stage, context) => events.push({ stage, context }))
+  try {
+    service.bind(owner, source, { updateObservedState: () => {} })
+    assert.deepEqual(extras.getSnapshot()[1], workspace)
+    assert.equal(writes, 0, 'must not overwrite the native creation seed with profile-only extras')
+    assert.deepEqual(events, [{ stage: 'workspace.resolved', context: { browserTabId: 1,
+      entryPoint: 'tab-metadata-sync', workspaceSource: 'native', workspaceKind: 'worktree',
+      reason: 'initial-workspace-seed', metadataMatches: true } }])
+  } finally { service.release(owner); restore() }
 })

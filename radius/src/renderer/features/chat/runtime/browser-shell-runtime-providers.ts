@@ -1,3 +1,5 @@
+import { runtimeProviderIconName, piInferenceProviderIconName } from './runtime-model-icon'
+import type { BrandIconName } from '@inspector/brand-icons/glyphs'
 import { createElement, useSyncExternalStore, type ReactNode } from 'react'
 import type {
   ChatInputModelGroup,
@@ -17,15 +19,6 @@ import {
   getPiInferenceProviderDefinition,
   type PiInferenceProviderLogo,
 } from '@shared/pi/inference-providers'
-import {
-  CODEX_BRIDGE_PROVIDER_ID,
-} from '@shared/codex/codex-bridge-runtime'
-import {
-  CLAUDE_CODE_PROVIDER_ID,
-} from '@shared/claude-code/claude-code-runtime'
-import {
-  CURSOR_AGENT_PROVIDER_ID,
-} from '@shared/cursor/cursor-agent-runtime'
 
 import {
   getRuntimeProviderCatalogsVersion,
@@ -79,19 +72,14 @@ export type RuntimeProviderEntry = {
   models: ChatInputModelOption[]
 }
 
-const providerIcon = (provider: BrowserShellRuntimeProvider): ReactNode => {
-  if (provider === CODEX_BRIDGE_PROVIDER_ID) return createElement(OpenAI, { className: 'size-3.5' })
-  if (provider === CLAUDE_CODE_PROVIDER_ID) return createElement(Claude, { className: 'size-3.5' })
-  if (provider === CURSOR_AGENT_PROVIDER_ID) return createElement(Cursor, { className: 'size-3.5' })
-  return undefined
+const brandIcon = (name: BrandIconName | undefined): ReactNode => {
+  if (!name) return undefined
+  return createElement({ openai: OpenAI, claude: Claude, cursor: Cursor, zai: ZLM }[name], { className: 'size-3.5' })
 }
 
-const piInferenceProviderIcon = (logo: PiInferenceProviderLogo): ReactNode => {
-  if (logo === 'claude' || logo === 'anthropic') return createElement(Claude, { className: 'size-3.5' })
-  if (logo === 'codex' || logo === 'openai' || logo === 'azureai') return createElement(OpenAI, { className: 'size-3.5' })
-  if (logo === 'zai') return createElement(ZLM, { className: 'size-3.5' })
-  return undefined
-}
+const providerIcon = (provider: BrowserShellRuntimeProvider): ReactNode => brandIcon(runtimeProviderIconName(provider))
+
+const piInferenceProviderIcon = (logo: PiInferenceProviderLogo): ReactNode => brandIcon(piInferenceProviderIconName(logo))
 
 export function runtimeProviderEntry(provider: BrowserShellRuntimeProvider): RuntimeProviderEntry | undefined {
   const catalog = runtimeCatalogForProvider(provider)

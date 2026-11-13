@@ -1,3 +1,4 @@
+import { readChatCreationSeed } from '@shared/chat/chat-creation-seed'
 import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surfaces/contracts.ts'
 import { readHandleTabIdentity } from './tab-identity'
 import type {
@@ -1394,6 +1395,7 @@ export class TabManager {
     // Seed the actual destination, so a terminal is never published as New Tab.
     const terminal = deriveTerminalTabDisplayMetadata(targetUrl)
     const initialObservedState = {
+      ...(readChatCreationSeed(targetUrl) ? { title: 'New Chat' } : {}),
       url: targetUrl,
       ...(terminal
         ? {

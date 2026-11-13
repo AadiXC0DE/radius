@@ -1,3 +1,4 @@
+import { readChatCreationSeed, stripChatCreationSeed } from '../../src/shared/chat/chat-creation-seed.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -17,10 +18,49 @@ import { openTerminalSplitDown } from '../../src/renderer/features/terminal/open
 import { parseTerminalPopoutPageUrl } from '../../src/shared/internal-pages/urls.ts'
 import { splitInputFocusRequest } from '../../src/renderer/features/tabs/lib/terminal-activation-focus.ts'
 import { browserShellTabExtrasFromMetadata } from '../../src/renderer/features/tabs/state/tab-extras-store.ts'
+import { nativeMetadataForGroup } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
 
 function handle(id: number): WebContentsHandle {
   return { id, isDestroyed: false } as unknown as WebContentsHandle
 }
+
+test('fresh split panes seed the live native worktree group even when renderer membership and tab extras are stale', async () => {
+  for (const entry of ['new-tab', 'url', 'blank'] as const) {
+    const before = workspaceSnapshot()
+    const after = workspaceSnapshot({ orderedTabIds: [1, 2, 9], activeTabId: 9 })
+    const group = { id: 'worktree-group', kind: 'project-chat' as const, projectId: 'project:%2Frepo%2Fworktree',
+      workspaceKind: 'worktree' as const, name: 'Worktree', tabIds: [2], createdAt: 1, collapsed: false }
+    const native = nativeSnapshot(before, {
+      states: [{ id: 1, groupId: 5 }, { id: 2, groupId: -1 }] as BrowserShellElectronWebContentsCurrentWindowSnapshot['states'],
+      groups: [{ id: 5, groupId: 5, windowId: 1, collapsed: false, color: 'blue', shared: false,
+        metadata: nativeMetadataForGroup(group), title: 'Worktree' }],
+    })
+    const service = new RendererTabSplitService(() => ({ projectPath: '/wrong/project',
+      workspaceId: 'wrong', activeConversationId: 'existing', persistenceRootPath: '/wrong/scratch' }), () => undefined)
+    let seeded = false
+    service.bind({}, binding(before, {
+      tabManager: { list: () => [handle(1), handle(2), handle(9)] },
+      readNativeSnapshot: () => native,
+      workspaceModel: { ...binding(before).workspaceModel,
+        splitWithNewTab: (_anchor, url, options) => {
+          const extras = browserShellTabExtrasFromMetadata(options?.metadata)
+          assert.equal(extras?.projectPath, '/repo/worktree')
+          assert.equal(extras?.persistenceRootPath, '/repo/worktree')
+          assert.equal(extras?.workspaceKind, 'worktree')
+          assert.equal(extras?.workspaceId, undefined)
+          assert.equal(extras?.activeConversationId, undefined)
+          assert.equal(new URL(url!).searchParams.get('projectLabel'), entry === 'blank' ? null : 'Worktree')
+          assert.equal(readChatCreationSeed(url!)?.project?.workspaceKind, entry === 'blank' ? undefined : 'worktree')
+          seeded = true
+          return splitCreateOutcome(after, 9)
+        } },
+      onCommitted: () => assert.equal(seeded, true),
+    }))
+    const id = entry === 'new-tab' ? await service.splitTabWithNewTab('right')
+      : await service.splitTabWithUrl(entry === 'blank' ? 'about:blank' : 'radius://chat/', 'down')
+    assert.equal(id, 9)
+  }
+})
 
 function workspaceSnapshot(overrides: Partial<WorkspaceSnapshot> = {}): WorkspaceSnapshot {
   return {
@@ -467,7 +507,8 @@ test('new-tab split falls back to one revision-fenced active create when no anch
       ...binding(before).workspaceModel,
       clearAutoLastTabReplacement: () => calls.push(['clear-auto-replacement']),
       createActiveTab: async (url, options) => {
-        calls.push(['create-active', url, options])
+        assert.ok(readChatCreationSeed(url!))
+        calls.push(['create-active', stripChatCreationSeed(url!), options])
         return createOutcome(after, 9)
       },
     },
@@ -485,7 +526,7 @@ test('new-tab split falls back to one revision-fenced active create when no anch
   ])
   assert.equal(commits[0]?.kind, 'split-tab-with-new-tab')
   assert.equal(commits[0]?.tabId, 9)
-  assert.equal(commits[0]?.targetUrl, 'radius://newtab/')
+  assert.equal(stripChatCreationSeed(commits[0]!.targetUrl!), 'radius://newtab/')
 })
 
 test('new chat splits preserve a cold destination and hand focus to the committed pane on both axes', async () => {
@@ -508,7 +549,9 @@ test('new chat splits preserve a cold destination and hand focus to the committe
           },
         },
         onCommitted: commit => {
-          requests.push(splitInputFocusRequest(commit, handles[1], after.activeTabId))
+          const request = splitInputFocusRequest(commit, handles[1], after.activeTabId)!
+          assert.ok(readChatCreationSeed(request.targetUrl!))
+          requests.push({ ...request, targetUrl: stripChatCreationSeed(request.targetUrl!) })
         },
       }))
       assert.equal(await (entry === 'new-tab'
@@ -535,8 +578,11 @@ test('URL-backed split seeds project metadata in the native transaction and publ
       ...binding(before).workspaceModel,
       splitWithNewTab: (anchor, url, options) => {
         assert.equal(anchor, 1)
-        assert.equal(url, 'radius://chat/')
-        assert.deepEqual(browserShellTabExtrasFromMetadata(options?.metadata), tabExtras)
+        assert.equal(new URL(url!).searchParams.get('projectLabel'), 'Feature')
+        assert.equal(new URL(url!).searchParams.get('projectAttached'), '1')
+        const { startChatRuntime, ...workspace } = browserShellTabExtrasFromMetadata(options?.metadata)!
+        assert.ok(startChatRuntime?.model)
+        assert.deepEqual(workspace, tabExtras)
         order.push('native')
         return splitCreateOutcome(after, 12)
       },
@@ -968,4 +1014,29 @@ test('focus keeps pre-commit guest focus but skips Electron when the pane is alr
 
   await service.focusSplitCell('cell-2')
   assert.deepEqual(calls, ['prepare'])
+})
+
+
+test('both split commands capture the anchor runtime in native metadata before activation', async () => {
+  const runtime = { provider: 'codex-bridge', model: 'codex-bridge/gpt-5.5', intelligenceLevel: 'xhigh',
+    speed: 'fast', agentExecutionMode: 'project', permissionMode: 'ask', chatMode: 'agent' } as const
+  for (const method of ['new-tab', 'page-context'] as const) {
+    const before = workspaceSnapshot()
+    let captured = false
+    const service = new RendererTabSplitService(() => undefined, () => undefined, tabId => {
+      assert.equal(tabId, 1); return runtime
+    })
+    service.bind({}, binding(before, {
+      tabManager: { list: () => [handle(1), handle(2), handle(9)] },
+      workspaceModel: { ...binding(before).workspaceModel, splitWithNewTab: (_anchor, url, options) => {
+        assert.deepEqual(browserShellTabExtrasFromMetadata(options?.metadata)?.startChatRuntime, runtime)
+        assert.equal(readChatCreationSeed(url!)?.runtimeInherited, true)
+        captured = true
+        return splitCreateOutcome(workspaceSnapshot({ activeTabId: 9 }), 9)
+      } },
+      onCommitted: () => assert.equal(captured, true),
+    }))
+    assert.equal(await (method === 'new-tab' ? service.splitTabWithNewTab('right')
+      : service.splitTabWithUrl('radius://chat/', 'down')), 9)
+  }
 })
