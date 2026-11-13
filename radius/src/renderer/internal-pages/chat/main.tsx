@@ -1,7 +1,7 @@
+import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import { recordChatCreationSeedCheck } from './creation-monitoring'
 import { chatCreationSeed } from './creation-bootstrap'
 import { creationBranchLabel, chatCreationScopeKey } from '@shared/chat/chat-creation-seed'
-import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import type { ReadSubagents } from '@inspector/chat-core'
 import { useComposerKeybindings } from '@renderer/features/chat/runtime/use-composer-keybindings'
 import { useChatModelFavorites } from '@renderer/features/chat/runtime/use-chat-model-favorites'

@@ -47,6 +47,7 @@ const bundledMainDeps = [
   '@inspector/chat-core',
   '@inspector/contracts',
   '@inspector/logger',
+  '@inspector/observability',
   '@inspector/profile-extractor',
   '@sandbox-technologies/radius-cli/protocol',
   'yaml',
