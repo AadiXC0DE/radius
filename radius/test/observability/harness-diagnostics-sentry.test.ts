@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { summarizeCodexDiagnostic } from '../../src/main/lib/agent-runtime/harness-diagnostic-summary.ts'
 
 import {
   HARNESS_DIAGNOSTIC_PREFIX,
@@ -231,3 +232,9 @@ test('unknown usage remains distinct from zero and a tool started at time zero r
   assert.equal(data.pendingToolMs, 90_000)
   assert.equal(data.phase, 'tool')
 })
+
+for (const message of ['idle timeout waiting for SSE', 'request timed out', 'request time out', 'ETIMEDOUT']) {
+  test(`timeout classification preserves ${message}`, () => {
+    assert.equal(summarizeCodexDiagnostic(`codex_core::client: ${message}`).failureKind, 'timeout')
+  })
+}

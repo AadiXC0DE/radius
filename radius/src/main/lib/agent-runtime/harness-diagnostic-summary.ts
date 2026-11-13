@@ -36,7 +36,7 @@ export function summarizeCodexDiagnostic(tail: string): HarnessDiagnosticSummary
   const failureKind = /Missing environment variable/i.test(message) ? 'configuration'
     : httpStatus === 429 || /rate.?limit|Too Many Requests/i.test(message) ? 'rate-limit'
       : httpStatus !== undefined && httpStatus >= 500 ? 'server'
-        : /timed? ?out|ETIMEDOUT/i.test(message) ? 'timeout'
+        : /time(?:d? ?out)|ETIMEDOUT/i.test(message) ? 'timeout'
           : errorCode || /stream disconnected|connection (?:reset|refused|closed)|stream closed|stream dropped/i.test(message) ? 'connection'
             : component === 'identity' || httpStatus === 401 || httpStatus === 403 ? 'identity'
               : 'other'
