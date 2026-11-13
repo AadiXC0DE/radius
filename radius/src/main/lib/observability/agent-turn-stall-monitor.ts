@@ -6,6 +6,7 @@ const MAX_TOOLS = 128
 
 export interface PendingTurnTool {
   id: string
+  progressGroupId: string | null
   alias: string
   name: string
   startedAt: number
@@ -108,7 +109,7 @@ function toolFor(state: TurnStallState, id: string, name: unknown, now: number):
   let tool = state.tools.get(id)
   if (!tool && state.completedToolIds.has(id)) return undefined
   if (!tool && state.tools.size < MAX_TOOLS) {
-    tool = { id, alias: `tool-${++state.toolCounter}`, name: diagnosticToolName(name), startedAt: now, approvalStartedAt: null, approvalWaitMs: 0, lastProgressAt: now, lastSignalAt: now, lastHeartbeatAt: null, phase: 'requested', canonicalStarted: false, command: null, timeoutMs: null, background: false, taskBacked: false }
+    tool = { id, progressGroupId: null, alias: `tool-${++state.toolCounter}`, name: diagnosticToolName(name), startedAt: now, approvalStartedAt: null, approvalWaitMs: 0, lastProgressAt: now, lastSignalAt: now, lastHeartbeatAt: null, phase: 'requested', canonicalStarted: false, command: null, timeoutMs: null, background: false, taskBacked: false }
     state.tools.set(id, tool)
   } else if (!tool) state.omittedTools += 1
   return tool
@@ -189,7 +190,7 @@ function finishApproval(state: TurnStallState, permissionId: string, now: number
   }
 }
 
-interface ActivityEvent { kind: string; seq?: number; status?: string; payload?: Record<string, unknown> }
+interface ActivityEvent { kind: string; source?: string; seq?: number; status?: string; payload?: Record<string, unknown> }
 
 export function noteTurnActivity(state: TurnStallState, event: ActivityEvent, context: TurnStallContext, report: TurnStallReporter, now = Date.now()): void {
   if (state.terminal) return
@@ -212,10 +213,17 @@ export function noteTurnActivity(state: TurnStallState, event: ActivityEvent, co
   }
   // Same-ID starts are metadata/elapsed-label updates, not new executions.
   const hasOutput = [payload.text, payload.delta, payload.output].some((value) => typeof value === 'string' && value.length > 0)
+  // Native child lifecycle receipts have no corresponding tool.started row.
+  const childActivity = ((event.source === 'claude-code' && payload.toolName === 'ClaudeSubagentActivity')
+    || (event.source === 'codex-bridge' && payload.toolName === 'CodexSubagentActivity'))
+    && (payload.tool as { kind?: string } | undefined)?.kind === 'subagent'
+  const newChildActivity = childActivity && id !== null && !state.completedToolIds.has(id)
   const meaningful = event.kind === 'tool.started' ? (!previous?.canonicalStarted || previous.name === 'CodexPlan') && !(id && state.completedToolIds.has(id))
-    : (event.kind === 'tool.completed' && (!id || Boolean(previous))) || (event.kind === 'tool.output.delta' && hasOutput)
+    : (event.kind === 'tool.completed' && (!id || Boolean(previous) || newChildActivity)) || (event.kind === 'tool.output.delta' && hasOutput)
       || /^(?:message|reasoning)\.(?:started|delta|completed)$/.test(event.kind)
+  const episodeTool = state.episode?.toolId ? state.tools.get(state.episode.toolId) : undefined
   const matchesEpisode = state.episode?.toolId === null || (id !== null && id === state.episode?.toolId)
+    || (previous?.progressGroupId !== null && previous?.progressGroupId !== undefined && previous.progressGroupId === episodeTool?.progressGroupId)
   if (state.episode && meaningful && matchesEpisode) {
     publish(state, context, report, now, { kind: 'recovered', resumedWith: event.kind, outcome: event.kind === 'tool.completed' ? (event.status === 'failed' ? 'failed' : event.status === 'cancelled' ? 'cancelled' : 'completed') : 'progressed' })
     state.lastEpisode = state.episode && { ...state.episode }
@@ -228,6 +236,9 @@ export function noteTurnActivity(state: TurnStallState, event: ActivityEvent, co
       if (tool.canonicalStarted && tool.name === 'CodexPlan') tool.lastProgressAt = now
       tool.canonicalStarted = true
       tool.lastSignalAt = now
+      if (event.source === 'codex-bridge' && payload.toolName === 'CodexCommandExec' && typeof payload.progressGroupId === 'string') {
+        tool.progressGroupId = payload.progressGroupId
+      }
       if (tool.name === 'unknown') tool.name = diagnosticToolName(payload.toolName)
       if (payload.args && typeof payload.args === 'object') updateToolArgs(tool, payload.args as Record<string, unknown>)
       if ((payload.tool as { background?: boolean } | undefined)?.background) tool.taskBacked = true
@@ -245,8 +256,14 @@ export function noteTurnActivity(state: TurnStallState, event: ActivityEvent, co
     }
   }
   else if (event.kind === 'tool.output.delta' && previous && hasOutput) {
-    previous.lastProgressAt = now
-    previous.lastSignalAt = now
+    // Codex keeps compound-command output on one row, but all action rows
+    // describe that same execution. Do not let a silent sibling row warn.
+    for (const tool of state.tools.values()) {
+      if (tool === previous || (previous.progressGroupId !== null && tool.progressGroupId === previous.progressGroupId)) {
+        tool.lastProgressAt = now
+        tool.lastSignalAt = now
+      }
+    }
   }
   const permissionId = typeof payload.permissionId === 'string' ? payload.permissionId : id
   if (event.kind === 'permission.requested' && permissionId) beginApproval(state, permissionId, id, now)
