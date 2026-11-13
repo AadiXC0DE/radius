@@ -79,7 +79,7 @@ export async function openPageChatSplit(
     return tabId
   } catch (error) {
     recordChatDeliveryDiagnostic('workspace.split_failed', {
-      browserTabId: createdTabId ?? anchorTabId, conversationId: chatId, entryPoint: 'page-chat-split',
+      browserTabId: createdTabId ?? anchorTabId, entryPoint: 'page-chat-split',
       reason: createdTabId === undefined ? 'native-create-failed' : 'conversation-bind-failed',
     })
     throw error

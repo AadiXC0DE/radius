@@ -62,7 +62,7 @@ export function assertNewChatWorkspace(
     (!expected.workspaceId || actual.workspaceId === expected.workspaceId) &&
     (!expected.sourceProjectPath || actual.sourceProjectPath === expected.sourceProjectPath)
   recordChatDeliveryDiagnostic(cwdMatches && metadataMatches ? 'workspace.bound' : 'workspace.binding_mismatch', {
-    browserTabId: identity.browserTabId, conversationId: identity.conversation.id, entryPoint,
+    browserTabId: identity.browserTabId, entryPoint,
     workspaceKind: expected.workspaceKind ?? 'project', cwdMatches, metadataMatches,
   })
   if (!cwdMatches || !metadataMatches) {

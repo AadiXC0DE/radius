@@ -67,6 +67,17 @@ const contextKeys: ReadonlyArray<keyof ChatDeliveryContext> = [
   'entryPoint', 'workspaceSource', 'workspaceKind', 'correctedTabProject', 'cwdMatches', 'metadataMatches',
 ]
 
+// Workspace diagnostics need only bounded outcomes. Correlation identifiers
+// remain available locally for deduplication but never leave through a sink.
+const workspaceContextKeys: ReadonlyArray<keyof ChatDeliveryContext> = [
+  'entryPoint', 'workspaceSource', 'workspaceKind', 'correctedTabProject',
+  'cwdMatches', 'metadataMatches', 'reason', 'documentVisible',
+]
+const workspaceReasons = [
+  'group-project-unavailable', 'initial-workspace-seed',
+  'native-create-failed', 'conversation-bind-failed',
+]
+
 const workspaceDimensions: Record<string, readonly string[]> = {
   entryPoint: ['page-chat-split', 'new-split', 'chat-current', 'chat-new-tab', 'chat-split', 'tab-metadata-sync'],
   workspaceSource: ['group', 'tab', 'scratch', 'native'],
@@ -107,9 +118,12 @@ export function createChatDeliveryReporter(client: Client, now = Date.now): Repo
   const reportedAt = new Map<string, number>()
   return (stage, context) => {
     const data: Record<string, string | number | boolean | null> = { component: 'chat-delivery', stage }
-    for (const key of contextKeys) {
+    const workspaceStage = stage.startsWith('workspace.')
+    for (const key of workspaceStage ? workspaceContextKeys : contextKeys) {
       const value = context[key]
       if (workspaceDimensions[key] && !workspaceDimensions[key].includes(String(value))) continue
+      if (workspaceStage && key === 'reason' && !workspaceReasons.includes(String(value))) continue
+      if (workspaceStage && key !== 'reason' && !workspaceDimensions[key] && typeof value !== 'boolean') continue
       if (typeof value === 'string') data[key] = value.slice(0, 160)
       else if (typeof value === 'boolean' || value === null) data[key] = value
       else if (typeof value === 'number' && Number.isFinite(value)) data[key] = value
