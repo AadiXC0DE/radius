@@ -38,6 +38,9 @@ export function validateRadiusConfiguration(config: unknown): asserts config is 
   }
   if (isConfigRecord(config.browser) && config.browser.default_profile !== undefined && typeof config.browser.default_profile !== 'string') throw new Error('browser.default_profile must be a profile ID.')
   if (isConfigRecord(config.preferences)) {
+    if (config.preferences.fit_pdfs_in_split_view !== undefined && typeof config.preferences.fit_pdfs_in_split_view !== 'boolean') {
+      throw new Error('preferences.fit_pdfs_in_split_view must be true or false.')
+    }
     const favorites = config.preferences.chat_model_favorites
     if (favorites !== undefined && (!isConfigRecord(favorites) || Object.values(favorites).some(value => typeof value !== 'boolean'))) {
       throw new Error('preferences.chat_model_favorites values must be booleans.')

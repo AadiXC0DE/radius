@@ -97,6 +97,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     '@shared/native-shell/latest-presentation': latestPresentation,
     '@main/lib/observability/sentry-runtime': { withSentryMain: () => {} },
     './space-look-projection': spaceLookProjection,
+    '../pdf/pdf-split-view': { syncPdfSplitView: () => {} },
     '@main/lib/observability/startup-readiness': { recordStartupReadiness: (phase: string) => diagnostics.push(phase) },
     '../profiles/window-manager/profile-space-presentation': {
       stableProfileWindowEnabled: stableHost,

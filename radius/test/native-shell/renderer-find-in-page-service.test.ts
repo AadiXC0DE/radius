@@ -41,6 +41,44 @@ function findableWebContents(
   return target
 }
 
+test('Find reopens the remembered query and next does not recreate the panel', async () => {
+  const calls: Array<{ kind: string; value?: string; forward?: boolean; action?: string }> = []
+  let nativeEvent: (event: FindInPageNativeEvent) => void = () => {}
+  let shows = 0
+  const updates: FindInPageUpdateRequest[] = []
+  const target = findableWebContents(9, calls)
+  const service = new RendererFindInPageService({
+    addWindowEventListener() {}, removeWindowEventListener() {},
+    show: () => { shows++; return true },
+    update: request => { updates.push(request); return true },
+    hide: () => true,
+    onNativeEvent: listener => { nativeEvent = listener; return () => {} },
+  })
+  service.updateTarget({ webContents: target, contentViewElement: null,
+    targetWebContentsId: 9, url: 'file:///sample.pdf',
+    getViewportRect: () => ({ x: 0, y: 0, width: 800, height: 600 }) })
+  service.start()
+  service.runCommand('open', 'page')
+  await Promise.resolve()
+  service.runCommand('next')
+  service.runCommand('previous')
+  assert.equal(shows, 1)
+  assert.deepEqual(calls.slice(-2), [
+    { kind: 'next', value: 'page', forward: true },
+    { kind: 'next', value: 'page', forward: false },
+  ])
+  nativeEvent({ sessionId: 'browser-shell-find', action: 'close' })
+  const count = updates.length
+  target.dispatchEvent(eventWithDetail('found-in-page', {
+    requestId: 90, matches: 99, activeMatchOrdinal: 99, finalUpdate: true,
+  }))
+  assert.equal(updates.length, count, 'closed sessions ignore late PDF results')
+  service.runCommand('open')
+  assert.deepEqual(calls.at(-1), { kind: 'start', value: 'page', forward: true })
+  assert.equal(shows, 2)
+  service.stop()
+})
+
 test('native find session targets WebContents identity and follows result lifecycle', async () => {
   const windowEvents = new EventTarget()
   const shows: FindInPageShowRequest[] = []
