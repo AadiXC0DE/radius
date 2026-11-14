@@ -4,6 +4,38 @@ import XCTest
 
 @MainActor
 final class RadiusNativeSpaceHostTests: XCTestCase {
+  func testArtworkPreparationFollowsOnlyTheSelectedSpaceAndItsNeighbours() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 400),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let home = try XCTUnwrap(window.contentView)
+    let host = RadiusNativeSpacePageHost()
+    let pages = (0..<5).map { _ in RadiusNativeSpacePageView(frame: home.bounds) }
+    let backdrops = (0..<5).map { _ in RadiusNativeWindowBackdropView(frame: home.bounds) }
+    let spaces = (0..<5).map { RadiusNativeSpace(id: "s\($0)", name: "Space \($0)", color: "#7788aa", active: $0 == 2) }
+    defer { pages.forEach { host.unregister($0) }; window.close() }
+    for index in pages.indices {
+      let backdrop = backdrops[index]
+      backdrop.updateTheme(.init(accentColor: .rgb255(Double(index) * 40, 100, 200)), dark: false)
+      home.addSubview(backdrop); backdrop.update(path: CGPath(rect: home.bounds, transform: nil))
+      home.addSubview(pages[index])
+      host.register(pages[index], in: home, presented: index == 2, backdrop: backdrop)
+      host.update(pages[index], eligible: true, spaceId: spaces[index].id, spaces: spaces)
+    }
+    XCTAssertEqual(backdrops[2].spacePresentationView.preparedAppearances,
+      [2, 1, 3].map { backdrops[$0].spaceAppearance })
+    XCTAssertTrue([0, 1, 3, 4].allSatisfy { backdrops[$0].spacePresentationView.preparedAppearances.isEmpty })
+    backdrops[1].updateTheme(.init(accentColor: .rgb255(255, 10, 20)), dark: true)
+    XCTAssertEqual(backdrops[2].spacePresentationView.preparedAppearances[1], backdrops[1].spaceAppearance)
+    XCTAssertTrue(host.select(pages[4], direction: 1, animated: false))
+    XCTAssertEqual(backdrops[4].spacePresentationView.preparedAppearances,
+      [4, 3].map { backdrops[$0].spaceAppearance })
+    XCTAssertTrue(backdrops[2].spacePresentationView.preparedAppearances.isEmpty)
+    host.unregister(pages[3])
+    XCTAssertEqual(backdrops[4].spacePresentationView.preparedAppearances, [backdrops[4].spaceAppearance])
+  }
+
   @MainActor private final class Fixture {
     let window: NSWindow
     var shells: [RadiusNativeBrowserShellController] = []

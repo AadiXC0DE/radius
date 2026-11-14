@@ -121,6 +121,7 @@ final class RadiusNativeWindowBackdropView: NSView {
   private let tintView = RadiusNativeWindowTintView(frame: .zero)
   private let spaceLookView = RadiusNativeSpaceLookView(frame: .zero)
   let spacePresentationView = RadiusNativeSpaceBackdropPresentationView(frame: .zero)
+  var onSpaceAppearanceChanged: (() -> Void)?
   var spaceAppearance: RadiusNativeSpaceBackdropAppearance {
     .init(theme: theme, look: spaceLookView.look, dark: spaceLookView.look == nil ? dark : spaceLookView.dark)
   }
@@ -205,6 +206,7 @@ final class RadiusNativeWindowBackdropView: NSView {
     addSubview(spaceLookView, positioned: .below, relativeTo: tintView)
     spacePresentationView.autoresizingMask = [.width, .height]
     spacePresentationView.isHidden = true
+    spacePresentationView.onReadinessChanged = { [weak self] in self?.refreshEnvironment() }
     addSubview(spacePresentationView)
     setAccessibilityIdentifier("radius.native-shell.window-glass")
     setAccessibilityHidden(true)
@@ -219,6 +221,7 @@ final class RadiusNativeWindowBackdropView: NSView {
     guard spaceLookView.look != look || spaceLookView.dark != dark else { return }
     spaceLookView.look = look; spaceLookView.dark = dark
     refreshEnvironment()
+    onSpaceAppearanceChanged?()
   }
 
   func updateTheme(_ theme: RadiusNativeWindowGlassTheme, dark: Bool) {
@@ -226,6 +229,7 @@ final class RadiusNativeWindowBackdropView: NSView {
     self.theme = theme; self.dark = dark
     appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     refreshEnvironment()
+    onSpaceAppearanceChanged?()
   }
 
   override func viewDidMoveToWindow() {
@@ -261,10 +265,12 @@ final class RadiusNativeWindowBackdropView: NSView {
     // One low-alpha theme wash keeps the profile hint consistent across glass
     // materials and both sidebar modes. The live material stays underneath;
     // leave its own tint unset so the color is not applied twice.
-    let presenting = !spacePresentationView.samples.isEmpty
-    spacePresentationView.isHidden = !presenting
     spacePresentationView.updateEnvironment(active: active, reduceTransparency: reduceTransparency,
       increaseContrast: increaseContrast)
+    // A cold blend keeps the current live artwork while its endpoints prepare.
+    // The gesture can move immediately without blank or partially blended paint.
+    let presenting = spacePresentationView.isReady
+    spacePresentationView.isHidden = !presenting
     spaceLookView.isHidden = presenting
     tintView.isHidden = presenting || spaceLookView.look != nil
     spaceLookView.reduceTransparency = reduceTransparency

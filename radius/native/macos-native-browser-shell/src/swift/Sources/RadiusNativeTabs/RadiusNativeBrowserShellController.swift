@@ -2647,7 +2647,7 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   private func updateSpacePageEligibility() {
     spacePageHost?.update(sidebarPageView, eligible: !state.contentFullscreen,
-      spaceId: state.spaces.first(where: \.active)?.id)
+      spaceId: state.spaces.first(where: \.active)?.id, spaces: state.spaces)
     spacePageHost?.update(spaceCreationPage, eligible: !state.contentFullscreen)
   }
 
