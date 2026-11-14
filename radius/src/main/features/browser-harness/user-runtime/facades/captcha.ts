@@ -56,8 +56,11 @@ const DEFAULT_DRAG_STEPS = 20
 // Press-and-hold challenges (PerimeterX / HUMAN "Press & Hold") fill a bar
 // over several seconds and want the button held until it completes. A hold
 // that is too short fails the challenge: the 6 s hold an agent improvised on
-// Target in fleet-250-1113-gpt61sol-seeded-r5 did not clear it.
-const DEFAULT_HOLD_MS = 10_000
+// Target in fleet-250-1113-gpt61sol-seeded-r5 did not clear it. On
+// fleet-target-1114-pr1113-r1 a 10 s hold cleared it on 2 of 5 first tries and
+// a 15 s hold on 3 of 3, and the challenge only went away after the release,
+// so the hold never ended early.
+const DEFAULT_HOLD_MS = 15_000
 const MIN_HOLD_MS = 1_000
 // A browser_run cell is capped at 30 s; leave room for the approach and the
 // settle so the button is always released inside the cell.

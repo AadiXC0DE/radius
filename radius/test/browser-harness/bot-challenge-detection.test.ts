@@ -131,3 +131,19 @@ test('the page probe reports a frame by id and marks page-dominating frames as l
   const badge = probe('<div class="grecaptcha-badge"><iframe title="reCAPTCHA" src="https://www.google.com/recaptcha/api2/anchor" data-box="256x60"></iframe></div><iframe data-box="100x40" title="reCAPTCHA"></iframe>')
   assert.equal(badge.frames.length, 0)
 })
+
+// fleet-target-1114-pr1113-r1: the job-search results page (8 results, about
+// 2,400 characters) was still flagged after long pages were excluded.
+test('a CAPTCHA checkbox on a short results page is not a challenge either', () => {
+  const widget = 'https://www.google.com/recaptcha/api2/anchor?k=x reCAPTCHA   '
+  assert.equal(
+    detectBotChallenge({
+      url: 'https://corporate.target.com/careers/job-search?currentPage=1&query=Human%20Resources',
+      text: 'Skip to main navigation Search Filters Saved jobs (0) 8 results for Human Resources',
+      textLength: 2_446,
+      frames: [widget],
+      largeFrames: [],
+    }),
+    null,
+  )
+})

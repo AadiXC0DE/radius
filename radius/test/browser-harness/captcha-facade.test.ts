@@ -143,7 +143,7 @@ test('captcha.hold targets the centre of bounds and clamps the duration', () => 
   assert.deepEqual(captchaHoldTarget({ x: 206, y: 488, width: 232, height: 56 }), { x: 322, y: 516 })
   assert.deepEqual(captchaHoldTarget({ x: 280, y: 448 }), { x: 280, y: 448 })
   assert.equal(captchaHoldTarget('button'), null)
-  assert.equal(captchaHoldDuration(undefined), 10_000)
+  assert.equal(captchaHoldDuration(undefined), 15_000)
   assert.equal(captchaHoldDuration(200), 1_000)
   assert.equal(captchaHoldDuration(90_000), 20_000)
 })
@@ -151,8 +151,8 @@ test('captcha.hold targets the centre of bounds and clamps the duration', () => 
 test('captcha.hold approaches, presses, holds the full time and releases when the challenge stays', async () => {
   const { facade, events, held, observed } = holdHarness()
   const result = await facade.hold({ x: 200, y: 400, width: 200, height: 60 })
-  assert.deepEqual(result, { heldMs: 10_000, cleared: false })
-  assert.equal(held(), 10_000)
+  assert.deepEqual(result, { heldMs: 15_000, cleared: false })
+  assert.equal(held(), 15_000)
   const press = events.indexOf('press 300,430')
   assert.ok(press >= 3, 'the pointer moves onto the button before pressing')
   assert.ok(events.slice(0, press).every((event) => event.startsWith('move free')))
@@ -185,7 +185,7 @@ test('captcha.hold stops and releases when its cell ends', async () => {
   aborted.abort(new Error('browser_run timed out after 8000ms.'))
   await assert.rejects(originalHold, /timed out after 8000ms/)
   assert.equal(first.events.at(-1), 'release 280,448')
-  assert.ok(first.held() < 1_000, 'the hold ends at once, not after the full 10 s')
+  assert.ok(first.held() < 1_000, 'the hold ends at once, not after the full 15 s')
 
   // Without a signal, the first refused input ends the hold.
   const refused = holdHarness({ refuseHeldMovesAfterMs: 3_000 })

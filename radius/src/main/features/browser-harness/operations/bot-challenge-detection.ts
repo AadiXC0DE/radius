@@ -84,6 +84,8 @@ const FRAME_PATTERNS: Array<[RegExp, string]> = [
 
 /** Only short pages match on body text or a small widget, so an article that mentions CAPTCHAs does not. */
 const TEXT_MATCH_MAX_PAGE_CHARS = 4_000
+/** A small embedded widget counts only on a near-empty page: a notice, the widget, a button. */
+const WIDGET_MATCH_MAX_PAGE_CHARS = 600
 
 function firstMatch(value: string | undefined, patterns: Array<[RegExp, string]>): string | null {
   if (!value) return null
@@ -109,9 +111,14 @@ export function detectBotChallenge(signals: BotChallengeSignals): string | null 
   // with a reCAPTCHA checkbox were flagged on every result (10 and 12 times).
   const textLength = signals.textLength ?? signals.text?.length ?? 0
   if (textLength > TEXT_MATCH_MAX_PAGE_CHARS) return null
-  for (const frame of signals.frames ?? []) {
-    const byFrame = firstMatch(frame, FRAME_PATTERNS)
-    if (byFrame) return byFrame
+  // A small widget is the challenge only when the page holds little else. A
+  // results page with a few rows is short too (Target's job search with eight
+  // results is about 2,400 characters) and still embeds the checkbox.
+  if (textLength <= WIDGET_MATCH_MAX_PAGE_CHARS) {
+    for (const frame of signals.frames ?? []) {
+      const byFrame = firstMatch(frame, FRAME_PATTERNS)
+      if (byFrame) return byFrame
+    }
   }
   return firstMatch(signals.text, TEXT_PATTERNS)
 }
