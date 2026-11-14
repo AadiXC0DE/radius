@@ -132,14 +132,7 @@ final class RadiusNativeWindowBackdropView: NSView {
     let wasPresenting = !spacePresentationView.samples.isEmpty
     spacePresentationView.samples = next
     if wasPresenting != !next.isEmpty { refreshEnvironment() }
-    else { updatePresentedGlassOpacity() }
     CATransaction.commit()
-  }
-  private var presentationReducesTransparency = false
-  private func updatePresentedGlassOpacity() {
-    let next: CGFloat = !spacePresentationView.samples.isEmpty && !presentationReducesTransparency
-      ? spacePresentationView.samples.reduce(0) { $0 + ($1.appearance.look?.glass == false ? 0 : $1.weight) } : 1
-    if glassView.alphaValue != next { glassView.alphaValue = next }
   }
   private var paintedPath: CGPath?
   private var theme = RadiusNativeWindowGlassTheme(accentColor: .clear)
@@ -276,9 +269,11 @@ final class RadiusNativeWindowBackdropView: NSView {
     tintView.isHidden = presenting || spaceLookView.look != nil
     spaceLookView.reduceTransparency = reduceTransparency
     spaceLookView.increaseContrast = increaseContrast
-    glassView.isHidden = requiresOpaqueBackground || (!presenting && spaceLookView.look?.glass == false && !reduceTransparency)
-    presentationReducesTransparency = reduceTransparency
-    updatePresentedGlassOpacity()
+    // Keep one stable material beneath all look modes. Opaque artwork covers
+    // it naturally; transparent artwork reveals it. Fading/removing the glass
+    // as well would apply transparency twice and cause mode/Space-switch jumps.
+    glassView.isHidden = requiresOpaqueBackground
+    glassView.alphaValue = 1
     let paint = theme.paint(dark: dark, active: active,
       reduceTransparency: reduceTransparency, increaseContrast: increaseContrast)
     guard currentPaint != paint else { return }

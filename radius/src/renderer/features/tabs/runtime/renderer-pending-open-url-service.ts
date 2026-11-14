@@ -42,12 +42,8 @@ export class RendererPendingOpenUrlService {
 
   private readonly handleRequest = (request: OpenUrlInTabRequest): void => {
     if (!request?.url) return
-    const snapshot = this.source?.getSnapshot()
-    if (!snapshot?.ready) {
-      this.pending.push(request)
-      return
-    }
-    void snapshot.addTab(request.url, request.active !== false)
+    this.pending.push(request)
+    this.flush()
   }
 
   private readonly flush = (): void => {
@@ -67,7 +63,9 @@ export class RendererPendingOpenUrlService {
     this.unsubscribeHost = null
     this.owner = null
     this.source = null
-    this.pending = []
+    // The preload already handed these intents to this renderer. Rebinding
+    // its tab runtime is not cancellation; keep them until a ready owner can
+    // accept them. Renderer destruction naturally releases the whole service.
   }
 }
 

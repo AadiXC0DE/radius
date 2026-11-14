@@ -1,6 +1,7 @@
 {
   "extends": "@electron-toolkit/tsconfig/tsconfig.web.json",
   "include": [
+    "../packages/observability/src/**/*",
     "src/renderer/**/*",
     "src/shared/**/*",
     "src/shared/**/*.json",
@@ -30,6 +31,7 @@
       "@preload/*": ["./src/preload/*"],
       "@renderer/*": ["./src/renderer/*"],
       "@shared/*": ["./src/shared/*"],
+      "@inspector/brand-icons/glyphs": ["../packages/brand-icons/src/glyphs.ts"],
       "@inspector/brand-icons": ["../packages/brand-icons/src/index.tsx"],
       "@inspector/contracts": ["../packages/contracts/src/index.ts"],
       "@inspector/ghostty-terminal": ["../packages/ghostty-terminal/src/index.ts"],

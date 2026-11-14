@@ -2,6 +2,27 @@ import XCTest
 @testable import RadiusNativeTabs
 
 final class RadiusNativeViewportPresentationTests: XCTestCase {
+  func testInterruptedSwitchWaitsForCurrentPanesAndRejectsLateReceipts() {
+    var gate = RadiusNativeViewportPresentationGate()
+    let first = RadiusNativeViewportPresentationGate.Pane(tabID: 1, frame: .init(x: 0, y: 0, width: 100, height: 100))
+    let second = RadiusNativeViewportPresentationGate.Pane(tabID: 2, frame: first.frame)
+    let replacement = RadiusNativeViewportPresentationGate.Pane(tabID: 3, frame: first.frame)
+    gate.prepare(sequence: 1, panes: [first])
+    XCTAssertTrue(gate.acknowledge(sequence: 1, tabID: 1))
+    gate.prepare(sequence: 2, panes: [first, second])
+    XCTAssertEqual(gate.pending, [second])
+    gate.prepare(sequence: 3, panes: [replacement])
+    XCTAssertFalse(gate.acknowledge(sequence: 2, tabID: 2))
+    XCTAssertEqual(gate.pending, [replacement])
+    gate.prepare(sequence: 4, panes: [first, second])
+    XCTAssertFalse(gate.acknowledge(sequence: 3, tabID: 3))
+    XCTAssertEqual(gate.pending, [first, second], "Previously presented tabs left the screen during the interruption")
+    XCTAssertTrue(gate.acknowledge(sequence: 4, tabID: 1))
+    XCTAssertEqual(gate.pending, [second], "One receipt cannot release the outgoing chrome for both panes")
+    XCTAssertTrue(gate.acknowledge(sequence: 4, tabID: 2))
+    XCTAssertTrue(gate.pending.isEmpty)
+  }
+
   func testIndependentPanesRejectOldReceiptsAndPreserveUnchangedContent() {
     var gate = RadiusNativeViewportPresentationGate()
     let first = RadiusNativeViewportPresentationGate.Pane(tabID: 1, frame: .init(x: 0, y: 0, width: 100, height: 100))

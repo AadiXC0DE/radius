@@ -216,8 +216,7 @@ export class RendererOmniboxWindowController {
     })
   }
 
-  /** A selector over the current page. Document URLs open selected; internal
-   * pages open empty. No new tab is committed until submission. */
+  /** An empty destination picker. No new tab is committed until submission. */
   async activateForNewTab(owner: object, navigate: (url: string) => void): Promise<boolean> {
     const entry = this.entries.get(owner)
     if (!entry?.binding.enabled) return false
@@ -444,7 +443,7 @@ export class RendererOmniboxWindowController {
         searchDescription,
         selectInitialText: true,
         streamingAvailable: this.session.isStreamingAvailable(suggestionSource),
-        url: binding.currentUrl,
+        url: destination ? '' : binding.currentUrl,
         defaultActions,
       })
       if (initialActionsMode) {

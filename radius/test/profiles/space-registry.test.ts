@@ -172,7 +172,7 @@ test('deleting the original Space does not recreate it or reassign its sessions'
   assert.throws(() => reloaded.remove(work.id), /at least one/)
 })
 
-test('switching sign-in Profile retains Space identity and creates a fresh source entry when needed', () => {
+test('switching sign-in Profile retains Space identity without creating a source replacement', () => {
   let saved: SpaceStoreData | null = null
   const available = [...profiles, { ...profiles[0], id: 'work', name: 'Work', partition: 'persist:work' }]
   const registry = new SpaceRegistry({ profiles: () => available, load: () => saved, save: data => { saved = data }, uuid: () => 'replacement' })
@@ -182,7 +182,7 @@ test('switching sign-in Profile retains Space identity and creates a fresh sourc
   assert.equal(registry.get('default')?.name, 'Research')
   assert.equal(registry.get('default')?.icon, '🧪')
   assert.equal(registry.get('default')?.profileId, 'work')
-  assert.equal(registry.list().filter(space => space.profileId === 'default').length, 1)
+  assert.equal(registry.list().filter(space => space.profileId === 'default').length, 0)
   assert.equal(new Set(registry.list().map(space => space.id)).size, registry.list().length)
   const reloaded = new SpaceRegistry({ profiles: () => available, load: () => saved, save() {} })
   assert.equal(reloaded.get('default')?.profileId, 'work')
@@ -202,4 +202,63 @@ test('footer ordering persists across reload and preserves slots omitted from th
   const failed = new SpaceRegistry({ profiles: () => profiles, load: f.saved, save() { throw new Error('disk full') } })
   assert.throws(() => failed.reorderVisible([a.id, c.id]), /disk full/)
   assert.deepEqual(failed.list().map(space => space.id), expected)
+})
+
+
+test('the last Space for a Profile can be deleted without recreating it or removing its sign-ins', () => {
+  const available = [...profiles, { ...profiles[0], id: 'work', name: 'Work', partition: 'persist:work' }]
+  let saved: SpaceStoreData | null = null
+  const registry = new SpaceRegistry({ profiles: () => available, load: () => saved, save: data => { saved = data }, uuid: () => 'new' })
+  const session = registry.newWindowSessionId('work')
+  assert.equal(registry.canRemove('work'), true)
+  registry.remove('work')
+  assert.deepEqual(registry.list().map(space => space.id), ['default'])
+  assert.equal(registry.get('work'), null)
+  const reload = new SpaceRegistry({ profiles: () => available, load: () => saved, save: data => { saved = data }, uuid: () => 'new' })
+  assert.deepEqual(reload.list().map(space => space.id), ['default'])
+  assert.equal(reload.spaceForSession('work', session), null)
+  assert.equal(reload.spaceForSession('work', 'legacy-session'), null)
+  assert.equal(available[1].partition, 'persist:work')
+  // Reusing the profile is explicit; a new Space cannot adopt deleted sessions.
+  const next = reload.create({ profileId: 'work', name: 'Research', color: 'blue' })
+  assert.equal(next.profileId, 'work')
+  assert.notEqual(next.id, 'work')
+  assert.equal(reload.spaceForSession('work', session), null)
+})
+
+test('new profiles and explicitly empty catalogs stay without Spaces until assigned', () => {
+  const available = [...profiles]
+  let saved: SpaceStoreData | null = null
+  const registry = new SpaceRegistry({ profiles: () => available, load: () => saved, save: data => { saved = data } })
+  registry.list()
+  available.push({ ...profiles[0], id: 'unused', name: 'Unused' })
+  assert.deepEqual(registry.list().map(space => space.profileId), ['default'])
+  const empty = new SpaceRegistry({ profiles: () => available, load: () => ({ version: 1, spaces: [] }), save() { throw new Error('Reads must not recreate Spaces') } })
+  assert.deepEqual(empty.list(), [])
+  assert.equal(empty.get('unused'), null)
+})
+
+test('legacy migration waits for profiles and retries atomically after a failed save', () => {
+  const available: BrowserShellProfileRecord[] = []
+  let fail = true
+  const registry = new SpaceRegistry({ profiles: () => available, load: () => null, save() { if (fail) throw new Error('disk full') } })
+  assert.deepEqual(registry.list(), [])
+  available.push(...profiles)
+  assert.throws(() => registry.list(), /disk full/)
+  fail = false
+  assert.equal(registry.list()[0].id, 'default')
+  available.push({ ...profiles[0], id: 'later' })
+  assert.equal(registry.list().length, 1)
+})
+
+test('reassigning the only global Space preserves it and permits reusing the old profile', () => {
+  const available = [...profiles, { ...profiles[0], id: 'unused' }]
+  const registry = new SpaceRegistry({ profiles: () => available, load: () => ({ version: 1, spaces: [
+    { id: 'original', profileId: 'default', name: 'Reading', color: 'blue', createdAtMs: 1 },
+  ] }), save() {} })
+  registry.setProfile('original', 'unused')
+  assert.equal(registry.list().length, 1)
+  assert.equal(registry.canRemove('original'), false)
+  registry.setProfile('original', 'default')
+  assert.equal(registry.get('original')?.profileId, 'default')
 })

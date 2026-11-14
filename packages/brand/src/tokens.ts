@@ -406,6 +406,8 @@ export const radiusBrand = {
   icons: {
     appIcon: {
       asset: radiusBrandIconAssets.appIconPng.packagePath,
+      sourcePath: "radius/assets/app-icons/masters/cobalt.svg",
+      // Historical source retained for consumers of the original asset catalog.
       composerSource: radiusBrandIconAssets.appIconComposerSource.packagePath,
       sourceSizePx: 1024,
       generatedAppResources: [

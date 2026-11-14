@@ -62,7 +62,8 @@ export function withSentryDiagnosticFilter<T extends { name: string; processEven
   return {
     ...integration,
     processEvent(...args: Parameters<EventProcessor>) {
-      const explicitChatFailure = integration.name !== 'Dedupe' && isChatAgentFailureEvent(args[0])
+      const event = args[0] as { tags?: Record<string, unknown> } | undefined
+      const explicitChatFailure = integration.name !== 'Dedupe' && (isChatAgentFailureEvent(event) || event?.tags?.ownedOperation === 'true')
       return fullDiagnostics() || explicitChatFailure ? args[0] : processEvent.apply(integration, args)
     },
   }

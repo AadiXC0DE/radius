@@ -4,8 +4,9 @@ import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { EventEmitter } from 'node:events'
+import { spaceForInitialBrowserWindow } from '../../src/main/features/profiles/window-manager/profile-space-selection'
 import { SpaceRegistry } from '../../src/main/features/profiles/registry/space-registry'
-import { ProfileSpacesController } from '../../src/main/features/profiles/window-manager/profile-spaces-controller'
+import { ProfileSpacesController, ProfileSpaceSwitchCancelledError } from '../../src/main/features/profiles/window-manager/profile-spaces-controller'
 import { SpaceSessionRouter } from '../../src/main/features/profiles/window-manager/space-session-router'
 import { isNewtabUrl } from '../../src/shared/internal-pages/urls'
 import { preparedSpaceHasContent } from '../../src/main/features/profiles/window-manager/prepared-space-session'
@@ -35,7 +36,9 @@ test('confirmed creation persists one Space and retries selection without duplic
   spaceRegistry.list(); writes = 0
   const input = { profileId: 'work', name: 'Research', color: 'purple' }
   const window = { id: 1 }
-  const context = vm.createContext({ spaceRegistry, createdSpaceDrafts: new Map(),
+  const outcomes: Array<{ outcome: string; attributes: { reusedDraft?: boolean; rolledBack?: boolean } }> = []
+  const beginSpaceOperation = () => ({ finish: (outcome: string, attributes: { reusedDraft?: boolean; rolledBack?: boolean }) => outcomes.push({ outcome, attributes }) })
+  const context = vm.createContext({ beginSpaceOperation, ProfileSpaceSwitchCancelledError, spaceRegistry, createdSpaceDrafts: new Map(),
     profileSpaces: { prepareCollection: async () => {} },
     spaceForWindow: () => spaceRegistry.get('work'), getWindowContext: () => ({ mode: 'browser' }),
     refreshNativeProfileSpaces() {}, selectBrowserSpace: async (source: unknown, id: string) => {
@@ -55,6 +58,8 @@ test('confirmed creation persists one Space and retries selection without duplic
   assert.equal(attempts, 2)
   await assert.rejects(vm.runInContext('createBrowserSpace(window, {...input, name:"Different"}, "draft-1")', context), /already created/)
   assert.equal(writes, 1)
+  assert.deepEqual(outcomes.map(entry => entry.outcome), ['failed', 'succeeded', 'failed'])
+  assert.equal(outcomes[1].attributes.reusedDraft, true)
 })
 
 for (const stage of ['prepare', 'select', 'claimed'] as const) test(`cancelling creation during ${stage} retires only the unfinished draft`, async () => {
@@ -72,7 +77,9 @@ for (const stage of ['prepare', 'select', 'claimed'] as const) test(`cancelling 
   const started = new Promise<void>(resolve => { entered = resolve })
   let stalling = true
   const selected: string[] = [], cancelled: string[] = []
-  const context = vm.createContext({ spaceRegistry: registry, createdSpaceDrafts: drafts,
+  const outcomes: Array<{ outcome: string; attributes: { reusedDraft?: boolean; rolledBack?: boolean } }> = []
+  const beginSpaceOperation = () => ({ finish: (outcome: string, attributes: { reusedDraft?: boolean; rolledBack?: boolean }) => outcomes.push({ outcome, attributes }) })
+  const context = vm.createContext({ beginSpaceOperation, ProfileSpaceSwitchCancelledError, spaceRegistry: registry, createdSpaceDrafts: drafts,
     profileSpaces: {
       prepareCollection: async () => { if (stalling && stage === 'prepare') { entered(); await pending } },
       cancelPending: (windowId: number, id: string) => { assert.equal(windowId, 1); cancelled.push(id) },
@@ -101,6 +108,8 @@ for (const stage of ['prepare', 'select', 'claimed'] as const) test(`cancelling 
   assert.deepEqual(selected, [newer.id], 'Old readiness must never select a cancelled Space')
   assert(registry.get(newer.id))
   assert.equal(drafts.get('1:new').completed, true)
+  assert.deepEqual(outcomes.map(entry => entry.outcome), ['cancelled', 'succeeded'])
+  assert.equal(outcomes[0].attributes.rolledBack, stage !== 'claimed')
 })
 
 test('startup restores only the selected Space, even with several windows in the shared Profile', async () => {
@@ -118,7 +127,7 @@ test('startup restores only the selected Space, even with several windows in the
   const ownId = registry.newWindowSessionId(selected.id)
   const windows = [{ id: 'legacy', tabs: [] }, { id: ownId, tabs: [] }]
   const restored: string[] = []
-  const context = vm.createContext({ startupDebug() {}, restoreUpdateRestartBrowserWindows: async () => false,
+  const context = vm.createContext({ spaceForInitialBrowserWindow, startupDebug() {}, restoreUpdateRestartBrowserWindows: async () => false,
     getSpaceSessionRouter: () => ({ additionalStartupRoots: () => [] }), reserveBrowserSessionRestore() {},
     readLastActiveSpace: () => selected.id, spaceRegistry: registry, resolveProfileId: () => 'work',
     readTabSessionWindows: (id: string) => { assert.equal(id, 'work'); return windows },

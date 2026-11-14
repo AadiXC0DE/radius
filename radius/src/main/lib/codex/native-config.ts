@@ -27,6 +27,8 @@ export interface CodexBridgeResolvedNativeConfig {
   providerId: string
   providerLabel: string
   endpointHost?: string
+  apiKeyEnvVar: string
+  providerBaseUrl?: string
 }
 
 export function codexHomeModeForCredentialSource(
@@ -72,6 +74,8 @@ export async function resolveCodexBridgeNativeConfigForRequest(
     providerId: provider.providerId,
     providerLabel: provider.providerLabel,
     ...(provider.endpointHost ? { endpointHost: provider.endpointHost } : {}),
+    apiKeyEnvVar: provider.apiKeyEnvVar,
+    ...(provider.baseUrl ? { providerBaseUrl: provider.baseUrl } : {}),
   }
 }
 

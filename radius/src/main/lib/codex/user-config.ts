@@ -14,6 +14,8 @@ export type CodexUserApiKeyProviderConfig = {
   providerLabel: string
   apiKeyEnvVar: string
   endpointHost?: string
+  /** The provider's `base_url` from config.toml, when it sets one. */
+  baseUrl?: string
 }
 
 export type CodexUserApiKeyAuthState = {
@@ -291,6 +293,7 @@ export async function readUserCodexApiKeyProviderConfig(
     providerLabel: codexProviderLabel(providerId, provider),
     apiKeyEnvVar: defaultApiKeyEnvVarForProvider(providerId, provider),
     ...(endpointHost(provider.base_url) ? { endpointHost: endpointHost(provider.base_url) } : {}),
+    ...(provider.base_url?.trim() ? { baseUrl: provider.base_url.trim() } : {}),
   }
 }
 

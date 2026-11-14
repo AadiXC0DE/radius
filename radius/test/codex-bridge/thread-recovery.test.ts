@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { BrowserShellChatEndPayload, BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
@@ -9,6 +9,7 @@ import { codexVendorTriple } from '../../src/main/lib/codex/app-server-client.ts
 import { CodexBridgeThreadStore, getCodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
 import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
 import { CodexRecoveryImageStore } from '../../src/main/lib/codex/recovery-images.ts'
+import { CodexRecoveryHistoryStore, MAX_RECOVERY_SEED_CHARACTERS } from '../../src/main/lib/codex/recovery-history-store.ts'
 import { isInvalidEncryptedContent, readCodexRecoveryHistory, readCodexStagedRecoveryHistory } from '../../src/main/lib/codex/thread-recovery.ts'
 
 let root: string
@@ -268,7 +269,7 @@ test('encrypted failure detection is narrow and supports structured RPC errors',
   assert.ok(!isInvalidEncryptedContent('DeploymentNotFound'))
 })
 
-test('paginated history requests every page and rejects unsupported or oversized items', async () => {
+test('paginated history requests every page and rejects unsupported items', async () => {
   const calls: unknown[] = []
   const client = { request: async (method: string, params: { cursor?: string }) => {
     calls.push(params)
@@ -278,10 +279,96 @@ test('paginated history requests every page and rejects unsupported or oversized
   } } as Parameters<typeof readCodexRecoveryHistory>[0]
   assert.equal((await readCodexRecoveryHistory(client, 'source')).items.length, 2)
   assert.equal(calls.length, 3)
-  for (const type of ['futureItem', 'agentMessage']) {
-    const bad = { request: async () => ({ thread: { id: 'source', turns: [{ items: [{ type, text: type === 'agentMessage' ? 'x'.repeat(2_000_001) : '' }] }] } }) } as Parameters<typeof readCodexRecoveryHistory>[0]
-    await assert.rejects(readCodexRecoveryHistory(bad, 'source'), /unsupported|too large/)
-  }
+  const bad = { request: async () => ({ thread: { id: 'source', turns: [{ items: [{ type: 'futureItem' }] }] } }) } as Parameters<typeof readCodexRecoveryHistory>[0]
+  await assert.rejects(readCodexRecoveryHistory(bad, 'source'), /unsupported/)
+})
+
+test('large paginated history archives every complete item and seeds bounded recent work and messages', async () => {
+  const history = [
+    { type: 'userMessage', id: 'request', content: [{ type: 'text', text: 'Keep the completed edits' }] },
+    ...Array.from({ length: 604 }, (_, i) => ({ type: 'commandExecution', id: `cmd-${i}`, command: `completed-command-${i}`,
+      aggregatedOutput: `result-${i}: ${'x'.repeat(8_000)}`, exitCode: 0 })),
+    { type: 'agentMessage', id: 'answer', text: 'The file is already saved; continue verification.' },
+  ]
+  const original = JSON.stringify(history)
+  let pages = 0
+  const client = { request: async (method: string, params: { cursor?: string }) => {
+    if (method === 'thread/read') return { thread: { id: 'source', historyMode: 'paginated', turns: [] } }
+    pages++
+    const offset = Number(params.cursor ?? 0)
+    return { data: history.slice(offset, offset + 100).map(item => ({ item })),
+      nextCursor: offset + 100 < history.length ? String(offset + 100) : null }
+  } } as Parameters<typeof readCodexRecoveryHistory>[0]
+  const result = await readCodexRecoveryHistory(client, 'source', { conversationId: 'large-history' })
+  assert.equal(pages, 7)
+  assert.equal(result.items.length, history.length)
+  assert.ok(result.text.length <= MAX_RECOVERY_SEED_CHARACTERS)
+  const [header, ...excerpt] = result.text.split('\n').map(line => JSON.parse(line))
+  assert.equal(header.totalItems, history.length)
+  assert.equal(header.includedItems, excerpt.length)
+  assert.match(header.note, /before repeating any earlier action/)
+  const archived = await readFile(header.path, 'utf8')
+  assert.equal(archived, history.map(item => JSON.stringify(item)).join('\n'))
+  assert.equal(JSON.stringify(history), original)
+  assert.match(result.text, /Keep the completed edits/)
+  assert.match(result.text, /already saved/)
+  assert.match(result.text, /completed-command-603/)
+  assert.deepEqual(excerpt.map(item => item.archiveLine), excerpt.map(item => item.archiveLine).sort((a, b) => a - b))
+  assert.equal((await stat(header.path)).mode & 0o777, 0o600)
+  assert.equal((await stat(dirname(header.path))).mode & 0o777, 0o700)
+  const again = await readCodexRecoveryHistory(client, 'source', { conversationId: 'large-history' })
+  assert.equal(again.text, result.text, 'retries reuse the immutable content-addressed archive')
+})
+
+test('one oversized message is preserved completely, with only an explicit preview in the seed', async () => {
+  const item = { type: 'agentMessage', text: `first ${'界'.repeat(2_000_001)} last` }
+  const client = { request: async () => ({ thread: { id: 'source', turns: [{ items: [item] }] } }) } as Parameters<typeof readCodexRecoveryHistory>[0]
+  const result = await readCodexRecoveryHistory(client, 'source')
+  const [header, preview] = result.text.split('\n').map(line => JSON.parse(line))
+  assert.ok(result.text.length <= MAX_RECOVERY_SEED_CHARACTERS)
+  assert.equal(await readFile(header.path, 'utf8'), JSON.stringify(item))
+  assert.match(preview.preview, /first/)
+  assert.match(preview.preview, /last/)
+  assert.equal(preview.archiveLine, 1)
+})
+
+test('archive failure keeps the underlying filesystem error and does not return a partial seed', async () => {
+  const blocked = join(root, 'blocked-history-archive')
+  await writeFile(blocked, 'file')
+  const item = { type: 'agentMessage', text: 'x'.repeat(MAX_RECOVERY_SEED_CHARACTERS) }
+  const client = { request: async () => ({ thread: { id: 'source', turns: [{ items: [item] }] } }) } as Parameters<typeof readCodexRecoveryHistory>[0]
+  await assert.rejects(readCodexRecoveryHistory(client, 'source', {
+    conversationId: 'blocked', historyStore: new CodexRecoveryHistoryStore(blocked),
+  }), (error: Error) => {
+    assert.match(error.message, /could not save the complete readable history/)
+    assert.ok(error.cause instanceof Error)
+    assert.ok(error.message.includes(error.cause.message))
+    assert.equal(item.text.length, MAX_RECOVERY_SEED_CHARACTERS)
+    return true
+  })
+})
+
+test('large-history bridge recovery survives restart after seed acceptance without replaying the seed', async () => {
+  const h = await fixture([{ type: 'commandExecution', id: 'huge-output', command: 'completed-command',
+    aggregatedOutput: 'x'.repeat(5_000_000), exitCode: 0 }])
+  await h.run({ error: IMAGE_LIMIT_JSON })
+  const retry = await h.run({ recover: true, exit: 'after-seed' })
+  assert.equal(retry.end.ok, false)
+  assert.equal((await h.run({ recover: true })).end.ok, true)
+  const protocol = await h.protocol()
+  const starts = protocol.filter(m => m.method === 'turn/start')
+  assert.ok(starts[1].params.input[0].text.length < MAX_RECOVERY_SEED_CHARACTERS + 1_000)
+  assert.match(starts[1].params.input[0].text, /recoveryHistoryArchive/)
+  assert.equal(starts[2].params.input.length, 1)
+  assert.equal(protocol.filter(m => m.method === 'thread/start').length, 1)
+  assert.equal(h.store.getCodexThreadId(h.conversationId), 'replacement-1')
+})
+
+test('staged seed identity remains readable even when later native output is oversized', async () => {
+  const items = [{ type: 'userMessage', clientId: 'accepted-seed', content: [] },
+    { type: 'commandExecution', aggregatedOutput: 'x'.repeat(3_000_000) }]
+  const client = { request: async () => ({ thread: { id: 'replacement', turns: [{ items }] } }) } as Parameters<typeof readCodexRecoveryHistory>[0]
+  assert.equal((await readCodexStagedRecoveryHistory(client, 'replacement', {}))?.items[0].clientId, 'accepted-seed')
 })
 
 for (const failure of ['resumeError', 'startError', 'error']) {

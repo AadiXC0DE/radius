@@ -1,11 +1,16 @@
 import { installPageWindowDrag } from './page-window-drag'
+import { installYouTubePipAdSkip } from './youtube-pip-ad-skip'
 import { PAGE_WINDOW_DRAG_CHANNEL } from '../shared/window/contracts'
 
 declare const hostBridge: {
   send: (channel: string, payload?: unknown) => void
+  activateElement?: (element: HTMLElement) => boolean
 }
 
 installPageWindowDrag(window, point => hostBridge.send(PAGE_WINDOW_DRAG_CHANNEL, point))
+installYouTubePipAdSkip(window, typeof hostBridge.activateElement === 'function'
+  ? element => hostBridge.activateElement!(element)
+  : undefined)
 
 function normalizeKey(key: string): string | null {
   if (!key || key === 'Dead' || key === 'Unidentified') return null

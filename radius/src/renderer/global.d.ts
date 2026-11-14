@@ -301,6 +301,8 @@ import type {
 } from '@shared/chat/contracts'
 import type {
   BrowserShellPersistedChatSession,
+  BrowserShellChatConversationIndexEntry,
+  ChatConversationLookupRequest,
   ChatConversationOpenFromHistoryRequest,
   ChatConversationsUpsertRequest,
   ChatConversationsUpsertResponse,
@@ -2707,6 +2709,7 @@ declare global {
       writeTextFile: (request: BrowserShellWriteTextFileRequest) => Promise<BrowserShellWriteTextFileResponse>
       listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => Promise<BrowserShellListWorkspaceFilesResponse>
       loadChatHistory: (request: ChatHistoryLoadRequest) => Promise<BrowserShellPersistedChatSession>
+      lookupChatConversation: (request: ChatConversationLookupRequest) => Promise<BrowserShellChatConversationIndexEntry | null>
       saveChatHistory: (request: ChatHistorySaveRequest) => Promise<void>
       upsertChatConversations: (
         request: ChatConversationsUpsertRequest,

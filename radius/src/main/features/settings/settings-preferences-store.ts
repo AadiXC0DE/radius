@@ -1,4 +1,4 @@
-import { normalizeAppIconId, type AppIconId } from '@shared/settings/app-icons'
+import { DEFAULT_APP_ICON_ID, normalizeAppIconId, type AppIconId } from '@shared/settings/app-icons'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 
@@ -125,7 +125,7 @@ function parseStringRecord(value: unknown): Record<string, string> {
 
 const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   chatModelFavorites: {},
-  appIcon: 'default',
+  appIcon: DEFAULT_APP_ICON_ID,
   themePreference: 'system',
   tabLayout: 'sidebar',
   devToolsMode: 'inline',

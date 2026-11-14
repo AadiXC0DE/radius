@@ -141,6 +141,103 @@ final class RadiusNativeWindowBackdropTests: XCTestCase {
       : .init(x: frames[0].midX, y: (frames[0].maxY + frames[1].minY)/2)
   }
 
+  func testLegacyChromeRetainsActualLayersAcrossInterruptedPresentationAndResets() throws {
+    try withShell { controller, backdrop, _, geometries in
+      let chrome = try XCTUnwrap(backdrop.superview?.subviews.compactMap {
+        $0 as? RadiusNativeBrowserCardChromeView
+      }.first)
+      @MainActor func single(_ id: Int, revision: Int) -> RadiusNativeBrowserShellState {
+        .init(nativeLayoutRevision: revision, shellId: "glass", activeTabId: id,
+          singlePaneLayout: .init(layoutRevision: revision, enabled: true, targetWebContentsId: id),
+          tabs: [.init(tabId: id, title: "Outgoing", active: true)])
+      }
+      @MainActor func paths() throws -> (CGPath, CGPath) {
+        (try XCTUnwrap((chrome.layer?.mask as? CAShapeLayer)?.path),
+          try XCTUnwrap((backdrop.layer?.mask as? CAShapeLayer)?.path))
+      }
+      @MainActor func assertPaths(_ expected: (CGPath, CGPath), file: StaticString = #filePath, line: UInt = #line) throws {
+        let actual = try paths()
+        XCTAssertEqual(actual.0, expected.0, "The actual card mask must match its presented pages", file: file, line: line)
+        XCTAssertEqual(actual.1, expected.1, "The backdrop must not expose destination gutters early", file: file, line: line)
+      }
+      XCTAssertTrue(controller.setViewportPresentationEnabled(true))
+      controller.update(state: single(3, revision: 1), animated: false)
+      XCTAssertTrue(controller.acknowledgeViewportPresentation(
+        sequence: try XCTUnwrap(geometries().last).sequence, tabID: 3))
+      let outgoing = try paths()
+
+      controller.update(state: splitState(axis: .horizontal, revision: 2), animated: false)
+      let interruptedSplit = try XCTUnwrap(geometries().last)
+      try assertPaths(outgoing)
+      controller.update(state: single(4, revision: 3), animated: false)
+      let interruptedSingle = try XCTUnwrap(geometries().last)
+      try assertPaths(outgoing)
+      controller.update(state: splitState(axis: .horizontal, revision: 4), animated: false)
+      let current = try XCTUnwrap(geometries().last)
+      XCTAssertFalse(controller.acknowledgeViewportPresentation(sequence: interruptedSplit.sequence, tabID: 1))
+      XCTAssertFalse(controller.acknowledgeViewportPresentation(sequence: interruptedSingle.sequence, tabID: 4))
+      try assertPaths(outgoing)
+      XCTAssertTrue(controller.acknowledgeViewportPresentation(sequence: current.sequence, tabID: 1))
+      try assertPaths(outgoing)
+      XCTAssertTrue(controller.acknowledgeViewportPresentation(sequence: current.sequence, tabID: 2))
+      let split = try paths()
+      XCTAssertNotEqual(split.0, outgoing.0)
+      XCTAssertNotEqual(split.1, outgoing.1)
+
+      // Disabling while a single page is pending releases the retained split;
+      // re-enabling must not resurrect that old split plan or its gutter mask.
+      controller.update(state: single(3, revision: 5), animated: false)
+      let beforeModeChange = try XCTUnwrap(geometries().last)
+      try assertPaths(split)
+      XCTAssertTrue(controller.setViewportPresentationEnabled(false))
+      try assertPaths(outgoing)
+      XCTAssertTrue(controller.setViewportPresentationEnabled(true))
+      try assertPaths(outgoing)
+      XCTAssertFalse(controller.acknowledgeViewportPresentation(sequence: beforeModeChange.sequence, tabID: 3))
+
+      // Detach while retaining the single plan, then reattach to the current
+      // split. Stale cached chrome must not survive the controller lifecycle.
+      controller.update(state: splitState(axis: .horizontal, revision: 6), animated: false)
+      let beforeDetach = try XCTUnwrap(geometries().last)
+      try assertPaths(outgoing)
+      controller.detach()
+      XCTAssertTrue(chrome.isHidden)
+      XCTAssertTrue(controller.attach())
+      try assertPaths(split)
+      XCTAssertFalse(controller.acknowledgeViewportPresentation(sequence: beforeDetach.sequence, tabID: 1))
+    }
+  }
+
+  func testNativeGeometryReceiptDoesNotRevealSplitChromeBeforeNewPanePresentation() throws {
+    try withShell(native: true) { controller, backdrop, _, geometries in
+      let chrome = try XCTUnwrap(backdrop.superview?.subviews.compactMap {
+        $0 as? RadiusNativeBrowserCardChromeView
+      }.first)
+      XCTAssertTrue(controller.setViewportPresentationEnabled(true))
+      controller.update(state: .init(nativeLayoutRevision: 1, shellId: "glass", activeTabId: 1,
+        singlePaneLayout: .init(layoutRevision: 1, enabled: true, targetWebContentsId: 1),
+        tabs: [.init(tabId: 1, title: "Outgoing", active: true)]), animated: false)
+      let single = try XCTUnwrap(geometries().last)
+      controller.acknowledgeBrowserCardGeometry(single, succeeded: true)
+      XCTAssertTrue(controller.acknowledgeViewportPresentation(sequence: single.sequence, tabID: 1))
+      let outgoing = try XCTUnwrap((chrome.layer?.mask as? CAShapeLayer)?.path)
+      let outgoingBackdrop = try XCTUnwrap((backdrop.layer?.mask as? CAShapeLayer)?.path)
+      controller.update(state: splitState(axis: .horizontal, revision: 2), animated: false)
+      let split = try XCTUnwrap(geometries().last)
+      controller.acknowledgeBrowserCardGeometry(split, succeeded: true)
+      XCTAssertEqual(controller.debugSplitTitleHeaderCount, 0, "Separate header views must wait with the card layers")
+      XCTAssertFalse(chrome.isHidden)
+      XCTAssertEqual((chrome.layer?.mask as? CAShapeLayer)?.path, outgoing)
+      XCTAssertEqual((backdrop.layer?.mask as? CAShapeLayer)?.path, outgoingBackdrop)
+      XCTAssertTrue(controller.acknowledgeViewportPresentation(sequence: split.sequence, tabID: 1))
+      XCTAssertEqual((chrome.layer?.mask as? CAShapeLayer)?.path, outgoing)
+      XCTAssertEqual(controller.debugSplitTitleHeaderCount, 0)
+      XCTAssertTrue(controller.acknowledgeViewportPresentation(sequence: split.sequence, tabID: 2))
+      XCTAssertNotEqual((chrome.layer?.mask as? CAShapeLayer)?.path, outgoing)
+      XCTAssertEqual(controller.debugSplitTitleHeaderCount, 2)
+    }
+  }
+
   func testSplitGuttersUseGlassAndEachPaneStaysProtectedInBothAxesAndAppearances() throws {
     try withShell { controller, backdrop, _, geometries in
       for axis in [RadiusNativeSplitAxis.horizontal, .vertical] {

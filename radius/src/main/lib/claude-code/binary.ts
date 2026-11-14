@@ -120,7 +120,10 @@ export function resolveBundledClaudeCodePath(
   const executableName = claudeCodeExecutableName(platform)
   try {
     const require = createRequire(runtime.moduleUrl ?? import.meta.url)
+    // Electron resolves unpacked package files through the virtual ASAR path.
+    // Native launchers (including node-pty) need the physical executable path.
     const resolved = require.resolve(`${packageName}/${executableName}`)
+      .replace(/\.asar([\\/])/u, '.asar.unpacked$1')
     if (existsSync(resolved)) return resolved
   } catch {
     // Fall through to null when the optional platform package is not installed.

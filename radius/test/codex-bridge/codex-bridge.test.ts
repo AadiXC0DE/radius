@@ -69,7 +69,8 @@ import {
   parseCodexBridgeRuntimeModel,
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 import type { ToolDefinition } from '../../src/main/lib/pi/runtime-extension/types.ts'
-import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
+import type { BrowserShellChatEndPayload, BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
+import { buildHarnessFailureReport } from '../../src/main/lib/observability/agent-harness-failure-data.ts'
 
 type CanonicalEventGrammarModule = typeof import('@inspector/chat-core/agent/canonical-event-grammar')
 
@@ -813,6 +814,38 @@ test('codex app-server client rejects JSON-RPC errors and pending requests on ex
     client.close()
   } finally {
     restoreResourcesPath()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('codex client bounds exit draining plus diagnostics when a descendant retains stderr', { timeout: 10000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-codex-exit-drain-'))
+  const runtime = await writeFakeBundledCodex(dir, `
+    const { spawn } = await import('node:child_process')
+    const { writeSync } = await import('node:fs')
+    spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4500)'], { stdio: ['ignore', 'ignore', 2] })
+    writeSync(2, 'Error: failed to initialize sqlite state runtime under /tmp/example: failed to initialize state runtime at /tmp/example\\n')
+    process.exit(1)
+  `)
+  const restore = useProcessResourcesPath(runtime.resourcesPath)
+  const client = new CodexAppServerClient()
+  let exits = 0
+  client.on('exit', (_code, _signal, failure) => {
+    exits += 1
+    assert.equal(failure.failureCode, 'sqlite_state_init_failed')
+  })
+  try {
+    const started = Date.now()
+    await assert.rejects(client.initialize(), /exited with code 1/)
+    // The 1s pipe drain and 1.5s snapshot deadline both precede RPC rejection.
+    assert.ok(Date.now() - started < 3500, 'bounded drain and diagnostics should finish before the inherited pipe closes')
+    assert.equal(exits, 1)
+    // A later close event must not report the same exit a second time.
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, started + 5000 - Date.now())))
+    assert.equal(exits, 1)
+  } finally {
+    client.close()
+    restore()
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -2764,6 +2797,102 @@ test('codex stop interrupts the active app-server turn and finishes as aborted',
     await rm(dir, { recursive: true, force: true })
   }
 })
+for (const scenario of ['sqlite', 'signal', 'early-clean-exit', 'completed', 'cancelled'] as const) {
+test(`codex bridge preserves terminal diagnostics for ${scenario}`, { timeout: 15000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-codex-exit-'))
+  const codexHome = join(dir, 'codex-home')
+  await mkdir(codexHome)
+  const runtime = await writeFakeBundledCodex(dir, `
+    const { createInterface } = await import('node:readline')
+    const { writeSync } = await import('node:fs')
+    const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        if (${JSON.stringify(scenario)} === 'sqlite') {
+          // No newline: preserve the last stderr fragment on stream end.
+          writeSync(2, 'Error: failed to initialize sqlite state runtime under /Users/private-name/.codex: failed to initialize state runtime at /Users/private-name/.codex')
+          process.exit(1)
+        }
+        send({ id: message.id, result: {} })
+      } else if (message.method === 'thread/start') {
+        send({ id: message.id, result: { thread: { id: 'thread-exit-test' } } })
+      } else if (message.method === 'turn/start') {
+        send({ id: message.id, result: { turn: { id: 'turn-exit-test', status: 'running' } } })
+        setTimeout(() => {
+          if (${JSON.stringify(scenario)} === 'signal') process.kill(process.pid, 'SIGTERM')
+          else if (${JSON.stringify(scenario)} === 'early-clean-exit') process.exit(0)
+          else if (${JSON.stringify(scenario)} === 'completed') {
+            // Completion and process exit can arrive together.
+            writeSync(1, JSON.stringify({ method: 'turn/completed', params: { turn: { id: 'turn-exit-test', status: 'completed' } } }) + '\\n')
+            process.exit(0)
+          } else {
+            send({ method: 'turn/started', params: { threadId: 'thread-exit-test', turnId: 'turn-exit-test' } })
+            send({ method: 'item/started', params: { threadId: 'thread-exit-test', turnId: 'turn-exit-test', item: { id: 'message-exit-test', type: 'agentMessage', text: '' } } })
+            send({ method: 'item/agentMessage/delta', params: { threadId: 'thread-exit-test', turnId: 'turn-exit-test', itemId: 'message-exit-test', delta: 'Ready to cancel' } })
+          }
+        }, 10)
+      } else if (message.method === 'turn/interrupt') {
+        process.kill(process.pid, 'SIGTERM')
+      }
+    })
+  `)
+  const restore = useProcessResourcesPath(runtime.resourcesPath)
+  const requestId = `request-exit-${scenario}`
+  const endPayloads: BrowserShellChatEndPayload[] = []
+  try {
+    await runCodexBridgeChat({
+      requestId, chatId: 'chat-exit-test', cwd: dir,
+      environment: { CODEX_HOME: codexHome },
+      request: {
+        requestId, conversationId: `conversation-${dir}`, sessionId: 'chat-exit-test',
+        context: {
+          identity: { browserTabId: 1, conversationId: 'conversation-exit-test', sessionId: 'chat-exit-test', scopeId: 'scope-exit-test', projectPath: dir, persistenceRootPath: join(dir, 'persist') },
+          runtime: { provider: 'codex-bridge', model: 'codex-bridge/gpt-5.6-radius', intelligenceLevel: 'medium', speed: 'standard', agentExecutionMode: 'project', permissionMode: 'ask' },
+          openBrowserTabs: [],
+        },
+        request: { scopeId: 'scope-exit-test', messages: [{ id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Run the exit test' }] }] },
+      },
+      sink: {
+        emitCanonicalEvents: () => { if (scenario === 'cancelled') abortCodexBridgeRun(requestId) },
+        authFallback: () => {},
+        end: (payload) => endPayloads.push(payload),
+      },
+    })
+    assert.equal(endPayloads.length, 1, 'exit and pending-RPC rejection must settle once')
+    const end = endPayloads[0]
+    const report = buildHarnessFailureReport(JSON.parse(JSON.stringify(end)), {
+      requestId, runId: 'run-exit-test', turnId: 'turn-exit-test', conversationId: 'conversation-exit-test', provider: 'codex-bridge', model: 'test-model',
+    })
+    if (scenario === 'completed' || scenario === 'cancelled') {
+      assert.equal(end.ok, scenario === 'completed')
+      if (scenario === 'cancelled') assert.equal(end.reason, 'aborted')
+      assert.equal(end.harnessFailure, undefined)
+      assert.equal(report, null)
+      return
+    }
+    assert.equal(end.ok, false)
+    assert.equal(end.reason, 'error')
+    assert.ok(end.harnessFailure)
+    assert.ok(end.harnessFailure.processAgeMs >= 0)
+    assert.equal(end.harnessFailure.phase, scenario === 'sqlite' ? 'startup' : 'turn')
+    assert.equal(end.harnessFailure.failureCode, scenario === 'sqlite' ? 'sqlite_state_init_failed' : 'app_server_exited')
+    assert.equal(end.harnessFailure.exitCode, scenario === 'signal' ? null : scenario === 'sqlite' ? 1 : 0)
+    assert.equal(end.harnessFailure.signal, scenario === 'signal' ? 'SIGTERM' : null)
+    assert.ok(report)
+    assert.equal(report.options.extra.runId, 'run-exit-test')
+    assert.equal(report.options.extra.failureCode, end.harnessFailure.failureCode)
+    if (scenario === 'sqlite') {
+      assert.match(end.message ?? '', /couldn't initialize its local database/)
+      assert.equal(end.harnessFailure.sqliteCause, 'unknown')
+    }
+    assert.doesNotMatch(JSON.stringify({ end, report }), /private-name|database is locked|corrupt/)
+  } finally {
+    restore()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+}
 
 test('codex bridge steer rejects when there is no active run', async () => {
   // The app-server has no queue: turn/steer only lands on the in-flight turn.

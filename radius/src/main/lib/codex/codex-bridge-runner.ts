@@ -1,5 +1,6 @@
 import { firstTurnPhaseTimer, logFirstTurnTiming } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import { classifyCodexAppServerLogLine, emitHarnessDiagnostic, isCodexTracingSpanNoise } from '@main/lib/agent-runtime/harness-diagnostics.ts'
+import { describeCodexAppServerFailure } from './app-server-failure.ts'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, resolve } from 'node:path'
 
@@ -74,6 +75,7 @@ import {
   resolveCodexBridgeNativeConfigForRequest,
   type CodexBridgeResolvedNativeConfig,
 } from './native-config.ts'
+import { CODEX_PLAN_MODE_DYNAMIC_TOOLS, createCodexApiKeyWebSearchToolDefinition } from './web-search-tool.ts'
 import { CodexCanonicalEventNormalizer } from './codex-canonical-events.ts'
 import { CODEX_MCP_ELICITATION_METHOD, handleCodexMcpApprovalRequest } from './mcp-approvals.ts'
 import {
@@ -115,6 +117,8 @@ interface ActiveCodexRun {
   threadId?: string
   turnId?: string
   aborted: boolean
+  /** Aborted when the run is stopped or ends; cancels in-flight dynamic tool calls. */
+  toolCalls: AbortController
 }
 
 interface CodexThreadResponse {
@@ -933,6 +937,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     requestId,
     client,
     aborted: false,
+    toolCalls: new AbortController(),
   }
   activeRuns.set(requestId, active)
   const subagents = new CodexSubagentTracker(client, request.conversationId, requestId, () => active.threadId)
@@ -943,7 +948,11 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   const normalizer = new CodexCanonicalEventNormalizer(runId, requestId, initialBrowserTarget)
   // This runner executes in the external agent-harness worker: browser tools must go
   // through the RPC endpoint, not the in-process (electron-importing) service.
-  const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness, { rpc: opts.browserHarnessRpc })
+  const webSearchTool = await createCodexApiKeyWebSearchToolDefinition(nativeConfig, () => modelId)
+  const toolDefinitions = [
+    ...createCodexBrowserToolDefinitions(browserHarness, { rpc: opts.browserHarnessRpc }),
+    ...(webSearchTool ? [webSearchTool] : []),
+  ]
   const dynamicTools = codexDynamicToolsFromDefinitions(toolDefinitions)
   const planMode = request.context.runtime.chatMode === 'plan'
   let modelId = codexModelFromRuntimeModel(
@@ -1108,7 +1117,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         resolve()
       }
     })
-    client.on('exit', (code, signal) => {
+    client.on('exit', (code, signal, failure) => {
       providerExitCode = code
       providerExitSignal = signal
       if (!turnFinished) {
@@ -1118,7 +1127,8 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
           finish({
             ok: false,
             reason: active.aborted ? 'aborted' : 'error',
-            message: active.aborted ? undefined : `Codex app-server exited before the turn completed (${signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`}).`,
+            message: active.aborted ? undefined : describeCodexAppServerFailure(failure),
+            ...(active.aborted ? {} : { harnessFailure: failure }),
           })
         }
       }
@@ -1151,6 +1161,8 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       params: (params ?? {}) as CodexDynamicToolCallParams,
       definitions: toolDefinitions,
       planMode,
+      planModeAllowedTools: CODEX_PLAN_MODE_DYNAMIC_TOOLS,
+      signal: active.toolCalls.signal,
       onResult: ({ callId, details }) => normalizer.recordDynamicToolResult(callId, details),
     }))
     for (const method of [
@@ -1296,6 +1308,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     }
   } catch (error) {
     contextRecoveryReason = codexContextRecoveryReason(error)
+    // A request issued during the exit drain can reject as "closed" first.
+    // Preserve the terminal exit's diagnosis instead of letting that catch win.
+    await client.waitForPendingExit()
     warnHarnessRuntime('codex:turn-failed', {
       failureStage: 'app-server-turn',
       requestId,
@@ -1317,6 +1332,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     await subagents.finish()
     cancelPermissionsForRequest(requestId)
     activeRuns.delete(requestId)
+    active.toolCalls.abort()
     client.close()
   }
 }
@@ -1326,6 +1342,7 @@ export function abortCodexBridgeRun(requestId: string): void {
   const active = activeRuns.get(requestId)
   if (!active) return
   active.aborted = true
+  active.toolCalls.abort()
   if (active.threadId && active.turnId) {
     void active.client.request('turn/interrupt', {
       threadId: active.threadId,

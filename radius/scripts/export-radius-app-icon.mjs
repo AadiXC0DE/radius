@@ -10,21 +10,15 @@ import sharp from 'sharp'
 
 const radiusRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const workspaceRoot = path.resolve(radiusRoot, '..')
-const iconComposerExecutable =
-  '/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool'
-const iconComposerSource = path.join(
-  workspaceRoot,
-  'packages/brand/src/assets/icons/radius-app-icon.icon',
-)
-
+// The installed bundle and the live Dock must use the same Cobalt Enamel
+// artwork. This master already includes its optical inset and shadow; adding
+// Icon Composer padding here would make the icon change size at launch.
+const iconSource = path.join(radiusRoot, 'assets/app-icons/masters/cobalt.svg')
 const canvasSize = 1024
-// Modern macOS icons use an 824px optical square on the 1024px source canvas.
-// Icon Composer's image export is full bleed, so Electron/ICNS consumers need
-// this 100px transparent safe area added explicitly to avoid an oversized Dock icon.
-const artworkSize = 824
-const inset = (canvasSize - artworkSize) / 2
 
 const pngOutputs = [
+  path.join(radiusRoot, 'assets/app-icons/cobalt.png'),
+  path.join(radiusRoot, 'assets/app-icons/default.png'),
   path.join(workspaceRoot, 'packages/brand/src/assets/icons/app-icon.png'),
   path.join(radiusRoot, 'resources/build/icons/radius-prod.png'),
   path.join(radiusRoot, 'resources/build/icons/radius-dev.png'),
@@ -51,55 +45,29 @@ function requirePath(filePath, label) {
   }
 }
 
-requirePath(iconComposerExecutable, 'Icon Composer command-line tool')
-requirePath(iconComposerSource, 'Radius Icon Composer source')
+requirePath(iconSource, 'Cobalt Enamel icon source')
 
 const temporaryDirectory = mkdtempSync(path.join(tmpdir(), 'radius-app-icon-'))
-const rawIconPath = path.join(temporaryDirectory, 'raw.png')
-const paddedIconPath = path.join(temporaryDirectory, 'app-icon.png')
+const renderedIconPath = path.join(temporaryDirectory, 'app-icon.png')
 const iconsetPath = path.join(temporaryDirectory, 'radius-prod.iconset')
 const productionIcnsPath = path.join(radiusRoot, 'resources/build/icons/radius-prod.icns')
 const developmentIcnsPath = path.join(radiusRoot, 'resources/build/icons/radius-dev.icns')
 
 try {
-  execFileSync(iconComposerExecutable, [
-    iconComposerSource,
-    '--export-image',
-    '--output-file',
-    rawIconPath,
-    '--platform',
-    'macOS',
-    '--rendition',
-    'Default',
-    '--width',
-    String(canvasSize),
-    '--height',
-    String(canvasSize),
-    '--scale',
-    '1',
-  ], { stdio: 'inherit' })
-
-  await sharp(rawIconPath)
-    .resize(artworkSize, artworkSize, { fit: 'fill', kernel: sharp.kernel.lanczos3 })
-    .extend({
-      top: inset,
-      bottom: inset,
-      left: inset,
-      right: inset,
-      background: { r: 0, g: 0, b: 0, alpha: 0 },
-    })
+  await sharp(iconSource)
+    .resize(canvasSize, canvasSize)
     .png()
-    .toFile(paddedIconPath)
+    .toFile(renderedIconPath)
 
   for (const outputPath of pngOutputs) {
     mkdirSync(path.dirname(outputPath), { recursive: true })
-    copyFileSync(paddedIconPath, outputPath)
+    copyFileSync(renderedIconPath, outputPath)
   }
 
   mkdirSync(iconsetPath)
   await Promise.all(
     iconsetEntries.map(([fileName, pixelSize]) =>
-      sharp(paddedIconPath)
+      sharp(renderedIconPath)
         .resize(pixelSize, pixelSize, { fit: 'fill', kernel: sharp.kernel.lanczos3 })
         .png()
         .toFile(path.join(iconsetPath, fileName)),
@@ -115,7 +83,7 @@ try {
   ], { stdio: 'inherit' })
   copyFileSync(productionIcnsPath, developmentIcnsPath)
 
-  console.log(`Exported Radius app icon with ${inset}px macOS optical insets.`)
+  console.log('Exported Cobalt Enamel as the bundled and runtime default Radius app icon.')
 } finally {
   rmSync(temporaryDirectory, { recursive: true, force: true })
 }

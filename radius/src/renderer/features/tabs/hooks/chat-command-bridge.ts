@@ -46,7 +46,6 @@ import {
 import {
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
-  resolveInitialRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import {
   capabilitiesForRuntimeProvider,
@@ -59,6 +58,7 @@ import type {
 import type { ActiveConversationIdentity } from '@renderer/features/chat/context/chat-conversations-state'
 import { resolvePendingReplacementIndex } from '@renderer/features/chat/components/chat-surface.helpers'
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
+import { rendererChatConversationService } from '@renderer/features/chat/host/renderer-chat-conversation-service'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import {
   browserShellQueuedMessagesStore,
@@ -100,6 +100,8 @@ import {
 import { debugProjectGitBranchSync } from '@renderer/features/project-git/debug/project-git-branch-sync-debug'
 import { setProjectGitDiffTabStatsFromFiles } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
+import { rendererChatRuntimeService } from '@renderer/features/chat/host/renderer-chat-runtime-service'
+import { normalizeRuntimeSelection } from '@shared/internal-pages/newtab-presentation-seed'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import { postAppearanceToInternalPage } from '@renderer/shared/appearance/internal-page-appearance-registry'
 import { dispatchNewtabReady } from '@renderer/features/tabs/internal-pages/newtab-events'
@@ -499,6 +501,11 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     }
     return { type, chatId: message.chatId }
   }
+  if (type === 'select-start-runtime') {
+    const runtime = normalizeRuntimeSelection(message.runtime)
+    const revision = toMessagePayload(message.runtime).revision
+    return runtime ? { type, runtime: { ...runtime, ...(typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {}) } } : null
+  }
   if (type === 'set-default-chat-model') {
     const model = typeof message.model === 'string' ? message.model.trim() : ''
     if (!model) return null
@@ -639,19 +646,12 @@ function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserT
   }
 }
 
-function buildStartRuntimeSelection() {
-  return resolveInitialRuntimeSelection(
-    settingsPreferencesStore.getSnapshot().declaredChatDefaults,
-    { agentExecutionMode: 'project' },
-  )
-}
-
 function buildStartComposerContext(
   activeTab: Pick<BrowserTab, 'tabId' | 'url'>,
   browserTabs: readonly BrowserShellHostBrowserTab[],
   profileId: string | null,
 ): NonNullable<MaybeChatContext> {
-  const runtime = buildStartRuntimeSelection()
+  const runtime = rendererChatRuntimeService.getRuntimeSelectionForTab(activeTab.tabId)
   const openBrowserTabs = browserTabs.map(browserTabContextFromHostTab)
   const currentBrowserTab = openBrowserTabs.find((tab) => tab.tabId === String(activeTab.tabId))
 
@@ -830,6 +830,8 @@ export function installChatCommandBridge(
   // it doesn't need to — and never touches the connection-level command listener.
   let boundSessionKey: string | null = null
   let historyBindingGeneration = 0
+  const pendingConversationLookups = new Map<string, Promise<void>>()
+  const completedConversationLookups = new Set<string>()
   const pendingHistoryLoads = new Map<string, { generation: number; promise: Promise<void> }>()
   const loadedHistorySessions = new Set<string>()
   // The page confirms it can receive messages by posting its first `ready`
@@ -846,6 +848,7 @@ export function installChatCommandBridge(
   }
   const resetDocumentReadyState = () => {
     pageReadyForDocument = false
+    completedConversationLookups.clear()
     clearHostReadySnapshotFallback()
   }
   const initializingHistorySessions = new Set<string>()
@@ -991,7 +994,7 @@ export function installChatCommandBridge(
         : {}),
       ...(selected ? { conversation: toConversationSnapshot(selected) } : {}),
       ...(context ? { context } : {}),
-      ...(context?.runtime ? { runtime: context.runtime } : {}),
+      ...(context?.runtime || extras?.startChatRuntime ? { runtime: context?.runtime ?? extras?.startChatRuntime } : {}),
       session: {
         isStreaming,
         faviconStatus,
@@ -1561,6 +1564,33 @@ export function installChatCommandBridge(
       return
     }
     const selected = selectConversationForSurface(activeTab, effectiveChatId)
+    const lookupGeneration = historyBindingGeneration
+    const request = { ...getRequest(activeTab), conversationId: effectiveChatId }
+    const lookupKey = JSON.stringify([lookupGeneration, request.profileId, activeTab.tabId, effectiveChatId])
+    if (!selected && !completedConversationLookups.has(lookupKey)) {
+      if (!pendingConversationLookups.has(lookupKey)) {
+        const isCurrent = () => {
+          const currentTab = getTab()
+          return !disposed && historyBindingGeneration === lookupGeneration
+            && currentTab?.tabId === activeTab.tabId
+            && (getSurfaceBinding()?.conversationId
+              ?? resolveReadyChatIdForActiveTab(currentTab, getDeps().getBrowserTabExtras)) === effectiveChatId
+            && getRequest(currentTab).profileId === request.profileId
+        }
+        const pending = rendererChatConversationService.recoverConversationForTab(request, isCurrent)
+          .then(() => {
+            if (!isCurrent()) return
+            completedConversationLookups.add(lookupKey)
+            handleReady(effectiveChatId, refreshHistory, source)
+          })
+          .catch(error => warnChatSendDebug('chat-bridge:conversation-recovery-failed', {
+            chatId: effectiveChatId, message: error instanceof Error ? error.message : String(error),
+          }))
+          .finally(() => pendingConversationLookups.delete(lookupKey))
+        pendingConversationLookups.set(lookupKey, pending)
+      }
+      return
+    }
     const context = resolveSelectedChatContext(selected)
     const seed = getPendingSeedForBrowserTab(activeTab.tabId)
     logChatSendDebug('chat-bridge:ready-chat-selected', {
@@ -2333,6 +2363,13 @@ export function installChatCommandBridge(
       getDeps().updateConversationInputState(session.identity.scopeId, session.identity.conversation.id, {
         inputValue: command.value,
       })
+      return { handled: true }
+    },
+    'select-start-runtime': (command) => {
+      const tab = getTab()
+      if (!tab || parseChatPageUrl(tab.url)) return { handled: false, reason: 'start runtime requires a draft tab' }
+      rendererChatRuntimeService.setStartRuntimeSelection(tab.tabId, command.runtime)
+      sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE)
       return { handled: true }
     },
     'select-runtime': handleRuntimeSelectionCommand,

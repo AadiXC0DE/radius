@@ -733,6 +733,7 @@ function toolEvent(args: {
   kind: RuntimeAgentCanonicalEventInput['kind']
   status?: RuntimeAgentCanonicalEventInput['status']
   toolId: string
+  progressGroupId?: string
   toolName: string
   label: string
   args?: Record<string, unknown>
@@ -749,6 +750,7 @@ function toolEvent(args: {
     source: CODEX_BRIDGE_EVENT_SOURCE,
     payload: {
       toolId: args.toolId,
+      ...(args.progressGroupId ? { progressGroupId: args.progressGroupId } : {}),
       toolName: args.toolName,
       label: args.label,
       ...(args.args ? { args: args.args } : {}),
@@ -935,6 +937,7 @@ export class CodexCanonicalEventNormalizer {
         kind: 'tool.output.delta',
         status: 'running',
         toolId: commandActionToolId(itemId, 0, actions.length),
+        progressGroupId: itemId,
         toolName: 'CodexCommandExec',
         label: commandActionLabel(action, false),
         args: commandActionArgs(action, undefined),
@@ -1425,6 +1428,7 @@ export class CodexCanonicalEventNormalizer {
         kind: 'tool.started',
         status: 'running',
         toolId: commandActionToolId(itemId, index, actions.length),
+        progressGroupId: itemId,
         toolName: 'CodexCommandExec',
         label: commandActionLabel(action, false),
         args: commandActionArgs(action, item.cwd),
@@ -1453,6 +1457,7 @@ export class CodexCanonicalEventNormalizer {
       kind: 'tool.completed',
       status,
       toolId: commandActionToolId(itemId, index, actions.length),
+      progressGroupId: itemId,
       toolName: 'CodexCommandExec',
       label: commandActionLabel(action, true),
       args: commandActionArgs(action, item.cwd),

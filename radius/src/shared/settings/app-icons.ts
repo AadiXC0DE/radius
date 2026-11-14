@@ -74,6 +74,9 @@ export function isAppIconId(value: unknown): value is AppIconId {
   return typeof value === 'string' && BUNDLED_APP_ICONS.some(option => option.id === value)
 }
 
+export const DEFAULT_APP_ICON_ID: AppIconId = 'cobalt'
+
 export function normalizeAppIconId(value: unknown): AppIconId {
-  return isAppIconId(value) ? value : 'default'
+  // Older installs persisted "default" before the blue icon picker existed.
+  return isAppIconId(value) && value !== 'default' ? value : DEFAULT_APP_ICON_ID
 }

@@ -32,8 +32,6 @@ struct RadiusNativeNavigationChromeGeometry {
   static let controlInset: CGFloat = 6
   static let buttonSize = CGFloat(RadiusNativeShellProtocol.navigationControlsHeight)
   static let gap: CGFloat = 6
-  static let downloadsLeadingGap: CGFloat = 10
-  static let downloadsTrailingGap: CGFloat = 6
   static let buttonCount: CGFloat = 4
   static let pageActionButtonCount: CGFloat = 3
 
@@ -382,10 +380,9 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     if sidebarLayout {
       sidebarButton.frame = CGRect(x: 0, y: 0, width: size, height: size)
       let showsDownloads = downloadsControlView?.isHidden == false
-      let downloadsX = size + RadiusNativeNavigationChromeGeometry.downloadsLeadingGap
-      let leadingWidth = showsDownloads ? downloadsX + size : size
-      let clusterGap = showsDownloads ? RadiusNativeNavigationChromeGeometry.downloadsTrailingGap : 2
-      downloadsControlView?.frame = CGRect(x: downloadsX, y: 0, width: size, height: size)
+      let gap = RadiusNativeNavigationChromeGeometry.gap
+      let leadingWidth = showsDownloads ? size + gap + size : size
+      let clusterGap = showsDownloads ? gap : 2
       let layoutWidth = max(0, bounds.width - sidebarTrailingExtension)
       let availableWidth = max(0, layoutWidth - leadingWidth - clusterGap)
       // At the minimum sidebar width, retain Downloads and Reload without
@@ -397,6 +394,8 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
       reloadButton.isHidden = false
       let compactSize = min(size, availableWidth / CGFloat(navigationButtons.count))
       let navigationX = layoutWidth - CGFloat(navigationButtons.count) * compactSize + sidebarTrailingExtension
+      // Downloads is its own glass square beside the navigation island.
+      downloadsControlView?.frame = CGRect(x: navigationX - gap - size, y: 0, width: size, height: size)
       for (index, button) in navigationButtons.enumerated() {
         button.frame = CGRect(x: navigationX + CGFloat(index) * compactSize, y: 0, width: compactSize, height: size)
       }

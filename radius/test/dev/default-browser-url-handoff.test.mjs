@@ -21,12 +21,12 @@ test('default-browser URL handoff opens incoming http URLs as Radius tabs', () =
   )
   assert.match(
     mainSource,
-    /handleDefaultBrowserOpenUrl\(url,\s*\{ openUrlInProfile,\s*resolveProfileId \}\)/,
+    /handleDefaultBrowserOpenUrl\(url,\s*\{ openUrlInProfile,\s*resolveProfileId: resolveExternalLinkProfileId \}\)/,
     'macOS default-browser open-url events should route through the feature handler',
   )
   assert.match(
     mainSource,
-    /handleExternalFileOpenUrl\(url,\s*\{ openUrlInProfile,\s*resolveProfileId \}\)/,
+    /handleExternalFileOpenUrl\(url,\s*\{ openUrlInProfile,\s*resolveProfileId: resolveExternalLinkProfileId \}\)/,
     'macOS file URL handoffs should route through the external-file handler before default-browser URLs',
   )
   assert.match(
@@ -41,7 +41,7 @@ test('default-browser URL handoff opens incoming http URLs as Radius tabs', () =
   )
 
   const restoreIndex = mainSource.indexOf('await restoreStartupNuxOrInitialBrowserWindows(hasStoredProfilesBeforeBootstrap)')
-  const readyIndex = mainSource.indexOf('markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId })')
+  const readyIndex = mainSource.indexOf('markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })')
   assert.ok(restoreIndex >= 0, 'startup window restore should still exist')
   assert.ok(readyIndex > restoreIndex, 'default-browser URLs should wait until initial windows are restored')
   assert.match(
@@ -59,4 +59,14 @@ test('default-browser URL handoff opens incoming http URLs as Radius tabs', () =
     /onOpenUrlInTab:\s*pendingOpenUrlQueue\.subscribe/,
     'the renderer subscription should drain the durable preload queue',
   )
+})
+
+test('all OS URL/file handoffs use the dedicated resolver and browser lifecycle records focus history', () => {
+  const main = readSource('src/main/index.ts')
+  for (const name of ['handleDefaultBrowserOpenUrl', 'handleExternalFileOpenUrl', 'handleExternalFileOpen',
+    'openDefaultBrowserUrl', 'openExternalFilePath', 'markDefaultBrowserUrlRoutingReady', 'markExternalFileRoutingReady']) {
+    assert.match(main, new RegExp(`${name}\\([^\\n]*resolveProfileId: resolveExternalLinkProfileId \\}\\)`), name)
+  }
+  const create = main.slice(main.indexOf('function createAndRegisterManagedWindow('), main.indexOf('function registerExtensionWindowCreateHandlers('))
+  assert.match(create, /externalLinkWindowHistory\.observe\(window\)/)
 })

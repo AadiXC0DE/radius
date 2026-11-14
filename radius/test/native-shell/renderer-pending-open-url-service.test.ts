@@ -3,6 +3,52 @@ import test from 'node:test'
 
 import type { NativeBrowserShellTabsSourceSnapshot } from '../../src/renderer/features/native-shell/native-browser-shell-tabs-source.ts'
 import { RendererPendingOpenUrlService } from '../../src/renderer/features/tabs/runtime/renderer-pending-open-url-service.ts'
+import { createPendingOpenUrlQueue } from '../../src/preload/lib/pending-open-url-queue.ts'
+
+test('a cold-launch link survives renderer ownership rebinding until native tabs are ready', async () => {
+  const queue = createPendingOpenUrlQueue()
+  queue.receive({ url: 'https://example.test/first-click' })
+  const opened: string[] = []
+  let ready = false
+  let changed = () => {}
+  const source = {
+    getSnapshot: () => ({ ready, addTab: async (url: string) => { opened.push(url); return 1 } }) as NativeBrowserShellTabsSourceSnapshot,
+    subscribe: (listener: () => void) => { changed = listener; return () => {} },
+  }
+  const service = new RendererPendingOpenUrlService({ available: () => true, subscribe: queue.subscribe })
+  const firstOwner = {}
+  service.bind(firstOwner, source)
+  assert.deepEqual(opened, [])
+  service.release(firstOwner)
+  service.bind({}, source)
+  ready = true
+  changed()
+  await Promise.resolve()
+  assert.deepEqual(opened, ['https://example.test/first-click'])
+})
+
+test('older pending links stay ahead of preload links received during a rebind and are delivered once', () => {
+  const queue = createPendingOpenUrlQueue()
+  const opened: string[] = []
+  let ready = false
+  let changed = () => {}
+  const source = {
+    getSnapshot: () => ({ ready, addTab: async (url: string) => { opened.push(url); return 1 } }) as NativeBrowserShellTabsSourceSnapshot,
+    subscribe: (listener: () => void) => { changed = listener; return () => {} },
+  }
+  const service = new RendererPendingOpenUrlService({ available: () => true, subscribe: queue.subscribe })
+  const first = {}, second = {}
+  service.bind(first, source)
+  queue.receive({ url: 'https://example.test/first' })
+  service.release(first)
+  queue.receive({ url: 'https://example.test/second' })
+  ready = true
+  service.bind(second, source)
+  changed()
+  assert.equal(service.release(first), false)
+  service.bind(second, source)
+  assert.deepEqual(opened, ['https://example.test/first', 'https://example.test/second'])
+})
 
 test('pending open-url requests flush through the authoritative source when ready', async () => {
   const opened: Array<{ active: boolean | undefined; url: string | undefined }> = []

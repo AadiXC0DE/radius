@@ -251,8 +251,7 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     guard self.space != space || self.dark != dark || self.pending != pending || highContrast != contrast else { return }
     self.space = space; needsDisplay = true; self.dark = dark; self.pending = pending; highContrast = contrast
-    let label = pending ? "Opening \(space.name)…" : space.active ? space.name : "Switch to \(space.name)"
-    RadiusNativeTooltip.install(on: self, title: label, shortcut: space.shortcut, above: true)
+    RadiusNativeTooltip.install(on: self, title: space.name, shortcut: space.shortcut, above: true)
     setAccessibilityLabel(space.name)
     setAccessibilityHelp(pending ? "Opening this Space. Your current Space stays available until it is ready."
       : "Use Left and Right to switch Spaces. Use the plus button to create a Space.")

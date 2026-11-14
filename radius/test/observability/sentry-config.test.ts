@@ -25,8 +25,10 @@ test('buildRadiusBrowserSentryRelease uses the Radius Browser release namespace'
 test('getRadiusBrowserSentryEnvironment prefers build metadata and falls back by package mode', () => {
   assert.equal(getRadiusBrowserSentryEnvironment({ releaseChannel: 'nightly' }, true), 'nightly')
   assert.equal(getRadiusBrowserSentryEnvironment({ releaseChannel: ' stable ' }, true), 'stable')
-  assert.equal(getRadiusBrowserSentryEnvironment({}, true), 'production')
+  assert.equal(getRadiusBrowserSentryEnvironment({}, true), 'stable')
   assert.equal(getRadiusBrowserSentryEnvironment({}, false), 'local')
+  assert.equal(getRadiusBrowserSentryEnvironment({ releaseChannel: 'stable' }, false), 'local')
+  assert.equal(getRadiusBrowserSentryEnvironment({ releaseChannel: 'stable', version: '0.1.100-nightly.3' }, true), 'nightly')
 })
 
 test('buildRadiusBrowserSentryTags emits stable string tags', () => {

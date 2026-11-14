@@ -1,3 +1,4 @@
+import { startChatSubmissionTrace } from '@renderer/lib/observability/chat-submission-trace'
 import {
   getCoronaSurfaceCapabilitySnapshot,
   getRadiusCoreHostApiRequestGroupPaths,
@@ -779,7 +780,15 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
       ...(applicationName ? { applicationName } : {}),
     })
   }
-  if (path === 'agent.start') return await browserShell.chatTurnStart(args[0] as never)
+  if (path === 'agent.start') {
+    const request = args[0] as Parameters<typeof browserShell.chatTurnStart>[0]
+    const submission = startChatSubmissionTrace(request.requestId)
+    try {
+      const result = await browserShell.chatTurnStart({ ...request, trace: submission.trace })
+      submission.finish(result.ok)
+      return result
+    } catch (error) { submission.finish(false); throw error }
+  }
   if (path === 'agent.send') return await browserShell.chatTurnContinue(args[0] as never)
   if (path === 'agent.steer') return await browserShell.chatTurnSteer(args[0] as never)
   if (path === 'agent.stop') {

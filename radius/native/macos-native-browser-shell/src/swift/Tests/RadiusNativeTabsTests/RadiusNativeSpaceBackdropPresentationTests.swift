@@ -110,6 +110,14 @@ final class RadiusNativeSpaceBackdropPresentationTests: XCTestCase {
   }
 
   func testWindowServerBlendMatchesReferenceOnVirtualDisplay() throws {
+    try verifyWindowServerBlend(grain: false)
+  }
+
+  func testWindowServerGrainBlendMatchesReferenceOnVirtualDisplay() throws {
+    try verifyWindowServerBlend(grain: true)
+  }
+
+  private func verifyWindowServerBlend(grain: Bool) throws {
     let env = ProcessInfo.processInfo.environment
     guard let output = env["RADIUS_SPACE_BLEND_CAPTURE"],
       let display = env["CODEX_VIRTUAL_DISPLAY_ID"],
@@ -127,8 +135,10 @@ final class RadiusNativeSpaceBackdropPresentationTests: XCTestCase {
     defer { window.close() }
     var look = try XCTUnwrap(appearance("#FF0000").look)
     look.colors = [.init(hex: "#FF4422", x: 0.1, y: 0.2), .init(hex: "#7733DD", x: 0.8, y: 0.9)]
+    if grain { look.grain = 0.65; look.glass = false; look.transparency = 0.35 }
     let a = RadiusNativeSpaceBackdropAppearance(theme: appearance("#FF0000").theme, look: look, dark: false)
     look.colors = [.init(hex: "#0055FF", x: 0.8, y: 0.1), .init(hex: "#22BB55", x: 0.2, y: 0.8)]
+    if grain { look.transparency = 0.8 }
     let b = RadiusNativeSpaceBackdropAppearance(theme: a.theme, look: look, dark: false)
     for (row, weight) in [CGFloat(0), 0.25, 0.5, 0.75, 1].enumerated() {
       let samples: [RadiusNativeSpaceBackdropSample] = [.init(appearance: a, weight: 1-weight), .init(appearance: b, weight: weight)]
@@ -141,10 +151,11 @@ final class RadiusNativeSpaceBackdropPresentationTests: XCTestCase {
     window.orderFrontRegardless()
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
     let capture = Process(); capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-    capture.arguments = ["-x", "-o", "-l", String(window.windowNumber), output]
+    let capturePath = grain ? output + "-grain.png" : output
+    capture.arguments = ["-x", "-o", "-l", String(window.windowNumber), capturePath]
     try capture.run(); capture.waitUntilExit()
     XCTAssertEqual(capture.terminationStatus, 0)
-    let bitmap = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: URL(fileURLWithPath: output))))
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: URL(fileURLWithPath: capturePath))))
     let scale = CGFloat(bitmap.pixelsWide) / 600
     for y in stride(from: 15, to: 500, by: 20) {
       for x in stride(from: 15, to: 285, by: 30) {
@@ -174,7 +185,7 @@ final class RadiusNativeSpaceBackdropPresentationTests: XCTestCase {
     backdrop.updateSpaceLook(source.look, dark: false)
     XCTAssertEqual(backdrop.spacePresentationView.samples, samples)
     XCTAssertFalse(backdrop.spacePresentationView.isHidden)
-    XCTAssertEqual(backdrop.glassView.alphaValue, 0.6, accuracy: 0.001)
+    XCTAssertEqual(backdrop.glassView.alphaValue, 1, "Artwork opacity must not fade the underlying material a second time")
     XCTAssertTrue(backdrop.glassView.effectView === glass)
     backdrop.applyEnvironment(active: true, reduceTransparency: true, increaseContrast: false)
     XCTAssertEqual(backdrop.glassView.alphaValue, 1)

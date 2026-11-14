@@ -7,6 +7,11 @@ import { radiusBrowserStatePath } from '../persistence/radius-browser-state.ts'
 export class CodexRecoveryImageStore {
   constructor(private readonly root = radiusBrowserStatePath('codex-recovery-images')) {}
 
+  deleteConversation(conversationId: string): void {
+    const digest = createHash('sha256').update(conversationId).digest('hex')
+    rmSync(path.join(this.root, digest), { recursive: true, force: true })
+  }
+
   preserve<T>(value: T, conversationId: string): T {
     const save = (data: string, mime: string): string => {
       const ext = mime.slice('image/'.length).replace('jpeg', 'jpg').replace('svg+xml', 'svg')

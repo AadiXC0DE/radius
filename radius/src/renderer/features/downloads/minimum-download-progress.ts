@@ -1,8 +1,8 @@
 import type { DownloadRecord } from './types'
 import { isDownloadAwaitingTargetConfirmation } from '@shared/downloads/visibility'
 
-export const DOWNLOADS_MINIMUM_PROGRESS_MS = 900
-export const DOWNLOADS_COMPLETION_SHIMMER_MS = 520
+export const DOWNLOADS_MINIMUM_PROGRESS_MS = 320
+export const DOWNLOADS_COMPLETION_SHIMMER_MS = 480
 
 export type MinimumDownloadProgress = {
   downloadId: string

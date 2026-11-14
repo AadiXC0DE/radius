@@ -7,6 +7,7 @@ import {
   browserShellTabExtrasFromMetadata,
   browserShellTabExtrasStore,
   resolveBrowserShellTabExtrasSync,
+  tabExtrasHaveOnlyProfile,
   type BrowserShellTabExtras,
   type BrowserShellTabExtrasState,
   type BrowserShellTabExtrasSyncSnapshot,
@@ -171,6 +172,15 @@ export class RendererTabMetadataSyncService {
         browserShellMetadataHasPersistentTabIdentity(currentMetadata),
         isWriteEcho,
       )
+      if (!this.snapshots.has(tab.tabId) && currentSnapshot.metadataExtras?.projectPath
+        && tabExtrasHaveOnlyProfile(currentSnapshot.storedExtras)) {
+        const metadataMatches = resolution.effectiveExtras?.projectPath === currentSnapshot.metadataExtras.projectPath
+        recordChatDeliveryDiagnostic(metadataMatches ? 'workspace.resolved' : 'workspace.binding_mismatch', {
+          browserTabId: tab.tabId, entryPoint: 'tab-metadata-sync', workspaceSource: 'native',
+          workspaceKind: currentSnapshot.metadataExtras.workspaceKind ?? 'project',
+          reason: 'initial-workspace-seed', metadataMatches,
+        })
+      }
       // Importing a native change also advances the stored side of the cursor.
       // Otherwise its synchronous notification looks like a new local edit.
       this.snapshots.set(tab.tabId, {

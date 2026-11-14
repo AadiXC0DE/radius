@@ -187,7 +187,8 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
         return null
       }
 
-      const profiles = getProfileRegistry().listProfiles().map((profile) => ({
+      const usedProfiles = new Set(deps.listSpaces().map(space => space.profileId))
+      const profiles = getProfileRegistry().listProfiles().filter(profile => usedProfiles.has(profile.id)).map((profile) => ({
         id: profile.id,
         name: profile.name,
         isActive: profile.id === activeProfileId,
