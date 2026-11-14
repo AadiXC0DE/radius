@@ -190,7 +190,7 @@ test('captcha.hold stops and releases when its cell ends', async () => {
   // Without a signal, the first refused input ends the hold.
   const refused = holdHarness({ refuseHeldMovesAfterMs: 3_000 })
   await assert.rejects(refused.facade.hold({ x: 280, y: 448 }), /cell ended/)
-  assert.equal(refused.events.at(-1), 'release 280,448')
+  assert.deepEqual(refused.events.slice(-2), ['release 280,448', 'cleanup release'])
   assert.equal(refused.held(), 3_000)
 })
 
@@ -210,4 +210,24 @@ test('captcha.hold falls back to the cleanup release when the ordinary release i
   const normal = holdHarness()
   await normal.facade.hold({ x: 280, y: 448 })
   assert.ok(!normal.events.includes('cleanup release'))
+})
+
+test('captcha.hold cleans up when the press itself fails or times out', async () => {
+  const events: string[] = []
+  const facade = createCaptchaFacade({
+    wc: {} as never,
+    getObservation: async () => ({}),
+    captureScreenshot: async () => ({}),
+    sleep: async () => {},
+    now: () => 0,
+    pointer: {
+      move: async () => {},
+      press: async () => { events.push('press'); throw new Error('captcha.hold timed out after 8000ms') },
+      release: async () => { events.push('release') },
+      releaseHeld: async () => { events.push('cleanup release') },
+    },
+    challengePresent: async () => true,
+  }) as { hold: (...args: unknown[]) => Promise<unknown> }
+  await assert.rejects(facade.hold({ x: 280, y: 448 }), /timed out after 8000ms/)
+  assert.deepEqual(events, ['press', 'release', 'cleanup release'])
 })

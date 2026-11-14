@@ -209,10 +209,13 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
     await wait(120)
     let cleared = false
     let interrupted: unknown
-    await withTimeout(pointer.press(target), BROWSER_RUN_INPUT_TIMEOUT_MS, 'captcha.hold')
     // Wall-clock time: probes and slow dispatches count toward the hold.
-    const pressedAt = now()
+    let pressedAt = now()
     try {
+      // The press is inside the guarded block: if it times out here it may
+      // still land afterwards, and the cleanup below must run either way.
+      await withTimeout(pointer.press(target), BROWSER_RUN_INPUT_TIMEOUT_MS, 'captcha.hold')
+      pressedAt = now()
       // Keep the button down until the challenge leaves the page, the time is
       // up, or the cell ends. The pointer drifts by a pixel while held, as a
       // hand does.
@@ -241,9 +244,15 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
       // cell has ended (the operation lease gates all input), so a refusal
       // falls through to the transport's cleanup release, which the lease
       // does not gate.
+      let releasedNormally = false
       try {
         await withTimeout(pointer.release(target), BROWSER_RUN_INPUT_TIMEOUT_MS, 'captcha.hold release')
-      } catch {
+        releasedNormally = true
+      } catch { /* fall through to the cleanup release */ }
+      // After an interruption (a press that timed out, refused input) the
+      // transport may hold a button the ordinary release did not reach, so
+      // the cleanup runs then as well. It is a no-op when nothing is held.
+      if (!releasedNormally || interrupted) {
         await withTimeout(Promise.resolve(pointer.releaseHeld()), BROWSER_RUN_INPUT_TIMEOUT_MS, 'captcha.hold cleanup release').catch(() => {})
       }
     }
