@@ -2159,6 +2159,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let tabScrollView = RadiusNativeShellScrollView(frame: .zero)
   private let tabClipView = RadiusNativeShellClipView(frame: .zero)
   private let tabDocumentView = RadiusNativeShellDocumentView(frame: .zero)
+  private let selectedTabIndicator = RadiusNativeSelectedTabIndicator()
+  private let selectedTabRevealScroll: RadiusNativeTabRevealScroll
+  private weak var selectedTabRevealRow: RadiusNativeTabRowView?
   private let sidebarResizeHandle = RadiusNativeSidebarResizeHandle(frame: .zero)
   private let browserCardChromeView = RadiusNativeBrowserCardChromeView(frame: .zero)
   private let paneBackingView = RadiusNativePaneBackingView(frame: .zero)
@@ -2439,6 +2442,7 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   func debugSetReducedMotion(_ enabled: Bool) {
     reducedMotion = enabled
+    if enabled { selectedTabRevealScroll.finish() }
     if enabled { finishDragLanding() }
     if enabled { sidebarPageView.transitionOwner?.cancel(); spaceTransition.cancel(); spacePageHost?.settle() }
   }
@@ -3346,6 +3350,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarPreferenceStore: RadiusNativeSidebarPreferenceStore = .standard,
     motionCoordinator: RadiusTabMotionCoordinator? = nil,
     selectionAnimationClock: RadiusRowAnimationClock? = nil,
+    revealAnimationClock: RadiusRowAnimationClock? = nil,
     applicationIsActive: @escaping () -> Bool = { NSApplication.shared.isActive }
   ) {
     let style = RadiusNativeTabStyle.sidebarBrowser
@@ -3353,6 +3358,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     self.sourceView = sourceView
     self.motionCoordinator = motionCoordinator ?? RadiusTabMotionCoordinator()
     selectionGlide = RadiusNativeTabSelectionGlide(clock: selectionAnimationClock)
+    selectedTabRevealScroll = RadiusNativeTabRevealScroll(clock: revealAnimationClock)
     self.state = state
     self.intentDelivery = intentDelivery
     self.geometryHandler = geometryHandler
@@ -3554,13 +3560,15 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     projectsHeaderView.onAdd = { [weak self] in self?.emit(.addProject) }
     projectsHeaderView.wantsLayer = true
-    sidebarPageView.addSubview(projectsHeaderView)
+    tabDocumentView.addSubview(projectsHeaderView)
 
     tabScrollView.contentView = tabClipView
+    tabScrollView.onScrollInput = { [weak self] in self?.selectedTabRevealScroll.cancel() }
     tabClipView.drawsBackground = false
     tabScrollView.drawsBackground = false
     tabScrollView.borderType = .noBorder
-    tabScrollView.hasVerticalScroller = true
+    // Keep native scrolling without a visible scrollbar or reserved gutter.
+    tabScrollView.hasVerticalScroller = false
     tabScrollView.hasHorizontalScroller = false
     // Pre-lock, cancelled, and edge gestures can reach this NSScrollView.
     // Keep rows fixed horizontally while the space-swipe recognizer decides;
@@ -3581,6 +3589,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarPageView.addSubview(tabScrollView)
     selectionGlide.attach(sidebar: sidebarPageView, document: tabDocumentView, scrollView: tabScrollView)
     selectionGlide.onPresentationChanged = { [weak self] in self?.refreshSelectionFillOcclusion() }
+    sidebarPageView.addSubview(selectedTabIndicator)
+    selectedTabIndicator.layer?.zPosition = 2
+    selectedTabIndicator.onReveal = { [weak self] in self?.revealSelectedTab() }
 
     sidebarResizeHandle.onResize = { [weak self] width in
       guard let self else { return }
@@ -3854,6 +3865,9 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   func update(state: RadiusNativeBrowserShellState, animated: Bool = true) {
     guard isAttached else { return }
+    if state.activeTabId != self.state.activeTabId || state.shellId != self.state.shellId {
+      selectedTabRevealScroll.cancel()
+    }
     // Acceptance can precede projection of the title override. Keep the local
     // presentation until the requested title is observed, or the tab is gone.
     if !pendingTabRenames.isEmpty {
@@ -4509,6 +4523,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     chromeTransitions.cancelAll()
     selectionRow = nil
     selectionGlide.detach()
+    selectedTabRevealRow = nil
+    selectedTabIndicator.reset()
+    selectedTabRevealScroll.cancel()
     groupBackgroundExits.removeAll()
     motionCoordinator.removeAll()
     collapsedGroupDwellWorkItem?.cancel()
@@ -7741,11 +7758,11 @@ final class RadiusNativeBrowserShellController: NSObject {
     let sidebarWidth = CGFloat(metrics.sidebarWidth)
     let projectsHeaderFrame = CGRect(
       x: 0,
-      y: scene.projectsHeaderTop,
+      y: 0,
       width: sidebarWidth,
       height: CGFloat(metrics.projectsHeaderHeight)
     )
-    let scrollTop = scene.projectsHeaderTop + CGFloat(metrics.projectsHeaderHeight)
+    let scrollTop = scene.projectsHeaderTop
     let scrollFrame = CGRect(
       x: 0,
       y: scrollTop,
@@ -7789,6 +7806,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     animated: Bool
   ) {
     defer { refreshPendingRenameTitles() }
+    defer { refreshSelectedTabIndicator() }
     layoutSidebarSections(scene: scene, animated: animated)
     defer { refreshTabShortcutHints() }
     let traceStart = performanceTrace.beginSpan()
@@ -7948,8 +7966,9 @@ final class RadiusNativeBrowserShellController: NSObject {
         }
         row.onPointerHoverChanged = { [weak self] in self?.reconcileTabPointerHover() }
         row.onSelectionGeometryChanged = { [weak self, weak row] in
-          guard let self, let row, self.selectionRow === row else { return }
-          self.refreshSelectionGlideGeometry()
+          guard let self, let row else { return }
+          if self.selectionRow === row { self.refreshSelectionGlideGeometry() }
+          if self.selectedTabRevealRow === row { self.refreshSelectedTabIndicator() }
         }
         row.onActivateSplitSegment = { [weak self] in self?.activateSplitSegment($0) }
         row.onCloseSplitSegment = { [weak self] in self?.closeSplitSegment($0) }
@@ -8131,7 +8150,8 @@ final class RadiusNativeBrowserShellController: NSObject {
       // Use committed scene order, not animated/scrolled view positions. Pins
       // precede the document, whose section controls and rows interleave.
       let documentChildren: [(view: NSView, y: CGFloat)] =
-        scene.chromeItems.compactMap { item in chromeViews[item.id].map { ($0, item.frame.minY) } }
+        [(projectsHeaderView, 0)]
+        + scene.chromeItems.compactMap { item in chromeViews[item.id].map { ($0, item.frame.minY) } }
         + scene.rows.compactMap { item in rowViews[item.id].map { ($0, item.frame.minY) } }
       tabDocumentView.setAccessibilityChildren(
         scene.pinnedRows.compactMap { rowViews[$0.id] }
@@ -8199,6 +8219,15 @@ final class RadiusNativeBrowserShellController: NSObject {
       )
     }
     updateSelectionPresentation(enabled: sharedSelection, dark: renderState.dark, animated: animated)
+    // Resolve once per reconciliation. Scroll notifications only inspect this
+    // row's live frame, independent of the number of tabs in the sidebar.
+    selectedTabRevealRow = scene.rows.first {
+      $0.kind == .tab && $0.tabIds.contains(state.activeTabId ?? -1)
+    }.flatMap { rowViews[$0.id] }
+    if let tab = state.tabs.first(where: { $0.tabId == state.activeTabId }) {
+      selectedTabIndicator.updateContent(title: tab.title, favicon: tab.favicons.first,
+        dark: state.dark, appearance: style.appearance, reducedMotion: reducedMotion)
+    }
     if accessibilityStructureChanged {
       NSAccessibility.post(element: rootView, notification: .layoutChanged)
     }
@@ -8227,6 +8256,38 @@ final class RadiusNativeBrowserShellController: NSObject {
   private func refreshSelectionGlideGeometry() {
     guard !reconcilingSelectionGeometry, let row = selectionRow, row.superview != nil else { return }
     selectionGlide.track(frame: row.selectionFrame(in: sidebarPageView))
+  }
+
+  private func refreshSelectedTabIndicator() {
+    guard !reconcilingSelectionGeometry else { return }
+    if !sidebarPresented || !isSpacePresented || spaceCreationActive || draggedItemID != nil {
+      selectedTabRevealScroll.cancel()
+    }
+    let viewport = tabScrollView.convert(tabScrollView.bounds, to: sidebarPageView)
+    let size = RadiusNativeSelectedTabIndicator.size
+    let direction: RadiusNativeSelectedTabDirection?
+    if isAttached, sidebarPresented, !spaceCreationActive, draggedItemID == nil,
+      viewport.height >= size.height + 16, let row = selectedTabRevealRow,
+      row.superview === tabDocumentView, !row.isHidden,
+      row.item.tabIds.contains(state.activeTabId ?? -1) {
+      direction = .resolve(row: row.frame, viewport: tabDocumentView.visibleRect)
+    } else {
+      direction = nil
+    }
+    // Keep a disappearing pill at its last edge throughout the exit animation.
+    if let direction {
+      selectedTabIndicator.frame = CGRect(x: (CGFloat(metrics.sidebarWidth) - size.width) / 2,
+        y: direction == .up ? viewport.minY + 8 : viewport.maxY - size.height - 8,
+        width: size.width, height: size.height)
+    }
+    selectedTabIndicator.present(direction, reducedMotion: reducedMotion)
+  }
+
+  private func revealSelectedTab() {
+    guard let row = selectedTabRevealRow, row.superview === tabDocumentView,
+      row.item.tabIds.contains(state.activeTabId ?? -1) else { return }
+    selectedTabRevealScroll.reveal(row, in: tabScrollView, reducedMotion: reducedMotion)
+    refreshSelectedTabIndicator()
   }
 
   private func refreshSelectionFillOcclusion() {
@@ -9916,12 +9977,15 @@ final class RadiusNativeBrowserShellController: NSObject {
     let next = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     guard reducedMotion != next else { return }
     reducedMotion = next
+    if next { selectedTabRevealScroll.finish() }
     if next { finishDragLanding() }
     if next { sidebarPageView.transitionOwner?.cancel(); spaceTransition.cancel(); spacePageHost?.settle() }
     layoutChrome(animated: false)
   }
 
   @objc private func tabScrollBoundsDidChange() {
+    selectedTabRevealScroll.boundsDidChange()
+    refreshSelectedTabIndicator()
     if let window = parentWindow { RadiusNativeSidebarPointer.reconcile(in: window) }
     refreshSelectionGlideGeometry()
     onNativeHoverInvalidated?()

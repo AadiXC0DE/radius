@@ -73,7 +73,7 @@ final class RadiusNativeSidebarScrollAxisTests: XCTestCase {
       XCTAssertFalse(scroll.hasHorizontalScroller)
       XCTAssertEqual(scroll.horizontalScrollElasticity, .none,
         "Undecided/cancelled gestures and a single Space must not rubber-band tab rows")
-      XCTAssertTrue(scroll.hasVerticalScroller)
+      XCTAssertFalse(scroll.hasVerticalScroller)
       XCTAssertNotEqual(scroll.verticalScrollElasticity, .none)
       XCTAssertGreaterThan(try XCTUnwrap(scroll.documentView).bounds.height, clip.bounds.height)
       clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: 120)).origin)
@@ -96,6 +96,38 @@ final class RadiusNativeSidebarScrollAxisTests: XCTestCase {
           clip.scroll(to: constrained.origin)
           XCTAssertEqual(clip.bounds.minX, 0)
         }
+      }
+    }
+  }
+
+  func testProjectsHeaderScrollsAwayAndReturnsWithItsControls() throws {
+    try withSidebar { scroll, clip in
+      let document = try XCTUnwrap(scroll.documentView)
+      func descendants(_ view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants($0) }
+      }
+      let toggle = try XCTUnwrap(descendants(document).first {
+        $0.accessibilityIdentifier() == "radius.native-shell.projects-toggle"
+      } as? NSButton)
+      let header = try XCTUnwrap(toggle.superview)
+      let page = try XCTUnwrap(scroll.superview)
+      XCTAssertTrue(header.superview === document)
+      XCTAssertTrue((document.accessibilityChildren() as? [NSView])?.contains(header) == true)
+      // Both expanded and collapsed Projects belong to the same scroll space.
+      for _ in 0..<2 {
+        clip.scroll(to: .zero)
+        XCTAssertEqual(header.convert(header.bounds, to: page).minY, scroll.frame.minY, accuracy: 0.001)
+        XCTAssertFalse(header.visibleRect.isEmpty)
+        clip.scroll(to: .init(x: 0, y: header.bounds.height + 1))
+        scroll.reflectScrolledClipView(clip)
+        XCTAssertLessThan(header.convert(header.bounds, to: page).maxY, scroll.frame.minY)
+        XCTAssertTrue(header.bounds.intersection(header.visibleRect).isEmpty,
+          "No fixed Projects label can remain above the list")
+        clip.scroll(to: .zero)
+        XCTAssertFalse(header.visibleRect.isEmpty)
+        let center = toggle.convert(.init(x: toggle.bounds.midX, y: toggle.bounds.midY), to: page.superview)
+        XCTAssertTrue(page.hitTest(center) === toggle)
+        toggle.performClick(nil)
       }
     }
   }

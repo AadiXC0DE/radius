@@ -178,7 +178,12 @@ final class RadiusNativeShellClipView: NSClipView {
 @MainActor
 final class RadiusNativeShellScrollView: NSScrollView {
   var onBackgroundMouseDown: RadiusNativeSidebarWindowDrag.Handler?
+  var onScrollInput: (() -> Void)?
   var contentHitWidth: CGFloat?
+  override func scrollWheel(with event: NSEvent) {
+    onScrollInput?()
+    super.scrollWheel(with: event)
+  }
   override func hitTest(_ point: NSPoint) -> NSView? {
     // The wider transparent clip joins moving pages; the fixed glass gutter
     // still belongs to the sidebar background for dragging and pointer input.

@@ -44,7 +44,7 @@ final class RadiusSidebarSceneTests: XCTestCase {
 
     XCTAssertEqual(scene.projectsHeaderTop, 45)
     XCTAssertEqual(scene.pinnedSectionHeight, 0)
-    XCTAssertEqual(scene.rows.map(\.frame), [CGRect(x: 8, y: 88, width: 210, height: 34)])
+    XCTAssertEqual(scene.rows.map(\.frame), [CGRect(x: 8, y: 172, width: 210, height: 34)])
     XCTAssertEqual(
       scene.chromeItems.map(\.id),
       ["projects-empty", "projects-tabs-boundary", "tabs-header", "new-tab"]
@@ -52,13 +52,13 @@ final class RadiusSidebarSceneTests: XCTestCase {
     XCTAssertEqual(
       scene.chromeItems.map(\.frame),
       [
-        CGRect(x: 8, y: 0, width: 210, height: 34),
-        CGRect(x: 8, y: 38, width: 210, height: 8),
-        CGRect(x: 0, y: 50, width: 220, height: 30),
-        CGRect(x: 8, y: 126, width: 210, height: 34),
+        CGRect(x: 8, y: 30, width: 210, height: 88),
+        CGRect(x: 8, y: 122, width: 210, height: 8),
+        CGRect(x: 0, y: 134, width: 220, height: 30),
+        CGRect(x: 8, y: 210, width: 210, height: 34),
       ]
     )
-    XCTAssertEqual(scene.scrollContentHeight, 168)
+    XCTAssertEqual(scene.scrollContentHeight, 252)
   }
 
   func testProjectSectionIsASeparatePrimitiveBeforeItsGroups() {
@@ -93,12 +93,12 @@ final class RadiusSidebarSceneTests: XCTestCase {
 
     let scene = RadiusSidebarSceneBuilder.build(state: state)
 
-    XCTAssertEqual(scene.rows.first?.frame.origin.y, 88)
+    XCTAssertEqual(scene.rows.first?.frame.origin.y, 172)
     XCTAssertEqual(
-      scene.chromeItems.first(where: { $0.kind == .sectionHeader })?.frame.origin.y, 286)
-    XCTAssertEqual(scene.rows.first(where: { $0.id == "group:project-group" })?.frame.origin.y, 324)
-    XCTAssertEqual(scene.chromeItems.first(where: { $0.kind == .newTab })?.frame.origin.y, 446)
-    XCTAssertEqual(scene.scrollContentHeight, 488)
+      scene.chromeItems.first(where: { $0.kind == .sectionHeader })?.frame.origin.y, 370)
+    XCTAssertEqual(scene.rows.first(where: { $0.id == "group:project-group" })?.frame.origin.y, 408)
+    XCTAssertEqual(scene.chromeItems.first(where: { $0.kind == .newTab })?.frame.origin.y, 530)
+    XCTAssertEqual(scene.scrollContentHeight, 572)
   }
 
   func testCollapsedProjectSectionHidesItsGroupsWithoutMutatingTabState() {

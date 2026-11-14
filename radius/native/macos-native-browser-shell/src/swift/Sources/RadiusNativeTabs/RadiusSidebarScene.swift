@@ -104,7 +104,8 @@ public enum RadiusSidebarSceneBuilder {
 
     var rows: [RadiusTabPresentationItem] = []
     var chromeItems: [RadiusSidebarChromeItem] = []
-    var y: CGFloat = 0
+    // The Projects header is the first item in the scrolling document.
+    var y = CGFloat(metrics.projectsHeaderHeight)
 
     func appendChrome(
       id: String,
