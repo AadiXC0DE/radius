@@ -1901,10 +1901,6 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       let paint = RadiusNativePinnedTabPaint.resolve(dark: dark, hovered: false)
       backgroundColor = paint.fill.nsColor
       backgroundOpacity = 1
-      // The row is a rectangular hit target above the shared selection glass.
-      // Paint the rim with the rounded fill, never on that square outer layer.
-      backgroundView.layer?.borderWidth = 1
-      backgroundView.layer?.borderColor = paint.border.nsColor.cgColor
     } else {
       layer?.shadowOpacity = 0
     }
