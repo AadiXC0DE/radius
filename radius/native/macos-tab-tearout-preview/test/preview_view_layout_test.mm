@@ -38,6 +38,51 @@ int main(int argc, const char* argv[]) {
     if (!module) { fprintf(stderr, "%s\n", dlerror()); return 1; }
     Class previewClass = NSClassFromString(@"BSTabTearOutPreviewView");
     assert(previewClass);
+    // Foreground-only native snapshots retain live glass through return/re-lift.
+    for (NSNumber* dark in @[@NO, @YES]) {
+      NSView<RadiusPreviewFixture>* view = (id)[(id<RadiusPreviewFixture>)[previewClass alloc]
+        initWithFrame:NSMakeRect(0, 0, 238, 34)
+        payload:@{@"orientation": @"vertical", @"nativeTabGlass": @YES, @"nativeTabGlassCornerRadius": @12,
+          @"appearance": dark.boolValue ? @"dark" : @"light"}
+        windowSnapshot:nil tabSnapshot:[[NSImage alloc] initWithSize:NSMakeSize(238, 34)]];
+      NSView* glass = [view valueForKey:@"tabGlassView"];
+      assert(glass && glass.superview == view && glass.layer.opacity == 1);
+      NSView* effect = [glass valueForKey:@"effect"];
+      if (@available(macOS 26.0, *)) assert([effect isKindOfClass:NSGlassEffectView.class]);
+      else assert([effect isKindOfClass:NSVisualEffectView.class]);
+      assert(!effect.hidden);
+      if (@available(macOS 26.0, *)) assert(((NSGlassEffectView*)effect).cornerRadius == 12);
+      [view setFrameSize:NSMakeSize(210, 125)]; [view layout];
+      [view animateLiftFromRect:NSMakeRect(0, 0, 238, 34)];
+      assert(glass.layer.opacity == 0);
+      [view setFrameSize:NSMakeSize(238, 34)]; [view layout];
+      [view animateMorphFromRect:NSMakeRect(0, 0, 210, 125) lifted:NO windowOpacity:1 tabOpacity:0];
+      CALayer* row = [view valueForKey:@"tabSnapshotLayer"];
+      assert(glass.layer.opacity == 1 && row.opacity == 1);
+      assert(NSEqualSizes(glass.frame.size, view.bounds.size));
+      if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        CABasicAnimation* materialMotion = (id)[glass.layer animationForKey:@"radius.preview.transform"];
+        CABasicAnimation* rowMotion = (id)[row animationForKey:@"radius.preview.transform"];
+        assert([materialMotion.fromValue isEqual:rowMotion.fromValue]);
+        assert(materialMotion.duration == rowMotion.duration);
+      }
+      // An immediate native-sidebar return cancels the old transform and
+      // opacity springs before another detach can sample their geometry.
+      [view animateMorphFromRect:view.bounds lifted:NO windowOpacity:0 tabOpacity:1];
+      assert([view isMorphSettled]);
+      assert(row.opacity == 1 && glass.layer.opacity == 1);
+      assert(CATransform3DIsIdentity(row.transform));
+      for (NSNumber* reduce in @[@NO, @YES]) {
+        NSMethodSignature* signature = [glass methodSignatureForSelector:
+          NSSelectorFromString(@"applyReduceTransparency:increaseContrast:")];
+        NSInvocation* invocation = [NSInvocation invocationWithMethodSignature:signature];
+        invocation.target = glass; invocation.selector = NSSelectorFromString(@"applyReduceTransparency:increaseContrast:");
+        BOOL transparency = reduce.boolValue, contrast = !transparency;
+        [invocation setArgument:&transparency atIndex:2]; [invocation setArgument:&contrast atIndex:3];
+        [invocation invoke];
+        assert(effect.hidden && ![[glass valueForKey:@"solid"] isHidden]);
+      }
+    }
     // Reverse before the first compositor frame, then reverse again. Geometry
     // and opacity must start at the visible state, not the old model target.
     if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {

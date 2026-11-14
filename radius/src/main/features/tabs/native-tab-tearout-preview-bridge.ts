@@ -18,6 +18,7 @@ type NativeTabPreviewModule = {
   endPreview: (sessionId: string, immediate?: boolean) => boolean
   getSplitDropZoneIntent?: (sessionId: string) => 'left' | 'right' | null
   isPreviewReady?: (sessionId: string) => boolean
+  getPreviewBounds?: (sessionId: string) => ScreenRect | null
   isPreviewSettled?: (sessionId: string) => boolean
   performHapticFeedback?: (pattern: HapticFeedbackPattern) => boolean
   returnToDockedReplica: (sessionId: string, payloadJson: string) => boolean
@@ -75,6 +76,9 @@ export type NativeTabPreviewStartPayload = {
   contentSnapshotDataUrl?: string
   /** Rasterised SVG snapshot of the source tab DOM. Native crossfades from this into the window snapshot. */
   tabSnapshotDataUrl?: string
+  /** Native row snapshot contains foreground only; the panel supplies live glass. */
+  nativeTabGlass?: boolean
+  nativeTabGlassCornerRadius?: number
   tabRect: ScreenRect
 }
 
@@ -100,6 +104,7 @@ export type NativeTabPreviewUpdatePayload = {
    * target frame instead of the drag-start slot.
    */
   tabRect?: ScreenRect
+  nativeTabGlassCornerRadius?: number
   /** Updated raster of the source tab DOM for docked replica restyling. */
   tabSnapshotDataUrl?: string
   /**
@@ -134,6 +139,7 @@ export type NativeTabTearOutPreviewBridge = {
   getSplitDropZoneIntent: (sessionId: string) => 'left' | 'right' | null
   isAvailable: () => boolean
   isPreviewReady: (sessionId: string) => boolean
+  getPreviewBounds: (sessionId: string) => ScreenRect | null
   isPreviewSettled: (sessionId: string) => boolean
   /**
    * Fire a one-shot trackpad haptic pulse via NSHapticFeedbackManager.
@@ -223,6 +229,9 @@ export function createNativeTabTearOutPreviewBridge(): NativeTabTearOutPreviewBr
         return false
       }
       return bridgeModule.isPreviewReady(sessionId)
+    },
+    getPreviewBounds(sessionId) {
+      return loadBridgeModule()?.getPreviewBounds?.(sessionId) ?? null
     },
     isPreviewSettled(sessionId) {
       return loadBridgeModule()?.isPreviewSettled?.(sessionId) ?? false

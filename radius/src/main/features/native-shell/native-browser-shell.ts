@@ -287,10 +287,11 @@ export function updateNativeBrowserShellTearOutTarget(
 export function nativeBrowserShellTearOutSource(
   windowId: number, operationId: string, tabId: number,
   action: 'capture' | 'claim' | 'release' | 'position',
+  returnFromRect?: NativeBrowserShellRect,
 ) {
   const owner = ownerForWindowId(windowId)
   if (!owner || owner.sourceWindow.isDestroyed()) return null
-  return getNativeBrowserShellBridge().tearOutSource(owner.state.shellId, operationId, tabId, action)
+  return getNativeBrowserShellBridge().tearOutSource(owner.state.shellId, operationId, tabId, action, returnFromRect)
 }
 
 function windowContentBounds(window: BrowserWindow): NativeBrowserShellRect {

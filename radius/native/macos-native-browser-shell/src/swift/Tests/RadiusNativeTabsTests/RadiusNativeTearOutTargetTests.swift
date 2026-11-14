@@ -219,6 +219,14 @@ final class RadiusNativeTearOutTargetTests: XCTestCase {
     XCTAssertTrue(controller.updateTearOutTarget(enter))
     XCTAssertEqual(controller.debugTearOutTargetPreview?.previewSessionId, "preview-controller")
     XCTAssertNotNil(controller.debugTearOutTargetGhostFrame)
+    let incoming = try XCTUnwrap(
+      descendants(of: RadiusNativeTabRowView.self, in: contentView)
+        .first(where: { $0.item.tabIds == [42] })
+    )
+    XCTAssertFalse(incoming.item.active, "Drag styling must not select an uncommitted incoming tab")
+    let material = try XCTUnwrap(descendants(of: RadiusNativeGlassEffectView.self, in: incoming).first)
+    XCTAssertFalse(material.isHidden)
+    XCTAssertEqual(incoming.debugBackgroundOpacity, 1)
     let projectedFrame = try XCTUnwrap(
       controller.debugRowFrameInRoot(for: targetRow.item.id)
     )

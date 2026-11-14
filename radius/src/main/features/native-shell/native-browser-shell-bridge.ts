@@ -86,6 +86,7 @@ export interface NativeTabTearOutSource {
   pointer: { x: number; y: number }
   tabRect: { x: number; y: number; width: number; height: number }
   tabSnapshotDataUrl?: string
+  tabCornerRadius?: number
 }
 
 export type NativeBrowserShellProfileMenuResponse =
@@ -111,7 +112,7 @@ export type NativeBrowserShellContextMenuRequest = {
 
 interface NativeBrowserShellModule {
   copyNativeBrowserShellTearOutSource: (shellId: string, operationId: string, tabId: number,
-    action: 'capture' | 'claim' | 'release' | 'position') => string | null
+    action: 'capture' | 'claim' | 'release' | 'position', returnFromRectJson?: string) => string | null
   showNativeBrowserShell: (
     shellId: string,
     sourceWindowHandle: Buffer,
@@ -270,7 +271,7 @@ export interface NativeBrowserShellTabHoverCardHandlers {
 
 export interface NativeBrowserShellBridge {
   tearOutSource: (shellId: string, operationId: string, tabId: number,
-    action: 'capture' | 'claim' | 'release' | 'position') => NativeTabTearOutSource | null
+    action: 'capture' | 'claim' | 'release' | 'position', returnFromRect?: NativeTabTearOutSource['tabRect']) => NativeTabTearOutSource | null
   isAvailable: () => boolean
   show: (
     shellId: string,
@@ -631,9 +632,10 @@ function load(): NativeBrowserShellModule | null {
 export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
   const moduleRef = load()
   return {
-    tearOutSource: (shellId, operationId, tabId, action) => {
+    tearOutSource: (shellId, operationId, tabId, action, returnFromRect) => {
       if (!moduleRef) return null
-      const json = moduleRef.copyNativeBrowserShellTearOutSource(shellId, operationId, tabId, action)
+      const json = moduleRef.copyNativeBrowserShellTearOutSource(shellId, operationId, tabId, action,
+        returnFromRect ? JSON.stringify(returnFromRect) : undefined)
       return json ? JSON.parse(json) as NativeTabTearOutSource : null
     },
     isAvailable: () => moduleRef !== null,

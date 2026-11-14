@@ -1517,6 +1517,51 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     }
   }
 
+  /// WindowServer materials cannot be cached into a bitmap. The detached
+  /// panel supplies live glass; capture only this row's labels and icons.
+  var tearOutCornerRadius: Double {
+    item.kind == .pinnedTab ? metrics.pinnedTileCornerRadius : metrics.rowCornerRadius
+  }
+
+  func tearOutForegroundSnapshot() -> NSBitmapImageRep? {
+    guard let bitmap = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+    layoutSubtreeIfNeeded()
+    let wasHidden = backgroundView.isHidden
+    backgroundView.isHidden = true
+    defer { backgroundView.isHidden = wasHidden }
+    cacheDisplay(in: bounds, to: bitmap)
+    return bitmap
+  }
+
+  private var tearOutReturnStartFrame: CGRect?
+  var tearOutPresentationFrame: CGRect {
+    guard let layer, layer.animation(forKey: "radius.tearOutReturnGeometry") != nil else { return frame }
+    return layer.presentation()?.frame ?? tearOutReturnStartFrame ?? frame
+  }
+
+  /// Move the real glass row, keeping material and foreground fully opaque.
+  /// The model frame stays at the live pointer slot throughout the animation.
+  func animateTearOutReturn(from source: CGRect) {
+    guard !motionConfiguration.reducedMotion, let layer,
+      source.width > 0, source.height > 0, bounds.width > 0, bounds.height > 0 else { return }
+    scaleSpring?.stop()
+    tearOutReturnStartFrame = source
+    var start = CATransform3DMakeScale(source.width / layer.bounds.width, source.height / layer.bounds.height, 1)
+    start.m41 = source.minX + source.width * layer.anchorPoint.x - layer.position.x
+    start.m42 = source.minY + source.height * layer.anchorPoint.y - layer.position.y
+    let motion = CABasicAnimation(keyPath: "transform")
+    motion.fromValue = NSValue(caTransform3D: start)
+    motion.toValue = NSValue(caTransform3D: layer.transform)
+    motion.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+    motion.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    layer.add(motion, forKey: "radius.tearOutReturnGeometry")
+  }
+
+  func cancelTearOutReturn() {
+    layer?.removeAnimation(forKey: "radius.tearOutReturnGeometry")
+    tearOutReturnStartFrame = nil
+  }
+
   func setDraggingPresentation(_ isDragging: Bool) {
     draggingPresentation = isDragging
     layer?.zPosition = isDragging ? 100 : 0
@@ -1829,11 +1874,12 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     let isEmpty = item.kind == .groupEmpty
     // Keep hover filled until the complete moving selection covers it. The
     // selection's rounded footprint masks just the covered pixels below it.
-    let showsFill = (item.active || hovered) && (item.kind == .tab || isPinnedTile)
+    let showsSelection = item.active || draggingPresentation
+    let showsFill = (showsSelection || hovered) && (item.kind == .tab || isPinnedTile)
     backgroundView.configure(selected: showsFill,
       dark: dark, cornerRadius: CGFloat(isPinnedTile ? metrics.pinnedTileCornerRadius : metrics.rowCornerRadius),
-      appearance: visualStyle, style: item.active ? .selectedTab : .tab,
-      components: selectionManagedExternally || !item.active ? .fill : .all)
+      appearance: visualStyle, style: showsSelection ? .selectedTab : .tab,
+      components: selectionManagedExternally || !showsSelection ? .fill : .all)
     layer?.borderWidth = 0
     layer?.borderColor = nil
     backgroundView.layer?.borderWidth = 0
@@ -4057,7 +4103,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   /// Main calls capture while preparing the hidden floating panel, then claim
   /// immediately before showing it. Both calls are synchronous on AppKit's
   /// thread. Never hide a new/re-entered drag for an old asynchronous preview.
-  func tearOutSource(operationID: String, tabID: Int, action: String) -> [String: Any]? {
+  func tearOutSource(operationID: String, tabID: Int, action: String, returnFromRect: CGRect? = nil) -> [String: Any]? {
     if let finishing = finishingTearOutSources[operationID], finishing.tabID == tabID, isAttached {
       if action == "release" {
         releaseFinishingTearOutSource(operationID)
@@ -4074,6 +4120,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       if action == "capture" {
         guard let image = tearOutRowSnapshot(finishing.ghost) else { return nil }
         value["tabSnapshotDataUrl"] = image
+        value["tabCornerRadius"] = finishing.ghost.tearOutCornerRadius
       } else if action == "claim" {
         finishingTearOutSources[operationID]?.claimed = true
         finishing.ghost.isHidden = true
@@ -4083,10 +4130,18 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard isAttached, dragTearOutOperationId == operationID, dragTearOutTabId == tabID,
       let ghost = dragGhostView, let point = lastDragWindowPoint,
       let pointer = electronScreenPoint(windowPoint: point),
-      let frame = electronScreenRect(rootRect: ghost.frame) else { return nil }
+      let frame = electronScreenRect(rootRect: ghost.tearOutPresentationFrame) else { return nil }
     if action == "release" {
       dragTearOutPreviewClaimed = false
       ghost.isHidden = false
+      if let source = returnFromRect, let parentWindow, let container = ghost.superview {
+        let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
+        let cocoaRect = CGRect(x: source.minX, y: screenTop - source.maxY, width: source.width, height: source.height)
+        let local = container.convert(parentWindow.convertFromScreen(cocoaRect), from: nil)
+        ghost.animateTearOutReturn(from: local)
+      }
+      ghost.layoutSubtreeIfNeeded()
+      ghost.displayIfNeeded()
     } else {
       guard draggedItemID != nil,
         action == "position" || (!dragTearOutPreviewClaimed && action == "capture")
@@ -4103,9 +4158,11 @@ final class RadiusNativeBrowserShellController: NSObject {
       // Raster only our own row, never the window/page behind the sidebar.
       guard let image = tearOutRowSnapshot(ghost) else { return nil }
       result["tabSnapshotDataUrl"] = image
+      result["tabCornerRadius"] = ghost.tearOutCornerRadius
     } else if action == "claim" {
       dragTearOutPreviewClaimed = true
       ghost.isHidden = true
+      ghost.cancelTearOutReturn()
     }
     return result
   }
@@ -4113,9 +4170,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private func tearOutRowSnapshot(_ ghost: RadiusNativeTabRowView) -> String? {
     guard ghost.bounds.width > 0, ghost.bounds.width <= 2048,
       ghost.bounds.height > 0, ghost.bounds.height <= 512,
-      let bitmap = ghost.bitmapImageRepForCachingDisplay(in: ghost.bounds) else { return nil }
-    ghost.layoutSubtreeIfNeeded()
-    ghost.cacheDisplay(in: ghost.bounds, to: bitmap)
+      let bitmap = ghost.tearOutForegroundSnapshot() else { return nil }
     guard let png = bitmap.representation(using: .png, properties: [:]), png.count <= 2_000_000 else { return nil }
     return "data:image/png;base64," + png.base64EncodedString()
   }
@@ -7369,6 +7424,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       // Keep the ghost inside the sidebar so it follows the sidebar's native
       // reveal animation when the committed sidebar remains collapsed.
       sidebarView.addSubview(ghost, positioned: .above, relativeTo: nil)
+      ghost.setDraggingPresentation(true)
     }
     ghost.item = ghostItem
     ghost.tab = RadiusNativeTab(
@@ -9605,6 +9661,12 @@ final class RadiusNativeBrowserShellController: NSObject {
       return
     }
     motionCoordinator.remove(key: "drag-ghost")
+    if ghost.layer?.animation(forKey: "radius.tearOutReturnGeometry") != nil {
+      let visible = ghost.tearOutPresentationFrame
+      ghost.cancelTearOutReturn()
+      ghost.layer?.transform = CATransform3DIdentity
+      ghost.frame = visible
+    }
     dragLanding = (ghost, sourceRow, landingRow)
     updateSelectionPresentation(enabled: false, dark: state.dark, animated: false)
     sourceRow.frame = sourceTargetFrame
