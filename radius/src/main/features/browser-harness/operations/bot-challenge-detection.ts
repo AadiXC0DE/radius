@@ -11,9 +11,43 @@ export type BotChallengeSignals = {
   text?: string
   /** Full visible-text length; long pages only match on URL, title or frames. */
   textLength?: number
-  /** `src title` of visible, widget-sized iframes. */
+  /** `src title id name class` of visible, widget-sized iframes. */
   frames?: string[]
+  /**
+   * The subset of `frames` that dominates the page: a challenge popup (image
+   * grid) or a full-viewport modal. These count on any page. A small embedded
+   * widget (the reCAPTCHA checkbox in a contact or job-search form) only counts
+   * on a short page, where it is the page.
+   */
+  largeFrames?: string[]
 }
+
+// Runs in the page. Visible, widget-sized iframes only: the invisible
+// reCAPTCHA badge sits on many ordinary pages and is not a challenge. A frame
+// is identified by its id, name and class as well as src and title: the
+// PerimeterX "press & hold" modal is a full-viewport iframe with no src or
+// title, only id="px-captcha-modal" (missed on Target in
+// fleet-250-1113-gpt61sol-seeded-r5). A frame is "large" when it is a popup
+// or covers a quarter of the viewport.
+export const BOT_CHALLENGE_PROBE_SOURCE = `(() => {
+  const text = (document.body && document.body.innerText) || ''
+  const frames = []
+  const largeFrames = []
+  const viewportArea = Math.max(1, window.innerWidth * window.innerHeight)
+  for (const el of document.querySelectorAll('iframe')) {
+    if (el.closest('.grecaptcha-badge')) continue
+    const r = el.getBoundingClientRect()
+    if (r.width < 200 || r.height < 60) continue
+    const style = getComputedStyle(el)
+    if (style.visibility === 'hidden' || style.display === 'none') continue
+    const cls = typeof el.className === 'string' ? el.className : ''
+    const signature = [el.src || '', el.title || '', el.id || '', el.getAttribute('name') || '', cls].join(' ').slice(0, 400)
+    frames.push(signature)
+    if ((r.width >= 300 && r.height >= 300) || (r.width * r.height) / viewportArea >= 0.25) largeFrames.push(signature)
+    if (frames.length >= 8) break
+  }
+  return { text: text.slice(0, 2000), textLength: text.length, frames, largeFrames }
+})()`
 
 const URL_PATTERNS: Array<[RegExp, string]> = [
   [/\/cdn-cgi\/challenge-platform\//i, 'Cloudflare challenge'],
@@ -48,8 +82,10 @@ const FRAME_PATTERNS: Array<[RegExp, string]> = [
   [/captcha-delivery|px-captcha|perimeterx|human\s?security/i, 'press-and-hold challenge'],
 ]
 
-/** Only short pages match on body text, so an article that mentions CAPTCHAs does not. */
+/** Only short pages match on body text or a small widget, so an article that mentions CAPTCHAs does not. */
 const TEXT_MATCH_MAX_PAGE_CHARS = 4_000
+/** A small embedded widget counts only on a near-empty page: a notice, the widget, a button. */
+const WIDGET_MATCH_MAX_PAGE_CHARS = 600
 
 function firstMatch(value: string | undefined, patterns: Array<[RegExp, string]>): string | null {
   if (!value) return null
@@ -65,11 +101,24 @@ export function detectBotChallenge(signals: BotChallengeSignals): string | null 
   if (byUrl) return byUrl
   const byTitle = firstMatch(signals.title, TITLE_PATTERNS)
   if (byTitle) return byTitle
-  for (const frame of signals.frames ?? []) {
+  for (const frame of signals.largeFrames ?? []) {
     const byFrame = firstMatch(frame, FRAME_PATTERNS)
     if (byFrame) return byFrame
   }
+  // Past this point only a short page counts. A long page that embeds a
+  // CAPTCHA widget, or mentions one, is ordinary content: on
+  // fleet-250-1113-gpt61sol-seeded-r5 a job-search form and a market-data page
+  // with a reCAPTCHA checkbox were flagged on every result (10 and 12 times).
   const textLength = signals.textLength ?? signals.text?.length ?? 0
-  if (textLength <= TEXT_MATCH_MAX_PAGE_CHARS) return firstMatch(signals.text, TEXT_PATTERNS)
-  return null
+  if (textLength > TEXT_MATCH_MAX_PAGE_CHARS) return null
+  // A small widget is the challenge only when the page holds little else. A
+  // results page with a few rows is short too (Target's job search with eight
+  // results is about 2,400 characters) and still embeds the checkbox.
+  if (textLength <= WIDGET_MATCH_MAX_PAGE_CHARS) {
+    for (const frame of signals.frames ?? []) {
+      const byFrame = firstMatch(frame, FRAME_PATTERNS)
+      if (byFrame) return byFrame
+    }
+  }
+  return firstMatch(signals.text, TEXT_PATTERNS)
 }

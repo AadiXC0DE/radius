@@ -21,6 +21,31 @@ export class DragInput {
 
   reset(): void { this.point = null; this.buttons = 0; this.generation++ }
 
+  /** Cleanup only: release every button this transport pressed and still
+   * holds, at the last successful input point. For a caller that held a button
+   * on purpose (captcha.hold) and lost its control lease before it could
+   * release; `release` must be a path the lease does not gate. Supersedes any
+   * drag in flight. Returns how many buttons were released.
+   */
+  async releaseHeld(release: Dispatch): Promise<number> {
+    if (!this.point || !this.buttons) return 0
+    const generation = ++this.generation
+    const point = { ...this.point }
+    let released = 0
+    for (const [button, mask] of Object.entries(buttonMasks)) {
+      if (generation !== this.generation || !(this.buttons & mask)) continue
+      this.buttons &= ~mask
+      try {
+        await release({ type: 'mouseReleased', ...point, button, buttons: this.buttons, modifiers: this.modifiers, clickCount: 1 })
+        released += 1
+      } catch { /* Best effort: the target may be gone. */ }
+    }
+    if (generation === this.generation) publishBrowserCursorActivity(this.targetId, {
+      action: 'drag', point, pressed: false, animateMovement: false,
+    })
+    return released
+  }
+
   async send(params: Params, dispatch: Dispatch, release: Dispatch = dispatch): Promise<unknown> {
     const generation = ++this.generation
     const x = Number(params.x), y = Number(params.y)

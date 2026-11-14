@@ -80,6 +80,7 @@ test('Codex API key provider config respects custom model provider env_key', asy
     providerLabel: 'Z.AI',
     apiKeyEnvVar: 'ZLM_API_KEY',
     endpointHost: 'api.z.ai',
+    baseUrl: 'https://api.z.ai/api/coding/paas/v4',
   })
 })
 
@@ -110,6 +111,7 @@ test('Codex API key provider config follows the active native profile', async ()
     providerLabel: 'Azure Work',
     apiKeyEnvVar: 'WORK_AZURE_KEY',
     endpointHost: 'work.openai.azure.com',
+    baseUrl: 'https://work.openai.azure.com/openai',
   })
 })
 

@@ -70,13 +70,13 @@ export const BrowserClaimTabParams: JsonSchema = {
   properties: {
     tabId: {
       anyOf: [{ type: 'string' }, { type: 'number' }],
-      description: 'Tab id from browser_tabs/openBrowserTabs.',
+      description: 'Tab id from browser_tabs/openBrowserTabs or a `tab_...` handle from the Radius CLI. Use it only when the record has no targetId.',
     },
     browserTabId: {
       anyOf: [{ type: 'string' }, { type: 'number' }],
-      description: 'Native browserTabId from browser_tabs/openBrowserTabs.',
+      description: 'Accepted for compatibility: the same number as targetId without the wc: prefix. Prefer targetId.',
     },
-    targetId: { type: 'string', description: 'Harness target id such as wc:123 from targetDelta.opened.' },
+    targetId: { type: 'string', description: 'The tab\'s id as tool results report it, such as wc:123 (tab.targetId, targetDelta.opened[0].targetId, a browser_tabs row). Preferred.' },
     url: { type: 'string', description: 'Exact tab URL from browser_tabs/openBrowserTabs.' },
   },
 }

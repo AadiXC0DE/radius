@@ -73,3 +73,32 @@ test('a favicon value returned by the cell itself is left alone', () => {
   assert.equal(value.result.links[0]?.favicon, HTTP_FAVICON)
   assert.equal(value.tab.favicon, undefined)
 })
+
+test('model-visible tab records keep targetId and drop the ids that restate it', () => {
+  const text = browserHarnessToolResult(browserRunResult(HTTP_FAVICON)).content[0]?.text ?? ''
+  assert.match(text, /"targetId":"wc:7"/)
+  assert.doesNotMatch(text, /"id":7|webContentsId|browserTabId|tabId/)
+  const details = browserHarnessToolResult(browserRunResult(HTTP_FAVICON)).details as ReturnType<typeof browserRunResult>
+  assert.equal(details.tab.webContentsId, 7)
+  assert.equal(details.tab.browserTabId, '7')
+})
+
+test('a null alias goes; an alias naming a different tab stays visible', () => {
+  assert.deepEqual(
+    redactedBrowserHarnessValue({ id: 9, webContentsId: 9, targetWebContentsId: 9, targetId: 'wc:9', browserTabId: null, url: 'https://a.test/' }),
+    { targetId: 'wc:9', url: 'https://a.test/' },
+  )
+  assert.deepEqual(
+    redactedBrowserHarnessValue({ id: 9, webContentsId: 9, targetId: 'wc:9', browserTabId: '7' }),
+    { targetId: 'wc:9', browserTabId: '7' },
+  )
+})
+
+test('records without a numeric targetId keep whatever id they have', () => {
+  const row = { tabId: 'tab_abc', browserTabId: '3', url: 'https://a.test/', title: 'A' }
+  assert.deepEqual(redactedBrowserHarnessValue(row), row)
+  const unbound = { tabId: '3', browserTabId: '3', targetId: null, targetWebContentsId: null }
+  assert.deepEqual(redactedBrowserHarnessValue(unbound), unbound)
+  // A cell's own return value is not a tab record.
+  assert.deepEqual(redactedBrowserHarnessValue({ id: 12, name: 'row' }), { id: 12, name: 'row' })
+})

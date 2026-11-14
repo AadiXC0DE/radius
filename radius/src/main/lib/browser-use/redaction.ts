@@ -70,24 +70,71 @@ function projectObservationForModel(record: Record<string, unknown> & { ax: { te
   return output
 }
 
-/** Collect every accessibility tree inside a tool result, in traversal order. */
-export function collectAxTrees(value: unknown, out: string[] = [], depth = 0): string[] {
+type AxTreeBlock = { text: string; afterAction: 'diff' | 'full' | null }
+
+const AX_DIFF_HEADER_PREFIX = '- [changes since the previous snapshot:'
+
+function isUnchangedAfterAction(record: Record<string, unknown> & { ax: { text: string } }): boolean {
+  const ax = record.ax as Record<string, unknown>
+  return ax.mode === 'diff' && ax.changed === 0
+}
+
+function collectAxTreeBlocks(value: unknown, out: AxTreeBlock[] = [], depth = 0, afterAction = false): AxTreeBlock[] {
   if (!value || typeof value !== 'object' || depth > 12) return out
   if (isModelObservation(value)) {
-    out.push(value.ax.text)
+    if (!afterAction) {
+      out.push({ text: value.ax.text, afterAction: null })
+      return out
+    }
+    // An unchanged page is one short field in the JSON, not a tree block.
+    if (isUnchangedAfterAction(value)) return out
+    const diff = (value.ax as Record<string, unknown>).mode === 'diff'
+    // The block label says this is a diff; the tree's own header line repeats
+    // that plus a re-read hint on every result.
+    const lines = value.ax.text.split('\n')
+    const text = diff && lines[0]?.startsWith(AX_DIFF_HEADER_PREFIX) ? lines.slice(1).join('\n') : value.ax.text
+    out.push({ text, afterAction: diff ? 'diff' : 'full' })
     return out
   }
   if (Array.isArray(value)) {
-    for (const entry of value) collectAxTrees(entry, out, depth + 1)
+    for (const entry of value) collectAxTreeBlocks(entry, out, depth + 1)
     return out
   }
   const record = value as Record<string, unknown>
   for (const [key, entry] of Object.entries(record)) {
     // Per-action evidence and checkpoints are omitted from the model view entirely.
     if (key === 'actionTrace' || key === 'verificationLedger') continue
-    collectAxTrees(entry, out, depth + 1)
+    collectAxTreeBlocks(entry, out, depth + 1, key === 'afterAction')
   }
   return out
+}
+
+/** Collect every accessibility tree the model is shown for a tool result, in traversal order. */
+export function collectAxTrees(value: unknown): string[] {
+  return collectAxTreeBlocks(value).map((block) => block.text)
+}
+
+/**
+ * The post-action view as the model reads it. The tree printed under the JSON
+ * is the content; everything else the observation carries restated the result
+ * around it. On fleet-250-1112-gpt61sol-seeded-r1 the URL and title matched
+ * the result's `tab` in 2,384 of 2,391 results, and the timestamp, the
+ * placeholder and the fixed "omitted" sentence were the same ~190 characters
+ * every time. What remains is only what differs: a URL or title the tab does
+ * not already show, "no changes" (443 results, formerly a whole block), or the
+ * still-rendering notice. A tree with content needs no JSON field at all.
+ */
+function modelVisibleAfterAction(value: unknown, tab: Record<string, unknown> | null): unknown {
+  const record = asRecord(value)
+  if (!record) return redactedBrowserHarnessValue(value)
+  const moved: Record<string, unknown> = {}
+  for (const key of ['url', 'title'] as const) {
+    if (typeof record[key] === 'string' && record[key] !== tab?.[key]) moved[key] = record[key]
+  }
+  if (typeof record.pending === 'string') return { ...moved, pending: record.pending }
+  if (!isModelObservation(record)) return redactedBrowserHarnessValue(value)
+  if (isUnchangedAfterAction(record)) return { ...moved, changes: 'none since your last snapshot' }
+  return Object.keys(moved).length > 0 ? moved : undefined
 }
 
 const TAB_IDENTITY_KEYS = ['webContentsId', 'targetId', 'browserTabId', 'tabId'] as const
@@ -99,6 +146,40 @@ const TAB_IDENTITY_KEYS = ['webContentsId', 'targetId', 'browserTabId', 'tabId']
  */
 function isTabIdentityRecord(record: Record<string, unknown>): boolean {
   return TAB_IDENTITY_KEYS.some((key) => key in record)
+}
+
+// Every other spelling of a tab's id. The fork mints one id per tab, so on a
+// harness tab record `id`, `webContentsId`, `targetWebContentsId`, `tabId` and
+// `browserTabId` restate the number inside `targetId` ("wc:123"). On
+// fleet-250-1112-gpt61sol-seeded-r1 no model-visible record disagreed across
+// 10,069 tool events, and `browserTabId` was the only field that was ever
+// absent (null on 9% of `tab` records) or stale.
+const TAB_ID_ALIAS_KEYS = ['id', 'webContentsId', 'targetWebContentsId', 'tabId', 'browserTabId'] as const
+
+function tabIdDigits(value: unknown): string | null {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? String(value) : null
+  if (typeof value !== 'string') return null
+  const raw = value.startsWith('wc:') ? value.slice('wc:'.length) : value
+  return /^\d+$/.test(raw) ? raw : null
+}
+
+/**
+ * The id fields of a tab record that only repeat its `targetId`, so the model
+ * reads one handle per tab. An alias that names a different tab is kept: a
+ * disagreement is information, not duplication. Records without a `targetId`
+ * (a browser_tabs row the harness has not bound yet, a `tab_...` CLI handle)
+ * are left alone. `details` keeps every field for the chat UI and the logs.
+ */
+function redundantTabIdKeys(record: Record<string, unknown>): ReadonlySet<string> | null {
+  const target = typeof record.targetId === 'string' ? tabIdDigits(record.targetId) : null
+  if (!target) return null
+  const redundant = new Set<string>()
+  for (const key of TAB_ID_ALIAS_KEYS) {
+    if (!(key in record)) continue
+    const alias = record[key]
+    if (alias === null || alias === undefined || tabIdDigits(alias) === target) redundant.add(key)
+  }
+  return redundant.size > 0 ? redundant : null
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -225,7 +306,9 @@ export function redactedBrowserHarnessValue(value: unknown): unknown {
   // bundle — never `dom`. So when both are present, drop `dom` from the
   // model-visible rendering; `details` keeps the full structure for logging.
   const dropRedundantDom = 'dom' in record && ('visibleDom' in record || isModelObservation(record.observation))
+  const redundantTabIds = redundantTabIdKeys(record)
   for (const [key, current] of Object.entries(record)) {
+    if (redundantTabIds?.has(key)) continue
     if (key === 'dom' && dropRedundantDom) {
       output.dom = '[dom omitted from model context — the accessibility tree in observation.ax (or visibleDom) covers it; full data in artifact log]'
       continue
@@ -280,9 +363,16 @@ export function redactedBrowserHarnessValue(value: unknown): unknown {
       output.data = '[data omitted]'
       continue
     }
-    if (key === 'actionTrace' && Array.isArray(current)) {
-      const tab = asRecord(record.tab)
-      output.actionTrace = current.map((entry) => modelVisibleActionTraceEntry(entry, tab))
+    // The per-action trace is evidence for judges and replay, recorded only
+    // when the eval harness turns it on. The model that ran the cell already
+    // knows what it did, and the shipped app never records the trace, so
+    // showing it made eval transcripts differ from production (4% of all
+    // browser_run text on fleet-250-1112-gpt61sol-seeded-r1). Both keys stay
+    // in `details`.
+    if (key === 'actionTrace' || key === 'actionTraceDropped') continue
+    if (key === 'afterAction') {
+      const afterAction = modelVisibleAfterAction(current, asRecord(record.tab))
+      if (afterAction !== undefined) output.afterAction = afterAction
       continue
     }
     // Reviewer-only record of reads (see BrowserRunReviewRecorder).
@@ -291,42 +381,6 @@ export function redactedBrowserHarnessValue(value: unknown): unknown {
     if (key === 'verificationLedger' && Array.isArray(current)) {
       const returned = assertionArraysIn(record.result)
       output.verificationLedger = current.map((entry) => modelVisibleVerificationEntry(entry, returned))
-      continue
-    }
-    output[key] = redactedBrowserHarnessValue(current)
-  }
-  return output
-}
-
-// Per-action evidence captured under `evidence` action-trace mode embeds a full
-// page observation (and optional screenshot) after *every* action inside a single
-// browser_run call. That telemetry must stay in `details` for artifact logging,
-// but it must never reach the model: one browser_run can otherwise carry several
-// full DOM snapshots (~150k+ tokens each), overflowing the model context window.
-// Strip it from the model-visible rendering only, leaving lightweight action
-// metadata (action, target, elementHtml, url, …) intact.
-const MODEL_OMITTED_ACTION_TRACE_EVIDENCE_KEYS = new Set(['observation', 'screenshot', 'image'])
-// Reviewer-only context (timestamps, pointer points, read geometry). Dropped
-// without a placeholder: it exists for people replaying the run, and the model
-// view must stay byte-identical whether or not it was recorded.
-// `startedAtMs` is an absolute wall-clock stamp; `elapsedMs` stays.
-const MODEL_DROPPED_ACTION_TRACE_KEYS = new Set(['review', 'startedAtMs'])
-
-function modelVisibleActionTraceEntry(entry: unknown, tab: Record<string, unknown> | null = null): unknown {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-    return redactedBrowserHarnessValue(entry)
-  }
-  const record = entry as Record<string, unknown>
-  const output: Record<string, unknown> = {}
-  for (const [key, current] of Object.entries(record)) {
-    if (MODEL_DROPPED_ACTION_TRACE_KEYS.has(key)) continue
-    // The page the action ran on is the result's `tab` unless it navigated away.
-    if ((key === 'url' || key === 'title') && tab && typeof current === 'string' && tab[key] === current) continue
-    // The CSS path of the element acted on. The agent addressed it by `target`
-    // already; the path only helps when the action failed and needs another route.
-    if (key === 'node_id' && record.ok === true && 'target' in record) continue
-    if (MODEL_OMITTED_ACTION_TRACE_EVIDENCE_KEYS.has(key) && current && typeof current === 'object') {
-      output[key] = '[per-action ' + key + ' omitted from model context; retained in artifact log]'
       continue
     }
     output[key] = redactedBrowserHarnessValue(current)
@@ -368,13 +422,19 @@ export function toolText(value: unknown): string {
   try {
     // Compact on purpose: two-space indentation was 8% of all tool-result text.
     const json = JSON.stringify(redactedBrowserHarnessValue(value))
-    const trees = collectAxTrees(value)
+    const trees = collectAxTreeBlocks(value)
     if (!trees.length) return json
     // The tree is rendered as plain indented text after the JSON so the model
     // reads real newlines and indentation instead of an escaped string.
-    const blocks = trees.map((tree, index) => (
-      `${trees.length > 1 ? `Accessibility tree ${index + 1} of ${trees.length}` : 'Accessibility tree'} (act on refs with tab.ax.click("eN") etc.):\n${tree}`
-    ))
+    const blocks = trees.map((tree, index) => {
+      const position = trees.length > 1 ? ` ${index + 1} of ${trees.length}` : ''
+      const label = tree.afterAction === 'diff'
+        ? `Page after this cell${position}: changes since your last snapshot (+ added, - removed)`
+        : tree.afterAction === 'full'
+          ? `Page after this cell${position}: accessibility tree`
+          : `Accessibility tree${position}`
+      return `${label} (act on refs with tab.ax.click("eN") etc.):\n${tree.text}`
+    })
     return `${json}\n\n${blocks.join('\n\n')}`
   } catch {
     return String(value)

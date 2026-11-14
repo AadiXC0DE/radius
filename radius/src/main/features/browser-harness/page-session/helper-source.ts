@@ -1,9 +1,10 @@
 import { readElementText, captureLocatorSource, ELEMENT_TEXT_READER_SOURCE, LOCATOR_SOURCE_SCRIPT } from './text-capture.ts'
+import { axTreeDiff, AX_TREE_DIFF_SOURCE } from './ax-tree-diff.ts'
 
 export const RADIUS_WORLD_NAME = 'RadiusBrowserHarness'
 export const RADIUS_HELPER_KEY = '__radiusBrowserHarness'
 
-const browserPageHelperFactory = (readText = readElementText, captureSource = captureLocatorSource) => {
+const browserPageHelperFactory = (readText = readElementText, captureSource = captureLocatorSource, diffAxTree = axTreeDiff) => {
   type LocatorDescriptor = {
     documentToken?: string
     expectedText?: string
@@ -3100,49 +3101,7 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     }
     return out
   }
-  const axDiff = (previous: string[], current: string[]): { text: string; added: number; removed: number } | null => {
-    const count = (arr: string[]) => {
-      const map = new Map<string, number>()
-      for (const line of arr) map.set(line, (map.get(line) || 0) + 1)
-      return map
-    }
-    const prevCount = count(previous)
-    const currCount = count(current)
-    const addedIdx: number[] = []
-    const removedIdx: number[] = []
-    const seenCurr = new Map<string, number>()
-    current.forEach((line, i) => {
-      const seen = (seenCurr.get(line) || 0) + 1
-      seenCurr.set(line, seen)
-      if (seen > (prevCount.get(line) || 0)) addedIdx.push(i)
-    })
-    const seenPrev = new Map<string, number>()
-    previous.forEach((line, i) => {
-      const seen = (seenPrev.get(line) || 0) + 1
-      seenPrev.set(line, seen)
-      if (seen > (currCount.get(line) || 0)) removedIdx.push(i)
-    })
-    if (!addedIdx.length && !removedIdx.length) return { text: '', added: 0, removed: 0 }
-    const out: string[] = []
-    const emitted = new Set<string>()
-    const pushWithContext = (lines: string[], index: number, marker: string) => {
-      for (const ancestor of axAncestorsOf(lines, index)) {
-        const key = `  ${ancestor}`
-        if (!emitted.has(key) && !emitted.has(`+ ${ancestor}`) && !emitted.has(`- ${ancestor}`)) {
-          out.push(key)
-          emitted.add(key)
-        }
-      }
-      const line = `${marker} ${lines[index]}`
-      if (!emitted.has(line)) {
-        out.push(line)
-        emitted.add(line)
-      }
-    }
-    for (const i of removedIdx) pushWithContext(previous, i, '-')
-    for (const i of addedIdx) pushWithContext(current, i, '+')
-    return { text: out.join('\n'), added: addedIdx.length, removed: removedIdx.length }
-  }
+  // The diff itself lives in ax-tree-diff.ts (pure, unit-tested, injected by source).
   // `updateBaseline: false` renders the tree without making it the reference
   // for the next diff: observations taken on behalf of someone other than the
   // agent (eval evidence captures) must not move the agent's baseline.
@@ -3326,7 +3285,7 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     // than turning the second empty read into a misleading "no changes" diff.
     if (options.updateBaseline !== false && !budgetExceeded && !empty) axLastLines.set(diffKey, lines)
     if (mode !== 'full' && previous && !budgetExceeded && !empty) {
-      const diff = axDiff(previous, lines)
+      const diff = diffAxTree(previous, lines)
       if (diff && diff.added === 0 && diff.removed === 0) {
         return { text: '- [no accessibility-tree changes since the previous snapshot; call tab.ax.get({ mode: "full" }) to re-read it]', truncated: false, nodeCount, refCount: refs.size, lineCount: lines.length, maxChars, mode: 'diff' as const, changed: 0 }
       }
@@ -3885,7 +3844,7 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
 
 export { browserPageHelperFactory }
 
-export const HELPER_FACTORY_SOURCE = `(() => (${browserPageHelperFactory.toString()})(${ELEMENT_TEXT_READER_SOURCE}, ${LOCATOR_SOURCE_SCRIPT}))`
+export const HELPER_FACTORY_SOURCE = `(() => (${browserPageHelperFactory.toString()})(${ELEMENT_TEXT_READER_SOURCE}, ${LOCATOR_SOURCE_SCRIPT}, ${AX_TREE_DIFF_SOURCE}))`
 export const HELPER_INSTALL_SOURCE = `
 (() => {
   const root = globalThis;

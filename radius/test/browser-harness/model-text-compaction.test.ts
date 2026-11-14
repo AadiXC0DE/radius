@@ -116,18 +116,10 @@ test('observed keeps url and title when they differ from the tab', () => {
   assert.equal(value.observed.title, 'Other')
 })
 
-test('action trace drops the timestamp, the repeated page identity and the CSS path of a successful action', () => {
-  const action = { action: 'CLICK', ok: true, startedAtMs: 1794446566722, elapsedMs: 40, target: 'ref "e21"', elementHtml: '<button>', node_id: 'css:html > body > button', url: TAB.url, title: TAB.title }
-  const value = redactedBrowserHarnessValue({ ok: true, tab: TAB, actionTrace: [action] }) as Redacted
-  assert.deepEqual(value.actionTrace[0], { action: 'CLICK', ok: true, elapsedMs: 40, target: 'ref "e21"', elementHtml: '<button>' })
-})
-
-test('action trace keeps the CSS path of a failed action and a url that differs from the tab', () => {
-  const action = { action: 'CLICK', ok: false, target: 'ref "e21"', node_id: 'css:html > body > button', url: 'https://shop.test/before', title: TAB.title }
-  const value = redactedBrowserHarnessValue({ ok: true, tab: TAB, actionTrace: [action] }) as Redacted
-  assert.equal(value.actionTrace[0].node_id, 'css:html > body > button')
-  assert.equal(value.actionTrace[0].url, 'https://shop.test/before')
-  assert.equal(value.actionTrace[0].title, undefined)
+test('the action trace is judge evidence and never reaches the model', () => {
+  const action = { action: 'CLICK', ok: false, startedAtMs: 1794446566722, elapsedMs: 40, target: 'ref "e21"', elementHtml: '<button>', node_id: 'css:html > body > button', url: TAB.url, title: TAB.title }
+  const value = redactedBrowserHarnessValue({ ok: true, tab: TAB, actionTrace: [action], actionTraceDropped: 2 }) as Record<string, unknown>
+  assert.deepEqual(Object.keys(value), ['ok', 'tab'])
 })
 
 test('details are untouched by all of the above', () => {
@@ -141,4 +133,38 @@ test('shell windows are removed from the target list by id; popups and tabs stay
   const candidates = [{ id: 1 }, { id: 2 }, { id: 3 }]
   assert.deepEqual(withoutShellWindowContents(candidates, new Set([1])), [{ id: 2 }, { id: 3 }])
   assert.equal(withoutShellWindowContents(candidates, new Set()), candidates)
+})
+
+const AFTER_TAB = { targetId: 'wc:7', url: 'https://shop.test/list', title: 'List' }
+
+function afterAction(ax: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+  return { observedAt: '2026-11-12T08:42:00.785Z', url: AFTER_TAB.url, title: AFTER_TAB.title, controls: [], ax: { truncated: false, budgetExceeded: false, ...ax }, note: 'n', ...extra }
+}
+
+test('afterAction with a tree leaves no JSON field and prints the tree under a page-after label', () => {
+  const diff = '- [changes since the previous snapshot: +1 -0 lines; unchanged ancestors shown for context; tab.ax.get({ mode: "full" }) re-reads the whole tree]\n  - main [ref=e1]:\n+   - button "Apply" [ref=e9]'
+  const text = toolText({ ok: true, result: null, tab: AFTER_TAB, afterAction: afterAction({ text: diff, mode: 'diff', changed: 1 }) })
+  assert.doesNotMatch(text, /afterAction|observedAt|rendered below|omitted|changes since the previous snapshot/)
+  assert.match(text, /Page after this cell: changes since your last snapshot \(\+ added, - removed\) \(act on refs with tab\.ax\.click\("eN"\) etc\.\):\n {2}- main \[ref=e1\]:\n\+ {3}- button "Apply" \[ref=e9\]$/)
+
+  const full = toolText({ ok: true, tab: AFTER_TAB, afterAction: afterAction({ text: '- main [ref=e1]\n- [truncated: 3 more lines; call tab.ax.get({ maxChars: 12000 })]', mode: 'full', changed: null, truncated: true }) })
+  assert.doesNotMatch(full, /afterAction|axTruncated/)
+  assert.match(full, /Page after this cell: accessibility tree \(act on refs[^\n]*\n- main \[ref=e1\]\n- \[truncated: 3 more lines/)
+})
+
+test('an unchanged page is one short field with no tree block', () => {
+  const value = { ok: true, tab: AFTER_TAB, afterAction: afterAction({ text: '- [no accessibility-tree changes since the previous snapshot; call tab.ax.get({ mode: "full" }) to re-read it]', mode: 'diff', changed: 0 }) }
+  assert.equal(toolText(value), '{"ok":true,"tab":{"targetId":"wc:7","url":"https://shop.test/list","title":"List"},"afterAction":{"changes":"none since your last snapshot"}}')
+})
+
+test('afterAction keeps a url or title the tab does not show, and the pending notice', () => {
+  const moved = redactedBrowserHarnessValue({ ok: true, tab: AFTER_TAB, afterAction: afterAction({ text: '- main [ref=e1]', mode: 'full', changed: null }, { url: 'https://shop.test/cart' }) }) as Record<string, unknown>
+  assert.deepEqual(moved.afterAction, { url: 'https://shop.test/cart' })
+  const pending = redactedBrowserHarnessValue({ ok: true, tab: AFTER_TAB, afterAction: { observedAt: 'x', url: AFTER_TAB.url, title: AFTER_TAB.title, pending: 'still rendering' } }) as Record<string, unknown>
+  assert.deepEqual(pending.afterAction, { pending: 'still rendering' })
+})
+
+test('details keep the whole afterAction observation', () => {
+  const value = { ok: true, tab: AFTER_TAB, afterAction: afterAction({ text: '- main [ref=e1]', mode: 'full', changed: null }) }
+  assert.equal(browserHarnessToolResult(value).details, value)
 })
