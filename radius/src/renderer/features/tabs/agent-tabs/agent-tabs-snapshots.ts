@@ -97,17 +97,24 @@ export function snapshotTab(
  * The claimable tab list exposed to the agent. Chat conversation surfaces
  * (radius://chat?id=...) are the agent's own UI, never a controllable
  * browser target — they are excluded HERE, at construction, so they never
- * enter the wire type. The bare newtab (no ?id=) stays: it is a real,
- * navigable browser tab. This is the single place the exclusion happens.
+ * enter the wire type. This is the single place the exclusion happens.
+ *
+ * The bare newtab (no ?id=) is a real, navigable tab, but one sitting in the
+ * background is an empty page titled "New Chat": it was offered first in the
+ * "Claimable tabs" list ahead of the page the agent was working on. It is
+ * listed only when it is the tab in front (the user is on it) or the agent
+ * opened it. Claiming it by id still works.
  */
 export function claimableTabSnapshots(
   tabs: readonly BrowserTab[],
   tabGroups: readonly TabGroup[],
   ownershipOf: (tabId: number) => AgentTabOwnership | null,
   isChatSurface: (url: string) => boolean,
+  isNewTabPage: (url: string) => boolean = () => false,
 ): AgentTabSnapshot[] {
   return tabs
     .filter((tab) => !isChatSurface(tab.url))
+    .filter((tab) => tab.active || !isNewTabPage(tab.url) || ownershipOf(tab.tabId) !== null)
     .map((tab) => snapshotTab(
       tab,
       currentMembership(tabGroups, tab.tabId)?.groupId ?? null,

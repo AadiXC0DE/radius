@@ -110,3 +110,13 @@ test('a pinned native Codex model survives real runtime selection before the pro
   assert.equal(resolved.model, 'codex-bridge/gpt-6-sol')
   assert.equal(resolved.credentialSource, 'codex-api-key')
 })
+
+test('activateTab brings an existing tab to the front and refuses a tab that is gone', async () => {
+  const f = fixture()
+  await f.bridge.openChat({ conversationId: 'eval', browserTabId: 42, mode: 'fullscreen', seedPrompt: 'Inspect this page' })
+  assert.deepEqual(await f.bridge.activateTab(42), { ok: true, activeTabId: 42 })
+  assert.deepEqual(f.calls.at(-1), ['activate', 42])
+  await assert.rejects(f.bridge.activateTab(99), /no longer exists/)
+  f.setReady(false)
+  await assert.rejects(f.bridge.activateTab(42), /not ready/)
+})
