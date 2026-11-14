@@ -156,6 +156,14 @@ export class CdpTransport {
       : dispatch(params)
   }
 
+  /** Cleanup only: release buttons this transport still holds. Not gated by
+   * the operation lease, so it works after a cell has ended (captcha.hold).
+   */
+  async releaseHeldMouseButtons(): Promise<number> {
+    if (!this.debugger.isAttached()) return 0
+    return this.dragInput.releaseHeld(release => this.debugger.sendCommand('Input.dispatchMouseEvent', release))
+  }
+
   async sendJson(method: string, params: Record<string, unknown> = {}, sessionId?: string, cursorParams?: Record<string, unknown>): Promise<CdpResult> {
     return parseCdpResult(await this.send(method, params, sessionId, undefined, cursorParams))
   }

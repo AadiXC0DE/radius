@@ -128,3 +128,18 @@ test('reset cancels an in-flight drag and never replays stale points', async () 
   }), /superseded/)
   assert.equal(events.length, 1)
 })
+
+test('releaseHeld frees a button the transport still holds, through the given path, and only once', async () => {
+  const f = fixture()
+  await f.send({ type: 'mousePressed', x: 280, y: 448, button: 'left' })
+  await f.send({ type: 'mouseMoved', x: 281, y: 448, button: 'left', buttons: 1 })
+  const cleanup: Array<Record<string, unknown>> = []
+  assert.equal(await f.input.releaseHeld(async event => { cleanup.push(event); return {} }), 1)
+  assert.equal(cleanup.length, 1)
+  assert.equal(cleanup[0].type, 'mouseReleased'); assert.equal(cleanup[0].button, 'left'); assert.equal(cleanup[0].buttons, 0)
+  assert.equal(cleanup[0].x, 281); assert.equal(cleanup[0].y, 448)
+  // Nothing is held any more: a second call and a call on a fresh input are no-ops.
+  assert.equal(await f.input.releaseHeld(async event => { cleanup.push(event); return {} }), 0)
+  assert.equal(await fixture().input.releaseHeld(async event => { cleanup.push(event); return {} }), 0)
+  assert.equal(cleanup.length, 1)
+})

@@ -104,7 +104,7 @@ test('CAPTCHA_OCR_PROMPT matches the Aside prompt verbatim', () => {
 })
 
 // captcha.hold, driven with a fake pointer and clock.
-function holdHarness(input: { clearsAfterMs?: number; probeMs?: number; signal?: AbortSignal; refuseHeldMovesAfterMs?: number } = {}) {
+function holdHarness(input: { clearsAfterMs?: number; probeMs?: number; signal?: AbortSignal; refuseHeldMovesAfterMs?: number; refuseRelease?: boolean } = {}) {
   const events: string[] = []
   let clock = 0
   let pressedAt: number | null = null
@@ -125,7 +125,11 @@ function holdHarness(input: { clearsAfterMs?: number; probeMs?: number; signal?:
         events.push(`move ${pressed ? 'held' : 'free'} ${Math.round(point.x)},${Math.round(point.y)}`)
       },
       press: async (point) => { pressedAt = clock; events.push(`press ${point.x},${point.y}`) },
-      release: async (point) => { releasedAt = clock; events.push(`release ${point.x},${point.y}`) },
+      release: async (point) => {
+        if (input.refuseRelease) throw new Error('browser_run cell ended; pending input was canceled.')
+        releasedAt = clock; events.push(`release ${point.x},${point.y}`)
+      },
+      releaseHeld: async () => { releasedAt = clock; events.push('cleanup release') },
     },
     challengePresent: async () => {
       clock += input.probeMs ?? 0
@@ -192,4 +196,18 @@ test('captcha.hold stops and releases when its cell ends', async () => {
 
 test('captcha.hold rejects a target that is neither bounds nor a point', async () => {
   await assert.rejects(holdHarness().facade.hold('the button'), /captcha\.hold expects/)
+})
+
+// Once the cell has ended, the operation lease refuses every input, the
+// ordinary release included. The button must still come up.
+test('captcha.hold falls back to the cleanup release when the ordinary release is refused', async () => {
+  const ended = holdHarness({ refuseHeldMovesAfterMs: 3_000, refuseRelease: true })
+  await assert.rejects(ended.facade.hold({ x: 280, y: 448 }), /cell ended/)
+  assert.equal(ended.events.at(-1), 'cleanup release')
+  assert.equal(ended.events.filter((event) => event === 'cleanup release').length, 1)
+
+  // An ordinary release that works needs no cleanup.
+  const normal = holdHarness()
+  await normal.facade.hold({ x: 280, y: 448 })
+  assert.ok(!normal.events.includes('cleanup release'))
 })

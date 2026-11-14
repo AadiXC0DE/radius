@@ -46,6 +46,8 @@ export type CaptchaHoldPointer = {
   move: (point: { x: number; y: number }, pressed: boolean) => Promise<void>
   press: (point: { x: number; y: number }) => Promise<void>
   release: (point: { x: number; y: number }) => Promise<void>
+  /** Release whatever is still held, by a path that works after the cell ended. */
+  releaseHeld: () => Promise<unknown>
 }
 
 const CLICK_SETTLE_MS = 3_000
@@ -159,6 +161,7 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
     move: (point, pressed) => getBrowserPageSession(wc).dispatchMouseMove(point, undefined, pressed ? 'left' : undefined),
     press: (point) => getBrowserPageSession(wc).dispatchMouseButton({ type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 }),
     release: (point) => getBrowserPageSession(wc).dispatchMouseButton({ type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 }),
+    releaseHeld: () => getBrowserPageSession(wc).releaseHeldMouseButtons(),
   }
   // Whether a bot challenge is still on the page. A failed probe counts as
   // "still there": the hold then runs its full time instead of ending early.
@@ -218,8 +221,8 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
         try {
           await pointer.move({ x: target.x + (tick % 2 === 0 ? 0 : 1), y: target.y + (tick % 3 === 0 ? 1 : 0) }, true)
         } catch (error) {
-          // Input was refused: the cell lost control of the page. The
-          // transport has already released the button (see below); stop.
+          // Input was refused: the cell lost control of the page. Stop; the
+          // cleanup below releases the button.
           interrupted = error
           break
         }
@@ -231,12 +234,15 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
     } catch (error) {
       interrupted = error
     } finally {
-      // Never leave the button down. After the cell has ended this release is
-      // refused like any other input, and that refusal is what frees the
-      // button: the transport tracks buttons it pressed and, when an input it
-      // is asked to send fails, releases them through a path the fence does
-      // not cover (DragInput in cursor/drag-input.ts).
-      await withTimeout(pointer.release(target), BROWSER_RUN_INPUT_TIMEOUT_MS, 'captcha.hold release').catch(() => {})
+      // Never leave the button down. The ordinary release is refused once the
+      // cell has ended (the operation lease gates all input), so a refusal
+      // falls through to the transport's cleanup release, which the lease
+      // does not gate.
+      try {
+        await withTimeout(pointer.release(target), BROWSER_RUN_INPUT_TIMEOUT_MS, 'captcha.hold release')
+      } catch {
+        await withTimeout(Promise.resolve(pointer.releaseHeld()), BROWSER_RUN_INPUT_TIMEOUT_MS, 'captcha.hold cleanup release').catch(() => {})
+      }
     }
     const heldMs = Math.max(0, Math.round(now() - pressedAt))
     if (interrupted) throw interrupted

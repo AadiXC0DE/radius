@@ -798,6 +798,13 @@ export class BrowserPageSession {
     return dispatchMouseButton(this.sendJsonForInput, input)
   }
 
+  /** Cleanup only: release any mouse button this session still holds. Works
+   * after the calling cell has ended; see CdpTransport.releaseHeldMouseButtons.
+   */
+  releaseHeldMouseButtons(): Promise<number> {
+    return this.transport.releaseHeldMouseButtons()
+  }
+
   dispatchDrag(input: BrowserPageDragInput): Promise<void> {
     return dispatchDrag(this.sendJsonForInput, input)
   }
