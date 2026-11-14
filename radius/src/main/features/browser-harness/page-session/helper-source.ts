@@ -1701,26 +1701,30 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     }
     return false
   }
-  // Opacity applies to a whole subtree: a layer faded to nothing, or anything
-  // inside one, still takes hit tests but shows the page beneath it (a consent
-  // layer mid-fade, an invisible click catcher with a solid background).
-  const fadedOut = (node: Element): boolean => {
-    let current: Element | null = node
-    for (let depth = 0; current && depth < 256; depth += 1) {
-      const style = computedStyleOf(current)
-      const opacity = style ? Number.parseFloat(String(style.opacity)) : Number.NaN
-      if (Number.isFinite(opacity) && opacity <= 0.01) return true
-      current = composedParentOf(current)
-    }
-    return false
+  // Opacity applies to a whole subtree: a layer faded to nothing, and
+  // everything inside it, still takes hit tests but shows what is behind it (a
+  // consent layer mid-fade, an invisible click catcher with a solid background).
+  const isFadedOut = (node: Element): boolean => {
+    const style = computedStyleOf(node)
+    const opacity = style ? Number.parseFloat(String(style.opacity)) : Number.NaN
+    return Number.isFinite(opacity) && opacity <= 0.01
   }
   // The element painted over `target` at a point, or null when the hit belongs
-  // to the target or is an unpainted layer (a transparent click shield).
+  // to the target or nothing painted lies between the hit and the target's own
+  // ancestors (a transparent click shield). A faded-out subtree is skipped, but
+  // the search carries on above it: an invisible loading layer inside an opaque
+  // dialog does not make the dialog see-through. Layers with `pointer-events:
+  // none` never take the hit, so a purely decorative cover is not detected.
   const coverAt = (target: Element, hit: Element): Element | null => {
     if (hitAccepted(target, hit)) return null
-    if (fadedOut(hit)) return null
-    let current: Element | null = hit
-    for (let depth = 0; current && depth < 64; depth += 1) {
+    let start: Element | null = hit
+    let ancestor: Element | null = hit
+    for (let depth = 0; ancestor && depth < 256; depth += 1) {
+      if (isFadedOut(ancestor)) start = composedParentOf(ancestor)
+      ancestor = composedParentOf(ancestor)
+    }
+    let current: Element | null = start
+    for (let depth = 0; current && depth < 256; depth += 1) {
       if (composedContains(current, target)) return null
       if (paintsSomething(current)) return current
       current = composedParentOf(current)
