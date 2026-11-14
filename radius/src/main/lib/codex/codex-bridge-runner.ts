@@ -75,7 +75,7 @@ import {
   resolveCodexBridgeNativeConfigForRequest,
   type CodexBridgeResolvedNativeConfig,
 } from './native-config.ts'
-import { createCodexApiKeyWebSearchToolDefinition } from './web-search-tool.ts'
+import { CODEX_PLAN_MODE_DYNAMIC_TOOLS, createCodexApiKeyWebSearchToolDefinition } from './web-search-tool.ts'
 import { CodexCanonicalEventNormalizer } from './codex-canonical-events.ts'
 import { CODEX_MCP_ELICITATION_METHOD, handleCodexMcpApprovalRequest } from './mcp-approvals.ts'
 import {
@@ -117,6 +117,8 @@ interface ActiveCodexRun {
   threadId?: string
   turnId?: string
   aborted: boolean
+  /** Aborted when the run is stopped or ends; cancels in-flight dynamic tool calls. */
+  toolCalls: AbortController
 }
 
 interface CodexThreadResponse {
@@ -935,6 +937,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     requestId,
     client,
     aborted: false,
+    toolCalls: new AbortController(),
   }
   activeRuns.set(requestId, active)
   const subagents = new CodexSubagentTracker(client, request.conversationId, requestId, () => active.threadId)
@@ -1158,6 +1161,8 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       params: (params ?? {}) as CodexDynamicToolCallParams,
       definitions: toolDefinitions,
       planMode,
+      planModeAllowedTools: CODEX_PLAN_MODE_DYNAMIC_TOOLS,
+      signal: active.toolCalls.signal,
       onResult: ({ callId, details }) => normalizer.recordDynamicToolResult(callId, details),
     }))
     for (const method of [
@@ -1327,6 +1332,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     await subagents.finish()
     cancelPermissionsForRequest(requestId)
     activeRuns.delete(requestId)
+    active.toolCalls.abort()
     client.close()
   }
 }
@@ -1336,6 +1342,7 @@ export function abortCodexBridgeRun(requestId: string): void {
   const active = activeRuns.get(requestId)
   if (!active) return
   active.aborted = true
+  active.toolCalls.abort()
   if (active.threadId && active.turnId) {
     void active.client.request('turn/interrupt', {
       threadId: active.threadId,

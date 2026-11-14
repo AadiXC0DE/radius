@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createCodexApiKeyWebSearchToolDefinition } from '../../src/main/lib/codex/web-search-tool.ts'
+import { handleCodexDynamicToolCall } from '../../src/main/lib/codex/dynamic-tools.ts'
+import {
+  CODEX_PLAN_MODE_DYNAMIC_TOOLS,
+  codexResponsesUrl,
+  createCodexApiKeyWebSearchToolDefinition,
+} from '../../src/main/lib/codex/web-search-tool.ts'
 import type { CodexBridgeResolvedNativeConfig } from '../../src/main/lib/codex/native-config.ts'
 
 const azureLane: CodexBridgeResolvedNativeConfig = {
@@ -59,4 +64,52 @@ test('no tool without a key, a base URL, the API-key lane, or with the off switc
   assert.equal(await none({ ...azureLane, providerBaseUrl: undefined }), null)
   assert.equal(await none({ ...azureLane, credentialSource: 'codex-chatgpt' as CodexBridgeResolvedNativeConfig['credentialSource'] }), null)
   assert.equal(await none({ ...azureLane, env: { ...azureLane.env, RADIUS_CODEX_WEB_SEARCH: '0' } }), null)
+})
+
+test('the Responses URL keeps a base URL query string and rejects unusable base URLs', () => {
+  assert.equal(
+    codexResponsesUrl('https://tenant.openai.azure.com/openai/v1?api-version=2026-01-01'),
+    'https://tenant.openai.azure.com/openai/v1/responses?api-version=2026-01-01',
+  )
+  assert.equal(codexResponsesUrl('https://api.openai.com/v1/'), 'https://api.openai.com/v1/responses')
+  assert.equal(codexResponsesUrl('not a url'), null)
+  assert.equal(codexResponsesUrl('file:///etc/passwd'), null)
+})
+
+const emptySearchResponse = () => new Response('data: {"type":"response.completed","response":{"output":[]}}\n\n', { status: 200 })
+
+test('web_search stays callable in plan mode while browser tools do not', async (t) => {
+  const tool = await createCodexApiKeyWebSearchToolDefinition(azureLane, () => 'gpt-6.1-sol')
+  t.mock.method(globalThis, 'fetch', async () => emptySearchResponse())
+  const call = (allowed?: ReadonlySet<string>) => handleCodexDynamicToolCall({
+    params: { tool: 'web_search', callId: 'call-1', arguments: { query: 'radius browser' } },
+    definitions: [tool!],
+    planMode: true,
+    ...(allowed ? { planModeAllowedTools: allowed } : {}),
+  })
+  assert.equal((await call(CODEX_PLAN_MODE_DYNAMIC_TOOLS)).success, true)
+  const blocked = await call()
+  assert.equal(blocked.success, false)
+  assert.match(JSON.stringify(blocked.contentItems), /Plan mode/)
+})
+
+test('stopping the run aborts an in-flight search', async (t) => {
+  const tool = await createCodexApiKeyWebSearchToolDefinition(azureLane, () => 'gpt-6.1-sol')
+  let seenSignal: AbortSignal | undefined
+  t.mock.method(globalThis, 'fetch', (_url: string, init: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
+    seenSignal = init.signal
+    init.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+  }))
+  const run = new AbortController()
+  const pending = handleCodexDynamicToolCall({
+    params: { tool: 'web_search', callId: 'call-1', arguments: { query: 'radius browser' } },
+    definitions: [tool!],
+    planMode: false,
+    signal: run.signal,
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  run.abort()
+  const result = await pending
+  assert.equal(seenSignal?.aborted, true)
+  assert.equal(result.success, false)
 })
