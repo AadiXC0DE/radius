@@ -1666,6 +1666,83 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     const hitOwner = closestHitOwner(hit)
     return Boolean(targetOwner && hitOwner && targetOwner === hitOwner)
   }
+  // --- Occlusion ---
+  // `isVisible` and `isInViewport` answer from style and geometry alone, so a
+  // result list under a full-page app interstitial passed both, and the agent
+  // reported the list as displayed (Rotten Tomatoes, Nov 2026 fleet runs).
+  // A dialog-like surface that takes the page over: a native modal, an
+  // aria-modal dialog, or a dialog box spanning at least half the viewport.
+  const blocksPage = (node: Element, role: string): boolean => {
+    const dialogLike = role === 'dialog' || role === 'alertdialog' || node.getAttribute('aria-modal') === 'true'
+    if (!dialogLike) return false
+    if (node.getAttribute('aria-modal') === 'true') return true
+    try { if (node.matches(':modal')) return true } catch { /* Older DOM fixtures lack :modal. */ }
+    const viewport = viewportSizeOf(node.ownerDocument)
+    const rect = node.getBoundingClientRect()
+    return rect.width * rect.height >= Math.max(1, viewport.width * viewport.height) * 0.5
+  }
+  const REPLACED_TAGS = new Set(['IMG', 'VIDEO', 'CANVAS', 'IFRAME', 'SVG', 'PICTURE', 'OBJECT', 'EMBED'])
+  const paintsSomething = (node: Element): boolean => {
+    if (REPLACED_TAGS.has(tagNameOf(node))) return true
+    const role = (node.getAttribute('role') || roleFor(node) || '').toLowerCase()
+    if (blocksPage(node, role)) return true
+    const style = computedStyleOf(node)
+    if (style) {
+      const color = String(style.backgroundColor || '').replace(/\s+/g, '')
+      const transparent = !color || color === 'transparent' || /^rgba\(\d+,\d+,\d+,0(\.0+)?\)$/.test(color)
+      if (!transparent) return true
+      const image = String(style.backgroundImage || '')
+      if (image && image !== 'none') return true
+      const filter = String((style as CSSStyleDeclaration & { backdropFilter?: string }).backdropFilter || '')
+      if (filter && filter !== 'none') return true
+    }
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3 && (child.textContent || '').trim()) return true
+    }
+    return false
+  }
+  // The element painted over `target` at a point, or null when the hit belongs
+  // to the target or is an unpainted layer (a transparent click shield).
+  const coverAt = (target: Element, hit: Element): Element | null => {
+    if (hitAccepted(target, hit)) return null
+    let current: Element | null = hit
+    for (let depth = 0; current && depth < 64; depth += 1) {
+      if (composedContains(current, target)) return null
+      if (paintsSomething(current)) return current
+      current = composedParentOf(current)
+    }
+    return null
+  }
+  // Samples the centre and four inset points of the on-screen part. The element
+  // counts as covered only when every sampled point is taken by a painted
+  // element outside its own subtree, so a chat bubble or sticky header over a
+  // large container does not count, and a full-page interstitial does.
+  // Same-origin frames are tested in their own document; a cover in a parent
+  // document over the frame is not seen.
+  const occlusionFor = (node: Element): { onScreen: boolean; covered: boolean; by?: string } => {
+    const doc = node.ownerDocument
+    const viewport = viewportSizeOf(doc)
+    const rect = node.getBoundingClientRect()
+    const left = Math.max(rect.left, 0)
+    const top = Math.max(rect.top, 0)
+    const right = Math.min(rect.right, viewport.width)
+    const bottom = Math.min(rect.bottom, viewport.height)
+    if (right - left <= 0 || bottom - top <= 0) return { onScreen: false, covered: false }
+    const xs = [0.5, 0.25, 0.75, 0.25, 0.75]
+    const ys = [0.5, 0.25, 0.25, 0.75, 0.75]
+    let sampled = 0
+    let cover: Element | null = null
+    for (let index = 0; index < xs.length; index += 1) {
+      const hit = deepElementFromPoint(doc, left + (right - left) * xs[index], top + (bottom - top) * ys[index])
+      if (!hit) continue
+      sampled += 1
+      const over = coverAt(node, hit)
+      if (!over) return { onScreen: true, covered: false }
+      if (!cover) cover = over
+    }
+    if (!sampled || !cover) return { onScreen: true, covered: false }
+    return { onScreen: true, covered: true, by: elementStartTagFor(overlayContainerFor(cover)).slice(0, 160) }
+  }
   // Pointer surfaces to try for an action, in order: the element, then (for
   // native check controls, whose input is routinely visually hidden behind a
   // styled label) its labels.
@@ -2284,6 +2361,8 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
         while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement
         return active === first
       }
+      case 'occlusion':
+        return first ? occlusionFor(first) : { onScreen: false, covered: false }
       case 'isInViewport': {
         if (!first) return false
         const ratio = typeof payload.ratio === 'number' ? payload.ratio : 0
@@ -3193,6 +3272,10 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
         // unnamed and carry the best non-accessible hint so the ref gets used.
         else if (interactive && !clickableText && AX_UNNAMED_MARKER_ROLES.has(role)) parts.push(`[unnamed${unnamedHintFor(node)}]`)
         for (const attr of attrs) parts.push(`[${attr}]`)
+        // A dialog that takes the page over often has no readable content (an
+        // app promo drawn as one image). Say so on its line: the agent otherwise
+        // reads the tree beneath it as the visible page.
+        if (blocksPage(node, role)) parts.push('[blocks the page]')
         if (ref) parts.push(`[ref=${ref}]`)
         lineIndex = emitLine(depth, parts.join(' '))
         const childDepth = depth + 1
@@ -3834,6 +3917,7 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
       describeHiddenTarget,
       isHiddenForAria,
       composedContains,
+      occlusionFor,
     },
     // Exposed for the no-match candidate-suggestion test (see locator-actions.test.ts).
     _resolveInternals: { suggestCandidates, describeNoMatch, searchCandidates },

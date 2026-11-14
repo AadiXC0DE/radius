@@ -33,7 +33,7 @@ const MUTATING_VERBS = new Set([
 const READ_VERBS = new Set([
   'innerText', 'textContent', 'innerHTML', 'getAttribute', 'inputValue', 'textSnapshot', 'allInnerTexts', 'allTextContents',
   'count', 'all', 'boundingBox', 'isVisible', 'isHidden', 'isChecked', 'isEnabled', 'isDisabled', 'isEditable', 'isFocused',
-  'isInViewport', 'ariaSnapshot', 'ariaRole', 'computedStyle', 'selectedValues', 'evaluate', 'evaluateAll', 'scrollIntoViewIfNeeded',
+  'isInViewport', 'occlusion', 'ariaSnapshot', 'ariaRole', 'computedStyle', 'selectedValues', 'evaluate', 'evaluateAll', 'scrollIntoViewIfNeeded',
   'waitFor', 'first', 'last', 'nth',
 ])
 

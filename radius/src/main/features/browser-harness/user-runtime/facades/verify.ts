@@ -113,6 +113,7 @@ type LocatorLike = {
   isChecked?: () => Promise<unknown>
   isFocused?: () => Promise<unknown>
   isInViewport?: (options?: { ratio?: number }) => Promise<unknown>
+  occlusion?: () => Promise<unknown>
   inputValue?: () => Promise<unknown>
   selectedValues?: () => Promise<unknown>
   innerHTML?: () => Promise<unknown>
@@ -238,6 +239,21 @@ async function polled(
   }
 }
 
+// A visible, on-screen element can still sit under an interstitial or modal.
+// "Visible" and "in viewport" are claims about what a person sees, so both
+// fail while something is painted over the target. The probe is best-effort:
+// if it cannot run, the assertion keeps its style-and-geometry verdict.
+async function coverMessage(locator: LocatorLike): Promise<string | null> {
+  try {
+    const result = await locator.occlusion?.()
+    if (result && typeof result === 'object' && (result as { covered?: unknown }).covered === true) {
+      const by = String((result as { by?: unknown }).by || 'another element')
+      return `The element is on screen but covered by ${by}. Dismiss or close that overlay, then assert again.`
+    }
+  } catch { /* keep the uncovered verdict */ }
+  return null
+}
+
 function createLocatorMatchers(locator: LocatorLike, target: string, timeoutMs: number, signal?: AbortSignal, negate = false) {
   const textMatcher = (matcher: 'toHaveText' | 'toContainText', expected: unknown, options: TextAssertionOptions = {}) => {
     // Validate before polling: typos and unsupported options are programming
@@ -260,7 +276,9 @@ function createLocatorMatchers(locator: LocatorLike, target: string, timeoutMs: 
   return {
     toBeVisible: () => polled('toBeVisible', target, async () => {
       const visible = Boolean(await locator.isVisible?.())
-      return visible ? ok('toBeVisible', target, true) : fail('toBeVisible', target, false)
+      if (!visible) return fail('toBeVisible', target, false)
+      const covered = await coverMessage(locator)
+      return covered ? fail('toBeVisible', target, false, undefined, covered) : ok('toBeVisible', target, true)
     }, timeoutMs, signal, negate),
     toBeHidden: () => polled('toBeHidden', target, async () => {
       const visible = Boolean(await locator.isVisible?.())
@@ -299,7 +317,9 @@ function createLocatorMatchers(locator: LocatorLike, target: string, timeoutMs: 
     }, timeoutMs, signal, negate),
     toBeInViewport: (options: { ratio?: number } = {}) => polled('toBeInViewport', target, async () => {
       const inView = Boolean(await locator.isInViewport?.(options))
-      return inView ? ok('toBeInViewport', target, true) : fail('toBeInViewport', target, false)
+      if (!inView) return fail('toBeInViewport', target, false)
+      const covered = await coverMessage(locator)
+      return covered ? fail('toBeInViewport', target, false, undefined, covered) : ok('toBeInViewport', target, true)
     }, timeoutMs, signal, negate),
     toContainClass: (expected: unknown) => polled('toContainClass', target, async () => {
       const classes = String((await locator.getAttribute?.('class')) ?? '').split(/\s+/).filter(Boolean)

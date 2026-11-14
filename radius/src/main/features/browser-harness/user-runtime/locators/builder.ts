@@ -467,6 +467,8 @@ export function createBrowserRunLocator(
     dispatchEvent: (type: string, init: Record<string, unknown> = {}) => expectNode('dispatchEvent', { type, init }),
     isFocused: () => plain('isFocused'),
     isInViewport: (options: { ratio?: number } = {}) => plain('isInViewport', { ratio: options.ratio }),
+    // Used by tab.expect: whether something is painted over the on-screen part of the element.
+    occlusion: () => plain('occlusion'),
     computedStyle: (name: string) => expectNode('computedStyle', { name }),
     ariaRole: () => expectNode('ariaRole'),
     selectedValues: () => expectNode('selectedValues'),
