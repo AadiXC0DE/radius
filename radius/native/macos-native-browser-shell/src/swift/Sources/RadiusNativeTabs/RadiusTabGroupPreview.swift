@@ -125,6 +125,8 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
   private var sourceGroupId: String?
   private var sourceOrderIndex: Int?
   private var sourcePinned = false
+  private var beganWithEmptyPinnedSection = false
+  private var emptyPinnedActivationBoundary: CGFloat?
   private var previousPoint: CGPoint = .zero
   private var lastAcceptedPoint: CGPoint = .zero
   private var lastAcceptedDirection: RadiusTabDragDirection?
@@ -147,6 +149,8 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
     self.draggedTabIds = draggedTabIds
     sourceGroupId = source.groupId
     sourcePinned = source.pinned
+    beganWithEmptyPinnedSection = RadiusPinnedTabOrder.tiles(in: state).isEmpty
+    emptyPinnedActivationBoundary = nil
     previousPoint = point
     lastAcceptedPoint = point
     lastAcceptedDirection = nil
@@ -214,6 +218,12 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
     allowedCollapsedGroupIds: Set<String> = []
   ) -> RadiusTabDragPlacementDecision? {
     guard !draggedTabIds.isEmpty else { return nil }
+    // Open the first tile's space before the pointer reaches the collapsed
+    // section. Keep this boundary fixed when preview layout moves the header.
+    if beganWithEmptyPinnedSection && emptyPinnedActivationBoundary == nil {
+      emptyPinnedActivationBoundary = projectsHeaderTop + policy.emptyPinnedActivationInset
+    }
+    let pinnedSectionBoundary = emptyPinnedActivationBoundary ?? projectsHeaderTop
     let direction: RadiusTabDragDirection
     if point.y < previousPoint.y {
       direction = .up
@@ -244,7 +254,7 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
     let candidateGroup = Self.candidateGroup(
       center: center,
       pointY: point.y,
-      projectsHeaderTop: projectsHeaderTop,
+      projectsHeaderTop: pinnedSectionBoundary,
       projectsBoundaryMaxY: projectsBoundaryMaxY,
       geometries: geometries,
       allowedCollapsedGroupIds: allowedCollapsedGroupIds,
@@ -272,7 +282,7 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
         Self.candidateGroup(
           center: center,
           pointY: point.y,
-          projectsHeaderTop: projectsHeaderTop,
+          projectsHeaderTop: pinnedSectionBoundary,
           projectsBoundaryMaxY: projectsBoundaryMaxY,
           geometries: geometries.filter { $0.group.id != currentGroupId },
           allowedCollapsedGroupIds: allowedCollapsedGroupIds,
@@ -291,7 +301,7 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
         direction: direction,
         state: state,
         items: items,
-        projectsHeaderTop: projectsHeaderTop,
+        projectsHeaderTop: pinnedSectionBoundary,
         exitingGroupId: nextGroup == nil ? currentGroupId : nil
       )
     }
@@ -320,7 +330,7 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
           direction: direction,
           state: state,
           items: items,
-          projectsHeaderTop: projectsHeaderTop
+          projectsHeaderTop: pinnedSectionBoundary
         )
       }
       memory = RadiusTabDragMemory()
@@ -341,7 +351,7 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
       direction: direction,
       state: state,
       items: items,
-      projectsHeaderTop: projectsHeaderTop
+      projectsHeaderTop: pinnedSectionBoundary
     )
   }
 
@@ -366,6 +376,8 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
     sourceGroupId = nil
     sourceOrderIndex = nil
     sourcePinned = false
+    beganWithEmptyPinnedSection = false
+    emptyPinnedActivationBoundary = nil
     previousPoint = .zero
     lastAcceptedPoint = .zero
     lastAcceptedDirection = nil

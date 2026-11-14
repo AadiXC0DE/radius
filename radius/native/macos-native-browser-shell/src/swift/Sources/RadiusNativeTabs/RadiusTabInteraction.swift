@@ -268,6 +268,7 @@ public enum RadiusTabDropResolver {
 public struct RadiusTabInteractionPolicy: Equatable, Sendable {
   public let normalActivationDistance: CGFloat
   public let pinnedActivationDistance: CGFloat
+  public let emptyPinnedActivationInset: CGFloat
   public let reorderAdvanceDistance: CGFloat
   public let reverseHysteresisDistance: CGFloat
   public let collapsedGroupOpenDelayMilliseconds: Double
@@ -293,10 +294,12 @@ public struct RadiusTabInteractionPolicy: Equatable, Sendable {
     groupTopEntryCenterInset: CGFloat = -18,
     groupTopExitCenterInset: CGFloat = 17,
     groupTopReentryCenterInset: CGFloat = 29,
-    groupBottomEntryCenterInset: CGFloat = -14
+    groupBottomEntryCenterInset: CGFloat = -14,
+    emptyPinnedActivationInset: CGFloat = 24
   ) {
     self.normalActivationDistance = normalActivationDistance
     self.pinnedActivationDistance = pinnedActivationDistance
+    self.emptyPinnedActivationInset = emptyPinnedActivationInset
     self.reorderAdvanceDistance = reorderAdvanceDistance
     self.reverseHysteresisDistance = reverseHysteresisDistance
     self.collapsedGroupOpenDelayMilliseconds = collapsedGroupOpenDelayMilliseconds

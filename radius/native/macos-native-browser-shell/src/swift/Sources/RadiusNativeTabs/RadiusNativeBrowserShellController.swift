@@ -5272,44 +5272,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     // Equal utility lanes keep the dot cluster centered on the entire sidebar,
     // even when Downloads has nothing to show. All controls share one baseline.
     layoutSidebarFooter()
-    let projectsHeaderFrame = CGRect(
-      x: 0,
-      y: scene.projectsHeaderTop,
-      width: sidebarWidth,
-      height: CGFloat(metrics.projectsHeaderHeight)
-    )
-    let scrollTop = scene.projectsHeaderTop + CGFloat(metrics.projectsHeaderHeight)
-    let scrollFrame = CGRect(
-      x: 0,
-      y: scrollTop,
-      // The floating glass gutter belongs to the page's moving clip. Include
-      // it in transparent ancestors so stationary copies meet at that seam.
-      // Scene geometry still uses sidebarWidth for every visible row.
-      width: sidebarView.bounds.width,
-      height: max(0, sidebarView.bounds.height - scrollTop - RadiusNativeSidebarBrowserGeometry.footerHeight)
-    )
-    // Drawer presentation can relayout without reconciling the tab scene.
-    // Keep the document clip in sync even when the retained rows are reused.
-    if tabDocumentView.frame.width != scrollFrame.width {
-      tabDocumentView.setFrameSize(.init(width: scrollFrame.width, height: tabDocumentView.frame.height))
-    }
-    tabScrollView.contentHitWidth = sidebarWidth
-    tabScrollView.scrollerInsets.right = max(0, scrollFrame.width - sidebarWidth)
-    // Pinned rows change the origin of the whole scrolling section. Its parent
-    // geometry must use the same clock as the tiles, not jump ahead of them.
-    let animateSidebarContainers = animated && sidebarReconciliationKey != nil
-      && activeProjectedScene == nil && draggedItemID == nil
-      && sidebarReconciliationKey?.scene.projectsHeaderTop != scene.projectsHeaderTop
-      && tabScrollView.frame.width == scrollFrame.width
-    for (view, frame, key) in [
-      (projectsHeaderView as NSView, projectsHeaderFrame, "sidebar:projects-header"),
-      (tabScrollView as NSView, scrollFrame, "sidebar:scroll-viewport")
-    ] {
-      motionCoordinator.setFrameEased(frame, for: view, key: key,
-        animated: animateSidebarContainers,
-        durationMilliseconds: motion.forTabRowTransitions.rowDurationMilliseconds,
-        configuration: motion, preserveActiveAnimation: activeProjectedScene == nil && draggedItemID == nil)
-    }
     let sidebarAddress = RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: sidebarWidth)
     sidebarSearchView.frame = sidebarAddress
     sidebarSearchView.isHidden = creatingSpace || activePaneToolbarPresentation != nil || !sidebarVisuallyPresented || browserChromeHidden
@@ -7720,6 +7682,52 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
   }
 
+  /// Pinned previews change the fixed section height as well as the tile rows.
+  /// Share this layout with normal chrome updates so the first tile opens space
+  /// immediately, and repeated pointer/snapshot updates preserve its animation.
+  private func layoutSidebarSections(scene: RadiusSidebarScene, animated: Bool) {
+    let sidebarWidth = CGFloat(metrics.sidebarWidth)
+    let projectsHeaderFrame = CGRect(
+      x: 0,
+      y: scene.projectsHeaderTop,
+      width: sidebarWidth,
+      height: CGFloat(metrics.projectsHeaderHeight)
+    )
+    let scrollTop = scene.projectsHeaderTop + CGFloat(metrics.projectsHeaderHeight)
+    let scrollFrame = CGRect(
+      x: 0,
+      y: scrollTop,
+      // The floating glass gutter belongs to the page's moving clip. Include
+      // it in transparent ancestors so stationary copies meet at that seam.
+      // Scene geometry still uses sidebarWidth for every visible row.
+      width: sidebarView.bounds.width,
+      height: max(0, sidebarView.bounds.height - scrollTop - RadiusNativeSidebarBrowserGeometry.footerHeight)
+    )
+    // Drawer presentation can relayout without reconciling the tab scene.
+    // Keep the document clip in sync even when the retained rows are reused.
+    if tabDocumentView.frame.width != scrollFrame.width {
+      tabDocumentView.setFrameSize(.init(width: scrollFrame.width, height: tabDocumentView.frame.height))
+    }
+    tabScrollView.contentHitWidth = sidebarWidth
+    tabScrollView.scrollerInsets.right = max(0, scrollFrame.width - sidebarWidth)
+    // Pinned rows change the origin of the whole scrolling section. Its parent
+    // geometry must use the same clock as the tiles, not jump ahead of them.
+    let animateSidebarContainers = animated && sidebarReconciliationKey != nil
+      && sidebarReconciliationKey?.scene.projectsHeaderTop != scene.projectsHeaderTop
+      && tabScrollView.frame.width == scrollFrame.width
+    for (view, frame, key) in [
+      (projectsHeaderView as NSView, projectsHeaderFrame, "sidebar:projects-header"),
+      (tabScrollView as NSView, scrollFrame, "sidebar:scroll-viewport")
+    ] {
+      motionCoordinator.setFrameEased(frame, for: view, key: key,
+        animated: animateSidebarContainers,
+        durationMilliseconds: draggedItemID == nil
+          ? motion.forTabRowTransitions.rowDurationMilliseconds
+          : RadiusNativeMotionConfiguration.interactionDurationMilliseconds,
+        configuration: motion, preserveActiveAnimation: true)
+    }
+  }
+
   private func reconcileRows(
     scene: RadiusSidebarScene,
     renderState: RadiusNativeBrowserShellState? = nil,
@@ -7729,6 +7737,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     animated: Bool
   ) {
     defer { refreshPendingRenameTitles() }
+    layoutSidebarSections(scene: scene, animated: animated)
     defer { refreshTabShortcutHints() }
     let traceStart = performanceTrace.beginSpan()
     defer { performanceTrace.finishSpan(.rowReconciliation, startedAt: traceStart, nativeRevision: state.nativeRevision) }
@@ -8861,6 +8870,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       projectsHeaderTop: projection.scene.projectsHeaderTop,
       scrollContentHeight: projection.scene.scrollContentHeight
     )
+    layoutSidebarSections(scene: renderScene, animated: true)
     let projectedItems = projectedSceneItemsInRootCoordinates(renderScene)
     dragProjectedScene = renderScene
     dragProjectedState = projection.state
