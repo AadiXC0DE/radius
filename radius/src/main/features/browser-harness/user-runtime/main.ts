@@ -208,6 +208,7 @@ function createBrowserRuntimeApi(
     getObservation: options.getObservation,
     captureScreenshot: options.captureScreenshot,
     recordAction: options.recordAction,
+    signal: options.cellGuard?.signal,
   })
   const verify = options.recordCheckpoint
     ? createVerifyFacade({

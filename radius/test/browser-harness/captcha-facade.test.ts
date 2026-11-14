@@ -104,24 +104,35 @@ test('CAPTCHA_OCR_PROMPT matches the Aside prompt verbatim', () => {
 })
 
 // captcha.hold, driven with a fake pointer and clock.
-function holdHarness(challengeClearsAfterMs: number | null) {
+function holdHarness(input: { clearsAfterMs?: number; probeMs?: number; signal?: AbortSignal; refuseHeldMovesAfterMs?: number } = {}) {
   const events: string[] = []
   let clock = 0
   let pressedAt: number | null = null
   let releasedAt: number | null = null
+  let observed = 0
   const facade = createCaptchaFacade({
     wc: {} as never,
-    getObservation: async () => ({ observed: true }),
+    getObservation: async () => { observed += 1; return {} },
     captureScreenshot: async () => ({}),
     sleep: async (ms) => { clock += ms },
+    now: () => clock,
+    signal: input.signal,
     pointer: {
-      move: async (point, pressed) => { events.push(`move ${pressed ? 'held' : 'free'} ${Math.round(point.x)},${Math.round(point.y)}`) },
+      move: async (point, pressed) => {
+        if (pressed && input.refuseHeldMovesAfterMs !== undefined && pressedAt !== null && clock - pressedAt >= input.refuseHeldMovesAfterMs) {
+          throw new Error('browser_run cell ended; pending input was canceled.')
+        }
+        events.push(`move ${pressed ? 'held' : 'free'} ${Math.round(point.x)},${Math.round(point.y)}`)
+      },
       press: async (point) => { pressedAt = clock; events.push(`press ${point.x},${point.y}`) },
       release: async (point) => { releasedAt = clock; events.push(`release ${point.x},${point.y}`) },
     },
-    challengePresent: async () => challengeClearsAfterMs === null || pressedAt === null || clock - pressedAt < challengeClearsAfterMs,
-  }) as { hold: (...args: unknown[]) => Promise<{ heldMs: number; cleared: boolean; observation: unknown }> }
-  return { facade, events, held: () => (releasedAt ?? 0) - (pressedAt ?? 0) }
+    challengePresent: async () => {
+      clock += input.probeMs ?? 0
+      return input.clearsAfterMs === undefined || pressedAt === null || clock - pressedAt < input.clearsAfterMs
+    },
+  }) as { hold: (...args: unknown[]) => Promise<{ heldMs: number; cleared: boolean }> }
+  return { facade, events, held: () => (releasedAt ?? 0) - (pressedAt ?? 0), observed: () => observed, advance: (ms: number) => { clock += ms } }
 }
 
 test('captcha.hold targets the centre of bounds and clamps the duration', () => {
@@ -134,42 +145,51 @@ test('captcha.hold targets the centre of bounds and clamps the duration', () => 
 })
 
 test('captcha.hold approaches, presses, holds the full time and releases when the challenge stays', async () => {
-  const { facade, events, held } = holdHarness(null)
+  const { facade, events, held, observed } = holdHarness()
   const result = await facade.hold({ x: 200, y: 400, width: 200, height: 60 })
-  assert.equal(result.heldMs, 10_000)
-  assert.equal(result.cleared, false)
-  assert.deepEqual(result.observation, { observed: true })
+  assert.deepEqual(result, { heldMs: 10_000, cleared: false })
   assert.equal(held(), 10_000)
   const press = events.indexOf('press 300,430')
   assert.ok(press >= 3, 'the pointer moves onto the button before pressing')
   assert.ok(events.slice(0, press).every((event) => event.startsWith('move free')))
   assert.equal(events.at(-1), 'release 300,430')
   assert.ok(events.slice(press + 1, -1).every((event) => event.startsWith('move held')), 'moves during the hold keep the button down')
+  // The helper must not read the tree: that would move the diff baseline past
+  // a page the model has not seen.
+  assert.equal(observed(), 0)
 })
 
 test('captcha.hold releases early once the challenge leaves the page', async () => {
-  const { facade, held } = holdHarness(4_000)
+  const { facade, held } = holdHarness({ clearsAfterMs: 4_000 })
   const result = await facade.hold({}, { x: 280, y: 448 }, { ms: 15_000 })
-  assert.equal(result.cleared, true)
-  assert.equal(result.heldMs, 4_000)
+  assert.deepEqual(result, { heldMs: 4_000, cleared: true })
   assert.equal(held(), 4_000)
 })
 
-test('captcha.hold releases the button when the hold is interrupted, and rejects a bad target', async () => {
-  const events: string[] = []
-  const facade = createCaptchaFacade({
-    wc: {} as never,
-    getObservation: async () => ({}),
-    captureScreenshot: async () => ({}),
-    sleep: async (ms) => { if (ms === 500) throw new Error('cell ended') },
-    pointer: {
-      move: async () => {},
-      press: async () => { events.push('press') },
-      release: async () => { events.push('release') },
-    },
-    challengePresent: async () => true,
-  }) as { hold: (...args: unknown[]) => Promise<unknown> }
-  await assert.rejects(facade.hold({ x: 10, y: 10 }), /cell ended/)
-  assert.deepEqual(events, ['press', 'release'])
-  await assert.rejects(facade.hold('the button'), /captcha\.hold expects/)
+test('captcha.hold counts probe time toward the hold, so slow probes cannot stretch it', async () => {
+  const { facade, held } = holdHarness({ probeMs: 1_500 })
+  const result = await facade.hold({ x: 280, y: 448 }, { ms: 6_000 })
+  assert.equal(result.cleared, false)
+  assert.ok(held() >= 6_000 && held() < 6_000 + 1_500 + 500, `held ${held()} ms`)
+})
+
+test('captcha.hold stops and releases when its cell ends', async () => {
+  const aborted = new AbortController()
+  const first = holdHarness({ signal: aborted.signal })
+  // The cell ends 3 s into the hold.
+  const originalHold = first.facade.hold({ x: 280, y: 448 })
+  aborted.abort(new Error('browser_run timed out after 8000ms.'))
+  await assert.rejects(originalHold, /timed out after 8000ms/)
+  assert.equal(first.events.at(-1), 'release 280,448')
+  assert.ok(first.held() < 1_000, 'the hold ends at once, not after the full 10 s')
+
+  // Without a signal, the first refused input ends the hold.
+  const refused = holdHarness({ refuseHeldMovesAfterMs: 3_000 })
+  await assert.rejects(refused.facade.hold({ x: 280, y: 448 }), /cell ended/)
+  assert.equal(refused.events.at(-1), 'release 280,448')
+  assert.equal(refused.held(), 3_000)
+})
+
+test('captcha.hold rejects a target that is neither bounds nor a point', async () => {
+  await assert.rejects(holdHarness().facade.hold('the button'), /captcha\.hold expects/)
 })

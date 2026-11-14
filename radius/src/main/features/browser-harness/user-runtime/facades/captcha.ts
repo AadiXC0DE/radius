@@ -5,7 +5,7 @@
  *
  *   captcha.click(page?, bounds)            -> Promise<observation>
  *   captcha.drag(page?, from, to, opts?)    -> Promise<observation>
- *   captcha.hold(page?, target, opts?)      -> Promise<{ heldMs, cleared, observation }>
+ *   captcha.hold(page?, target, opts?)      -> Promise<{ heldMs, cleared }>
  *   captcha.readText(page?, bounds?)        -> Promise<string | null>
  *
  * The leading `page?` argument is optional: Aside passes a Playwright Page,
@@ -33,10 +33,13 @@ export type CaptchaFacadeOptions = {
   getObservation: () => Promise<Record<string, unknown>>
   captureScreenshot: (input: unknown, label: string) => Promise<Record<string, unknown>>
   recordAction?: BrowserRunActionTraceRecorder
+  /** The cell's cancellation signal: a hold stops as soon as its cell ends. */
+  signal?: AbortSignal
   /** Test seams for `hold`; production uses the tab's page session and real timers. */
   pointer?: CaptchaHoldPointer
   challengePresent?: () => Promise<boolean>
   sleep?: (ms: number) => Promise<void>
+  now?: () => number
 }
 
 export type CaptchaHoldPointer = {
@@ -180,37 +183,64 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
     }
     const opts = args[1] && typeof args[1] === 'object' ? args[1] as Record<string, unknown> : {}
     const holdMs = captchaHoldDuration(opts.ms)
+    const signal = options.signal
+    const now = options.now ?? Date.now
+    // A wait that ends early when the cell does, so the hold never outlives it.
+    const wait = (ms: number) => signal
+      ? Promise.race([pause(ms), new Promise<void>((resolve) => {
+          if (signal.aborted) resolve()
+          else signal.addEventListener('abort', () => resolve(), { once: true })
+        })])
+      : pause(ms)
     // Arrive at the button the way a pointer does: these widgets ignore a
     // press that was not preceded by movement over them.
     await options.cursor?.move({ action: 'click', x: target.x, y: target.y })
     await pointer.move({ x: target.x - 24, y: target.y - 9 }, false)
-    await pause(80)
+    await wait(80)
     await pointer.move({ x: target.x - 6, y: target.y - 2 }, false)
-    await pause(80)
+    await wait(80)
     await pointer.move(target, false)
-    await pause(120)
-    let heldMs = 0
+    await wait(120)
     let cleared = false
+    let interrupted: unknown
     await withTimeout(pointer.press(target), BROWSER_RUN_INPUT_TIMEOUT_MS, 'captcha.hold')
+    // Wall-clock time: probes and slow dispatches count toward the hold.
+    const pressedAt = now()
     try {
-      // Keep the button down until the challenge leaves the page or the time
-      // is up. The pointer drifts by a pixel while held, as a hand does.
+      // Keep the button down until the challenge leaves the page, the time is
+      // up, or the cell ends. The pointer drifts by a pixel while held, as a
+      // hand does.
       let tick = 0
-      while (heldMs < holdMs) {
-        const step = Math.min(HOLD_POLL_MS, holdMs - heldMs)
-        await pause(step)
-        heldMs += step
+      while (now() - pressedAt < holdMs && !signal?.aborted) {
+        await wait(Math.min(HOLD_POLL_MS, Math.max(1, holdMs - (now() - pressedAt))))
+        if (signal?.aborted) break
         tick += 1
-        await pointer.move({ x: target.x + (tick % 2 === 0 ? 0 : 1), y: target.y + (tick % 3 === 0 ? 1 : 0) }, true).catch(() => {})
-        if (heldMs >= MIN_HOLD_MS && tick % 2 === 0 && !(await challengePresent())) {
+        try {
+          await pointer.move({ x: target.x + (tick % 2 === 0 ? 0 : 1), y: target.y + (tick % 3 === 0 ? 1 : 0) }, true)
+        } catch (error) {
+          // Input was refused: the cell lost control of the page. The
+          // transport has already released the button (see below); stop.
+          interrupted = error
+          break
+        }
+        if (now() - pressedAt >= MIN_HOLD_MS && tick % 2 === 0 && !(await challengePresent())) {
           cleared = true
           break
         }
       }
+    } catch (error) {
+      interrupted = error
     } finally {
-      // Never leave the button down, whatever ended the hold.
+      // Never leave the button down. After the cell has ended this release is
+      // refused like any other input, and that refusal is what frees the
+      // button: the transport tracks buttons it pressed and, when an input it
+      // is asked to send fails, releases them through a path the fence does
+      // not cover (DragInput in cursor/drag-input.ts).
       await withTimeout(pointer.release(target), BROWSER_RUN_INPUT_TIMEOUT_MS, 'captcha.hold release').catch(() => {})
     }
+    const heldMs = Math.max(0, Math.round(now() - pressedAt))
+    if (interrupted) throw interrupted
+    if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('captcha.hold stopped: the browser_run cell ended.')
     await options.recordAction?.({
       action: 'HOLD',
       source: 'captcha.hold',
@@ -222,9 +252,12 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
       durationMs: heldMs,
     })
     console.log(`Held CAPTCHA button for ${heldMs} ms.`)
-    await pause(HOLD_SETTLE_MS)
+    await wait(HOLD_SETTLE_MS)
     if (!cleared) cleared = !(await challengePresent())
-    return { heldMs, cleared, observation: await options.getObservation() }
+    // No observation here: reading the tree would move the diff baseline past
+    // a page the model has not seen. The cell's own "Page after this cell"
+    // view shows what the hold left behind.
+    return { heldMs, cleared }
   }
 
   const click = async (...rawArgs: unknown[]) => {
