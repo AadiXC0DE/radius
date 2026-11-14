@@ -3,7 +3,8 @@
  * shipped `captcha-solver` skill depends on. The pointer methods return a
  * post-action observation so the model can verify the page state.
  *
- *   captcha.click(page?, bounds)            -> Promise<observation>
+ *   captcha.click(page?, bounds?)           -> Promise<observation>
+ *   captcha.locate(page?)                   -> Promise<{ kind, bounds } | null>
  *   captcha.drag(page?, from, to, opts?)    -> Promise<observation>
  *   captcha.hold(page?, target, opts?)      -> Promise<{ heldMs, cleared }>
  *   captcha.readText(page?, bounds?)        -> Promise<string | null>
@@ -26,6 +27,7 @@ import {
 import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
 
 import { runVisualOcr } from '../captcha-ocr.ts'
+import { locateCaptchaWidget, type CaptchaWidget } from '../captcha-locate.ts'
 
 export type CaptchaFacadeOptions = {
   wc: WebContents
@@ -38,6 +40,8 @@ export type CaptchaFacadeOptions = {
   /** Test seams for `hold`; production uses the tab's page session and real timers. */
   pointer?: CaptchaHoldPointer
   challengePresent?: () => Promise<boolean>
+  /** Test seam for `locate`; production reads the widget frame over the debugger protocol. */
+  locateWidget?: () => Promise<CaptchaWidget | null>
   sleep?: (ms: number) => Promise<void>
   now?: () => number
 }
@@ -51,6 +55,7 @@ export type CaptchaHoldPointer = {
 }
 
 const CLICK_SETTLE_MS = 3_000
+const LOCATE_TIMEOUT_MS = 4_000
 const DRAG_SETTLE_MS = 2_000
 const DEFAULT_DRAG_STEPS = 20
 // Press-and-hold challenges (PerimeterX / HUMAN "Press & Hold") fill a bar
@@ -278,11 +283,31 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
     return { heldMs, cleared }
   }
 
+  const locateWidget = options.locateWidget ?? (() => withTimeout(
+    locateCaptchaWidget((method, params) => getBrowserPageSession(wc).sendJson(method, params)),
+    LOCATE_TIMEOUT_MS,
+    'captcha.locate',
+  ))
+  // Finds the checkbox widget frame (Turnstile, reCAPTCHA, hCaptcha), also when
+  // it sits in a closed shadow root that page script cannot see.
+  const locate = async () => {
+    const widget = await locateWidget().catch(() => null)
+    return widget ? { kind: widget.kind, bounds: widget.bounds } : null
+  }
+
   const click = async (...rawArgs: unknown[]) => {
     const args = stripLeadingPage(rawArgs)
-    const bounds = args[0]
+    let bounds = args[0]
+    let located: CaptchaWidget | null = null
+    if (bounds === undefined || bounds === null) {
+      located = await locate()
+      if (!located) {
+        throw new Error('captcha.click found no Turnstile, reCAPTCHA or hCaptcha checkbox frame on this page. If a challenge is visible, take a screenshot (return await tab.screenshot()) and pass its bounds = { x, y, width, height } in viewport CSS pixels.')
+      }
+      bounds = located.bounds
+    }
     if (!isRectLike(bounds)) {
-      throw new Error('captcha.click expects bounds = { x, y, width, height } in viewport CSS pixels.')
+      throw new Error('captcha.click expects bounds = { x, y, width, height } in viewport CSS pixels, or no bounds to locate the checkbox widget itself.')
     }
     const target = captchaClickTarget(bounds)
     await withTimeout(
@@ -298,7 +323,7 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
       action: 'CLICK',
       source: 'captcha.click',
       ok: true,
-      target: `captcha widget (${Math.round(target.x)}, ${Math.round(target.y)})`,
+      target: `captcha ${located ? `${located.kind} ` : ''}widget (${Math.round(target.x)}, ${Math.round(target.y)})`,
       x: target.x,
       y: target.y,
       button: 'left',
@@ -364,5 +389,5 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
     return text
   }
 
-  return { click, drag, hold, readText }
+  return { click, drag, hold, locate: async (..._rawArgs: unknown[]) => locate(), readText }
 }
