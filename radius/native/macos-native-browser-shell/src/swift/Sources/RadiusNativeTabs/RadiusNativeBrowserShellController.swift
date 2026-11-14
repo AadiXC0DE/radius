@@ -2570,32 +2570,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
       elements.append(.init(content: content, frame: frame, views: views))
     }
-    for item in scene.pinnedRows {
-      guard let row = rowViews[item.id], !item.active || !selectionGlide.isAnimating else { continue }
-      let tabs = item.tabIds.compactMap { id in state.tabs.first { $0.tabId == id } }
-      guard tabs.count == item.tabIds.count, !tabs.isEmpty,
-        tabs.allSatisfy({ !$0.loading && $0.faviconStatus != .streaming }) else { continue }
-      let content = [["pinned", item.title, String(item.active), String(state.dark)]] + tabs.map {
-        [$0.url, $0.title, String($0.active), String($0.audible), String($0.muted),
-          $0.faviconStatus?.rawValue ?? "", $0.agentControlId ?? ""] + $0.favicons
-      }
-      var views: [NSView] = [row]
-      if item.active, selectionGlide.selectedID == item.id {
-        views.append(selectionGlide.pinnedSurface)
-      }
-      append(content, views: views)
-    }
-    // A pinned grid travels as one band unless the whole visible layout agrees.
-    // Freezing one tile while a different neighbour slides through its position
-    // would overlap their paint, even though that tile itself matched.
-    let pins = elements
-    elements.removeAll(keepingCapacity: true)
-    if !pins.isEmpty, pins.count == scene.pinnedRows.count {
-      elements.append(.init(content: [["pinned-layout"]] + pins.flatMap {
-        [[String(describing: $0.frame)]] + $0.content
-      }, frame: pins.dropFirst().reduce(pins[0].frame) { $0.union($1.frame) },
-        views: pins.flatMap(\.views)))
-    }
+    // Pinned rows travel with their Space, including identical destinations.
+    // Counter-translating the row leaves its favicon fixed while the separately
+    // composited tile background moves. Keep stationary matching to list chrome.
     if let item = scene.chromeItems.first(where: { $0.kind == .projectsEmpty }),
       let view = chromeViews[item.id], !isCommandPending(.addProject) {
       append([["projects-empty", item.title, String(item.enabled), String(state.dark)]], views: [view])
@@ -3178,9 +3155,12 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   private var revealedSidebarFrame: CGRect {
     let inset = floatingSidebarInset
+    // Moving pages paint through the transparent gutter up to the browser
+    // card. Rows and fixed controls still use metrics.sidebarWidth; clipping
+    // at that logical width would cut a rightward swipe off six points early.
     return CGRect(x: inset, y: inset,
       width: CGFloat(metrics.sidebarWidth) + (inset > 0
-        ? RadiusNativeFloatingSidebarBackdrop.trailingSpace : 0),
+        ? RadiusNativeFloatingSidebarBackdrop.trailingSpace : RadiusNativeBrowserGeometryEngine.outerInset),
       height: max(0, rootView.bounds.height - inset * 2))
   }
 
@@ -4350,8 +4330,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       prepareSpacePageHost()
       spacePageHost?.configureCreationEdge(dark: state.dark,
         accent: RadiusNativeSpaceCreationEdgeView.themeAccent(look: state.spaceLook,
-          fallback: NSColor.radiusHex(state.accentColor, fallback: .controlAccentColor)),
-        trailingGutter: sidebarCollapsed ? 0 : RadiusNativeBrowserGeometryEngine.outerInset)
+          fallback: NSColor.radiusHex(state.accentColor, fallback: .controlAccentColor)))
       let excess = spacePageHost?.trackSwipe(from: sidebarPageView, spaces: state.spaces,
         translation: translation, allowsSpaceCreation: canCreate, reducedMotion: reducedMotion) ?? 0
       let cue = spaceCreationOverdrag.update(excess: excess, timestamp: event.timestamp)

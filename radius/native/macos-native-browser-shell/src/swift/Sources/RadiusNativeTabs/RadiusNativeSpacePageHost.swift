@@ -1,8 +1,8 @@
 import AppKit
 import QuartzCore
 
-/// Matching is based on visible content and page-local geometry, never native
-/// tab IDs: the same pinned destination has a different owner in each Space.
+/// Shared list chrome matches by visible content and page-local geometry.
+/// Tab rows, including pinned destinations, travel with their owning Space.
 @MainActor
 struct RadiusNativeSpaceStationaryElement {
   let content: [[String]]

@@ -535,7 +535,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
                 XCTAssertEqual(addressFrame.maxX, normal.maxX, accuracy: 0.001)
                 XCTAssertEqual(addressFrame.minX, pinned.minX, accuracy: 0.001)
                 XCTAssertEqual(addressFrame.maxX, pinned.maxX, accuracy: 0.001)
-                XCTAssertEqual(sidebar.frame.maxX - addressFrame.maxX, collapsed ? 8 : 2, accuracy: 0.001)
+                XCTAssertEqual(sidebar.frame.maxX - addressFrame.maxX, 8, accuracy: 0.001)
                 XCTAssertEqual(addressFrame.width, width - 10, accuracy: 0.001,
                   "Only the floating card grows; content keeps its docked width")
                 let visualRightEdge = collapsed ? sidebar.frame.maxX
@@ -573,7 +573,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
               })
               let frame = fallback.convert(fallback.bounds, to: sidebar)
               XCTAssertEqual(frame.minX, 8)
-              XCTAssertEqual(sidebar.bounds.maxX - frame.maxX, collapsed ? 8 : 2)
+              XCTAssertEqual(sidebar.bounds.maxX - frame.maxX, 8)
             }
           }
         }
@@ -643,7 +643,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         let spaces = footer[0]
         let plus = footer[1]
         // The native width limits may clamp a requested resize (e.g. 600pt).
-        let contentWidth = sidebar.bounds.width
+        let contentWidth = sidebar.bounds.width - RadiusNativeBrowserGeometryEngine.outerInset
         for floating in [false, true, false] {
           if controller.debugSidebarCollapsed != floating {
             XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
@@ -655,7 +655,8 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
             XCTAssertEqual(spaces.frame.midX, contentWidth / 2)
             XCTAssertEqual(plus.frame.midY, spaces.frame.midY)
             XCTAssertEqual(sidebar.bounds.maxY - plus.frame.midY, 24)
-            let presentationGutter = floating ? RadiusNativeFloatingSidebarBackdrop.trailingSpace : 0
+            let presentationGutter = floating ? RadiusNativeFloatingSidebarBackdrop.trailingSpace
+              : RadiusNativeBrowserGeometryEngine.outerInset
             XCTAssertEqual(sidebar.bounds.maxX - plus.frame.maxX, 2 + presentationGutter)
           }
         }
@@ -752,7 +753,8 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       let sidebar = try XCTUnwrap(descendants(canvas).first {
         $0.accessibilityIdentifier() == "radius.native-shell.sidebar"
       })
-      let contentWidth = sidebar.bounds.width
+      let contentWidth = CGFloat(controller.state.sidebarWidth)
+      XCTAssertEqual(sidebar.bounds.width, contentWidth + RadiusNativeBrowserGeometryEngine.outerInset)
       let dockedRow = try XCTUnwrap(controller.debugRowFrameInRoot(for: "slot:tab:2"))
       let toggle = try XCTUnwrap(descendants(canvas).first {
         $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar"
@@ -760,7 +762,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       toggle.performClick(nil)
       XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
       let collapsed = readGeometry()
-      XCTAssertEqual(sidebar.bounds.width, contentWidth + 6)
+      XCTAssertEqual(sidebar.bounds.width, contentWidth + RadiusNativeFloatingSidebarBackdrop.trailingSpace)
       XCTAssertEqual(controller.debugRowFrameInRoot(for: "slot:tab:2")?.width, dockedRow.width)
       let gutter = CGPoint(x: sidebar.frame.maxX - 3, y: 200)
       XCTAssertGreaterThan(gutter.x, sidebar.frame.minX + contentWidth)
