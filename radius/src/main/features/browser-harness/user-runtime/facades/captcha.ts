@@ -27,7 +27,7 @@ import {
 import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
 
 import { runVisualOcr } from '../captcha-ocr.ts'
-import { locateCaptchaWidget, type CaptchaWidget } from '../captcha-locate.ts'
+import { captchaClickPoint, locateCaptchaWidget, type CaptchaWidget } from '../captcha-locate.ts'
 
 export type CaptchaFacadeOptions = {
   wc: WebContents
@@ -142,10 +142,7 @@ export function buildDragPath(from: Point, to: Point, steps: number): Point[] {
  * `x = bounds.x + bounds.width * 0.15; y = bounds.y + bounds.height / 2`.
  */
 export function captchaClickTarget(bounds: Rectangle): Point {
-  return {
-    x: bounds.x + bounds.width * 0.15,
-    y: bounds.y + bounds.height / 2,
-  }
+  return captchaClickPoint(bounds)
 }
 
 /** Exposed for unit tests: the hold duration actually used for a requested one. */
