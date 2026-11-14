@@ -20,8 +20,8 @@ function rect(x: number, y: number, width: number, height: number): Rect {
 }
 
 // jsdom has no layout. Elements get the rect in data-rect ("x,y,w,h"), and the
-// hit test returns the last element in document order whose rect holds the
-// point, which is how later siblings paint over earlier ones.
+// hit-test stack at a point is every element whose rect holds it, last in
+// document order first, which is how later siblings paint over earlier ones.
 async function withPage(html: string, run: (helper: Helper, doc: Document) => Promise<void> | void) {
   const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { virtualConsole: quietConsole, runScripts: 'outside-only' })
   const g = globalThis as Record<string, unknown>
@@ -41,13 +41,12 @@ async function withPage(html: string, run: (helper: Helper, doc: Document) => Pr
   }
   proto.getBoundingClientRect = function (this: Element) { return rectOf(this) }
   const doc = dom.window.document
-  Object.defineProperty(doc, 'elementFromPoint', {
-    configurable: true,
-    value: (x: number, y: number) => Array.from(doc.querySelectorAll('[data-rect]')).filter((node) => {
-      const r = rectOf(node)
-      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
-    }).at(-1) ?? null,
-  })
+  const stackAt = (x: number, y: number) => Array.from(doc.querySelectorAll('[data-rect]')).filter((node) => {
+    const r = rectOf(node)
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+  }).reverse()
+  Object.defineProperty(doc, 'elementsFromPoint', { configurable: true, value: stackAt })
+  Object.defineProperty(doc, 'elementFromPoint', { configurable: true, value: (x: number, y: number) => stackAt(x, y)[0] ?? null })
   try {
     await run(browserPageHelperFactory() as unknown as Helper, doc)
   } finally {
@@ -61,7 +60,8 @@ const occlusion = (helper: Helper, selector: string) => helper.performLocatorAct
 const LIST = '<main id="list" data-rect="0,100,1000,600"><a id="row" data-rect="20,120,300,40">The Bear</a></main>'
 
 test('an element under a full-page interstitial is covered, and the cover is named', async () => {
-  await withPage(`${LIST}<div id="promo" role="dialog" data-rect="0,0,1024,768"></div>`, async (helper) => {
+  // The Rotten Tomatoes app promo: a dialog with no readable content, drawn as one image.
+  await withPage(`${LIST}<div id="promo" role="dialog" data-rect="0,0,1024,768"><img class="img-mobile" src="rt-app-mobile.png" data-rect="0,0,1024,768"></div>`, async (helper) => {
     const list = await occlusion(helper, '#list')
     assert.deepEqual([list.onScreen, list.covered], [true, true])
     assert.match(String(list.by), /id="promo"/)
@@ -109,6 +109,32 @@ test('an invisible layer inside an opaque dialog does not make the dialog see-th
   // The same invisible layer directly on the page covers nothing.
   await withPage(`${LIST}<div id="loading" style="opacity: 0" data-rect="0,0,1024,768"><span data-rect="0,0,1024,768">Loading</span></div>`, async (helper) => {
     assert.equal((await occlusion(helper, '#row')).covered, false)
+  })
+})
+
+test('a small menu with an invisible full-screen click catcher covers only its own box', async () => {
+  const menu = '<div id="menu" style="background-color: rgb(255, 255, 255)" data-rect="800,0,200,300"><div id="catcher" style="position: fixed; opacity: 0; background-color: rgb(0, 0, 0)" data-rect="0,0,1024,768"></div></div>'
+  await withPage(`${LIST}<p id="under" data-rect="820,20,150,40">Under the menu</p>${menu}`, async (helper) => {
+    assert.equal((await occlusion(helper, '#row')).covered, false, 'outside the menu the page is visible')
+    assert.equal((await occlusion(helper, '#list')).covered, false)
+    const under = await occlusion(helper, '#under')
+    assert.equal(under.covered, true)
+    assert.match(String(under.by), /id="menu"/)
+  })
+})
+
+test('an unpainted dialog wrapper is not a cover; the painted panel inside it is', async () => {
+  const wrapper = '<div id="wrap" role="dialog" data-rect="0,0,1024,768"><div id="panel" style="background-color: rgb(255, 255, 255)" data-rect="300,200,400,300"></div></div>'
+  await withPage(`${LIST}<p id="behind" data-rect="350,250,200,40">Behind the panel</p>${wrapper}`, async (helper) => {
+    assert.equal((await occlusion(helper, '#row')).covered, false)
+    assert.equal((await occlusion(helper, '#behind')).covered, true)
+  })
+})
+
+test('without elementsFromPoint the probe falls back to the single top hit', async () => {
+  await withPage(`${LIST}<div id="promo" style="background-color: rgb(0, 0, 0)" data-rect="0,0,1024,768"></div>`, async (helper, doc) => {
+    Object.defineProperty(doc, 'elementsFromPoint', { configurable: true, value: undefined })
+    assert.equal((await occlusion(helper, '#row')).covered, true)
   })
 })
 
