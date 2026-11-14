@@ -113,3 +113,21 @@ test('stopping the run aborts an in-flight search', async (t) => {
   assert.equal(seenSignal?.aborted, true)
   assert.equal(result.success, false)
 })
+
+test('a search cut short after its headers arrived is an error, not an empty success', async (t) => {
+  const tool = await createCodexApiKeyWebSearchToolDefinition(azureLane, () => 'gpt-6.1-sol')
+  const run = new AbortController()
+  t.mock.method(globalThis, 'fetch', async () => {
+    // Headers are in; the run stops before the body is read.
+    run.abort()
+    return emptySearchResponse()
+  })
+  const result = await handleCodexDynamicToolCall({
+    params: { tool: 'web_search', callId: 'call-1', arguments: { query: 'radius browser' } },
+    definitions: [tool!],
+    planMode: false,
+    signal: run.signal,
+  })
+  assert.equal(result.success, false)
+  assert.match(JSON.stringify(result.contentItems), /cancelled/)
+})

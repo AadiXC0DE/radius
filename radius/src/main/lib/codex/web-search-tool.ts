@@ -74,15 +74,25 @@ export async function createCodexApiKeyWebSearchToolDefinition(
   }
   return {
     ...HOSTED_WEB_SEARCH_TOOL_DEFINITION,
-    execute: (toolCallId, params, signal, onUpdate) => {
+    execute: async (toolCallId, params, signal, onUpdate) => {
       const deadline = AbortSignal.timeout(CODEX_WEB_SEARCH_TIMEOUT_MS)
-      return HOSTED_WEB_SEARCH_TOOL_DEFINITION.execute(
+      const combined = signal ? AbortSignal.any([signal, deadline]) : deadline
+      const result = await HOSTED_WEB_SEARCH_TOOL_DEFINITION.execute(
         toolCallId,
         params,
-        signal ? AbortSignal.any([signal, deadline]) : deadline,
+        combined,
         onUpdate,
         { hostedSearchTransport: { url, modelId: currentModelId(), headers } },
       )
+      // The stream reader swallows a body read that is cut short, so a search
+      // interrupted after its headers arrived would come back as an empty
+      // success and the agent would take "no results" as the answer.
+      if (combined.aborted) {
+        throw new Error(deadline.aborted
+          ? `web_search timed out after ${CODEX_WEB_SEARCH_TIMEOUT_MS / 1000}s. Try again or narrow the query.`
+          : 'web_search was cancelled.')
+      }
+      return result
     },
   }
 }
