@@ -95,35 +95,139 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
 @property(nonatomic) BOOL glass;
 @property(nonatomic,strong) NSColor* tint;
 @property(nonatomic,copy) void (^onCommit)(void);
+@property(nonatomic,weak) NSTextField* valueLabel;
+@property(nonatomic,strong) NSTrackingArea* hoverArea;
+@property(nonatomic) BOOL hovered;
+@property(nonatomic) BOOL dragging;
+- (void)updateValueLabel;
 @end
 @implementation RadiusSettingsTextureSlider
 - (BOOL)isFlipped {return YES;}
 - (BOOL)acceptsFirstResponder {return YES;}
-- (instancetype)initWithFrame:(NSRect)frame {self=[super initWithFrame:frame];if(self){self.accessibilityElement=YES;self.accessibilityRole=NSAccessibilitySliderRole;}return self;}
-- (CGFloat)trackWidth {return self.bounds.size.width-(self.grain?24:48);}
+- (instancetype)initWithFrame:(NSRect)frame {
+  self=[super initWithFrame:frame];if(self){
+    self.accessibilityElement=YES;self.accessibilityRole=NSAccessibilitySliderRole;
+    self.accessibilityMinValue=@0;self.accessibilityMaxValue=@1;
+  }return self;
+}
+- (CGFloat)trackWidth {return MAX(1,self.bounds.size.width-(self.grain?24:48));}
+- (CGFloat)thumbX {return 12+self.doubleValue*[self trackWidth];}
+- (NSString*)valueText {
+  return self.grain?[NSString stringWithFormat:@"Grain %.0f%%",self.doubleValue*100]:self.glass?@"Glass":[NSString stringWithFormat:@"Transparency %.0f%%",self.doubleValue*100];
+}
+- (void)updateValueLabel {
+  self.accessibilityLabel=[self valueText];self.accessibilityValue=@(self.doubleValue);
+  NSTextField* label=self.valueLabel;if(!label)return;
+  label.stringValue=[self valueText];[label sizeToFit];
+  CGFloat width=label.frame.size.width+12;
+  CGFloat x=(!self.grain&&self.glass)?self.bounds.size.width-18:[self thumbX];
+  NSPoint anchor=[self convertPoint:NSMakePoint(x,NSMidY(self.bounds)-32) toView:label.superview];
+  label.frame=NSMakeRect(MAX(4,MIN(label.superview.bounds.size.width-width-4,anchor.x-width/2)),anchor.y,width,18);
+  label.hidden=!(self.hovered||self.dragging||self.window.firstResponder==self);
+}
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];if(self.hoverArea)[self removeTrackingArea:self.hoverArea];
+  self.hoverArea=[[NSTrackingArea alloc]initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingActiveInActiveApp|NSTrackingInVisibleRect owner:self userInfo:nil];
+  [self addTrackingArea:self.hoverArea];
+}
+- (void)mouseEntered:(NSEvent*)event {self.hovered=YES;[self updateValueLabel];}
+- (void)mouseExited:(NSEvent*)event {self.hovered=NO;[self updateValueLabel];}
+- (BOOL)becomeFirstResponder {BOOL result=[super becomeFirstResponder];self.needsDisplay=YES;[self updateValueLabel];if(result)self.valueLabel.hidden=NO;return result;}
+- (BOOL)resignFirstResponder {BOOL result=[super resignFirstResponder];self.needsDisplay=YES;self.valueLabel.hidden=!(self.hovered||self.dragging);return result;}
+- (void)viewWillMoveToWindow:(NSWindow*)window {
+  if(!window){self.dragging=NO;self.hovered=NO;self.valueLabel.hidden=YES;}
+  [super viewWillMoveToWindow:window];
+}
+// Reveal a stationary wave up to the thumb, then a straight track. Neither
+// phase nor amplitude depends on dragging, time, or the selected value. The
+// thumb covers the join; no taper or settling animation moves visible peaks.
+- (CGFloat)waveOffsetAtX:(CGFloat)x {
+  CGFloat selected=(self.glass?1:self.doubleValue)*[self trackWidth];
+  if(x>=selected||selected<=0)return 0;
+  return sin(x/7.5)*4.5;
+}
+- (CGFloat)grainOpacityAtX:(CGFloat)x {
+  CGFloat selected=self.doubleValue*[self trackWidth];
+  CGFloat active=MAX(0,MIN(1,(selected-x+3)/6));
+  return (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast?0.34:0.22)+active*0.46;
+}
 - (void)drawRect:(NSRect)dirtyRect {
   CGFloat w=[self trackWidth],cy=NSMidY(self.bounds);
   if(self.grain){
-    for(NSInteger i=0;i<380;i++){CGFloat x=fmod(i*37.618,w);CGFloat yy=sin(i*19.17)*9;CGFloat d=0.6+fmod(i*1.7,1.2);
-      [[NSColor.labelColor colorWithAlphaComponent:0.08+0.2*x/w]setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(12+x,cy+yy,d,d)]fill];}
-  }else{[[NSColor.labelColor colorWithAlphaComponent:0.32]setStroke];NSBezierPath* wave=[NSBezierPath bezierPath];wave.lineWidth=1.5;
-    for(CGFloat x=0;x<=w;x++){NSPoint p=NSMakePoint(12+x,cy+sin(x/7)*5);if(x==0)[wave moveToPoint:p];else[wave lineToPoint:p];}[wave stroke];}
-  if(!self.glass||self.grain){NSRect knob=NSMakeRect(8+self.doubleValue*w,cy-12,9,24);[NSGraphicsContext saveGraphicsState];NSShadow* s=[[NSShadow alloc]init];s.shadowColor=[NSColor.blackColor colorWithAlphaComponent:0.22];s.shadowBlurRadius=3;[s set];[NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithRoundedRect:knob xRadius:5 yRadius:5]fill];[NSGraphicsContext restoreGraphicsState];}
+    // Seeded speckles stay in place between draws: dragging reveals texture,
+    // rather than regenerating noise or making the preview shimmer.
+    uint32_t seed=0x52414449;
+    auto randomUnit=[&seed](){seed=1664525u*seed+1013904223u;return (seed>>8)/16777216.0;};
+    for(NSInteger i=0;i<760;i++){
+      CGFloat u=randomUnit(),y=randomUnit(),d=0.7+randomUnit()*1.35,density=randomUnit();
+      if(density>0.45+u*0.55)continue;
+      CGFloat x=u*(w-2);
+      [[NSColor.labelColor colorWithAlphaComponent:[self grainOpacityAtX:x]]setFill];
+      [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(12+x,cy-8+y*14,d,d)]fill];
+    }
+  }else{[[NSColor.labelColor colorWithAlphaComponent:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast?0.85:0.48]setStroke];NSBezierPath* wave=[NSBezierPath bezierPath];wave.lineWidth=1.5;wave.lineCapStyle=NSLineCapStyleRound;
+    for(CGFloat x=0;x<=w;x++){NSPoint p=NSMakePoint(12+x,cy+[self waveOffsetAtX:x]);if(x==0)[wave moveToPoint:p];else[wave lineToPoint:p];}[wave stroke];}
+  if(!self.glass||self.grain){NSRect knob=NSMakeRect([self thumbX]-4.5,cy-13,9,26);[NSGraphicsContext saveGraphicsState];NSShadow* s=[[NSShadow alloc]init];s.shadowColor=[NSColor.blackColor colorWithAlphaComponent:0.22];s.shadowBlurRadius=3;[s set];[NSColor.whiteColor setFill];NSBezierPath* thumb=[NSBezierPath bezierPathWithRoundedRect:knob xRadius:4.5 yRadius:4.5];[thumb fill];[NSGraphicsContext restoreGraphicsState];
+    [[NSColor.labelColor colorWithAlphaComponent:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast?0.7:0.16]setStroke];thumb.lineWidth=0.75;[thumb stroke];
+    if(self.window.firstResponder==self){[NSColor.keyboardFocusIndicatorColor setStroke];[[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(knob,-2,-2) xRadius:6 yRadius:6]stroke];}}
   if(!self.grain){NSRect dot=NSMakeRect(self.bounds.size.width-30,cy-12,24,24);if(self.glass){[NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dot,-2,-2)]fill];}
     [(self.tint?:NSColor.controlColor) setFill];[[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dot,2,2)]fill];
     [[NSColor.labelColor colorWithAlphaComponent:0.15]setStroke];[[NSBezierPath bezierPathWithOvalInRect:dot]stroke];}
 }
 - (void)publish {
-  self.accessibilityLabel=self.grain?[NSString stringWithFormat:@"Grain %.0f%%",self.doubleValue*100]:self.glass?@"Glass":[NSString stringWithFormat:@"Transparency %.0f%%",self.doubleValue*100];
-  self.accessibilityValue=@(self.doubleValue);self.needsDisplay=YES;[self sendAction:self.action to:self.target];
+  [self updateValueLabel];self.needsDisplay=YES;[self sendAction:self.action to:self.target];
 }
-- (void)track:(NSEvent*)event {NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];self.glass=!self.grain&&p.x>self.bounds.size.width-34;self.doubleValue=MAX(0,MIN(1,(p.x-12)/[self trackWidth]));[self publish];}
-- (void)mouseDown:(NSEvent*)event {[self.window makeFirstResponder:self];[self track:event];}
-- (void)mouseDragged:(NSEvent*)event {[self track:event];}
-- (void)mouseUp:(NSEvent*)event {if(self.onCommit)self.onCommit();}
+- (void)track:(NSEvent*)event {
+  NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];
+  self.glass=!self.grain&&p.x>self.bounds.size.width-34;self.doubleValue=MAX(0,MIN(1,(p.x-12)/[self trackWidth]));
+  [self publish];
+}
+- (void)mouseDown:(NSEvent*)event {if(!self.enabled)return;self.dragging=YES;[self.window makeFirstResponder:self];[self track:event];}
+- (void)mouseDragged:(NSEvent*)event {if(self.dragging)[self track:event];}
+- (void)mouseUp:(NSEvent*)event {if(!self.dragging)return;self.dragging=NO;[self updateValueLabel];if(self.onCommit)self.onCommit();}
 - (BOOL)accessibilityPerformIncrement {if(!self.grain&&self.doubleValue>=1)self.glass=YES;else self.doubleValue=MIN(1,self.doubleValue+0.05);[self publish];if(self.onCommit)self.onCommit();return YES;}
 - (BOOL)accessibilityPerformDecrement {if(self.glass)self.glass=NO;else self.doubleValue=MAX(0,self.doubleValue-0.05);[self publish];if(self.onCommit)self.onCommit();return YES;}
 - (void)keyDown:(NSEvent*)event {if(event.keyCode==123||event.keyCode==125)[self accessibilityPerformDecrement];else if(event.keyCode==124||event.keyCode==126)[self accessibilityPerformIncrement];else [super keyDown:event];}
+@end
+
+// A quiet, separate footer for editing the number of points, not another row
+// floating over the dot field. Semantic colors follow the popup's appearance.
+@interface RadiusSettingsColorPointButton : RadiusSettingsActionButton
+@end
+@implementation RadiusSettingsColorPointButton
+- (instancetype)initWithFrame:(NSRect)frame {
+  self=[super initWithFrame:frame];if(self){
+    [self setButtonType:NSButtonTypeMomentaryChange];
+    self.plain=YES;
+    // Give the transparent button its own backing store; clearing a shared
+    // backing store could otherwise erase the color-actions footer beneath it.
+    self.wantsLayer=YES;
+  }return self;
+}
+- (BOOL)isOpaque {return NO;}
+- (void)drawRect:(NSRect)dirtyRect {
+  [NSColor.clearColor setFill];NSRectFillUsingOperation(dirtyRect,NSCompositingOperationCopy);
+  [super drawRect:dirtyRect];
+}
+- (void)finishClick {
+  self.state=NSControlStateValueOff;[self highlight:NO];
+  [self.hoverTracker refresh];self.needsDisplay=YES;
+}
+- (void)mouseDown:(NSEvent*)event {
+  @try {[super mouseDown:event];} @finally {[self finishClick];}
+}
+- (void)performClick:(id)sender {
+  @try {[super performClick:sender];} @finally {[self finishClick];}
+}
+@end
+
+@interface RadiusSettingsColorActions : FlippedView
+@end
+@implementation RadiusSettingsColorActions
+- (void)drawRect:(NSRect)dirtyRect {
+  [[NSColor.labelColor colorWithAlphaComponent:0.025]setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationSourceOver);
+  [[NSColor.separatorColor colorWithAlphaComponent:0.35]setFill];NSRectFillUsingOperation(NSMakeRect(0,0,self.bounds.size.width,0.5),NSCompositingOperationSourceOver);
+}
 @end
 
 @interface RadiusSettingsLookSwatch : RadiusSettingsActionButton
@@ -167,6 +271,7 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
 @property(nonatomic,strong) RadiusSettingsTextureSlider* grainSlider;
 @property(nonatomic,strong) NSButton* addButton;
 @property(nonatomic,strong) NSButton* removeButton;
+@property(nonatomic,strong) RadiusSettingsColorActions* colorActions;
 @property(nonatomic,strong) NSView* footer;
 @property(nonatomic,strong) NSView* palette;
 @property(nonatomic,strong) RadiusSettingsSegmentedControl* appearancePicker;
@@ -177,7 +282,7 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
 @implementation RadiusSettingsColorEditor
 - (instancetype)initWithFrame:(NSRect)frame {
   frame.size=NSMakeSize(288,584);self=[super initWithFrame:frame];if(!self)return nil;
-  NSView* fieldPlate=[[FlippedView alloc]initWithFrame:NSMakeRect(12,12,264,198)];fieldPlate.wantsLayer=YES;fieldPlate.layer.backgroundColor=[NSColor.labelColor colorWithAlphaComponent:0.025].CGColor;fieldPlate.layer.cornerRadius=12;[self addSubview:fieldPlate];
+  NSView* fieldPlate=[[FlippedView alloc]initWithFrame:NSMakeRect(12,12,264,198)];fieldPlate.wantsLayer=YES;fieldPlate.layer.backgroundColor=[NSColor.labelColor colorWithAlphaComponent:0.025].CGColor;fieldPlate.layer.cornerRadius=12;fieldPlate.layer.masksToBounds=YES;[self addSubview:fieldPlate];
   self.field=[[RadiusSettingsColorField alloc]initWithFrame:NSMakeRect(0,0,264,168)];[fieldPlate addSubview:self.field];
   self.appearancePicker=[[RadiusSettingsSegmentedControl alloc]initWithFrame:NSMakeRect(104,14,80,28)];self.appearancePicker.segmentCount=3;
   NSArray* symbols=@[@"sparkles",@"sun.max.fill",@"moon.stars.fill"];NSArray* labels=@[@"As Appearance",@"Light",@"Dark"];
@@ -186,10 +291,17 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
   RadiusSettingsActionButton* reset=[RadiusSettingsActionButton buttonWithTitle:@"•••" target:self action:@selector(showReset:)];reset.plain=YES;reset.frame=NSMakeRect(248,14,26,26);reset.accessibilityLabel=@"More Look options";[self addSubview:reset];
   // Keep the menu visible over every color using the shared native glass.
   RadiusSettingsUpdateControlBackdrop(reset,13);
-  for(NSInteger i=0;i<2;i++){RadiusSettingsActionButton* b=[RadiusSettingsActionButton buttonWithTitle:i?@"+":@"−" target:self action:i?@selector(addColor:):@selector(removeColor:)];b.plain=YES;b.frame=NSMakeRect(116+i*28,182,26,26);b.accessibilityLabel=i?@"Add color":@"Remove color";[self addSubview:b];if(i)self.addButton=b;else self.removeButton=b;}
+  self.colorActions=[[RadiusSettingsColorActions alloc]initWithFrame:NSMakeRect(0,168,264,30)];self.colorActions.accessibilityRole=NSAccessibilityGroupRole;self.colorActions.accessibilityLabel=@"Color points";[fieldPlate addSubview:self.colorActions];
+  for(NSInteger i=0;i<2;i++){RadiusSettingsColorPointButton* b=[RadiusSettingsColorPointButton buttonWithTitle:i?@"+":@"−" target:self action:i?@selector(addColor:):@selector(removeColor:)];b.frame=NSMakeRect(104+i*30,2,26,26);b.accessibilityLabel=i?@"Add color":@"Remove color";[self.colorActions addSubview:b];if(i)self.addButton=b;else self.removeButton=b;}
   self.palette=[[FlippedView alloc]initWithFrame:NSMakeRect(12,218,264,32)];[self addSubview:self.palette];
   self.glassSlider=[[RadiusSettingsTextureSlider alloc]initWithFrame:NSMakeRect(12,256,264,30)];self.glassSlider.target=self;self.glassSlider.action=@selector(textureChanged:);[self addSubview:self.glassSlider];
   self.grainSlider=[[RadiusSettingsTextureSlider alloc]initWithFrame:NSMakeRect(12,292,264,30)];self.grainSlider.grain=YES;self.grainSlider.target=self;self.grainSlider.action=@selector(textureChanged:);[self addSubview:self.grainSlider];
+  for(RadiusSettingsTextureSlider* slider in @[self.glassSlider,self.grainSlider]){
+    NSTextField* label=[ClickThroughTextField labelWithString:@""];label.font=[NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];label.alignment=NSTextAlignmentCenter;
+    label.textColor=NSColor.controlBackgroundColor;label.drawsBackground=YES;label.backgroundColor=NSColor.labelColor;
+    label.wantsLayer=YES;label.layer.cornerRadius=5;label.layer.masksToBounds=YES;label.hidden=YES;label.accessibilityElement=NO;
+    [self addSubview:label];slider.valueLabel=label;
+  }
   __weak RadiusSettingsColorEditor* weakSelf=self;
   self.field.onChange=^{[weakSelf preview];};self.field.onCommit=^{[weakSelf commit];};self.glassSlider.onCommit=^{[weakSelf commit];};self.grainSlider.onCommit=^{[weakSelf commit];};
   [self configureLook:RadiusDefaultLook(@"#7DAFEF")];return self;
@@ -208,8 +320,7 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
 - (void)preview {
   self.field.needsDisplay=YES;self.addButton.enabled=self.field.colors.count<3;self.removeButton.enabled=self.field.colors.count>1;
   self.glassSlider.tint=self.field.colors.firstObject;self.glassSlider.needsDisplay=YES;self.grainSlider.needsDisplay=YES;
-  self.glassSlider.accessibilityLabel=self.glassSlider.glass?@"Glass":[NSString stringWithFormat:@"Transparency %.0f%%",self.glassSlider.doubleValue*100];
-  self.grainSlider.accessibilityLabel=[NSString stringWithFormat:@"Grain %.0f%%",self.grainSlider.doubleValue*100];
+  [self.glassSlider updateValueLabel];[self.grainSlider updateValueLabel];
   if(self.onChange)self.onChange(self.field.colors,self.field.points);if(self.onLookPreview)self.onLookPreview([self lookValue]);
 }
 - (void)commit {[self preview];if(self.onLookCommit)self.onLookCommit([self lookValue]);}
