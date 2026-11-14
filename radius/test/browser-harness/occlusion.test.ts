@@ -99,6 +99,19 @@ test('a layer faded to nothing, or anything inside one, is not a cover even with
   })
 })
 
+test('an invisible layer inside an opaque dialog does not make the dialog see-through', async () => {
+  await withPage(`${LIST}<div id="promo" role="dialog" style="background-color: rgb(255, 255, 255)" data-rect="0,0,1024,768"><div id="loading" style="opacity: 0" data-rect="0,0,1024,768"><span data-rect="0,0,1024,768">Loading</span></div></div>`, async (helper) => {
+    const list = await occlusion(helper, '#list')
+    assert.equal(list.covered, true)
+    assert.match(String(list.by), /id="promo"/)
+    assert.equal((await occlusion(helper, '#row')).covered, true)
+  })
+  // The same invisible layer directly on the page covers nothing.
+  await withPage(`${LIST}<div id="loading" style="opacity: 0" data-rect="0,0,1024,768"><span data-rect="0,0,1024,768">Loading</span></div>`, async (helper) => {
+    assert.equal((await occlusion(helper, '#row')).covered, false)
+  })
+})
+
 test('an element scrolled off screen is not reported as covered', async () => {
   await withPage('<p id="below" data-rect="0,2000,300,40">Footer</p><div role="dialog" data-rect="0,0,1024,768"></div>', async (helper) => {
     assert.deepEqual(await occlusion(helper, '#below'), { onScreen: false, covered: false })
