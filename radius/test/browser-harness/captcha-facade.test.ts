@@ -7,6 +7,9 @@ import path from 'node:path'
 import {
   buildDragPath,
   captchaClickTarget,
+  captchaHoldDuration,
+  captchaHoldTarget,
+  createCaptchaFacade,
 } from '../../src/main/features/browser-harness/user-runtime/facades/captcha.ts'
 import {
   aggregateOcrResponseText,
@@ -98,4 +101,75 @@ test('CAPTCHA_OCR_PROMPT matches the Aside prompt verbatim', () => {
     CAPTCHA_OCR_PROMPT,
     'Read the distorted/styled text in this image from left to right.\nRespond with ONLY the characters in order. No quotes, no explanation.',
   )
+})
+
+// captcha.hold, driven with a fake pointer and clock.
+function holdHarness(challengeClearsAfterMs: number | null) {
+  const events: string[] = []
+  let clock = 0
+  let pressedAt: number | null = null
+  let releasedAt: number | null = null
+  const facade = createCaptchaFacade({
+    wc: {} as never,
+    getObservation: async () => ({ observed: true }),
+    captureScreenshot: async () => ({}),
+    sleep: async (ms) => { clock += ms },
+    pointer: {
+      move: async (point, pressed) => { events.push(`move ${pressed ? 'held' : 'free'} ${Math.round(point.x)},${Math.round(point.y)}`) },
+      press: async (point) => { pressedAt = clock; events.push(`press ${point.x},${point.y}`) },
+      release: async (point) => { releasedAt = clock; events.push(`release ${point.x},${point.y}`) },
+    },
+    challengePresent: async () => challengeClearsAfterMs === null || pressedAt === null || clock - pressedAt < challengeClearsAfterMs,
+  }) as { hold: (...args: unknown[]) => Promise<{ heldMs: number; cleared: boolean; observation: unknown }> }
+  return { facade, events, held: () => (releasedAt ?? 0) - (pressedAt ?? 0) }
+}
+
+test('captcha.hold targets the centre of bounds and clamps the duration', () => {
+  assert.deepEqual(captchaHoldTarget({ x: 206, y: 488, width: 232, height: 56 }), { x: 322, y: 516 })
+  assert.deepEqual(captchaHoldTarget({ x: 280, y: 448 }), { x: 280, y: 448 })
+  assert.equal(captchaHoldTarget('button'), null)
+  assert.equal(captchaHoldDuration(undefined), 10_000)
+  assert.equal(captchaHoldDuration(200), 1_000)
+  assert.equal(captchaHoldDuration(90_000), 20_000)
+})
+
+test('captcha.hold approaches, presses, holds the full time and releases when the challenge stays', async () => {
+  const { facade, events, held } = holdHarness(null)
+  const result = await facade.hold({ x: 200, y: 400, width: 200, height: 60 })
+  assert.equal(result.heldMs, 10_000)
+  assert.equal(result.cleared, false)
+  assert.deepEqual(result.observation, { observed: true })
+  assert.equal(held(), 10_000)
+  const press = events.indexOf('press 300,430')
+  assert.ok(press >= 3, 'the pointer moves onto the button before pressing')
+  assert.ok(events.slice(0, press).every((event) => event.startsWith('move free')))
+  assert.equal(events.at(-1), 'release 300,430')
+  assert.ok(events.slice(press + 1, -1).every((event) => event.startsWith('move held')), 'moves during the hold keep the button down')
+})
+
+test('captcha.hold releases early once the challenge leaves the page', async () => {
+  const { facade, held } = holdHarness(4_000)
+  const result = await facade.hold({}, { x: 280, y: 448 }, { ms: 15_000 })
+  assert.equal(result.cleared, true)
+  assert.equal(result.heldMs, 4_000)
+  assert.equal(held(), 4_000)
+})
+
+test('captcha.hold releases the button when the hold is interrupted, and rejects a bad target', async () => {
+  const events: string[] = []
+  const facade = createCaptchaFacade({
+    wc: {} as never,
+    getObservation: async () => ({}),
+    captureScreenshot: async () => ({}),
+    sleep: async (ms) => { if (ms === 500) throw new Error('cell ended') },
+    pointer: {
+      move: async () => {},
+      press: async () => { events.push('press') },
+      release: async () => { events.push('release') },
+    },
+    challengePresent: async () => true,
+  }) as { hold: (...args: unknown[]) => Promise<unknown> }
+  await assert.rejects(facade.hold({ x: 10, y: 10 }), /cell ended/)
+  assert.deepEqual(events, ['press', 'release'])
+  await assert.rejects(facade.hold('the button'), /captcha\.hold expects/)
 })

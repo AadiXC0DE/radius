@@ -1,10 +1,11 @@
 /**
  * `captcha.*` REPL global — Aside-parity helpers for CAPTCHA bypass that the
- * shipped `captcha-solver` skill depends on. Three methods, each returning
- * a post-action observation so the model can verify the page state.
+ * shipped `captcha-solver` skill depends on. The pointer methods return a
+ * post-action observation so the model can verify the page state.
  *
  *   captcha.click(page?, bounds)            -> Promise<observation>
  *   captcha.drag(page?, from, to, opts?)    -> Promise<observation>
+ *   captcha.hold(page?, target, opts?)      -> Promise<{ heldMs, cleared, observation }>
  *   captcha.readText(page?, bounds?)        -> Promise<string | null>
  *
  * The leading `page?` argument is optional: Aside passes a Playwright Page,
@@ -13,7 +14,9 @@
  */
 import type { Rectangle, WebContents } from 'electron'
 
+import { BOT_CHALLENGE_PROBE_SOURCE, detectBotChallenge, type BotChallengeSignals } from '../../operations/bot-challenge-detection.ts'
 import { withTimeout } from '../../operations/browser-harness-utils.ts'
+import { getBrowserPageSession } from '../../page-session/index.ts'
 import { BROWSER_RUN_INPUT_TIMEOUT_MS } from '../constants.ts'
 import {
   sendClickToWebContents,
@@ -30,11 +33,33 @@ export type CaptchaFacadeOptions = {
   getObservation: () => Promise<Record<string, unknown>>
   captureScreenshot: (input: unknown, label: string) => Promise<Record<string, unknown>>
   recordAction?: BrowserRunActionTraceRecorder
+  /** Test seams for `hold`; production uses the tab's page session and real timers. */
+  pointer?: CaptchaHoldPointer
+  challengePresent?: () => Promise<boolean>
+  sleep?: (ms: number) => Promise<void>
+}
+
+export type CaptchaHoldPointer = {
+  move: (point: { x: number; y: number }, pressed: boolean) => Promise<void>
+  press: (point: { x: number; y: number }) => Promise<void>
+  release: (point: { x: number; y: number }) => Promise<void>
 }
 
 const CLICK_SETTLE_MS = 3_000
 const DRAG_SETTLE_MS = 2_000
 const DEFAULT_DRAG_STEPS = 20
+// Press-and-hold challenges (PerimeterX / HUMAN "Press & Hold") fill a bar
+// over several seconds and want the button held until it completes. A hold
+// that is too short fails the challenge: the 6 s hold an agent improvised on
+// Target in fleet-250-1113-gpt61sol-seeded-r5 did not clear it.
+const DEFAULT_HOLD_MS = 10_000
+const MIN_HOLD_MS = 1_000
+// A browser_run cell is capped at 30 s; leave room for the approach and the
+// settle so the button is always released inside the cell.
+const MAX_HOLD_MS = 20_000
+const HOLD_POLL_MS = 500
+const HOLD_SETTLE_MS = 3_000
+const HOLD_PROBE_TIMEOUT_MS = 1_500
 
 type Point = { x: number; y: number }
 
@@ -110,8 +135,97 @@ export function captchaClickTarget(bounds: Rectangle): Point {
   }
 }
 
+/** Exposed for unit tests: the hold duration actually used for a requested one. */
+export function captchaHoldDuration(requested: unknown): number {
+  const ms = finiteNumber(requested)
+  if (ms === null) return DEFAULT_HOLD_MS
+  return Math.min(MAX_HOLD_MS, Math.max(MIN_HOLD_MS, Math.round(ms)))
+}
+
+/** Exposed for unit tests: bounds hold at their centre, a point holds where it is. */
+export function captchaHoldTarget(target: unknown): Point | null {
+  if (isRectLike(target)) return { x: target.x + target.width / 2, y: target.y + target.height / 2 }
+  if (isPointLike(target)) return { x: target.x, y: target.y }
+  return null
+}
+
 export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<string, unknown> {
   const { wc } = options
+  const pause = options.sleep ?? sleep
+  const pointer: CaptchaHoldPointer = options.pointer ?? {
+    move: (point, pressed) => getBrowserPageSession(wc).dispatchMouseMove(point, undefined, pressed ? 'left' : undefined),
+    press: (point) => getBrowserPageSession(wc).dispatchMouseButton({ type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 }),
+    release: (point) => getBrowserPageSession(wc).dispatchMouseButton({ type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 }),
+  }
+  // Whether a bot challenge is still on the page. A failed probe counts as
+  // "still there": the hold then runs its full time instead of ending early.
+  const challengePresent = options.challengePresent ?? (async () => {
+    try {
+      const probed = await withTimeout(
+        Promise.resolve(getBrowserPageSession(wc).evaluatePageFunction(BOT_CHALLENGE_PROBE_SOURCE, [], { world: 'main', readonly: false })),
+        HOLD_PROBE_TIMEOUT_MS,
+        'captcha.hold probe',
+      ) as BotChallengeSignals | null
+      return detectBotChallenge({ url: wc.getURL(), title: wc.getTitle(), ...probed }) !== null
+    } catch {
+      return true
+    }
+  })
+
+  const hold = async (...rawArgs: unknown[]) => {
+    const args = stripLeadingPage(rawArgs)
+    const target = captchaHoldTarget(args[0])
+    if (!target) {
+      throw new Error('captcha.hold expects the button as bounds = { x, y, width, height } or a point = { x, y } in viewport CSS pixels.')
+    }
+    const opts = args[1] && typeof args[1] === 'object' ? args[1] as Record<string, unknown> : {}
+    const holdMs = captchaHoldDuration(opts.ms)
+    // Arrive at the button the way a pointer does: these widgets ignore a
+    // press that was not preceded by movement over them.
+    await options.cursor?.move({ action: 'click', x: target.x, y: target.y })
+    await pointer.move({ x: target.x - 24, y: target.y - 9 }, false)
+    await pause(80)
+    await pointer.move({ x: target.x - 6, y: target.y - 2 }, false)
+    await pause(80)
+    await pointer.move(target, false)
+    await pause(120)
+    let heldMs = 0
+    let cleared = false
+    await withTimeout(pointer.press(target), BROWSER_RUN_INPUT_TIMEOUT_MS, 'captcha.hold')
+    try {
+      // Keep the button down until the challenge leaves the page or the time
+      // is up. The pointer drifts by a pixel while held, as a hand does.
+      let tick = 0
+      while (heldMs < holdMs) {
+        const step = Math.min(HOLD_POLL_MS, holdMs - heldMs)
+        await pause(step)
+        heldMs += step
+        tick += 1
+        await pointer.move({ x: target.x + (tick % 2 === 0 ? 0 : 1), y: target.y + (tick % 3 === 0 ? 1 : 0) }, true).catch(() => {})
+        if (heldMs >= MIN_HOLD_MS && tick % 2 === 0 && !(await challengePresent())) {
+          cleared = true
+          break
+        }
+      }
+    } finally {
+      // Never leave the button down, whatever ended the hold.
+      await withTimeout(pointer.release(target), BROWSER_RUN_INPUT_TIMEOUT_MS, 'captcha.hold release').catch(() => {})
+    }
+    await options.recordAction?.({
+      action: 'HOLD',
+      source: 'captcha.hold',
+      ok: true,
+      target: `captcha press-and-hold (${Math.round(target.x)}, ${Math.round(target.y)})`,
+      x: target.x,
+      y: target.y,
+      button: 'left',
+      durationMs: heldMs,
+    })
+    console.log(`Held CAPTCHA button for ${heldMs} ms.`)
+    await pause(HOLD_SETTLE_MS)
+    if (!cleared) cleared = !(await challengePresent())
+    return { heldMs, cleared, observation: await options.getObservation() }
+  }
 
   const click = async (...rawArgs: unknown[]) => {
     const args = stripLeadingPage(rawArgs)
@@ -199,5 +313,5 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
     return text
   }
 
-  return { click, drag, readText }
+  return { click, drag, hold, readText }
 }
