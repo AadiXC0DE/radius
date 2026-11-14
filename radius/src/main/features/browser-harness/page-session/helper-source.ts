@@ -1670,8 +1670,10 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
   // `isVisible` and `isInViewport` answer from style and geometry alone, so a
   // result list under a full-page app interstitial passed both, and the agent
   // reported the list as displayed (Rotten Tomatoes, Nov 2026 fleet runs).
-  // A dialog-like surface that takes the page over: a native modal, an
-  // aria-modal dialog, or a dialog box spanning at least half the viewport.
+  // For the accessibility tree's marker: a dialog-like surface that takes the
+  // page over (a native modal, an aria-modal dialog, or a dialog box spanning
+  // at least half the viewport). The cover check below does not use it; that
+  // one goes by what is painted at each sampled point.
   const blocksPage = (node: Element, role: string): boolean => {
     const dialogLike = role === 'dialog' || role === 'alertdialog' || node.getAttribute('aria-modal') === 'true'
     if (!dialogLike) return false
@@ -1682,28 +1684,50 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     return rect.width * rect.height >= Math.max(1, viewport.width * viewport.height) * 0.5
   }
   const REPLACED_TAGS = new Set(['IMG', 'VIDEO', 'CANVAS', 'IFRAME', 'SVG', 'PICTURE', 'OBJECT', 'EMBED'])
-  const paintsSomething = (node: Element): boolean => {
+  const colorPaints = (value: unknown): boolean => {
+    const color = String(value || '').replace(/\s+/g, '')
+    return Boolean(color) && color !== 'transparent' && !/^rgba\(\d+,\d+,\d+,0(\.0+)?\)$/.test(color)
+  }
+  // Whether one of the element's own text nodes has a glyph box at the point.
+  // A wide transparent container with a short label paints only at the label.
+  const textPaintsAt = (node: Element, x: number, y: number): boolean => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType !== 3 || !(child.textContent || '').trim()) continue
+      try {
+        const range = node.ownerDocument.createRange()
+        range.selectNodeContents(child)
+        for (const rect of Array.from(range.getClientRects())) {
+          if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return true
+        }
+      } catch { /* no layout for text ranges here; an unmeasured label is not a cover */ }
+    }
+    return false
+  }
+  // Whether this element itself puts pixels at the point. The caller only asks
+  // about elements whose box already holds the point (see `stackAt`).
+  const paintsAt = (node: Element, x: number, y: number): boolean => {
     if (REPLACED_TAGS.has(tagNameOf(node))) return true
-    const role = (node.getAttribute('role') || roleFor(node) || '').toLowerCase()
-    if (blocksPage(node, role)) return true
     const style = computedStyleOf(node)
     if (style) {
-      const color = String(style.backgroundColor || '').replace(/\s+/g, '')
-      const transparent = !color || color === 'transparent' || /^rgba\(\d+,\d+,\d+,0(\.0+)?\)$/.test(color)
-      if (!transparent) return true
+      if (colorPaints(style.backgroundColor)) return true
       const image = String(style.backgroundImage || '')
       if (image && image !== 'none') return true
       const filter = String((style as CSSStyleDeclaration & { backdropFilter?: string }).backdropFilter || '')
       if (filter && filter !== 'none') return true
     }
-    for (const child of Array.from(node.childNodes)) {
-      if (child.nodeType === 3 && (child.textContent || '').trim()) return true
-    }
-    return false
+    // A native modal takes hits across the whole viewport through its backdrop.
+    try {
+      if (node.matches(':modal')) {
+        const view = node.ownerDocument.defaultView
+        const backdrop = view ? view.getComputedStyle(node, '::backdrop') : null
+        if (backdrop && colorPaints(backdrop.backgroundColor)) return true
+      }
+    } catch { /* Older DOM fixtures lack :modal. */ }
+    return textPaintsAt(node, x, y)
   }
-  // Opacity applies to a whole subtree: a layer faded to nothing, or anything
-  // inside one, still takes hit tests but shows the page beneath it (a consent
-  // layer mid-fade, an invisible click catcher with a solid background).
+  // Opacity applies to a whole subtree: a layer faded to nothing, and
+  // everything inside it, still takes hit tests but shows what is behind it (a
+  // consent layer mid-fade, a menu's invisible full-screen click catcher).
   const fadedOut = (node: Element): boolean => {
     let current: Element | null = node
     for (let depth = 0; current && depth < 256; depth += 1) {
@@ -1714,18 +1738,46 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     }
     return false
   }
-  // The element painted over `target` at a point, or null when the hit belongs
-  // to the target or is an unpainted layer (a transparent click shield).
-  const coverAt = (target: Element, hit: Element): Element | null => {
-    if (hitAccepted(target, hit)) return null
-    if (fadedOut(hit)) return null
-    let current: Element | null = hit
-    for (let depth = 0; current && depth < 64; depth += 1) {
-      if (composedContains(current, target)) return null
-      if (paintsSomething(current)) return current
-      current = composedParentOf(current)
+  // Every element whose box holds the point, topmost first, with open shadow
+  // roots expanded ahead of their host. Falls back to the single top hit where
+  // `elementsFromPoint` is missing.
+  const stackAt = (root: Document | ShadowRoot, x: number, y: number, depth = 0): Element[] => {
+    const lookup = root as (Document | ShadowRoot) & { elementsFromPoint?: (x: number, y: number) => Element[] }
+    if (typeof lookup.elementsFromPoint !== 'function') {
+      const doc = (root as ShadowRoot).host ? (root as ShadowRoot).host.ownerDocument : root as Document
+      const top = deepElementFromPoint(doc, x, y)
+      return top ? [top] : []
     }
-    return null
+    const stack: Element[] = []
+    for (const candidate of lookup.elementsFromPoint(x, y)) {
+      if (!isElementNode(candidate) || stack.includes(candidate)) continue
+      const shadow = (candidate as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot
+      if (shadow && depth < 16) {
+        for (const inner of stackAt(shadow, x, y, depth + 1)) {
+          if (inner !== candidate && !stack.includes(inner)) stack.push(inner)
+        }
+      }
+      stack.push(candidate)
+    }
+    return stack
+  }
+  // What is painted over `target` at a point: walks the stack from the top
+  // until it reaches the target (or one of its own ancestors, which paint
+  // behind it). Each layer on the way is judged on its own pixels at that
+  // point: a faded-out layer and an unpainted click shield are passed over, and
+  // a painted one is the cover. Because every layer in the stack holds the
+  // point, a small menu with an invisible full-screen catcher covers only its
+  // own box, and an invisible layer inside an opaque dialog does not make the
+  // dialog see-through. Layers with `pointer-events: none` never enter the
+  // stack, so a purely decorative cover is not detected.
+  const coverAt = (target: Element, x: number, y: number): { sampled: boolean; cover: Element | null } => {
+    const stack = stackAt(target.ownerDocument, x, y)
+    for (const layer of stack) {
+      if (hitAccepted(target, layer)) return { sampled: true, cover: null }
+      if (fadedOut(layer)) continue
+      if (paintsAt(layer, x, y)) return { sampled: true, cover: layer }
+    }
+    return { sampled: stack.length > 0, cover: null }
   }
   // Samples the centre and four inset points of the on-screen part. The element
   // counts as covered only when every sampled point is taken by a painted
@@ -1734,8 +1786,7 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
   // Same-origin frames are tested in their own document; a cover in a parent
   // document over the frame is not seen.
   const occlusionFor = (node: Element): { onScreen: boolean; covered: boolean; by?: string } => {
-    const doc = node.ownerDocument
-    const viewport = viewportSizeOf(doc)
+    const viewport = viewportSizeOf(node.ownerDocument)
     const rect = node.getBoundingClientRect()
     const left = Math.max(rect.left, 0)
     const top = Math.max(rect.top, 0)
@@ -1747,12 +1798,11 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     let sampled = 0
     let cover: Element | null = null
     for (let index = 0; index < xs.length; index += 1) {
-      const hit = deepElementFromPoint(doc, left + (right - left) * xs[index], top + (bottom - top) * ys[index])
-      if (!hit) continue
+      const at = coverAt(node, left + (right - left) * xs[index], top + (bottom - top) * ys[index])
+      if (!at.sampled) continue
       sampled += 1
-      const over = coverAt(node, hit)
-      if (!over) return { onScreen: true, covered: false }
-      if (!cover) cover = over
+      if (!at.cover) return { onScreen: true, covered: false }
+      if (!cover) cover = at.cover
     }
     if (!sampled || !cover) return { onScreen: true, covered: false }
     return { onScreen: true, covered: true, by: elementStartTagFor(overlayContainerFor(cover)).slice(0, 160) }

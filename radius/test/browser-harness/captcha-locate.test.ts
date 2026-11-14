@@ -113,5 +113,6 @@ test('captcha.locate returns the widget, or null when there is none or the looku
 test('captcha.click without bounds says what to do when no widget frame exists', async () => {
   await assert.rejects(facade(async () => null).click(), /found no Turnstile, reCAPTCHA or hCaptcha checkbox frame.*take a screenshot/s)
   await assert.rejects(facade(async () => null).click({ fake: 'page' }), /found no Turnstile/)
+  await assert.rejects(facade(async () => { throw new Error('captcha.locate timed out after 4000ms') }).click(), /could not look for the checkbox widget \(captcha\.locate timed out after 4000ms\).*take a screenshot/s)
   await assert.rejects(facade(async () => null).click({ x: 1, y: 2 }), /expects bounds = \{ x, y, width, height \}/)
 })

@@ -291,15 +291,19 @@ export function createCaptchaFacade(options: CaptchaFacadeOptions): Record<strin
     const widget = await locateWidget().catch(() => null)
     return widget ? { kind: widget.kind, bounds: widget.bounds } : null
   }
+  const SCREENSHOT_FALLBACK = 'If a challenge is visible, take a screenshot (return await tab.screenshot()) and pass its bounds = { x, y, width, height } in viewport CSS pixels.'
 
   const click = async (...rawArgs: unknown[]) => {
     const args = stripLeadingPage(rawArgs)
     let bounds = args[0]
     let located: CaptchaWidget | null = null
     if (bounds === undefined || bounds === null) {
-      located = await locate()
+      // A lookup that failed is not the same as a page without a widget: say which.
+      located = await locateWidget().catch((error) => {
+        throw new Error(`captcha.click could not look for the checkbox widget (${error instanceof Error ? error.message : String(error)}). ${SCREENSHOT_FALLBACK}`)
+      })
       if (!located) {
-        throw new Error('captcha.click found no Turnstile, reCAPTCHA or hCaptcha checkbox frame on this page. If a challenge is visible, take a screenshot (return await tab.screenshot()) and pass its bounds = { x, y, width, height } in viewport CSS pixels.')
+        throw new Error(`captcha.click found no Turnstile, reCAPTCHA or hCaptcha checkbox frame on screen on this page. ${SCREENSHOT_FALLBACK}`)
       }
       bounds = located.bounds
     }
