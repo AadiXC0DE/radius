@@ -1701,10 +1701,24 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     }
     return false
   }
+  // Opacity applies to a whole subtree: a layer faded to nothing, or anything
+  // inside one, still takes hit tests but shows the page beneath it (a consent
+  // layer mid-fade, an invisible click catcher with a solid background).
+  const fadedOut = (node: Element): boolean => {
+    let current: Element | null = node
+    for (let depth = 0; current && depth < 256; depth += 1) {
+      const style = computedStyleOf(current)
+      const opacity = style ? Number.parseFloat(String(style.opacity)) : Number.NaN
+      if (Number.isFinite(opacity) && opacity <= 0.01) return true
+      current = composedParentOf(current)
+    }
+    return false
+  }
   // The element painted over `target` at a point, or null when the hit belongs
   // to the target or is an unpainted layer (a transparent click shield).
   const coverAt = (target: Element, hit: Element): Element | null => {
     if (hitAccepted(target, hit)) return null
+    if (fadedOut(hit)) return null
     let current: Element | null = hit
     for (let depth = 0; current && depth < 64; depth += 1) {
       if (composedContains(current, target)) return null

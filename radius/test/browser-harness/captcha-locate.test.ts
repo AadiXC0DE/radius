@@ -34,12 +34,23 @@ test('ordinary frames and the challenge frame that opens after the checkbox are 
   assert.deepEqual(findCaptchaWidgetFrames(null), [])
 })
 
-function fakeCdp(root: unknown, boxes: Record<number, number[] | null>) {
+// `scrolled` gives the box a frame has after DOM.scrollIntoViewIfNeeded.
+function fakeCdp(root: unknown, boxes: Record<number, number[] | null>, scrolled: Record<number, number[]> = {}, viewport: { clientWidth: number; clientHeight: number } | null = { clientWidth: 1024, clientHeight: 768 }) {
   const calls: Array<[string, Record<string, unknown> | undefined]> = []
+  const current = { ...boxes }
   const send = async (method: string, params?: Record<string, unknown>) => {
     calls.push([method, params])
     if (method === 'DOM.getDocument') return { root }
-    const content = boxes[Number(params?.backendNodeId)]
+    if (method === 'Page.getLayoutMetrics') {
+      if (!viewport) throw new Error('Page.getLayoutMetrics unavailable')
+      return { cssVisualViewport: viewport }
+    }
+    const id = Number(params?.backendNodeId)
+    if (method === 'DOM.scrollIntoViewIfNeeded') {
+      if (scrolled[id]) current[id] = scrolled[id]
+      return {}
+    }
+    const content = current[id]
     if (!content) throw new Error('Could not compute box model.')
     return { model: { content, border: content } }
   }
@@ -51,7 +62,28 @@ test('locate asks for a pierced document and returns the widget box in viewport 
   const { send, calls } = fakeCdp(cloudflarePage, { 41: quad(106, 310, 300, 65) })
   assert.deepEqual(await locateCaptchaWidget(send), { kind: 'turnstile', bounds: { x: 106, y: 310, width: 300, height: 65 } })
   assert.deepEqual(calls[0], ['DOM.getDocument', { depth: -1, pierce: true }])
-  assert.deepEqual(calls[1], ['DOM.getBoxModel', { backendNodeId: 41 }])
+  assert.deepEqual(calls.at(-1), ['DOM.getBoxModel', { backendNodeId: 41 }])
+  assert.equal(calls.some(([method]) => method === 'DOM.scrollIntoViewIfNeeded'), false)
+})
+
+test('a widget on screen wins over an earlier one that is off screen', async () => {
+  const page = el('#document', { children: [iframe(1, ANCHOR), iframe(2, TURNSTILE)] })
+  const { send, calls } = fakeCdp(page, { 1: quad(20, 2400, 304, 78), 2: quad(106, 310, 300, 65) })
+  assert.deepEqual(await locateCaptchaWidget(send), { kind: 'turnstile', bounds: { x: 106, y: 310, width: 300, height: 65 } })
+  assert.equal(calls.some(([method]) => method === 'DOM.scrollIntoViewIfNeeded'), false)
+})
+
+test('a widget below the fold is scrolled into view and measured again before it is returned', async () => {
+  const page = el('#document', { children: [iframe(1, ANCHOR)] })
+  const { send, calls } = fakeCdp(page, { 1: quad(20, 2400, 304, 78) }, { 1: quad(20, 345, 304, 78) })
+  assert.deepEqual(await locateCaptchaWidget(send), { kind: 'recaptcha', bounds: { x: 20, y: 345, width: 304, height: 78 } })
+  assert.deepEqual(calls.filter(([method]) => method === 'DOM.scrollIntoViewIfNeeded'), [['DOM.scrollIntoViewIfNeeded', { backendNodeId: 1 }]])
+})
+
+test('a widget that stays off screen is not returned, and an unknown viewport is not held against it', async () => {
+  const page = el('#document', { children: [iframe(1, ANCHOR)] })
+  assert.equal(await locateCaptchaWidget(fakeCdp(page, { 1: quad(20, -9999, 304, 78) }).send), null)
+  assert.deepEqual(await locateCaptchaWidget(fakeCdp(page, { 1: quad(20, 2400, 304, 78) }, {}, null).send), { kind: 'recaptcha', bounds: { x: 20, y: 2400, width: 304, height: 78 } })
 })
 
 test('a hidden or unrendered widget frame is skipped in favour of one that is laid out', async () => {

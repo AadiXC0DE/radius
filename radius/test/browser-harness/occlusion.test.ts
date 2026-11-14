@@ -86,6 +86,19 @@ test('a painted sticky bar over a small element covers it; a transparent click s
   })
 })
 
+test('a layer faded to nothing, or anything inside one, is not a cover even with a solid background', async () => {
+  await withPage(`${LIST}<div id="fading" style="opacity: 0; background-color: rgb(0, 0, 0)" data-rect="0,0,1024,768"></div>`, async (helper) => {
+    assert.deepEqual(await occlusion(helper, '#list'), { onScreen: true, covered: false })
+    assert.deepEqual(await occlusion(helper, '#row'), { onScreen: true, covered: false })
+  })
+  await withPage(`${LIST}<div style="opacity: 0"><img id="ghost" src="promo.png" data-rect="0,0,1024,768"></div>`, async (helper) => {
+    assert.equal((await occlusion(helper, '#row')).covered, false)
+  })
+  await withPage(`${LIST}<div id="dim" style="opacity: 0.6; background-color: rgb(0, 0, 0)" data-rect="0,0,1024,768"></div>`, async (helper) => {
+    assert.equal((await occlusion(helper, '#row')).covered, true, 'a dimming layer still covers the page')
+  })
+})
+
 test('an element scrolled off screen is not reported as covered', async () => {
   await withPage('<p id="below" data-rect="0,2000,300,40">Footer</p><div role="dialog" data-rect="0,0,1024,768"></div>', async (helper) => {
     assert.deepEqual(await occlusion(helper, '#below'), { onScreen: false, covered: false })
