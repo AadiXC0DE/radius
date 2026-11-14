@@ -75,6 +75,7 @@ import {
   resolveCodexBridgeNativeConfigForRequest,
   type CodexBridgeResolvedNativeConfig,
 } from './native-config.ts'
+import { createCodexApiKeyWebSearchToolDefinition } from './web-search-tool.ts'
 import { CodexCanonicalEventNormalizer } from './codex-canonical-events.ts'
 import { CODEX_MCP_ELICITATION_METHOD, handleCodexMcpApprovalRequest } from './mcp-approvals.ts'
 import {
@@ -944,7 +945,11 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   const normalizer = new CodexCanonicalEventNormalizer(runId, requestId, initialBrowserTarget)
   // This runner executes in the external agent-harness worker: browser tools must go
   // through the RPC endpoint, not the in-process (electron-importing) service.
-  const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness, { rpc: opts.browserHarnessRpc })
+  const webSearchTool = await createCodexApiKeyWebSearchToolDefinition(nativeConfig, () => modelId)
+  const toolDefinitions = [
+    ...createCodexBrowserToolDefinitions(browserHarness, { rpc: opts.browserHarnessRpc }),
+    ...(webSearchTool ? [webSearchTool] : []),
+  ]
   const dynamicTools = codexDynamicToolsFromDefinitions(toolDefinitions)
   const planMode = request.context.runtime.chatMode === 'plan'
   let modelId = codexModelFromRuntimeModel(
