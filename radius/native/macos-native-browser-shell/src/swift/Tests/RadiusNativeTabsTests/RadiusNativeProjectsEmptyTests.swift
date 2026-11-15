@@ -19,7 +19,7 @@ final class RadiusNativeProjectsEmptyTests: XCTestCase {
     let empty = try XCTUnwrap(scene.chromeItems.first { $0.kind == .projectsEmpty })
     let boundary = try XCTUnwrap(scene.chromeItems.first { $0.kind == .projectsBoundary })
     XCTAssertEqual(empty.title, "Add a project")
-    XCTAssertEqual(empty.frame.minY, 0)
+    XCTAssertEqual(empty.frame.minY, CGFloat(RadiusNativeTabMetrics.radiusDefaults.projectsHeaderHeight))
     XCTAssertEqual(empty.frame.height, RadiusNativeTabMetrics.radiusDefaults.projectsEmptyRowHeight)
     XCTAssertGreaterThanOrEqual(boundary.frame.minY, empty.frame.maxY)
     XCTAssertEqual(scene.chromeItems.filter { $0.kind == .projectsEmpty }.count, 1)
@@ -31,7 +31,7 @@ final class RadiusNativeProjectsEmptyTests: XCTestCase {
     let collapsed = RadiusSidebarSceneBuilder.build(state: state(collapsed: true), style: .sidebarBrowser)
     XCTAssertFalse(collapsed.chromeItems.contains { $0.kind == .projectsEmpty })
     XCTAssertEqual(collapsed.chromeItems.first?.kind, .projectsBoundary)
-    XCTAssertEqual(collapsed.chromeItems.first?.frame.minY, 0)
+    XCTAssertEqual(collapsed.chromeItems.first?.frame.minY, CGFloat(RadiusNativeTabMetrics.radiusDefaults.projectsHeaderHeight))
     XCTAssertEqual(expanded.scrollContentHeight - collapsed.scrollContentHeight,
       RadiusNativeTabMetrics.radiusDefaults.projectsEmptyRowHeight + RadiusNativeTabMetrics.radiusDefaults.rowSpacing)
   }

@@ -3,6 +3,7 @@ import { readChatCreationSeed } from '@shared/chat/chat-creation-seed'
 import { LatestPresentation } from '@shared/native-shell/latest-presentation'
 import { withSentryMain } from '@main/lib/observability/sentry-runtime'
 import { SpaceLookProjection, spaceLookUsesDarkAppearance } from './space-look-projection'
+import { syncPdfSplitView } from '../pdf/pdf-split-view'
 import type { SpaceLook } from '@shared/profiles/space-look'
 import { recordStartupReadiness } from '@main/lib/observability/startup-readiness'
 import type { CreateSpaceInput } from '@shared/profiles/spaces'
@@ -111,6 +112,7 @@ export function subscribeNativeBrowserShellPresentation(sender: WebContents, lis
 }
 
 function notifyPresentation(owner: NativeBrowserShellOwner): void {
+  syncPdfSplitView(owner.state.shellId, owners.has(owner.state.shellId) ? owner.state.splitLayout.slots : null)
   // A small window-scoped push keeps previews live without reloading Profiles
   // or broadcasting a different Space's theme to other browser windows.
   if (owner.publishedThemeColor !== owner.state.accentColor && !owner.sender.isDestroyed()) {

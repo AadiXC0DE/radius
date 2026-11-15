@@ -163,16 +163,16 @@ export class RendererFindInPageService {
     if (command === 'open') {
       if (requestedQuery) this.searchText = requestedQuery
       this.showNativeFindPanel()
-      if (requestedQuery) {
-        this.runFindInPage(requestedQuery, { forward: true, findNext: false })
+      if (requestedQuery || (this.searchText && this.currentFindSessionId === null)) {
+        this.runFindInPage(this.searchText, { forward: true, findNext: false })
       }
       return
     }
-    this.showNativeFindPanel()
+    if (!this.visible) this.showNativeFindPanel()
     const activeQuery = this.searchText.trim()
     if (!activeQuery) return
     this.runFindInPage(activeQuery, {
-      findNext: true,
+      findNext: this.currentFindSessionId !== null,
       forward: command !== 'previous',
     })
   }
@@ -219,6 +219,9 @@ export class RendererFindInPageService {
   }
 
   private readonly handleFoundInPage = (event: Event): void => {
+    // A PDF search can finish after Escape or a tab switch. It must not
+    // resurrect counters from a closed session when Find is reopened.
+    if (!this.visible || this.currentFindSessionId === null) return
     const result = getFoundInPageResult(event)
     if (!result) return
     const resultRequestId = firstFiniteNumber(result.requestId)

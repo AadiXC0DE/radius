@@ -897,11 +897,14 @@ public enum RadiusTabDragSceneProjector {
       kind: ghostKind,
       tabIds: draggedIds,
       groupId: targetGroupId,
-      title: presentation.ghostItem.title,
+      title: ghostRow?.title ?? presentation.ghostItem.title,
       active: presentation.ghostItem.active,
       pinned: targetPinned,
       collapsed: false,
-      segments: presentation.ghostItem.segments,
+      // Match the destination row as well as its frame: pinned splits use one
+      // collection glyph, while normal/grouped splits expose every pane. The
+      // lift-time contents have the wrong shape after crossing this boundary.
+      segments: ghostRow?.segments ?? presentation.ghostItem.segments,
       frame: ghostFrame
     )
     return RadiusTabDragProjectedScene(

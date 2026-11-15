@@ -416,6 +416,7 @@ export type NativeSettingsAction =
         | 'keepMacAwake'
         | 'warnBeforeQuitting'
         | 'spaceSwipeHaptics'
+        | 'fitPdfsInSplitView'
         | 'updateAutomatically'
         | 'preferredEditor'
         | 'addCoAuthorTrailer'

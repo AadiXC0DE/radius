@@ -181,16 +181,13 @@ public struct RadiusNativeTabVisualState: Equatable, Sendable {
 /// Dia's light sidebar measured L*=90.6 and its resting pinned tiles L*=86.7.
 /// A 5.5% black overlay produces a similar ~4.4 L* step on that backdrop,
 /// without adding chroma or turning hover back into a white selection surface.
-/// Keep the renderer's --tabs-sidebar-pinned-* tokens in parity with this paint.
+/// Resting native tiles use only the fill, without an outline.
 public struct RadiusNativePinnedTabPaint: Equatable, Sendable {
   public let fill: RadiusNativeRGBA
-  public let border: RadiusNativeRGBA
 
   public static func resolve(dark: Bool, hovered: Bool) -> Self {
     let neutral: RadiusNativeRGBA = dark ? .white : .black
-    return .init(
-      fill: neutral.withAlpha(hovered ? 0.085 : 0.055),
-      border: neutral.withAlpha(dark ? 0.14 : 0.18))
+    return .init(fill: neutral.withAlpha(hovered ? 0.085 : 0.055))
   }
 }
 

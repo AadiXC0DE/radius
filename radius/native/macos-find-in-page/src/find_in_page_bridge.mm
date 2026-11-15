@@ -250,6 +250,23 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
+  NSEventModifierFlags flags = event.modifierFlags;
+  if ((flags & NSEventModifierFlagCommand) &&
+      !(flags & (NSEventModifierFlagControl | NSEventModifierFlagOption))) {
+    NSString* key = event.charactersIgnoringModifiers.lowercaseString;
+    if ([key isEqualToString:@"g"]) {
+      if (flags & NSEventModifierFlagShift) {
+        if (self.onPrevious) self.onPrevious();
+      } else {
+        if (self.onNext) self.onNext();
+      }
+      return YES;
+    }
+    if ([key isEqualToString:@"f"] && !(flags & NSEventModifierFlagShift)) {
+      [self selectText:nil];
+      return YES;
+    }
+  }
   if (event.keyCode == 53) {
     if (self.onClose) self.onClose();
     return YES;
