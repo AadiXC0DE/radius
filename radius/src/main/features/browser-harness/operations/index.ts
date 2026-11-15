@@ -30,6 +30,7 @@ import { screenshot } from './screenshot.ts'
 import { activeTarget, tabs } from './tabs.ts'
 import { visibleDom } from './visible-dom.ts'
 import { wait } from './wait.ts'
+import { windowCapture } from './window-capture.ts'
 
 /**
  * Per-operation function bundle that backs the browser harness RPC service.
@@ -43,6 +44,7 @@ export const browserHarnessOperations = {
   navigate,
   screenshot,
   visibleDom,
+  windowCapture,
   activeTarget,
   tabs,
   claimTab,
