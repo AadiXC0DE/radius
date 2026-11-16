@@ -12,6 +12,7 @@ import { parseBrowserClaimTabInput } from '../../src/main/features/browser-harne
 import { prepareBrowserClaimTabArguments } from '../../src/main/lib/browser-use/prepare-arguments.ts'
 import { AgentTabsRendererService } from '../../src/renderer/features/tabs/agent-tabs/agent-tabs-renderer-service.ts'
 import { AgentTabsOwnershipStore } from '../../src/renderer/features/tabs/agent-tabs/agent-tabs-ownership-store.ts'
+import { claimableTabSnapshots } from '../../src/renderer/features/tabs/agent-tabs/agent-tabs-snapshots.ts'
 import {
   parseTabId,
   snapshotTab,
@@ -650,7 +651,7 @@ test('renderer agent tabs open creates non-pinned task groups instead of reusing
   }])
 })
 
-test('renderer agent tabs list omits chat conversation surfaces but keeps newtab and web tabs', async () => {
+test('renderer agent tabs list omits chat conversation surfaces and a background newtab, and keeps web tabs', async () => {
   const tabs = [
     fakeBrowserTab({
       tabId: 1,
@@ -700,9 +701,30 @@ test('renderer agent tabs list omits chat conversation surfaces but keeps newtab
 
   assert.equal(listed.ok, true)
   const urls = listed.ok ? (listed.tabs ?? []).map((tab) => tab.url) : []
-  assert.deepEqual(urls, ['radius://chat/', 'https://example.com/'])
+  assert.deepEqual(urls, ['https://example.com/'])
   const example = listed.ok ? listed.tabs?.find((tab) => tab.url === 'https://example.com/') : undefined
   assert.equal(example?.favicon, 'https://example.com/favicon.ico')
+
+  // The newtab stays listed when it is the tab in front, or when the agent opened it.
+  tabs[0] = fakeBrowserTab({ ...tabs[0], active: false })
+  tabs[1] = fakeBrowserTab({ ...tabs[1], active: true })
+  const inFront = await service.handleCommand({ kind: 'list', requestId: 'list-2' } as never)
+  assert.deepEqual(inFront.ok ? (inFront.tabs ?? []).map((tab) => tab.url) : [], ['radius://chat/', 'https://example.com/'])
+})
+
+test('a background newtab the agent opened stays in the claimable list', () => {
+  const tabs = [
+    fakeBrowserTab({ tabId: 2, webContentsId: 2, browserTabId: 2, title: 'New Tab', url: 'radius://chat/', active: false }),
+    fakeBrowserTab({ tabId: 3, webContentsId: 3, browserTabId: 3, title: 'New Tab', url: 'radius://chat/', active: false }),
+  ]
+  const listed = claimableTabSnapshots(
+    tabs,
+    [],
+    (tabId) => (tabId === 3 ? { owner: 'agent' } as never : null),
+    () => false,
+    (url) => url === 'radius://chat/',
+  )
+  assert.deepEqual(listed.map((tab) => tab.tabId), ['3'])
 })
 
 type FakeRuntimeCall = { kind: string; tabId?: number; groupId?: string | null; options?: unknown }
