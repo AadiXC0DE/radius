@@ -27,6 +27,7 @@ import {
 } from '@sandbox-technologies/radius-cli/protocol'
 import { findHostBrowserShellWindow, isBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import { resolveAutomationSocketPath } from '@main/features/automation/automation-socket-path'
+import { guardAutomationSocket } from '@main/features/automation/automation-socket-guard'
 
 import {
   AGENT_FOREGROUND_FOCUS_ERROR,
@@ -324,6 +325,7 @@ async function handleRequest(socket: Socket, request: RadiusAutomationRequest): 
 
 function acceptConnection(socket: Socket): void {
   socket.setEncoding('utf8')
+  guardAutomationSocket(socket)
   let buffer = ''
   socket.on('close', () => {
     eventBroker?.removeWriter(socket)
