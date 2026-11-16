@@ -5,6 +5,8 @@ import { join } from 'node:path'
 
 import { writeJsonAtomic } from '../encoding/safe-utf8.ts'
 
+import { harnessWorkspaceForChat } from './harness-workspace.ts'
+
 const LOG = '[browser-shell:chat-cwd]'
 
 interface CwdMap {
@@ -65,6 +67,16 @@ export function resolveCwdForChat(chatId: string, chatTitle?: string): string {
   const map = loadMap()
   if (map[chatId] && existsSync(map[chatId])) {
     return map[chatId]
+  }
+
+  // Eval runs: one directory per chat under the harness's root, not the dated
+  // Documents folder below (see harness-workspace.ts).
+  const harnessWorkspace = harnessWorkspaceForChat(chatId)
+  if (harnessWorkspace) {
+    mkdirSync(harnessWorkspace, { recursive: true })
+    map[chatId] = harnessWorkspace
+    persistMap()
+    return harnessWorkspace
   }
 
   const baseRoot = join(homedir(), 'Documents', 'Radius')
