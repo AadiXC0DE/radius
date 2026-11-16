@@ -292,6 +292,7 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     didSet {
       oldValue?.removeFromSuperview()
       if let downloadsControlView { addSubview(downloadsControlView) }
+      applyCreationPresentation()
       needsLayout = true
     }
   }
@@ -311,6 +312,11 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   private var creationActionsEnabled = true
   private var pageActionsInteractive: Bool {
     creationActionsEnabled && !creationPageVisible && abs(creationTranslation) < 0.01
+  }
+  private var pageActionViews: [NSView] {
+    var views: [NSView] = [backButton, forwardButton, reloadButton]
+    if let downloadsControlView { views.append(downloadsControlView) }
+    return views
   }
 
   override init(frame frameRect: NSRect) {
@@ -358,7 +364,7 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
     if !pageActionsInteractive, let hit,
-      [backButton, forwardButton, reloadButton].contains(where: { hit === $0 || hit.isDescendant(of: $0) }) {
+      pageActionViews.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) {
       return nil
     }
     // The sidebar layout stretches between the toggle and navigation buttons.
@@ -433,7 +439,9 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   private func applyCreationPresentation() {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    for view in [backButton as NSView, forwardButton, reloadButton, navigationGlass] {
+    // Carry the entire download control, including its progress layers, with
+    // the page actions while keeping the sidebar toggle stationary.
+    for view in pageActionViews + [navigationGlass] {
       view.layer?.transform = CATransform3DMakeTranslation(creationTranslation, 0, 0)
       if creationPageVisible { view.isHidden = true }
       view.setAccessibilityHidden(!pageActionsInteractive || view.isHidden)

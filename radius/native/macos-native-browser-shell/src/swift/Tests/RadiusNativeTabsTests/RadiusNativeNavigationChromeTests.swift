@@ -5,6 +5,61 @@ import XCTest
 
 @MainActor
 final class RadiusNativeNavigationChromeTests: XCTestCase {
+  func testCreationSwipeCarriesDownloadsAndProgressThroughReversalAndCancel() throws {
+    let controls = RadiusNativeNavigationControlsView(
+      frame: RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: 300))
+    let downloads = RadiusNativeDownloadsControlView(frame: .zero)
+    controls.sidebarLayout = true
+    controls.downloadsControlView = downloads
+    downloads.update(presentation: .init(visible: true, showProgress: true, progress: 0.5),
+      dark: false, reducedMotion: true)
+    controls.layoutSubtreeIfNeeded()
+    let reload = try XCTUnwrap(controls.subviews.first {
+      $0.accessibilityIdentifier() == "radius.toolbar.reload"
+    })
+    let toggle = try XCTUnwrap(controls.subviews.first {
+      $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar"
+    })
+    let frame = downloads.frame
+    let progressFrame = downloads.debugProgressFrame
+    let hitPoint = CGPoint(x: controls.frame.minX + frame.midX,
+      y: controls.frame.minY + frame.midY)
+    XCTAssertNotNil(controls.hitTest(hitPoint))
+
+    for translation: CGFloat in [-15, -80, -30, 0] {
+      controls.presentSpaceCreation(translation: translation, hidden: false)
+      // Download updates and sidebar relayouts must not reset the swipe.
+      downloads.update(presentation: .init(visible: true, showProgress: true, progress: 0.5),
+        dark: false, reducedMotion: true)
+      controls.needsLayout = true
+      controls.layoutSubtreeIfNeeded()
+      XCTAssertEqual(downloads.layer?.transform.m41, translation)
+      XCTAssertEqual(downloads.layer?.transform.m41, reload.layer?.transform.m41)
+      XCTAssertEqual(downloads.frame, frame)
+      XCTAssertEqual(downloads.debugProgressFrame, progressFrame)
+      XCTAssertEqual(toggle.layer?.transform.m41, 0)
+      XCTAssertFalse(downloads.isHidden)
+      XCTAssertEqual(downloads.isAccessibilityHidden(), translation != 0)
+      if translation != 0 {
+        XCTAssertNil(controls.hitTest(hitPoint), "Moving downloads cannot act at stale coordinates")
+      } else {
+        XCTAssertNotNil(controls.hitTest(hitPoint))
+      }
+    }
+
+    controls.presentSpaceCreation(translation: 0, hidden: false, interactive: false)
+    XCTAssertNil(controls.hitTest(hitPoint))
+    XCTAssertTrue(downloads.isAccessibilityHidden())
+    controls.presentSpaceCreation(translation: 0, hidden: true)
+    XCTAssertTrue(downloads.isHidden)
+    // The shell restores download visibility from its presentation on exit.
+    downloads.update(presentation: .init(visible: true), dark: false, reducedMotion: true)
+    controls.presentSpaceCreation(translation: 0, hidden: false)
+    XCTAssertFalse(downloads.isHidden)
+    XCTAssertFalse(downloads.isAccessibilityHidden())
+    XCTAssertNotNil(controls.hitTest(hitPoint))
+  }
+
   func testCreationSlidesPageActionsWithTheirGlassAndRestoresAfterCancel() throws {
     let controls = RadiusNativeNavigationControlsView(
       frame: RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: 300))
