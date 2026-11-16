@@ -110,6 +110,8 @@ class BrowserHarnessService {
         return this.operations.screenshot(context, input)
       case 'browser_visible_dom':
         return this.operations.visibleDom(context, input)
+      case 'browser_window_capture':
+        return this.operations.windowCapture(context, input)
       case 'browser_tabs':
         return this.operations.tabs(context)
       case 'browser_claim_tab':
