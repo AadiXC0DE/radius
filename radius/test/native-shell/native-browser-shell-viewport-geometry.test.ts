@@ -441,3 +441,39 @@ test('released and failed presentation requests never expose a pane', async () =
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(presented, [])
 })
+
+test('retained Space activation renews hidden presentation without a geometry change or reload', async () => {
+  const pending: Array<(value: boolean) => void> = []
+  const presented: Array<[number, number]> = []
+  const controller = new NativeBrowserShellViewportGeometryController({
+    setBrowserTabViewports: () => true,
+    waitForBrowserTabViewportPresentation: () => new Promise(resolve => pending.push(resolve)),
+  }, undefined, (sequence, id) => presented.push([sequence, id]))
+  const { state, geometry } = manyPanes([2])
+  controller.receive(geometry, state)
+  await Promise.resolve()
+  pending[0](false) // A prewarmed, hidden Space cannot present yet.
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(presented, [])
+  assert.equal(controller.resumePresentation(state), 'applied')
+  await Promise.resolve()
+  assert.equal(pending.length, 2)
+  pending[1](true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(presented, [[geometry.sequence, 2]])
+
+  controller.resumePresentation(state)
+  await Promise.resolve()
+  controller.resumePresentation(state) // Rapid A-B-A before the prior wait resolves.
+  await Promise.resolve()
+  pending[2](true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(presented.length, 1, 'Old activation receipt cannot expose the newly presented Space')
+  pending[3](true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(presented.length, 2)
+  controller.release()
+  assert.equal(controller.resumePresentation({ ...state, shellId: 'other' }), 'ignored')
+  await Promise.resolve()
+  assert.equal(pending.length, 4, 'Wrong-shell geometry cannot authorize presentation')
+})

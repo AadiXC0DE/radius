@@ -215,6 +215,17 @@ export class NativeBrowserShellViewportGeometryController {
     private readonly onViewportPresented?: (sequence: number, webContentsHandleId: number) => void,
   ) {}
 
+  /** A retained Space can become visible without a new geometry sequence.
+   * Its hidden/cancelled presentation wait must not leave a loading cover over
+   * the already loaded page. Fence old replies and request a fresh native
+   * receipt using only the existing, validated geometry and tab snapshot.
+   */
+  resumePresentation(state: NativeBrowserShellState): NativeBrowserGeometryApplyResult {
+    this.presentationGeneration += 1
+    this.presentationIdentity = null
+    return this.reconcile(state)
+  }
+
   receive(
     geometry: NativeBrowserShellGeometry,
     state: NativeBrowserShellState,

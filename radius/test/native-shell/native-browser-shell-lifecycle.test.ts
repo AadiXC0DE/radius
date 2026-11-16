@@ -45,6 +45,8 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const handles: Buffer[] = []
   const presented: boolean[] = []
   const rehosted: Buffer[] = []
+  let resumeCount = 0
+  let spacePresentationAccepted = true
   let retained = stableHost
   const hostHandle = Buffer.alloc(8, 7)
   const timers = new Set<() => void>()
@@ -88,6 +90,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     hide: (shellId: string) => { hidden.push(shellId); return true },
     rehost: (_id: string, handle: Buffer) => { rehosted.push(handle); return true },
     setSpacePresented: (_id: string, visible: boolean) => { presented.push(visible); return true },
+    presentSpace: () => spacePresentationAccepted,
   }
   // Run the production IPC handlers and all three production controllers.
   // Only Electron, the native presenter, and timer scheduling are replaced.
@@ -125,7 +128,15 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     },
     '@shared/native-shell/contracts': contracts,
     '@shared/native-shell/sanitize': sanitize,
-    '@shared/native-shell/viewport-geometry-controller': geometry,
+    '@shared/native-shell/viewport-geometry-controller': {
+      ...geometry,
+      NativeBrowserShellViewportGeometryController: class extends geometry.NativeBrowserShellViewportGeometryController {
+        override resumePresentation(state: contracts.NativeBrowserShellState) {
+          resumeCount++
+          return super.resumePresentation(state)
+        }
+      },
+    },
     './native-browser-shell-viewport-geometry': viewportGeometry,
     './native-browser-shell-viewport-focus': viewportFocus,
     '../window/page-window-drag-policy': pageWindowDrag,
@@ -146,6 +157,12 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     run: async action => { updateActions.push(action); return { ok: true, state: updateState } },
   } : undefined })
   return {
+    resumeCount: () => resumeCount,
+    presentSpace: (accepted: boolean) => {
+      spacePresentationAccepted = accepted
+      return exports.presentNativeBrowserShellSpace(sender as unknown as Electron.WebContents,
+        sender as unknown as Electron.WebContents, 1)
+    },
     diagnostics, sender, bounds, viewports, hidden, timers, published, refreshSpaces, handles, presented, hostHandle, rehosted,
     rehost: () => { retained = false; return exports.rehostNativeBrowserShell(sender as unknown as Electron.WebContents) },
     updatePresentations, updateActions, acknowledged, forwarded,
@@ -161,6 +178,20 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     destroy: () => { destroyed = true; sender.emit('destroyed') },
   }
 }
+
+test('only accepted Space presentation renews the destination viewport receipt', () => {
+  const fixture = setup()
+  assert.equal(fixture.show(), true)
+  assert.equal(fixture.presentSpace(false), false)
+  assert.equal(fixture.resumeCount(), 0)
+  assert.equal(fixture.presentSpace(true), true)
+  assert.equal(fixture.resumeCount(), 1)
+  assert.equal(fixture.presentSpace(true), true)
+  assert.equal(fixture.resumeCount(), 2, 'A later activation with unchanged geometry renews again')
+  fixture.destroy()
+  assert.equal(fixture.presentSpace(true), false)
+  assert.equal(fixture.resumeCount(), 2)
+})
 
 test('a retained shell attaches to the physical host while its logical owner remains inactive', () => {
   const runtime = setup(true, undefined, false, true)

@@ -471,7 +471,16 @@ export function transitionNativeBrowserShellSpace(source: WebContents, target: W
 export function presentNativeBrowserShellSpace(source: WebContents, target: WebContents, direction: -1 | 1): boolean {
   const sourceId = getNativeBrowserShellIdForWebContents(source)
   const targetId = getNativeBrowserShellIdForWebContents(target)
-  return Boolean(sourceId && targetId && getNativeBrowserShellBridge().presentSpace(sourceId, targetId, direction))
+  if (!sourceId || !targetId || !getNativeBrowserShellBridge().presentSpace(sourceId, targetId, direction)) return false
+  // Electron has selected the target before chrome hands off. Warm switches
+  // need no layout update, but a receipt attempted while hidden is no longer
+  // valid. Renew it here rather than waiting for navigation/reload to repaint.
+  const owner = ownerForSender(target)
+  if (owner) {
+    const result = owner.viewportGeometry.resumePresentation(owner.state)
+    if (result === 'pending') scheduleGeometryRetry(owner)
+  }
+  return true
 }
 
 export function rehostNativeBrowserShell(sender: WebContents): boolean {
