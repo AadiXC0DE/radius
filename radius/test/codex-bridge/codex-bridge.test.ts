@@ -1577,6 +1577,80 @@ test('codex turn diffs create a synthetic file tool when dynamic tools made the 
   ])
 })
 
+test('codex turn diff updates send only the files that changed', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-1', 'request-1')
+  const fileDiff = (path: string, lines: string[]) => [
+    `diff --git a/${path} b/${path}`,
+    'new file mode 100644',
+    '--- /dev/null',
+    `+++ b/${path}`,
+    `@@ -0,0 +1,${lines.length} @@`,
+    ...lines.map((line) => `+${line}`),
+  ].join('\n')
+  const update = (files: Record<string, string[]>, turnId = 'turn-1') => normalizer.normalize({
+    method: 'turn/diff/updated',
+    params: { threadId: 'thread-1', turnId, diff: Object.entries(files).map(([path, lines]) => fileDiff(path, lines)).join('\n') },
+  })
+  const sent = (events: ReturnType<typeof update>) => events.map((event) => ({
+    path: (event.payload.file as { path?: string } | undefined)?.path ?? null,
+    snapshotPaths: event.payload.snapshotPaths,
+    args: event.payload.args,
+  }))
+
+  // The first update of a turn sends every file.
+  assert.deepEqual(sent(update({ 'a.json': ['1'], 'b.json': ['1'] })), [
+    { path: 'a.json', snapshotPaths: ['a.json', 'b.json'], args: { path: '2 files' } },
+    { path: 'b.json', snapshotPaths: ['a.json', 'b.json'], args: { path: '2 files' } },
+  ])
+  // A third file appears: only it is sent, and the path list still names all three.
+  assert.deepEqual(sent(update({ 'a.json': ['1'], 'b.json': ['1'], 'c.json': ['1'] })), [
+    { path: 'c.json', snapshotPaths: ['a.json', 'b.json', 'c.json'], args: { path: '3 files' } },
+  ])
+  // The same diff again says nothing new.
+  assert.deepEqual(update({ 'a.json': ['1'], 'b.json': ['1'], 'c.json': ['1'] }), [])
+  // One file changes.
+  assert.deepEqual(sent(update({ 'a.json': ['1'], 'b.json': ['1', '2'], 'c.json': ['1'] })), [
+    { path: 'b.json', snapshotPaths: ['a.json', 'b.json', 'c.json'], args: { path: '3 files' } },
+  ])
+  // A file leaves the diff and nothing else changes: the shorter path list
+  // has to reach consumers, so one remaining file carries it.
+  assert.deepEqual(sent(update({ 'b.json': ['1', '2'], 'c.json': ['1'] })), [
+    { path: 'b.json', snapshotPaths: ['b.json', 'c.json'], args: { path: '2 files' } },
+  ])
+  // The diff empties once; a repeated empty diff is not resent.
+  const cleared = update({})
+  assert.deepEqual(cleared.map((event) => [event.payload.snapshotCleared, event.payload.snapshotPaths]), [[true, []]])
+  assert.deepEqual(update({}), [])
+
+  // Another turn starts from nothing, and so does this turn after it ends.
+  assert.deepEqual(sent(update({ 'a.json': ['1'] }, 'turn-2')).map((entry) => entry.path), ['a.json'])
+  assert.deepEqual(sent(update({ 'a.json': ['1'] })).map((entry) => entry.path), ['a.json'])
+  normalizer.normalize({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } })
+  assert.deepEqual(sent(update({ 'a.json': ['1'] })).map((entry) => entry.path), ['a.json'])
+})
+
+test('codex turn diff updates stay proportional to what a turn writes', () => {
+  // The shape that exhausted the renderers' heap: a turn writes many large
+  // files one after another, and every write republishes the turn's diff.
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-1', 'request-1')
+  const body = Array.from({ length: 2_000 }, (_, line) => `+{"row": ${line}, "value": "${'x'.repeat(80)}"}`).join('\n')
+  const files: string[] = []
+  let patchChars = 0
+  let events = 0
+  for (let index = 0; index < 15; index++) {
+    files.push(`diff --git a/data-${index}.json b/data-${index}.json\nnew file mode 100644\n--- /dev/null\n+++ b/data-${index}.json\n@@ -0,0 +1,2000 @@\n${body}`)
+    // Codex republishes after the write and again after each later command.
+    for (let repeat = 0; repeat < 3; repeat++) {
+      for (const event of normalizer.normalize({ method: 'turn/diff/updated', params: { turnId: 'turn-1', diff: files.join('\n') } })) {
+        events += 1
+        patchChars += String((event.payload.file as { patch?: string } | undefined)?.patch ?? '').length
+      }
+    }
+  }
+  assert.equal(events, 15)
+  assert.ok(patchChars < 15 * (body.length + 200), `sent ${patchChars} patch characters for ${15 * body.length} written`)
+})
+
 test('codex final plan item carries an after-turn review proposal', () => {
   const normalizer = new CodexCanonicalEventNormalizer('codex-run-plan', 'request-plan')
   const [event] = normalizer.normalize({

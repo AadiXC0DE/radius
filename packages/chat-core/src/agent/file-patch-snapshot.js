@@ -72,11 +72,22 @@ function mergeSnapshotPayload(existingPayload, event) {
             : {}),
     };
 }
-export function mergeFilePatchSnapshot(existingPayload, event) {
+/** Whether the event is one file of a turn-wide snapshot. */
+export function isTurnFilePatchEvent(event) {
+    return recordValue(recordValue(event.result)?.success)?.snapshotScope === 'turn';
+}
+/**
+ * @param turnSnapshot The turn's snapshot as of the previous turn-scoped
+ *   event, whichever tool that event was addressed to. A turn's snapshot is
+ *   one thing; providers address its events to the edit tool that is active
+ *   and send only the files that changed, so a later tool continues from what
+ *   earlier tools were told, not from nothing.
+ */
+export function mergeFilePatchSnapshot(existingPayload, event, turnSnapshot) {
     const existingSuccess = recordValue(recordValue(existingPayload.result)?.success);
     const incomingSuccess = recordValue(recordValue(event.result)?.success);
     if (incomingSuccess?.snapshotScope === 'turn') {
-        const turnFileSnapshot = mergeSnapshotPayload(existingPayload.turnFileSnapshot ?? {}, event);
+        const turnFileSnapshot = mergeSnapshotPayload(turnSnapshot ?? existingPayload.turnFileSnapshot ?? {}, event);
         return {
             ...existingPayload,
             ...(!existingSuccess || existingSuccess.snapshotScope === 'turn' ? turnFileSnapshot : {}),
