@@ -160,6 +160,7 @@ import {
   type ChatTurnFileChangeRecord,
   type ChatTurnFileChangeSummary,
 } from './chat-turn-journal'
+import { eventForRenderers } from './live-event-payload'
 import {
   persistChatTurnCompletedHistory,
   persistChatTurnStartedHistory,
@@ -2902,7 +2903,7 @@ export class ChatTurnService {
     chatTurnSentryRecorder.record(active.turnId, refEvents)
     const payload: BrowserShellChatTurnEventsPayload = {
       turnId: active.turnId,
-      events: refEvents,
+      events: refEvents.map(eventForRenderers),
     }
     const delivered = this.broadcastToSubscribers(active, chatTurnEventsChannel(active.turnId), payload)
     active.deliveredPayloadCount += delivered
