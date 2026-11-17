@@ -160,10 +160,10 @@ async function resolveElectronAppContext(): Promise<ChatTelemetryAppContext> {
   const appVersion = app.getVersion()
   return {
     appVersion,
-    // The same release-channel names Sentry uses, so a turn can
+    // The same names Sentry uses (local, nightly, stable, ...), so a turn can
     // be matched across the two tools.
     environment: getRadiusBrowserSentryEnvironment(
-      getRadiusBrowserBuildMetadata(),
+      { ...getRadiusBrowserBuildMetadata(), version: appVersion },
       app.isPackaged,
     ),
   }
