@@ -111,6 +111,26 @@ function optionalToolPayload(key: 'input' | 'output', value: unknown): Partial<C
   return bounded === undefined ? {} : { [key]: bounded }
 }
 
+// Pi's tool events have no failed state: a call that returned an error ends
+// as cancelled, with the error as its result.
+const PI_PROVIDER = 'pi'
+
+function isErrorResult(result: unknown): boolean {
+  return typeof result === 'object' && result !== null && !Array.isArray(result)
+    && (result as { error?: unknown }).error !== undefined
+    && (result as { success?: unknown }).success === undefined
+}
+
+function toolCallStatus(
+  provider: string,
+  status: CanonicalRadiusAgentEvent['status'],
+  result: unknown,
+): ChatTurnTelemetryTool['status'] {
+  if (status === 'failed') return 'failed'
+  if (status !== 'cancelled') return 'completed'
+  return provider === PI_PROVIDER && isErrorResult(result) ? 'failed' : 'cancelled'
+}
+
 function tokenCount(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }
@@ -327,7 +347,7 @@ export class ChatTurnTelemetryRecorder {
             name: stringPayload(event.payload.toolName) || 'tool',
             startedAt: startedAt ?? event.createdAt,
             completedAt: event.createdAt,
-            status: event.status === 'failed' ? 'failed' : event.status === 'cancelled' ? 'cancelled' : 'completed',
+            status: toolCallStatus(record.context.provider, event.status, event.payload.result),
             ...optionalToolPayload('input', event.payload.args),
             ...optionalToolPayload('output', event.payload.result),
           })

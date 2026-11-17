@@ -100,8 +100,12 @@ function text(value: unknown, maxChars: number): string | undefined {
   return value.slice(0, maxChars + CHAT_TURN_TELEMETRY_TRUNCATION_SUFFIX.length)
 }
 
+// The latest time a Date can hold. A larger number is not a time, and would
+// fail later when the turn is stored instead of being refused here.
+const LATEST_TIMESTAMP_MS = 8_640_000_000_000_000
+
 function timestamp(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+  return typeof value === 'number' && value > 0 && value <= LATEST_TIMESTAMP_MS ? value : undefined
 }
 
 function tokenCount(value: unknown): number | undefined {

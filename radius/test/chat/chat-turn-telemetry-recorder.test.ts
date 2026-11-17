@@ -226,6 +226,32 @@ test('a failed turn reports its error and its failed tool calls', async () => {
   assert.equal(requests[0].turn.tools[0].status, 'failed')
 })
 
+test('a Pi tool call that returned an error is reported as failed, not cancelled', async () => {
+  const { recorder, requests } = createRecorder()
+  recorder.beginTurn({ ...baseStart, provider: 'pi' })
+  recorder.recordEvents(TURN_ID, [
+    // Pi ends a tool call that errored as cancelled, with the error as its result.
+    turnEvent({ seq: 1, kind: 'tool.completed', status: 'cancelled', payload: { toolId: 'tool-1', toolName: 'bash', result: { error: 'exit code 1' } } }),
+    turnEvent({ seq: 2, kind: 'tool.completed', status: 'cancelled', payload: { toolId: 'tool-2', toolName: 'bash' } }),
+    turnEvent({ seq: 3, kind: 'tool.completed', status: 'cancelled', payload: { toolId: 'tool-3', toolName: 'bash', result: { success: 'partial', error: undefined } } }),
+    turnEvent({ seq: 4, kind: 'tool.completed', status: 'completed', payload: { toolId: 'tool-4', toolName: 'read', result: { success: 'ok' } } }),
+  ])
+  await finishCompleted(recorder)
+
+  assert.deepEqual(requests[0].turn.tools.map((tool) => tool.status), ['failed', 'cancelled', 'cancelled', 'completed'])
+})
+
+test('a cancelled tool call from another harness stays cancelled whatever its result', async () => {
+  const { recorder, requests } = createRecorder()
+  recorder.beginTurn(baseStart)
+  recorder.recordEvents(TURN_ID, [
+    turnEvent({ seq: 1, kind: 'tool.completed', status: 'cancelled', payload: { toolId: 'tool-1', toolName: 'Bash', result: { error: 'interrupted' } } }),
+  ])
+  await finishCompleted(recorder)
+
+  assert.equal(requests[0].turn.tools[0].status, 'cancelled')
+})
+
 test('oversized tool payloads are sent as truncated text and the turn is marked', async () => {
   const { recorder, requests } = createRecorder()
   recorder.beginTurn(baseStart)
