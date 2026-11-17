@@ -64,6 +64,7 @@ export interface NativeBrowserShellTabsSourceSnapshot {
   setAdsBlocked: (blocked: boolean, options?: { tabId?: number | null }) => Promise<void>
   getAutoPipEnabled: (options?: { tabId?: number | null }) => Promise<boolean>
   setAutoPipEnabled: (enabled: boolean, options?: { tabId?: number | null }) => Promise<void>
+  toggleDevTools?: (options?: { tabId?: number | null }) => void
   openAdvancedSettings: (options?: { tabId?: number | null }) => void
   addTab: (url?: string, active?: boolean) => Promise<number | null>
   addTabToGroup: (
@@ -265,6 +266,7 @@ const NATIVE_BROWSER_SHELL_TAB_COMMAND_KEYS = [
   'setAdsBlocked',
   'getAutoPipEnabled',
   'setAutoPipEnabled',
+  'toggleDevTools',
   'openAdvancedSettings',
 ] as const satisfies readonly (keyof NativeBrowserShellTabsSourceSnapshot)[]
 
@@ -538,17 +540,18 @@ export class NativeBrowserShellTabsSource {
       this.commandBinding?.clearSiteCache(options) ?? Promise.resolve()
     ),
     getAdsBlocked: (options) => (
-      this.commandBinding?.getAdsBlocked(options) ?? Promise.resolve(false)
+      this.commandBinding?.getAdsBlocked?.(options) ?? Promise.reject(new Error('Ad blocking controls unavailable'))
     ),
     setAdsBlocked: (blocked, options) => (
-      this.commandBinding?.setAdsBlocked(blocked, options) ?? Promise.resolve()
+      this.commandBinding?.setAdsBlocked?.(blocked, options) ?? Promise.reject(new Error('Ad blocking controls unavailable'))
     ),
     getAutoPipEnabled: (options) => (
-      this.commandBinding?.getAutoPipEnabled(options) ?? Promise.resolve(false)
+      this.commandBinding?.getAutoPipEnabled?.(options) ?? Promise.reject(new Error('Automatic PiP controls unavailable'))
     ),
     setAutoPipEnabled: (enabled, options) => (
-      this.commandBinding?.setAutoPipEnabled(enabled, options) ?? Promise.resolve()
+      this.commandBinding?.setAutoPipEnabled?.(enabled, options) ?? Promise.reject(new Error('Automatic PiP controls unavailable'))
     ),
+    toggleDevTools: (options) => { this.commandBinding?.toggleDevTools?.(options) },
     openAdvancedSettings: (options) => {
       this.commandBinding?.openAdvancedSettings(options)
     },

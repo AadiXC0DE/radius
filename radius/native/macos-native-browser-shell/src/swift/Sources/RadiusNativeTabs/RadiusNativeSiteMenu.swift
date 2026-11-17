@@ -1,6 +1,19 @@
 import AppKit
 import Foundation
 
+public enum RadiusNativePageSiteControlCommand: String, Sendable {
+  case refresh
+  case toggleAds = "toggle-ads"
+  case toggleAutoPip = "toggle-auto-pip"
+  case toggleDeveloperMode = "toggle-developer-mode"
+}
+
+struct RadiusNativeSiteControlsState: Decodable, Equatable, Sendable {
+  let adsBlocked: Bool?
+  let autoPip: Bool?
+  let developerMode: Bool?
+}
+
 enum RadiusNativeSiteMenuAction: String, Codable, CaseIterable, Sendable {
   case share
   case copyLink = "copy-link"
@@ -24,6 +37,8 @@ struct RadiusNativeSiteMenuThreatProtection: Decodable, Equatable, Sendable {
 
 struct RadiusNativeSiteMenuRequest: Decodable, Equatable, Sendable {
   let pageActions: Bool
+  let pageActionsSessionId: String?
+  let siteControls: RadiusNativeSiteControlsState?
   let sourceTabId: Int?
   let sourceCellId: String?
   let url: String
@@ -35,6 +50,7 @@ struct RadiusNativeSiteMenuRequest: Decodable, Equatable, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case presentation
+    case pageActionsSessionId, siteControls
     case sourceTabId
     case sourceCellId
     case url
@@ -48,6 +64,8 @@ struct RadiusNativeSiteMenuRequest: Decodable, Equatable, Sendable {
   init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     pageActions = try values.decodeIfPresent(String.self, forKey: .presentation) == "page-actions"
+    pageActionsSessionId = try values.decodeIfPresent(String.self, forKey: .pageActionsSessionId)
+    siteControls = try values.decodeIfPresent(RadiusNativeSiteControlsState.self, forKey: .siteControls)
     let decodedSourceTabId = try values.decodeIfPresent(Int.self, forKey: .sourceTabId)
     sourceTabId = decodedSourceTabId.map { $0 > 0 ? $0 : nil } ?? nil
     let decodedSourceCellId = String(

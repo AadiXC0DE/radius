@@ -450,6 +450,14 @@ export type NativeBrowserShellIntent = NativeBrowserShellIntentEnvelope & (
       anchorRect: NativeBrowserShellAnchorRect
     }
   | {
+      action: 'page-site-control'
+      tabId: number
+      cellId: string | null
+      url: string
+      sessionId: string
+      command: import('../site-menu/contracts').PageSiteControlCommand
+    }
+  | {
       action: 'open-site-menu'
       tabId: number
       cellId: string | null

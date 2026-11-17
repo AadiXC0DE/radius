@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { siteContentSettingPattern } from '@shared/site-menu/content-setting-pattern'
 import { getBrowserFocusIntent, isCurrentBrowserFocusIntent, publishBrowserFocusIntent, requestBrowserFocus, subscribeBrowserFocusIntent } from '@renderer/features/navigation/lib/browser-focus-intent'
 import type { BrowserFocusIntent } from '@shared/tabs/browser-focus-intent'
 import { activeTabCloseTarget } from '../lib/active-tab-close-target'
@@ -6113,20 +6114,17 @@ export function useContentViewRuntime(options: {
 
   const getAdsBlocked = React.useCallback(async (options?: BrowserTabActionOptions): Promise<boolean> => {
     const url = getTargetUrl(options)
-    if (!url) return false
-    try {
-      const state = await window.browserShell.contentBlocking.getSiteState({ url })
-      return state.effectiveEnabled
-    } catch {
-      return false
-    }
+    if (!url || !window.browserShell.contentBlocking?.setSiteEnabled) throw new Error('Ad blocking controls unavailable')
+    const state = await window.browserShell.contentBlocking.getSiteState({ url })
+    if (typeof state?.effectiveEnabled !== 'boolean') throw new Error('Ad blocking state unavailable')
+    return state.effectiveEnabled
   }, [getTargetUrl])
 
   const setAdsBlocked = React.useCallback(
     async (blocked: boolean, options?: BrowserTabActionOptions) => {
       const cv = getTargetWebContents(options) as BrowserWebContentsHandle | null
       const url = getTargetUrl(options)
-      if (!url) return
+      if (!url) throw new Error('Ad blocking controls unavailable')
       try {
         await window.browserShell.contentBlocking.setSiteEnabled({ url, enabled: blocked })
         if (cv && !cv.isDestroyed) {
@@ -6134,6 +6132,7 @@ export function useContentViewRuntime(options: {
         }
       } catch (error) {
         console.error('[browser-shell] set ads blocking failed', error)
+        throw error
       }
     },
     [getTargetUrl, getTargetWebContents],
@@ -6142,31 +6141,24 @@ export function useContentViewRuntime(options: {
   const getAutoPipEnabled = React.useCallback(async (options?: BrowserTabActionOptions): Promise<boolean> => {
     const cv = getTargetWebContents(options) as BrowserWebContentsHandle | null
     const url = getTargetUrl(options)
-    if (!cv?.contentSettings || !url) return false
-    try {
-      const value = await cv.contentSettings.get('auto-picture-in-picture', url)
-      return value !== 'block'
-    } catch {
-      return false
-    }
+    if (!cv?.contentSettings?.get || !cv.contentSettings.set || !url || cv.isDestroyed) throw new Error('Automatic PiP controls unavailable')
+    const value = await cv.contentSettings.get('auto-picture-in-picture', url)
+    if (typeof value !== 'string' || !value) throw new Error('Automatic PiP state unavailable')
+    return value !== 'block'
   }, [getTargetUrl, getTargetWebContents])
 
   const setAutoPipEnabled = React.useCallback(
     async (enabled: boolean, options?: BrowserTabActionOptions) => {
       const cv = getTargetWebContents(options) as BrowserWebContentsHandle | null
       const url = getTargetUrl(options)
-      if (!cv?.contentSettings || !url) return
-      let host: string
+      if (!cv?.contentSettings?.set || !url || cv.isDestroyed) throw new Error('Automatic PiP controls unavailable')
+      const pattern = siteContentSettingPattern(url)
+      if (!pattern) throw new Error('Automatic PiP site unavailable')
       try {
-        host = new URL(url).hostname
-      } catch {
-        return
-      }
-      if (!host) return
-      try {
-        await cv.contentSettings.set('auto-picture-in-picture', `[*.]${host}`, enabled ? 'allow' : 'block')
+        await cv.contentSettings.set('auto-picture-in-picture', pattern, enabled ? 'allow' : 'block')
       } catch (error) {
         console.error('[browser-shell] set auto picture-in-picture failed', error)
+        throw error
       }
     },
     [getTargetUrl, getTargetWebContents],

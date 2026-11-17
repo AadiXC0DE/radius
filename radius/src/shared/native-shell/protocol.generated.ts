@@ -114,6 +114,7 @@ export const NATIVE_BROWSER_SHELL_INTENT_ACTIONS = [
   'group-command',
   'tab-tear-out',
   'reorder-tab',
+  'page-site-control',
   'reorder-group'
 ] as const
 export const NATIVE_BROWSER_SHELL_MODEL_FIELDS = {
@@ -586,6 +587,13 @@ export const NATIVE_BROWSER_SHELL_INTENT_FIELDS = {
     'targetPosition',
     'index'
   ],
+  'page-site-control': [
+    'tabId',
+    'cellId',
+    'url',
+    'sessionId',
+    'command'
+  ],
   'reorder-group': [
     'groupId',
     'index',
@@ -638,5 +646,8 @@ export const NATIVE_BROWSER_SHELL_NULLABLE_INTENT_FIELDS = {
     'targetGroupId',
     'targetGroupTabIndex',
     'targetPinnedIndex'
+  ],
+  'page-site-control': [
+    'cellId'
   ]
 } as const

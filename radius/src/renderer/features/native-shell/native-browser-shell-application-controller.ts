@@ -314,7 +314,7 @@ export interface NativeBrowserShellApplicationEnvironment {
   siteToolbar: Pick<
     RendererSiteToolbarService,
     'getSnapshot' | 'openMenu' | 'release' | 'subscribe' | 'updateTarget'
-  >
+  > & Partial<Pick<RendererSiteToolbarService, 'performPageAction'>>
   contentFullscreen: {
     getSnapshot: () => number | null
     subscribe: (listener: () => void) => () => void
@@ -627,6 +627,12 @@ export class NativeBrowserShellApplicationController {
             permissionIntent.cellId,
           )
         ),
+        pageSiteControl: (siteIntent) => {
+          const target = this.siteToolbarTargetForTab(this.currentRuntimeBinding().actions, siteIntent.tabId)
+          this.environment.siteToolbar.updateTarget(target)
+          return this.environment.siteToolbar.performPageAction?.(siteIntent.tabId, siteIntent.url,
+            siteIntent.command, siteIntent.sessionId, siteIntent.cellId) ?? Promise.resolve(false)
+        },
         openSiteMenu: (siteIntent) => {
           const target = this.siteToolbarTargetForTab(
             this.currentRuntimeBinding().actions,
@@ -865,6 +871,31 @@ export class NativeBrowserShellApplicationController {
       setAdsBlocked: (blocked) => tabs.setAdsBlocked(blocked, { tabId }),
       getAutoPipEnabled: () => tabs.getAutoPipEnabled({ tabId }),
       setAutoPipEnabled: (enabled) => tabs.setAutoPipEnabled(enabled, { tabId }),
+      getDeveloperModeEnabled: async () => {
+        const contents = tabs.getWebContentsById(tabId)
+        if (!contents || !tabs.toggleDevTools || !('devToolsOpened' in contents) ||
+            typeof contents.devToolsOpened !== 'boolean') throw new Error('Developer tools unavailable')
+        return contents.devToolsOpened
+      },
+      setDeveloperModeEnabled: async (enabled) => {
+        const contents = tabs.getWebContentsById(tabId)
+        if (!contents || !tabs.toggleDevTools || !('devToolsOpened' in contents) ||
+            typeof contents.devToolsOpened !== 'boolean') throw new Error('Developer tools unavailable')
+        if (contents.devToolsOpened === enabled) return
+        // Opening DevTools is asynchronous even though the command is void.
+        // Do not let an immediately reopened card display its previous state.
+        await new Promise<void>((resolve, reject) => {
+          const event = enabled ? 'devtools-opened' : 'devtools-closed'
+          const done = () => { clearTimeout(timeout); contents.removeEventListener(event, done); resolve() }
+          const timeout = setTimeout(() => {
+            contents.removeEventListener(event, done)
+            reject(new Error('Developer tools did not finish changing state'))
+          }, 5000)
+          contents.addEventListener(event, done, { once: true })
+          try { tabs.toggleDevTools?.({ tabId }) }
+          catch (error) { clearTimeout(timeout); contents.removeEventListener(event, done); reject(error) }
+        })
+      },
       openAdvancedSettings: () => tabs.openAdvancedSettings({ tabId }),
       openThreatProtectionSettings: () => (
         tabs.loadAddress('radius://settings/security', { tabId })

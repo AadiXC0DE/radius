@@ -1366,6 +1366,18 @@
       }
     },
     {
+      "action": "page-site-control",
+      "fields": ["tabId", "cellId", "url", "sessionId", "command"],
+      "nullableFields": ["cellId"],
+      "example": {
+        "tabId": 11,
+        "cellId": "cell-primary",
+        "url": "https://example.com/",
+        "sessionId": "page-actions-contract",
+        "command": "toggle-ads"
+      }
+    },
+    {
       "action": "reorder-group",
       "fields": [
         "groupId",

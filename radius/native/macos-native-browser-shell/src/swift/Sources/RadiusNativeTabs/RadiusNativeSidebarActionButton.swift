@@ -4,7 +4,7 @@ import QuartzCore
 /// Native Clear/section actions keep a stable hit target while providing the
 /// same light/dark hover feedback as the surrounding Radius sidebar controls.
 class RadiusNativeSidebarActionButton: NSButton, RadiusNativeSidebarPointerTarget {
-  enum Surface { case plain, raised, tile, toolbar, urlBar, text, placeholder, accent }
+  enum Surface { case plain, raised, tile, toolbar, siteControl, urlBar, text, placeholder, accent }
   private var tracking: NSTrackingArea?
   private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
   private var pressed = false
@@ -12,6 +12,7 @@ class RadiusNativeSidebarActionButton: NSButton, RadiusNativeSidebarPointerTarge
   private var dark = false
   private var menuOpen = false
   private var surface: Surface = .plain
+  var retainsDisabledHover: Bool { surface == .siteControl }
   var onFocusChanged: ((Bool) -> Void)?
   var pointerHoverEnabled = true {
     didSet {
@@ -143,6 +144,12 @@ class RadiusNativeSidebarActionButton: NSButton, RadiusNativeSidebarPointerTarge
       background = active
         ? (dark ? NSColor.white : NSColor.black).withAlphaComponent(
           dark ? (pressed ? 0.20 : 0.12) : (pressed ? 0.14 : 0.08)) : .clear
+    case .siteControl:
+      // Clicking and the temporary disabled/readback phase must not pulse the
+      // row. Only pointer entry/exit changes its background; the icon confirms
+      // the toggle. Keep hover responsive even while the setting is updating.
+      background = hovered
+        ? (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.12 : 0.08) : .clear
     case .placeholder:
       background = NSColor.white.withAlphaComponent(dark
         ? (active && pressed ? 0.16 : active ? 0.105 : 0.04)
@@ -209,9 +216,9 @@ class RadiusNativeSidebarActionButton: NSButton, RadiusNativeSidebarPointerTarge
         }
       }
     }
-    if surface == .toolbar, backgroundChanged {
+    if (surface == .toolbar || surface == .siteControl), backgroundChanged {
       layer.removeAnimation(forKey: "toolbar-hover")
-      if let previousBackground, isEnabled, window != nil,
+      if let previousBackground, (isEnabled || surface == .siteControl), window != nil, !interactionReducedMotion,
         !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         let animation = CABasicAnimation(keyPath: "backgroundColor")
         animation.fromValue = previousBackground

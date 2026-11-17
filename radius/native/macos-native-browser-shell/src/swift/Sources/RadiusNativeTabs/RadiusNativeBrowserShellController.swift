@@ -3883,6 +3883,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       inlineRenameTitle?.finishRename(commit: false)
     }
     if state.activeTabId != self.state.activeTabId ||
+      state.shellId != self.state.shellId ||
+      (sidebarPageActions.isShown &&
+        state.tabs.first(where: { $0.tabId == activePaneToolbarTargetTabId })?.url != sidebarPageActions.siteURL) ||
       state.nativeLayoutRevision != self.state.nativeLayoutRevision ||
       state.contentFullscreen || state.browserContentHidden ||
       state.sidebarCollapsed != self.state.sidebarCollapsed {
@@ -5483,7 +5486,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     presentSidebarPageActions(from: source)
   }
 
-  private func presentSidebarPageActions(from source: NSView) {
+  private func presentSidebarPageActions(from source: NSView, siteControls: RadiusNativeSiteControlsState? = nil) {
     if sidebarPageActions.isShown, sidebarPageActions.sourceView === source {
       sidebarPageActions.dismiss()
       return
@@ -5491,14 +5494,24 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard let presentation = activePaneToolbarPresentation,
       let tabID = activePaneToolbarTargetTabId else { return }
     let cellID = activePaneToolbarTargetCellId
+    let url = state.tabs.first(where: { $0.tabId == tabID })?.url ?? ""
     let revision = state.nativeLayoutRevision
     let anchor = source.convert(source.bounds, to: rootView)
+    var pageSessionId = ""
     sidebarPageActions.show(from: source, presentation: presentation, dark: state.dark,
+      url: url, siteControls: siteControls,
       onAction: { [weak self, weak source] action in
         guard let self, self.isAttached, self.state.activeTabId == tabID,
           self.state.nativeLayoutRevision == revision,
-          self.activePaneToolbarTargetCellId == cellID else { return }
+          self.activePaneToolbarTargetCellId == cellID,
+          self.state.tabs.first(where: { $0.tabId == tabID })?.url == url else {
+          self?.sidebarPageActions.dismiss()
+          return
+        }
         switch action {
+        case .siteControl(let command):
+          self.emit(.pageSiteControl(tabId: tabID, cellId: cellID, url: url,
+            sessionId: pageSessionId, command: command))
         case .copyLink: self.copySidebarLink()
         case .share:
           guard let source, let tab = self.state.tabs.first(where: { $0.tabId == tabID }), let url = URL(string: tab.url) else { return }
@@ -5518,6 +5531,12 @@ final class RadiusNativeBrowserShellController: NSObject {
           self.emit(.executeExtensionAction(tabId: tabID, cellId: cellID, extensionId: id, anchorRect: anchor))
         }
       }, onClose: { [weak self] in self?.scheduleCollapsedSidebarOverlayHide() })
+    pageSessionId = sidebarPageActions.sessionId
+    if siteControls == nil, sidebarPageActions.isShown,
+      let parsed = URL(string: url), ["http", "https"].contains(parsed.scheme?.lowercased() ?? "") {
+      self.emit(.pageSiteControl(tabId: tabID, cellId: cellID, url: url,
+        sessionId: pageSessionId, command: .refresh))
+    }
   }
 
   private var openURLBarSplitMenuTarget: RadiusNativeURLBarTarget? {
@@ -6819,6 +6838,16 @@ final class RadiusNativeBrowserShellController: NSObject {
     request: RadiusNativeSiteMenuRequest
   ) -> RadiusNativeSiteMenuResponse? {
     if request.pageActions {
+      if let sessionId = request.pageActionsSessionId {
+        guard isAttached, isSpacePresented, sidebarPageActions.isShown,
+          sidebarPageActions.sessionId == sessionId, sidebarPageActions.siteURL == request.url,
+          request.sourceTabId == activePaneToolbarTargetTabId,
+          request.sourceCellId == activePaneToolbarTargetCellId,
+          state.tabs.first(where: { $0.tabId == request.sourceTabId })?.url == request.url,
+          let controls = request.siteControls else { return nil }
+        sidebarPageActions.updateSiteControls(controls)
+        return .init(action: nil)
+      }
       guard isAttached, isSpacePresented, !state.contentFullscreen,
         !spaceCreationActive, abs(creationHeaderTranslation) < 0.01,
         let tabID = activePaneToolbarTargetTabId,
@@ -6836,7 +6865,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       guard let source = resolveSiteControlView(sourceTabId: tabID,
         sourceCellId: activePaneToolbarTargetCellId),
         !source.isHiddenOrHasHiddenAncestor, !source.bounds.isEmpty else { return nil }
-      presentSidebarPageActions(from: source)
+      presentSidebarPageActions(from: source, siteControls: request.siteControls)
       return .init(action: nil)
     }
     let sourceControl = resolveSiteControlView(

@@ -477,6 +477,13 @@ public enum RadiusNativeShellProtocol {
       "targetPosition",
       "index",
     ],
+    "page-site-control": [
+      "tabId",
+      "cellId",
+      "url",
+      "sessionId",
+      "command",
+    ],
     "reorder-group": [
       "groupId",
       "index",
@@ -534,6 +541,7 @@ public enum RadiusNativeIntentAction: String, Codable, CaseIterable, Sendable {
   case groupCommand = "group-command"
   case tabTearOut = "tab-tear-out"
   case reorderTab = "reorder-tab"
+  case pageSiteControl = "page-site-control"
   case reorderGroup = "reorder-group"
 }
 

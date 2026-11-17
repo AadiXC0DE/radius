@@ -229,6 +229,17 @@ export function parseNativeBrowserShellIntent(raw: string): NativeBrowserShellIn
         ? { ...envelope, action: 'open-permission-prompt', tabId, cellId, promptId, anchorRect }
         : null
     }
+    if (value.action === 'page-site-control') {
+      const tabId = Number(value.tabId)
+      const cellId = value.cellId === null ? null : typeof value.cellId === 'string' ? value.cellId.slice(0, 256) : ''
+      const url = typeof value.url === 'string' ? value.url : ''
+      const sessionId = typeof value.sessionId === 'string' ? value.sessionId : ''
+      const command = value.command
+      if (!Number.isSafeInteger(tabId) || tabId <= 0 || cellId === '' || !url || url.length > 8000 ||
+          !sessionId || sessionId.length > 128 ||
+          (command !== 'refresh' && command !== 'toggle-ads' && command !== 'toggle-auto-pip' && command !== 'toggle-developer-mode')) return null
+      return { ...envelope, action: 'page-site-control', tabId, cellId, url, sessionId, command }
+    }
     if (value.action === 'open-site-menu') {
       const tabId = Number(value.tabId)
       const cellId = value.cellId === null
