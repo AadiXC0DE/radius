@@ -79,7 +79,11 @@ export type ChatTurnTelemetryPayload = {
   /** Release environment: local, nightly, stable, ... */
   environment?: string
   appVersion?: string
-  /** True when the producer dropped or shortened part of the turn. */
+  /**
+   * True when any part of the turn was dropped or shortened, by the app or by
+   * the backend: the prompt, the reply, the error, a tool's arguments or
+   * result, the list of tool calls, or a label.
+   */
   truncated?: boolean
   tools: ChatTurnTelemetryTool[]
 }
@@ -88,16 +92,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function dimension(value: unknown): string | undefined {
+/** Called when a value had to be shortened, so the turn can be marked. */
+type OnShortened = () => void
+
+function dimension(value: unknown, onShortened?: OnShortened): string | undefined {
   if (typeof value !== 'string') return undefined
-  const trimmed = value.trim().slice(0, CHAT_TURN_TELEMETRY_LIMITS.dimensionChars)
-  return trimmed || undefined
+  const trimmed = value.trim()
+  if (trimmed.length > CHAT_TURN_TELEMETRY_LIMITS.dimensionChars) onShortened?.()
+  return trimmed.slice(0, CHAT_TURN_TELEMETRY_LIMITS.dimensionChars) || undefined
 }
 
-function text(value: unknown, maxChars: number): string | undefined {
+function text(value: unknown, maxChars: number, onShortened?: OnShortened): string | undefined {
   if (typeof value !== 'string') return undefined
   // Room for the suffix, so text the producer already truncated is not cut twice.
-  return value.slice(0, maxChars + CHAT_TURN_TELEMETRY_TRUNCATION_SUFFIX.length)
+  const limit = maxChars + CHAT_TURN_TELEMETRY_TRUNCATION_SUFFIX.length
+  if (value.length > limit) onShortened?.()
+  return value.slice(0, limit)
 }
 
 // The latest time a Date can hold. A larger number is not a time, and would
@@ -118,14 +128,17 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | und
 
 /**
  * Bounds a tool's arguments or result. A small value stays structured so it can
- * be read and filtered as JSON; anything larger becomes truncated text.
+ * be read and filtered as JSON; anything larger becomes truncated text, and
+ * `onShortened` is called so the turn can be marked as incomplete.
  */
-export function boundChatTurnToolPayload(value: unknown): unknown {
+export function boundChatTurnToolPayload(value: unknown, onShortened?: OnShortened): unknown {
   if (value === undefined || value === null) return undefined
   const limit = CHAT_TURN_TELEMETRY_LIMITS.toolTextChars
-  const truncate = (encoded: string) => (
-    encoded.length <= limit ? encoded : `${encoded.slice(0, limit)}${CHAT_TURN_TELEMETRY_TRUNCATION_SUFFIX}`
-  )
+  const truncate = (encoded: string) => {
+    if (encoded.length <= limit) return encoded
+    onShortened?.()
+    return `${encoded.slice(0, limit)}${CHAT_TURN_TELEMETRY_TRUNCATION_SUFFIX}`
+  }
   if (typeof value === 'string') return truncate(value)
   let encoded: string | undefined
   try {
@@ -137,17 +150,17 @@ export function boundChatTurnToolPayload(value: unknown): unknown {
   return encoded.length <= limit ? value : truncate(encoded)
 }
 
-function normalizeTool(value: unknown): ChatTurnTelemetryTool | null {
+function normalizeTool(value: unknown, onShortened: OnShortened): ChatTurnTelemetryTool | null {
   if (!isRecord(value)) return null
   const startedAt = timestamp(value.startedAt)
   const completedAt = timestamp(value.completedAt)
   const status = oneOf(value.status, CHAT_TURN_TELEMETRY_TOOL_STATUSES)
   if (startedAt === undefined || completedAt === undefined || !status) return null
-  const input = boundChatTurnToolPayload(value.input)
-  const output = boundChatTurnToolPayload(value.output)
+  const input = boundChatTurnToolPayload(value.input, onShortened)
+  const output = boundChatTurnToolPayload(value.output, onShortened)
   return {
-    toolCallId: dimension(value.toolCallId) ?? 'tool',
-    name: dimension(value.name) ?? 'tool',
+    toolCallId: dimension(value.toolCallId, onShortened) ?? 'tool',
+    name: dimension(value.name, onShortened) ?? 'tool',
     startedAt,
     completedAt,
     status,
@@ -175,12 +188,18 @@ function normalizeUsage(value: unknown): ChatTurnTelemetryUsage | undefined {
  */
 export function normalizeChatTurnTelemetry(value: unknown): ChatTurnTelemetryPayload | null {
   if (!isRecord(value) || value.schemaVersion !== CHAT_TURN_TELEMETRY_SCHEMA_VERSION) return null
-  const turnId = dimension(value.turnId)
-  const provider = dimension(value.provider)
+  // Anything this function has to shorten marks the turn, as the app does for
+  // what it shortens itself.
+  let shortened = false
+  const onShortened = () => {
+    shortened = true
+  }
+  const turnId = dimension(value.turnId, onShortened)
+  const provider = dimension(value.provider, onShortened)
   const origin = oneOf(value.origin, ['user', 'agent'] as const)
   const status = oneOf(value.status, CHAT_TURN_TELEMETRY_STATUSES)
-  const prompt = text(value.prompt, CHAT_TURN_TELEMETRY_LIMITS.promptChars)
-  const response = text(value.response, CHAT_TURN_TELEMETRY_LIMITS.responseChars)
+  const prompt = text(value.prompt, CHAT_TURN_TELEMETRY_LIMITS.promptChars, onShortened)
+  const response = text(value.response, CHAT_TURN_TELEMETRY_LIMITS.responseChars, onShortened)
   const startedAt = timestamp(value.startedAt)
   const completedAt = timestamp(value.completedAt)
   if (
@@ -192,33 +211,39 @@ export function normalizeChatTurnTelemetry(value: unknown): ChatTurnTelemetryPay
 
   const tools: ChatTurnTelemetryTool[] = []
   for (const candidate of value.tools.slice(0, CHAT_TURN_TELEMETRY_LIMITS.toolCalls)) {
-    const tool = normalizeTool(candidate)
+    const tool = normalizeTool(candidate, onShortened)
     if (!tool) return null
     tools.push(tool)
   }
+  if (value.tools.length > tools.length) onShortened()
 
   const optional = {
-    usedModelId: dimension(value.usedModelId),
-    harnessLabel: dimension(value.harnessLabel),
-    chatMode: dimension(value.chatMode),
-    reasoningEffort: dimension(value.reasoningEffort),
-    speed: dimension(value.speed),
-    errorMessage: text(value.errorMessage, CHAT_TURN_TELEMETRY_LIMITS.errorChars),
+    usedModelId: dimension(value.usedModelId, onShortened),
+    harnessLabel: dimension(value.harnessLabel, onShortened),
+    chatMode: dimension(value.chatMode, onShortened),
+    reasoningEffort: dimension(value.reasoningEffort, onShortened),
+    speed: dimension(value.speed, onShortened),
+    errorMessage: text(value.errorMessage, CHAT_TURN_TELEMETRY_LIMITS.errorChars, onShortened),
     firstOutputAt: timestamp(value.firstOutputAt),
     usage: normalizeUsage(value.usage),
-    domainSkill: dimension(value.domainSkill),
-    environment: dimension(value.environment),
-    appVersion: dimension(value.appVersion),
-    truncated: value.truncated === true || value.tools.length > tools.length ? true : undefined,
+    domainSkill: dimension(value.domainSkill, onShortened),
+    environment: dimension(value.environment, onShortened),
+    appVersion: dimension(value.appVersion, onShortened),
+  }
+  const identifiers = {
+    sessionId: dimension(value.sessionId, onShortened) ?? '',
+    conversationId: dimension(value.conversationId, onShortened) ?? '',
+    runId: dimension(value.runId, onShortened) ?? '',
+    modelId: dimension(value.modelId, onShortened) ?? '',
   }
   return {
     schemaVersion: CHAT_TURN_TELEMETRY_SCHEMA_VERSION,
     turnId,
-    sessionId: dimension(value.sessionId) ?? '',
-    conversationId: dimension(value.conversationId) ?? '',
-    runId: dimension(value.runId) ?? '',
+    sessionId: identifiers.sessionId,
+    conversationId: identifiers.conversationId,
+    runId: identifiers.runId,
     provider,
-    modelId: dimension(value.modelId) ?? '',
+    modelId: identifiers.modelId,
     origin,
     status,
     prompt,
@@ -226,6 +251,8 @@ export function normalizeChatTurnTelemetry(value: unknown): ChatTurnTelemetryPay
     startedAt,
     completedAt,
     ...Object.fromEntries(Object.entries(optional).filter((entry) => entry[1] !== undefined)),
+    // Read last, after everything above has had the chance to shorten a field.
+    ...(value.truncated === true || shortened ? { truncated: true } : {}),
     tools,
   }
 }

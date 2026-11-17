@@ -15,6 +15,28 @@ export type ChatTelemetrySender = {
   installId: string
   /** Absent when signed out: the backend then stores the turn under the install id. */
   accessToken?: string
+  /**
+   * The account the token belongs to. A turn is only reported under an account
+   * when the same account was signed in when the turn started.
+   */
+  userId?: string
+}
+
+/**
+ * The account an access token names: its `sub` claim, which is what the
+ * backend attributes a turn to. Read without verifying the token, because it
+ * is only used to compare two tokens this app was itself issued.
+ */
+export function accessTokenUserId(accessToken: string): string | undefined {
+  const payload = accessToken.split('.')[1]
+  if (!payload) return undefined
+  try {
+    const claims: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+    const subject = typeof claims === 'object' && claims !== null ? (claims as { sub?: unknown }).sub : undefined
+    return typeof subject === 'string' && subject ? subject : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export type SendChatTurnTelemetryOptions = {

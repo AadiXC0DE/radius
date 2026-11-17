@@ -12,7 +12,10 @@ import {
   ChatTurnTelemetryRecorder,
   type ChatTurnTelemetryStart,
 } from '../../src/main/lib/observability/chat-telemetry/chat-turn-recorder.ts'
-import type { ChatTelemetrySender } from '../../src/main/lib/observability/chat-telemetry/client.ts'
+import {
+  accessTokenUserId,
+  type ChatTelemetrySender,
+} from '../../src/main/lib/observability/chat-telemetry/client.ts'
 import { shouldRecordChatTelemetry } from '../../src/main/lib/observability/chat-telemetry/config.ts'
 
 const TURN_ID = 'turn-11111111-2222-4333-8444-555555555555'
@@ -33,7 +36,7 @@ const baseStart: ChatTurnTelemetryStart = {
 }
 
 const configuredEnv = { MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://radiusbrowser.test/' }
-const signedIn: ChatTelemetrySender = { installId: 'install-abc', accessToken: 'access-token' }
+const signedIn: ChatTelemetrySender = { installId: 'install-abc', accessToken: 'access-token', userId: 'user_a' }
 const signedOut: ChatTelemetrySender = { installId: 'install-abc' }
 
 function turnEvent(input: {
@@ -72,11 +75,14 @@ function createRecorder(options: {
   env?: Record<string, string | undefined>
   preference?: boolean
   sender?: ChatTelemetrySender
+  /** Who is signed in when the turn starts, then when it finishes. */
+  senders?: [ChatTelemetrySender, ChatTelemetrySender]
   responses?: Array<number | Error>
 } = {}) {
   const requests: SentRequest[] = []
   const delays: number[] = []
   const responses = [...(options.responses ?? [])]
+  const senders = [...(options.senders ?? [])]
   const recorder = new ChatTurnTelemetryRecorder({
     env: options.env ?? configuredEnv,
     fetch: async (url, init) => {
@@ -95,7 +101,7 @@ function createRecorder(options: {
       delays.push(ms)
     },
     readShareChatTelemetry: async () => options.preference ?? true,
-    resolveSender: async () => options.sender ?? signedIn,
+    resolveSender: async () => senders.shift() ?? options.sender ?? signedIn,
     resolveAppContext: async () => ({ environment: 'nightly', appVersion: '0.1.100-nightly.49' }),
   })
   return { recorder, requests, delays }
@@ -184,6 +190,57 @@ test('a signed-out turn is sent anonymously under the install id', async () => {
   assert.equal(requests.length, 1)
   assert.equal(requests[0].headers.Authorization, undefined)
   assert.equal(requests[0].headers['X-Install-Id'], 'install-abc')
+})
+
+test('a turn that outlives its account is not reported under the next account', async () => {
+  const accountA: ChatTelemetrySender = { installId: 'install-abc', accessToken: 'token-a', userId: 'user_a' }
+  const accountB: ChatTelemetrySender = { installId: 'install-abc', accessToken: 'token-b', userId: 'user_b' }
+  const unnamed: ChatTelemetrySender = { installId: 'install-abc', accessToken: 'opaque-token' }
+  const cases: Array<{ name: string; senders: [ChatTelemetrySender, ChatTelemetrySender]; authorization?: string }> = [
+    { name: 'another account signed in mid-turn', senders: [accountA, accountB] },
+    { name: 'signed in mid-turn', senders: [signedOut, accountB] },
+    { name: 'signed out mid-turn', senders: [accountA, signedOut] },
+    { name: 'token names no account', senders: [unnamed, unnamed] },
+    {
+      name: 'same account, token refreshed mid-turn',
+      senders: [accountA, { ...accountA, accessToken: 'token-a-refreshed' }],
+      authorization: 'Bearer token-a-refreshed',
+    },
+  ]
+  for (const { name, senders, authorization } of cases) {
+    const { recorder, requests } = createRecorder({ senders })
+    recorder.beginTurn(baseStart)
+    await finishCompleted(recorder)
+
+    assert.equal(requests.length, 1, name)
+    assert.equal(requests[0].headers.Authorization, authorization, name)
+    assert.equal(requests[0].headers['X-Install-Id'], 'install-abc', name)
+  }
+})
+
+test('the account a turn starts under is not looked up when telemetry is off', async () => {
+  let lookups = 0
+  const recorder = new ChatTurnTelemetryRecorder({
+    env: configuredEnv,
+    readShareChatTelemetry: async () => false,
+    resolveSender: async () => {
+      lookups += 1
+      return signedIn
+    },
+  })
+  recorder.beginTurn(baseStart)
+  await finishCompleted(recorder)
+
+  assert.equal(lookups, 0)
+})
+
+test('the account is read from the access token the backend will verify', () => {
+  const token = (claims: unknown) => `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`
+
+  assert.equal(accessTokenUserId(token({ sub: 'user_01ABC', sid: 'session_1' })), 'user_01ABC')
+  for (const unnamed of [token({}), token({ sub: 42 }), token({ sub: '' }), token(null), 'opaque-token', 'a.not-json.c', '']) {
+    assert.equal(accessTokenUserId(unnamed), undefined, unnamed)
+  }
 })
 
 test('Pi turns are reported through the same recorder as every other harness', async () => {
@@ -277,6 +334,60 @@ test('oversized tool payloads are sent as truncated text and the turn is marked'
   assert.equal(typeof turn.tools[0].input, 'string')
   assert.ok(String(turn.tools[0].input).endsWith('… [truncated]'))
   assert.ok(String(turn.tools[0].output).length < 20_000)
+})
+
+test('a turn is marked whenever any one part of it was shortened', async () => {
+  const oversizedTool = turnEvent({
+    seq: 1,
+    kind: 'tool.completed',
+    status: 'completed',
+    payload: { toolId: 'tool-1', toolName: 'Read', result: 'y'.repeat(CHAT_TURN_TELEMETRY_LIMITS.toolTextChars + 1) },
+  })
+  const oversizedArgs = turnEvent({
+    seq: 1,
+    kind: 'tool.completed',
+    status: 'completed',
+    payload: { toolId: 'tool-1', toolName: 'Write', args: { content: 'x'.repeat(CHAT_TURN_TELEMETRY_LIMITS.toolTextChars) } },
+  })
+  const cases: Array<{
+    name: string
+    start?: Partial<ChatTurnTelemetryStart>
+    events?: CanonicalRadiusAgentEvent[]
+    message?: string
+    truncated: true | undefined
+  }> = [
+    { name: 'one long tool result', events: [oversizedTool], truncated: true },
+    { name: 'one large set of tool arguments', events: [oversizedArgs], truncated: true },
+    { name: 'a long prompt', start: { userText: 'p'.repeat(CHAT_TURN_TELEMETRY_LIMITS.promptChars + 1) }, truncated: true },
+    { name: 'a long error', message: 'e'.repeat(CHAT_TURN_TELEMETRY_LIMITS.errorChars + 1), truncated: true },
+    {
+      name: 'everything exactly at its limit',
+      start: { userText: 'p'.repeat(CHAT_TURN_TELEMETRY_LIMITS.promptChars) },
+      events: [turnEvent({
+        seq: 1,
+        kind: 'tool.completed',
+        status: 'completed',
+        payload: { toolId: 'tool-1', toolName: 'Read', result: 'y'.repeat(CHAT_TURN_TELEMETRY_LIMITS.toolTextChars) },
+      })],
+      message: 'e'.repeat(CHAT_TURN_TELEMETRY_LIMITS.errorChars),
+      truncated: undefined,
+    },
+  ]
+  for (const { name, start, events, message, truncated } of cases) {
+    const { recorder, requests } = createRecorder()
+    recorder.beginTurn({ ...baseStart, ...start })
+    recorder.recordEvents(TURN_ID, events ?? [])
+    await recorder.finishTurn(TURN_ID, {
+      status: message ? 'failed' : 'completed',
+      ...(message ? { message } : {}),
+      completedAt: baseStart.startedAt + 5_000,
+    })
+
+    const { turn } = requests[0]
+    assert.equal(turn.truncated, truncated, name)
+    // The backend agrees: it has nothing further to shorten, and keeps the mark.
+    assert.deepEqual(normalizeChatTurnTelemetry(turn), turn, name)
+  }
 })
 
 test('a turn too large for one request drops its largest tool payloads, not its tool calls', async () => {

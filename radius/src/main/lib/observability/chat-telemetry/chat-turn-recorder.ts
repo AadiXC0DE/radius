@@ -10,6 +10,7 @@ import {
 } from '@inspector/contracts'
 
 import {
+  accessTokenUserId,
   sendChatTurnTelemetry,
   type ChatTelemetryFetch,
   type ChatTelemetrySender,
@@ -80,6 +81,8 @@ type ChatTurnTelemetryRecorderOptions = {
 type TurnRecord = {
   context: ChatTurnTelemetryStart
   gate: Promise<boolean>
+  /** The account signed in when the turn started; undefined when signed out. */
+  startedBy: Promise<string | undefined>
   assistantSegmentOrder: string[]
   assistantFinalBySegment: Map<string, string>
   assistantDeltasBySegment: Map<string, string[]>
@@ -89,6 +92,7 @@ type TurnRecord = {
   toolStartsById: Map<string, number>
   toolCalls: ChatTurnTelemetryTool[]
   toolCallsTruncated: boolean
+  toolPayloadsTruncated: boolean
   usage: ChatTurnTelemetryUsage
   errorMessage?: string
 }
@@ -106,9 +110,30 @@ function stringPayload(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
-function optionalToolPayload(key: 'input' | 'output', value: unknown): Partial<ChatTurnTelemetryTool> {
-  const bounded = boundChatTurnToolPayload(value)
+function optionalToolPayload(
+  record: TurnRecord,
+  key: 'input' | 'output',
+  value: unknown,
+): Partial<ChatTurnTelemetryTool> {
+  const bounded = boundChatTurnToolPayload(value, () => {
+    record.toolPayloadsTruncated = true
+  })
   return bounded === undefined ? {} : { [key]: bounded }
+}
+
+/**
+ * Who a finished turn is reported as. A turn can outlive the account that
+ * started it: signing out and into another account does not stop a running
+ * turn. Its conversation is only reported under an account when that same
+ * account started it, and otherwise goes under the install id alone.
+ */
+function senderForTurn(current: ChatTelemetrySender, startedBy: string | undefined): ChatTelemetrySender {
+  const sameAccount = current.accessToken !== undefined
+    && current.userId !== undefined
+    && current.userId === startedBy
+  return sameAccount
+    ? { installId: current.installId, accessToken: current.accessToken, userId: current.userId }
+    : { installId: current.installId }
 }
 
 // Pi's tool events have no failed state: a call that returned an error ends
@@ -148,7 +173,9 @@ async function resolveElectronSender(): Promise<ChatTelemetrySender> {
   // A signed-out user, or a token that cannot be refreshed, sends the turn
   // under the install id alone.
   const accessToken = await getWorkOSAuthAccessToken().catch(() => null)
-  return { installId: getInstallId(), ...(accessToken ? { accessToken } : {}) }
+  if (!accessToken) return { installId: getInstallId() }
+  const userId = accessTokenUserId(accessToken)
+  return { installId: getInstallId(), accessToken, ...(userId ? { userId } : {}) }
 }
 
 async function resolveElectronAppContext(): Promise<ChatTelemetryAppContext> {
@@ -191,6 +218,11 @@ function buildTurnPayload(
   const domainSkill = getActiveDomainSkillVersion(context.conversationId)
   const errorMessage = end.message ?? record.errorMessage
   const hasUsage = Object.keys(record.usage).length > 0
+  const truncated = record.responseTruncated
+    || record.toolCallsTruncated
+    || record.toolPayloadsTruncated
+    || context.userText.length > LIMITS.promptChars
+    || (errorMessage?.length ?? 0) > LIMITS.errorChars
   return {
     schemaVersion: CHAT_TURN_TELEMETRY_SCHEMA_VERSION,
     turnId: context.turnId,
@@ -216,7 +248,7 @@ function buildTurnPayload(
     ...(domainSkill ? { domainSkill: `${domainSkill.domain}@${domainSkill.hash}` } : {}),
     ...(appContext.environment ? { environment: appContext.environment } : {}),
     ...(appContext.appVersion ? { appVersion: appContext.appVersion } : {}),
-    ...(record.responseTruncated || record.toolCallsTruncated ? { truncated: true } : {}),
+    ...(truncated ? { truncated: true } : {}),
     tools: record.toolCalls,
   }
 }
@@ -273,6 +305,12 @@ export class ChatTurnTelemetryRecorder {
     const record: TurnRecord = {
       context,
       gate,
+      // Looked up now, while the account that started the turn is still the
+      // one signed in, and only when the turn is going to be reported.
+      startedBy: gate
+        .then((enabled) => (enabled ? this.resolveSender() : undefined))
+        .then((sender) => (sender?.accessToken ? sender.userId : undefined))
+        .catch(() => undefined),
       assistantSegmentOrder: [],
       assistantFinalBySegment: new Map(),
       assistantDeltasBySegment: new Map(),
@@ -281,6 +319,7 @@ export class ChatTurnTelemetryRecorder {
       toolStartsById: new Map(),
       toolCalls: [],
       toolCallsTruncated: false,
+      toolPayloadsTruncated: false,
       usage: {},
     }
     this.records.set(context.turnId, record)
@@ -348,8 +387,8 @@ export class ChatTurnTelemetryRecorder {
             startedAt: startedAt ?? event.createdAt,
             completedAt: event.createdAt,
             status: toolCallStatus(record.context.provider, event.status, event.payload.result),
-            ...optionalToolPayload('input', event.payload.args),
-            ...optionalToolPayload('output', event.payload.result),
+            ...optionalToolPayload(record, 'input', event.payload.args),
+            ...optionalToolPayload(record, 'output', event.payload.result),
           })
           break
         }
@@ -385,10 +424,12 @@ export class ChatTurnTelemetryRecorder {
       const enabled = await record.gate
       if (!enabled) return
       try {
-        const [sender, appContext] = await Promise.all([
+        const [current, startedBy, appContext] = await Promise.all([
           this.resolveSender(),
+          record.startedBy,
           this.resolveAppContext().catch((): ChatTelemetryAppContext => ({})),
         ])
+        const sender = senderForTurn(current, startedBy)
         await sendChatTurnTelemetry({
           settings: readChatTelemetrySettings(this.env),
           body: serializeTurnPayload(buildTurnPayload(record, end, appContext)),
