@@ -15,7 +15,7 @@ import {
   stripSkillFrontmatter,
 } from '../../../lib/skills/skills-service.ts'
 
-import { noteActiveDomainSkillVersion } from '../../../lib/observability/tcc/domain-skill-versions.ts'
+import { noteActiveDomainSkillVersion } from '../../../lib/observability/chat-telemetry/domain-skill-versions.ts'
 
 import { BROWSER_HARNESS_EXTENSION_ID } from './browser-harness-ids.ts'
 

@@ -58,14 +58,6 @@ export type RadiusAgentHostRuntimeSettings = {
   purpose?: 'chat' | 'title-generation'
 }
 
-export type RadiusAgentHostTelemetryUser = {
-  userId?: string
-  userName?: string
-  userEmail?: string
-  orgId?: string
-  orgName?: string
-}
-
 export type RadiusAgentHostClientMessage =
   | {
       type: 'start_pi_turn'
@@ -81,8 +73,6 @@ export type RadiusAgentHostClientMessage =
       browserHarness: RadiusAgentHostBrowserHarnessContext
       prompt: string
       images: RadiusAgentHostImage[]
-      telemetryEnabled: boolean
-      telemetryUser?: RadiusAgentHostTelemetryUser
       pi: RadiusAgentHostPiConfig
     }
   | {

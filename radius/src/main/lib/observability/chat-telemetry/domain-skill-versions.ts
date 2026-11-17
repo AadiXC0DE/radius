@@ -1,8 +1,8 @@
 /**
  * Which learned browser domain skill (and which version of it) was injected
  * into a conversation's most recent turn. The browser harness writes entries
- * when it builds the skill hint; the chat-turn TCC recorder reads them at
- * metadata-build time, so telemetry can compare run outcomes across skill
+ * when it builds the skill hint; the chat-turn telemetry recorder reads them
+ * when the turn ends, so telemetry can compare run outcomes across skill
  * versions without either module importing the other's internals.
  */
 

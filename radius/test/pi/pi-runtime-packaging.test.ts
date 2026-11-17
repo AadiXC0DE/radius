@@ -532,7 +532,6 @@ test('Radius starts Pi RPC with a background Node runtime instead of the main ap
   assert.match(cli, /withPiNodeOptions/)
   assert.match(cli, /NODE_OPTIONS/)
   assert.match(cli, /--experimental-websocket/)
-  assert.match(host, /ensurePiTccTelemetrySession\([\s\S]*message\.pi\.env/)
 })
 
 test('Pi runner hides reasoning events for every provider when the setting is enabled', async () => {

@@ -11,7 +11,6 @@ import type {
   RadiusAgentHostPiConfig,
   RadiusAgentHostRuntimeSettings,
   RadiusAgentHostServerMessage,
-  RadiusAgentHostTelemetryUser,
 } from '@shared/agent-runtime/agent-host-contracts'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import type { ParsedPiRuntimeModel } from '@shared/pi/codex-models'
@@ -46,8 +45,6 @@ export type StartHostedPiTurnOptions = {
   browserHarness: RadiusAgentHostBrowserHarnessContext
   prompt: string
   images: RadiusAgentHostImage[]
-  telemetryEnabled: boolean
-  telemetryUser?: RadiusAgentHostTelemetryUser
 }
 
 export type PrewarmHostedPiSessionOptions = {

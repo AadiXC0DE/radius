@@ -33,8 +33,6 @@ import {
 import { attachResolvedTabContextToRequest } from '@main/lib/content-fetch/resolve-tab-attachments'
 import { buildBrowserHarnessPromptHint } from '@main/features/browser-harness/register-browser-harness-feature'
 import { radiusAgentHostManager } from '@main/lib/agent-runtime/host/agent-host-manager'
-import { resolvePiTccTelemetryUser } from '@main/lib/observability/tcc/identity'
-import { shouldCreatePiTccTelemetrySession } from '@main/lib/observability/tcc/pi-session'
 import type {
   RadiusAgentHostBrowserHarnessContext,
   RadiusAgentHostBrowserHarnessControlLease,
@@ -275,8 +273,6 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
 
     const preferences = getNativeSettingsPreferences()
     const hideReasoningEvents = preferences.hideReasoningEvents
-    const telemetryEnabled = shouldCreatePiTccTelemetrySession(preferences.shareChatTelemetry)
-    const telemetryUser = telemetryEnabled ? await resolvePiTccTelemetryUser() : undefined
 
     const end = await radiusAgentHostManager.startPiTurn({
       requestId,
@@ -291,8 +287,6 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       browserHarness,
       prompt: buildPiPrompt(preparedRequest, browserHarnessHint),
       images: toPiImages(preparedRequest),
-      telemetryEnabled,
-      telemetryUser,
     }, {
       onEvent: (event, eventModelId) => {
         if (hideReasoningEvents && event.type === 'thinking') return

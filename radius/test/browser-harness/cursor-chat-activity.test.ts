@@ -60,7 +60,7 @@ function fixture() {
   const noOp = () => {}
   vm.runInNewContext(fanOutSource, { exports, updateBrowserHarnessCursorEvents: cursor.updateBrowserHarnessCursorEvents,
     noteTurnActivity: noOp, turnStallContext: noOp, reportTurnStallToSentry: noOp,
-    chatTurnTccTelemetryRecorder: { recordEvents: noOp }, chatTurnEventsChannel: noOp, logChatSendDebug: noOp,
+    chatTurnTelemetryRecorder: { recordEvents: noOp }, chatTurnEventsChannel: noOp, logChatSendDebug: noOp,
   })
   const broadcast = Object.assign(new exports.ChatFanOut(), {
     journal: { fileBackEventImages: (event: unknown) => event, appendEvents: noOp },

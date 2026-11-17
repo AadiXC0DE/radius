@@ -159,9 +159,6 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.312",
     "@anthropic-ai/sdk": "^0.93.0",
-    "@contextcompany/api": "^1.0.2",
-    "@contextcompany/custom": "^1.0.1",
-    "@contextcompany/pi": "^1.1.1",
     "@cursor/sdk": "1.0.22",
     "@devicon/react": "^0.0.3",
     "@earendil-works/pi-ai": "0.79.1",

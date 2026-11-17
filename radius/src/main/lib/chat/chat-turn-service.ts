@@ -147,7 +147,7 @@ import {
 import { reportHarnessFailureToSentry } from '@main/lib/observability/agent-harness-failure-sentry'
 import { selectHarnessFailureDetails } from '@shared/chat/harness-failure'
 import { initializeTurnStallHostHealth } from '@main/lib/observability/agent-turn-stall-host-health'
-import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
+import { chatTurnTelemetryRecorder } from '@main/lib/observability/chat-telemetry/chat-turn-recorder'
 import type {
   RadiusAgentHostBrowserHarnessContext,
   RadiusAgentHostBrowserHarnessControlLease,
@@ -811,7 +811,7 @@ export class ChatTurnService {
     })
     this.activeByRequestId.set(request.requestId, active)
     this.activeByTurnId.set(turnId, active)
-    this.beginTurnTccTelemetry(active, 'user')
+    this.beginTurnTelemetry(active, 'user')
     logChatSendDebug('chat-turn-service:start-turn-created', {
       requestId: request.requestId,
       turnId,
@@ -939,7 +939,7 @@ export class ChatTurnService {
     // the 20 s grace period. Hold the lease like a detached surface instead:
     // a surface that later attaches takes over, and user takeover still wins.
     this.holdBrowserControlWhileDetached(active, 'agent-initiated')
-    this.beginTurnTccTelemetry(active, 'agent')
+    this.beginTurnTelemetry(active, 'agent')
     logChatSendDebug('chat-turn-service:agent-initiated-turn-created', {
       requestId,
       turnId,
@@ -1993,7 +1993,7 @@ export class ChatTurnService {
       active.turnId,
       activeTurnIndexForRequest(active.request) ?? 0,
     )
-    this.finishTurnTccTelemetry(active, 'cancelled', undefined, completedAt)
+    this.finishTurnTelemetry(active, 'cancelled', undefined, completedAt)
     this.sendEnd(active, endPayload)
     this.disposeActiveTurn(active)
   }
@@ -2389,7 +2389,7 @@ export class ChatTurnService {
       active.turnId,
       completedTurnIndex,
     )
-    this.finishTurnTccTelemetry(active, status, endPayload.message, completedAt)
+    this.finishTurnTelemetry(active, status, endPayload.message, completedAt)
     const traceMeta = browserTraceMetaForTurn(active)
     if (traceMeta) {
       finishBrowserTraceForTurn(active.turnId, traceMeta, {
@@ -2863,15 +2863,13 @@ export class ChatTurnService {
   }
 
   /**
-   * TCC chat telemetry is a host concern recorded here, at the one point every
-   * harness's turns flow through, so new runtime extensions are covered by
-   * default. Pi turns are skipped: the Pi harness keeps its richer raw-event
-   * instrumentation inside the agent host (see chat-turn-recorder.ts).
+   * Chat telemetry is a host concern recorded here, at the one point every
+   * harness's turns flow through, so Pi and every runtime extension are
+   * covered by default (see chat-telemetry/chat-turn-recorder.ts).
    */
-  private beginTurnTccTelemetry(active: ActiveTurn, origin: 'user' | 'agent'): void {
+  private beginTurnTelemetry(active: ActiveTurn, origin: 'user' | 'agent'): void {
     chatTurnSentryRecorder.start({ turnId: active.turnId, conversationId: active.conversationId, requestId: active.requestId, provider: active.source, model: active.modelId, startedAt: active.startedAt, trace: active.request.trace })
-    if (active.source === PI_RUNTIME_PROVIDER_ID) return
-    chatTurnTccTelemetryRecorder.beginTurn({
+    chatTurnTelemetryRecorder.beginTurn({
       turnId: active.turnId,
       chatSessionId: active.request.sessionId,
       conversationId: active.conversationId,
@@ -2880,20 +2878,22 @@ export class ChatTurnService {
       modelId: active.modelId,
       harnessLabel: getRuntimeManagedAgentExtensionForProvider(active.source)?.metadata?.label,
       chatMode: active.request.context.runtime.chatMode === 'plan' ? 'plan' : 'agent',
+      reasoningEffort: active.request.context.runtime.intelligenceLevel,
+      speed: active.request.context.runtime.speed,
       origin,
       userText: latestUserTextFromRequest(active.request),
       startedAt: active.startedAt,
     })
   }
 
-  private finishTurnTccTelemetry(
+  private finishTurnTelemetry(
     active: ActiveTurn,
     status: Exclude<ChatTurnStatus, 'running'>,
     message: string | undefined,
     completedAt: number,
   ): void {
     chatTurnSentryRecorder.finish(active.turnId, status, completedAt)
-    void chatTurnTccTelemetryRecorder.finishTurn(active.turnId, {
+    void chatTurnTelemetryRecorder.finishTurn(active.turnId, {
       status,
       message,
       completedAt,
@@ -2918,7 +2918,7 @@ export class ChatTurnService {
     // OOM. Idempotent: the journal insert re-running this is a no-op on refs.
     const refEvents = events.map((event) => this.journal.fileBackEventImages(event))
     this.journal.appendEvents(refEvents)
-    chatTurnTccTelemetryRecorder.recordEvents(active.turnId, refEvents)
+    chatTurnTelemetryRecorder.recordEvents(active.turnId, refEvents)
     chatTurnSentryRecorder.record(active.turnId, refEvents)
     const payload: BrowserShellChatTurnEventsPayload = {
       turnId: active.turnId,
@@ -3106,10 +3106,10 @@ export class ChatTurnService {
     active.controlAttachments.clear()
     this.activeByRequestId.delete(active.requestId)
     this.activeByTurnId.delete(active.turnId)
-    // Safety net: finishTurnTccTelemetry already popped the record on the end
+    // Safety net: finishTurnTelemetry already popped the record on the end
     // paths; this only drops a leftover record if a turn is disposed without
     // ever reaching an end payload.
-    chatTurnTccTelemetryRecorder.abandonTurn(active.turnId)
+    chatTurnTelemetryRecorder.abandonTurn(active.turnId)
     chatTurnSentryRecorder.finish(active.turnId, 'cancelled')
   }
 }

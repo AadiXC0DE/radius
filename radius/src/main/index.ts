@@ -7722,6 +7722,9 @@ async function runAppQuitCleanup(): Promise<void> {
     // Persistent Claude Code SDK sessions (and their background tasks) die with the app.
     import('@main/lib/claude-code/session-manager.ts')
       .then(({ closeAllClaudeCodeSessions }) => closeAllClaudeCodeSessions()),
+    // Let chat turns that are already being reported to the backend land.
+    import('@main/lib/observability/chat-telemetry/chat-turn-recorder.ts')
+      .then(({ chatTurnTelemetryRecorder }) => chatTurnTelemetryRecorder.flush(2_000)),
   ]).then((results) => {
     for (const result of results) {
       if (result.status === 'rejected') {
