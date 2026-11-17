@@ -8654,12 +8654,14 @@ button.tab-audio-indicator {
 
 .newtab-default-browser-prompt {
   --newtab-default-browser-accent: var(--newtab-submit-bg-active, var(--newtab-accent));
+  container: default-browser-prompt / inline-size;
+  box-sizing: border-box;
   pointer-events: auto;
   width: 100%;
   min-height: 40px;
   margin: 0 0 12px;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
@@ -8682,10 +8684,15 @@ button.tab-audio-indicator {
 }
 
 .newtab-default-browser-copy {
+  flex: 1 1 0;
   color: color-mix(in srgb, var(--newtab-fg) 92%, transparent);
   font-size: 12px;
   font-weight: 500;
   line-height: 16px;
+}
+
+.newtab-default-browser-copy-compact {
+  display: none;
 }
 
 .newtab-default-browser-actions {
@@ -8703,7 +8710,10 @@ button.tab-audio-indicator {
   font-family: inherit;
   cursor: pointer;
   outline: none;
-  transition: background-color 120ms ease, box-shadow 120ms ease, color 120ms ease, transform 80ms ease;
+  transition: background-color var(--interaction-duration) ease,
+    box-shadow var(--interaction-duration) ease,
+    color var(--interaction-duration) ease,
+    transform var(--interaction-duration) ease;
 }
 
 .newtab-default-browser-primary,
@@ -8714,6 +8724,7 @@ button.tab-audio-indicator {
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
+  white-space: nowrap;
 }
 
 .newtab-default-browser-primary {
@@ -8822,20 +8833,25 @@ button.tab-audio-indicator {
   }
 }
 
-@media (max-width: 560px) {
-  .newtab-default-browser-prompt {
-    gap: 10px;
-    padding-inline: 10px;
-  }
-
-  .newtab-default-browser-copy {
-    font-size: 12px;
-  }
-
-  .newtab-default-browser-primary,
+/* Respond to the composer width, including narrow panes in a wide window. */
+@container default-browser-prompt (max-width: 540px) {
+  .newtab-default-browser-copy-full,
   .newtab-default-browser-secondary {
-    padding: 0 10px;
-    font-size: 12px;
+    display: none;
+  }
+
+  .newtab-default-browser-copy-compact {
+    display: inline;
+    text-wrap: balance;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .newtab-default-browser-primary,
+  .newtab-default-browser-secondary,
+  .newtab-default-browser-dismiss {
+    transition: none;
+    transform: none;
   }
 }
 

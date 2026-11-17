@@ -631,6 +631,24 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
   )
 })
 
+test('default-browser prompts share a compact layout based on available width', async () => {
+  for (const pagePath of [newtabPagePath, internalChatPagePath]) {
+    const source = await readFile(pagePath, 'utf8')
+    assert.match(source, /className="newtab-default-browser-copy-full">Radius works best as your default browser/)
+    assert.match(source, /className="newtab-default-browser-copy-compact">Make Radius your default/)
+    assert.match(source, /aria-label="Dismiss default browser suggestion"/)
+  }
+
+  const styles = await readFile(browserShellStylesPath, 'utf8')
+  assert.match(styles, /\.newtab-default-browser-prompt \{[^}]*container: default-browser-prompt \/ inline-size;[^}]*flex-wrap: nowrap;/)
+  assert.match(styles, /\.newtab-default-browser-copy-compact \{\s*display: none;/)
+  assert.match(
+    styles,
+    /@container default-browser-prompt \(max-width: 540px\) \{\s*\.newtab-default-browser-copy-full,\s*\.newtab-default-browser-secondary \{\s*display: none;\s*\}\s*\.newtab-default-browser-copy-compact \{\s*display: inline;/,
+    'narrow composers should show shorter copy and only the primary action, even in wide windows',
+  )
+})
+
 test('newtab skill mentions use the shared TipTap inline mention model', async () => {
   const source = await readFile(newtabPagePath, 'utf8')
 

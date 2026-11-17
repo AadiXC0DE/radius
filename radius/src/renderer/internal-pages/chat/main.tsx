@@ -4285,7 +4285,8 @@ function ChatInternalPage({
           !isStartTransitioning ? (
             <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
               <div className="newtab-default-browser-copy">
-                <span>Radius works best as your default browser</span>
+                <span className="newtab-default-browser-copy-full">Radius works best as your default browser</span>
+                <span className="newtab-default-browser-copy-compact">Make Radius your default</span>
               </div>
               <div className="newtab-default-browser-actions">
                 <button
