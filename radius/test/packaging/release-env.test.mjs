@@ -17,34 +17,11 @@ test('release env script maps fallback public auth config into Vite main vars', 
     {
       RADIUS_WORKOS_CLIENT_ID: 'client_test',
       INSPECTOR_API_BASE_URL: 'https://radiusbrowser.test',
-      TCC_API_KEY: 'tcc_prod_test',
     },
   )
 
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(result.stdout.trim().split('\n'), ['client_test', 'https://radiusbrowser.test'])
-})
-
-test('release env script maps optional TCC config into Vite main vars', () => {
-  const result = runShell(
-    `. "${scriptPath}"; printf '%s\\n%s\\n%s\\n%s\\n' "$MAIN_VITE_TCC_API_KEY" "$MAIN_VITE_TCC_BASE_URL" "$MAIN_VITE_TCC_PI_ENDPOINT" "$MAIN_VITE_TCC_DEBUG"`,
-    {
-      MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
-      MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://radiusbrowser.test',
-      TCC_API_KEY: 'dev_test',
-      TCC_BASE_URL: 'https://dev.thecontext.company',
-      TCC_PI_ENDPOINT: 'https://dev.thecontext.company/v1/pi',
-      TCC_DEBUG: '1',
-    },
-  )
-
-  assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(result.stdout.trim().split('\n'), [
-    'dev_test',
-    'https://dev.thecontext.company',
-    'https://dev.thecontext.company/v1/pi',
-    '1',
-  ])
 })
 
 test('release env script fails before building an app without baked auth config', () => {
@@ -53,7 +30,6 @@ test('release env script fails before building an app without baked auth config'
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /MAIN_VITE_WORKOS_CLIENT_ID/)
   assert.match(result.stderr, /MAIN_VITE_INSPECTOR_API_BASE_URL/)
-  assert.match(result.stderr, /MAIN_VITE_TCC_API_KEY/)
   assert.match(result.stderr, /baked into Radius's Electron main bundle/)
 })
 
@@ -61,7 +37,6 @@ test('release env script rejects invalid backend base URLs', () => {
   const result = runShell(`. "${scriptPath}"`, {
     MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
     MAIN_VITE_INSPECTOR_API_BASE_URL: 'radiusbrowser.test',
-    MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
   })
 
   assert.notEqual(result.status, 0)
@@ -77,7 +52,6 @@ for (const legacyBackendUrl of [
     const result = runShell(`. "${scriptPath}"`, {
       MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
       MAIN_VITE_INSPECTOR_API_BASE_URL: legacyBackendUrl,
-      MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
     })
 
     assert.notEqual(result.status, 0)
@@ -92,7 +66,6 @@ test('release env script rejects the legacy WorkOS client for Radius builds', ()
     RADIUS_WORKOS_CLIENT_ID: 'client_radius',
     INSPECTOR_WORKOS_CLIENT_ID: 'client_inspector',
     MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://radiusbrowser.test',
-    MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
   })
 
   assert.notEqual(result.status, 0)
@@ -104,7 +77,6 @@ test('release env script requires Sentry token for production Release Kit builds
   const result = runShell(`. "${scriptPath}"`, {
     MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
     MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://radiusbrowser.test',
-    MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
     RELEASE_KIT_LANE: 'production',
   })
 
@@ -117,7 +89,6 @@ test('release env script allows non-production Release Kit builds without Sentry
   const result = runShell(`. "${scriptPath}"`, {
     MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
     MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://radiusbrowser.test',
-    MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
     RELEASE_KIT_LANE: 'preview',
   })
 
@@ -130,7 +101,6 @@ test('release env script preserves Sentry uploads for preview candidates when co
     {
       MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
       MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://radiusbrowser.test',
-      MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
       RELEASE_KIT_LANE: 'preview',
       SENTRY_AUTH_TOKEN: 'test-token',
     },
@@ -146,7 +116,6 @@ test('release env script preserves Sentry uploads for production candidates', ()
     {
       MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
       MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://radiusbrowser.test',
-      MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
       RELEASE_KIT_LANE: 'production',
       SENTRY_AUTH_TOKEN: 'test-token',
     },
@@ -162,7 +131,6 @@ test('Mac Studio build uses Radius release env keys for packaged auth config', (
   assert.match(source, /source radius\/scripts\/prepare-release-env\.sh/)
   assert.match(source, /MAIN_VITE_WORKOS_CLIENT_ID=\$MAIN_VITE_WORKOS_CLIENT_ID/)
   assert.match(source, /MAIN_VITE_INSPECTOR_API_BASE_URL=\$MAIN_VITE_INSPECTOR_API_BASE_URL/)
-  assert.match(source, /MAIN_VITE_TCC_API_KEY=\$TCC_API_KEY/)
   assert.doesNotMatch(source, /WORKOS_CLIENT_ID="\$\(grep "\^WORKOS_CLIENT_ID=/)
   assert.doesNotMatch(source, /API_URL="\$\(grep "\^API_URL=/)
 })

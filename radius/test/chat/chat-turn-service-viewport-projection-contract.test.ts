@@ -14,7 +14,7 @@ test('turn completion does not reduce the whole event array synchronously on mai
   const source = await readFile(servicePath, 'utf8')
   const completionBlock = source.slice(
     source.indexOf('persistChatTurnCompletedHistory(active.request, events, endPayload)'),
-    source.indexOf('this.finishTurnTccTelemetry(active, status, endPayload.message, completedAt)'),
+    source.indexOf('this.finishTurnTelemetry(active, status, endPayload.message, completedAt)'),
   )
   assert.ok(completionBlock.length > 0, 'located the turn-completion block')
   assert.doesNotMatch(

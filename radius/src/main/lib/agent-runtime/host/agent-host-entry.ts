@@ -51,10 +51,6 @@ import {
   type PiProviderRetryPlan,
   type PiProviderRetryState,
 } from './pi-provider-retry'
-import {
-  ensurePiTccTelemetrySession,
-  type PiTccTelemetrySession,
-} from '@main/lib/observability/tcc/pi-session'
 
 // A JS listener for a synchronous fatal signal (signal-exit grabs SIGTRAP via
 // proper-lockfile) turns a native trap into an infinite livelock instead of a
@@ -154,7 +150,6 @@ type PiSession = {
   nextCommand: number
   pendingResponses: Map<string, PendingPiResponse>
   currentRun?: PiRun
-  tccTelemetry?: PiTccTelemetrySession
 }
 
 const piSessions = new Map<string, PiSession>()
@@ -267,16 +262,8 @@ function rejectPendingResponses(session: PiSession, error: Error): void {
   }
 }
 
-function disposePiTelemetry(session: PiSession): void {
-  const telemetry = session.tccTelemetry
-  if (!telemetry) return
-  session.tccTelemetry = undefined
-  telemetry.dispose()
-}
-
 function resetPiSession(session: PiSession): void {
   piSessions.delete(session.key)
-  disposePiTelemetry(session)
   rejectPendingResponses(session, new Error('Inference provider session reset.'))
   if (session.currentRun) clearPiRunFinalization(session.currentRun)
   session.currentRun = undefined
@@ -576,10 +563,6 @@ function handlePiLine(session: PiSession, line: string): void {
     return
   }
 
-  if (typeof event.type === 'string') {
-    session.tccTelemetry?.emit(event as { type: string; [key: string]: unknown })
-  }
-
   const run = session.currentRun
   if (!run) return
 
@@ -748,7 +731,6 @@ function attachPiProcessHandlers(session: PiSession): void {
 
   session.child.once('error', (error) => {
     piSessions.delete(session.key)
-    disposePiTelemetry(session)
     rejectPendingResponses(session, error)
     if (session.currentRun) {
       clearPiRunFinalization(session.currentRun)
@@ -758,7 +740,6 @@ function attachPiProcessHandlers(session: PiSession): void {
 
   session.child.once('exit', (code, signal) => {
     piSessions.delete(session.key)
-    disposePiTelemetry(session)
     reportAbnormalPiExit(session, code, signal)
     const exitDescription = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`
     rejectPendingResponses(session, new Error(`Inference provider exited with ${exitDescription}`))
@@ -995,20 +976,9 @@ async function startPiTurn(
       reject: () => undefined,
     }
     activeRuns.set(message.requestId, { session: activeSession, run })
-    if (message.telemetryEnabled) {
-      activeSession.tccTelemetry = ensurePiTccTelemetrySession(activeSession.tccTelemetry, message.chatId, {
-        selectedModel: message.selectedModel,
-        runtimeSettings,
-        user: message.telemetryUser,
-      }, message.pi.env)
-    } else {
-      disposePiTelemetry(activeSession)
-    }
-
     const retryKey = providerRetryKey(message.selectedModel.provider, message.selectedModel.modelId)
     let promptText = message.prompt
     const activeRun = run
-    activeSession.tccTelemetry?.setRunId(message.runId)
     while (true) {
       activeRun.providerRetry = undefined
       activeRun.completionReason = undefined
@@ -1307,7 +1277,6 @@ function resetIdlePiSessions(): void {
   for (const [key, session] of piSessions) {
     if (session.currentRun) continue
     piSessions.delete(key)
-    disposePiTelemetry(session)
     try {
       if (!session.child.killed) {
         session.child.kill('SIGTERM')

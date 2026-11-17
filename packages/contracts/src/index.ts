@@ -1,4 +1,5 @@
 export * from './browser-telemetry'
+export * from './chat-turn-telemetry'
 
 export type ChatRole = 'system' | 'user' | 'assistant'
 
@@ -16,31 +17,6 @@ export type {
   WorkOSAuthUser,
   WorkOSAuthVerifyEmailRequest,
 } from './workos-auth'
-
-export {
-  buildTccAgentName,
-  buildTccIdentityMetadata,
-  buildTccModelMetadata,
-  buildTccRunMetadata,
-  compactTccString,
-  normalizeTccProvider,
-  parseTccRuntimeModel,
-  sanitizeTccAgentSegment,
-  stringTccMetadata,
-  stringifyTccMetadataValue,
-  tccEmailDomain,
-  tccEnvironmentFromApiKey,
-  tccMetadataFingerprint,
-} from './tcc-metadata.js'
-
-export type {
-  TccAuthenticatedIdentity,
-  TccEnvironment,
-  TccMetadataValue,
-  TccModelMetadataOptions,
-  TccRunMetadataOptions,
-  TccRuntimeModelMetadata,
-} from './tcc-metadata.js'
 
 export type ChatAttachmentKind =
   | 'image'
@@ -541,7 +517,7 @@ export interface ChatTelemetry {
     cachedTokens?: number
   }): void
 
-  // ---- Run lifecycle (TCC-style structured runs) -------------------------
+  // ---- Run lifecycle (structured runs) -----------------------------------
   startRun?(payload: {
     sessionKey: string
     sessionId: string

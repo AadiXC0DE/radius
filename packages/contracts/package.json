@@ -10,11 +10,6 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./tcc-metadata": {
-      "types": "./src/tcc-metadata.d.ts",
-      "import": "./src/tcc-metadata.js",
-      "default": "./src/tcc-metadata.js"
-    }
+    ".": "./src/index.ts"
   }
 }
