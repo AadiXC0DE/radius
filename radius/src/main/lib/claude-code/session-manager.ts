@@ -49,6 +49,7 @@ import type {
   RuntimeAgentTurnSink,
 } from '@main/lib/agent-runtime/extensions/types.ts'
 import { ClaudeCodeCanonicalEventNormalizer } from './claude-code-canonical-events.ts'
+import { recordNormalizer } from '@main/lib/agent-runtime/extensions/turn-recording.ts'
 import { ClaudeSubagentTracker } from './subagent-tracker.ts'
 import { ClaudeTaskRuns } from './task-runs.ts'
 import type { SubagentStore } from '../chat/subagent-store.ts'
@@ -564,6 +565,14 @@ function messageStartsAgentTurn(message: SDKMessage, session: ClaudeCodeSession)
  * via the agent-initiated turn hook. Mirrors the ownership model of Pi's
  * persistent agent host.
  */
+/** The session's normalizer; evaluation builds can record the calls made on it (turn-recording.ts). */
+function claudeNormalizer(
+  conversationId: string,
+  args: ConstructorParameters<typeof ClaudeCodeCanonicalEventNormalizer>,
+): ClaudeCodeCanonicalEventNormalizer {
+  return recordNormalizer('claude-code', [conversationId], args, new ClaudeCodeCanonicalEventNormalizer(...args))
+}
+
 export class ClaudeCodeSessionManager {
   private readonly sessions = new Map<string, ClaudeCodeSession>()
   private readonly backgroundTaskListeners = new Set<(snapshot: BrowserShellChatBackgroundTasksSnapshot) => void>()
@@ -1334,7 +1343,7 @@ export class ClaudeCodeSessionManager {
       cwd: args.cwd,
       fingerprint,
       client,
-      normalizer: new ClaudeCodeCanonicalEventNormalizer(`claude-run-${randomUUID()}`, true, args.cwd),
+      normalizer: claudeNormalizer(args.conversationId, [`claude-run-${randomUUID()}`, true, args.cwd]),
       subagents: new ClaudeSubagentTracker(args.conversationId, args.cwd, this.hooks.subagentStore),
       taskRuns: new ClaudeTaskRuns(),
       pump: Promise.resolve(),

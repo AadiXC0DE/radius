@@ -77,6 +77,7 @@ import {
 } from './native-config.ts'
 import { CODEX_PLAN_MODE_DYNAMIC_TOOLS, createCodexApiKeyWebSearchToolDefinition } from './web-search-tool.ts'
 import { CodexCanonicalEventNormalizer } from './codex-canonical-events.ts'
+import { recordNormalizer } from '@main/lib/agent-runtime/extensions/turn-recording.ts'
 import { CODEX_MCP_ELICITATION_METHOD, handleCodexMcpApprovalRequest } from './mcp-approvals.ts'
 import {
   debugHarnessRuntime,
@@ -945,7 +946,10 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   const browserHarness = toRadiusBrowserHarnessContext(request, opts.browserHarnessControlLease)
   const initialBrowserTarget = await resolveInitialBrowserTarget(browserHarness, opts.browserHarnessRpc)
   mark('initial-browser-target-resolved', { hasTarget: Boolean(initialBrowserTarget) })
-  const normalizer = new CodexCanonicalEventNormalizer(runId, requestId, initialBrowserTarget)
+  // Evaluation builds can record the calls made on the normalizer (turn-recording.ts).
+  // What `normalize` returns goes to the sink whole (see the notification handler below).
+  const normalizer = recordNormalizer('codex', [opts.chatId, request.conversationId], [runId, requestId, initialBrowserTarget],
+    new CodexCanonicalEventNormalizer(runId, requestId, initialBrowserTarget), ['normalize'])
   // This runner executes in the external agent-harness worker: browser tools must go
   // through the RPC endpoint, not the in-process (electron-importing) service.
   const webSearchTool = await createCodexApiKeyWebSearchToolDefinition(nativeConfig, () => modelId)

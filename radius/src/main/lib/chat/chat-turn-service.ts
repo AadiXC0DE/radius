@@ -161,6 +161,8 @@ import {
   type ChatTurnFileChangeSummary,
 } from './chat-turn-journal'
 import { eventForRenderers } from './live-event-payload'
+import { interceptTurn, stopReplayedTurn } from '@main/lib/agent-runtime/extensions/turn-recording'
+import { replayNormalizerFactory } from '@main/lib/agent-runtime/extensions/turn-replay-normalizers'
 import {
   persistChatTurnCompletedHistory,
   persistChatTurnStartedHistory,
@@ -586,6 +588,9 @@ function modelIdForRequest(request: BrowserShellChatTurnStartRequest, source: Br
 }
 
 function abortActiveRuntimeRun(active: ActiveTurn): void {
+  // A turn this process is replaying from a recording (turn-recording.ts) has
+  // no harness run to abort: stop the replay, which ends the turn as aborted.
+  if (stopReplayedTurn(active.requestId)) return
   const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
   if (extension) {
     void extension.turn.abort({ requestId: active.requestId })
@@ -1783,6 +1788,20 @@ export class ChatTurnService {
       modelId: active.modelId,
       latestUserTextLength: latestUserTextFromRequest(request).length,
     })
+    // Evaluation builds can record a turn, or play a recorded one in place of
+    // the provider (turn-recording.ts). A harness hosted in a worker process
+    // does that there; one that runs in this process (Claude Code) does it here.
+    const runtimeSink = this.buildRuntimeExtensionSink(active, extension.id)
+    const sink = 'shutdownExternalProcess' in extension
+      ? runtimeSink
+      : interceptTurn({
+          extension, chatId: request.sessionId, requestId: request.requestId,
+          modelId: active.modelId || null, userText: latestUserTextFromRequest(request),
+          sink: runtimeSink,
+          isActive: () => this.activeByTurnId.get(active.turnId) === active && active.phase !== 'canceling' && active.phase !== 'ended',
+          normalizerFactory: replayNormalizerFactory, log: (message) => console.info(message),
+        })
+    if (!sink) return
     const mark = firstTurnPhaseTimer('chat-turn-service', {
       requestId: active.requestId,
       provider: extension.provider,
@@ -1819,7 +1838,7 @@ export class ChatTurnService {
       ...(Object.keys(secretValues).length > 0 ? { secretValues } : {}),
       request,
       runId: active.runId,
-      sink: this.buildRuntimeExtensionSink(active, extension.id),
+      sink,
       browserHarnessControlLease: active.controlLease,
       browserHarnessRpc,
       ...(radiusProductSkills?.skillPaths.length
