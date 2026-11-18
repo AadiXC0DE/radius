@@ -15,6 +15,7 @@ import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-r
 import { withTurnFilePatchSnapshot } from '@inspector/chat-core';
 import { useAgentItemAnimationState } from '../hooks/useAgentItemAnimationState';
 import { TranscriptLayoutAnimationContext } from '../contexts/TranscriptLayoutAnimationContext';
+import { TranscriptPlaybackContext } from '../contexts/TranscriptPlaybackContext';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
 import { RollingDiffStats } from '../components/RollingDiffStats';
@@ -1079,6 +1080,7 @@ function isDocumentHidden() {
 }
 const WorkedActivityDisclosure = ({ workItems, durationMsOverride, finalAnswerStartedAtMs, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, segments, }) => {
     const [open, setOpen] = React.useState(defaultOpen);
+    const playback = React.useContext(TranscriptPlaybackContext);
     const [settledClosed, setSettledClosed] = React.useState(false);
     const [presenceGeneration, setPresenceGeneration] = React.useState(0);
     const reducedMotion = useReducedMotion();
@@ -1197,18 +1199,18 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, finalAnswerSt
         return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
     }, [hasError, isActive, settleClosedNow]);
     React.useEffect(() => {
-        if (!isActive)
+        if (!isActive || playback)
             return;
         setActiveNowMs(Date.now());
         const timer = window.setInterval(() => setActiveNowMs(Date.now()), 1000);
         return () => window.clearInterval(timer);
-    }, [isActive]);
+    }, [isActive, playback]);
     const { startedAtMs, completedAtMs } = React.useMemo(() => getWorkTiming(workItems, isActive, finalAnswerStartedAtMs), [finalAnswerStartedAtMs, isActive, workItems]);
     const resolvedCompletedAtMs = completedAtMs ?? activeNowMs;
     const measuredDurationMs = startedAtMs !== undefined && resolvedCompletedAtMs !== undefined
         ? Math.max(0, resolvedCompletedAtMs - startedAtMs)
         : undefined;
-    const durationMs = durationMsOverride ?? measuredDurationMs;
+    const durationMs = playback?.elapsedMs ?? durationMsOverride ?? measuredDurationMs;
     const isWorking = isActive && !completedAtMs;
     const labelPrefix = isWorking ? 'Working' : hasError ? 'Failed' : 'Worked';
     let label = labelPrefix;
@@ -1251,6 +1253,13 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, finalAnswerSt
             (shared toggle); pinned reply bubbles stay visible in arrival order. */}
       {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned" className={segment.className}>
             {segment.node}
+          </div>) : playback ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-body" style={{ display: 'grid', gridTemplateRows: `${playback.disclosureOpenFraction}fr`,
+                opacity: playback.disclosureOpenFraction }}>
+            <div style={{ minHeight: 0, overflow: 'hidden' }}>
+              <div className={clsx('mt-2', bodyClassName)}>
+                <div className="space-y-1">{segment.node}</div>
+              </div>
+            </div>
           </div>) : (<AnimatePresence key={`${segment.key}:${presenceGeneration}`} initial={false} onExitComplete={() => { collapsePendingRef.current = false; }}>
             {bodyVisible && (<motion.div key="body" data-streaming-style-part="worked-disclosure-body" initial={{ height: reducedMotion ? 'auto' : 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{
                     height: reducedMotion ? 'auto' : 0,
