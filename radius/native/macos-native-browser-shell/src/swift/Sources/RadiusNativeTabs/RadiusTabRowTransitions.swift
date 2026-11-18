@@ -38,7 +38,8 @@ final class RadiusTabRowTransitions {
   func apply(
     _ plan: [RadiusTabMotionInstruction], rows: [String: NSView],
     nextIDs: Set<String>, freshIDs: Set<String>, draggedID: String?,
-    animated: Bool, durationMilliseconds: Double? = nil, groupTransition: Bool = false,
+    animated: Bool, adoptedFrames: [String: CGRect] = [:],
+    durationMilliseconds: Double? = nil, groupTransition: Bool = false,
     configuration: RadiusNativeMotionConfiguration,
     remove: @escaping (String, NSView) -> Void
   ) {
@@ -70,6 +71,16 @@ final class RadiusTabRowTransitions {
       switch instruction {
       case .insert(let id, let from, let to):
         guard let row = rows[id] else { continue }
+        if let presented = adoptedFrames[id] {
+          // This row already exists visually as a drag preview. Transfer its
+          // position at full opacity instead of replaying a creation fade.
+          driver.fadeRow(row, id: id, opacity: 1, animated: false,
+            configuration: configuration, durationMilliseconds: nil, completion: nil)
+          driver.positionRow(row, id: id, frame: to, initialFrame: presented, animated: animated,
+            durationMilliseconds: RadiusNativeMotionConfiguration.interactionDurationMilliseconds,
+            configuration: configuration, preserveActiveAnimation: false, completion: nil)
+          continue
+        }
         let fresh = freshIDs.contains(id)
         if fresh { row.alphaValue = 0 }
         let insertionFrame = ordinaryMutation && !groupTransition ? to : from

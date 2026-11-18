@@ -35,7 +35,7 @@ final class RadiusNativeBlankPageTests: XCTestCase {
     let plans = RadiusNativeBlankPagePlan.make(state: state, geometry: geometry(state), splitViewports: [
       .init(cellId: "left", tabId: 1, targetWebContentsId: 1, viewportRect: left),
       .init(cellId: "right", tabId: 2, targetWebContentsId: 2, viewportRect: right)])
-    XCTAssertEqual(plans, [.init(id: "right", frame: right, emptyWindow: false)])
+    XCTAssertEqual(plans, [.init(id: "right", frame: right, emptyWindow: false, tabID: 2)])
     XCTAssertFalse(plans[0].frame.intersects(left))
     XCTAssertTrue(RadiusNativeBlankPagePlan.make(state: state, geometry: geometry(state), splitViewports: [
       .init(cellId: "right", tabId: 2, targetWebContentsId: 1, viewportRect: right)]).isEmpty)

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import RadiusPaneKit
 
 /// A renderer-independent sRGB color used by the native tab visual contract.
 /// AppKit converts this value at the final paint boundary; tests can therefore
@@ -336,7 +337,7 @@ public struct RadiusNativeTabMetrics: Equatable, Sendable {
 
 public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
   /// Default for short interaction animations; keep in sync with AGENTS.md.
-  public static let interactionDurationMilliseconds: Double = 80
+  public static let interactionDurationMilliseconds = PaneTiming.interactionDurationMilliseconds
 
   // The requested create-Space page entrance traverses nearly a full sidebar
   // after elastic overdrag. Give that navigation a readable deceleration tail;

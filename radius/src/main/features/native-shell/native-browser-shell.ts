@@ -20,6 +20,8 @@ import {
 } from 'electron'
 
 import { getNativeBrowserShellBridge } from './native-browser-shell-bridge'
+import { captureTearOutContentSnapshot } from '../tabs/tab-tearout-snapshot'
+import { onRampartPreviewPolicyChanged, rampartPreviewPolicy } from '../rampart/preview-policy-state'
 import { NativeAgentControlFocusController } from './agent-control-focus'
 import { NativeShellReadiness } from './native-shell-readiness'
 import { NativeSpaceCommandRouter } from './native-space-command-router'
@@ -96,6 +98,7 @@ type NativeBrowserShellOwner = {
   creationPresentation?: LatestPresentation<NativeBrowserShellState>
   requestedRevision?: number
   spaceCommands?: NativeSpaceCommandRouter | null
+  panePreviewPolicyCleanup?: () => void
 }
 
 const owners = new Map<string, NativeBrowserShellOwner>()
@@ -626,6 +629,7 @@ export function registerNativeBrowserShellHandlers(options: {
       }
       owners.delete(shellId)
       owner.spaceCommands?.dispose()
+      owner.panePreviewPolicyCleanup?.()
       notifyPresentation(owner)
     }
     return hide ? bridge.hide(shellId) : owner !== undefined
@@ -779,12 +783,26 @@ export function registerNativeBrowserShellHandlers(options: {
             }
           }
         },
+        (operationId, tabId) => {
+          if (owners.get(state.shellId) !== owner || sender.isDestroyed() ||
+              sourceWindow.isDestroyed() || !owner.state.tabs.some(tab => tab.tabId === tabId)) return
+          const contents = sourceWindow.getBrowserTab(tabId)?.webContents
+          if (!contents || contents.isDestroyed()) return
+          void captureTearOutContentSnapshot(sourceWindow, { tabId, webContentsId: contents.id }, 420).then(image => {
+            if (owners.get(state.shellId) === owner && !sender.isDestroyed() && !sourceWindow.isDestroyed()) {
+              bridge.updatePanePreview?.(state.shellId, operationId, image ?? null)
+            }
+          })
+        },
       )
       if (!shown) {
         diagnostic('native-shell:bridge-show-failed')
         releaseOwner(state.shellId, false)
         return false
       }
+      owner.panePreviewPolicyCleanup = onRampartPreviewPolicyChanged(() => {
+        if (rampartPreviewPolicy().enabled) bridge.updatePanePreview?.(state.shellId, '', null)
+      })
       if (typeof nativeSourceWindow.waitForBrowserTabViewportPresentation === 'function') {
         bridge.enableViewportPresentation(state.shellId, true)
       }

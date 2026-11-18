@@ -12,6 +12,38 @@ import {
 
 type TearOutIntent = Extract<NativeBrowserShellIntent, { action: 'tab-tear-out' }>
 
+test('release drains final pointer before transfer, without consulting obsolete split targets', async () => {
+  const calls: string[] = [], allocation = deferred<{ previewSessionId: string }>()
+  const service = new NativeBrowserShellTabTearOutService()
+  const actions: NativeBrowserShellTabTearOutActions = {
+    beginTabTearOutPreview: () => allocation.promise,
+    updateTabTearOutPreview: async (_id, point) => { calls.push(`pointer:${point.x}`) },
+    cancelTabTearOutPreview: async () => { calls.push('cancel') },
+    commitTabTearOut: async () => { calls.push('transfer') },
+  }
+  const begin = service.handle(intent('begin', 0), actions)
+  const update = service.handle(intent('update', 1), actions)
+  const commit = service.handle(intent('commit', 2, { pointer: { x: 999, y: 200 } }), actions)
+  allocation.resolve({ previewSessionId: 'p' })
+  await Promise.all([begin, update, commit])
+  assert.deepEqual(calls, ['pointer:999', 'transfer'])
+})
+
+test('disposal during final pointer delivery cannot transfer a retired operation', async () => {
+  const delivery = deferred<void>(), started = deferred<void>()
+  const service = new NativeBrowserShellTabTearOutService()
+  const actions: NativeBrowserShellTabTearOutActions = {
+    beginTabTearOutPreview: async () => ({ previewSessionId: 'p' }),
+    updateTabTearOutPreview: async () => { started.resolve(); await delivery.promise },
+    cancelTabTearOutPreview: async () => {},
+    commitTabTearOut: async () => { assert.fail('retired operation') },
+  }
+  await service.handle(intent('begin', 0), actions)
+  const commit = service.handle(intent('commit', 1), actions)
+  await started.promise; service.dispose(); delivery.resolve()
+  assert.equal((await commit).status, 'rejected')
+})
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (reason?: unknown) => void
@@ -64,9 +96,8 @@ test('native tear-out buffers the AppKit stream until preview allocation complet
     commitTabTearOut: async () => {
       calls.push({ type: 'commit' })
     },
-    splitTabWithTab: async () => { assert.fail('no split target selected') },
   }
-  const service = new NativeBrowserShellTabTearOutService(async () => null)
+  const service = new NativeBrowserShellTabTearOutService()
 
   const begin = service.handle(intent('begin', 0), actions)
   const update = service.handle(intent('update', 1), actions)
@@ -96,7 +127,6 @@ test('native tear-out coalesces pending updates and morphs home on final cancell
       cancellations.push({ previewSessionId, mode: options?.mode })
     },
     commitTabTearOut: async () => {},
-    splitTabWithTab: async () => { assert.fail('cancel must not split') },
   }
   const service = new NativeBrowserShellTabTearOutService()
 
@@ -115,7 +145,8 @@ test('native tear-out coalesces pending updates and morphs home on final cancell
   assert.deepEqual(cancellations, [{ previewSessionId: 'preview-2', mode: 'cancel' }])
 
   const stale = await service.handle(intent('update', 2), actions)
-  assert.equal(stale.status, 'rejected')
+  assert.equal(stale.status, 'accepted')
+  assert.deepEqual(updatePointers, [{ x: 402, y: 180 }])
 })
 
 test('disposing the native shell tears down an allocated preview without committing', async () => {
@@ -129,7 +160,6 @@ test('disposing the native shell tears down an allocated preview without committ
     commitTabTearOut: async () => {
       calls.push('commit')
     },
-    splitTabWithTab: async () => { assert.fail('dispose must not split') },
   }
   const service = new NativeBrowserShellTabTearOutService()
 
@@ -148,7 +178,6 @@ test('a sidebar drag cancelled before preview allocation does not report a faile
     updateTabTearOutPreview: async () => { assert.fail('cancelled allocation has no preview') },
     cancelTabTearOutPreview: async () => { assert.fail('nothing was allocated') },
     commitTabTearOut: async () => { assert.fail('reorder must not detach') },
-    splitTabWithTab: async () => { assert.fail('reorder must not split') },
   }
   const service = new NativeBrowserShellTabTearOutService()
   const begin = service.handle(intent('begin', 0), actions)
@@ -158,14 +187,31 @@ test('a sidebar drag cancelled before preview allocation does not report a faile
   assert.equal((await cancel).status, 'accepted')
 })
 
+test('retired allocations absorb late samples without reopening or accepting another tab', async () => {
+  let allocations = 0
+  const service = new NativeBrowserShellTabTearOutService()
+  const actions: NativeBrowserShellTabTearOutActions = {
+    beginTabTearOutPreview: async () => { allocations += 1; return null },
+    updateTabTearOutPreview: async () => { assert.fail('retired preview') },
+    cancelTabTearOutPreview: async () => { assert.fail('retired preview') },
+    commitTabTearOut: async () => { assert.fail('retired preview') },
+  }
+  assert.equal((await service.handle(intent('begin', 0), actions)).status, 'accepted')
+  for (const phase of ['update', 'commit', 'begin'] as const) {
+    assert.equal((await service.handle(intent(phase, 2), actions)).status, 'accepted')
+    assert.equal((await service.handle(intent(phase, 3, { tabId: 999 }), actions)).status, 'rejected')
+  }
+  assert.equal(allocations, 1)
+  assert.equal((await service.handle(intent('update', 4, { operationId: 'unknown' }), actions)).status, 'rejected')
+})
+
 test('failed preview allocation with buffered motion cannot endlessly reschedule updates', async () => {
   const allocation = deferred<null>()
-  const service = new NativeBrowserShellTabTearOutService(async () => null)
+  const service = new NativeBrowserShellTabTearOutService()
   const actions: NativeBrowserShellTabTearOutActions = {
     beginTabTearOutPreview: () => allocation.promise,
     updateTabTearOutPreview: async () => { assert.fail('no preview was allocated') },
     cancelTabTearOutPreview: async () => {},
-    splitTabWithTab: async () => { assert.fail('no preview was allocated') },
     commitTabTearOut: async () => { assert.fail('no preview was allocated') },
   }
   const begin = service.handle(intent('begin', 0), actions)
@@ -178,98 +224,4 @@ test('failed preview allocation with buffered motion cannot endlessly reschedule
   await rejected
   await new Promise<void>(resolve => setImmediate(resolve))
   assert.equal((await service.handle(intent('commit', 2), actions)).status, 'rejected')
-})
-
-for (const side of ['left', 'right'] as const) {
-  test(`native ${side} split drop reads the final target and never detaches the tab`, async () => {
-    const calls: unknown[][] = []
-    const allocation = deferred<{ previewSessionId: string }>()
-    const selected = deferred<'left' | 'right' | null>()
-    const service = new NativeBrowserShellTabTearOutService(async (id) => {
-      calls.push(['target', id])
-      return selected.promise
-    })
-    const actions: NativeBrowserShellTabTearOutActions = {
-      beginTabTearOutPreview: async () => allocation.promise,
-      updateTabTearOutPreview: async (id, pointer) => { calls.push(['update', id, pointer]) },
-      cancelTabTearOutPreview: async (id, options) => { calls.push(['retire', id, options]) },
-      splitTabWithTab: async (...args) => { calls.push(['split', ...args]) },
-      commitTabTearOut: async () => { assert.fail('a split must not start a window transfer') },
-    }
-    const begin = service.handle(intent('begin', 0), actions)
-    const update = service.handle(intent('update', 1), actions)
-    const release = intent('commit', 2, { pointer: { x: 930, y: 420 } })
-    const commit = service.handle(release, actions)
-    allocation.resolve({ previewSessionId: 'preview-split' })
-    await begin
-    await update
-    // A duplicated release while the native hit-test is in flight must not split twice.
-    assert.equal((await service.handle(release, actions)).status, 'accepted')
-    selected.resolve(side)
-    assert.equal((await commit).status, 'accepted')
-    assert.deepEqual(calls, [
-      ['update', 'preview-split', release.pointer],
-      ['target', 'preview-split'],
-      ['retire', 'preview-split', { mode: 'discard' }],
-      ['split', 11, side],
-    ])
-    assert.equal((await service.handle(intent('commit', 3), actions)).status, 'rejected')
-  })
-}
-
-test('leaving the split target before release still performs a normal window tear-out', async () => {
-  let pointer = { x: 900, y: 420 }
-  const calls: string[] = []
-  const service = new NativeBrowserShellTabTearOutService(async () => {
-    calls.push('target')
-    return pointer.x < 1000 ? 'right' : null
-  })
-  const actions: NativeBrowserShellTabTearOutActions = {
-    beginTabTearOutPreview: async () => ({ previewSessionId: 'preview-outside' }),
-    updateTabTearOutPreview: async (_id, point) => { pointer = point },
-    cancelTabTearOutPreview: async () => { assert.fail('normal tear-out owns preview cleanup') },
-    splitTabWithTab: async () => { assert.fail('the release left the split target') },
-    commitTabTearOut: async () => { calls.push('tear-out') },
-  }
-  await service.handle(intent('begin', 0), actions)
-  await service.handle(intent('update', 1, { pointer }), actions)
-  assert.equal((await service.handle(intent('commit', 2, { pointer: { x: 1400, y: 420 } }), actions)).status, 'accepted')
-  assert.deepEqual(calls, ['target', 'tear-out'])
-})
-
-test('a failed split does not fall through to window creation or retire its preview twice', async () => {
-  const calls: string[] = []
-  const service = new NativeBrowserShellTabTearOutService(async () => 'left')
-  const actions: NativeBrowserShellTabTearOutActions = {
-    beginTabTearOutPreview: async () => ({ previewSessionId: 'preview-failed-split' }),
-    updateTabTearOutPreview: async () => {},
-    cancelTabTearOutPreview: async () => { calls.push('retire') },
-    splitTabWithTab: async () => { calls.push('split'); throw new Error('native split rejected') },
-    commitTabTearOut: async () => { assert.fail('split rejection must not tear out') },
-  }
-  await service.handle(intent('begin', 0), actions)
-  await assert.rejects(service.handle(intent('commit', 1), actions), /native split rejected/)
-  assert.deepEqual(calls, ['retire', 'split'])
-})
-
-test('disposing while the split hit-test is pending cannot commit a late split', async () => {
-  const selected = deferred<'left' | 'right' | null>()
-  const reading = deferred<void>()
-  const service = new NativeBrowserShellTabTearOutService(() => {
-    reading.resolve()
-    return selected.promise
-  })
-  const actions: NativeBrowserShellTabTearOutActions = {
-    beginTabTearOutPreview: async () => ({ previewSessionId: 'preview-disposed' }),
-    updateTabTearOutPreview: async () => {},
-    cancelTabTearOutPreview: async () => {},
-    splitTabWithTab: async () => { assert.fail('the shell has been disposed') },
-    commitTabTearOut: async () => { assert.fail('the shell has been disposed') },
-  }
-  await service.handle(intent('begin', 0), actions)
-  const commit = service.handle(intent('commit', 1), actions)
-  await reading.promise
-  service.dispose()
-  selected.resolve('right')
-  assert.equal((await commit).status, 'rejected')
 })

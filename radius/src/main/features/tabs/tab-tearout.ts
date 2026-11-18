@@ -12,7 +12,7 @@ import { profileSpaceHost } from '@main/features/profiles/window-manager/profile
 import { createNativeTabTearOutPreviewBridge } from '@main/features/tabs/native-tab-tearout-preview-bridge'
 import { hitTestTearOutTargetLayout } from '@main/features/tabs/tab-tearout-target'
 import { captureTearOutContentSnapshot } from '@main/features/tabs/tab-tearout-snapshot'
-import { returnNativeTabTearOutPreview, updateNativeTabDragPreview } from '@main/features/tabs/native-tab-tearout-handoff'
+import { NativeTabDragEndedError, returnNativeTabTearOutPreview, updateNativeTabDragPreview, type NativeTabDragState } from '@main/features/tabs/native-tab-tearout-handoff'
 import { getNativeAppearanceForWindow, type NativeAppearance } from '@main/lib/native-appearance'
 import {
   getTabTearOutDebugConfig,
@@ -35,7 +35,6 @@ import type {
   BeginTearOutPreviewResponse,
   CancelTearOutPreviewRequest,
   CommitTearOutPreviewRequest,
-  GetTearOutSplitIntentRequest,
   NativeTearOutTargetPresentationEvent,
   PendingTearOutAdoption,
   ReturnTearOutToDockedReplicaRequest,
@@ -128,10 +127,10 @@ type CrossWindowHoverState = {
   orientation: TabsOrientation
 }
 
-type TearOutPreviewSession = {
+type TearOutPreviewSession = NativeTabDragState & {
   nativeDragOperationId?: string
-  nativePreviewClaimed?: boolean
-  nativeDocked?: boolean
+  sourceTabIds?: number[]
+  sourceKind?: 'pane'
   closeSourceWindow: boolean
   debugRunId: string
   /**
@@ -311,7 +310,7 @@ function cleanupPreviewSession(previewSessionId: string, reasonWindowId?: number
   const nativeReturn = mode === 'cancel' && nativeOperationId
     ? returnNativeTabTearOutPreview(previewSessionId, tearOutPreviewBridge,
       action => nativeBrowserShellTearOutSource(session.sourceWindowId, nativeOperationId, session.tab.tabId, action),
-      session.nativePreviewClaimed === true)
+      session.nativePresentation === 'floating' || session.nativePresentation === 'floating-docked')
       .catch(error => console.warn('[tab-tearout] native return failed', error))
     : undefined
   if (session.nativeDragOperationId && !nativeReturn) {
@@ -679,10 +678,16 @@ export function registerTabTearOutHandlers(
         orientation: hit.orientation,
         tab: buildHoverTabSnapshot(session),
       }
-      publishTearOutTargetPresentation(targetWindow, {
+      const accepted = publishTearOutTargetPresentation(targetWindow, {
         action: 'enter',
         ...enterPayload,
       })
+      if (!accepted) {
+        // A native target may already own a local pane/tab gesture. Never
+        // dock the floating panel or commit to a destination it rejected.
+        clearCrossWindowHover(previewSessionId, session)
+        return previousHover ? 'leave' : 'idle'
+      }
       // Tell the SOURCE the cursor is now over a target's bar so its
       // pointerEnd handler treats releases as commit, regardless of
       // whether the cursor lands inside the source's own Y band (a
@@ -717,10 +722,14 @@ export function registerTabTearOutHandlers(
       cursorScreenY: pointer.y,
       orientation: hit.orientation,
     }
-    publishTearOutTargetPresentation(targetWindow, {
+    const accepted = publishTearOutTargetPresentation(targetWindow, {
       action: 'update',
       ...updatePayload,
     })
+    if (!accepted) {
+      clearCrossWindowHover(previewSessionId, session)
+      return 'leave'
+    }
     return 'sliding'
   }
 
@@ -786,8 +795,11 @@ export function registerTabTearOutHandlers(
       const nativeSource = request.nativeDragOperationId
         ? nativeBrowserShellTearOutSource(sourceWindow.id, request.nativeDragOperationId, request.tab.tabId, 'capture')
         : null
-      if (request.nativeDragOperationId && !nativeSource?.tabSnapshotDataUrl) {
-        throw new Error('The native tab drag ended before its preview was prepared')
+      if (request.nativeDragOperationId && !nativeSource) {
+        return { previewSessionId: '', cancelled: true }
+      }
+      if (nativeSource && !nativeSource.tabSnapshotDataUrl) {
+        throw new Error('The native drag snapshot could not be captured')
       }
 
       const previewSessionId = randomUUID()
@@ -799,7 +811,16 @@ export function registerTabTearOutHandlers(
 
       // The native panel owns the preview. Creating a BrowserWindow here
       // restores the entire persistent profile even for a same-window split.
-      const windowSnapshotDataUrl = await captureWindowSnapshotDataUrl(sourceHost)
+      // A pane is not the whole split window. Its source-owned page capture
+      // arrives below; never flash the sibling panes in the floating preview.
+      // Sidebar press no longer activates an inactive drag source. A one-tab
+      // preview must use that tab's capture, never the currently visible page.
+      const windowSnapshotDataUrl = nativeSource?.kind === 'pane' || nativeSource?.tabIds?.length === 1
+        ? undefined : await captureWindowSnapshotDataUrl(sourceHost)
+      if (request.nativeDragOperationId && !nativeBrowserShellTearOutSource(
+        sourceWindow.id, request.nativeDragOperationId, request.tab.tabId, 'position')) {
+        return { previewSessionId: '', cancelled: true }
+      }
       if (sourceWindow.isDestroyed() || sourceHost.isDestroyed()) {
         throw new Error('Tear-out source window closed during preview capture')
       }
@@ -832,6 +853,8 @@ export function registerTabTearOutHandlers(
 
       tearOutPreviewSessions.set(previewSessionId, {
         nativeDragOperationId: request.nativeDragOperationId,
+        sourceTabIds: nativeSource?.tabIds,
+        sourceKind: nativeSource?.kind,
         closeSourceWindow: false,
         debugRunId,
         dockedReplicaPointerOffset,
@@ -858,6 +881,7 @@ export function registerTabTearOutHandlers(
 
       const sourceTheme = getNativeBrowserShellTheme(sourceWindow.id)
       const started = tearOutPreviewBridge.startPreview(previewSessionId, sourceHost.getNativeWindowHandle(), {
+        sourceAlreadyLifted: nativeSource?.kind === 'pane',
         accentColor: sourceTheme?.accentColor ?? request.accentColor,
         appearance: sourceTheme ? sourceTheme.dark ? 'dark' : 'light' : getNativeAppearanceForWindow(sourceWindow),
         alphaOverride: nativeSource ? 0 : request.alphaOverride,
@@ -907,12 +931,15 @@ export function registerTabTearOutHandlers(
         const session = tearOutPreviewSessions.get(previewSessionId)
         if (!session) {
           cleanupPreviewSession(previewSessionId)
-          throw new Error('The native tear-out preview ended before handoff')
+          return { previewSessionId: '', cancelled: true }
         }
         try {
           const current = nativeBrowserShellTearOutSource(sourceWindow.id,
             nativeDragOperationId, request.tab.tabId, 'position')
-          if (!current) throw new Error('The native tab drag ended before preview handoff')
+          if (!current) {
+            cleanupPreviewSession(previewSessionId)
+            return { previewSessionId: '', cancelled: true }
+          }
           updateNativeTabDragPreview(previewSessionId, session, tearOutPreviewBridge, current,
             (action, returnFromRect) => nativeBrowserShellTearOutSource(sourceWindow.id,
               nativeDragOperationId, request.tab.tabId, action, returnFromRect))
@@ -921,6 +948,7 @@ export function registerTabTearOutHandlers(
             : getPreviewBounds(current.pointer, session.previewOffset, session.previewSize)
         } catch (error) {
           cleanupPreviewSession(previewSessionId)
+          if (error instanceof NativeTabDragEndedError) return { previewSessionId: '', cancelled: true }
           throw error
         }
       }
@@ -933,11 +961,12 @@ export function registerTabTearOutHandlers(
 
       return {
         previewSessionId,
+        ...(nativeSource?.tabIds ? { sourceTabIds: nativeSource.tabIds } : {}),
       }
     },
   )
 
-  ipcMain.handle(TEAROUT_PREVIEW_UPDATE_CHANNEL, (_event, request: UpdateTearOutPreviewRequest) => {
+  function updatePreview(request: UpdateTearOutPreviewRequest) {
     const session = tearOutPreviewSessions.get(request.previewSessionId)
     if (!session) {
       return
@@ -963,10 +992,16 @@ export function registerTabTearOutHandlers(
       session.lastPointer = pointer
       session.lastPreviewBounds = liveSource.tabRect
     }
-    if (liveSource && nativeOperationId && updateNativeTabDragPreview(request.previewSessionId, session, tearOutPreviewBridge, liveSource,
-      (action, returnFromRect) => nativeBrowserShellTearOutSource(session.sourceWindowId, nativeOperationId,
-        session.tab.tabId, action, returnFromRect))) {
-      return
+    if (liveSource && nativeOperationId) {
+      try {
+        if (updateNativeTabDragPreview(request.previewSessionId, session, tearOutPreviewBridge, liveSource,
+          (action, returnFromRect) => nativeBrowserShellTearOutSource(session.sourceWindowId, nativeOperationId,
+            session.tab.tabId, action, returnFromRect))) return
+      } catch (error) {
+        if (!(error instanceof NativeTabDragEndedError)) throw error
+        cleanupPreviewSession(request.previewSessionId)
+        return
+      }
     }
     if (phase === 'reordering') {
       // In-strip drag: keep the panel at docked size + tab strip Y, slide
@@ -1097,7 +1132,9 @@ export function registerTabTearOutHandlers(
         pointer: pointer,
       })
     }
-  })
+  }
+
+  ipcMain.handle(TEAROUT_PREVIEW_UPDATE_CHANNEL, (_event, request: UpdateTearOutPreviewRequest) => updatePreview(request))
 
   ipcMain.handle(TEAROUT_PREVIEW_BEGIN_LIFT_CHANNEL, (_event, request: BeginTearOutPreviewLiftRequest) => {
     const session = tearOutPreviewSessions.get(request.previewSessionId)
@@ -1167,14 +1204,9 @@ export function registerTabTearOutHandlers(
 
   ipcMain.handle(
     TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL,
-    (event, request: GetTearOutSplitIntentRequest): 'left' | 'right' | null => {
-      const session = tearOutPreviewSessions.get(request.previewSessionId)
-      // Another window's sidebar owns its accepted drop. A stale magnet on
-      // the source window must not turn that transfer into a local split.
-      if (!session || session.crossWindowHover || session.targetWindow || session.committedCrossWindow
-        || BrowserWindow.fromWebContents(event.sender)?.id !== session.sourceWindowId) return null
-      return tearOutPreviewBridge.getSplitDropZoneIntent(request.previewSessionId)
-    },
+    // Compatibility for existing drag clients. Pane placement now owns split
+    // targets; a legacy native addon must not supply invisible split magnets.
+    (): null => null,
   )
 
   ipcMain.handle(TEAROUT_PREVIEW_COMMIT_CHANNEL, async (event, request: CommitTearOutPreviewRequest) => {
@@ -1185,6 +1217,13 @@ export function registerTabTearOutHandlers(
 
     const sourceWindow = BrowserWindow.fromWebContents(event.sender)
     if (!sourceWindow || sourceWindow.id !== session.sourceWindowId) throw new Error('Invalid tab transfer source.')
+    const sourceTabIds = session.sourceTabIds
+    if (sourceTabIds) {
+      const ids = (request.tabs ?? [request.tab]).map(tab => tab.tabId)
+      if (ids.length !== sourceTabIds.length || ids.some((id, index) => id !== sourceTabIds[index])) {
+        throw new Error('The transfer must match the native drag payload')
+      }
+    }
     let spaceTarget: BrowserWindow | undefined
     if (request.targetSpaceId) {
       if (!prepareSpaceTarget) throw new Error('Space transfers are unavailable.')
@@ -1197,6 +1236,15 @@ export function registerTabTearOutHandlers(
       }
       if (session.targetWindow || session.committedCrossWindow) return session.commitCompletion?.promise
       if (pendingAdoptions.has(spaceTarget.id)) throw new Error('A tab transfer to this Space is already in progress.')
+    }
+
+    // Resolve the release position even when no additional drag sample arrived
+    // after the floating handoff. Never commit a cached hover from another point.
+    if (session.nativeDragOperationId && !session.targetWindow && !session.committedCrossWindow) {
+      const live = nativeBrowserShellTearOutSource(session.sourceWindowId,
+        session.nativeDragOperationId, session.tab.tabId, 'position')
+      if (!live || live.docked) throw new Error('The drag no longer has a detached destination')
+      updatePreview({ previewSessionId: request.previewSessionId, pointer: live.pointer, phase: 'lifting' })
     }
 
     // A repeated release must not start another handoff or reject a transfer

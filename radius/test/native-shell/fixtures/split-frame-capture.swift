@@ -77,14 +77,17 @@ final class Frames: NSObject, SCStreamOutput, @unchecked Sendable {
       reason: "Measure native split compositor frames without App Nap")
     defer { ProcessInfo.processInfo.endActivity(activity) }
     let arguments = CommandLine.arguments
-    guard arguments.count == 4, let pid = Int32(arguments[1]), let displayID = UInt32(arguments[2]),
+    guard (4...5).contains(arguments.count), let pid = Int32(arguments[1]), let displayID = UInt32(arguments[2]),
       CGPreflightScreenCaptureAccess() else { fatalError("Expected owned PID, leased display ID, output directory, and Screen Recording permission") }
+    let requestedWindow = arguments.count == 5 ? UInt32(arguments[4]) : nil
+    if arguments.count == 5 && requestedWindow == nil { fatalError("Invalid owned window ID") }
     let directory = URL(fileURLWithPath: arguments[3])
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     let bounds = CGDisplayBounds(displayID)
     guard let window = content.windows.first(where: {
-      $0.owningApplication?.processID == pid && $0.frame.width >= 700 && bounds.contains($0.frame)
+      $0.owningApplication?.processID == pid && $0.frame.width >= (requestedWindow == nil ? 700 : 100) && bounds.contains($0.frame)
+        && (requestedWindow == nil || $0.windowID == requestedWindow)
     }), let mode = CGDisplayCopyDisplayMode(displayID), mode.refreshRate >= 99 else {
       fatalError("Owned fixture window must be wholly on the leased 100 Hz display")
     }
@@ -99,9 +102,19 @@ final class Frames: NSObject, SCStreamOutput, @unchecked Sendable {
     configuration.showsCursor = false
     configuration.capturesAudio = false
     configuration.ignoreShadowsSingleWindow = true
+    // Desktop-independent capture expands to an AppKit window group when its
+    // child card crosses an edge. That changes the raster scale mid-drag and
+    // invalidates pixel comparisons. Capture only this owned window (and its
+    // children for main-window captures), cropped to stable window bounds.
+    // Display-including capture excludes desktop and all unrelated windows.
+    guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+      fatalError("Leased display missing from shareable content")
+    }
+    let filter = SCContentFilter(display: display, including: [window])
+    configuration.includeChildWindows = window.frame.width >= 700
+    configuration.sourceRect = window.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
     let frames = Frames(directory: directory)
-    let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: window),
-      configuration: configuration, delegate: nil)
+    let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
     try stream.addStreamOutput(frames, type: .screen,
       sampleHandlerQueue: DispatchQueue(label: "split-frame-capture", qos: .userInteractive))
     try await stream.startCapture()

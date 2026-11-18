@@ -9,6 +9,7 @@ public enum RadiusNativeSplitMenuAction: String, Codable, CaseIterable, Sendable
   case addLeftSplit = "add-left-split"
   case addRightSplit = "add-right-split"
   case addDownSplit = "add-down-split"
+  case addUpSplit = "add-up-split"
   case separateTabFromSplit = "separate-tab-from-split"
   case cancel
   case dismiss

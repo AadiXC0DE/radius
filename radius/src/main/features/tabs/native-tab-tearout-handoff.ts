@@ -1,10 +1,17 @@
 import type { NativeTabTearOutSource } from '../native-shell/native-browser-shell-bridge'
 import type { NativeTabTearOutPreviewBridge } from './native-tab-tearout-preview-bridge'
 
-type NativeTabDragState = { nativePreviewClaimed?: boolean; nativeDocked?: boolean }
+/** The source retired or yielded its input lease during preview preparation. */
+export class NativeTabDragEndedError extends Error {}
+
+// A receipt of the native coordinator's ownership, never two independent
+// booleans that can describe an impossible source+floating combination.
+export type NativeTabDragState = {
+  nativePresentation?: 'source' | 'floating' | 'floating-docked'
+}
 type NativeTabDragPreview = Pick<NativeTabTearOutPreviewBridge,
   'isPreviewReady' | 'updatePreview' | 'beginLift' | 'returnToDockedReplica'>
-  & Partial<Pick<NativeTabTearOutPreviewBridge, 'getPreviewBounds'>>
+  & Partial<Pick<NativeTabTearOutPreviewBridge, 'getPreviewBounds' | 'performHapticFeedback'>>
 /** Re-entry hands the row back on this pointer sample. Glass must not wait
  * for the detached preview's spring or a follow-up opacity transition. */
 function returnToNativeSidebar(
@@ -15,7 +22,7 @@ function returnToNativeSidebar(
   if (!current?.docked) return
   const returnFromRect = preview.getPreviewBounds?.(id) ?? undefined
   if (!preview.returnToDockedReplica(id, { bounds: current.tabRect, alphaOverride: 0 })) return
-  state.nativeDocked = true
+  state.nativePresentation = 'floating-docked'
   try {
     if (!source('release', returnFromRect)) {
       preview.updatePreview(id, { bounds: current.tabRect, pointer: current.pointer, alphaOverride: 1 })
@@ -26,12 +33,12 @@ function returnToNativeSidebar(
     console.warn('[tab-tearout] returning the native sidebar row failed', error)
     return
   }
-  state.nativePreviewClaimed = false
-  state.nativeDocked = true
+  state.nativePresentation = 'source'
+  preview.performHapticFeedback?.('levelChange')
 }
 
-/** Start with only the split targets visible. AppKit retains the sidebar row
- * until a live detach decision permits the floating preview to claim it. */
+/** True means the source owns this sample. A floating handoff returns false
+ * so this SAME sample also resolves the destination before release. */
 export function updateNativeTabDragPreview(
   previewSessionId: string,
   state: NativeTabDragState,
@@ -39,13 +46,15 @@ export function updateNativeTabDragPreview(
   current: NativeTabTearOutSource,
   source: (action: 'capture' | 'claim' | 'release' | 'position', returnFromRect?: NativeTabTearOutSource['tabRect']) => NativeTabTearOutSource | null,
 ): boolean {
-  if (state.nativePreviewClaimed) {
+  if (state.nativePresentation === 'floating' || state.nativePresentation === 'floating-docked') {
     if (!current.docked) {
-      if (!state.nativeDocked) return false
-      preview.updatePreview(previewSessionId, { pointer: current.pointer })
-      preview.beginLift(previewSessionId)
-      state.nativeDocked = false
-      return true
+      if (state.nativePresentation === 'floating') return false
+      if (!preview.updatePreview(previewSessionId, { pointer: current.pointer })
+        || !preview.beginLift(previewSessionId)) {
+        throw new Error('The floating preview could not resume after a rejected native return')
+      }
+      state.nativePresentation = 'floating'
+      return false
     }
     returnToNativeSidebar(previewSessionId, state, preview, source)
     return true
@@ -59,7 +68,8 @@ export function updateNativeTabDragPreview(
   // Pin/group transitions can change the row after the preview was prepared.
   // Refresh those pixels while hidden, then transfer ownership synchronously.
   const captured = source('capture')
-  if (!captured?.tabSnapshotDataUrl || !preview.updatePreview(previewSessionId, {
+  if (!captured) throw new NativeTabDragEndedError('The native tab drag ended before preview capture')
+  if (!captured.tabSnapshotDataUrl || !preview.updatePreview(previewSessionId, {
     bounds: captured.tabRect, pointer: captured.pointer, tabRect: captured.tabRect,
     tabSnapshotDataUrl: captured.tabSnapshotDataUrl, alphaOverride: 0,
     nativeTabGlassCornerRadius: captured.tabCornerRadius,
@@ -67,9 +77,9 @@ export function updateNativeTabDragPreview(
     throw new Error('The native tab drag could not refresh its preview before handoff')
   }
   handoffNativeTabTearOutPreview(previewSessionId, preview, source)
-  state.nativePreviewClaimed = true
-  state.nativeDocked = false
-  return true
+  state.nativePresentation = 'floating'
+  preview.performHapticFeedback?.('levelChange')
+  return false
 }
 
 /** Synchronous, native-thread ownership handoff: never await between hiding
@@ -83,7 +93,7 @@ export function handoffNativeTabTearOutPreview(
     throw new Error('The native tear-out preview did not become ready')
   }
   const claimed = source('claim')
-  if (!claimed) throw new Error('The native tab drag ended before preview handoff')
+  if (!claimed) throw new NativeTabDragEndedError('The native tab drag ended before preview handoff')
   try {
     if (!preview.updatePreview(previewSessionId, {
       bounds: claimed.tabRect, pointer: claimed.pointer, alphaOverride: 0,

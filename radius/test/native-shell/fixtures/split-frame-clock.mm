@@ -9,6 +9,88 @@ static NSRunningApplication* previousApplication;
 static __weak NSWindow* fixtureWindow;
 static __weak NSView* sidebarDragTarget;
 
+// Pane drags enter through the real header, then the normal process-local
+// NSEvent monitor. Never post a global pointer event or activate the app.
+static napi_value PanePointer(napi_env env, napi_callback_info info) {
+  size_t argc = 3; napi_value args[3], result;
+  int32_t phase; double x, y;
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc != 3 || !fixtureWindow ||
+      napi_get_value_int32(env, args[0], &phase) != napi_ok ||
+      napi_get_value_double(env, args[1], &x) != napi_ok ||
+      napi_get_value_double(env, args[2], &y) != napi_ok || phase < 0 || phase > 5) {
+    napi_throw_error(env, nullptr, "Invalid owned pane pointer"); return nullptr;
+  }
+  NSView* content = fixtureWindow.contentView;
+  NSPoint point = NSMakePoint(x, content.isFlipped ? y : content.bounds.size.height - y);
+  NSPoint location = [content convertPoint:point toView:nil];
+  if (phase >= 4) {
+    NSView* hit = [content hitTest:[content convertPoint:point toView:content.superview]];
+    if (![NSStringFromClass(hit.class) hasSuffix:@"RadiusNativeSplitTitleHeader"]) {
+      napi_throw_error(env, nullptr, "Pane hover did not hit a native header"); return nullptr;
+    }
+    NSEvent* hover = [NSEvent enterExitEventWithType:phase == 4 ? NSEventTypeMouseEntered : NSEventTypeMouseExited
+      location:location modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+      windowNumber:fixtureWindow.windowNumber context:nil eventNumber:0 trackingNumber:0 userData:nullptr];
+    if (phase == 4) [hit mouseEntered:hover]; else [hit mouseExited:hover];
+  } else if (phase == 3) {
+    NSEvent* key = [NSEvent keyEventWithType:NSEventTypeKeyDown location:location modifierFlags:0
+      timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:fixtureWindow.windowNumber context:nil
+      characters:@"\033" charactersIgnoringModifiers:@"\033" isARepeat:NO keyCode:53];
+    [NSApp postEvent:key atStart:NO];
+  } else {
+    NSEventType type = phase == 0 ? NSEventTypeLeftMouseDown : phase == 1 ? NSEventTypeLeftMouseDragged : NSEventTypeLeftMouseUp;
+    NSEvent* event = [NSEvent mouseEventWithType:type location:location modifierFlags:0
+      timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:fixtureWindow.windowNumber context:nil
+      eventNumber:0 clickCount:1 pressure:phase == 2 ? 0 : 1];
+    if (phase == 0) {
+      NSView* hit = [content hitTest:[content convertPoint:point toView:content.superview]];
+      if (![NSStringFromClass(hit.class) hasSuffix:@"RadiusNativeSplitTitleHeader"]) {
+        napi_throw_error(env, nullptr, "Pane press did not hit a native header"); return nullptr;
+      }
+      [hit mouseDown:event];
+    } else [NSApp postEvent:event atStart:NO];
+  }
+  napi_get_undefined(env, &result); return result;
+}
+
+static __weak NSView* tabDragTarget;
+// Native row gestures in the same owned window; never move the global pointer.
+static napi_value TabPointer(napi_env env, napi_callback_info info) {
+  size_t argc = 3; napi_value args[3], result;
+  int32_t phase; double x, y;
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc != 3 || !fixtureWindow || napi_get_value_int32(env, args[0], &phase) != napi_ok ||
+      napi_get_value_double(env, args[1], &x) != napi_ok || napi_get_value_double(env, args[2], &y) != napi_ok ||
+      phase < 0 || phase > 3) { napi_throw_error(env, nullptr, "Invalid owned tab pointer"); return nullptr; }
+  NSView* content = fixtureWindow.contentView;
+  NSPoint point = NSMakePoint(x, content.isFlipped ? y : content.bounds.size.height - y);
+  NSPoint location = [content convertPoint:point toView:nil];
+  if (phase == 0) {
+    NSView* hit = [content hitTest:[content convertPoint:point toView:content.superview]];
+    while (hit && ![NSStringFromClass(hit.class) hasSuffix:@"RadiusNativeTabRowView"] &&
+        ![NSStringFromClass(hit.class) hasSuffix:@"RadiusNativeSplitSegmentView"]) hit = hit.superview;
+    tabDragTarget = hit;
+  }
+  if (!tabDragTarget || tabDragTarget.window != fixtureWindow) {
+    napi_throw_error(env, nullptr, "Tab pointer lost its owned native row"); return nullptr;
+  }
+  if (phase == 3) {
+    [tabDragTarget keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:location modifierFlags:0
+      timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:fixtureWindow.windowNumber context:nil
+      characters:@"\033" charactersIgnoringModifiers:@"\033" isARepeat:NO keyCode:53]];
+  } else {
+    NSEvent* event = [NSEvent mouseEventWithType:phase == 0 ? NSEventTypeLeftMouseDown : phase == 1 ? NSEventTypeLeftMouseDragged : NSEventTypeLeftMouseUp
+      location:location modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+      windowNumber:fixtureWindow.windowNumber context:nil eventNumber:0 clickCount:1 pressure:phase == 2 ? 0 : 1];
+    if (phase == 0) [tabDragTarget mouseDown:event];
+    else if (phase == 1) [tabDragTarget mouseDragged:event];
+    else [tabDragTarget mouseUp:event];
+  }
+  if (phase >= 2) tabDragTarget = nil;
+  napi_get_undefined(env, &result); return result;
+}
+
 static NSView* FindSidebarResizeHandle(NSView* view) {
   if ([NSStringFromClass(view.class) hasSuffix:@"RadiusNativeSidebarResizeHandle"] && !view.isHiddenOrHasHiddenAncestor) return view;
   for (NSView* child in view.subviews) if (NSView* found = FindSidebarResizeHandle(child)) return found;
@@ -41,12 +123,34 @@ static napi_value SidebarPointer(napi_env env, napi_callback_info info) {
 
 static NSDictionary* DescribeView(NSView* view, NSUInteger depth) {
   NSMutableArray* children = [NSMutableArray array];
-  if (depth < 6) for (NSView* child in view.subviews) [children addObject:DescribeView(child, depth + 1)];
+  if (depth < 12) for (NSView* child in view.subviews) [children addObject:DescribeView(child, depth + 1)];
+  NSRect inWindow = view.window && view.window != fixtureWindow
+    ? [fixtureWindow.contentView convertRect:[fixtureWindow convertRectFromScreen:
+        [view.window convertRectToScreen:[view convertRect:view.bounds toView:nil]]] fromView:nil]
+    : [view convertRect:view.bounds toView:fixtureWindow.contentView];
+  if (!fixtureWindow.contentView.isFlipped)
+    inWindow.origin.y = fixtureWindow.contentView.bounds.size.height - NSMaxY(inWindow);
   return @{ @"class": NSStringFromClass(view.class), @"frame": NSStringFromRect(view.frame),
-    @"z": @(view.layer.zPosition), @"hidden": @(view.isHidden), @"flipped": @(view.isFlipped), @"children": children };
+    @"identifier": view.accessibilityIdentifier ?: @"", @"value": [view.accessibilityValue description] ?: @"",
+    @"windowFrame": @[@(inWindow.origin.x),@(inWindow.origin.y),@(inWindow.size.width),@(inWindow.size.height)],
+    @"alpha": @(view.alphaValue),
+    @"z": @(view.layer.zPosition), @"opacity": @(view.layer ? view.layer.opacity : 1),
+    @"hidden": @(view.isHidden), @"flipped": @(view.isFlipped), @"children": children };
 }
 static napi_value Tree(napi_env env, napi_callback_info info) {
-  NSData* json = [NSJSONSerialization dataWithJSONObject:fixtureWindow ? DescribeView(fixtureWindow.contentView, 0) : @{}
+  NSMutableDictionary* root = [(fixtureWindow ? DescribeView(fixtureWindow.contentView, 0) : @{}) mutableCopy];
+  NSMutableArray* children = [root[@"children"] mutableCopy] ?: [NSMutableArray array];
+  for (NSWindow* panel in fixtureWindow.childWindows) {
+    if (![NSStringFromClass(panel.class) isEqualToString:@"RadiusNativePaneMiniaturePanel"] || !panel.isVisible) continue;
+    NSMutableDictionary* card = [DescribeView(panel.contentView, 0) mutableCopy];
+    card[@"previewWindowID"] = @(panel.windowNumber);
+    card[@"ignoresMouseEvents"] = @(panel.ignoresMouseEvents);
+    card[@"keyWindow"] = @(panel.isKeyWindow);
+    card[@"panelFrame"] = @[@(panel.frame.origin.x),@(panel.frame.origin.y),@(panel.frame.size.width),@(panel.frame.size.height)];
+    [children addObject:card];
+  }
+  root[@"children"] = children;
+  NSData* json = [NSJSONSerialization dataWithJSONObject:root
     options:0 error:nil];
   napi_value result;
   napi_create_string_utf8(env, (const char*)json.bytes, json.length, &result);
@@ -193,5 +297,11 @@ NAPI_MODULE_INIT() {
   napi_set_named_property(env, function, "clickAt", clickAt);
   napi_create_function(env, "sidebarPointer", NAPI_AUTO_LENGTH, SidebarPointer, nullptr, &sidebarPointer);
   napi_set_named_property(env, function, "sidebarPointer", sidebarPointer);
+  napi_value panePointer;
+  napi_create_function(env, "panePointer", NAPI_AUTO_LENGTH, PanePointer, nullptr, &panePointer);
+  napi_set_named_property(env, function, "panePointer", panePointer);
+  napi_value tabPointer;
+  napi_create_function(env, "tabPointer", NAPI_AUTO_LENGTH, TabPointer, nullptr, &tabPointer);
+  napi_set_named_property(env, function, "tabPointer", tabPointer);
   return function;
 }

@@ -157,6 +157,10 @@ public struct RadiusNativeTearOutTargetProjection: Equatable, Sendable {
   public let rowFrames: [String: CGRect]
   public let gap: CGFloat
   public let insertionY: CGFloat
+  /// The accepted slot, independent of the pointer-following preview offset.
+  public var landingFrame: CGRect {
+    CGRect(x: ghostFrame.minX, y: insertionY, width: ghostFrame.width, height: ghostFrame.height)
+  }
 }
 
 public enum RadiusNativeTearOutTargetProjectionEngine {

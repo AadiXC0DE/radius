@@ -1354,19 +1354,19 @@ test('application controller owns source subscriptions, snapshot publication, an
     targetTabId: null,
   }))).status, 'accepted')
   assert.deepEqual(splitCommandCalls, [], 'new split creates an engine-owned blank partner before focusing search')
-  for (const command of ['add-right-split', 'add-down-split'] as const) {
+  for (const command of ['add-right-split', 'add-down-split', 'add-up-split'] as const) {
     assert.equal((await controller.dispatch(intent('split-menu-command', {
       sourceNativeRevision: 5, sourceNativeLayoutRevision: 4,
       tabId: 44, cellId: 'cell-44', command, targetTabId: null,
     }))).status, 'accepted')
   }
-  assert.deepEqual(headerSplitDirections, ['left', 'right', 'down'])
-  assert.deepEqual(splitPickerTargets.slice(-3), [46, 46, 46], 'every split direction owns a cancellable picker')
+  assert.deepEqual(headerSplitDirections, ['left', 'right', 'down', 'up'])
+  assert.deepEqual(splitPickerTargets.slice(-4), [46, 46, 46, 46], 'every split direction owns a cancellable picker')
   assert.equal((await controller.dispatch(intent('split-menu-command', {
     sourceNativeRevision: 5, sourceNativeLayoutRevision: 3,
     tabId: 44, cellId: 'cell-44', command: 'add-down-split', targetTabId: null,
   }))).status, 'rejected')
-  assert.deepEqual(headerSplitDirections, ['left', 'right', 'down'], 'stale header cannot split a new layout')
+  assert.deepEqual(headerSplitDirections, ['left', 'right', 'down', 'up'], 'stale header cannot split a new layout')
   assert.equal((await controller.dispatch(intent('install-pwa', {
     tabId: 44,
     cellId: 'cell-44',

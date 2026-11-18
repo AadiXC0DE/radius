@@ -41,6 +41,35 @@ final class RadiusTabRowTransitionsTests: XCTestCase {
   }
 
   @MainActor
+  func testAdoptedPaneRowLandsOnceAtFullOpacityAndMetadataDoesNotRestartIt() {
+    for reduced in [false, true] {
+      let driver = Driver()
+      let transitions = RadiusTabRowTransitions(driver: driver)
+      let target = CGRect(x: 8, y: 140, width: 302, height: 34)
+      let ghost = target.offsetBy(dx: 0, dy: -9)
+      let row = NSView(frame: .zero)
+      let motion = RadiusNativeMotionConfiguration.radiusDefaults.respectingReducedMotion(reduced)
+      transitions.apply([.insert(id: "a", from: target.offsetBy(dx: 0, dy: 12), to: target)],
+        rows: ["a": row], nextIDs: ["a"], freshIDs: ["a"], draggedID: nil,
+        animated: true, adoptedFrames: ["a": ghost], configuration: motion,
+        remove: { _, _ in XCTFail() })
+      XCTAssertEqual(row.alphaValue, 1)
+      XCTAssertEqual(row.frame, reduced ? target : ghost)
+      XCTAssertEqual(driver.positions.last?.durationMilliseconds, 80)
+      if !reduced {
+        for _ in 0..<10 {
+          transitions.apply([.hold(id: "a", frame: target)], rows: ["a": row], nextIDs: ["a"],
+            freshIDs: [], draggedID: nil, animated: true, configuration: motion,
+            remove: { _, _ in XCTFail() })
+        }
+        XCTAssertEqual(driver.positions.count, 1)
+        XCTAssertEqual(driver.fades.count, 1)
+        XCTAssertEqual(row.alphaValue, 1)
+      }
+    }
+  }
+
+  @MainActor
   func testRemovalOwnershipTracksViewIdentityAndReinsertion() {
     let driver = Driver()
     let transitions = RadiusTabRowTransitions(driver: driver)

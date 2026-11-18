@@ -67,6 +67,19 @@ public struct RadiusTabPresentationItem: Equatable, Identifiable, Sendable {
       groupFaviconPreview: groupFaviconPreview, frame: frame)
   }
 
+  /// Only the sidebar replica changes while a pane is being extracted.
+  /// Keep the canonical row identity/geometry so hit testing stays stable.
+  func previewExcludingPane(_ tabID: Int) -> Self? {
+    guard tabIds.count > 1, tabIds.contains(tabID) else { return nil }
+    let remaining = tabIds.filter { $0 != tabID }
+    let remainingSegments = segments.filter { $0.tabId != tabID }
+    return .init(id: id, kind: kind, tabIds: remaining, groupId: groupId,
+      title: remainingSegments.map(\.title).joined(separator: " · "),
+      active: remainingSegments.contains(where: \.active), pinned: pinned,
+      collapsed: collapsed, segments: remaining.count > 1 ? remainingSegments : [],
+      groupFaviconPreview: groupFaviconPreview, frame: frame)
+  }
+
   /// Layout changes are consumed by the motion/layout system, not by text,
   /// image, hover or accessibility-content reconstruction. Keep model identity
   /// and every non-geometric presentation field in this comparison.

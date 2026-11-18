@@ -16,6 +16,7 @@ struct ReceivedCreation: Equatable {
 // In-process C ABI double. Tests Swift marshaling/lifetime and error handling;
 // authoritative model behavior belongs to fork integration tests, not this fake.
 final class FakeBrowser {
+  let paneDrag = FakePaneDrag()
   let restoration = FakeRestoration()
   let sessionCapture = FakeSessionCapture()
   let duplication = FakeDuplication()
@@ -182,7 +183,7 @@ final class FakeBrowser {
       create_tab_after: nil, duplicate_tab: nil, prepare_restore: nil, release_restore_plan: nil,
       restore_window: nil, restore_result_view: nil, release_restore_result: nil,
       copy_session: nil, session_view: nil, release_session: nil,
-      read_viewport_v2: nil, present_viewports_v2: nil)
+      read_viewport_v2: nil, present_viewports_v2: nil, move_pane: nil, present_pane_drag: nil)
   }
 }
 

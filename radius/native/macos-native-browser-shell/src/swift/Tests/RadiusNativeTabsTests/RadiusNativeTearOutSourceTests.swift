@@ -40,7 +40,7 @@ final class RadiusNativeTearOutSourceTests: XCTestCase {
     let press = source.convert(.init(x: 16, y: source.bounds.midY), to: nil)
     source.mouseDown(with: event(.leftMouseDown, press))
     if startDetached {
-      source.mouseDragged(with: event(.leftMouseDragged, .init(x: 480, y: press.y)))
+      source.mouseDragged(with: event(.leftMouseDragged, .init(x: 940, y: press.y)))
       XCTAssertEqual(controller.debugDragPlacement, .tearout)
     }
     try body(controller, source, press, { intents })
@@ -275,7 +275,7 @@ final class RadiusNativeTearOutSourceTests: XCTestCase {
       XCTAssertNil(controller.tearOutSource(operationID: first, tabID: 1, action: "claim"))
       XCTAssertEqual(controller.tearOutSource(operationID: first, tabID: 1, action: "position")?["docked"] as? Bool, true)
       XCTAssertFalse(intents().contains { $0["phase"] as? String == "cancel" })
-      source.mouseDragged(with: event(.leftMouseDragged, .init(x: 500, y: press.y)))
+      source.mouseDragged(with: event(.leftMouseDragged, .init(x: 960, y: press.y)))
       let second = try operation(intents())
       XCTAssertEqual(first, second)
       XCTAssertEqual(intents().filter { $0["phase"] as? String == "begin" }.count, 1)
@@ -312,7 +312,7 @@ final class RadiusNativeTearOutSourceTests: XCTestCase {
       XCTAssertNil(controller.tearOutSource(operationID: old, tabID: 1, action: "claim"))
       XCTAssertEqual(controller.tearOutSource(operationID: old, tabID: 1, action: "position")?["docked"] as? Bool, true)
       XCTAssertFalse(controller.debugDragGhostHidden)
-      source.mouseDragged(with: event(.leftMouseDragged, .init(x: 500, y: press.y)))
+      source.mouseDragged(with: event(.leftMouseDragged, .init(x: 960, y: press.y)))
       let current = try operation(intents())
       XCTAssertEqual(old, current)
       XCTAssertNotNil(controller.tearOutSource(operationID: current, tabID: 1, action: "claim"))
@@ -327,7 +327,7 @@ final class RadiusNativeTearOutSourceTests: XCTestCase {
       source.mouseDragged(with: event(.leftMouseDragged, press))
       source.mouseUp(with: event(.leftMouseUp, press))
       source.mouseDown(with: event(.leftMouseDown, press))
-      source.mouseDragged(with: event(.leftMouseDragged, .init(x: 500, y: press.y)))
+      source.mouseDragged(with: event(.leftMouseDragged, .init(x: 960, y: press.y)))
       let current = try operation(intents())
       XCTAssertNotEqual(old, current)
       XCTAssertNotNil(controller.tearOutSource(operationID: current, tabID: 1, action: "claim"))
@@ -352,10 +352,30 @@ final class RadiusNativeTearOutSourceTests: XCTestCase {
     }
   }
 
+  func testLateUnclaimedPreviewCannotTakeOwnershipFromANewDrag() throws {
+    try withDrag { controller, source, press, intents in
+      let old = try operation(intents())
+      source.mouseUp(with: event(.leftMouseUp, .init(x: 940, y: press.y)))
+      XCTAssertNotNil(controller.tearOutSource(operationID: old, tabID: 1, action: "position"))
+      source.mouseDown(with: event(.leftMouseDown, press))
+      source.mouseDragged(with: event(.leftMouseDragged, .init(x: 960, y: press.y)))
+      let current = try operation(intents())
+      XCTAssertNotEqual(old, current)
+      XCTAssertNil(controller.tearOutSource(operationID: old, tabID: 1, action: "claim"))
+      XCTAssertEqual(controller.debugDragSessionID, current)
+      XCTAssertEqual(controller.debugDragArtifact, .sidebarRow)
+      XCTAssertNotNil(controller.tearOutSource(operationID: current, tabID: 1, action: "claim"))
+      XCTAssertNotNil(controller.tearOutSource(operationID: old, tabID: 1, action: "release"))
+      XCTAssertEqual(controller.debugDragSessionID, current)
+      XCTAssertEqual(controller.debugDragArtifact, .floatingWindow)
+      XCTAssertTrue(controller.debugDragGhostHidden)
+    }
+  }
+
   func testMouseUpBeforeAllocationPreservesSourceForOneHandoffAndOneCommit() throws {
     try withDrag { controller, source, press, intents in
       let op = try operation(intents())
-      source.mouseUp(with: event(.leftMouseUp, .init(x: 480, y: press.y)))
+      source.mouseUp(with: event(.leftMouseUp, .init(x: 940, y: press.y)))
       let commits = intents().filter { $0["phase"] as? String == "commit" }
       XCTAssertEqual(commits.count, 1)
       XCTAssertNotNil(controller.tearOutSource(operationID: op, tabID: 1, action: "capture"))

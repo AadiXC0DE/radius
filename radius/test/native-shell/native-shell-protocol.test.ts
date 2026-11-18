@@ -18,6 +18,17 @@ import {
   NATIVE_BROWSER_SHELL_VIEWPORT_DIAGNOSTICS_CHANNEL,
 } from '../../src/shared/native-shell/contracts.ts'
 import { parseNativeBrowserShellIntent } from '../../src/shared/native-shell/intents.ts'
+
+test('singleton split accepts all four native directions without losing revision fences', () => {
+  for (const command of ['add-left-split', 'add-right-split', 'add-up-split', 'add-down-split']) {
+    const value = { protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
+      commandId: 'singleton-direction', sourceRevision: 4, sourceNativeRevision: 5,
+      sourceNativeLayoutRevision: 6, shellId: 'singleton', action: 'split-menu-command',
+      tabId: 11, cellId: null, command, targetTabId: null }
+    assert.deepEqual(parseNativeBrowserShellIntent(JSON.stringify(value)), value)
+    assert.equal(parseNativeBrowserShellIntent(JSON.stringify({ ...value, targetTabId: 12 })), null)
+  }
+})
 import {
   sanitizeNativeBrowserShellCommandResult,
   sanitizeNativeBrowserShellGeometry,

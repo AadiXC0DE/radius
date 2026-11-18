@@ -237,8 +237,26 @@ public func radiusNativeTabsCreate(
       },
       sidebarPreferenceStore: nativeSidebarPreferenceStore()
     )
+    controller.onPanePreviewRequest = { operation, tabID in
+      let payload: [String: Any] = ["action": "pane-drag-preview", "operationId": operation, "tabId": tabID]
+      guard let data = try? JSONSerialization.data(withJSONObject: payload),
+        let json = String(data: data, encoding: .utf8) else { return }
+      json.withCString { callback($0, callbackContext) }
+    }
     guard controller.attach() else { return nil }
     return Unmanaged.passRetained(controller).toOpaque()
+  }
+}
+
+@_cdecl("RadiusNativeTabsUpdatePanePreview")
+public func radiusNativeTabsUpdatePanePreview(_ pointer: UnsafeMutableRawPointer?,
+  _ operation: UnsafePointer<CChar>?, _ dataURI: UnsafePointer<CChar>?) -> Bool {
+  guard let pointer, let operation else { return false }
+  let operationID = String(cString: operation)
+  let image = dataURI.map { String(cString: $0) }
+  return onMain {
+    Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
+      .updatePanePreview(operation: operationID, dataURI: image)
   }
 }
 

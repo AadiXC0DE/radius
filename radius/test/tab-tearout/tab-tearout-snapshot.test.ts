@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { captureTearOutContentSnapshot } from '../../src/main/features/tabs/tab-tearout-snapshot'
+import { rampartPreviewPolicy, updateRampartPreviewPolicy } from '../../src/main/features/rampart/preview-policy-state'
 
 test('native-sidebar initial lifting phase reaches the native animation trigger', () => {
   const main = readFileSync(new URL('../../src/main/features/tabs/tab-tearout.ts', import.meta.url), 'utf8')
@@ -23,6 +24,38 @@ function fixture() {
   return { contents, owner, calls: () => calls, destroy: () => { destroyed = true },
     detach: () => { tabs = [] } }
 }
+
+test('pane/tear-out captures respect privacy before and during an async readback', async () => {
+  const generation = rampartPreviewPolicy().generation
+  const f = fixture()
+  try {
+    updateRampartPreviewPolicy({enabled:true,generation:generation+1})
+    assert.equal(await captureTearOutContentSnapshot(f.owner,{tabId:1,webContentsId:72}),undefined)
+    assert.equal(f.calls(),0)
+    updateRampartPreviewPolicy({enabled:false,generation:generation+2})
+    const pending = captureTearOutContentSnapshot(f.owner,{tabId:1,webContentsId:72})
+    updateRampartPreviewPolicy({enabled:true,generation:generation+3})
+    assert.equal(await pending,undefined)
+  } finally {
+    updateRampartPreviewPolicy({enabled:false,generation:generation+4})
+  }
+})
+
+test('pane thumbnail encodes a bounded Retina-sized image instead of a full-page PNG', async () => {
+  let width = 0
+  const contents = { id: 72, isDestroyed: () => false, capturePage: async () => ({
+    isEmpty: () => false,
+    toPNG: () => { throw Error('full-sized PNG must not be encoded') },
+    resize: (options: { width: number }) => {
+      width = options.width
+      return {isEmpty: () => false, toPNG: () => Buffer.from('small')}
+    },
+  }) }
+  const owner = { isDestroyed: () => false, getBrowserTab: () => ({webContents: contents}) }
+  assert.equal(await captureTearOutContentSnapshot(owner,{tabId:1,webContentsId:72},420),
+    'data:image/png;base64,c21hbGw=')
+  assert.equal(width,420)
+})
 
 test('captures the requested owned WebContents, not the active tab or a numeric alias', async () => {
   const f = fixture()

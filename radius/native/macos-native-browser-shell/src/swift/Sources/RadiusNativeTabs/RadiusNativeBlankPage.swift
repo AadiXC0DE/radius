@@ -4,6 +4,7 @@ struct RadiusNativeBlankPagePlan: Equatable {
   let id: String
   let frame: CGRect
   let emptyWindow: Bool
+  var tabID: Int? = nil
 
   static func make(state: RadiusNativeBrowserShellState, geometry: RadiusNativeBrowserGeometryLayout,
     splitViewports: [RadiusNativeBrowserSplitViewportGeometry]) -> [Self] {
@@ -16,12 +17,12 @@ struct RadiusNativeBlankPagePlan: Equatable {
     if !splitViewports.isEmpty {
       return splitViewports.compactMap { pane in
         guard pane.tabId == pane.targetWebContentsId, blankIDs.contains(pane.tabId) else { return nil }
-        return .init(id: pane.cellId, frame: pane.viewportRect.cgRect, emptyWindow: false)
+        return .init(id: pane.cellId, frame: pane.viewportRect.cgRect, emptyWindow: false, tabID: pane.tabId)
       }
     }
     guard let active = state.activeTabId, blankIDs.contains(active), state.singlePaneLayout.enabled,
       state.singlePaneLayout.targetWebContentsId == active, let frame = geometry.viewportRect else { return [] }
-    return [.init(id: "tab-\(active)", frame: frame, emptyWindow: false)]
+    return [.init(id: "tab-\(active)", frame: frame, emptyWindow: false, tabID: active)]
   }
 }
 

@@ -156,6 +156,9 @@ function computeFingerprint(addonDir) {
   const usesSharedDialogStyle = ['macos-worktree-delete-dialog', 'macos-password-save-prompt', 'macos-chooser-dialog'].includes(path.basename(addonDir))
   const sharedDialogInputs = ['dialog-style.h', 'dialog-button.inc.h'].map((file) => path.join(nativeRoot, file)).filter(existsSync)
   const inputFiles = [bindingGyp, ...walkSync(srcDir),
+    ...(path.basename(addonDir) === 'macos-native-browser-shell'
+      ? ['preview_chrome.h', 'preview_image_layout.h', 'preview_path_geometry.h']
+        .map(file => path.join(nativeRoot, 'macos-tab-tearout-preview/src', file)) : []),
     // Sentry's native implementation lives in bindings/, not src/.
     ...(path.basename(addonDir) === 'node-cpu-profiler' ? walkSync(path.join(addonDir, 'bindings')) : []),
     ...(usesSharedDialogStyle ? sharedDialogInputs : []),

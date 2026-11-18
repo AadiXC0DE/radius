@@ -189,7 +189,7 @@ public final class NativeBrowserClient {
     guard api.abi_version == UInt32(ELECTRON_NATIVE_BROWSER_ABI_V1),
           api.struct_size >= Self.minimumAPISize,
           api.capabilities & UInt64(ELECTRON_NATIVE_BROWSER_CAP_VIEWPORT_CORNERS) == 0 ||
-            (api.struct_size >= MemoryLayout<ElectronNativeBrowserAPIv1>.size &&
+            (api.struct_size >= MemoryLayout<ElectronNativeBrowserAPIv1>.offset(of: \.move_pane)! &&
              api.read_viewport_v2 != nil && api.present_viewports_v2 != nil),
           api.capabilities & required == required,
           let open = api.open, api.close != nil, api.read_state != nil,
@@ -656,6 +656,30 @@ public final class NativeBrowserClient {
   // native handles never leave a call or cross an actor boundary.
   var viewportClientIdentity: UUID { identity }
 
+  func withPaneAPI<T>(_ body: (ElectronNativeBrowserAPIv1, OpaquePointer) throws -> T) throws -> T {
+    guard let host, shutdownTask == nil else { throw NativeBrowserClientError.closed }
+    guard Self.hasPaneAPI(api) else { throw NativeBrowserClientError.missingCapability }
+    return try body(api, host)
+  }
+  static func hasPaneAPI(_ api: ElectronNativeBrowserAPIv1) -> Bool {
+    api.struct_size >= MemoryLayout<ElectronNativeBrowserAPIv1>.size &&
+      api.capabilities & UInt64(ELECTRON_NATIVE_BROWSER_CAP_PANE_DRAG_CHROME) != 0 &&
+      api.move_pane != nil && api.present_pane_drag != nil
+  }
+  public static var supportsPaneDrag: Bool {
+    supportsPaneCapability(UInt64(ELECTRON_NATIVE_BROWSER_CAP_PANE_DRAG_CHROME))
+  }
+  public static var supportsPaneInsertion: Bool {
+    supportsPaneCapability(UInt64(ELECTRON_NATIVE_BROWSER_CAP_PANE_INSERTION))
+  }
+  private static func supportsPaneCapability(_ capability: UInt64) -> Bool {
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "ElectronNativeBrowserBridgeGetAPI") else { return false }
+    let get = unsafeBitCast(symbol, to: ElectronNativeBrowserGetAPIFn.self)
+    guard let pointer = get(UInt32(ELECTRON_NATIVE_BROWSER_ABI_V1), UInt32(MemoryLayout<ElectronNativeBrowserAPIv1>.size)),
+      let api = try? copyAPI(pointer) else { return false }
+    return hasPaneAPI(api) && api.capabilities & capability != 0
+  }
+
   func withViewportAPI<T>(_ body: (ElectronNativeBrowserAPIv1, OpaquePointer) throws -> T) throws -> T {
     guard let host, shutdownTask == nil else { throw NativeBrowserClientError.closed }
     guard api.capabilities & UInt64(ELECTRON_NATIVE_BROWSER_CAP_VIEWPORTS) != 0,
@@ -671,6 +695,10 @@ public final class NativeBrowserClient {
       throw NativeBrowserClientError.wrongClient
     }
     return try withViewportAPI { _, _ in try allocateCommandID() }
+  }
+
+  func validateSnapshotOwner(_ snapshot: NativeBrowserSnapshot) throws {
+    guard snapshot.owner == identity else { throw NativeBrowserClientError.wrongClient }
   }
 
   func viewportCommandOutcome(_ result: ElectronNativeBrowserCommandResultV1) -> NativeBrowserCommandOutcome {

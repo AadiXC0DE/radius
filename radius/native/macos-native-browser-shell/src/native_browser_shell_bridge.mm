@@ -19,6 +19,7 @@ void* RadiusNativeTabsCreate(void* source_view,
   RadiusNativeTabsGeometryCallback geometry_callback,
   void* geometry_callback_context);
 bool RadiusNativeTabsUpdate(void* controller, const char* state_json);
+bool RadiusNativeTabsUpdatePanePreview(void* controller, const char* operation, const char* data_uri);
 bool RadiusNativeTabsUpdateAppUpdate(void* controller, const char* presentation_json);
 bool RadiusNativeTabsUpdateTearOutTarget(
   void* controller, const char* event_json);
@@ -705,6 +706,20 @@ napi_value CopyNativeBrowserShellTearOutSource(napi_env env, napi_callback_info 
     return OwnedStringOrNullValue(env, nullptr);
   return OwnedStringOrNullValue(env, RadiusNativeTabsCopyTearOutSource(
     found->second->swift_controller, operation_id.c_str(), tab_id, action.c_str(), return_rect.c_str()));
+}
+
+napi_value UpdateNativeBrowserShellPanePreview(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value args[3];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 3) return BooleanValue(env, false);
+  auto found = Shells().find(StringArgument(env, args[0]));
+  if (found == Shells().end() || !found->second->swift_controller) return BooleanValue(env, false);
+  const auto operation = StringArgument(env, args[1]);
+  const auto image = StringArgument(env, args[2]);
+  if (operation.size() > 128 || image.size() > 1048576) return BooleanValue(env, false);
+  return BooleanValue(env, RadiusNativeTabsUpdatePanePreview(found->second->swift_controller,
+      operation.c_str(), image.empty() ? nullptr : image.c_str()));
 }
 
 napi_value UpdateNativeBrowserShellTearOutTarget(
@@ -1870,6 +1885,8 @@ napi_value HideNativeBrowserShellTabHoverCard(
 
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descriptors[] = {
+    {"updateNativeBrowserShellPanePreview", nullptr, UpdateNativeBrowserShellPanePreview,
+      nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showNativeBrowserShell", nullptr, ShowNativeBrowserShell, nullptr,
       nullptr, nullptr, napi_default, nullptr},
     {"updateNativeBrowserShell", nullptr, UpdateNativeBrowserShell, nullptr,
