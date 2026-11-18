@@ -10,11 +10,13 @@ import type { DiscoveredBrowserImportProfile } from '@shared/profiles/contracts'
 export type ImportReadTask =
   | { kind: 'chromium'; source: ChromiumImportSource; profilePath: string; store: ImportStore }
   | { kind: 'favicons'; profilePath: string; arcUserDataPath?: string }
+  | { kind: 'dia-favicons'; profilePath: string; userDataPath?: string; tabs: Array<{ url: string; sourceId?: string }> }
   | { kind: 'chromium-session'; profile: DiscoveredBrowserImportProfile }
 
 export type ImportReadResult<T extends ImportReadTask> = T extends { kind: 'chromium' }
   ? { batch: ImportBatch; skipped: number }
   : T extends { kind: 'chromium-session' } ? DiscoveredBrowserImportProfile
+  : T extends { kind: 'dia-favicons' } ? Array<string | null>
   : { maps: SourceFaviconMaps; arc: Map<string, string> }
 
 /** Source reads must never fall back to synchronous execution on AppKit's

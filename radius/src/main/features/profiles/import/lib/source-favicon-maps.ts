@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { queryFaviconCache } from './favicon-cache-snapshot.ts'
@@ -21,9 +21,21 @@ export type SourceFaviconContext = {
   userDataPath?: string
 }
 
+/** Longest favicon data URL the import previews accept. */
+export const SOURCE_FAVICON_MAX_DATA_URL_LENGTH = 128 * 1024
+
+export type DiaCachedFavicon = { dataUrl: string; width: number }
+
+/** Per-tab artwork Dia keeps outside the Chromium Favicons store. Lookups are
+ * lazy: only the files of tabs being imported are read, at most once each. */
+export type DiaFaviconCache = {
+  get(contentPaneId: string): DiaCachedFavicon | undefined
+}
+
 export type SourceFaviconLookup = {
   maps: SourceFaviconMaps
   arcSidebarCache: Map<string, string>
+  diaFaviconCache: DiaFaviconCache
 }
 
 export function normalizeSourceFaviconUrl(url: string): string | null {
@@ -121,6 +133,66 @@ export function arcSidebarCacheKeyForItemId(itemId: string): string {
   return createHash('md5').update(itemId).digest('hex')
 }
 
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,'
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+// Largest PNG whose data URL still fits the preview limit.
+const DIA_FAVICON_MAX_BYTES = Math.floor((SOURCE_FAVICON_MAX_DATA_URL_LENGTH - PNG_DATA_URL_PREFIX.length) / 4) * 3
+const PREFERRED_FAVICON_MIN_WIDTH = 32
+
+/** Width from a PNG's IHDR, or 0 when the bytes are not a PNG header. */
+function pngWidth(header: Buffer): number {
+  return header.length >= 24 && header.subarray(0, 8).equals(PNG_SIGNATURE) && header.toString('latin1', 12, 16) === 'IHDR'
+    ? header.readUInt32BE(16)
+    : 0
+}
+
+function pngDataUrlWidth(dataUrl: string): number {
+  if (!dataUrl.startsWith(PNG_DATA_URL_PREFIX)) return 0
+  const start = PNG_DATA_URL_PREFIX.length
+  return pngWidth(Buffer.from(dataUrl.slice(start, start + 32), 'base64'))
+}
+
+/** Dia's FaviconStore (a hashed-filename disk cache) names each tab's PNG
+ * md5("content_" + content pane id): pane 11111111-2222-4333-8444-555555555555
+ * is stored as Favicons/ed73c06f09802885cf61385ec4a63dbe. Imported Dia tabs
+ * carry the pane id as sourceId once tabs.db has been read. */
+export function diaFaviconCacheKeyForContentPaneId(contentPaneId: string): string {
+  return createHash('md5').update(`content_${contentPaneId}`).digest('hex')
+}
+
+function readDiaCachedFavicon(path: string): DiaCachedFavicon | undefined {
+  try {
+    const stats = statSync(path)
+    if (!stats.isFile() || stats.size > DIA_FAVICON_MAX_BYTES) return undefined
+    const png = readFileSync(path)
+    const width = png.length <= DIA_FAVICON_MAX_BYTES ? pngWidth(png) : 0
+    return width > 0 ? { dataUrl: `${PNG_DATA_URL_PREFIX}${png.toString('base64')}`, width } : undefined
+  } catch {
+    // Dia rewrites this cache while running; a missing icon is harmless.
+    return undefined
+  }
+}
+
+/** Reads <Dia>/Favicons, the sibling of "User Data". Local files only. */
+export function loadDiaFaviconCache(userDataPath: string | undefined): DiaFaviconCache {
+  const directory = userDataPath ? join(dirname(userDataPath), 'Favicons') : undefined
+  const icons = new Map<string, DiaCachedFavicon | undefined>()
+  return {
+    get(contentPaneId) {
+      if (!directory || !contentPaneId) return undefined
+      if (!icons.has(contentPaneId)) {
+        // Dia writes Swift's upper-case UUID string; tolerate a lower-cased id.
+        let icon: DiaCachedFavicon | undefined
+        for (const id of new Set([contentPaneId, contentPaneId.toUpperCase()])) {
+          icon ??= readDiaCachedFavicon(join(directory, diaFaviconCacheKeyForContentPaneId(id)))
+        }
+        icons.set(contentPaneId, icon)
+      }
+      return icons.get(contentPaneId)
+    },
+  }
+}
+
 export function faviconForUrl(maps: SourceFaviconMaps, url: string): string | undefined {
   const normalized = normalizeSourceFaviconUrl(url) ?? url
   return maps.byUrl.get(normalized)
@@ -129,11 +201,14 @@ export function faviconForUrl(maps: SourceFaviconMaps, url: string): string | un
 }
 
 export function createSourceFaviconLookup(context: SourceFaviconContext): SourceFaviconLookup {
+  // Dia's cache sits beside "User Data"; hydrated candidates may carry only the profile path.
+  const diaUserDataPath = context.userDataPath ?? (context.profilePath ? dirname(context.profilePath) : undefined)
   return {
     maps: loadFaviconMaps(context.profilePath),
     arcSidebarCache: context.browser === 'arc'
       ? loadArcSidebarFaviconCache(context.userDataPath)
       : new Map<string, string>(),
+    diaFaviconCache: loadDiaFaviconCache(context.browser === 'dia' ? diaUserDataPath : undefined),
   }
 }
 
@@ -141,7 +216,27 @@ export function faviconForImportedTab(
   tab: SourceFaviconTab,
   lookup: SourceFaviconLookup,
 ): string | undefined {
-  return tab.sourceId
-    ? lookup.arcSidebarCache.get(arcSidebarCacheKeyForItemId(tab.sourceId)) ?? faviconForUrl(lookup.maps, tab.url)
-    : faviconForUrl(lookup.maps, tab.url)
+  const cached = faviconForUrl(lookup.maps, tab.url)
+  if (!tab.sourceId) return cached
+  const arc = lookup.arcSidebarCache.get(arcSidebarCacheKeyForItemId(tab.sourceId))
+  if (arc) return arc
+  const dia = lookup.diaFaviconCache.get(tab.sourceId)
+  if (!dia) return cached
+  // Prefer a sharp icon: Dia's own artwork at >= 32 px, then a >= 32 px
+  // Chromium bitmap for the page, and only then Dia's small (16 px) image.
+  if (dia.width >= PREFERRED_FAVICON_MIN_WIDTH) return dia.dataUrl
+  return cached && pngDataUrlWidth(cached) >= PREFERRED_FAVICON_MIN_WIDTH ? cached : dia.dataUrl
+}
+
+/** Best local icon for each imported Dia tab, aligned with `tabs`. Returns plain
+ * data so the import worker can post it; oversized images are dropped. */
+export function diaFaviconsForImportedTabs(
+  context: Pick<SourceFaviconContext, 'profilePath' | 'userDataPath'>,
+  tabs: readonly SourceFaviconTab[],
+): Array<string | null> {
+  const lookup = createSourceFaviconLookup({ ...context, browser: 'dia' })
+  return tabs.map((tab) => {
+    const favicon = faviconForImportedTab(tab, lookup)
+    return favicon && favicon.length <= SOURCE_FAVICON_MAX_DATA_URL_LENGTH ? favicon : null
+  })
 }
