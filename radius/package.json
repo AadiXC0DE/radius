@@ -99,6 +99,7 @@
     "test:popup-lifecycle-e2e": "node --test test/tabs/popup-lifecycle-radius-e2e.test.mjs",
     "test:shortcuts:e2e": "node --test test/tabs/shortcut-routing-radius-e2e.test.mjs",
     "test:pip:e2e": "node --test test/pip/picture-in-picture-radius-e2e.test.mjs",
+    "test:block-autoplay:e2e": "node --test test/permissions/block-autoplay-radius-e2e.test.mjs",
     "test:workos-auth-popup-e2e": "node --test test/workos-auth/oauth-popup-completion-radius-e2e.test.mjs",
     "test:extensions": "tsx --tsconfig tsconfig.test.json --test test/extensions/*.test.ts && node --test test/internal-pages/core-preload-document-ready.test.mjs",
     "test:omnibox-flicker": "node scripts/test-omnibox-flicker.mjs",
