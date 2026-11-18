@@ -377,9 +377,61 @@ test('a prompt cancelled before its popover opened is withdrawn', async () => {
 
   target.cancel({ id: 'permission-7', kind: 'permission-notifications', reason: 'navigation' })
   assert.equal(toolbar.getSnapshot().promptId, null)
-  assert.equal(hidden, 1)
+  // It opened no popover, so there is none of its own to hide.
+  assert.equal(hidden, 0)
   // The chip is gone, so there is nothing left to open or answer.
   assert.equal(await toolbar.openPopover(7, 'permission-7', { x: 1, y: 1, width: 10, height: 10 }, 'cell-7'), false)
   assert.deepEqual(responses, [])
+  service.stop()
+})
+
+test('a cancel in one pane leaves the popover another pane has open', async () => {
+  const presentation = deferred<PermissionPopoverDecision>()
+  const responses: Array<{ pane: string; response: unknown }> = []
+  let hidden = 0
+  // One host per window: hiding closes whichever popover the window has open.
+  const host: RendererPermissionPromptPresentationHost = {
+    hide: () => { hidden += 1 },
+    now: () => 100,
+    show: () => presentation.promise,
+  }
+  const toolbar = new RendererPermissionPromptToolbarService()
+  const service = new RendererPermissionPromptService(
+    toolbar,
+    () => new RendererPermissionPromptSession(host),
+  )
+  const left = new PromptTarget(7, 'https://left.test')
+  const right = new PromptTarget(8, 'https://right.test')
+  service.updateTargets([
+    { tabId: 7, cellId: 'cell-left', webContents: left },
+    { tabId: 8, cellId: 'cell-right', webContents: right },
+  ])
+  service.start()
+  left.emit(prompt('left-prompt', 'permission-geolocation', async (response) => {
+    responses.push({ pane: 'left', response })
+  }))
+  right.emit({
+    ...prompt('right-prompt', 'permission-microphone', async (response) => {
+      responses.push({ pane: 'right', response })
+    }),
+    origin: 'https://right.test',
+    payload: { requestingOrigin: 'https://right.test' },
+  })
+  await flush()
+  // Only the right pane's popover is opened; the left prompt stays a chip.
+  toolbar.updateTarget(8)
+  const opened = toolbar.openPopover(8, 'right-prompt', { x: 1, y: 1, width: 10, height: 10 }, 'cell-right')
+  await flush()
+
+  // The engine times the left prompt out.
+  left.cancel({ id: 'left-prompt', kind: 'permission-geolocation', reason: 'timeout' })
+  assert.equal(hidden, 0)
+  assert.equal(toolbar.getPrompt(7, 'cell-left'), null)
+  assert.equal(toolbar.getPrompt(8, 'cell-right')?.kind, 'microphone')
+
+  // The right pane's request is still live and is answered by its own popover.
+  presentation.resolve('allow')
+  assert.equal(await opened, true)
+  assert.deepEqual(responses, [{ pane: 'right', response: { decision: 'grant', persist: true } }])
   service.stop()
 })

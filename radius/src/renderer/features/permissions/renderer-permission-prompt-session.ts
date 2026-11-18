@@ -554,8 +554,9 @@ export class RendererPermissionPromptSession {
    * for a request that was already over: "Not now" would then deny the site
    * silently from that point on.
    *
-   * Only the prompt this session is showing is closed. Hiding is per window,
-   * so another pane's cancel must not take this pane's popover with it.
+   * Hiding is per window, not per prompt, so this session hides only a
+   * popover it opened itself: a cancel for another prompt, or for a prompt
+   * whose popover never opened, must not take another pane's popover with it.
    */
   private handleCancel(event: RendererPermissionPromptCancel): void {
     if (!event?.id || event.id !== this.activePromptId) return
@@ -565,7 +566,7 @@ export class RendererPermissionPromptSession {
       reason: event.reason,
       popoverShown: this.activePromptInFlight,
     })
-    this.dismissActivePopover()
+    if (this.activePromptInFlight) this.dismissActivePopover()
     // Makes the popover's own late result (a dismiss) inactive, so it stores
     // and answers nothing.
     this.clearActivePrompt()
