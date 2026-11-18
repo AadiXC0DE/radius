@@ -1951,6 +1951,24 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     forceDispatch?: 'click' | 'focus' | 'none'
   }
   const hasExplicitRef = (descriptor: LocatorDescriptor): boolean => descriptor.kind === 'ref' || Boolean(descriptor.base && hasExplicitRef(descriptor.base)) || Boolean(descriptor.has && hasExplicitRef(descriptor.has))
+  const renderedSurfaceFor = (element: Element): Element => {
+    const style = computedStyleOf(element)
+    if (!style || style.display !== 'contents') return element
+    const queue: Element[] = Array.from(element.children)
+    for (let index = 0; index < queue.length && index < 200; index += 1) {
+      const candidate = queue[index]
+      const candidateStyle = computedStyleOf(candidate)
+      if (!candidateStyle) continue
+      if (candidateStyle.display === 'contents') {
+        queue.push(...Array.from(candidate.children))
+        continue
+      }
+      if (!passesStyleVisibility(candidate, candidateStyle)) continue
+      const rect = candidate.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) return candidate
+    }
+    return element
+  }
   const performLocatorPrep = async (descriptor: LocatorDescriptor, options: PrepOptions = {}) => {
     const target = resolveActionTarget(descriptor)
     if (target.ok !== true) return { ...target, retryable: target.matchCount === 0 && !hasExplicitRef(descriptor) }
@@ -1996,13 +2014,15 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
       const hiddenTarget = describeHiddenTarget(node)
       return { ok: false, error: 'element is not visible', ...(hiddenTarget ? { hiddenTarget } : {}), ...metadata }
     }
-    const surface = visibleSurfaces[0] ?? node
+    // A display:contents element is visible through its children but has no box
+    // to click: aim at its first rendered descendant, which is inside it.
+    const surface = renderedSurfaceFor(visibleSurfaces[0] ?? node)
     if (surface !== node) box = options.waitForStable ? await waitForStableBox(surface) : boxFor(surface)
     if (!options.force && (box.width <= 0 || box.height <= 0)) {
       return { ok: false, error: 'element does not have a clickable bounding box', ...metadata, box }
     }
     if (options.requireEnabled && isDisabled(node)) return { ok: false, error: 'element is not enabled', ...metadata }
-    const surfaces = visibleSurfaces.length ? visibleSurfaces : [node]
+    const surfaces = (visibleSurfaces.length ? visibleSurfaces : [node]).map((candidate) => renderedSurfaceFor(candidate))
     // The hit test runs even under force: a forced click on a reachable target
     // is a normal pointer click, and only a blocked one falls back to the
     // in-page dispatch below.
@@ -3276,6 +3296,39 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
       lines.push(`${'  '.repeat(depth)}${line}`)
       return lines.length - 1
     }
+    // Whether a display:contents element draws anything through its children.
+    // Answered once per element per snapshot and under a shared cap, so nested
+    // or very large boxless wrappers cannot run past the walk's own budget; past
+    // the cap a wrapper simply gets no line of its own (its children are still
+    // walked).
+    const contentsRenderCache = new WeakMap<Element, boolean>()
+    let contentsChecks = 0
+    const CONTENTS_CHECK_LIMIT = 4000
+    const contentsRenders = (element: Element): boolean => {
+      const cached = contentsRenderCache.get(element)
+      if (cached !== undefined) return cached
+      let rendered = false
+      for (let child = element.firstChild; child && !rendered; child = child.nextSibling) {
+        contentsChecks += 1
+        if (contentsChecks > CONTENTS_CHECK_LIMIT) break
+        if (child.nodeType === 3) {
+          rendered = Boolean((child.textContent || '').trim()) && textNodeHasBox(child)
+          continue
+        }
+        if (child.nodeType !== 1) continue
+        const childElement = child as Element
+        const childStyle = computedStyleOf(childElement)
+        if (!childStyle) continue
+        if (childStyle.display === 'contents') {
+          rendered = childStyle.visibility === 'visible' && contentsRenders(childElement)
+        } else if (passesStyleVisibility(childElement, childStyle)) {
+          const rect = childElement.getBoundingClientRect()
+          rendered = rect.width > 0 && rect.height > 0
+        }
+      }
+      contentsRenderCache.set(element, rendered)
+      return rendered
+    }
     const visit = (
       node: Element,
       depth: number,
@@ -3295,7 +3348,10 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
       //   as an empty tree in every run of 2026-11-11..15.
       // - visibility:hidden: a descendant can set visibility:visible again.
       const contentsOnly = Boolean(style && style.display === 'contents')
-      let selfHidden = false
+      // A display:contents element still has a visibility of its own: when it is
+      // hidden, its role and direct text stay out (hidden text keeps its layout
+      // box), and only descendants that turn visibility back on are kept.
+      let selfHidden = Boolean(style && contentsOnly && style.visibility !== 'visible')
       if (style && !contentsOnly) {
         if (!passesStyleVisibility(node, style)) {
           if (style.visibility === 'visible') return
@@ -3318,8 +3374,8 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
       }
       const box = node.getBoundingClientRect()
       // A display:contents element is laid out through its children: it counts as
-      // rendered when one of them is (same rule as isVisible above).
-      const hasBox = !selfHidden && (contentsOnly ? computeVisible(node) : box.width > 0 && box.height > 0)
+      // rendered when one of them is.
+      const hasBox = !selfHidden && (contentsOnly ? contentsRenders(node) : box.width > 0 && box.height > 0)
       const role = roleFor(node)
       const wrapper = !role || role === 'generic' || role === 'none' || role === 'presentation'
       // Role-less leaf text with a pointer cursor and no interactive owner
@@ -3508,7 +3564,7 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
         const summary = Array.from(roleCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6)
           .map(([role, count]) => `${count} ${role}${count === 1 ? '' : 's'}`).join(', ')
         let firstRegion = ''
-        for (const ancestor of axAncestorsOf(lines, kept)) {
+        for (const ancestor of kept < lines.length ? axAncestorsOf(lines, kept) : []) {
           const ref = /\[ref=(e\d+)\]/.exec(ancestor)
           if (ref) firstRegion = ref[1]
         }

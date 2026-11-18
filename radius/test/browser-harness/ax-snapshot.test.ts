@@ -459,3 +459,46 @@ test('display:none subtrees and empty display:contents wrappers still produce no
     assert.equal(refCount, 1)
   })
 })
+
+test('a hidden display:contents element keeps its role and text out, and still lets a re-shown descendant through', () => {
+  withChromiumVisibility(`
+    <main>
+      <a href="/x" style="display:contents;visibility:hidden" data-hidden-box>Hidden link <span style="visibility:visible"><button>Shown inside</button></span></a>
+    </main>
+  `, (api) => {
+    const { text } = api.axSnapshot({ mode: 'full' })
+    assert.doesNotMatch(text, /Hidden link/)
+    assert.doesNotMatch(text, /- link/)
+    assert.match(text, /- button "Shown inside" \[ref=e\d+\]/)
+  })
+})
+
+test('a large boxless subtree is answered once per element and cannot run past the cap', () => {
+  // Nested wrappers around many empty boxless leaves: the worst case for a check
+  // that re-scans its subtree per wrapper.
+  const leaves = Array.from({ length: 1500 }, () => '<i style="display:contents" data-hidden-box></i>').join('')
+  const nested = `<div style="display:contents" data-hidden-box>`.repeat(40) + leaves + '</div>'.repeat(40)
+  withChromiumVisibility(`${nested}<button>After</button>`, (api, doc) => {
+    const proto = doc.defaultView!.Element.prototype as unknown as { getBoundingClientRect: () => DOMRect }
+    const original = proto.getBoundingClientRect
+    let rectCalls = 0
+    proto.getBoundingClientRect = function (this: Element) { rectCalls += 1; return original.call(this) }
+    try {
+      const { text } = api.axSnapshot({ mode: 'full' })
+      assert.match(text, /- button "After"/)
+      // One box read per walked node, never a re-scan of the subtree per wrapper.
+      assert.ok(rectCalls < 8000, `box reads: ${rectCalls}`)
+    } finally {
+      proto.getBoundingClientRect = original
+    }
+  })
+})
+
+test('a walk stopped by the node cap with every emitted line kept still returns a tree', () => {
+  const leaves = Array.from({ length: 6000 }, () => '<i style="display:contents" data-hidden-box></i>').join('')
+  withChromiumVisibility(`<button>Before</button><div style="display:contents" data-hidden-box>${leaves}</div>`, (api) => {
+    const { text, truncated } = api.axSnapshot({ mode: 'full' })
+    assert.match(text, /- button "Before"/)
+    assert.equal(truncated, true)
+  })
+})
