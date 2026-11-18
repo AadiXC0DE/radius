@@ -58,6 +58,7 @@ function harness(options: { failSpace?: string; failProfile?: string; failOrder?
   const source = readFileSync(new URL('../../src/main/features/profiles/import/browser-import-orchestrator.ts', import.meta.url), 'utf8')
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const dependencies: Record<string, unknown> = {
+    '@main/lib/observability/operation': { observeOperation: async (_name: string, run: () => Promise<unknown>) => run() },
     '@main/features/settings/import-data/context': { ImportContext: class { async dispose() {} } },
     '@shared/profiles/import-sources': { isChromiumImportSource: (source: string) => ['arc', 'dia', 'chrome', 'brave'].includes(source) },
     'node:fs': { existsSync: () => true }, 'node:path': path,

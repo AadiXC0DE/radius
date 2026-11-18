@@ -44,6 +44,11 @@ export class SpaceRegistry {
     // Publish only after the atomic disk write succeeds.
     this.host.save({ version: 1, spaces: structuredClone(spaces) })
     this.spaces = spaces
+    // A successfully written catalog is authoritative, even if this registry
+    // was constructed before any Profile existed. Import publication can make
+    // Profiles visible immediately afterwards; legacy migration must not then
+    // replace the reviewed Spaces with newly synthesized defaults.
+    this.needsLegacyMigration = false
   }
 
   /** Import/recovery inspection must not reconcile or persist unrelated Profiles. */

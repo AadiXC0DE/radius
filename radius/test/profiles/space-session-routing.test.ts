@@ -128,6 +128,7 @@ for (const stage of ['prepare', 'select', 'claimed'] as const) test(`cancelling 
   let stalling = true
   const selected: string[] = [], cancelled: string[] = []
   const context = vm.createContext({ spaceRegistry: registry, createdSpaceDrafts: drafts,
+    beginSpaceOperation: () => ({ finish() {} }),
     profileSpaces: {
       prepareCollection: async () => { if (stalling && stage === 'prepare') { entered(); await pending } },
       cancelPending: (windowId: number, id: string) => { assert.equal(windowId, 1); cancelled.push(id) },

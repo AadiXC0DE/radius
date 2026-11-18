@@ -82,6 +82,7 @@ function fixture() {
     fromPartition: () => browserSession,
   } }
   const deps = {
+    '@main/lib/observability/operation': { observeOperation: async (_name: string, run: () => Promise<unknown>) => run() },
     '@shared/profiles/import-sources': sources,
     '@shared/profiles/imported-tabs-startup': startup,
     '@shared/profiles/imported-tabs-session': conversion,
