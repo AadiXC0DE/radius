@@ -12,9 +12,9 @@ static NSView* RadiusNuxHitViewForMouseEvent(NSEvent* event) {
   return [frame hitTest:point];
 }
 
-// Evaluate only the NUX subtree, never Chromium's containing content view.
-// Containers and passive artwork are drag surfaces; controls, selectable text,
-// scrollers and custom pointer-driven views keep their normal input ownership.
+// Dragging is opt-in, never inferred from the absence of a mouseDown override.
+// A new/custom interactive view is safe by default. Walk all the way to the
+// root so a label inside a button can never turn the button into a drag surface.
 static BOOL RadiusNuxCanDragFromView(NSView* hit, NSView* root) {
   if(!hit||!root||!(hit==root||[hit isDescendantOf:root]))return NO;
   for(NSView* view=hit;view;view=view.superview){
@@ -24,16 +24,36 @@ static BOOL RadiusNuxCanDragFromView(NSView* hit, NSView* root) {
     }else if([view isKindOfClass:NSImageView.class]){
       if(((NSImageView*)view).editable)return NO;
     }else if([view isKindOfClass:NSControl.class]||[view isKindOfClass:NSTextView.class])return NO;
-    else if(![view isKindOfClass:NSScrollView.class]&&![view isKindOfClass:NSClipView.class]){
-      for(NSString* name in @[@"mouseDown:",@"mouseDragged:"]){
-        SEL selector=NSSelectorFromString(name);
-        if(class_getMethodImplementation(view.class,selector)!=class_getMethodImplementation(NSView.class,selector))return NO;
+    else if(view!=root&&![view isKindOfClass:NSScrollView.class]&&![view isKindOfClass:NSClipView.class]){
+      static NSSet<NSString*>* passiveContainers;
+      static dispatch_once_t once;
+      dispatch_once(&once, ^{passiveContainers=[NSSet setWithArray:@[@"NSView",@"FlippedView",
+        @"RadiusSettingsGroupView",@"RadiusSettingsPageView",@"RadiusSettingsOnboardingPage",
+        @"RadiusSettingsOnboardingProgress",@"NuxBrowserImportBackdropView",@"RadiusNuxImportTransferView"]];});
+      if(![passiveContainers containsObject:NSStringFromClass(view.class)]){
+        if(getenv("RADIUS_DEBUG_NUX_INPUT"))fprintf(stderr,"[nux-input] non-drag-container=%s\n",NSStringFromClass(view.class).UTF8String);
+        return NO;
       }
-      if(view.gestureRecognizers.count)return NO;
+    }
+    if(view.gestureRecognizers.count&&![view isKindOfClass:NSScrollView.class]&&![view isKindOfClass:NSClipView.class]&&
+       ![view isKindOfClass:NSTextField.class]&&![view isKindOfClass:NSImageView.class]){
+      if(getenv("RADIUS_DEBUG_NUX_INPUT"))fprintf(stderr,"[nux-input] gesture-owner=%s\n",NSStringFromClass(view.class).UTF8String);
+      return NO;
     }
     if(view==root)return YES;
   }
   return NO;
+}
+
+// Opt-in diagnostics contain classes/routing only: never field values, labels,
+// URLs, key events, or event descriptions (which may include typed content).
+static void RadiusNuxTracePointer(NSEvent* event,NSView* root,NSString* route) {
+  if(!getenv("RADIUS_DEBUG_NUX_INPUT"))return;
+  NSView* hit=RadiusNuxHitViewForMouseEvent(event);
+  fprintf(stderr,"[nux-input] window=%ld type=%ld route=%s hit=%s responder=%s inside=%d\n",
+    (long)event.window.windowNumber,(long)event.type,route.UTF8String,
+    NSStringFromClass(hit.class).UTF8String?:"nil",NSStringFromClass(event.window.firstResponder.class).UTF8String?:"nil",
+    hit==root||[hit isDescendantOf:root]);
 }
 
 // A view lease on an existing Electron NSWindow, never a replacement window.
@@ -102,6 +122,7 @@ static BOOL RadiusNuxCanDragFromView(NSView* hit, NSView* root) {
       if (sibling != host.overlay && !sibling.hidden && sibling.alphaValue > 0 &&
           sibling.layer.zPosition > host.overlay.layer.zPosition) return event;
     if([host handleBackgroundDrag:event])return nil;
+    if(event.type==NSEventTypeLeftMouseDown)RadiusNuxTracePointer(event,host.overlay,@"native-control");
     if (event.type != NSEventTypeKeyDown) return event;
     if (host.handleEvent && host.handleEvent(event)) return nil;
     return event;
@@ -138,6 +159,8 @@ static BOOL RadiusNuxCanDragFromView(NSView* hit, NSView* root) {
   // Test the actual window hierarchy first, preserving traffic-light controls.
   NSView* hit=RadiusNuxHitViewForMouseEvent(event);
   if(!RadiusNuxCanDragFromView(hit,self.overlay))return NO;
+  RadiusNuxTracePointer(event,self.overlay,@"background-drag");
+  [window makeFirstResponder:nil];
   [window performWindowDragWithEvent:event];
   return YES;
 }

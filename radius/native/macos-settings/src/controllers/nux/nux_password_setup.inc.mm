@@ -121,7 +121,7 @@
     back.identifier=@"nux-password-back"; back.accessibilityLabel=@"Back"; back.enabled=!busy&&sessionId.length>0;
     objc_setAssociatedObject(back,(const void*)@selector(performPasswordSetupAction:),
       @{@"type":@"password-setup",@"operation":@"back",@"sessionId":sessionId},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    back.frame=NSMakeRect(20,NSHeight(self.currentSceneContainer.bounds)-50,36,36); back.autoresizingMask=NSViewMinYMargin;
+    back.frame=NSMakeRect(16,NSHeight(self.currentSceneContainer.bounds)-54,44,44); back.autoresizingMask=NSViewMinYMargin;
     [self.currentSceneContainer addSubview:back]; [controls addObject:back]; self.navigationBackButton=back;
 
     self.passwordSetupNextButton=button(busy?@"Continuing…":@"Skip",@"skip",YES);

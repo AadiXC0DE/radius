@@ -1987,11 +1987,15 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     if (NSPointInRect(contentPoint, contentView.bounds)) {
       NSView* hitView = RadiusNuxHitViewForMouseEvent(event);
       if (hitView && !RadiusNuxViewConsumesMouseDown(hitView)) {
+        RadiusNuxTracePointer(event,contentView,@"background-drag");
+        [self makeFirstResponder:nil];
         [self performWindowDragWithEvent:event];
         return;
       }
     }
   }
+
+  if(event.type==NSEventTypeLeftMouseDown)RadiusNuxTracePointer(event,self.contentView,@"native-control");
 
   RadiusNuxWindowController* controller = [RadiusNuxWindowController sharedController];
   if ([controller handleDismissModalKeyEquivalent:event] ||
@@ -3777,11 +3781,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   NSArray<NSView*>* moving=@[self.authFormPane,self.authSubmitButton,self.authErrorLabel,
     self.authSwitchPromptLabel,self.authModeButton];
-  NSMutableArray<NSDictionary*>* origins=[NSMutableArray array];
   for(NSView* view in moving){
     view.wantsLayer=YES;
-    CALayer* layer=view.layer.presentationLayer?:view.layer;
-    [origins addObject:@{@"position":[NSValue valueWithPoint:layer.position],@"bounds":[NSValue valueWithRect:layer.bounds]}];
     [view.layer removeAnimationForKey:@"nux-auth-position"];
     [view.layer removeAnimationForKey:@"nux-auth-bounds"];
   }
@@ -3808,8 +3809,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [self updateAuthFormWithEmail:email error:error busy:busy];
   [self applyAuthFormLayoutForSignupMode:nextSignupMode animated:NO];
   if(!animate){confirmation.layer.opacity=1;return;}
-  // Commit geometry immediately, then animate from the current presentation.
-  // Repeated toggles retarget in place; no snapshots of password fields exist.
+  // Interactive geometry changes atomically. Layer-only position animations
+  // draw controls at their old position while AppKit hits their new frames.
+  // Crossfade copy and the incoming confirmation, never move live hit targets.
   CAMediaTimingFunction* timing=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
   for(NSView* label in @[self.authTitleLabel,self.authSwitchPromptLabel,self.authSubmitButton,self.authModeButton]){
     label.wantsLayer=YES;
@@ -3817,17 +3819,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     words.duration=RadiusInteractionDuration;words.timingFunction=timing;
     [label.layer addAnimation:words forKey:@"nux-auth-copy"];
   }
-  for(NSUInteger index=0;index<moving.count;index++){
-    NSView* view=moving[index];
-    for(NSString* key in @[@"position",@"bounds"]){
-      CABasicAnimation* motion=[CABasicAnimation animationWithKeyPath:key];
-      motion.fromValue=origins[index][key];motion.toValue=[view.layer valueForKey:key];
-      motion.duration=RadiusInteractionDuration;motion.timingFunction=timing;
-      [view.layer addAnimation:motion forKey:[@"nux-auth-" stringByAppendingString:key]];
-    }
-  }
+  if(!nextSignupMode){confirmation.hidden=YES;confirmation.layer.opacity=1;return;}
   confirmation.hidden=NO;
-  // A fading-out field must leave the key loop and stop accepting edits now.
+  // The incoming field is interactive immediately; opacity never delays input.
   self.authConfirmField.enabled=nextSignupMode&&!busy;
   ((RadiusNuxAuthFieldHost*)confirmation).revealedInputField.enabled=nextSignupMode&&!busy;
   [CATransaction begin];[CATransaction setDisableActions:YES];

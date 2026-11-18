@@ -175,8 +175,15 @@
   BOOL verification=RadiusNuxAuthIsVerificationStep(self.authStep);
   CGFloat errorHeight=self.authErrorLabel.hidden?0:60;
   CGFloat height=(verification?112:self.authSignupMode?392:324)+errorHeight;
-  [page setDocumentHeight:height+24];
-  self.authFormPane.frame=RadiusOnboardingCenteredBodyFrame(page,width,height);
+  CGFloat anchorHeight=verification?height:392;
+  CGFloat top=MAX(8,floor((NSHeight(page.bodyScroll.contentView.bounds)-anchorHeight)/2));
+  [page setDocumentHeight:MAX(height+24,top+height+12)];
+  // The shared provider/email/password targets must not jump when the
+  // confirmation row disappears or an auth error arrives. Anchor credentials
+  // to the signup composition; only the lower rows change, with real frames.
+  NSRect formFrame=RadiusOnboardingCenteredBodyFrame(page,width,anchorHeight);
+  formFrame.size.height=height;
+  self.authFormPane.frame=formFrame;
   if(verification){
     self.authVerificationCodeHost.frame=NSMakeRect(x,0,fieldWidth,56);
     self.authErrorLabel.frame=NSMakeRect(x,68,fieldWidth,48);

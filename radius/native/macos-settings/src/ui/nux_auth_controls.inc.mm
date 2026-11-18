@@ -57,6 +57,17 @@ static const CGFloat RadiusNuxAuthTextInsetX = 14.0;
 static const CGFloat RadiusNuxAuthTextFieldRightInsetX = 14.0;
 static const CGFloat RadiusNuxAuthRevealButtonSize = 28.0;
 static const CGFloat RadiusNuxAuthRevealButtonRightInset = 8.0;
+static const CGFloat RadiusNuxAuthRevealHitSize = 44.0;
+
+// Keep the eye artwork unchanged while sharing the Settings buttons' complete
+// cell hit area, mouse-up cancellation, keyboard and accessibility behavior.
+@interface RadiusNuxAuthRevealButton : NSButton
+@end
+@implementation RadiusNuxAuthRevealButton
++ (Class)cellClass { return RadiusSettingsActionButtonCell.class; }
+- (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+@end
 
 // Text alignment between the blurred (cell-drawn) and focused (field-editor)
 // states is left entirely to stock NSTextFieldCell editor management. Custom
@@ -153,19 +164,6 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 - (BOOL)mouseDownCanMoveWindow {
   return NO;
 }
-- (void)mouseDown:(NSEvent*)event {
-  RadiusAgentActivateApp();
-  [self.window makeKeyAndOrderFront:nil];
-  [self.window makeFirstResponder:self];
-  if (event.clickCount >= 2) {
-    [self selectText:self];
-    return;
-  }
-  [super mouseDown:event];
-  if (!self.currentEditor) {
-    [self selectText:self];
-  }
-}
 @end
 
 @interface RadiusNuxAuthSecureTextField : NSSecureTextField
@@ -194,19 +192,6 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 }
 - (BOOL)mouseDownCanMoveWindow {
   return NO;
-}
-- (void)mouseDown:(NSEvent*)event {
-  RadiusAgentActivateApp();
-  [self.window makeKeyAndOrderFront:nil];
-  [self.window makeFirstResponder:self];
-  if (event.clickCount >= 2) {
-    [self selectText:self];
-    return;
-  }
-  [super mouseDown:event];
-  if (!self.currentEditor) {
-    [self selectText:self];
-  }
 }
 @end
 
@@ -307,10 +292,10 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
       self.revealedInputField.hidden = YES;
       [self addSubview:self.revealedInputField];
 
-      self.revealButton = [[NSButton alloc] initWithFrame:NSMakeRect(NSWidth(frame) - RadiusNuxAuthRevealButtonSize - RadiusNuxAuthRevealButtonRightInset,
-                                                                     floor((NSHeight(frame) - RadiusNuxAuthRevealButtonSize) / 2.0),
-                                                                     RadiusNuxAuthRevealButtonSize,
-                                                                     RadiusNuxAuthRevealButtonSize)];
+      self.revealButton = [[RadiusNuxAuthRevealButton alloc] initWithFrame:NSMakeRect(NSWidth(frame) - RadiusNuxAuthRevealHitSize,
+                                                                     floor((NSHeight(frame) - RadiusNuxAuthRevealHitSize) / 2.0),
+                                                                     RadiusNuxAuthRevealHitSize,
+                                                                     RadiusNuxAuthRevealHitSize)];
       self.revealButton.autoresizingMask = NSViewMinXMargin;
       [self.revealButton setButtonType:NSButtonTypeMomentaryChange];
       self.revealButton.bordered = NO;
@@ -408,6 +393,7 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 
   NSTextField* fromField = [self activeInputField];
   BOOL wasEditing = [self hasActiveInputEditor];
+  NSRange selection = wasEditing ? fromField.currentEditor.selectedRange : NSMakeRange(fromField.stringValue.length, 0);
   self.revealsSecureText = reveals;
   NSTextField* toField = [self activeInputField];
 
@@ -420,7 +406,8 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
     [self.window makeFirstResponder:toField];
     NSText* editor = toField.currentEditor;
     if ([editor isKindOfClass:NSText.class]) {
-      [editor setSelectedRange:NSMakeRange(toField.stringValue.length, 0)];
+      NSUInteger start = MIN(selection.location, toField.stringValue.length);
+      [editor setSelectedRange:NSMakeRange(start, MIN(selection.length, toField.stringValue.length - start))];
     }
     self.editing = YES;
   }
@@ -455,15 +442,24 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 - (NSView*)hitTest:(NSPoint)point {
   // hitTest receives the point in the superview's coordinate system.
   NSPoint localPoint = self.superview ? [self convertPoint:point fromView:self.superview] : point;
-  if (!self.enabledState || self.hidden || self.alphaValue <= 0.01 || !NSPointInRect(localPoint, self.bounds)) return nil;
+  if (self.isHiddenOrHasHiddenAncestor || self.alphaValue <= 0.01 || !NSPointInRect(localPoint, self.bounds)) return nil;
+  // Disabled fields still own their painted rectangle; it must not fall
+  // through to a window drag or an obscured control while submitting.
+  if (!self.enabledState) return self;
   if (self.revealButton && !self.revealButton.hidden && self.revealButton.enabled &&
       NSPointInRect(localPoint, self.revealButton.frame)) {
     return self.revealButton;
   }
   NSTextField* active = [self activeInputField];
-  if (!active.hidden && active.enabled) {
+  if (!active.hidden && active.enabled && [self hasActiveInputEditor]) {
     NSPoint inputPoint = [active convertPoint:localPoint fromView:self];
     if (NSPointInRect(inputPoint, active.bounds)) {
+      // The field editor owns caret placement, double-click and drag selection.
+      // Returning the NSTextField directly bypasses its NSTextView descendants.
+      // Start at the input so the passive floating label cannot occlude its
+      // editor during the focus/label transition.
+      NSView* hit = [active hitTest:localPoint];
+      if (hit && (hit == active || [hit isDescendantOf:active] || hit == active.currentEditor)) return hit;
       return active;
     }
   }
@@ -492,6 +488,9 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
   NSTextField* active = [self activeInputField];
   if (!self.enabledState || !active.enabled) return;
   BOOL selectAllText = event.clickCount >= 2;
+  // A click in padding/label should focus an unfocused input. Once editing,
+  // padding must not repeatedly reset the caret or destroy a text selection.
+  if ([self hasActiveInputEditor] && !selectAllText) return;
 
   self.editing = YES;
   [self updateLabelAnimated:YES];
@@ -591,11 +590,12 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
     self.floatingLabel.textColor = labelColor;
     if (animated && !applyImmediately) {
       self.floatingLabel.animator.frame = labelFrame;
-      activeField.animator.frame = fieldFrame;
     } else {
       self.floatingLabel.frame = labelFrame;
-      activeField.frame = fieldFrame;
     }
+    // Only the passive label animates. AppKit's live field editor and the
+    // editable field must always agree on the input rectangle.
+    activeField.frame = fieldFrame;
     inactiveField.frame = fieldFrame;
   };
   if (animated) {

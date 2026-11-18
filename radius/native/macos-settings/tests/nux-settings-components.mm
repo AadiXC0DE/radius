@@ -487,6 +487,63 @@ static void CheckAuthProviderGlyphs(RadiusNuxWindowController* c, NSString* appe
   }
 }
 
+static void CheckAuthFieldPointerTargets(RadiusNuxWindowController* c) {
+  for (RadiusNuxAuthFieldHost* host in @[c.authEmailHost,c.authPasswordHost,c.authConfirmHost]) {
+    if(host.hidden)continue;
+    NSString* original=host.inputField.stringValue;
+    for(NSNumber* revealed in host.secureEntry?@[@NO,@YES]:@[@NO]) {
+      [host applyRevealsSecureText:revealed.boolValue];
+      for(NSString* value in @[@"",@"synthetic-field-value"]) {
+        [c.panel makeFirstResponder:nil];[host setInputStringValue:value];
+        for(CGFloat x : {1.0,7.0,14.0,NSWidth(host.bounds)/2,NSWidth(host.bounds)-45,NSWidth(host.bounds)-1})
+          for(CGFloat y : {1.0,7.0,19.0,28.0,48.0,NSHeight(host.bounds)-1}) {
+            NSEvent* down=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+              location:[host convertPoint:NSMakePoint(x,y) toView:nil] modifierFlags:0 timestamp:0
+              windowNumber:c.panel.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+            NSView* hit=RadiusNuxHitViewForMouseEvent(down);
+            BOOL eye=host.secureEntry&&NSPointInRect(NSMakePoint(x,y),host.revealButton.frame);
+            Check(hit==(eye?(NSView*)host.revealButton:host),@"Every unfocused field pixel routes to focus or the eye, including label and outer padding");
+            Check(!RadiusNuxCanDragFromView(hit,c.panel.contentView),@"Field clicks never turn into window drags");
+            if(eye)Check(([host.revealButton.cell hitTestForEvent:down inRect:host.revealButton.bounds ofView:host.revealButton]&NSCellHitTrackableArea)!=0,
+              @"Eye cell tracks the full expanded target, not only icon pixels");
+          }
+        [c.panel makeFirstResponder:host.activeInputField];
+        NSText* editor=host.activeInputField.currentEditor;
+        Require(editor!=nil,@"Native field editor is available for focused hit-testing");
+        [editor setSelectedRange:NSMakeRange(0,value.length)];
+        NSEvent* padding=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+          location:[host convertPoint:NSMakePoint(2,2) toView:nil] modifierFlags:0 timestamp:0
+          windowNumber:c.panel.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+        [host focusInputWithEvent:padding];
+        Check(NSEqualRanges(editor.selectedRange,NSMakeRange(0,value.length)),@"Padding clicks preserve an existing caret/selection");
+        NSPoint p=NSMakePoint(NSMidX(host.activeInputField.frame),NSMidY(host.activeInputField.frame));
+        NSView* hit=[host hitTest:[host convertPoint:p toView:host.superview]];
+        Check(hit==editor||[hit isDescendantOf:(NSView*)editor],@"Editing-area hits reach the native text editor for selection and caret placement");
+        if(host.secureEntry){
+          [host applyRevealsSecureText:!revealed.boolValue];
+          Check(NSEqualRanges(host.activeInputField.currentEditor.selectedRange,NSMakeRange(0,value.length)),
+            @"Showing or hiding a password preserves the active text selection");
+          [host applyRevealsSecureText:revealed.boolValue];
+        }
+        [c.panel makeFirstResponder:nil];
+      }
+    }
+    if(host.secureEntry)Check(NSWidth(host.revealButton.frame)==44&&NSHeight(host.revealButton.frame)==44,
+      @"The visibility toggle has a comfortable 44-point target without larger artwork");
+    [host setEnabled:NO];
+    NSPoint parentPoint=[host convertPoint:NSMakePoint(2,2) toView:host.superview];
+    Check([host hitTest:parentPoint]==host,@"Disabled field padding still blocks window dragging");
+    if(host.secureEntry){
+      NSEvent* down=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+        location:[host.revealButton convertPoint:NSMakePoint(1,1) toView:nil] modifierFlags:0 timestamp:0
+        windowNumber:c.panel.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+      Check([host.revealButton.cell hitTestForEvent:down inRect:host.revealButton.bounds ofView:host.revealButton]==NSCellHitNone,
+        @"Disabled reveal target cannot track or toggle");
+    }
+    [host setEnabled:YES];[host applyRevealsSecureText:NO];[host setInputStringValue:original];
+  }
+}
+
 static void TestAuth(NSSize size, NSString* appearance) {
   RadiusNuxWindowController* c = Controller(size, appearance);
   for (NSString* mode in @[@"signup", @"signin"]) {
@@ -535,6 +592,7 @@ static void TestAuth(NSSize size, NSString* appearance) {
     if (!startupEmitted) ExpectAction(@{@"type":@"startup-animation-complete"}, @"Initial auth render emits only startup completion, never an auth/provider request");
     else NoAction(@"Auth rerender never authenticates or opens an OAuth provider");
     CheckFlatAuthForm(c, NO, NO);
+    CheckAuthFieldPointerTargets(c);
     CheckAuthProviderGlyphs(c, appearance);
     for (NSButton* button in @[c.authGoogleButton, c.authGithubButton, c.authSubmitButton, c.authModeButton]) {
       Check(!button.mouseDownCanMoveWindow,@"Auth controls opt out of AppKit background dragging");
@@ -650,8 +708,8 @@ static void TestAuth(NSSize size, NSString* appearance) {
     if(!reduced){
       CAAnimation* movement=[c.authFormPane.layer animationForKey:@"nux-auth-position"];
       CAAnimation* fade=[c.authConfirmHost.layer animationForKey:@"nux-auth-confirm"];
-      Check(movement&&fade&&fabs(movement.duration-RadiusInteractionDuration)<0.0001&&
-        fabs(fade.duration-RadiusInteractionDuration)<0.0001,@"Layout and confirmation fade share the 80 ms interaction token");
+      Check(!movement&&(!c.authSignupMode||(fade&&fabs(fade.duration-RadiusInteractionDuration)<0.0001)),
+        @"Interactive frames never diverge from painted positions; only incoming confirmation fades for 80 ms");
     }
     Check(c.authConfirmField.enabled==c.authSignupMode,@"Fading confirmation stops accepting input immediately in sign-in mode");
   }

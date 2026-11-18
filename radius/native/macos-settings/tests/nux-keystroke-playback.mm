@@ -222,8 +222,9 @@ int main(){@autoreleasepool{
     NSView* projectGlow=[demo.prototypeView valueForKey:@"nativeProjectGlowView"];
     NSView* projectHeader=[demo.prototypeView valueForKey:@"nativeProjectHeaderView"];
     Check(RadiusNuxTutorialHold(4)/RadiusNuxPlaybackRate>=3&&!projectGlow.hidden&&projectGlow.alphaValue==1,@"The project reveal retains its reading time and visible glow");
-    Check(projectHeader.layer.borderWidth==0&&projectGlow.layer.borderWidth==0&&NSWidth(projectGlow.frame)>NSWidth(projectHeader.frame),@"A feathered blue halo with room beyond the group replaces the sharp header outline");
-    Check(NSHeight(projectGlow.frame)>NSHeight(projectHeader.frame)+NSHeight(initialRows.firstObject.frame),@"The glow surrounds the complete group, not just its header");
+    Check(projectHeader.layer.borderWidth==0&&projectGlow.layer.borderWidth==0,@"The gentle glow never adds a sharp border");
+    NSRect tabOutline=[initialRows.firstObject convertRect:initialRows.firstObject.bounds toView:projectGlow.superview];
+    Check(NSEqualRects(NSInsetRect(projectGlow.frame,4,4),tabOutline),@"The subtle four-point halo follows the actual tab outline, not the group bounding box");
     Check([projectGlow hitTest:NSMakePoint(NSMidX(projectGlow.frame),NSMidY(projectGlow.frame))]==nil,@"The decorative glow never intercepts input");
     if(output.length){
       [demo displayIfNeeded];NSBitmapImageRep* glowRep=[demo bitmapImageRepForCachingDisplayInRect:demo.bounds];

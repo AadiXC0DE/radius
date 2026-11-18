@@ -69,6 +69,14 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
 @implementation RadiusSettingsActionButton
 + (Class)cellClass { return RadiusSettingsActionButtonCell.class; }
 - (BOOL)mouseDownCanMoveWindow { return NO; }
+- (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
+- (NSView*)hitTest:(NSPoint)point {
+  if(self.isHiddenOrHasHiddenAncestor||self.alphaValue<=0.01)return nil;
+  NSPoint local=self.superview?[self convertPoint:point fromView:self.superview]:point;
+  // All painted parts and decorative descendants have one action owner.
+  // Disabled buttons still block click-through; their cell rejects tracking.
+  return NSPointInRect(local,self.bounds)?self:nil;
+}
 - (instancetype)initWithFrame:(NSRect)frame {
   self = [super initWithFrame:frame];
   if (self) { self.bordered = NO; self.font = [NSFont systemFontOfSize:13]; }
@@ -288,13 +296,28 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
 }
 - (void)setHidden:(BOOL)hidden { [super setHidden:hidden]; if (hidden) [self finishTitleTransition]; }
 - (void)mouseDown:(NSEvent*)event {
+  BOOL trace=getenv("RADIUS_DEBUG_NUX_INPUT")!=nullptr;
+  if(trace){
+    NSPoint local=[self convertPoint:event.locationInWindow fromView:nil];
+    fprintf(stderr,"[nux-input] button-down class=%s action=%s enabled=%d point=%.1f,%.1f size=%.1f,%.1f cell=%s\n",
+      NSStringFromClass(self.class).UTF8String,sel_getName(self.action),self.enabled,
+      local.x,local.y,NSWidth(self.bounds),NSHeight(self.bounds),NSStringFromClass(self.cell.class).UTF8String);
+  }
   @try { [super mouseDown:event]; }
   @finally {
     // Tracking can consume exit events or resize the popup during the action.
     [self highlight:NO];
     [self.hoverTracker refresh];
     self.needsDisplay = YES;
+    if(trace)fprintf(stderr,"[nux-input] button-tracking-ended class=%s action=%s enabled=%d\n",
+      NSStringFromClass(self.class).UTF8String,sel_getName(self.action),self.enabled);
   }
+}
+- (BOOL)sendAction:(SEL)action to:(id)target {
+  BOOL dispatched=[super sendAction:action to:target];
+  if(getenv("RADIUS_DEBUG_NUX_INPUT"))fprintf(stderr,"[nux-input] button-action class=%s action=%s dispatched=%d\n",
+    NSStringFromClass(self.class).UTF8String,sel_getName(action),dispatched);
+  return dispatched;
 }
 - (BOOL)becomeFirstResponder {
   BOOL accepted = [super becomeFirstResponder]; self.needsDisplay = YES; return accepted;

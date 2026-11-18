@@ -1,8 +1,8 @@
 import AppKit
 import Darwin
 
-/// Passive lesson emphasis: a feathered halo around the complete native group,
-/// not a keyboard-focus border around its header. Playback owns the opacity.
+/// Passive lesson emphasis follows the actual nested tab's rounded outline.
+/// Playback owns the opacity; no independent pulse or focus border is added.
 @MainActor
 private final class RadiusNuxGroupGlowView: NSView {
     override var isFlipped: Bool { true }
@@ -15,20 +15,19 @@ private final class RadiusNuxGroupGlowView: NSView {
     }
     required init?(coder: NSCoder) { nil }
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 12, dy: 12), xRadius: 10, yRadius: 10)
-        NSColor.systemBlue.withAlphaComponent(0.025).setFill()
-        path.fill()
+        let corner = RadiusNativeTabMetrics.radiusDefaults.rowCornerRadius
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 4), xRadius: corner, yRadius: corner)
         // Feather the perimeter inside this view's drawing bounds. NSView's
         // backing-layer clipping can otherwise swallow a CALayer-only shadow.
-        for radius in stride(from: 12, through: 1, by: -1) {
-            let distance = Double(radius) / 7
-            NSColor.systemBlue.withAlphaComponent(0.035 * exp(-distance * distance / 2)).setStroke()
+        for radius in stride(from: 4, through: 1, by: -1) {
+            let distance = Double(radius) / 2
+            NSColor.systemBlue.withAlphaComponent(0.018 * exp(-distance * distance / 2)).setStroke()
             path.lineWidth = CGFloat(radius * 2)
             path.stroke()
         }
     }
     func update(frame: CGRect, amount: Double) {
-        self.frame = frame.insetBy(dx: -12, dy: -12)
+        self.frame = frame.insetBy(dx: -4, dy: -4)
         alphaValue = max(0, min(1, amount))
         isHidden = alphaValue == 0
         needsDisplay = true
@@ -137,7 +136,7 @@ public final class RadiusNuxPrototypeView: NSView {
     private var splitRow: RadiusNuxPassiveSplitRow?
     private var retainedChatRow: RadiusNuxPassiveSplitRow?
     private var projectHeader: RadiusNativeGroupHeaderView?
-    private weak var projectSurface: RadiusNativeGroupSurfaceView?
+    private weak var projectEmphasisTab: NSView?
     private let projectGlow = RadiusNuxGroupGlowView()
     private var sidebarBeat = -1
     private var splitHeaders: [RadiusNativeSplitTitleHeader] = []
@@ -352,7 +351,7 @@ public final class RadiusNuxPrototypeView: NSView {
     private func updateProjectEmphasis() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard !workspaceProvided, let surface = projectSurface, surface.window === window,
+        guard !workspaceProvided, let surface = projectEmphasisTab, surface.window === window,
               surface.isDescendant(of: sidebar) else { projectGlow.isHidden = true; return }
         projectGlow.update(frame: surface.convert(surface.bounds, to: self),
             amount: tutorialInput?["projectEmphasis"] as? Double ?? 0)
@@ -498,11 +497,11 @@ public final class RadiusNuxPrototypeView: NSView {
     }
 
     private func adaptTutorialSidebar() {
-        guard !workspaceProvided else { splitRow = nil; retainedChatRow = nil; projectHeader = nil; projectSurface = nil; return }
+        guard !workspaceProvided else { splitRow = nil; retainedChatRow = nil; projectHeader = nil; projectEmphasisTab = nil; return }
         guard let scroll = sidebar.subviews.compactMap({ $0 as? NSScrollView }).first,
               let document = scroll.documentView, document !== adaptedSidebarDocument else { return }
         adaptedSidebarDocument = document
-        splitRow = nil; retainedChatRow = nil; projectHeader = nil; projectSurface = nil
+        splitRow = nil; retainedChatRow = nil; projectHeader = nil; projectEmphasisTab = nil
         let metrics = RadiusNativeTabMetrics.radiusDefaults
         let dark = spaceLook?.appearance == "dark" || (spaceLook?.appearance != "light" && effectiveAppearance.bestMatch(from: [.aqua,.darkAqua]) == .darkAqua)
         if isTutorialSplit {
@@ -586,7 +585,7 @@ public final class RadiusNuxPrototypeView: NSView {
             width: document.bounds.width - metrics.normalLeftInset - metrics.groupHeaderRightInset, height: extraHeight))
         surface.configure(dark: dark, appearance: RadiusNativeTabAppearance.radiusDefaults, cornerRadius: metrics.rowCornerRadius)
         document.addSubview(surface, positioned: .below, relativeTo: nil)
-        projectSurface = surface
+        projectEmphasisTab = tabControls.min { $0.frame.minY < $1.frame.minY }
         let header = RadiusNativeGroupHeaderView(rasterizer: .init())
         header.frame = CGRect(x: surface.frame.minX, y: headerY, width: surface.frame.width, height: metrics.groupHeaderHeight)
         header.apply(.init(group: .init(id: "tutorial/radius", name: "radius", tabIds: [1],

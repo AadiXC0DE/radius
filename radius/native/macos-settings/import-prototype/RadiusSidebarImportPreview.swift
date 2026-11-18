@@ -108,6 +108,7 @@ final class RadiusImportSidebarView: NSView {
     private var selectedOpenTabIndex = 0
     private var dark = false
     private var selected: String?
+    private var renderedSize: NSSize?
     private var expanded: Set<String> = []
     private let groupRasterizer = RadiusNativeGroupFaviconRasterizer()
     private var swipeDistance: CGFloat = 0
@@ -160,7 +161,14 @@ final class RadiusImportSidebarView: NSView {
         self.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         rebuild()
     }
-    override func layout() { super.layout(); rebuild() }
+    override func layout() {
+        super.layout()
+        // Child scroll/clip views invalidate layout while settling. Replacing
+        // them on every pass loops indefinitely and can discard a control
+        // between mouse-down and mouse-up. Data changes rebuild explicitly;
+        // a layout-only pass rebuilds only when our geometry actually changes.
+        if renderedSize != bounds.size { rebuild() }
+    }
     override func scrollWheel(with event: NSEvent) {
         if event.phase.contains(.began) || event.timestamp-lastSwipeEvent > 0.3 {
             swipeDistance = 0; swipeCommitted = false
@@ -189,6 +197,7 @@ final class RadiusImportSidebarView: NSView {
     }
     private func rebuild() {
         guard bounds.width > 0 else { return }
+        renderedSize = bounds.size
         let previousScroll = subviews.compactMap { $0 as? NSScrollView }.first?.contentView.bounds.origin ?? .zero
         subviews.forEach { $0.removeFromSuperview() }
         // The containing browser window owns the one continuous glass/tint
