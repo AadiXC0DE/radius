@@ -89,10 +89,14 @@ test('chat content, unknown parameters and prior navigation cannot be mistaken f
 
 test('main cleanup is completion-only and never erases the Profile partition', () => {
   const main = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
-  const cleanup = main.slice(main.indexOf('async function retireCompletedNuxBootstrapProfile'), main.indexOf('function nativeNuxAppearanceSpaces'))
-  assert.match(cleanup, /closeProfileSpaceMember\(host\)/)
+  const cleanup = main.slice(main.indexOf('function retireCompletedNuxBootstrapProfile'), main.indexOf('function nativeNuxAppearanceSpaces'))
+  assert.match(cleanup, /closeProfileSpaceMember\(windows\[0\]\)/)
   assert.doesNotMatch(cleanup, /clearStorageData|rmSync|\.destroy\(/)
-  assert.ok(cleanup.indexOf('removeProfile(candidate.id)') < cleanup.indexOf('removeImportEntries'))
+  assert.match(cleanup, /recoverNuxBootstrapProfile\(store, activeProfileId/)
+  assert.match(cleanup, /spaceRegistry.snapshotForImport\(\)/)
   assert.match(main, /if \(!hasStoredProfilesBeforeBootstrap && shouldPlayNativeNuxOnStartup\(false\)\)/)
   assert.match(main, /if \(completed\) \{[\s\S]*?markNativeNuxStartupCompleted\(\)[\s\S]*?retireCompletedNuxBootstrapProfile\(browserWindow\)/)
+  const startup = main.slice(main.indexOf('async function restoreStartupNuxOrInitialBrowserWindows'), main.indexOf('function refreshApplicationMenu'))
+  assert.ok(startup.indexOf('await retireCompletedNuxBootstrapProfile()') < startup.indexOf('await restoreInitialBrowserWindows('))
+  assert.match(main, /nativeNuxBootstrapStore\(\).own\(bootstrapProfile\)/)
 })

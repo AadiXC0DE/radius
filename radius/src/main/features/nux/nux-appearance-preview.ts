@@ -1,6 +1,7 @@
 import type { BrowserShellSpace } from '@shared/profiles/spaces'
 import type { BrowserShellProfileWindowSession } from '@shared/tabs/tab-session'
 import { defaultSpaceLook, spaceLookAccent } from '@shared/profiles/space-look'
+import { isBlankNuxBootstrapTab } from './nux-bootstrap-profile'
 
 /** Reuse imported tab artwork without reopening session/favicon databases on
  * Continue or theme edits. Live catalog data still owns names and appearance. */
@@ -33,6 +34,7 @@ export function nuxAppearancePreview(
   selectedSpaceId: string | undefined,
   windowsForSpace: (space: BrowserShellSpace) => readonly BrowserShellProfileWindowSession[],
   cachedFavicon: (space: BrowserShellSpace, url: string) => string | undefined = () => undefined,
+  options: { hideBlankBootstrapTabs?: boolean } = {},
 ) {
   const selected = spaces.find(space => space.id === selectedSpaceId) ?? spaces[0]
   const visible = selected ? [selected, ...spaces.filter(space => space.id !== selected.id)].slice(0, 64) : []
@@ -42,7 +44,9 @@ export function nuxAppearancePreview(
     selectedSpaceID: selected?.id ?? '',
     spaces: visible.map(space => {
       const windows = windowsForSpace(space)
-      const tabs = windows.flatMap(window => window.tabs).slice(0, Math.min(100, remainingTabs))
+      const tabs = windows.flatMap(window => window.tabs)
+        .filter(tab => !options.hideBlankBootstrapTabs || !isBlankNuxBootstrapTab(tab))
+        .slice(0, Math.min(100, remainingTabs))
       remainingTabs -= tabs.length
       return {
         id: space.id, name: space.name, selected: true,

@@ -5,13 +5,16 @@ import type { ChromiumImportSource } from '@shared/profiles/import-sources'
 import type { ImportContext } from '@main/features/settings/import-data/context'
 import type { ImportBatch, ImportStore } from '@main/features/settings/import-data/models'
 import type { SourceFaviconMaps } from './lib/source-favicon-maps'
+import type { DiscoveredBrowserImportProfile } from '@shared/profiles/contracts'
 
 export type ImportReadTask =
   | { kind: 'chromium'; source: ChromiumImportSource; profilePath: string; store: ImportStore }
   | { kind: 'favicons'; profilePath: string; arcUserDataPath?: string }
+  | { kind: 'chromium-session'; profile: DiscoveredBrowserImportProfile }
 
 export type ImportReadResult<T extends ImportReadTask> = T extends { kind: 'chromium' }
   ? { batch: ImportBatch; skipped: number }
+  : T extends { kind: 'chromium-session' } ? DiscoveredBrowserImportProfile
   : { maps: SourceFaviconMaps; arc: Map<string, string> }
 
 /** Source reads must never fall back to synchronous execution on AppKit's
@@ -35,10 +38,14 @@ export function readImportInBackground<T extends ImportReadTask>(task: T, contex
     const timer = setTimeout(() => finish(new Error('Browser import preparation timed out.')), 300_000)
     worker.on('message', async message => {
       if (settled) return
-      if (message.kind === 'key' && task.kind === 'chromium') {
+      if (message.kind === 'key' && (task.kind === 'chromium' || task.kind === 'chromium-session')) {
         if (!context) { finish(new Error('Source access was not granted.')); return }
         try {
-          const key = await context.key(task.source)
+          const source = task.kind === 'chromium' ? task.source : task.profile.browser
+          if (source !== 'chrome' && source !== 'brave' && task.kind === 'chromium-session') {
+            finish(new Error('Unsupported encrypted session source.')); return
+          }
+          const key = await context.key(source as ChromiumImportSource)
           if (!settled) worker.postMessage({ kind: 'key', key })
         } catch { if (!settled) worker.postMessage({ kind: 'key-error' }) }
       } else if (message.kind === 'result') finish(undefined, message.result)

@@ -82,16 +82,37 @@
   self.nextButton.accessibilityLabel = self.nextButton.title; [self.nuxSourcePage layout];
 }
 
-- (RadiusNuxImportInstructionContent*)installNuxAccessPromptOnPage:(RadiusSettingsOnboardingPage*)page {
+- (RadiusNuxImportInstructionContent*)installNuxPromptOnPage:(RadiusSettingsOnboardingPage*)page folderAccess:(BOOL)folderAccess {
   RadiusNuxImportInstructionContent* content=RadiusNuxInstallImportInstructionContent(page);
   content.centeredPrompt=YES;
   RadiusNuxLoadExistingPreview();
-  Class promptClass=NSClassFromString(@"RadiusNuxKeychainPromptView");
+  content.promptSize=folderAccess?NSMakeSize(826,402):NSMakeSize(640,268);
+  Class promptClass=NSClassFromString(folderAccess?@"RadiusNuxFolderAccessPromptView":@"RadiusNuxKeychainPromptView");
   if(promptClass&&[promptClass isSubclassOfClass:NSView.class])
     content.illustration=[[promptClass alloc] initWithFrame:NSMakeRect(0,0,640,320)];
-  else content.illustration=RadiusOnboardingLabel(@"Password import illustration unavailable",NSZeroRect,NO);
+  else content.illustration=RadiusOnboardingLabel(@"System prompt illustration unavailable",NSZeroRect,NO);
   [content addSubview:content.illustration];[content layout];
   return content;
+}
+
+- (RadiusNuxImportInstructionContent*)installNuxAccessPromptOnPage:(RadiusSettingsOnboardingPage*)page {
+  return [self installNuxPromptOnPage:page folderAccess:NO];
+}
+
+- (void)showNuxKeychainPreparation {
+  if(!self.embeddedInNux||!self.passwordContent)return;
+  self.nuxImportRequested=YES;
+  [self.importFlowView stopAnimation];
+  [self hideImportOverlay:self.profileSelectionOverlay modal:nil animated:NO completion:nil];
+  for(NSView* child in self.passwordContent.subviews.copy)[child removeFromSuperview];
+  self.nuxPasswordPage=[self nuxPageInView:self.passwordContent title:@"Bring your sign-ins with you"
+    subtitle:@"macOS may ask to unlock Chrome’s encrypted data. Enter your login keychain password\nin the system prompt, then choose Allow. This illustration is only an example."];
+  self.nuxPasswordPage.identifier=@"nux-keychain-preparation-page";
+  [self installNuxAccessPromptOnPage:self.nuxPasswordPage];
+  // The importer awaits the real OS prompt asynchronously; this page collects no credentials.
+  self.nuxPasswordButton=nil;self.nuxPasswordBackButton=nil;
+  [self showImportStepView:self.passwordContent direction:1 animated:NO];
+  [self refreshEmbeddedNuxNavigation];
 }
 
 - (void)installNuxPasswordConsentInView:(FlippedView*)parent {
@@ -163,19 +184,17 @@
 }
 
 - (void)installNuxChromeAccessInView:(FlippedView*)parent retry:(BOOL)retry {
-  // The same presentation as saved-login import, with the actual folder-access
-  // action preserved. Showing this example never grants password consent.
-  RadiusSettingsOnboardingPage* page = [self nuxPageInView:parent title:@"Bring your browser with you"
-    subtitle:@"First, let’s give Radius Chrome folder access in the system dialog, then choose your spaces.\nTo bring your saved logins along, macOS may ask for your keychain password next."];
+  RadiusSettingsOnboardingPage* page = [self nuxPageInView:parent title:@"Allow access to Chrome"
+    subtitle:@"In the system dialog, keep the Chrome folder selected and click Allow Access.\nThis lets Radius read your browser data. No password is needed for this step."];
   page.identifier=@"nux-chrome-access-page";
-  RadiusNuxImportInstructionContent* content=[self installNuxAccessPromptOnPage:page];
+  RadiusNuxImportInstructionContent* content=[self installNuxPromptOnPage:page folderAccess:YES];
   content.identifier=@"nux-chrome-access-content";
   self.chromeAccessErrorLabel=RadiusOnboardingLabel(retry?@"Chrome data is still unreadable. Try again or skip.":@"",NSZeroRect,NO);
   self.chromeAccessErrorLabel.textColor=NSColor.systemRedColor;
   self.chromeAccessErrorLabel.identifier=@"nux-chrome-access-error";
   content.errorLabel=self.chromeAccessErrorLabel;[content addSubview:content.errorLabel];
   [content layout];
-  self.chromeAccessContinueButton = RadiusOnboardingAction(@"Continue", self, @selector(requestChromeAccess:), YES);
+  self.chromeAccessContinueButton = RadiusOnboardingAction(@"Allow Access", self, @selector(requestChromeAccess:), YES);
   NSButton* skip = RadiusOnboardingAction(@"Skip Importing", self, @selector(skipChromeImport:), NO);
   [page placePrimaryButton:self.chromeAccessContinueButton secondaryButton:skip];
   skip.nextKeyView = self.chromeAccessContinueButton; self.chromeAccessContinueButton.nextKeyView = skip;

@@ -1844,6 +1844,8 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (void)selectDefaultBrowserChoice:(NSString*)choice;
 - (void)updateDefaultBrowserNextButtonState;
 - (void)confirmDefaultBrowserChoice:(id)sender;
+- (void)makeDefaultAndOpenRadius:(id)sender;
+- (void)openRadiusWithoutDefault:(id)sender;
 @end
 
 static BOOL RadiusNuxWindowHasTextEntryFocus(NSWindow* window);
@@ -4355,7 +4357,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     return;
   }
   if ([phase isEqualToString:@"default-browser"]) {
-    [self confirmDefaultBrowserChoice:sender];
+    [self.defaultBrowserNextButton performClick:sender];
     return;
   }
   if ([phase isEqualToString:@"stamp"]) {
@@ -4993,6 +4995,18 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [self layoutNuxAccountAuthModal];
 }
 
+- (void)layoutNuxApiKeyActions {
+  if (!self.apiKeyModal || !self.apiKeyConnectButton) return;
+  RadiusSettingsActionButton* connect = (RadiusSettingsActionButton*)self.apiKeyConnectButton;
+  RadiusSettingsActionButton* cancel = (RadiusSettingsActionButton*)self.apiKeyCancelButton;
+  const CGFloat inset = 28.0, gap = 12.0, height = 38.0;
+  CGFloat y = NSHeight(self.apiKeyModal.bounds) - 62.0;
+  connect.frame = NSMakeRect(NSWidth(self.apiKeyModal.bounds) - inset - connect.preferredActionWidth,
+    y, connect.preferredActionWidth, height);
+  cancel.frame = NSMakeRect(NSMinX(connect.frame) - gap - cancel.preferredActionWidth,
+    y, cancel.preferredActionWidth, height);
+}
+
 - (void)updateHarnessConnectionBusy:(BOOL)busy error:(NSString*)error {
   _harnessConnectionBusy = busy;
   if (!busy) _agentAccountLoginBusy = NO;
@@ -5014,6 +5028,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.apiKeyErrorLabel.stringValue = normalizedError;
   self.apiKeyErrorLabel.hidden = normalizedError.length == 0;
   [self layoutNuxAccountAuthModal];
+  [self layoutNuxApiKeyActions];
 }
 
 - (void)layoutNuxAccountAuthModal {
@@ -5046,6 +5061,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   helpButton.identifier = NativeString(DictionaryValue(harness, @"id"), @"");
   helpButton.toolTip = @"Authentication help";
   helpButton.accessibilityLabel = @"Authentication help";
+  helpButton.imagePosition = NSImageOnly;
   helpButton.image = [NSImage imageWithSystemSymbolName:@"questionmark.circle" accessibilityDescription:nil];
   helpButton.contentTintColor = NSColor.secondaryLabelColor;
   [modal addSubview:helpButton];
@@ -5264,20 +5280,11 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [modal addSubview:errorLabel];
   self.apiKeyErrorLabel = errorLabel;
 
-  const CGFloat cancelButtonWidth = 88.0;
-  const CGFloat connectButtonWidth = 128.0;
-  const CGFloat modalButtonGap = 12.0;
   RadiusSettingsActionButton* cancelButton = RadiusOnboardingAction(@"Cancel", self, @selector(cancelApiKeyModal:), NO);
-  cancelButton.frame = NSMakeRect(modalWidth - 28.0 - connectButtonWidth - modalButtonGap - cancelButtonWidth,
-    modalHeight - 62.0,
-    cancelButtonWidth,
-    38.0);
   [modal addSubview:cancelButton];
   self.apiKeyCancelButton = cancelButton;
 
   RadiusSettingsActionButton* connectButton = RadiusOnboardingAction(@"Connect", self, @selector(submitApiKeyModal:), YES);
-  connectButton.frame = NSMakeRect(modalWidth - 28.0 - connectButtonWidth,
-    modalHeight - 62.0, connectButtonWidth, 38.0);
   connectButton.accessibilityLabel = @"Connect";
   connectButton.keyEquivalent = @"\r";
   connectButton.keyEquivalentModifierMask = 0;

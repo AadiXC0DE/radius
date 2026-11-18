@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createCipheriv } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -73,6 +73,41 @@ test('worker requests the shared key and decrypts without modifying it', async (
     assert.ok(key.every(byte => byte === 7), 'shared context retains ownership of its key')
     await assert.rejects(read({ kind: 'chromium', source: 'chrome', profilePath: directory, store: 'passwords' }),
       /Source access was not granted/)
+  } finally {
+    key.fill(0)
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('encrypted Chrome tabs reuse the authorized key in a worker without changing the caller key', async () => {
+  const fixtures = {}
+  const fixtureCode = ts.transpileModule(readFileSync(join(root,
+    '../packages/profile-extractor/test/chromium-reader-fixtures.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  runInNewContext(fixtureCode, { exports: fixtures, Buffer })
+  const directory = mkdtempSync(join(tmpdir(), 'radius-worker-session-'))
+  const key = Buffer.alloc(16, 7)
+  try {
+    mkdirSync(join(directory, 'Sessions_Encrypted'))
+    const encrypted = [...fixtures.tab(1), fixtures.marker()].map(record => {
+      const cipher = createCipheriv('aes-128-cbc', key, Buffer.alloc(16, 32))
+      return Buffer.concat([Buffer.from('v10'), cipher.update(record), cipher.final()])
+    })
+    writeFileSync(join(directory, 'Sessions_Encrypted', 'Session_9007199254740993'), fixtures.session(encrypted, 5))
+    const profile = { id: 'synthetic', browser: 'chrome', browserName: 'Chrome', profileName: 'Fixture',
+      profilePath: directory, supportedSurfaces: ['tabs'], availability: [], warnings: ['chromium-session-locked'] }
+    let requests = 0
+    const result = await read({ kind: 'chromium-session', profile }, { key: async source => {
+      assert.equal(source, 'chrome'); requests++; return key
+    } })
+    assert.equal(requests, 1)
+    assert.equal(result.pendingImportedTabsSnapshot.tabs[0].url, 'https://duplicate.example/')
+    assert.equal(result.warnings.some(warning => warning.includes('chromium-session-locked')), false)
+    assert.ok(key.every(byte => byte === 7))
+    await assert.rejects(read({ kind: 'chromium-session', profile }), /Source access was not granted/)
+    await assert.rejects(read({ kind: 'chromium-session', profile }, { key: async () => { throw new Error('denied') } }),
+      /selected browser data could not be read/)
   } finally {
     key.fill(0)
     rmSync(directory, { recursive: true, force: true })

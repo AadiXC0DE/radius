@@ -1,6 +1,6 @@
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import type { BrowserShellSpace } from '@shared/profiles/spaces'
-import type { BrowserShellProfileTabSessionSnapshot } from '@shared/tabs/tab-session'
+import type { BrowserShellPersistedTabEntry, BrowserShellProfileTabSessionSnapshot } from '@shared/tabs/tab-session'
 import {
   NEWTAB_PRESENTATION_SEED_QUERY_PARAM,
   NEWTAB_PRESENTATION_COLOR_QUERY_PARAM,
@@ -26,7 +26,13 @@ function isBlankBootstrapTabUrl(value: string): boolean {
   } catch { return false }
 }
 
-/** Only a Profile allocated by this process for first-run setup is eligible.
+/** Shared placeholder classification for cleanup and the no-import appearance preview. */
+export function isBlankNuxBootstrapTab(tab: BrowserShellPersistedTabEntry): boolean {
+  return isBlankBootstrapTabUrl(tab.url) && !tab.pinned && !tab.groupId && tab.metadata == null
+    && (tab.navigationHistory?.entries ?? []).every(entry => isBlankBootstrapTabUrl(entry.url))
+}
+
+/** Only a Profile explicitly owned by first-run setup is eligible, including after restart.
  * Never infer ownership from the name "Default" or from an empty session. */
 export function canRetireNuxBootstrapProfile(input: {
   candidate: Pick<BrowserShellProfileRecord, 'id' | 'createdAtMs'> | null
@@ -41,11 +47,9 @@ export function canRetireNuxBootstrapProfile(input: {
     || profile.importedFrom || profile.importSummary || profile.offTheRecord
     || profile.name !== 'Default' || profile.avatar
     || !activeProfileId || activeProfileId === profile.id || !importedProfileIds.includes(activeProfileId)) return false
-  if (spaces.length !== 1 || spaces[0].id !== profile.id || spaces[0].profileId !== profile.id
-    || spaces[0].name !== 'Default' || spaces[0].look || spaces[0].icon || spaces[0].importOrigin) return false
-  return (sessions?.windows ?? []).every(window => window.groups.length === 0 && window.tabs.every(tab =>
-    isBlankBootstrapTabUrl(tab.url) && !tab.pinned && !tab.groupId && tab.metadata == null
-      && (tab.navigationHistory?.entries ?? []).every(entry => isBlankBootstrapTabUrl(entry.url))))
+  if (spaces.length > 1 || spaces.some(space => space.id !== profile.id || space.profileId !== profile.id
+    || space.createdAtMs !== candidate.createdAtMs || space.name !== 'Default' || space.look || space.icon || space.importOrigin)) return false
+  return (sessions?.windows ?? []).every(window => window.groups.length === 0 && window.tabs.every(isBlankNuxBootstrapTab))
 }
 
 /** The caller uses native close-member semantics, preserving the imported

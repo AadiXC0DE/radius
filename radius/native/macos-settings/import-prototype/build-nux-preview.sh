@@ -70,6 +70,7 @@ xcrun swiftc -swift-version 5 -parse-as-library -emit-library -module-name Radiu
   "$browser_sources/RadiusNativeActionIconOptics.swift" "$browser_sources/RadiusNativeFileIcon.swift" \
   "$browser_sources/RadiusNativeFileIconCatalog.generated.swift" \
   "$prototype_root/RadiusSidebarImportPreview.swift" "$prototype_root/RadiusNuxKeychainPrompt.swift" \
+  "$prototype_root/RadiusNuxFolderAccessPrompt.swift" \
   "$prototype_root/ImportModel.swift" "$prototype_root/SettingsStyle.swift" \
   "$build_root/SettingsTokens.generated.swift" "$prototype_root/RadiusNuxPrototypeBridge.swift" \
   -Xlinker -install_name -Xlinker '@rpath/libradius-nux-preview.dylib' \

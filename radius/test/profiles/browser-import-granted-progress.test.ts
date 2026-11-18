@@ -60,7 +60,10 @@ function harness(results: DialogResult[], scans: Array<() => Promise<DiscoverBro
     '@shared/profiles/space-look': {},
     '@shared/profiles/import-sources': importSources,
     '@main/features/nux/nux-import-outcome': outcomeHelpers,
-    '@main/features/settings/import-data/context': { ImportContext: class { async dispose() {} } },
+    '@main/features/settings/import-data/context': { ImportContext: class {
+      async key() { events.push('keychain'); return Buffer.alloc(16, 7) }
+      async dispose() {}
+    } },
     './dia-sqlcipher-tabs': {},
     '@main/lib/observability/browser-import-sentry-adapter': { captureBrowserImportFlowEvent: (stage: string, outcome: string, attributes: Record<string, unknown>) => { telemetry.push({ stage, outcome, attributes }) } },
     'node:fs': { readFileSync: () => { throw new Error('No fixture Local State') } },
@@ -123,7 +126,8 @@ test('post-grant metadata discovery returns to explicit spaces selection before 
   assert.equal(h.dialogs[1].resumeChromeImport, true)
   assert.equal(h.imports[0].profiles.length, 1, 'Only the explicitly selected profile is imported, not every discovered profile')
   assert.equal(h.imports[0].profiles[0].importOptions?.passwords, true)
-  assert.equal(h.progress[0].importItems?.some(item => item.id === 'passwords'), true)
+  assert.equal(h.progress[0].stage, 'keychain')
+  assert.equal(h.progress[1].importItems?.some(item => item.id === 'passwords'), true)
   assert.equal(h.events.at(-1), 'close')
 })
 
@@ -172,11 +176,11 @@ test('a failed scan closes the loading UI without importing', async () => {
   assert.equal(h.imports.length, 0)
 })
 
-test('encrypted session keys are requested only after separate explicit unlock consent', async () => {
+test('standalone encrypted session keys still require separate explicit unlock consent', async () => {
   const locked = { ...chrome, warnings: ['chromium-session-locked: encrypted session'] }
   for (const response of [0, 1]) {
     const h = harness([granted, confirmed], [async () => ({ profiles: [locked], warnings: [] })], [], response)
-    await h.run()
+    await h.run('standalone')
     assert.equal(h.events.filter(event => event === 'unlock-tabs').length, response)
     assert.ok(h.events.indexOf('message') < h.events.indexOf('import'))
     assert.equal(h.imports.length, 1)

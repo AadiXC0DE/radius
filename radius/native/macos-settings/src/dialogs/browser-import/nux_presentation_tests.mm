@@ -375,13 +375,33 @@ int main(void) { @autoreleasepool {
     RadiusSettingsOnboardingPage* page=(id)access.chromeAccessContent.subviews.firstObject;
     RadiusNuxImportInstructionContent* content=(id)page.body.subviews.firstObject;
     Check([content isKindOfClass:RadiusNuxImportInstructionContent.class],"Chrome access reuses the credential instruction layout");
-    Check([page.titleLabel.stringValue isEqual:@"Bring your browser with you"]&&content.centeredPrompt,"Chrome uses the same centered access page as saved-login import");
-    Check([page.subtitleLabel.stringValue containsString:@"folder access"]&&[page.subtitleLabel.stringValue containsString:@"system dialog"],"Chrome explains its actual folder permission");
-    Check([page.subtitleLabel.stringValue containsString:@"then choose your spaces"],"Folder access does not start importing");
+    Check([page.titleLabel.stringValue isEqual:@"Allow access to Chrome"]&&content.centeredPrompt,"Chrome has its own centered folder-access page");
+    Check([page.subtitleLabel.stringValue containsString:@"Chrome folder"]&&[page.subtitleLabel.stringValue containsString:@"system dialog"],"Chrome explains its actual folder permission");
+    Check([page.subtitleLabel.stringValue containsString:@"No password is needed"],"Folder access is explicitly distinct from Keychain authorization");
     Check(content.intro==nil&&content.instructions==nil,"Chrome has no separate left-column instructions");
     Check(content.errorLabel==access.chromeAccessErrorLabel&&((content.errorLabel.stringValue.length>0)==retry.boolValue),"Chrome retains its live retry label");
     Check([content.errorLabel.textColor isEqual:NSColor.systemRedColor],"Errors use semantic color");
-    Check([NSStringFromClass(content.illustration.class) isEqual:@"RadiusNuxKeychainPromptView"],"Both access routes use the same Swift prompt with Allow magnifier");
+    Check([NSStringFromClass(content.illustration.class) isEqual:@"RadiusNuxFolderAccessPromptView"],"Folder permission shows the folder picker, never the Keychain illustration");
+    for(NSValue* size in @[[NSValue valueWithSize:NSMakeSize(1180,700)],[NSValue valueWithSize:NSMakeSize(960,680)]]){
+      access.chromeAccessContent.frame=NSMakeRect(0,0,size.sizeValue.width,size.sizeValue.height);
+      [access.chromeAccessContent layoutSubtreeIfNeeded];[page layout];[content layout];
+      Check(NSContainsRect(content.bounds,content.illustration.frame),"Folder prompt stays inside the instruction page at both NUX sizes");
+      NSRect prompt=[[content.illustration valueForKey:@"promptContentFrame"] rectValue];
+      Check(fabs(NSWidth(prompt)/NSHeight(prompt)-790.0/402)<0.001,"Folder prompt preserves the reference sheet proportions");
+    }
+    NSString* artifactDirectory=NSProcessInfo.processInfo.environment[@"RADIUS_NUX_PERMISSION_ARTIFACTS"];
+    if(artifactDirectory.length&&!retry.boolValue){
+      NSView* illustration=content.illustration;
+      NSBitmapImageRep* bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:NSWidth(illustration.bounds)*2
+        pixelsHigh:NSHeight(illustration.bounds)*2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+      bitmap.size=illustration.bounds.size;
+      NSGraphicsContext* bitmapContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+      [NSGraphicsContext saveGraphicsState];[NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:bitmapContext.CGContext flipped:YES]];
+      NSAffineTransform* flip=[NSAffineTransform transform];[flip translateXBy:0 yBy:NSHeight(illustration.bounds)];[flip scaleXBy:1 yBy:-1];[flip concat];
+      [illustration drawRect:illustration.bounds];[NSGraphicsContext restoreGraphicsState];
+      NSString* filename=[NSString stringWithFormat:@"chrome-folder-%@.png",appearance];
+      Check([[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[artifactDirectory stringByAppendingPathComponent:filename] atomically:YES],"Folder illustration rendered for visual comparison");
+    }
     Check([content.illustration hitTest:NSZeroPoint]==nil&&!content.illustration.acceptsFirstResponder,"The shared illustration is inert");
     Check(access.chromeAccessContinueButton.action==@selector(requestChromeAccess:)&&page.secondaryButton.action==@selector(skipChromeImport:),"Continue and Skip retain the original permission handlers");
     Check([access currentEmbeddedNuxForwardButton]==access.chromeAccessContinueButton,"Chrome Continue owns Enter while the permission page is visible");
@@ -420,6 +440,14 @@ int main(void) { @autoreleasepool {
     [access skipChromeImport:nil];
     Check(access.finishedCount==1&&access.modalResponse==kBrowserImportSkipResponse&&!access.importPasswords,"Explicit Skip preserves the existing no-password outcome");
   }
+  NuxImportFixtureHelper* preparation=[NuxImportFixtureHelper new];preparation.embeddedInNux=YES;
+  preparation.passwordContent=Surface(1180,700);preparation.importContent=Surface(1180,700);
+  [preparation showNuxKeychainPreparation];
+  Check(preparation.currentImportStepContent==preparation.passwordContent&&preparation.nuxImportRequested,"Pending Keychain access keeps its explanation visible and navigation locked");
+  Check(preparation.nuxPasswordButton==nil&&preparation.nuxPasswordBackButton==nil&&preparation.finishedCount==0,"Waiting cannot start another import or authorize credentials");
+  Check([preparation.nuxPasswordPage.titleLabel.stringValue isEqual:@"Bring your sign-ins with you"],"Keychain access is distinct from folder access and transfer");
+  [preparation showImportProgressWithPasswords:YES importItemIds:nil];
+  Check(preparation.currentImportStepContent==preparation.importContent,"Resolved authorization advances to transfer");
   Check([NSApp windows].count==0,"Tests never create or display windows");
   Check(RadiusInteractionDuration==0.08,"Shared interaction timing remains 80ms");
   fprintf(stdout,"NUX import native checks: %lu checked, %lu failed\n",(unsigned long)checks,(unsigned long)failures);

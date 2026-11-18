@@ -3,6 +3,7 @@ import { ChromiumImportReader } from '@main/features/settings/import-data/chromi
 import type { ImportContext } from '@main/features/settings/import-data/context'
 import { loadArcSidebarFaviconCache, loadFaviconMaps } from './lib/source-favicon-maps'
 import type { ImportReadTask } from './background-import-task'
+import { unlockChromiumImportTabs } from './chromium-session-unlock'
 
 const port = parentPort
 if (!port) throw new Error('Import reader requires a worker thread.')
@@ -24,6 +25,8 @@ const context = { key: async () => {
 try {
   const result = task.kind === 'chromium'
     ? await new ChromiumImportReader(task.source, task.profilePath, context).read(task.store)
+    : task.kind === 'chromium-session'
+    ? await unlockChromiumImportTabs(task.profile, await context.key())
     : { maps: loadFaviconMaps(task.profilePath), arc: task.arcUserDataPath ? loadArcSidebarFaviconCache(task.arcUserDataPath) : new Map() }
   port.postMessage({ kind: 'result', result })
 } catch {

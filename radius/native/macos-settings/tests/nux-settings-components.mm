@@ -1365,6 +1365,24 @@ static void TestFinishing(NSSize size, NSString* appearance) {
   Check([c.apiKeyField isKindOfClass:NSSecureTextField.class] && c.accountLoginButton == nil,
     @"API-key form uses secure native input and removes the old sign-in default");
   NoAction(@"Opening the API-key form cannot send credentials");
+  for (NSNumber* busy in @[@NO, @YES, @NO]) {
+    [c updateHarnessConnectionBusy:busy.boolValue error:@""];
+    RadiusSettingsActionButton* connect = (RadiusSettingsActionButton*)c.apiKeyConnectButton;
+    RadiusSettingsActionButton* cancel = (RadiusSettingsActionButton*)c.apiKeyCancelButton;
+    for (RadiusSettingsActionButton* button in @[cancel, connect]) {
+      Check(NSWidth(button.frame) == button.preferredActionWidth && NSHeight(button.frame) == 38,
+        @"API-key actions use content-sized shared padding while retaining their height");
+      Check(NSContainsRect(c.apiKeyModal.bounds, button.frame), @"API-key actions remain inside their modal");
+      Check(NSWidth([button actionTitleRect]) >= ceil([button.title sizeWithAttributes:@{NSFontAttributeName:button.font}].width),
+        @"API-key action titles fit in both idle and connecting states");
+    }
+    Check(NSMinX(connect.frame) - NSMaxX(cancel.frame) == 12 &&
+      NSWidth(c.apiKeyModal.bounds) - NSMaxX(connect.frame) == 28,
+      @"Content-sized API-key actions retain the footer gap and trailing alignment");
+    Check([connect hasReturnKeyBadge] && [connect.keyEquivalent isEqual:@"\r"] &&
+      connect.keyEquivalentModifierMask == 0, @"Compact Connect retains its Return badge and shortcut");
+  }
+  NoAction(@"Resizing API-key actions for connection state never sends credentials");
   NSView* keyModal = c.apiKeyOverlay;
   NSSecureTextField* keyField = (NSSecureTextField*)c.apiKeyField;
   [c chooseSelectedAgentAccountAuth:signIn];
@@ -1430,59 +1448,97 @@ static void TestFinishing(NSSize size, NSString* appearance) {
   [actions removeAllObjects];
   c.selectedDefaultBrowserChoice=@"";
   [c renderDefaultBrowserScene];
-  Check([c.selectedDefaultBrowserChoice isEqual:@"yes"] && c.defaultBrowserOptionButtons[@"yes"].state==NSControlStateValueOn &&
-    c.defaultBrowserNextButton.enabled,@"Default-browser Yes is selected and final action enabled on first visit");
-  Check([c.defaultBrowserNextButton.title isEqual:@"Open Radius"],@"The default-browser page opens Radius directly");
+  Check([c.selectedDefaultBrowserChoice isEqual:@"yes"] && c.defaultBrowserOptionButtons.count==0 &&
+    c.defaultBrowserNextButton.enabled,@"Make Default is available without a toggle or a prior selection");
+  Check([c.defaultBrowserNextButton.title isEqual:@"Make Default"],@"The primary action says Make Default");
   NoAction(@"Default-browser preselection does not request a system change");
-  NSArray* blooms=ViewsOfClass(c.currentSceneContainer,RadiusSettingsBrowserBloom.class);
-  Require(blooms.count==1,@"Default-browser page has exactly one native browser bloom");
-  RadiusSettingsBrowserBloom* bloom=blooms.firstObject;
-  Check(bloom.browserImages.count==6&&bloom.radiusImage!=nil,@"Bloom includes six browsers and the new Radius icon");
-  Check(NSContainsRect(bloom.superview.bounds,bloom.frame)&&[bloom hitTest:NSZeroPoint]==nil&&
-    !bloom.acceptsFirstResponder&&bloom.subviews.count==0,@"Bloom remains contained and cannot intercept choices or keyboard focus");
-  Check([bloom.radiusImage.TIFFRepresentation isEqual:SettingsAssetImage(@"app-icons/cobalt.png").TIFFRepresentation],
-    @"Bloom center uses Cobalt Enamel");
-  [c confirmDefaultBrowserChoice:nil];
-  ExpectAction(@{@"type":@"set-default-browser"},@"Only Continue requests the default-browser change");
-  [c selectDefaultBrowserChoice:@""]; Check(!c.defaultBrowserNextButton.enabled, @"Default-browser continuation is gated");
-  [actions removeAllObjects]; [c confirmDefaultBrowserChoice:nil]; NoAction(@"Unselected default browser cannot change a handler");
-  NSButton* defaultNo = (NSButton*)c.defaultBrowserOptionButtons[@"no"];
-  Check([defaultNo isKindOfClass:RadiusSettingsOnboardingChoiceButton.class] &&
-    [(RadiusSettingsActionButton*)defaultNo onboardingStyle], @"Default browser reuses neutral onboarding action styling");
-  NSButton* defaultYes=c.defaultBrowserOptionButtons[@"yes"];
-  Check(NSHeight(defaultNo.frame)==48&&NSHeight(defaultYes.frame)==48&&
-    fabs(NSMinX(defaultNo.frame)-NSMaxX(defaultYes.frame)-4)<0.01,
-    @"Default choices use compact 48-point segments with a four-point gap");
-  Check(defaultNo.superview==defaultYes.superview&&[defaultNo.superview.identifier isEqual:@"nux-default-browser-selector"],
-    @"Default choices share one neutral selector surface");
-  Check(defaultYes.focusRingType==NSFocusRingTypeNone&&defaultNo.focusRingType==NSFocusRingTypeNone,
-    @"The selector does not restore AppKit's blue focus ring");
+  NSArray* previews=ViewsOfClass(c.currentSceneContainer,RadiusNuxExternalLinksPreview.class);
+  Require(previews.count==1,@"Default-browser page has exactly one external-links illustration");
+  RadiusNuxExternalLinksPreview* links=previews.firstObject;
+  CheckExistingPrototype(links.browser);
+  Check(NSContainsRect(links.superview.bounds,links.frame)&&[links hitTest:NSZeroPoint]==nil&&
+    !links.acceptsFirstResponder&&links.accessibilityChildren.count==0,
+    @"External-links illustration stays contained and cannot intercept choices or keyboard focus");
+  Check(links.appIcons.count==3,@"Mail, Messages and Slack remain present");
+  for(NSUInteger i=0;i<3;i++){
+    NSString* name=@[@"mail",@"messages",@"slack"][i];
+    NSImage* asset=SettingsAssetImage([NSString stringWithFormat:@"settings/nux/external-links/%@.png",name]);
+    Check(asset!=nil&&[links.appIcons[i].appImage.TIFFRepresentation isEqual:asset.TIFFRepresentation],
+      @"App icons render the extracted installed artwork without redrawing or tinting");
+    Check(NSEqualSizes(links.appIcons[i].frame.size,NSMakeSize(72,72))&&links.appIcons[i].subviews.count==0,
+      @"Source apps use large 72-point artwork with no caption views");
+  }
+  Check([RadiusNuxDocsFaviconDataURL() hasPrefix:@"data:image/png;base64,"]&&links.document.logo!=nil,
+    @"Google Docs uses its bundled real favicon and product logo");
+  Check([RadiusNuxDocsSymbolFont(20).familyName containsString:@"Material Symbols"],
+    @"The Docs toolbar uses Google's real icon font, not system-symbol substitutes");
+  Check(!links.document.hidden&&[links.documentTitle.stringValue isEqual:@"Launch notes"],
+    @"Launch notes is visible immediately without waiting for playback");
+  Check([[links.browser.prototypeView valueForKey:@"nativeSidebarTitles"]containsObject:@"Launch notes"]&&
+    [[links.browser.prototypeView valueForKey:@"fixtureFaviconCount"]unsignedIntegerValue]==1,
+    @"Launch notes has the real Google Docs favicon in the native sidebar");
+  Check(links.subviews.count==5&&links.document.superview==links&&links.document.layer.zPosition>links.browser.layer.zPosition,
+    @"Only the browser and three icons render; no popup or cursor overlays exist");
+  Check(NSContainsRect(links.browser.frame,links.document.frame),@"Document fills the native content area");
+  Check(![links respondsToSelector:NSSelectorFromString(@"updatePlayback")],@"No playback clock can hide Launch notes");
+  NoAction(@"The still document never opens URLs or changes settings");
+  RadiusSettingsOnboardingPage* linksPage=CheckPage(c,@"default-browser");
+  Check(linksPage.browserPreview==links&&NSContainsRect(linksPage.body.bounds,links.frame)&&
+    fabs(NSHeight(links.frame)-(NSHeight(linksPage.body.bounds)-16))<0.01,
+    @"The browser uses the full body height previously reserved for the toggle");
+  for(NSView* view in Descendants(linksPage))Check(![view.identifier isEqual:@"nux-default-browser-selector"],
+    @"There is no toggle beneath the browser");
+  links.hidden=YES;links.hidden=NO;
+  [links layoutSubtreeIfNeeded];
+  Check(!links.document.hidden&&[links.documentTitle.stringValue isEqual:@"Launch notes"],
+    @"Hiding and revealing the preview preserves Launch notes");
+  NSString* capture=NSProcessInfo.processInfo.environment[@"RADIUS_NUX_LINKS_CAPTURE_DIR"];
+  if(capture.length){
+    [linksPage layoutSubtreeIfNeeded];
+    NSBitmapImageRep* bitmap=[linksPage bitmapImageRepForCachingDisplayInRect:linksPage.bounds];
+    [linksPage cacheDisplayInRect:linksPage.bounds toBitmapImageRep:bitmap];
+    NSString* name=[NSString stringWithFormat:@"links-%@-%.0f.png",[appearance isEqual:NSAppearanceNameAqua]?@"light":@"dark",size.width];
+    Check([[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+      writeToFile:[capture stringByAppendingPathComponent:name] atomically:YES],@"External-links native preview saved");
+  }
+  NSButton* defaultYes=c.defaultBrowserNextButton;
+  RadiusSettingsActionButton* defaultNo=(RadiusSettingsActionButton*)linksPage.secondaryButton;
+  Check([defaultNo.title isEqual:@"Not Now"]&&defaultNo.plain&&defaultNo.state==NSControlStateValueOff,
+    @"Not Now has no idle background and reuses the shared hover-only button treatment");
+  Check(defaultYes.superview==linksPage.footer&&defaultNo.superview==linksPage.footer&&
+    NSMaxX(defaultNo.frame)<NSMinX(defaultYes.frame),@"Not Now sits immediately left of Make Default in the footer");
+  Check(defaultYes.action==@selector(makeDefaultAndOpenRadius:)&&defaultNo.action==@selector(openRadiusWithoutDefault:),
+    @"Each footer choice has an explicit action, not selection plus confirmation");
+  Check([defaultYes.keyEquivalent isEqual:@"\r"]&&defaultNo.keyEquivalent.length==0,
+    @"Return belongs only to Make Default");
   for(NSButton* button in @[defaultYes,defaultNo]){
     Check(NSContainsRect(button.superview.bounds,button.frame),@"Choice buttons remain contained");
     Check([button.title sizeWithAttributes:@{NSFontAttributeName:button.font}].width <= NSWidth(button.bounds)-28,
       @"Choice labels fit the shared button padding");
-    Check([button.accessibilityRole isEqual:NSAccessibilityRadioButtonRole]&&button.keyEquivalent.length==0,
-      @"Choice semantics remain accessible and Return belongs to Continue");
+    Check(![button.accessibilityRole isEqual:NSAccessibilityRadioButtonRole],@"Footer actions are buttons, not radio choices");
   }
   for(NSTextField* text in ViewsOfClass(c.currentSceneContainer,NSTextField.class))
     Check(![text.stringValue containsString:@"Your other browsers stay available"],@"Removed browser footnote does not render");
   [defaultNo performClick:nil];
-  Check(defaultNo.state == NSControlStateValueOn, @"Default-browser selection updates the Settings row state");
-  NoAction(@"Selecting default browser does not change the system handler");
+  ExpectAction(@{@"type":@"close"},@"Not Now immediately opens Radius without changing the default browser");
+  [defaultYes performClick:nil];
+  ExpectAction(@{@"type":@"set-default-browser"},@"Make Default explicitly overrides any old No and opens Radius through the completion handler");
+  c.selectedDefaultBrowserChoice=@"no";
   [c renderDefaultBrowserScene];
-  Check([c.selectedDefaultBrowserChoice isEqual:@"no"] && c.defaultBrowserOptionButtons[@"no"].state==NSControlStateValueOn,
-    @"Rerender preserves an explicit No instead of resetting it to Yes");
+  Check([c.selectedDefaultBrowserChoice isEqual:@"yes"]&&c.defaultBrowserNextButton.enabled,
+    @"Rerender presents explicit actions regardless of a stale toggle value");
   NoAction(@"Rerendering the selected preference cannot change the system handler");
+  c.selectedDefaultBrowserChoice=@"no";
   [c navigateForward:nil];
-  ExpectAction(@{@"type":@"close"}, @"Declining default browser opens Radius without setting a handler");
+  ExpectAction(@{@"type":@"set-default-browser"}, @"Forward navigation follows the labeled primary action, never a stale selection");
   [c mergeConfigurationWithData:@{@"passwordSetup":PasswordFixture(@"later", NO, NO)}];
   [c navigateBackward:nil];
   ExpectAction(@{@"type":@"password-setup", @"operation":@"show", @"sessionId":@"synthetic-session"},
     @"Back from default browser goes directly to password setup, without Adblock or repeated import");
   [c clearScene]; [c renderStampRevealScene]; CheckPage(c, @"default-browser");
-  Check([c.defaultBrowserNextButton.title isEqual:@"Open Radius"],@"Legacy stamp replay routes to the final browser choice");
-  Check(ViewsOfClass(c.currentSceneContainer,RadiusSettingsBrowserBloom.class).count==1,
-    @"Legacy stamp replay shows the browser bloom instead of a stamp");
+  Check([c.defaultBrowserNextButton.title isEqual:@"Make Default"],@"Legacy stamp replay routes to the final browser choice");
+  Check(ViewsOfClass(c.currentSceneContainer,RadiusNuxExternalLinksPreview.class).count==1,
+    @"Legacy stamp replay shows the external-links browser instead of a stamp");
   NoAction(@"Replaying the final page cannot finish without user input");
   Dispose(c);
 }
@@ -1527,6 +1583,41 @@ static void TestImportResult(NSSize size, NSString* appearance) {
 }
 
 static void TestSharedPage(void) {
+  for (NSString* appearance in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
+    RadiusSettingsActionButton* help = RadiusOnboardingAction(@"",nil,nil,NO);
+    help.appearance = [NSAppearance appearanceNamed:appearance];
+    help.image = [NSImage imageWithSystemSymbolName:@"questionmark.circle" accessibilityDescription:nil];
+    help.imagePosition = NSImageOnly;
+    help.plain = YES;
+    for (NSNumber* width in @[@28,@34,@44]) for (NSNumber* state in @[@0,@1,@2]) {
+      help.frame = NSMakeRect(0,0,width.doubleValue,34);
+      help.hovered = state.intValue == 1; [help highlight:state.intValue == 2];
+      NSRect icon = [help actionImageRect], background = [help actionBackgroundRect];
+      Check(fabs(NSMidX(icon)-NSMidX(background))<0.01 && fabs(NSMidY(icon)-NSMidY(background))<0.01,
+        @"Icon-only help stays centered in idle, hover and press at every width and appearance");
+      Check(NSContainsRect(help.bounds,icon),@"Help glyph remains within its unchanged hit target");
+    }
+    NSString* artifacts = NSProcessInfo.processInfo.environment[@"RADIUS_NUX_HELP_ARTIFACT_DIR"];
+    if (artifacts.length) {
+      help.frame = NSMakeRect(0,0,34,34); help.hovered = YES; [help highlight:NO];
+      NSBitmapImageRep* bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:68 pixelsHigh:68
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+      [NSGraphicsContext saveGraphicsState];
+      NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+      NSAffineTransform* scale = [NSAffineTransform transform]; [scale scaleBy:2]; [scale concat];
+      [help.appearance performAsCurrentDrawingAppearance:^{
+        [( [appearance isEqual:NSAppearanceNameAqua] ? NSColor.whiteColor : NSColor.blackColor) setFill];
+        NSRectFill(help.bounds); [help drawRect:help.bounds];
+      }];
+      [NSGraphicsContext restoreGraphicsState];
+      [NSFileManager.defaultManager createDirectoryAtPath:artifacts withIntermediateDirectories:YES attributes:nil error:nil];
+      NSString* name = [appearance isEqual:NSAppearanceNameAqua] ? @"help-light.png" : @"help-dark.png";
+      Check([[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+        writeToFile:[artifacts stringByAppendingPathComponent:name] atomically:YES], @"Actual help control rendered for visual inspection");
+    }
+    help.title = @"Help"; help.frame = NSMakeRect(0,0,100,34);
+    Check(fabs(NSMidX([help actionImageRect])-22)<0.01,@"Labeled onboarding actions retain their leading icon inset");
+  }
   RadiusSettingsOnboardingPage* page = [[RadiusSettingsOnboardingPage alloc] initWithFrame:NSMakeRect(0,0,1180,720)
     title:@"Synthetic setup" subtitle:@"Settings components, synthetic metadata only" step:3 total:8];
   NSButton* primary = RadiusOnboardingAction(@"Continue", nil, nil, YES);
@@ -1540,6 +1631,16 @@ static void TestSharedPage(void) {
   NSRect centered = RadiusOnboardingCenteredBodyFrame(page, 2000, 100);
   Check(NSContainsRect(page.body.bounds, centered) && NSWidth(centered) <= NSWidth(page.body.bounds)-40, @"Centered groups clamp to the compact body width");
   Check(NSContainsRect(page.footer.bounds, primary.frame) && NSContainsRect(page.footer.bounds, secondary.frame), @"Footer actions relayout within compact bounds");
+  for (NSNumber* width in @[@1180, @960, @480]) {
+    page.frame = NSMakeRect(0,0,width.doubleValue,680); [page layout];
+    CGFloat preferredWidth = [(RadiusSettingsActionButton*)secondary preferredActionWidth];
+    Check((width.doubleValue >= 960 ? NSWidth(secondary.frame) == preferredWidth : NSWidth(secondary.frame) <= preferredWidth) && NSWidth(secondary.frame) < 92,
+      @"Later uses shared content padding instead of the primary action minimum width");
+    Check(NSHeight(secondary.frame) == 36 && NSMinX(primary.frame)-NSMaxX(secondary.frame) == RadiusSettingsStackGap,
+      @"Compact Later retains footer height and spacing beside the primary action");
+    Check(NSMinX(secondary.frame) >= NSMaxX(page.progress.frame) && NSContainsRect(page.footer.bounds,primary.frame),
+      @"Compact footer actions remain clear of progress and within bounds");
+  }
   [page placePrimaryButton:secondary secondaryButton:nil];
   Check(primary.superview == nil && secondary.superview == page.footer, @"Replacing footer actions removes obsolete controls");
   Check(RadiusInteractionDuration == 0.08, @"Shared short-interaction duration stays 80ms");
@@ -1799,6 +1900,14 @@ int main(int argc, char** argv) { @autoreleasepool {
     @"Usage: test-native-nux-settings.sh [all|shared|intro|auth|appearance|password|finishing|import|result]");
   BOOL (^run)(NSString*) = ^BOOL(NSString* name) { return [suite isEqual:@"all"] || [suite isEqual:name]; };
   [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+  // Exercise direct links-page entry before the tutorial/test bootstrap can
+  // populate the shared content-frame function pointer and mask a blank page.
+  @autoreleasepool {
+    RadiusNuxExternalLinksPreview* direct=[[RadiusNuxExternalLinksPreview alloc]initWithFrame:NSMakeRect(0,0,960,520)];
+    Check(RadiusNuxPreviewContentFrame!=nullptr&&!NSIsEmptyRect(direct.document.frame)&&
+      NSWidth(direct.document.frame)>400&&NSHeight(direct.document.frame)>400,
+      @"Cold direct entry initializes the content-frame ABI and visibly sizes Launch notes");
+  }
   Require(RadiusNuxLoadExistingPreview(), @"Required Swift preview library and entry points must load before any suite runs");
   actions = [NSMutableArray array];
   gNuxCallbackEnv = reinterpret_cast<napi_env>(1); gNuxOnActionRef = reinterpret_cast<napi_ref>(1);

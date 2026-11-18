@@ -646,11 +646,62 @@ async function runBrowserImportWizardFlow(
     reportOutcome({ status: 'skipped', reason: 'no-selection' })
     return []
   }
-  // Paint the NUX transfer immediately after source Import, before encrypted
-  // tab reads or system keychain prompts can block on user input.
+  // Chrome folder permission and Keychain authorization are different operations.
+  // Resolve the latter while its explanation is visible, before showing transfer.
+  const deniedSecretSources = new Set<BrowserImportSource>()
+  const chromeNeedsKey = presentationMode === 'nux' && selectedProfiles.some(profile =>
+    profile.browser === 'chrome' && (profile.supportedSurfaces.some(surface =>
+      surface === 'cookies' || surface === 'passwords' || surface === 'creditCards') ||
+      profile.warnings.some(warning => warning.includes('chromium-session-locked'))))
+  if (chromeNeedsKey) {
+    if (!bridge.showBrowserImportProgress({ stage: 'keychain', includeSecrets: true })) {
+      bridge.closeBrowserImportDialog()
+      throw new Error('The browser access explanation is unavailable.')
+    }
+    await waitForImportProgressPaint()
+    ensureCurrent()
+    try {
+      // The same run-scoped key is reused by all profiles, cookies, passwords
+      // and encrypted tabs. No synchronous security subprocess on the UI thread.
+      await context.key('chrome')
+    } catch {
+      ensureCurrent()
+      const choice = await dialog.showMessageBox({ type: 'question',
+        message: 'Continue without Chrome’s encrypted data?',
+        detail: 'Chrome’s Keychain access was not granted. Saved passwords, sign-ins, payment cards and encrypted tabs will be skipped. Other available browser data can still be imported.',
+        buttons: ['Continue without encrypted data', 'Cancel import'], defaultId: 1, cancelId: 1 })
+      ensureCurrent()
+      if (choice.response !== 0) {
+        bridge.closeBrowserImportDialog()
+        reportOutcome({ status: 'cancelled' })
+        return []
+      }
+      deniedSecretSources.add('chrome')
+      selectedProfiles = selectedProfiles.map(profile => profile.browser === 'chrome' ? {
+        ...profile, warnings: [...profile.warnings, 'Encrypted Chrome data was skipped because Keychain access was not granted.'],
+      } : profile)
+    }
+    ensureCurrent()
+    if (!deniedSecretSources.has('chrome')) {
+      for (const profile of selectedProfiles.filter(profile => profile.browser === 'chrome' &&
+        profile.warnings.some(warning => warning.includes('chromium-session-locked')))) {
+        try {
+          const unlocked = await readImportInBackground({ kind: 'chromium-session', profile }, context)
+          ensureCurrent()
+          selectedProfiles = selectedProfiles.map(candidate => candidate.id === profile.id ? unlocked : candidate)
+        } catch {
+          ensureCurrent()
+          profile.warnings.push('Encrypted saved tabs could not be read. Other selected data can still be imported.')
+        }
+      }
+    }
+  }
+  // The transfer starts after Chrome authorization, never behind its password prompt.
   if (presentationMode === 'nux') {
     const importItems = progressItemsForProfiles({ browser: selectedProfiles[0].browser,
-      profiles: selectedProfiles, importCookies: true, importPasswords: true, importCreditCards: true })
+      profiles: selectedProfiles, importCookies: !deniedSecretSources.has(selectedProfiles[0].browser),
+      importPasswords: !deniedSecretSources.has(selectedProfiles[0].browser),
+      importCreditCards: !deniedSecretSources.has(selectedProfiles[0].browser) })
     if (!bridge.showBrowserImportProgress({ includeSecrets: importItems.some(item => item.requiresPasswordImport === true),
       importItemIds: importItems.map(item => item.id), importItems })) {
       bridge.closeBrowserImportDialog()
@@ -683,6 +734,7 @@ async function runBrowserImportWizardFlow(
   }))
   ensureCurrent()
   const locked = selectedProfiles.filter(profile => (profile.browser === 'chrome' || profile.browser === 'brave')
+    && !(presentationMode === 'nux' && profile.browser === 'chrome')
     && profile.warnings.some(warning => warning.includes('chromium-session-locked')))
   if (locked.length) {
     const unlock = await dialog.showMessageBox({ type: 'question', message: 'Unlock encrypted saved tabs?',
@@ -718,7 +770,7 @@ async function runBrowserImportWizardFlow(
   ) => profile.supportedSurfaces.includes(surface)
 
   const canImportCookies = (profile: DiscoveredBrowserImportProfile) => {
-    if (!requestedSecretImport || profile.browser === 'safari') return false
+    if (!requestedSecretImport || profile.browser === 'safari' || deniedSecretSources.has(profile.browser)) return false
     if (isChromiumImportSource(profile.browser)) return profileSupportsSurface(profile, 'cookies')
     return profile.browser === 'firefox' && profileSupportsSurface(profile, 'cookies')
   }
@@ -726,10 +778,12 @@ async function runBrowserImportWizardFlow(
     profile.browser === 'safari'
       ? Boolean(result.safariArchivePath)
       : requestedSecretImport &&
+        !deniedSecretSources.has(profile.browser) &&
         isChromiumImportSource(profile.browser) &&
         profileSupportsSurface(profile, 'passwords')
   const canImportCreditCards = (profile: DiscoveredBrowserImportProfile) =>
     requestedSecretImport &&
+    !deniedSecretSources.has(profile.browser) &&
     isChromiumImportSource(profile.browser) &&
     profileSupportsSurface(profile, 'creditCards')
 

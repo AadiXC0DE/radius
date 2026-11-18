@@ -39,6 +39,7 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
 - (BOOL)hasReturnKeyBadge;
 - (NSRect)returnKeyBadgeRect;
 - (NSRect)actionTitleRect;
+- (NSRect)actionImageRect;
 - (NSRect)actionBackgroundRect;
 - (BOOL)allowsTitleChangeMotion;
 @end
@@ -83,6 +84,15 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
   // Inline links retain their full hit target; only their painted feedback is
   // inset to six-point horizontal padding and a compact 24-point height.
   return self.compactInlineBackground ? NSInsetRect(self.bounds,8,4) : self.bounds;
+}
+- (NSRect)actionImageRect {
+  if (!self.image) return NSZeroRect;
+  NSSize intrinsic = self.image.size;
+  CGFloat scale = MIN(16/MAX(1,intrinsic.width),16/MAX(1,intrinsic.height));
+  NSSize fitted = NSMakeSize(intrinsic.width*scale,intrinsic.height*scale);
+  BOOL iconOnly = self.title.length == 0 && !self.menuIndicator && ![self hasReturnKeyBadge];
+  CGFloat centerX = iconOnly ? NSMidX([self actionBackgroundRect]) : NSMinX(self.bounds)+14+8;
+  return NSMakeRect(centerX-fitted.width/2, NSMidY(self.bounds)-fitted.height/2, fitted.width, fitted.height);
 }
 - (NSColor*)actionTitleInk {
   BOOL dark = SettingsViewUsesDarkAppearance(self);
@@ -298,10 +308,7 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
     NSRect titleRect = [self actionTitleRect];
     if (self.image) {
       NSImage* image = RadiusSettingsControlImage(self.image,ink);
-      NSSize intrinsic = image.size;
-      CGFloat scale = MIN(16/MAX(1,intrinsic.width),16/MAX(1,intrinsic.height));
-      NSSize fitted = NSMakeSize(intrinsic.width*scale,intrinsic.height*scale);
-      NSRect rect = NSMakeRect(NSMinX(self.bounds)+14+(16-fitted.width)/2,NSMidY(self.bounds)-fitted.height/2,fitted.width,fitted.height);
+      NSRect rect = [self actionImageRect];
       [image drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:(self.enabled || self.image.isTemplate) ? 1 : 0.4 respectFlipped:YES hints:nil];
     }
     [self drawActionTitleInRect:titleRect ink:ink atTime:CACurrentMediaTime()];

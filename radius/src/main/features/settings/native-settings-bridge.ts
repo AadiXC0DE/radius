@@ -365,6 +365,8 @@ export type MacNativeSettingsBridge = {
     safariArchivePath?: string
   }
   showBrowserImportProgress: (data: {
+    /** Keep the Keychain explanation visible until authorization has resolved. */
+    stage?: 'keychain' | 'transfer'
     includeSecrets?: boolean
     importItemIds?: string[]
     importItems?: BrowserImportDialogItem[]

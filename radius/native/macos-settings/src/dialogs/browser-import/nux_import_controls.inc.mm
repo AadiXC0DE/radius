@@ -182,15 +182,18 @@
 @property(nonatomic,strong) NSTextField* errorLabel;
 @property(nonatomic,strong) NSView* illustration;
 @property(nonatomic) BOOL centeredPrompt;
+@property(nonatomic) NSSize promptSize;
 @end
 @implementation RadiusNuxImportInstructionContent
 - (void)layout {
   [super layout];
   if(self.centeredPrompt){
-    CGFloat width=MIN(640,MAX(0,NSWidth(self.bounds)-32));
-    CGFloat height=width*268/640+52;
+    NSSize size=self.promptSize.width>0?self.promptSize:NSMakeSize(640,268);
     CGFloat errorHeight=self.errorLabel?56:0;
-    self.illustration.frame=NSMakeRect(floor((NSWidth(self.bounds)-width)/2),MAX(8,floor((NSHeight(self.bounds)-height-errorHeight)/2)),width,height);
+    CGFloat width=MIN(size.width,MAX(0,NSWidth(self.bounds)-32));
+    width=MIN(width,MAX(0,NSHeight(self.bounds)-errorHeight-68)*size.width/size.height);
+    CGFloat height=width*size.height/size.width+52;
+    self.illustration.frame=NSMakeRect(round((NSWidth(self.bounds)-width)/2),MAX(8,round((NSHeight(self.bounds)-height-errorHeight)/2)),width,height);
     self.errorLabel.frame=NSMakeRect(NSMinX(self.illustration.frame),NSMaxY(self.illustration.frame)+8,width,48);
     self.errorLabel.preferredMaxLayoutWidth=width;
     self.errorLabel.alignment=NSTextAlignmentCenter;

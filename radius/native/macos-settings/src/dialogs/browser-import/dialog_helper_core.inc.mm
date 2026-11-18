@@ -100,6 +100,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 - (void)installNuxProfileSelectionInView:(NSView*)parent;
 - (void)renderNuxProfileSelection:(NSString*)browserId;
 - (void)renderNuxProgress:(NSArray<NSDictionary*>*)items browserId:(NSString*)browserId;
+- (void)showNuxKeychainPreparation;
 - (void)updateNuxSourceDetails;
 - (void)updateNuxWorkspacePreview;
 - (void)confirmNuxSpacesImport:(id)sender;

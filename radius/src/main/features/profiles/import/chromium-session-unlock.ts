@@ -16,10 +16,11 @@ export function decryptChromiumSessionRecord(record: Buffer, secret: Buffer): Bu
 }
 
 /** Caller must obtain explicit unlock consent before invoking this function. */
-export async function unlockChromiumImportTabs(profile: DiscoveredBrowserImportProfile): Promise<DiscoveredBrowserImportProfile> {
+export async function unlockChromiumImportTabs(profile: DiscoveredBrowserImportProfile, authorizedKey?: Buffer): Promise<DiscoveredBrowserImportProfile> {
   if (profile.browser !== 'chrome' && profile.browser !== 'brave') return profile
-  const password = await getChromiumSafeStoragePassword(profile.browser)
-  const secret = deriveChromiumMacSecret(password)
+  // Copy the caller's run-scoped key: cleanup must not zero a key used by other stores.
+  const secret = authorizedKey ? Buffer.from(authorizedKey)
+    : deriveChromiumMacSecret(await getChromiumSafeStoragePassword(profile.browser))
   try {
     const read = readChromiumSession(profile.profilePath, { decryptRecord: record => decryptChromiumSessionRecord(record, secret) })
     if (!read.value) return { ...profile, warnings: [...profile.warnings, ...read.warnings.map(entry => entry.message)] }

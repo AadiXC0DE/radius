@@ -20,7 +20,7 @@ const successful: BrowserImportRunResult = {
   profiles: [{ sourceBrowser: 'chrome', sourceProfilePath: '/synthetic/Default', profile: imported, spaceId: 'destination', summary: { success: true, imported: ['tabs'], warnings: [], counts: { tabs: 4 } } }], warnings: [],
 }
 
-function harness(options: { confirmed?: boolean; selected?: boolean; reviewConfirmed?: boolean; reviewSelected?: string[]; preparedIds?: string[]; empty?: boolean; result?: BrowserImportRunResult; error?: boolean; diaWarning?: boolean; chromeAccessGranted?: boolean; passwordSupport?: boolean; duplicate?: boolean; overwrite?: boolean; invalidateAt?: 'selection' | 'review' | 'refresh' | 'overwrite' | 'paint' | 'import' } = {}) {
+function harness(options: { keyDenied?: boolean; cancelAfterDenial?: boolean; keyWait?: Promise<void>; lockedTabs?: boolean; confirmed?: boolean; selected?: boolean; reviewConfirmed?: boolean; reviewSelected?: string[]; preparedIds?: string[]; empty?: boolean; result?: BrowserImportRunResult; error?: boolean; diaWarning?: boolean; chromeAccessGranted?: boolean; passwordSupport?: boolean; duplicate?: boolean; overwrite?: boolean; invalidateAt?: 'selection' | 'review' | 'refresh' | 'overwrite' | 'paint' | 'import' | 'keychain' } = {}) {
   const events: string[] = []
   const flowEvents: string[] = []
   const telemetry: string[] = []
@@ -35,13 +35,13 @@ function harness(options: { confirmed?: boolean; selected?: boolean; reviewConfi
   const dialogData: Array<{ resumeChromeImport?: boolean; reviewPreparedImport?: boolean; browserCards: unknown[] }> = []
   let current = true
   const invalidateAt = (stage: typeof options.invalidateAt) => { if (stage === options.invalidateAt) current = false }
-  const discovered = { profiles: options.empty ? [] : [{ id: 'source', browser: 'chrome', browserName: 'Chrome', profileName: 'Synthetic', profilePath: '/synthetic/Default', supportedSurfaces: options.passwordSupport ? ['tabs','passwords'] : ['tabs'], availability: [], warnings: [] }], warnings: [] }
+  const discovered = { profiles: options.empty ? [] : [{ id: 'source', browser: 'chrome', browserName: 'Chrome', profileName: 'Synthetic', profilePath: '/synthetic/Default', supportedSurfaces: options.passwordSupport ? ['tabs','passwords'] : ['tabs'], availability: [], warnings: options.lockedTabs ? ['chromium-session-locked'] : [] }], warnings: [] }
   const dependencies: Record<string, unknown> = {
     './browser-import-recovery': { chooseBrowserImportRecovery: async () => ({}) },
     './chromium-session-unlock': {},
     './browser-import-source-read': { prepareBrowserImportSource: (input: unknown) => input, browserImportFidelityWarnings: () => [] },
     'node:fs': { readFileSync: () => { throw new Error('No fixture file') } }, 'node:path': path,
-    electron: { app: { isPackaged: false, getAppPath: () => '/synthetic/app' }, dialog: { showMessageBox: async (message: typeof messages[number]) => { messages.push(message); events.push('message'); return { response: 0 } } } },
+    electron: { app: { isPackaged: false, getAppPath: () => '/synthetic/app' }, dialog: { showMessageBox: async (message: typeof messages[number]) => { messages.push(message); events.push('message'); return { response: options.cancelAfterDenial ? 1 : 0 } } } },
     '@main/features/settings/native-settings-bridge': { createMacNativeSettingsBridge: () => ({
       isAvailable: () => true, restoreChromeImportAccess: () => false,
       showBrowserImportDialog: (data: typeof dialogData[number]) => {
@@ -56,7 +56,7 @@ function harness(options: { confirmed?: boolean; selected?: boolean; reviewConfi
         invalidateAt('selection')
         return { confirmed: options.confirmed ?? true, chromeAccessGranted: options.chromeAccessGranted && dialogData.length === 1, importPasswords: false, selectedBrowsers: ['chrome'], selectedProfileIds: options.selected === false ? [] : ['source'] }
       },
-      showBrowserImportProgress: () => { flowEvents.push('progress'); return true }, closeBrowserImportDialog: () => { assert.equal(current, true, 'stale run closed current UI'); return true },
+      showBrowserImportProgress: (data: { stage?: string }) => { flowEvents.push(data.stage === 'keychain' ? 'keychain-page' : 'progress'); return true }, closeBrowserImportDialog: () => { assert.equal(current, true, 'stale run closed current UI'); return true },
       showBrowserImportOverwriteConfirmation: () => { invalidateAt('overwrite'); events.push(options.overwrite ? 'overwrite' : 'add-new'); return options.overwrite === true },
     }) },
     './browser-import-discovery': { refreshDiaPinnedTabsForSelectedProfiles: async (profiles: unknown[]) => { flowEvents.push('refresh-tabs'); invalidateAt('refresh'); return { profiles, warnings: options.diaWarning ? ['fixture warning'] : [] } } },
@@ -78,11 +78,21 @@ function harness(options: { confirmed?: boolean; selected?: boolean; reviewConfi
         }])
       },
       publish: (ids: string[]) => published.push(...ids), dispose: async () => {} }) },
-    './background-import-task': { readImportInBackground: async () => {
+    './background-import-task': { readImportInBackground: async (task: { kind: string; profile: unknown }) => {
+      if (task.kind === 'chromium-session') { flowEvents.push('unlock-tabs'); return { ...task.profile as object, warnings: [] } }
       flowEvents.push('read-favicons')
       return { maps: { byUrl: new Map(), byOrigin: new Map(), byHost: new Map() }, arc: new Map() }
     } },
-    '@main/features/settings/import-data/context': { ImportContext: class { async dispose() { events.push('dispose') } } },
+    '@main/features/settings/import-data/context': { ImportContext: class {
+      async key(source: string) {
+        assert.equal(source, 'chrome'); flowEvents.push('keychain-request')
+        await options.keyWait
+        invalidateAt('keychain')
+        if (options.keyDenied) throw new Error('Synthetic access denial')
+        flowEvents.push('keychain-resolved'); return Buffer.alloc(16, 7)
+      }
+      async dispose() { events.push('dispose') }
+    } },
     './dia-sqlcipher-tabs': {}, './lib/source-favicon-maps.ts': {
       loadFaviconMaps: () => {
         flowEvents.push('read-favicons')
@@ -214,6 +224,53 @@ test('NUX Chrome folder grant rescans and reopens spaces instead of authorizing 
   assert.equal(h.dialogData[1].resumeChromeImport, true)
   assert.equal(h.dialogData[2].reviewPreparedImport, true)
   assert.equal(h.importInputs.length, 1)
+})
+
+test('Chrome Keychain explanation stays visible until authorization resolves, then transfer and review', async () => {
+  let release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  const h = harness({ passwordSupport: true, keyWait: wait, lockedTabs: true })
+  const run = h.typed()
+  while (!h.flowEvents.includes('keychain-request')) await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(h.flowEvents, ['keychain-page', 'keychain-request'])
+  assert.equal(h.importInputs.length, 0)
+  release()
+  await run
+  assert.deepEqual(h.flowEvents.slice(0, 5), ['keychain-page', 'keychain-request', 'keychain-resolved', 'unlock-tabs', 'progress'])
+  assert.equal(h.flowEvents.filter(event => event === 'keychain-request').length, 1)
+  assert.ok(h.flowEvents.indexOf('review') > h.flowEvents.indexOf('progress'))
+})
+
+test('Chrome Keychain denial can continue without secrets, or cancel before import', async () => {
+  for (const cancelAfterDenial of [false, true]) {
+    const h = harness({ passwordSupport: true, lockedTabs: true, keyDenied: true, cancelAfterDenial })
+    const result = await h.typed()
+    assert.equal(h.messages[0].message, 'Continue without Chrome’s encrypted data?')
+    assert.equal(h.flowEvents.includes('unlock-tabs'), false)
+    assert.equal(h.flowEvents.filter(event => event === 'keychain-request').length, 1)
+    if (cancelAfterDenial) {
+      assert.equal(result.outcome.status, 'cancelled')
+      assert.equal(h.importInputs.length, 0)
+      assert.equal(h.flowEvents.includes('progress'), false)
+    } else {
+      const input = h.importInputs[0] as { profiles: Array<{ importOptions: { cookies: boolean; passwords: boolean; creditCards: boolean }; sourceWarnings: string[] }> }
+      assert.equal(input.profiles[0].importOptions.cookies, false)
+      assert.equal(input.profiles[0].importOptions.passwords, false)
+      assert.equal(input.profiles[0].importOptions.creditCards, false)
+      assert.ok(input.profiles[0].sourceWarnings.some(warning => warning.includes('Keychain access was not granted')))
+    }
+    assert.ok(h.events.includes('dispose'))
+  }
+})
+
+test('a superseded Chrome key request cannot advance, import, or close the current NUX', async () => {
+  for (const keyDenied of [false, true]) {
+    const h = harness({ passwordSupport: true, keyDenied, invalidateAt: 'keychain' })
+    await assert.rejects(h.typed(), /no longer active/)
+    assert.equal(h.flowEvents.includes('progress'), false)
+    assert.equal(h.messages.length, 0)
+    assert.equal(h.importInputs.length, 0)
+  }
 })
 
 test('typed wizard retains counts while Settings still receives the same profile array', async () => {

@@ -227,17 +227,23 @@ static RadiusSettingsActionButton* RadiusOnboardingAction(NSString* title, id ta
   CGFloat totalGap = gap * (buttons.count > 0 ? buttons.count-1 : 0);
   CGFloat minimum = MIN(self.tutorialSpeedButton?60:92, MAX(0, (available-totalGap)/MAX((NSUInteger)1,buttons.count)));
   CGFloat desiredTotal = 0;
+  CGFloat minimumTotal = 0;
   NSMutableArray<NSNumber*>* desiredWidths = [NSMutableArray array];
+  NSMutableArray<NSNumber*>* minimumWidths = [NSMutableArray array];
   for (NSButton* button in buttons) {
     CGFloat desired = [button isKindOfClass:RadiusSettingsActionButton.class] ? [(RadiusSettingsActionButton*)button preferredActionWidth] :
       ceil([button.title sizeWithAttributes:@{NSFontAttributeName:button.font ?: [NSFont systemFontOfSize:13]}].width)+32;
-    desired = MAX(minimum,desired); [desiredWidths addObject:@(desired)]; desiredTotal += desired;
+    // Secondary labels use the shared control padding, not the primary CTA's minimum width.
+    CGFloat buttonMinimum = button == self.secondaryButton ? MIN(minimum,desired) : minimum;
+    [minimumWidths addObject:@(buttonMinimum)]; minimumTotal += buttonMinimum;
+    desired = MAX(buttonMinimum,desired); [desiredWidths addObject:@(desired)]; desiredTotal += desired;
   }
-  CGFloat flexible = MAX(0, desiredTotal - minimum*buttons.count);
-  CGFloat room = MAX(0, available-totalGap-minimum*buttons.count);
+  CGFloat flexible = MAX(0, desiredTotal - minimumTotal);
+  CGFloat room = MAX(0, available-totalGap-minimumTotal);
   for (NSUInteger i = 0; i < buttons.count; i++) {
     NSButton* button = buttons[i]; CGFloat desired = desiredWidths[i].doubleValue;
-    CGFloat w = desiredTotal+totalGap <= available ? desired : floor(minimum+(flexible > 0 ? (desired-minimum)*room/flexible : 0));
+    CGFloat buttonMinimum = minimumWidths[i].doubleValue;
+    CGFloat w = desiredTotal+totalGap <= available ? desired : floor(buttonMinimum+(flexible > 0 ? (desired-buttonMinimum)*room/flexible : 0));
     button.frame = NSMakeRect(x-w,14,w,36); button.cell.lineBreakMode = NSLineBreakByTruncatingTail; x -= w + gap;
   }
 }

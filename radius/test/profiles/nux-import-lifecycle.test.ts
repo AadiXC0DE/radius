@@ -60,6 +60,8 @@ const start = main.indexOf("  if (action.type === 'start-import') {")
 const end = main.indexOf("  if (action.type === 'connect-harness') {", start)
 const code = ts.transpileModule(`export async function startImport() {
   let nativeNuxImportedProfileIds = [];
+  let nativeNuxPreparedWorkspace;
+  const nativeNuxBootstrapStore = () => ({ imported: () => {} });
   const nativeNuxWorkspace = () => ({});
   const action = { type: 'start-import' };
   ${main.slice(start, end)}
