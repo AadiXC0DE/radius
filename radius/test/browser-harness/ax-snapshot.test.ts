@@ -368,3 +368,94 @@ test('repeated empty snapshots during rerender stay pending and retain the last 
     assert.match(api.axSnapshot({ mode: 'auto' }).text, /rebuilt 1/)
   })
 })
+
+// Chromium's Element.checkVisibility() is false for an element with no box of
+// its own: display:none, but also display:contents, whose children still render.
+// jsdom has neither layout nor checkVisibility, so model that rule here.
+function withChromiumVisibility(html: string, run: (api: AxApi, doc: Document) => void) {
+  withAx(html, (api, doc) => {
+    const view = doc.defaultView!
+    const elementProto = view.Element.prototype as unknown as { checkVisibility?: () => boolean }
+    const rangeProto = view.Range.prototype as unknown as { getBoundingClientRect: () => DOMRect }
+    const originalRangeRect = rangeProto.getBoundingClientRect
+    elementProto.checkVisibility = function (this: Element) {
+      for (let node: Element | null = this; node; node = node.parentElement) {
+        const display = view.getComputedStyle(node).display
+        if (display === 'none') return false
+        if (node === this && display === 'contents') return false
+      }
+      return true
+    }
+    rangeProto.getBoundingClientRect = () => ({ x: 10, y: 10, width: 50, height: 12, top: 10, left: 10, right: 60, bottom: 22 } as DOMRect)
+    try {
+      run(api, doc)
+    } finally {
+      delete elementProto.checkVisibility
+      rangeProto.getBoundingClientRect = originalRangeRect
+    }
+  })
+}
+
+test('content under a display:contents wrapper is in the tree (a page wrapped in one is not an empty tree)', () => {
+  withChromiumVisibility(`
+    <div id="main" style="display:contents" data-hidden-box>
+      <div style="display:contents" data-hidden-box>
+        <h1>Student living in New York City</h1>
+        <a href="/us/ny/new-york-city/u/new-york-university">New York University (NYU)</a>
+        <button>Is New York a safe city for students?</button>
+      </div>
+    </div>
+  `, (api) => {
+    const { text, refCount } = api.axSnapshot({ mode: 'full' })
+    assert.doesNotMatch(text, /empty tree/)
+    assert.match(text, /- heading "Student living in New York City" \[level=1\]/)
+    assert.match(text, /- link "New York University \(NYU\)" \[ref=e\d+\]/)
+    assert.match(text, /- button "Is New York a safe city for students\?" \[ref=e\d+\]/)
+    assert.equal(refCount, 2)
+  })
+})
+
+test('a display:contents element keeps its own role and ref when its children render', () => {
+  withChromiumVisibility(`
+    <ul>
+      <li><a id="card" href="/p/willoughby" style="display:contents" data-hidden-box><span>Willoughby</span> <span>From $3,500</span></a></li>
+    </ul>
+    <div role="dialog" aria-label="All Filters" style="display:contents" data-hidden-box>
+      <label><input type="checkbox" name="wifi_any"> Wifi</label>
+    </div>
+  `, (api, doc) => {
+    const { text } = api.axSnapshot({ mode: 'full' })
+    const card = text.match(/- link "Willoughby From \$3,500" \[ref=(e\d+)\]/)
+    assert.ok(card, text)
+    assert.equal(api.axNodeForRef(card![1]), doc.getElementById('card'))
+    assert.match(text, /- dialog "All Filters"[^\n]*:\n\s+- checkbox "Wifi" \[ref=e\d+\]/)
+  })
+})
+
+test('a visibility:hidden element is left out but a descendant that turns visibility back on is kept', () => {
+  withChromiumVisibility(`
+    <div style="visibility:hidden">
+      <p>Hidden paragraph</p>
+      <button>Hidden button</button>
+      <div style="visibility:visible"><button>Shown button</button><p>Shown paragraph</p></div>
+    </div>
+  `, (api) => {
+    const { text } = api.axSnapshot({ mode: 'full' })
+    assert.match(text, /- button "Shown button" \[ref=e\d+\]/)
+    assert.match(text, /Shown paragraph/)
+    assert.doesNotMatch(text, /Hidden/)
+  })
+})
+
+test('display:none subtrees and empty display:contents wrappers still produce nothing', () => {
+  withChromiumVisibility(`
+    <div style="display:none"><div style="display:contents"><button>Never rendered</button></div></div>
+    <div style="display:contents" data-hidden-box></div>
+    <button>Rendered</button>
+  `, (api) => {
+    const { text, refCount } = api.axSnapshot({ mode: 'full' })
+    assert.match(text, /- button "Rendered"/)
+    assert.doesNotMatch(text, /Never rendered/)
+    assert.equal(refCount, 1)
+  })
+})

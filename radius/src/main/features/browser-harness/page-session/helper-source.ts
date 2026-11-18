@@ -3287,7 +3287,23 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
       if (AX_SKIP_TAGS.has(tag)) return
       if (node.getAttribute('aria-hidden') === 'true') return
       const style = computedStyleOf(node)
-      if (style && !passesStyleVisibility(node, style)) return
+      // Two cases where the element itself draws nothing but its subtree does, so
+      // the walk must go on into the children instead of dropping them:
+      // - display:contents: the element has no box (checkVisibility() is false)
+      //   while its children render in its place. Framer and other frameworks
+      //   wrap whole pages in such elements; student.com's city page read back
+      //   as an empty tree in every run of 2026-11-11..15.
+      // - visibility:hidden: a descendant can set visibility:visible again.
+      const contentsOnly = Boolean(style && style.display === 'contents')
+      let selfHidden = false
+      if (style && !contentsOnly) {
+        if (!passesStyleVisibility(node, style)) {
+          if (style.visibility === 'visible') return
+          const checkVisibility = (node as Element & { checkVisibility?: () => boolean }).checkVisibility
+          if (typeof checkVisibility === 'function' && !checkVisibility.call(node)) return
+          selfHidden = true
+        }
+      }
       nodeCount += 1
       if (nodeCount > MAX_NODES) {
         hardCap = true
@@ -3301,7 +3317,9 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
         return
       }
       const box = node.getBoundingClientRect()
-      const hasBox = box.width > 0 && box.height > 0
+      // A display:contents element is laid out through its children: it counts as
+      // rendered when one of them is (same rule as isVisible above).
+      const hasBox = !selfHidden && (contentsOnly ? computeVisible(node) : box.width > 0 && box.height > 0)
       const role = roleFor(node)
       const wrapper = !role || role === 'generic' || role === 'none' || role === 'presentation'
       // Role-less leaf text with a pointer cursor and no interactive owner
@@ -3377,6 +3395,9 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
         if (child.nodeType === 3) {
           const text = clean(child.textContent || '', 200)
           if (!text || !hasBox || labelsControl) continue
+          // Text directly inside a display:contents element is drawn only if it
+          // has a box of its own.
+          if (contentsOnly && !textNodeHasBox(child)) continue
           // Roles that take their name from content already show the text.
           if (emits && name && (allowsNameFromContent(role, false) || clickableText) && name.includes(text)) continue
           if (ownRun) ownRun.parts.push(text)
