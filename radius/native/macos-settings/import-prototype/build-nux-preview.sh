@@ -5,6 +5,7 @@ set -euo pipefail
 prototype_root="$(cd "$(dirname "$0")" && pwd)"
 settings_root="$(cd "$prototype_root/.." && pwd)"
 browser_sources="$settings_root/../macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs"
+pane_sources="$settings_root/../pane-kit/Sources/RadiusPaneKit"
 output_root="${1:-$settings_root/build/Release}"
 architecture="${2:-${npm_config_arch:-$(uname -m)}}"
 case "$architecture" in arm64|aarch64) architecture=arm64 ;; x64|x86_64) architecture=x86_64 ;; *) echo "Unsupported macOS architecture: $architecture" >&2; exit 1 ;; esac
@@ -40,9 +41,22 @@ python3 "$prototype_root/prepare-nux-picker.py" "$build_root/BrowserPickerHost.g
 /usr/libexec/PlistBuddy -c 'Delete :CFBundleExecutable' "$staging_bundle/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :LSMinimumSystemVersion 13.0' "$staging_bundle/Contents/Info.plist"
 
+# The shared tab style imports PaneKit's timing contract. Compile its actual
+# value/motion sources, without the AppKit PaneHostView: the preview must not
+# register a second copy of that native class beside the browser shell.
+# Link statically so the preview gains no unbundled runtime dylib dependency.
+xcrun swiftc -swift-version 6 -parse-as-library -whole-module-optimization \
+  -emit-object -emit-module -module-name RadiusPaneKit \
+  -emit-module-path "$build_root/RadiusPaneKit.swiftmodule" \
+  -target "$architecture-apple-macosx13.0" -module-cache-path "$build_root/module-cache" \
+  "$pane_sources/PaneLayout.swift" "$pane_sources/PaneGeometry.swift" \
+  "$pane_sources/PaneDragSession.swift" "$pane_sources/PaneMotion.swift" \
+  -o "$build_root/RadiusPaneKit.o"
+
 xcrun swiftc -swift-version 5 -parse-as-library -emit-library -module-name RadiusNuxPreview \
   -target "$architecture-apple-macosx13.0" \
   -module-cache-path "$build_root/module-cache" \
+  -I "$build_root" "$build_root/RadiusPaneKit.o" \
   -framework AppKit -framework SwiftUI \
   "$browser_sources/RadiusTabStyle.swift" "$browser_sources/RadiusTabChromeLayout.swift" \
   "$browser_sources/RadiusNativeTabChromeGlyphs.generated.swift" \

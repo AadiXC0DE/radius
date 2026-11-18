@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { handoffNativeTabTearOutPreview, returnNativeTabTearOutPreview, updateNativeTabDragPreview } from '../../src/main/features/tabs/native-tab-tearout-handoff.ts'
+import { handoffNativeTabTearOutPreview, returnNativeTabTearOutPreview, updateNativeTabDragPreview, type NativeTabDragState } from '../../src/main/features/tabs/native-tab-tearout-handoff.ts'
 
 const geometry = { pointer: { x: 600, y: 300 }, tabRect: { x: 480, y: 284, width: 248, height: 34 } }
 
-test('sidebar reorder keeps split targets but never claims or shows the floating row', () => {
+test('sidebar reorder never claims or shows the floating row', () => {
   const calls: unknown[] = []
-  const state: { nativePreviewClaimed?: boolean } = {}
+  const state: NativeTabDragState = {}
   const preview = {
     isPreviewReady: () => true, isPreviewSettled: () => false,
     updatePreview: (_id: string, payload: unknown) => { calls.push(payload); return true },
@@ -21,12 +21,12 @@ test('sidebar reorder keeps split targets but never claims or shows the floating
       bounds: geometry.tabRect, pointer: current.pointer, tabRect: geometry.tabRect, alphaOverride: 0,
     })
   }
-  assert.equal(state.nativePreviewClaimed, undefined)
+  assert.equal(state.nativePresentation, undefined)
 })
 
 test('first detach refreshes the changed row then claims once; return and relift reuse the session', () => {
   const calls: string[] = []
-  const state: { nativePreviewClaimed?: boolean } = {}
+  const state: NativeTabDragState = {}
   const captured = { ...geometry, docked: true, tabSnapshotDataUrl: 'data:image/png;base64,updated-row', tabCornerRadius: 11 }
   const preview = {
     isPreviewReady: () => true, isPreviewSettled: () => false,
@@ -38,8 +38,9 @@ test('first detach refreshes the changed row then claims once; return and relift
     returnToDockedReplica: () => { calls.push('return'); return true },
   }
   const source = (action: 'capture' | 'claim' | 'release' | 'position') => { calls.push(action); return captured }
-  assert.equal(updateNativeTabDragPreview('p', state, preview, geometry, source), true)
-  assert.equal(state.nativePreviewClaimed, true)
+  assert.equal(updateNativeTabDragPreview('p', state, preview, geometry, source), false,
+    'the first floating sample must continue into destination resolution')
+  assert.equal(state.nativePresentation, 'floating')
   assert.deepEqual(calls, ['capture', 'refresh', 'claim', 'position', 'lift'])
   assert.equal(updateNativeTabDragPreview('p', state, preview, geometry, source), false)
   updateNativeTabDragPreview('p', state, preview, { ...geometry, docked: true }, source)
@@ -47,10 +48,30 @@ test('first detach refreshes the changed row then claims once; return and relift
   assert.deepEqual(calls.slice(5), ['position', 'return', 'release', 'capture', 'refresh', 'claim', 'position', 'lift'])
 })
 
+test('haptics follow successful handoffs, not repeated samples or rejected returns', () => {
+  const state: NativeTabDragState = {}
+  let pulses = 0, docked = false, rejectReturn = false
+  const source = (action: string) => action === 'release' && rejectReturn ? null
+    : { ...geometry, docked, tabSnapshotDataUrl: 'row' }
+  const preview = { isPreviewReady: () => true, updatePreview: () => true,
+    beginLift: () => true, returnToDockedReplica: () => true,
+    performHapticFeedback: () => { pulses++ } }
+  updateNativeTabDragPreview('p', state, preview, source('position')!, source)
+  updateNativeTabDragPreview('p', state, preview, source('position')!, source)
+  assert.equal(pulses, 1)
+  docked = true; rejectReturn = true
+  updateNativeTabDragPreview('p', state, preview, source('position')!, source)
+  assert.equal(pulses, 1)
+  rejectReturn = false
+  updateNativeTabDragPreview('p', state, preview, source('position')!, source)
+  updateNativeTabDragPreview('p', state, preview, source('position')!, source)
+  assert.equal(pulses, 2)
+})
+
 test('failed first handoff does not mark the preview claimed', () => {
   for (const failure of ['capture', 'lift']) {
     const calls: string[] = []
-    const state: { nativePreviewClaimed?: boolean } = {}
+    const state: NativeTabDragState = {}
     assert.throws(() => updateNativeTabDragPreview('p', state, {
       isPreviewReady: () => true, updatePreview: () => true,
       beginLift: () => false, returnToDockedReplica: () => true,
@@ -58,7 +79,7 @@ test('failed first handoff does not mark the preview claimed', () => {
       calls.push(action)
       return failure === 'capture' ? null : { ...geometry, tabSnapshotDataUrl: 'row' }
     }))
-    assert.equal(state.nativePreviewClaimed, undefined)
+    assert.equal(state.nativePresentation, undefined)
     assert.deepEqual(calls, failure === 'capture' ? ['capture'] : ['capture', 'claim', 'release'])
   }
 })
@@ -164,7 +185,7 @@ test('position or lift failure releases only the claimed native operation', () =
 })
 
 function sidebarReturnFixture() {
-  const state = { nativePreviewClaimed: true, nativeDocked: false }
+  const state: NativeTabDragState = { nativePresentation: 'floating' }
   const calls: string[] = []
   let docked = true
   const preview = {
@@ -191,13 +212,13 @@ test('first re-entry sample returns full glass synchronously without waiting for
   const f = sidebarReturnFixture()
   updateNativeTabDragPreview('p', f.state, f.preview, { ...geometry, docked: true }, f.source)
   assert.deepEqual(f.calls, ['position', 'return-hidden', 'release'])
-  assert.equal(f.state.nativePreviewClaimed, false)
+  assert.equal(f.state.nativePresentation, 'source')
   updateNativeTabDragPreview('p', f.state, f.preview, { ...geometry, docked: true }, f.source)
   assert.equal(f.calls.at(-1), 'hide')
   assert.equal(f.calls.filter(c => c === 'release').length, 1)
   f.detach()
   updateNativeTabDragPreview('p', f.state, f.preview, { ...geometry, docked: false }, f.source)
-  assert.equal(f.state.nativePreviewClaimed, true)
+  assert.equal(f.state.nativePresentation, 'floating')
   assert.deepEqual(f.calls.slice(-5), ['capture', 'hide', 'claim', 'hide', 'lift'])
 })
 
@@ -206,18 +227,18 @@ test('failed native return keeps ownership and retries on the next sample', () =
   const original = f.preview.returnToDockedReplica
   f.preview.returnToDockedReplica = () => false
   updateNativeTabDragPreview('p', f.state, f.preview, { ...geometry, docked: true }, f.source)
-  assert.equal(f.state.nativePreviewClaimed, true)
+  assert.equal(f.state.nativePresentation, 'floating')
   assert.equal(f.calls.includes('release'), false)
   f.preview.returnToDockedReplica = original
   updateNativeTabDragPreview('p', f.state, f.preview, { ...geometry, docked: true }, f.source)
-  assert.equal(f.state.nativePreviewClaimed, false)
+  assert.equal(f.state.nativePresentation, 'source')
 })
 
 test('closed or no-longer-docked source cannot hide the floating preview', () => {
   for (const source of [() => null, () => ({ ...geometry, docked: false })]) {
     const f = sidebarReturnFixture()
     updateNativeTabDragPreview('p', f.state, f.preview, { ...geometry, docked: true }, source)
-    assert.equal(f.state.nativePreviewClaimed, true)
+    assert.equal(f.state.nativePresentation, 'floating')
     assert.deepEqual(f.calls, [])
   }
 })
@@ -228,7 +249,7 @@ test('a rejected source release restores the floating preview', () => {
     if (action === 'release') { f.calls.push(action); return null }
     return f.source(action)
   })
-  assert.equal(f.state.nativePreviewClaimed, true)
+  assert.equal(f.state.nativePresentation, 'floating-docked')
   assert.deepEqual(f.calls, ['position', 'return-hidden', 'release', 'show'])
 })
 
@@ -255,5 +276,5 @@ test('re-entry samples the visible preview before hiding it and gives that frame
     return f.source(action)
   })
   assert.deepEqual(f.calls, ['position', 'sample', 'return-hidden', 'release'])
-  assert.equal(f.state.nativePreviewClaimed, false, 'glass ownership returns without waiting for motion')
+  assert.equal(f.state.nativePresentation, 'source', 'glass ownership returns without waiting for motion')
 })

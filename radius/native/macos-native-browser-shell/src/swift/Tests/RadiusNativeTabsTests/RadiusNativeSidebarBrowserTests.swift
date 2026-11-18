@@ -50,12 +50,14 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
     XCTAssertFalse(window.isVisible, "Fixture never paints on the user's desktop")
   }
 
-  func testSinglePageHasNoToolbarOrBookmarkGapAndSidebarAddressIsInteractive() throws {
+  func testSinglePageHasNoHeaderAndSidebarAddressIsInteractive() throws {
     try withController { controller, canvas, _, readGeometry in
       let geometry = try XCTUnwrap(readGeometry())
       XCTAssertNil(geometry.toolbarFrame)
+      XCTAssertEqual(controller.debugSplitTitleHeaderCount, 0)
       XCTAssertNil(geometry.bookmarksFrame)
       XCTAssertEqual(geometry.viewportRect, geometry.browserCardFrame)
+      XCTAssertEqual(geometry.viewportRect?.width, geometry.browserCardFrame?.width)
       XCTAssertEqual(controller.debugSidebarAddressFrame, CGRect(x: 8, y: 46, width: 280, height: 36))
       let address = try XCTUnwrap(descendants(canvas).first { $0.accessibilityIdentifier() == "radius.toolbar.address" })
       XCTAssertFalse(address.isHidden)

@@ -149,7 +149,9 @@ test('close, replay, startup teardown and replay window close invalidate ownersh
   assert.match(finish, /if \(settled\) return\s*settled = true/)
   assert.match(finish, /nativeNuxPendingHarnessConnection\?\.controller\?\.abort\(\)\s*nativeNuxPendingHarnessConnection = null\s*nativeNuxPendingEmailVerification = null/)
   assert.match(finish, /if \(isCurrentImportSession\(\)\) \{\s*nativeNuxImportLifecycle.invalidate\(\)\s*disposeNativeNuxPasswordSetup\(\)\s*\}/)
-  assert.equal([...main.matchAll(/onAction: \(action(?:: NativeNuxAction)?\) => \{\s*if \(!isCurrentImportSession\(\)\) return/g)].length, 2)
+  // Safe input tracing can precede the ownership guard, but action handling
+  // must still remain fenced in both startup and replay callbacks.
+  assert.equal([...main.matchAll(/onAction: \(action(?:: NativeNuxAction)?\) => \{\s*(?:nuxProfileDebug\([^\n]*\)\s*)?if \(!isCurrentImportSession\(\)\) return/g)].length, 2)
 })
 
 test('queued callbacks cannot start an import without an open session or revive an older session', async () => {

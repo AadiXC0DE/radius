@@ -54,6 +54,9 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const updatePresentations: updatePresentation.NativeSidebarUpdatePresentation[] = []
   const updateActions: string[] = []
   const acknowledged: contracts.NativeBrowserShellCommandResult[] = []
+  const panePreviewUpdates: unknown[][] = []
+  let previewPolicyListener: (() => void) | undefined
+  let previewsBlocked = false
   let updateListener: ((state: BrowserShellUpdateState) => void) | undefined
   let intentListener: ((intent: contracts.NativeBrowserShellIntent) => void) | undefined
   let updateState: BrowserShellUpdateState = {
@@ -80,6 +83,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     },
   }
   const bridge = {
+    updatePanePreview: (...args: unknown[]) => { panePreviewUpdates.push(args); return true },
     isAvailable: () => true,
     show: (_id: string, _handle: Buffer, state: contracts.NativeBrowserShellState, onIntent: typeof intentListener) => {
       handles.push(_handle); published.push(state); intentListener = onIntent; return showSucceeds
@@ -116,6 +120,14 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
       ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },
     },
     './native-browser-shell-bridge': { getNativeBrowserShellBridge: () => bridge },
+    '../tabs/tab-tearout-snapshot': { captureTearOutContentSnapshot: async () => undefined },
+    '../rampart/preview-policy-state': {
+      onRampartPreviewPolicyChanged: (listener: () => void) => {
+        previewPolicyListener = listener
+        return () => { previewPolicyListener = undefined }
+      },
+      rampartPreviewPolicy: () => ({ enabled: previewsBlocked, generation: 0 }),
+    },
     './native-shell-readiness': shellReadiness,
     './native-space-command-router': spaceCommandRouter,
     './native-update-command-router': updateCommandRouter,
@@ -166,6 +178,9 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     diagnostics, sender, bounds, viewports, hidden, timers, published, refreshSpaces, handles, presented, hostHandle, rehosted,
     rehost: () => { retained = false; return exports.rehostNativeBrowserShell(sender as unknown as Electron.WebContents) },
     updatePresentations, updateActions, acknowledged, forwarded,
+    panePreviewUpdates,
+    blockPreviews: () => { previewsBlocked = true; previewPolicyListener?.() },
+    hasPreviewPolicyListener: () => previewPolicyListener !== undefined,
     emitUpdate: (patch: Partial<BrowserShellUpdateState>) => { updateState = { ...updateState, ...patch }; updateListener?.(updateState) },
     clickUpdate: () => intentListener?.({ protocolVersion: contracts.NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
       commandId: 'footer-update', shellId: 'lifecycle-test', sourceRevision: 0, sourceNativeRevision: 0,
@@ -178,6 +193,16 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     destroy: () => { destroyed = true; sender.emit('destroyed') },
   }
 }
+
+test('pane miniature privacy invalidation clears displayed pixels and releases its listener', () => {
+  const fixture = setup()
+  assert.equal(fixture.show(), true)
+  assert.equal(fixture.hasPreviewPolicyListener(), true)
+  fixture.blockPreviews()
+  assert.deepEqual(fixture.panePreviewUpdates, [['lifecycle-test', '', null]])
+  fixture.hide()
+  assert.equal(fixture.hasPreviewPolicyListener(), false)
+})
 
 test('only accepted Space presentation renews the destination viewport receipt', () => {
   const fixture = setup()

@@ -678,9 +678,9 @@ export class NativeBrowserShellApplicationController {
         runUpdate: async () => await this.environment.updates?.runUpdate() === true,
         openSplitMenu: (menuIntent) => this.services.splitMenu.open(menuIntent),
         applySplitMenuCommand: async (menuIntent) => {
-          if (['new-tab', 'add-left-split', 'add-right-split', 'add-down-split'].includes(menuIntent.command)) {
+          if (['new-tab', 'add-left-split', 'add-right-split', 'add-down-split', 'add-up-split'].includes(menuIntent.command)) {
             const id = await binding.actions.splitTabWithNewTab(
-              menuIntent.command === 'add-down-split' ? 'down' : menuIntent.command === 'add-left-split' ? 'left' : 'right',
+              menuIntent.command === 'add-up-split' ? 'up' : menuIntent.command === 'add-down-split' ? 'down' : menuIntent.command === 'add-left-split' ? 'left' : 'right',
               { anchorTabId: menuIntent.tabId, expectedRevision: menuIntent.sourceNativeRevision,
                 expectedLayoutRevision: menuIntent.sourceNativeLayoutRevision })
             return id !== null

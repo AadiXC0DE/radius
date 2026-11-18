@@ -2,6 +2,8 @@ import AppKit
 import CElectronNativeBrowser
 import Foundation
 import QuartzCore
+import RadiusBrowserBridge
+import RadiusPaneKit
 
 typealias RadiusNativeIntentHandler = ([String: Any]) -> Void
 typealias RadiusNativeGeometryHandler = (RadiusNativeBrowserGeometry) -> Void
@@ -810,7 +812,6 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
     activationDistance: RadiusTabInteractionPolicy.radius.normalActivationDistance,
     activationAxis: .twoDimensional
   )
-  private var activatedOnMouseDown = false
 
   init(segment: RadiusTabSegmentPresentation) {
     self.segment = segment
@@ -914,8 +915,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
 
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
-    activatedOnMouseDown = true
-    onActivate?(segment)
+    // A press may become a drag. Preserve the focused pane until click release.
     pointerGesture = RadiusPointerDragGesture(
       activationDistance: RadiusTabInteractionPolicy.radius.normalActivationDistance,
       activationAxis: .twoDimensional
@@ -944,14 +944,13 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
     case .click:
       if event.clickCount == 2 {
         onCommand?(segment, "rename-tab")
-      } else if !activatedOnMouseDown {
+      } else {
         onActivate?(segment)
       }
     case .cancelled:
       break
     }
     pointerGesture.reset()
-    activatedOnMouseDown = false
   }
 
   override func keyDown(with event: NSEvent) {
@@ -972,7 +971,6 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
 
   func cancelActiveDrag() {
     pointerGesture.cancel()
-    activatedOnMouseDown = false
   }
 
   override func menu(for event: NSEvent) -> NSMenu? {
@@ -1078,6 +1076,14 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   var shortcutNumber: Int? { didSet { if shortcutNumber != oldValue { invalidatePresentation() } } }
   private var isUpdatingPresentation = false
   var hitTestingEnabled = true
+  // The shared drag ghost owns emphasis. Preserve item.active/accessibility:
+  // this suppresses only the ordinary row's selection and hover paint.
+  var dragPreviewOwnsSelection = false {
+    didSet {
+      guard dragPreviewOwnsSelection != oldValue else { return }
+      updateBackground(animated: false)
+    }
+  }
   var selectionManagedExternally = false {
     didSet {
       guard selectionManagedExternally != oldValue else { return }
@@ -1286,7 +1292,6 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     activationDistance: RadiusTabInteractionPolicy.radius.normalActivationDistance,
     activationAxis: .vertical
   )
-  private var activatedOnMouseDown = false
   private var backgroundOpacitySpring: RadiusScalarSpring?
   private var scaleSpring: RadiusScalarSpring?
 
@@ -1639,8 +1644,8 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     onInput?(event)
     window?.makeFirstResponder(self)
     updatePresentation()
-    activatedOnMouseDown = item.kind == .tab || item.kind == .pinnedTab
-    if activatedOnMouseDown { onActivate?(item) }
+    // Activating here would replace the page that a sidebar drag targets.
+    // Mouse-up activates clicks; crossing the threshold starts a drag instead.
     pointerGesture = RadiusPointerDragGesture(
       activationDistance: item.kind == .pinnedTab
         ? RadiusTabInteractionPolicy.radius.pinnedActivationDistance
@@ -1675,14 +1680,13 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     case .click:
       if event.clickCount == 2 && item.kind == .tab {
         onCommand?(item, "rename-tab")
-      } else if !activatedOnMouseDown {
+      } else {
         onActivate?(item)
       }
     case .cancelled:
       break
     }
     pointerGesture.reset()
-    activatedOnMouseDown = false
   }
 
   override func keyDown(with event: NSEvent) {
@@ -1704,7 +1708,6 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
 
   func cancelActiveDrag() {
     pointerGesture.cancel()
-    activatedOnMouseDown = false
     for view in splitSegmentViews.values { view.cancelActiveDrag() }
   }
 
@@ -1801,7 +1804,9 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     setAccessibilityRole(isEmpty ? .staticText : isHeader ? .group : .button)
     setAccessibilityLabel(item.accessibilityTitle)
     setAccessibilityValue(item.active ? "Selected" : nil)
-    if isHeader, let groupId = item.groupId {
+    if item.id.hasPrefix("tearout-target-ghost:") {
+      setAccessibilityIdentifier("radius.tearout-target-ghost")
+    } else if isHeader, let groupId = item.groupId {
       setAccessibilityIdentifier("radius.native-shell.group.\(groupId)")
     } else if isEmpty, let groupId = item.groupId {
       setAccessibilityIdentifier("radius.native-shell.group-empty.\(groupId)")
@@ -1875,8 +1880,8 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     let isEmpty = item.kind == .groupEmpty
     // Keep hover filled until the complete moving selection covers it. The
     // selection's rounded footprint masks just the covered pixels below it.
-    let showsSelection = item.active || draggingPresentation
-    let showsFill = (showsSelection || hovered) && (item.kind == .tab || isPinnedTile)
+    let showsSelection = !dragPreviewOwnsSelection && (item.active || draggingPresentation)
+    let showsFill = !dragPreviewOwnsSelection && (showsSelection || hovered) && (item.kind == .tab || isPinnedTile)
     backgroundView.configure(selected: showsFill,
       dark: dark, cornerRadius: CGFloat(isPinnedTile ? metrics.pinnedTileCornerRadius : metrics.rowCornerRadius),
       appearance: visualStyle, style: showsSelection ? .selectedTab : .tab,
@@ -1906,7 +1911,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       layer?.shadowOpacity = 0
     }
     backgroundView.layer?.backgroundColor = backgroundColor.cgColor
-    guard animated, window != nil, !motionConfiguration.reducedMotion else {
+    guard animated, !dragPreviewOwnsSelection, window != nil, !motionConfiguration.reducedMotion else {
       backgroundOpacitySpring?.stop()
       self.backgroundOpacity = backgroundOpacity
       backgroundView.alphaValue = backgroundOpacity * (selectionManagedExternally ? alphaValue : 1)
@@ -2206,6 +2211,13 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var pendingSplitTitleHeaders: [RadiusNativeFocusedSplitPaneToolbarContext] = []
   private var pendingSplitDividers: [RadiusNativeSplitDividerGeometry] = []
   private var pendingSplitChromeHidden = false
+  private var paneDragPresenter: RadiusNativePaneDragPresenter?
+  private enum PaneChromePresentation { case idle, retained, handingOff }
+  private var paneChromePresentation = PaneChromePresentation.idle
+  var onPanePreviewRequest: ((String, Int) -> Void)?
+  func updatePanePreview(operation: String, dataURI: String?) -> Bool {
+    return paneDragPresenter?.updatePreview(operation: operation, dataURI: dataURI) ?? false
+  }
   private var splitPaneOmniboxActivationViews: [String: RadiusNativeOmniboxActivationView] = [:]
   private var splitPaneSplitControlViews: [String: RadiusNativeSplitControlView] = [:]
   private var splitPanePwaInstallControlViews: [String: RadiusNativePwaInstallControlView] = [:]
@@ -2283,7 +2295,23 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var dragTearOutOperationId: String?
   private var dragTearOutSequence = 0
   private var dragTearOutTabId: Int?
-  private var dragTearOutPreviewClaimed = false
+  private let dragCoordinator = RadiusNativeDragCoordinator()
+  private var sidebarDragSession: RadiusNativeDragSession?
+  private var sidebarPaneGeometry: (slot: RadiusNativeTabSlot, bounds: CGRect, frames: [String: CGRect])?
+  private var sidebarPanePlacement: RadiusNativeSidebarPanePlacement?
+  private var sidebarPaneTransaction: (client: NativeBrowserClient, snapshot: NativeBrowserSnapshot)?
+  private let sidebarPaneCue = RadiusNativeSidebarPaneCue()
+  private struct PaneTearOutSource {
+    let session: RadiusNativeDragSession
+    let tabID: Int
+    let ghost: RadiusNativeTabRowView
+    var point: CGPoint
+    var frame: CGRect
+    var sequence = 0
+    var terminal: RadiusNativeTabTearOutPhase?
+  }
+  private var paneTearOutSources: [String: PaneTearOutSource] = [:]
+  private var dragTearOutPreviewClaimed: Bool { sidebarDragSession?.floatingClaimed == true }
   private struct FinishingTearOutSource {
     let tabID: Int
     let commandID: String
@@ -2291,12 +2319,15 @@ final class RadiusNativeBrowserShellController: NSObject {
     var frame: CGRect
     let ghost: RadiusNativeTabRowView
     let sourceRow: RadiusNativeTabRowView?
-    var claimed: Bool
+    let session: RadiusNativeDragSession
+    var claimed: Bool { session.floatingClaimed }
     var docked = false
     var landingRow: RadiusNativeTabRowView?
   }
   private var finishingTearOutSources: [String: FinishingTearOutSource] = [:]
-  private var tearOutTargetPreview: RadiusNativeTearOutTargetPreview?
+  private lazy var sidebarPreviewSession = RadiusNativeSidebarPreviewSession(coordinator: dragCoordinator)
+  private var tearOutTargetPreview: RadiusNativeTearOutTargetPreview? { sidebarPreviewSession.preview }
+  private var paneSidebarPreviewSessionID: String? { sidebarPreviewSession.paneSessionID }
   private var tearOutTargetGhostView: RadiusNativeTabRowView?
   private var collapsedSidebarOverlayVisible = false
   private var collapsedSidebarOverlayCanResumeOnHover = false
@@ -2349,6 +2380,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var lastManagedViewportTargetWebContentsIds: [Int] = []
   private var lastVisibleViewportTargetWebContentsIds: [Int] = []
   private var lastSpaceCreationActive = false
+  private var lastNativeBlankTabIDs: Set<Int> = []
   private var lastTearOutTargetLayout: RadiusNativeTearOutTargetLayout?
   private var permissionPromptPresentationGate = RadiusNativePermissionPromptPresentationGate()
   private var activePaneToolbarPresentation: RadiusNativeSinglePaneLayout?
@@ -2368,7 +2400,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   var debugSplitPaneNavigationViewCount: Int { splitPaneNavigationViews.count }
   var debugSplitTitleHeaderCount: Int { splitTitleHeaders.count }
   func debugSplitTitleHeader(tabId: Int) -> RadiusNativeSplitTitleHeader? {
-    guard let pane = state.splitPaneToolbars.first(where: { $0.tabId == tabId }) else { return nil }
+    guard let pane = pendingSplitTitleHeaders.first(where: { $0.presentation.tabId == tabId })?.presentation else { return nil }
     return splitTitleHeaders[splitPaneNavigationKey(cellId: pane.cellId, tabId: tabId)]
   }
   var debugSplitResizeHandleCount: Int { splitResizeHandleViews.count }
@@ -2575,6 +2607,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     prepareSpacePageHost(presented: presented)
     if isSpacePresented == presented { return true }
     if !presented {
+      paneDragPresenter?.cancel()
       sidebarPageView.transitionOwner?.cancel(); spaceTransition.cancel()
       dismissTransientSpaceUI()
     }
@@ -2700,6 +2733,8 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   var debugSelectionGlideFrame: CGRect? { selectionGlide.selectedID == nil ? nil : selectionGlide.frame }
   var debugSelectionGlideAnimating: Bool { selectionGlide.isAnimating }
+  var debugDragSessionID: String? { dragCoordinator.current?.id }
+  var debugDragArtifact: RadiusNativeDragSession.Artifact { dragCoordinator.current?.artifact ?? .none }
 
   func debugPerformSplitPaneNavigation(tabId: Int, action: String) -> Bool {
     guard let view = splitPaneNavigationViews.first(where: {
@@ -3396,6 +3431,68 @@ final class RadiusNativeBrowserShellController: NSObject {
       return false
     }
     parentWindow = window
+    if RadiusNativePaneDragPresenter.enabled {
+      let presenter = RadiusNativePaneDragPresenter(root: rootView, source: sourceView,
+        trace: performanceTrace, dragCoordinator: dragCoordinator)
+      presenter.onPreviewRequest = { [weak self] operation, tabID in self?.onPanePreviewRequest?(operation, tabID) }
+      presenter.canSplitSingleton = { [weak self] tabID in self?.canSplitSingleton(tabID) == true }
+      presenter.onSplitSingleton = { [weak self] split in self?.commitSingletonSplit(split) }
+      presenter.onTearOut = { [weak self] phase, session, tabID, point, frame in
+        self?.updatePaneTearOut(phase: phase, session: session, tabID: tabID, point: point, frame: frame)
+      }
+      presenter.canFinishPresentation = { [weak self] in
+        self?.panePresentationReadyForHandoff == true
+      }
+      presenter.onPreparePresentationHandoff = { [weak self] in
+        self?.preparePanePresentationHandoff()
+      }
+      presenter.onPresentation = { [weak self] active in
+        self?.setPanePresentationActive(active)
+      }
+      presenter.onFailure = { [weak self] message in
+        self?.showCommandFailure(message, action: .resizeSplit)
+      }
+      paneDragPresenter = presenter
+      presenter.captureHeader = { [weak self] cellID, tabID, frame, scale in
+        guard let self, let header = self.splitTitleHeaders[
+          self.splitPaneNavigationKey(cellId: cellID, tabId: tabID)] else { return nil }
+        return header.dragImage(in: header.convert(frame, from: self.rootView), scale: scale)
+      }
+      presenter.captureHeaderActions = { [weak self] cellID, tabID in
+        guard let self else { return nil }
+        return self.splitTitleHeaders[self.splitPaneNavigationKey(cellId: cellID, tabId: tabID)]?.makeDragActions()
+      }
+      presenter.captureCardPaint = { [weak self] cellID, tabID in
+        let key = RadiusNativeURLBarTarget(tabID: tabID, cellID: cellID).identity
+        return self?.browserCardChromePlan?.cards.first { $0.key == key }
+      }
+      presenter.onPlacementHaptic = { [weak self] in self?.performTabReorderHaptic() }
+      presenter.sidebarGeometry = { [weak self] point, inSidebar in
+        guard let self, self.isAttached, !self.tabScrollView.isHiddenOrHasHiddenAncestor,
+          self.draggedItemID == nil else { return nil }
+        let clip = self.tabClipView.convert(self.tabClipView.bounds, to: self.rootView)
+          .intersection(self.sidebarView.convert(self.sidebarView.bounds, to: self.rootView))
+        let band = RadiusNativePaneSidebarGeometry.hysteresis
+        guard (inSidebar ? clip.insetBy(dx: -band, dy: -band) : clip).contains(point) else { return nil }
+        // Hit-test committed scene geometry, never the rows displaced by the
+        // tear-out insertion gap. Otherwise a stationary pointer oscillates.
+        let items = self.sidebarScene?.rows.map {
+          RadiusTabPresentationItem(id: $0.id, kind: $0.kind, tabIds: $0.tabIds,
+            groupId: $0.groupId, title: $0.title, active: $0.active, pinned: $0.pinned,
+            collapsed: $0.collapsed, segments: $0.segments, groupFaviconPreview: $0.groupFaviconPreview,
+            frame: self.tabDocumentView.convert($0.frame, to: self.rootView))
+        } ?? []
+        return RadiusNativePaneSidebarGeometry(bounds: clip, items: items)
+      }
+      presenter.onSidebarPreview = { [weak self] drop, point, sourceTabID in
+        self?.updatePaneSidebarPreview(drop, point: point, sourceTabID: sourceTabID)
+      }
+      presenter.onSidebarCommit = { [weak self] in
+        guard let self else { return }
+        self.sidebarPreviewSession.beginPaneCommit(layoutRevision: UInt64(self.state.nativeLayoutRevision))
+        if let scene = self.sidebarScene { self.applyTearOutTargetPreview(scene: scene, animated: true) }
+      }
+    }
     if ProcessInfo.processInfo.environment["RADIUS_NATIVE_SHELL_TRACE"] == "1" {
       // Other Spaces of this profile window legitimately keep their own root
       // views in the same container; this only reports how many exist.
@@ -4081,33 +4178,50 @@ final class RadiusNativeBrowserShellController: NSObject {
     return true
   }
 
-  func updateTearOutTarget(_ event: RadiusNativeTearOutTargetEvent) -> Bool {
+  func updatePaneSidebarPreview(_ drop: RadiusNativePaneSidebarDrop?, point: CGPoint, sourceTabID: Int) {
+    guard let drop, let scene = sidebarScene,
+      let tab = state.tabs.first(where: { $0.tabId == sourceTabID }),
+      let screenPoint = electronScreenPoint(windowPoint: rootView.convert(point, to: nil))
+    else {
+      guard let session = paneSidebarPreviewSessionID else { return }
+      _ = updateTearOutTarget(.init(action: .leave, previewSessionId: session,
+        insertionIndex: nil, slotSizePx: nil, cursorScreenX: nil, cursorScreenY: nil,
+        orientation: nil, tab: nil, group: nil), owner: .pane)
+      return
+    }
+    // This is the same incoming-tab row, gap projection and pointer tracking
+    // as a detached tab re-entering a sidebar. No duplicate ghost renderer.
+    let slots = scene.rows.filter { $0.kind == .tab && !$0.pinned }
+    guard let index = slots.firstIndex(where: { $0.tabIds.contains(drop.targetTabID) }) else { return }
+    guard tearOutTargetPreview == nil ||
+      tearOutTargetPreview?.previewSessionId == paneSidebarPreviewSessionID else { return }
+    let entering = paneSidebarPreviewSessionID == nil
+    let session = paneSidebarPreviewSessionID
+      ?? (dragCoordinator.current?.source == .pane ? dragCoordinator.current?.id : nil)
+      ?? "pane-sidebar-" + UUID().uuidString
+    _ = updateTearOutTarget(.init(action: entering ? .enter : .update, previewSessionId: session,
+      insertionIndex: index + (drop.after ? 1 : 0), slotSizePx: metrics.rowHeight,
+      cursorScreenX: screenPoint.x, cursorScreenY: screenPoint.y, orientation: "vertical",
+      tab: .init(active: false, favicon: tab.favicons.first, tabId: sourceTabID,
+        title: tab.title, url: tab.url), group: nil), owner: .pane)
+  }
+
+  func updateTearOutTarget(_ event: RadiusNativeTearOutTargetEvent,
+    owner: RadiusNativeSidebarPreviewSession.Owner = .detachedTab) -> Bool {
     guard isAttached else { return false }
-    switch event.action {
-    case .enter:
-      guard let preview = RadiusNativeTearOutTargetPreview(event: event) else { return false }
-      tearOutTargetPreview = preview
-      layoutChrome(animated: true)
+    let effect = sidebarPreviewSession.handle(event, owner: owner)
+    if sidebarPreviewSession.placementFeedback { performTabReorderHaptic() }
+    switch effect {
+    case .ignored: return false
+    case .pointerOnly:
+      updateTearOutTargetGhostPosition()
       return true
-    case .update:
-      guard let current = tearOutTargetPreview,
-        let preview = current.updating(with: event)
-      else { return false }
-      let layoutChanged =
-        preview.insertionIndex != current.insertionIndex
-        || preview.slotSize != current.slotSize
-      tearOutTargetPreview = preview
-      if layoutChanged {
-        layoutChrome(animated: true)
-      } else {
-        updateTearOutTargetGhostPosition()
+    case .reconcile:
+      if dragCoordinator.ownsSidebarSelection {
+        selectionRow = nil
+        selectionGlide.clear()
+        clearTabPointerHover()
       }
-      return true
-    case .leave, .commit:
-      guard tearOutTargetPreview?.previewSessionId == event.previewSessionId else { return false }
-      tearOutTargetPreview = nil
-      // Incoming-window preview frames are transient overrides, not part of
-      // the committed scene cache. Reconcile once to remove their gap.
       sidebarReconciliationKey = nil
       layoutChrome(animated: true)
       return true
@@ -4118,6 +4232,38 @@ final class RadiusNativeBrowserShellController: NSObject {
   /// immediately before showing it. Both calls are synchronous on AppKit's
   /// thread. Never hide a new/re-entered drag for an old asynchronous preview.
   func tearOutSource(operationID: String, tabID: Int, action: String, returnFromRect: CGRect? = nil) -> [String: Any]? {
+    if let pane = paneTearOutSources[operationID], pane.tabID == tabID {
+      if action == "release" {
+        pane.session.releaseFloating()
+        if pane.terminal != nil {
+          paneTearOutSources.removeValue(forKey: operationID)
+          if !dragCoordinator.owns(pane.session) { pane.session.reset() }
+        }
+        paneDragPresenter?.refreshDragArtifact()
+        if paneSidebarPreviewSessionID == operationID, dragCoordinator.owns(pane.session) {
+          tearOutTargetGhostView?.isHidden = false
+        }
+        return [:]
+      }
+      if pane.terminal == .cancel { return nil }
+      guard isAttached, let pointer = electronScreenPoint(windowPoint: rootView.convert(pane.point, to: nil)),
+        let frame = electronScreenRect(rootRect: pane.frame) else { return nil }
+      var value: [String: Any] = ["kind": "pane", "tabIds": [pane.tabID],
+        "docked": pane.session.destination != .outsideWindow,
+        "pointer": ["x": pointer.x, "y": pointer.y],
+        "tabRect": ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height]]
+      if action == "capture" {
+        guard let image = tearOutRowSnapshot(pane.ghost) else { return nil }
+        value["tabSnapshotDataUrl"] = image
+        value["tabCornerRadius"] = pane.ghost.tearOutCornerRadius
+      } else if action == "claim" {
+        guard dragCoordinator.current == nil || dragCoordinator.owns(pane.session),
+          pane.session.claimFloating() else { return nil }
+        paneDragPresenter?.refreshDragArtifact()
+        if paneSidebarPreviewSessionID == operationID { tearOutTargetGhostView?.isHidden = true }
+      } else if action != "position" { return nil }
+      return value
+    }
     if let finishing = finishingTearOutSources[operationID], finishing.tabID == tabID, isAttached {
       if action == "release" {
         releaseFinishingTearOutSource(operationID)
@@ -4136,7 +4282,8 @@ final class RadiusNativeBrowserShellController: NSObject {
         value["tabSnapshotDataUrl"] = image
         value["tabCornerRadius"] = finishing.ghost.tearOutCornerRadius
       } else if action == "claim" {
-        finishingTearOutSources[operationID]?.claimed = true
+        guard dragCoordinator.current == nil || dragCoordinator.owns(finishing.session) else { return nil }
+        guard finishing.session.claimFloating() else { return nil }
         finishing.ghost.isHidden = true
       }
       return value
@@ -4146,7 +4293,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       let pointer = electronScreenPoint(windowPoint: point),
       let frame = electronScreenRect(rootRect: ghost.tearOutPresentationFrame) else { return nil }
     if action == "release" {
-      dragTearOutPreviewClaimed = false
+      sidebarDragSession?.releaseFloating()
       ghost.isHidden = false
       if let source = returnFromRect, let parentWindow, let container = ghost.superview {
         let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
@@ -4159,12 +4306,12 @@ final class RadiusNativeBrowserShellController: NSObject {
     } else {
       guard draggedItemID != nil,
         action == "position" || (!dragTearOutPreviewClaimed && action == "capture")
-          || (!dragTearOutPreviewClaimed && action == "claim" && dragPlacementDecision?.placement == .tearout)
+          || (!dragTearOutPreviewClaimed && action == "claim" && sidebarDragSession?.destination.usesFloatingPreview == true)
       else { return nil }
     }
     var result: [String: Any] = [
       "tabIds": ghost.item.tabIds,
-      "docked": dragPlacementDecision?.placement != .tearout,
+      "docked": sidebarDragSession?.destination.usesFloatingPreview != true,
       "pointer": ["x": pointer.x, "y": pointer.y],
       "tabRect": ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height]
     ]
@@ -4174,7 +4321,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       result["tabSnapshotDataUrl"] = image
       result["tabCornerRadius"] = ghost.tearOutCornerRadius
     } else if action == "claim" {
-      dragTearOutPreviewClaimed = true
+      guard sidebarDragSession?.claimFloating() == true else { return nil }
       ghost.isHidden = true
       ghost.cancelTearOutReturn()
     }
@@ -4189,8 +4336,40 @@ final class RadiusNativeBrowserShellController: NSObject {
     return "data:image/png;base64," + png.base64EncodedString()
   }
 
+  private func updatePaneTearOut(phase: RadiusNativeTabTearOutPhase, session: RadiusNativeDragSession,
+    tabID: Int, point: CGPoint, frame: CGRect) {
+    if phase == .begin {
+      guard paneTearOutSources[session.id] == nil, let tab = state.tabs.first(where: { $0.tabId == tabID }) else { return }
+      let item = RadiusTabPresentationItem(id: "pane-tearout-" + session.id, kind: .tab,
+        tabIds: [tabID], groupId: nil, title: tab.title, active: true, pinned: false,
+        collapsed: false, frame: CGRect(x: 0, y: 0, width: min(240, frame.width), height: CGFloat(metrics.rowHeight)))
+      let ghost = RadiusNativeTabRowView(item: item)
+      configureDragGhost(ghost, item: item, tab: tab, group: nil)
+      ghost.frame = item.frame
+      ghost.setDraggingPresentation(true)
+      // Snapshot-only row. It never appears over the pane's existing avatar.
+      paneTearOutSources[session.id] = .init(session: session, tabID: tabID, ghost: ghost,
+        point: point, frame: frame)
+    }
+    guard var source = paneTearOutSources[session.id], source.terminal == nil else { return }
+    source.point = point
+    source.frame = CGRect(x: point.x - source.ghost.bounds.width / 2, y: point.y - source.ghost.bounds.height / 2,
+      width: source.ghost.bounds.width, height: source.ghost.bounds.height)
+    if phase != .begin { source.sequence += 1 }
+    if phase == .cancel || phase == .commit { source.terminal = phase }
+    paneTearOutSources[session.id] = source
+    guard let pointer = electronScreenPoint(windowPoint: rootView.convert(point, to: nil)),
+      let rect = electronScreenRect(rootRect: source.frame) else { return }
+    emit(.tabTearOut(operationId: session.id, tabId: tabID, sequence: source.sequence,
+      phase: phase, pointer: pointer, tabRect: rect))
+    // A cancelled, never-claimed operation has no native resources to return.
+    if phase == .cancel && !session.floatingClaimed { paneTearOutSources.removeValue(forKey: session.id) }
+  }
+
   private func releaseFinishingTearOutSource(_ operationID: String) {
     guard let source = finishingTearOutSources.removeValue(forKey: operationID) else { return }
+    source.session.reset()
+    dragCoordinator.finish(source.session)
     source.ghost.removeFromSuperview()
     if draggedItemID != source.sourceRow?.item.id { source.sourceRow?.clearDragSourcePresentation() }
     if draggedItemID != source.landingRow?.item.id { source.landingRow?.clearDragSourcePresentation() }
@@ -4487,6 +4666,13 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   func detach(preservingSidebar: Bool = false) {
+    paneDragPresenter?.onPresentation = nil
+    paneDragPresenter?.cancel()
+    paneChromePresentation = .idle
+    if windowBackdropView.superview !== rootView {
+      RadiusNativePaneDragGround.restore(windowBackdropView, to: rootView)
+    }
+    paneDragPresenter = nil
     if ProcessInfo.processInfo.environment["RADIUS_NATIVE_SHELL_TRACE"] == "1" {
       FileHandle.standardError.write("[native-shell-trace] swift-detach isAttached=\(isAttached) rootInWindow=\(rootView.superview != nil) headers=\(splitTitleHeaders.count)\n".data(using: .utf8)!)
     }
@@ -4550,7 +4736,10 @@ final class RadiusNativeBrowserShellController: NSObject {
     dragPresentation = nil
     dragProjectionCache.reset()
     groupDragProjectionCache.reset()
-    tearOutTargetPreview = nil
+    sidebarPreviewSession.reset()
+    dragCoordinator.reset()
+    sidebarDragSession = nil
+    paneTearOutSources.removeAll()
     tearOutTargetGhostView?.removeFromSuperview()
     tearOutTargetGhostView = nil
     dragProjectedGhostRowID = nil
@@ -4696,6 +4885,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     lastManagedViewportTargetWebContentsIds.removeAll()
     lastVisibleViewportTargetWebContentsIds.removeAll()
     lastSpaceCreationActive = false
+    lastNativeBlankTabIDs = []
     lastTearOutTargetLayout = nil
     rootView.removeFromSuperview()
     rootView.onLayout = nil
@@ -5027,24 +5217,68 @@ final class RadiusNativeBrowserShellController: NSObject {
       let targetMatches =
         omniboxEditorView.activeTargetTabId == activePaneToolbarTargetTabId
         && omniboxEditorView.activeTargetCellId == activePaneToolbarTargetCellId
-      guard
+      if
         targetMatches,
         let omniboxSurfaceFrame = paneToolbarGeometry?.omniboxSurfaceFrame
           ?? (RadiusNativeWindowBackdropGeometry.hasEmptyCanvas(state) ? browserGeometry.browserCardFrame : nil),
         !omniboxSurfaceFrame.isEmpty
-      else {
+      {
+        _ = omniboxEditorView.reanchor(
+          anchorRect: .init(RadiusNativeSidebarBrowserGeometry.searchAnchor(in: rootView.bounds)),
+          accentColor: state.accentColor,
+          appearance: state.dark ? "dark" : "light"
+        )
+      } else {
         omniboxEditorView.dismissActiveSession()
-        return
+        // Dismissing a palette must not abort the layout transaction. A split
+        // may have changed the focused cell: still publish its headers, gutters
+        // and viewport receipt instead of retaining the outgoing full-width card.
       }
-      _ = omniboxEditorView.reanchor(
-        anchorRect: .init(
-          RadiusNativeSidebarBrowserGeometry.searchAnchor(in: rootView.bounds)
-        ),
-        accentColor: state.accentColor,
-        appearance: state.dark ? "dark" : "light"
-      )
     }
     pendingSplitTitleHeaders = splitPaneToolbarContexts
+    sidebarPaneGeometry = nil
+    if !pageChromeHidden, isSpacePresented, let activeSlot, let card = browserGeometry.browserCardFrame {
+      var frames = Dictionary(uniqueKeysWithValues: splitPaneGeometry.map { ($0.cellId, $0.frame) })
+      if frames.isEmpty, case .leaf(let id, _) = activeSlot.root { frames[id] = card }
+      if !frames.isEmpty { sidebarPaneGeometry = (activeSlot, card, frames) }
+    }
+    if let presenter = paneDragPresenter {
+      let configuration: RadiusNativePaneDragPresenter.Configuration?
+      if !pageChromeHidden, isSpacePresented, let activeSlot, let card = browserGeometry.browserCardFrame,
+        RadiusNativePaneDragPresenter.supportedPaneCounts.contains(splitPaneGeometry.count),
+        splitViewports.count == splitPaneGeometry.count,
+        let projection = try? RadiusNativePaneKitAdapter.project(slot: activeSlot,
+          revision: UInt64(max(0, state.nativeLayoutRevision)), focusedCellID: state.splitLayout.focusedCellId) {
+        configuration = .init(projection: projection, bounds: card,
+          panes: Dictionary(uniqueKeysWithValues: splitPaneGeometry.map { ($0.cellId, $0.frame) }),
+          viewports: Dictionary(uniqueKeysWithValues: splitViewports.map { ($0.cellId, $0.viewportRect.cgRect) }),
+          titles: Dictionary(uniqueKeysWithValues: splitPaneGeometry.map { pane in
+            (pane.cellId, state.tabs.first(where: { $0.tabId == pane.tabId })?.title ?? "Pane")
+          }), dark: state.dark, accentColor: accent)
+      } else if !pageChromeHidden, isSpacePresented, browserGeometry.enabled,
+        let activeSlot, case .leaf(let cellID, let tabID) = activeSlot.root,
+        tabID == state.activeTabId,
+        let card = browserGeometry.browserCardFrame, let viewport = browserGeometry.viewportRect,
+        let projection = try? RadiusNativePaneKitAdapter.project(slot: activeSlot,
+          revision: UInt64(max(0, state.nativeLayoutRevision)), focusedCellID: cellID) {
+        configuration = .init(projection: projection, bounds: card,
+          panes: [cellID: card], viewports: [cellID: viewport],
+          titles: [cellID: activeTab?.title ?? "Pane"], dark: state.dark, accentColor: accent, sourceTab: activeTab)
+      } else { configuration = nil }
+      var visiblePaneFrames = splitViewports.compactMap { viewport -> NativeBrowserPaneFrame? in
+        guard let id = Int32(exactly: viewport.tabId) else { return nil }
+        return .init(tabID: id, frame: viewport.viewportRect.cgRect)
+      }
+      if browserGeometry.enabled, let tabID = state.activeTabId,
+        let id = Int32(exactly: tabID), let frame = browserGeometry.viewportRect {
+        visiblePaneFrames = [.init(tabID: id, frame: frame)]
+      }
+      presenter.configure(configuration, visibleFrames: visiblePaneFrames,
+        layoutRevision: UInt64(max(0, state.nativeLayoutRevision)))
+      if paneChromePresentation == .retained { browserCardChromeView.isHidden = true; paneBackingView.isHidden = true }
+      for header in splitTitleHeaders.values where paneChromePresentation == .retained { header.isHidden = true }
+      for handle in splitResizeHandleViews.values where paneChromePresentation == .retained { handle.isHidden = true }
+    }
     // Sidebar-first panes have title headers, never duplicate address/navigation
     // controls. Keep legacy geometry support isolated from the active UI.
     let legacyPaneToolbarContexts = splitPaneToolbarContexts.filter { !$0.sidebarNavigation }
@@ -5651,6 +5885,29 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
   }
 
+  private func hasCurrentPaneTitle(cellID: String, tabID: Int) -> Bool {
+    if state.singlePaneLayout.enabled {
+      guard state.singlePaneLayout.targetWebContentsId == tabID, state.activeTabId == tabID,
+        let slot = state.splitLayout.slots.first(where: { $0.id == state.splitLayout.activeSlotId }),
+        case .leaf(let id, let tab) = slot.root else { return false }
+      return id == cellID && tab == tabID
+    }
+    return state.splitPaneToolbars.contains { $0.cellId == cellID && $0.tabId == tabID }
+  }
+
+  private func canSplitSingleton(_ tabID: Int) -> Bool {
+    guard isAttached, isSpacePresented, !state.contentFullscreen, state.nativeSplitControlEnabled,
+      state.activeTabId == tabID, !isCommandPending(.splitMenuCommand, tabId: tabID),
+      let slot = state.splitLayout.slots.first(where: { $0.id == state.splitLayout.activeSlotId }),
+      case .leaf(_, let id) = slot.root else { return false }
+    return id == tabID
+  }
+
+  private func commitSingletonSplit(_ split: RadiusNativeSingletonSplit) {
+    guard canSplitSingleton(split.source), UInt64(state.nativeLayoutRevision) == split.layoutRevision else { return }
+    emit(.splitMenuCommand(tabId: split.source, cellId: nil, command: split.command, targetTabId: nil))
+  }
+
   private func updateSplitTitleHeaders(_ contexts: [RadiusNativeFocusedSplitPaneToolbarContext], hidden: Bool) {
     let keys = Set(contexts.map { splitPaneNavigationKey(cellId: $0.presentation.cellId, tabId: $0.presentation.tabId) })
     for key in splitTitleHeaders.keys.filter({ !keys.contains($0) }) {
@@ -5673,7 +5930,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       header.onFocus = { [weak self, weak header] in
         guard let self, let header, self.isAttached, !header.isHiddenOrHasHiddenAncestor,
           self.state.nativeLayoutRevision == envelope.sourceNativeLayoutRevision,
-          self.state.splitPaneToolbars.contains(where: { $0.cellId == cellId && $0.tabId == tabId }),
+          self.hasCurrentPaneTitle(cellID: cellId, tabID: tabId),
           (self.state.activeTabId != tabId || self.state.splitLayout.focusedCellId != cellId),
           !self.isCommandPending(.focusSplitCell, tabId: tabId) else { return }
         self.emit(.focusSplitCell(tabId: tabId, cellId: cellId))
@@ -5682,7 +5939,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         guard let self, let header, self.isAttached, !header.isHiddenOrHasHiddenAncestor,
           (action == .close || self.state.nativeRevision == envelope.sourceNativeRevision),
           self.state.nativeLayoutRevision == envelope.sourceNativeLayoutRevision,
-          self.state.splitPaneToolbars.contains(where: { $0.cellId == cellId && $0.tabId == tabId })
+          self.hasCurrentPaneTitle(cellID: cellId, tabID: tabId)
         else { return }
         let commandEnvelope = RadiusNativeShellIntentEnvelope(sourceRevision: envelope.sourceRevision,
           sourceNativeRevision: envelope.sourceNativeRevision,
@@ -5690,14 +5947,34 @@ final class RadiusNativeBrowserShellController: NSObject {
         switch action {
         case .sideways, .down:
           guard !self.isCommandPending(.splitMenuCommand, tabId: tabId) else { return }
-          self.emit(.splitMenuCommand(tabId: tabId, cellId: cellId,
+          self.emit(.splitMenuCommand(tabId: tabId, cellId: self.state.singlePaneLayout.enabled ? nil : cellId,
             command: action == .sideways ? .addRightSplit : .addDownSplit, targetTabId: nil), envelope: commandEnvelope)
         case .close:
+          if self.state.singlePaneLayout.enabled {
+            guard !self.isCommandPending(.closeTab, tabId: tabId) else { return }
+            self.emit(.closeTab(tabId: tabId), envelope: commandEnvelope)
+            return
+          }
           guard !self.isCommandPending(.closeSplitCell, tabId: tabId) else { return }
           self.emit(.closeSplitCell(tabId: tabId, cellId: cellId), envelope: commandEnvelope)
         }
       }
-      header.frame = context.addressBarFrame
+      header.frame = RadiusNativeSplitTitleHeaderGeometry.frame(in: context.pane.frame)
+      let draggable = paneDragPresenter != nil && RadiusNativePaneDragPresenter.supportedPaneCounts.contains(contexts.count) && !hidden
+      header.onPaneDragPress = draggable ? { [weak self, weak header] event in
+        guard let self, let header else { return false }
+        return self.paneDragPresenter?.press(cellID: cellId, event: event,
+          click: { [weak header] in header?.onFocus?() }) ?? false
+      } : nil
+      header.setAccessibilityCustomActions(draggable ? contexts.filter { $0.presentation.cellId != cellId }.flatMap { target in
+        PaneDropZone.allCases.map { zone in
+          let title = state.tabs.first(where: { $0.tabId == target.presentation.tabId })?.title ?? "pane"
+          let name = zone == .center ? "Swap with \(title)" : "Move \(zone.rawValue) of \(title)"
+          return NSAccessibilityCustomAction(name: name) { [weak self] in
+            self?.paneDragPresenter?.moveAccessibly(sourceID: cellId, targetID: target.presentation.cellId, zone: zone) ?? false
+          }
+        }
+      } : [])
       header.isHidden = hidden || header.frame.isEmpty
       header.update(tab: state.tabs.first(where: { $0.tabId == tabId }), cellId: cellId,
         dark: state.dark || context.presentation.siteActionPrivateBrowsing,
@@ -5705,6 +5982,9 @@ final class RadiusNativeBrowserShellController: NSObject {
           && !isCommandPending(.splitMenuCommand, tabId: tabId),
         closeEnabled: context.presentation.closeSplitVisible && context.presentation.closeSplitEnabled
           && !isCommandPending(.closeSplitCell, tabId: tabId))
+      let closeLabel = state.singlePaneLayout.enabled ? "Close Tab" : "Close Split"
+      header.closeButton.toolTip = closeLabel
+      header.closeButton.setAccessibilityLabel(closeLabel)
     }
   }
 
@@ -7370,10 +7650,22 @@ final class RadiusNativeBrowserShellController: NSObject {
       let pointerY = rootPoint(electronScreenX: 0, y: preview.cursorScreenY)?.y
     else {
       if let ghost = tearOutTargetGhostView {
+        motionCoordinator.remove(key: "pane-sidebar-landing")
         ghost.removeFromSuperview()
         tearOutTargetGhostView = nil
       }
       return
+    }
+
+    if preview.previewSessionId == paneSidebarPreviewSessionID,
+      let sourceItem = scene.rows.first(where: { $0.tabIds.contains(preview.displayTabId) }),
+      let remainder = sourceItem.previewExcludingPane(preview.displayTabId),
+      let row = rowViews[sourceItem.id] {
+      row.applyPresentation(item: remainder,
+        tab: remainder.tabIds.lazy.compactMap { id in self.state.tabs.first { $0.tabId == id } }.first,
+        group: row.group, accentColor: row.accentColor, dark: row.dark,
+        metrics: row.metrics, visualStyle: row.visualStyle,
+        motion: row.motionConfiguration, selectionManagedExternally: row.selectionManagedExternally)
     }
 
     let slotRows = scene.rows
@@ -7466,8 +7758,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       collapsed: false,
       frame: projection.ghostFrame
     )
+    let created = tearOutTargetGhostView == nil
     let ghost = tearOutTargetGhostView ?? RadiusNativeTabRowView(item: ghostItem)
-    if tearOutTargetGhostView == nil {
+    if created {
       tearOutTargetGhostView = ghost
       ghost.hitTestingEnabled = false
       ghost.setAccessibilityHidden(true)
@@ -7475,21 +7768,24 @@ final class RadiusNativeBrowserShellController: NSObject {
       // Keep the ghost inside the sidebar so it follows the sidebar's native
       // reveal animation when the committed sidebar remains collapsed.
       sidebarView.addSubview(ghost, positioned: .above, relativeTo: nil)
-      ghost.setDraggingPresentation(true)
     }
-    ghost.item = ghostItem
-    ghost.tab = RadiusNativeTab(
+    let tab = RadiusNativeTab(
       tabId: preview.displayTabId,
       title: preview.displayTitle,
       url: preview.tab?.url ?? "",
       favicons: preview.displayFavicon.map { [$0] } ?? []
     )
-    ghost.group = nil
-    ghost.metrics = metrics
-    ghost.visualStyle = style.appearance
-    ghost.motionConfiguration = motion
-    ghost.dark = state.dark
-    ghost.frame = rootView.convert(projection.ghostFrame, to: sidebarView)
+    configureDragGhost(ghost, item: ghostItem, tab: tab, group: nil)
+    if sidebarPreviewSession.isCommittingPane {
+      motionCoordinator.setFrameEased(rootView.convert(projection.landingFrame, to: sidebarView),
+        for: ghost, key: "pane-sidebar-landing", animated: animated,
+        durationMilliseconds: RadiusNativeMotionConfiguration.interactionDurationMilliseconds,
+        configuration: motion, preserveActiveAnimation: true)
+    } else {
+      ghost.frame = rootView.convert(projection.ghostFrame, to: sidebarView)
+    }
+    ghost.isHidden = paneSidebarPreviewSessionID != nil && dragCoordinator.current?.floatingClaimed == true
+    if created { ghost.setDraggingPresentation(true) }
     motionCoordinator.setOpacity(
       1,
       for: ghost,
@@ -7497,6 +7793,19 @@ final class RadiusNativeBrowserShellController: NSObject {
       animated: animated,
       configuration: motion
     )
+  }
+
+  /// Pane extraction, incoming tearout, and local sidebar drags render the
+  /// exact same native row with one batched presentation update.
+  private func configureDragGhost(_ ghost: RadiusNativeTabRowView,
+    item: RadiusTabPresentationItem, tab: RadiusNativeTab?, group: RadiusNativeTabGroup?) {
+    ghost.hitTestingEnabled = false
+    ghost.dragPreviewOwnsSelection = false
+    ghost.applyPresentation(item: item, tab: tab, group: group,
+      accentColor: NSColor.radiusHex(state.accentColor, fallback: .controlAccentColor),
+      dark: state.dark, metrics: metrics, visualStyle: style.appearance,
+      motion: motion, selectionManagedExternally: false)
+    ghost.setAccessibilityHidden(true)
   }
 
   private func updateTearOutTargetGhostPosition() {
@@ -7549,6 +7858,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     } else {
       visibleViewportTargetWebContentsIds = managedViewportTargetWebContentsIds
     }
+    let nativeBlankTabIDs = Set(RadiusNativeBlankPagePlan.make(state: state,
+      geometry: layout, splitViewports: splitViewports).compactMap(\.tabID))
     guard
       layout != lastGeometryLayout
         || tearOutTargetLayout != lastTearOutTargetLayout
@@ -7558,6 +7869,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         || managedViewportTargetWebContentsIds != lastManagedViewportTargetWebContentsIds
         || visibleViewportTargetWebContentsIds != lastVisibleViewportTargetWebContentsIds
         || spaceCreationActive != lastSpaceCreationActive
+        || nativeBlankTabIDs != lastNativeBlankTabIDs
     else {
       return nil
     }
@@ -7569,6 +7881,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     lastManagedViewportTargetWebContentsIds = managedViewportTargetWebContentsIds
     lastVisibleViewportTargetWebContentsIds = visibleViewportTargetWebContentsIds
     lastSpaceCreationActive = spaceCreationActive
+    lastNativeBlankTabIDs = nativeBlankTabIDs
     geometrySequence += 1
     let geometry = RadiusNativeBrowserGeometry(
         shellId: state.shellId,
@@ -7602,6 +7915,13 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
       viewportPresentation.prepare(sequence: geometry.sequence,
         panes: panes.filter { visible.contains($0.tabID) && !terminals.contains($0.tabID) })
+      // Room for something new is already laid out in AppKit. Its hidden blank
+      // guest may never produce a compositor receipt. Count only these exact,
+      // identity-validated native canvases as ready; real/loading pages still
+      // require their own native receipt. Geometry acceptance remains separate.
+      for id in nativeBlankTabIDs {
+        _ = viewportPresentation.acknowledge(sequence: geometry.sequence, tabID: id)
+      }
       updateViewportLoadingViews()
     }
     updateChromePresentationDeferral()
@@ -7616,6 +7936,56 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard case .native = intentDelivery,
       browserCardPresentationGate.acknowledge(.init(geometry), succeeded: succeeded) else { return }
     presentBrowserCardChrome()
+  }
+
+  var panePresentationReadyForHandoff: Bool {
+    if case .native = intentDelivery, !browserCardPresentationGate.mayPaint { return false }
+    return !viewportPresentationEnabled || viewportPresentation.pending.isEmpty
+  }
+
+  func setPanePresentationActive(_ active: Bool) {
+    paneChromePresentation = active ? .retained : .idle
+    if active {
+      browserCardChromeView.isHidden = true
+      paneBackingView.isHidden = true
+      if let container = parentWindow?.contentView {
+        RadiusNativePaneDragGround.place(windowBackdropView, beneathCompositorIn: container)
+      }
+      presentBrowserCardChrome()
+      for view in splitTitleHeaders.values { view.isHidden = true }
+      for view in splitResizeHandleViews.values { view.isHidden = true }
+    } else if isAttached {
+      RadiusNativePaneDragGround.restore(windowBackdropView, to: rootView)
+      layoutChrome(animated: false)
+    }
+  }
+
+  func preparePanePresentationHandoff() {
+    guard panePresentationReadyForHandoff else { return }
+    // Publish accepted chrome BEFORE releasing the retained compositor. Native
+    // finish can present the guest synchronously, ahead of our cleanup callback;
+    // restoring chrome only from that callback leaves a one-frame header/gutter
+    // hole. The exact geometry + page receipts above authorize this pose. A busy
+    // native finish still retains its surface above the now-ready chrome.
+    // A refresh during native finish must not reinstall the full-window drag
+    // mask once the material is back ABOVE the compositor: it would cover the
+    // retained page for one frame. Handoff is a distinct chrome ownership phase.
+    paneChromePresentation = .handingOff
+    RadiusNativePaneDragGround.restore(windowBackdropView, to: rootView)
+    paneBackingView.isHidden = rootView.isHidden || browserCardChromePlan == nil
+    presentBrowserCardChrome(retainingPanePresentation: false)
+    // Visibility/layout mutations are not a submitted AppKit frame. Finish can
+    // clear the Viz headers immediately, before AppKit's next run-loop display,
+    // exposing a title/gutter hole despite the views already being unhidden.
+    // Submit accepted chrome at this boundary only, never per tick. Electron
+    // retains its complete card through a successful presentation receipt
+    // before releasing it, so these independent layer trees cannot leave a gap.
+    for header in splitTitleHeaders.values where !header.isHidden {
+      header.layoutSubtreeIfNeeded()
+      header.displayIfNeeded()
+    }
+    rootView.displayIfNeeded()
+    CATransaction.flush()
   }
 
   func setViewportPresentationEnabled(_ enabled: Bool) -> Bool {
@@ -7676,7 +8046,16 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
   }
 
-  private func presentBrowserCardChrome() {
+  private func presentBrowserCardChrome(retainingPanePresentation: Bool = true) {
+    if retainingPanePresentation && paneChromePresentation == .retained {
+      browserCardChromeView.isHidden = true
+      paneBackingView.isHidden = true
+      // The material is below the compositor for the entire drag. No animated
+      // holes, no renderer showing through gutters, and no per-frame mask work.
+      windowBackdropView.update(path: RadiusNativeWindowBackdropGeometry.path(
+        bounds: rootView.bounds, card: nil))
+      return
+    }
     updateViewportLoadingViews()
     let awaitingNativeGeometry: Bool
     if case .native = intentDelivery { awaitingNativeGeometry = !browserCardPresentationGate.mayPaint }
@@ -7858,6 +8237,17 @@ final class RadiusNativeBrowserShellController: NSObject {
       suppressGroupBackgrounds: suppressCommittedGroupBackgrounds,
       rowMotionDuration: rowMotionDurationMilliseconds, observedActiveTabId: state.activeTabId)
     guard sidebarReconciliationKey != key else { refreshSelectionGlideGeometry(); return }
+    let landingRow = sidebarPreviewSession.consumePaneCommit(rows: scene.rows,
+      layoutRevision: UInt64(renderState.nativeLayoutRevision))
+    var adoptedFrames: [String: CGRect] = [:]
+    if let landingRow, let ghost = tearOutTargetGhostView {
+      adoptedFrames[landingRow.id] = ghost.convert(ghost.bounds, to: tabDocumentView)
+      // Carry the visible residual collection through row-ID reconciliation,
+      // rather than briefly restoring both split segments at mouse-up.
+      presentationItems = presentationItems.map {
+        $0.previewExcludingPane(landingRow.tabIds[0]) ?? $0
+      }
+    }
     reconcilingSelectionGeometry = true
     defer { reconcilingSelectionGeometry = false }
     let previousScene = sidebarReconciliationKey?.scene
@@ -7901,7 +8291,8 @@ final class RadiusNativeBrowserShellController: NSObject {
       if result[group.id] == nil { result[group.id] = group }
     }
     let accent = NSColor.radiusHex(renderState.accentColor, fallback: .controlAccentColor)
-    let sharedSelection = draggedItemID == nil && dragLanding == nil && finishingTearOutSources.isEmpty
+    let previewOwnsSelection = dragCoordinator.ownsSidebarSelection || sidebarPreviewSession.isCommittingPane
+    let sharedSelection = !previewOwnsSelection && draggedItemID == nil && dragLanding == nil && finishingTearOutSources.isEmpty
 
     let presentedFrames = (groupTransition ? rowViews : [:]).reduce(into: [String: CGRect]()) { frames, pair in
       guard pair.value.superview != nil else { return }
@@ -8041,6 +8432,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         targetSuperview.addSubview(row)
         row.frame = presentedFrame
       }
+      row.dragPreviewOwnsSelection = previewOwnsSelection
       row.applyPresentation(
         item: item,
         tab: item.tabIds.lazy.compactMap { tabsById[$0] }.first,
@@ -8116,6 +8508,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     rowTransitions.apply(
       motionPlan, rows: rowViews, nextIDs: nextIDs, freshIDs: freshRowIDs,
       draggedID: draggedItemID, animated: animated,
+      adoptedFrames: adoptedFrames,
       durationMilliseconds: rowMotionDurationMilliseconds,
       groupTransition: groupTransition,
       configuration: motion
@@ -8304,7 +8697,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     let viewport = tabScrollView.convert(tabScrollView.bounds, to: sidebarPageView)
     let size = RadiusNativeSelectedTabIndicator.size
     let direction: RadiusNativeSelectedTabDirection?
-    if isAttached, sidebarPresented, !spaceCreationActive, draggedItemID == nil,
+    if isAttached, sidebarPresented, !spaceCreationActive, draggedItemID == nil, !dragCoordinator.ownsSidebarSelection,
       viewport.height >= size.height + 16, let row = selectedTabRevealRow,
       row.superview === tabDocumentView, !row.isHidden,
       row.item.tabIds.contains(state.activeTabId ?? -1) {
@@ -8362,7 +8755,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private func reconcileTabPointerHover() {
     guard isAttached, isSpacePresented, sidebarPageView.acceptsSpaceInput, applicationIsActive(), !state.contentFullscreen,
       !sidebarCollapsed || floatingSidebarPresented,
-      draggedItemID == nil, let window = parentWindow,
+      draggedItemID == nil, !dragCoordinator.ownsSidebarSelection, let window = parentWindow,
       window.isKeyWindow, let container = window.contentView else {
       clearTabPointerHover()
       return
@@ -8667,15 +9060,41 @@ final class RadiusNativeBrowserShellController: NSObject {
     // Retire the previous replica before this gesture takes visual ownership.
     // Its completion must never unhide this source or cancel this drag's clock.
     finishDragLanding()
+    let presentation = RadiusTabDragPresentationBuilder.make(source: item, segment: segment)
+    guard let session = dragCoordinator.begin(source: .sidebar, tabIDs: presentation.draggedTabIds) else { return }
+    sidebarDragSession = session
+    if NativeBrowserClient.supportsPaneInsertion, presentation.draggedTabIds.count == 1, let source = presentation.draggedTabIds.first,
+      let geometry = sidebarPaneGeometry, let sourceView {
+      do {
+        let client = try NativeBrowserClient(nativeContentView: Unmanaged.passUnretained(sourceView).toOpaque())
+        do {
+          let snapshot = try client.readSnapshot()
+          // Rendered model revisions are not native mutation revisions. Freeze
+          // the native receipt separately, while requiring matching geometry.
+          guard snapshot.layoutRevision == UInt64(state.nativeLayoutRevision) else { throw PaneLayoutError.staleRevision }
+          sidebarPaneTransaction = (client, snapshot)
+          sidebarPanePlacement = .init(state: state, slot: geometry.slot, bounds: geometry.bounds,
+            frames: geometry.frames, source: source)
+        } catch { try? client.close(); throw error }
+      } catch { sidebarPanePlacement = nil }
+    } else { sidebarPanePlacement = nil }
+    if performanceTrace.enabled {
+      performanceTrace.recordCommand(.paneDragDestination, commandId: session.id,
+        action: "sidebar-source capability=\(NativeBrowserClient.supportsPaneInsertion) count=\(presentation.draggedTabIds.count) geometry=\(sidebarPaneGeometry != nil)",
+        nativeRevision: state.nativeRevision, nativeLayoutRevision: state.nativeLayoutRevision)
+    }
+    session.prepare(); _ = session.prepared()
     onNativeHoverInvalidated?()
     if let tabId = hoverTabId ?? preferredTabId(for: item) {
       emit(.leaveTab(tabId: tabId))
     }
-    let presentation = RadiusTabDragPresentationBuilder.make(source: item, segment: segment)
     draggedItemID = item.id
     selectionRow = nil
     selectionGlide.clear()
-    for row in rowViews.values { row.selectionManagedExternally = false }
+    for row in rowViews.values {
+      row.selectionManagedExternally = false
+      row.dragPreviewOwnsSelection = true
+    }
     clearTabPointerHover()
     for row in rowViews.values where row.item.kind == .groupHeader {
       row.setTabDragState(active: true, sourceGroupID: item.kind == .groupHeader ? nil : item.groupId)
@@ -8732,7 +9151,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     dragTearOutOperationId = nil
     dragTearOutSequence = 0
     dragTearOutTabId = nil
-    dragTearOutPreviewClaimed = false
     let pointInRoot = rootView.convert(point, from: nil)
     lastDragPoint = pointInRoot
     lastDragTimestamp = CACurrentMediaTime()
@@ -8745,6 +9163,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       // while a first pointer sample that jumps over a neighbour still ticks.
       dragAcceptedGroupDrop = resolveGroupDrop(
         for: item, at: pointInRoot, acceptedTargetItemID: item.id)
+      if let drop = dragAcceptedGroupDrop {
+        _ = session.accept(.group(index: drop.index, pinned: drop.targetPinned, section: drop.targetSectionIndex))
+      }
     } else {
       tabPlacementMachine.begin(
         source: dragCanonicalItems.first(where: { $0.id == item.id }) ?? item,
@@ -8752,6 +9173,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         state: state,
         point: pointInRoot
       )
+      if let placement = tabPlacementMachine.placement { _ = session.accept(.tabStrip(placement)) }
     }
     motionCoordinator.stopFrame(key: item.id, at: row.frame)
     if item.kind == .groupHeader {
@@ -8761,16 +9183,11 @@ final class RadiusNativeBrowserShellController: NSObject {
       let tabsById = state.tabs.reduce(into: [Int: RadiusNativeTab]()) { result, tab in
         if result[tab.tabId] == nil { result[tab.tabId] = tab }
       }
-      ghost.hitTestingEnabled = false
-      ghost.motionConfiguration = motion
-      ghost.visualStyle = style.appearance
-      ghost.metrics = metrics
-      ghost.dark = state.dark
-      ghost.accentColor = NSColor.radiusHex(state.accentColor, fallback: .controlAccentColor)
-      ghost.tab = presentation.draggedTabIds.compactMap { tabsById[$0] }.first
-      ghost.group = item.groupId.flatMap { groupId in
+      let group = item.groupId.flatMap { groupId in
         state.tabGroups.first(where: { $0.id == groupId })
       }
+      configureDragGhost(ghost, item: presentation.ghostItem,
+        tab: presentation.draggedTabIds.compactMap { tabsById[$0] }.first, group: group)
       ghost.frame = dragGhostStartFrame
       interactionRootView.addSubview(ghost, positioned: .above, relativeTo: nil)
       ghost.setDraggingPresentation(true)
@@ -8849,15 +9266,12 @@ final class RadiusNativeBrowserShellController: NSObject {
         style: style
       )
     {
-      let previousDrop = dragAcceptedGroupDrop
       dragAcceptedGroupDrop = drop
       applyGroupDragProjection(projection, sourceGroupId: groupId)
       // Compare insertion identity only: scrolling and layout updates can
       // change the target row's frame without moving the group to a new slot.
-      if let previousDrop,
-        previousDrop.index != drop.index
-          || previousDrop.targetPinned != drop.targetPinned
-          || previousDrop.targetSectionIndex != drop.targetSectionIndex {
+      if sidebarDragSession?.accept(.group(index: drop.index, pinned: drop.targetPinned,
+        section: drop.targetSectionIndex)) == true {
         performTabReorderHaptic()
       }
       return
@@ -8881,7 +9295,6 @@ final class RadiusNativeBrowserShellController: NSObject {
         .map { $0.convert($0.bounds, to: rootView).maxY }
         ?? projectsHeaderTop
         + CGFloat(metrics.projectsHeaderHeight + metrics.projectsBoundaryHeight)
-      let previousPlacement = tabPlacementMachine.placement
       guard
         let decision = tabPlacementMachine.update(
           point: pointInRoot,
@@ -8914,8 +9327,27 @@ final class RadiusNativeBrowserShellController: NSObject {
       )
       // Tick on an accepted insertion boundary, not every pointer sample or
       // spring frame. Tear-out/docking feedback belongs to the tear-out flow.
-      if let previousPlacement, previousPlacement != decision.placement,
-        previousPlacement != .tearout, decision.placement != .tearout {
+      let destination: RadiusNativeDragSession.Destination
+      if RadiusNativePaneDragPresenter.isOutsideWindow(pointInRoot, bounds: rootView.bounds,
+        previouslyOutside: sidebarDragSession?.destination == .outsideWindow) {
+        destination = .outsideWindow
+      } else if sidebarPaneGeometry?.bounds.contains(pointInRoot) == true || decision.placement == .tearout {
+        let valid = sidebarPanePlacement?.state.nativeRevision == state.nativeRevision
+          && sidebarPanePlacement?.state.nativeLayoutRevision == state.nativeLayoutRevision
+          && sidebarPanePlacement?.bounds == sidebarPaneGeometry?.bounds
+        destination = .paneInsertion(valid ? sidebarPanePlacement?.resolve(pointInRoot) : nil)
+      } else { destination = .tabStrip(decision.placement) }
+      let drop: RadiusNativeSidebarPaneDrop?
+      if case .paneInsertion(let value) = destination { drop = value } else { drop = nil }
+      if performanceTrace.enabled, sidebarDragSession?.destination != destination {
+        performanceTrace.recordCommand(.paneDragDestination, commandId: sidebarDragSession?.id ?? "",
+          action: "sidebar-destination \(destination) frozen=\(sidebarPanePlacement?.state.nativeRevision ?? -1)/\(sidebarPanePlacement?.state.nativeLayoutRevision ?? -1)",
+          nativeRevision: state.nativeRevision, nativeLayoutRevision: state.nativeLayoutRevision)
+      }
+      let accent = NSColor.radiusHex(state.accentColor, fallback: .controlAccentColor)
+      paneDragPresenter?.showSidebarSingleton(drop?.newTabSplit)
+      sidebarPaneCue.show(drop?.newTabSplit == nil ? drop : nil, in: rootView, accent: accent)
+      if sidebarDragSession?.accept(destination) == true {
         performTabReorderHaptic()
       }
       // Publish after projection so a docked morph targets the current row
@@ -9192,7 +9624,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     else { return }
 
     if dragTearOutOperationId == nil || dragTearOutTabId != tabId {
-      let operationId = UUID().uuidString
+      guard let operationId = sidebarDragSession?.id else { return }
       dragTearOutOperationId = operationId
       dragTearOutSequence = 0
       dragTearOutTabId = tabId
@@ -9235,7 +9667,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       return
     }
     if dragTearOutOperationId == nil || dragTearOutTabId != tabId {
-      let operationId = UUID().uuidString
+      guard let operationId = sidebarDragSession?.id else { return }
       dragTearOutOperationId = operationId
       dragTearOutSequence = 0
       dragTearOutTabId = tabId
@@ -9252,12 +9684,13 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard let operationId = dragTearOutOperationId else { return }
     dragTearOutSequence += 1
     let envelope = currentIntentEnvelope()
-    if phase == .commit, let ghost = dragGhostView,
+    if phase == .commit, let session = sidebarDragSession, let ghost = dragGhostView,
       let frame = electronScreenRect(rootRect: ghost.frame) {
+      guard session.beginCommit(.window) else { return }
       finishingTearOutSources[operationId] = .init(tabID: tabId, commandID: envelope.commandId,
         pointer: pointer, frame: frame, ghost: ghost,
         sourceRow: dragEventRow ?? dragSourceItem.flatMap { rowViews[$0.id] },
-        claimed: dragTearOutPreviewClaimed)
+        session: session)
     }
     emit(
       .tabTearOut(
@@ -9281,15 +9714,15 @@ final class RadiusNativeBrowserShellController: NSObject {
     else { return }
     dragTearOutSequence += 1
     let envelope = currentIntentEnvelope()
-    if dragTearOutPreviewClaimed, let ghost = dragGhostView {
+    if dragTearOutPreviewClaimed, let session = sidebarDragSession, let ghost = dragGhostView {
+      if !session.committing { session.returnToSource() }
       finishingTearOutSources[operationId] = .init(tabID: activeTabId, commandID: envelope.commandId,
         pointer: pointer, frame: tabRect, ghost: ghost,
         sourceRow: dragEventRow ?? dragSourceItem.flatMap { rowViews[$0.id] },
-        claimed: true, docked: true)
+        session: session, docked: true)
     } else {
       dragGhostView?.isHidden = false
     }
-    dragTearOutPreviewClaimed = false
     emit(
       .tabTearOut(
         operationId: operationId,
@@ -9325,8 +9758,58 @@ final class RadiusNativeBrowserShellController: NSObject {
     )
   }
 
+  private func finishSidebarPaneDrop(_ item: RadiusTabPresentationItem, point: CGPoint,
+                                    drop: RadiusNativeSidebarPaneDrop?) {
+    guard let drop, let session = sidebarDragSession, let transaction = sidebarPaneTransaction,
+      let row = rowViews[item.id] ?? dragEventRow, session.beginCommit(.panes) else {
+      cancelActiveTabDrag(); return
+    }
+    // Retire the floating adapter; its late cleanup may release only this
+    // operation's ghost. The synchronous browser transaction owns the layout.
+    cancelTabTearOutSession(tabId: drop.source, pointInWindow: point)
+    dragAutoscroll?.stop()
+    sidebarPaneCue.removeFromSuperview()
+    if drop.newTabSplit == nil { paneDragPresenter?.showSidebarSingleton(nil) }
+    do {
+      if let split = drop.newTabSplit {
+        let current = try transaction.client.readSnapshot()
+        guard current.modelRevision == transaction.snapshot.modelRevision,
+          current.layoutRevision == transaction.snapshot.layoutRevision,
+          canSplitSingleton(split.source) else { throw PaneLayoutError.staleRevision }
+        try paneDragPresenter?.beginSidebarSingletonCommit(split)
+        commitSingletonSplit(split)
+      } else {
+        _ = try transaction.client.movePane(source: Int32(drop.source), target: Int32(drop.target),
+          zone: UInt32(PaneDropZone.allCases.firstIndex(of: drop.zone)!), expecting: transaction.snapshot)
+      }
+      performanceTrace.recordCommand(.paneDragDestination, commandId: session.id,
+        action: "sidebar-pane-commit accepted", nativeRevision: state.nativeRevision,
+        nativeLayoutRevision: state.nativeLayoutRevision)
+      session.committed()
+    } catch {
+      performanceTrace.recordCommand(.paneDragDestination, commandId: session.id,
+        action: "sidebar-pane-commit rejected: \(error)", nativeRevision: state.nativeRevision,
+        nativeLayoutRevision: state.nativeLayoutRevision)
+      session.returnToSource()
+      paneDragPresenter?.showSidebarSingleton(nil, force: true)
+      showCommandFailure("Tab could not be placed in this pane: \(error)", action: .resizeSplit)
+    }
+    draggedItemID = nil
+    discardDragGhostForTearOut(sourceRow: row)
+    resetDragTracking()
+    reconcileRows(scene: buildSidebarScene(state: state), animated: true)
+    scheduleCollapsedSidebarOverlayHide()
+  }
+
   private func endDrag(_ item: RadiusTabPresentationItem, point: NSPoint) {
     guard draggedItemID == item.id else { return }
+    // Mouse-up is itself an input sample, not permission to reuse the last
+    // hover. Resolve its destination before freezing the semantic commit.
+    continueDrag(item, point: point)
+    if case .paneInsertion(let drop) = sidebarDragSession?.destination {
+      finishSidebarPaneDrop(item, point: point, drop: drop)
+      return
+    }
     motionCoordinator.remove(key: "drag:group-shape")
     dragAutoscroll?.stop()
     guard let row = rowViews[item.id] ?? dragEventRow else { cancelActiveTabDrag(); return }
@@ -9339,10 +9822,10 @@ final class RadiusNativeBrowserShellController: NSObject {
         RadiusTabDragPresentationBuilder.commandSource(presentation: $0, source: sourceItem)
       } ?? sourceItem
     let commitsTearOut = sourceItem.kind != .groupHeader
-      && dragPlacementDecision?.placement == .tearout
+      && sidebarDragSession?.destination == .outsideWindow
       && preferredDragTabId(for: commandSource) != nil
-    if !commitsTearOut {
-      cancelTabTearOutSession(tabId: preferredDragTabId(for: commandSource), pointInWindow: point)
+    let retirePreview = {
+      self.cancelTabTearOutSession(tabId: self.preferredDragTabId(for: commandSource), pointInWindow: point)
     }
     draggedItemID = nil
     for row in rowViews.values where row.item.kind == .groupHeader { row.setTabDragState(active: false, sourceGroupID: nil) }
@@ -9368,7 +9851,8 @@ final class RadiusNativeBrowserShellController: NSObject {
           acceptedTargetItemID: acceptedTarget?.itemID
         )
     {
-      committedMove = drop.targetItem?.id != item.id || drop.targetPinned != item.pinned
+      committedMove = (drop.targetItem?.id != item.id || drop.targetPinned != item.pinned)
+        && sidebarDragSession?.beginCommit(.sidebar, retiringPreview: retirePreview) == true
       if committedMove {
         committedCommandId = emit(
           .reorderGroup(
@@ -9387,8 +9871,8 @@ final class RadiusNativeBrowserShellController: NSObject {
         )
     {
       committedMove =
-        drop.targetItem.id != sourceItem.id || drop.targetGroupId != sourceItem.groupId
-        || drop.targetPinned != sourceItem.pinned
+        (drop.targetItem.id != sourceItem.id || drop.targetGroupId != sourceItem.groupId
+        || drop.targetPinned != sourceItem.pinned) && sidebarDragSession?.beginCommit(.sidebar, retiringPreview: retirePreview) == true
       let movingTabIDs = Set(commandSource.tabIds)
       let targetTabId =
         drop.targetItem.tabIds.first(where: { !movingTabIDs.contains($0) })
@@ -9410,6 +9894,16 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
     } else {
       committedMove = false
+    }
+    if !commitsTearOut && !committedMove { retirePreview() }
+    if let session = sidebarDragSession {
+      if !commitsTearOut {
+        if committedMove { session.committed() }
+        else { session.returnToSource() }
+      }
+      // The commit adapter/landing view retains its own session. Release input
+      // ownership before reconciling the committed selection.
+      dragCoordinator.finish(session)
     }
     let sourceTargetFrameInRoot =
       dragProjectedFrames[sourceItem.id]
@@ -9542,6 +10036,16 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   private func resetDragTracking() {
+    sidebarPaneCue.removeFromSuperview()
+    sidebarPanePlacement = nil
+    paneDragPresenter?.showSidebarSingleton(nil)
+    try? sidebarPaneTransaction?.client.close()
+    sidebarPaneTransaction = nil
+    if let session = sidebarDragSession {
+      dragCoordinator.finish(session)
+      if !finishingTearOutSources.values.contains(where: { $0.session === session }) { session.reset() }
+    }
+    sidebarDragSession = nil
     motionCoordinator.remove(key: "drag:group-shape")
     if let dragEventRow, rowViews[dragEventRow.item.id] !== dragEventRow {
       dragEventRow.removeFromSuperview()
@@ -9586,6 +10090,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     if let point = lastDragWindowPoint {
       cancelTabTearOutSession(tabId: dragTearOutTabId, pointInWindow: point)
     }
+    if let session = sidebarDragSession { session.returnToSource(); dragCoordinator.finish(session) }
     collapsedGroupDwellWorkItem?.cancel()
     collapsedGroupDwellWorkItem = nil
     collapsedGroupDwellID = nil
@@ -9833,24 +10338,21 @@ final class RadiusNativeBrowserShellController: NSObject {
       return
     }
     ghost.setDraggingPresentation(false)
-    let finish: @MainActor @Sendable () -> Void = { [weak self, weak ghost, weak sourceRow] in
+    // Retire this exact ghost independently of a subsequent drag. AppKit's
+    // animator proxy is not safe for these Swift-backed row views.
+    dragGhostView = nil
+    motionCoordinator.remove(key: "drag-ghost")
+    let retirementKey = "drag-ghost-retirement:\(ObjectIdentifier(ghost))"
+    let finish: () -> Void = { [weak self, weak ghost, weak sourceRow] in
       guard let self else { return }
-      sourceRow?.clearDragSourcePresentation()
+      if self.draggedItemID == nil { sourceRow?.clearDragSourcePresentation() }
       ghost?.removeFromSuperview()
-      if self.dragGhostView === ghost { self.dragGhostView = nil }
-      self.motionCoordinator.remove(key: "drag-ghost")
+      self.motionCoordinator.remove(key: retirementKey)
     }
-    if motion.reducedMotion {
-      finish()
-      return
-    }
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0.12
-      context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-      ghost.animator().alphaValue = 0
-    } completionHandler: {
-      DispatchQueue.main.async(execute: finish)
-    }
+    motionCoordinator.setOpacityEased(0, for: ghost, key: retirementKey,
+      animated: true,
+      durationMilliseconds: RadiusNativeMotionConfiguration.interactionDurationMilliseconds,
+      configuration: motion, completion: finish)
   }
 
   private func resolveTabDrop(

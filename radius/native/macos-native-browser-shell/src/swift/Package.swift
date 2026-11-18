@@ -15,12 +15,16 @@ let package = Package(
     ),
   ],
   dependencies: [
+    .package(path: "../../../pane-kit"),
     .package(
       url: "https://github.com/b3ll/Motion.git",
       revision: "c9a57f9d2b9d0a1e1b905753175e75a422d381d5"
     ),
   ],
   targets: [
+    .target(name: "CRadiusPanePreview", cxxSettings: [.unsafeFlags(["-fobjc-arc"])], linkerSettings: [
+      .linkedFramework("AppKit"), .linkedFramework("QuartzCore")
+    ]),
     .target(name: "CElectronNativeBrowser"),
     .target(name: "RadiusBrowserBridge", dependencies: ["CElectronNativeBrowser"],
             swiftSettings: [.swiftLanguageMode(.v6)]),
@@ -30,7 +34,8 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v6)]),
     .target(
       name: "RadiusNativeTabs",
-      dependencies: ["Motion", "RadiusBrowserBridge", "RadiusBrowserWindow", "RadiusSessionPersistence"]
+      dependencies: ["Motion", "RadiusBrowserBridge", "RadiusBrowserWindow", "RadiusSessionPersistence", "CRadiusPanePreview",
+                     .product(name: "RadiusPaneKit", package: "pane-kit")]
     ),
     .testTarget(name: "RadiusBrowserBridgeTests", dependencies: ["RadiusBrowserBridge", "RadiusBrowserWindow", "RadiusNativeTabs", "RadiusSessionPersistence", "CElectronNativeBrowser"]),
     .testTarget(name: "RadiusSessionPersistenceTests", dependencies: ["RadiusSessionPersistence", "RadiusBrowserBridge", "CElectronNativeBrowser"],

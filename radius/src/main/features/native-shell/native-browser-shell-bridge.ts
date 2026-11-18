@@ -79,6 +79,7 @@ export type NativeBrowserShellProfileMenuRequest = {
 }
 
 export interface NativeTabTearOutSource {
+  kind?: 'pane'
   /** Complete native split collection represented by the captured row. */
   tabIds?: number[]
   /** The same native preview owns the row during a reversible sidebar return. */
@@ -111,6 +112,7 @@ export type NativeBrowserShellContextMenuRequest = {
 }
 
 interface NativeBrowserShellModule {
+  updateNativeBrowserShellPanePreview?: (shellId: string, operationId: string, dataURI: string) => boolean
   copyNativeBrowserShellTearOutSource: (shellId: string, operationId: string, tabId: number,
     action: 'capture' | 'claim' | 'release' | 'position', returnFromRectJson?: string) => string | null
   showNativeBrowserShell: (
@@ -279,8 +281,10 @@ export interface NativeBrowserShellBridge {
     state: NativeBrowserShellState,
     onIntent: (intent: NativeBrowserShellIntent) => void,
     onGeometry: (geometry: NativeBrowserShellGeometry) => void,
+    onPanePreview?: (operationId: string, tabId: number) => void,
   ) => boolean
   update: (shellId: string, state: NativeBrowserShellState) => boolean
+  updatePanePreview?: (shellId: string, operationId: string, dataURI: string | null) => boolean
   updateAppUpdate: (shellId: string, presentation: NativeSidebarUpdatePresentation) => boolean
   updateTearOutTarget: (
     shellId: string,
@@ -639,13 +643,24 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
       return json ? JSON.parse(json) as NativeTabTearOutSource : null
     },
     isAvailable: () => moduleRef !== null,
-    show: (shellId, sourceWindowHandle, state, onIntent, onGeometry) => {
+    show: (shellId, sourceWindowHandle, state, onIntent, onGeometry, onPanePreview) => {
       if (!moduleRef) return false
       return moduleRef.showNativeBrowserShell(
         shellId,
         sourceWindowHandle,
         JSON.stringify(state),
         (intentJson) => {
+          // Private read-only preview request, never forwarded as a tab command.
+          try {
+            const request = JSON.parse(intentJson)
+            if (request?.action === 'pane-drag-preview') {
+              if (typeof request.operationId === 'string' && request.operationId.length <= 128 &&
+                  Number.isSafeInteger(request.tabId) && request.tabId > 0) {
+                onPanePreview?.(request.operationId, request.tabId)
+              }
+              return
+            }
+          } catch { return }
           const intent = parseNativeBrowserShellIntent(intentJson)
           if (intent) onIntent(intent)
         },
@@ -662,6 +677,8 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
     update: (shellId, state) => {
       return moduleRef?.updateNativeBrowserShell(shellId, JSON.stringify(state)) ?? false
     },
+    updatePanePreview: (shellId, operationId, dataURI) =>
+      moduleRef?.updateNativeBrowserShellPanePreview?.(shellId, operationId, dataURI ?? '') ?? false,
     updateAppUpdate: (shellId, presentation) => {
       return moduleRef?.updateNativeBrowserShellAppUpdate?.(shellId, JSON.stringify(presentation)) ?? false
     },

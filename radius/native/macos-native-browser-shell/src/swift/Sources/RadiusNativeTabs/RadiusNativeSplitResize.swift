@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import RadiusPaneKit
 
 public struct RadiusNativeSplitResizeResolution: Equatable, Sendable {
   public let sizes: [Double]
@@ -17,27 +18,11 @@ public enum RadiusNativeSplitResizeResolver {
     flexSpaceLength: CGFloat,
     minimumPaneFraction: Double = minimumPaneFraction
   ) -> RadiusNativeSplitResizeResolution? {
-    guard
-      beforeIndex >= 0,
-      beforeIndex + 1 < startSizes.count,
-      flexSpaceLength > 0,
-      startSizes.allSatisfy({ $0.isFinite && $0 >= 0 })
-    else { return nil }
-    let totalWeight = startSizes.reduce(0, +)
-    guard totalWeight > 0 else { return nil }
-    let startBefore = startSizes[beforeIndex]
-    let startAfter = startSizes[beforeIndex + 1]
-    let pairTotal = startBefore + startAfter
-    let minimumWeight = min(minimumPaneFraction * totalWeight, pairTotal / 2)
-    let requestedBefore = startBefore + (Double(delta / flexSpaceLength) * totalWeight)
-    let before = min(pairTotal - minimumWeight, max(minimumWeight, requestedBefore))
-    let after = pairTotal - before
-    var sizes = startSizes
-    sizes[beforeIndex] = before
-    sizes[beforeIndex + 1] = after
+    guard let result = PaneDividerResize.resolve(weights: startSizes, beforeIndex: beforeIndex,
+      delta: delta, availableLength: flexSpaceLength, minimumFraction: minimumPaneFraction) else { return nil }
     return RadiusNativeSplitResizeResolution(
-      sizes: sizes,
-      appliedDelta: CGFloat((before - startBefore) / totalWeight) * flexSpaceLength
+      sizes: result.weights,
+      appliedDelta: result.appliedDelta
     )
   }
 }

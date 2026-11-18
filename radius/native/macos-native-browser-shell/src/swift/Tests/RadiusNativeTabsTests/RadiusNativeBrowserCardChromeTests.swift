@@ -54,6 +54,40 @@ final class RadiusNativeBrowserCardChromeTests: XCTestCase {
     XCTAssertEqual(dark.urlTheme.chrome, .rgb255(16, 16, 22, alpha: 0.48))
   }
 
+  @MainActor func testDragShadowsReuseRestingStylesAndExcludeMovingPages() throws {
+    for dark in [false, true] {
+      let plan = try XCTUnwrap(split(splitInput(), dark: dark))
+      let root = NSView(frame: plan.bounds)
+      let styles = Dictionary(uniqueKeysWithValues: plan.cards.map { ($0.key, $0) })
+      let preview = RadiusNativePaneDragShadows(styles: styles, outer: plan.frame, bounds: plan.bounds)
+      var frames = Dictionary(uniqueKeysWithValues: plan.cards.map { ($0.key, $0.frame) })
+      preview.present(frames, in: root)
+      XCTAssertNil(preview.hitTest(.init(x: 400, y: 200)))
+      let groups = try XCTUnwrap(preview.layer?.sublayers)
+      XCTAssertEqual(groups.count, plan.cards.filter { !$0.shadows.isEmpty }.count)
+      let group = try XCTUnwrap(groups.first)
+      let source = try XCTUnwrap(plan.cards.first { !$0.shadows.isEmpty })
+      let shadows = try XCTUnwrap(group.sublayers)
+      XCTAssertEqual(shadows.count, source.shadows.count)
+      for (layer, style) in zip(shadows, source.shadows) {
+        XCTAssertEqual(layer.shadowOpacity, Float(style.color.alpha))
+        XCTAssertEqual(layer.shadowRadius, style.blur / 2)
+        XCTAssertEqual(layer.shadowOffset, CGSize(width: style.offsetX, height: style.offsetY))
+        XCTAssertEqual(layer.shadowPath, RadiusNativeBrowserCardPath.rounded(source.frame, radius: source.shadowRadius))
+      }
+      let mask = try XCTUnwrap(preview.layer?.mask as? CAShapeLayer)
+      for frame in frames.values { XCTAssertFalse(mask.path!.contains(.init(x: frame.midX, y: frame.midY))) }
+      // Overlap during reflow cannot create an even-odd hole that darkens content.
+      frames = Dictionary(uniqueKeysWithValues: plan.cards.map { ($0.key, source.frame) })
+      preview.present(frames, in: root)
+      XCTAssertFalse(mask.path!.contains(.init(x: source.frame.midX, y: source.frame.midY)))
+      XCTAssertTrue(preview.layer?.sublayers?.first === group, "Reuse shadow layers while tracking")
+      preview.present([:], in: root)
+      XCTAssertTrue(group.isHidden, "Extracted/parked cards leave no stale shadow")
+      preview.removeFromSuperview()
+    }
+  }
+
   func testPrivateColorsComeFromExplicitPaneInput() {
     let light = RadiusNativeBrowserCardTheme(dark: false, privateBrowsing: true)
     let dark = RadiusNativeBrowserCardTheme(dark: true, privateBrowsing: true)

@@ -88,7 +88,7 @@ private final class RadiusNativeBrowserCardLayerGroup {
   private let topEdge = CAShapeLayer()
   private let bottomEdge = CAShapeLayer()
   private let separator = CAShapeLayer()
-  private var shadows: [CALayer] = []
+  private let shadows = RadiusNativeCardShadowLayers()
   private var current: RadiusNativeBrowserCardPaint?
   private var currentBounds: CGRect?
   private var currentOuter: CGRect?
@@ -101,6 +101,7 @@ private final class RadiusNativeBrowserCardLayerGroup {
     header.addSublayer(headerFill); header.addSublayer(topEdge); header.addSublayer(bottomEdge)
     topEdge.fillRule = .evenOdd; bottomEdge.fillRule = .evenOdd
     border.fillColor = nil; layer.addSublayer(body)
+    layer.insertSublayer(shadows.layer, below: body)
   }
 
   func update(_ card: RadiusNativeBrowserCardPaint, bounds: CGRect, outerFrame: CGRect, scale: CGFloat) {
@@ -129,17 +130,87 @@ private final class RadiusNativeBrowserCardLayerGroup {
       bottomEdge.path = RadiusNativeBrowserCardPath.insetEdge(paddingBox, offsetY: -1, radius: headerRadius)
       topEdge.fillColor = card.topEdge.chromeCGColor; bottomEdge.fillColor = card.bottomEdge.chromeCGColor
     }
-    while shadows.count > card.shadows.count { shadows.removeLast().removeFromSuperlayer() }
-    while shadows.count < card.shadows.count {
-      let shadow = CALayer(); shadows.append(shadow); layer.insertSublayer(shadow, below: body)
+    shadows.update(styles: card.shadows, frame: card.frame, radius: card.shadowRadius, bounds: bounds, scale: scale)
+  }
+}
+
+/// Shared by resting cards and retained drag presentation. No separate lift
+/// opacity, blur, offset, or corner-radius approximation.
+@MainActor final class RadiusNativeCardShadowLayers {
+  let layer = CALayer()
+  private(set) var shadows: [CALayer] = []
+  func update(styles: [RadiusNativeShadowStyle], frame: CGRect, radius: CGFloat, bounds: CGRect, scale: CGFloat) {
+    layer.frame = bounds
+    while shadows.count > styles.count { shadows.removeLast().removeFromSuperlayer() }
+    while shadows.count < styles.count {
+      let shadow = CALayer(); shadows.append(shadow); layer.addSublayer(shadow)
     }
-    for (index, style) in card.shadows.enumerated() {
+    for (index, style) in styles.enumerated() {
       let shadow = shadows[index]; shadow.frame = bounds; shadow.contentsScale = scale
-      shadow.shadowPath = RadiusNativeBrowserCardPath.rounded(card.frame, radius: card.shadowRadius)
+      shadow.shadowPath = RadiusNativeBrowserCardPath.rounded(frame, radius: radius)
       shadow.shadowColor = style.color.withAlpha(1).chromeCGColor
       shadow.shadowOpacity = Float(style.color.alpha)
       shadow.shadowOffset = CGSize(width: style.offsetX, height: style.offsetY)
       shadow.shadowRadius = style.blur/2
+    }
+  }
+}
+
+/// Shadows only, outside every moving card. The compositor still owns all page
+/// pixels; this layer never adds a background, border, focus ring or hit target.
+@MainActor final class RadiusNativePaneDragShadows: NSView {
+  private let styles: [String: RadiusNativeBrowserCardPaint]
+  private let outer: CGRect
+  private let mask = CAShapeLayer()
+  private var groups: [String: RadiusNativeCardShadowLayers] = [:]
+  private var clips: [String: CAShapeLayer] = [:]
+  private var lastFrames: [String: CGRect] = [:]
+  private var lastScale: CGFloat = 0
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  init(styles: [String: RadiusNativeBrowserCardPaint], outer: CGRect, bounds: CGRect) {
+    self.styles = styles; self.outer = outer
+    super.init(frame: bounds)
+    wantsLayer = true; layer?.mask = mask; layer?.zPosition = 9998
+    setAccessibilityHidden(true)
+    setAccessibilityIdentifier("radius.pane-drag-shadows")
+    for (id, style) in styles where !style.shadows.isEmpty {
+      let group = RadiusNativeCardShadowLayers()
+      groups[id] = group; layer?.addSublayer(group.layer)
+      if style.clipToFrame {
+        let clip = CAShapeLayer(); clip.fillColor = NSColor.black.cgColor
+        clips[id] = clip; group.layer.mask = clip
+      }
+    }
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  func present(_ frames: [String: CGRect], in root: NSView) {
+    if superview !== root { root.addSubview(self, positioned: .above, relativeTo: nil) }
+    let scale = root.window?.backingScaleFactor ?? 2
+    guard frames != lastFrames || scale != lastScale else { return }
+    lastFrames = frames; lastScale = scale
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    let paintBounds = outer.insetBy(dx: -RadiusNativeBrowserGeometryEngine.outerInset,
+      dy: -RadiusNativeBrowserGeometryEngine.outerInset).intersection(bounds)
+    var exterior = CGPath(rect: paintBounds, transform: nil)
+    // Subtraction (not even-odd holes) also excludes overlapping moving panes.
+    for (id, frame) in frames where frame.intersects(paintBounds) {
+      exterior = exterior.subtracting(RadiusNativeBrowserCardPath.rounded(frame, radius: styles[id]?.radius ?? RadiusNativePageCorners.radius))
+    }
+    mask.frame = bounds; mask.path = exterior; mask.contentsScale = scale
+    for (id, group) in groups {
+      guard let rect = frames[id], rect.intersects(paintBounds), let style = styles[id] else {
+        group.layer.isHidden = true; continue
+      }
+      group.layer.isHidden = false
+      group.update(styles: style.shadows, frame: rect, radius: style.shadowRadius, bounds: bounds, scale: scale)
+      if let clip = clips[id] {
+        clip.frame = bounds; clip.contentsScale = scale
+        clip.path = RadiusNativeBrowserCardPath.rounded(outer, radius: RadiusNativePageCorners.radius)
+      }
     }
   }
 }

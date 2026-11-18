@@ -4,6 +4,208 @@ import XCTest
 
 @MainActor
 final class RadiusNativeSplitTitleHeaderTests: XCTestCase {
+  func testDragActionsStayRightAlignedAndInertThroughResizeAndParking() throws {
+    let root = NSView(frame: .init(x: 0, y: 0, width: 1200, height: 800))
+    let header = RadiusNativeSplitTitleHeader(frame: .init(x: 0, y: 0, width: 480, height: 37))
+    for dark in [false, true] {
+      for enabled in [false, true] {
+        header.update(tab: .init(tabId: 1, title: "Home"), cellId: "a", dark: dark,
+          splitEnabled: enabled, closeEnabled: true)
+        let actions = header.makeDragActions()
+        let identities = actions.icons.map(ObjectIdentifier.init)
+        for width: CGFloat in [86, 180, 480, 900, 280] {
+          let pane = CGRect(x: 80, y: 100, width: width, height: 400)
+          actions.present(pane: pane, in: root)
+          XCTAssertEqual(actions.frame, RadiusNativeSplitTitleHeaderGeometry.frame(in: pane))
+          XCTAssertFalse(actions.isHidden)
+          XCTAssertNil(actions.hitTest(.init(x: width - 20, y: 16)), "Preview cannot swallow release or click controls")
+          let grid = RadiusNativeSplitTitleHeaderGeometry.layout(in: actions.bounds)
+          XCTAssertEqual(actions.icons.map(\.frame), [grid.sideways, grid.down, grid.close])
+          for (icon, button) in zip(actions.icons, [header.sidewaysButton, header.downButton, header.closeButton]) {
+            XCTAssertTrue(icon.image === button.image)
+            XCTAssertEqual(icon.contentTintColor, button.contentTintColor)
+            XCTAssertFalse(icon.isHidden)
+          }
+          XCTAssertEqual(actions.icons.map(ObjectIdentifier.init), identities, "Reuse artwork/views throughout pointer motion")
+        }
+        actions.present(pane: .init(x: 1201, y: 10, width: 400, height: 400), in: root)
+        XCTAssertTrue(actions.isHidden, "Extracted pane controls must not linger above the sidebar")
+        actions.present(pane: .init(x: 50, y: 10, width: 400, height: 400), in: root)
+        XCTAssertFalse(actions.isHidden)
+        actions.removeFromSuperview()
+        XCTAssertNil(actions.superview)
+      }
+    }
+  }
+
+  func testNarrowNonSourcePaneCanStillParticipateInDragPresentation() throws {
+    let header = RadiusNativeSplitTitleHeader(frame: .init(x: 0, y: 0, width: 86, height: 37))
+    header.update(tab: .init(tabId: 1, title: "Home"), cellId: "a", dark: false,
+      splitEnabled: true, closeEnabled: true)
+    header.layoutSubtreeIfNeeded()
+    XCTAssertTrue(header.titleDragRect.isEmpty)
+    let image = try XCTUnwrap(header.dragImage(in: header.bounds, scale: 2))
+    XCTAssertEqual(image.width, 2, "An empty title uses a transparent placeholder, not a failed drag")
+    let bitmap = NSBitmapImageRep(cgImage: image)
+    for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
+      XCTAssertEqual(bitmap.colorAt(x: x, y: y)?.alphaComponent, 0)
+    }}
+  }
+
+  func testDragSnapshotPreservesLiveHeaderPixelsAndPaneOrigin() throws {
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 600, height: 60),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let header = RadiusNativeSplitTitleHeader(frame: .zero)
+    window.contentView?.addSubview(header)
+    header.onPaneDragPress = { _ in true }
+    for width: CGFloat in [180, 180.25, 480, 480.75] {
+      header.frame = RadiusNativeSplitTitleHeaderGeometry.frame(in:
+        .init(x: 0, y: 0, width: width, height: 500))
+      for dark in [false, true] {
+        header.update(tab: .init(tabId: 1, title: "Home · A long page title"),
+          cellId: "a", dark: dark, splitEnabled: true, closeEnabled: true)
+        // A deterministic non-template favicon catches missing icon captures.
+        header.favicon.image = NSImage(size: .init(width: 16, height: 16), flipped: true) { rect in
+          NSColor.magenta.setFill(); rect.fill(); return true
+        }
+        header.favicon.contentTintColor = nil
+        header.layoutSubtreeIfNeeded()
+        let frames = header.subviews.map(\.frame)
+        for hovered in [false, true, false] {
+          header.setTitleHovered(hovered, animated: false)
+          for scale: CGFloat in [1, 2] {
+            let live = NSBitmapImageRep(cgImage: try XCTUnwrap(header.dragImage(in: header.bounds, scale: scale)))
+            let paneRect = CGRect(x: 0, y: -1, width: width, height: 38)
+            let drag = NSBitmapImageRep(cgImage: try XCTUnwrap(header.dragImage(in: paneRect, scale: scale)))
+            XCTAssertEqual(drag.pixelsWide, Int(ceil(header.titleDragRect.maxX * scale)))
+            XCTAssertLessThanOrEqual(CGFloat(drag.pixelsWide) / scale,
+              header.sidewaysButton.frame.minX - 7)
+            XCTAssertEqual(drag.pixelsHigh, Int(38 * scale))
+            // The only offset is the existing one-point pane top inset.
+            for y in 0..<live.pixelsHigh {
+              for x in 0..<live.pixelsWide {
+                XCTAssertEqual(live.colorAt(x: x, y: y), drag.colorAt(x: x, y: y + Int(scale)))
+              }
+            }
+            if !hovered {
+              let icon = try XCTUnwrap(drag.colorAt(x: Int(20 * scale), y: Int(19 * scale))?.usingColorSpace(.sRGB))
+              XCTAssertGreaterThan(icon.redComponent, 0.9)
+              XCTAssertGreaterThan(icon.blueComponent, 0.9)
+              XCTAssertLessThan(icon.greenComponent, 0.1)
+            }
+          }
+          XCTAssertEqual(header.subviews.map(\.frame), frames)
+        }
+      }
+    }
+  }
+
+  func testPaneHeaderHasOneBalancedControlGridAtEveryWidth() throws {
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 600, height: 50),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let header = RadiusNativeSplitTitleHeader(frame: .zero)
+    window.contentView?.addSubview(header)
+    header.onPaneDragPress = { _ in true }
+    for width: CGFloat in [180, 280, 480] {
+      let pane = CGRect(x: 0, y: 0, width: width, height: 500)
+      header.frame = RadiusNativeSplitTitleHeaderGeometry.frame(in: pane)
+      XCTAssertEqual(header.frame, CGRect(x: 0, y: 1, width: width, height: 37))
+      for dark in [false, true] {
+        for title in ["Home", "Pane 2 · Drag to rearrange", String(repeating: "Long title ", count: 20)] {
+          header.update(tab: .init(tabId: 1, title: title), cellId: "pane", dark: dark,
+            splitEnabled: true, closeEnabled: true)
+          header.layoutSubtreeIfNeeded()
+          header.setTitleHovered(true, animated: false)
+          let pill = header.titleDragRect
+          XCTAssertEqual(pill.minX, 4)
+          XCTAssertEqual(header.bounds.maxX - header.closeButton.frame.maxX, 8)
+          XCTAssertEqual(header.favicon.frame.minX, 12)
+          XCTAssertEqual(pill.minY, header.bounds.maxY - pill.maxY)
+          XCTAssertEqual(pill.height, 28)
+          XCTAssertEqual(pill.midY, header.favicon.frame.midY)
+          XCTAssertEqual(pill.midY, header.titleLabel.frame.midY)
+          XCTAssertGreaterThanOrEqual(header.sidewaysButton.frame.minX - pill.maxX, 8)
+          XCTAssertEqual(header.downButton.frame.minX - header.sidewaysButton.frame.maxX, 4)
+          XCTAssertEqual(header.closeButton.frame.minX - header.downButton.frame.maxX, 4)
+          XCTAssertFalse(pill.contains(CGPoint(x: 2, y: pill.midY)), "Pane margin is not a drag handle")
+          if title == "Pane 2 · Drag to rearrange",
+            let directory = ProcessInfo.processInfo.environment["RADIUS_SPLIT_HEADER_RENDER_DIR"] {
+            window.contentView?.wantsLayer = true
+            window.contentView?.layer?.backgroundColor = NSColor(white: dark ? 0.12 : 1, alpha: 1).cgColor
+            let rep = try XCTUnwrap(header.bitmapImageRepForCachingDisplay(in: header.bounds))
+            header.cacheDisplay(in: header.bounds, to: rep)
+            try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+              .write(to: URL(fileURLWithPath: directory).appendingPathComponent("polished-\(Int(width))-\(dark ? "dark" : "light").png"))
+            let iconFrame = header.favicon.frame, titleFrame = header.titleLabel.frame
+            header.setTitleHovered(false, animated: false)
+            XCTAssertEqual(header.favicon.frame, iconFrame)
+            XCTAssertEqual(header.titleLabel.frame, titleFrame)
+            XCTAssertEqual(header.moveIcon.frame, iconFrame)
+            header.cacheDisplay(in: header.bounds, to: rep)
+            try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+              .write(to: URL(fileURLWithPath: directory).appendingPathComponent("normal-\(Int(width))-\(dark ? "dark" : "light").png"))
+          }
+        }
+      }
+    }
+    XCTAssertFalse(window.isVisible)
+  }
+
+  func testTitleHoverPillMatchesDragRegionWithoutMovingContent() throws {
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 420, height: 44),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let header = RadiusNativeSplitTitleHeader(frame: .init(x: 8, y: 6, width: 404, height: 31))
+    window.contentView?.addSubview(header)
+    header.onPaneDragPress = { _ in true }
+    for dark in [false, true] {
+      for title in ["Home", String(repeating: "Long title ", count: 20), "Home"] {
+        header.update(tab: .init(tabId: 1, title: title), cellId: "pane", dark: dark,
+          splitEnabled: true, closeEnabled: true)
+        header.layoutSubtreeIfNeeded()
+        header.setTitleHovered(false, animated: false)
+        let frames = header.subviews.map(\.frame)
+        let pill = header.titleHoverBackground
+        XCTAssertEqual(pill.opacity, 0)
+        XCTAssertEqual(pill.frame, header.titleDragRect)
+        XCTAssertEqual(pill.cornerRadius, 6)
+        XCTAssertEqual(pill.frame.minX, 4)
+        XCTAssertEqual(header.favicon.frame.minX - pill.frame.minX, 8)
+        let textWidth = ceil((title as NSString).size(withAttributes: [.font: header.titleLabel.font!]).width)
+        XCTAssertEqual(pill.frame.maxX - (header.titleLabel.frame.minX + min(textWidth, header.titleLabel.frame.width)), 8)
+        XCTAssertEqual(pill.frame.height, header.closeButton.frame.height)
+        XCTAssertEqual(pill.frame.midY, header.closeButton.frame.midY)
+        XCTAssertFalse(pill.frame.intersects(header.sidewaysButton.frame))
+        XCTAssertFalse(pill.frame.contains(.init(x: 30, y: 1)))
+        let color = try XCTUnwrap(NSColor(cgColor: try XCTUnwrap(pill.backgroundColor))?.usingColorSpace(.sRGB))
+        XCTAssertEqual(color.redComponent, color.greenComponent, accuracy: 0.001)
+        XCTAssertEqual(color.greenComponent, color.blueComponent, accuracy: 0.001)
+        XCTAssertEqual(color.alphaComponent, dark ? 0.12 : 0.08, accuracy: 0.001)
+        header.setTitleHovered(true)
+        XCTAssertEqual(pill.opacity, 1)
+        XCTAssertEqual(header.subviews.map(\.frame), frames)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+          XCTAssertEqual(pill.animation(forKey: "pane-title-hover")?.duration,
+            RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
+        }
+        header.setTitleHovered(false, animated: false)
+        XCTAssertEqual(pill.opacity, 0)
+        XCTAssertNil(pill.animation(forKey: "pane-title-hover"))
+      }
+    }
+    header.setTitleHovered(true, animated: false)
+    header.onPaneDragPress = nil
+    XCTAssertEqual(header.titleHoverBackground.opacity, 0)
+    header.setTitleHovered(true, animated: false)
+    XCTAssertEqual(header.titleHoverBackground.opacity, 0)
+    XCTAssertFalse(window.isVisible)
+  }
+
   func testGeometryKeepsTitleLeftAndOrderedButtonsRightWithoutOverlap() {
     for width: CGFloat in [0, 40, 96, 140, 240, 480, 900] {
       let bounds = CGRect(x: 0, y: 0, width: width, height: 31)
@@ -13,14 +215,14 @@ final class RadiusNativeSplitTitleHeaderTests: XCTestCase {
         XCTAssertLessThanOrEqual(frame.maxX, width)
         XCTAssertGreaterThanOrEqual(frame.width, 0)
       }
-      XCTAssertEqual(g.close.maxX, width)
+      XCTAssertEqual(g.close.maxX, width - min(8, width / 2))
       XCTAssertLessThanOrEqual(g.sideways.maxX, g.down.minX + 0.000001)
       XCTAssertLessThanOrEqual(g.down.maxX, g.close.minX)
       if !g.title.isEmpty { XCTAssertLessThanOrEqual(g.title.maxX + 8, g.sideways.minX) }
-      if width >= 140 {
-        XCTAssertEqual(g.favicon.minX, 0)
-        XCTAssertEqual(g.favicon.width, 18)
-        XCTAssertEqual(g.title.minX, 26)
+      if width >= 180 {
+        XCTAssertEqual(g.favicon.minX, 12)
+        XCTAssertEqual(g.favicon.width, 16)
+        XCTAssertEqual(g.title.minX, 34)
         XCTAssertEqual(g.close.width, 28)
       }
     }
@@ -63,17 +265,17 @@ final class RadiusNativeSplitTitleHeaderTests: XCTestCase {
     XCTAssertFalse(window.isVisible)
   }
 
-  func testHeaderTitleUsesSemiboldTypeAndCenteredFaviconWithoutGrowingChrome() throws {
+  func testHeaderTitleUsesCompactTypeAndCenteredFaviconWithoutGrowingChrome() throws {
     let header = RadiusNativeSplitTitleHeader(frame: .init(x: 0, y: 0, width: 404, height: 31))
     header.update(tab: .init(tabId: 1, title: "New Tab"), cellId: "pane", dark: false,
       splitEnabled: true, closeEnabled: true)
     header.layoutSubtreeIfNeeded()
-    XCTAssertEqual(header.titleLabel.font?.pointSize, 14)
-    XCTAssertEqual(header.titleLabel.font, NSFont.systemFont(ofSize: 14, weight: .semibold))
-    XCTAssertEqual(header.favicon.frame.size, CGSize(width: 18, height: 18))
+    XCTAssertEqual(header.titleLabel.font?.pointSize, 13)
+    XCTAssertEqual(header.titleLabel.font, NSFont.systemFont(ofSize: 13, weight: .medium))
+    XCTAssertEqual(header.favicon.frame.size, CGSize(width: 16, height: 16))
     XCTAssertEqual(header.favicon.frame.midY, header.bounds.midY)
     XCTAssertEqual(header.titleLabel.frame.midY, header.favicon.frame.midY)
-    XCTAssertEqual(header.titleLabel.frame.minX - header.favicon.frame.maxX, 8)
+    XCTAssertEqual(header.titleLabel.frame.minX - header.favicon.frame.maxX, 6)
     XCTAssertEqual(header.frame.height, 31)
   }
 

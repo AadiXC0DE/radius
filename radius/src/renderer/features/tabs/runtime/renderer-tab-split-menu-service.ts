@@ -33,7 +33,7 @@ export interface RendererTabSplitMenuSource {
     options?: RendererSplitRevisionOptions,
   ) => Promise<unknown> | unknown
   splitTabWithNewTab: (
-    direction: 'left' | 'right' | 'down',
+    direction: 'left' | 'right' | 'down' | 'up',
     options?: RendererSplitTabWithNewTabOptions,
   ) => Promise<unknown> | unknown
   splitTabWithTab: (
@@ -143,11 +143,12 @@ export class RendererTabSplitMenuService {
       ))
     }
 
-    if (!this.commandEnabled(response.action === 'add-down-split' ? 'add-right-split' : response.action, resolved)) return false
+    if (!this.commandEnabled(response.action === 'add-down-split' || response.action === 'add-up-split' ? 'add-right-split' : response.action, resolved)) return false
     switch (response.action) {
       case 'add-down-split':
+      case 'add-up-split':
         return await this.applyMutation(resolved, () => (
-          resolved.source.splitTabWithNewTab('down', {
+          resolved.source.splitTabWithNewTab(response.action === 'add-up-split' ? 'up' : 'down', {
             anchorTabId: request.sourceTabId,
             ...this.revisionOptions(request),
           })

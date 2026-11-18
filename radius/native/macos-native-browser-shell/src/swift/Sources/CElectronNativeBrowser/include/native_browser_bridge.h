@@ -64,7 +64,12 @@ enum {
   ELECTRON_NATIVE_BROWSER_CAP_DUPLICATE = 1 << 17,
   ELECTRON_NATIVE_BROWSER_CAP_RESTORE = 1 << 18,
   ELECTRON_NATIVE_BROWSER_CAP_SESSION_CAPTURE = 1 << 19,
-  ELECTRON_NATIVE_BROWSER_CAP_VIEWPORT_CORNERS = 1 << 20
+  ELECTRON_NATIVE_BROWSER_CAP_VIEWPORT_CORNERS = 1 << 20,
+  ELECTRON_NATIVE_BROWSER_CAP_PANE_DRAG = 1 << 21, // Reserved legacy frame layout.
+  ELECTRON_NATIVE_BROWSER_CAP_PANE_DRAG_CHROME = 1 << 22,
+  ELECTRON_NATIVE_BROWSER_CAP_PANE_SIDEBAR = 1 << 23,
+  ELECTRON_NATIVE_BROWSER_CAP_PANE_INSERTION = 1 << 24,
+  ELECTRON_NATIVE_BROWSER_CAP_PANE_PREVIEWS = 1 << 25
 };
 
 typedef struct ElectronNativeBrowserStateV1 {
@@ -638,6 +643,43 @@ typedef void (*ElectronNativeBrowserNavigationCommandObserverV1)(
     void* context, uint64_t command_id,
     const ElectronNativeBrowserNavigationCommandResultV1* result);
 
+// An existing-pane move. No caller-supplied layout is accepted.
+// Zones: 0 swap, 1 left, 2 right, 3 top, 4 bottom (same slot);
+// 5/6 extract before/after the target sidebar slot (CAP_PANE_SIDEBAR).
+// Sidebar moves extract a split leaf or reorder an existing singleton slot;
+// both preserve pin/group state and activate the dropped source. Zones 0...4
+// preserve focus. Retained presentation accepts 1...16 panes.
+typedef struct ElectronNativeBrowserMovePaneV1 {
+  uint64_t command_id, expected_model_revision, expected_layout_revision;
+  int32_t source_id, target_id;
+  uint32_t zone, reserved;
+} ElectronNativeBrowserMovePaneV1;
+
+// Transient compositor-only presentation. Begin captures bounded surface
+// references once; updates never resize a guest or mutate browser state.
+// phase: 0 begin, 1 update, 2 cancel, 3 finish after matching live frames,
+// 4 check that the hidden-host preparation frame has been presented.
+// 5 finish a sidebar extraction after the remaining visible subset is ready.
+// 6 prepare/cache semantic destination sizes (CAP_PANE_PREVIEWS), not motion
+// frames. 7 suspend preparation and restore authoritative viewport sizes.
+// These phases never change committed layout, selection, or viewport receipts.
+// Phases 3, 4 and 5 return BUSY while waiting; phase 4 does not move surfaces.
+// Cancel ignores revision fences, but always requires the owning session ID.
+typedef struct ElectronNativeBrowserPaneFrameV1 {
+  int32_t web_contents_id;
+  double x, y, width, height;
+  // Optional immutable CGImage title strip, copied only at begin (macOS).
+  // Chrome and guest then share one compositor subtree/rounded clip.
+  const void* title_image;
+  double image_scale, header_height, corner_radius, border_width;
+  uint32_t background_argb, border_argb, highlight_argb;
+} ElectronNativeBrowserPaneFrameV1;
+typedef struct ElectronNativeBrowserPaneDragV1 {
+  uint64_t session_id, expected_model_revision, expected_layout_revision;
+  uint32_t phase, count;
+  const ElectronNativeBrowserPaneFrameV1* frames;
+} ElectronNativeBrowserPaneDragV1;
+
 typedef struct ElectronNativeBrowserAPIv1 {
   uint32_t struct_size;
   uint32_t abi_version;
@@ -830,6 +872,11 @@ typedef struct ElectronNativeBrowserAPIv1 {
   ElectronNativeBrowserStatus (*present_viewports_v2)(
       ElectronNativeBrowserHost* host, const ElectronNativeBrowserPresentV2* command,
       ElectronNativeBrowserViewportResultV1* result);
+  ElectronNativeBrowserStatus (*move_pane)(
+      ElectronNativeBrowserHost*, const ElectronNativeBrowserMovePaneV1*,
+      ElectronNativeBrowserCommandResultV1*);
+  ElectronNativeBrowserStatus (*present_pane_drag)(
+      ElectronNativeBrowserHost*, const ElectronNativeBrowserPaneDragV1*);
 } ElectronNativeBrowserAPIv1;
 
 typedef const ElectronNativeBrowserAPIv1* (*ElectronNativeBrowserGetAPIFn)(

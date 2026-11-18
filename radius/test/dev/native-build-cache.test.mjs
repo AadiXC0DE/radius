@@ -32,6 +32,11 @@ function fixture(t) {
   write(`${addon}/binding.gyp`, JSON.stringify({ targets: [{ target_name: 'fixture' }] }))
   write(`${addon}/src/swift/Sources/App.swift`, '// initial')
   write(`${addon}/src/swift/Package.resolved`, '{}')
+  for (const file of ['preview_chrome.h', 'preview_image_layout.h', 'preview_path_geometry.h']) {
+    write(`native/macos-tab-tearout-preview/src/${file}`, '// shared preview input')
+  }
+  write('native/pane-kit/Package.swift', '// PaneKit manifest')
+  write('native/pane-kit/Sources/RadiusPaneKit/PaneGeometry.swift', '// PaneKit geometry')
   write('headers.tar.gz', 'headers')
   write('node_modules/.bin/node-gyp', `#!/usr/bin/env node
 const fs = require('node:fs'), path = require('node:path');
@@ -82,6 +87,27 @@ async function succeeds(f, env) {
   assert.equal(result.status, 0, result.output)
   return result.output
 }
+
+test('PaneKit manifest and production changes invalidate the shell cache, but tests and outputs do not', macOnly, async t => {
+  const f = fixture(t)
+  await succeeds(f)
+  const initialCalls = f.calls().length
+  for (const file of ['Tests/RadiusPaneKitTests/Test.swift', '.build/build.db', '.git/index', 'Sources/RadiusPaneLab/main.swift']) {
+    f.write(`native/pane-kit/${file}`, 'ignored')
+  }
+  await succeeds(f)
+  assert.equal(f.calls().length, initialCalls)
+  for (const file of ['Package.swift', 'Sources/RadiusPaneKit/PaneGeometry.swift', 'Sources/RadiusPaneKit/Added.swift']) {
+    f.write(`native/pane-kit/${file}`, '// changed production input')
+    assert.match(await succeeds(f), /inputs changed/)
+    assert.deepEqual(f.calls().at(-1).slice(0, 2), ['configure', 'build'])
+  }
+  rmSync(path.join(f.root, 'native/pane-kit/Sources/RadiusPaneKit/Added.swift'))
+  assert.match(await succeeds(f), /inputs changed/)
+  const warm = f.calls().length
+  await succeeds(f)
+  assert.equal(f.calls().length, warm)
+})
 
 test('native warm builds ignore Swift test/build artifacts and retain incremental objects', macOnly, async t => {
   const f = fixture(t)
