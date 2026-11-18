@@ -1973,6 +1973,10 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     }
     return element
   }
+  // The tree gives a display:contents element a ref when a descendant draws,
+  // also behind a hidden wrapper that a deeper node re-shows. isVisible stops at
+  // such a wrapper, so the action gate asks the same question the tree did.
+  const isVisibleOrRendersThrough = (element: Element) => isVisible(element) || renderedSurfaceFor(element) !== element
   const performLocatorPrep = async (descriptor: LocatorDescriptor, options: PrepOptions = {}) => {
     const target = resolveActionTarget(descriptor)
     if (target.ok !== true) return { ...target, retryable: target.matchCount === 0 && !hasExplicitRef(descriptor) }
@@ -1980,7 +1984,7 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     if (!node) return { ok: false, error: 'element not found', matchCount: 0 }
     if (options.keyboard) {
       if (isDisabled(node)) return { ok: false, error: 'element is not enabled' }
-      if (!isVisible(node) || node.closest('[inert]')) return { ok: false, error: 'element is not visible or is inert' }
+      if (!isVisibleOrRendersThrough(node) || node.closest('[inert]')) return { ok: false, error: 'element is not visible or is inert' }
       const modal = Array.from(node.ownerDocument.querySelectorAll('dialog[open], [aria-modal="true"]')).find(el => {
         let nativeModal = false
         try { nativeModal = el.matches(':modal') } catch { /* Older DOM fixtures lack :modal. */ }
@@ -2013,7 +2017,7 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     })
     // Pointer surfaces: the element, then its labels for native check controls.
     const candidates = pointerCandidatesFor(node)
-    const visibleSurfaces = candidates.filter((candidate) => isVisible(candidate))
+    const visibleSurfaces = candidates.filter((candidate) => isVisibleOrRendersThrough(candidate))
     if (!options.force && visibleSurfaces.length === 0) {
       const hiddenTarget = describeHiddenTarget(node)
       return { ok: false, error: 'element is not visible', ...(hiddenTarget ? { hiddenTarget } : {}), ...metadata }

@@ -434,3 +434,28 @@ test('a display:contents link is prepared for a click on its first rendered chil
     }
   })
 })
+
+test('a display:contents link whose content is re-shown behind a hidden wrapper is prepared for a click on the re-shown part', async () => {
+  await withHelper('<a id="open" href="/x" style="display:contents"><div id="wrap" style="visibility:hidden"><span id="shown" style="visibility:visible">Open</span></div></a>', async (helper, doc) => {
+    const view = doc.defaultView!
+    const elementProto = view.Element.prototype as unknown as { getBoundingClientRect: () => DOMRect; checkVisibility?: () => boolean }
+    const originalRect = elementProto.getBoundingClientRect
+    const boxless = (node: Element) => view.getComputedStyle(node).display === 'contents'
+    elementProto.getBoundingClientRect = function (this: Element) {
+      const width = boxless(this) ? 0 : this.id === 'shown' ? 30 : 80
+      return { x: 5, y: 5, width, height: width ? 12 : 0, top: 5, left: 5, right: 5 + width, bottom: 17, toJSON() {} } as DOMRect
+    }
+    elementProto.checkVisibility = function (this: Element) { return !boxless(this) }
+    try {
+      const prepared = await (helper as unknown as { performLocatorPrep: (descriptor: unknown, options?: unknown) => Promise<Record<string, unknown>> })
+        .performLocatorPrep({ kind: 'css', value: '#open' })
+      assert.equal(prepared.ok, true, JSON.stringify(prepared))
+      // The hidden wrapper is 80 wide; the click box is the re-shown span.
+      assert.equal((prepared.box as { width: number }).width, 30)
+    } finally {
+      elementProto.getBoundingClientRect = originalRect
+      delete elementProto.checkVisibility
+    }
+  })
+})
+
