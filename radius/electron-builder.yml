@@ -258,7 +258,8 @@ mac:
           public.filename-extension: [webm]
           public.mime-type: [video/webm, audio/webm]
     NSCameraUsageDescription: "Radius requests access to the device's camera."
-    NSMicrophoneUsageDescription: "Radius requests access to the device's microphone."
+    NSMicrophoneUsageDescription: "Websites you allow, like video calls and voice notes, can use your microphone."
+    NSLocalNetworkUsageDescription: "Websites you allow can connect to devices on your local network, like printers, routers, or local development servers."
     NSDownloadsFolderUsageDescription: "Radius requests access to the user's Downloads folder."
     LSEnvironment:
       ELECTRON_OS_CRYPT_APP_NAME: "Radius"
