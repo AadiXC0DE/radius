@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import {
   BROWSER_TELEMETRY_COUNTERS, BROWSER_TELEMETRY_COUNT_LIMIT,
   type BrowserTelemetryCounter, type BrowserTelemetryCounters, type BrowserTelemetryError,
-  type BrowserTelemetryEvent, type BrowserTelemetryProperties,
+  type BrowserTelemetryEvent, type BrowserTelemetryProperties, type BrowserTelemetryTimeoutPending,
 } from '@inspector/contracts'
 
 type Emit = (event: BrowserTelemetryEvent, properties: BrowserTelemetryProperties) => void
@@ -14,6 +14,10 @@ type Scope = {
   lateReported: boolean
   late: NonNullable<BrowserTelemetryProperties['late_completion']>
   error?: BrowserTelemetryError
+  // Set with `error` when it is a timeout: which kind of wait gave up.
+  timeoutSource?: 'navigation' | 'operation'
+  // browser_run only: what the cell was waiting on when its own deadline passed.
+  deadline?: { pending: BrowserTelemetryTimeoutPending; pendingMs: number }
   apiError?: unknown
   base: BrowserTelemetryProperties
   emit: Emit
@@ -41,6 +45,22 @@ export function browserErrorCategory(error: unknown, fallback: BrowserTelemetryE
     if (/Protocol error|Target closed|Session closed|debugger.*(?:attach|detach)|WebContents.*destroyed|CDP.*(?:disconnect|closed)/i.test(message)) return 'transport'
   } catch { /* An opaque user throw must not break telemetry. */ }
   return fallback
+}
+
+/** Classify a failure once, at the point the error is in hand. Only the two
+ * enums are kept; the error and its message are not. */
+function noteFailure(scope: Scope, error: unknown, fallback?: BrowserTelemetryError): void {
+  scope.error = browserErrorCategory(error, fallback)
+  scope.timeoutSource = undefined
+  if (scope.error !== 'timeout') return
+  let navigation = false
+  try {
+    const e = error as { name?: string; message?: string }
+    const message = typeof error === 'string' ? error : typeof e?.message === 'string' ? e.message : ''
+    navigation = e?.name === 'AgentPageNavigationTimeoutError'
+      || /\b(?:goto|reload|goBack|goForward|loadURL|waitForLoadState|waitForURL|waitForNavigation|navigat\w*)\b[^.]*timed out/i.test(message)
+  } catch { /* An opaque user throw must not break telemetry. */ }
+  scope.timeoutSource = navigation ? 'navigation' : 'operation'
 }
 
 function safeEmit(emit: Emit, event: BrowserTelemetryEvent, properties: BrowserTelemetryProperties): void {
@@ -75,7 +95,18 @@ export function recordBrowserApiError(error: unknown): void {
 
 export function recordBrowserCellFailure(error: unknown): void {
   const scope = active.getStore()
-  if (scope && !scope.closed) scope.error = browserErrorCategory(error, scope.apiError === error ? 'unexpected' : 'script')
+  if (scope && !scope.closed) noteFailure(scope, error, scope.apiError === error ? 'unexpected' : 'script')
+}
+
+/** browser_run's own deadline passed. Recorded once, when it passes, whether
+ * the cell then finishes late or is reported as timed out. */
+export function recordBrowserCellDeadline(pending: BrowserTelemetryTimeoutPending, pendingMs: number): void {
+  const scope = active.getStore()
+  if (!scope || scope.closed || scope.deadline) return
+  scope.deadline = {
+    pending,
+    pendingMs: Number.isFinite(pendingMs) ? Math.min(86_400_000, Math.max(0, Math.round(pendingMs))) : 0,
+  }
 }
 
 export function recordBrowserLateCompletion(late: Scope['late']): void {
@@ -140,13 +171,13 @@ export async function traceBrowserTool<T>(
         failed = descriptor?.value === false
         if (failed && !scope.error) {
           const error = Object.getOwnPropertyDescriptor(result, 'error')?.value
-          scope.error = browserErrorCategory(error, 'script')
+          noteFailure(scope, error, 'script')
         }
       } catch { /* Do not execute getters or alter the returned value. */ }
       return result
     } catch (error) {
       failed = true
-      scope.error = browserErrorCategory(error)
+      noteFailure(scope, error)
       throw error
     } finally {
       finishAction?.(failed)
@@ -159,7 +190,13 @@ export async function traceBrowserTool<T>(
         ...base, event_id: randomUUID(), occurred_at: new Date().toISOString(),
         duration_ms: Math.min(86_400_000, Math.max(0, Math.round(performance.now() - started))),
         outcome, error_category: category, failure_phase: admitted ? 'execution' : 'admission',
-        late_completion: scope.late, counters_saturated: scope.saturated, ...scope.counts,
+        late_completion: scope.late,
+        // The cell deadline wins: a cell that outlived it is a deadline event
+        // even when it then finished, or failed for another reason.
+        timeout_source: scope.deadline || scope.late !== 'none' ? 'cell_deadline'
+          : category === 'timeout' ? scope.timeoutSource ?? 'operation' : 'none',
+        timeout_pending: scope.deadline?.pending ?? 'none', timeout_pending_ms: scope.deadline?.pendingMs ?? 0,
+        counters_saturated: scope.saturated, ...scope.counts,
       })
     }
   })

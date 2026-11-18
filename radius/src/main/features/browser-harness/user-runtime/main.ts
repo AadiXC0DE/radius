@@ -1,4 +1,4 @@
-import { recordBrowserCellFailure, recordBrowserLateCompletion, recordBrowserMetric } from '../telemetry/scope.ts'
+import { recordBrowserCellDeadline, recordBrowserCellFailure, recordBrowserLateCompletion, recordBrowserMetric } from '../telemetry/scope.ts'
 import type { WebContents } from 'electron'
 import { Script } from 'node:vm'
 
@@ -24,6 +24,7 @@ import {
 import { normalizeBrowserRunErrorMessage } from './run-error-message.ts'
 import { createOperationReview } from './operation-review.ts'
 import { describePartialCell } from './partial-cell.ts'
+import { describePendingAtDeadline } from './deadline-pending.ts'
 
 import {
   reviewContextForEntry,
@@ -627,6 +628,10 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
         recordBrowserLateCompletion(lateCompletion)
       }
     } else {
+      // Telemetry only: what the cell was waiting on as the deadline passed,
+      // read before the grace windows let those calls settle or be aborted.
+      const pendingAtDeadline = describePendingAtDeadline(operationReview.snapshot().operations)
+      recordBrowserCellDeadline(pendingAtDeadline.pending, pendingAtDeadline.pendingMs)
       // Grace 1 — natural settle: a deliberate tail (a release, a click commit)
       // usually lands within moments of the deadline. Effects that complete
       // here are applied and reported truthfully instead of blocked-and-retried.
