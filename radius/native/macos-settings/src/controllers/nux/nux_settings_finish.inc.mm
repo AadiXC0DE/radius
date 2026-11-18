@@ -97,41 +97,32 @@
     animated:[self shouldAnimateToPhase:@"default-browser"] direction:1 resetTimers:YES];
   RadiusSettingsOnboardingPage* page = [[RadiusSettingsOnboardingPage alloc]
     initWithFrame:scene.bounds title:@"Open your links in Radius"
-    subtitle:@"Choose where links from other apps open."
+    subtitle:@"Make Radius your default, and links from Mail, Messages, and Slack open here."
     step:6 total:8];
   page.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   [scene addSubview:page];
-  FlippedView* content = [self settingsFinishContentForPage:page height:356 symbol:nil];
-  RadiusSettingsBrowserBloom* bloom=[[RadiusSettingsBrowserBloom alloc] initWithFrame:NSMakeRect(0,0,NSWidth(content.bounds),280)];
-  bloom.autoresizingMask=NSViewWidthSizable;[content addSubview:bloom];
-  CGFloat width = MIN(560,NSWidth(content.bounds));
-  RadiusSettingsGroupView* selector=RadiusSettingsGroup(NSMakeRect((NSWidth(content.bounds)-width)/2,296,width,56),YES);
-  selector.identifier=@"nux-default-browser-selector";
-  selector.autoresizingMask=NSViewMinXMargin|NSViewMaxXMargin;
-  selector.accessibilityRole=NSAccessibilityRadioGroupRole;
-  selector.accessibilityLabel=@"Default browser preference";
-  [content addSubview:selector];
-  CGFloat gap=4, buttonWidth=(width-8-gap)/2;
-  self.defaultBrowserOptionButtons = [NSMutableDictionary dictionaryWithCapacity:2];
-  NSArray<NSString*>* ids = @[@"yes", @"no"];
-  NSArray<NSString*>* titles = @[@"Make Radius my default", @"Keep my current browser"];
-  for (NSUInteger index = 0; index < ids.count; index++) {
-    RadiusSettingsOnboardingChoiceButton* option = [[RadiusSettingsOnboardingChoiceButton alloc] initWithFrame:
-      NSMakeRect(4+index*(buttonWidth+gap),4,buttonWidth,48)];
-    option.title = titles[index];
-    option.identifier = ids[index];
-    option.target = self;
-    option.action = @selector(chooseDefaultBrowserOption:);
-    option.autoresizingMask = NSViewWidthSizable | (index==0?NSViewMaxXMargin:NSViewMinXMargin);
-    option.accessibilityRole = NSAccessibilityRadioButtonRole;
-    option.accessibilityLabel = option.title;
-    self.defaultBrowserOptionButtons[option.identifier] = option;
-    [selector addSubview:option];
-  }
-  self.defaultBrowserNextButton = RadiusOnboardingAction(@"Open Radius", self, @selector(confirmDefaultBrowserChoice:), YES);
-  [page placePrimaryButton:self.defaultBrowserNextButton secondaryButton:nil];
-  [self selectDefaultBrowserChoice:self.selectedDefaultBrowserChoice.length > 0 ? self.selectedDefaultBrowserChoice : @"yes"];
+  page.browserFocusedLayout=YES;
+  RadiusNuxExternalLinksPreview* preview=[[RadiusNuxExternalLinksPreview alloc]initWithFrame:NSZeroRect];
+  page.browserPreview=preview;[page.body addSubview:preview];[page layout];
+  self.defaultBrowserOptionButtons = nil;
+  // Return always means Make Default, independent of any older saved toggle.
+  self.selectedDefaultBrowserChoice=@"yes";
+  self.defaultBrowserNextButton = RadiusOnboardingAction(@"Make Default", self, @selector(makeDefaultAndOpenRadius:), YES);
+  self.defaultBrowserNextButton.identifier=@"nux-make-default";
+  RadiusSettingsActionButton* notNow=RadiusOnboardingAction(@"Not Now",self,@selector(openRadiusWithoutDefault:),NO);
+  notNow.identifier=@"nux-default-not-now";notNow.plain=YES;
+  [page placePrimaryButton:self.defaultBrowserNextButton secondaryButton:notNow];
   [self addBottomNavigationToScene:scene];
+}
+
+- (void)makeDefaultAndOpenRadius:(id)sender {
+  self.selectedDefaultBrowserChoice=@"yes";
+  [self confirmDefaultBrowserChoice:sender];
+}
+
+- (void)openRadiusWithoutDefault:(id)sender {
+  self.selectedDefaultBrowserChoice=@"no";
+  [self confirmDefaultBrowserChoice:sender];
 }
 
 - (void)renderSettingsStampScene {

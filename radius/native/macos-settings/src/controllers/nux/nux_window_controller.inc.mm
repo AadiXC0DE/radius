@@ -1844,6 +1844,8 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (void)selectDefaultBrowserChoice:(NSString*)choice;
 - (void)updateDefaultBrowserNextButtonState;
 - (void)confirmDefaultBrowserChoice:(id)sender;
+- (void)makeDefaultAndOpenRadius:(id)sender;
+- (void)openRadiusWithoutDefault:(id)sender;
 @end
 
 static BOOL RadiusNuxWindowHasTextEntryFocus(NSWindow* window);
@@ -4355,7 +4357,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     return;
   }
   if ([phase isEqualToString:@"default-browser"]) {
-    [self confirmDefaultBrowserChoice:sender];
+    [self.defaultBrowserNextButton performClick:sender];
     return;
   }
   if ([phase isEqualToString:@"stamp"]) {
