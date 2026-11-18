@@ -38,3 +38,44 @@ console.log(JSON.stringify({ row, filename: require('node:path').basename(__file
     assert.ok(map.sources.some((source: string) => source.endsWith('fixture.js')))
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
+
+// Release builds run @sentry/vite-plugin, which inserts its debug-ID snippet
+// after leading whitespace, comments and a directive (this regex is copied
+// from @sentry/bundler-plugin-core). The banner must survive that insertion
+// intact, or electron-vite adds a second shim and the build fails.
+test('main bundle keeps a single CommonJS shim when Sentry injects its debug-ID snippet', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'radius-esm-shim-sentry-'))
+  try {
+    const entry = join(directory, 'fixture.js')
+    writeFileSync(entry, `import { basename } from 'node:path';
+console.log(JSON.stringify({ filename: basename(__filename), resolved: typeof require.resolve }));
+`)
+    const configPath = join(directory, 'electron.vite.config.mjs')
+    writeFileSync(configPath, `
+const COMMENT_USE_STRICT_REGEX = /^(?:\\s*|\\/\\*(?:.|\\r|\\n)*?\\*\\/|\\/\\/.*[\\n\\r])*(?:"[^"]*";|'[^']*';)?/;
+const sentryLikeSnippet = {
+  name: 'sentry-like-debug-id',
+  renderChunk(code) {
+    const end = code.match(COMMENT_USE_STRICT_REGEX)?.[0].length ?? 0;
+    return code.slice(0, end) + ';globalThis.__debugIdInjected = true;' + code.slice(end);
+  },
+};
+export default {
+  main: {
+    root: ${JSON.stringify(resolve('.'))},
+    plugins: [sentryLikeSnippet],
+    build: { outDir: ${JSON.stringify(join(directory, 'out'))}, sourcemap: true,
+      rollupOptions: { input: ${JSON.stringify(entry)}, output: { format: 'es', entryFileNames: 'main.mjs', banner: ${JSON.stringify(RADIUS_MAIN_ESM_SHIM)} } },
+    },
+  },
+};
+`)
+    await build({ configFile: configPath, ignoreConfigWarning: true, logLevel: 'silent', mode: 'development' })
+    const output = join(directory, 'out/main.mjs')
+    const code = readFileSync(output, 'utf8')
+    assert.ok(code.includes('__debugIdInjected'))
+    assert.equal(code.match(/createRequire\(import\.meta\.url\)/g)?.length, 1)
+    const result = JSON.parse(execFileSync(process.execPath, [output], { encoding: 'utf8' }))
+    assert.deepEqual(result, { filename: 'main.mjs', resolved: 'function' })
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
