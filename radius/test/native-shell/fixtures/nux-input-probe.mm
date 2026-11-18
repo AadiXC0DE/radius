@@ -3,6 +3,12 @@
 #include <node_api.h>
 #include <cstring>
 
+static NSView* FindShell(NSView* view) {
+  if([view.accessibilityIdentifier isEqualToString:@"radius.native-shell.root"] && !view.hidden)return view;
+  for(NSView* child in view.subviews)if(NSView* found=FindShell(child))return found;
+  return nil;
+}
+
 // Test-only process-local AppKit events. Never move the user's pointer or
 // dispatch directly to the control: Electron's real frame must choose the hit.
 static void Click(NSWindow* window, NSPoint location, BOOL outside) {
@@ -39,6 +45,25 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
   napi_get_value_string_utf8(env,args[2],key,sizeof(key),nullptr);
   napi_get_value_double(env,args[3],&x);napi_get_value_double(env,args[4],&y);
   id controller=((id(*)(id,SEL))objc_msgSend)(NSClassFromString(@"RadiusNuxWindowController"),NSSelectorFromString(@"sharedController"));
+  if(!strcmp(operation,"window-chrome")) {
+    NSView* root=FindShell(window.contentView);
+    NSMutableArray* buttons=[NSMutableArray array];
+    for(NSNumber* type in @[@(NSWindowCloseButton),@(NSWindowMiniaturizeButton),@(NSWindowZoomButton)]) {
+      NSButton* button=[window standardWindowButton:(NSWindowButton)type.integerValue];
+      NSRect r=[button convertRect:button.bounds toView:root?:window.contentView];
+      NSRect inWindow=[button convertRect:button.bounds toView:nil];
+      [buttons addObject:@{@"x":@(r.origin.x),@"centerY":@(NSMidY(r)),
+        @"windowTop":@(NSHeight(window.frame)-NSMaxY(inWindow)),@"windowX":@(inWindow.origin.x),
+        @"hidden":@(button.hidden),@"alpha":@(button.alphaValue),
+        @"parent":NSStringFromClass(button.superview.class)?:@"nil"}];
+    }
+    NSDictionary* value=@{@"buttons":buttons,@"shellPresent":@(root!=nil),
+      @"rootFlipped":@(root.isFlipped),@"windowId":@(window.windowNumber),
+      @"contentHeight":@(NSHeight(window.contentView.frame)),
+      @"frameHeight":@(NSHeight(window.contentView.superview.frame))};
+    NSData* json=[NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+    napi_create_string_utf8(env,(const char*)json.bytes,json.length,&result);return result;
+  }
   NSView* view=!strcmp(key,"closeButton")?[window standardWindowButton:NSWindowCloseButton]:
     (key[0]?[controller valueForKeyPath:[NSString stringWithUTF8String:key]]:window.contentView);
   if(![view isKindOfClass:NSView.class]) { napi_throw_error(env,nullptr,"NUX view missing");return nullptr; }
