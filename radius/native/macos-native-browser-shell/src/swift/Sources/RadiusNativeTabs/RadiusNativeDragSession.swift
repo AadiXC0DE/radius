@@ -104,14 +104,18 @@ final class RadiusNativeDragSession {
     destination = next
     return haptic
   }
-  @discardableResult func beginCommit(_ kind: Commit) -> Bool {
+  @discardableResult func beginCommit(_ kind: Commit, retiringPreview: () -> Void = {}) -> Bool {
     guard phase == .dragging, destination.isActionable,
       kind == destination.commit else { return false }
     switch (source, kind) {
     case (.pane, .panes), (.pane, .sidebar), (.pane, .window), (.sidebar, .panes), (.sidebar, .sidebar), (.sidebar, .window), (.incoming, .sidebar): break
     default: return false
     }
-    phase = .committing(kind); return true
+    phase = .committing(kind)
+    // Retiring a claimed floating preview may synchronously reenter cleanup.
+    // Establish semantic ownership before it can turn a local drop into return.
+    retiringPreview()
+    return true
   }
   func committed() {
     guard case .committing(let kind) = phase else { return }; phase = .settling(kind)

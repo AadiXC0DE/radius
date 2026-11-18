@@ -159,6 +159,9 @@ function computeFingerprint(addonDir) {
     ...(path.basename(addonDir) === 'macos-native-browser-shell'
       ? ['preview_chrome.h', 'preview_image_layout.h', 'preview_path_geometry.h']
         .map(file => path.join(nativeRoot, 'macos-tab-tearout-preview/src', file)) : []),
+    ...(path.basename(addonDir) === 'macos-native-browser-shell'
+      ? [path.join(nativeRoot, 'pane-kit/Package.swift'),
+        ...walkSync(path.join(nativeRoot, 'pane-kit/Sources/RadiusPaneKit'))] : []),
     // Sentry's native implementation lives in bindings/, not src/.
     ...(path.basename(addonDir) === 'node-cpu-profiler' ? walkSync(path.join(addonDir, 'bindings')) : []),
     ...(usesSharedDialogStyle ? sharedDialogInputs : []),

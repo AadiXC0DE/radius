@@ -181,6 +181,48 @@ final class PaneKitTests: XCTestCase {
     XCTAssertNil(PaneDividerResize.resolve(weights: [1, 1], beforeIndex: 0, delta: 1, availableLength: .infinity))
     XCTAssertNil(PaneDividerResize.resolve(weights: [1, 1], beforeIndex: 0, delta: 1, availableLength: 100, minimumFraction: -1))
   }
+  func testWaterFilledDividerTracksPointerAndRecursiveMinima() throws {
+    for axis in [PaneAxis.horizontal, .vertical] {
+      for nested in [false, true] {
+        let first: PaneNode = nested
+          ? .split(id: "nested", axis: axis, children: [.pane("a"), .pane("b")], weights: [1, 1])
+          : .pane("a")
+        let snapshot = try PaneSnapshot(layoutID: "minimum", revision: 1,
+          root: .split(id: "root", axis: axis, children: [first, .pane("c"), .pane("d")], weights: [0.001, 1, 1]))
+        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 1000)
+        let geometry = try PaneGeometry.resolve(snapshot, in: bounds)
+        let divider = try XCTUnwrap(geometry.dividers.first { $0.splitID == "root" && $0.beforeIndex == 0 })
+        let minimum: CGFloat = axis == .horizontal ? 80 : 60
+        XCTAssertEqual(divider.weights[0], Double(nested ? minimum * 2 + 8 : minimum), accuracy: 1e-8)
+        for delta: CGFloat in [0, 1, 10, -10, 10000, -10000] {
+          let result = try XCTUnwrap(PaneDividerResize.resolve(divider: divider, delta: delta))
+          let updated = try PanePreview.resizing(snapshot, splitID: "root", weights: result.weights)
+          let next = try PaneGeometry.resolve(updated, in: bounds)
+          let moved = try XCTUnwrap(next.dividers.first { $0.splitID == "root" && $0.beforeIndex == 0 })
+          let actual = axis == .horizontal ? moved.frame.minX - divider.frame.minX : moved.frame.minY - divider.frame.minY
+          XCTAssertEqual(actual, result.appliedDelta, accuracy: 1e-8)
+          if delta >= 0 && delta <= 10 { XCTAssertEqual(actual, delta, accuracy: 1e-8) }
+          if delta < 0 { XCTAssertEqual(actual, 0, accuracy: 1e-8) }
+          XCTAssertEqual(next.frames["d"], geometry.frames["d"], "Uninvolved sibling must not move")
+          XCTAssertGreaterThanOrEqual(result.weights[0] + 1e-8, Double(divider.minimumLengths[0]))
+          XCTAssertGreaterThanOrEqual(result.weights[1] + 1e-8, Double(divider.minimumLengths[1]))
+        }
+        XCTAssertNil(PaneDividerResize.resolve(divider: divider, delta: .nan))
+        XCTAssertNil(PaneDividerResize.resolve(divider: divider, delta: .infinity))
+      }
+    }
+  }
+  func testReportedTwoPaneMinimumCaseMovesEightyToNinetyPoints() throws {
+    let snapshot = try PaneSnapshot(layoutID: "two", revision: 1,
+      root: .split(id: "row", axis: .horizontal, children: [.pane("a"), .pane("b")], weights: [0.001, 1]))
+    let bounds = CGRect(x: 0, y: 0, width: 1000, height: 500)
+    let geometry = try PaneGeometry.resolve(snapshot, in: bounds)
+    XCTAssertEqual(try XCTUnwrap(geometry.frames["a"]).width, 80, accuracy: 1e-8)
+    let resized = try XCTUnwrap(PaneDividerResize.resolve(divider: XCTUnwrap(geometry.dividers.first), delta: 10))
+    let preview = try PanePreview.resizing(snapshot, splitID: "row", weights: resized.weights)
+    XCTAssertEqual(try XCTUnwrap(PaneGeometry.resolve(preview, in: bounds).frames["a"]).width, 90, accuracy: 1e-8)
+    XCTAssertEqual(resized.appliedDelta, 10, accuracy: 1e-8)
+  }
   func testRapidNestedMovesAndMotionKeepSixIdentities() throws {
     var s = try PaneSnapshot(layoutID: "stress", revision: 0,
       root: .split(id: "root", axis: .horizontal, children: (0..<6).map { .pane("p\($0)") }, weights: Array(repeating: 1, count: 6)))

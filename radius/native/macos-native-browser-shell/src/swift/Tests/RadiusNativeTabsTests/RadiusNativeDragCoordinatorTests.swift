@@ -52,6 +52,33 @@ final class RadiusNativeDragCoordinatorTests: XCTestCase {
       XCTAssertFalse(session.beginCommit(.sidebar))
     }
   }
+  func testQuickFloatingReturnCommitsBeforeRetiringPreview() throws {
+    for claimed in [false, true] {
+      let coordinator = RadiusNativeDragCoordinator()
+      let session = try start(coordinator, .sidebar)
+      _ = session.accept(.outsideWindow)
+      if claimed { XCTAssertTrue(session.claimFloating()) }
+      _ = session.accept(.tabStrip(.normal(orderIndex: 2)))
+      var retired = 0
+      let retire = {
+        retired += 1
+        // The production floating teardown takes this branch while it still
+        // owns the ghost. It must observe the local commit before running.
+        if !session.committing { session.returnToSource() }
+      }
+      XCTAssertTrue(session.beginCommit(.sidebar, retiringPreview: retire))
+      XCTAssertEqual(retired, 1)
+      XCTAssertEqual(session.phase, .committing(.sidebar))
+      XCTAssertFalse(session.beginCommit(.sidebar, retiringPreview: retire))
+      XCTAssertEqual(retired, 1, "No duplicate cleanup or semantic emission")
+      session.releaseFloating() // Late native receipt must not cancel commit.
+      session.committed()
+      XCTAssertEqual(session.phase, .settling(.sidebar))
+    }
+    let cancelled = try start(RadiusNativeDragCoordinator(), .sidebar)
+    cancelled.returnToSource()
+    XCTAssertFalse(cancelled.beginCommit(.sidebar, retiringPreview: { XCTFail("Rejected commit cannot retire preview") }))
+  }
   func testPaneSidebarBorrowsLocalLeaseAndReturnsWithoutEndingGesture() throws {
     let coordinator = RadiusNativeDragCoordinator()
     let pane = try start(coordinator, .pane)

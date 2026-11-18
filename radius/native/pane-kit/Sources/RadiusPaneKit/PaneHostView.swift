@@ -89,6 +89,7 @@ public struct PaneResizeIntent: Sendable {
       cards[id] = card; addSubview(card, positioned: .below, relativeTo: indicator)
     }
     for (id, card) in cards {
+      if resolved.frames[id] != nil { card.isHidden = false }
       card.header.title = titleProvider?(id) ?? id
       card.header.setAccessibilityLabel(card.header.title)
       card.layer?.borderColor = (id == next.focusedPaneID ? NSColor.controlAccentColor : .separatorColor).cgColor
@@ -153,6 +154,7 @@ public struct PaneResizeIntent: Sendable {
   }
 
   public func endDrag(at point: CGPoint) {
+    guard drag.phase == .pressed || drag.phase == .dragging else { return }
     guard let snapshot else { cancelInteraction(); return }
     let completion = drag.end(at: point, current: snapshot)
     let contentSizes = pinnedSizes
@@ -160,15 +162,7 @@ public struct PaneResizeIntent: Sendable {
     switch completion {
     case .click(let id): onFocusRequested?(id)
     case .move(let intent):
-      // Revalidate geometry at release; a minimum-size rejection is not a drop.
-      guard let request = onMoveRequested,
-        let projected = try? PanePreview.project(intent, in: snapshot),
-        let resolved = try? PaneGeometry.resolve(projected, in: bounds) else { return }
-      // Keep the landing presentation while the host asynchronously accepts or rejects.
-      // This never changes snapshot, focus, or browser ownership.
-      pendingMove = intent; pinnedSizes = contentSizes
-      present(resolved, animated: true)
-      request(intent)
+      submitMove(intent, in: snapshot, contentSizes: contentSizes)
     case .cancelled, .noTarget: break
     }
   }
@@ -184,7 +178,8 @@ public struct PaneResizeIntent: Sendable {
   }
 
   public func requestMove(paneID: String, toward zone: PaneDropZone) {
-    guard pendingMove == nil else { return }
+    guard pendingMove == nil, resizeStart == nil,
+      drag.phase != .pressed, drag.phase != .dragging else { return }
     guard let snapshot, let geometry, let source = geometry.frames[paneID] else { return }
     let candidates = geometry.order.filter { id in
       guard id != paneID, let r = geometry.frames[id] else { return false }
@@ -202,20 +197,32 @@ public struct PaneResizeIntent: Sendable {
     }) else { return }
     let intent = PaneMoveIntent(layoutID: snapshot.layoutID, expectedRevision: snapshot.revision,
                                sourceID: paneID, targetID: target, zone: zone)
-    guard let preview = try? PanePreview.project(intent, in: snapshot),
-      (try? PaneGeometry.resolve(preview, in: bounds)) != nil else { return }
-    onMoveRequested?(intent)
+    submitMove(intent, in: snapshot, contentSizes: cards.mapValues { $0.content.frame.size })
+  }
+
+  private func submitMove(_ intent: PaneMoveIntent, in snapshot: PaneSnapshot,
+                          contentSizes: [String: CGSize]) {
+    guard pendingMove == nil, let request = onMoveRequested,
+      let projected = try? PanePreview.project(intent, in: snapshot),
+      let resolved = try? PaneGeometry.resolve(projected, in: bounds) else { return }
+    // Both input paths acquire the same lease before a possibly synchronous
+    // callback. Only accepted state or a matching rejection can release it.
+    pendingMove = intent; pinnedSizes = contentSizes
+    present(resolved, animated: true)
+    request(intent)
   }
 
   fileprivate func focus(_ id: String) { onFocusRequested?(id) }
-  fileprivate func beginResize(_ divider: PaneDivider) {
+  fileprivate func beginResize(_ divider: PaneDivider) -> Bool {
+    guard pendingMove == nil, snapshot != nil else { return false }
     clearInteraction(); resizeStart = snapshot; resizePreview = snapshot; resizeDivider = divider
     installEscapeMonitor()
+    return true
   }
   fileprivate func resize(delta: CGFloat, commit: Bool) {
-    guard let original = resizeStart, original == snapshot, let divider = resizeDivider,
-      let result = PaneDividerResize.resolve(weights: divider.weights, beforeIndex: divider.beforeIndex,
-        delta: delta, availableLength: divider.availableLength),
+    guard let original = resizeStart else { return }
+    guard original == snapshot, let divider = resizeDivider,
+      let result = PaneDividerResize.resolve(divider: divider, delta: delta),
       let preview = try? PanePreview.resizing(original, splitID: divider.splitID, weights: result.weights),
       let resolved = try? PaneGeometry.resolve(preview, in: bounds) else {
       if commit { cancelInteraction() }; return
@@ -351,9 +358,14 @@ public struct PaneResizeIntent: Sendable {
     (title as NSString).draw(in: CGRect(x: 32, y: 10, width: max(0, bounds.width - 44), height: 20), withAttributes: attributes)
   }
   override func mouseDown(with event: NSEvent) {
+    draggingHandle = false
     guard let host else { return }
-    draggingHandle = convert(event.locationInWindow, from: nil).x < 28
-    if draggingHandle { try? host.beginDrag(paneID: id, at: host.convert(event.locationInWindow, from: nil)) }
+    if convert(event.locationInWindow, from: nil).x < 28 {
+      do {
+        try host.beginDrag(paneID: id, at: host.convert(event.locationInWindow, from: nil))
+        draggingHandle = true
+      } catch { return }
+    }
     else { host.focus(id) }
   }
   override func mouseDragged(with event: NSEvent) {
@@ -377,7 +389,9 @@ public struct PaneResizeIntent: Sendable {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   override var mouseDownCanMoveWindow: Bool { false }
   override func resetCursorRects() { addCursorRect(bounds, cursor: divider.axis == .horizontal ? .resizeLeftRight : .resizeUpDown) }
-  override func mouseDown(with event: NSEvent) { start = event.locationInWindow; host?.beginResize(divider) }
+  override func mouseDown(with event: NSEvent) {
+    start = host?.beginResize(divider) == true ? event.locationInWindow : nil
+  }
   private func delta(_ event: NSEvent, start: CGPoint) -> CGFloat {
     divider.axis == .horizontal ? event.locationInWindow.x - start.x : start.y - event.locationInWindow.y
   }
@@ -385,7 +399,11 @@ public struct PaneResizeIntent: Sendable {
   override func mouseUp(with event: NSEvent) {
     if let start { host?.resize(delta: delta(event, start: start), commit: true) }; start = nil
   }
-  override func accessibilityPerformIncrement() -> Bool { adjust(1); return true }
-  override func accessibilityPerformDecrement() -> Bool { adjust(-1); return true }
-  private func adjust(_ direction: CGFloat) { host?.beginResize(divider); host?.resize(delta: divider.availableLength * 0.05 * direction, commit: true) }
+  override func accessibilityPerformIncrement() -> Bool { adjust(1) }
+  override func accessibilityPerformDecrement() -> Bool { adjust(-1) }
+  private func adjust(_ direction: CGFloat) -> Bool {
+    guard let host, host.beginResize(divider) else { return false }
+    host.resize(delta: divider.availableLength * 0.05 * direction, commit: true)
+    return true
+  }
 }

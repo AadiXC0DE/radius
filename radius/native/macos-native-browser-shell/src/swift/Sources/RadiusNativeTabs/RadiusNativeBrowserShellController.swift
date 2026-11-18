@@ -9815,8 +9815,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     let commitsTearOut = sourceItem.kind != .groupHeader
       && sidebarDragSession?.destination == .outsideWindow
       && preferredDragTabId(for: commandSource) != nil
-    if !commitsTearOut {
-      cancelTabTearOutSession(tabId: preferredDragTabId(for: commandSource), pointInWindow: point)
+    let retirePreview = {
+      self.cancelTabTearOutSession(tabId: self.preferredDragTabId(for: commandSource), pointInWindow: point)
     }
     draggedItemID = nil
     for row in rowViews.values where row.item.kind == .groupHeader { row.setTabDragState(active: false, sourceGroupID: nil) }
@@ -9843,7 +9843,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         )
     {
       committedMove = (drop.targetItem?.id != item.id || drop.targetPinned != item.pinned)
-        && sidebarDragSession?.beginCommit(.sidebar) == true
+        && sidebarDragSession?.beginCommit(.sidebar, retiringPreview: retirePreview) == true
       if committedMove {
         committedCommandId = emit(
           .reorderGroup(
@@ -9863,7 +9863,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     {
       committedMove =
         (drop.targetItem.id != sourceItem.id || drop.targetGroupId != sourceItem.groupId
-        || drop.targetPinned != sourceItem.pinned) && sidebarDragSession?.beginCommit(.sidebar) == true
+        || drop.targetPinned != sourceItem.pinned) && sidebarDragSession?.beginCommit(.sidebar, retiringPreview: retirePreview) == true
       let movingTabIDs = Set(commandSource.tabIds)
       let targetTabId =
         drop.targetItem.tabIds.first(where: { !movingTabIDs.contains($0) })
@@ -9886,6 +9886,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     } else {
       committedMove = false
     }
+    if !commitsTearOut && !committedMove { retirePreview() }
     if let session = sidebarDragSession {
       if !commitsTearOut {
         if committedMove { session.committed() }

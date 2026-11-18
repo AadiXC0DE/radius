@@ -305,6 +305,34 @@ final class RadiusNativeTearOutSourceTests: XCTestCase {
     }
   }
 
+  func testQuickReturnToDifferentRowEmitsReorderWhilePreviewStillOwnsSource() throws {
+    for split in [false, true] { for claimed in [false, true] {
+      try withDrag(split: split) { controller, source, _, intents in
+        let op = try operation(intents())
+        if claimed { XCTAssertNotNil(controller.tearOutSource(operationID: op, tabID: 1, action: "claim")) }
+        let root = try XCTUnwrap(source.window?.contentView)
+        let neighbor = try XCTUnwrap(descendants(root).first { $0.item.tabIds == [2] })
+        let target = neighbor.convert(CGPoint(x: 20, y: neighbor.bounds.height - 2), to: nil)
+        source.mouseDragged(with: event(.leftMouseDragged, target))
+        // No release receipt or run-loop delay between reentry and mouse-up.
+        source.mouseUp(with: event(.leftMouseUp, target))
+        let reorders = intents().filter { $0["action"] as? String == "reorder-tab" }
+        XCTAssertEqual(reorders.count, 1)
+        let reorder = try XCTUnwrap(reorders.first)
+        XCTAssertEqual(reorder["tabIds"] as? [Int], split ? [1, 3] : [1])
+        XCTAssertEqual(reorder["targetTabId"] as? Int, 2)
+        XCTAssertEqual(reorder["targetPosition"] as? String, "after")
+        let cancel = try XCTUnwrap(intents().firstIndex { $0["phase"] as? String == "cancel" })
+        let commit = try XCTUnwrap(intents().firstIndex { $0["action"] as? String == "reorder-tab" })
+        XCTAssertLessThan(cancel, commit, "Retire preview before emitting the semantic move")
+        if claimed {
+          XCTAssertNotNil(controller.tearOutSource(operationID: op, tabID: 1, action: "release"))
+          XCTAssertEqual(intents().filter { $0["action"] as? String == "reorder-tab" }.count, 1)
+        }
+      }
+    } }
+  }
+
   func testUnclaimedReentryRetainsSplitTargetsButCannotClaimUntilRelift() throws {
     try withDrag { controller, source, press, intents in
       let old = try operation(intents())

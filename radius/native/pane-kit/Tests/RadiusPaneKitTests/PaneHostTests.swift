@@ -60,6 +60,106 @@ import XCTest
     XCTAssertEqual(host.contentViewCount, 3)
   }
 
+  func testAcceptedSnapshotUnhidesCardsAfterUndersizedLayout() throws {
+    for animated in [false, true] {
+      let host = PaneHostView(frame: CGRect(x: 0, y: 0, width: 900, height: 500))
+      var content: [String: NSView] = [:]
+      host.contentProvider = { id in let view = NSView(); content[id] = view; return view }
+      try host.apply(makeSnapshot(), animated: false)
+      let original = try XCTUnwrap(content["a"])
+      host.setFrameSize(CGSize(width: 100, height: 100)); host.layout()
+      XCTAssertTrue(original.isHiddenOrHasHiddenAncestor)
+      try host.apply(.init(layoutID: "host", revision: 2, root: .pane("a")), animated: animated)
+      host.layout() // Same bounds must not be required to change again.
+      XCTAssertFalse(original.isHiddenOrHasHiddenAncestor)
+      XCTAssertTrue(content["a"] === original)
+      XCTAssertEqual(host.contentViewCount, 1)
+      XCTAssertEqual(host.displayedFrames["a"], host.bounds)
+    }
+  }
+
+  func testAccessibilityMoveSharesPendingOwnershipAndRejectsStaleReplies() throws {
+    let host = PaneHostView(frame: CGRect(x: 0, y: 0, width: 900, height: 500))
+    var requests: [PaneMoveIntent] = []
+    host.onMoveRequested = { requests.append($0) }
+    let original = try makeSnapshot()
+    try host.apply(original, animated: false)
+    host.requestMove(paneID: "a", toward: .right)
+    XCTAssertEqual(requests.count, 1)
+    let pending = try XCTUnwrap(host.pendingMove)
+    XCTAssertEqual(pending.sessionID, requests[0].sessionID)
+    XCTAssertEqual(host.snapshot, original)
+    host.requestMove(paneID: "b", toward: .left)
+    XCTAssertEqual(requests.count, 1)
+    XCTAssertThrowsError(try host.beginDrag(paneID: "b", at: .zero))
+    host.rejectMove(sessionID: UUID()); XCTAssertNotNil(host.pendingMove)
+    host.rejectMove(sessionID: pending.sessionID); XCTAssertNil(host.pendingMove)
+    host.requestMove(paneID: "a", toward: .right)
+    XCTAssertEqual(requests.count, 2)
+    host.rejectMove(sessionID: pending.sessionID); XCTAssertNotNil(host.pendingMove)
+    let accepted = try PanePreview.project(requests[1], in: original)
+    try host.apply(.init(layoutID: "host", revision: 2, root: accepted.root), animated: false)
+    XCTAssertNil(host.pendingMove)
+    try host.beginDrag(paneID: "b", at: .zero)
+    host.requestMove(paneID: "a", toward: .right)
+    XCTAssertEqual(requests.count, 2, "Accessibility cannot interrupt a pointer gesture")
+    host.cancelInteraction()
+  }
+
+  func testSynchronousAccessibilityAcceptanceDoesNotLeavePendingMove() throws {
+    let host = PaneHostView(frame: CGRect(x: 0, y: 0, width: 900, height: 500))
+    try host.apply(makeSnapshot(), animated: false)
+    host.onMoveRequested = { [unowned host] intent in
+      XCTAssertNotNil(host.pendingMove, "Ownership must precede the callback")
+      let preview = try! PanePreview.project(intent, in: host.snapshot!)
+      try! host.apply(.init(layoutID: "host", revision: 2, root: preview.root), animated: false)
+    }
+    host.requestMove(paneID: "a", toward: .right)
+    XCTAssertEqual(host.snapshot?.revision, 2)
+    XCTAssertNil(host.pendingMove)
+  }
+
+  func testRejectedPointerSequencesCannotReleasePendingAccessibilityMove() throws {
+    for divider in [false, true] { for moves in [false, true] { for replyBeforeUp in [false, true] {
+      let host = PaneHostView(frame: CGRect(x: 0, y: 0, width: 900, height: 500))
+      var requests: [PaneMoveIntent] = [], resizes = 0
+      host.onMoveRequested = { requests.append($0) }
+      host.onResizeRequested = { _ in resizes += 1 }
+      try host.apply(makeSnapshot(), animated: false)
+      func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+      let handle = try XCTUnwrap(descendants(host).first {
+        divider ? $0.accessibilityRole() == .splitter : $0.accessibilityIdentifier() == "radius.pane.grip.a"
+      })
+      let point = handle.convert(CGPoint(x: 10, y: 10), to: nil)
+      func event(_ type: NSEvent.EventType, moved: Bool = false) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type,
+          location: CGPoint(x: point.x + (moved ? 40 : 0), y: point.y), modifierFlags: [],
+          timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+      }
+      host.requestMove(paneID: "a", toward: .right)
+      let first = try XCTUnwrap(host.pendingMove)
+      handle.mouseDown(with: try event(.leftMouseDown))
+      if replyBeforeUp {
+        host.rejectMove(sessionID: first.sessionID)
+        host.requestMove(paneID: "a", toward: .right)
+      }
+      let pending = try XCTUnwrap(host.pendingMove)
+      if moves { handle.mouseDragged(with: try event(.leftMouseDragged, moved: true)) }
+      handle.mouseUp(with: try event(.leftMouseUp, moved: moves))
+      XCTAssertEqual(host.pendingMove?.sessionID, pending.sessionID)
+      host.requestMove(paneID: "b", toward: .left)
+      XCTAssertEqual(requests.count, replyBeforeUp ? 2 : 1)
+      if divider {
+        XCTAssertFalse(handle.accessibilityPerformIncrement())
+        XCTAssertFalse(handle.accessibilityPerformDecrement())
+        XCTAssertEqual(host.pendingMove?.sessionID, pending.sessionID)
+      }
+      XCTAssertEqual(resizes, 0)
+      host.rejectMove(sessionID: pending.sessionID)
+      XCTAssertNil(host.pendingMove)
+    } } }
+  }
+
   func testAsyncRejectionIsSessionFencedAndContentStaysPinnedDuringHover() throws {
     let host = PaneHostView(frame: CGRect(x: 0, y: 0, width: 900, height: 500))
     var views: [String: NSView] = [:]

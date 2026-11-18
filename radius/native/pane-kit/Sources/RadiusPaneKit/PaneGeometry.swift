@@ -9,6 +9,7 @@ public struct PaneDivider: Equatable, Sendable {
   public let container: CGRect
   public let weights: [Double]
   public let availableLength: CGFloat
+  public let minimumLengths: [CGFloat]
 }
 
 public struct PaneGeometry: Equatable, Sendable {
@@ -72,7 +73,8 @@ public struct PaneGeometry: Equatable, Sendable {
               ? CGRect(x: cursor, y: rect.minY, width: gap, height: rect.height)
               : CGRect(x: rect.minX, y: cursor, width: rect.width, height: gap)
             dividers.append(.init(splitID: id, beforeIndex: i, axis: axis, frame: frame,
-                                  container: rect, weights: weights, availableLength: length))
+                                  container: rect, weights: lengths.map(Double.init), availableLength: length,
+                                  minimumLengths: mins))
             cursor += gap
           }
         }
@@ -87,6 +89,20 @@ public enum PaneDividerResize {
   public struct Result: Equatable, Sendable {
     public let weights: [Double]
     public let appliedDelta: CGFloat
+  }
+  /// PaneKit's water-filled geometry uses recursive point minima, not Radius's
+  /// separate fractional policy. Preserve the displayed siblings as weights.
+  public static func resolve(divider: PaneDivider, delta: CGFloat) -> Result? {
+    let i = divider.beforeIndex, sizes = divider.weights, mins = divider.minimumLengths
+    guard i >= 0, i + 1 < sizes.count, mins.count == sizes.count,
+      delta.isFinite, sizes.allSatisfy({ $0.isFinite && $0 >= 0 }),
+      mins.allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
+    let pair = sizes[i] + sizes[i + 1], lower = Double(mins[i]), upper = pair - Double(mins[i + 1])
+    guard pair.isFinite, upper + 1e-9 >= lower else { return nil }
+    let before = min(max(lower, upper), max(lower, sizes[i] + Double(delta)))
+    var result = sizes
+    result[i] = before; result[i + 1] = pair - before
+    return .init(weights: result, appliedDelta: CGFloat(before - sizes[i]))
   }
   public static func resolve(weights: [Double], beforeIndex: Int, delta: CGFloat,
                              availableLength: CGFloat, minimumFraction: Double = 0.12) -> Result? {
