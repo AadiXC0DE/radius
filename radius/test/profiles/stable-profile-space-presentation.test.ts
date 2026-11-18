@@ -13,6 +13,126 @@ class Window implements StableSpaceWindow {
   presentBrowserViewportSource(source: StableSpaceWindow) { this.presentations.push(source.id); return this.accepted }
 }
 
+function neutralFixture() {
+  const host = new Window(100), bootstrap = new Window(1), imported = new Window(2)
+  const events: string[] = []
+  let veto = 0
+  const surface = new StableProfileSpacePresentation<Window>({
+    present: (from, to) => { events.push(`present:${from.id}:${to.id}`); return true }, focus: () => {},
+  }, {
+    cancelSwitches: () => {}, ready: async window => { assert.notEqual(window, host) },
+    requestClose: async window => {
+      assert.equal(surface.interceptClose(window), false)
+      events.push(`close:${window.id}`)
+      if (window.id === veto) return false
+      window.destroyed = true
+      surface.closed(window.id)
+      return true
+    },
+    hide: () => events.push('hide'), show: () => events.push('show'),
+    selected: () => {}, rehost: () => events.push('rehost'), reportError: error => { throw error },
+  })
+  surface.createSurface(host, bootstrap)
+  return { host, bootstrap, imported, events, surface, veto: (id: number) => { veto = id } }
+}
+
+test('presentation host has no profile membership and intercepts close even with one runtime', () => {
+  const { host, bootstrap, surface } = neutralFixture()
+  assert.deepEqual(surface.members(host), [bootstrap])
+  assert.equal(surface.host(bootstrap), host)
+  assert.equal(surface.active(host), bootstrap)
+  assert.equal(surface.isNeutralHost(host), true)
+  assert.equal(surface.interceptClose(host), true)
+  assert.equal(surface.interceptClose(bootstrap), false)
+})
+
+test('import retirement preserves the original native host without rehost, show, hide or resize', async () => {
+  const { host, bootstrap, imported, events, surface } = neutralFixture()
+  surface.attach(bootstrap, imported)
+  surface.present(bootstrap, imported)
+  events.length = 0
+  assert.equal(await surface.closeMember(bootstrap, () => assert.fail('no replacement bounds')), true)
+  assert.deepEqual(events, ['close:1'])
+  assert.equal(bootstrap.isDestroyed(), true)
+  assert.equal(host.isDestroyed(), false)
+  assert.equal(surface.host(imported), host)
+  assert.equal(surface.active(host), imported)
+  assert.deepEqual(surface.members(host), [imported])
+})
+
+test('bootstrap unload veto retains its profile runtime without disturbing the imported presentation', async () => {
+  const { host, bootstrap, imported, events, surface, veto } = neutralFixture()
+  surface.attach(bootstrap, imported); surface.present(bootstrap, imported)
+  events.length = 0; veto(bootstrap.id)
+  assert.equal(await surface.closeMember(bootstrap), false)
+  assert.deepEqual(events, ['close:1'])
+  assert.equal(surface.active(host), imported)
+  assert.deepEqual(surface.members(host), [bootstrap, imported])
+})
+
+test('closing neutral host waits for runtime unloads, never renderer readiness on the host', async () => {
+  const { host, bootstrap, imported, events, surface } = neutralFixture()
+  surface.attach(bootstrap, imported); surface.present(bootstrap, imported)
+  events.length = 0
+  const first = surface.close(host)
+  assert.equal(surface.close(host), first)
+  assert.equal(await first, true)
+  assert.deepEqual(events.filter(event => event.startsWith('close:')), ['close:1', 'close:2', 'close:100'])
+})
+
+test('neutral host survives unload cancellation and shows the selected runtime again', async () => {
+  const { host, bootstrap, surface, events, veto } = neutralFixture()
+  veto(bootstrap.id)
+  assert.equal(await surface.close(host), false)
+  assert.equal(host.isDestroyed(), false)
+  assert.equal(surface.active(host), bootstrap)
+  assert.deepEqual(events, ['hide', 'close:1', 'show'])
+})
+
+test('unexpected last-runtime closure does not strand an empty neutral host', async () => {
+  const { host, bootstrap, surface } = neutralFixture()
+  bootstrap.destroyed = true
+  surface.closed(bootstrap.id)
+  assert.equal(await surface.close(host), true)
+  assert.equal(host.isDestroyed(), true)
+})
+
+test('post-overlay focus resolves the active runtime, never the presentation-only renderer', () => {
+  const host = new Window(100), initial = new Window(1), imported = new Window(2)
+  const focused: number[] = []
+  const surface = new StableProfileSpacePresentation<Window>({ present: () => true, focus: window => focused.push(window.id) })
+  surface.createSurface(host, initial)
+  surface.attach(initial, imported); surface.present(initial, imported)
+  focused.length = 0
+  surface.focusActive(host)
+  assert.deepEqual(focused, [imported.id])
+  imported.destroyed = true
+  surface.focusActive(host)
+  assert.deepEqual(focused, [imported.id])
+})
+
+test('deleting active member selects a survivor and restores selection when unload vetoes', async () => {
+  const { host, bootstrap, imported, surface, veto } = neutralFixture()
+  surface.attach(bootstrap, imported); surface.present(bootstrap, imported)
+  veto(imported.id)
+  assert.equal(await surface.closeMember(imported), false)
+  assert.equal(surface.active(host), imported)
+  veto(0)
+  assert.equal(await surface.closeMember(imported), true)
+  assert.equal(surface.active(host), bootstrap)
+  assert.equal(surface.host(bootstrap), host)
+})
+
+test('failed initial native presentation releases its lease without publishing a surface', () => {
+  const host = new Window(100), runtime = new Window(1)
+  const surface = new StableProfileSpacePresentation<Window>({ present: () => true, focus: () => {} })
+  host.accepted = false
+  assert.throws(() => surface.createSurface(host, runtime), /Unable to present/)
+  assert.equal(runtime.lease, null)
+  assert.equal(surface.isNeutralHost(host), false)
+  assert.equal(surface.host(runtime), runtime)
+})
+
 test('deactivation is post-commit, one-shot and does not fire for a rolled-back switch', () => {
   const a = new Window(1), b = new Window(2)
   let accepted = false, notified = 0

@@ -1,5 +1,5 @@
 import { BrowserWindow } from 'electron'
-import { activeProfileSpaceWindow } from '../features/profiles/window-manager/profile-space-presentation'
+import { activeProfileSpaceWindow, isProfileSpacePresentationHost } from '../features/profiles/window-manager/profile-space-presentation'
 
 // Tracks which BrowserWindow ids belong to the browser-shell (vs. settings,
 // dev tools, etc.). Set once during startup by the main entry point and read
@@ -42,7 +42,7 @@ function ownerWindowForAuxiliaryWindow(window: BrowserWindow): BrowserWindow | n
   if (
     !ownerWindow ||
     ownerWindow.isDestroyed() ||
-    !isBrowserShellWindowImpl(ownerWindow.id)
+    (!isBrowserShellWindowImpl(ownerWindow.id) && !isProfileSpacePresentationHost(ownerWindow))
   ) {
     browserShellAuxiliaryWindowOwners.delete(window.id)
     return null
@@ -52,7 +52,7 @@ function ownerWindowForAuxiliaryWindow(window: BrowserWindow): BrowserWindow | n
 
 export function browserShellWindowForWindow(window: BrowserWindow | null): BrowserWindow | null {
   if (!window || window.isDestroyed()) return null
-  if (isBrowserShellWindowImpl(window.id)) return activeProfileSpaceWindow(window)
+  if (isBrowserShellWindowImpl(window.id) || isProfileSpacePresentationHost(window)) return activeProfileSpaceWindow(window)
   const owner = ownerWindowForAuxiliaryWindow(window)
   return owner ? activeProfileSpaceWindow(owner) : null
 }
@@ -70,7 +70,8 @@ export function findHostBrowserShellWindow(): BrowserWindow | null {
   const focused = getFocusedBrowserShellWindow()
   if (focused) return focused
   for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed() && window.isVisible() && isBrowserShellWindowImpl(window.id)) {
+    if (!window.isDestroyed() && window.isVisible()
+      && (isBrowserShellWindowImpl(window.id) || isProfileSpacePresentationHost(window))) {
       return activeProfileSpaceWindow(window)
     }
   }

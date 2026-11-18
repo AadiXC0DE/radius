@@ -23,6 +23,7 @@ import { compareTabSessionSnapshots } from '@main/features/tabs/tab-session-equi
 import { requirePersistedBrowserTabIds } from '@shared/tabs/live-browser-tab-ids'
 import { reportTabSessionFailure, reportTabSessionSuccess } from './tab-session-monitor'
 import { observeSyncOperation } from '@main/lib/observability/operation'
+import { activeProfileSpaceWindow, profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
 
 type ResolveProfileId = (windowId: number) => string | null
 type RegisterTabSessionHandlersOptions = {
@@ -438,14 +439,14 @@ function writeSnapshot(
     window && !window.isDestroyed()
       ? normalizeSnapshot({
         ...normalized,
-        window: captureWindowState(window),
+        window: captureWindowState(profileSpaceHost(window)),
       }) ?? normalized
       : normalized
   const windowSessionId = window && !window.isDestroyed()
     ? getOrCreateWindowSessionId(window, profileId)
     : readProfileSnapshot(profileId)?.lastActiveWindowId ?? 'window-1'
   return writeProfileWindowSnapshot(profileId, windowSessionId, withWindowState, {
-    active: window ? window.isFocused() : true,
+    active: window ? activeProfileSpaceWindow(window) === window && profileSpaceHost(window).isFocused() : true,
   })
 }
 

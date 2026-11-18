@@ -23,9 +23,11 @@ import {
   type TabSwitcherUpdateRequest,
 } from '@shared/tabs/tab-switcher'
 import { createNativeTabSwitcherBridge } from '@main/features/tabs/native-tab-switcher-bridge'
+import { activeProfileSpaceWindow, profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
 import { rampartPreviewPolicy, onRampartPreviewPolicyChanged } from '../rampart/preview-policy-state'
 import {
   findHostBrowserShellWindow,
+  browserShellWindowForWindow,
   isBrowserShellWindow,
 } from '@main/lib/browser-shell-windows'
 import {
@@ -96,13 +98,13 @@ function finishCtrlSwitcherSessionFromMain(
   const sent = dispatchTabSwitcherInput(input, owner)
   clearCtrlSwitcherOwner()
   const focused = BrowserWindow.getFocusedWindow()
-  const focusedIsBrowserShell = Boolean(focused && isBrowserShellWindow(focused.id))
+  const focusedIsBrowserShell = Boolean(browserShellWindowForWindow(focused))
   const ownerCoversNativeKeyWindowGap = Boolean(
     !focused &&
       app.isActive() &&
       owner &&
       !owner.isDestroyed() &&
-      owner.isVisible() &&
+      activeProfileSpaceWindow(owner) === owner && profileSpaceHost(owner).isVisible() &&
       isBrowserShellWindow(owner.id),
   )
   if (
@@ -367,7 +369,7 @@ function registerGlobalCtrlTabShortcut(): void {
   }
   const updateRegistration = () => {
     const focused = BrowserWindow.getFocusedWindow()
-    const focusedIsBrowserShell = !!(focused && isBrowserShellWindow(focused.id))
+    const focusedIsBrowserShell = Boolean(browserShellWindowForWindow(focused))
     const nativeSurfaceScopeActive = isNativeBrowserSurfaceKeyboardScopeActive()
     const shouldRegister =
       focusedIsBrowserShell ||

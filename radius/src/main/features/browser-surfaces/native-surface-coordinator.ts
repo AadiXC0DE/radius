@@ -1,4 +1,5 @@
 import { app, BrowserWindow } from 'electron'
+import { activeProfileSpaceWindow, profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
 
 export type NativeBrowserSurfaceKind = 'find-in-page' | 'omnibar' | 'tab-switcher'
 
@@ -140,7 +141,8 @@ export function getActiveNativeBrowserSurfaceOwnerWindow(): BrowserWindow | null
     .sort((a, b) => b.openedAtMs - a.openedAtMs)
   for (const surface of activeSurfaces) {
     const window = BrowserWindow.fromId(surface.windowId)
-    if (window && !window.isDestroyed() && window.isVisible()) {
+    if (window && !window.isDestroyed() && activeProfileSpaceWindow(window) === window
+      && profileSpaceHost(window).isVisible()) {
       return window
     }
     activeSurfacesByWindowId.delete(surface.windowId)

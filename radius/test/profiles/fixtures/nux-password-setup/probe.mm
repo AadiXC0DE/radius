@@ -124,6 +124,8 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
       @"views" : views,
       @"orders" : orders,
       @"foregroundPid" : @(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier),
+      @"foregroundBundle" : NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier ?: @"",
+      @"foregroundPath" : NSWorkspace.sharedWorkspace.frontmostApplication.executableURL.path ?: @"",
       @"active" : @(NSApp.isActive),
       @"applicationHidden" : @(NSApp.isHidden),
       @"visible" : @(panel.isVisible),

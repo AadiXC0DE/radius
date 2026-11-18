@@ -65,8 +65,6 @@ type NativeBridgeModule = {
     callbacks?: { onAction?: (actionJson: string) => void; onClose?: (completed: boolean) => void },
   ) => boolean
   completeNuxInBrowserWindow?: () => boolean
-  beginNuxBrowserHandoff?: (handle: Buffer) => boolean
-  endNuxBrowserHandoff?: (cancelled?: boolean) => boolean
   showNuxConfirmation?: (dataJson: string) => number
   focusNuxWindow?: () => boolean
   closeNuxWindow?: () => boolean
@@ -392,8 +390,6 @@ export type MacNativeSettingsBridge = {
     callbacks?: { onAction?: (action: NativeNuxAction) => void; onClose?: (completed: boolean) => void },
   ) => boolean
   completeNuxInBrowserWindow: () => boolean
-  beginNuxBrowserHandoff: (handle: Buffer) => boolean
-  endNuxBrowserHandoff: (cancelled?: boolean) => boolean
   showNuxConfirmation: (data: { title: string; detail: string; primaryLabel: string; secondaryLabel?: string }) => number
   focusNuxWindow: () => boolean
   closeNuxWindow: () => boolean
@@ -804,12 +800,6 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
     completeNuxInBrowserWindow() {
       const mod = load()
       return mod?.completeNuxInBrowserWindow?.() ?? false
-    },
-    beginNuxBrowserHandoff(handle) {
-      return Buffer.isBuffer(handle) && (load()?.beginNuxBrowserHandoff?.(handle) ?? false)
-    },
-    endNuxBrowserHandoff(cancelled = false) {
-      return load()?.endNuxBrowserHandoff?.(cancelled) ?? false
     },
     showNuxConfirmation(data) {
       const mod = load()

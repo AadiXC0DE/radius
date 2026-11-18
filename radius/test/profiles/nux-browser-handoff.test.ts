@@ -56,8 +56,6 @@ function harness() {
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   runInNewContext(code, state)
   const bridge = {
-    beginNuxBrowserHandoff: () => { events.push('cover'); return true },
-    endNuxBrowserHandoff: () => { events.push('uncover'); return true },
     showNuxConfirmation: () => { events.push('error'); return 0 },
     completeNuxInBrowserWindow: () => { events.push('fade'); return true },
     focusNuxWindow: () => { events.push('focus') },
@@ -86,7 +84,7 @@ test('final click consumes the prewarmed browser without repeating collection, s
   const preparationEvents = [...h.events]
   assert.equal(preparationEvents.includes('seed'), false, 'Speculation does not create education tabs')
   await h.complete()
-  assert.deepEqual(h.events.slice(preparationEvents.length), ['seed', 'cover', 'fade', 'dispose', 'invalidate'])
+  assert.deepEqual(h.events.slice(preparationEvents.length), ['seed', 'fade', 'dispose', 'invalidate'])
 })
 
 test('a newer Space selection supersedes in-flight preparation and is the only one presented', async () => {
@@ -102,7 +100,7 @@ test('a newer Space selection supersedes in-flight preparation and is the only o
   const beforeClick = [...h.events]
   await h.complete()
   assert.equal(h.events.filter(event => event === 'switch-in-same-host').length, 2)
-  assert.deepEqual(h.events.slice(beforeClick.length), ['seed', 'cover', 'fade', 'dispose', 'invalidate'])
+  assert.deepEqual(h.events.slice(beforeClick.length), ['seed', 'fade', 'dispose', 'invalidate'])
 })
 
 test('committed theme changes refresh preparation even for the same selected Space', async () => {
@@ -127,11 +125,11 @@ test('failed speculative preparation is retried by completion', async () => {
   assert.equal(h.events.includes('fade'), true)
 })
 
-test('failed native completion immediately cancels its cover and permits retry', async () => {
+test('failed native completion keeps the actual overlay available and permits retry', async () => {
   const h = harness()
   h.bridge.completeNuxInBrowserWindow = () => false
   await h.complete()
-  assert.ok(h.events.indexOf('uncover') > h.events.indexOf('cover'))
+  assert.ok(h.events.includes('error'))
   assert.equal(h.state.startupNativeNuxCompletionPending, false)
   assert.equal(h.state.startupNativeNuxPreparation, null)
 })
@@ -213,7 +211,7 @@ test('education follows the imported Space even while the pre-import host still 
 test('startup installs a view before load and never opens a standalone NUX panel', () => {
   const startup = functions(main, ['playStartupNativeNux'])
   assert.match(startup, /show: false/)
-  assert.match(startup, /beforeLoad:[\s\S]*showNuxInBrowserWindow\(window.getNativeWindowHandle\(\)/)
+  assert.match(startup, /beforeLoad:[\s\S]*createProfileSpaceSurface\(host, window\)[\s\S]*showNuxInBrowserWindow\(host.getNativeWindowHandle\(\)/)
   assert.doesNotMatch(startup, /bridge.showNuxWindow\(/)
   assert.match(startup, /const completed = nativeCompleted && startupNativeNuxCloseRequestedAsCompletion/)
   assert.match(startup, /nativeNuxBrowserImportDiscovery.prewarm\(\)/)
@@ -233,7 +231,6 @@ for (const nativeCompleted of [true, false]) {
       exports: {} as { start: () => Promise<boolean> },
       console: { warn: () => {} },
       createMacNativeSettingsBridge: () => ({
-        endNuxBrowserHandoff: () => { events.push('uncover') },
         isAvailable: () => true,
         showNuxInBrowserWindow: (_handle: Buffer, _data: unknown, callbacks: { onClose: (completed: boolean) => void }) => {
           onClose = callbacks.onClose; events.push('attach-before-load'); return true
@@ -241,6 +238,12 @@ for (const nativeCompleted of [true, false]) {
         focusNuxWindow: () => { events.push('show-nux') },
       }),
       nativeNuxImportLifecycle: { startSession: () => () => current, invalidate: () => { current = false } },
+      stableProfileWindowEnabled: true,
+      createPresentationWindow: () => window,
+      createProfileSpaceSurface: () => {},
+      focusActiveProfileSpace: () => { events.push('restore-browser-focus') },
+      installProfileSurfaceCloseHandler: () => {},
+      externalLinkWindowHistory: { observe: () => {} },
       nuxProfileDebug: () => {},
       nativeNuxBootstrapStore: () => ({ complete: () => {} }),
       startupNativeNuxPreparation: null,
@@ -275,12 +278,12 @@ for (const nativeCompleted of [true, false]) {
     assert.ok(onClose); onClose(nativeCompleted)
     assert.equal(await completion, nativeCompleted)
     assert.equal(events.includes('persist-completed'), nativeCompleted)
+    assert.equal(events.includes('restore-browser-focus'), nativeCompleted)
     assert.equal(events.includes('retire-bootstrap'), nativeCompleted)
     assert.equal(state.startupNativeNuxBrowserWindow, null)
     assert.equal(state.startupNativeNuxInProgress, false)
     await new Promise(setImmediate)
-    assert.equal(events.includes('uncover'), true, 'Completion/cancellation cannot strand the handoff cover')
-    if (nativeCompleted) assert.ok(events.indexOf('uncover') > events.indexOf('retire-bootstrap'))
+    assert.equal(events.includes('uncover'), false, 'The actual overlay fades; no snapshot cover exists')
   })
 }
 

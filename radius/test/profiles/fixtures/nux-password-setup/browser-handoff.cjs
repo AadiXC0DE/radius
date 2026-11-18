@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const directory = process.env.NUX_FIXTURE_DIR
 if (!directory || !process.env.CODEX_VIRTUAL_DISPLAY_ID) throw new Error('Fixture lease required')
-assert.equal(process.versions.electron, '44.2.0-sandbox.2.0.34')
+assert.equal(process.versions.electron, process.env.NUX_FIXTURE_EXPECTED_ELECTRON)
 assert.equal(fs.realpathSync(process.execPath), fs.realpathSync(process.env.NUX_FIXTURE_ELECTRON_EXECUTABLE))
 app.setPath('userData', path.join(directory, 'user-data'))
 app.setPath('sessionData', path.join(directory, 'session-data'))
@@ -20,12 +20,21 @@ const check = (name, value) => {
   assert.ok(value, name)
 }
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-let addon, probe, probeHost, host, target, isolation, nativeId, externalRequests = 0
+let addon, probe, probeHost, host, bootstrap, target, isolation, finalIsolation, nativeId, externalRequests = 0
+const presentation = require(path.join(directory, 'presentation.cjs'))
+presentation.configureProfileSpacePresentation({ present: () => true, focus: window => {
+  const tab = window.getBrowserTabs().find(tab => tab.active)
+  if (tab) window.focusBrowserTabViewport(tab.webContentsHandleId, { preserveWindowActivation: true })
+} }, {
+  cancelSwitches: () => {}, ready: async () => {}, hide: window => window.hide(),
+  show: window => window.showInactive(), selected: () => {}, rehost: () => {},
+  reportError: error => { throw error },
+})
 const report = error => fs.writeFileSync(path.join(directory, 'result.json'), JSON.stringify({
-  passed: !error && failures.length === 0, checks, failures, snapshots, events, isolation, nativeId,
+  passed: !error && failures.length === 0, checks, failures, snapshots, events, isolation, finalIsolation, nativeId,
   externalRequests, error: error?.stack, electron: process.versions.electron, electronExecutable: process.execPath,
   nodePath: process.env.NODE_PATH, pid: process.pid,
-  scope: 'Fresh production NUX addon + actual .34 Electron browser tabs/retained presentation; no production app bootstrap, auth, imports or external network.',
+  scope: 'Production NUX addon and presentation-window/coordinator modules on installed Electron; actual bootstrap retirement and retained tabs. Synthetic profiles; no auth or real import.',
 }, null, 2))
 function fatal(error) { report(error instanceof Error ? error : new Error(String(error))); app.exit(1) }
 process.on('uncaughtException', fatal); process.on('unhandledRejection', fatal)
@@ -89,12 +98,19 @@ async function run() {
   const display = screen.getAllDisplays().find(d => d.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID))
   assert.ok(display)
   const bounds = { x: display.bounds.x + 80, y: display.bounds.y + 80, width: 1180, height: 720 }
-  host = makeBrowser('Original', bounds)
+  host = presentation.createPresentationWindow()
+  host.setBounds(bounds)
+  check('presentation host session is ephemeral', host.webContents.session.getStoragePath() == null)
+  presentation.installProfileSurfaceCloseHandler(host, () => true, error => { throw error })
+  host.on('closed', () => presentation.forgetProfileSpacePresentation(host.id))
+  bootstrap = makeBrowser('Original', bounds)
+  bootstrap.on('closed', () => presentation.forgetProfileSpacePresentation(bootstrap.id))
+  presentation.createProfileSpaceSurface(host, bootstrap)
   const before = state(); nativeId = before.windowId
   check('attach before browser load succeeds', attach())
   check('attaching creates no native window', state().windows.length === before.windows.length)
   check('attach does not show browser before caller requests it', !host.isVisible())
-  await ready(host, 'Original')
+  await ready(bootstrap, 'Original')
   host.showInactive(); probe('unhide')
   await evidence('01-attached-browser')
   check('actual Electron delegate unchanged by NUX', state().delegate === before.delegate)
@@ -115,31 +131,55 @@ async function run() {
   check('Settings confirmation cancellation never authorizes continuation', addon.showNuxConfirmation(confirmation) === -1)
   check('Settings confirmations retain native window identity and delegate', state().windowId === nativeId && state().delegate === before.delegate)
   target = makeBrowser('Imported', bounds)
-  check('retained imported runtime attaches to original host', target.setBrowserWindowPresentationHost(host))
+  presentation.attachProfileSpacePresentation(bootstrap, target)
+  target.on('closed', () => presentation.forgetProfileSpacePresentation(target.id))
+  check('retained imported runtime attaches to original host', presentation.profileSpaceHost(target) === host)
   const importedTab = await ready(target, 'Imported')
   const importedId = importedTab.webContents.id
-  check('selecting imported default commits native viewport source', host.presentBrowserViewportSource(target))
+  presentation.presentProfileSpace(bootstrap, target)
+  check('selecting imported default commits native viewport source', presentation.activeProfileSpaceWindow(host) === target)
   addon.updateNuxWindow(JSON.stringify({ phase: 'stamp' }))
   await evidence('03-imported-space-ready')
   check('imported Space has not created a second visible window', !target.isVisible())
   check('completion starts', addon.completeNuxInBrowserWindow())
   check('duplicate completion rejected', !addon.completeNuxInBrowserWindow())
   await until(() => events.some(e => e.type === 'closed' && e.completed === true), 'native fade completion')
+  presentation.focusActiveProfileSpace(host)
+  const mutationEvents = []
+  for (const name of ['show', 'hide', 'closed', 'move', 'resize']) host.on(name, () => mutationEvents.push(name))
+  const originalBounds = host.getBounds(), originalNativeHandle = host.getNativeWindowHandle()
+  check('bootstrap retirement closes only the temporary runtime', await presentation.closeProfileSpaceMember(bootstrap))
+  check('temporary bootstrap renderer is gone', bootstrap.isDestroyed())
+  check('bootstrap retirement never hides, shows, moves, resizes or closes the native host', mutationEvents.length === 0)
+  check('host native handle is unchanged', originalNativeHandle.equals(host.getNativeWindowHandle()))
+  check('host bounds are unchanged', JSON.stringify(originalBounds) === JSON.stringify(host.getBounds()))
+  check('imported runtime retains its original host after retirement', presentation.profileSpaceHost(target) === host)
   const after = await evidence('04-browser-after-fade')
   check('NUX removed, actual browser still lives', !after.attached && !host.isDestroyed())
   check('no replacement NSWindow at completion', after.windowId === before.windowId)
   check('browser delegate survives completion', after.delegate === before.delegate)
   check('retained imported webContents survives unchanged', target.getBrowserTabs()[0].webContents.id === importedId)
+  check('imported tab keeps its own BrowserContext', importedTab.webContents.session === session.fromPartition('nux-fixture-content-Imported'))
   check('browser DOM usable after fade', await importedTab.webContents.executeJavaScript('document.querySelector("button").click(); document.querySelector("button").textContent') === 'Clicked')
+  const created = target.createBrowserTab({ url: 'about:blank', active: false,
+    partition: 'nux-fixture-content-Imported', resultMode: 'details' })
+  events.push({ type: 'create-tab-result', created, tabs: target.getBrowserTabs().map(tab => ({ id: tab.id, url: tab.url })) })
+  check('new tabs still belong to the imported runtime after retirement', created && target.getBrowserTabs().length === 2)
+  check('presentation-only host owns no tabs', host.getBrowserTabs().length === 0)
+  let cancelled = false
+  await target.webContents.executeJavaScript('window.onbeforeunload = () => false; void 0')
+  target.webContents.once('will-prevent-unload', () => { cancelled = true })
+  host.close()
+  await until(() => cancelled && !host.isDestroyed() && host.isVisible(), 'coordinated native unload veto')
+  check('native unload veto preserves the host and selected imported runtime', !target.isDestroyed() && presentation.activeProfileSpaceWindow(host) === target)
+  check('unload veto preserves one visible native window', state().windows.filter(window => window.visible).length === 1)
+  await target.webContents.executeJavaScript('window.onbeforeunload = null')
   check('reattachment to same browser is supported after completion', attach('privacy'))
   addon.closeNuxWindow()
   await until(() => events.filter(e => e.type === 'closed').length === 2, 'explicit close cleanup')
   check('explicit NUX close is cancellation and leaves browser alive', events.filter(e => e.type === 'closed')[1].completed === false && !host.isDestroyed())
   // Production's Space-close coordinator releases retained members before the
   // physical host. Direct destroy with a live presentation lease bypasses it.
-  check('restore host viewport before retained runtime teardown', host.presentBrowserViewportSource(host))
-  check('release imported runtime presentation lease', target.setBrowserWindowPresentationHost(null))
-  target.destroy()
   check('third attachment succeeds', attach('privacy'))
   addon.completeNuxInBrowserWindow()
   host.destroy()
@@ -147,7 +187,7 @@ async function run() {
   check('browser close during fade cannot record completion', events.filter(e => e.type === 'closed')[2].completed === false)
   if (!target.isDestroyed()) target.destroy()
   check('no external requests attempted', externalRequests === 0)
-  const final = JSON.parse(probe('snapshot'))
+  const final = finalIsolation = JSON.parse(probe('snapshot'))
   check('all meaningful native window orders stayed on lease', final.orders.every(order => order.contained))
   check('foreground app unchanged', final.foregroundPid === isolation.foregroundPid)
   report()

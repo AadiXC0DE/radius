@@ -54,64 +54,6 @@ static void Pump(NSTimeInterval seconds) {
 - (BOOL)isActive { return getenv("CODEX_VIRTUAL_DISPLAY_ID") ? YES : [super isActive]; }
 @end
 
-static void TestHandoffCover(void) {
-  RadiusNuxHandoffCover* cover = RadiusNuxHandoffCover.shared;
-  NuxHostUnshownWindow* hidden = Window();
-  Check(![cover beginFromView:hidden.contentView toWindow:hidden], "Hidden/same-host windows never create a cover");
-  cover.panel = [[RadiusNuxHandoffPanel alloc] initWithContentRect:NSMakeRect(0,0,100,100)
-    styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-  cover.panel.releasedWhenClosed = NO;
-  cover.destination = hidden; cover.deadline = CACurrentMediaTime() + 5;
-  [cover finish];
-  Check(cover.panel && !cover.fading, "Ready alone never uncovers a hidden destination");
-  cover.deadline = 0; [cover tick];
-  Check(!cover.panel && !cover.timer, "Timeout removes cover without stranding input");
-  [cover close]; [cover close];
-  Check(!cover.panel && !cover.deactivateObserver, "Cancellation is idempotent and releases observers");
-  [hidden close];
-
-  NSString* display = NSProcessInfo.processInfo.environment[@"CODEX_VIRTUAL_DISPLAY_ID"];
-  if (!display) return;
-  NSScreen* screen = nil;
-  for (NSScreen* candidate in NSScreen.screens)
-    if ([candidate.deviceDescription[@"NSScreenNumber"] unsignedIntValue] == display.intValue) screen = candidate;
-  Check(screen != nil, "Visual test requires its exact leased screen");
-  if (!screen) return;
-  NSRect bounds = NSMakeRect(NSMinX(screen.frame)+30,NSMinY(screen.frame)+30,800,520);
-  Check(NSContainsRect(screen.frame,bounds), "Test windows fit inside the virtual display before showing");
-  NSWindow* source = [[NSWindow alloc] initWithContentRect:bounds styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-  NSWindow* destination = [[NSWindow alloc] initWithContentRect:bounds styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-  source.releasedWhenClosed = NO; destination.releasedWhenClosed = NO;
-  source.backgroundColor = NSColor.whiteColor;
-  destination.backgroundColor = NSColor.windowBackgroundColor;
-  RadiusNuxBrowserHost* host = [[RadiusNuxBrowserHost alloc] initWithBrowserView:source.contentView];
-  host.overlay.wantsLayer = YES; host.overlay.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  NSTextField* title = [NSTextField labelWithString:@"Your browser is ready"];
-  title.font = [NSFont boldSystemFontOfSize:30]; title.frame = NSMakeRect(40,40,700,50);
-  [host.overlay addSubview:title];
-  NSTextField* subtitle = [NSTextField labelWithString:@"Imported spaces, tabs and theme — preserved through the handoff."];
-  subtitle.frame = NSMakeRect(40,110,720,30); [host.overlay addSubview:subtitle];
-  [source orderFront:nil]; [source displayIfNeeded];
-  Check([cover beginFromView:source.contentView toWindow:destination], "Visible fixture creates a native snapshot cover");
-  Check(!cover.panel.canBecomeKeyWindow && !cover.panel.canBecomeMainWindow, "Cover cannot steal keyboard focus");
-  Check(NSEqualRects(cover.panel.frame,source.frame), "Cover exactly matches the source window bounds");
-  __block BOOL finished = NO;
-  Check([host complete:^{ finished = YES; }], "Covered handoff accepts completion");
-  Check(finished && host.detached && cover.panel.visible, "Cover survives NUX teardown without a second fade delay");
-  [source close]; [cover finish]; Pump(.05);
-  Check(cover.panel.visible && !cover.fading, "Cover stays visible across destruction until the replacement is shown");
-  NSString* path = NSProcessInfo.processInfo.environment[@"RADIUS_HANDOFF_SCREENSHOT"];
-  if (path && cover.panel) {
-    NSTask* capture = [NSTask new]; capture.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
-    capture.arguments = @[@"-x",@"-o",@"-l",[NSString stringWithFormat:@"%ld",(long)cover.panel.windowNumber],path];
-    [capture launchAndReturnError:nil]; [capture waitUntilExit];
-    Check(capture.terminationStatus == 0,"Handoff snapshot is captured on the isolated display");
-  }
-  [destination orderFront:nil];
-  for (NSUInteger i=0;i<100 && cover.panel;i++) Pump(.01);
-  Check(!cover.panel && !cover.timer && !cover.deactivateObserver, "Shown destination releases the cover after its shared-duration reveal");
-  [destination close];
-}
 int main(void) { @autoreleasepool {
   [NuxHostTestApplication sharedApplication];
   for (NSString* appearance in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
@@ -200,7 +142,6 @@ int main(void) { @autoreleasepool {
   Check(retiring.delegate == nil && retiringHost.browserDelegate == nil, "Electron can clear its delegate during teardown without restoration");
   [retiringHost detach]; [retiring close];
   Check([[RadiusNuxBrowserHost alloc] initWithBrowserView:[NSView new]] == nil, "detached source fails without creating a window");
-  TestHandoffCover();
   fprintf(stdout, "NUX browser host: %u checks, %u failures\n", checks, failures);
   return failures ? 1 : 0;
 } }

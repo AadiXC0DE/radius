@@ -15,7 +15,7 @@ configuration.allowsRunningApplicationSubstitution = false
 configuration.promptsUserIfNeeded = false
 configuration.addsToRecentItems = false
 configuration.environment = environment
-configuration.arguments = [entry, "--user-data-dir=\(directory)/user-data", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND", "--enable-logging=file", "--log-file=\(directory)/electron.log"]
+configuration.arguments = [entry, "--user-data-dir=\(directory)/user-data", "--use-mock-keychain", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND", "--enable-logging=file", "--log-file=\(directory)/electron.log"]
 var application: NSRunningApplication?
 var launchedPid: pid_t = -1
 var launchDone = false

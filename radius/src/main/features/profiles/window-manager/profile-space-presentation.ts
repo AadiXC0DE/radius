@@ -34,10 +34,20 @@ export function installProfileSurfaceCloseHandler(
   if (!presentation) return
   window.on('close', event => {
     // app.quit/update restart already coordinate all windows natively.
-    if (!shouldCoordinate() || event.defaultPrevented || !presentation?.interceptClose(window as SpacePresentationWindow)) return
+    if ((!shouldCoordinate() && !presentation?.isNeutralHost(window as SpacePresentationWindow))
+      || event.defaultPrevented || !presentation?.interceptClose(window as SpacePresentationWindow)) return
     event.preventDefault()
     void presentation.close(window as SpacePresentationWindow).catch(reportError)
   })
+}
+
+export function createProfileSpaceSurface(host: BrowserWindow, initial: BrowserWindow): void {
+  if (!presentation) throw new Error('Same-window Spaces are not enabled.')
+  presentation.createSurface(host as SpacePresentationWindow, initial as SpacePresentationWindow)
+}
+
+export function isProfileSpacePresentationHost(window: BrowserWindow): boolean {
+  return presentation?.isNeutralHost(window as SpacePresentationWindow) ?? false
 }
 
 export function attachProfileSpacePresentation(source: BrowserWindow, target: BrowserWindow): void {
@@ -55,6 +65,10 @@ export function profileSpaceHost(window: BrowserWindow): BrowserWindow {
 
 export function activeProfileSpaceWindow(window: BrowserWindow): BrowserWindow {
   return presentation?.active(window as SpacePresentationWindow) ?? window
+}
+
+export function focusActiveProfileSpace(window: BrowserWindow): void {
+  presentation?.focusActive(window as SpacePresentationWindow)
 }
 
 export function onProfileSpaceDeactivated(window: BrowserWindow, listener: () => void): () => void {

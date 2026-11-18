@@ -166,10 +166,11 @@ const mainRecovery = ts.transpileModule(main.slice(main.indexOf('function native
 for (const scenario of ['handoff', 'restart', 'extra-window', 'veto', 'switched-back']) {
   test(`actual main-process cleanup adapter: ${scenario}`, async t => {
     const f = fixture(t); f.prepare()
-    const host = { id: 1, profileId: 'default', destroyed: false, isDestroyed() { return this.destroyed } }
+    const host = { id: 100, profileId: '', destroyed: false, isDestroyed() { return this.destroyed } }
+    const bootstrap = { ...host, id: 1, profileId: 'default' }
     const imported = { id: 2, profileId: 'imported', destroyed: false, isDestroyed() { return this.destroyed } }
-    const windows = scenario === 'restart' ? [] : [host, imported]
-    if (scenario === 'extra-window') windows.push({ ...host, id: 3 })
+    const windows = scenario === 'restart' ? [] : [host, bootstrap, imported]
+    if (scenario === 'extra-window') windows.push({ ...bootstrap, id: 3 })
     const deletingSpaceIds = new Set()
     const events: string[] = []
     const exports = {} as { retire: (host?: typeof imported) => Promise<void> }
@@ -177,7 +178,8 @@ for (const scenario of ['handoff', 'restart', 'extra-window', 'veto', 'switched-
       nuxProfileDebug: () => {},
       app: { getPath: () => f.directory }, deletingSpaceIds,
       BrowserWindow: { getAllWindows: () => windows },
-      activeProfileSpaceWindow: () => scenario === 'switched-back' ? host : imported,
+      activeProfileSpaceWindow: () => scenario === 'switched-back' ? bootstrap : imported,
+      profileSpaceHost: () => host,
       spaceForWindow: (window: typeof host) => f.spaces().get(window.profileId),
       profileWindowManager: { getWindowProfileId: (id: number) => windows.find(window => window.id === id)?.profileId },
       profileRegistry: { getProfile: f.deps.profile, getDefaultProfileId: () => 'imported',
@@ -201,6 +203,7 @@ for (const scenario of ['handoff', 'restart', 'extra-window', 'veto', 'switched-
     assert.equal(f.profiles.has('default'), !retired)
     assert.equal(f.spaces().snapshotForImport().some(space => space.id === 'default'), !retired)
     assert.equal(imported.destroyed, false, 'imported native window is never closed')
+    assert.equal(host.destroyed, false, 'the profile-independent native host is never closed')
     assert.ok(events.includes(retired ? 'retired' : 'retained'))
     assert.equal(events.filter(event => event === 'native-close').length, ['handoff', 'veto'].includes(scenario) ? 1 : 0)
   })
