@@ -502,3 +502,25 @@ test('a walk stopped by the node cap with every emitted line kept still returns 
     assert.equal(truncated, true)
   })
 })
+
+test('a visible display:contents link keeps its line and ref when its content sits behind a hidden wrapper that a descendant re-shows', () => {
+  withChromiumVisibility(`
+    <a id="deep" href="/p/the-sophia" style="display:contents" data-hidden-box>
+      <span style="display:contents;visibility:hidden" data-hidden-box><span style="visibility:visible">The Sophia</span></span>
+    </a>
+    <a id="boxed" href="/p/savoy-park" style="display:contents" data-hidden-box>
+      <div style="visibility:hidden"><span style="visibility:visible">Savoy Park</span></div>
+    </a>
+  `, (api, doc) => {
+    const { text } = api.axSnapshot({ mode: 'full' })
+    const deep = text.match(/- link "The Sophia" \[ref=(e\d+)\]/)
+    assert.ok(deep, text)
+    assert.equal(api.axNodeForRef(deep![1]), doc.getElementById('deep'))
+    // The name algorithm does not read through the hidden wrapper, so this link
+    // is unnamed; it still has its line, its ref and its visible text.
+    const boxed = text.match(/- link \[unnamed[^\n]*\[ref=(e\d+)\]:\n\s+- \/url: \/p\/savoy-park\n\s+- text: Savoy Park/)
+    assert.ok(boxed, text)
+    assert.equal(api.axNodeForRef(boxed![1]), doc.getElementById('boxed'))
+  })
+})
+

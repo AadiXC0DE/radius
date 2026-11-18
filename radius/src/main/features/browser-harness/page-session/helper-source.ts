@@ -1963,7 +1963,11 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
         queue.push(...Array.from(candidate.children))
         continue
       }
-      if (!passesStyleVisibility(candidate, candidateStyle)) continue
+      if (!passesStyleVisibility(candidate, candidateStyle)) {
+        // Hidden but laid out: a descendant may be the visible part.
+        if (candidateStyle.visibility !== 'visible') queue.push(...Array.from(candidate.children))
+        continue
+      }
       const rect = candidate.getBoundingClientRect()
       if (rect.width > 0 && rect.height > 0) return candidate
     }
@@ -3296,23 +3300,26 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
       lines.push(`${'  '.repeat(depth)}${line}`)
       return lines.length - 1
     }
-    // Whether a display:contents element draws anything through its children.
+    // Whether an element that draws nothing itself (display:contents, or
+    // visibility:hidden) still draws something through its descendants.
     // Answered once per element per snapshot and under a shared cap, so nested
-    // or very large boxless wrappers cannot run past the walk's own budget; past
-    // the cap a wrapper simply gets no line of its own (its children are still
-    // walked).
+    // or very large wrappers cannot run past the walk's own budget; past the cap
+    // a wrapper simply gets no line of its own (its children are still walked).
     const contentsRenderCache = new WeakMap<Element, boolean>()
     let contentsChecks = 0
     const CONTENTS_CHECK_LIMIT = 4000
     const contentsRenders = (element: Element): boolean => {
       const cached = contentsRenderCache.get(element)
       if (cached !== undefined) return cached
+      const ownStyle = computedStyleOf(element)
+      // Direct text is drawn only when the element itself is visible.
+      const ownTextShows = !ownStyle || ownStyle.visibility === 'visible'
       let rendered = false
       for (let child = element.firstChild; child && !rendered; child = child.nextSibling) {
         contentsChecks += 1
         if (contentsChecks > CONTENTS_CHECK_LIMIT) break
         if (child.nodeType === 3) {
-          rendered = Boolean((child.textContent || '').trim()) && textNodeHasBox(child)
+          rendered = ownTextShows && Boolean((child.textContent || '').trim()) && textNodeHasBox(child)
           continue
         }
         if (child.nodeType !== 1) continue
@@ -3320,10 +3327,16 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
         const childStyle = computedStyleOf(childElement)
         if (!childStyle) continue
         if (childStyle.display === 'contents') {
-          rendered = childStyle.visibility === 'visible' && contentsRenders(childElement)
+          // Look through it whatever its own visibility: a deeper descendant
+          // can turn visibility back on.
+          rendered = contentsRenders(childElement)
         } else if (passesStyleVisibility(childElement, childStyle)) {
           const rect = childElement.getBoundingClientRect()
           rendered = rect.width > 0 && rect.height > 0
+        } else if (childStyle.visibility !== 'visible') {
+          const checkVisibility = (childElement as Element & { checkVisibility?: () => boolean }).checkVisibility
+          // Hidden but laid out: its descendants may restore visibility.
+          if (typeof checkVisibility !== 'function' || checkVisibility.call(childElement)) rendered = contentsRenders(childElement)
         }
       }
       contentsRenderCache.set(element, rendered)
