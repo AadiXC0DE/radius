@@ -23,9 +23,10 @@ function deferred() {
 function harness() {
   const events: string[] = []
   const host = { id: 1, isDestroyed: () => false }
-  const target = { id: 2, isDestroyed: () => false, webContents: {} }
+  const target = { id: 2, isDestroyed: () => false, webContents: {}, getNativeWindowHandle: () => Buffer.alloc(8) }
   const state = {
-    exports: {} as { complete: (bridge: unknown) => Promise<void> },
+    exports: {} as { complete: (bridge: unknown) => Promise<void>; prepare: () => Promise<unknown> },
+    startupNativeNuxPreparation: null,
     console: { warn: () => {} },
     startupNativeNuxBrowserWindow: host as typeof host | null,
     startupNativeNuxInProgress: true,
@@ -51,10 +52,12 @@ function harness() {
     nativeNuxPendingHarnessConnection: null,
     nativeNuxAnalytics: { stepFailed: () => { events.push('failed') } },
   }
-  const code = ts.transpileModule(`${functions(main, ['completeStartupNativeNuxInBrowserWindow'])}\nexports.complete = completeStartupNativeNuxInBrowserWindow`,
+  const code = ts.transpileModule(`${functions(main, ['prepareStartupNativeNuxBrowser', 'completeStartupNativeNuxInBrowserWindow'])}\nexports.complete = completeStartupNativeNuxInBrowserWindow; exports.prepare = prepareStartupNativeNuxBrowser`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   runInNewContext(code, state)
   const bridge = {
+    beginNuxBrowserHandoff: () => { events.push('cover'); return true },
+    endNuxBrowserHandoff: () => { events.push('uncover'); return true },
     showNuxConfirmation: () => { events.push('error'); return 0 },
     completeNuxInBrowserWindow: () => { events.push('fade'); return true },
     focusNuxWindow: () => { events.push('focus') },
@@ -75,6 +78,62 @@ test('prepare the real native browser before fading; duplicate Return cannot com
   await h.complete()
   assert.equal(h.events.filter(event => event === 'fade').length, 1)
   assert.equal(h.state.startupNativeNuxCloseRequestedAsCompletion, true)
+})
+
+test('final click consumes the prewarmed browser without repeating collection, switch or readiness work', async () => {
+  const h = harness()
+  await h.state.exports.prepare()
+  const preparationEvents = [...h.events]
+  assert.equal(preparationEvents.includes('seed'), false, 'Speculation does not create education tabs')
+  await h.complete()
+  assert.deepEqual(h.events.slice(preparationEvents.length), ['seed', 'cover', 'fade', 'dispose', 'invalidate'])
+})
+
+test('a newer Space selection supersedes in-flight preparation and is the only one presented', async () => {
+  const h = harness(), pending = deferred()
+  h.state.waitForSpaceWindow = async () => { await pending.promise }
+  const first = h.state.exports.prepare()
+  await new Promise(setImmediate)
+  h.state.nativeNuxAppearanceSpace = () => ({ id: 'second-space' })
+  const second = h.state.exports.prepare()
+  pending.resolve()
+  assert.equal(await first, null)
+  assert.ok(await second)
+  const beforeClick = [...h.events]
+  await h.complete()
+  assert.equal(h.events.filter(event => event === 'switch-in-same-host').length, 2)
+  assert.deepEqual(h.events.slice(beforeClick.length), ['seed', 'cover', 'fade', 'dispose', 'invalidate'])
+})
+
+test('committed theme changes refresh preparation even for the same selected Space', async () => {
+  const h = harness()
+  let color = '#112233'
+  h.state.nativeNuxAppearanceSpace = () => ({ id: 'imported-space', color })
+  await h.state.exports.prepare()
+  color = '#445566'
+  await h.state.exports.prepare()
+  assert.equal(h.events.filter(event => event === 'native-ready').length, 2)
+  await h.complete()
+  assert.equal(h.events.filter(event => event === 'native-ready').length, 2)
+})
+
+test('failed speculative preparation is retried by completion', async () => {
+  const h = harness()
+  h.state.waitForSpaceWindow = async () => { throw new Error('window not ready') }
+  await assert.rejects(h.state.exports.prepare(), /not ready/)
+  assert.equal(h.state.startupNativeNuxPreparation, null)
+  h.state.waitForSpaceWindow = async () => {}
+  await h.complete()
+  assert.equal(h.events.includes('fade'), true)
+})
+
+test('failed native completion immediately cancels its cover and permits retry', async () => {
+  const h = harness()
+  h.bridge.completeNuxInBrowserWindow = () => false
+  await h.complete()
+  assert.ok(h.events.indexOf('uncover') > h.events.indexOf('cover'))
+  assert.equal(h.state.startupNativeNuxCompletionPending, false)
+  assert.equal(h.state.startupNativeNuxPreparation, null)
 })
 
 for (const type of ['set-default-browser', 'close', 'show-stamp']) {
@@ -144,7 +203,7 @@ test('education follows the imported Space even while the pre-import host still 
   let selected: string | undefined
   h.state.profileSpaces.switchTo = async (_source?: unknown, id?: string) => {
     selected = id
-    return { window: { id: 2, isDestroyed: () => false, webContents: {} } }
+    return { window: { id: 2, isDestroyed: () => false, webContents: {}, getNativeWindowHandle: () => Buffer.alloc(8) } }
   }
   await h.complete()
   assert.equal(selected, 'imported-space')
@@ -174,6 +233,7 @@ for (const nativeCompleted of [true, false]) {
       exports: {} as { start: () => Promise<boolean> },
       console: { warn: () => {} },
       createMacNativeSettingsBridge: () => ({
+        endNuxBrowserHandoff: () => { events.push('uncover') },
         isAvailable: () => true,
         showNuxInBrowserWindow: (_handle: Buffer, _data: unknown, callbacks: { onClose: (completed: boolean) => void }) => {
           onClose = callbacks.onClose; events.push('attach-before-load'); return true
@@ -181,6 +241,9 @@ for (const nativeCompleted of [true, false]) {
         focusNuxWindow: () => { events.push('show-nux') },
       }),
       nativeNuxImportLifecycle: { startSession: () => () => current, invalidate: () => { current = false } },
+      nuxProfileDebug: () => {},
+      nativeNuxBootstrapStore: () => ({ complete: () => {} }),
+      startupNativeNuxPreparation: null,
       createNativeNuxPasswordSetup: () => ({ snapshot: () => ({}) }),
       markNativeNuxStartupStarted: () => {},
       markNativeNuxStartupCompleted: () => { events.push('persist-completed') },
@@ -215,6 +278,9 @@ for (const nativeCompleted of [true, false]) {
     assert.equal(events.includes('retire-bootstrap'), nativeCompleted)
     assert.equal(state.startupNativeNuxBrowserWindow, null)
     assert.equal(state.startupNativeNuxInProgress, false)
+    await new Promise(setImmediate)
+    assert.equal(events.includes('uncover'), true, 'Completion/cancellation cannot strand the handoff cover')
+    if (nativeCompleted) assert.ok(events.indexOf('uncover') > events.indexOf('retire-bootstrap'))
   })
 }
 
@@ -270,6 +336,7 @@ test('color commit uses the Space look and advances only after persistence succe
       },
     },
     refreshNativeProfileSpaces: () => {}, refreshSettingsWindow: () => {},
+    prewarmStartupNativeNuxBrowser: () => {},
     handleNativeNuxPasswordSetupAction: async (action: { operation: string; sessionId: string }) => {
       assert.equal(action.operation, 'show'); assert.equal(action.sessionId, 'fixture-session'); events.push('show-passwords')
     },

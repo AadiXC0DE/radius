@@ -1,4 +1,5 @@
 #import <objc/runtime.h>
+#import "nux_handoff_cover.inc.mm"
 
 static NSView* RadiusNuxHitViewForMouseEvent(NSEvent* event) {
   NSView* content=event.window.contentView;
@@ -205,7 +206,7 @@ static BOOL RadiusNuxCanDragFromView(NSView* hit, NSView* root) {
     [self detach];
     if (completion) completion();
   };
-  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) finish();
+  if (RadiusNuxHandoffCover.shared.panel || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) finish();
   else [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
     context.duration = RadiusInteractionDuration;
     context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];

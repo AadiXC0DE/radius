@@ -59,6 +59,9 @@ const main = readFileSync(new URL('../../src/main/index.ts', import.meta.url), '
 const start = main.indexOf("  if (action.type === 'start-import') {")
 const end = main.indexOf("  if (action.type === 'connect-harness') {", start)
 const code = ts.transpileModule(`export async function startImport() {
+  let startupNativeNuxPreparation = null;
+  const prewarmStartupNativeNuxBrowser = () => {};
+  const nuxProfileDebug = () => {};
   let nativeNuxImportedProfileIds = [];
   let nativeNuxPreparedWorkspace;
   const nativeNuxBootstrapStore = () => ({ imported: () => {} });

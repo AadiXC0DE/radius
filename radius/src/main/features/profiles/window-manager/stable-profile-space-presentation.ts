@@ -207,8 +207,9 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
       const replacement = survivors.includes(surface.active) ? surface.active : survivors[0]
       if (replacement) {
         try {
-          // Electron has returned all native presentation leases home at teardown.
-          for (const member of survivors) this.lifecycle?.rehost(member)
+          // Electron returned presentation leases home at teardown. Acquire the
+          // replacement leases and publish its identity BEFORE chrome resolves
+          // a native host handle; the old host has already been destroyed.
           for (const member of survivors) {
             if (member !== replacement && !member.setBrowserWindowPresentationHost(replacement)) {
               throw new Error('Could not retain surviving Spaces in the replacement window.')
@@ -216,12 +217,15 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
           }
           surface.host = replacement
           surface.active = replacement
+          for (const member of survivors) this.lifecycle?.rehost(member)
           return { hostClosed: false, active: replacement, closing }
         } catch (error) {
           // Keep every survivor recoverable if native lease acquisition fails.
           for (const member of survivors) {
             member.setBrowserWindowPresentationHost(null)
             this.surfaces.delete(member.id)
+          }
+          for (const member of survivors) {
             this.lifecycle?.rehost(member)
             this.lifecycle?.show(member)
           }

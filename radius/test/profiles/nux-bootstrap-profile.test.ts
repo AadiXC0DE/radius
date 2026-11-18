@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
+import { metadataWithRadiusCoreSurfaceInstance } from '../../src/shared/radius-core-surfaces/surface-metadata'
 import { canRetireNuxBootstrapProfile, retireNuxBootstrapProfile } from '../../src/main/features/nux/nux-bootstrap-profile'
 
 function fixture(): Parameters<typeof canRetireNuxBootstrapProfile>[0] {
@@ -85,6 +86,50 @@ test('chat content, unknown parameters and prior navigation cannot be mistaken f
   tab.url = 'radius://chat/'
   tab.metadata = { radius: { conversationId: 'real-chat' } }
   assert.equal(canRetireNuxBootstrapProfile(f), false)
+})
+
+test('Dia reproduction: automatic native blank-chat routing metadata is disposable', () => {
+  const f = fixture(), tab = f.sessions!.windows[0].tabs[0]
+  tab.url = 'radius://chat/'
+  tab.navigationHistory = { activeIndex: 0, entries: [{ url: tab.url }] }
+  tab.metadata = metadataWithRadiusCoreSurfaceInstance({ radius: { tabExtras: { profileId: 'default' } } }, tab.url)
+  assert.equal(canRetireNuxBootstrapProfile(f), true)
+})
+
+test('blank routing metadata never authorizes deletion of user data or unknown metadata', () => {
+  const valid = metadataWithRadiusCoreSurfaceInstance({ radius: { tabExtras: { profileId: 'default' } } }, 'radius://chat/') as {
+    radius: { coreSurface: Record<string, unknown>, tabExtras: Record<string, unknown>, [key: string]: unknown },
+    [key: string]: unknown,
+  }
+  const mutations: Array<(m: typeof valid) => void> = [
+    m => { m.draft = 'keep' },
+    m => { m.radius.chat = { conversationId: 'keep' } },
+    m => { m.radius.draft = 'keep' },
+    m => { m.radius.coreSurface.draft = 'keep' },
+    m => { m.radius.coreSurface.extensionId = 'unknown' },
+    m => { m.radius.coreSurface.schemaVersion = 2 },
+    m => { m.radius.coreSurface.surfaceName = 'terminal' },
+    m => { m.radius.coreSurface.url = 'radius://chat/?conversationId=keep' },
+    m => { m.radius.coreSurface.url = 'radius://chat/?draft=keep' },
+    m => { m.radius.coreSurface.url = 'radius://chat/#keep' },
+    m => { m.radius.tabExtras.profileId = 'other-profile' },
+    m => { m.radius.tabExtras.workspaceId = 'keep' },
+    m => { m.radius.tabExtras.projectPath = '/keep' },
+    m => { m.radius.tabExtras.chatPageContext = { title: 'keep' } },
+    m => { m.radius.tabExtras.futureField = false },
+  ]
+  for (const mutate of mutations) {
+    const f = fixture(), metadata = structuredClone(valid)
+    mutate(metadata)
+    f.sessions!.windows[0].tabs[0].metadata = metadata
+    assert.equal(canRetireNuxBootstrapProfile(f), false, JSON.stringify(metadata))
+  }
+  for (const metadata of [false, 'unknown', [], {}, { radius: [] }, { radius: {} },
+    { radius: { coreSurface: null } }, { radius: { tabExtras: null } }]) {
+    const f = fixture()
+    f.sessions!.windows[0].tabs[0].metadata = metadata
+    assert.equal(canRetireNuxBootstrapProfile(f), false)
+  }
 })
 
 test('main cleanup is completion-only and never erases the Profile partition', () => {

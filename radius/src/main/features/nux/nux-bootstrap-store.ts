@@ -3,6 +3,7 @@ import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import type { BrowserShellSpace } from '@shared/profiles/spaces'
 import { canRetireNuxBootstrapProfile } from './nux-bootstrap-profile'
+import { nuxProfileDebug } from './nux-profile-debug'
 
 type Identity = Pick<BrowserShellProfileRecord, 'id' | 'createdAtMs'>
 export type NuxBootstrapRecord = {
@@ -60,8 +61,15 @@ export class NuxBootstrapStore {
     this.write({ ...state, completed: true })
   }
 
-  write(state: NuxBootstrapRecord): void { writeJsonAtomic(this.path, state, { space: 2 }) }
-  clear(): void { rmSync(this.path, { force: true }) }
+  write(state: NuxBootstrapRecord): void {
+    nuxProfileDebug('journal:write-start', () => ({ ...state }))
+    writeJsonAtomic(this.path, state, { space: 2 })
+    nuxProfileDebug('journal:write-done', () => ({ ...state }))
+  }
+  clear(): void {
+    nuxProfileDebug('journal:clear', () => ({ caller: new Error().stack?.split('\n').slice(2, 7) }))
+    rmSync(this.path, { force: true })
+  }
 }
 
 export type BootstrapRecoveryDeps = {
@@ -80,15 +88,27 @@ export type BootstrapRecoveryDeps = {
 export async function recoverNuxBootstrapProfile(store: NuxBootstrapStore, activeProfileId: string | null,
   deps: BootstrapRecoveryDeps): Promise<'none' | 'retained' | 'retired'> {
   const state = store.read()
-  if (!state?.completed) return 'none'
+  nuxProfileDebug('recovery:start', () => ({ state, activeProfileId }))
+  if (!state?.completed) {
+    nuxProfileDebug('recovery:skip', () => ({ reason: state ? 'not-completed' : 'no-ownership' }))
+    return 'none'
+  }
   const destination = activeProfileId ? deps.profile(activeProfileId) : null
   const validDestination = () => !!destination && state.imports.some(item => item.id === destination.id &&
     item.createdAtMs === destination.createdAtMs) && deps.profile(destination.id)?.createdAtMs === destination.createdAtMs &&
     deps.spaces().some(space => space.profileId === destination.id)
-  if (!destination || !validDestination()) return 'retained'
+  if (!destination || !validDestination()) {
+    nuxProfileDebug('recovery:retained', () => ({ reason: 'invalid-destination', activeProfileId,
+      destinationCreatedAtMs: destination?.createdAtMs, imports: state.imports,
+      spaceProfileIds: deps.spaces().map(space => space.profileId) }))
+    return 'retained'
+  }
   const ownedSpaces = () => deps.spaces().filter(space => space.profileId === state.owner.id || space.id === state.owner.id)
   const eligible = () => {
-    if (!validDestination() || !deps.canClose(state.owner.id)) return false
+    if (!validDestination() || !deps.canClose(state.owner.id)) {
+      nuxProfileDebug('recovery:ineligible', () => ({ reason: 'destination-or-window-guard' }))
+      return false
+    }
     const profile = deps.profile(state.owner.id)
     const spaces = ownedSpaces()
     if (!profile) {
@@ -100,14 +120,26 @@ export async function recoverNuxBootstrapProfile(store: NuxBootstrapStore, activ
     return canRetireNuxBootstrapProfile({ candidate: state.owner, profile, spaces,
       sessions: deps.sessions(profile.id), importedProfileIds: state.imports.map(item => item.id), activeProfileId })
   }
-  if (!eligible()) return 'retained'
-  if (deps.profile(state.owner.id) && !await deps.close(state.owner.id)) return 'retained'
-  if (!eligible()) return 'retained'
+  if (!eligible()) {
+    nuxProfileDebug('recovery:retained', () => ({ reason: 'before-close-ineligible' }))
+    return 'retained'
+  }
+  nuxProfileDebug('recovery:close-start', () => ({ ownerId: state.owner.id }))
+  if (deps.profile(state.owner.id) && !await deps.close(state.owner.id)) {
+    nuxProfileDebug('recovery:retained', () => ({ reason: 'close-veto' }))
+    return 'retained'
+  }
+  nuxProfileDebug('recovery:close-done', () => ({ ownerId: state.owner.id }))
+  if (!eligible()) {
+    nuxProfileDebug('recovery:retained', () => ({ reason: 'after-close-ineligible' }))
+    return 'retained'
+  }
   state.retiring = true
   store.write(state)
   deps.selectDefault(destination.id)
   if (deps.profile(state.owner.id)) deps.removeProfile(state.owner.id)
   deps.removeSpace(state.owner.id)
   store.clear()
+  nuxProfileDebug('recovery:retired', () => ({ ownerId: state.owner.id, destinationId: destination.id }))
   return 'retired'
 }

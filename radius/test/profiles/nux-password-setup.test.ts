@@ -237,6 +237,9 @@ test('every acknowledged browser-import outcome enters color with a retained pas
     const exports = {} as { startImport: () => Promise<void> }
     runInNewContext(code, {
       exports, nativeNuxImportLifecycle: lifecycle, nativeNuxPasswordSetupAvailable: false, nativeNuxImportResultPage: resultPage,
+      startupNativeNuxPreparation: null, prewarmStartupNativeNuxBrowser: () => {}, nuxProfileDebug: () => {},
+      nativeNuxImportedProfileIds: [], nativeNuxPreparedWorkspace: undefined,
+      nativeNuxBootstrapStore: () => ({ imported: () => {} }), nativeNuxWorkspace: () => ({}),
       nativeNuxBrowserImportDiscovery: { hasSnapshot: () => true, consume: async () => ({ profiles: [], warnings: [] }) },
       nativeNuxAssets: () => ({}), devForceChromeImportAccess: false,
       nativeNuxInitialColor: () => '#7DAFEF', nativeNuxInitialLook: () => 'light',

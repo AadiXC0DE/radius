@@ -4,6 +4,72 @@ import XCTest
 
 @MainActor
 final class RadiusNativeSpaceHostTests: XCTestCase {
+  func testRepeatedRehostNeverLeavesDuplicateSidebarRowsOrChrome() throws {
+    let f = try Fixture(sharedPinned: true, sharedPinnedCount: 4, grouped: true)
+    defer { f.close() }
+    let destination = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 700),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    destination.isReleasedWhenClosed = false
+    defer { destination.close() }
+    let environment = ProcessInfo.processInfo.environment
+    if let displayID = environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init) {
+      let screen = try XCTUnwrap(NSScreen.screens.first {
+        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+      })
+      destination.setFrameOrigin(.init(x: screen.frame.minX + 20, y: screen.frame.minY + 20))
+      XCTAssertTrue(screen.frame.contains(destination.frame))
+    }
+    func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    func rowCounts(_ window: NSWindow) -> [String: Int] {
+      Dictionary(grouping: descendants(window.contentView!).compactMap { $0 as? RadiusNativeTabRowView },
+        by: { $0.item.id }).mapValues(\.count)
+    }
+    func chromeCounts(_ window: NSWindow) -> [String: Int] {
+      Dictionary(grouping: descendants(window.contentView!).filter {
+        String(describing: type(of: $0)) == "RadiusNativeSidebarChromeRowView" || $0 is RadiusNativeGroupSurfaceView
+      }, by: { $0.identifier?.rawValue ?? String(describing: type(of: $0)) }).mapValues(\.count)
+    }
+    let original = rowCounts(f.window)
+    let originalChrome = chromeCounts(f.window)
+    let originalViews = Set(descendants(f.window.contentView!).filter {
+      $0 is RadiusNativeTabRowView || $0 is RadiusNativeGroupSurfaceView
+        || String(describing: type(of: $0)) == "RadiusNativeSidebarChromeRowView"
+    }.map(ObjectIdentifier.init))
+    XCTAssertFalse(original.isEmpty)
+    XCTAssertTrue(original.values.allSatisfy { $0 == 1 })
+    for iteration in 0..<3 {
+      XCTAssertTrue(f.shells[0].rehost(to: try XCTUnwrap(destination.contentView)))
+      XCTAssertTrue(f.shells[0].setSpacePresented(true))
+      let moved = rowCounts(destination)
+      XCTAssertEqual(moved.count, original.count / 3, "Exactly one Space's original rows, never stale copies")
+      XCTAssertTrue(moved.values.allSatisfy { $0 == 1 }, "Rehost must remove old rows from their retained containers")
+      let movedViews = descendants(destination.contentView!).filter {
+        $0 is RadiusNativeTabRowView || $0 is RadiusNativeGroupSurfaceView
+          || String(describing: type(of: $0)) == "RadiusNativeSidebarChromeRowView"
+      }
+      XCTAssertTrue(movedViews.allSatisfy { originalViews.contains(ObjectIdentifier($0)) },
+        "Rehosting reuses native rows, group backgrounds and section chrome")
+      if iteration == 2, environment["CODEX_VIRTUAL_DISPLAY_ID"] != nil,
+        let screenshot = environment["RADIUS_REHOST_SCREENSHOT"] {
+        destination.orderFront(nil)
+        destination.contentView?.layoutSubtreeIfNeeded()
+        destination.displayIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        capture.arguments = ["-x", "-o", "-l", String(destination.windowNumber), screenshot]
+        try capture.run(); capture.waitUntilExit()
+        XCTAssertEqual(capture.terminationStatus, 0)
+        destination.orderOut(nil)
+      }
+      XCTAssertTrue(f.shells[0].rehost(to: try XCTUnwrap(f.window.contentView)))
+      XCTAssertTrue(f.shells[0].setSpacePresented(true))
+      XCTAssertEqual(rowCounts(f.window), original)
+      XCTAssertEqual(chromeCounts(f.window), originalChrome, "Section chrome cannot accumulate either")
+      XCTAssertTrue(rowCounts(destination).isEmpty)
+    }
+  }
+
   func testArtworkPreparationFollowsOnlyTheSelectedSpaceAndItsNeighbours() throws {
     _ = NSApplication.shared
     let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 400),
@@ -45,7 +111,7 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     let suite = "NativeSpaceHost.\(UUID().uuidString)"
     let defaults: UserDefaults
 
-    init(sharedPinned: Bool = false, pinnedActive: Bool = false, sharedPinnedCount: Int = 1) throws {
+    init(sharedPinned: Bool = false, pinnedActive: Bool = false, sharedPinnedCount: Int = 1, grouped: Bool = false) throws {
       _ = NSApplication.shared
       defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
       window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 700),
@@ -61,7 +127,8 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
             + (sharedPinned ? (0..<sharedPinnedCount).map { pin in
               .init(tabId: 100 * (pin + 1) + index, title: "Shared pin \(pin)", url: "https://example.test/\(pin)",
                 active: pinnedActive && pin == 0, pinned: true)
-            } : []))
+            } : []),
+          tabGroups: grouped ? [.init(id: "group-\(index)", name: "Getting Started", tabIds: [index + 1])] : [])
         states.append(state)
         let controller = RadiusNativeBrowserShellController(sourceView: container, state: state,
           intentDelivery: .legacyJSON { [weak self] in self?.intents.append($0) },

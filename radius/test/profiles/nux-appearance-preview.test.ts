@@ -5,6 +5,21 @@ import { defaultSpaceLook } from '../../src/shared/profiles/space-look'
 import type { BrowserShellSpace } from '../../src/shared/profiles/spaces'
 import type { BrowserShellPersistedTabEntry } from '../../src/shared/tabs/tab-session'
 import { readFileSync } from 'node:fs'
+import { metadataWithRadiusCoreSurfaceInstance } from '../../src/shared/radius-core-surfaces/surface-metadata'
+
+test('skip-import preview hides native blank-tab metadata only for the owning profile', () => {
+  const space = { id: 'default', profileId: 'default', name: 'Default', color: 'blue', createdAtMs: 1 }
+  const windows = [{ id: 'host', updatedAt: 1, groups: [], tabs: [{ id: 'blank', url: 'radius://chat/',
+    metadata: metadataWithRadiusCoreSurfaceInstance({ radius: { tabExtras: { profileId: 'default' } } }, 'radius://chat/'),
+  }] }]
+  const before = structuredClone(windows)
+  assert.equal(nuxAppearancePreview([space], space.id, () => windows, undefined,
+    { hideBlankBootstrapTabs: true }).spaces[0].previewItems.length, 0)
+  assert.equal(nuxAppearancePreview([{ ...space, profileId: 'other' }], space.id, () => windows, undefined,
+    { hideBlankBootstrapTabs: true }).spaces[0].previewItems.length, 1)
+  assert.equal(nuxAppearancePreview([space], space.id, () => windows).spaces[0].previewItems.length, 1)
+  assert.deepEqual(windows, before)
+})
 
 test('Continue reuses prepared tabs and full themes; later edits keep artwork without reads', () => {
   const spaces = ['Personal', 'Work'].map(name => ({ id: name, profileId: name, name,

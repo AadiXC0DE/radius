@@ -9,6 +9,7 @@ import { NuxBootstrapStore, recoverNuxBootstrapProfile, type BootstrapRecoveryDe
 import { SpaceRegistry, type SpaceStoreData } from '../../src/main/features/profiles/registry/space-registry'
 import type { BrowserShellProfileRecord } from '../../src/shared/profiles/contracts'
 import type { BrowserShellProfileTabSessionSnapshot } from '../../src/shared/tabs/tab-session'
+import { metadataWithRadiusCoreSurfaceInstance } from '../../src/shared/radius-core-surfaces/surface-metadata'
 
 function fixture(t: test.TestContext) {
   const directory = mkdtempSync(join(tmpdir(), 'radius-bootstrap-'))
@@ -23,7 +24,10 @@ function fixture(t: test.TestContext) {
     save: next => { catalog = structuredClone(next) } })
   let spaces = makeSpaces()
   let sessions: BrowserShellProfileTabSessionSnapshot | null = { version: 3, windows: [{ id: 'host', updatedAt: 1,
-    groups: [], tabs: [{ id: 'newtab', url: 'radius://chat/' }] }] }
+    groups: [], tabs: [{ id: 'newtab', url: 'radius://chat/',
+      metadata: metadataWithRadiusCoreSurfaceInstance({ radius: { tabExtras: { profileId: owner.id } } }, 'radius://chat/'),
+      navigationHistory: { activeIndex: 0, entries: [{ url: 'radius://chat/' }] },
+    }] }] }
   let defaultId = owner.id
   const calls: string[] = []
   const deps: BootstrapRecoveryDeps = {
@@ -170,6 +174,7 @@ for (const scenario of ['handoff', 'restart', 'extra-window', 'veto', 'switched-
     const events: string[] = []
     const exports = {} as { retire: (host?: typeof imported) => Promise<void> }
     runInNewContext(mainRecovery, { exports, NuxBootstrapStore, recoverNuxBootstrapProfile, join,
+      nuxProfileDebug: () => {},
       app: { getPath: () => f.directory }, deletingSpaceIds,
       BrowserWindow: { getAllWindows: () => windows },
       activeProfileSpaceWindow: () => scenario === 'switched-back' ? host : imported,

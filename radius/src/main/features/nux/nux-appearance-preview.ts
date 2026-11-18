@@ -45,7 +45,7 @@ export function nuxAppearancePreview(
     spaces: visible.map(space => {
       const windows = windowsForSpace(space)
       const tabs = windows.flatMap(window => window.tabs)
-        .filter(tab => !options.hideBlankBootstrapTabs || !isBlankNuxBootstrapTab(tab))
+        .filter(tab => !options.hideBlankBootstrapTabs || !isBlankNuxBootstrapTab(tab, space.profileId))
         .slice(0, Math.min(100, remainingTabs))
       remainingTabs -= tabs.length
       return {

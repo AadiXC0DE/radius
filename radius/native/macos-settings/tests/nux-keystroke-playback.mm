@@ -219,7 +219,48 @@ int main(){@autoreleasepool{
     Require(initialRows.count==1,@"The opened project starts with its page tab");
     CGFloat projectInset=NSMinX(initialRows.firstObject.frame),projectRightInset=NSWidth(initialRows.firstObject.superview.bounds)-NSMaxX(initialRows.firstObject.frame);
     [demo applyPlaybackFrame:RadiusNuxTutorialFrame(4,1,NO)];
-    Check(RadiusNuxTutorialHold(4)/RadiusNuxPlaybackRate>=3&&[[demo.prototypeView valueForKey:@"nativeProjectHeaderView"]layer].borderWidth>0,@"The project reveal has at least three seconds and a visible native header emphasis");
+    NSView* projectGlow=[demo.prototypeView valueForKey:@"nativeProjectGlowView"];
+    NSView* projectHeader=[demo.prototypeView valueForKey:@"nativeProjectHeaderView"];
+    Check(RadiusNuxTutorialHold(4)/RadiusNuxPlaybackRate>=3&&!projectGlow.hidden&&projectGlow.alphaValue==1,@"The project reveal retains its reading time and visible glow");
+    Check(projectHeader.layer.borderWidth==0&&projectGlow.layer.borderWidth==0&&NSWidth(projectGlow.frame)>NSWidth(projectHeader.frame),@"A feathered blue halo with room beyond the group replaces the sharp header outline");
+    Check(NSHeight(projectGlow.frame)>NSHeight(projectHeader.frame)+NSHeight(initialRows.firstObject.frame),@"The glow surrounds the complete group, not just its header");
+    Check([projectGlow hitTest:NSMakePoint(NSMidX(projectGlow.frame),NSMidY(projectGlow.frame))]==nil,@"The decorative glow never intercepts input");
+    if(output.length){
+      [demo displayIfNeeded];NSBitmapImageRep* glowRep=[demo bitmapImageRepForCachingDisplayInRect:demo.bounds];
+      [demo cacheDisplayInRect:demo.bounds toBitmapImageRep:glowRep];
+      Check([[glowRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+        writeToFile:[output stringByAppendingPathComponent:[NSString stringWithFormat:@"project-group-glow-%@.png",appearance]] atomically:YES],@"Group glow renders for visual inspection");
+      NSString* displayID=NSProcessInfo.processInfo.environment[@"CODEX_VIRTUAL_DISPLAY_ID"];
+      if(displayID){
+        NSScreen* screen=nil;
+        for(NSScreen* candidate in NSScreen.screens)
+          if([candidate.deviceDescription[@"NSScreenNumber"]unsignedIntValue]==displayID.intValue)screen=candidate;
+        Require(screen!=nil,@"Layer capture uses the exact leased virtual display");
+        NSRect rect=NSMakeRect(NSMinX(screen.frame)+20,NSMinY(screen.frame)+20,960,564);
+        Require(NSContainsRect(screen.frame,rect),@"Capture fits fully inside the isolated display before show");
+        NSWindow* window=[[NSWindow alloc]initWithContentRect:rect styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed=NO;window.appearance=[NSAppearance appearanceNamed:appearance];
+        NSView* preview=[[[demo.prototypeView class]alloc]initWithFrame:NSMakeRect(0,0,960,564)];
+        window.contentView=preview;
+        ((void(*)(id,SEL,NSInteger,id))objc_msgSend)(preview,NSSelectorFromString(@"configureWithBeat:hex:"),7,nil);
+        ((void(*)(id,SEL,id))objc_msgSend)(preview,NSSelectorFromString(@"configureTutorialInput:"),@{@"projectOpen":@YES,@"projectEmphasis":@1});
+        [preview layoutSubtreeIfNeeded];[window orderFront:nil];[window displayIfNeeded];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
+        NSTask* capture=[NSTask new];capture.executableURL=[NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
+        capture.arguments=@[@"-x",@"-o",@"-l",[NSString stringWithFormat:@"%ld",(long)window.windowNumber],
+          [output stringByAppendingPathComponent:[NSString stringWithFormat:@"project-group-glow-live-%@.png",appearance]]];
+        [capture launchAndReturnError:nil];[capture waitUntilExit];
+        Check(capture.terminationStatus==0,@"The compositor-rendered group glow is captured");
+        [window orderOut:nil];[window close];
+      }
+    }
+    [demo applyPlaybackFrame:RadiusNuxTutorialFrame(4,RadiusInteractionDuration*RadiusNuxPlaybackRate/2,NO)];
+    Check(projectGlow.alphaValue>0&&projectGlow.alphaValue<1,@"The glow fades on the shared interaction clock");
+    CGFloat pausedGlow=projectGlow.alphaValue;
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.03]];
+    Check(projectGlow.alphaValue==pausedGlow,@"Pausing playback freezes the glow without a background animation");
+    [demo applyPlaybackFrame:RadiusNuxTutorialFrame(4,100,YES)];
+    Check(projectGlow.hidden,@"Reduced Motion ends with the settled group, without a flashing halo");
     Check(RadiusNuxCaretVisible(0,NO)&&!RadiusNuxCaretVisible(0.75*RadiusNuxPlaybackRate,NO)&&RadiusNuxCaretVisible(0.75*RadiusNuxPlaybackRate,YES),@"Caret blink follows playback and stays steady in Reduced Motion");
     Check(projectInset>NSMinX([[demo.prototypeView valueForKey:@"nativeProjectHeaderView"]frame]),@"Project tabs are visibly nested under the project header");
     NSString* prompt=RadiusNuxChatPrompt;

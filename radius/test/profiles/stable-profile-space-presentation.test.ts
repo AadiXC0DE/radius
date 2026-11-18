@@ -326,3 +326,49 @@ test('a native unload veto preserves the Space and presentation', async () => {
   assert.equal(presentation.isClosing(a), false)
   assert.equal(presentation.interceptClose(a), true)
 })
+
+test('retiring the onboarding host reattaches chrome only after the replacement host is published', async () => {
+  const a = new Window(1), b = new Window(2), c = new Window(3)
+  const rehosted: number[] = [], errors: unknown[] = []
+  const presentation = new StableProfileSpacePresentation<Window>({ present: () => true, focus() {} }, {
+    cancelSwitches() {}, async ready() {}, hide() {}, show() {}, selected() {},
+    rehost(window) {
+      const host = presentation.host(window)
+      assert.equal(host.isDestroyed(), false, 'Native handle must never be requested from the destroyed onboarding host')
+      assert.equal(host, b)
+      assert.equal(presentation.active(window), b, 'Only the imported active Space should paint chrome')
+      if (window !== b) assert.equal(window.lease, b)
+      rehosted.push(window.id)
+    },
+    reportError(error) { errors.push(error) },
+    async requestClose(window) { window.destroyed = true; presentation.closed(window.id); return true },
+  })
+  presentation.attach(a, b); presentation.attach(a, c); presentation.present(a, b)
+  assert.equal(await presentation.closeMember(a), true)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rehosted, [2, 3])
+  assert.deepEqual(presentation.members(b), [b, c])
+  presentation.present(b, c)
+  assert.equal(presentation.active(b), c)
+})
+
+test('failed replacement lease clears every stale host mapping before recovering individual windows', async () => {
+  const a = new Window(1), b = new Window(2), c = new Window(3)
+  const recovered: number[] = [], errors: unknown[] = []
+  const presentation = new StableProfileSpacePresentation<Window>({ present: () => true, focus() {} }, {
+    cancelSwitches() {}, async ready() {}, hide() {}, show() {}, selected() {},
+    rehost(window) {
+      for (const survivor of [b, c]) assert.equal(presentation.host(survivor), survivor)
+      assert.equal(presentation.active(window), window)
+      recovered.push(window.id)
+    },
+    reportError(error) { errors.push(error) },
+    async requestClose(window) { window.destroyed = true; presentation.closed(window.id); return true },
+  })
+  presentation.attach(a, b); presentation.attach(a, c); presentation.present(a, b)
+  c.accepted = false
+  assert.equal(await presentation.closeMember(a), true)
+  assert.equal(errors.length, 1)
+  assert.deepEqual(recovered, [2, 3])
+  assert.equal(b.destroyed || c.destroyed, false)
+})
