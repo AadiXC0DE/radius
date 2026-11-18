@@ -53,6 +53,8 @@ test('fetch_web_content tool emits allowlist_miss + fetch_web_content events', (
   const names = events.map((e) => e.name)
   assert.ok(names.includes('inspector.tab-context.tool.allowlist_miss'), `events=${names.join(',')}`)
   assert.ok(names.includes('inspector.tab-context.tool.fetch_web_content'), `events=${names.join(',')}`)
+  // These events go to Sentry logs and metrics; they must not say which page was read.
+  assert.doesNotMatch(JSON.stringify(events), /blocked\.com|allowed\.com/)
   resetTelemetrySink()
 })
 
