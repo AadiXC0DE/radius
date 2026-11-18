@@ -8,6 +8,7 @@ import { useStreamingDrain } from '../hooks/useStreamingDrain'
 import { useSettleStreamingTokenFades } from '../hooks/useSettleStreamingTokenFades'
 import { MemoryCitationsView } from './MemoryCitationsView'
 import { useToolHostContext } from '../tools/ToolHostContext'
+import { TranscriptPlaybackContext } from '../contexts/TranscriptPlaybackContext'
 
 // Pipeline (top → bottom):
 //   incomingText  →  useStreamingDrain (merge + rate-equalize)  →  MemoizedMarkdownMessage
@@ -80,6 +81,7 @@ export function SharedAssistantTextView({
   memoryCitation,
   components,
 }: SharedAssistantTextViewProps) {
+  const playbackControlled = React.useContext(TranscriptPlaybackContext)?.textIsPlaybackControlled === true
   const { fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref } = useToolHostContext()
   const markdownComponents = React.useMemo(
     () => components ?? (
@@ -99,7 +101,7 @@ export function SharedAssistantTextView({
     segmentKey: segmentIdProp ?? runId,
   })
   const containerRef = React.useRef<HTMLDivElement | null>(null)
-  useSettleStreamingTokenFades(containerRef, settledVersion, Boolean(text) && !isFinal)
+  useSettleStreamingTokenFades(containerRef, settledVersion, !playbackControlled && Boolean(text) && !isFinal)
 
   if (!displayText) return null
 

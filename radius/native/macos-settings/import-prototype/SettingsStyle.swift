@@ -219,7 +219,7 @@ private struct RadiusImportWindowBackdrop: NSViewRepresentable {
 }
 
 @MainActor
-private final class RadiusImportWindowBackdropView: NSView {
+final class RadiusImportWindowBackdropView: NSView {
     private let glass = RadiusNativeGlassEffectView(frame: .zero, placement: .overlay, cornerRadius: 14)
     private let wash = NSView(frame: .zero)
     init() {

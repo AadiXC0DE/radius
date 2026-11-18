@@ -140,13 +140,13 @@ export async function importBrowserExtensionsToProfile(options: {
       if (extension) { skippedCount++; continue }
       try {
         destination = await downloadStoreExtension(installation, resolve(app.getPath('userData'), 'extensions', 'imported', options.profile.id))
-        extension = await loadExtensionIntoSession(options.profile.id, ses, { path: destination, allowFileAccess: installation.allowFileAccess === true })
+        extension = await loadExtensionIntoSession(options.profile.id, ses, { path: destination, allowFileAccess: installation.allowFileAccessInSource === true })
         storeCount++
       } catch {
         if (destination) await rm(destination, { recursive: true, force: true })
         destination = await copyExtensionForImport(options.profile.id, installation)
         try {
-          extension = await loadExtensionIntoSession(options.profile.id, ses, { path: destination, allowFileAccess: installation.allowFileAccess === true })
+          extension = await loadExtensionIntoSession(options.profile.id, ses, { path: destination, allowFileAccess: installation.allowFileAccessInSource === true })
           copiedCount++
         } catch (error) { await rm(destination, { recursive: true, force: true }); throw error }
       }

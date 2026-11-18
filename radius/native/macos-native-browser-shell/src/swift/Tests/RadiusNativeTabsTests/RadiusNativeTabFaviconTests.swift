@@ -4,6 +4,23 @@ import XCTest
 @testable import RadiusNativeTabs
 
 final class RadiusNativeTabFaviconTests: XCTestCase {
+  func testImportedImageCornersMatchFallbackAtEverySizeWithoutClippingActivity() async throws {
+    try await MainActor.run {
+      let icon = RadiusNativeTabFaviconView(frame: .zero)
+      icon.image = NSImage(size: CGSize(width: 32, height: 32))
+      for size: CGFloat in [12, 16, 18, 24, 32] {
+        icon.frame = CGRect(x: 0, y: 0, width: size, height: size)
+        icon.layout()
+        let image = try XCTUnwrap(icon.subviews.first as? NSImageView)
+        XCTAssertTrue(image.layer?.masksToBounds == true)
+        for dark in [false, true] { for active in [false, true] {
+          XCTAssertEqual(image.layer?.cornerRadius,
+            CGFloat(RadiusNativeFaviconFallbackResolver.resolve(active: active, dark: dark, containerSize: size).cornerRadius))
+        }}
+        XCTAssertFalse(icon.layer?.masksToBounds == true, "streaming dots are outside the image-only clip")
+      }
+    }
+  }
   func testActivityMetadataDecodesAndOldSnapshotsStillDecode() throws {
     let decoder = JSONDecoder()
     let streaming = try decoder.decode(RadiusNativeTab.self,

@@ -26,6 +26,22 @@ test('Autofill owns cards and addresses while Passwords and imports have indepen
   assert.equal(normalizeSettingsSection('addresses'), 'autofill')
   assert.equal(buildSavedDataPane('autofill', []).rows![0].label, 'Cards and addresses')
 })
+
+test('Password settings distinguish profile storage from a canonical vault and never offer unverified connections', () => {
+  const pane = buildSavedDataPane('passwords', [])
+  assert.match(pane.rows!.find(row => row.id === 'password-storage-status')!.description!, /original browser Profiles/)
+  const providers = pane.rows!.filter(row => row.id.startsWith('password-provider-') && row.value === 'Not available')
+  assert.equal(providers.length, 4)
+  for (const provider of providers) {
+    assert.equal(provider.actionPayload, undefined)
+    assert.equal(provider.buttonLabel, undefined)
+    assert.match(provider.description!, /no verified connection/)
+    assert.match(provider.description!, /Importing saved logins is a separate action/)
+    assert.doesNotMatch(provider.description!, /passwords have not been imported/)
+  }
+  assert.match(pane.rows!.find(row => row.id === 'password-provider-import-note')!.description!, /does not connect/)
+  assert.ok(!buildSavedDataPane('autofill', []).rows!.some(row => row.id.startsWith('password-provider-')))
+})
 test('large libraries paginate without silently dropping records and failures are not empty successes', () => {
   const items = Array.from({ length: 123 }, (_, i) => ({ ...state.items[0], id: String(i) }))
   const last = buildSavedDataLibraryPane({ ...state, items, page: 2 })

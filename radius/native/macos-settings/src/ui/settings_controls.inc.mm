@@ -1,4 +1,4 @@
-// Radius-owned controls reconstructed from measured Yab settings surfaces.
+// Radius-owned native Settings controls.
 // Native controls keep their target/action, keyboard and accessibility contracts.
 static const CGFloat RadiusSettingsControlHeight = 28;
 static const CGFloat RadiusSettingsMenuInset = 6;
@@ -23,8 +23,33 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
 @property(nonatomic) BOOL prominent;
 @property(nonatomic) BOOL menuIndicator;
 @property(nonatomic) BOOL plain;
+@property(nonatomic) BOOL compactInlineBackground;
 @property(nonatomic) BOOL hovered;
 @property(nonatomic, strong) RadiusSettingsHoverTracker* hoverTracker;
+// Opt-in presentation shared by NUX pages and their confirmation cards.
+// Ordinary Settings actions retain their existing sizing and drawing.
+@property(nonatomic) BOOL onboardingStyle;
+@property(nonatomic) BOOL showsReturnKeyBadge;
+@property(nonatomic) BOOL animateTitleChanges;
+@property(nonatomic,copy) NSString* stationaryTitlePrefix;
+// A selector may reserve its widest CTA so only text moves during selection.
+// Footer layout still constrains the control when the window is narrower.
+@property(nonatomic) CGFloat minimumActionWidth;
+- (CGFloat)preferredActionWidth;
+- (BOOL)hasReturnKeyBadge;
+- (NSRect)returnKeyBadgeRect;
+- (NSRect)actionTitleRect;
+- (NSRect)actionBackgroundRect;
+- (BOOL)allowsTitleChangeMotion;
+@end
+
+@interface RadiusSettingsActionButton ()
+@property(nonatomic, strong) NSImage* titleTransitionSnapshot;
+@property(nonatomic, strong) NSTimer* titleTransitionTimer;
+@property(nonatomic) CFTimeInterval titleTransitionStartedAt;
+- (void)finishTitleTransition;
+- (void)advanceTitleTransitionAtTime:(CFTimeInterval)now;
+- (void)drawActionTitleInRect:(NSRect)rect ink:(NSColor*)ink atTime:(CFTimeInterval)now;
 @end
 @implementation RadiusSettingsActionButton
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -33,8 +58,181 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
   return self;
 }
 - (void)sizeToFit {
+  self.frame = NSMakeRect(self.frame.origin.x, self.frame.origin.y, [self preferredActionWidth], RadiusSettingsControlHeight);
+}
+- (CGFloat)preferredActionWidth {
   CGFloat width = ceil([self.title sizeWithAttributes:@{NSFontAttributeName:self.font ?: [NSFont systemFontOfSize:13]}].width);
-  self.frame = NSMakeRect(self.frame.origin.x, self.frame.origin.y, MAX(28, width + 24 + (self.image ? 22 : 0)), RadiusSettingsControlHeight);
+  return MAX(MAX(28,self.minimumActionWidth), width + (self.onboardingStyle ? 28 : 24) + (self.image ? 22 : 0) +
+    ([self hasReturnKeyBadge] ? 28 : 0) + (self.onboardingStyle && self.menuIndicator ? 20 : 0));
+}
+- (BOOL)hasReturnKeyBadge {
+  return self.onboardingStyle && self.showsReturnKeyBadge &&
+    ([self.keyEquivalent isEqualToString:@"\r"] || [self.keyEquivalent isEqualToString:@"\003"]);
+}
+- (NSRect)returnKeyBadgeRect {
+  if (![self hasReturnKeyBadge]) return NSZeroRect;
+  return NSMakeRect(NSMaxX(self.bounds) - 10 - (self.menuIndicator ? 20 : 0) - 18,
+    floor(NSMidY(self.bounds) - 10), 18, 20);
+}
+- (NSRect)actionTitleRect {
+  CGFloat left = NSMinX(self.bounds) + 14 + (self.image ? 22 : 0);
+  CGFloat right = NSMaxX(self.bounds) - 14 - ([self hasReturnKeyBadge] ? 28 : 0) - (self.menuIndicator ? 20 : 0);
+  return NSMakeRect(left, NSMinY(self.bounds) + 4, MAX(0, right - left), MAX(0, NSHeight(self.bounds) - 8));
+}
+- (NSRect)actionBackgroundRect {
+  // Inline links retain their full hit target; only their painted feedback is
+  // inset to six-point horizontal padding and a compact 24-point height.
+  return self.compactInlineBackground ? NSInsetRect(self.bounds,8,4) : self.bounds;
+}
+- (NSColor*)actionTitleInk {
+  BOOL dark = SettingsViewUsesDarkAppearance(self);
+  NSColor* ink = !self.onboardingStyle && self.prominent && self.enabled ?
+    (dark ? NSColor.blackColor : NSColor.whiteColor) : self.contentTintColor ?: NSColor.labelColor;
+  return self.enabled ? ink : [ink colorWithAlphaComponent:0.4];
+}
+- (BOOL)allowsTitleChangeMotion {
+  return self.animateTitleChanges && self.window.visible && !self.hiddenOrHasHiddenAncestor &&
+    !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+- (void)invalidateOnboardingLayout {
+  [self invalidateIntrinsicContentSize];
+  for (NSView* ancestor = self.superview; ancestor; ancestor = ancestor.superview) {
+    if ([ancestor.identifier isEqualToString:@"settings-onboarding-page"]) { ancestor.needsLayout = YES; break; }
+  }
+  self.needsDisplay = YES;
+}
+- (void)setOnboardingStyle:(BOOL)onboardingStyle {
+  if (_onboardingStyle == onboardingStyle) return;
+  _onboardingStyle = onboardingStyle; [self finishTitleTransition]; [self invalidateOnboardingLayout];
+  self.focusRingType = onboardingStyle ? NSFocusRingTypeNone : NSFocusRingTypeDefault;
+}
+- (void)setShowsReturnKeyBadge:(BOOL)showsReturnKeyBadge {
+  _showsReturnKeyBadge = showsReturnKeyBadge; [self invalidateOnboardingLayout];
+}
+- (void)setMinimumActionWidth:(CGFloat)minimumActionWidth {
+  _minimumActionWidth = MAX(0,minimumActionWidth); [self invalidateOnboardingLayout];
+}
+- (void)setKeyEquivalent:(NSString*)keyEquivalent {
+  [super setKeyEquivalent:keyEquivalent];
+  if (self.onboardingStyle) [self invalidateOnboardingLayout];
+}
+- (void)setAnimateTitleChanges:(BOOL)animate {
+  if (_animateTitleChanges == animate) return;
+  _animateTitleChanges = animate;
+  NSNotificationCenter* center = NSWorkspace.sharedWorkspace.notificationCenter;
+  if (animate) [center addObserver:self selector:@selector(titleMotionPreferenceChanged:)
+    name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
+  else {
+    [center removeObserver:self name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
+    [self finishTitleTransition];
+  }
+}
+- (void)titleMotionPreferenceChanged:(NSNotification*)notification {
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) [self finishTitleTransition];
+}
+- (void)finishTitleTransition {
+  [self.titleTransitionTimer invalidate]; self.titleTransitionTimer = nil;
+  self.titleTransitionSnapshot = nil; self.titleTransitionStartedAt = 0;
+  self.needsDisplay = YES;
+}
+- (void)advanceTitleTransitionAtTime:(CFTimeInterval)now {
+  if (![self allowsTitleChangeMotion] || now - self.titleTransitionStartedAt >= RadiusInteractionDuration)
+    [self finishTitleTransition];
+  else self.needsDisplay = YES;
+}
+- (void)setTitle:(NSString*)title {
+  NSString* previous = self.title ?: @"";
+  NSString* next = title ?: @"";
+  if ([previous isEqualToString:next]) return;
+  CFTimeInterval now = CACurrentMediaTime();
+  NSRect clip = [self actionTitleRect];
+  BOOL previousHasPrefix=self.stationaryTitlePrefix.length&&[previous hasPrefix:self.stationaryTitlePrefix];
+  BOOL nextHasPrefix=self.stationaryTitlePrefix.length&&[next hasPrefix:self.stationaryTitlePrefix];
+  NSRect fullTitleRect=clip;
+  if(previousHasPrefix&&nextHasPrefix){
+    CGFloat prefixWidth=ceil([self.stationaryTitlePrefix sizeWithAttributes:@{NSFontAttributeName:self.font}].width);
+    clip.origin.x+=prefixWidth;clip.size.width=MAX(0,clip.size.width-prefixWidth);
+  }
+  NSImage* snapshot = nil;
+  if ([self allowsTitleChangeMotion] && previousHasPrefix==nextHasPrefix && previous.length && next.length && !NSIsEmptyRect(clip)) {
+    // Capture only the currently visible title, including an interrupted blend.
+    // Retargeting keeps one bounded snapshot rather than stacking old labels.
+    snapshot = [[NSImage alloc] initWithSize:clip.size];
+    [snapshot lockFocusFlipped:self.isFlipped];
+    NSAffineTransform* transform = [NSAffineTransform transform];
+    [transform translateXBy:-clip.origin.x yBy:-clip.origin.y]; [transform concat];
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+      NSRectClip(clip);
+      [self drawActionTitleInRect:fullTitleRect ink:[self actionTitleInk] atTime:now];
+    }];
+    [snapshot unlockFocus];
+  }
+  [self finishTitleTransition];
+  BOOL followsTitle = [self.accessibilityLabel isEqualToString:previous];
+  [super setTitle:next];
+  if (followsTitle) self.accessibilityLabel = next;
+  if (snapshot) {
+    self.titleTransitionSnapshot = snapshot; self.titleTransitionStartedAt = now;
+    __weak RadiusSettingsActionButton* weakSelf = self;
+    self.titleTransitionTimer = [NSTimer timerWithTimeInterval:1.0/120 repeats:YES block:^(NSTimer* timer) {
+      RadiusSettingsActionButton* owner = weakSelf;
+      if (!owner) { [timer invalidate]; return; }
+      [owner advanceTitleTransitionAtTime:CACurrentMediaTime()];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.titleTransitionTimer forMode:NSRunLoopCommonModes];
+    [NSRunLoop.mainRunLoop addTimer:self.titleTransitionTimer forMode:NSModalPanelRunLoopMode];
+  }
+  if (self.onboardingStyle) [self invalidateOnboardingLayout];
+  self.needsDisplay = YES;
+}
+- (void)drawActionTitleInRect:(NSRect)rect ink:(NSColor*)ink atTime:(CFTimeInterval)now {
+  if (NSIsEmptyRect(rect)) return;
+  NSString* title=self.title;
+  BOOL hasPrefix=self.stationaryTitlePrefix.length&&[title hasPrefix:self.stationaryTitlePrefix];
+  if(hasPrefix){
+    NSDictionary* fixedAttributes=@{NSFontAttributeName:self.font,NSForegroundColorAttributeName:ink};
+    NSSize size=[self.stationaryTitlePrefix sizeWithAttributes:fixedAttributes];
+    [NSGraphicsContext saveGraphicsState];NSRectClip(rect);
+    [self.stationaryTitlePrefix drawAtPoint:NSMakePoint(rect.origin.x,floor(NSMidY(rect)-ceil(size.height)/2)) withAttributes:fixedAttributes];
+    [NSGraphicsContext restoreGraphicsState];
+    CGFloat width=ceil(size.width);rect.origin.x+=width;rect.size.width=MAX(0,rect.size.width-width);
+    title=[title substringFromIndex:self.stationaryTitlePrefix.length];
+  }
+  CGFloat progress = self.titleTransitionSnapshot ? MIN(1, MAX(0, (now - self.titleTransitionStartedAt) / RadiusInteractionDuration)) : 1;
+  CGFloat eased = 1 - pow(1 - progress, 3);
+  CGFloat up = self.isFlipped ? -6 : 6;
+  [NSGraphicsContext saveGraphicsState]; NSRectClip(rect);
+  if (self.titleTransitionSnapshot && progress < 1) {
+    NSSize size = self.titleTransitionSnapshot.size;
+    NSRect outgoing = NSMakeRect(NSMidX(rect)-size.width/2, NSMidY(rect)-size.height/2 + up*eased, size.width, size.height);
+    [self.titleTransitionSnapshot drawInRect:outgoing fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+      fraction:1-eased respectFlipped:YES hints:nil];
+  }
+  NSMutableParagraphStyle* paragraph = [NSMutableParagraphStyle new];
+  paragraph.alignment = hasPrefix?NSTextAlignmentLeft:NSTextAlignmentCenter; paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
+  NSFont* font = self.font ?: [NSFont systemFontOfSize:13];
+  NSDictionary* attributes = @{NSFontAttributeName:font, NSForegroundColorAttributeName:[ink colorWithAlphaComponent:ink.alphaComponent*eased],
+    NSParagraphStyleAttributeName:paragraph};
+  CGFloat height = ceil([title sizeWithAttributes:attributes].height);
+  NSRect incoming = NSMakeRect(rect.origin.x, floor(NSMidY(rect)-height/2) - up*(1-eased), rect.size.width, height);
+  [title drawInRect:incoming withAttributes:attributes];
+  [NSGraphicsContext restoreGraphicsState];
+}
+- (void)drawReturnKeyBadgeWithInk:(NSColor*)ink {
+  NSRect rect = [self returnKeyBadgeRect]; if (NSIsEmptyRect(rect)) return;
+  [[ink colorWithAlphaComponent:self.enabled ? 0.08 : 0.04] setFill];
+  [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:4 yRadius:4] fill];
+  // A drawn Return key, not text appended to the localized action title.
+  CGFloat x = NSMidX(rect), y = NSMidY(rect), up = self.isFlipped ? -1 : 1;
+  NSBezierPath* glyph = [NSBezierPath bezierPath];
+  [glyph moveToPoint:NSMakePoint(x+5, y+4*up)];
+  [glyph lineToPoint:NSMakePoint(x+5, y-2*up)];
+  [glyph lineToPoint:NSMakePoint(x-5, y-2*up)];
+  [glyph moveToPoint:NSMakePoint(x-2, y+1*up)];
+  [glyph lineToPoint:NSMakePoint(x-5, y-2*up)];
+  [glyph lineToPoint:NSMakePoint(x-2, y-5*up)];
+  glyph.lineWidth = 1.15; glyph.lineCapStyle = NSLineCapStyleRound; glyph.lineJoinStyle = NSLineJoinStyleRound;
+  [[ink colorWithAlphaComponent:ink.alphaComponent*0.65] setStroke]; [glyph stroke];
 }
 - (void)updateTrackingAreas {
   [super updateTrackingAreas];
@@ -48,17 +246,21 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
   }
   [self.hoverTracker update];
 }
-- (void)viewDidMoveToWindow { [super viewDidMoveToWindow]; [self updateTrackingAreas]; }
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow]; [self updateTrackingAreas];
+  if (!self.window) [self finishTitleTransition];
+}
 - (void)viewDidMoveToSuperview { [super viewDidMoveToSuperview]; [self updateTrackingAreas]; }
 - (void)mouseEntered:(NSEvent*)event { [self.hoverTracker refresh]; }
 - (void)mouseExited:(NSEvent*)event { [self.hoverTracker mouseExited:event]; }
 - (void)setEnabled:(BOOL)enabled {
   [super setEnabled:enabled];
   // A color +/- action can disable its own button before AppKit sends exit.
-  if (!enabled) { self.hovered = NO; [self highlight:NO]; }
+  if (!enabled) { self.hovered = NO; [self highlight:NO]; [self finishTitleTransition]; }
   [self.hoverTracker refresh];
   self.needsDisplay = YES;
 }
+- (void)setHidden:(BOOL)hidden { [super setHidden:hidden]; if (hidden) [self finishTitleTransition]; }
 - (void)mouseDown:(NSEvent*)event {
   @try { [super mouseDown:event]; }
   @finally {
@@ -68,19 +270,49 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
     self.needsDisplay = YES;
   }
 }
+- (BOOL)becomeFirstResponder {
+  BOOL accepted = [super becomeFirstResponder]; self.needsDisplay = YES; return accepted;
+}
+- (BOOL)resignFirstResponder {
+  BOOL resigned = [super resignFirstResponder]; self.needsDisplay = YES; return resigned;
+}
 - (void)drawRect:(NSRect)dirtyRect {
   BOOL dark = SettingsViewUsesDarkAppearance(self);
   BOOL pressed = self.enabled && self.highlighted;
   BOOL hovered = self.enabled && self.hovered;
   CGFloat alpha = pressed ? 0.14 : hovered ? 0.10 : 0.06;
-  BOOL prominent = self.prominent && self.enabled;
+  BOOL prominent = self.prominent && self.enabled && !self.onboardingStyle;
   NSColor* fill = prominent ? (dark ? NSColor.whiteColor : HexColor(0x171717)) : [NSColor.labelColor colorWithAlphaComponent:alpha];
   if (!self.plain || pressed || hovered || self.state == NSControlStateValueOn) {
     [fill setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill];
+    CGFloat radius=self.compactInlineBackground?5:8;
+    [[NSBezierPath bezierPathWithRoundedRect:[self actionBackgroundRect] xRadius:radius yRadius:radius] fill];
   }
   NSColor* ink = prominent ? (dark ? NSColor.blackColor : NSColor.whiteColor) : self.contentTintColor ?: NSColor.labelColor;
   if (!self.enabled) ink = [ink colorWithAlphaComponent:0.4];
+  if (self.onboardingStyle) {
+    if (self.enabled && self.window.isKeyWindow && self.window.firstResponder == self) {
+      NSBezierPath* focus = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1,1) xRadius:7 yRadius:7];
+      [[NSColor.labelColor colorWithAlphaComponent:0.28] setStroke]; focus.lineWidth=1; [focus stroke];
+    }
+    NSRect titleRect = [self actionTitleRect];
+    if (self.image) {
+      NSImage* image = RadiusSettingsControlImage(self.image,ink);
+      NSSize intrinsic = image.size;
+      CGFloat scale = MIN(16/MAX(1,intrinsic.width),16/MAX(1,intrinsic.height));
+      NSSize fitted = NSMakeSize(intrinsic.width*scale,intrinsic.height*scale);
+      NSRect rect = NSMakeRect(NSMinX(self.bounds)+14+(16-fitted.width)/2,NSMidY(self.bounds)-fitted.height/2,fitted.width,fitted.height);
+      [image drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:(self.enabled || self.image.isTemplate) ? 1 : 0.4 respectFlipped:YES hints:nil];
+    }
+    [self drawActionTitleInRect:titleRect ink:ink atTime:CACurrentMediaTime()];
+    [self drawReturnKeyBadgeWithInk:ink];
+    if (self.menuIndicator) {
+      NSImage* arrow = RadiusSettingsControlImage([NSImage imageWithSystemSymbolName:@"chevron.down" accessibilityDescription:nil],ink);
+      [arrow drawInRect:NSMakeRect(NSMaxX(self.bounds)-17,NSMidY(self.bounds)-2,7,4)
+        fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:self.enabled ? .55 : .3 respectFlipped:YES hints:nil];
+    }
+    return;
+  }
   NSDictionary* attributes = @{NSFontAttributeName:self.font ?: [NSFont systemFontOfSize:13], NSForegroundColorAttributeName:ink};
   NSSize size = [self.title sizeWithAttributes:attributes];
   CGFloat imageWidth = self.image ? 16 : 0;
@@ -102,15 +334,34 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
       fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:self.enabled ? .55 : .3 respectFlipped:YES hints:nil];
   }
 }
-- (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; self.needsDisplay = YES; }
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance]; [self finishTitleTransition]; self.needsDisplay = YES;
+}
+- (void)dealloc {
+  [self.titleTransitionTimer invalidate];
+  [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
+}
 @end
 
 // Navigation chevrons have their own small geometry. Drawing an SF Symbol
 // into the generic square icon slot stretched it into an oversized arrow.
+@interface RadiusSettingsNavigationButtonCell : NSButtonCell
+@end
+@implementation RadiusSettingsNavigationButtonCell
+- (NSCellHitResult)hitTestForEvent:(NSEvent*)event inRect:(NSRect)frame ofView:(NSView*)view {
+  // The chevron is custom drawn: this borderless cell has no title or image
+  // for AppKit to hit-test. Keep native mouse-up/cancel tracking, but use the
+  // whole control rectangle rather than the nonexistent cell content.
+  NSPoint point=[view convertPoint:event.locationInWindow fromView:nil];
+  return self.enabled && NSMouseInRect(point,frame,view.isFlipped)
+    ? NSCellHitContentArea | NSCellHitTrackableArea : NSCellHitNone;
+}
+@end
 @interface RadiusSettingsNavigationButton : RadiusSettingsActionButton
 @property(nonatomic) BOOL pointsForward;
 @end
 @implementation RadiusSettingsNavigationButton
++ (Class)cellClass { return RadiusSettingsNavigationButtonCell.class; }
 - (void)drawRect:(NSRect)dirtyRect {
   if (self.enabled && (self.hovered || self.highlighted)) {
     [[NSColor.labelColor colorWithAlphaComponent:self.highlighted ? 0.08 : 0.04] setFill];
@@ -177,6 +428,16 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
 @end
 @interface RadiusSettingsTextField : NSTextField
 @end
+// The secure NUX field host shares this paint primitive while retaining its
+// native secure editor/reveal behavior. Never duplicate a second light-only skin.
+static void RadiusSettingsDrawTextFieldBackground(NSView* view, BOOL hovered, BOOL focused) {
+  NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(view.bounds,0.5,0.5) xRadius:8 yRadius:8];
+  [[NSColor.labelColor colorWithAlphaComponent:hovered ? 0.06 : 0.04] setFill]; [path fill];
+  if (focused || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) {
+    [(focused ? NSColor.keyboardFocusIndicatorColor : NSColor.separatorColor) setStroke];
+    path.lineWidth = focused ? 2 : 1; [path stroke];
+  }
+}
 @implementation RadiusSettingsTextField
 + (Class)cellClass { return RadiusSettingsTextFieldCell.class; }
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -190,8 +451,7 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
   return self;
 }
 - (void)drawRect:(NSRect)dirtyRect {
-  [[NSColor.labelColor colorWithAlphaComponent:0.04] setFill];
-  [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill];
+  RadiusSettingsDrawTextFieldBackground(self,NO,NO);
   [super drawRect:dirtyRect];
 }
 - (void)drawFocusRingMask { [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill]; }
@@ -770,12 +1030,50 @@ static void RadiusSettingsPresentMenu(NSMenu* menu, NSView* anchor) {
 @end
 
 @interface RadiusSettingsDisclosureButton : RadiusSettingsActionButton
+@property(nonatomic) BOOL hidesDisclosureIndicator;
+// Embedded preview actions share their selection row's interaction surface.
+@property(nonatomic) BOOL usesParentInteractionBackground;
 @property(nonatomic, copy) NSString* iconPaneId;
 @property(nonatomic, copy) NSString* detail;
 @property(nonatomic, copy) NSString* symbol;
 @property(nonatomic, strong) RadiusSettingsIconView* artwork;
 @end
 @implementation RadiusSettingsDisclosureButton
+- (NSView*)hitTest:(NSPoint)point {
+  return self.usesParentInteractionBackground ? nil : [super hitTest:point];
+}
+- (BOOL)acceptsFirstResponder {
+  return !self.usesParentInteractionBackground && [super acceptsFirstResponder];
+}
+- (BOOL)canBecomeKeyView {
+  return !self.usesParentInteractionBackground && [super canBecomeKeyView];
+}
+- (BOOL)isAccessibilityElement {
+  return !self.usesParentInteractionBackground && [super isAccessibilityElement];
+}
+- (void)setUsesParentInteractionBackground:(BOOL)usesParent {
+  _usesParentInteractionBackground=usesParent;
+  [self updateTrackingAreas];self.needsDisplay=YES;self.superview.needsDisplay=YES;
+}
+- (void)updateTrackingAreas {
+  if (!self.usesParentInteractionBackground) { [super updateTrackingAreas]; return; }
+  // The enclosing row tracks its entire rectangle, including this preview
+  // action. A second tracker can retain hover after the row receives its exit.
+  if(self.hoverTracker.area)[self removeTrackingArea:self.hoverTracker.area];
+  self.hoverTracker=nil;
+  [super setHovered:NO];
+}
+- (void)setHovered:(BOOL)hovered {
+  [super setHovered:self.usesParentInteractionBackground?NO:hovered];
+  if(self.usesParentInteractionBackground)self.superview.needsDisplay=YES;
+}
+- (void)highlight:(BOOL)highlighted {
+  [super highlight:highlighted];
+  if(self.usesParentInteractionBackground)self.superview.needsDisplay=YES;
+}
+- (void)setHidesDisclosureIndicator:(BOOL)hidden {
+  _hidesDisclosureIndicator=hidden; self.needsDisplay=YES;
+}
 - (BOOL)isFlipped { return YES; }
 - (void)rightMouseDown:(NSEvent*)event {
   if ([self.superview isKindOfClass:ProfileListRowView.class]) [self.superview rightMouseDown:event];
@@ -791,14 +1089,16 @@ static void RadiusSettingsPresentMenu(NSMenu* menu, NSView* anchor) {
 }
 - (void)layout { [super layout]; self.artwork.frame = NSMakeRect(10,(self.bounds.size.height-28)/2,28,28); }
 - (void)drawRect:(NSRect)dirtyRect {
-  if (self.hovered || self.highlighted) {
+  if (!self.usesParentInteractionBackground && (self.hovered || self.highlighted)) {
     [[NSColor.labelColor colorWithAlphaComponent:self.highlighted ? 0.10 : 0.04] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill];
   }
   CGFloat x = self.symbol.length ? 48 : 10;
   CGFloat y = self.detail.length ? (self.bounds.size.height - 34) / 2 : (self.bounds.size.height - 16) / 2;
-  [self.title drawInRect:NSMakeRect(x, y, self.bounds.size.width - x - 28, 17) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:self.enabled ? NSColor.labelColor : NSColor.tertiaryLabelColor}];
-  if (self.detail.length) [self.detail drawInRect:NSMakeRect(x, y + 18, self.bounds.size.width - x - 28, 16) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],NSForegroundColorAttributeName:NSColor.secondaryLabelColor}];
+  CGFloat trailingInset=self.hidesDisclosureIndicator?10:28;
+  [self.title drawInRect:NSMakeRect(x, y, self.bounds.size.width - x - trailingInset, 17) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:self.enabled ? NSColor.labelColor : NSColor.tertiaryLabelColor}];
+  if (self.detail.length) [self.detail drawInRect:NSMakeRect(x, y + 18, self.bounds.size.width - x - trailingInset, 16) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],NSForegroundColorAttributeName:NSColor.secondaryLabelColor}];
+  if(self.hidesDisclosureIndicator)return;
   NSImage* arrow = RadiusSettingsControlImage([NSImage imageWithSystemSymbolName:@"chevron.right" accessibilityDescription:nil], NSColor.labelColor);
   [arrow drawInRect:NSMakeRect(self.bounds.size.width - 20, (self.bounds.size.height - 10) / 2, 6, 10) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.35 respectFlipped:YES hints:nil];
 }
@@ -828,12 +1128,24 @@ static void RadiusSettingsPresentMenu(NSMenu* menu, NSView* anchor) {
 
 // Full-row import selection uses the same quiet, trailing checkmark as the wizard.
 @interface RadiusSettingsImportChoiceRow : RadiusSettingsChoiceRow
+@property(nonatomic) BOOL edgeToEdgeHighlight;
 @end
 @implementation RadiusSettingsImportChoiceRow
+- (BOOL)hasInteractionFeedback {
+  if(!self.enabled)return NO;
+  if(self.hovered||self.highlighted)return YES;
+  for(NSView* view in self.subviews) {
+    if(![view isKindOfClass:RadiusSettingsDisclosureButton.class]||view.hidden)continue;
+    RadiusSettingsDisclosureButton* button=(id)view;
+    if(button.usesParentInteractionBackground&&button.enabled&&button.highlighted)return YES;
+  }
+  return NO;
+}
 - (void)drawRect:(NSRect)dirtyRect {
-  if (self.enabled && (self.hovered || self.highlighted)) {
+  if ([self hasInteractionFeedback]) {
     [[NSColor.labelColor colorWithAlphaComponent:0.05] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill];
+    if(self.edgeToEdgeHighlight)NSRectFill(self.bounds);
+    else [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill];
   }
   CGFloat y = (self.bounds.size.height-(self.detail.length ? 34 : 17))/2;
   NSColor* color = self.enabled ? NSColor.labelColor : NSColor.disabledControlTextColor;
@@ -843,7 +1155,7 @@ static void RadiusSettingsPresentMenu(NSMenu* menu, NSView* anchor) {
     // Use resolved ink so AppKit's cached symbol does not retain the other theme's palette.
     NSColor* ink = [NSColor colorWithWhite:SettingsViewUsesDarkAppearance(self) ? 0.68 : 0.40 alpha:1];
     NSImage* mark = RadiusSettingsControlImage([NSImage imageWithSystemSymbolName:@"checkmark" accessibilityDescription:nil], ink);
-    [mark drawInRect:NSMakeRect(self.bounds.size.width-26,(self.bounds.size.height-14)/2,14,14)];
+    [mark drawInRect:NSMakeRect(self.bounds.size.width-(self.edgeToEdgeHighlight?34:26),(self.bounds.size.height-14)/2,14,14)];
   }
 }
 @end
@@ -990,7 +1302,7 @@ static NSTextField* RadiusSettingsNote(NSString* text, NSRect frame) {
   note.frame = frame; return note;
 }
 
-// Yab's question host is a centered floating card, including a veil over the
+// The question host is a centered floating card, including a veil over the
 // entire settings window. Keep this host independent of the form it contains.
 @interface RadiusSettingsCardPanel : NSPanel
 @property(nonatomic, strong) NSPanel* veil;

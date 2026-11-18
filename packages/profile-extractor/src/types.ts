@@ -1,4 +1,4 @@
-export type ExtractableBrowser = 'chrome' | 'dia' | 'arc' | 'safari'
+export type ExtractableBrowser = 'chrome' | 'dia' | 'arc' | 'brave' | 'safari' | 'firefox'
 
 export type ProfileExtractorSurface =
   | 'profiles'
@@ -98,6 +98,7 @@ export type ExtractedProfileCandidate = {
   availability: SurfaceAvailability[]
   pendingTabsSnapshot?: ExtractedTabsSnapshot
   warnings: ProfileExtractorWarning[]
+  sourcePresentation?: Record<string, unknown>
 }
 
 export type BrowserDiscoveryResult = {
@@ -157,6 +158,10 @@ export type ExtractedTab = {
   pinned?: boolean
   windowId?: string
   active?: boolean
+  customTitle?: string
+  sourceRole?: 'favorite' | 'pinned' | 'tab'
+  navigationHistory?: { activeIndex: number; entries: Array<{ url: string; title?: string }> }
+  metadata?: Record<string, unknown>
 }
 
 export type ExtractedTabGroup = {
@@ -171,6 +176,7 @@ export type ExtractedTabGroup = {
   icon?: string
   orderIndex?: number
   tabIndexes: number[]
+  metadata?: Record<string, unknown>
 }
 
 export type ExtractedTabSplit = {
@@ -201,6 +207,8 @@ export type ExtractedBookmarkFolder = {
   children: ExtractedBookmarkNode[]
   source?: string
   dateAdded?: string
+  role?: string
+  metadata?: Record<string, unknown>
 }
 
 export type ExtractedBookmark = {
@@ -210,6 +218,8 @@ export type ExtractedBookmark = {
   url: string
   source?: string
   dateAdded?: string
+  role?: string
+  metadata?: Record<string, unknown>
 }
 
 export type ExtractedHistoryVisit = {

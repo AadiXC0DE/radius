@@ -1,0 +1,645 @@
+{
+  "schema": 1,
+  "syntheticOnly": true,
+  "sources": {
+    "ardia": {
+      "repository": "https://github.com/ardia-browser/ardia",
+      "revision": "7680d16979b3df05ea568933516e5fe4bfdcd540",
+      "paths": [
+        "LICENSE.Apache-2.0",
+        "NOTICE",
+        "packages/import/README.md",
+        "packages/import/fixtures",
+        "packages/import/tests",
+        "packages/import/scripts/e2e_fixture.py",
+        "packages/import/scripts/e2e.mjs"
+      ]
+    },
+    "yab": {
+      "repository": "https://github.com/yetanotherbrowser/yab",
+      "revision": "5a9b57a94cdfbc9bb181b8bab26c1f0611ddf245",
+      "paths": [
+        "LICENSE",
+        "NOTICE",
+        "Tests/FastTests/ArcSidebarTests.swift",
+        "Tests/FastTests/ArcImportSpaceTests.swift",
+        "Tests/FastTests/BrowserImportTests.swift",
+        "Tests/FastTests/FirefoxImportTests.swift",
+        "Tests/FastTests/SafariImportTests.swift",
+        "Tests/FastTests/DiaProfilesTests.swift",
+        "Tests/FastTests/DiaTabsFallbackTests.swift",
+        "Tests/FastTests/DiaBookmarkSpaceTests.swift"
+      ]
+    }
+  },
+  "files": {
+    "ardia/LICENSE.Apache-2.0": {
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "ardia/NOTICE": {
+      "bytes": 1890,
+      "sha256": "bbaf1c039c916390f1046e5d290cd974578febc2328b26afc7327254c73c8ba3"
+    },
+    "ardia/packages/import/README.md": {
+      "bytes": 13812,
+      "sha256": "2e90aab959dee20886aaf68696db041a7041a3da664f0aeb6cee0072a58791c4"
+    },
+    "ardia/packages/import/fixtures/arc-sidebar/StorableSidebar.json": {
+      "bytes": 13057,
+      "sha256": "0dac886730250c7c35c9c6a38e4284021bd3782377e970266af2e0e2037b8e6c"
+    },
+    "ardia/packages/import/fixtures/arc-themes/basic-appearance.json": {
+      "bytes": 1825,
+      "sha256": "df3e82d3c07cdfaeab5076fadfbc152937593143d67df544ccae6707886da9c3"
+    },
+    "ardia/packages/import/fixtures/arc-themes/blue-teal.json": {
+      "bytes": 7741,
+      "sha256": "5959fdfaf6089cd3f9be618993d65be5cc8d2a280825969e07294c5548305a28"
+    },
+    "ardia/packages/import/fixtures/arc-themes/green-pink.json": {
+      "bytes": 7196,
+      "sha256": "8351e0903bc4d54d68dd11859e5ba7dba4ed6ced146269dde149bfac9cef6d30"
+    },
+    "ardia/packages/import/fixtures/arc-themes/single-orange.json": {
+      "bytes": 3526,
+      "sha256": "94b5bae3ff4104288709fd9aa357e20cba87227354a8920e041062dedee0fb44"
+    },
+    "ardia/packages/import/fixtures/csv/bitwarden.csv": {
+      "bytes": 156,
+      "sha256": "31f5e655dcc940a5c3c1236fedc090ff79a76cf8b2df4eaedf1ab6f8084fec50"
+    },
+    "ardia/packages/import/fixtures/csv/chrome-passwords.csv": {
+      "bytes": 204,
+      "sha256": "3a4176dfadb7781f1f28e31bcb47c5eb6cf60c982037e769ba68841b279c6cf3"
+    },
+    "ardia/packages/import/fixtures/csv/firefox-passwords.csv": {
+      "bytes": 385,
+      "sha256": "8b74b3d6951525442eb0c37fe0fa1ca47b682c23a1c7a563561760f0995ebffa"
+    },
+    "ardia/packages/import/fixtures/csv/not-passwords.csv": {
+      "bytes": 12,
+      "sha256": "9284ed4fd7fe1346904656f329db6cc49c0e7ae5b8279bff37f96bc6eb59baad"
+    },
+    "ardia/packages/import/fixtures/dia/applescript-windows.json": {
+      "bytes": 2751,
+      "sha256": "637386bbead6d943aeba9e931a10bdce8a13c4722d38ec6f5fccf73c88bcaa9d"
+    },
+    "ardia/packages/import/fixtures/extensions/Default/Extensions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/1.0_0/_locales/en/messages.json": {
+      "bytes": 44,
+      "sha256": "7a578ea8e57e2b36afd6e54c70b92522b3c5ad752971cd8c6fd1d3f374929bc9"
+    },
+    "ardia/packages/import/fixtures/extensions/Default/Extensions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/1.0_0/manifest.json": {
+      "bytes": 65,
+      "sha256": "2488932d1f1bd0ac8973bde4da091953babecf1e1faef38cd58911a7aeccdf78"
+    },
+    "ardia/packages/import/fixtures/extensions/Default/Extensions/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/2.1_0/manifest.json": {
+      "bytes": 38,
+      "sha256": "b143dd701ff5b755f732c3e4ea8b144e56b8da9e807e07a0693fcede6f635ff3"
+    },
+    "ardia/packages/import/fixtures/extensions/Default/Preferences": {
+      "bytes": 528,
+      "sha256": "0e1e9b687ea573c7e99727388783cdc0b5741af18563279adc61a59d53609675"
+    },
+    "ardia/packages/import/fixtures/extensions/Default/Secure Preferences": {
+      "bytes": 278,
+      "sha256": "57280f9bf23c8cc16101d09f5bfa247f8c8a46e77290368e77c63c7443ac32fa"
+    },
+    "ardia/packages/import/fixtures/extensions/Helium/Extensions/eimadpbcbfnmbkopoojfekhnkhdbieeh/4.9.110_0/manifest.json": {
+      "bytes": 134,
+      "sha256": "082e25ccb1e5c26f3e27c5216b8a2462cec6f32ef184da12eeae623f4422ad1e"
+    },
+    "ardia/packages/import/fixtures/extensions/Helium/Preferences": {
+      "bytes": 58,
+      "sha256": "2aa6fc41bc96cd613f5b3adbbe1ff2cd342051c6b9b1f57686ba7f1de313f0f5"
+    },
+    "ardia/packages/import/fixtures/extensions/Helium/Secure Preferences": {
+      "bytes": 732,
+      "sha256": "972a628137809a01b0cbe9b2c1f61b7a20705db0b757a27bed55b35e35f8f2e0"
+    },
+    "ardia/packages/import/fixtures/extensions/UBlockOnly/Secure Preferences": {
+      "bytes": 294,
+      "sha256": "175c0c041dbb594623a0d25b551e33cd8433511419bd613b7b5e2c6c2404696c"
+    },
+    "ardia/packages/import/fixtures/generate.py": {
+      "bytes": 78424,
+      "sha256": "1ea6c9dc755c7bfc33390b3217272dced6db952cb41508a9cdf80717e5479fd0"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Arc/StorableSidebar.json": {
+      "bytes": 36622,
+      "sha256": "ed21775d14fc07c0b904a47026b7b9feccd3785d47e4032e7a02c07259bc40e0"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Arc/User Data/Default/History": {
+      "bytes": 28672,
+      "sha256": "001ad201e843756f202c6ec56cf572ea4fa29751e9a15ce6c8db90fa138debd5"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Arc/User Data/Default/Login Data": {
+      "bytes": 24576,
+      "sha256": "51b9d64211c86425b54d1eacdf4f35cb4e7195b45e0b25a956cdcd1429848b59"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Arc/User Data/Default/Preferences": {
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Arc/User Data/Local State": {
+      "bytes": 309,
+      "sha256": "1700403eb8776e5952882f287ea610df1a55e0631913fd580579f2e17ddf2a4e"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Arc/User Data/Profile 1/Preferences": {
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser-Beta/Default/History": {
+      "bytes": 28672,
+      "sha256": "aa987d2879ff42e16f8b62ba3a38ed30d6c2f0082b8265bf0b5e2750617d6a5f"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser-Beta/Default/Login Data": {
+      "bytes": 24576,
+      "sha256": "dccc22e37ac5aa5ff96abe2634a0402c6e98db0280c0ce792bbc749288aa3b68"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser-Beta/Default/Network/Cookies": {
+      "bytes": 16384,
+      "sha256": "4c474add54efa3dd0829b26a618c24b49c303cf0f7a6c9828849cffb9238ec51"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser-Beta/Default/Preferences": {
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser-Beta/Default/Sessions/Session_13432694400000000": {
+      "bytes": 464,
+      "sha256": "0d6100c4248e160eb25c2ba75143fba44c390289587ea7089720c0e9165eed39"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser-Beta/Default/Sessions_Encrypted/Session_13432694402000000": {
+      "bytes": 817,
+      "sha256": "3da097fb095e2ea00fc9528cfde424030213f79864e10b6df9ad497e31d982ec"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser-Beta/Local State": {
+      "bytes": 317,
+      "sha256": "42ccdef5e2cd5cf4e3f2c81bc4ca5487cbc5dfbef5ae21e33cd338d24fc71dcb"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser-Beta/Profile 1/Preferences": {
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser-Beta/Profile 1/Sessions_Encrypted/Session_13432694400000000": {
+      "bytes": 613,
+      "sha256": "576292d85245a937be735178a0150b6192796ef9ad1f8250e9ce58d4131fcbbc"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser/Default/Bookmarks": {
+      "bytes": 1278,
+      "sha256": "82e107058fe72e9767605391e6059d6b2fe98cbf8e41002046d236fc9be801f5"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser/Default/Preferences": {
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/BraveSoftware/Brave-Browser/Local State": {
+      "bytes": 232,
+      "sha256": "808c9783a5cad04a305bb02dd6c0b7a1e1a1a3a71dcb5e81cc9805fa8ffcdf43"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Dia/User Data/Default/Bookmarks": {
+      "bytes": 2234,
+      "sha256": "e2aaac497138f9fe29c94a03e377597178c74aa2778a460b1ca770cea0a3b211"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Dia/User Data/Default/History": {
+      "bytes": 28672,
+      "sha256": "742d6835eed3b7976504ed9b3142fa1173244e1e3d9fe6284919609877d976eb"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Dia/User Data/Default/Login Data": {
+      "bytes": 24576,
+      "sha256": "2751bb7351c142af84f1eaf7f66e40ab47aafcd51ca1afc0bef7350e0d71571b"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Dia/User Data/Default/Preferences": {
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Dia/User Data/Default/Sessions/Session_13432694400000000": {
+      "bytes": 323,
+      "sha256": "29b2529f479b2624c4bf78e982a318a886d01867417a654ffb326febedd34934"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Dia/User Data/Local State": {
+      "bytes": 460,
+      "sha256": "530ded659334c01ed5858f04c38d60ede7e07aceef051a54845026fcb8b67a76"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Dia/User Data/Profile 2/Bookmarks": {
+      "bytes": 1266,
+      "sha256": "d2affa8b2a5631bebf3e15d2d6016ccf5c764bcc8a9b15702b9af7854edaf483"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Dia/User Data/Profile 2/Preferences": {
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Firefox/Profiles/abcd1234.default-release/cookies.sqlite": {
+      "bytes": 8192,
+      "sha256": "b0fd4cfefad607f98097fda32d7b003d8e34cd9b194d0a48cce92370d159984c"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Firefox/Profiles/abcd1234.default-release/key4.db": {
+      "bytes": 20480,
+      "sha256": "402ceca0a150d60179861f554bed83ad355650322616da50036982fb10355c1c"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Firefox/Profiles/abcd1234.default-release/logins.json": {
+      "bytes": 1432,
+      "sha256": "7bee7edf1233dfeb79c29194e0fafb014ccd02386bd8b98ec464a59fdc271561"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Firefox/Profiles/abcd1234.default-release/places.sqlite": {
+      "bytes": 12288,
+      "sha256": "a6240a418f218bb0dcfc1f9d69749d2f82ab35c4ceb940707c484f6bf6681262"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Firefox/Profiles/abcd1234.default-release/places.sqlite-wal": {
+      "bytes": 8272,
+      "sha256": "d1affbe684322247b6642adbe3bdb31572db3c2d5cb3185136c36b89c9c0eb21"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Firefox/Profiles/abcd1234.default-release/sessionstore-backups/recovery.jsonlz4": {
+      "bytes": 896,
+      "sha256": "fe3940d18df2466ec1d15b16ff4d412726f1e0a1e8f9550ed1f249d63394f523"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Firefox/Profiles/zzzz9999.work/key4.db": {
+      "bytes": 20480,
+      "sha256": "310bc2241a37823f2ecb53257b89dfc19a3e6c5d6aa57fa89f7817d9745f9cf0"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Firefox/Profiles/zzzz9999.work/logins.json": {
+      "bytes": 805,
+      "sha256": "5e3c556af9009362a5168a121fc51beae2641b4a5232e9255be07268f14fa0a8"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Firefox/Profiles/zzzz9999.work/prefs.js.json": {
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Firefox/profiles.ini": {
+      "bytes": 358,
+      "sha256": "c35b6f27e206bab18cb60872ffc2876358c9156baf096eaa275fef1672cb8380"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/AccountBookmarks": {
+      "bytes": 1586,
+      "sha256": "14b06dfb03b0070770fa1987ff7c3c1566dcec4420fa9a761be122aa47ae68f5"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/Bookmarks": {
+      "bytes": 3329,
+      "sha256": "b077bddd456f53f42c1a9d2d71a5fd2989d2dc89312803dd79fe76cf3217b4b0"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/Google Profile Picture.png": {
+      "bytes": 70,
+      "sha256": "6b7fa434f92a8b80aab02d9bf1a12e49ffcae424e4013a1c4f68b67e3d2bbcd0"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/History": {
+      "bytes": 389120,
+      "sha256": "bddbef78be4f375373f91b2fc4a445c3d96ece46a243a7b93444df41b92dc70d"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/Login Data": {
+      "bytes": 24576,
+      "sha256": "a6e52ca5fe5b3839073db270bf8a725fac00bc267d46bf755013a21d92071ca2"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/Login Data For Account": {
+      "bytes": 24576,
+      "sha256": "f68380eddfbc4ed3a23a8c932b96adc7896d0d19d981ee701cd9af50dc797243"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/Network/Cookies": {
+      "bytes": 16384,
+      "sha256": "9de4fb04bae05037cdf74f5c93e906e60176ad2ef1923fe7936a3b773d3c857c"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/Preferences": {
+      "bytes": 45,
+      "sha256": "9c3000d7899e929eb7bb3c60b134e80e713d55793b6d40b7e870e684a9266a8d"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/Sessions/Session_13432608000000000": {
+      "bytes": 8,
+      "sha256": "9c998f59598006b021700e3882fc74b0f9817e243ccf77cecef3de45a8d1ab52"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/Sessions/Session_13432694400000000": {
+      "bytes": 1690,
+      "sha256": "cbc3ec9c25a2c8eb8cc2d0752ebd3cb0198152a13c18727d2284b543c8576a8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/Sessions/Tabs_13432694400000000": {
+      "bytes": 8,
+      "sha256": "9c998f59598006b021700e3882fc74b0f9817e243ccf77cecef3de45a8d1ab52"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Default/Web Data": {
+      "bytes": 61440,
+      "sha256": "57330fd3f88252cc93119afee8093a120a0958601616fc10c1f55b8dcc814fdd"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Local State": {
+      "bytes": 707,
+      "sha256": "a97f2995df5bc699eacfa9c32323cb4ecaf2eaf1838026264bab3a2db8953636"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Profile 1/Bookmarks": {
+      "bytes": 1272,
+      "sha256": "32a745c516b598f26e6ca5ed81c0ba67a7ec21f9bf8b28f881ebea6bd722877e"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Profile 1/History": {
+      "bytes": 28672,
+      "sha256": "cfbc308bea67c0dc7b70e426939d17234c6b48aabb827899102cbe93abc1b58c"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/Profile 1/Preferences": {
+      "bytes": 41,
+      "sha256": "779ad7a3b37ace36c586c98ae30b9de52c89244b8ff9cc88aa351d069aceba7a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/Google/Chrome/System Profile/junk.json": {
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/com.operasoftware.Opera/Bookmarks": {
+      "bytes": 1269,
+      "sha256": "5ee81d761ac99b40dce9d95e989f088496a6343d48427852d9c2a102a99393e0"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/com.operasoftware.Opera/Local State": {
+      "bytes": 152,
+      "sha256": "729cdf82dfebcd2275c6a5e02ff41753a950acf45501fb21bf49dceb9be22245"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/com.operasoftware.Opera/Preferences": {
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/net.imput.helium/Default/Bookmarks": {
+      "bytes": 1568,
+      "sha256": "5fc1453ea59a763a9bb04ee73eda37de7b614759462785375de13342ff4dccb3"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/net.imput.helium/Default/History": {
+      "bytes": 28672,
+      "sha256": "3aba0608cc96b26dc9b8bf23932554328df98bd90af0711a64793a20a2f44070"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/net.imput.helium/Default/Login Data": {
+      "bytes": 24576,
+      "sha256": "50189d53502e0bf710e09570d4c1992c87cdfdb9c586505477cb560460eaac31"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/net.imput.helium/Default/Preferences": {
+      "bytes": 2,
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/net.imput.helium/Default/Sessions/Session_13432694400000000": {
+      "bytes": 176,
+      "sha256": "69b923e5a5f2353d03b15cade3df9e932b220d9ff4ea3ac2792acfbe39110006"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/net.imput.helium/Local State": {
+      "bytes": 255,
+      "sha256": "8c6dc630d4f020ecb87e075e9eb83f0018d43d58e099794cdc8c602d3b0774e2"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/bak00000.Recovered/zen-sessions-backup/zen-sessions-2026-09-01-00.jsonlz4": {
+      "bytes": 76,
+      "sha256": "da698a0acc2a36fa3f84ba4b10ad33c904035d85f8f4da9ffe015de1166a9def"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/bak00000.Recovered/zen-sessions-backup/zen-sessions-2026-09-02-12.jsonlz4": {
+      "bytes": 335,
+      "sha256": "083f8a3cb30a0ad60cd2f75de41287748413c44a8274f469520fb142752ac465"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/bak00000.Recovered/zen-sessions.jsonlz4": {
+      "bytes": 20,
+      "sha256": "34f76cb6d560c532758a9b0fc2abbb098122d20eb7156185ac6991e085d77dd4"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/cnt00000.Containers/containers.json": {
+      "bytes": 458,
+      "sha256": "8183cdedf310c2fa66a1403e50d924247b1ec63e4778da011defa388dfd99316"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/cnt00000.Containers/zen-sessions.jsonlz4": {
+      "bytes": 3116,
+      "sha256": "89ef74bfa5ebbf9bfdc2bbed63a75c849173457897a134fd63f1413f2d1ba9b6"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/old00000.Legacy/sessionstore-backups/recovery.jsonlz4": {
+      "bytes": 1320,
+      "sha256": "0a6f9ec76c87a8ad835e8bae5762482e390251bbaee12a40d363e86d11c2899b"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/plc00000.Places/places.sqlite": {
+      "bytes": 12288,
+      "sha256": "095bc6ca9810577cd276749742c1c98c16b2d2968f814cca2e22c8b51c0c7975"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/plc00000.Places/prefs.js": {
+      "bytes": 85,
+      "sha256": "6c20b580f9522a4b36592046ad8306971dbc1dc6ed7fa28a20a0b3581f2da83b"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/plc00000.Places/sessionstore-backups/recovery.jsonlz4": {
+      "bytes": 1631,
+      "sha256": "ae97eb5f138a2229e346e8acc568c9a04eedf0b1248aa051418304f25f9bbb27"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/pln00000.Plain/sessionstore-backups/recovery.jsonlz4": {
+      "bytes": 238,
+      "sha256": "4cbed811bd691f8c0c7c5a18a24e2d25077d47b41ee040ba84bc22514fbd6bd7"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/zen12345.Default (release)/cookies.sqlite": {
+      "bytes": 8192,
+      "sha256": "b0fd4cfefad607f98097fda32d7b003d8e34cd9b194d0a48cce92370d159984c"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/zen12345.Default (release)/key4.db": {
+      "bytes": 20480,
+      "sha256": "20acbea6122834f7a4cd2cd10f661a2c719e5283921f148df712becccc98bd35"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/zen12345.Default (release)/logins.db": {
+      "bytes": 16384,
+      "sha256": "f23b64987d89e161716a61ec61b82f74e4149bbc94ad1ac179047972c77da6ae"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/zen12345.Default (release)/logins.json": {
+      "bytes": 2741,
+      "sha256": "19ebd0d7f3d365fffc5d8405856cee6e48087c6b4c00d4349d87efe1d8ab0e08"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/zen12345.Default (release)/places.sqlite": {
+      "bytes": 12288,
+      "sha256": "a6240a418f218bb0dcfc1f9d69749d2f82ab35c4ceb940707c484f6bf6681262"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/zen12345.Default (release)/places.sqlite-wal": {
+      "bytes": 8272,
+      "sha256": "0275d879d84c11463a154b5a4c5ad000427cb6831006c0aad2b45d735a7031d1"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/zen12345.Default (release)/sessionstore-backups/recovery.jsonlz4": {
+      "bytes": 148,
+      "sha256": "63458d5e895d77bac0c8c2d088282b158208b15c1d3b2ad32575fbc5941bdda4"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/Profiles/zen12345.Default (release)/zen-sessions.jsonlz4": {
+      "bytes": 6480,
+      "sha256": "e774832ccff94210cdf5ab4185efadddd9ad0e4c8ab1aa96243ba254329d30e6"
+    },
+    "ardia/packages/import/fixtures/home/Library/Application Support/zen/profiles.ini": {
+      "bytes": 559,
+      "sha256": "76b2564768453e44c46657b673717771d0ca8a434cbf159992d3cf205a8cabd8"
+    },
+    "ardia/packages/import/fixtures/home/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies": {
+      "bytes": 413,
+      "sha256": "942b91c50f72d4860368ca4b498e3c9fcfe1e618ed30485049cf53cdf69949a5"
+    },
+    "ardia/packages/import/fixtures/home/Library/Safari/Bookmarks.plist": {
+      "bytes": 569,
+      "sha256": "65db72ac750fbabda763e06c445a505a77da3ea3c9d9290fb8b3599c2531f68e"
+    },
+    "ardia/packages/import/fixtures/home/Library/Safari/History.db": {
+      "bytes": 20480,
+      "sha256": "ef45d58379cffc12446de7d19d38780c28c9459292d9add8c907aa0ef1e6777a"
+    },
+    "ardia/packages/import/fixtures/home/Library/Safari/LastSession.plist": {
+      "bytes": 259,
+      "sha256": "5e3cd56447b97effab50d4615168f271db37edb2798e5db2a6dc1e5d8ab98850"
+    },
+    "ardia/packages/import/fixtures/html/chrome-bookmarks.html": {
+      "bytes": 1078,
+      "sha256": "8ea65ee71e385ed1a2802bb4e8166874907a057a1dfe637007215f353a6cc32c"
+    },
+    "ardia/packages/import/fixtures/misc/Cookies-v23": {
+      "bytes": 16384,
+      "sha256": "3e0aed1189f2ae66d8b0b86fb56e9ae49335d914f30d0afe847b68b71cf565dc"
+    },
+    "ardia/packages/import/fixtures/misc/Session_v5_encrypted": {
+      "bytes": 2279,
+      "sha256": "0e9161e0dcf1b32e72803ed01385bda29d2b88c78605e24fbcd70ce25e9de212"
+    },
+    "ardia/packages/import/fixtures/misc/binarycookies/bad-magic.binarycookies": {
+      "bytes": 413,
+      "sha256": "88aea587a58039e22245f2a2df3f121a5a53168d45c96429758c9c13a3918a31"
+    },
+    "ardia/packages/import/fixtures/misc/binarycookies/bad-offset.binarycookies": {
+      "bytes": 413,
+      "sha256": "869120837ae72d78706bab22e462126d32de0a0e639c230e5e36256038e7bd44"
+    },
+    "ardia/packages/import/fixtures/misc/binarycookies/no-nul.binarycookies": {
+      "bytes": 112,
+      "sha256": "2a7642a9d62baeb76a4acea3efe05ab252a8f74313c9757811c31096aa6e35bb"
+    },
+    "ardia/packages/import/fixtures/misc/binarycookies/page-count.binarycookies": {
+      "bytes": 413,
+      "sha256": "a853cc29bcdffd6216ae61f0b36177d2af802069974b6fb21e176be01966ef7b"
+    },
+    "ardia/packages/import/fixtures/misc/binarycookies/small-cookie.binarycookies": {
+      "bytes": 112,
+      "sha256": "9ca31e414161ad84c4c4672d6b7df102cabd9100d8436a45846ca4b4eba814c1"
+    },
+    "ardia/packages/import/fixtures/misc/binarycookies/truncated.binarycookies": {
+      "bytes": 206,
+      "sha256": "8c153ea945b93dad923d33f43e1951a3e0c89abb6174d2f8a726598aacd78cbf"
+    },
+    "ardia/packages/import/fixtures/misc/nss-legacy-pbe.json": {
+      "bytes": 205,
+      "sha256": "2bda2e04dfcfd9dbc02bb6ca7dbefaf64bbef5d4edc08563dc9dd11eea5c0ad2"
+    },
+    "ardia/packages/import/fixtures/safari/Safari Export.zip": {
+      "bytes": 2545,
+      "sha256": "1586ff12c487779ee97a68c898cbd386b41fcf92ea4a2b44eed0bd45d6ce8877"
+    },
+    "ardia/packages/import/fixtures/safari/Safari Export/Bookmarks.html": {
+      "bytes": 604,
+      "sha256": "3e9ee66fd8511c065b27a4ead2ce13338abcf6562d8e46571586871c4ceaa896"
+    },
+    "ardia/packages/import/fixtures/safari/Safari Export/Extensions.json": {
+      "bytes": 355,
+      "sha256": "4f585c64794cb2313e8eeae20974f6ab45550e254c59b691441d74fed27dd709"
+    },
+    "ardia/packages/import/fixtures/safari/Safari Export/History.json": {
+      "bytes": 817,
+      "sha256": "889e185bb44306cbf2c707108221b740fe2970815de8fa5d3eae4ee8a9f03887"
+    },
+    "ardia/packages/import/fixtures/safari/Safari Export/History_Work.json": {
+      "bytes": 276,
+      "sha256": "8c128e4cc68017cbf312062d6dfe9a88db617c8c6c9bdd0160f10073fc9555dd"
+    },
+    "ardia/packages/import/fixtures/safari/Safari Export/Passwords.csv": {
+      "bytes": 306,
+      "sha256": "5a590e43a4805b9f38049ea6ac09b9efd842fdf79ce1e8090f7ad50bcd3975f1"
+    },
+    "ardia/packages/import/fixtures/safari/Safari Export/PaymentCards.json": {
+      "bytes": 444,
+      "sha256": "03ab6af3db3a3e11a947ab1876125c15e3b205df725e8ec1fdca4667278b31d6"
+    },
+    "ardia/packages/import/fixtures/safari/not-an-export.zip": {
+      "bytes": 22,
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85"
+    },
+    "ardia/packages/import/fixtures/secrets.json": {
+      "bytes": 156,
+      "sha256": "0b371f348a2ef7ee30c7610e2dca40f114cbca0fbae405d1234cc340207d450d"
+    },
+    "ardia/packages/import/scripts/e2e.mjs": {
+      "bytes": 10689,
+      "sha256": "b6d6c64954dcf6d54c748030ccd4339d70bc8f905cf7133c5b1a4428471e7105"
+    },
+    "ardia/packages/import/scripts/e2e_fixture.py": {
+      "bytes": 5721,
+      "sha256": "a823d5f2f329c675009cda22c0201f201491bd1c03eb1ea0a86f8b7fd0b34ed6"
+    },
+    "ardia/packages/import/tests/ArcSidebarTests.swift": {
+      "bytes": 2808,
+      "sha256": "86ede6926bc6b96b2cd7d208ca7de4492ceaaeab4eaf7b62daedfdd5f1528f4f"
+    },
+    "ardia/packages/import/tests/ArcThemeTests.swift": {
+      "bytes": 3422,
+      "sha256": "f3c4dbfaf4a1978b4ab1f581898b7a8b06f36deccda7cd33373d5a078988135c"
+    },
+    "ardia/packages/import/tests/AutofillTests.swift": {
+      "bytes": 5951,
+      "sha256": "060803e05b5cea1e400425cd4d61c419398d97819e81747de56e4acc03e800e2"
+    },
+    "ardia/packages/import/tests/ChromiumChannelTests.swift": {
+      "bytes": 9276,
+      "sha256": "783cc5233d9f9d249d12ce1c3726b8b687561c7026c5a804c2076dfcfa2d6ced"
+    },
+    "ardia/packages/import/tests/CookieTests.swift": {
+      "bytes": 10538,
+      "sha256": "b03fa2aab2c3138cbc0579d47f03c636eabdf7095f46b9188d1c2064d9a8c065"
+    },
+    "ardia/packages/import/tests/DiaTabsTests.swift": {
+      "bytes": 3079,
+      "sha256": "17a8bdd652551355c9b73d87fc6455c6753c7937514954c09c7a9b6f6435e86e"
+    },
+    "ardia/packages/import/tests/ExtensionsTests.swift": {
+      "bytes": 1169,
+      "sha256": "e973b604a9c88495bb2d053046f579ebea43030f708abd71279babca2648c714"
+    },
+    "ardia/packages/import/tests/FaviconsTests.swift": {
+      "bytes": 6640,
+      "sha256": "9dd4f3951ee7683d281d82107d52ad267732e6ac11efca8054d9221f359ed4a3"
+    },
+    "ardia/packages/import/tests/ImportTests.swift": {
+      "bytes": 3486,
+      "sha256": "f07871bec330224bb228be5d1f4513226d07e2c97dcd7fabf4f96b34e62b3578"
+    },
+    "ardia/packages/import/tests/ReviewRegressionTests.swift": {
+      "bytes": 6026,
+      "sha256": "49516605cb036eb1a64ac6d60f713e7179c7bc8a937afe1e6849028605c51346"
+    },
+    "ardia/packages/import/tests/SQLiteSnapshotTests.swift": {
+      "bytes": 3598,
+      "sha256": "3f51f2f9237631713df7de0d4d0454216eca8010c693494b422f3c4e207b644e"
+    },
+    "ardia/packages/import/tests/Support.swift": {
+      "bytes": 1525,
+      "sha256": "551a44de4b2e9d93c3083c0991607ef8369a4151c3bf0f563cb4934d0a0193ca"
+    },
+    "ardia/packages/import/tests/ZenTests.swift": {
+      "bytes": 11005,
+      "sha256": "12a91591102a93e2d6cc532b537aa981b8981cd3148ce97f596f5336e7ffc912"
+    },
+    "yab/LICENSE": {
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "yab/NOTICE": {
+      "bytes": 637,
+      "sha256": "f285b07fda0c56e7607c82416f9cc3c9d16c10ec99ae049ef60c90d1bb034d04"
+    },
+    "yab/Tests/FastTests/ArcImportSpaceTests.swift": {
+      "bytes": 11270,
+      "sha256": "a4ffe944907b277a1a0000f6647cf0d3380289616e62633a2ab2af16e405ce60"
+    },
+    "yab/Tests/FastTests/ArcSidebarTests.swift": {
+      "bytes": 18627,
+      "sha256": "c503d081c95facb763320349d6537d408a00ebe38b901bc614bebeb8fc2aa69d"
+    },
+    "yab/Tests/FastTests/BrowserImportTests.swift": {
+      "bytes": 27311,
+      "sha256": "32153497d512646bbd928126fd94d90222bd831f99c9bf2a737cbf7c5e620263"
+    },
+    "yab/Tests/FastTests/DiaBookmarkSpaceTests.swift": {
+      "bytes": 5824,
+      "sha256": "8cf5f186b5d812725684f780d25d4b0238d4d86c890bb5b7087537580a2d8c6c"
+    },
+    "yab/Tests/FastTests/DiaProfilesTests.swift": {
+      "bytes": 18809,
+      "sha256": "bb3eacfeb6dcc1c9ebd4410dc2175b2a19f3f2e1cbba2846c93135c472635d3c"
+    },
+    "yab/Tests/FastTests/DiaTabsFallbackTests.swift": {
+      "bytes": 7480,
+      "sha256": "dfba96a716c98f47938325cca7fc03fc3f94ee1a3c671244798e6e52ddec4399"
+    },
+    "yab/Tests/FastTests/FirefoxImportTests.swift": {
+      "bytes": 9143,
+      "sha256": "ba7c3dcf5c54446619d46a1a25ad11e3835b68d2b28bbd9e9c20417155869986"
+    },
+    "yab/Tests/FastTests/SafariImportTests.swift": {
+      "bytes": 3815,
+      "sha256": "a936bb76addc7aece1d8debd519c7c54901408cc871e7657d3b52a684a34f87e"
+    }
+  }
+}

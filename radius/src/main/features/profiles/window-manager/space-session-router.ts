@@ -112,7 +112,9 @@ export class SpaceSessionRouter {
     const associated = surface.find(ref => ref.spaceId === space.id)
     // Import seeds have no owning window yet. The first live surface may claim
     // one without granting new windows access to unrelated saved sessions.
-    const imported = candidates.find(item => item.id === `space:${encodeURIComponent(space.id)}:import`
+    const imported = candidates.find(item => (item.id === `space:${encodeURIComponent(space.id)}:import`
+      || item.id === `space:${encodeURIComponent(space.id)}:imported-startup-window`
+      || (space.id === space.profileId && item.id === 'imported-startup-window'))
       && !this.owners.has(key(this.reference(space, item.id))))
     const saved = associated ? candidates.find(item => item.id === associated.sessionId) ?? null
       : imported ?? (this.legacyRestoreSurfaces.has(surface)

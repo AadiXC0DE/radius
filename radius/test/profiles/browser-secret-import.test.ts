@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 
 import type { ExtractedCookie } from '@inspector/profile-extractor'
+import { parseFirefoxCookieRows } from '@inspector/profile-extractor'
 import type { importCookiesToProfile } from '../../src/main/features/profiles/import/browser-secret-import.ts'
 
 const source = readFileSync(new URL('../../src/main/features/profiles/import/browser-secret-import.ts', import.meta.url), 'utf8')
@@ -22,6 +23,7 @@ const fixture = (overrides: Partial<ExtractedCookie> = {}): ExtractedCookie => (
 function harness(entries: ExtractedCookie[], options: {
   set?: () => Promise<void>
   flush?: () => Promise<void>
+  firefoxRows?: Array<Record<string, unknown>>
 } = {}) {
   const app = new EventEmitter()
   const writes: Array<Record<string, unknown>> = []
@@ -29,6 +31,10 @@ function harness(entries: ExtractedCookie[], options: {
   let nextTimer = 0
   const timers = new Map<number, () => void>()
   const dependencies: Record<string, unknown> = {
+    '@shared/profiles/import-sources': {},
+    '@main/features/settings/import-data/context': {},
+    '@main/features/settings/import-data/chromium-reader': {},
+    '@main/features/settings/import-data/writer': {},
     'node:fs': { existsSync: () => true },
     'node:path': path,
     electron: { app, session: { fromPartition: () => ({ cookies: {
@@ -36,13 +42,14 @@ function harness(entries: ExtractedCookie[], options: {
       flushStore: async () => { flushes++; await options.flush?.() },
     } }) } },
     '@inspector/profile-extractor': {
+      parseFirefoxCookieRows,
       extractChromiumCookiesFromProfile: () => ({ count: entries.length, entries }),
       extractBrowserProfiles: () => ({ profiles: [{ cookies: { entries } }], warnings: [] }),
     },
     './chromium-secret-codec': { deriveChromiumMacSecret: () => Buffer.alloc(16) },
     './chromium-safe-storage': { getChromiumSafeStoragePassword: async () => 'fixture' },
-    './browser-sqlite': { querySqliteSnapshot: () => entries.map(cookie => ({
-      ...cookie, expiry: cookie.expiresAt! / 1000, isSecure: 1, isHttpOnly: 1,
+    './browser-sqlite': { querySqliteSnapshot: () => options.firefoxRows ?? entries.map(cookie => ({
+      ...cookie, expiry: cookie.expiresAt! / 1000, isSecure: 1, isHttpOnly: 1, originAttributes: '',
     })) },
   }
   const exports = {} as { importCookiesToProfile: typeof importCookiesToProfile }
@@ -73,6 +80,24 @@ function harness(entries: ExtractedCookie[], options: {
     },
   }
 }
+
+test('Firefox container, private, partitioned and unknown cookie identities never enter the default jar', async () => {
+  const attributes = ['', '^userContextId=1', '^privateBrowsingId=1', '^partitionKey=%28https%2Cexample.test%29', '^futureIdentity=1', null]
+  const h = harness([], { firefoxRows: attributes.map((originAttributes, index) => ({
+    name: 'session', value: `account-${index}`, host: '.fixture.test', path: '/',
+    expiry: Math.floor(now / 1000) + 86400, isSecure: 1, isHttpOnly: 1, originAttributes,
+    sameSite: 2, creationTime: (now - 1000) * 1000, lastAccessed: now * 1000,
+  })) })
+  const result = await h.run('firefox')
+  assert.equal(result.importedCount, 1)
+  assert.equal(result.skippedCount, 5)
+  assert.equal(h.writes[0].value, 'account-0')
+  assert.equal(h.writes[0].sameSite, 'strict')
+  assert.equal(h.writes[0].creationDate, (now - 1000) / 1000)
+  assert.match(result.warnings[0], /5 Firefox cookies/)
+  assert.ok(!JSON.stringify(result).includes('account-'))
+  h.assertClean()
+})
 
 test('cookie import preserves source timestamps, partitioning, and security attributes', async () => {
   const h = harness([fixture({ createdAt: now - 200_000, lastAccessedAt: now - 100_000,

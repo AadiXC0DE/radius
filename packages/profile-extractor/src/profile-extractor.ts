@@ -52,6 +52,12 @@ import type {
   SurfaceAvailability,
 } from './types.js'
 import { chromiumExtensionCount } from './chromium-extensions.js'
+import { readChromiumSession, readChromiumBookmarks as readArdiaChromiumBookmarks, chromiumChromeChannelRoots } from './chromium-reader.js'
+import { discoverBraveProfiles, readBraveSession, readBraveBookmarks } from './brave-reader.js'
+import { readDiaSession } from './dia-reader.js'
+import { parseArcPresentation, selectArcPresentationSnapshot } from './arc-presentation.js'
+import { discoverFirefoxExtractorProfiles, extractFirefoxReaderProfile } from './firefox-extractor-adapter.js'
+import { chromiumSessionForImport } from './chromium-import-policy.js'
 
 const SESSION_SIGNATURE = 'SNSS'
 const SESSION_HEADER_BYTES = 8
@@ -203,7 +209,7 @@ const BROWSER_SUPPORT_CONFIG_BY_SOURCE = new Map<ExtractableBrowser, BrowserSupp
 const CHROMIUM_SOURCE_MAP: Record<ChromiumSourceCategory, readonly string[][]> = {
   localState: [['Local State']],
   preferences: [['Preferences']],
-  bookmarks: [['Bookmarks'], ['Bookmarks.json']],
+  bookmarks: [['Bookmarks'], ['AccountBookmarks'], ['Bookmarks.json']],
   history: [['History']],
   webData: [['Web Data']],
   favicons: [['Favicons']],
@@ -274,6 +280,8 @@ type ArcWorkspaceSnapshot = {
   name: string
   profileDirectoryName: string
   snapshot: ExtractedTabsSnapshot
+  presentation?: Record<string, unknown>
+  warnings?: ProfileExtractorWarning[]
 }
 
 type ArcCollectedGroup = {
@@ -816,6 +824,8 @@ function browserSupportConfig(source: ExtractableBrowser): BrowserSupportConfig 
 }
 
 function browserSortIndex(source: ExtractableBrowser): number {
+  if (source === 'brave') return 3
+  if (source === 'firefox') return 5
   return browserSupportConfig(source).sortIndex
 }
 
@@ -823,11 +833,14 @@ function chromiumConfigs(home: string): ChromiumBrowserConfig[] {
   return BROWSER_SUPPORT_CONFIGS
     .filter((config): config is BrowserSupportConfig & { source: Extract<ExtractableBrowser, 'arc' | 'dia' | 'chrome'>; engine: 'chromium' } =>
       config.engine === 'chromium')
-    .map((config) => ({
+    .flatMap((config) => config.source === 'chrome'
+      ? chromiumChromeChannelRoots({ platform: 'darwin', basePath: join(home, 'Library', 'Application Support') })
+        .map(root => ({ source: config.source, name: root.channel === 'stable' ? config.displayName : `${config.displayName} ${root.channel}`, userDataPaths: [root.path] }))
+      : [{
       source: config.source,
       name: config.displayName,
       userDataPaths: config.platformRoots.map((segments) => join(home, ...segments)),
-    }))
+    }])
 }
 
 function accountDomainFromEmail(value?: string): string | undefined {
@@ -1798,7 +1811,8 @@ function chromiumAvailability(
   const hasSessionTabGroups = Boolean(tabsSnapshot?.groups.length)
   const hasBookmarks = bookmarkPaths.some(pathReadable)
   return [
-    { surface: 'tabs', available: Boolean(tabsSnapshot?.tabs.length) },
+    { surface: 'tabs', available: Boolean(tabsSnapshot?.tabs.length) || pathExists(join(profilePath, 'Sessions_Encrypted')),
+      ...(pathExists(join(profilePath, 'Sessions_Encrypted')) ? { requiresUserConsent: true } : {}) },
     {
       surface: 'tabGroups',
       available: hasSessionTabGroups || hasDiaEncryptedTabsDb,
@@ -2335,6 +2349,8 @@ function parseChromiumSessionBuffers(buffers: readonly Buffer[]): ExtractedTabsS
 }
 
 export function readChromiumLastTabsSnapshot(profilePath: string): ExtractedTabsSnapshot | null {
+  const modern = readChromiumSession(profilePath)
+  if (modern.value || modern.status !== 'missing') return chromiumSessionForImport(modern.value).snapshot
   for (const candidates of chromiumSessionFileCandidateSets(profilePath)) {
     const buffers = candidates
       .map(safeReadFile)
@@ -2766,7 +2782,6 @@ function arcSidebarWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorks
       const id = valueAsString(item.id)
       if (id) itemsById.set(id, item)
     }
-
     const spaces = objectEntriesFromMixedArray(container.spaces)
     for (const [index, space] of spaces.entries()) {
       const name = valueAsString(space.title) ?? valueAsString(space.name) ?? `Arc Space ${index + 1}`
@@ -2808,7 +2823,7 @@ function arcSidebarWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorks
   return workspaces
 }
 
-function arcWorkspaceSnapshots(userDataPath: string): ArcWorkspaceSnapshot[] {
+function arcWorkspaceSnapshots(userDataPath: string, warnings: ProfileExtractorWarning[] = []): ArcWorkspaceSnapshot[] {
   const candidates = [
     join(dirname(userDataPath), 'StorableSidebar.json'),
     join(userDataPath, 'StorableSidebar.json'),
@@ -2819,137 +2834,28 @@ function arcWorkspaceSnapshots(userDataPath: string): ArcWorkspaceSnapshot[] {
     .find((value) => value !== null)
   if (!isRecord(parsed)) return []
 
+  const presentation = parseArcPresentation(parsed)
+  if (presentation.status !== 'failed') {
+    warnings.push(...presentation.warnings)
+    return presentation.spaces.flatMap(space => {
+      if (!space.profileDirectoryName) return []
+      const selected = selectArcPresentationSnapshot(presentation, {
+        spaceId: space.id, profileDirectoryName: space.profileDirectoryName, includeFavorites: true,
+      })
+      return selected.snapshot ? [{ id: space.id, name: space.name, profileDirectoryName: space.profileDirectoryName,
+        snapshot: selected.snapshot, presentation: space.presentation, warnings: selected.warnings }] : []
+    })
+  }
+
   const sidebarWorkspaces = arcSidebarWorkspaceSnapshots(parsed)
   return sidebarWorkspaces.length > 0 ? sidebarWorkspaces : arcLegacyWorkspaceSnapshots(parsed)
-}
-
-function diaContainerProfileId(container: Record<string, unknown>): string | null {
-  const id = recordValue(container, 'id')
-  return valueAsString(id?.profileID)
-    ?? valueAsString(recordValue(id, 'profile')?._0)
-    ?? valueAsString(container.profileID)
-}
-
-function diaProfileIdAliases(directoryName: string): Set<string> {
-  const aliases = new Set<string>([directoryName])
-  if (directoryName === 'Default') aliases.add('Profile 1')
-  return aliases
-}
-
-function isDiaPinnedContainer(container: Record<string, unknown>): boolean {
-  const id = recordValue(container, 'id')
-  const containerId = recordValue(id, 'container')
-  return Boolean(
-    containerId &&
-      (
-        Object.prototype.hasOwnProperty.call(containerId, 'favorites') ||
-        Object.prototype.hasOwnProperty.call(containerId, 'pinned') ||
-        Object.prototype.hasOwnProperty.call(containerId, 'topApp')
-      ),
-  )
-}
-
-function diaWebContentRecord(value: unknown): Record<string, unknown> | null {
-  if (!isRecord(value)) return null
-  const variant = recordValue(value, 'variant')
-  const webContent = recordValue(variant, 'webContent')
-  const nested = recordValue(webContent, '_0')
-  return nested ?? webContent
-}
-
-function diaTabUrlFromEntry(entry: Record<string, unknown>): string | null {
-  const webContent = diaWebContentRecord(entry)
-  return valueAsString(webContent?.url)
-    ?? valueAsString(webContent?._0)
-    ?? valueAsString(entry.url)
-    ?? findFirstUrl(entry)
-}
-
-function diaTabTitleFromEntry(entry: Record<string, unknown>): string | undefined {
-  const webContent = diaWebContentRecord(entry)
-  return valueAsString(webContent?.title)
-    ?? valueAsString(entry.title)
-    ?? undefined
-}
-
-function collectDiaPinnedTabsFromEntry(
-  value: unknown,
-  tabs: ExtractedTabsSnapshot['tabs'],
-  seenUrls: Set<string>,
-): void {
-  if (Array.isArray(value)) {
-    for (const entry of value) collectDiaPinnedTabsFromEntry(entry, tabs, seenUrls)
-    return
-  }
-  if (!isRecord(value)) return
-
-  const url = diaTabUrlFromEntry(value)
-  if (url) {
-    const normalizedUrl = url.trim()
-    if (!seenUrls.has(normalizedUrl)) {
-      const title = diaTabTitleFromEntry(value)
-      const sourceId = valueAsString(value.id)
-      seenUrls.add(normalizedUrl)
-      tabs.push({
-        url: normalizedUrl,
-        ...(title ? { title } : {}),
-        ...(sourceId ? { sourceId } : {}),
-        pinned: true,
-      })
-    }
-  }
-
-  collectDiaPinnedTabsFromEntry(value.contents, tabs, seenUrls)
-  collectDiaPinnedTabsFromEntry(value.tabs, tabs, seenUrls)
-}
-
-function diaPinnedTabsSnapshot(userDataPath: string, profileDirectoryName: string): ExtractedTabsSnapshot | null {
-  const parsed = readJsonFile(join(dirname(userDataPath), 'StorableProfileContainers.json'))
-  if (!isRecord(parsed)) return null
-
-  const profileAliases = diaProfileIdAliases(profileDirectoryName)
-  const tabs: ExtractedTabsSnapshot['tabs'] = []
-  const seenUrls = new Set<string>()
-  for (const container of objectEntriesFromMixedArray(parsed.containers)) {
-    const profileId = diaContainerProfileId(container)
-    if (profileId && !profileAliases.has(profileId)) continue
-    if (!isDiaPinnedContainer(container)) continue
-    collectDiaPinnedTabsFromEntry(container.tabs, tabs, seenUrls)
-  }
-
-  return tabs.length > 0
-    ? {
-        version: 1,
-        tabs,
-        groups: [],
-        activeTabIndex: null,
-      }
-    : null
-}
-
-function snapshotHasUrlOverlap(
-  snapshot: ExtractedTabsSnapshot | null,
-  pinnedSnapshot: ExtractedTabsSnapshot | null,
-): boolean {
-  if (!snapshot?.tabs.length || !pinnedSnapshot?.tabs.length) return false
-  const urls = new Set(snapshot.tabs.map((tab) => tab.url.trim()).filter(Boolean))
-  return pinnedSnapshot.tabs.some((tab) => urls.has(tab.url.trim()))
-}
-
-function diaPinnedTabsSnapshotForProfile(
-  userDataPath: string,
-  profileDirectoryName: string,
-  sessionSnapshot: ExtractedTabsSnapshot | null,
-): ExtractedTabsSnapshot | null {
-  const flushedPinnedSnapshot = diaPinnedTabsSnapshot(userDataPath, profileDirectoryName)
-  return snapshotHasUrlOverlap(sessionSnapshot, flushedPinnedSnapshot) ? flushedPinnedSnapshot : null
 }
 
 function mergePinnedTabsByUrl(snapshot: ExtractedTabsSnapshot, pinnedSnapshot: ExtractedTabsSnapshot | null): ExtractedTabsSnapshot {
   return mergeImportedTabSnapshots(snapshot, pinnedSnapshot)
 }
 
-function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfileCandidate[] {
+function discoverChromiumProfiles(config: ChromiumBrowserConfig, warnings: ProfileExtractorWarning[] = []): ExtractedProfileCandidate[] {
   if (config.source === 'chrome') assertChromeImportPathsReadable(config.userDataPaths)
   const userDataPath = existingDirectory(config.userDataPaths)
   if (!userDataPath) return []
@@ -2961,7 +2867,7 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
   const profileState = loadChromiumProfileState(userDataPath)
   const profileInfo = profileState.infoCache
   const lastUsedProfileDirectoryName = profileState.lastUsedProfileDirectoryName
-  const arcWorkspaces = config.source === 'arc' ? arcWorkspaceSnapshots(userDataPath) : []
+  const arcWorkspaces = config.source === 'arc' ? arcWorkspaceSnapshots(userDataPath, warnings) : []
   const directoryNames = new Set<string>(['Default'])
   for (const profileDir of Object.keys(profileInfo)) {
     if (profileDir && !isArcSystemProfile(config.source, profileDir)) directoryNames.add(profileDir)
@@ -2981,26 +2887,22 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
 
   const profiles: ExtractedProfileCandidate[] = []
   const sessionSnapshots = new Map<string, ExtractedTabsSnapshot | null>()
+  const sessionWarnings = new Map<string, ProfileExtractorWarning[]>()
   const sortedDirectoryNames = [...directoryNames].sort((a, b) =>
     compareChromiumProfileDirectoryNames(a, b, lastUsedProfileDirectoryName)
   )
-  const existingProfileDirectoryNames = sortedDirectoryNames.filter((directoryName) =>
-    !isArcSystemProfile(config.source, directoryName) &&
-    pathExists(join(userDataPath, directoryName)),
-  )
-  const fallbackArcDirectoryName = existingProfileDirectoryNames.includes('Default')
-    ? 'Default'
-    : existingProfileDirectoryNames[0]
-  const emittedArcWorkspaceIds = new Set<string>()
-
   const sessionSnapshotForProfile = (profilePath: string): ExtractedTabsSnapshot | null => {
     if (!sessionSnapshots.has(profilePath)) {
-      sessionSnapshots.set(profilePath, readChromiumLastTabsSnapshot(profilePath))
+      const read = config.source === 'dia' ? readDiaSession(profilePath, userDataPath) : readChromiumSession(profilePath)
+      const mapped = config.source === 'dia' ? { snapshot: read.value, warnings: [] } : chromiumSessionForImport(read.value)
+      sessionSnapshots.set(profilePath, mapped.snapshot)
+      sessionWarnings.set(profilePath, [...read.warnings, ...mapped.warnings].map(entry => ({ ...entry, browser: config.source })))
     }
     return sessionSnapshots.get(profilePath) ?? null
   }
 
   const pushProfile = (directoryName: string, workspace?: ArcWorkspaceSnapshot): boolean => {
+    if (!directoryName || directoryName === '.' || directoryName === '..' || /[/\\\x00]/.test(directoryName)) return false
     if (isArcSystemProfile(config.source, directoryName)) return false
     const profilePath = join(userDataPath, directoryName)
     if (!pathExists(profilePath)) return false
@@ -3020,19 +2922,7 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
     if (isArcSystemProfile(config.source, profileName)) return false
     const profileDetail = chromiumProfileDetail(metadata, profileName)
     const rawSessionSnapshot = sessionSnapshotForProfile(profilePath)
-    const diaPinnedSnapshot = config.source === 'dia'
-      ? diaPinnedTabsSnapshotForProfile(userDataPath, directoryName, rawSessionSnapshot)
-      : null
-    const sessionSnapshot = config.source === 'dia'
-      ? (
-          rawSessionSnapshot || diaPinnedSnapshot
-            ? mergePinnedTabsByUrl(
-                rawSessionSnapshot ?? { version: 1, tabs: [], groups: [], activeTabIndex: null },
-                diaPinnedSnapshot,
-              )
-            : null
-        )
-      : rawSessionSnapshot
+    const sessionSnapshot = rawSessionSnapshot
     const pendingTabsSnapshot = workspace
       ? snapshotWithLastSessionActiveTab(workspace.snapshot, sessionSnapshot)
       : sessionSnapshot ?? undefined
@@ -3052,6 +2942,7 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
           }
         : {}),
       ...(pendingTabsSnapshot ? { pendingTabsSnapshot } : {}),
+      ...(workspace?.presentation ? { sourcePresentation: workspace.presentation } : {}),
       isWorkspaceProfile: Boolean(workspace),
       supportedSurfaces: supportedSurfaces(availability),
       availability,
@@ -3060,38 +2951,31 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
             code: 'dia_compatibility',
             message: 'Dia support uses Chromium-compatible profile detection and may need path updates as Dia evolves.',
             browser: 'dia',
-          })]
-        : [],
+          }), ...(sessionWarnings.get(profilePath) ?? [])]
+        : [...(sessionWarnings.get(profilePath) ?? []), ...(workspace?.warnings ?? [])],
     })
     return true
   }
 
-  for (const directoryName of sortedDirectoryNames) {
-    if (config.source === 'arc' && arcWorkspaces.length > 0) {
-      const workspacesForProfile = arcWorkspaces.filter((workspace) =>
-        workspace.profileDirectoryName === directoryName,
-      )
-      for (const workspace of workspacesForProfile) {
-        if (pushProfile(directoryName, workspace)) {
-          emittedArcWorkspaceIds.add(workspace.id)
-        }
-      }
-      continue
-    }
-
-    pushProfile(directoryName)
-  }
-
-  if (config.source === 'arc' && arcWorkspaces.length > 0 && fallbackArcDirectoryName) {
+  if (config.source === 'arc' && arcWorkspaces.length > 0) {
+    // Sidebar order is independent of profile order. Never substitute another
+    // account's profile when a space's actual owner is missing.
     for (const workspace of arcWorkspaces) {
-      if (emittedArcWorkspaceIds.has(workspace.id)) continue
-      const directoryName = existingProfileDirectoryNames.includes(workspace.profileDirectoryName)
-        ? workspace.profileDirectoryName
-        : fallbackArcDirectoryName
-      if (pushProfile(directoryName, workspace)) {
-        emittedArcWorkspaceIds.add(workspace.id)
+      if (!pushProfile(workspace.profileDirectoryName, workspace)) {
+        warnings.push(warning({
+          code: 'arc_workspace_profile_unavailable',
+          message: `Arc space "${workspace.name}" was not offered because its own profile is unavailable. No other profile was substituted.`,
+          browser: 'arc', surface: 'profiles', recoverable: true,
+          suggestedAction: 'Restore access to the original Arc profile and retry.',
+        }))
       }
     }
+    const workspaceOwners = new Set(arcWorkspaces.map(workspace => workspace.profileDirectoryName))
+    for (const directoryName of sortedDirectoryNames) {
+      if (!workspaceOwners.has(directoryName)) pushProfile(directoryName)
+    }
+  } else {
+    for (const directoryName of sortedDirectoryNames) pushProfile(directoryName)
   }
 
   return profiles
@@ -3151,13 +3035,28 @@ function discoverSafariProfile(home: string, safariArchivePath?: string): Extrac
 
 export function discoverBrowserProfiles(options: ExtractProfilesOptions = {}): BrowserDiscoveryResult {
   const home = options.homeDir ?? homedir()
-  const requestedBrowsers = new Set(options.browsers ?? BROWSER_SUPPORT_CONFIGS.map((config) => config.source))
+  const requestedBrowsers = new Set(options.browsers ?? [...BROWSER_SUPPORT_CONFIGS.map((config) => config.source), 'brave', 'firefox'])
   const profiles: ExtractedProfileCandidate[] = []
   const warnings: ProfileExtractorWarning[] = []
 
+  if (requestedBrowsers.has('brave')) {
+    const brave = discoverBraveProfiles({ homeDir: home })
+    for (const profile of brave.profiles) {
+      const read = readBraveSession(profile)
+      const mapped = chromiumSessionForImport(read.value)
+      profiles.push({ ...profile, ...(mapped.snapshot ? { pendingTabsSnapshot: mapped.snapshot } : {}), warnings: [...profile.warnings, ...read.warnings, ...mapped.warnings] })
+    }
+    warnings.push(...brave.warnings)
+  }
+  if (requestedBrowsers.has('firefox')) {
+    const firefox = discoverFirefoxExtractorProfiles(home)
+    profiles.push(...firefox.profiles)
+    warnings.push(...firefox.warnings)
+  }
+
   for (const config of chromiumConfigs(home).filter((entry) => requestedBrowsers.has(entry.source))) {
     try {
-      profiles.push(...discoverChromiumProfiles(config))
+      profiles.push(...discoverChromiumProfiles(config, warnings))
     } catch (error) {
       // Chrome has one configured root. Preserve the attempted path on denial:
       // stat/exists may also be blocked, but the warning still needs this path
@@ -3299,6 +3198,10 @@ function chromeAppName(browser: ExtractableBrowser): string | null {
       return 'Dia'
     case 'safari':
       return 'Safari'
+    case 'brave':
+      return 'Brave Browser'
+    case 'firefox':
+      return null
   }
 }
 
@@ -3540,7 +3443,10 @@ function keychainServiceCandidates(source: ExtractableBrowser): string[] {
     case 'dia':
       return ['Dia', 'Dia Browser', 'The Browser Company Dia']
     case 'safari':
+    case 'firefox':
       return []
+    case 'brave':
+      return ['Brave']
   }
 }
 
@@ -4693,6 +4599,7 @@ export function extractProfile(
   options: ExtractProfilesOptions = {},
 ): BrowserProfileExtraction {
   const internalOptions = options as InternalExtractOptions
+  if (profile.browser === 'firefox') return extractFirefoxReaderProfile(profile, options)
   if (profile.browser === 'safari') {
     return extractSafariProfile(profile, internalOptions)
   }
@@ -4734,7 +4641,14 @@ function extractChromiumProfile(
       browser: profile.browser,
       surface: 'tabs',
     },
-    () => profile.pendingTabsSnapshot ?? readChromiumLastTabsSnapshot(profile.profilePath),
+    () => {
+      if (profile.pendingTabsSnapshot) return profile.pendingTabsSnapshot
+      const read = profile.browser === 'dia' ? readDiaSession(profile.profilePath, profile.userDataPath)
+        : profile.browser === 'brave' ? readBraveSession(profile) : readChromiumSession(profile.profilePath)
+      const mapped = profile.browser === 'dia' ? { snapshot: read.value, warnings: [] } : chromiumSessionForImport(read.value)
+      warnings.push(...read.warnings, ...mapped.warnings)
+      return mapped.snapshot
+    },
     profile.pendingTabsSnapshot ?? null,
   )
   if (profile.browser === 'dia' && profile.userDataPath) {
@@ -4773,7 +4687,12 @@ function extractChromiumProfile(
           browser: profile.browser,
           surface: 'bookmarks',
         },
-        () => readChromiumBookmarks(profile.profilePath, warnings),
+        () => {
+          const read = profile.browser === 'brave' ? readBraveBookmarks(profile) : readArdiaChromiumBookmarks(profile.profilePath)
+          warnings.push(...read.warnings.map(entry => ({ ...entry, browser: profile.browser })))
+          if (read.status === 'missing' && pathExists(join(profile.profilePath, 'Bookmarks.json'))) return readChromiumBookmarks(profile.profilePath, warnings)
+          return read.value
+        },
         [],
       )
     : []

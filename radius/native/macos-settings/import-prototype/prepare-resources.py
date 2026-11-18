@@ -40,6 +40,12 @@ def declaration(filename, start, end):
         raise SystemExit(f"Native group boundary changed in {filename}")
     return start + source.split(start, 1)[1].split(end, 1)[0]
 
+# Share the browser's theme paint with the unchanged space-swipe compositor.
+(output.parent / "BrowserBackdropTheme.generated.swift").write_text(
+    "// Generated native window theme paint; declarations unchanged.\nimport AppKit\n" +
+    declaration("RadiusNativeWindowBackdrop.swift", "struct RadiusNativeWindowGlassTheme:",
+                "enum RadiusNativeWindowBackdropGeometry"))
+
 models = declaration("RadiusTabModels.swift", "public struct RadiusNativeTabGroup:", "public struct RadiusNativeTabSection:")
 commands = declaration("RadiusNativeShellProtocol.generated.swift", "public enum RadiusNativeGroupCommand:", "public enum RadiusNativeBookmarkBarCommand:")
 pointer = (browser_sources / "RadiusNativeSidebarPointer.swift").read_text()
@@ -104,7 +110,7 @@ colors = re.findall(r"HexColor\((0x[0-9A-Fa-f]+)\)", card)
 if len(colors) != 2:
     raise SystemExit("Settings card colors changed; update the Swift style adapter.")
 lines += [f"    static let groupDark = {colors[0]}", f"    static let groupLight = {colors[1]}"]
-prominent = re.search(r"self\.prominent.*?HexColor\((0x[0-9A-Fa-f]+)\)", controls)
+prominent = re.search(r"NSColor\* fill = (?:self\.)?prominent \? \(dark \? NSColor\.whiteColor : HexColor\((0x[0-9A-Fa-f]+)\)\)", controls)
 if not prominent:
     raise SystemExit("Settings button colors changed; update the Swift style adapter.")
 lines += [f"    static let prominentLight = {prominent[1]}", "}"]

@@ -2,6 +2,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ImportProgress } from '../../src/main/features/settings/import-data/progress'
 
+test('snapshot/upsert retries replace counts rather than counting the same records twice', async () => {
+  const progress = new ImportProgress()
+  await progress.stage('sign-ins', async () => ({ label: 'Sign-ins', count: 2, warnings: ['Incomplete'] }), { countMode: 'replace' })
+  assert.equal(progress.result('Import').count, 2)
+  await progress.stage('sign-ins', async () => ({ label: 'Sign-ins', count: 3, warnings: [] }), { countMode: 'replace' })
+  assert.equal(progress.result('Import').count, 3)
+})
+
 test('resuming preserves completed stores and cumulative partial-write counts', async () => {
   const progress = new ImportProgress()
   let tabs = 0

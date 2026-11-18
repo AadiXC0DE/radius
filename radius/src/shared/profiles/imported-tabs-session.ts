@@ -1,6 +1,7 @@
 import type { BrowserShellImportedTabsSnapshot } from './types'
 import {
   normalizeBrowserShellTabSessionSnapshot,
+  browserShellTabSessionSnapshotForNativeRestore,
   type BrowserShellPersistedTabLayoutLeaf,
   type BrowserShellPersistedTabLayoutSlot,
   type BrowserShellPersistedTabLayoutState,
@@ -84,6 +85,13 @@ function importedTabsLayout(
   )
 
   if (slots.length === 0) return undefined
+  // Split construction must not move every split ahead of ordinary/pinned
+  // tabs. Place each compound slot at its first source member's position.
+  const order = new Map([...tabIdByIndex.values()].map((id, index) => [id, index]))
+  const position = (node: BrowserShellPersistedTabLayoutSlot['root']): number => node.kind === 'leaf'
+    ? order.get(node.tabId) ?? Number.MAX_SAFE_INTEGER
+    : Math.min(...node.children.map(position))
+  slots.sort((a, b) => position(a.root) - position(b.root))
   const activeSlot = slots.find((slot) => layoutSlotContainsTab(slot, activeTabId)) ?? slots[0]
   return {
     slots,
@@ -126,7 +134,8 @@ export function importedTabsSnapshotToTabSessionSnapshot(
         ...(group.color ? { color: group.color } : {}),
         ...(group.orderIndex != null ? { orderIndex: group.orderIndex } : {}),
         ...(tabIds.length === 0 ? { preserveWhenEmpty: true } : {}),
-        ...((group.sourceId || group.parentId || group.icon || group.pinned || !tabIds.length) ? { metadata: {
+        ...((group.sourceId || group.parentId || group.icon || group.pinned || group.metadata || !tabIds.length) ? { metadata: {
+          ...(group.metadata ? { browserImport: structuredClone(group.metadata) } : {}),
           ...(group.pinned ? { electronPersistentTabGroupPlacement: {
             sectionRank: 1, sectionOrder: pinnedGroupOrder++,
           } } : {}),
@@ -149,18 +158,27 @@ export function importedTabsSnapshotToTabSessionSnapshot(
     return {
       id,
       url: tab.url,
-      ...(tab.title ? { title: tab.title } : {}),
+      ...(tab.customTitle || tab.title ? { title: tab.customTitle || tab.title } : {}),
       ...(tab.favicons?.length ? { favicons: [...tab.favicons] } : {}),
+      ...(tab.navigationHistory ? { navigationHistory: structuredClone(tab.navigationHistory) } : {}),
+      ...((tab.sourceId || tab.windowId || tab.sourceRole || tab.customTitle || tab.metadata || tab.sourceSection || tab.sourceSessionId != null) ? {
+        metadata: { radius: { import: {
+          ...(tab.sourceId ? { sourceId: tab.sourceId } : {}),
+          ...(tab.sourceSection ? { sourceSection: tab.sourceSection } : {}),
+          ...(tab.sourceSessionId != null ? { sourceSessionId: tab.sourceSessionId } : {}),
+        } }, browserImport: {
+          ...(tab.metadata ? structuredClone(tab.metadata) : {}),
+          ...(tab.sourceId ? { sourceId: tab.sourceId } : {}),
+          ...(tab.windowId ? { windowId: tab.windowId } : {}),
+          ...(tab.sourceRole ? { sourceRole: tab.sourceRole } : {}),
+          ...(tab.customTitle ? { customTitle: tab.customTitle } : {}),
+        } },
+      } : {}),
       ...(groupId ? { groupId } : {}),
       ...(tab.pinned === true ? { pinned: true } : {}),
       ...(tab.frozen === true ? { frozen: true } : {}),
       ...(tab.discarded === true ? { discarded: true } : {}),
       ...(tab.autoDiscardable === false ? { autoDiscardable: false } : {}),
-      ...((tab.sourceId || tab.sourceSection || tab.sourceSessionId != null) ? { metadata: { radius: { import: {
-        ...(tab.sourceId ? { sourceId: tab.sourceId } : {}),
-        ...(tab.sourceSection ? { sourceSection: tab.sourceSection } : {}),
-        ...(tab.sourceSessionId != null ? { sourceSessionId: tab.sourceSessionId } : {}),
-      } } } } : {}),
     }
   })
 
@@ -169,11 +187,14 @@ export function importedTabsSnapshotToTabSessionSnapshot(
     : undefined
   const activeTabId = requestedActiveTabId ?? tabs[0]?.id ?? null
 
-  return normalizeBrowserShellTabSessionSnapshot({
+  const normalized = normalizeBrowserShellTabSessionSnapshot({
     version: 3,
     tabs,
     groups,
     activeTabId,
     layout: activeTabId ? importedTabsLayout(snapshot, tabIdByIndex, activeTabId) : undefined,
   })
+  // The native store persists this policy on write. Supply it at the import
+  // boundary too so strict readback verifies the actual expected snapshot.
+  return normalized ? browserShellTabSessionSnapshotForNativeRestore(normalized) : null
 }

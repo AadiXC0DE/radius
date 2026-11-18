@@ -4,7 +4,11 @@ import type { ImportOutcome } from './flow'
 export class ImportProgress {
   private stages = new Map<string, ImportOutcome>()
 
-  async stage(id: string, run: () => Promise<ImportOutcome>): Promise<boolean> {
+  async stage(
+    id: string,
+    run: () => Promise<ImportOutcome>,
+    options: { countMode?: 'accumulate' | 'replace' } = {},
+  ): Promise<boolean> {
     const previous = this.stages.get(id)
     if (previous && (!previous.warnings.length || previous.retryable === false))
       return previous.warnings.length === 0
@@ -12,7 +16,9 @@ export class ImportProgress {
       const next = await run()
       this.stages.set(id, {
         ...next,
-        count: (previous?.count ?? 0) + next.count,
+        // Upsert stages can replay the entire source on retry. Their latest
+        // reported count must not be added to the previously written subset.
+        count: options.countMode === 'replace' ? next.count : (previous?.count ?? 0) + next.count,
       })
     } catch {
       this.stages.set(id, {

@@ -1,0 +1,217 @@
+#import <objc/runtime.h>
+
+static NSView* RadiusNuxHitViewForMouseEvent(NSEvent* event) {
+  NSView* content=event.window.contentView;
+  if(!content)return nil;
+  // hitTest: takes its receiver's PARENT coordinates, not local coordinates.
+  // Start at the native frame so flipped NUX roots and traffic lights both
+  // retain correct mouse ownership in standalone and Electron-hosted windows.
+  NSView* frame=content.superview?:content;
+  NSPoint point=frame.superview?[frame.superview convertPoint:event.locationInWindow fromView:nil]:event.locationInWindow;
+  return [frame hitTest:point];
+}
+
+// Evaluate only the NUX subtree, never Chromium's containing content view.
+// Containers and passive artwork are drag surfaces; controls, selectable text,
+// scrollers and custom pointer-driven views keep their normal input ownership.
+static BOOL RadiusNuxCanDragFromView(NSView* hit, NSView* root) {
+  if(!hit||!root||!(hit==root||[hit isDescendantOf:root]))return NO;
+  for(NSView* view=hit;view;view=view.superview){
+    if([view isKindOfClass:NSTextField.class]){
+      NSTextField* field=(id)view;
+      if(field.editable||field.selectable)return NO;
+    }else if([view isKindOfClass:NSImageView.class]){
+      if(((NSImageView*)view).editable)return NO;
+    }else if([view isKindOfClass:NSControl.class]||[view isKindOfClass:NSTextView.class])return NO;
+    else if(![view isKindOfClass:NSScrollView.class]&&![view isKindOfClass:NSClipView.class]){
+      for(NSString* name in @[@"mouseDown:",@"mouseDragged:"]){
+        SEL selector=NSSelectorFromString(name);
+        if(class_getMethodImplementation(view.class,selector)!=class_getMethodImplementation(NSView.class,selector))return NO;
+      }
+      if(view.gestureRecognizers.count)return NO;
+    }
+    if(view==root)return YES;
+  }
+  return NO;
+}
+
+// A view lease on an existing Electron NSWindow, never a replacement window.
+// Keep Chromium's delegate and content view alive for the entire NUX.
+@interface RadiusNuxBrowserHost : NSObject
+@property(nonatomic, weak) NSWindow* window;
+@property(nonatomic, strong) NuxBrowserImportBackdropView* overlay;
+@property(nonatomic, weak) id<NSWindowDelegate> browserDelegate;
+@property(nonatomic, weak) id<NSWindowDelegate> nuxDelegate;
+@property(nonatomic, weak) NSResponder* previousResponder;
+@property(nonatomic, strong) NSButtonCell* previousDefaultButton;
+@property(nonatomic, copy) void (^onClosed)(void);
+@property(nonatomic, copy) BOOL (^handleEvent)(NSEvent*);
+@property(nonatomic, strong) id eventMonitor;
+@property(nonatomic, strong) id closeObserver;
+@property(nonatomic, strong) id resizeObserver;
+@property(nonatomic, copy) NSArray<NSDictionary*>* windowButtonState;
+@property(nonatomic) BOOL previousAutoKeyLoop;
+@property(nonatomic) BOOL observingDelegate;
+@property(nonatomic) BOOL restoringDelegate;
+@property(nonatomic) BOOL finishing;
+@property(nonatomic) BOOL completed;
+@property(nonatomic) BOOL detached;
+- (instancetype)initWithBrowserView:(NSView*)view;
+- (void)keepOverlayAboveBrowser;
+- (void)detach;
+- (BOOL)complete:(void (^)(void))completion;
+- (BOOL)handleBackgroundDrag:(NSEvent*)event;
+@end
+
+@implementation RadiusNuxBrowserHost
+- (instancetype)initWithBrowserView:(NSView*)view {
+  NSWindow* window = view.window;
+  NSView* content = window.contentView;
+  NSView* container = content;
+  if (!window || !content || !container || NSIsEmptyRect(content.bounds)) return nil;
+  self = [super init];
+  if (!self) return nil;
+  _window = window;
+  _browserDelegate = window.delegate;
+  _previousResponder = window.firstResponder;
+  _previousDefaultButton = window.defaultButtonCell;
+  _previousAutoKeyLoop = window.autorecalculatesKeyViewLoop;
+  window.autorecalculatesKeyViewLoop = NO;
+  NSMutableArray* buttons = [NSMutableArray array];
+  for (NSNumber* type in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
+    NSButton* button = [window standardWindowButton:(NSWindowButton)type.integerValue];
+    if (button) [buttons addObject:@{@"button":button, @"hidden":@(button.hidden), @"alpha":@(button.alphaValue)}];
+  }
+  _windowButtonState = buttons;
+  _overlay = [[NuxBrowserImportBackdropView alloc] initWithFrame:[content convertRect:content.bounds toView:container]];
+  _overlay.identifier = @"radius-nux-browser-overlay";
+  _overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  _overlay.wantsLayer = YES;
+  // Native browser guests/chrome use 1000/2000. Shared Settings confirmation
+  // dialogs use 1000000, so they can still cover the NUX in the same window.
+  _overlay.layer.zPosition = 900000;
+  [container addSubview:_overlay positioned:NSWindowAbove relativeTo:nil];
+  __weak RadiusNuxBrowserHost* weakSelf = self;
+  _eventMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown handler:^NSEvent*(NSEvent* event) {
+    RadiusNuxBrowserHost* host = weakSelf;
+    if (!host || host.detached || event.window != host.window) return event;
+    if (host.finishing) return nil;
+    [host keepOverlayAboveBrowser];
+    for (NSView* sibling in host.overlay.superview.subviews)
+      if (sibling != host.overlay && !sibling.hidden && sibling.alphaValue > 0 &&
+          sibling.layer.zPosition > host.overlay.layer.zPosition) return event;
+    if([host handleBackgroundDrag:event])return nil;
+    if (event.type != NSEventTypeKeyDown) return event;
+    if (host.handleEvent && host.handleEvent(event)) return nil;
+    return event;
+  }];
+  _closeObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification object:window
+    queue:nil usingBlock:^(NSNotification* notification) {
+      RadiusNuxBrowserHost* host = weakSelf;
+      if (!host || host.detached) return;
+      // Close any nested import loop without replacing Electron's delegate.
+      if (NSApp.modalWindow == host.window) [NSApp stopModalWithCode:NSModalResponseCancel];
+      void (^closed)(void) = host.onClosed;
+      [host detach];
+      if (closed) closed();
+    }];
+  _resizeObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResizeNotification object:window
+    queue:nil usingBlock:^(NSNotification* notification) { [weakSelf keepOverlayAboveBrowser]; }];
+  // Older NUX/import scenes assign panel.delegate. Those are local NUX
+  // delegates, not permission to replace Electron's owning delegate. KVO is
+  // synchronous, so restore it before the setter returns to those callers.
+  [window addObserver:self forKeyPath:@"delegate" options:NSKeyValueObservingOptionNew context:(__bridge void*)self];
+  _observingDelegate = YES;
+  return self;
+}
+- (BOOL)handleBackgroundDrag:(NSEvent*)event {
+  NSWindow* window=self.window;
+  if(self.detached||self.finishing||!window||window.attachedSheet||!self.overlay.superview||
+     self.overlay.hidden||event.window!=window||event.type!=NSEventTypeLeftMouseDown||
+     (event.modifierFlags&NSEventModifierFlagControl))return NO;
+  for(NSView* sibling in self.overlay.superview.subviews)
+    if(sibling!=self.overlay&&!sibling.hidden&&sibling.alphaValue>0&&
+       sibling.layer.zPosition>self.overlay.layer.zPosition)return NO;
+  NSPoint point=[self.overlay convertPoint:event.locationInWindow fromView:nil];
+  if(!NSPointInRect(point,self.overlay.bounds))return NO;
+  // Test the actual window hierarchy first, preserving traffic-light controls.
+  NSView* hit=RadiusNuxHitViewForMouseEvent(event);
+  if(!RadiusNuxCanDragFromView(hit,self.overlay))return NO;
+  [window performWindowDragWithEvent:event];
+  return YES;
+}
+- (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary*)change context:(void*)context {
+  if (context != (__bridge void*)self) { [super observeValueForKeyPath:keyPath ofObject:object change:change context:context]; return; }
+  if (self.detached || self.restoringDelegate || self.window.delegate == self.browserDelegate) return;
+  id delegate = self.window.delegate;
+  NSString* name = delegate ? NSStringFromClass([delegate class]) : @"";
+  if (![name isEqualToString:@"RadiusNuxWindowController"] && ![name isEqualToString:@"BrowserImportDialogHelper"]) {
+    // Electron legitimately clears its delegate before native destruction.
+    // Restoring the old pointer then calls an already-destroyed owner.
+    // Only legacy NUX assignments are ours to intercept.
+    self.browserDelegate = delegate;
+    return;
+  }
+  self.nuxDelegate = delegate;
+  self.restoringDelegate = YES;
+  self.window.delegate = self.browserDelegate;
+  self.restoringDelegate = NO;
+}
+- (void)keepOverlayAboveBrowser {
+  if (self.detached) return;
+  NSView* content = self.window.contentView;
+  NSView* container = content;
+  if (!container) return;
+  self.overlay.frame = [content convertRect:content.bounds toView:container];
+  NSView* modal = nil;
+  for (NSView* view in container.subviews)
+    if (view != self.overlay && view.layer.zPosition > self.overlay.layer.zPosition) { modal = view; break; }
+  if (modal) [container addSubview:self.overlay positioned:NSWindowBelow relativeTo:modal];
+  else if (self.overlay.superview != container || container.subviews.lastObject != self.overlay)
+    [container addSubview:self.overlay positioned:NSWindowAbove relativeTo:nil];
+}
+- (void)detach {
+  if (self.detached) return;
+  self.detached = YES;
+  NSWindow* window = self.window;
+  if (self.observingDelegate && window) [window removeObserver:self forKeyPath:@"delegate" context:(__bridge void*)self];
+  self.observingDelegate = NO;
+  if (self.eventMonitor) [NSEvent removeMonitor:self.eventMonitor];
+  self.eventMonitor = nil;
+  for (id observer in @[self.closeObserver ?: NSNull.null, self.resizeObserver ?: NSNull.null])
+    if (observer != NSNull.null) [NSNotificationCenter.defaultCenter removeObserver:observer];
+  self.closeObserver = nil; self.resizeObserver = nil;
+  [self.overlay.layer removeAllAnimations];
+  [self.overlay removeFromSuperview];
+  window.autorecalculatesKeyViewLoop = self.previousAutoKeyLoop;
+  window.defaultButtonCell = self.previousDefaultButton;
+  for (NSDictionary* state in self.windowButtonState) {
+    NSButton* button = state[@"button"];
+    [button.layer removeAllAnimations];
+    button.hidden = [state[@"hidden"] boolValue]; button.alphaValue = [state[@"alpha"] doubleValue];
+  }
+  if ([self.previousResponder isKindOfClass:NSView.class] && ((NSView*)self.previousResponder).window == window)
+    [window makeFirstResponder:self.previousResponder];
+  else [window makeFirstResponder:window.contentView];
+  self.handleEvent = nil; self.onClosed = nil;
+}
+- (BOOL)complete:(void (^)(void))completion {
+  if (self.detached || self.finishing || !self.window || !self.overlay.superview) return NO;
+  self.finishing = YES;
+  [self keepOverlayAboveBrowser];
+  void (^finish)(void) = ^{
+    if (self.detached) return;
+    self.completed = YES;
+    [self detach];
+    if (completion) completion();
+  };
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) finish();
+  else [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = RadiusInteractionDuration;
+    context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    self.overlay.animator.alphaValue = 0;
+  } completionHandler:finish];
+  return YES;
+}
+- (void)dealloc { [self detach]; }
+@end

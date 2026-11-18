@@ -9,6 +9,7 @@ import { app, session } from 'electron'
 import {
   extractBrowserProfiles,
   extractChromiumCookiesFromProfile,
+  parseFirefoxCookieRows,
   type ExtractableBrowser,
   type ExtractedCookie,
   type ExtractedCookiePartitionKey,
@@ -150,12 +151,6 @@ const PASSWORD_IMPORT_CHUNK_SIZE = 250
 const COOKIE_STORE_OPERATION_TIMEOUT_MS = 15_000
 const GOOGLE_AUTH_COOKIE_NAMES = new Set(['SID', 'SSID', 'HSID', 'SIDCC', 'SAPISID', 'APISID', 'LSID', 'NID', 'OTZ'])
 const GOOGLE_BROWSER_BOUND_COOKIE_NAMES = new Set(['__Host-GAPS', '__Host-1PLSID', '__Host-3PLSID'])
-
-function firefoxExpiryToUnixSeconds(value: unknown): number | undefined {
-  const seconds = Number(value)
-  if (!Number.isFinite(seconds) || seconds <= Math.floor(Date.now() / 1000)) return undefined
-  return Math.floor(seconds)
-}
 
 function chromiumSameSiteToElectron(value: number | undefined): CookieSameSite | undefined {
   if (value === undefined) return undefined
@@ -400,7 +395,7 @@ export async function importBrowserSecretsToProfile(options: {
     if (options.allowKeychainPrompt === false) return { imported: [], counts: {}, skipped: {}, warnings: ['Confirm Bring In to unlock the selected browser data.'] }
     const context = options.context ?? new ImportContext()
     const writer = new ChromiumDestinationWriter(session.fromPartition(options.profile.partition))
-    const reader = new ChromiumImportReader(options.sourceBrowser, options.sourceProfilePath, context)
+    const reader = new ChromiumImportReader(options.sourceBrowser, options.sourceProfilePath, context, true)
     const result: BrowserSecretImportResult = { imported: [], counts: {}, skipped: {}, warnings: [], warningDetails: [] }
     try {
       for (const surface of requestedSurfaces) {
@@ -412,7 +407,8 @@ export async function importBrowserSecretsToProfile(options: {
           if (saved.count) result.imported.push(surface)
           result.warnings.push(...saved.warnings)
           if (source.skipped) result.warnings.push(`Some ${surface} could not be read from the source browser.`)
-          if (result.skipped[surface]) result.warningDetails!.push({ surface, count: result.skipped[surface]!, reason: 'Entries were duplicates, unreadable, or rejected by the destination.' })
+          const skipped = result.skipped[surface]
+          if (skipped) (result.warningDetails ??= []).push({ surface, count: skipped, reason: 'Entries were duplicates, unreadable, or rejected by the destination.' })
         } catch {
           result.warnings.push(`Couldn’t import ${surface}. Allow access to the source browser and try again.`)
         }
@@ -551,25 +547,20 @@ function readChromiumCookies(
   return (cookieSet?.entries ?? []).map(importedCookieFromExtracted)
 }
 
-function readFirefoxCookies(cookieDbPath: string): ImportedCookie[] {
+function readFirefoxCookies(cookieDbPath: string): { cookies: ImportedCookie[]; skippedCount: number; warnings: string[] } {
   const rows = querySqliteSnapshot(cookieDbPath, `
-    SELECT name, value, host, path, expiry, isSecure, isHttpOnly
+    SELECT *
     FROM moz_cookies
   `)
-
-  return rows
-    .map((row) => ({
-      name: String(row.name ?? ''),
-      value: String(row.value ?? ''),
-      host: String(row.host ?? ''),
-      path: String(row.path ?? '/'),
-      secure: Boolean(row.isSecure),
-      httpOnly: Boolean(row.isHttpOnly),
-      hasExpire: true,
-      persistent: true,
-      expiresUnixSeconds: firefoxExpiryToUnixSeconds(row.expiry),
-    }))
-    .filter((cookie) => cookie.name.length > 0 && cookie.host.length > 0)
+  const read = parseFirefoxCookieRows(rows, cookieDbPath)
+  const cookies: ImportedCookie[] = read.data.filter(cookie => !cookie.requiresIsolatedDestination).map(cookie => ({
+    name: cookie.name, value: cookie.value, host: cookie.host, path: cookie.path,
+    secure: cookie.secure === true, httpOnly: cookie.httpOnly === true,
+    hasExpire: cookie.hasExpire === true, persistent: cookie.persistent === true,
+    ...(cookie.expiresAt !== undefined ? { expiresUnixSeconds: cookie.expiresAt / 1000 } : {}),
+    sameSite: cookie.sameSite, createdAt: cookie.createdAt, lastAccessedAt: cookie.lastAccessedAt,
+  }))
+  return { cookies, skippedCount: rows.length - cookies.length, warnings: read.warnings.map(warning => warning.message) }
 }
 
 function readSafariCookies(profilePath: string): { cookies: ImportedCookie[]; warnings: string[] } {
@@ -739,6 +730,7 @@ async function setCookiesOnProfile(profile: BrowserShellProfileRecord, cookies: 
 
   for (const cookie of dedupeCookiesForElectron(cookies)) {
     if (isBrowserBoundGoogleCookie(cookie)) {
+      skippedCount += 1
       continue
     }
     const details = toElectronCookie(cookie)
@@ -768,7 +760,15 @@ export async function importCookiesToProfile(options: {
 }): Promise<SecretImportResult> {
   try {
     if (options.sourceBrowser === 'firefox') {
-      return await setCookiesOnProfile(options.profile, readFirefoxCookies(options.cookieDbPath))
+      const read = readFirefoxCookies(options.cookieDbPath)
+      const result = await setCookiesOnProfile(options.profile, read.cookies)
+      return {
+        ...result,
+        skippedCount: result.skippedCount + read.skippedCount,
+        warnings: read.skippedCount > 0
+          ? [...result.warnings, `${read.skippedCount} Firefox cookies were not imported because their container, partition, or record could not be preserved safely.`, ...read.warnings]
+          : [...result.warnings, ...read.warnings],
+      }
     }
     if (options.sourceBrowser === 'safari') {
       const result = readSafariCookies(options.cookieDbPath)

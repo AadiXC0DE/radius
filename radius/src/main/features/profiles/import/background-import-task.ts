@@ -1,0 +1,50 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { Worker } from 'node:worker_threads'
+import type { ChromiumImportSource } from '@shared/profiles/import-sources'
+import type { ImportContext } from '@main/features/settings/import-data/context'
+import type { ImportBatch, ImportStore } from '@main/features/settings/import-data/models'
+import type { SourceFaviconMaps } from './lib/source-favicon-maps'
+
+export type ImportReadTask =
+  | { kind: 'chromium'; source: ChromiumImportSource; profilePath: string; store: ImportStore }
+  | { kind: 'favicons'; profilePath: string; arcUserDataPath?: string }
+
+export type ImportReadResult<T extends ImportReadTask> = T extends { kind: 'chromium' }
+  ? { batch: ImportBatch; skipped: number }
+  : { maps: SourceFaviconMaps; arc: Map<string, string> }
+
+/** Source reads must never fall back to synchronous execution on AppKit's
+ * thread. Workers share process-wide security-scoped folder grants. */
+export function readImportInBackground<T extends ImportReadTask>(task: T, context?: Pick<ImportContext, 'key'>): Promise<ImportReadResult<T>> {
+  const candidates = [join(__dirname, 'browser-import-read-worker.js'), join(__dirname, '..', 'browser-import-read-worker.js')]
+  const entry = candidates.find(existsSync)
+  if (!entry) return Promise.reject(new Error('The browser import reader is unavailable.'))
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(entry, { workerData: task })
+    let settled = false
+    const finish = (error?: Error, result?: ImportReadResult<T>) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      void worker.terminate().catch(() => {})
+      if (error) reject(error)
+      else resolve(result as ImportReadResult<T>)
+    }
+    // Bounded worker lifetime, including any user-controlled Keychain prompt.
+    const timer = setTimeout(() => finish(new Error('Browser import preparation timed out.')), 300_000)
+    worker.on('message', async message => {
+      if (settled) return
+      if (message.kind === 'key' && task.kind === 'chromium') {
+        if (!context) { finish(new Error('Source access was not granted.')); return }
+        try {
+          const key = await context.key(task.source)
+          if (!settled) worker.postMessage({ kind: 'key', key })
+        } catch { if (!settled) worker.postMessage({ kind: 'key-error' }) }
+      } else if (message.kind === 'result') finish(undefined, message.result)
+      else if (message.kind === 'error') finish(new Error('The selected browser data could not be read.'))
+    })
+    worker.once('error', () => finish(new Error('The browser import reader stopped unexpectedly.')))
+    worker.once('exit', () => { if (!settled) finish(new Error('The browser import reader exited before completing.')) })
+  })
+}

@@ -119,6 +119,21 @@ test('a surface with an unsaved prepared Space still restarts as an independent 
   assert.equal(f.profiles.get('work')!.windows.length, 2)
 })
 
+for (const seed of ['imported-startup-window', 'space:work:imported-startup-window']) {
+  test(`NUX claims legacy importer seed ${seed} before creating a native window`, () => {
+    const f = fixture(), root = f.ref('default'), other = f.ref('default')
+    f.router.remember(root); f.router.remember(other)
+    const imported = saved(seed, 16)
+    f.profiles.set('work', { version: 3, windows: [imported], lastActiveWindowId: seed })
+    const decision = f.router.select(root, f.registry.get('work')!)
+    assert.equal(decision.saved, imported)
+    assert.equal(decision.reference.sessionId, seed)
+    assert.equal(f.router.select(other, f.registry.get('work')!).saved, null)
+    const restarted = new SpaceSessionRouter(f.host)
+    assert.equal(restarted.select(root, f.registry.get('work')!).saved?.tabs.length, 16)
+  })
+}
+
 test('a missing associated snapshot is reported and never replaced with another surface', () => {
   const f = fixture(), root = f.ref('work'), own = f.ref('default')
   f.router.remember(root, { durable: true })

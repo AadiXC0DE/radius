@@ -123,6 +123,7 @@ extraResources:
     filter:
       - '*/build/Release/*.node'
       - '*/build/Release/*.dylib'
+      - 'macos-settings/build/Release/RadiusNuxPreviewResources.bundle/**'
   - from: ../memories
     to: memories
     filter:

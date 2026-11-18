@@ -311,9 +311,9 @@ int main(int argc, char** argv) {
     glass.selectedSegment = 1;
     [glass sendAction:glass.action to:glass.target];
     CABasicAnimation* movement = (CABasicAnimation*)[glass.selectionGlass.layer animationForKey:@"settings.selection.position"];
-    Check(movement && fabs(movement.duration-RadiusSettingsSelectionDuration)<0.001,@"Segment changes use the measured Yab selector duration");
+    Check(movement && fabs(movement.duration-RadiusSettingsSelectionDuration)<0.001,@"Segment changes use the approved measured selector duration");
     Check([glass.selectionGlass.layer animationForKey:@"settings.selection.contour"]==nil,@"The moving lens does not add a width pulse absent from the reference");
-    // Independent center positions measured from Yab's recorded System→Light
+    // Independent center positions measured from the recorded System→Light
     // transition. Fractions are normalized to the measured 200ms travel.
     const CGFloat reference[][2]={{0.0915,0.182},{0.2415,0.486},{0.35,0.703},{0.4335,0.815},{0.5415,0.899},{0.6335,0.948},{0.7335,0.969},{0.8335,0.997},{0.925,1}};
     for (const auto& sample : reference) Check(fabs(RadiusSettingsSelectionProgress(sample[0])-sample[1])<0.012,@"Translation follows the recorded reference within one point at the measured width");

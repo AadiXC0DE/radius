@@ -18,3 +18,4 @@ export {
   type UndoBaselineContextValue,
 } from './UndoBaselineContext'
 export type { ChatTranscriptUserEntry } from './ChatTranscriptUserEntry'
+export { TranscriptPlaybackContext } from './TranscriptPlaybackContext'

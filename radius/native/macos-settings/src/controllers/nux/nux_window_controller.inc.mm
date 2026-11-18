@@ -28,10 +28,6 @@ static const CFTimeInterval RadiusNuxIntroPixelateOutDuration = 0.22;
 static const CFTimeInterval RadiusNuxIntroPixelateInDuration = 0.30;
 static const CGFloat RadiusNuxIntroPixelatePeakScale = 10.0;
 static const CGFloat RadiusNuxIntroPixelatePeakOpacity = 0.62;
-static const CGFloat RadiusNuxLaunchSoundVolume = 0.18;
-static const NSTimeInterval RadiusNuxLaunchSoundFadeOutDuration = 1.4;
-static const CGFloat RadiusNuxPixelTransitionSoundVolume = 0.28;
-static const CGFloat RadiusNuxEnvelopeOpeningSoundVolume = 0.12;
 static NSString* const RadiusNuxIntroPixelateFilterName = @"nuxIntroPixelate";
 static NSString* const RadiusNuxIntroPixelateScaleKeyPath = @"filters.nuxIntroPixelate.inputScale";
 
@@ -1597,8 +1593,11 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 
 @end
 
+#import "nux_browser_host.inc.mm"
+
 @interface RadiusNuxWindowController : NSObject <NSWindowDelegate>
 @property(nonatomic, strong) NSPanel* panel;
+@property(nonatomic, strong) RadiusNuxBrowserHost* browserHost;
 @property(nonatomic, strong) NuxBrowserImportBackdropView* backdropView;
 @property(nonatomic, strong) NSPanel* launchScrimPanel;
 @property(nonatomic, strong) NSView* launchScrimView;
@@ -1614,11 +1613,6 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, weak) NSButton* embeddedImportForwardActionButton;
 @property(nonatomic, strong) NSTimer* splashTimer;
 @property(nonatomic, strong) NSTimer* introTimer;
-@property(nonatomic, strong) NSSound* launchSound;
-@property(nonatomic, strong) NSTimer* launchSoundFadeTimer;
-@property(nonatomic, strong) NSSound* pixelTransitionSound;
-@property(nonatomic, strong) NSSound* headlineTransitionSound;
-@property(nonatomic, strong) NSSound* envelopeOpeningSound;
 @property(nonatomic, strong) NSTimer* cardFrameTimer;
 @property(nonatomic, strong) NSTimer* readingCardTimer;
 @property(nonatomic, copy) NSDictionary* configuration;
@@ -1634,6 +1628,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, assign) NSInteger lastPostcardReadingStep;
 @property(nonatomic, assign) BOOL importStartRequested;
 @property(nonatomic, assign) BOOL subscriptionSceneReached;
+@property(nonatomic, strong) NSButton* passwordSetupNextButton;
 @property(nonatomic, assign) BOOL authSignupMode;
 @property(nonatomic, assign) BOOL authBusy;
 @property(nonatomic, copy) NSString* authStep;
@@ -1642,9 +1637,35 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, assign) BOOL startupAnimationCompletionEmitted;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, NSImage*>* assetImageCache;
 @property(nonatomic, strong) NSImage* navigationArrowImage;
-@property(nonatomic, weak) RadiusNuxNavigationArrowButton* navigationBackButton;
-@property(nonatomic, weak) RadiusNuxNavigationArrowButton* navigationForwardButton;
-@property(nonatomic, strong) NSMutableDictionary<NSString*, RadiusNuxSubscriptionOptionButton*>* subscriptionOptionButtons;
+@property(nonatomic, weak) NSButton* navigationBackButton;
+@property(nonatomic, weak) NSButton* navigationForwardButton;
+@property(nonatomic, strong) NSMutableDictionary<NSString*, RadiusSettingsOnboardingChoice*>* subscriptionOptionButtons;
+@property(nonatomic, strong) NSTextField* subscriptionHeadingLabel;
+@property(nonatomic, strong) NSTextField* subscriptionDetailLabel;
+@property(nonatomic) NSInteger nuxTutorialStep;
+@property(nonatomic,strong) RadiusSettingsNuxBrowserDemo* nuxTutorialDemo;
+@property(nonatomic,strong) NSTimer* nuxTutorialPlaybackTimer;
+@property(nonatomic) BOOL nuxTutorialPaused;
+@property(nonatomic) NSUInteger nuxTutorialSpeedIndex;
+@property(nonatomic) NSTimeInterval nuxTutorialElapsed;
+@property(nonatomic) NSTimeInterval nuxTutorialPreviewWait;
+@property(nonatomic) CFTimeInterval nuxTutorialLastTick;
+@property(nonatomic, copy) NSString* nuxAccentHex;
+@property(nonatomic, strong) RadiusSettingsColorField* nuxColorField;
+@property(nonatomic, strong) RadiusNuxImportWorkspacePreview* nuxColorDemo;
+@property(nonatomic,strong) RadiusSettingsOnboardingPage* nuxSpaceSetupPage;
+@property(nonatomic,strong) RadiusNuxSpaceSetupContent* nuxSpaceSetupContent;
+- (void)retainSpaceSelectionPage:(RadiusSettingsOnboardingPage*)page content:(RadiusNuxSpaceSetupContent*)content;
+- (void)selectNuxAppearanceSpace:(NSButton*)sender;
+@property(nonatomic, strong) NSButton* nuxColorContinueButton;
+- (void)advanceNuxTutorial:(id)sender;
+- (void)skipNuxTutorial:(id)sender;
+- (void)renderSettingsAppearanceScene;
+- (void)renderSettingsImportResultScene;
+- (void)chooseNuxImportResult:(NSButton*)sender;
+- (void)chooseNuxColor:(NSButton*)sender;
+- (void)confirmNuxColor:(id)sender;
+- (void)skipNuxColor:(id)sender;
 @property(nonatomic, copy) NSString* selectedSubscriptionProvider;
 @property(nonatomic, copy) NSString* pendingHarnessId;
 @property(nonatomic, copy) NSString* selectedAccountSetupLaneId;
@@ -1658,10 +1679,10 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, strong) FlippedView* subscriptionDeviceCodeModal;
 @property(nonatomic, strong) ModalScrimView* skipSubscriptionOverlay;
 @property(nonatomic, strong) FlippedView* skipSubscriptionModal;
-@property(nonatomic, strong) NSMutableDictionary<NSString*, RadiusNuxDefaultBrowserOptionButton*>* privacyOptionButtons;
+@property(nonatomic, strong) NSMutableDictionary<NSString*, RadiusSettingsChoiceRow*>* privacyOptionButtons;
 @property(nonatomic, copy) NSString* selectedPrivacyChoice;
 @property(nonatomic, strong) NSButton* privacyNextButton;
-@property(nonatomic, strong) NSMutableDictionary<NSString*, RadiusNuxDefaultBrowserOptionButton*>* defaultBrowserOptionButtons;
+@property(nonatomic, strong) NSMutableDictionary<NSString*, RadiusSettingsOnboardingChoiceButton*>* defaultBrowserOptionButtons;
 @property(nonatomic, copy) NSString* selectedDefaultBrowserChoice;
 @property(nonatomic, strong) NSButton* defaultBrowserNextButton;
 @property(nonatomic, strong) NSButton* stampFinishButton;
@@ -1670,17 +1691,24 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, strong) NSSharingServicePicker* stampSharingPicker;
 @property(nonatomic, weak) NSView* stampExportView;
 @property(nonatomic, strong) ModalScrimView* apiKeyOverlay;
-@property(nonatomic, strong) FlippedView* apiKeyModal;
+@property(nonatomic, strong) NSView* apiKeyModal;
+@property(nonatomic, strong) ModalScrimView* nuxConfirmationOverlay;
+@property(nonatomic, strong) NSButton* nuxConfirmationPrimaryButton;
+@property(nonatomic, strong) NSButton* nuxConfirmationSecondaryButton;
+- (NSInteger)showNuxConfirmation:(NSDictionary*)data;
+- (void)chooseNuxConfirmation:(NSButton*)sender;
 @property(nonatomic, strong) NSTextField* apiKeyField;
 @property(nonatomic, strong) NSTextField* apiKeyErrorLabel;
 @property(nonatomic, strong) NSButton* accountLoginButton;
 @property(nonatomic, copy) NSString* accountLoginButtonDefaultTitle;
+@property(nonatomic, strong) RadiusSettingsActionButton* accountApiKeyButton;
 @property(nonatomic, assign) BOOL agentAccountLoginBusy;
 @property(nonatomic, assign) BOOL harnessConnectionBusy;
 @property(nonatomic, strong) NSButton* apiKeyCancelButton;
 @property(nonatomic, strong) NSButton* apiKeyConnectButton;
 @property(nonatomic, strong) NSPopover* harnessHelpPopover;
 @property(nonatomic, strong) NSView* authFormPane;
+@property(nonatomic) NSUInteger authModeTransitionGeneration;
 @property(nonatomic, strong) NSTextField* authTitleLabel;
 @property(nonatomic, strong) NSView* authEmailHost;
 @property(nonatomic, strong) NSView* authPasswordHost;
@@ -1702,8 +1730,23 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, strong) NSButton* authGoogleButton;
 @property(nonatomic, strong) NSButton* authGithubButton;
 @property(nonatomic, strong) RadiusNuxWelcomeLetterView* authEnvelopeView;
+- (RadiusSettingsOnboardingPage*)settingsPageForPhase:(NSString*)phase title:(NSString*)title subtitle:(NSString*)subtitle step:(NSUInteger)step;
+- (void)renderSettingsIntroductionForPhase:(NSString*)phase;
+- (void)renderSettingsWelcomeScene;
+- (void)renderSettingsPostcardScene;
+- (void)renderSettingsImportLoadingScene;
+- (void)layoutSettingsAuthForm;
+- (void)renderSettingsAuthSceneWithMode:(NSString*)mode email:(NSString*)email error:(NSString*)error busy:(BOOL)busy authStep:(NSString*)authStep;
+- (void)renderSettingsSubscriptionScene;
+- (void)renderSettingsPrivacyScene;
+- (void)renderSettingsDefaultBrowserScene;
+- (void)renderSettingsStampScene;
+- (void)clearSettingsFinishOverlays;
+- (FlippedView*)settingsFinishContentForPage:(RadiusSettingsOnboardingPage*)page height:(CGFloat)height symbol:(NSString*)symbol;
 + (instancetype)sharedController;
 - (BOOL)showWithData:(NSDictionary*)data;
+- (BOOL)showInBrowserView:(NSView*)view data:(NSDictionary*)data;
+- (BOOL)completeInBrowserWindow;
 - (BOOL)updateWithData:(NSDictionary*)data;
 - (BOOL)startLaunchOverlay;
 - (void)cancelLaunchOverlay;
@@ -1728,20 +1771,11 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (void)scheduleConfiguredImagePreload;
 - (NSArray<NSString*>*)cardOpeningFramePaths;
 - (void)resetPostcardAnimationState;
-- (void)prepareLaunchSoundIfConfigured;
-- (void)playLaunchSoundIfConfigured;
-- (void)fadeOutLaunchSoundWithDuration:(NSTimeInterval)duration;
-- (void)stopLaunchSound;
-- (void)playPixelTransitionSoundIfConfigured;
-- (void)stopPixelTransitionSound;
-- (void)prepareHeadlineTransitionSoundIfConfigured;
-- (void)playHeadlineTransitionSound;
-- (void)stopHeadlineTransitionSound;
-- (void)playEnvelopeOpeningSoundIfConfigured;
-- (void)stopEnvelopeOpeningSound;
 - (void)animateIntroHeadlinePixelReveal:(NSTextField*)headline;
 - (void)transitionIntroHeadline:(NSTextField*)headline toIndex:(NSUInteger)nextIndex;
 - (void)advanceIntroSequence:(NSTimer*)timer;
+- (BOOL)nuxTutorialCanPlay;
+- (void)cycleNuxTutorialSpeed:(NSButton*)sender;
 - (void)installWelcomeLetterWiggleAnimation:(NSView*)letterView;
 - (void)fadeLayerForView:(NSView*)view opacity:(CGFloat)opacity duration:(CFTimeInterval)duration delay:(CFTimeInterval)delay key:(NSString*)key;
 - (RadiusNuxWelcomeLetterView*)welcomeLetterViewForBounds:(NSRect)bounds;
@@ -1763,7 +1797,12 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (BOOL)dismissImportContentAnimated:(BOOL)animated closeWindow:(BOOL)closeWindow;
 - (BOOL)forgetPanelIfPanel:(NSPanel*)panel notifyClose:(BOOL)notifyClose;
 - (void)renderSubscriptionScene;
+- (void)renderPasswordSetupScene;
+- (void)emitPasswordSetupOperation:(NSString*)operation;
+- (void)performPasswordSetupAction:(NSButton*)sender;
+- (NSString*)passwordSetupText:(id)value limit:(NSUInteger)limit;
 - (void)updateHarnessConnectionBusy:(BOOL)busy error:(NSString*)error;
+- (void)layoutNuxAccountAuthModal;
 - (void)addHarnessHelpButtonForHarness:(NSDictionary*)harness toModal:(NSView*)modal frame:(NSRect)frame;
 - (void)showSelectedHarnessHelp:(id)sender;
 - (void)openSelectedHarnessDocs:(id)sender;
@@ -1931,36 +1970,7 @@ static void RadiusNuxStyleSecondaryFilledActionButton(NSButton* button) {
 }
 
 static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
-  for (NSView* current = view; current; current = current.superview) {
-    if ([current isKindOfClass:RadiusNuxWelcomeLetterView.class]) {
-      return YES;
-    }
-    if ([current isKindOfClass:NSButton.class]) {
-      return YES;
-    }
-    if ([current isKindOfClass:NSTextField.class]) {
-      NSTextField* field = (NSTextField*)current;
-      if (field.enabled && (field.editable || field.selectable)) return YES;
-      continue;
-    }
-    if ([current isKindOfClass:NSImageView.class]) {
-      continue;
-    }
-    if ([current isKindOfClass:NSControl.class]) {
-      return YES;
-    }
-
-    Class viewClass = current.class;
-    IMP mouseDownImplementation = class_getMethodImplementation(viewClass, @selector(mouseDown:));
-    IMP baseMouseDownImplementation = class_getMethodImplementation(NSView.class, @selector(mouseDown:));
-    IMP mouseDraggedImplementation = class_getMethodImplementation(viewClass, @selector(mouseDragged:));
-    IMP baseMouseDraggedImplementation = class_getMethodImplementation(NSView.class, @selector(mouseDragged:));
-    if (mouseDownImplementation != baseMouseDownImplementation ||
-        mouseDraggedImplementation != baseMouseDraggedImplementation) {
-      return YES;
-    }
-  }
-  return NO;
+  return !RadiusNuxCanDragFromView(view,view.window.contentView);
 }
 
 @interface RadiusNuxPanel : NSPanel
@@ -1973,7 +1983,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     NSView* contentView = self.contentView;
     NSPoint contentPoint = [contentView convertPoint:event.locationInWindow fromView:nil];
     if (NSPointInRect(contentPoint, contentView.bounds)) {
-      NSView* hitView = [contentView hitTest:contentPoint];
+      NSView* hitView = RadiusNuxHitViewForMouseEvent(event);
       if (hitView && !RadiusNuxViewConsumesMouseDown(hitView)) {
         [self performWindowDragWithEvent:event];
         return;
@@ -2030,6 +2040,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (BOOL)startLaunchOverlay {
+  if (self.browserHost) return NO;
   if (!self.panel || !self.panel.contentView) return NO;
   if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return NO;
   if (self.launchScrimPanel || self.launchScrimView || self.launchOverlayPanel || self.launchOverlayView) return NO;
@@ -2119,7 +2130,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
       return;
     }
 
-    [strongSelf stopPixelTransitionSound];
     [strongSelf renderSplashScene];
     targetPanel.alphaValue = 0.0;
     [targetPanel makeKeyAndOrderFront:nil];
@@ -2151,7 +2161,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   };
 
   [scrimPanel orderFrontRegardless];
-  [self playLaunchSoundIfConfigured];
   [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
     context.duration = RadiusNuxLaunchOverlayScrimFadeInDuration;
     context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
@@ -2159,21 +2168,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   }];
   [overlayPanel orderFrontRegardless];
   [overlayView startAnimation];
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(RadiusNuxLaunchOverlayLeadInDuration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    RadiusNuxWindowController* strongSelf = weakSelf;
-    if (!strongSelf || strongSelf.launchOverlayView != overlayView || !strongSelf.launchOverlayInProgress) return;
-    [strongSelf playPixelTransitionSoundIfConfigured];
-  });
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((RadiusNuxLaunchOverlayLeadInDuration + RadiusNuxLaunchOverlayFillDuration) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    RadiusNuxWindowController* strongSelf = weakSelf;
-    if (!strongSelf || strongSelf.launchOverlayView != overlayView || !strongSelf.launchOverlayInProgress) return;
-    [strongSelf stopPixelTransitionSound];
-  });
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(RadiusNuxLaunchOverlayTrimStart * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    RadiusNuxWindowController* strongSelf = weakSelf;
-    if (!strongSelf || strongSelf.launchOverlayView != overlayView || !strongSelf.launchOverlayInProgress) return;
-    [strongSelf playPixelTransitionSoundIfConfigured];
-  });
   return YES;
 }
 
@@ -2192,8 +2186,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     self.panel.level = self.launchOriginalPanelLevel;
   }
   self.launchWindowLevelRaised = NO;
-  self.panel.movableByWindowBackground = YES;
-  [self stopPixelTransitionSound];
+  if (!self.browserHost) self.panel.movableByWindowBackground = YES;
   [scrimView removeFromSuperview];
   [scrimPanel orderOut:nil];
   [scrimPanel close];
@@ -2227,8 +2220,54 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     }];
 }
 
+- (BOOL)showInBrowserView:(NSView*)view data:(NSDictionary*)data {
+  // Refuse reuse instead of silently detaching an in-flight setup/import.
+  if (self.panel || self.browserHost || !view.window) return NO;
+  RadiusNuxBrowserHost* host = [[RadiusNuxBrowserHost alloc] initWithBrowserView:view];
+  if (!host) return NO;
+  self.browserHost = host;
+  // Legacy scenes use the panel spelling, but only NSWindow APIs. No NSPanel
+  // is allocated in this path; panel and Electron's native window are identical.
+  self.panel = (NSPanel*)host.window;
+  self.backdropView = host.overlay;
+  self.sceneView = [[FlippedView alloc] initWithFrame:host.overlay.bounds];
+  self.sceneView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  self.sceneView.wantsLayer = YES;
+  [host.overlay addSubview:self.sceneView];
+  __weak RadiusNuxWindowController* weakSelf = self;
+  host.handleEvent = ^BOOL(NSEvent* event) {
+    RadiusNuxWindowController* controller = weakSelf;
+    return [controller handleDismissModalKeyEquivalent:event] ||
+      [controller handlePrimaryReturnKeyEquivalent:event] ||
+      [controller handleAuthTabKeyEquivalent:event] ||
+      [controller handleEmbeddedImportTabKeyEquivalent:event] ||
+      [controller handleBottomNavigationArrowKeyEquivalent:event];
+  };
+  host.onClosed = ^{
+    RadiusNuxWindowController* controller = weakSelf;
+    [controller close];
+  };
+  if ([self showWithData:data]) return YES;
+  [host detach]; self.browserHost = nil; self.panel = nil;
+  self.backdropView = nil; self.sceneView = nil;
+  return NO;
+}
+
+- (BOOL)completeInBrowserWindow {
+  RadiusNuxBrowserHost* host = self.browserHost;
+  if (!host) return NO;
+  [self invalidateTimers];
+  __weak RadiusNuxWindowController* weakSelf = self;
+  return [host complete:^{
+    RadiusNuxWindowController* controller = weakSelf;
+    if (controller.browserHost == host) [controller close];
+  }];
+}
+
 - (BOOL)showWithData:(NSDictionary*)data {
+  if (self.browserHost.finishing || self.browserHost.detached) return NO;
   self.configuration = data ?: @{};
+  self.nuxAccentHex = NativeString(data[@"nuxColor"], @"");
   [self registerDisplayFontFromAssets];
   self.firstName = NativeString(DictionaryValue(data, @"firstName"), @"there");
   self.lastName = NativeString(DictionaryValue(data, @"lastName"), @"");
@@ -2282,29 +2321,30 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     self.sceneView.layer.backgroundColor = NSColor.clearColor.CGColor;
     [self.backdropView addSubview:self.sceneView];
   }
-  RadiusNuxApplyLightAppearance(self.panel);
-  RadiusAgentActivateApp();
-  [self.panel center];
-  RadiusAgentApplyWindowPlacement(self.panel);
-  BOOL shouldAnimateLaunchOverlay =
-    createdPanel &&
-    [requestedPhase isEqualToString:@"splash"] &&
-    !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-  self.panel.alphaValue = shouldAnimateLaunchOverlay ? 0.0 : 1.0;
-  if (shouldAnimateLaunchOverlay) {
+  if (!self.browserHost) {
+    self.panel.appearance = nil; // Follow macOS, just like Settings.
+    RadiusAgentActivateApp();
+    [self.panel center];
+    RadiusAgentApplyWindowPlacement(self.panel);
+  }
+  BOOL shouldAnimateLaunchOverlay = NO; // Settings-backed NUX never paints a separate launch overlay.
+  if (self.browserHost) {
+    [self.browserHost keepOverlayAboveBrowser];
+  } else if (shouldAnimateLaunchOverlay) {
+    self.panel.alphaValue = 0.0;
     [self.panel orderFront:nil];
   } else {
+    self.panel.alphaValue = 1.0;
     [self.panel makeKeyAndOrderFront:nil];
-  }
-  [self stopLaunchSound];
-  [self stopHeadlineTransitionSound];
-  if ([requestedPhase isEqualToString:@"splash"] || [requestedPhase isEqualToString:@"intro"]) {
-    [self prepareHeadlineTransitionSoundIfConfigured];
-    [self prepareLaunchSoundIfConfigured];
-    if (!shouldAnimateLaunchOverlay) [self playLaunchSoundIfConfigured];
   }
   if ([requestedPhase isEqualToString:@"import"]) {
     [self renderImportLoadingScene];
+  } else if ([requestedPhase isEqualToString:@"import-result"]) {
+    [self renderSettingsImportResultScene];
+  } else if ([requestedPhase isEqualToString:@"appearance"]) {
+    [self renderSettingsAppearanceScene];
+  } else if ([requestedPhase isEqualToString:@"password-setup"]) {
+    [self renderPasswordSetupScene];
   } else if ([requestedPhase isEqualToString:@"subscription"]) {
     [self renderSubscriptionScene];
   } else if ([requestedPhase isEqualToString:@"privacy"]) {
@@ -2333,7 +2373,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     } else {
       self.panel.alphaValue = 1.0;
       [self.panel makeKeyAndOrderFront:nil];
-      [self playLaunchSoundIfConfigured];
     }
   }
   [self scheduleConfiguredImagePreload];
@@ -2341,8 +2380,14 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (BOOL)updateWithData:(NSDictionary*)data {
-  if (!self.panel) return NO;
+  if (!self.panel || self.browserHost.finishing || self.browserHost.detached) return NO;
+  [self.browserHost keepOverlayAboveBrowser];
   [self mergeConfigurationWithData:data ?: @{}];
+  NSMutableDictionary* hostConfiguration = [self.configuration mutableCopy];
+  for (NSString* key in @[@"nuxColor", @"nuxColorError"])
+    if ([data[key] isKindOfClass:NSString.class]) hostConfiguration[key] = data[key];
+  self.configuration = hostConfiguration;
+  if ([data[@"nuxColor"] isKindOfClass:NSString.class]) self.nuxAccentHex = data[@"nuxColor"];
   [self preloadConfiguredNuxImages];
   id harnessConnectionBusyValue = DictionaryValue(data, @"harnessConnectionBusy");
   id harnessConnectionErrorValue = DictionaryValue(data, @"harnessConnectionError");
@@ -2410,6 +2455,18 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     [self renderSubscriptionScene];
     return YES;
   }
+  if ([phase isEqualToString:@"password-setup"]) {
+    [self renderPasswordSetupScene];
+    return YES;
+  }
+  if ([phase isEqualToString:@"appearance"]) {
+    [self renderSettingsAppearanceScene];
+    return YES;
+  }
+  if ([phase isEqualToString:@"import-result"]) {
+    [self renderSettingsImportResultScene];
+    return YES;
+  }
   if ([phase isEqualToString:@"privacy"]) {
     [self renderPrivacyScene];
     return YES;
@@ -2440,6 +2497,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (BOOL)focus {
+  if (self.browserHost.detached) return NO;
+  [self.browserHost keepOverlayAboveBrowser];
   RadiusAgentActivateApp();
   if (!self.panel) return NO;
   if (self.launchOverlayInProgress && self.launchOverlayPanel) {
@@ -2459,10 +2518,11 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (BOOL)close {
+  RadiusNuxBrowserHost* browserHost = self.browserHost;
+  [browserHost detach];
   [self invalidateTimers];
-  [self stopLaunchSound];
-  [self stopHeadlineTransitionSound];
   [self cancelLaunchOverlay];
+  self.browserHost = nil;
   NSPanel* panel = self.panel;
   self.panel = nil;
   self.backdropView = nil;
@@ -2481,6 +2541,11 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.subscriptionDeviceCodeModal = nil;
   [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
   if (!panel) return NO;
+  if (browserHost) {
+    // Electron owns the NSWindow. Only release our view lease and callback.
+    InvokeNuxCloseCallback(browserHost.completed);
+    return YES;
+  }
   [panel orderOut:nil];
   [panel close];
   return YES;
@@ -2489,81 +2554,23 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (FlippedView*)installImportContentViewWithSize:(NSSize)contentSize delegate:(id<NSWindowDelegate>)delegate {
   if (!self.panel || !self.sceneView) return nil;
   BOOL isAlreadyImportPhase = [self.phase isEqualToString:@"import"] && self.currentSceneContainer.superview == self.sceneView;
-  NSArray<NSView*>* outgoingImportViews = @[];
-  FlippedView* scene = nil;
-  if (isAlreadyImportPhase) {
-    [self invalidateTimers];
-    scene = self.currentSceneContainer;
-    outgoingImportViews = [scene.subviews copy];
-  } else {
-    scene = [self sceneContainerForPhase:@"import"
-                                animated:[self shouldAnimateToPhase:@"import"]
-                               direction:1.0
-                             resetTimers:YES];
-  }
+  FlippedView* scene = isAlreadyImportPhase ? self.currentSceneContainer :
+    [self sceneContainerForPhase:@"import" animated:[self shouldAnimateToPhase:@"import"] direction:1.0 resetTimers:YES];
+  [self invalidateTimers];
+  // Substeps own a full Settings page, not a second decorated card.
+  for (NSView* view in [scene.subviews copy]) [view removeFromSuperview];
   self.panel.delegate = delegate;
   self.embeddedImportForwardActionButton = nil;
-
-  NSRect bounds = scene.bounds;
-  NSRect contentFrame = NSMakeRect(
-    floor((NSWidth(bounds) - contentSize.width) / 2.0),
-    floor((NSHeight(bounds) - contentSize.height) / 2.0),
-    contentSize.width,
-    contentSize.height);
-  FlippedView* panelContent = [[FlippedView alloc] initWithFrame:contentFrame];
-  panelContent.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  FlippedView* panelContent = [[FlippedView alloc] initWithFrame:scene.bounds];
+  panelContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   panelContent.wantsLayer = YES;
-  panelContent.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  panelContent.layer.cornerRadius = RadiusNuxCardCornerRadius;
-  panelContent.layer.masksToBounds = YES;
-  panelContent.layer.borderWidth = 1.0;
-  panelContent.layer.borderColor = [[NSColor whiteColor] colorWithAlphaComponent:0.36].CGColor;
   [scene addSubview:panelContent];
   self.embeddedImportContentView = panelContent;
-
-  if (isAlreadyImportPhase) {
-    panelContent.layer.opacity = 0.0;
-    panelContent.layer.transform = CATransform3DMakeScale(0.982, 0.982, 1.0);
-
-    CFTimeInterval duration = 0.32;
-    CAMediaTimingFunction* timing = [CAMediaTimingFunction functionWithControlPoints:0.16:1.0:0.3:1.0];
-    CABasicAnimation* incomingOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    incomingOpacity.fromValue = @(0.0);
-    incomingOpacity.toValue = @(1.0);
-    incomingOpacity.duration = duration;
-    incomingOpacity.timingFunction = timing;
-    panelContent.layer.opacity = 1.0;
-    [panelContent.layer addAnimation:incomingOpacity forKey:@"nux-import-content-opacity-in"];
-
-    CABasicAnimation* incomingScale = [CABasicAnimation animationWithKeyPath:@"transform"];
-    incomingScale.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.982, 0.982, 1.0)];
-    incomingScale.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-    incomingScale.duration = duration;
-    incomingScale.timingFunction = timing;
-    panelContent.layer.transform = CATransform3DIdentity;
-    [panelContent.layer addAnimation:incomingScale forKey:@"nux-import-content-scale-in"];
-
-    for (NSView* view in outgoingImportViews) {
-      if (view == panelContent) continue;
-      view.wantsLayer = YES;
-      CABasicAnimation* opacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
-      opacity.fromValue = @((CGFloat)view.layer.opacity);
-      opacity.toValue = @(0.0);
-      opacity.duration = 0.18;
-      opacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-      view.layer.opacity = 0.0;
-      [view.layer addAnimation:opacity forKey:@"nux-import-loading-opacity-out"];
-    }
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      for (NSView* view in outgoingImportViews) {
-        if (view.superview == scene && view != panelContent) {
-          [view removeFromSuperview];
-        }
-      }
-    });
+  if (isAlreadyImportPhase && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    CABasicAnimation* fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue = @0; fade.toValue = @1; fade.duration = RadiusInteractionDuration;
+    [panelContent.layer addAnimation:fade forKey:@"nux-import-content-opacity-in"];
   }
-
   RadiusAgentActivateApp();
   [self.panel makeKeyAndOrderFront:nil];
   [self addBottomNavigationToScene:scene];
@@ -2574,6 +2581,12 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (!self.panel) return NO;
   NSPanel* panel = self.panel;
   panel.delegate = self;
+  // A confirmed review remains visible until the appearance payload arrives.
+  // Never fade to the empty import host while main publishes the selection.
+  if(!closeWindow&&self.nuxSpaceSetupPage.window==panel&&self.nuxSpaceSetupContent.superview){
+    self.embeddedImportForwardActionButton=nil;
+    return YES;
+  }
   FlippedView* importContent = self.embeddedImportContentView;
   self.embeddedImportContentView = nil;
 
@@ -2587,46 +2600,36 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     }
   };
 
-  if (!animated) {
+  if (!animated || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
     finish();
     return YES;
   }
 
-  if (importContent && importContent.superview) {
+  BOOL hasImportContent = importContent && importContent.superview;
+  if (!hasImportContent && !closeWindow) {
+    finish();
+    return YES;
+  }
+  if (hasImportContent) {
     importContent.wantsLayer = YES;
-    importContent.layer.opacity = 1.0;
-    CABasicAnimation* opacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    opacity.fromValue = @(1.0);
-    opacity.toValue = @(0.0);
-    opacity.duration = 0.22;
-    opacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    importContent.layer.opacity = 0.0;
-    [importContent.layer addAnimation:opacity forKey:@"nux-import-card-opacity-out"];
-
-    CABasicAnimation* scale = [CABasicAnimation animationWithKeyPath:@"transform"];
-    scale.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-    scale.toValue = [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.985, 0.985, 1.0)];
-    scale.duration = 0.22;
-    scale.timingFunction = opacity.timingFunction;
-    importContent.layer.transform = CATransform3DMakeScale(0.985, 0.985, 1.0);
-    [importContent.layer addAnimation:scale forKey:@"nux-import-card-scale-out"];
+    // If dismissal interrupts the incoming fade, start at its visible opacity.
+    CALayer* presentation = (CALayer*)importContent.layer.presentationLayer;
+    CGFloat opacity = presentation ? presentation.opacity : importContent.alphaValue;
+    [importContent.layer removeAnimationForKey:@"nux-import-content-opacity-in"];
+    importContent.alphaValue = opacity;
   }
 
-  if (closeWindow) {
-    [NSAnimationContext
-      runAnimationGroup:^(NSAnimationContext* context) {
-        context.duration = 0.24;
-        context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        panel.animator.alphaValue = 0.0;
+  [NSAnimationContext
+    runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = RadiusInteractionDuration;
+      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+      if (hasImportContent) importContent.animator.alphaValue = 0.0;
+      if (closeWindow) {
+        if (self.browserHost) self.browserHost.overlay.animator.alphaValue = 0.0;
+        else panel.animator.alphaValue = 0.0;
       }
-      completionHandler:^{
-        finish();
-      }];
-  } else {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.26 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      finish();
-    });
-  }
+    }
+    completionHandler:finish];
 
   return YES;
 }
@@ -2634,8 +2637,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (BOOL)forgetPanelIfPanel:(NSPanel*)panel notifyClose:(BOOL)notifyClose {
   if (!panel || self.panel != panel) return NO;
   [self invalidateTimers];
-  [self stopLaunchSound];
-  [self stopHeadlineTransitionSound];
   [self cancelLaunchOverlay];
   self.panel = nil;
   self.backdropView = nil;
@@ -2655,8 +2656,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)windowWillClose:(NSNotification*)notification {
   (void)notification;
   [self invalidateTimers];
-  [self stopLaunchSound];
-  [self stopHeadlineTransitionSound];
   [self cancelLaunchOverlay];
   self.panel = nil;
   self.backdropView = nil;
@@ -2761,6 +2760,15 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (firstNameValue) merged[@"firstName"] = firstNameValue;
   id lastNameValue = DictionaryValue(data, @"lastName");
   if (lastNameValue) merged[@"lastName"] = lastNameValue;
+  // Replace the complete metadata snapshot, including its session identity.
+  // Keeping the pre-import snapshot makes native actions target a stale session.
+  id passwordSetupValue = DictionaryValue(data, @"passwordSetup");
+  if ([passwordSetupValue isKindOfClass:NSDictionary.class]) {
+    merged[@"passwordSetup"] = [passwordSetupValue copy];
+  }
+  if ([data[@"importResult"] isKindOfClass:NSDictionary.class]) merged[@"importResult"] = [data[@"importResult"] copy];
+  if ([data[@"nuxLook"] isKindOfClass:NSDictionary.class]) merged[@"nuxLook"] = [data[@"nuxLook"] copy];
+  if ([data[@"nuxWorkspace"] isKindOfClass:NSDictionary.class]) merged[@"nuxWorkspace"] = [data[@"nuxWorkspace"] copy];
   id agentHarnessesValue = DictionaryValue(data, @"agentHarnesses");
   if ([agentHarnessesValue isKindOfClass:NSArray.class]) {
     merged[@"agentHarnesses"] = agentHarnessesValue;
@@ -2831,6 +2839,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSDictionary* assets = [self assetDictionary];
   NSArray<NSString*>* keys = @[
     @"splashLogoImagePath",
+    @"ghosttyLogoImagePath",
     @"stampImagePath",
     @"stampGrayImagePath",
     @"stampColorImagePath",
@@ -2857,6 +2866,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)invalidateTimers {
+  [self.nuxTutorialPlaybackTimer invalidate];
+  self.nuxTutorialPlaybackTimer=nil;
   [self.splashTimer invalidate];
   self.splashTimer = nil;
   [self.introTimer invalidate];
@@ -2865,7 +2876,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.cardFrameTimer = nil;
   [self.readingCardTimer invalidate];
   self.readingCardTimer = nil;
-  [self stopEnvelopeOpeningSound];
 }
 
 - (void)resetPostcardAnimationState {
@@ -2877,157 +2887,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.importStartRequested = NO;
 }
 
-- (void)prepareLaunchSoundIfConfigured {
-  if (self.launchSound) return;
-  NSString* path = NativeString(DictionaryValue([self assetDictionary], @"launchAudioPath"), @"");
-  if (path.length == 0) return;
-
-  NSSound* sound = [[NSSound alloc] initWithContentsOfFile:path byReference:NO];
-  if (!sound) {
-    NSLog(@"[browser-shell:nux] launch audio unavailable path=%@", path);
-    return;
-  }
-
-  sound.loops = NO;
-  sound.volume = RadiusNuxLaunchSoundVolume;
-  self.launchSound = sound;
-}
-
-- (void)playLaunchSoundIfConfigured {
-  [self prepareLaunchSoundIfConfigured];
-  NSSound* sound = self.launchSound;
-  if (!sound) return;
-  [self.launchSoundFadeTimer invalidate];
-  self.launchSoundFadeTimer = nil;
-  sound.volume = RadiusNuxLaunchSoundVolume;
-  sound.currentTime = 0.0;
-  if (![sound play]) {
-    NSLog(@"[browser-shell:nux] launch audio failed to play");
-    self.launchSound = nil;
-  }
-}
-
-- (void)fadeOutLaunchSoundWithDuration:(NSTimeInterval)duration {
-  [self.launchSoundFadeTimer invalidate];
-  self.launchSoundFadeTimer = nil;
-
-  NSSound* sound = self.launchSound;
-  if (!sound) return;
-  if (duration <= 0.0) {
-    [self stopLaunchSound];
-    return;
-  }
-
-  CGFloat startingVolume = sound.volume;
-  CFAbsoluteTime startedAt = CFAbsoluteTimeGetCurrent();
-  __weak RadiusNuxWindowController* weakSelf = self;
-  self.launchSoundFadeTimer = [NSTimer timerWithTimeInterval:(1.0 / 30.0)
-                                                     repeats:YES
-                                                       block:^(NSTimer* timer) {
-    RadiusNuxWindowController* strongSelf = weakSelf;
-    if (!strongSelf || strongSelf.launchSound != sound) {
-      [timer invalidate];
-      return;
-    }
-    CGFloat progress = MIN(1.0, MAX(0.0, (CFAbsoluteTimeGetCurrent() - startedAt) / duration));
-    sound.volume = startingVolume * (1.0 - progress);
-    if (progress >= 1.0) {
-      [timer invalidate];
-      strongSelf.launchSoundFadeTimer = nil;
-      [sound stop];
-      strongSelf.launchSound = nil;
-    }
-  }];
-  [[NSRunLoop mainRunLoop] addTimer:self.launchSoundFadeTimer forMode:NSRunLoopCommonModes];
-}
-
-- (void)stopLaunchSound {
-  [self.launchSoundFadeTimer invalidate];
-  self.launchSoundFadeTimer = nil;
-  [self.launchSound stop];
-  self.launchSound = nil;
-}
-
-- (void)playPixelTransitionSoundIfConfigured {
-  NSString* path = NativeString(DictionaryValue([self assetDictionary], @"pixelTransitionAudioPath"), @"");
-  if (path.length == 0) return;
-  NSSound* sound = [[NSSound alloc] initWithContentsOfFile:path byReference:NO];
-  if (!sound) {
-    NSLog(@"[browser-shell:nux] pixel transition audio unavailable path=%@", path);
-    return;
-  }
-
-  [self.pixelTransitionSound stop];
-  self.pixelTransitionSound = sound;
-  sound.loops = YES;
-  sound.volume = RadiusNuxPixelTransitionSoundVolume;
-  if (![sound play]) {
-    NSLog(@"[browser-shell:nux] pixel transition audio failed to play path=%@", path);
-    self.pixelTransitionSound = nil;
-  }
-}
-
-- (void)stopPixelTransitionSound {
-  [self.pixelTransitionSound stop];
-  self.pixelTransitionSound = nil;
-}
-
-- (void)prepareHeadlineTransitionSoundIfConfigured {
-  NSString* path = NativeString(DictionaryValue([self assetDictionary], @"headlineTransitionAudioPath"), @"");
-  if (path.length == 0) return;
-
-  NSSound* sound = [[NSSound alloc] initWithContentsOfFile:path byReference:NO];
-  if (!sound) {
-    NSLog(@"[browser-shell:nux] headline transition audio unavailable path=%@", path);
-    return;
-  }
-
-  sound.loops = NO;
-  sound.volume = 0.08;
-  self.headlineTransitionSound = sound;
-}
-
-- (void)playHeadlineTransitionSound {
-  NSSound* sound = self.headlineTransitionSound;
-  if (!sound) return;
-  [sound stop];
-  sound.currentTime = 0.0;
-  if (![sound play]) {
-    NSLog(@"[browser-shell:nux] headline transition audio failed to play");
-  }
-}
-
-- (void)stopHeadlineTransitionSound {
-  [self.headlineTransitionSound stop];
-  self.headlineTransitionSound = nil;
-}
-
-- (void)playEnvelopeOpeningSoundIfConfigured {
-  [self stopEnvelopeOpeningSound];
-  NSString* path = NativeString(DictionaryValue([self assetDictionary], @"envelopeOpeningAudioPath"), @"");
-  if (path.length == 0) return;
-
-  NSSound* sound = [[NSSound alloc] initWithContentsOfFile:path byReference:NO];
-  if (!sound) {
-    NSLog(@"[browser-shell:nux] envelope opening audio unavailable path=%@", path);
-    return;
-  }
-
-  sound.loops = YES;
-  sound.volume = RadiusNuxEnvelopeOpeningSoundVolume;
-  self.envelopeOpeningSound = sound;
-  if (![sound play]) {
-    NSLog(@"[browser-shell:nux] envelope opening audio failed to play path=%@", path);
-    self.envelopeOpeningSound = nil;
-  }
-}
-
-- (void)stopEnvelopeOpeningSound {
-  [self.envelopeOpeningSound stop];
-  self.envelopeOpeningSound = nil;
-}
 
 - (void)removeSceneSubviews {
+  self.nuxSpaceSetupPage=nil;self.nuxSpaceSetupContent=nil;
+  self.nuxTutorialDemo=nil;
   for (NSView* subview in [self.sceneView.subviews copy]) {
     [subview removeFromSuperview];
   }
@@ -3100,7 +2963,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (!shouldFadeIn) return;
 
   [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = 0.28;
+    context.duration = RadiusInteractionDuration;
     context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     for (NSButton* button in buttons) {
       button.animator.alphaValue = 1.0;
@@ -3115,14 +2978,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (resetTimers) {
     [self invalidateTimers];
   }
+  self.nuxSpaceSetupPage=nil;self.nuxSpaceSetupContent=nil;
 
   NSRect bounds = self.sceneView.bounds;
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) animated = NO;
   NSArray<NSView*>* outgoingViews = [self.sceneView.subviews copy];
   FlippedView* incoming = [[FlippedView alloc] initWithFrame:bounds];
   incoming.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   incoming.wantsLayer = YES;
   incoming.layer.backgroundColor = NSColor.clearColor.CGColor;
   self.phase = phase ?: @"";
+  if(![self.phase isEqual:@"intro"]&&![self.phase isEqual:@"splash"])self.nuxTutorialDemo=nil;
   [self emitAnalyticsStepViewedIfNeeded:self.phase];
   [self updateWindowControlsForPhase:self.phase animated:animated];
   self.currentSceneContainer = incoming;
@@ -3136,13 +3002,19 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   }
 
   self.sceneTransitionGeneration += 1;
-  CGFloat travel = direction == 0.0 ? 0.0 : 26.0 * (direction > 0.0 ? 1.0 : -1.0);
-  CFTimeInterval duration = 0.34;
-  CAMediaTimingFunction* timing = [CAMediaTimingFunction functionWithControlPoints:0.16:1.0:0.3:1.0];
+  CFTimeInterval duration = RadiusNuxNarrativeDuration;
+  CAMediaTimingFunction* timing = RadiusNuxNarrativeTiming();
 
   incoming.layer.opacity = 1.0;
   incoming.layer.transform = CATransform3DIdentity;
   [self.sceneView addSubview:incoming positioned:NSWindowAbove relativeTo:nil];
+
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [CATransaction setCompletionBlock:^{
+    for(NSView* view in outgoingViews)
+      if(view.superview==self.sceneView&&view!=self.currentSceneContainer)[view removeFromSuperview];
+  }];
 
   CABasicAnimation* incomingOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
   incomingOpacity.fromValue = @(0.0);
@@ -3150,34 +3022,22 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   incomingOpacity.duration = duration;
   incomingOpacity.timingFunction = timing;
   [incoming.layer addAnimation:incomingOpacity forKey:@"nux-scene-opacity-in"];
-
-  if (travel != 0.0) {
-    CABasicAnimation* incomingPosition = [CABasicAnimation animationWithKeyPath:@"transform"];
-    incomingPosition.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeTranslation(travel, 0.0, 0.0)];
-    incomingPosition.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-    incomingPosition.duration = duration;
-    incomingPosition.timingFunction = timing;
-    [incoming.layer addAnimation:incomingPosition forKey:@"nux-scene-position-in"];
-  }
+  RadiusOnboardingBlur(incoming,YES);
 
   for (NSView* view in outgoingViews) {
     view.wantsLayer = YES;
+    RadiusOnboardingBlur(view,NO);
     CABasicAnimation* outgoingOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    outgoingOpacity.fromValue = @((CGFloat)view.layer.opacity);
+    outgoingOpacity.fromValue = @((CGFloat)(view.layer.presentationLayer ?: view.layer).opacity);
     outgoingOpacity.toValue = @(0.0);
-    outgoingOpacity.duration = duration * 0.72;
-    outgoingOpacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    outgoingOpacity.duration = duration;
+    outgoingOpacity.timingFunction = timing;
     view.layer.opacity = 0.0;
     [view.layer addAnimation:outgoingOpacity forKey:@"nux-scene-opacity-out"];
   }
 
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((duration + 0.04) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    for (NSView* view in outgoingViews) {
-      if (view.superview == self.sceneView) {
-        [view removeFromSuperview];
-      }
-    }
-  });
+  // Cleanup follows the actual animation transaction, not a dispatch timer.
+  [CATransaction commit];
 
   return incoming;
 }
@@ -3233,6 +3093,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (BOOL)shouldShowBottomNavigation {
   NSString* phase = self.phase ?: @"";
+  if ([@[@"splash", @"intro", @"auth", @"welcome", @"appearance", @"password-setup", @"import-result"] containsObject:phase]) return YES;
   return [phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"] || [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"privacy"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
 }
 
@@ -3254,13 +3115,26 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (BOOL)handleDismissModalKeyEquivalent:(NSEvent*)event {
   if (!RadiusNuxIsPlainEscapeKeyEvent(event)) return NO;
   if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
+  if (self.nuxConfirmationOverlay) { [NSApp stopModalWithCode:NSModalResponseCancel]; return YES; }
+  if (self.apiKeyOverlay) { if (!self.harnessConnectionBusy || self.agentAccountLoginBusy) [self cancelApiKeyModal:nil]; return YES; }
+  if ([self.phase isEqualToString:@"password-setup"]) {
+    NSDictionary* snapshot = NativeDictionary(DictionaryValue(self.configuration, @"passwordSetup"));
+    if ([snapshot[@"busy"] boolValue]) return YES;
+    [self emitPasswordSetupOperation:[snapshot[@"view"] isEqual:@"import-summary"] ? @"show-choices" : @"back"];
+    return YES;
+  }
   if (!self.skipSubscriptionOverlay || self.skipSubscriptionOverlay.hidden || self.skipSubscriptionOverlay.alphaValue <= 0.01) return NO;
   [self dismissSkipSubscriptionConfirmation:nil];
   return YES;
 }
 
 - (NSButton*)activeForwardActionButton {
+  if (self.nuxConfirmationOverlay) return self.nuxConfirmationPrimaryButton;
   NSString* phase = self.phase ?: @"";
+  if ([@[@"splash", @"intro", @"welcome", @"appearance", @"postcard", @"import-result"] containsObject:phase]) {
+    for (NSView* child in self.currentSceneContainer.subviews) if ([child isKindOfClass:RadiusSettingsOnboardingPage.class]) return ((RadiusSettingsOnboardingPage*)child).primaryButton;
+  }
+  if ([phase isEqualToString:@"password-setup"]) return self.passwordSetupNextButton;
   if ([phase isEqualToString:@"import"] && self.embeddedImportContentView) {
     return self.embeddedImportForwardActionButton ?: [self visiblePrimaryReturnButtonInView:self.embeddedImportContentView];
   }
@@ -3296,7 +3170,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   NSButton* focusedButton = RadiusNuxFocusedActionButton(self.panel);
   if (RadiusNuxButtonIsActionableNavigationArrowButton(focusedButton, self.panel)) {
-    if (![focusedButton isKindOfClass:BrowserImportCardButton.class] || !((BrowserImportCardButton*)focusedButton).browserImportSelected) {
+    BOOL selectedBrowser=[focusedButton isKindOfClass:BrowserImportCardButton.class] && ((BrowserImportCardButton*)focusedButton).browserImportSelected;
+    BOOL selectedChoice=[focusedButton isKindOfClass:RadiusSettingsOnboardingChoice.class] && focusedButton.state==NSControlStateValueOn;
+    BOOL obscuredByConfirmation=self.nuxConfirmationOverlay && ![focusedButton isDescendantOf:self.nuxConfirmationOverlay];
+    if (!selectedBrowser && !selectedChoice && !obscuredByConfirmation) {
       return [NSApp sendAction:focusedButton.action to:focusedButton.target from:focusedButton];
     }
   }
@@ -3427,7 +3304,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   if ([view isKindOfClass:NSButton.class]) {
     NSButton* button = (NSButton*)view;
-    if (button.enabled && button.action && RadiusNuxButtonUsesPrimaryReturn(button)) {
+    if (button.enabled && button.action) {
       [keyViews addObject:view];
     }
   }
@@ -3440,8 +3317,16 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (NSArray<NSView*>*)embeddedImportKeyboardNavigationViews {
   if (!self.embeddedImportContentView || ![self.phase isEqualToString:@"import"]) return @[];
 
+  NSView* activePage = self.embeddedImportContentView;
+  for (NSView* ancestor = self.embeddedImportForwardActionButton.superview; ancestor; ancestor = ancestor.superview) {
+    if ([ancestor isKindOfClass:RadiusSettingsOnboardingPage.class] &&
+        [ancestor isDescendantOf:self.embeddedImportContentView]) {
+      activePage = ancestor;
+      break;
+    }
+  }
   NSMutableArray<NSView*>* keyViews = [NSMutableArray array];
-  [self appendEmbeddedImportKeyboardNavigationViewsFromView:self.embeddedImportContentView toArray:keyViews];
+  [self appendEmbeddedImportKeyboardNavigationViewsFromView:activePage toArray:keyViews];
   return keyViews;
 }
 
@@ -3449,6 +3334,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSInteger direction = RadiusNuxTabNavigationDirectionForKeyEvent(event);
   if (direction == 0) return NO;
   if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
+  if (self.nuxConfirmationOverlay) {
+    NSButton* next=self.panel.firstResponder==self.nuxConfirmationPrimaryButton && self.nuxConfirmationSecondaryButton ? self.nuxConfirmationSecondaryButton : self.nuxConfirmationPrimaryButton;
+    [self.panel makeFirstResponder:next]; return YES;
+  }
 
   NSArray<NSView*>* keyViews = [self embeddedImportKeyboardNavigationViews];
   if (keyViews.count == 0) return NO;
@@ -3479,9 +3368,11 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSInteger direction = RadiusNuxHorizontalArrowDirectionForKeyEvent(event);
   if (direction == 0) return NO;
   if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
+  if (self.nuxConfirmationOverlay) return YES;
   if (RadiusNuxWindowHasTextEntryFocus(self.panel)) return NO;
+  if ([self.panel.firstResponder isKindOfClass:RadiusSettingsColorField.class]) return NO;
 
-  NSButton* actionButton = direction < 0 ? self.navigationBackButton : self.navigationForwardButton;
+  NSButton* actionButton = direction < 0 ? self.navigationBackButton : [self activeForwardActionButton];
   if (!RadiusNuxButtonIsActionableNavigationArrowButton(actionButton, self.panel)) return NO;
 
   return [NSApp sendAction:actionButton.action to:actionButton.target from:actionButton];
@@ -3489,6 +3380,12 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (BOOL)canNavigateBackward {
   NSString* phase = self.phase ?: @"";
+  if ([phase isEqualToString:@"password-setup"]) {
+    NSDictionary* snapshot = NativeDictionary(DictionaryValue(self.configuration, @"passwordSetup"));
+    return ![snapshot[@"busy"] boolValue] && ![snapshot[@"view"] isEqual:@"import-summary"];
+  }
+  if ([phase isEqualToString:@"auth"]) return !self.authBusy;
+  if ([phase isEqualToString:@"intro"] || [phase isEqualToString:@"welcome"]) return YES;
   if (![self shouldShowBottomNavigation]) return NO;
   if ([phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"]) return NO;
   return [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"privacy"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
@@ -3509,7 +3406,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     if (!modalButton) {
       modalButton = [self visiblePrimaryReturnButtonInView:self.apiKeyOverlay];
     }
-    return modalButton ? modalButton.enabled : [self hasAuthenticatedSubscriptionSelection];
+    return modalButton ? modalButton.enabled : self.subscriptionNextButton.enabled;
   }
   NSButton* actionButton = [self activeForwardActionButton];
   if (actionButton) return actionButton.enabled;
@@ -3517,39 +3414,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)addBottomNavigationToScene:(FlippedView*)scene {
-  if (!scene) return;
-  if (![self shouldShowBottomNavigation]) {
-    self.navigationBackButton = nil;
-    self.navigationForwardButton = nil;
-    return;
-  }
-
-  NSImage* arrowImage = self.navigationArrowImage;
-  if (!arrowImage) return;
-
-  NSRect bounds = scene.bounds;
-  const CGFloat buttonWidth = 82.0;
-  const CGFloat buttonHeight = 70.0;
-  const CGFloat buttonGap = 14.0;
-  CGFloat y = floor(NSHeight(bounds) - buttonHeight - 10.0);
-  CGFloat backX = floor(NSMidX(bounds) - buttonGap / 2.0 - buttonWidth);
-  CGFloat forwardX = floor(NSMidX(bounds) + buttonGap / 2.0);
-
-  RadiusNuxNavigationArrowButton* back = [[RadiusNuxNavigationArrowButton alloc] initWithFrame:NSMakeRect(backX, y, buttonWidth, buttonHeight)
-                                                                              arrowImage:arrowImage
-                                                                          pointsBackward:YES
-                                                                                  target:self
-                                                                                  action:@selector(navigateBackward:)];
+  self.navigationBackButton = nil;
+  self.navigationForwardButton = nil;
+  if (!scene || ![self shouldShowBottomNavigation]) return;
+  RadiusSettingsNavigationButton* back = [RadiusSettingsNavigationButton buttonWithTitle:@"" target:self action:@selector(navigateBackward:)];
+  back.identifier = @"nux-navigation-back";
+  back.accessibilityLabel = @"Back";
+  // Expand the target without moving the chevron's established center.
+  back.frame = NSMakeRect(16,NSHeight(scene.bounds)-54,44,44);
+  back.autoresizingMask = NSViewMinYMargin;
   self.navigationBackButton = back;
   [scene addSubview:back positioned:NSWindowAbove relativeTo:nil];
-
-  RadiusNuxNavigationArrowButton* forward = [[RadiusNuxNavigationArrowButton alloc] initWithFrame:NSMakeRect(forwardX, y, buttonWidth, buttonHeight)
-                                                                                 arrowImage:arrowImage
-                                                                             pointsBackward:NO
-                                                                                     target:self
-                                                                                     action:@selector(navigateForward:)];
-  self.navigationForwardButton = forward;
-  [scene addSubview:forward positioned:NSWindowAbove relativeTo:nil];
   [self refreshBottomNavigationState];
 }
 
@@ -3587,62 +3462,11 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)renderSplashScene {
-  [self resetPostcardAnimationState];
-  FlippedView* scene = [self sceneContainerForPhase:@"splash"
-                                           animated:[self shouldAnimateToPhase:@"splash"]
-                                          direction:-1.0
-                                        resetTimers:YES];
-  NSRect bounds = scene.bounds;
-  NSImage* logo = [[self imageForAssetKey:@"splashLogoImagePath" fallbackAccountAsset:@""] copy];
-  if (logo) {
-    [logo setTemplate:YES];
-    const CGFloat logoWidth = 92.0;
-    const CGFloat logoHeight = 86.0;
-    NSImageView* logoView = [[NSImageView alloc] initWithFrame:NSMakeRect(NSMidX(bounds) - logoWidth / 2.0,
-                                                                         NSMidY(bounds) - logoHeight / 2.0,
-                                                                         logoWidth,
-                                                                         logoHeight)];
-    logoView.image = logo;
-    logoView.imageScaling = NSImageScaleProportionallyUpOrDown;
-    logoView.contentTintColor = NSColor.whiteColor;
-    [scene addSubview:logoView];
-  } else {
-    NSTextField* fallback = RadiusNuxLabel(RadiusNuxDisplayText(@"RADIUS"), NSMakeRect(NSMidX(bounds) - 120.0, NSMidY(bounds) - 36.0, 240.0, 72.0), RadiusNuxDisplayFont(56.0, NSFontWeightBlack), NSColor.whiteColor, NSTextAlignmentCenter);
-    [scene addSubview:fallback];
-  }
-
-  [self addBottomNavigationToScene:scene];
-
-  CFTimeInterval splashDuration = 2.2 + (self.launchOverlayInProgress ? RadiusNuxLaunchOverlayHandoffDuration : 0.0);
-  self.splashTimer = [NSTimer scheduledTimerWithTimeInterval:splashDuration
-                                                      target:self
-                                                    selector:@selector(renderIntroScene)
-                                                    userInfo:nil
-                                                     repeats:NO];
+  [self renderSettingsIntroductionForPhase:@"splash"];
 }
 
 - (void)renderIntroScene {
-  BOOL shouldAnimate = [self shouldAnimateToPhase:@"intro"];
-  FlippedView* scene = [self sceneContainerForPhase:@"intro"
-                                           animated:shouldAnimate
-                                          direction:0.0
-                                        resetTimers:YES];
-  NSRect bounds = scene.bounds;
-  NSTextField* headline = RadiusNuxLabel(@"", NSMakeRect(180.0, NSMidY(bounds) - 46.0, NSWidth(bounds) - 360.0, 58.0), RadiusNuxSansFont(36.0, NSFontWeightRegular), NSColor.whiteColor, NSTextAlignmentCenter);
-  headline.attributedStringValue = RadiusNuxIntroHeadlineAtIndex(0);
-  headline.maximumNumberOfLines = 1;
-  [scene addSubview:headline];
-  if (shouldAnimate) {
-    [self animateIntroHeadlinePixelReveal:headline];
-  }
-
-  [self addBottomNavigationToScene:scene];
-
-  self.introTimer = [NSTimer scheduledTimerWithTimeInterval:RadiusNuxIntroBeatDuration
-                                                     target:self
-                                                   selector:@selector(advanceIntroSequence:)
-                                                   userInfo:@{ @"headline" : headline, @"nextIndex" : @1 }
-                                                    repeats:NO];
+  [self renderSettingsIntroductionForPhase:@"intro"];
 }
 
 - (void)advanceIntroSequence:(NSTimer*)timer {
@@ -3669,7 +3493,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (!headline || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
   if (!RadiusNuxInstallIntroPixelateFilter(headline, 1.0)) return;
 
-  [self playHeadlineTransitionSound];
 
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
@@ -3706,7 +3529,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     return;
   }
 
-  [self playHeadlineTransitionSound];
 
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
@@ -3890,6 +3712,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.authSubmitButton.title = RadiusNuxAuthIsVerificationStep(self.authStep)
     ? RadiusNuxAuthVerificationSubmitText(busy)
     : RadiusNuxAuthSubmitText(self.authSignupMode, busy);
+  if(RadiusNuxAuthIsVerificationStep(self.authStep))[self layoutSettingsAuthForm];
   if (!busy) {
     self.authGoogleButton.title = @"Google";
     self.authGithubButton.title = @"GitHub";
@@ -3900,85 +3723,18 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)showAuthError:(NSString*)error {
   self.authErrorLabel.stringValue = error ?: @"";
   self.authErrorLabel.hidden = error.length == 0;
+  [self layoutSettingsAuthForm];
 }
 
 - (void)updateAuthModeCopyForSignupMode:(BOOL)signupMode busy:(BOOL)busy {
   self.authTitleLabel.stringValue = RadiusNuxDisplayText(RadiusNuxAuthTitleText(signupMode));
   self.authSubmitButton.title = RadiusNuxAuthSubmitText(signupMode, busy);
-  self.authSwitchPromptLabel.stringValue = RadiusNuxAuthSwitchPromptText(signupMode);
+  self.authSwitchPromptLabel.stringValue = [RadiusNuxAuthSwitchPromptText(signupMode) stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
   self.authModeButton.title = RadiusNuxAuthSwitchActionText(signupMode);
 }
 
 - (void)applyAuthFormLayoutForSignupMode:(BOOL)signupMode animated:(BOOL)animated {
-  if (!self.authFormPane) return;
-
-  RadiusNuxAuthLayoutMetrics layout = RadiusNuxAuthLayoutForPane(self.authFormPane.bounds, signupMode);
-  CGFloat visibleConfirmAlpha = self.authBusy ? 0.58 : 1.0;
-  BOOL shouldAnimate = animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-
-  if (signupMode) {
-    self.authConfirmHost.hidden = NO;
-    if (shouldAnimate) {
-      self.authConfirmHost.alphaValue = 0.0;
-    }
-  } else {
-    self.authConfirmHost.hidden = NO;
-    if (shouldAnimate) {
-      self.authConfirmHost.alphaValue = visibleConfirmAlpha;
-    }
-  }
-
-  void (^applyFrames)(BOOL useAnimator) = ^(BOOL useAnimator) {
-    if (useAnimator) {
-      self.authTitleLabel.animator.frame = layout.titleFrame;
-      self.authEmailHost.animator.frame = layout.emailFrame;
-      self.authPasswordHost.animator.frame = layout.passwordFrame;
-      self.authConfirmHost.animator.frame = layout.confirmFrame;
-      self.authSubmitButton.animator.frame = layout.submitFrame;
-      self.authDividerLeftLine.animator.frame = layout.dividerLeftFrame;
-      self.authDividerLabel.animator.frame = layout.dividerLabelFrame;
-      self.authDividerRightLine.animator.frame = layout.dividerRightFrame;
-      self.authGoogleButton.animator.frame = layout.googleFrame;
-      self.authGithubButton.animator.frame = layout.githubFrame;
-      self.authSwitchPromptLabel.animator.frame = layout.switchPromptFrame;
-      self.authModeButton.animator.frame = layout.switchButtonFrame;
-      self.authErrorLabel.animator.frame = layout.errorFrame;
-      self.authConfirmHost.animator.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
-    } else {
-      self.authTitleLabel.frame = layout.titleFrame;
-      self.authEmailHost.frame = layout.emailFrame;
-      self.authPasswordHost.frame = layout.passwordFrame;
-      self.authConfirmHost.frame = layout.confirmFrame;
-      self.authSubmitButton.frame = layout.submitFrame;
-      self.authDividerLeftLine.frame = layout.dividerLeftFrame;
-      self.authDividerLabel.frame = layout.dividerLabelFrame;
-      self.authDividerRightLine.frame = layout.dividerRightFrame;
-      self.authGoogleButton.frame = layout.googleFrame;
-      self.authGithubButton.frame = layout.githubFrame;
-      self.authSwitchPromptLabel.frame = layout.switchPromptFrame;
-      self.authModeButton.frame = layout.switchButtonFrame;
-      self.authErrorLabel.frame = layout.errorFrame;
-      self.authConfirmHost.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
-    }
-  };
-
-  if (!shouldAnimate) {
-    applyFrames(NO);
-    self.authConfirmHost.hidden = !signupMode;
-    return;
-  }
-
-  [NSAnimationContext
-    runAnimationGroup:^(NSAnimationContext* context) {
-      context.duration = 0.18;
-      context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22:1.0:0.36:1.0];
-      applyFrames(YES);
-    }
-    completionHandler:^{
-      self.authConfirmHost.hidden = !signupMode;
-      self.authConfirmHost.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
-      self.authConfirmHost.frame = layout.confirmFrame;
-    }];
+  [self layoutSettingsAuthForm];
 }
 
 - (void)updateAuthFormWithEmail:(NSString*)email error:(NSString*)error busy:(BOOL)busy {
@@ -4005,13 +3761,35 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [self setAuthBusy:busy];
 }
 
+- (void)finishAuthModeTransition:(NSUInteger)generation confirmation:(NSView*)confirmation {
+  if(self.authModeTransitionGeneration!=generation||self.authConfirmHost!=confirmation)return;
+  confirmation.hidden=!self.authSignupMode;
+}
+
 - (void)transitionAuthFormToSignupMode:(BOOL)nextSignupMode email:(NSString*)email error:(NSString*)error busy:(BOOL)busy {
   if (!self.authFormPane || !self.authEmailField || !self.authPasswordField || !self.authConfirmField) return;
 
   BOOL previousSignupMode = self.authSignupMode;
+  NSUInteger generation=++self.authModeTransitionGeneration;
+  BOOL animate=previousSignupMode!=nextSignupMode&&self.panel.visible&&
+    !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  NSArray<NSView*>* moving=@[self.authFormPane,self.authSubmitButton,self.authErrorLabel,
+    self.authSwitchPromptLabel,self.authModeButton];
+  NSMutableArray<NSDictionary*>* origins=[NSMutableArray array];
+  for(NSView* view in moving){
+    view.wantsLayer=YES;
+    CALayer* layer=view.layer.presentationLayer?:view.layer;
+    [origins addObject:@{@"position":[NSValue valueWithPoint:layer.position],@"bounds":[NSValue valueWithRect:layer.bounds]}];
+    [view.layer removeAnimationForKey:@"nux-auth-position"];
+    [view.layer removeAnimationForKey:@"nux-auth-bounds"];
+  }
+  NSView* confirmation=self.authConfirmHost;confirmation.wantsLayer=YES;
+  CGFloat opacity=confirmation.hidden?0:(confirmation.layer.presentationLayer?:confirmation.layer).opacity;
+  [confirmation.layer removeAnimationForKey:@"nux-auth-confirm"];
   if (!nextSignupMode) {
     id firstResponder = self.panel.firstResponder;
-    if (firstResponder == self.authConfirmField || firstResponder == self.authConfirmField.currentEditor) {
+    if ([self authField:self.authConfirmField matchesFirstResponder:firstResponder] ||
+        [self authField:((RadiusNuxAuthFieldHost*)self.authConfirmHost).revealedInputField matchesFirstResponder:firstResponder]) {
       [self.panel makeFirstResponder:self.authPasswordField];
     }
   }
@@ -4026,7 +3804,42 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     }
   }
   [self updateAuthFormWithEmail:email error:error busy:busy];
-  [self applyAuthFormLayoutForSignupMode:nextSignupMode animated:YES];
+  [self applyAuthFormLayoutForSignupMode:nextSignupMode animated:NO];
+  if(!animate){confirmation.layer.opacity=1;return;}
+  // Commit geometry immediately, then animate from the current presentation.
+  // Repeated toggles retarget in place; no snapshots of password fields exist.
+  CAMediaTimingFunction* timing=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+  for(NSView* label in @[self.authTitleLabel,self.authSwitchPromptLabel,self.authSubmitButton,self.authModeButton]){
+    label.wantsLayer=YES;
+    CATransition* words=[CATransition animation];words.type=kCATransitionFade;
+    words.duration=RadiusInteractionDuration;words.timingFunction=timing;
+    [label.layer addAnimation:words forKey:@"nux-auth-copy"];
+  }
+  for(NSUInteger index=0;index<moving.count;index++){
+    NSView* view=moving[index];
+    for(NSString* key in @[@"position",@"bounds"]){
+      CABasicAnimation* motion=[CABasicAnimation animationWithKeyPath:key];
+      motion.fromValue=origins[index][key];motion.toValue=[view.layer valueForKey:key];
+      motion.duration=RadiusInteractionDuration;motion.timingFunction=timing;
+      [view.layer addAnimation:motion forKey:[@"nux-auth-" stringByAppendingString:key]];
+    }
+  }
+  confirmation.hidden=NO;
+  // A fading-out field must leave the key loop and stop accepting edits now.
+  self.authConfirmField.enabled=nextSignupMode&&!busy;
+  ((RadiusNuxAuthFieldHost*)confirmation).revealedInputField.enabled=nextSignupMode&&!busy;
+  [CATransaction begin];[CATransaction setDisableActions:YES];
+  confirmation.layer.opacity=nextSignupMode?1:0;
+  __weak RadiusNuxWindowController* weakSelf=self;
+  [CATransaction setCompletionBlock:^{
+    RadiusNuxWindowController* owner=weakSelf;
+    [owner finishAuthModeTransition:generation confirmation:confirmation];
+  }];
+  CABasicAnimation* fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
+  fade.fromValue=@(opacity);fade.toValue=@(nextSignupMode?1:0);
+  fade.duration=RadiusInteractionDuration;fade.timingFunction=timing;
+  [confirmation.layer addAnimation:fade forKey:@"nux-auth-confirm"];
+  [CATransaction commit];
 }
 
 - (void)renderAuthFormSceneWithMode:(NSString*)mode email:(NSString*)email error:(NSString*)error busy:(BOOL)busy {
@@ -4034,220 +3847,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)renderAuthFormSceneWithMode:(NSString*)mode email:(NSString*)email error:(NSString*)error busy:(BOOL)busy authStep:(NSString*)authStep {
-  BOOL nextSignupMode = ![mode isEqualToString:@"signin"];
-  BOOL nextVerificationStep = RadiusNuxAuthIsVerificationStep(authStep);
-  BOOL modeWillChange = !nextVerificationStep && !RadiusNuxAuthIsVerificationStep(self.authStep) && [self.phase isEqualToString:@"auth"] && self.authEmailField && self.authSignupMode != nextSignupMode;
-  if (modeWillChange) {
-    [self transitionAuthFormToSignupMode:nextSignupMode email:email error:error busy:busy];
-    return;
-  }
-
-  [self fadeOutLaunchSoundWithDuration:RadiusNuxLaunchSoundFadeOutDuration];
-
-  BOOL shouldAnimate = [self shouldAnimateToPhase:@"auth"];
-  self.authEnvelopeView = nil;
-  FlippedView* scene = [self sceneContainerForPhase:@"auth"
-                                           animated:shouldAnimate
-                                          direction:1.0
-                                        resetTimers:YES];
-  self.authSignupMode = nextSignupMode;
-  self.authStep = nextVerificationStep ? @"verify-email" : @"credentials";
-  self.authVerificationEmail = nextVerificationStep ? (email ?: @"") : @"";
-  _authBusy = busy;
-
-  NSRect bounds = scene.bounds;
-  const CGFloat paneWidth = floor(NSWidth(bounds) * 0.5);
-  RadiusNuxAuthFormPaneView* formPane = [[RadiusNuxAuthFormPaneView alloc] initWithFrame:NSMakeRect(0.0, 0.0, paneWidth, NSHeight(bounds))];
-  formPane.controller = self;
-  formPane.autoresizingMask = NSViewHeightSizable | NSViewMaxXMargin;
-  formPane.wantsLayer = YES;
-  formPane.layer.backgroundColor = HexColor(0xFBFBFB).CGColor;
-  [scene addSubview:formPane];
-  if (shouldAnimate) {
-    [self animateAuthFormPane:formPane paneWidth:paneWidth];
-  }
-
-  NSArray<NSString*>* openingFrames = [self cardOpeningFramePaths];
-  NSString* closedFramePath = openingFrames.firstObject;
-  NSImage* letter = closedFramePath.length > 0 ? [self cachedImageForPath:closedFramePath] : nil;
-  if (letter) {
-    NSRect envelopeFrame = RadiusNuxAuthEnvelopeFrame(bounds, letter);
-    RadiusNuxWelcomeLetterView* envelope = [[RadiusNuxWelcomeLetterView alloc] initWithFrame:envelopeFrame
-                                                                            hoverFrame:envelopeFrame
-                                                                           closedImage:letter
-                                                                            hoverImage:nil
-                                                                                target:nil
-                                                                                action:NULL];
-    envelope.wantsLayer = YES;
-    envelope.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.2].CGColor;
-    envelope.layer.shadowOpacity = 1.0;
-    envelope.layer.shadowRadius = 38.0;
-    envelope.layer.shadowOffset = NSMakeSize(0.0, -20.0);
-    [scene addSubview:envelope];
-
-    self.authEnvelopeView = envelope;
-    if (shouldAnimate) {
-      [self animateAuthEnvelope:envelope bounds:bounds];
-    } else {
-      envelope.layer.transform = CATransform3DMakeRotation(RadiusNuxDegreesToRadians(-1.0), 0.0, 0.0, 1.0);
-    }
-  }
-
-  self.authFormPane = formPane;
-  self.authEmailHost = nil;
-  self.authPasswordHost = nil;
-  self.authConfirmHost = nil;
-  self.authEmailField = nil;
-  self.authPasswordField = nil;
-  self.authConfirmField = nil;
-  self.authVerificationCodeHost = nil;
-  self.authVerificationCodeField = nil;
-  self.authVerificationHintLabel = nil;
-  self.authVerificationBackButton = nil;
-  self.authDividerLeftLine = nil;
-  self.authDividerLabel = nil;
-  self.authDividerRightLine = nil;
-  self.authModeButton = nil;
-  self.authSwitchPromptLabel = nil;
-  self.authGoogleButton = nil;
-  self.authGithubButton = nil;
-
-  if (nextVerificationStep) {
-    RadiusNuxAuthLayoutMetrics layout = RadiusNuxAuthVerificationLayoutForPane(formPane.bounds);
-    self.authTitleLabel = RadiusNuxLabel(RadiusNuxDisplayText(@"Verify email"), layout.titleFrame, RadiusNuxDisplayFont(26.0, NSFontWeightRegular), HexColor(0x232323), NSTextAlignmentCenter);
-    self.authTitleLabel.maximumNumberOfLines = 1;
-    [formPane addSubview:self.authTitleLabel];
-
-    self.authVerificationHintLabel = RadiusNuxLabel([NSString stringWithFormat:@"A verification code has been sent to\n%@", self.authVerificationEmail ?: @""], layout.hintFrame, RadiusNuxSansFont(14.0, NSFontWeightRegular), [[NSColor blackColor] colorWithAlphaComponent:0.62], NSTextAlignmentCenter);
-    self.authVerificationHintLabel.maximumNumberOfLines = 2;
-    self.authVerificationHintLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
-    [formPane addSubview:self.authVerificationHintLabel];
-
-    self.authVerificationCodeField = [self authTextFieldWithFrame:layout.emailFrame placeholder:@"Verification code" secure:NO parent:formPane];
-    self.authVerificationCodeHost = self.authVerificationCodeField.superview;
-
-    self.authSubmitButton = [self authButtonWithTitle:RadiusNuxAuthVerificationSubmitText(busy)
-                                                frame:layout.submitFrame
-                                              primary:YES
-                                         providerIcon:RadiusNuxAuthProviderIconNone
-                                               action:@selector(submitAuthVerificationCode:)];
-    [formPane addSubview:self.authSubmitButton];
-
-    self.authVerificationBackButton = [[RadiusNuxAuthLinkButton alloc] initWithFrame:layout.switchButtonFrame
-                                                                            title:RadiusNuxAuthVerificationBackText(self.authSignupMode)
-                                                                           target:self
-                                                                           action:@selector(goBackFromAuthVerification:)];
-    [formPane addSubview:self.authVerificationBackButton];
-
-    self.authErrorLabel = [NSTextField wrappingLabelWithString:error ?: @""];
-    self.authErrorLabel.frame = layout.errorFrame;
-    self.authErrorLabel.font = RadiusNuxSansFont(13.0, NSFontWeightRegular);
-    self.authErrorLabel.textColor = HexColor(0x7F1D1D);
-    self.authErrorLabel.alignment = NSTextAlignmentCenter;
-    self.authErrorLabel.hidden = error.length == 0;
-    [formPane addSubview:self.authErrorLabel];
-  } else {
-    RadiusNuxAuthLayoutMetrics layout = RadiusNuxAuthLayoutForPane(formPane.bounds, self.authSignupMode);
-
-    self.authTitleLabel = RadiusNuxLabel(RadiusNuxDisplayText(RadiusNuxAuthTitleText(self.authSignupMode)), layout.titleFrame, RadiusNuxDisplayFont(26.0, NSFontWeightRegular), HexColor(0x232323), NSTextAlignmentCenter);
-    self.authTitleLabel.maximumNumberOfLines = 1;
-    [formPane addSubview:self.authTitleLabel];
-
-    self.authEmailField = [self authTextFieldWithFrame:layout.emailFrame placeholder:@"Email" secure:NO parent:formPane];
-    self.authEmailHost = self.authEmailField.superview;
-    self.authEmailField.stringValue = email ?: @"";
-    if ([self.authEmailField.superview isKindOfClass:RadiusNuxAuthFieldHost.class]) {
-      [(RadiusNuxAuthFieldHost*)self.authEmailField.superview updateLabelAnimated:NO];
-    }
-
-    self.authPasswordField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.passwordFrame placeholder:@"Password" secure:YES parent:formPane];
-    self.authPasswordHost = self.authPasswordField.superview;
-
-    self.authConfirmField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.confirmFrame placeholder:@"Confirm Password" secure:YES parent:formPane];
-    self.authConfirmHost = self.authConfirmField.superview;
-    self.authConfirmHost.hidden = !self.authSignupMode;
-    self.authConfirmHost.alphaValue = self.authSignupMode ? 1.0 : 0.0;
-    self.authConfirmHost.wantsLayer = YES;
-    self.authConfirmHost.layer.masksToBounds = YES;
-
-    // Both secure fields share one reveal state, matching the sign-in gate where
-    // toggling either eye shows or hides both password inputs together.
-    __weak __typeof__(self) weakSelf = self;
-    void (^applySharedReveal)(BOOL) = ^(BOOL reveals) {
-      __typeof__(self) strongSelf = weakSelf;
-      if (!strongSelf) return;
-      EmitNuxAnalyticsInteraction(@"auth_password_visibility_toggled", @{
-        @"enabled" : @(reveals),
-      });
-      if ([strongSelf.authPasswordHost isKindOfClass:RadiusNuxAuthFieldHost.class]) {
-        [(RadiusNuxAuthFieldHost*)strongSelf.authPasswordHost applyRevealsSecureText:reveals];
-      }
-      if ([strongSelf.authConfirmHost isKindOfClass:RadiusNuxAuthFieldHost.class]) {
-        [(RadiusNuxAuthFieldHost*)strongSelf.authConfirmHost applyRevealsSecureText:reveals];
-      }
-    };
-    if ([self.authPasswordHost isKindOfClass:RadiusNuxAuthFieldHost.class]) {
-      ((RadiusNuxAuthFieldHost*)self.authPasswordHost).onRevealToggled = applySharedReveal;
-    }
-    if ([self.authConfirmHost isKindOfClass:RadiusNuxAuthFieldHost.class]) {
-      ((RadiusNuxAuthFieldHost*)self.authConfirmHost).onRevealToggled = applySharedReveal;
-    }
-
-    [self connectAuthFieldKeyViewLoop];
-
-    self.authSubmitButton = [self authButtonWithTitle:RadiusNuxAuthSubmitText(self.authSignupMode, busy)
-                                                frame:layout.submitFrame
-                                              primary:YES
-                                         providerIcon:RadiusNuxAuthProviderIconNone
-                                               action:@selector(submitAuthForm:)];
-    [formPane addSubview:self.authSubmitButton];
-
-    self.authDividerLeftLine = [self authDividerLineWithFrame:layout.dividerLeftFrame];
-    [formPane addSubview:self.authDividerLeftLine];
-    self.authDividerLabel = RadiusNuxLabel(@"OR", layout.dividerLabelFrame, RadiusNuxSansFont(12.0, NSFontWeightMedium), [[NSColor blackColor] colorWithAlphaComponent:0.56], NSTextAlignmentCenter);
-    self.authDividerLabel.maximumNumberOfLines = 1;
-    self.authDividerLabel.lineBreakMode = NSLineBreakByClipping;
-    [formPane addSubview:self.authDividerLabel];
-    self.authDividerRightLine = [self authDividerLineWithFrame:layout.dividerRightFrame];
-    [formPane addSubview:self.authDividerRightLine];
-
-    self.authGoogleButton = [self authButtonWithTitle:@"Google" frame:layout.googleFrame primary:NO providerIcon:RadiusNuxAuthProviderIconGoogle action:@selector(startGoogleAuth:)];
-    [formPane addSubview:self.authGoogleButton];
-    self.authGithubButton = [self authButtonWithTitle:@"GitHub" frame:layout.githubFrame primary:NO providerIcon:RadiusNuxAuthProviderIconGitHub action:@selector(startGitHubAuth:)];
-    [formPane addSubview:self.authGithubButton];
-
-    NSFont* switchFont = RadiusNuxSansFont(14.0, NSFontWeightRegular);
-    self.authSwitchPromptLabel = RadiusNuxLabel(RadiusNuxAuthSwitchPromptText(self.authSignupMode), layout.switchPromptFrame, switchFont, [[NSColor blackColor] colorWithAlphaComponent:0.62], NSTextAlignmentLeft);
-    self.authSwitchPromptLabel.maximumNumberOfLines = 1;
-    self.authSwitchPromptLabel.lineBreakMode = NSLineBreakByClipping;
-    [formPane addSubview:self.authSwitchPromptLabel];
-    self.authModeButton = [[RadiusNuxAuthLinkButton alloc] initWithFrame:layout.switchButtonFrame
-                                                                title:RadiusNuxAuthSwitchActionText(self.authSignupMode)
-                                                               target:self
-                                                               action:@selector(toggleAuthMode:)];
-    [formPane addSubview:self.authModeButton];
-
-    self.authErrorLabel = [NSTextField wrappingLabelWithString:error ?: @""];
-    self.authErrorLabel.frame = layout.errorFrame;
-    self.authErrorLabel.font = RadiusNuxSansFont(13.0, NSFontWeightRegular);
-    self.authErrorLabel.textColor = HexColor(0x7F1D1D);
-    self.authErrorLabel.alignment = NSTextAlignmentCenter;
-    self.authErrorLabel.hidden = error.length == 0;
-    [formPane addSubview:self.authErrorLabel];
-  }
-
-  [self addBottomNavigationToScene:scene];
-  [self setAuthBusy:busy];
-  if (shouldAnimate && !busy) {
-    [self.panel makeFirstResponder:nil];
-  }
-  if (!nextVerificationStep && !self.startupAnimationCompletionEmitted) {
-    self.startupAnimationCompletionEmitted = YES;
-    NSTimeInterval completionDelay = shouldAnimate ? RadiusNuxInitialAnimationCompletionDelay : 0.0;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(completionDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      EmitNuxActionPayload(@{ @"type" : @"startup-animation-complete" });
-    });
-  }
+  [self renderSettingsAuthSceneWithMode:mode email:email error:error busy:busy authStep:authStep];
 }
 
 - (void)installWelcomeLetterWiggleAnimation:(NSView*)letterView {
@@ -4301,191 +3901,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (BOOL)renderWelcomeSceneFromAuthContinuityIfPossible {
   if (![self.phase isEqualToString:@"auth"]) return NO;
-  if (!self.currentSceneContainer || self.currentSceneContainer.superview != self.sceneView) return NO;
-  if (!self.authFormPane || !self.authEnvelopeView || self.authFormPane.superview != self.currentSceneContainer || self.authEnvelopeView.superview != self.currentSceneContainer) return NO;
-
-  [self resetPostcardAnimationState];
-  [self.panel makeFirstResponder:nil];
-
-  FlippedView* scene = self.currentSceneContainer;
-  NSRect bounds = scene.bounds;
-  NSView* formPane = self.authFormPane;
-  RadiusNuxWelcomeLetterView* movingCard = self.authEnvelopeView;
-  NSArray<NSString*>* openingFrames = [self cardOpeningFramePaths];
-  NSString* closedFramePath = openingFrames.firstObject;
-  NSImage* letter = movingCard.closedImage ?: (closedFramePath.length > 0 ? [self cachedImageForPath:closedFramePath] : nil);
-  if (!letter) return NO;
-  NSString* previewFramePath = openingFrames.count > 1 ? openingFrames[1] : openingFrames.firstObject;
-  NSImage* previewFrame = previewFramePath.length > 0 ? [self cachedImageForPath:previewFramePath] : nil;
-  NSRect movingCardTargetFrame = RadiusNuxWelcomeClosedLetterFrame(bounds, letter);
-  NSRect movingCardHoverFrame = RadiusNuxWelcomePreviewLetterFrame(bounds, letter, previewFramePath, previewFrame);
-  self.phase = @"welcome";
-  [self emitAnalyticsStepViewedIfNeeded:self.phase];
-  [self refreshBottomNavigationState];
-
-  RadiusNuxOpenCardHintButton* openHint = [[RadiusNuxOpenCardHintButton alloc] initWithFrame:RadiusNuxOpenCardHintFrameForLetterFrame(movingCardTargetFrame)
-                                                                                target:self
-                                                                                action:@selector(openPostcard:)];
-  openHint.previewView = movingCard;
-  openHint.accessibilityLabel = @"Click to open";
-  openHint.wantsLayer = YES;
-  [scene addSubview:openHint positioned:NSWindowBelow relativeTo:formPane];
-
-  BOOL shouldAnimate = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-  if (!shouldAnimate) {
-    [formPane removeFromSuperview];
-    movingCard.frame = movingCardTargetFrame;
-    movingCard.closedFrame = movingCardTargetFrame;
-    movingCard.hoverFrame = movingCardHoverFrame;
-    movingCard.closedImage = letter;
-    movingCard.hoverImage = previewFrame;
-    movingCard.clickTarget = self;
-    movingCard.clickAction = @selector(openPostcard:);
-    movingCard.accessibilityLabel = @"Click to open";
-    [movingCard setPreviewOpen:NO];
-    [self installWelcomeLetterWiggleAnimation:movingCard];
-    openHint.layer.opacity = 0.92;
-    [self refreshBottomNavigationState];
-    return YES;
-  }
-
-  openHint.layer.opacity = 0.0;
-
-  NSRect formStartFrame = formPane.frame;
-  CALayer* movingCardPresentationLayer = movingCard.layer.presentationLayer;
-  NSPoint movingCardStartPosition = movingCardPresentationLayer ? movingCardPresentationLayer.position : movingCard.layer.position;
-  NSRect movingCardStartBounds = movingCardPresentationLayer ? movingCardPresentationLayer.bounds : movingCard.layer.bounds;
-  CATransform3D movingCardStartTransform = movingCardPresentationLayer ? movingCardPresentationLayer.transform : movingCard.layer.transform;
-  CFTimeInterval formDuration = 0.62;
-  CFTimeInterval cardDuration = 0.86;
-  CAMediaTimingFunction* formTiming = [CAMediaTimingFunction functionWithControlPoints:0.16:1.0:0.3:1.0];
-  CAMediaTimingFunction* cardTiming = [CAMediaTimingFunction functionWithControlPoints:0.28:0.0:0.12:1.0];
-  [movingCard.layer removeAnimationForKey:@"nux-auth-envelope-transform"];
-  NSPoint movingCardTargetPosition = NSMakePoint(NSMinX(movingCardTargetFrame), NSMinY(movingCardTargetFrame));
-  NSRect movingCardTargetBounds = NSMakeRect(0.0, 0.0, NSWidth(movingCardTargetFrame), NSHeight(movingCardTargetFrame));
-  CGFloat movingCardScaleX = NSWidth(movingCardTargetBounds) > 0.0 ? NSWidth(movingCardStartBounds) / NSWidth(movingCardTargetBounds) : 1.0;
-  CGFloat movingCardScaleY = NSHeight(movingCardTargetBounds) > 0.0 ? NSHeight(movingCardStartBounds) / NSHeight(movingCardTargetBounds) : 1.0;
-  CATransform3D movingCardStartScaleTransform = CATransform3DScale(movingCardStartTransform, movingCardScaleX, movingCardScaleY, 1.0);
-  __block BOOL finishedMovingCard = NO;
-  void (^finishMovingCard)(void) = ^{
-    if (finishedMovingCard) return;
-    finishedMovingCard = YES;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    movingCard.frame = movingCardTargetFrame;
-    movingCard.layer.transform = CATransform3DIdentity;
-    [CATransaction commit];
-    movingCard.hoverFrame = movingCardHoverFrame;
-    movingCard.hoverImage = previewFrame;
-    movingCard.clickTarget = self;
-    movingCard.clickAction = @selector(openPostcard:);
-    movingCard.accessibilityLabel = @"Click to open";
-    [movingCard setPreviewOpen:NO];
-    [self installWelcomeLetterWiggleAnimation:movingCard];
-    [self refreshBottomNavigationState];
-  };
-
-  [NSAnimationContext
-    runAnimationGroup:^(NSAnimationContext* context) {
-      context.duration = formDuration;
-      context.timingFunction = formTiming;
-      formPane.animator.frame = NSMakeRect(-NSWidth(formStartFrame) - 24.0, NSMinY(formStartFrame), NSWidth(formStartFrame), NSHeight(formStartFrame));
-    }
-    completionHandler:^{
-      if (formPane.superview == scene) {
-        [formPane removeFromSuperview];
-      }
-    }];
-
-  CABasicAnimation* cardPosition = [CABasicAnimation animationWithKeyPath:@"position"];
-  cardPosition.fromValue = [NSValue valueWithPoint:movingCardStartPosition];
-  cardPosition.toValue = [NSValue valueWithPoint:movingCardTargetPosition];
-  cardPosition.duration = cardDuration;
-  cardPosition.timingFunction = cardTiming;
-
-  CABasicAnimation* cardTransform = [CABasicAnimation animationWithKeyPath:@"transform"];
-  cardTransform.fromValue = [NSValue valueWithCATransform3D:movingCardStartScaleTransform];
-  cardTransform.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-  cardTransform.duration = cardDuration;
-  cardTransform.timingFunction = cardTiming;
-  [CATransaction begin];
-  [CATransaction setDisableActions:YES];
-  [CATransaction setCompletionBlock:finishMovingCard];
-  movingCard.closedFrame = movingCardTargetFrame;
-  movingCard.hoverFrame = movingCardTargetFrame;
-  movingCard.closedImage = letter;
-  movingCard.hoverImage = nil;
-  movingCard.clickTarget = nil;
-  movingCard.clickAction = NULL;
-  movingCard.toolTip = nil;
-  movingCard.accessibilityLabel = nil;
-  [movingCard setPreviewOpen:NO];
-  movingCard.frame = movingCardTargetFrame;
-  movingCard.layer.transform = CATransform3DIdentity;
-  movingCard.layer.opacity = 1.0;
-  [movingCard.layer addAnimation:cardPosition forKey:@"nux-auth-to-welcome-card-position"];
-  [movingCard.layer addAnimation:cardTransform forKey:@"nux-auth-to-welcome-card-transform"];
-  [CATransaction commit];
-
-  [self fadeLayerForView:openHint opacity:0.92 duration:0.26 delay:0.46 key:@"nux-auth-to-welcome-hint-opacity"];
+  // Legacy auth-completion entrypoint follows the same direct agent route.
+  [self renderSettingsWelcomeScene];
   return YES;
 }
 
 - (void)renderWelcomeScene {
-  if ([self renderWelcomeSceneFromAuthContinuityIfPossible]) return;
-
-  [self resetPostcardAnimationState];
-  FlippedView* scene = [self sceneContainerForPhase:@"welcome"
-                                           animated:[self shouldAnimateToPhase:@"welcome"]
-                                          direction:1.0
-                                        resetTimers:YES];
-  NSRect bounds = scene.bounds;
-  RadiusNuxWelcomeLetterView* letterView = [self welcomeLetterViewForBounds:bounds];
-  if (letterView) {
-    [self installWelcomeLetterWiggleAnimation:letterView];
-    [scene addSubview:letterView];
-  }
-
-  NSRect openHintFrame = letterView ? RadiusNuxOpenCardHintFrameForLetterFrame(letterView.frame) : RadiusNuxOpenCardHintFrameForLetterFrame(RadiusNuxWelcomeClosedLetterContainerFrame(bounds));
-  RadiusNuxOpenCardHintButton* openHint = [[RadiusNuxOpenCardHintButton alloc] initWithFrame:openHintFrame
-                                                                                target:self
-                                                                                action:@selector(openPostcard:)];
-  openHint.previewView = letterView;
-  openHint.accessibilityLabel = @"Click to open";
-  [scene addSubview:openHint];
-  [self addBottomNavigationToScene:scene];
+  [self renderSettingsWelcomeScene];
 }
 
 - (void)renderImportLoadingScene {
-  FlippedView* scene = [self sceneContainerForPhase:@"import"
-                                           animated:[self shouldAnimateToPhase:@"import"]
-                                          direction:1.0
-                                        resetTimers:YES];
-  NSRect bounds = scene.bounds;
-  const CGFloat cardWidth = 430.0;
-  const CGFloat cardHeight = 150.0;
-  FlippedView* card = [[FlippedView alloc] initWithFrame:NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, NSMidY(bounds) - cardHeight / 2.0, cardWidth, cardHeight)];
-  card.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
-  card.wantsLayer = YES;
-  card.layer.backgroundColor = [[NSColor whiteColor] colorWithAlphaComponent:0.96].CGColor;
-  card.layer.cornerRadius = RadiusNuxCardCornerRadius;
-  card.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.16].CGColor;
-  card.layer.shadowOpacity = 1.0;
-  card.layer.shadowRadius = 22.0;
-  card.layer.shadowOffset = NSMakeSize(0.0, -8.0);
-  [scene addSubview:card];
-
-  NSTextField* title = RadiusNuxLabel(RadiusNuxDisplayText(@"Getting import ready"), NSMakeRect(34.0, 34.0, cardWidth - 68.0, 30.0), RadiusNuxDisplayFont(22.0, NSFontWeightSemibold), HexColor(0x2A2A2A), NSTextAlignmentLeft);
-  title.maximumNumberOfLines = 1;
-  [card addSubview:title];
-
-  NSTextField* body = [NSTextField wrappingLabelWithString:@"Checking local browser profiles so the import flow can continue right here."];
-  body.frame = NSMakeRect(34.0, 70.0, cardWidth - 68.0, 44.0);
-  body.font = RadiusNuxSansFont(14.0, NSFontWeightRegular);
-  body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.58];
-  body.lineBreakMode = NSLineBreakByWordWrapping;
-  [card addSubview:body];
-  [self addBottomNavigationToScene:scene];
+  [self renderSettingsImportLoadingScene];
 }
 
 - (void)updateSubscriptionDeviceCode:(NSString*)code url:(NSString*)url provider:(NSString*)provider {
@@ -4525,6 +3951,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)showSubscriptionDeviceCodeModalAnimated:(BOOL)animated {
+  animated = animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   NSString* code = self.subscriptionDeviceCode ?: @"";
   if (code.length == 0) return;
   [self.subscriptionDeviceCodeOverlay removeFromSuperview];
@@ -4536,7 +3963,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   ModalScrimView* overlay = [[ModalScrimView alloc] initWithFrame:parentView.bounds];
   overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   overlay.wantsLayer = YES;
-  overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.30].CGColor;
+  overlay.layer.backgroundColor = RadiusOnboardingScrimColor().CGColor;
   overlay.alphaValue = animated ? 0.0 : 1.0;
   [parentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
   self.subscriptionDeviceCodeOverlay = overlay;
@@ -4549,8 +3976,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
                                                             modalHeight)];
   modal.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
   modal.wantsLayer = YES;
-  modal.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  modal.layer.cornerRadius = 14.0;
+  RadiusSettingsGroupView* background = RadiusSettingsGroup(modal.bounds, YES);
+  background.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [modal addSubview:background];
+  modal.layer.cornerRadius = RadiusSettingsGroupRadius;
   modal.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.20].CGColor;
   modal.layer.shadowOpacity = 1.0;
   modal.layer.shadowRadius = 22.0;
@@ -4564,56 +3993,43 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [modal addSubview:logoView];
 
   NSString* providerLabel = RadiusNuxProviderLabelForId(provider);
-  NSTextField* title = RadiusNuxLabel([NSString stringWithFormat:@"%@ login", providerLabel],
+  NSTextField* title = RadiusNuxLabel([NSString stringWithFormat:@"%@ sign-in", providerLabel],
     NSMakeRect(94.0, 29.0, modalWidth - 146.0, 26.0),
-    RadiusNuxSansFont(19.0, NSFontWeightSemibold),
-    HexColor(0x242629),
+    [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold],
+    NSColor.labelColor,
     NSTextAlignmentLeft);
   title.maximumNumberOfLines = 1;
   [modal addSubview:title];
 
-  NSTextField* body = RadiusNuxLabel(@"auth will open in system browser",
+  NSTextField* body = RadiusNuxLabel(@"Enter this code in your browser.",
     NSMakeRect(94.0, 58.0, modalWidth - 146.0, 22.0),
-    RadiusNuxSansFont(13.0, NSFontWeightRegular),
-    [[NSColor blackColor] colorWithAlphaComponent:0.56],
+    [NSFont systemFontOfSize:13 weight:NSFontWeightRegular],
+    NSColor.secondaryLabelColor,
     NSTextAlignmentLeft);
   body.maximumNumberOfLines = 1;
   body.lineBreakMode = NSLineBreakByTruncatingTail;
   [modal addSubview:body];
 
-  NSButton* closeButton = [NSButton buttonWithTitle:@"" target:self action:@selector(dismissSubscriptionDeviceCodeModal:)];
-  closeButton.bordered = NO;
-  closeButton.focusRingType = NSFocusRingTypeNone;
-  if (@available(macOS 11.0, *)) {
-    closeButton.image = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close"];
-    closeButton.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12.0 weight:NSFontWeightMedium];
-    closeButton.contentTintColor = [[NSColor blackColor] colorWithAlphaComponent:0.42];
-  } else {
-    closeButton.title = @"×";
-    closeButton.font = RadiusNuxSansFont(16.0, NSFontWeightMedium);
-    closeButton.contentTintColor = [[NSColor blackColor] colorWithAlphaComponent:0.42];
-  }
-  closeButton.frame = NSMakeRect(modalWidth - 42.0, 20.0, 24.0, 24.0);
+  RadiusSettingsActionButton* closeButton = RadiusOnboardingAction(@"", self, @selector(dismissSubscriptionDeviceCodeModal:), NO);
+  closeButton.plain = YES;
+  closeButton.image = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:nil];
+  closeButton.contentTintColor = NSColor.secondaryLabelColor;
+  closeButton.accessibilityLabel = @"Close";
+  closeButton.toolTip = @"Close";
+  closeButton.frame = NSMakeRect(modalWidth - 48.0, 16.0, 32.0, 32.0);
   [modal addSubview:closeButton];
 
-  NSButton* codeButton = [NSButton buttonWithTitle:code target:self action:@selector(copySubscriptionDeviceCode:)];
+  RadiusSettingsActionButton* codeButton = RadiusOnboardingAction(code, self, @selector(copySubscriptionDeviceCode:), NO);
   codeButton.frame = NSMakeRect(28.0, 116.0, modalWidth - 56.0, 66.0);
-  codeButton.bordered = NO;
-  codeButton.focusRingType = NSFocusRingTypeNone;
-  codeButton.font = RadiusNuxMonoFont(28.0, NSFontWeightBold);
-  codeButton.alignment = NSTextAlignmentCenter;
-  codeButton.wantsLayer = YES;
-  codeButton.layer.cornerRadius = 12.0;
-  codeButton.layer.backgroundColor = HexColor(0xF7F9FC).CGColor;
-  codeButton.layer.borderWidth = 1.0;
-  codeButton.layer.borderColor = HexColor(0xBFD0FF).CGColor;
-  codeButton.contentTintColor = HexColor(0x1D1D1F);
+  codeButton.font = [NSFont monospacedSystemFontOfSize:24 weight:NSFontWeightSemibold];
+  codeButton.accessibilityLabel = [NSString stringWithFormat:@"Copy code %@", code];
+  codeButton.toolTip = self.subscriptionDeviceCodeUrl.length > 0 ? @"Copy code and open browser" : @"Copy code";
   [modal addSubview:codeButton];
 
-  NSTextField* copyHint = RadiusNuxLabel(@"Click the code to copy + continue",
+  NSTextField* copyHint = RadiusNuxLabel(self.subscriptionDeviceCodeUrl.length > 0 ? @"Click to copy and open your browser." : @"Click to copy the code.",
     NSMakeRect(28.0, 194.0, modalWidth - 56.0, 22.0),
-    RadiusNuxSansFont(13.5, NSFontWeightMedium),
-    HexColor(0x2F6BFF),
+    [NSFont systemFontOfSize:13 weight:NSFontWeightMedium],
+    NSColor.secondaryLabelColor,
     NSTextAlignmentCenter);
   copyHint.maximumNumberOfLines = 1;
   [modal addSubview:copyHint];
@@ -4621,8 +4037,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (self.subscriptionDeviceCodeUrl.length > 0) {
     NSTextField* urlHint = [NSTextField wrappingLabelWithString:self.subscriptionDeviceCodeUrl];
     urlHint.frame = NSMakeRect(28.0, 232.0, modalWidth - 56.0, 34.0);
-    urlHint.font = RadiusNuxSansFont(12.0, NSFontWeightRegular);
-    urlHint.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.42];
+    urlHint.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
+    urlHint.textColor = NSColor.secondaryLabelColor;
     urlHint.alignment = NSTextAlignmentCenter;
     [modal addSubview:urlHint];
   }
@@ -4630,7 +4046,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (animated) {
     [NSAnimationContext
       runAnimationGroup:^(NSAnimationContext* context) {
-        context.duration = 0.18;
+        context.duration = RadiusInteractionDuration;
         context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
         overlay.animator.alphaValue = 1.0;
         modal.animator.alphaValue = 1.0;
@@ -4651,14 +4067,14 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     }
   };
 
-  if (!animated) {
+  if (!animated || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
     removeOverlay();
     return;
   }
 
   [NSAnimationContext
     runAnimationGroup:^(NSAnimationContext* context) {
-      context.duration = 0.14;
+      context.duration = RadiusInteractionDuration;
       context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
       overlay.animator.alphaValue = 0.0;
     }
@@ -4673,623 +4089,27 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [self hideSubscriptionDeviceCodeModalAnimated:YES];
 }
 
+#import "nux_settings_start.inc.mm"
+#import "nux_settings_confirmation.inc.mm"
+#import "nux_settings_import_result.inc.mm"
+#import "nux_settings_appearance.inc.mm"
+#import "nux_settings_finish.inc.mm"
+#import "nux_password_setup.inc.mm"
+
 - (void)renderSubscriptionScene {
-  self.subscriptionSceneReached = YES;
-  [self hideSkipSubscriptionConfirmationAnimated:NO];
-  [self.apiKeyOverlay removeFromSuperview];
-  self.apiKeyOverlay = nil;
-  self.apiKeyModal = nil;
-  self.apiKeyField = nil;
-  self.apiKeyErrorLabel = nil;
-  self.pendingHarnessId = @"";
-  self.selectedAccountSetupLaneId = @"";
-  self.selectedApiKeySetupLaneId = @"";
-  self.harnessConnectionBusy = NO;
-  [self hideSubscriptionDeviceCodeModalAnimated:NO];
-
-  FlippedView* scene = [self sceneContainerForPhase:@"subscription"
-                                           animated:[self shouldAnimateToPhase:@"subscription"]
-                                          direction:1.0
-                                        resetTimers:YES];
-  NSRect bounds = scene.bounds;
-  const CGFloat cardWidth = 940.0;
-  const CGFloat cardHeight = 545.0;
-  const CGFloat leftWidth = 560.0;
-  NSRect cardFrame = RadiusNuxCenteredIntegralRect(bounds, cardWidth, cardHeight);
-
-  FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
-  shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
-  shadowHost.wantsLayer = YES;
-  shadowHost.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.16].CGColor;
-  shadowHost.layer.shadowOpacity = 1.0;
-  shadowHost.layer.shadowRadius = 24.0;
-  shadowHost.layer.shadowOffset = NSMakeSize(0.0, -10.0);
-  [scene addSubview:shadowHost];
-
-  FlippedView* card = [[FlippedView alloc] initWithFrame:shadowHost.bounds];
-  card.wantsLayer = YES;
-  card.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  card.layer.cornerRadius = RadiusNuxLargeCardCornerRadius;
-  card.layer.masksToBounds = YES;
-  [shadowHost addSubview:card];
-
-  CGFloat heroX = leftWidth;
-  CGFloat heroWidth = cardWidth - heroX;
-  NSImage* heroImage = [self imageForAssetKey:@"subscriptionHeroImagePath" fallbackAccountAsset:@"brand-imagery.png"];
-  if (heroImage) {
-    BrandImportHeroView* heroView = [[BrandImportHeroView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)
-                                                                         image:heroImage];
-    [card addSubview:heroView];
-  } else {
-    FlippedView* heroFallback = [[FlippedView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)];
-    heroFallback.wantsLayer = YES;
-    heroFallback.layer.backgroundColor = HexColor(0xEEF4EE).CGColor;
-    [card addSubview:heroFallback];
-  }
-
-  self.subscriptionApiKeyMode = NO;
-  NSTextField* title = [NSTextField labelWithString:RadiusNuxScreenTitleText(YES, @"Choose your harness")];
-  title.font = RadiusNuxScreenTitleFont(YES, 26.0, NSFontWeightSemibold);
-  title.textColor = [NSColor labelColor];
-  title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
-  [card addSubview:title];
-
-  NSString* bodyCopy = @"Choose an agent and connect with one of its available authentication methods. You can change this later in Settings.";
-  NSTextField* body = [NSTextField wrappingLabelWithString:bodyCopy];
-  body.font = RadiusNuxSansFont(15.0, NSFontWeightRegular);
-  body.textColor = [NSColor secondaryLabelColor];
-  body.preferredMaxLayoutWidth = leftWidth - 84.0;
-  body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 58.0);
-  [card addSubview:body];
-
-  NSArray* providers = [self agentHarnesses];
-  NSMutableSet<NSString*>* providerIds = [NSMutableSet setWithCapacity:providers.count];
-  for (id rawProvider in providers) {
-    NSDictionary* provider = NativeDictionary(rawProvider);
-    if (!provider) continue;
-    NSString* providerId = NativeString(DictionaryValue(provider, @"id"), @"");
-    if (providerId.length > 0) [providerIds addObject:providerId];
-  }
-  NSString* selectedProvider = self.selectedSubscriptionProvider;
-  if (
-    selectedProvider.length > 0 && (![providerIds containsObject:selectedProvider] || ![self isSubscriptionProviderAuthenticated:selectedProvider])) {
-    self.selectedSubscriptionProvider = @"";
-    selectedProvider = @"";
-  }
-  if (selectedProvider.length == 0) {
-    for (id rawProvider in providers) {
-      NSDictionary* provider = NativeDictionary(rawProvider);
-      if (!provider) continue;
-      NSString* providerId = NativeString(DictionaryValue(provider, @"id"), @"");
-      if ([self isSubscriptionProviderAuthenticated:providerId]) {
-        self.selectedSubscriptionProvider = providerId;
-        selectedProvider = providerId;
-        break;
-      }
-    }
-  }
-  self.subscriptionOptionButtons = [NSMutableDictionary dictionaryWithCapacity:providers.count];
-
-  const CGFloat optionTargetDocWidth = 492.0;
-  const BOOL agentScrollNeedsVerticalScroller = providers.count > 6;
-  const CGFloat agentVerticalScrollerWidth = agentScrollNeedsVerticalScroller
-                                               ? [NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:NSScroller.preferredScrollerStyle]
-                                               : 0.0;
-  NSScrollView* agentScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(34.0, 154.0, optionTargetDocWidth + agentVerticalScrollerWidth, 300.0)];
-  agentScroll.drawsBackground = NO;
-  agentScroll.hasVerticalScroller = agentScrollNeedsVerticalScroller;
-  agentScroll.hasHorizontalScroller = NO;
-  agentScroll.autohidesScrollers = YES;
-  agentScroll.borderType = NSNoBorder;
-  agentScroll.usesPredominantAxisScrolling = YES;
-  agentScroll.horizontalScrollElasticity = NSScrollElasticityNone;
-  agentScroll.verticalScrollElasticity = NSScrollElasticityNone;
-  [card addSubview:agentScroll];
-
-  const CGFloat optionWidth = 240.0;
-  const CGFloat optionHeight = 92.0;
-  const CGFloat optionGap = 12.0;
-  const NSUInteger optionColumnCount = 2;
-  const NSUInteger optionRowCount = (providers.count + optionColumnCount - 1) / optionColumnCount;
-  const CGFloat optionDocWidth = optionColumnCount * optionWidth + (optionColumnCount - 1) * optionGap;
-  const CGFloat optionDocHeight = MAX(agentScroll.frame.size.height, optionRowCount * optionHeight + (optionRowCount - 1) * optionGap);
-  FlippedView* agentList = [[FlippedView alloc] initWithFrame:NSMakeRect(0.0, 0.0, optionDocWidth, optionDocHeight)];
-  agentList.wantsLayer = YES;
-  agentList.layer.backgroundColor = NSColor.clearColor.CGColor;
-  agentScroll.documentView = agentList;
-
-  for (NSUInteger index = 0; index < providers.count; index += 1) {
-    NSDictionary* provider = NativeDictionary(providers[index]);
-    if (!provider) continue;
-    NSUInteger column = index % optionColumnCount;
-    NSUInteger row = index / optionColumnCount;
-    CGFloat optionX = (CGFloat)column * (optionWidth + optionGap);
-    CGFloat optionY = (CGFloat)row * (optionHeight + optionGap);
-    RadiusNuxSubscriptionOptionButton* option = [[RadiusNuxSubscriptionOptionButton alloc] initWithFrame:NSMakeRect(optionX, optionY, optionWidth, optionHeight)
-                                                                                                   title:NativeString(DictionaryValue(provider, @"label"), @"Agent")
-                                                                                                subtitle:[self setupSubtitleForSubscriptionProvider:provider]
-                                                                                                  logoId:NativeString(DictionaryValue(provider, @"logo"), @"codex")
-                                                                                                  target:self
-                                                                                                  action:@selector(connectSubscriptionProvider:)];
-    option.identifier = NativeString(DictionaryValue(provider, @"id"), @"");
-    self.subscriptionOptionButtons[option.identifier] = option;
-    [agentList addSubview:option];
-  }
-
-  [self selectSubscriptionProviderId:selectedProvider ?: @""];
-
-  CGFloat nextButtonWidth = 124.0;
-  NSString* nextButtonTitle = @"Continue ↩";
-  NSButton* nextButton = [NSButton buttonWithTitle:nextButtonTitle target:self action:@selector(connectSelectedSubscriptionProvider:)];
-  nextButton.frame = NSMakeRect(leftWidth - 34.0 - nextButtonWidth, 482.0, nextButtonWidth, 38.0);
-  nextButton.keyEquivalent = @"\r";
-  nextButton.keyEquivalentModifierMask = 0;
-  nextButton.bordered = NO;
-  nextButton.focusRingType = NSFocusRingTypeNone;
-  nextButton.font = RadiusNuxSansFont(16.5, NSFontWeightSemibold);
-  nextButton.wantsLayer = YES;
-  nextButton.layer.cornerRadius = 8.0;
-  nextButton.layer.backgroundColor = [NSColor blackColor].CGColor;
-  nextButton.contentTintColor = NSColor.whiteColor;
-  AdjustTrailingReturnGlyphForButton(nextButton, -1.0);
-  [card addSubview:nextButton];
-  self.subscriptionNextButton = nextButton;
-
-  const CGFloat skipButtonWidth = 76.0;
-  NSButton* skipButton = [NSButton buttonWithTitle:@"Skip" target:self action:@selector(skipSubscription:)];
-  skipButton.frame = NSMakeRect(34.0, 482.0, skipButtonWidth, 38.0);
-  RadiusNuxStyleSecondaryFilledActionButton(skipButton);
-  [card addSubview:skipButton];
-
-  [self updateSubscriptionNextButtonState];
-
-  [self addBottomNavigationToScene:scene];
-  if (self.subscriptionDeviceCode.length > 0) {
-    [self showSubscriptionDeviceCodeModalAnimated:NO];
-  }
+  [self renderSettingsSubscriptionScene];
 }
 
 - (void)renderPrivacyScene {
-  [self hideSkipSubscriptionConfirmationAnimated:NO];
-  [self.apiKeyOverlay removeFromSuperview];
-  self.apiKeyOverlay = nil;
-  self.apiKeyModal = nil;
-  self.apiKeyField = nil;
-  self.apiKeyErrorLabel = nil;
-  [self hideSubscriptionDeviceCodeModalAnimated:NO];
-
-  FlippedView* scene = [self sceneContainerForPhase:@"privacy"
-                                           animated:[self shouldAnimateToPhase:@"privacy"]
-                                          direction:1.0
-                                        resetTimers:YES];
-  NSRect bounds = scene.bounds;
-  const CGFloat cardWidth = 940.0;
-  const CGFloat cardHeight = 545.0;
-  const CGFloat leftWidth = 560.0;
-  NSRect cardFrame = RadiusNuxCenteredIntegralRect(bounds, cardWidth, cardHeight);
-
-  FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
-  shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
-  shadowHost.wantsLayer = YES;
-  shadowHost.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.16].CGColor;
-  shadowHost.layer.shadowOpacity = 1.0;
-  shadowHost.layer.shadowRadius = 24.0;
-  shadowHost.layer.shadowOffset = NSMakeSize(0.0, -10.0);
-  [scene addSubview:shadowHost];
-
-  FlippedView* card = [[FlippedView alloc] initWithFrame:shadowHost.bounds];
-  card.wantsLayer = YES;
-  card.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  card.layer.cornerRadius = RadiusNuxLargeCardCornerRadius;
-  card.layer.masksToBounds = YES;
-  [shadowHost addSubview:card];
-
-  CGFloat heroX = leftWidth;
-  CGFloat heroWidth = cardWidth - heroX;
-  NSImage* heroImage = [self imageForAssetKey:@"privacyHeroImagePath" fallbackAccountAsset:@""];
-  if (!heroImage) {
-    heroImage = SettingsAssetImage(@"settings/nux/privacy-hero.png");
-  }
-  if (heroImage) {
-    BrandImportHeroView* heroView = [[BrandImportHeroView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)
-                                                                         image:heroImage];
-    [card addSubview:heroView];
-  } else {
-    FlippedView* heroFallback = [[FlippedView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)];
-    heroFallback.wantsLayer = YES;
-    heroFallback.layer.backgroundColor = HexColor(0xEDE7DA).CGColor;
-    [card addSubview:heroFallback];
-  }
-
-  NSTextField* title = [NSTextField labelWithString:RadiusNuxScreenTitleText(YES, @"Skip the ads and trackers")];
-  title.font = RadiusNuxScreenTitleFont(YES, 26.0, NSFontWeightSemibold);
-  title.textColor = [NSColor labelColor];
-  title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
-  [card addSubview:title];
-
-  NSTextField* body = [NSTextField wrappingLabelWithString:@"Browse with fewer distractions thanks to a built-in ad blocker. You can always use your own Chrome extensions too."];
-  body.font = RadiusNuxSansFont(15.0, NSFontWeightRegular);
-  body.textColor = [NSColor secondaryLabelColor];
-  body.preferredMaxLayoutWidth = leftWidth - 84.0;
-  body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 58.0);
-  [card addSubview:body];
-
-  self.privacyOptionButtons = [NSMutableDictionary dictionaryWithCapacity:2];
-  const CGFloat optionWidth = 240.0;
-  const CGFloat optionHeight = 92.0;
-  const CGFloat optionGap = 12.0;
-  CGFloat optionX = 34.0;
-  CGFloat optionY = 166.0;
-
-  RadiusNuxDefaultBrowserOptionButton* yesOption = [[RadiusNuxDefaultBrowserOptionButton alloc] initWithFrame:NSMakeRect(optionX, optionY, optionWidth, optionHeight)
-                                                                                                  title:@"Yes, use our built in Radius Adblock"
-                                                                                                 target:self
-                                                                                                 action:@selector(choosePrivacyOption:)];
-  yesOption.identifier = @"yes";
-  self.privacyOptionButtons[yesOption.identifier] = yesOption;
-  [card addSubview:yesOption];
-
-  RadiusNuxDefaultBrowserOptionButton* noOption = [[RadiusNuxDefaultBrowserOptionButton alloc] initWithFrame:NSMakeRect(optionX + optionWidth + optionGap, optionY, optionWidth, optionHeight)
-                                                                                                 title:@"No, I want to wait 30 seconds to watch a YouTube video."
-                                                                                                target:self
-                                                                                                action:@selector(choosePrivacyOption:)];
-  noOption.identifier = @"no";
-  self.privacyOptionButtons[noOption.identifier] = noOption;
-  [card addSubview:noOption];
-
-  CGFloat nextButtonWidth = 100.0;
-  NSButton* nextButton = [NSButton buttonWithTitle:@"Next ↩" target:self action:@selector(confirmPrivacyChoice:)];
-  nextButton.frame = NSMakeRect(leftWidth - 34.0 - nextButtonWidth, 482.0, nextButtonWidth, 38.0);
-  nextButton.bordered = NO;
-  nextButton.focusRingType = NSFocusRingTypeNone;
-  nextButton.font = RadiusNuxSansFont(16.5, NSFontWeightSemibold);
-  nextButton.wantsLayer = YES;
-  nextButton.layer.cornerRadius = 8.0;
-  nextButton.layer.backgroundColor = [NSColor blackColor].CGColor;
-  nextButton.contentTintColor = NSColor.whiteColor;
-  AdjustTrailingReturnGlyphForButton(nextButton, -1.0);
-  [card addSubview:nextButton];
-  self.privacyNextButton = nextButton;
-  [self selectPrivacyChoice:(self.selectedPrivacyChoice.length > 0 ? self.selectedPrivacyChoice : @"yes")];
-
-  [self addBottomNavigationToScene:scene];
+  [self renderSettingsPrivacyScene];
 }
 
 - (void)renderDefaultBrowserScene {
-  [self.apiKeyOverlay removeFromSuperview];
-  self.apiKeyOverlay = nil;
-  self.apiKeyModal = nil;
-  self.apiKeyField = nil;
-  self.apiKeyErrorLabel = nil;
-  [self hideSubscriptionDeviceCodeModalAnimated:NO];
-
-  FlippedView* scene = [self sceneContainerForPhase:@"default-browser"
-                                           animated:[self shouldAnimateToPhase:@"default-browser"]
-                                          direction:1.0
-                                        resetTimers:YES];
-  NSRect bounds = scene.bounds;
-  const CGFloat cardWidth = 940.0;
-  const CGFloat cardHeight = 545.0;
-  const CGFloat leftWidth = 560.0;
-  NSRect cardFrame = RadiusNuxCenteredIntegralRect(bounds, cardWidth, cardHeight);
-
-  FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
-  shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
-  shadowHost.wantsLayer = YES;
-  shadowHost.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.16].CGColor;
-  shadowHost.layer.shadowOpacity = 1.0;
-  shadowHost.layer.shadowRadius = 24.0;
-  shadowHost.layer.shadowOffset = NSMakeSize(0.0, -10.0);
-  [scene addSubview:shadowHost];
-
-  FlippedView* card = [[FlippedView alloc] initWithFrame:shadowHost.bounds];
-  card.wantsLayer = YES;
-  card.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  card.layer.cornerRadius = RadiusNuxLargeCardCornerRadius;
-  card.layer.masksToBounds = YES;
-  [shadowHost addSubview:card];
-
-  CGFloat heroX = leftWidth;
-  CGFloat heroWidth = cardWidth - heroX;
-  NSImage* heroImage = [self imageForAssetKey:@"defaultBrowserHeroImagePath" fallbackAccountAsset:@""];
-  if (!heroImage) {
-    heroImage = SettingsAssetImage(@"settings/nux/default-browser-hero.png");
-  }
-  if (heroImage) {
-    BrandImportHeroView* heroView = [[BrandImportHeroView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)
-                                                                         image:heroImage];
-    [card addSubview:heroView];
-  } else {
-    FlippedView* heroFallback = [[FlippedView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)];
-    heroFallback.wantsLayer = YES;
-    heroFallback.layer.backgroundColor = HexColor(0xEEF4EE).CGColor;
-    [card addSubview:heroFallback];
-  }
-
-  NSTextField* title = [NSTextField labelWithString:RadiusNuxScreenTitleText(YES, @"Settle down with Radius")];
-  title.font = RadiusNuxScreenTitleFont(YES, 26.0, NSFontWeightSemibold);
-  title.textColor = [NSColor labelColor];
-  title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
-  [card addSubview:title];
-
-  NSTextField* body = [NSTextField wrappingLabelWithString:@"Choose whether Radius should open links by default. You can change this later in System Settings."];
-  body.font = RadiusNuxSansFont(15.0, NSFontWeightRegular);
-  body.textColor = [NSColor secondaryLabelColor];
-  body.preferredMaxLayoutWidth = leftWidth - 84.0;
-  body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 46.0);
-  [card addSubview:body];
-
-  self.defaultBrowserOptionButtons = [NSMutableDictionary dictionaryWithCapacity:2];
-  const CGFloat optionWidth = 240.0;
-  const CGFloat optionHeight = 92.0;
-  const CGFloat optionGap = 12.0;
-  CGFloat optionX = 34.0;
-  CGFloat optionY = 166.0;
-
-  RadiusNuxDefaultBrowserOptionButton* yesOption = [[RadiusNuxDefaultBrowserOptionButton alloc] initWithFrame:NSMakeRect(optionX, optionY, optionWidth, optionHeight)
-                                                                                                  title:@"Yes, make Radius my default browser"
-                                                                                                 target:self
-                                                                                                 action:@selector(chooseDefaultBrowserOption:)];
-  yesOption.identifier = @"yes";
-  self.defaultBrowserOptionButtons[yesOption.identifier] = yesOption;
-  [card addSubview:yesOption];
-
-  RadiusNuxDefaultBrowserOptionButton* noOption = [[RadiusNuxDefaultBrowserOptionButton alloc] initWithFrame:NSMakeRect(optionX + optionWidth + optionGap, optionY, optionWidth, optionHeight)
-                                                                                                 title:@"No, still exploring my options"
-                                                                                                target:self
-                                                                                                action:@selector(chooseDefaultBrowserOption:)];
-  noOption.identifier = @"no";
-  self.defaultBrowserOptionButtons[noOption.identifier] = noOption;
-  [card addSubview:noOption];
-
-  CGFloat nextButtonWidth = 100.0;
-  NSButton* nextButton = [NSButton buttonWithTitle:@"Next ↩" target:self action:@selector(confirmDefaultBrowserChoice:)];
-  nextButton.frame = NSMakeRect(leftWidth - 34.0 - nextButtonWidth, 482.0, nextButtonWidth, 38.0);
-  nextButton.bordered = NO;
-  nextButton.focusRingType = NSFocusRingTypeNone;
-  nextButton.font = RadiusNuxSansFont(16.5, NSFontWeightSemibold);
-  nextButton.wantsLayer = YES;
-  nextButton.layer.cornerRadius = 8.0;
-  nextButton.layer.backgroundColor = [NSColor blackColor].CGColor;
-  nextButton.contentTintColor = NSColor.whiteColor;
-  AdjustTrailingReturnGlyphForButton(nextButton, -1.0);
-  [card addSubview:nextButton];
-  self.defaultBrowserNextButton = nextButton;
-  [self selectDefaultBrowserChoice:self.selectedDefaultBrowserChoice ?: @""];
-
-  [self addBottomNavigationToScene:scene];
+  [self renderSettingsDefaultBrowserScene];
 }
 
 - (void)renderStampRevealScene {
-  [self.apiKeyOverlay removeFromSuperview];
-  self.apiKeyOverlay = nil;
-  self.apiKeyModal = nil;
-  self.apiKeyField = nil;
-  self.apiKeyErrorLabel = nil;
-  [self hideSubscriptionDeviceCodeModalAnimated:NO];
-  self.stampExportView = nil;
-
-  FlippedView* scene = [self sceneContainerForPhase:@"stamp"
-                                           animated:[self shouldAnimateToPhase:@"stamp"]
-                                          direction:1.0
-                                        resetTimers:YES];
-  NSRect bounds = scene.bounds;
-  const CGFloat cardWidth = 940.0;
-  const CGFloat cardHeight = 545.0;
-  const CGFloat leftWidth = 500.0;
-  NSRect cardFrame = RadiusNuxCenteredIntegralRect(bounds, cardWidth, cardHeight);
-  cardFrame.origin.y += 12.0;
-
-  FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
-  shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
-  shadowHost.wantsLayer = YES;
-  shadowHost.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.16].CGColor;
-  shadowHost.layer.shadowOpacity = 1.0;
-  shadowHost.layer.shadowRadius = 24.0;
-  shadowHost.layer.shadowOffset = NSMakeSize(0.0, -10.0);
-  [scene addSubview:shadowHost];
-
-  FlippedView* card = [[FlippedView alloc] initWithFrame:shadowHost.bounds];
-  card.wantsLayer = YES;
-  card.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  card.layer.cornerRadius = RadiusNuxLargeCardCornerRadius;
-  card.layer.masksToBounds = YES;
-  [shadowHost addSubview:card];
-
-  CGFloat heroX = leftWidth;
-  CGFloat heroWidth = cardWidth - heroX;
-  NSImage* heroImage = [self imageForAssetKey:@"stampPageBackgroundImagePath" fallbackAccountAsset:@""];
-  if (!heroImage) {
-    heroImage = SettingsAssetImage(@"settings/nux/stamp_page_background.png");
-  }
-  if (heroImage) {
-    NSImageView* heroView = [[NSImageView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)];
-    heroView.image = heroImage;
-    heroView.imageScaling = NSImageScaleAxesIndependently;
-    [card addSubview:heroView];
-  } else {
-    FlippedView* heroFallback = [[FlippedView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)];
-    heroFallback.wantsLayer = YES;
-    heroFallback.layer.backgroundColor = HexColor(0xEFE6D5).CGColor;
-    [card addSubview:heroFallback];
-  }
-
-  NSString* rawName = self.firstName.length > 0 ? self.firstName : @"there";
-  NSString* titleText = [NSString stringWithFormat:@"You're all set, %@", rawName];
-  NSTextField* title = RadiusNuxLabel(RadiusNuxDisplayText(titleText),
-    NSMakeRect(38.0, 74.0, leftWidth - 76.0, 36.0),
-    RadiusNuxDisplayFont(25.0, NSFontWeightBlack),
-    HexColor(0x3A3A3D),
-    NSTextAlignmentLeft);
-  title.maximumNumberOfLines = 1;
-  [card addSubview:title];
-
-  NSTextField* body = [NSTextField wrappingLabelWithString:
-      @"You're ready to experience a new way to work. Here's a stamp from the Radius launch collection. Keep exploring to collect them all.\n\nCode, browse, and orchestrate agents all in one place.\n\nRadius is the center of your workday."];
-  body.frame = NSMakeRect(38.0, 136.0, leftWidth - 110.0, 188.0);
-  body.font = RadiusNuxSansFont(16.0, NSFontWeightRegular);
-  body.textColor = HexColor(0x303033);
-  body.lineBreakMode = NSLineBreakByWordWrapping;
-  [card addSubview:body];
-
-  NSString* colorPath = NativeString(DictionaryValue([self assetDictionary], @"stampColorImagePath"), @"");
-  if (colorPath.length == 0) {
-    colorPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
-  }
-  NSString* grayPath = NativeString(DictionaryValue([self assetDictionary], @"stampGrayImagePath"), @"");
-  NSImage* colorStamp = colorPath.length > 0 ? [self cachedImageForPath:colorPath] : nil;
-  NSImage* grayStamp = grayPath.length > 0 ? [self cachedImageForPath:grayPath] : nil;
-  NSImage* stampImage = colorStamp ?: grayStamp;
-
-  const CGFloat stampWidth = 260.0;
-  const CGFloat stampHeight = 350.0;
-  const CGFloat stampY = 74.0;
-  NSRect stampContentFrame = NSMakeRect(heroX + floor((heroWidth - stampWidth) / 2.0), stampY, stampWidth, stampHeight);
-  if (stampImage) {
-    NSView* stampHost = [[NSView alloc] initWithFrame:stampContentFrame];
-    stampHost.wantsLayer = YES;
-    stampHost.layer.shadowColor = NSColor.blackColor.CGColor;
-    stampHost.layer.shadowOpacity = 0.20;
-    stampHost.layer.shadowRadius = 12.0;
-    stampHost.layer.shadowOffset = NSMakeSize(0.0, -6.0);
-    [card addSubview:stampHost];
-    self.stampExportView = stampHost;
-
-    NSImageView* stampView = [[NSImageView alloc] initWithFrame:stampHost.bounds];
-    stampView.image = stampImage;
-    stampView.imageScaling = NSImageScaleProportionallyUpOrDown;
-    stampView.wantsLayer = YES;
-    stampView.layer.minificationFilter = kCAFilterNearest;
-    stampView.layer.magnificationFilter = kCAFilterNearest;
-    NSString* stampName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Radius Stamp");
-    NSString* stampOwnerFirstName = [rawName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSString* stampOwnerLastName = [self.lastName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
-    BOOL hasStampOwnerFirstName = stampOwnerFirstName.length > 0 && [stampOwnerFirstName caseInsensitiveCompare:@"there"] != NSOrderedSame;
-    BOOL hasStampOwnerLastName = stampOwnerLastName.length > 0;
-    NSString* stampOwnerName = hasStampOwnerFirstName && hasStampOwnerLastName
-      ? [NSString stringWithFormat:@"%@ %@", stampOwnerFirstName, stampOwnerLastName]
-      : (hasStampOwnerFirstName ? stampOwnerFirstName : stampOwnerLastName);
-    BOOL hasStampOwnerName = stampOwnerName.length > 0;
-    stampView.accessibilityLabel = hasStampOwnerName
-      ? [NSString stringWithFormat:@"Radius stamp for %@: %@", stampOwnerName, stampName]
-      : [NSString stringWithFormat:@"Radius stamp: %@", stampName];
-    [stampHost addSubview:stampView];
-
-    if (hasStampOwnerName) {
-      NSFont* ownerFont = RadiusNuxMonoFont(24.0, NSFontWeightBold);
-      NSColor* ownerColor = [[NSColor blackColor] colorWithAlphaComponent:0.76];
-      if (hasStampOwnerFirstName) {
-        NSTextField* firstNameLabel = RadiusNuxLabel(stampOwnerFirstName.uppercaseString,
-          NSMakeRect(28.0, 46.0, stampWidth - 56.0, 34.0),
-          ownerFont,
-          ownerColor,
-          NSTextAlignmentLeft);
-        firstNameLabel.maximumNumberOfLines = 1;
-        firstNameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-        [stampHost addSubview:firstNameLabel];
-      }
-      if (hasStampOwnerLastName) {
-        NSTextField* lastNameLabel = RadiusNuxLabel(stampOwnerLastName.uppercaseString,
-          NSMakeRect(28.0, 18.0, stampWidth - 56.0, 34.0),
-          ownerFont,
-          ownerColor,
-          NSTextAlignmentLeft);
-        lastNameLabel.maximumNumberOfLines = 1;
-        lastNameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-        [stampHost addSubview:lastNameLabel];
-      }
-      NSString* stampOwnerTag = NativeString(DictionaryValue([self assetDictionary], @"stampOwnerTag"), @"");
-      if (stampOwnerTag.length > 0) {
-        NSFont* tagFont = RadiusNuxMonoFont(10.5, NSFontWeightMedium);
-        NSString* tagText = stampOwnerTag.uppercaseString;
-        NSTextField* tagLabel = RadiusNuxLabel(tagText,
-          NSZeroRect,
-          tagFont,
-          [[NSColor blackColor] colorWithAlphaComponent:0.72],
-          NSTextAlignmentLeft);
-        CGFloat tagWidth = MIN(stampWidth - 56.0, ceil(tagLabel.fittingSize.width) + 14.0);
-        NSView* tagPill = [[NSView alloc] initWithFrame:NSMakeRect(28.0, 84.0, tagWidth, 22.0)];
-        tagPill.wantsLayer = YES;
-        tagPill.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.09].CGColor;
-        tagPill.layer.cornerRadius = 5.0;
-        [stampHost addSubview:tagPill];
-
-        tagLabel.frame = NSMakeRect(7.0, 3.0, tagWidth - 14.0, 16.0);
-        tagLabel.maximumNumberOfLines = 1;
-        tagLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-        [tagPill addSubview:tagLabel];
-      }
-      stampHost.accessibilityLabel = [NSString stringWithFormat:@"Stamp owner: %@", stampOwnerName];
-    }
-  }
-
-  if (!stampImage) {
-    NSTextField* fallback = RadiusNuxLabel(@"RADIUS",
-      NSMakeRect(NSMinX(stampContentFrame), NSMidY(stampContentFrame) - 24.0, NSWidth(stampContentFrame), 48.0),
-      RadiusNuxDisplayFont(34.0, NSFontWeightBlack),
-      [[NSColor blackColor] colorWithAlphaComponent:0.30],
-      NSTextAlignmentCenter);
-    fallback.maximumNumberOfLines = 1;
-    [card addSubview:fallback];
-  }
-
-  NSString* stampName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Radius Stamp");
-  NSString* stampRarity = NativeString(DictionaryValue([self assetDictionary], @"stampRarity"), @"");
-  id dropRateValue = DictionaryValue([self assetDictionary], @"stampDropRatePercent");
-  CGFloat dropRate = [dropRateValue respondsToSelector:@selector(doubleValue)] ? [dropRateValue doubleValue] : 0.0;
-  NSString* statusText = stampName;
-  if (stampRarity.length > 0 && dropRate > 0.0) {
-    statusText = [NSString stringWithFormat:@"%@ · %@ · %.0f%%", stampName, stampRarity.capitalizedString, dropRate];
-  } else if (stampRarity.length > 0) {
-    statusText = [NSString stringWithFormat:@"%@ · %@", stampName, stampRarity.capitalizedString];
-  }
-  const CGFloat stampStatusY = NSMaxY(stampContentFrame) + 10.0;
-  self.stampStatusLabel = RadiusNuxLabel(statusText,
-    NSMakeRect(heroX, stampStatusY, heroWidth, 24.0),
-    RadiusNuxSansFont(14.0, NSFontWeightSemibold),
-    HexColor(0x2F2F32),
-    NSTextAlignmentCenter);
-  self.stampStatusLabel.maximumNumberOfLines = 1;
-  [card addSubview:self.stampStatusLabel];
-
-  const CGFloat stampActionButtonWidth = 44.0;
-  const CGFloat stampActionButtonHeight = 44.0;
-  const CGFloat stampActionButtonGap = 10.0;
-  NSArray<NSButton*>* actionButtons = @[
-    [self stampActionButtonWithSymbol:@"square.and.arrow.up" toolTip:@"Share stamp" action:@selector(shareStamp:)],
-    [self stampActionButtonWithSymbol:@"arrow.down.to.line" toolTip:@"Save stamp" action:@selector(downloadStamp:)],
-    [self stampActionButtonWithSymbol:@"arrow.triangle.2.circlepath" toolTip:@"Get another stamp" action:@selector(rerollStamp:)],
-  ];
-  CGFloat actionRowWidth = actionButtons.count * stampActionButtonWidth + (actionButtons.count - 1) * stampActionButtonGap;
-  CGFloat actionX = heroX + floor((heroWidth - actionRowWidth) / 2.0);
-  const CGFloat stampActionY = stampStatusY + 36.0;
-  for (NSButton* button in actionButtons) {
-    button.frame = NSMakeRect(actionX, stampActionY, stampActionButtonWidth, stampActionButtonHeight);
-    [card addSubview:button];
-    actionX += stampActionButtonWidth + stampActionButtonGap;
-  }
-  self.stampActionButtons = actionButtons;
-  [self setStampActionControlsVisible:YES animated:NO];
-
-  const CGFloat finishButtonWidth = 146.0;
-  NSButton* finishButton = [NSButton buttonWithTitle:@"Enter Radius ↩" target:self action:@selector(finishNux:)];
-  finishButton.frame = NSMakeRect(leftWidth - 38.0 - finishButtonWidth, 454.0, finishButtonWidth, 38.0);
-  finishButton.bordered = NO;
-  finishButton.focusRingType = NSFocusRingTypeNone;
-  finishButton.font = RadiusNuxSansFont(16.5, NSFontWeightSemibold);
-  finishButton.wantsLayer = YES;
-  finishButton.layer.cornerRadius = 8.0;
-  finishButton.layer.backgroundColor = [NSColor blackColor].CGColor;
-  finishButton.contentTintColor = NSColor.whiteColor;
-  finishButton.enabled = YES;
-  finishButton.alphaValue = 1.0;
-  AdjustTrailingReturnGlyphForButton(finishButton, -1.0);
-  [card addSubview:finishButton];
-  self.stampFinishButton = finishButton;
-
-  [self addBottomNavigationToScene:scene];
-  [self refreshBottomNavigationState];
-  [self showStampConfettiInView:scene];
+  [self renderSettingsStampScene];
 }
 
 - (NSArray<NSString*>*)cardOpeningFramePaths {
@@ -5319,7 +4139,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [self resetPostcardAnimationState];
   NSArray<NSString*>* frames = [self cardOpeningFramePaths];
   [self preloadImagePaths:frames];
-  [self playEnvelopeOpeningSoundIfConfigured];
   [self renderCardOpeningFrame];
 
   if (frames.count <= 1) {
@@ -5390,7 +4209,6 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)beginReadingCardAnimation {
-  [self stopEnvelopeOpeningSound];
   self.readingCardStep = 2;
   [self renderPostcardScene];
 
@@ -5410,57 +4228,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)renderPostcardScene {
-  BOOL shouldAnimate = [self shouldAnimateToPhase:@"postcard"];
-  NSInteger step = MAX(1, self.readingCardStep);
-  FlippedView* scene = nil;
-  if (shouldAnimate) {
-    scene = [self sceneContainerForPhase:@"postcard" animated:YES direction:1.0 resetTimers:NO];
-  } else {
-    self.phase = @"postcard";
-    [self emitAnalyticsStepViewedIfNeeded:self.phase];
-    scene = [self activeContentContainer];
-    [self removeActiveContentSubviews];
-  }
-  NSRect bounds = scene.bounds;
-  const CGFloat cardWidth = [self postcardWidthForReadingStep:step];
-  NSArray<NSString*>* openingFrames = [self cardOpeningFramePaths];
-  NSString* openFramePath = openingFrames.lastObject;
-  NSImage* postcard = openFramePath.length > 0 ? [self cachedImageForPath:openFramePath] : nil;
-  NSSize postcardImageSize = RadiusNuxImagePixelSize(postcard);
-  const CGFloat cardHeight = round(cardWidth * (postcardImageSize.width > 0.0 ? postcardImageSize.height / postcardImageSize.width : 722.0 / 769.0));
-  NSRect cardFrame = RadiusNuxCenteredIntegralRect(bounds, cardWidth, cardHeight);
-  if (step >= 3) cardFrame.origin.y -= 24.0;
-  FlippedView* cardContainer = [[FlippedView alloc] initWithFrame:cardFrame];
-  cardContainer.wantsLayer = YES;
-  cardContainer.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.18].CGColor;
-  cardContainer.layer.shadowOpacity = 1.0;
-  cardContainer.layer.shadowRadius = 18.0;
-  cardContainer.layer.shadowOffset = NSMakeSize(0.0, -8.0);
-  [scene addSubview:cardContainer];
-  self.hasRenderedPostcardCard = YES;
-  self.lastPostcardCardWidth = cardWidth;
-  self.lastPostcardReadingStep = step;
-
-  if (postcard) {
-    NSImageView* imageView = [[NSImageView alloc] initWithFrame:cardContainer.bounds];
-    imageView.image = postcard;
-    imageView.imageScaling = NSImageScaleAxesIndependently;
-    [cardContainer addSubview:imageView];
-  } else {
-    cardContainer.layer.backgroundColor = [[NSColor colorWithCalibratedRed:0.96 green:0.90 blue:0.82 alpha:1.0] CGColor];
-  }
-
-  NSString* name = self.firstName.length > 0 ? self.firstName : @"there";
-  NSString* message = [NSString stringWithFormat:@"Dear %@,\n\nYour browser is the place where you spend much of your workday. We're grateful that you are trusting us with it.\n\nWe're building Radius because we believe the tools we use everyday should help us stay focused, creative, and in flow. Your feedback plays a huge role in shaping what we build next.\n\nWe're excited to have you with us.\n\nBest,\nQuentin & Michael", name];
-  NSTextField* messageLabel = [NSTextField wrappingLabelWithString:message];
-  messageLabel.frame = RadiusNuxIntegralRect(NSMakeRect(cardWidth * 0.10, cardHeight * 0.38, cardWidth * 0.65, cardHeight * 0.50));
-  messageLabel.font = RadiusNuxSansFont(step >= 3 ? 16.0 : 15.0, NSFontWeightRegular);
-  messageLabel.textColor = HexColor(0x171717);
-  messageLabel.alignment = NSTextAlignmentLeft;
-  messageLabel.lineBreakMode = NSLineBreakByWordWrapping;
-  [cardContainer addSubview:messageLabel];
-
-  [self addBottomNavigationToScene:scene];
+  [self renderSettingsPostcardScene];
 }
 
 - (void)renderCompletedPostcardSceneForNavigation {
@@ -5476,8 +4244,14 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   EmitNuxAnalyticsInteraction(@"navigation_back_selected", nil);
 
   NSString* phase = self.phase ?: @"";
+  if ([phase isEqualToString:@"password-setup"]) {
+    [self emitPasswordSetupOperation:@"back"];
+    return;
+  }
   if ([phase isEqualToString:@"intro"]) {
-    [self renderSplashScene];
+    self.nuxTutorialPaused=YES;
+    if(self.nuxTutorialStep>0){self.nuxTutorialStep--;[self renderIntroScene];}
+    else [self renderSplashScene];
     return;
   }
   if ([phase isEqualToString:@"auth"]) {
@@ -5485,6 +4259,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
       [self goBackFromAuthVerification:sender];
       return;
     }
+    // Back is a review action. Stay here until explicit Play or Skip, rather
+    // than automatically advancing back into the account page.
+    self.nuxTutorialPaused=YES;
     [self renderIntroScene];
     return;
   }
@@ -5506,16 +4283,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if ([phase isEqualToString:@"subscription"]) {
     self.panel.delegate = self;
     self.embeddedImportContentView = nil;
-    self.importStartRequested = NO;
-    [self renderImportLoadingScene];
+    NSString* email = self.authEmailField.stringValue ?: @"";
+    [self renderAuthFormSceneWithMode:(self.authSignupMode ? @"signup" : @"signin") email:email error:@"" busy:NO];
     return;
   }
   if ([phase isEqualToString:@"privacy"]) {
-    [self renderSubscriptionScene];
+    [self emitPasswordSetupOperation:@"show"];
     return;
   }
   if ([phase isEqualToString:@"default-browser"]) {
-    [self renderPrivacyScene];
+    if(!RadiusNuxApplePasswordsEnabled()){[self renderSettingsAppearanceScene];return;}
+    [self emitPasswordSetupOperation:@"show"];
     return;
   }
   if ([phase isEqualToString:@"stamp"]) {
@@ -5532,12 +4310,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   EmitNuxAnalyticsInteraction(@"navigation_forward_selected", nil);
 
   NSString* phase = self.phase ?: @"";
+  if ([phase isEqualToString:@"import-result"]) { [[self activeForwardActionButton] performClick:sender]; return; }
+  if ([phase isEqualToString:@"password-setup"]) {
+    [self.passwordSetupNextButton performClick:sender];
+    return;
+  }
   if ([phase isEqualToString:@"splash"]) {
     [self renderIntroScene];
     return;
   }
   if ([phase isEqualToString:@"intro"]) {
-    [self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO];
+    [self advanceNuxTutorial:sender];
     return;
   }
   if ([phase isEqualToString:@"postcard"]) {
@@ -5551,7 +4334,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
       [self refreshBottomNavigationState];
       return;
     }
-    [self renderSubscriptionScene];
+    [self emitPasswordSetupOperation:@"show"];
     return;
   }
   if ([phase isEqualToString:@"subscription"]) {
@@ -5582,11 +4365,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)continueFromIntro:(id)sender {
   (void)sender;
-  [self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO];
+  self.nuxTutorialStep=0;
+  [self renderIntroScene];
 }
 
 - (void)toggleAuthMode:(id)sender {
   (void)sender;
+  if(self.authBusy||![self.phase isEqual:@"auth"]||RadiusNuxAuthIsVerificationStep(self.authStep))return;
   NSString* email = self.authEmailField.stringValue ?: @"";
   NSString* nextMode = self.authSignupMode ? @"signin" : @"signup";
   EmitNuxAnalyticsInteraction(@"auth_mode_toggled", @{
@@ -5698,7 +4483,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)openPostcard:(id)sender {
   (void)sender;
   EmitNuxAnalyticsInteraction(@"postcard_opened", nil);
-  [self startCardOpeningScene];
+  [self renderSubscriptionScene];
 }
 
 - (void)startImport:(id)sender {
@@ -5930,24 +4715,34 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSString* normalizedProviderId = providerId ?: @"";
   if (
     normalizedProviderId.length > 0
-    && (!self.subscriptionOptionButtons[normalizedProviderId] || ![self isSubscriptionProviderAuthenticated:normalizedProviderId])
+    && !self.subscriptionOptionButtons[normalizedProviderId]
   ) {
     normalizedProviderId = @"";
   }
 
   self.selectedSubscriptionProvider = normalizedProviderId;
   for (NSString* optionProviderId in self.subscriptionOptionButtons) {
-    RadiusNuxSubscriptionOptionButton* option = self.subscriptionOptionButtons[optionProviderId];
-    option.agentSelected = [optionProviderId isEqualToString:normalizedProviderId];
+    RadiusSettingsOnboardingChoice* option = self.subscriptionOptionButtons[optionProviderId];
+    option.state = [optionProviderId isEqualToString:normalizedProviderId] ? NSControlStateValueOn : NSControlStateValueOff; option.needsDisplay = YES;
   }
   [self updateSubscriptionNextButtonState];
 }
 
 - (void)updateSubscriptionNextButtonState {
   if (!self.subscriptionNextButton) return;
-  BOOL hasSelection = [self hasAuthenticatedSubscriptionSelection];
-  self.subscriptionNextButton.enabled = hasSelection;
-  self.subscriptionNextButton.alphaValue = hasSelection ? 1.0 : 0.42;
+  BOOL connected = [self hasAuthenticatedSubscriptionSelection];
+  NSDictionary* harness = [self agentHarnessForId:self.selectedSubscriptionProvider];
+  BOOL hasSelection = harness != nil;
+  NSString* name = NativeString(harness[@"label"],@"Agent");
+  ((RadiusSettingsActionButton*)self.subscriptionNextButton).stationaryTitlePrefix=@"Connect ";
+  self.subscriptionNextButton.title = connected ? @"Continue" : [NSString stringWithFormat:@"Connect %@",name];
+  self.subscriptionNextButton.accessibilityLabel = self.subscriptionNextButton.title;
+  self.subscriptionNextButton.enabled = hasSelection && !self.harnessConnectionBusy;
+  self.subscriptionNextButton.alphaValue = 1;
+  self.subscriptionHeadingLabel.stringValue = connected ? [NSString stringWithFormat:@"%@ is connected.",name] : @"Use your own account, or connect with an API key.";
+  self.subscriptionDetailLabel.stringValue = hasSelection ? @"" : @"No agents are available. You can connect one later in Settings.";
+  self.subscriptionDetailLabel.hidden = hasSelection;
+  [self.subscriptionNextButton.superview.superview layoutSubtreeIfNeeded];
   [self refreshBottomNavigationState];
 }
 
@@ -5960,20 +4755,24 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   EmitNuxAnalyticsInteraction(@"subscription_provider_selected", @{
     @"harnessId" : provider,
   });
-  self.pendingHarnessId = provider;
-  [self showAuthMethodModalForSelectedProvider];
+  [self selectSubscriptionProviderId:provider];
 }
 
 - (void)connectSelectedSubscriptionProvider:(id)sender {
   (void)sender;
   NSString* provider = self.selectedSubscriptionProvider ?: @"";
   if (provider.length == 0) return;
+  if (![self isSubscriptionProviderAuthenticated:provider]) {
+    self.pendingHarnessId = provider;
+    [self showAuthMethodModalForSelectedProvider];
+    return;
+  }
   [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
   EmitNuxActionPayload(@{
     @"type" : @"subscription-continued",
     @"harnessId" : provider,
   });
-  [self renderPrivacyScene];
+  EmitNuxActionPayload(@{@"type":@"start-import"});
 }
 
 - (void)connectSubscriptionWithApiKey:(id)sender {
@@ -5997,6 +4796,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)showSkipSubscriptionConfirmation {
+  BOOL animated = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   [self.skipSubscriptionOverlay removeFromSuperview];
 
   NSView* parentView = self.currentSceneContainer ?: self.sceneView;
@@ -6006,84 +4806,75 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   RadiusNuxDismissibleScrimView* overlay = [[RadiusNuxDismissibleScrimView alloc] initWithFrame:parentView.bounds];
   overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   overlay.wantsLayer = YES;
-  overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.30].CGColor;
-  overlay.alphaValue = 0.0;
+  overlay.layer.backgroundColor = RadiusOnboardingScrimColor().CGColor;
+  overlay.alphaValue = animated ? 0.0 : 1.0;
   overlay.dismissalTarget = self;
   overlay.dismissalAction = @selector(dismissSkipSubscriptionConfirmation:);
   [parentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
   self.skipSubscriptionOverlay = overlay;
 
   const CGFloat modalWidth = 500.0;
-  const CGFloat modalHeight = 220.0;
+  const CGFloat modalHeight = 202.0;
   FlippedView* modal = [[FlippedView alloc] initWithFrame:NSMakeRect(floor((NSWidth(overlay.bounds) - modalWidth) / 2.0),
                                                             floor((NSHeight(overlay.bounds) - modalHeight) / 2.0),
                                                             modalWidth,
                                                             modalHeight)];
   modal.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
   modal.wantsLayer = YES;
-  modal.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  modal.layer.cornerRadius = 14.0;
+  RadiusSettingsGroupView* background = RadiusSettingsGroup(modal.bounds, YES);
+  background.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [modal addSubview:background];
+  modal.layer.cornerRadius = RadiusSettingsGroupRadius;
   modal.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.20].CGColor;
   modal.layer.shadowOpacity = 1.0;
   modal.layer.shadowRadius = 22.0;
   modal.layer.shadowOffset = NSMakeSize(0.0, -8.0);
-  modal.alphaValue = 0.0;
+  modal.alphaValue = animated ? 0.0 : 1.0;
   [overlay addSubview:modal];
   self.skipSubscriptionModal = modal;
 
-  NSTextField* title = RadiusNuxLabel(@"A provider is required for AI features",
+  NSTextField* title = RadiusNuxLabel(@"Skip agent setup?",
     NSMakeRect(28.0, 28.0, modalWidth - 56.0, 28.0),
-    RadiusNuxSansFont(21.0, NSFontWeightSemibold),
-    HexColor(0x242629),
+    [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold],
+    NSColor.labelColor,
     NSTextAlignmentLeft);
   title.maximumNumberOfLines = 1;
   [modal addSubview:title];
 
-  NSString* bodyText = @"Without one, chat and agent features won't work. Setup usually takes less than a minute.";
+  NSString* bodyText = @"Chat and agent features need a connected provider. You can connect one later in Settings.";
   NSTextField* body = [NSTextField wrappingLabelWithString:bodyText];
   body.frame = NSMakeRect(28.0, 67.0, modalWidth - 56.0, 48.0);
-  body.font = RadiusNuxSansFont(14.0, NSFontWeightRegular);
-  body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
+  body.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
+  body.textColor = NSColor.secondaryLabelColor;
   body.lineBreakMode = NSLineBreakByWordWrapping;
   [modal addSubview:body];
 
   const CGFloat buttonGap = 12.0;
-  const CGFloat skipButtonWidth = 190.0;
-  const CGFloat chooseProviderButtonWidth = 176.0;
+  RadiusSettingsActionButton* skipButton = RadiusOnboardingAction(@"Skip for now", self, @selector(confirmSkipSubscription:), NO);
+  RadiusSettingsActionButton* chooseProviderButton = RadiusOnboardingAction(@"Choose an agent", self, @selector(dismissSkipSubscriptionConfirmation:), YES);
+  const CGFloat skipButtonWidth = skipButton.preferredActionWidth;
+  const CGFloat chooseProviderButtonWidth = chooseProviderButton.preferredActionWidth;
   const CGFloat buttonGroupWidth = skipButtonWidth + buttonGap + chooseProviderButtonWidth;
   const CGFloat buttonX = modalWidth - 28.0 - buttonGroupWidth;
-  const CGFloat buttonY = modalHeight - 70.0;
-  RadiusNuxDestructiveActionButton* skipButton = [[RadiusNuxDestructiveActionButton alloc]
-    initWithFrame:NSMakeRect(buttonX, buttonY, skipButtonWidth, 42.0)
-            title:@"Continue without AI"
-           target:self
-           action:@selector(confirmSkipSubscription:)];
+  const CGFloat buttonY = modalHeight - 64.0;
+  skipButton.frame = NSMakeRect(buttonX, buttonY, skipButtonWidth, 36.0);
   [modal addSubview:skipButton];
 
-  NSButton* chooseProviderButton = [NSButton buttonWithTitle:@"Choose a provider"
-                                                      target:self
-                                                      action:@selector(dismissSkipSubscriptionConfirmation:)];
-  chooseProviderButton.frame = NSMakeRect(buttonX + skipButtonWidth + buttonGap, buttonY, chooseProviderButtonWidth, 42.0);
-  chooseProviderButton.keyEquivalent = @"\r";
+  chooseProviderButton.frame = NSMakeRect(buttonX + skipButtonWidth + buttonGap, buttonY, chooseProviderButtonWidth, 36.0);
   chooseProviderButton.keyEquivalentModifierMask = 0;
-  chooseProviderButton.bordered = NO;
-  chooseProviderButton.focusRingType = NSFocusRingTypeNone;
-  chooseProviderButton.font = RadiusNuxSansFont(15.0, NSFontWeightSemibold);
-  chooseProviderButton.wantsLayer = YES;
-  chooseProviderButton.layer.cornerRadius = 8.0;
-  chooseProviderButton.layer.backgroundColor = NSColor.blackColor.CGColor;
-  chooseProviderButton.contentTintColor = NSColor.whiteColor;
   [modal addSubview:chooseProviderButton];
 
   [self refreshBottomNavigationState];
-  [NSAnimationContext
-    runAnimationGroup:^(NSAnimationContext* context) {
-      context.duration = 0.18;
-      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-      overlay.animator.alphaValue = 1.0;
-      modal.animator.alphaValue = 1.0;
-    }
-    completionHandler:nil];
+  if (animated) {
+    [NSAnimationContext
+      runAnimationGroup:^(NSAnimationContext* context) {
+        context.duration = RadiusInteractionDuration;
+        context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        overlay.animator.alphaValue = 1.0;
+        modal.animator.alphaValue = 1.0;
+      }
+      completionHandler:nil];
+  }
 }
 
 - (void)hideSkipSubscriptionConfirmationAnimated:(BOOL)animated {
@@ -6099,14 +4890,14 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     }
   };
 
-  if (!animated) {
+  if (!animated || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
     removeOverlay();
     return;
   }
 
   [NSAnimationContext
     runAnimationGroup:^(NSAnimationContext* context) {
-      context.duration = 0.14;
+      context.duration = RadiusInteractionDuration;
       context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
       overlay.animator.alphaValue = 0.0;
     }
@@ -6124,58 +4915,15 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [self hideSkipSubscriptionConfirmationAnimated:NO];
   [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
   EmitNuxActionPayload(@{@"type" : @"subscription-skipped"});
-  [self renderPrivacyScene];
+  EmitNuxActionPayload(@{@"type":@"start-import"});
 }
 
-- (void)choosePrivacyOption:(id)sender {
-  NSString* choice = @"";
-  if ([sender respondsToSelector:@selector(identifier)]) {
-    choice = [(NSButton*)sender identifier] ?: @"";
-  }
-  if (choice.length == 0 && [sender isKindOfClass:RadiusNuxDefaultBrowserOptionButton.class]) {
-    choice = ((RadiusNuxDefaultBrowserOptionButton*)sender).identifier ?: @"";
-  }
-
-  EmitNuxAnalyticsInteraction(@"privacy_option_selected", @{
-    @"enabled" : @([choice isEqualToString:@"yes"]),
-  });
-  [self selectPrivacyChoice:choice];
-}
-
-- (void)selectPrivacyChoice:(NSString*)choice {
-  NSString* normalizedChoice = choice ?: @"";
-  if (normalizedChoice.length > 0 && !self.privacyOptionButtons[normalizedChoice]) {
-    normalizedChoice = @"";
-  }
-
-  self.selectedPrivacyChoice = normalizedChoice;
-  for (NSString* optionId in self.privacyOptionButtons) {
-    RadiusNuxDefaultBrowserOptionButton* option = self.privacyOptionButtons[optionId];
-    option.choiceSelected = [optionId isEqualToString:normalizedChoice];
-  }
-  [self updatePrivacyNextButtonState];
-  [self refreshBottomNavigationState];
-}
-
-- (void)updatePrivacyNextButtonState {
-  if (!self.privacyNextButton) return;
-  BOOL hasSelection = (self.selectedPrivacyChoice ?: @"").length > 0;
-  self.privacyNextButton.enabled = hasSelection;
-  self.privacyNextButton.alphaValue = hasSelection ? 1.0 : 0.42;
-}
-
-- (void)confirmPrivacyChoice:(id)sender {
-  (void)sender;
-  NSString* choice = self.selectedPrivacyChoice ?: @"";
-  if (choice.length == 0) return;
-  EmitNuxAnalyticsInteraction(@"privacy_continue_selected", @{
-    @"enabled" : @([choice isEqualToString:@"yes"]),
-  });
-  EmitNuxActionPayload(@{
-    @"type" : @"set-content-blocking",
-    @"enabled" : @([choice isEqualToString:@"yes"]),
-  });
-}
+// Obsolete NUX controls may still have queued actions after a phase change.
+// Never turn a removed onboarding screen into an implicit preference write.
+- (void)choosePrivacyOption:(id)sender {}
+- (void)selectPrivacyChoice:(NSString*)choice {}
+- (void)updatePrivacyNextButtonState {}
+- (void)confirmPrivacyChoice:(id)sender {}
 
 - (void)chooseDefaultBrowserOption:(id)sender {
   NSString* choice = @"";
@@ -6200,8 +4948,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   self.selectedDefaultBrowserChoice = normalizedChoice;
   for (NSString* optionId in self.defaultBrowserOptionButtons) {
-    RadiusNuxDefaultBrowserOptionButton* option = self.defaultBrowserOptionButtons[optionId];
-    option.choiceSelected = [optionId isEqualToString:normalizedChoice];
+    RadiusSettingsActionButton* option = self.defaultBrowserOptionButtons[optionId];
+    option.state = [optionId isEqualToString:normalizedChoice] ? NSControlStateValueOn : NSControlStateValueOff; option.needsDisplay = YES;
   }
   [self updateDefaultBrowserNextButtonState];
   [self refreshBottomNavigationState];
@@ -6225,13 +4973,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     EmitNuxActionPayload(@{@"type" : @"set-default-browser"});
     return;
   }
-  EmitNuxActionPayload(@{@"type" : @"show-stamp"});
+  EmitNuxActionPayload(@{@"type" : @"close"});
 }
 
 - (void)clearSubscriptionOptionHoverStates {
-  for (RadiusNuxSubscriptionOptionButton* option in self.subscriptionOptionButtons.allValues) {
-    if (!option.hoveringOption) continue;
-    option.hoveringOption = NO;
+  for (RadiusSettingsOnboardingChoice* option in self.subscriptionOptionButtons.allValues) {
+    if (!option.hovered) continue;
+    option.hovered = NO;
     option.needsDisplay = YES;
   }
 }
@@ -6242,12 +4990,14 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.accountLoginButton.title = busy
                                     ? @"Opening browser..."
                                     : (self.accountLoginButtonDefaultTitle.length > 0 ? self.accountLoginButtonDefaultTitle : @"Sign in");
+  [self layoutNuxAccountAuthModal];
 }
 
 - (void)updateHarnessConnectionBusy:(BOOL)busy error:(NSString*)error {
   _harnessConnectionBusy = busy;
   if (!busy) _agentAccountLoginBusy = NO;
   self.accountLoginButton.enabled = !busy;
+  self.accountApiKeyButton.enabled = !busy;
   if (!busy && self.accountLoginButton) {
     self.accountLoginButton.title = self.accountLoginButtonDefaultTitle.length > 0
                                       ? self.accountLoginButtonDefaultTitle
@@ -6258,11 +5008,31 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.apiKeyConnectButton.enabled = !busy;
   self.apiKeyCancelButton.alphaValue = self.apiKeyCancelButton.enabled ? 1.0 : 0.42;
   self.apiKeyConnectButton.alphaValue = busy ? 0.42 : 1.0;
-  self.apiKeyConnectButton.title = busy && !self.agentAccountLoginBusy ? @"Connecting..." : @"Connect ↩";
+  self.apiKeyConnectButton.title = busy && !self.agentAccountLoginBusy ? @"Connecting…" : @"Connect";
   [self.apiKeyConnectButton setNeedsDisplay:YES];
   NSString* normalizedError = error ?: @"";
   self.apiKeyErrorLabel.stringValue = normalizedError;
   self.apiKeyErrorLabel.hidden = normalizedError.length == 0;
+  [self layoutNuxAccountAuthModal];
+}
+
+- (void)layoutNuxAccountAuthModal {
+  if(![self.apiKeyModal.identifier isEqual:@"nux-account-auth-modal"]||!self.apiKeyOverlay)return;
+  CGFloat width=NSWidth(self.apiKeyModal.bounds),inset=24,gap=12;
+  CGFloat errorHeight=self.apiKeyErrorLabel.hidden?0:48;
+  CGFloat height=180+errorHeight,buttonY=height-inset-36;
+  self.apiKeyModal.frame=NSMakeRect(floor((NSWidth(self.apiKeyOverlay.bounds)-width)/2),
+    floor((NSHeight(self.apiKeyOverlay.bounds)-height)/2),width,height);
+  self.apiKeyErrorLabel.frame=NSMakeRect(inset,104,width-inset*2,40);
+  RadiusSettingsActionButton* primary=(RadiusSettingsActionButton*)self.accountLoginButton;
+  RadiusSettingsActionButton* cancel=(RadiusSettingsActionButton*)self.apiKeyCancelButton;
+  CGFloat cancelWidth=[cancel preferredActionWidth];
+  CGFloat keyWidth=self.accountApiKeyButton?[self.accountApiKeyButton preferredActionWidth]:0;
+  CGFloat primaryWidth=MIN([primary preferredActionWidth],MAX(0,width-inset*2-cancelWidth-gap-(keyWidth?keyWidth+gap:0)));
+  primary.frame=NSMakeRect(width-inset-primaryWidth,buttonY,primaryWidth,36);
+  cancel.frame=NSMakeRect(NSMinX(primary.frame)-gap-cancelWidth,buttonY,cancelWidth,36);
+  if(self.accountApiKeyButton)self.accountApiKeyButton.frame=NSMakeRect(inset,buttonY,
+    MIN([self.accountApiKeyButton preferredActionWidth],MAX(0,NSMinX(cancel.frame)-gap-inset)),36);
 }
 
 - (void)addHarnessHelpButtonForHarness:(NSDictionary*)harness toModal:(NSView*)modal frame:(NSRect)frame {
@@ -6270,20 +5040,14 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSString* docsUrl = NativeString(DictionaryValue(harness, @"docsUrl"), @"");
   if (helpDescription.length == 0 && docsUrl.length == 0) return;
 
-  NSButton* helpButton = [NSButton buttonWithTitle:@"" target:self action:@selector(showSelectedHarnessHelp:)];
-  helpButton.frame = frame;
-  helpButton.bordered = NO;
-  helpButton.focusRingType = NSFocusRingTypeNone;
+  RadiusSettingsActionButton* helpButton = RadiusOnboardingAction(@"", self, @selector(showSelectedHarnessHelp:), NO);
+  helpButton.frame = NSInsetRect(frame, -3, -3);
+  helpButton.plain = YES;
   helpButton.identifier = NativeString(DictionaryValue(harness, @"id"), @"");
   helpButton.toolTip = @"Authentication help";
   helpButton.accessibilityLabel = @"Authentication help";
-  if (@available(macOS 11.0, *)) {
-    helpButton.image = [NSImage imageWithSystemSymbolName:@"questionmark.circle" accessibilityDescription:@"Authentication help"];
-    helpButton.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14.0 weight:NSFontWeightRegular];
-    helpButton.contentTintColor = [[NSColor blackColor] colorWithAlphaComponent:0.52];
-  } else {
-    helpButton.title = @"?";
-  }
+  helpButton.image = [NSImage imageWithSystemSymbolName:@"questionmark.circle" accessibilityDescription:nil];
+  helpButton.contentTintColor = NSColor.secondaryLabelColor;
   [modal addSubview:helpButton];
 }
 
@@ -6338,7 +5102,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)chooseSelectedAgentAccountAuth:(id)sender {
-  (void)sender;
+  if(sender!=self.accountLoginButton||self.harnessConnectionBusy||!self.accountLoginButton.enabled||
+     !self.apiKeyOverlay||![self.apiKeyModal.identifier isEqual:@"nux-account-auth-modal"]||
+     self.apiKeyOverlay.superview!=self.currentSceneContainer)return;
   NSString* harnessId = self.pendingHarnessId ?: @"";
   NSString* setupLaneId = self.selectedAccountSetupLaneId ?: @"";
   if (harnessId.length == 0 || setupLaneId.length == 0) return;
@@ -6355,176 +5121,61 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)showAuthMethodModalForSelectedProvider {
-  NSString* harnessId = self.pendingHarnessId ?: @"";
-  NSDictionary* harness = [self agentHarnessForId:harnessId];
-  if (!harness) return;
-  NSDictionary* accountLane = [self setupLaneForHarness:harness credentialType:@"ambient"]
-                                ?: [self setupLaneForHarness:harness credentialType:@"oauth"];
-  NSDictionary* apiKeyLane = [self setupLaneForHarness:harness credentialType:@"api-key"];
-  self.selectedAccountSetupLaneId = NativeString(DictionaryValue(accountLane, @"id"), @"");
-  self.selectedApiKeySetupLaneId = NativeString(DictionaryValue(apiKeyLane, @"id"), @"");
-  if (!accountLane && apiKeyLane) {
-    [self showApiKeyModalForSelectedProvider];
-    return;
-  }
-  if (!accountLane) return;
-
+  NSString* harnessId=self.pendingHarnessId?:@"";
+  NSDictionary* harness=[self agentHarnessForId:harnessId];if(!harness)return;
+  NSDictionary* accountLane=[self setupLaneForHarness:harness credentialType:@"ambient"]?:[self setupLaneForHarness:harness credentialType:@"oauth"];
+  NSDictionary* apiKeyLane=[self setupLaneForHarness:harness credentialType:@"api-key"];
+  self.selectedAccountSetupLaneId=NativeString(accountLane[@"id"],@"");
+  self.selectedApiKeySetupLaneId=NativeString(apiKeyLane[@"id"],@"");
+  if(!accountLane){if(apiKeyLane)[self showApiKeyModalForSelectedProvider];return;}
   [self.apiKeyOverlay removeFromSuperview];
-
-  NSView* parentView = self.currentSceneContainer ?: self.sceneView;
-  if (!parentView) return;
-  [self clearSubscriptionOptionHoverStates];
-
-  ModalScrimView* overlay = [[ModalScrimView alloc] initWithFrame:parentView.bounds];
-  overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  overlay.wantsLayer = YES;
-  overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.30].CGColor;
-  overlay.alphaValue = 0.0;
-  [parentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
-  self.apiKeyOverlay = overlay;
-
-  const CGFloat modalWidth = 456.0;
-  const CGFloat modalHeight = 406.0;
-  FlippedView* modal = [[FlippedView alloc] initWithFrame:NSMakeRect(floor((NSWidth(overlay.bounds) - modalWidth) / 2.0),
-                                                            floor((NSHeight(overlay.bounds) - modalHeight) / 2.0),
-                                                            modalWidth,
-                                                            modalHeight)];
-  modal.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
-  modal.wantsLayer = YES;
-  modal.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  modal.layer.cornerRadius = 14.0;
-  modal.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.20].CGColor;
-  modal.layer.shadowOpacity = 1.0;
-  modal.layer.shadowRadius = 22.0;
-  modal.layer.shadowOffset = NSMakeSize(0.0, -8.0);
-  modal.alphaValue = 0.0;
-  [overlay addSubview:modal];
-  self.apiKeyModal = modal;
-
-  NSString* providerLabel = NativeString(DictionaryValue(harness, @"label"), @"Agent");
-  NSTextField* title = RadiusNuxLabel([NSString stringWithFormat:@"Connect %@", providerLabel],
-    NSMakeRect(28.0, 31.0, modalWidth - 92.0, 26.0),
-    RadiusNuxSansFont(19.0, NSFontWeightSemibold),
-    HexColor(0x242629),
-    NSTextAlignmentLeft);
-  title.maximumNumberOfLines = 1;
-  [modal addSubview:title];
-  [self addHarnessHelpButtonForHarness:harness
-                               toModal:modal
-                                 frame:NSMakeRect(modalWidth - 54.0, 28.0, 26.0, 26.0)];
-
-  NSString* bodyCopy = NativeString(DictionaryValue(harness, @"overview"),
-    NativeString(DictionaryValue(accountLane, @"description"), @"Choose how to authenticate this agent."));
-  NSTextField* body = [NSTextField wrappingLabelWithString:bodyCopy];
-  body.frame = NSMakeRect(28.0, 60.0, modalWidth - 56.0, 42.0);
-  body.font = RadiusNuxSansFont(13.5, NSFontWeightRegular);
-  body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
-  body.lineBreakMode = NSLineBreakByWordWrapping;
-  [modal addSubview:body];
-
-  NSString* accountActionLabel = NativeString(DictionaryValue(accountLane, @"primaryActionLabel"),
-    NativeString(DictionaryValue(accountLane, @"label"), @"Sign in"));
-  NSButton* signInButton = [self authButtonWithTitle:accountActionLabel
-                                               frame:NSMakeRect(28.0, 112.0, modalWidth - 56.0, 40.0)
-                                             primary:YES
-                                        providerIcon:RadiusNuxAuthProviderIconNone
-                                              action:@selector(chooseSelectedAgentAccountAuth:)];
-  [modal addSubview:signInButton];
-  self.accountLoginButton = signInButton;
-  self.accountLoginButtonDefaultTitle = accountActionLabel;
-
-  const CGFloat dividerY = 174.0;
-  const CGFloat dividerLabelWidth = 32.0;
-  const CGFloat dividerGap = 12.0;
-  const CGFloat dividerLineWidth = floor((modalWidth - 56.0 - dividerLabelWidth - dividerGap * 2.0) / 2.0);
-  [modal addSubview:[self authDividerLineWithFrame:NSMakeRect(28.0, dividerY + 8.0, dividerLineWidth, 1.0)]];
-  NSTextField* dividerLabel = RadiusNuxLabel(@"OR",
-    NSMakeRect(28.0 + dividerLineWidth + dividerGap, dividerY, dividerLabelWidth, 16.0),
-    RadiusNuxSansFont(12.0, NSFontWeightMedium),
-    [[NSColor blackColor] colorWithAlphaComponent:0.56],
-    NSTextAlignmentCenter);
-  [modal addSubview:dividerLabel];
-  [modal addSubview:[self authDividerLineWithFrame:NSMakeRect(28.0 + dividerLineWidth + dividerGap + dividerLabelWidth + dividerGap,
-                                                     dividerY + 8.0,
-                                                     dividerLineWidth,
-                                                     1.0)]];
-
-  self.apiKeyField = [self authTextFieldWithFrame:NSMakeRect(28.0, 198.0, modalWidth - 56.0, 56.0)
-                                      placeholder:NativeString(DictionaryValue(apiKeyLane, @"apiKeyPlaceholder"), @"API key")
-                                           secure:YES
-                                           parent:modal];
-  if ([self.apiKeyField.superview isKindOfClass:RadiusNuxAuthFieldHost.class]) {
-    __weak RadiusNuxAuthFieldHost* weakApiKeyHost = (RadiusNuxAuthFieldHost*)self.apiKeyField.superview;
-    NSString* analyticsHarnessId = [harnessId copy];
-    weakApiKeyHost.onRevealToggled = ^(BOOL reveals) {
-      EmitNuxAnalyticsInteraction(@"harness_api_key_visibility_toggled", @{
-        @"harnessId" : analyticsHarnessId ?: @"",
-        @"enabled" : @(reveals),
-      });
-      [weakApiKeyHost applyRevealsSecureText:reveals];
-    };
+  self.apiKeyField=nil;self.apiKeyConnectButton=nil;self.accountApiKeyButton=nil;
+  ModalScrimView* overlay=[[ModalScrimView alloc] initWithFrame:self.currentSceneContainer.bounds];
+  overlay.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;overlay.wantsLayer=YES;
+  overlay.layer.backgroundColor=RadiusOnboardingScrimColor().CGColor;
+  [self.currentSceneContainer addSubview:overlay];self.apiKeyOverlay=overlay;
+  CGFloat width=456,height=180;
+  RadiusSettingsGroupView* modal=RadiusSettingsGroup(NSMakeRect(floor((NSWidth(overlay.bounds)-width)/2),floor((NSHeight(overlay.bounds)-height)/2),width,height),YES);
+  modal.identifier=@"nux-account-auth-modal";
+  modal.autoresizingMask=NSViewMinXMargin|NSViewMaxXMargin|NSViewMinYMargin|NSViewMaxYMargin;[overlay addSubview:modal];self.apiKeyModal=modal;
+  NSString* name=NativeString(harness[@"label"],@"Agent");
+  NSTextField* title=RadiusOnboardingLabel([NSString stringWithFormat:@"Connect %@",name],NSMakeRect(24,24,width-76,28),NO);
+  title.font=[NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];title.textColor=NSColor.labelColor;[modal addSubview:title];
+  [self addHarnessHelpButtonForHarness:harness toModal:modal frame:NSMakeRect(width-52,23,28,28)];
+  title.maximumNumberOfLines=1;title.lineBreakMode=NSLineBreakByTruncatingTail;
+  NSTextField* detail=RadiusOnboardingLabel(NativeString(accountLane[@"description"],@"Sign in with your existing account."),NSMakeRect(24,62,width-48,40),NO);
+  detail.maximumNumberOfLines=2;[modal addSubview:detail];
+  if(apiKeyLane){
+    RadiusSettingsActionButton* key=RadiusOnboardingAction(@"Use an API key",self,@selector(chooseNuxApiKeyMethod:),NO);
+    key.plain=YES;self.accountApiKeyButton=key;[modal addSubview:key];
   }
-
-  NSString* apiDescription = NativeString(DictionaryValue(apiKeyLane, @"description"), @"Paste an API key below.");
-  NSString* apiCopy = [NSString stringWithFormat:@"%@ Radius stores the key securely on this Mac.", apiDescription];
-  NSTextField* apiDescriptionLabel = [NSTextField wrappingLabelWithString:apiCopy];
-  apiDescriptionLabel.frame = NSMakeRect(28.0, 258.0, modalWidth - 56.0, 36.0);
-  apiDescriptionLabel.font = RadiusNuxSansFont(12.5, NSFontWeightRegular);
-  apiDescriptionLabel.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
-  apiDescriptionLabel.lineBreakMode = NSLineBreakByWordWrapping;
-  [modal addSubview:apiDescriptionLabel];
-
-  NSTextField* errorLabel = [NSTextField wrappingLabelWithString:@""];
-  errorLabel.frame = NSMakeRect(28.0, 298.0, modalWidth - 56.0, 38.0);
-  errorLabel.font = RadiusNuxSansFont(12.5, NSFontWeightMedium);
-  errorLabel.textColor = [NSColor systemRedColor];
-  errorLabel.hidden = YES;
-  [modal addSubview:errorLabel];
-  self.apiKeyErrorLabel = errorLabel;
-
-  const CGFloat cancelButtonWidth = 88.0;
-  const CGFloat connectButtonWidth = 128.0;
-  const CGFloat modalButtonGap = 12.0;
-  NSButton* cancelButton = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelApiKeyModal:)];
-  cancelButton.frame = NSMakeRect(modalWidth - 28.0 - connectButtonWidth - modalButtonGap - cancelButtonWidth,
-    modalHeight - 62.0,
-    cancelButtonWidth,
-    38.0);
-  RadiusNuxStyleSecondaryFilledActionButton(cancelButton);
-  [modal addSubview:cancelButton];
-  self.apiKeyCancelButton = cancelButton;
-
-  NSButton* connectButton = [self authButtonWithTitle:@"Connect ↩"
-                                                frame:NSMakeRect(modalWidth - 28.0 - connectButtonWidth,
-                                                        modalHeight - 62.0,
-                                                        connectButtonWidth,
-                                                        38.0)
-                                              primary:YES
-                                         providerIcon:RadiusNuxAuthProviderIconNone
-                                               action:@selector(submitApiKeyModal:)];
-  connectButton.keyEquivalent = @"\r";
-  connectButton.keyEquivalentModifierMask = 0;
-  AdjustTrailingReturnGlyphForButton(connectButton, -1.0);
-  [modal addSubview:connectButton];
-  self.apiKeyConnectButton = connectButton;
+  self.apiKeyErrorLabel=RadiusOnboardingLabel(@"",NSMakeRect(24,104,width-48,40),NO);
+  self.apiKeyErrorLabel.maximumNumberOfLines=2;
+  self.apiKeyErrorLabel.textColor=NSColor.systemRedColor;[modal addSubview:self.apiKeyErrorLabel];
+  self.apiKeyCancelButton=RadiusOnboardingAction(@"Cancel",self,@selector(cancelApiKeyModal:),NO);
+  [modal addSubview:self.apiKeyCancelButton];
+  NSString* label=NativeString(accountLane[@"primaryActionLabel"],@"Sign in");
+  if([label isEqual:@"CLI"])label=@"Connect";
+  self.accountLoginButton=RadiusOnboardingAction(label,self,@selector(chooseSelectedAgentAccountAuth:),YES);
+  self.accountLoginButtonDefaultTitle=label;[modal addSubview:self.accountLoginButton];
+  self.accountApiKeyButton.nextKeyView=self.apiKeyCancelButton;
+  self.apiKeyCancelButton.nextKeyView=self.accountLoginButton;
+  self.accountLoginButton.nextKeyView=self.accountApiKeyButton?:self.apiKeyCancelButton;
   [self updateHarnessConnectionBusy:NO error:@""];
-
-  [NSAnimationContext
-    runAnimationGroup:^(NSAnimationContext* context) {
-      context.duration = 0.18;
-      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-      overlay.animator.alphaValue = 1.0;
-      modal.animator.alphaValue = 1.0;
-    }
-    completionHandler:nil];
-
-  dispatch_async(dispatch_get_main_queue(), ^{
-    [self.apiKeyField.window makeFirstResponder:self.apiKeyField];
-    [self.apiKeyField selectText:self];
-  });
+  if(!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    overlay.wantsLayer=YES;CATransition* fade=[CATransition animation];fade.type=kCATransitionFade;fade.duration=RadiusInteractionDuration;
+    [overlay.layer addAnimation:fade forKey:@"settings-modal"];
+  }
+  [self.panel makeFirstResponder:self.accountLoginButton];
+}
+- (void)chooseNuxApiKeyMethod:(id)sender {
+  if(self.harnessConnectionBusy||!self.accountApiKeyButton||sender!=self.accountApiKeyButton||!self.apiKeyOverlay||
+    self.apiKeyOverlay.superview!=self.currentSceneContainer)return;
+  [self showApiKeyModalForSelectedProvider];
 }
 
 - (void)showApiKeyModalForSelectedProvider {
+  BOOL animated = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   NSString* harnessId = self.pendingHarnessId ?: @"";
   NSDictionary* harness = [self agentHarnessForId:harnessId];
   NSDictionary* apiKeyLane = [self setupLaneForHarness:harness credentialType:@"api-key"];
@@ -6533,6 +5184,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   [self.apiKeyOverlay removeFromSuperview];
   self.accountLoginButton = nil;
   self.accountLoginButtonDefaultTitle = @"";
+  self.accountApiKeyButton = nil;
   self.agentAccountLoginBusy = NO;
 
   NSView* parentView = self.currentSceneContainer ?: self.sceneView;
@@ -6542,8 +5194,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   ModalScrimView* overlay = [[ModalScrimView alloc] initWithFrame:parentView.bounds];
   overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   overlay.wantsLayer = YES;
-  overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.30].CGColor;
-  overlay.alphaValue = 0.0;
+  overlay.layer.backgroundColor = RadiusOnboardingScrimColor().CGColor;
+  overlay.alphaValue = animated ? 0.0 : 1.0;
   [parentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
   self.apiKeyOverlay = overlay;
 
@@ -6555,21 +5207,23 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
                                                             modalHeight)];
   modal.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
   modal.wantsLayer = YES;
-  modal.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  modal.layer.cornerRadius = 14.0;
+  RadiusSettingsGroupView* background = RadiusSettingsGroup(modal.bounds, YES);
+  background.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [modal addSubview:background];
+  modal.layer.cornerRadius = RadiusSettingsGroupRadius;
   modal.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.20].CGColor;
   modal.layer.shadowOpacity = 1.0;
   modal.layer.shadowRadius = 22.0;
   modal.layer.shadowOffset = NSMakeSize(0.0, -8.0);
-  modal.alphaValue = 0.0;
+  modal.alphaValue = animated ? 0.0 : 1.0;
   [overlay addSubview:modal];
   self.apiKeyModal = modal;
 
   NSString* providerLabel = NativeString(DictionaryValue(harness, @"label"), @"Agent");
   NSTextField* title = RadiusNuxLabel([NSString stringWithFormat:@"Connect %@", providerLabel],
     NSMakeRect(28.0, 26.0, modalWidth - 92.0, 30.0),
-    RadiusNuxSansFont(23.0, NSFontWeightSemibold),
-    HexColor(0x242426),
+    [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold],
+    NSColor.labelColor,
     NSTextAlignmentLeft);
   title.maximumNumberOfLines = 1;
   [modal addSubview:title];
@@ -6593,18 +5247,18 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     };
   }
 
-  NSString* apiDescription = NativeString(DictionaryValue(apiKeyLane, @"description"), @"Paste your API key below.");
-  NSString* bodyCopy = [NSString stringWithFormat:@"%@ Radius stores the key securely on this Mac.", apiDescription];
+  NSString* apiDescription = NativeString(DictionaryValue(apiKeyLane, @"description"), @"Paste your API key.");
+  NSString* bodyCopy = [NSString stringWithFormat:@"%@ Saved on this Mac.", apiDescription];
   NSTextField* body = [NSTextField wrappingLabelWithString:bodyCopy];
   body.frame = NSMakeRect(28.0, 128.0, modalWidth - 56.0, 42.0);
-  body.font = RadiusNuxSansFont(14.0, NSFontWeightRegular);
-  body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
+  body.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
+  body.textColor = NSColor.secondaryLabelColor;
   body.lineBreakMode = NSLineBreakByWordWrapping;
   [modal addSubview:body];
 
   NSTextField* errorLabel = [NSTextField wrappingLabelWithString:@""];
   errorLabel.frame = NSMakeRect(28.0, 174.0, modalWidth - 56.0, 56.0);
-  errorLabel.font = RadiusNuxSansFont(12.5, NSFontWeightMedium);
+  errorLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
   errorLabel.textColor = [NSColor systemRedColor];
   errorLabel.hidden = YES;
   [modal addSubview:errorLabel];
@@ -6613,38 +5267,34 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   const CGFloat cancelButtonWidth = 88.0;
   const CGFloat connectButtonWidth = 128.0;
   const CGFloat modalButtonGap = 12.0;
-  NSButton* cancelButton = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelApiKeyModal:)];
+  RadiusSettingsActionButton* cancelButton = RadiusOnboardingAction(@"Cancel", self, @selector(cancelApiKeyModal:), NO);
   cancelButton.frame = NSMakeRect(modalWidth - 28.0 - connectButtonWidth - modalButtonGap - cancelButtonWidth,
     modalHeight - 62.0,
     cancelButtonWidth,
     38.0);
-  RadiusNuxStyleSecondaryFilledActionButton(cancelButton);
   [modal addSubview:cancelButton];
   self.apiKeyCancelButton = cancelButton;
 
-  NSButton* connectButton = [self authButtonWithTitle:@"Connect ↩"
-                                                frame:NSMakeRect(modalWidth - 28.0 - connectButtonWidth,
-                                                        modalHeight - 62.0,
-                                                        connectButtonWidth,
-                                                        38.0)
-                                              primary:YES
-                                         providerIcon:RadiusNuxAuthProviderIconNone
-                                               action:@selector(submitApiKeyModal:)];
+  RadiusSettingsActionButton* connectButton = RadiusOnboardingAction(@"Connect", self, @selector(submitApiKeyModal:), YES);
+  connectButton.frame = NSMakeRect(modalWidth - 28.0 - connectButtonWidth,
+    modalHeight - 62.0, connectButtonWidth, 38.0);
+  connectButton.accessibilityLabel = @"Connect";
   connectButton.keyEquivalent = @"\r";
   connectButton.keyEquivalentModifierMask = 0;
-  AdjustTrailingReturnGlyphForButton(connectButton, -1.0);
   [modal addSubview:connectButton];
   self.apiKeyConnectButton = connectButton;
   [self updateHarnessConnectionBusy:NO error:@""];
 
-  [NSAnimationContext
-    runAnimationGroup:^(NSAnimationContext* context) {
-      context.duration = 0.18;
-      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-      overlay.animator.alphaValue = 1.0;
-      modal.animator.alphaValue = 1.0;
-    }
-    completionHandler:nil];
+  if (animated) {
+    [NSAnimationContext
+      runAnimationGroup:^(NSAnimationContext* context) {
+        context.duration = RadiusInteractionDuration;
+        context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        overlay.animator.alphaValue = 1.0;
+        modal.animator.alphaValue = 1.0;
+      }
+      completionHandler:nil];
+  }
 
   dispatch_async(dispatch_get_main_queue(), ^{
     [self.apiKeyField.window makeFirstResponder:self.apiKeyField];
@@ -6667,6 +5317,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
       self.apiKeyErrorLabel = nil;
       self.accountLoginButton = nil;
       self.accountLoginButtonDefaultTitle = @"";
+      self.accountApiKeyButton = nil;
       self.agentAccountLoginBusy = NO;
       self.harnessConnectionBusy = NO;
       self.apiKeyCancelButton = nil;
@@ -6674,14 +5325,14 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     }
   };
 
-  if (!animated) {
+  if (!animated || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
     removeOverlay();
     return;
   }
 
   [NSAnimationContext
     runAnimationGroup:^(NSAnimationContext* context) {
-      context.duration = 0.14;
+      context.duration = RadiusInteractionDuration;
       context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
       overlay.animator.alphaValue = 0.0;
     }

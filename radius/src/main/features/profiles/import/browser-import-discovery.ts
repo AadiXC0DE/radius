@@ -25,6 +25,7 @@ import { toRadiusDiscoverBrowserImportsResult } from './lib/profile-extractor-ra
 import { querySqliteSnapshot } from './browser-sqlite.ts'
 import { getChromiumSafeStoragePassword } from './chromium-safe-storage.ts'
 import { readDiaEncryptedPinnedTabsSnapshot } from './dia-sqlcipher-tabs.ts'
+import { discoverSafariDirectProfiles } from './safari-reader'
 
 type ChromiumBrowserConfig = {
   source: Extract<BrowserImportSource, 'arc' | 'dia' | 'chrome' | 'brave'>
@@ -1245,7 +1246,9 @@ export function mergePinnedTabsByUrl(snapshot: BrowserShellImportedTabsSnapshot,
   return mergeImportedTabSnapshots(snapshot, pinnedSnapshot)
 }
 
-function discoverChromiumProfiles(config: ChromiumBrowserConfig): DiscoveredBrowserImportProfile[] {
+// Retained only as a reference for the Dia helpers still shared with this old
+// reader. Production discovery uses the packaged source readers below.
+export function discoverChromiumProfiles(config: ChromiumBrowserConfig): DiscoveredBrowserImportProfile[] {
   const userDataPath = findExistingUserDataPath(config.userDataPaths)
   if (!userDataPath) return []
 
@@ -1365,7 +1368,7 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): DiscoveredBrow
   return profiles
 }
 
-function discoverFirefoxProfiles(): DiscoveredBrowserImportProfile[] {
+export function discoverFirefoxProfiles(): DiscoveredBrowserImportProfile[] {
   const profilesPath = join(homedir(), 'Library', 'Application Support', 'Firefox', 'Profiles')
   if (!existsSync(profilesPath)) return []
 
@@ -1448,7 +1451,7 @@ export function browserImportSourceDisplayName(source: BrowserImportSource): str
   return sourceDisplayName(source)
 }
 
-const PACKAGED_BROWSER_SOURCES = ['arc', 'dia', 'chrome', 'safari'] as const
+const PACKAGED_BROWSER_SOURCES = ['arc', 'dia', 'chrome', 'brave', 'safari', 'firefox'] as const
 
 function discoverPackagedBrowserImports(home: string): DiscoverBrowserImportsResult {
   const discovery = discoverPackagedBrowserProfiles({
@@ -1468,21 +1471,20 @@ export function discoverBrowserImports(): DiscoverBrowserImportsResult {
   const legacySafariProfiles = packagedDiscovery.profiles.some((profile) => profile.browser === 'safari')
     ? []
     : discoverSafariProfile()
-  const chromiumConfigs: ChromiumBrowserConfig[] = [
-    {
-      source: 'brave',
-      name: sourceDisplayName('brave'),
-      userDataPaths: [
-        join(home, 'Library', 'Application Support', 'BraveSoftware', 'Brave-Browser'),
-      ],
-    },
-  ]
+  const directSafari = existsSync(join(home, 'Library', 'Safari'))
+    ? discoverSafariDirectProfiles({ safariDirectory: join(home, 'Library', 'Safari') }) : { profiles: [], warnings: [] }
+  const safariPaths = new Set([...packagedDiscovery.profiles, ...legacySafariProfiles].filter(profile => profile.browser === 'safari').map(profile => profile.profilePath))
+  const namedSafariProfiles: DiscoveredBrowserImportProfile[] = directSafari.profiles.filter(profile => !safariPaths.has(profile.sourceProfilePath)).map(profile => {
+    const availability: BrowserImportAvailability[] = Object.entries(profile.available).map(([surface, available]) => ({ surface: surface as BrowserImportSurface, available }))
+    return { id: profile.sourceId, browser: 'safari', browserName: 'Safari', profileName: profile.name,
+      profilePath: profile.sourceProfilePath, supportedSurfaces: supportedSurfaces(availability), availability,
+      warnings: directSafari.warnings.map(warning => warning.message) }
+  })
 
   const profiles = disambiguateDiaProfileNames([
     ...packagedDiscovery.profiles,
-    ...chromiumConfigs.flatMap(discoverChromiumProfiles),
     ...legacySafariProfiles,
-    ...discoverFirefoxProfiles(),
+    ...namedSafariProfiles,
   ]).sort((a, b) => {
     const sourceDelta = DISCOVERY_ORDER.indexOf(a.browser) - DISCOVERY_ORDER.indexOf(b.browser)
     if (sourceDelta !== 0) return sourceDelta
@@ -1501,6 +1503,6 @@ export function discoverBrowserImports(): DiscoverBrowserImportsResult {
 
   return {
     profiles,
-    warnings: packagedDiscovery.warnings,
+    warnings: [...packagedDiscovery.warnings, ...directSafari.warnings.map(warning => warning.message)],
   }
 }

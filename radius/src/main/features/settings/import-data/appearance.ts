@@ -55,12 +55,17 @@ export function arcSpaceAppearance(
         record(record(custom.iconType).emoji_v2)._0 ??
         record(record(row.iconType).emoji_v2)._0 ??
         record(record(custom.iconType).emoji)._0
-      return {
-        color: importColor(
+      const color = importColor(
           record(theme.primaryColor).color ??
             theme.primaryColor ??
             theme.primaryColorComponents,
-        ),
+        )
+      if (!color && typeof icon !== 'string') {
+        queue.push(...Object.values(row))
+        continue // A tab or reference can share an id with the full Space record.
+      }
+      return {
+        color,
         ...(typeof icon === 'string' ? { icon } : {}),
       }
     }
@@ -86,6 +91,9 @@ export async function addImportAppearance(
         ...arcSpaceAppearance(JSON.parse(sidebar), original.workspaceId),
       }
     }
+    // Dia's actual Space theme comes from its consented encrypted tab tree;
+    // Chromium's profile highlight is not the same color.
+    if (candidate.source === 'dia') return candidate
     const state = JSON.parse(await readFile(join(root, 'Local State'), 'utf8'))
     return {
       ...candidate,

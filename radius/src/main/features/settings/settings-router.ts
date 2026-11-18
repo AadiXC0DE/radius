@@ -1,5 +1,6 @@
 import { getSettingsImportFlow, setSettingsImportRefresh } from './import-data/runtime'
 import { handleSavedDataAction, leaveSavedDataLibrary } from './saved-data-runtime'
+import { openNativeLibrarySessionEntry, type NativeLibrarySessionEntryApi } from '../passwords/native-library-session-entry'
 import { settingsImportSection } from '@shared/settings/import-presentation'
 import { setGeneralDownloadSettings } from './general-download-settings'
 import { getSpaceDownloadSettings } from './space-download-settings'
@@ -676,12 +677,13 @@ export function setNativeDefaultChatPermissions(setting: AgentPermissionSetting)
 }
 
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
-  const preserveSettingsFocus = shouldPreserveSettingsFocusAfterAction(action)
+  let preserveSettingsFocus = shouldPreserveSettingsFocusAfterAction(action)
   const previousPreserveSettingsFocus = activeNativeActionPreservesSettingsFocus
   activeNativeActionPreservesSettingsFocus = previousPreserveSettingsFocus || preserveSettingsFocus
 
   try {
-    await handleMacNativeActionImpl(action)
+    const result = await handleMacNativeActionImpl(action)
+    if (result?.preserveSettingsFocus === false) preserveSettingsFocus = false
   } finally {
     activeNativeActionPreservesSettingsFocus = previousPreserveSettingsFocus
     if (preserveSettingsFocus) {
@@ -690,7 +692,7 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
   }
 }
 
-async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void> {
+async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void | { preserveSettingsFocus: false }> {
   if (latestMacOptions?.section === 'saved-data' && (
     (action.type === 'select-section' && action.section !== 'saved-data') ||
     (action.type === 'open-electron-section' && action.section !== 'saved-data') ||
@@ -698,6 +700,14 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
   )) leaveSavedDataLibrary()
   switch (action.type) {
     case 'saved-data':
+      if (action.kind === 'passwords' && action.operation === 'open') {
+        const nativeEntry = openNativeLibrarySessionEntry(app as typeof app & NativeLibrarySessionEntryApi)
+        if (nativeEntry.handled) {
+          if (!nativeEntry.opened) throw new Error('The native Passwords window could not be opened. Please try again.')
+          // Keep the newly opened engine window in front of Settings.
+          return { preserveSettingsFocus: false }
+        }
+      }
       latestMacOptions = { ...latestMacOptions, section: 'saved-data' }
       await handleSavedDataAction(action, () => scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' }))
       return

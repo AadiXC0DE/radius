@@ -149,6 +149,7 @@ const config: UserConfig = {
             __dirname,
             'src/main/features/profiles/import/browser-import-discovery-worker.ts',
           ),
+          'browser-import-read-worker': resolve(__dirname, 'src/main/features/profiles/import/browser-import-read-worker.ts'),
           'project-git-worker': resolve(__dirname, 'src/main/lib/project-git/project-git-worker.ts')
         }
       }

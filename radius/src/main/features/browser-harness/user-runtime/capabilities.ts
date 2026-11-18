@@ -11,7 +11,7 @@ export const BROWSER_RUN_TAB_CAPABILITIES = {
   query: ['searchPage', 'findText', 'findElements(selector) → element array (also .total, .showing, .text)'],
   nativeInput: ['click', 'doubleClick', 'move', 'drag', 'type', 'keypress', 'scroll'],
   domInput: ['click', 'doubleClick', 'scroll', 'type', 'keypress'],
-  autofill: ['state', 'trigger', 'accept', 'dismiss', 'passwords.fillBestMatch'],
+  autofill: ['state', 'trigger', 'dismiss'],
   dialogs: ['list', 'accept', 'dismiss'],
   clipboard: ['readText', 'writeText', 'read', 'write'],
   storage: ['indexedDB.listDatabases', 'indexedDB.describeDatabase', 'indexedDB.sampleStore'],
@@ -62,6 +62,7 @@ export const BROWSER_RUN_TAB_CAPABILITIES = {
     readonly: true,
   },
   guardrails: [
+    'semantic credential access is unavailable: autofill.state excludes password/generated-password entries; autofill.accept and passwords.fillBestMatch return credential_api_unavailable without filling or submitting. This API gate does not sandbox other tools or prevent unrestricted-agent readback.',
     'page evaluation runs read-only in an isolated world: document.cookie reads empty, localStorage/sessionStorage/indexedDB are undefined, and writes to cookies/storage/globals/navigation are blocked',
     'use tab.playwright.evaluate(() => ...) for page DOM (document/window/location); workbench-level code has no document/window/location',
     'no hidden input/password/cookie/localStorage/sessionStorage/indexedDB token extraction; use tab.storage.indexedDB helpers only for bounded, current-origin metadata/samples',

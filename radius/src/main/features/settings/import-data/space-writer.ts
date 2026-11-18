@@ -1,5 +1,4 @@
 import { existsSync } from 'node:fs'
-import { createHash } from 'node:crypto'
 import { dirname, basename, join } from 'node:path'
 import { session, type ImportedFavicon } from 'electron'
 import { isChromiumImportSource } from '@shared/profiles/import-sources'
@@ -15,16 +14,16 @@ import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { readChromiumLastTabsSnapshot } from '@main/features/profiles/import/chromium-session-import'
 import { readTabSessionProfile, writeTabSessionProfileSnapshot } from '@main/features/tabs/tab-session-store'
 import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
-import { defaultSpaceLook } from '@shared/profiles/space-look'
 import type {
   BrowserShellProfileRecord,
   DiscoveredBrowserImportProfile,
   BrowserImportSource,
 } from '@shared/profiles/contracts'
-import type { BrowserShellProfileWindowSession } from '@shared/tabs/tab-session'
 import type { ImportJob } from './flow'
 import { tabsForImport } from './plan'
 import { diaSpaceLook } from './appearance'
+import { assertSingleSpaceImportProfile, commitImportedSpaceCatalog, type PreparedSpaceImport } from './space-catalog-transaction'
+import { recordedSpaceImportProfile, settingsSpaceImportJournal, syncSettingsSpaceCatalog } from './space-import-recovery'
 
 const profiles = new WeakMap<ImportJob, BrowserShellProfileRecord>()
 const spaces = new WeakMap<ImportJob, Map<string, string>>()
@@ -38,6 +37,10 @@ export async function importSpaceProfileSession(job: ImportJob, context: ImportC
     label: 'Sign-ins', count: 0, warnings: [],
     notes: ['This source’s website sessions are not imported with its tabs.'],
   }
+  if (recordedSpaceImportProfile(job.candidate)) return {
+    label: 'Sign-ins', count: 0, warnings: [],
+    notes: ['This destination was already imported. Its current website sign-ins were preserved.'],
+  }
   const reader = new ChromiumImportReader(job.candidate.source, job.candidate.profilePath, context)
   const { batch, skipped } = await reader.read('cookies')
   const writer = new ChromiumDestinationWriter(session.fromPartition(profile.partition))
@@ -50,7 +53,8 @@ export async function importSpaceProfileSession(job: ImportJob, context: ImportC
 
 /** Registers a profile without selecting it, opening windows or restoring source tabs. */
 export async function ensureImportedProfile(job: ImportJob): Promise<BrowserShellProfileRecord> {
-  let profile = profiles.get(job)
+  assertSingleSpaceImportProfile(job.candidate, job.spaces ?? [job.candidate])
+  let profile = recordedSpaceImportProfile(job.candidate) ?? profiles.get(job)
   if (!profile) {
     const matching = getProfileRegistry().listProfiles().filter(candidate =>
       !candidate.offTheRecord && candidate.importedFromBrowser === job.candidate.source && candidate.importedFrom === job.candidate.profilePath)
@@ -99,6 +103,9 @@ export async function writeImportedSpaces(
   context: ImportContext,
 ): Promise<{ profile: BrowserShellProfileRecord; count: number; warnings: string[] }> {
   let candidates = job.spaces ?? [job.candidate]
+  assertSingleSpaceImportProfile(job.candidate, candidates)
+  // Reconcile interrupted publication before hydration can read source data.
+  recordedSpaceImportProfile(job.candidate)
   const hydrated: typeof candidates = []
   // Only hydrate encrypted Dia structure after Bring In, using the same key as credentials.
   for (const candidate of candidates) {
@@ -177,45 +184,16 @@ export async function writeImportedSpaces(
       if (!result.success || result.warnings.length) warnings.add('Some site icons could not be saved in the browser cache.')
     } catch { warnings.add('Site icons are included with the tabs, but could not be saved in the browser cache.') }
   }
-  const registry = getSpaceRegistry()
   let mapped = spaces.get(job)
   if (!mapped) {
     mapped = new Map()
     spaces.set(job, mapped)
   }
-  const windows: BrowserShellProfileWindowSession[] = []
-  let count = 0
+  const imports: PreparedSpaceImport[] = []
   for (const candidate of candidates) {
-    let id = mapped.get(candidate.id)
-    if (!id) {
-      // A profile's default Space may already have a prepared blank runtime.
-      // Publish a fresh Space and its native seed together, without yielding.
-      id = registry.create({
-        profileId: profile.id,
-        name: candidate.name,
-        color: 'blue',
-      }).id
-      mapped.set(candidate.id, id)
-    }
-    const look = candidate.look ?? defaultSpaceLook('blue')
-    if (!candidate.look && candidate.color)
-      look.colors = [{ hex: candidate.color, x: 0.38, y: 0.25 }]
-    registry.update(id, {
-      name: candidate.name,
-      ...(candidate.icon ? { icon: candidate.icon } : {}),
-      ...(candidate.look || candidate.color ? { look } : {}),
-    })
     const original = candidate.data as
       | DiscoveredBrowserImportProfile
       | undefined
-    registry.recordImportOrigin(id, {
-      browser: candidate.source,
-      profileName: original?.sourceProfileName ?? original?.profileName ?? candidate.name,
-      profileKey: createHash('sha256').update(`${candidate.source}\0${candidate.profilePath}`).digest('hex'),
-      spaceName: original?.workspaceName ?? candidate.name,
-      spaceId: original?.workspaceId || candidate.id,
-      importedAt: Date.now(),
-    })
     const snapshot = tabsForImport(
       original?.pendingImportedTabsSnapshot ??
         readChromiumLastTabsSnapshot(candidate.profilePath) ??
@@ -227,25 +205,14 @@ export async function writeImportedSpaces(
     const sections = new Set(snapshot?.tabs.map(tab => tab.sourceSection))
     if (sections.has('favorites') && sections.has('pinned')) warnings.add('Favorites and individual pinned tabs currently share Radius’s pinned section.')
     const native = importedTabsSnapshotToTabSessionSnapshot(snapshot)
-    count += snapshot?.tabs.length ?? 0
-    if (native) windows.push({
-      id: `space:${encodeURIComponent(id)}:import`,
-      updatedAt: Date.now(),
-      tabs: native?.tabs ?? [],
-      groups: native?.groups ?? [],
-      activeTabId: native?.activeTabId ?? null,
-      ...(native?.layout ? { layout: native.layout } : {}),
-    })
+    imports.push({ candidate, native })
   }
-  const previous = readTabSessionProfile(profile.id, true)
-  const importedIds = new Set(windows.map(window => window.id))
-  if (
-    windows.length > 0 && !writeTabSessionProfileSnapshot(profile.id, {
-      version: 3,
-      windows: [...(previous?.windows ?? []).filter(window => !importedIds.has(window.id)), ...windows],
-      lastActiveWindowId: previous?.lastActiveWindowId ?? windows[0]?.id ?? null,
-    })
-  )
-    throw new Error('Couldn’t save the imported spaces in the browser engine.')
-  return { profile, count, warnings: [...warnings] }
+  const committed = commitImportedSpaceCatalog(profile.id, imports, mapped, {
+    registry: getSpaceRegistry(),
+    readSession: readTabSessionProfile,
+    writeSession: writeTabSessionProfileSnapshot,
+    journal: settingsSpaceImportJournal(),
+    syncCatalog: syncSettingsSpaceCatalog,
+  })
+  return { profile, count: committed.count, warnings: [...warnings] }
 }

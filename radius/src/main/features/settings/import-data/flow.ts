@@ -1,5 +1,6 @@
 import type { HistorySource } from './history'
 import { buildImportPlan } from './plan'
+import { previewSpaceImport } from './space-import-preview'
 import { settingsImportSection, settingsImportRow, settingsImportSourceOptions } from '@shared/settings/import-presentation'
 import type {
   NativeSettingsInfoRowSnapshot as Row,
@@ -323,6 +324,31 @@ export class SettingsImportFlow {
           enabled: !this.busy,
           actionPayload: act('open-tabs', { enabled: !this.includeOpenTabs }),
         })
+      if (this.kind === 'tabs') {
+        const preview = previewSpaceImport(buildImportPlan({
+          kind: this.kind,
+          candidates: this.candidates,
+          selected: this.selected,
+          destination: this.destination,
+          includeOpenTabs: this.includeOpenTabs,
+        }))
+        rows.push({
+          id: 'import-space-isolation',
+          label: preview.profiles === 1 ? '1 source Profile' : `${preview.profiles} source Profiles`,
+          description: 'Spaces keep their source Profile’s website sign-ins. Different Profiles stay separate; importing tabs does not connect a password manager.',
+          kind: 'note',
+        })
+        for (const space of preview.spaces) rows.push({
+          id: `import-space-preview-${space.id}`,
+          label: space.name,
+          description: space.counts
+            ? `${space.profileName} · Preview: ${space.counts.pinned} pinned tabs, ${space.counts.other} other tabs, ${space.counts.groups} groups. Source changes may affect the final result.`
+            : space.deferred
+              ? `${space.profileName} · Final Spaces and tab counts are read after you approve import and unlock the source.`
+              : `${space.profileName} · Tab counts are unavailable in this preview. This does not mean the source is empty.`,
+          kind: 'note',
+        })
+      }
       if (this.kind === 'extensions')
         rows.push({
           id: 'import-extension-note',
@@ -457,6 +483,7 @@ export class SettingsImportFlow {
       return
     }
     if (this.busy) return
+    if (action.operation === 'start' && (this.accessRequired || (this.stage === 'review' && this.error))) return
     this.error = undefined
     if ((action.operation === 'open' || action.operation === 'source') && action.profileId) {
       if (this.deps.destinations().some((profile) => profile.id === action.profileId))

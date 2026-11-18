@@ -55,6 +55,12 @@ export type BrowserShellImportedTabEntry = {
   discarded?: boolean
   autoDiscardable?: boolean
   favicons?: string[]
+  windowId?: string
+  active?: boolean
+  customTitle?: string
+  sourceRole?: 'favorite' | 'pinned' | 'tab'
+  navigationHistory?: { activeIndex: number; entries: Array<{ url: string; title?: string }> }
+  metadata?: Record<string, unknown>
 }
 
 export type BrowserShellImportedTabGroup = {
@@ -69,6 +75,7 @@ export type BrowserShellImportedTabGroup = {
   icon?: string
   orderIndex?: number
   tabIndexes: number[]
+  metadata?: Record<string, unknown>
 }
 
 export type BrowserShellImportedTabSplit = {
@@ -92,6 +99,7 @@ export type BrowserShellImportedTabsSnapshot = {
 
 export type BrowserShellProfileImportSummary = {
   success: boolean
+  status?: 'complete' | 'partial' | 'failed'
   sourceBrowser?: BrowserImportSource
   sourceProfileName?: string
   sourceWorkspaceName?: string
@@ -118,6 +126,8 @@ export type BrowserShellProfileRecord = {
   importedFromBrowser?: BrowserImportSource
   importedFromProfileName?: string
   importedFromWorkspaceName?: string
+  /** Main-process provenance; never inferred from a display name. */
+  importOperationId?: string
   storagePath?: string
   allowChromeHistory?: boolean
   allowChromeSettings?: boolean
@@ -178,12 +188,16 @@ export type ImportBrowserProfileInput = {
   avatar?: string
   sourceBrowser: BrowserImportSource
   sourceProfilePath: string
+  /** Distinguishes an extracted Safari export directory from a live profile. */
+  sourceFormat?: 'profile' | 'safari-export'
   sourceUserDataPath?: string
   sourceProfileName?: string
   sourceWorkspaceId?: string
   sourceWorkspaceName?: string
   importOptions?: BrowserShellProfileImportStores
   pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
+  sourceWarnings?: string[]
+  sourcePresentation?: Record<string, unknown>
 }
 
 export type BrowserImportAvailability = {
@@ -209,6 +223,7 @@ export type DiscoveredBrowserImportProfile = {
   supportedSurfaces: BrowserImportSurface[]
   availability: BrowserImportAvailability[]
   warnings: string[]
+  sourcePresentation?: Record<string, unknown>
 }
 
 export type DiscoverBrowserImportsResult = {
@@ -218,9 +233,15 @@ export type DiscoverBrowserImportsResult = {
 
 export type BrowserImportRunInput = {
   profiles: ImportBrowserProfileInput[]
+  /** Explicit retry of this exact operation, never a title/path-based merge. */
+  operationId?: string
 }
 
 export type BrowserImportProfileResult = {
+  spaceId?: string
+  /** Sign-in readiness applies to every Space in the same source account. */
+  tabsReady?: boolean
+  reused?: boolean
   sourceId?: string
   sourceBrowser: BrowserImportSource
   sourceProfilePath: string
@@ -229,6 +250,8 @@ export type BrowserImportProfileResult = {
 }
 
 export type BrowserImportRunResult = {
+  operationId?: string
+  recoveryRequired?: boolean
   profiles: BrowserImportProfileResult[]
   warnings: string[]
   warningDetails?: BrowserImportWarningDetail[]

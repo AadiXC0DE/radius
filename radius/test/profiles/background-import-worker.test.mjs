@@ -1,0 +1,80 @@
+// Build the main bundle first: this tests the shipped worker, not a mock reader.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { createCipheriv } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import test from 'node:test'
+
+const require = createRequire(import.meta.url)
+const ts = require('typescript')
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const code = ts.transpileModule(readFileSync(join(root,
+  'src/main/features/profiles/import/background-import-task.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
+const exports = {}
+runInNewContext(code, { exports, require, __dirname: join(root, 'out/main'), setTimeout, clearTimeout })
+const read = exports.readImportInBackground
+
+test('a locked source database does not stop main-thread timers', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'radius-worker-heartbeat-'))
+  const path = join(directory, 'History')
+  execFileSync('sqlite3', [path, `CREATE TABLE urls(url,title,visit_count,typed_count,last_visit_time,hidden);
+    INSERT INTO urls VALUES('https://example.invalid','Fixture',1,0,13300000000000000,0);`])
+  const child = spawn('sqlite3', [path], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const closed = once(child, 'close')
+  let heartbeat
+  let release
+  try {
+    const ready = new Promise((resolve, reject) => {
+      child.stdout.on('data', chunk => { if (chunk.toString().includes('READY')) resolve() })
+      child.once('error', reject)
+      child.once('exit', () => reject(new Error('Lock fixture exited early')))
+    })
+    child.stdin.write('BEGIN EXCLUSIVE;\n.print READY\n')
+    await ready
+    let ticks = 0
+    heartbeat = setInterval(() => ticks++, 10)
+    const result = read({ kind: 'chromium', source: 'chrome', profilePath: directory, store: 'history' })
+    release = setTimeout(() => child.stdin.end('COMMIT;\n.quit\n'), 300)
+    const data = await result
+    assert.ok(ticks >= 10, `main loop remained responsive (${ticks} ticks)`)
+    assert.equal(data.batch.entries[0].url, 'https://example.invalid')
+    assert.equal(data.skipped, 0)
+  } finally {
+    clearInterval(heartbeat)
+    clearTimeout(release)
+    if (!child.stdin.writableEnded) child.stdin.end('ROLLBACK;\n.quit\n')
+    await closed
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('worker requests the shared key and decrypts without modifying it', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'radius-worker-key-'))
+  const key = Buffer.alloc(16, 7)
+  const cipher = createCipheriv('aes-128-cbc', key, Buffer.alloc(16, 32))
+  const encrypted = Buffer.concat([Buffer.from('v10'), cipher.update('synthetic-password'), cipher.final()])
+  try {
+    execFileSync('sqlite3', [join(directory, 'Login Data'), `
+      CREATE TABLE logins(origin_url,username_value,password_value,blacklisted_by_user);
+      INSERT INTO logins VALUES('https://example.invalid','fixture',x'${encrypted.toString('hex')}',0);`])
+    let requests = 0
+    const result = await read({ kind: 'chromium', source: 'chrome', profilePath: directory, store: 'passwords' },
+      { key: async source => { assert.equal(source, 'chrome'); requests++; return key } })
+    assert.equal(requests, 1)
+    assert.equal(result.batch.entries[0].password, 'synthetic-password')
+    assert.ok(key.every(byte => byte === 7), 'shared context retains ownership of its key')
+    await assert.rejects(read({ kind: 'chromium', source: 'chrome', profilePath: directory, store: 'passwords' }),
+      /Source access was not granted/)
+  } finally {
+    key.fill(0)
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

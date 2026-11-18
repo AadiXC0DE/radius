@@ -23,7 +23,6 @@ export type DevNuxReplaySection =
   | 'postcard'
   | 'import'
   | 'subscription'
-  | 'privacy'
   | 'default-browser'
   | 'stamp'
 
@@ -151,9 +150,7 @@ const DEV_NUX_REPLAY_SECTIONS: { label: string; section: DevNuxReplaySection }[]
   { label: 'NUX 5: Postcard', section: 'postcard' },
   { label: 'NUX 6: Import', section: 'import' },
   { label: 'NUX 7: Subscription', section: 'subscription' },
-  { label: 'NUX 8: Privacy', section: 'privacy' },
-  { label: 'NUX 9: Default Browser', section: 'default-browser' },
-  { label: 'NUX 10: Stamp', section: 'stamp' },
+  { label: 'NUX 8: Default Browser', section: 'default-browser' },
 ]
 
 const DEV_WORKTREE_CREATION_SCENARIOS: Array<{

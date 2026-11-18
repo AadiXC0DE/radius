@@ -19,7 +19,7 @@ import {
   IMPORTED_STARTUP_WINDOW_ID,
   importedTabsSnapshotToTabSessionSnapshot,
 } from '@shared/profiles/imported-tabs-session'
-import { planImportedTabsForStartup } from '@shared/profiles/imported-tabs-startup'
+import { planImportedTabsForStartup, selectedImportedTabsSnapshot } from '@shared/profiles/imported-tabs-startup'
 import { DEFAULT_PROFILE_COLOR_ID, isProfileColorId } from '@shared/profiles/palette'
 import { DEFAULT_SEARCH_PROVIDER, type SearchProvider } from '@shared/navigation/intent'
 
@@ -31,7 +31,7 @@ import { registerDisplayMediaForSession } from '@main/features/profiles/session/
 import { registerWebAuthnAccountSelectionForSession } from '@main/features/profiles/session/webauthn-accounts'
 import { loadRadiusCoreExtensionForProfile } from '@main/features/radius-core-surfaces/loader'
 import { registerRadiusWebUiResourceBundlesForProfile } from '@main/features/radius-webui-resource-bundles/loader'
-import { writeTabSessionProfileSnapshot } from '@main/features/tabs/tab-session-store'
+import { readTabSessionProfile, writeTabSessionProfileSnapshot } from '@main/features/tabs/tab-session-store'
 import { writeImportedTabsArchive } from './imported-tabs-archive-store'
 import { sanitizeImportedChromiumPreferences } from './sanitize-imported-chromium-preferences'
 
@@ -65,7 +65,9 @@ type BrowserProfileMetadata = {
 }
 
 type CreateOrImportOptions = {
+  deferStartupTabs?: boolean
   id?: string
+  importOperationId?: string
   name?: string
   avatar?: string
   color?: string
@@ -322,24 +324,25 @@ function preloadStartupTabsForProfile(
   snapshot: StartupTabsSnapshot | null,
 ): void {
   if (!snapshot) return
-  if (typeof browserSession.importStartupTabs !== 'function') return
+  if (typeof browserSession.importStartupTabs !== 'function') {
+    throw new Error('This Electron build cannot import startup tabs. The import was not completed.')
+  }
 
   const importPromise = browserSession
     .importStartupTabs(snapshot)
-    .then(() => undefined)
-    .catch((error) => {
-      console.warn('[browser-shell:profiles] failed to import native startup tabs', error)
+    .then((result) => {
+      if (result.success === false) throw new Error('Native startup tab import failed. The import was not completed.')
     })
-    .finally(() => {
-      pendingStartupTabsImports.delete(profileId)
-    })
-
+  // Keep the result until the orchestrator observes it, including a rejection
+  // that settles before profile setup finishes. Legacy callers may not await it.
+  void importPromise.catch(() => undefined)
   pendingStartupTabsImports.set(profileId, importPromise)
 }
 
 function seedImportedTabSessionForProfile(
   profileId: string,
   snapshot: BrowserShellImportedTabsSnapshot | undefined,
+  registry: ProfileRegistry = getProfileRegistry(),
 ): void {
   const tabSession = importedTabsSnapshotToTabSessionSnapshot(snapshot)
   if (!tabSession) return
@@ -354,7 +357,7 @@ function seedImportedTabSessionForProfile(
       ...(tabSession.layout ? { layout: tabSession.layout } : {}),
     }],
     lastActiveWindowId: IMPORTED_STARTUP_WINDOW_ID,
-  })
+  }, registry)
   if (!written) throw new Error('The browser engine could not preserve all imported tabs.')
 }
 
@@ -368,6 +371,9 @@ function createOrImportProfileInternal(
   const name = normalizeProfileName(options.name, fallbackName)
   const avatar = options.avatar?.trim() ?? ''
   const id = options.id ?? buildUniqueProfileId(name, registry)
+  if (options.importOperationId && registry.getProfile(id)) {
+    throw new Error('The reserved import destination already exists. It was not overwritten.')
+  }
   const partition = buildProfilePartition(id)
   // Reuse an explicit color when provided, otherwise use the shared profile
   // default. Existing persisted profiles without a color use the same fallback
@@ -381,7 +387,13 @@ function createOrImportProfileInternal(
     createdAtMs,
     sourceLabel: importedTabsSourceLabel(options),
   })
-  const startupImportedTabsSnapshot = importedTabsPlan.startupSnapshot
+  // Recovery data is not a restore trigger. Archive the complete source before
+  // creating a cookie-gated Profile, never put it in pending/native metadata.
+  if (options.deferStartupTabs && options.pendingImportedTabsSnapshot?.tabs.length &&
+    !writeImportedTabsArchive(id, options.pendingImportedTabsSnapshot)) {
+    throw new Error('Couldn’t preserve the original tabs for recovery. The import was not started.')
+  }
+  const startupImportedTabsSnapshot = options.deferStartupTabs ? undefined : importedTabsPlan.startupSnapshot
   const importOptions = importPath
     ? importOptionsWithoutNativeTabs(options.importOptions)
     : options.importOptions
@@ -428,17 +440,50 @@ function createOrImportProfileInternal(
     pendingImportedTabsSnapshot: startupImportedTabsSnapshot,
     searchProvider,
   })
+  if (options.deferStartupTabs) delete record.pendingImportedTabsSnapshot
+  if (options.importOperationId) record.importOperationId = options.importOperationId
   registerDownloadsForSession(browserSession, record)
   startPreparingProfileBuiltIns(record)
 
   const persistedProfile = registry.upsertProfile(record)
-  writeImportedTabsArchive(persistedProfile.id, importedTabsPlan.archiveSnapshot)
-  seedImportedTabSessionForProfile(persistedProfile.id, startupImportedTabsSnapshot)
+  if (!options.deferStartupTabs && importedTabsPlan.archiveSnapshot?.tabs.length
+    && !writeImportedTabsArchive(persistedProfile.id, importedTabsPlan.archiveSnapshot)) {
+    throw new Error('The imported tab recovery archive could not be saved.')
+  }
+  seedImportedTabSessionForProfile(persistedProfile.id, startupImportedTabsSnapshot, registry)
   return persistedProfile
 }
 
 export async function waitForImportedStartupTabs(profileId: string): Promise<void> {
-  await pendingStartupTabsImports.get(profileId)
+  try {
+    await pendingStartupTabsImports.get(profileId)
+  } finally {
+    pendingStartupTabsImports.delete(profileId)
+  }
+}
+
+/** Called only after selected cookies are verified. Uses the same native seed
+ * and preload primitives as normal imports; no renderer restore simulation.
+ * Native persistence precedes Profile persistence: a thrown error does not
+ * imply that no tabs were saved, nor that native rollback was verified. */
+export async function publishDeferredImportedStartupTabs(
+  profile: BrowserShellProfileRecord,
+  sourceSnapshot: BrowserShellImportedTabsSnapshot | undefined,
+  registry: ProfileRegistry = getProfileRegistry(),
+): Promise<BrowserShellProfileRecord> {
+  const { startupSnapshot } = planImportedTabsForStartup(sourceSnapshot)
+  if (!startupSnapshot) return profile
+  const current = registry.getProfile(profile.id)
+  if (!current) throw new Error('The imported Profile no longer exists. Its tab recovery archive was retained.')
+  // Profile creation and secret import yield. A user may have opened this new
+  // Profile meanwhile; never replace sessions they have already created.
+  const previous = readTabSessionProfile(profile.id, true, registry)
+  if (previous?.windows.length) throw new Error('This Profile already has browser tabs. Imported tabs remain in the recovery archive.')
+  seedImportedTabSessionForProfile(profile.id, startupSnapshot, registry)
+  const published = registry.upsertProfile({ ...current, pendingImportedTabsSnapshot: startupSnapshot })
+  preloadStartupTabsForProfile(profile.id, session.fromPartition(profile.partition) as BrowserProfileSession, toStartupTabsSnapshot(startupSnapshot))
+  await waitForImportedStartupTabs(profile.id)
+  return published
 }
 
 export function enableChromeInternalPagesForProfile(
@@ -504,6 +549,7 @@ export function importChromeProfile(
 export function importBrowserProfile(
   input: ImportBrowserProfileInput,
   registry: ProfileRegistry = getProfileRegistry(),
+  options: { deferStartupTabs?: boolean; id?: string; operationId?: string } = {},
 ): BrowserShellProfileRecord {
   const chromiumCompatible = isChromiumImportSource(input.sourceBrowser)
   const safeImportOptions: BrowserShellProfileImportStores = {
@@ -516,6 +562,9 @@ export function importBrowserProfile(
   }
   return createOrImportProfileInternal(
     {
+      deferStartupTabs: options.deferStartupTabs,
+      id: options.id,
+      importOperationId: options.operationId,
       name: input.name ?? input.sourceWorkspaceName ?? input.sourceProfileName,
       avatar: input.avatar,
       browserProfilePath: chromiumCompatible ? input.sourceProfilePath : undefined,
@@ -523,7 +572,7 @@ export function importBrowserProfile(
       sourceBrowser: input.sourceBrowser,
       sourceProfileName: input.sourceProfileName,
       sourceWorkspaceName: input.sourceWorkspaceName,
-      pendingImportedTabsSnapshot: input.pendingImportedTabsSnapshot,
+      pendingImportedTabsSnapshot: selectedImportedTabsSnapshot(input.pendingImportedTabsSnapshot, input.importOptions),
       importOptions: safeImportOptions,
     },
     registry,

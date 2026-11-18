@@ -107,6 +107,32 @@ test('failed and empty discovery recover without displaying import controls', as
   assert.ok(!rows.some((row) => row.id === 'import-start' || row.id === 'import-discovering'))
 })
 
+test('Start cannot bypass a required folder grant or a failed discovery', async () => {
+  const candidate = { id: 'blocked', name: 'Work', source: 'chrome' as const, profilePath: '/synthetic/Work' }
+  const denied = setup({ discover: async () => { throw new ImportAccessRequiredError([candidate]) } })
+  await denied.flow.handle(action('source', { kind: 'tabs', source: 'chrome' }))
+  denied.flow.selected.add(candidate.id)
+  await denied.flow.handle(action('start'))
+  assert.equal(denied.calls.length, 0)
+  assert.equal(denied.flow.stage, 'review')
+
+  const failed = setup({ discover: async () => { throw new Error('Source unavailable') } })
+  await failed.flow.handle(action('source', { kind: 'tabs', source: 'arc' }))
+  const error = failed.flow.error
+  await failed.flow.handle(action('start'))
+  assert.equal(failed.calls.length, 0)
+  assert.equal(failed.flow.error, error)
+})
+
+test('Space review displays isolation and unknown counts without reading secrets or importing', async () => {
+  const { flow, calls } = setup()
+  await flow.handle(action('source', { kind: 'tabs', source: 'arc' }))
+  const rows = flow.snapshot().rows!
+  assert.equal(rows.find(row => row.id === 'import-space-isolation')?.label, '2 source Profiles')
+  assert.match(rows.find(row => row.id === 'import-space-preview-p1')!.description!, /unavailable.*does not mean/i)
+  assert.equal(calls.length, 0)
+})
+
 test('running imports report progress and finished rows replace their spinner with a check', async () => {
   let finish!: () => void
   const pending = new Promise<void>((resolve) => { finish = resolve })

@@ -20,6 +20,7 @@ import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { ImportProgress } from './progress'
+import { runSpaceImportStages } from './space-import-stages'
 import {
   SettingsImportFlow,
   ImportAccessRequiredError,
@@ -292,14 +293,15 @@ async function importJob(job: ImportJob): Promise<ImportOutcome> {
     if (!ready) return progress.result(candidate.name)
   }
   if (job.kind === 'tabs') {
-    await progress.stage('sign-ins', () => importSpaceProfileSession(job, context))
-    await progress.stage('spaces and tabs', async () => {
-      const result = await writeImportedSpaces(job, context)
-      createdProfiles.set(job, result.profile)
-      return { label: candidate.name, count: result.count, warnings: result.warnings, retryable: false }
+    return runSpaceImportStages(progress, candidate.name, {
+      signIns: () => importSpaceProfileSession(job, context),
+      spaces: async () => {
+        const result = await writeImportedSpaces(job, context)
+        createdProfiles.set(job, result.profile)
+        return { label: candidate.name, count: result.count, warnings: result.warnings, retryable: false }
+      },
     })
   }
-  if (job.kind === 'tabs') return progress.result(candidate.name)
   const target = createdProfiles.get(job) ?? destination(job.destination)
   const ses = session.fromPartition(target.partition)
   const writer = new ChromiumDestinationWriter(ses)

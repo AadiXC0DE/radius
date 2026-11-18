@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { querySqliteSnapshot } from '../browser-sqlite.ts'
+import { queryFaviconCache } from './favicon-cache-snapshot.ts'
 
 export type SourceFaviconMaps = {
   byUrl: Map<string, string>
@@ -64,7 +64,7 @@ export function loadFaviconMaps(profilePath: string | undefined): SourceFaviconM
   if (!existsSync(dbPath)) return maps
 
   try {
-    const rows = querySqliteSnapshot(dbPath, `
+    const rows = queryFaviconCache(dbPath, `
       SELECT icon_mapping.page_url, hex(favicon_bitmaps.image_data) AS image_data_hex
       FROM icon_mapping
       JOIN favicons ON icon_mapping.icon_id = favicons.id

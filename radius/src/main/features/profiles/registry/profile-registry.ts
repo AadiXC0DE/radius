@@ -10,6 +10,7 @@ export type ProfileRegistry = {
   getProfile: (profileId: string) => BrowserShellProfileRecord | null
   getDefaultProfileId: () => string | null
   upsertProfile: (profile: BrowserShellProfileRecord) => BrowserShellProfileRecord
+  upsertProfiles?: (profiles: readonly BrowserShellProfileRecord[]) => void
   renameProfile: (profileId: string, name: string) => BrowserShellProfileRecord | null
   setProfileColor: (profileId: string, color: string) => BrowserShellProfileRecord | null
   setDefaultProfile: (profileId: string) => BrowserShellProfileRecord | null
@@ -99,6 +100,13 @@ export function createProfileRegistry(
       }
       persist()
       return { ...profile }
+    },
+    upsertProfiles(incoming) {
+      refreshDefault()
+      const merged = new Map(profiles.map(profile => [profile.id, view(profile)]))
+      for (const profile of incoming) merged.set(profile.id, { ...profile })
+      profiles = [...merged.values()]
+      persist()
     },
     renameProfile(profileId, name) {
       const existing = this.getProfile(profileId)

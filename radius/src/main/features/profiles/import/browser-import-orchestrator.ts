@@ -1,6 +1,6 @@
 import { ImportContext } from '@main/features/settings/import-data/context'
 import { isChromiumImportSource } from '@shared/profiles/import-sources'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { session } from 'electron'
@@ -21,16 +21,28 @@ import { getChromiumCookiePathForProfile } from './browser-import-discovery'
 import {
   importBrowserProfile,
   prepareProfileBuiltIns,
+  publishDeferredImportedStartupTabs,
   waitForImportedStartupTabs,
 } from './create-or-import-profile'
-import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
+import { getProfileRegistry, type ProfileRegistry } from '@main/features/profiles/registry/profile-registry'
+import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { registerDownloadsForSession } from '@main/features/downloads/session'
 import {
   importBrowserSecretsToProfile,
   importCookiesToProfile,
 } from './browser-secret-import'
 import { importBrowserExtensionsToProfile } from './browser-extension-import'
-import { importSafariArchiveToProfile } from './safari-archive-import'
+import { importSafariArchiveToProfile, importSafariDirectToProfile } from './safari-archive-import'
+import { importChromiumBookmarksToProfile } from './chromium-bookmark-import'
+import { importFirefoxProfileToProfile } from './firefox-profile-import'
+import { prepareBrowserImportSource, browserImportFidelityWarnings } from './browser-import-source-read'
+import { planBrowserImport } from './browser-import-plan'
+import { attachImportedSpace, orderImportedSpaces } from './browser-import-spaces'
+import { reuseImportResult, storeImportResult, type BrowserImportReceiptStore } from './browser-import-receipts'
+import { fingerprintBrowserImport, fingerprintImportedNativeSession, getBrowserImportReceiptStore } from './browser-import-receipts-runtime'
+import { planImportedTabsForStartup, selectedImportedTabsSnapshot } from '@shared/profiles/imported-tabs-startup'
+import type { PreparedBrowserImport } from './prepared-browser-import'
+import type { SpaceRegistry } from '@main/features/profiles/registry/space-registry'
 import {
   captureBrowserImportFailure,
   captureBrowserImportStage,
@@ -48,8 +60,8 @@ function waitForImportProfileStageYield(): Promise<void> {
 function defaultImportOptions(input: ImportBrowserProfileInput): BrowserShellProfileImportStores {
   if (input.sourceBrowser === 'safari') {
     return {
-      tabs: false,
-      tabGroups: false,
+      tabs: true,
+      tabGroups: true,
       history: true,
       bookmarks: true,
       cookies: false,
@@ -63,6 +75,13 @@ function defaultImportOptions(input: ImportBrowserProfileInput): BrowserShellPro
       extensions: false,
       ...input.importOptions,
     }
+  }
+
+  if (input.sourceBrowser === 'firefox') return {
+    tabs: true, tabGroups: true, history: true, bookmarks: true,
+    cookies: false, passwords: false, creditCards: false, autofill: false,
+    preferences: false, siteStorage: false, favicons: false, downloadHistory: false, extensions: false,
+    ...input.importOptions,
   }
 
   return {
@@ -95,15 +114,17 @@ function buildInitialSummary(
   input: ImportBrowserProfileInput,
   options: BrowserShellProfileImportStores,
 ): BrowserShellProfileImportSummary {
+  const warnings = browserImportFidelityWarnings({ ...input, importOptions: options })
   return {
     success: false,
+    status: 'failed',
     sourceBrowser: input.sourceBrowser,
     sourceProfileName: input.sourceProfileName,
     sourceWorkspaceName: input.sourceWorkspaceName,
     sourcePath: input.sourceProfilePath,
     importedAtMs: Date.now(),
     imported: [],
-    warnings: [],
+    warnings,
     warningDetails: [],
     stores: options,
     counts: {},
@@ -160,12 +181,16 @@ function mergeElectronImportSummary(
     targetPath: importSummary.targetPath ?? summary.targetPath,
     imported: [...new Set([...summary.imported, ...importSummary.imported])],
     warnings: [...summary.warnings, ...importSummary.warnings],
+    counts: { ...summary.counts, ...importSummary.counts },
     stores: {
       ...summary.stores,
       ...importSummary.stores,
       cookies: summary.stores?.cookies,
       passwords: summary.stores?.passwords,
       creditCards: summary.stores?.creditCards,
+      tabs: summary.stores?.tabs,
+      tabGroups: summary.stores?.tabGroups,
+      bookmarks: summary.stores?.bookmarks,
     },
   }
 }
@@ -174,8 +199,8 @@ async function importCookies(
   input: ImportBrowserProfileInput,
   profile: BrowserShellProfileRecord,
   summary: BrowserShellProfileImportSummary,
-): Promise<void> {
-  if (!summary.stores?.cookies) return
+): Promise<boolean> {
+  if (!summary.stores?.cookies) return true
 
   let cookieDbPath: string | null = null
   if (isChromiumSource(input.sourceBrowser)) {
@@ -190,7 +215,7 @@ async function importCookies(
   if (!cookieDbPath) {
     summary.warnings.push('Cookie database was not found for this browser profile.')
     summary.counts = { ...summary.counts, cookies: 0 }
-    return
+    return false
   }
 
   const result = await importCookiesToProfile({
@@ -214,6 +239,8 @@ async function importCookies(
       `Cookie import skipped ${result.skippedCount} entries because Chromium rejected them or they were malformed.`,
     )
   }
+  return Number.isSafeInteger(result.importedCount) && result.importedCount >= 0 &&
+    result.skippedCount === 0 && result.warnings.length === 0 && !(result.warningDetails?.length)
 }
 
 async function importBrowserSecrets(
@@ -221,16 +248,17 @@ async function importBrowserSecrets(
   profile: BrowserShellProfileRecord,
   summary: BrowserShellProfileImportSummary,
   context?: ImportContext,
-): Promise<void> {
-  if (!summary.stores?.cookies && !summary.stores?.passwords && !summary.stores?.creditCards) return
+  stores: BrowserShellProfileImportStores = summary.stores ?? {},
+): Promise<boolean> {
+  if (!stores.cookies && !stores.passwords && !stores.creditCards) return true
 
   if (input.sourceBrowser === 'firefox') {
-    await importCookies(input, profile, summary)
-    if (summary.stores?.passwords) {
+    const cookieReady = stores.cookies ? await importCookies(input, profile, summary) : true
+    if (stores.passwords) {
       summary.counts = { ...summary.counts, passwords: 0 }
       summary.warnings.push('Firefox password import requires NSS/key4.db support and is reported as skipped in this build.')
     }
-    return
+    return cookieReady
   }
 
   const result = await importBrowserSecretsToProfile({
@@ -238,9 +266,9 @@ async function importBrowserSecrets(
     sourceProfilePath: input.sourceProfilePath,
     profile,
     stores: {
-      cookies: summary.stores?.cookies,
-      passwords: summary.stores?.passwords,
-      creditCards: summary.stores?.creditCards,
+      cookies: stores.cookies,
+      passwords: stores.passwords,
+      creditCards: stores.creditCards,
     },
     allowKeychainPrompt: true,
     conflictPolicy: 'skip',
@@ -299,25 +327,27 @@ async function importBrowserSecrets(
       )
     }
   }
+  const cookieCount = result.counts.cookies
+  return !stores.cookies || (Number.isSafeInteger(cookieCount) && (cookieCount ?? -1) >= 0 &&
+    (result.skipped.cookies ?? 0) === 0 && result.warnings.length === 0 &&
+    !(result.warningDetails?.length))
 }
 
 async function importSafariArchive(
   input: ImportBrowserProfileInput,
   profile: BrowserShellProfileRecord,
   summary: BrowserShellProfileImportSummary,
-): Promise<void> {
-  if (input.sourceBrowser !== 'safari') return
+): Promise<boolean> {
+  if (input.sourceBrowser !== 'safari') return true
 
   const stores = summary.stores ?? {}
 
   captureBrowserImportStage(input.sourceBrowser, 'archive-import', stores)
   let result: Awaited<ReturnType<typeof importSafariArchiveToProfile>>
   try {
-    result = await importSafariArchiveToProfile({
-      archivePath: input.sourceProfilePath,
-      profile,
-      stores,
-    })
+    result = input.sourceFormat !== 'safari-export' && statSync(input.sourceProfilePath).isDirectory()
+      ? await importSafariDirectToProfile({ sourceProfilePath: input.sourceProfilePath, profile, stores })
+      : await importSafariArchiveToProfile({ archivePath: input.sourceProfilePath, profile, stores })
   } catch (error) {
     captureBrowserImportFailure(input.sourceBrowser, 'archive-import', stores, error, {
       sensitivePaths: sensitiveImportPaths(input),
@@ -331,7 +361,7 @@ async function importSafariArchive(
 
   captureBrowserImportStage(input.sourceBrowser, 'cookies-import', stores)
   try {
-    await importCookies(input, profile, summary)
+    return await importCookies(input, profile, summary)
   } catch (error) {
     captureBrowserImportFailure(input.sourceBrowser, 'cookies-import', stores, error, {
       sensitivePaths: sensitiveImportPaths(input),
@@ -370,7 +400,8 @@ async function importBrowserExtensions(
   }
 }
 
-export async function runSingleBrowserImport(input: ImportBrowserProfileInput, context?: ImportContext): Promise<BrowserImportProfileResult> {
+export async function runSingleBrowserImport(input: ImportBrowserProfileInput, context?: ImportContext,
+  registry: ProfileRegistry = getProfileRegistry(), identity?: { id: string; operationId: string }): Promise<BrowserImportProfileResult> {
   const options = defaultImportOptions(input)
   const summary = buildInitialSummary(input, options)
   let importStage: BrowserImportTelemetryStage = 'profile-create'
@@ -383,14 +414,16 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput, c
     passwords: false,
     creditCards: false,
     extensions: false,
+    // The semantic writer reads both Bookmarks and AccountBookmarks exactly once.
+    ...((input.sourceBrowser === 'chrome' || input.sourceBrowser === 'brave') ? { bookmarks: false } : {}),
   }
 
   try {
     captureBrowserImportStage(input.sourceBrowser, importStage, options)
-    const profile = importBrowserProfile({
+    let profile = importBrowserProfile({
       ...input,
       importOptions: electronImportOptions,
-    })
+    }, registry, { deferStartupTabs: options.cookies === true, ...identity })
     importStage = 'startup-tabs'
     captureBrowserImportStage(input.sourceBrowser, importStage, options)
     await waitForImportedStartupTabs(profile.id)
@@ -398,10 +431,30 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput, c
     captureBrowserImportStage(input.sourceBrowser, importStage, options)
     await prepareProfileBuiltIns(profile)
     const mergedSummary = mergeElectronImportSummary(summary, profile)
+    let cookiesReady = options.cookies !== true
+    let tabsPublished = options.cookies !== true
+
+    if (input.sourceBrowser === 'firefox') {
+      const imported = await importFirefoxProfileToProfile({ sourceProfilePath: input.sourceProfilePath, profile, stores: options })
+      mergedSummary.counts = { ...mergedSummary.counts, ...imported.counts }
+      mergedSummary.imported.push(...imported.imported)
+      mergedSummary.warnings.push(...imported.warnings)
+    }
+
+    if ((input.sourceBrowser === 'chrome' || input.sourceBrowser === 'brave') && options.bookmarks) {
+      const imported = await importChromiumBookmarksToProfile(input.sourceProfilePath,
+        session.fromPartition(profile.partition))
+      mergedSummary.counts = { ...mergedSummary.counts, bookmarks: imported.count }
+      mergedSummary.warnings.push(...imported.warnings)
+    }
 
     if (input.sourceBrowser === 'safari') {
       importStage = 'archive-import'
-      await importSafariArchive(input, profile, mergedSummary)
+      try { cookiesReady = await importSafariArchive(input, profile, mergedSummary) }
+      catch (error) {
+        if (!options.cookies) throw error
+        mergedSummary.warnings.push('The archive or website sign-ins could not be fully imported.')
+      }
     } else {
       const importsSecrets = mergedSummary.stores?.cookies === true ||
         mergedSummary.stores?.passwords === true ||
@@ -410,24 +463,41 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput, c
         importStage = 'secrets-import'
         captureBrowserImportStage(input.sourceBrowser, importStage, options)
       }
-      await importBrowserSecrets(input, profile, mergedSummary, context)
+      // Isolate the cookie result: a password/card warning cannot certify or
+      // invalidate website-session readiness. Keep summary.stores unchanged.
+      if (options.cookies) {
+        try { cookiesReady = await importBrowserSecrets(input, profile, mergedSummary, context, { cookies: true }) }
+        catch { mergedSummary.warnings.push('Website sign-ins could not be fully imported.') }
+      }
+      try {
+        await importBrowserSecrets(input, profile, mergedSummary, context, {
+          passwords: options.passwords, creditCards: options.creditCards,
+        })
+      } catch (error) {
+        if (!options.cookies) throw error
+        mergedSummary.warnings.push('Some selected passwords or cards could not be imported.')
+      }
+    }
+    if (options.cookies) {
+      if (cookiesReady) {
+        importStage = 'startup-tabs'
+        captureBrowserImportStage(input.sourceBrowser, importStage, options)
+        try {
+          profile = await publishDeferredImportedStartupTabs(profile,
+            selectedImportedTabsSnapshot(input.pendingImportedTabsSnapshot, options), registry)
+          tabsPublished = true
+        } catch {
+          mergedSummary.warnings.push('Startup-tab publication did not finish. Some imported tabs may already be saved; completion counts are unavailable. The original tabs remain in the recovery archive.')
+        }
+      } else {
+        mergedSummary.warnings.push('Imported tabs were not opened because website sign-ins were not verified. The original tabs remain in the recovery archive.')
+      }
     }
     if (mergedSummary.stores?.extensions === true && isChromiumSource(input.sourceBrowser)) {
       importStage = 'extensions-import'
       captureBrowserImportStage(input.sourceBrowser, importStage, options)
     }
     await importBrowserExtensions(input, profile, mergedSummary)
-
-    if (!isChromiumSource(input.sourceBrowser) && input.sourceBrowser !== 'safari') {
-      const unsupported = ['tabs', 'tabGroups', 'bookmarks', 'history'].filter(
-        (surface) => options[surface as keyof BrowserShellProfileImportStores] === true,
-      )
-      if (unsupported.length > 0) {
-        mergedSummary.warnings.push(
-          `${input.sourceBrowser} ${unsupported.join(', ')} import needs a converter and was skipped in this build.`,
-        )
-      }
-    }
 
     const importedSurfaces: BrowserImportSurface[] = []
     if ((mergedSummary.counts?.cookies ?? 0) > 0) importedSurfaces.push('cookies')
@@ -436,26 +506,27 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput, c
     if ((mergedSummary.counts?.bookmarks ?? 0) > 0) importedSurfaces.push('bookmarks')
     if ((mergedSummary.counts?.history ?? 0) > 0) importedSurfaces.push('history')
     if ((mergedSummary.counts?.extensions ?? 0) > 0) importedSurfaces.push('extensions')
-    if (mergedSummary.stores?.downloadHistory === true) importedSurfaces.push('downloadHistory')
-    if (input.pendingImportedTabsSnapshot?.tabs.length) {
+    const importedTabs = options.tabs !== false ? profile.pendingImportedTabsSnapshot : undefined
+    if (tabsPublished && importedTabs?.tabs.length) {
       importedSurfaces.push('tabs')
       mergedSummary.counts = {
         ...mergedSummary.counts,
-        tabs: input.pendingImportedTabsSnapshot.tabs.length,
+        tabs: importedTabs.tabs.length,
       }
-      if (input.pendingImportedTabsSnapshot.groups.length) {
+      if (options.tabGroups !== false && importedTabs.groups.length) {
         importedSurfaces.push('tabGroups')
         mergedSummary.counts = {
           ...mergedSummary.counts,
-          tabGroups: input.pendingImportedTabsSnapshot.groups.length,
+          tabGroups: importedTabs.groups.length,
         }
       }
     }
     mergedSummary.imported = [...new Set([...mergedSummary.imported, ...importedSurfaces])]
     mergedSummary.success = true
+    mergedSummary.status = mergedSummary.warnings.length ? 'partial' : 'complete'
     importStage = 'profile-persist'
     captureBrowserImportStage(input.sourceBrowser, importStage, options)
-    const persistedProfile = getProfileRegistry().upsertProfile({
+    const persistedProfile = registry.upsertProfile({
       ...profile,
       importSummary: mergedSummary,
     })
@@ -470,6 +541,7 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput, c
       sourceProfilePath: input.sourceProfilePath,
       profile: persistedProfile,
       summary: mergedSummary,
+      tabsReady: cookiesReady,
     }
   } catch (error) {
     captureBrowserImportFailure(input.sourceBrowser, importStage, options, error, {
@@ -485,17 +557,159 @@ export async function runSingleBrowserImport(input: ImportBrowserProfileInput, c
   }
 }
 
-export async function runBrowserImport(input: BrowserImportRunInput, sharedContext?: ImportContext): Promise<BrowserImportRunResult> {
-  const profiles: BrowserImportProfileResult[] = []
+/** The Electron app owns one user-data directory. Prevent overlapping async
+ * import runs from issuing writes into that directory in this process. */
+let importRunning = false
+
+export function findMatchingBrowserImport(input: BrowserImportRunInput) {
+  const profiles = input.profiles.map(member => prepareBrowserImportSource({ ...member, importOptions: defaultImportOptions(member) }))
+  if (!profiles.length) return null
+  const store = getBrowserImportReceiptStore()
+  const exact = store.matching(fingerprintBrowserImport(profiles))
+  const receipt = exact ?? store.related(planBrowserImport({ profiles }).map(account => account.sourceKey))
+  return receipt ? { operationId: receipt.id, state: receipt.state,
+    matchesPlan: exact !== null,
+    recoveryRequired: receipt.accounts.some(account => account.phase === 'applying' || account.phase === 'attention'),
+  } : null
+}
+
+export async function runBrowserImport(input: BrowserImportRunInput, sharedContext?: ImportContext,
+  prepared?: PreparedBrowserImport): Promise<BrowserImportRunResult> {
+  if (importRunning) throw new Error('A browser import is already running. Wait for it to finish before retrying.')
+  importRunning = true
+  let release: (() => void) | undefined
   const context = sharedContext ?? new ImportContext()
   try {
-    for (const profileInput of input.profiles) {
-      await waitForImportProfileStageYield()
-      profiles.push(await runSingleBrowserImport(profileInput, context))
-      await waitForImportProfileStageYield()
+    const store = prepared?.receipts ?? getBrowserImportReceiptStore()
+    release = store.acquireLease()
+    return await runJournaledBrowserImport(input, store, context,
+      prepared?.registry ?? getProfileRegistry(), prepared?.spaces ?? getSpaceRegistry())
+  } finally {
+    try { release?.(); if (!sharedContext) await context.dispose() } finally { importRunning = false }
+  }
+}
+
+async function runJournaledBrowserImport(input: BrowserImportRunInput, store: BrowserImportReceiptStore,
+  context: ImportContext, registry: ProfileRegistry, spaces: SpaceRegistry): Promise<BrowserImportRunResult> {
+  const selectedInputs = input.profiles.map(member => prepareBrowserImportSource({ ...member, importOptions: defaultImportOptions(member) }))
+  const plan = planBrowserImport({ profiles: selectedInputs })
+  // Validate every selected Space before the first account is copied.
+  for (const member of selectedInputs) {
+    planImportedTabsForStartup(selectedImportedTabsSnapshot(member.pendingImportedTabsSnapshot, member.importOptions))
+  }
+  if (!selectedInputs.length) return { profiles: [], warnings: [] }
+  const receipt = store.open(plan, fingerprintBrowserImport(selectedInputs), input.operationId)
+  const checkpoint = () => { receipt.updatedAtMs = Date.now(); store.save(receipt) }
+  const profiles: BrowserImportProfileResult[] = new Array(input.profiles.length)
+  const spaceIds = new Map<number, string>()
+  let resumedAccount = false
+  let recoveryRequired = false
+  for (const [accountIndex, group] of plan.entries()) {
+    const account = receipt.accounts[accountIndex]
+    if (account.phase !== 'planned') {
+      resumedAccount = true
+      let currentNativeFingerprint: string | undefined
+      for (const member of group.members) {
+        try {
+          if (account.phase !== 'committed') throw new Error('This account may have unfinished writes from an earlier attempt. Its destination was retained for recovery and was not imported again.')
+          const stored = account.members.find(entry => entry.index === member.index)?.result
+          if (!stored) throw new Error('The saved import result is missing. The destination was not changed.')
+          profiles[member.index] = reuseImportResult(stored, receipt.id,
+            id => registry.getProfile(id),
+            (id, profileId) => spaces.get(id)?.profileId === profileId,
+          )
+          currentNativeFingerprint ??= fingerprintImportedNativeSession(account.destinationProfileId, registry)
+          if (currentNativeFingerprint !== account.nativeSessionFingerprint) {
+            profiles[member.index].summary = { ...profiles[member.index].summary, status: 'partial', warnings: [
+              ...profiles[member.index].summary.warnings,
+              'The destination tab session has changed since import. Its current state was kept; the saved import counts describe the original import, not the current session.',
+            ] }
+          }
+          if (stored.spaceId) spaceIds.set(member.index, stored.spaceId)
+        } catch (error) {
+          recoveryRequired = true
+          const summary = buildInitialSummary(member.input, member.input.importOptions ?? defaultImportOptions(member.input))
+          summary.warnings.push(error instanceof Error ? error.message : String(error))
+          profiles[member.index] = { sourceBrowser: member.input.sourceBrowser, sourceProfilePath: member.input.sourceProfilePath, profile: null, summary }
+        }
+      }
+      continue
     }
-  } finally { if (!sharedContext) await context.dispose() }
+    // Write-ahead ownership: a crash from this point must never replay the
+    // account copy, credentials, or extension installation automatically.
+    account.phase = 'applying'
+    checkpoint()
+    await waitForImportProfileStageYield()
+    const first = group.members[0]
+    const result = await runSingleBrowserImport(first.input, context, registry, { id: account.destinationProfileId, operationId: receipt.id })
+    profiles[first.index] = result
+    for (const [offset, member] of group.members.entries()) {
+      if (!result.profile) {
+        profiles[member.index] = { ...result, sourceProfilePath: member.input.sourceProfilePath,
+          summary: { ...result.summary, sourceWorkspaceName: member.input.sourceWorkspaceName },
+        }
+        continue
+      }
+      try {
+        // A sign-in failure in this account cannot open its other Spaces early.
+        const spaceInput = result.tabsReady === false ? { ...member.input,
+          importOptions: { ...member.input.importOptions, tabs: false, tabGroups: false } } : member.input
+        const spaceId = attachImportedSpace(result.profile, spaceInput, offset === 0, spaces, registry)
+        if (spaceId) spaceIds.set(member.index, spaceId)
+        const selected = selectedImportedTabsSnapshot(spaceInput.pendingImportedTabsSnapshot, spaceInput.importOptions)
+        const restored = planImportedTabsForStartup(selected).startupSnapshot
+        const memberWarnings = [...new Set([...result.summary.warnings, ...browserImportFidelityWarnings(member.input)])]
+        profiles[member.index] = offset === 0 ? result : {
+          ...result,
+          summary: {
+            ...result.summary,
+            sourceWorkspaceName: member.input.sourceWorkspaceName,
+            warnings: memberWarnings,
+            status: memberWarnings.length ? 'partial' : result.summary.status,
+            // Account-level data was imported once, not once per Space.
+            counts: { tabs: restored?.tabs.length ?? 0, tabGroups: restored?.groups.length ?? 0 },
+            imported: [...(restored?.tabs.length ? ['tabs'] : []), ...(restored?.groups.length ? ['tabGroups'] : [])],
+          },
+        }
+        profiles[member.index] = { ...profiles[member.index], ...(spaceId ? { spaceId } : {}) }
+      } catch (error) {
+        profiles[member.index] = { ...result, profile: null, summary: {
+          ...result.summary, success: false, status: 'failed',
+          ...(offset > 0 ? { counts: {}, imported: [] } : {}),
+          sourceWorkspaceName: member.input.sourceWorkspaceName,
+          warnings: [...result.summary.warnings, error instanceof Error ? error.message : String(error)],
+        } }
+      }
+    }
+    for (const member of account.members) {
+      member.result = storeImportResult(profiles[member.index], spaceIds.get(member.index))
+    }
+    account.phase = group.members.every(member => profiles[member.index].profile) ? 'committed' : 'attention'
+    if (account.phase === 'committed') account.nativeSessionFingerprint = fingerprintImportedNativeSession(account.destinationProfileId, registry)
+    if (account.phase === 'attention') recoveryRequired = true
+    checkpoint()
+    await waitForImportProfileStageYield()
+  }
+  if (receipt.ordering !== 'committed') try {
+    if (resumedAccount) throw new Error('Resumed imports keep your current Space order; the original source order was not reapplied.')
+    orderImportedSpaces([...spaceIds].sort(([a], [b]) => a - b).map(([, id]) => id), spaces)
+    receipt.ordering = 'committed'
+  } catch (error) {
+    receipt.ordering = 'attention'
+    // Account/session writes already happened. Retain their receipts and make
+    // the ordering failure visible instead of losing the whole run result.
+    const warning = `Imported Space order could not be saved: ${error instanceof Error ? error.message : String(error)}`
+    for (const index of spaceIds.keys()) {
+      profiles[index].summary = { ...profiles[index].summary, status: 'partial',
+        warnings: [...profiles[index].summary.warnings, warning],
+      }
+    }
+  }
+  receipt.state = recoveryRequired || receipt.ordering === 'attention' ? 'attention' : 'complete'
+  checkpoint()
   return {
+    operationId: receipt.id,
+    recoveryRequired,
     profiles,
     warnings: profiles.flatMap((profile) => profile.summary.warnings),
     warningDetails: profiles.flatMap((profile) => profile.summary.warningDetails ?? []),

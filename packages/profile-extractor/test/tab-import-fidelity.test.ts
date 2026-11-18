@@ -89,10 +89,10 @@ test('Arc retains separate same-name folders, nested parent identity and empty p
       {id:'pins', childrenIds:['f1','f2','empty'], data:{}}, folder('f1',['t1','nested']), folder('f2',['t2']), folder('nested',['t3']), folder('empty',[]),tab('t1'),tab('t2'),tab('t3'),
     ], spaces:[{id:'s',title:'Work',profile:{default:{}},containerIDs:[{pinned:{}},'pins']}]}]}}))
     const snapshot = discoverBrowserProfiles({homeDir:home,browsers:['arc']}).profiles[0].pendingTabsSnapshot!
-    assert.deepEqual(snapshot.groups.map(group => group.id), ['arc-f1','arc-nested','arc-f2','arc-empty'])
+    assert.deepEqual(snapshot.groups.map(group => group.id), ['arc:["Default","s","f1"]','arc:["Default","s","f2"]','arc:["Default","s","empty"]'])
     assert(snapshot.groups.every(group => group.pinned))
-    assert.equal(snapshot.groups[1].parentId, 'arc-f1')
-    assert.deepEqual(snapshot.groups[3].tabIndexes, [])
-    assert.deepEqual(snapshot.tabs.map(tab => tab.sourceId), ['t1','t3','t2'])
+    assert.deepEqual(snapshot.groups[0].tabIndexes, [0, 1], 'Nested contents stay in their top-level folder')
+    assert.deepEqual(snapshot.groups[2].tabIndexes, [])
+    assert.deepEqual(snapshot.tabs.map(tab => tab.title), ['t1','t3','t2'])
   } finally { rmSync(home,{recursive:true,force:true}) }
 })

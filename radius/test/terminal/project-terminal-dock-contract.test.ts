@@ -351,10 +351,12 @@ test('project terminal follows the resolved dark appearance', async () => {
   const retentionSource = await readFile(viewRetentionPath, 'utf8')
 
   assert.match(
-    retentionSource,
+    await readFile(join(import.meta.dirname, '../../src/renderer/features/terminal/terminal-presentation.ts'), 'utf8'),
     /const GHOSTTY_DARK_THEME: ITheme = \{[\s\S]*background: '#0a0a0a'[\s\S]*foreground: '#e5e7eb'/,
-    'xterm should define a real dark palette instead of always rendering on white',
+    'the shared Ghostty presentation should define the production dark palette',
   )
+  assert.match(retentionSource, /\.\.\.createTerminalPresentationOptions\(documentTheme, terminalFontSize\(\)\)/,
+    'production keeps its saved font size and uses the shared palette/options')
   assert.match(
     viewsSource,
     /React\.useSyncExternalStore\([\s\S]*subscribeDocumentTerminalTheme[\s\S]*getDocumentTerminalTheme/,

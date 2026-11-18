@@ -4,6 +4,12 @@
   "selectedPaneId": "appearance",
   "toolbarItems": [
     {
+      "id": "passwords",
+      "label": "Passwords",
+      "paneId": "passwords",
+      "icon": "key"
+    },
+    {
       "id": "general",
       "label": "General",
       "paneId": "general",
@@ -71,6 +77,31 @@
     }
   ],
   "panes": {
+    "passwords": {
+      "id": "passwords",
+      "label": "Passwords",
+      "toolbarLabel": "Passwords",
+      "toolbarIcon": "key",
+      "kind": "rows",
+      "passwordPrototype": true,
+      "rows": []
+    },
+    "password-manager": {
+      "id": "password-manager",
+      "label": "Password Manager · Synthetic",
+      "parentPaneId": "passwords",
+      "kind": "rows",
+      "passwordPrototype": true,
+      "rows": []
+    },
+    "password-detail": {
+      "id": "password-detail",
+      "label": "Synthetic Login",
+      "parentPaneId": "passwords",
+      "kind": "rows",
+      "passwordPrototype": true,
+      "rows": []
+    },
     "account": {
       "id": "account",
       "label": "Account",

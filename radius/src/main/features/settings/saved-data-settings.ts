@@ -1,5 +1,7 @@
 import type { NativeSettingsInfoRowSnapshot as Row, NativeSettingsPaneSnapshot } from '@shared/settings/types'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
+import { getDefaultPasswordProviderSnapshots } from '@shared/passwords/provider-capabilities'
+import { PASSWORD_PROVIDER_NAMES, passwordProviderStatus } from '@shared/passwords/provider-presentation'
 
 export type SavedDataKind = 'passwords' | 'autofill'
 export type SavedDataItem = {
@@ -17,12 +19,12 @@ export type SavedDataState = {
 const manageUrl = (kind: SavedDataItem['kind']) => kind === 'password'
   ? 'radius://password-manager/passwords' : kind === 'card' ? 'radius://settings/payments' : 'radius://settings/addresses'
 
-/** One entry point across all Profiles. Ownership stays metadata, not navigation. */
+/** One metadata entry point across Profiles; this is not a canonical vault. */
 export function buildSavedDataPane(kind: SavedDataKind, profiles: readonly BrowserShellProfileRecord[]): NativeSettingsPaneSnapshot {
   const passwords = kind === 'passwords'
   const rows: Row[] = [
     { id: 'saved-data-library', label: passwords ? 'Saved in Radius' : 'Cards and addresses',
-      description: 'From all your profiles.', buttonLabel: 'Open', leadingIcon: passwords ? 'key' : 'creditcard',
+      description: passwords ? 'Browse saved logins across Profiles. Each login remains in its source Profile.' : 'From all your profiles.', buttonLabel: 'Open', leadingIcon: passwords ? 'key' : 'creditcard',
       actionPayload: { type: 'saved-data', operation: 'open', kind } },
   ]
   // The engine's full manager remains the editor until the native management
@@ -34,8 +36,20 @@ export function buildSavedDataPane(kind: SavedDataKind, profiles: readonly Brows
         actionPayload: { type: 'open-profile-url' as const, profileId: profile.id,
           url: passwords ? 'radius://password-manager/settings' : 'radius://settings/autofill' } })),
     ] })
+  if (passwords) {
+    const providers = getDefaultPasswordProviderSnapshots()
+    const radius = providers.find(provider => provider.providerId === 'radius')
+    if (radius) rows.push({ id: 'password-storage-status', label: 'Password storage', ...passwordProviderStatus(radius), kind: 'note' })
+    rows.push({ id: 'password-provider-heading', label: 'External password managers', kind: 'section-header' })
+    for (const provider of providers.filter(provider => provider.providerId !== 'radius')) rows.push({
+      id: `password-provider-${provider.providerId}`, label: PASSWORD_PROVIDER_NAMES[provider.providerId],
+      ...passwordProviderStatus(provider), kind: 'note',
+    })
+    rows.push({ id: 'password-provider-import-note', label: 'Importing is separate from connecting',
+      description: 'Bring In copies selected credentials into the chosen Radius Profile. It does not connect the source password manager or move its vault.', kind: 'note' })
+  }
   return { id: kind, label: passwords ? 'Passwords' : 'Autofill', title: passwords ? 'Passwords' : 'Autofill',
-    description: passwords ? 'Your saved logins, in one place.' : 'Your cards and addresses, in one place.',
+    description: passwords ? 'Browse profile-owned logins and check password-manager availability.' : 'Your cards and addresses, in one place.',
     kind: 'rows', toolbarLabel: passwords ? 'Passwords' : 'Autofill', toolbarIcon: passwords ? 'key' : 'creditcard', rows }
 }
 

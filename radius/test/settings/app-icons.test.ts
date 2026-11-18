@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -7,6 +7,13 @@ import { createAppIconController } from '../../src/main/features/appearance/app-
 import { buildAppIconOptions } from '../../src/main/features/settings/app-icon-snapshot'
 import { RadiusConfigFile, preferenceConfigPath, validateRadiusConfiguration } from '../../src/main/features/settings/radius-config-file'
 import { APP_ICON_OPTIONS, normalizeAppIconId, type AppIconId } from '../../src/shared/settings/app-icons'
+
+test('default Dock artwork and dev/production icons use Cobalt Enamel', () => {
+  const cobalt = readFileSync(new URL('../../assets/app-icons/cobalt.png', import.meta.url))
+  for (const path of ['../../assets/app-icons/default.png', '../../resources/build/icons/radius-dev.png', '../../resources/build/icons/radius-prod.png']) {
+    assert.deepEqual(readFileSync(new URL(path, import.meta.url)), cobalt, path)
+  }
+})
 
 test('only the four approved blues are choosable; retired preferences remain readable', () => {
   assert.deepEqual(APP_ICON_OPTIONS.map(option => option.id), ['powder', 'cobalt', 'ink', 'glacier'])

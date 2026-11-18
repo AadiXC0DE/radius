@@ -56,7 +56,16 @@ final class RadiusImportPreviewControl: NSButton {
         return self
     }
     @objc private func activate() { actionHandler?() }
-    override func draw(_ dirtyRect: NSRect) { paint?(bounds, hovered || isHighlighted) }
+    override func draw(_ dirtyRect: NSRect) {
+        paint?(bounds, hovered || isHighlighted)
+        if identifier?.rawValue.hasPrefix("nux-space/") == true, window?.firstResponder === self {
+            NSColor.labelColor.withAlphaComponent(0.35).setStroke()
+            let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+            ring.lineWidth = 1; ring.stroke()
+        }
+    }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+    override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
     override func updateTrackingAreas() {
         if let tracking { removeTrackingArea(tracking) }
         let area = NSTrackingArea(rect: bounds, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect], owner: self)
@@ -94,6 +103,9 @@ final class RadiusImportSidebarView: NSView {
     private var identity = ImportedSpaceAppearance(colorRGB: nil, icon: nil)
     private var contents = ImportedSpaceContents(previewItems: [], folderNames: [], openTabItems: [])
     private var openTabs = true
+    private var groupedOpenTabs = false
+    private var maximumOpenTabs = 2
+    private var selectedOpenTabIndex = 0
     private var dark = false
     private var selected: String?
     private var expanded: Set<String> = []
@@ -106,7 +118,7 @@ final class RadiusImportSidebarView: NSView {
     }
     private var openEntries: [RadiusImportTabEntry] {
         guard openTabs else { return [] }
-        return contents.openTabItems.prefix(2).enumerated().map { .init(id: "open/\($0.offset)", tab: $0.element) }
+        return contents.openTabItems.prefix(maximumOpenTabs).enumerated().map { .init(id: "open/\($0.offset)", tab: $0.element) }
     }
     private func groupEntries(_ index: Int) -> [RadiusImportTabEntry] {
         contents.previewItems.dropFirst(index * 3).prefix(3).enumerated().map {
@@ -123,14 +135,28 @@ final class RadiusImportSidebarView: NSView {
         setAccessibilityElement(false)
     }
     required init?(coder: NSCoder) { fatalError() }
-    func configure(name: String, appearance: ImportedSpaceAppearance, contents: ImportedSpaceContents, openTabs: Bool, dark: Bool, spaces: [ImportPreviewSpaceIdentity], selectedSpaceID: String, onSelectSpace: @escaping (String) -> Void) {
+    // Match RadiusNativeSpaceButton.drawIcon: center measured emoji text,
+    // not a left-aligned fixed text box, on the same center as its plate.
+    @objc(spaceEmojiFrameForString:inBounds:)
+    func spaceEmojiFrame(_ value: String, in bounds: CGRect) -> CGRect {
+        let size = (value as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 15)])
+        return CGRect(x: bounds.midX-size.width/2, y: bounds.midY-size.height/2,
+            width: size.width, height: size.height)
+    }
+    @objc(spaceSelectionFrameInBounds:)
+    func spaceSelectionFrame(in bounds: CGRect) -> CGRect {
+        let side = min(24, bounds.width-2)
+        return CGRect(x: bounds.midX-side/2, y: bounds.midY-12, width: side, height: 24)
+    }
+    func configure(name: String, appearance: ImportedSpaceAppearance, contents: ImportedSpaceContents, openTabs: Bool, dark: Bool, spaces: [ImportPreviewSpaceIdentity], selectedSpaceID: String, groupedOpenTabs: Bool = false, maximumOpenTabs: Int = 2, selectedOpenTabIndex: Int = 0, onSelectSpace: @escaping (String) -> Void) {
         self.onSelectSpace = onSelectSpace
-        guard spaces != self.spaces || selectedSpaceID != self.selectedSpaceID || name != spaceName || appearance != identity || contents != self.contents || openTabs != self.openTabs || dark != self.dark else { return }
+        guard spaces != self.spaces || selectedSpaceID != self.selectedSpaceID || name != spaceName || appearance != identity || contents != self.contents || openTabs != self.openTabs || groupedOpenTabs != self.groupedOpenTabs || maximumOpenTabs != self.maximumOpenTabs || selectedOpenTabIndex != self.selectedOpenTabIndex || dark != self.dark else { return }
         if selectedSpaceID != self.selectedSpaceID { expanded.removeAll() }
         self.spaces = spaces; self.selectedSpaceID = selectedSpaceID
         spaceName = name; identity = appearance; self.contents = contents
-        self.openTabs = openTabs; self.dark = dark
-        selected = openTabs && !contents.openTabItems.isEmpty ? "open/0" : nil
+        self.openTabs = openTabs; self.groupedOpenTabs = groupedOpenTabs; self.dark = dark
+        self.maximumOpenTabs = max(0, maximumOpenTabs); self.selectedOpenTabIndex = max(0, selectedOpenTabIndex)
+        selected = openTabs && !contents.openTabItems.isEmpty ? "open/\(min(self.selectedOpenTabIndex, contents.openTabItems.count - 1))" : nil
         self.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         rebuild()
     }
@@ -273,7 +299,7 @@ final class RadiusImportSidebarView: NSView {
         }
         if openTabs {
             for tab in openEntries {
-                tabRow(tab, y: y); y += metrics.rowHeight+metrics.rowSpacing
+                tabRow(tab, y: y, grouped: groupedOpenTabs); y += metrics.rowHeight+metrics.rowSpacing
             }
         }
         // Match the browser's independently scrolling tab region and fixed footer.
@@ -308,6 +334,7 @@ final class RadiusImportSidebarView: NSView {
             let isSelected = space.id == selectedSpaceID
             let button = control(CGRect(x: leading+CGFloat(index)*targetWidth, y: 0, width: targetWidth, height: 32), label: space.name + " Space")
             button.radius = 6
+            button.identifier = .init("nux-space/" + space.id)
             button.toolTip = space.name
             button.setAccessibilityRole(.radioButton)
             button.setAccessibilityValue(isSelected ? 1 : 0)
@@ -319,10 +346,12 @@ final class RadiusImportSidebarView: NSView {
                     green: Double((rgb >> 8) & 255)/255, blue: Double(rgb & 255)/255, alpha: 1)
                 if isSelected && space.appearance.icon != nil {
                     color.withAlphaComponent(0.20).setFill()
-                    NSBezierPath(roundedRect: CGRect(x: 2, y: 4, width: 24, height: 24), xRadius: 6, yRadius: 6).fill()
+                    NSBezierPath(roundedRect: self.spaceSelectionFrame(in: rect), xRadius: 6, yRadius: 6).fill()
                 }
                 switch space.appearance.icon {
-                case .emoji(let value): (value as NSString).draw(in: CGRect(x: 5, y: 6, width: 20, height: 22), withAttributes: [.font: NSFont.systemFont(ofSize: 15)])
+                case .emoji(let value):
+                    (value as NSString).draw(at: self.spaceEmojiFrame(value, in: rect).origin,
+                        withAttributes: [.font: NSFont.systemFont(ofSize: 15)])
                 case .symbol(let value): self.symbol(value, in: CGRect(x: 6, y: 8, width: 16, height: 16))
                 case .image(let data): NSImage(data: data)?.draw(in: CGRect(x: 6, y: 8, width: 16, height: 16))
                 case nil:
@@ -380,10 +409,13 @@ final class RadiusImportSidebarView: NSView {
         label.setAccessibilityElement(false); addSubview(label)
     }
     private func favicon(_ item: ImportedTabPreview, in rect: CGRect, active: Bool = false) {
+        let style = RadiusNativeFaviconFallbackResolver.resolve(active: active, dark: dark, containerSize: rect.width)
         if let data = item.faviconData, let image = NSImage(data: data) {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: rect, xRadius: style.cornerRadius, yRadius: style.cornerRadius).addClip()
             image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
         } else {
-            let style = RadiusNativeFaviconFallbackResolver.resolve(active: active, dark: dark, containerSize: rect.width)
             style.backgroundColor.nsColor.setFill()
             NSBezierPath(roundedRect: rect, xRadius: style.cornerRadius, yRadius: style.cornerRadius).fill()
             style.dotColor.nsColor.setFill()

@@ -1322,7 +1322,8 @@ test('discoverBrowserProfiles preserves recovery for a Chrome root that cannot b
 
     const denied = discoverBrowserProfiles({ homeDir: home, browsers: ['chrome'] })
     assert.deepEqual(denied.profiles, [])
-    assert.equal(denied.warnings.length, 1)
+    assert.equal(denied.warnings.length, 4)
+    assert.deepEqual(denied.warnings.map(warning => warning.path), ['Chrome', 'Chrome Beta', 'Chrome Dev', 'Chrome Canary'].map(name => join(googleRoot, name)))
     assert.equal(denied.warnings[0]?.path, chromeRoot)
     assert.equal(denied.warnings[0]?.code, 'macos_chrome_data_access_required')
     assert.equal(denied.warnings[0]?.requiresUserConsent, true)
@@ -1393,8 +1394,7 @@ test('discovery code does not touch Keychain or encrypted safe storage APIs', ()
   const discoverySource = [
     functionSource(source, 'discoverBrowserProfiles'),
     functionSource(source, 'discoverChromiumProfiles'),
-    functionSource(source, 'diaPinnedTabsSnapshotForProfile'),
-    functionSource(source, 'diaPinnedTabsSnapshot'),
+    readFileSync(resolve(import.meta.dirname, '../src/dia-reader.ts'), 'utf8'),
   ].join('\n')
   assert.doesNotMatch(discoverySource, /find-generic-password/)
   assert.doesNotMatch(discoverySource, /getChromiumSafeStoragePassword/)

@@ -18,7 +18,7 @@ import {
   type BrowserShellNativeProfileTabSessionSnapshot,
   type BrowserShellTabSessionSnapshot,
 } from '@shared/tabs/tab-session'
-import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
+import { getProfileRegistry, type ProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { compareTabSessionSnapshots } from '@main/features/tabs/tab-session-equivalence'
 import { requirePersistedBrowserTabIds } from '@shared/tabs/live-browser-tab-ids'
 import { reportTabSessionFailure } from './tab-session-monitor'
@@ -76,8 +76,7 @@ function captureWindowState(window: BrowserWindow): BrowserShellPersistedWindowS
   }
 }
 
-function profileSessionFor(profileId: string | null): BrowserProfileSession | null {
-  const registry = getProfileRegistry()
+function profileSessionFor(profileId: string | null, registry = getProfileRegistry()): BrowserProfileSession | null {
   const resolvedProfileId =
     profileId && profileId.trim() ? profileId : registry.getDefaultProfileId()
   const profile = resolvedProfileId ? registry.getProfile(resolvedProfileId) : null
@@ -120,8 +119,8 @@ function canWriteWindowSnapshotToNative(snapshot: BrowserShellTabSessionSnapshot
   return snapshot.tabs.length > 0 || snapshot.groups.length > 0
 }
 
-function readProfileSnapshot(profileId: string | null, strict = false): BrowserShellProfileTabSessionSnapshot | null {
-  const browserSession = profileSessionFor(profileId)
+function readProfileSnapshot(profileId: string | null, strict = false, registry = getProfileRegistry()): BrowserShellProfileTabSessionSnapshot | null {
+  const browserSession = profileSessionFor(profileId, registry)
   if (typeof browserSession?.getBrowserTabSession !== 'function') {
     reportTabSessionFailure('read', 'api-unavailable')
     if (strict) throw new Error('Native browser tab session read API is unavailable')
@@ -147,10 +146,11 @@ function readProfileSnapshot(profileId: string | null, strict = false): BrowserS
 function writeProfileSnapshot(
   profileId: string | null,
   snapshot: BrowserShellProfileTabSessionSnapshot,
+  registry = getProfileRegistry(),
 ): boolean {
   const normalized = normalizeProfileSnapshot(snapshot)
   if (!normalized) return false
-  const browserSession = profileSessionFor(profileId)
+  const browserSession = profileSessionFor(profileId, registry)
   if (!canWriteProfileSnapshotToNative(normalized)) return false
   if (typeof browserSession?.setBrowserTabSession !== 'function') {
     reportTabSessionFailure('write', 'api-unavailable')
@@ -159,7 +159,7 @@ function writeProfileSnapshot(
   }
   let previous: BrowserShellProfileTabSessionSnapshot | null | undefined
   try {
-    previous = readProfileSnapshot(profileId, true)
+    previous = readProfileSnapshot(profileId, true, registry)
     // Restore preparation adds tab loading policy. Verify what we submit,
     // including that policy, rather than the pre-import representation.
     const nativeSnapshot = browserShellProfileTabSessionSnapshotForNativeRestore(normalized)
@@ -222,8 +222,9 @@ function clearProfileSnapshot(profileId: string | null): boolean {
 export function writeTabSessionProfileSnapshot(
   profileId: string | null,
   snapshot: BrowserShellProfileTabSessionSnapshot | null,
+  registry?: ProfileRegistry,
 ): boolean {
-  return snapshot ? writeProfileSnapshot(profileId, snapshot) : clearProfileSnapshot(profileId)
+  return snapshot ? writeProfileSnapshot(profileId, snapshot, registry) : clearProfileSnapshot(profileId)
 }
 
 function writeProfileWindowSnapshot(
@@ -319,8 +320,8 @@ export function readTabSessionWindows(profileId: string | null): BrowserShellPro
 }
 
 /** Preserve last-active metadata for consumers selecting a single session. */
-export function readTabSessionProfile(profileId: string, strict = false): BrowserShellProfileTabSessionSnapshot | null {
-  return readProfileSnapshot(profileId, strict)
+export function readTabSessionProfile(profileId: string, strict = false, registry?: ProfileRegistry): BrowserShellProfileTabSessionSnapshot | null {
+  return readProfileSnapshot(profileId, strict, registry)
 }
 
 /** Reconciliation must preserve saved tabs even when their Space is inactive. */

@@ -11,6 +11,7 @@ import type {
   DiscoveredBrowserImportProfile,
   DiscoverBrowserImportsResult,
 } from '@shared/profiles/contracts'
+import { isChromiumImportSource } from '@shared/profiles/import-sources'
 import {
   type BrowserImportDialogCard,
   type BrowserImportDialogItem,
@@ -25,8 +26,17 @@ import {
   discoverBrowserImportsWithGrantedAccess,
 } from './browser-import-discovery-background.ts'
 import { runBrowserImport } from './browser-import-orchestrator'
+import { createPreparedBrowserImport } from './prepared-browser-import'
+import { readImportInBackground } from './background-import-task'
 import { ImportContext } from '@main/features/settings/import-data/context'
-import { readDiaEncryptedPinnedTabsSnapshot } from './dia-sqlcipher-tabs'
+import { readDiaEncryptedTabTree } from './dia-sqlcipher-tabs'
+import { expandDiaImportSpaces } from './dia-import-spaces'
+import { addImportAppearance, diaSpaceLook } from '@main/features/settings/import-data/appearance'
+import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
+import { defaultSpaceLook } from '@shared/profiles/space-look'
+import { chooseBrowserImportRecovery } from './browser-import-recovery'
+import { unlockChromiumImportTabs } from './chromium-session-unlock'
+import { prepareBrowserImportSource, browserImportFidelityWarnings } from './browser-import-source-read'
 import {
   arcSidebarCacheKeyForItemId,
   faviconForUrl,
@@ -34,9 +44,9 @@ import {
   loadFaviconMaps,
   type SourceFaviconMaps,
 } from './lib/source-favicon-maps.ts'
-import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
-import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
 import { captureBrowserImportFlowEvent } from '@main/lib/observability/browser-import-sentry-adapter'
+import { browserImportOutcomeFromRun, type BrowserImportOutcome } from '@main/features/nux/nux-import-outcome'
+import type { BrowserImportWizardOutcome } from '@main/features/nux/nux-import-coordinator'
 
 const BROWSER_CARD_COLORS: Record<BrowserImportSource, number> = {
   aside: 0x777777, comet: 0x218A8A, edge: 0x0078D7, vivaldi: 0xEF3939, chromium: 0x4285F4, helium: 0xC68A21, zen: 0xC68A21,
@@ -66,6 +76,10 @@ export type BrowserImportWizardOptions = {
   discovered?: DiscoverBrowserImportsResult
   /** Dev menu override: show the access step once per wizard, even with a saved grant. */
   forceChromeAccess?: boolean
+  /** NUX ownership only; never cancels an already-running executor mid-commit. */
+  isCurrent?: () => boolean
+  /** Prepared during transfer; published only after the user keeps these Spaces. */
+  onPreparedWorkspace?: (workspace: ReturnType<typeof import('@main/features/nux/nux-appearance-preview').nuxAppearancePreview>) => void
 }
 
 type ImportItemDef = {
@@ -124,12 +138,6 @@ const SAFARI_IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { id: 'safari-passwords', label: 'Passwords', symbolName: 'key' },
   { id: 'safari-bookmarks', label: 'Bookmarks', symbolName: 'bookmark' },
 ]
-
-function isChromiumImportSource(
-  browser: BrowserImportSource,
-): browser is Extract<BrowserImportSource, 'arc' | 'dia' | 'chrome' | 'brave'> {
-  return browser === 'arc' || browser === 'dia' || browser === 'chrome' || browser === 'brave'
-}
 
 function titleForPreviewUrl(url: string): string {
   try {
@@ -191,6 +199,23 @@ function arcPreviewItemsForProfile(
     })
 }
 
+// Project the prepared snapshot. After source consent, callers may supply the
+// source's local favicon cache; preview construction never makes network requests.
+function workspacePreviewItemsForProfile(profile: DiscoveredBrowserImportProfile, maps?: SourceFaviconMaps) {
+  return (profile.pendingImportedTabsSnapshot?.tabs ?? []).filter(tab => Boolean(tab.url)).slice(0, 64).map(tab => {
+    const candidate = tab.favicons?.find(icon => icon.startsWith('data:image/') && icon.length <= 128 * 1024)
+      ?? (maps ? faviconForUrl(maps, tab.url) : undefined)
+    const faviconDataUrl = candidate && candidate.length <= 128 * 1024 ? candidate : undefined
+    return {
+      url: tab.url,
+      title: tab.title ?? titleForPreviewUrl(tab.url),
+      domain: domainForPreviewUrl(tab.url),
+      pinned: tab.pinned === true,
+      ...(faviconDataUrl ? { faviconDataUrl } : {}),
+    }
+  })
+}
+
 function browserDisplayName(browser: BrowserImportSource, fallback: string): string {
   return browser === 'chrome' ? 'Chrome' : fallback
 }
@@ -199,10 +224,6 @@ function targetImportProfileName(profile: DiscoveredBrowserImportProfile): strin
   const name = profile.workspaceName ?? profile.profileName
   const trimmed = name.trim()
   return trimmed || 'Imported Profile'
-}
-
-function normalizedProfileName(name: string): string {
-  return name.trim().toLocaleLowerCase()
 }
 
 function readChromiumLastUsedProfileDirectoryName(userDataPath?: string): string | null {
@@ -252,16 +273,23 @@ function importedProfileForSource(
 
 async function showBrowserImportFailureIfNeeded(result: BrowserImportRunResult): Promise<void> {
   const failedCount = result.profiles.filter((entry) => entry.profile === null).length
-  if (failedCount === 0) return
+  if (failedCount === 0 && result.warnings.length === 0) return
 
   const succeededCount = result.profiles.length - failedCount
   const allFailed = succeededCount === 0
   await dialog.showMessageBox({
     type: allFailed ? 'error' : 'warning',
-    message: allFailed ? 'Browser import failed' : 'Some browser profiles could not be imported',
-    detail: allFailed
+    message: allFailed ? 'Browser import failed' : failedCount > 0
+      ? 'Some browser profiles could not be imported'
+      : 'Import finished with items needing attention',
+    detail: [allFailed
       ? 'Radius could not import the selected browser data. Verify the selected browser profile or Safari export and try again.'
-      : `${failedCount} of ${result.profiles.length} selected browser profiles could not be imported. The remaining profiles were imported successfully.`,
+      : failedCount > 0
+        ? `${failedCount} of ${result.profiles.length} selected profiles or spaces could not be imported.`
+        : 'Some source data could not be preserved. Your source browser data was not changed.',
+      ...[...new Set(result.warnings)].slice(0, 6),
+      ...(result.operationId ? [`Import reference: ${result.operationId}`] : []),
+    ].join('\n\n'),
   })
 }
 
@@ -269,56 +297,12 @@ function prioritizeImportedProfiles(
   profiles: readonly BrowserShellProfileRecord[],
   preferredProfile: BrowserShellProfileRecord | null,
 ): BrowserShellProfileRecord[] {
-  if (!preferredProfile) return [...profiles]
+  const unique = [...new Map(profiles.map(profile => [profile.id, profile])).values()]
+  if (!preferredProfile) return unique
   return [
     preferredProfile,
-    ...profiles.filter((profile) => profile.id !== preferredProfile.id),
+    ...unique.filter((profile) => profile.id !== preferredProfile.id),
   ]
-}
-
-function existingProfilesMatchingImportNames(
-  profiles: readonly DiscoveredBrowserImportProfile[],
-): BrowserShellProfileRecord[] {
-  const importNames = new Set(profiles.map((profile) => normalizedProfileName(targetImportProfileName(profile))))
-  return getProfileRegistry()
-    .listProfiles()
-    .filter((profile) => importNames.has(normalizedProfileName(profile.name)))
-}
-
-async function confirmOverwriteExistingProfiles(
-  bridge: MacNativeSettingsBridge,
-  duplicates: readonly BrowserShellProfileRecord[],
-): Promise<boolean> {
-  if (duplicates.length === 0) return true
-
-  const names = [...new Set(duplicates.map((profile) => profile.name.trim()).filter(Boolean))]
-  return bridge.showBrowserImportOverwriteConfirmation({
-    profileNames: names,
-    targetAppName: 'Radius',
-  })
-}
-
-function removeOverwrittenProfiles(
-  duplicates: readonly BrowserShellProfileRecord[],
-  importedProfiles: readonly BrowserShellProfileRecord[],
-): void {
-  if (duplicates.length === 0 || importedProfiles.length === 0) return
-
-  const registry = getProfileRegistry()
-  const profileWindowManager = getProfileWindowManager()
-  const importedNames = new Set(importedProfiles.map((profile) => normalizedProfileName(profile.name)))
-  const importedIds = new Set(importedProfiles.map((profile) => profile.id))
-
-  for (const duplicate of duplicates) {
-    if (importedIds.has(duplicate.id) || !importedNames.has(normalizedProfileName(duplicate.name))) {
-      continue
-    }
-
-    for (const window of profileWindowManager.getWindowsForProfile(duplicate.id)) {
-      window.close()
-    }
-    registry.removeProfile(duplicate.id)
-  }
 }
 
 function profileDialogLabel(profile: DiscoveredBrowserImportProfile): { name: string; detail?: string } {
@@ -355,12 +339,13 @@ function importItemsForProfiles(
   }
   const hasArcSpaces = browser === 'arc' && profiles.some((profile) => profile.isWorkspaceProfile)
   if (browser === 'safari') {
-    return SAFARI_IMPORT_ITEM_DEFS.map(({ id, label, symbolName, requiresPasswordImport }) => ({
+    return [...SAFARI_IMPORT_ITEM_DEFS.map(({ id, label, symbolName, requiresPasswordImport }) => ({
       id,
       label,
       symbolName,
       ...(requiresPasswordImport ? { requiresPasswordImport } : {}),
-    }))
+    })), ...IMPORT_ITEM_DEFS.filter(item => item.surface === 'tabs' && surfaces.has('tabs'))
+      .map(({ id, label, symbolName }) => ({ id, label, symbolName }))]
   }
   const defs = browser === 'arc' ? ARC_IMPORT_ITEM_DEFS : IMPORT_ITEM_DEFS
 
@@ -402,10 +387,18 @@ function waitForImportProgressPaint(): Promise<void> {
 function buildBrowserCards(
   profiles: readonly DiscoveredBrowserImportProfile[],
   chromeAccessRequired: boolean,
+  metadataOnlyPreview = false,
+  preparedIcons?: Map<string, { maps: SourceFaviconMaps; arc: Map<string, string> }>,
 ): BrowserImportDialogCard[] {
   const byBrowser = new Map<BrowserImportSource, DiscoveredBrowserImportProfile[]>()
   const faviconCache = new Map<string, SourceFaviconMaps>()
   const arcSidebarFaviconCache = new Map<string, Map<string, string>>()
+  for (const profile of profiles) {
+    const prepared = preparedIcons?.get(profile.profilePath)
+    if (!prepared) continue
+    faviconCache.set(profile.profilePath, prepared.maps)
+    arcSidebarFaviconCache.set(profile.userDataPath ?? profile.profilePath, prepared.arc)
+  }
   for (const profile of profiles) {
     byBrowser.set(profile.browser, [...(byBrowser.get(profile.browser) ?? []), profile])
   }
@@ -424,16 +417,19 @@ function buildBrowserCards(
         profileNames.push(label)
       }
       const profileLabel = profileDialogLabel(profile)
+      let maps: SourceFaviconMaps | undefined
+      if (!metadataOnlyPreview && browser !== 'arc') {
+        maps = faviconCache.get(profile.profilePath) ?? loadFaviconMaps(profile.profilePath)
+        faviconCache.set(profile.profilePath, maps)
+      }
       return {
         id: profile.id,
         name: profileLabel.name,
         ...(profileLabel.detail ? { detail: profileLabel.detail } : {}),
-        ...(browser === 'arc'
-          ? {
-              previewItems: arcPreviewItemsForProfile(profile, faviconCache, arcSidebarFaviconCache),
-              folderNames: profile.pendingImportedTabsSnapshot?.groups.map((group) => group.name).slice(0, 3) ?? [],
-            }
-          : {}),
+        previewItems: !metadataOnlyPreview && browser === 'arc'
+          ? arcPreviewItemsForProfile(profile, faviconCache, arcSidebarFaviconCache)
+          : workspacePreviewItemsForProfile(profile, maps),
+        folderNames: profile.pendingImportedTabsSnapshot?.groups.map((group) => group.name).slice(0, 64) ?? [],
       }
     })
     cards.push({
@@ -479,14 +475,25 @@ export async function runChromeBrowserImportWizard(
 export async function runBrowserImportWizard(
   options: BrowserImportWizardOptions = {},
 ): Promise<BrowserShellProfileRecord[]> {
+  // Settings/in-app callers retain the existing profile-array contract.
+  return (await runBrowserImportWizardWithOutcome(options)).profiles
+}
+
+export async function runBrowserImportWizardWithOutcome(
+  options: BrowserImportWizardOptions = {},
+): Promise<BrowserImportWizardOutcome> {
   const startedAt = Date.now()
   const presentationMode = options.presentationMode ?? 'standalone'
   captureBrowserImportFlowEvent('wizard', 'started', { presentationMode })
   const context = new ImportContext()
+  let outcome: BrowserImportOutcome = { status: 'failed', reason: 'unexpected-error' }
   try {
-    return await runBrowserImportWizardFlow(options, context)
+    const profiles = await runBrowserImportWizardFlow(options, context, (reported) => { outcome = reported })
+    return { profiles, outcome }
   } catch (error) {
-    captureBrowserImportFlowEvent('wizard', 'failed', { presentationMode, elapsedMs: Date.now() - startedAt }, error)
+    if (options.isCurrent?.() !== false) {
+      captureBrowserImportFlowEvent('wizard', 'failed', { presentationMode, elapsedMs: Date.now() - startedAt }, error)
+    }
     throw error
   } finally { await context.dispose() }
 }
@@ -494,8 +501,15 @@ export async function runBrowserImportWizard(
 async function runBrowserImportWizardFlow(
   options: BrowserImportWizardOptions,
   context: ImportContext,
+  reportOutcome: (outcome: BrowserImportOutcome) => void,
 ): Promise<BrowserShellProfileRecord[]> {
+  const isCurrent = options.isCurrent ?? (() => true)
+  const ensureCurrent = () => {
+    if (!isCurrent()) throw new Error('This browser import is no longer active.')
+  }
+  ensureCurrent()
   let discovered = options.discovered ?? await discoverBrowserImportsInBackground()
+  ensureCurrent()
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
     throw new Error('The macOS native browser import dialog is unavailable.')
@@ -511,22 +525,26 @@ async function runBrowserImportWizardFlow(
     chromeAccessActive = bridge.restoreChromeImportAccess()
     captureBrowserImportFlowEvent('chrome-access', chromeAccessActive ? 'restored' : 'restore-unavailable', { presentationMode })
     if (chromeAccessActive) discovered = await discoverBrowserImportsWithGrantedAccess()
+    ensureCurrent()
   }
   let accessAttempt = 0
   let resumeChromeImport = false
   let result: ReturnType<MacNativeSettingsBridge['showBrowserImportDialog']>
   for (;;) {
-    if (discovered.profiles.length === 0 && discovered.warnings.length === 0 && !chromeAccessWarning()) {
+    ensureCurrent()
+    if (presentationMode !== 'nux' && discovered.profiles.length === 0 && discovered.warnings.length === 0 && !chromeAccessWarning()) {
       captureBrowserImportFlowEvent('wizard', 'empty', { presentationMode })
       await dialog.showMessageBox({
         type: 'info',
         message: 'No browser profiles found',
         detail: 'Radius did not find any local Chrome, Safari, Arc, Dia, Firefox, or Brave profiles available to import on this Mac.',
       })
+      ensureCurrent()
+      reportOutcome({ status: 'skipped', reason: 'no-profiles' })
       return []
     }
 
-    const browserCards = buildBrowserCards(discovered.profiles, chromeAccessWarning())
+    const browserCards = buildBrowserCards(discovered.profiles, chromeAccessWarning(), presentationMode === 'nux')
     const forcedAccess = forceChromeAccess
     result = bridge.showBrowserImportDialog({
       profileCount: discovered.profiles.length,
@@ -552,26 +570,30 @@ async function runBrowserImportWizardFlow(
         presentationMode, elapsedMs, attempt: accessAttempt, forcedAccess,
       })
     })
+    ensureCurrent()
     if (result.chromeAccessGranted) {
       // The override applies to the next wizard again, not to this grant's retry loop.
       forceChromeAccess = false
       if (!result.confirmed) {
         captureBrowserImportFlowEvent('wizard', 'cancelled', { presentationMode })
+        reportOutcome({ status: 'cancelled' })
         return []
       }
       // A thread shares the native sheet's process-wide security scope while
       // keeping the filesystem sweep off the AppKit/main event loop. Consent
       // has already finished; show the normal loading screen before the scan.
       chromeAccessActive = true
-      if (!bridge.showBrowserImportProgress({ includeSecrets: result.importPasswords })) {
+      if (presentationMode !== 'nux' && !bridge.showBrowserImportProgress({ includeSecrets: result.importPasswords })) {
         bridge.closeBrowserImportDialog()
         throw new Error('The browser import progress view is unavailable.')
       }
       await waitForImportProgressPaint()
+      ensureCurrent()
       try {
         discovered = await discoverBrowserImportsWithGrantedAccess()
+        ensureCurrent()
       } catch (error) {
-        bridge.closeBrowserImportDialog()
+        if (isCurrent()) bridge.closeBrowserImportDialog()
         throw error
       }
       resumeChromeImport = true
@@ -588,6 +610,9 @@ async function runBrowserImportWizardFlow(
         }
         continue
       }
+      // Folder access authorizes metadata discovery only. NUX must reopen the
+      // universal spaces selector and obtain explicit Import before any secrets.
+      if (presentationMode === 'nux') continue
       // Profiles could not be selected before permission. Match the previous
       // post-grant default of selecting all discovered Chrome profiles.
       result = { ...result, selectedProfileIds: chromeProfiles.map((profile) => profile.id) }
@@ -599,10 +624,12 @@ async function runBrowserImportWizardFlow(
     discovered = await (chromeAccessActive
       ? discoverBrowserImportsWithGrantedAccess()
       : discoverBrowserImportsInBackground())
+    ensureCurrent()
   }
 
   if (!result.confirmed) {
     captureBrowserImportFlowEvent('wizard', 'cancelled', { presentationMode })
+    reportOutcome({ status: 'cancelled' })
     return []
   }
 
@@ -616,28 +643,74 @@ async function runBrowserImportWizardFlow(
   if (selectedProfiles.length === 0) {
     captureBrowserImportFlowEvent('wizard', 'skipped', { presentationMode })
     bridge.closeBrowserImportDialog()
+    reportOutcome({ status: 'skipped', reason: 'no-selection' })
     return []
   }
+  // Paint the NUX transfer immediately after source Import, before encrypted
+  // tab reads or system keychain prompts can block on user input.
+  if (presentationMode === 'nux') {
+    const importItems = progressItemsForProfiles({ browser: selectedProfiles[0].browser,
+      profiles: selectedProfiles, importCookies: true, importPasswords: true, importCreditCards: true })
+    if (!bridge.showBrowserImportProgress({ includeSecrets: importItems.some(item => item.requiresPasswordImport === true),
+      importItemIds: importItems.map(item => item.id), importItems })) {
+      bridge.closeBrowserImportDialog()
+      throw new Error('The browser import progress view is unavailable.')
+    }
+    await waitForImportProgressPaint()
+    ensureCurrent()
+  }
+  const diaTrees = new Map<string, NonNullable<Awaited<ReturnType<typeof readDiaEncryptedTabTree>>>>()
   const diaTabsRefresh = await refreshDiaPinnedTabsForSelectedProfiles(selectedProfiles, {
     prepareSafeStoragePassword: async () => '',
-    readEncryptedPinnedTabsSnapshot: async (root, profile) => readDiaEncryptedPinnedTabsSnapshot(root, profile, await context.key('dia')),
+    readEncryptedPinnedTabsSnapshot: async (root, profile) => {
+      ensureCurrent()
+      const key = await context.key('dia')
+      ensureCurrent()
+      const tree = await readDiaEncryptedTabTree(root, profile, key)
+      if (tree) diaTrees.set(join(root, profile), tree)
+      return tree?.snapshot ?? null
+    },
   })
-  selectedProfiles = diaTabsRefresh.profiles
+  ensureCurrent()
+  // Preserve Dia's individual spaces and their themes after the consented read;
+  // do not collapse its entire tab tree into one default-colored workspace.
+  selectedProfiles = expandDiaImportSpaces(diaTabsRefresh.profiles, diaTrees)
+  const sourceAppearances = await Promise.all(selectedProfiles.map(async profile => {
+    const candidate = await addImportAppearance({ id: profile.id, source: profile.browser,
+      profilePath: profile.profilePath, name: profile.workspaceName ?? profile.profileName, data: profile })
+    const diaSpace = diaTrees.get(profile.profilePath)?.spaces.find(space => space.id === profile.workspaceId)
+    return { ...candidate, look: diaSpace ? diaSpaceLook(diaSpace.theme) : candidate.look }
+  }))
+  ensureCurrent()
+  const locked = selectedProfiles.filter(profile => (profile.browser === 'chrome' || profile.browser === 'brave')
+    && profile.warnings.some(warning => warning.includes('chromium-session-locked')))
+  if (locked.length) {
+    const unlock = await dialog.showMessageBox({ type: 'question', message: 'Unlock encrypted saved tabs?',
+      detail: 'Reading these saved tabs requires the source browser’s Safe Storage key. macOS may ask for permission. Skipping leaves the encrypted tabs unimported.',
+      buttons: ['Skip encrypted tabs', 'Unlock saved tabs'], defaultId: 0, cancelId: 0 })
+    if (unlock.response === 1) {
+      for (const profile of locked) {
+        try {
+          const unlocked = await unlockChromiumImportTabs(profile)
+          selectedProfiles = selectedProfiles.map(candidate => candidate.id === profile.id ? unlocked : candidate)
+        } catch {
+          profile.warnings.push('Encrypted saved tabs could not be unlocked. Other selected data can still be imported.')
+        }
+      }
+    }
+  }
   if (diaTabsRefresh.warnings.length > 0) {
-    await dialog.showMessageBox({
-      type: 'warning',
-      message: 'Some Dia tabs could not be read',
-      detail: diaTabsRefresh.warnings.slice(0, 4).join('\n'),
+    // Unsupported panes and partial tab reads offer no user action. Keep the
+    // diagnostic/outcome, but do not interrupt import with parser terminology.
+    console.warn('[browser-import] Dia tab import reported non-blocking warnings', {
+      warningCount: diaTabsRefresh.warnings.length,
     })
   }
   const preferredSelectedProfile = preferredChromeImportProfile(selectedProfiles) ?? selectedProfiles[0] ?? null
 
-  const duplicateProfiles = existingProfilesMatchingImportNames(selectedProfiles)
-  const shouldOverwriteDuplicates = duplicateProfiles.length > 0
-    ? await confirmOverwriteExistingProfiles(bridge, duplicateProfiles)
-    : false
-
-  const requestedSecretImport = result.importPasswords === true
+  // NUX source Import authorizes the read; review limits destination writes.
+  // Standalone keeps its existing opt-in flag.
+  const requestedSecretImport = presentationMode === 'nux' || result.importPasswords === true
 
   const profileSupportsSurface = (
     profile: DiscoveredBrowserImportProfile,
@@ -661,7 +734,7 @@ async function runBrowserImportWizardFlow(
     profileSupportsSurface(profile, 'creditCards')
 
   const selectedBrowser = selectedProfiles[0]?.browser
-  if (selectedBrowser) {
+  if (selectedBrowser && presentationMode !== 'nux') {
     const progressItems = progressItemsForProfiles({
       browser: selectedBrowser,
       profiles: selectedProfiles,
@@ -679,13 +752,14 @@ async function runBrowserImportWizardFlow(
       throw new Error('The browser import progress view is unavailable.')
     }
     await waitForImportProgressPaint()
+    ensureCurrent()
   }
 
   const importOptionsForProfile = (profile: DiscoveredBrowserImportProfile) => {
     if (profile.browser === 'safari') {
       return {
-        tabs: false,
-        tabGroups: false,
+        tabs: profileSupportsSurface(profile, 'tabs'),
+        tabGroups: profileSupportsSurface(profile, 'tabGroups'),
         bookmarks: true,
         history: true,
         passwords: Boolean(result.safariArchivePath),
@@ -714,40 +788,139 @@ async function runBrowserImportWizardFlow(
   const importInputProfiles = selectedProfiles.map((profile) => ({
     sourceBrowser: profile.browser,
     sourceProfilePath: sourcePathForImportInput(profile, result.safariArchivePath),
+    ...(profile.browser === 'safari' && result.safariArchivePath ? { sourceFormat: 'safari-export' as const } : {}),
     sourceUserDataPath: profile.userDataPath,
     sourceProfileName: profile.sourceProfileName ?? profile.profileName,
+    sourceWarnings: profile.warnings,
+    sourcePresentation: profile.sourcePresentation,
     sourceWorkspaceId: profile.workspaceId,
     sourceWorkspaceName: profile.workspaceName,
-    pendingImportedTabsSnapshot: profile.pendingImportedTabsSnapshot,
+    // An export archive is a separate source: never combine its contents with
+    // a previously discovered live Safari profile's saved tabs.
+    pendingImportedTabsSnapshot: profile.browser === 'safari' && result.safariArchivePath
+      ? undefined : profile.pendingImportedTabsSnapshot,
     name: targetImportProfileName(profile),
     importOptions: importOptionsForProfile(profile),
   }))
 
   let importResult: Awaited<ReturnType<typeof runBrowserImport>>
+  const prepared = presentationMode === 'nux' ? createPreparedBrowserImport() : undefined
   try {
-    importResult = await runBrowserImport({ profiles: importInputProfiles }, context)
+    const preparedInputs = importInputProfiles.map(prepareBrowserImportSource)
+    const fidelityWarnings = [...new Set(preparedInputs.flatMap(browserImportFidelityWarnings))]
+    if (fidelityWarnings.length && presentationMode !== 'nux') {
+      const choice = await dialog.showMessageBox({ type: 'warning', message: 'Some source data cannot be preserved exactly',
+        detail: `${fidelityWarnings.slice(0, 8).join('\n\n')}${fidelityWarnings.length > 8 ? `\n\n${fidelityWarnings.length - 8} additional diagnostics will be included in the import result.` : ''}`,
+        buttons: ['Cancel import', 'Continue with reported limitations'], defaultId: 0, cancelId: 0 })
+      if (choice.response !== 1) { reportOutcome({ status: 'cancelled' }); return [] }
+    }
+    const recovery = prepared ? {} : await chooseBrowserImportRecovery({ profiles: preparedInputs })
+    if (!recovery) { reportOutcome({ status: 'cancelled' }); return [] }
+    ensureCurrent()
+    importResult = await runBrowserImport({ profiles: preparedInputs, ...recovery }, context, prepared)
+    ensureCurrent()
+    const registry = prepared?.spaces ?? getSpaceRegistry()
+    // Resolve the complete theme before review, against the private catalog.
+    // Selection and customization must render the exact same destination Look.
+    importResult.profiles.forEach((entry, index) => {
+      if (!entry.profile) return
+      const appearance = sourceAppearances[index]
+      const space = entry.spaceId ? registry.get(entry.spaceId) : null
+      if (!space || !appearance) return
+      const look = appearance.look ?? (appearance.color ? {
+        ...defaultSpaceLook(), colors: [{ hex: appearance.color, x: 0.38, y: 0.25 }],
+      } : undefined)
+      if (look || appearance.icon) registry.update(space.id, {
+        ...(look ? { look } : {}), ...(appearance.icon ? { icon: appearance.icon } : {}),
+      })
+    })
+    if (prepared && importResult.profiles.some(entry => entry.profile)) {
+      const ready = selectedProfiles.filter((_, index) => importResult.profiles[index]?.profile)
+      const icons = new Map<string, { maps: SourceFaviconMaps; arc: Map<string, string> }>()
+      for (const profile of ready) {
+        if (icons.has(profile.profilePath)) continue
+        icons.set(profile.profilePath, await readImportInBackground({ kind: 'favicons', profilePath: profile.profilePath,
+          ...(profile.browser === 'arc' ? { arcUserDataPath: profile.userDataPath } : {}) }))
+        ensureCurrent()
+      }
+      const sourcesBySpace = new Map(importResult.profiles.flatMap((entry, index) =>
+        entry.spaceId ? [[entry.spaceId, selectedProfiles[index]] as const] : []))
+      const browserCards = buildBrowserCards(ready, false, false, icons)
+      // Arc also keeps artwork in its sidebar cache, outside Chromium Favicons.
+      const sourcePreviews = new Map(browserCards.flatMap(card => card.profiles ?? [])
+        .map(profile => [profile.id, profile.previewItems]))
+      const workspace = await prepared.preparePreview((space, url) => {
+        const source = sourcesBySpace.get(space.id)
+        const cached = source ? icons.get(source.profilePath) : undefined
+        return (cached ? faviconForUrl(cached.maps, url) : undefined)
+          ?? (source ? sourcePreviews.get(source.id)?.find(item => item.url === url)?.faviconDataUrl : undefined)
+      })
+      ensureCurrent()
+      const previewsBySource = new Map(workspace.spaces.flatMap(space => {
+        const source = sourcesBySpace.get(space.id)
+        return source ? [[source.id, space] as const] : []
+      }))
+      for (const card of browserCards) for (const profile of card.profiles ?? []) {
+        const preview = previewsBySource.get(profile.id)
+        if (preview) Object.assign(profile, { look: preview.look, colorHex: preview.colorHex,
+          icon: preview.icon, previewItems: preview.previewItems, folderNames: preview.folderNames })
+      }
+      const review = bridge.showBrowserImportDialog({
+        presentationMode: 'nux', reviewPreparedImport: true,
+        profileCount: ready.length, browserCount: browserCards.length, browserCards,
+        passwordPromptCount: 0, passwordPromptImagePath: '', targetAppName: 'Radius',
+        safariArchivePath: result.safariArchivePath,
+      })
+      ensureCurrent()
+      if (!review.confirmed) {
+        reportOutcome({ status: 'cancelled' })
+        return []
+      }
+      const kept = new Set(review.selectedProfileIds ?? [])
+      const keepIndexes = new Set(selectedProfiles.flatMap((profile, index) => kept.has(profile.id) &&
+        importResult.profiles[index]?.profile ? [index] : []))
+      selectedProfiles = selectedProfiles.filter((_, index) => keepIndexes.has(index))
+      importResult = { ...importResult, profiles: importResult.profiles.filter((_, index) => keepIndexes.has(index)) }
+      if (!selectedProfiles.length) {
+        reportOutcome({ status: 'skipped', reason: 'no-selection' })
+        return []
+      }
+      prepared.publish(importResult.profiles.flatMap(entry => entry.profile && entry.spaceId ? [entry.spaceId] : []))
+      const keptSpaces = new Set(importResult.profiles.map(entry => entry.spaceId))
+      const spaces = workspace.spaces.filter(space => keptSpaces.has(space.id))
+      options.onPreparedWorkspace?.({ selectedSpaceID: spaces[0]?.id ?? '', spaces })
+    }
   } finally {
-    bridge.closeBrowserImportDialog()
+    if (isCurrent()) bridge.closeBrowserImportDialog()
+    // Cleanup is native/asynchronous and cannot delay Continue or cancellation.
+    // Unselected sessions are unregistered and cannot be opened/restored.
+    void prepared?.dispose().catch(() => {
+      console.warn('[browser-import] Private import cleanup could not finish.')
+    })
   }
+  ensureCurrent()
 
   const importedProfiles = importResult.profiles
     .map((entry) => entry.profile)
     .filter((profile): profile is BrowserShellProfileRecord => profile !== null)
-  captureBrowserImportFlowEvent('wizard', importResult.warnings.length > 0 || importedProfiles.length < selectedProfiles.length ? 'partial' : 'completed', {
+  const outcome = browserImportOutcomeFromRun(importResult, selectedProfiles.length, diaTabsRefresh.warnings.length)
+  reportOutcome(outcome)
+  captureBrowserImportFlowEvent('wizard', outcome.status, {
     presentationMode, profileCount: importedProfiles.length,
     failedProfileCount: selectedProfiles.length - importedProfiles.length,
     warningCount: importResult.warnings.length,
   })
-  await showBrowserImportFailureIfNeeded(importResult)
+  // NUX acknowledges the typed result before advancing. Settings keeps its
+  // existing failure dialog and array-returning API.
+  if (presentationMode !== 'nux') await showBrowserImportFailureIfNeeded(importResult)
+  ensureCurrent()
   const preferredImportedProfile = importedProfileForSource(
     importResult,
     preferredSelectedProfile,
     result.safariArchivePath,
   )
   const prioritizedImportedProfiles = prioritizeImportedProfiles(importedProfiles, preferredImportedProfile)
-  if (shouldOverwriteDuplicates) {
-    removeOverwrittenProfiles(duplicateProfiles, prioritizedImportedProfiles)
-  }
-
+  // Import is additive. Safe replace/merge needs durable source identities and
+  // a verified recovery snapshot; matching display names provide neither.
   return prioritizedImportedProfiles
 }

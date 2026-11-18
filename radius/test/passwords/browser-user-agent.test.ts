@@ -13,7 +13,7 @@ test('buildBrowserUserAgent removes the Electron product token', () => {
   assert.match(chromeLike, /Safari\/537\.36$/)
 })
 
-test('buildBrowserUserAgent removes Radius product tokens from browser requests', () => {
+test('buildBrowserUserAgent removes Radius product tokens and preserves reduced Chromium identity', () => {
   const chromeLike = buildBrowserUserAgent(
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Radius/0.1.17 Chrome/146.0.7650.0 Safari/537.36 Electron/42.0.0',
   )
@@ -22,7 +22,7 @@ test('buildBrowserUserAgent removes Radius product tokens from browser requests'
   assert.equal(chromeLike.includes('Electron/'), false)
   assert.equal(
     chromeLike,
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7650.0 Safari/537.36',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36',
   )
 })
 

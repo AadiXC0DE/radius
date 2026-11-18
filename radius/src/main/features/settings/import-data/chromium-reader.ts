@@ -1,4 +1,5 @@
 import { parseChromiumBookmarks } from './file-parsers'
+import { readImportInBackground } from '@main/features/profiles/import/background-import-task'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createDecipheriv, createHash } from 'node:crypto'
@@ -113,11 +114,14 @@ export class ChromiumImportReader {
   constructor(
     private source: ChromiumImportSource,
     private profilePath: string,
-    private context: ImportContext,
+    private context: Pick<ImportContext, 'key'>,
+    private background = false,
   ) {}
   async read(
     kind: ImportStore,
   ): Promise<{ batch: ImportBatch; skipped: number }> {
+    if (this.background) return readImportInBackground({ kind: 'chromium', source: this.source,
+      profilePath: this.profilePath, store: kind }, this.context)
     if (kind === 'bookmarks') {
       const path = join(this.profilePath, 'Bookmarks')
       if (!existsSync(path)) return { batch: { kind, entries: [] }, skipped: 0 }

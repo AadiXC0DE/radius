@@ -17,7 +17,7 @@ type ParsedCli = {
   radiusCompatible: boolean
 }
 
-const BROWSERS = new Set<ExtractableBrowser>(['chrome', 'dia', 'arc', 'safari'])
+const BROWSERS = new Set<ExtractableBrowser>(['chrome', 'dia', 'arc', 'brave', 'safari', 'firefox'])
 
 function usage(): string {
   return `

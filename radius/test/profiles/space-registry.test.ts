@@ -12,6 +12,26 @@ function fixture(initial: unknown = null) {
     save: next => { data = structuredClone(next) }, uuid: () => `id-${++sequence}`, now: () => 10 })
   return { registry, saved: () => data as SpaceStoreData }
 }
+test('multiple Space color drafts commit atomically and preserve identities', () => {
+  const f = fixture()
+  const a = f.registry.create({ profileId: 'default', name: 'A', color: 'blue' })
+  const b = f.registry.create({ profileId: 'default', name: 'B', color: 'green' })
+  const first = { ...defaultSpaceLook(), colors: [{ hex: '#112233', x: .2, y: .3 }] }
+  const second = { ...defaultSpaceLook(), colors: [{ hex: '#445566', x: .5, y: .6 }] }
+  let writes = 0
+  const registry = new SpaceRegistry({ profiles: () => profiles, load: f.saved, save: () => { writes++ } })
+  registry.updateLooks({ [a.id]: first, [b.id]: second })
+  assert.equal(writes, 1)
+  assert.deepEqual(registry.get(a.id)?.look, first)
+  assert.deepEqual(registry.get(b.id)?.look, second)
+  assert.throws(() => registry.updateLooks({ [a.id]: second, missing: first }))
+  assert.deepEqual(registry.get(a.id)?.look, first)
+  assert.equal(writes, 1)
+  const failure = new SpaceRegistry({ profiles: () => profiles, load: f.saved, save: () => { throw Error('disk full') } })
+  const before = failure.snapshotForImport()
+  assert.throws(() => failure.updateLooks({ [a.id]: first, [b.id]: second }))
+  assert.deepEqual(failure.snapshotForImport(), before)
+})
 test('Dot clears an emoji or symbol, persists across reload, and preserves the Space color', () => {
   const f = fixture()
   const space = f.registry.create({ profileId: 'default', name: 'Work', color: 'purple', icon: '🧪' })

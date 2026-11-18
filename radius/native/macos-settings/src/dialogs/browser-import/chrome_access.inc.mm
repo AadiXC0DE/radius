@@ -1,4 +1,8 @@
 - (void)installChromeAccessViewInView:(FlippedView*)parentView retry:(BOOL)retry {
+  if (self.embeddedInNux) {
+    [self installNuxChromeAccessInView:parentView retry:retry];
+    return;
+  }
   // Match the split card used by source selection, harness setup, privacy,
   // and default-browser NUX screens.
   parentView.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];

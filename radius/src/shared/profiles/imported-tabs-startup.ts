@@ -5,8 +5,11 @@ import type {
   BrowserShellImportedTabsSnapshot,
 } from './types'
 
-export const DEFAULT_IMPORTED_TABS_STARTUP_CAP = Number.MAX_SAFE_INTEGER
-export const DEFAULT_IMPORTED_TABS_PINNED_CAP = Number.MAX_SAFE_INTEGER
+// Match the native session bridge's current admission limits. Imports beyond
+// these limits must be reported before mutation, never silently sampled.
+export const DEFAULT_IMPORTED_TABS_STARTUP_CAP = 500
+export const DEFAULT_IMPORTED_TABS_PINNED_CAP = 500
+export const MAX_IMPORTED_TAB_GROUPS = 200
 
 export const IMPORTED_STARTUP_GROUP_ID = 'imported-from-source'
 
@@ -40,6 +43,12 @@ function cloneImportedTab(tab: BrowserShellImportedTabEntry): BrowserShellImport
     ...(tab.discarded === true ? { discarded: true } : {}),
     ...(typeof tab.autoDiscardable === 'boolean' ? { autoDiscardable: tab.autoDiscardable } : {}),
     ...(tab.favicons?.length ? { favicons: [...tab.favicons] } : {}),
+    ...(tab.windowId ? { windowId: tab.windowId } : {}),
+    ...(typeof tab.active === 'boolean' ? { active: tab.active } : {}),
+    ...(tab.customTitle ? { customTitle: tab.customTitle } : {}),
+    ...(tab.sourceRole ? { sourceRole: tab.sourceRole } : {}),
+    ...(tab.navigationHistory ? { navigationHistory: structuredClone(tab.navigationHistory) } : {}),
+    ...(tab.metadata ? { metadata: structuredClone(tab.metadata) } : {}),
   }
 }
 
@@ -52,6 +61,8 @@ function cloneImportedGroup(group: BrowserShellImportedTabGroup): BrowserShellIm
     createdAt: group.createdAt,
     ...(group.pinned === true ? { pinned: true } : {}),
     tabIndexes: [...group.tabIndexes],
+    ...(group.color ? { color: group.color } : {}),
+    ...(group.metadata ? { metadata: structuredClone(group.metadata) } : {}),
   }
 }
 
@@ -232,6 +243,19 @@ export function planImportedTabsForStartup(
 ): ImportedTabsStartupPlan {
   if (!snapshot?.tabs.length) return {}
 
+  // The native normalizer admits 100 history entries per tab. Refuse a lossy
+  // import before creating its destination rather than silently clipping it.
+  if (snapshot.tabs.some(tab => (tab.navigationHistory?.entries.length ?? 0) > 100)) {
+    throw new Error('An imported tab exceeds the 100-entry native navigation-history limit. Nothing was truncated.')
+  }
+
+  if (options.maxTabs === undefined && snapshot.tabs.length > DEFAULT_IMPORTED_TABS_STARTUP_CAP) {
+    throw new Error(`This import has ${snapshot.tabs.length} tabs; the current restore limit is ${DEFAULT_IMPORTED_TABS_STARTUP_CAP}. Nothing was truncated. Import fewer spaces at a time or wait for large-session support.`)
+  }
+  if (snapshot.groups.length > MAX_IMPORTED_TAB_GROUPS) {
+    throw new Error(`This import has ${snapshot.groups.length} groups; the current restore limit is ${MAX_IMPORTED_TAB_GROUPS}. Nothing was flattened.`)
+  }
+
   const maxTabs = boundedInteger(options.maxTabs, DEFAULT_IMPORTED_TABS_STARTUP_CAP, 1)
   const maxPinnedTabs = Math.min(
     maxTabs,
@@ -245,4 +269,19 @@ export function planImportedTabsForStartup(
     archiveSnapshot,
     ...(startupSnapshot ? { startupSnapshot } : {}),
   }
+}
+
+/** Apply user selection before the native copy options deliberately disable
+ * tabs (the snapshot, not copied source Sessions files, owns tab import). */
+export function selectedImportedTabsSnapshot(
+  snapshot: BrowserShellImportedTabsSnapshot | undefined,
+  options: { tabs?: boolean; tabGroups?: boolean } = {},
+): BrowserShellImportedTabsSnapshot | undefined {
+  if (!snapshot || options.tabs === false) return undefined
+  const selected = cloneImportedTabsSnapshot(snapshot)
+  if (options.tabGroups === false) {
+    selected.groups = []
+    selected.tabs.forEach(tab => { delete tab.groupId })
+  }
+  return selected
 }

@@ -1,5 +1,12 @@
 export * from './types.js'
 export { mergeImportedTabSnapshots } from './tab-snapshot-merge.js'
+export * from './chromium-reader.js'
+export * from './chromium-import-policy.js'
+export * from './brave-reader.js'
+export * from './dia-reader.js'
+export * from './arc-presentation.js'
+export * from './firefox-reader.js'
+export * from './firefox-extractor-adapter.js'
 export {
   chromiumExtensionImportCompatibility,
   chromiumExtensionCount,

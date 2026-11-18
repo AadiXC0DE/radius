@@ -307,11 +307,12 @@
   for (NSString* profileId in self.arcSpaceCheckboxes) {
     NSButton* checkbox = self.arcSpaceCheckboxes[profileId];
     checkbox.state = [selectedIds containsObject:profileId] ? NSControlStateValueOn : NSControlStateValueOff;
+    checkbox.needsDisplay = YES;
   }
 
   BOOL hasSelection = selectedIds.count > 0;
   self.arcSpacesImportButton.enabled = hasSelection;
-  self.arcSpacesImportButton.alphaValue = hasSelection ? 1.0 : 0.42;
+  self.arcSpacesImportButton.alphaValue = self.embeddedInNux || hasSelection ? 1.0 : 0.42;
   [self updateProfileButtonForBrowserId:@"arc"];
   [self updateNextButtonState];
   [self renderArcSpacesPreview];
@@ -319,6 +320,10 @@
 
 - (void)installArcSpacesViewInView:(FlippedView*)parentView targetAppName:(NSString*)targetAppName {
   self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Radius";
+  if (self.embeddedInNux) {
+    [self installNuxArcSpacesInView:parentView];
+    return;
+  }
   const CGFloat contentX = 34.0;
 
   NSTextField* title = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Select spaces to import")];
@@ -406,6 +411,7 @@
 }
 
 - (void)showArcSpacesSelectionScreen {
+  if (self.embeddedInNux) { [self renderNuxProfileSelection:@"arc"]; return; }
   if (!self.arcSpacesSelectionPrepared) {
     NSMutableSet<NSString*>* selectedIds = self.selectedProfileIdsByBrowser[@"arc"];
     if (!selectedIds) {
@@ -425,6 +431,7 @@
 }
 
 - (void)toggleArcSpaceSelection:(id)sender {
+  if (self.embeddedInNux) return; // NUX routes every source through the universal profile rows.
   NSString* profileId = objc_getAssociatedObject(sender, "profileId");
   if (profileId.length == 0) return;
   NSMutableSet<NSString*>* selectedIds = self.selectedProfileIdsByBrowser[@"arc"];
@@ -445,6 +452,7 @@
 }
 
 - (void)arcSpacesImport:(id)sender {
+  if (self.embeddedInNux) return;
   if ([self.selectedProfileIdsByBrowser[@"arc"] count] == 0) return;
   EmitNuxAnalyticsInteraction(@"import_arc_spaces_confirmed", @{
     @"source" : @"arc",
@@ -454,6 +462,7 @@
 }
 
 - (void)arcSpacesBack:(id)sender {
+  if (self.embeddedInNux) { [self nuxSpacesBack:sender]; return; }
   EmitNuxAnalyticsInteraction(@"import_arc_spaces_back", @{
     @"source" : @"arc",
   });

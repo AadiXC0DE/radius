@@ -214,6 +214,7 @@ final class RadiusNativeProjectsToggleCell: NSButtonCell {
 }
 
 private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarPointerTarget {
+  var alwaysShowsDisclosure = false { didSet { updatePresentation() } }
   var collapsed = false { didSet { updatePresentation() } }
   var addingProject = false { didSet { updatePresentation() } }
   var dark = false { didSet { updatePresentation() } }
@@ -314,7 +315,7 @@ private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarP
     toggleButton.font = .systemFont(ofSize: CGFloat(visualStyle.headerFontSize), weight: .regular)
     toggleButton.contentTintColor = visualStyle.secondaryText(dark: dark).nsColor
     toggleButton.image =
-      collapsed || hovered
+      collapsed || hovered || alwaysShowsDisclosure
       ? NSImage(
         systemSymbolName: collapsed ? "chevron.right" : "chevron.down",
         accessibilityDescription: collapsed ? "Expand projects" : "Collapse projects"
