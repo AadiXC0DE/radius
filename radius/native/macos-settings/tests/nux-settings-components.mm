@@ -536,6 +536,39 @@ static void TestAuth(NSSize size, NSString* appearance) {
     else NoAction(@"Auth rerender never authenticates or opens an OAuth provider");
     CheckFlatAuthForm(c, NO, NO);
     CheckAuthProviderGlyphs(c, appearance);
+    for (NSButton* button in @[c.authGoogleButton, c.authGithubButton, c.authSubmitButton, c.authModeButton]) {
+      Check(!button.mouseDownCanMoveWindow,@"Auth controls opt out of AppKit background dragging");
+      for (CGFloat x : {1.0, NSWidth(button.bounds)/2, NSWidth(button.bounds)-1})
+        for (CGFloat y : {1.0, NSHeight(button.bounds)/2, NSHeight(button.bounds)-1}) {
+          NSEvent* down=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+            location:[button convertPoint:NSMakePoint(x,y) toView:nil] modifierFlags:0 timestamp:0
+            windowNumber:c.panel.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+          NSView* hit=RadiusNuxHitViewForMouseEvent(down);
+          Check(hit==button && !RadiusNuxCanDragFromView(hit,c.panel.contentView),
+            @"Auth button padding belongs to the control, never to window dragging");
+          Check(([button.cell hitTestForEvent:down inRect:button.bounds ofView:button]&NSCellHitTrackableArea)!=0,
+            [NSString stringWithFormat:@"%@ tracks its entire painted rectangle, including padding",button.title]);
+        }
+      NSEvent* (^pointer)(NSEventType,NSPoint)=^NSEvent*(NSEventType type,NSPoint point) {
+        return [NSEvent mouseEventWithType:type location:[button convertPoint:point toView:nil]
+          modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:c.panel.windowNumber
+          context:nil eventNumber:1 clickCount:1 pressure:type==NSEventTypeLeftMouseUp?0:1];
+      };
+      NSEvent* down=pointer(NSEventTypeLeftMouseDown,NSMakePoint(2,2));
+      button.enabled=NO;
+      Check([button.cell hitTestForEvent:down inRect:button.bounds ofView:button]==NSCellHitNone,
+        @"Disabled auth buttons cannot track clicks even in their expanded target");
+      button.enabled=YES;
+      NSEvent* outside=pointer(NSEventTypeLeftMouseUp,NSMakePoint(-4,-4));
+      Check([button.cell hitTestForEvent:outside inRect:button.bounds ofView:button]==NSCellHitNone,
+        @"Auth hit targets never extend beyond their control bounds");
+      for (NSEventType type : {NSEventTypeLeftMouseDragged,NSEventTypeLeftMouseUp}) {
+        Check(([button.cell hitTestForEvent:pointer(type,NSMakePoint(3,3)) inRect:button.bounds ofView:button]
+          &NSCellHitTrackableArea)!=0,@"Small pointer movement retains the same native tracking target");
+        Check([button.cell hitTestForEvent:pointer(type,NSMakePoint(-4,-4)) inRect:button.bounds ofView:button]==NSCellHitNone,
+          @"Drag-out and release-outside are outside the native tracking target");
+      }
+    }
     Check([c.authSubmitButton isKindOfClass:RadiusSettingsActionButton.class] &&
       [c.authGoogleButton isKindOfClass:RadiusSettingsActionButton.class] &&
       [c.authGithubButton isKindOfClass:RadiusSettingsActionButton.class], @"Auth actions reuse Settings buttons");

@@ -19,6 +19,20 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
   return tinted;
 }
 
+// These controls paint their own background, title and icons. A borderless
+// NSButtonCell otherwise hit-tests only its native content, leaving painted
+// padding inert. Share the full-rectangle contract with navigation buttons and
+// retain AppKit's mouse-up/cancel, keyboard and accessibility action tracking.
+@interface RadiusSettingsActionButtonCell : NSButtonCell
+@end
+@implementation RadiusSettingsActionButtonCell
+- (NSCellHitResult)hitTestForEvent:(NSEvent*)event inRect:(NSRect)frame ofView:(NSView*)view {
+  NSPoint point=[view convertPoint:event.locationInWindow fromView:nil];
+  return self.enabled && NSMouseInRect(point,frame,view.isFlipped)
+    ? NSCellHitContentArea | NSCellHitTrackableArea : NSCellHitNone;
+}
+@end
+
 @interface RadiusSettingsActionButton : NSButton
 @property(nonatomic) BOOL prominent;
 @property(nonatomic) BOOL menuIndicator;
@@ -53,6 +67,8 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
 - (void)drawActionTitleInRect:(NSRect)rect ink:(NSColor*)ink atTime:(CFTimeInterval)now;
 @end
 @implementation RadiusSettingsActionButton
++ (Class)cellClass { return RadiusSettingsActionButtonCell.class; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
 - (instancetype)initWithFrame:(NSRect)frame {
   self = [super initWithFrame:frame];
   if (self) { self.bordered = NO; self.font = [NSFont systemFontOfSize:13]; }
@@ -352,23 +368,10 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
 
 // Navigation chevrons have their own small geometry. Drawing an SF Symbol
 // into the generic square icon slot stretched it into an oversized arrow.
-@interface RadiusSettingsNavigationButtonCell : NSButtonCell
-@end
-@implementation RadiusSettingsNavigationButtonCell
-- (NSCellHitResult)hitTestForEvent:(NSEvent*)event inRect:(NSRect)frame ofView:(NSView*)view {
-  // The chevron is custom drawn: this borderless cell has no title or image
-  // for AppKit to hit-test. Keep native mouse-up/cancel tracking, but use the
-  // whole control rectangle rather than the nonexistent cell content.
-  NSPoint point=[view convertPoint:event.locationInWindow fromView:nil];
-  return self.enabled && NSMouseInRect(point,frame,view.isFlipped)
-    ? NSCellHitContentArea | NSCellHitTrackableArea : NSCellHitNone;
-}
-@end
 @interface RadiusSettingsNavigationButton : RadiusSettingsActionButton
 @property(nonatomic) BOOL pointsForward;
 @end
 @implementation RadiusSettingsNavigationButton
-+ (Class)cellClass { return RadiusSettingsNavigationButtonCell.class; }
 - (void)drawRect:(NSRect)dirtyRect {
   if (self.enabled && (self.hovered || self.highlighted)) {
     [[NSColor.labelColor colorWithAlphaComponent:self.highlighted ? 0.08 : 0.04] setFill];
