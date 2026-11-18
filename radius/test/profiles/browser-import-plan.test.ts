@@ -190,6 +190,9 @@ test('deselected tabs and groups are not counted as imported from discovery snap
   const result = await h.run({ profiles: [input({ importOptions: { tabs: false, tabGroups: false, extensions: false } })] })
   assert.equal(result.profiles[0].summary.counts?.tabs, undefined)
   assert.equal(result.profiles[0].summary.imported.includes('tabs'), false)
+  assert.equal(h.spaces.length, 0, 'profile-only setup does not attach a blank Space')
+  assert.equal(result.profiles[0].spaceId, undefined)
+  assert.equal(result.recoveryRequired, false)
 })
 
 test('explicit retry reuses committed destinations without replaying cookies, Space writes, or destination renames', async () => {

@@ -521,12 +521,12 @@ async function runSingleBrowserImportImpl(input: ImportBrowserProfileInput, cont
         ...mergedSummary.counts,
         tabs: importedTabs.tabs.length,
       }
-      if (options.tabGroups !== false && importedTabs.groups.length) {
-        importedSurfaces.push('tabGroups')
-        mergedSummary.counts = {
-          ...mergedSummary.counts,
-          tabGroups: importedTabs.groups.length,
-        }
+    }
+    if (tabsPublished && options.tabGroups !== false && importedTabs?.groups.length) {
+      importedSurfaces.push('tabGroups')
+      mergedSummary.counts = {
+        ...mergedSummary.counts,
+        tabGroups: importedTabs.groups.length,
       }
     }
     mergedSummary.imported = [...new Set([...mergedSummary.imported, ...importedSurfaces])]
@@ -662,7 +662,8 @@ async function runJournaledBrowserImport(input: BrowserImportRunInput, store: Br
         // A sign-in failure in this account cannot open its other Spaces early.
         const spaceInput = result.tabsReady === false ? { ...member.input,
           importOptions: { ...member.input.importOptions, tabs: false, tabGroups: false } } : member.input
-        const spaceId = attachImportedSpace(result.profile, spaceInput, offset === 0, spaces, registry)
+        const spaceId = spaceInput.importOptions?.tabs === false ? null
+          : attachImportedSpace(result.profile, spaceInput, offset === 0, spaces, registry)
         if (spaceId) spaceIds.set(member.index, spaceId)
         const selected = selectedImportedTabsSnapshot(spaceInput.pendingImportedTabsSnapshot, spaceInput.importOptions)
         const restored = planImportedTabsForStartup(selected).startupSnapshot

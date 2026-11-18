@@ -179,6 +179,37 @@ test('cookie-selected import archives the original but publishes nothing while c
   assert.equal(result.summary.sourceWorkspaceName, 'Original Space')
 })
 
+for (const cookies of [false, true]) test(`group-only imports archive and seed folders with cookies ${cookies ? 'selected' : 'deselected'}`, async () => {
+  const f = fixture(), request = input(cookies)
+  request.pendingImportedTabsSnapshot = { version: 1, tabs: [], activeTabIndex: null, groups: [
+    { id: 'empty', name: 'Empty folder', collapsed: true, createdAt: 1, tabIndexes: [] },
+  ] }
+  const result = await f.orchestrator.runSingleBrowserImport(request)
+  assert.equal(result.summary.success, true)
+  assert.equal(result.summary.counts?.tabGroups, 1)
+  assert.ok(result.summary.imported.includes('tabGroups'))
+  assert.deepEqual([...f.archives.values()], [request.pendingImportedTabsSnapshot])
+  const native = f.sessions.get(result.profile!.id)!.windows[0]
+  assert.equal(native.tabs.length, 0)
+  assert.equal(native.groups[0].id, 'empty')
+  assert.equal(native.groups[0].preserveWhenEmpty, true)
+  assert.equal(result.profile?.pendingImportedTabsSnapshot?.groups.length, 1)
+  if (cookies) assert.ok(f.events.indexOf('cookies-complete') < f.events.indexOf('seed'))
+  assert.ok(!f.events.includes('preload'), 'no phantom page should be loaded for empty folders')
+})
+
+test('group-only archive failure aborts a cookie-gated import before Profile creation', async () => {
+  const f = fixture(), request = input()
+  request.pendingImportedTabsSnapshot = { version: 1, tabs: [], activeTabIndex: null, groups: [
+    { id: 'empty', name: 'Empty folder', collapsed: true, createdAt: 1, tabIndexes: [] },
+  ] }
+  f.failArchive()
+  const result = await f.orchestrator.runSingleBrowserImport(request)
+  assert.equal(result.summary.success, false)
+  assert.equal(f.records.size, 0)
+  assert.ok(!f.events.includes('create') && !f.events.includes('cookies-start'))
+})
+
 const unverifiedCookies: Array<[string, BrowserSecretImportResult]> = [
   ['missing verification count', { ...complete(), counts: {} }],
   ['rejected cookies', { ...complete(1), skipped: { cookies: 1 } }],

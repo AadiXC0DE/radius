@@ -177,7 +177,7 @@ test('Safari ZIP feeds password, bookmark, history and card batches', () => {
     }),
     'Export/PaymentCards.json': JSON.stringify({
       metadata: { data_type: 'payment_cards' },
-      data: [
+      payment_cards: [
         {
           cardholder_name: 'Synthetic',
           card_number: '4111111111111111',
@@ -193,6 +193,28 @@ test('Safari ZIP feeds password, bookmark, history and card batches', () => {
     ['passwords', 'bookmarks', 'history', 'cards'],
   )
   assert.equal(listImportZIP(zip).length, 4)
+  assert.deepEqual(batches.find(batch => batch.kind === 'cards')?.entries, [{
+    name: 'Synthetic', cardNumber: '4111111111111111', expirationMonth: '12', expirationYear: '2030', nickname: '',
+  }])
+})
+
+for (const cards of ['{broken JSON', JSON.stringify({ metadata: { data_type: 'payment_cards' }, payment_cards: 'invalid' })]) {
+  test(`unselected Safari card data cannot block passwords or history (${cards.startsWith('{broken') ? 'syntax' : 'shape'})`, () => {
+    const zip = fixtureZIP({
+      'Export/Passwords.csv': 'URL,Username,Password\nhttps://fixture.invalid,synthetic,fixture',
+      'Export/History.json': JSON.stringify({ history: [{ url: 'https://fixture.invalid', time_usec: 1700000000000000 }] }),
+      'Export/PaymentCards.json': cards,
+    })
+    assert.deepEqual(parseSafariArchive(zip, ['passwords']).map(batch => batch.kind), ['passwords'])
+    assert.deepEqual(parseSafariArchive(zip, ['history']).map(batch => batch.kind), ['history'])
+    assert.throws(() => parseSafariArchive(zip, ['cards']))
+    assert.throws(() => parseSafariArchive(zip))
+  })
+}
+
+test('Safari selected-store parsing reports missing data without parsing unselected files', () => {
+  const zip = fixtureZIP({ 'Export/PaymentCards.json': '{not selected' })
+  assert.deepEqual(parseSafariArchive(zip, ['passwords']), [])
 })
 
 test('ZIP rejects traversal, damaged data, truncation and expansion limits', () => {

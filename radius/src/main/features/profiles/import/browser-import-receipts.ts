@@ -3,6 +3,7 @@ import { closeSync, constants, existsSync, fstatSync, fsyncSync, mkdirSync, open
 import { join } from 'node:path'
 import type { BrowserImportProfileResult, BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import { encodeUtf8 } from '@main/lib/encoding/safe-utf8'
+import { CHROMIUM_IMPORT_SOURCES } from '@shared/profiles/import-sources'
 import type { BrowserImportProfilePlan } from './browser-import-plan'
 
 type StoredResult = Omit<BrowserImportProfileResult, 'profile'> & {
@@ -28,7 +29,7 @@ export type BrowserImportReceipt = {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-const SOURCES = new Set(['arc', 'dia', 'chrome', 'brave', 'safari', 'firefox'])
+const SOURCES = new Set([...Object.keys(CHROMIUM_IMPORT_SOURCES), 'safari', 'firefox', 'zen'])
 const MAX_RECEIPT_BYTES = 16 * 1024 * 1024
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string')

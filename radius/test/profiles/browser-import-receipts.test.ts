@@ -12,6 +12,7 @@ import ts from 'typescript'
 import { BrowserImportReceiptStore, importPlanFingerprint, reuseImportResult, storeImportResult } from '../../src/main/features/profiles/import/browser-import-receipts'
 import { planBrowserImport } from '../../src/main/features/profiles/import/browser-import-plan'
 import * as startup from '../../src/shared/profiles/imported-tabs-startup'
+import { CHROMIUM_IMPORT_SOURCES } from '../../src/shared/profiles/import-sources'
 import type { ImportBrowserProfileInput, BrowserImportProfileResult } from '../../src/shared/profiles/contracts'
 import type { fingerprintBrowserImport } from '../../src/main/features/profiles/import/browser-import-receipts-runtime'
 
@@ -48,6 +49,32 @@ test('plan fingerprint ignores object key order but preserves array order and ch
   assert.notEqual(importPlanFingerprint([1, 2]), importPlanFingerprint([2, 1]))
   assert.notEqual(importPlanFingerprint({ cookies: true }), importPlanFingerprint({ cookies: false }))
 })
+
+for (const sourceBrowser of [...Object.keys(CHROMIUM_IMPORT_SOURCES), 'safari', 'firefox', 'zen'] as Array<BrowserImportProfileResult['sourceBrowser']>) {
+  test(`${sourceBrowser} results survive receipt save, reload and explicit retry`, () => {
+    const f = fixture()
+    const profiles = f.profiles.map(profile => ({ ...profile, sourceBrowser }))
+    const plan = planBrowserImport({ profiles }), fingerprint = importPlanFingerprint(profiles)
+    const receipt = f.store.open(plan, fingerprint), account = receipt.accounts[0]
+    const profile = { id: account.destinationProfileId, partition: `persist:${account.destinationProfileId}`,
+      createdAtMs: 1, name: 'Imported', avatar: '', importOperationId: receipt.id }
+    const result: BrowserImportProfileResult = { sourceBrowser, sourceProfilePath: f.source, profile,
+      summary: { success: true, status: 'complete', imported: ['tabs'], warnings: [], counts: { tabs: 1 } } }
+    account.phase = 'committed'
+    account.nativeSessionFingerprint = importPlanFingerprint(null)
+    account.members[0].result = storeImportResult(result, 'space-a')
+    receipt.ordering = 'committed'
+    receipt.state = 'complete'
+    f.store.save(receipt)
+    const reopened = new BrowserImportReceiptStore(f.store.directory).open(plan, fingerprint, receipt.id)
+    assert.equal(reopened.accounts[0].members[0].result?.sourceBrowser, sourceBrowser)
+    assert.equal(reuseImportResult(reopened.accounts[0].members[0].result!, receipt.id, () => profile, () => true).reused, true)
+    const invalid = structuredClone(receipt)
+    ;(invalid.accounts[0].members[0].result as unknown as { sourceBrowser: string }).sourceBrowser = 'not-a-browser'
+    assert.throws(() => f.store.save(invalid), /invalid/)
+    assert.equal(f.store.load(receipt.id).state, 'complete')
+  })
+}
 
 test('receipt stores separate account destinations and stable same-name Space identities', () => {
   const f = fixture()

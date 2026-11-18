@@ -7,6 +7,7 @@ import { SpaceRegistry } from '../../src/main/features/profiles/registry/space-r
 import * as startup from '../../src/shared/profiles/imported-tabs-startup'
 import * as importedSession from '../../src/shared/profiles/imported-tabs-session'
 import { mapArcImportPresentation } from '../../src/main/features/profiles/import/arc-import-presentation'
+import * as palette from '../../src/shared/profiles/palette'
 import type { BrowserShellProfileRecord, ImportBrowserProfileInput } from '../../src/shared/profiles/contracts'
 import type { BrowserShellProfileTabSessionSnapshot } from '../../src/shared/tabs/tab-session'
 import type { attachImportedSpace, orderImportedSpaces } from '../../src/main/features/profiles/import/browser-import-spaces'
@@ -17,9 +18,10 @@ const input: ImportBrowserProfileInput = { sourceBrowser: 'arc', sourceProfilePa
   pendingImportedTabsSnapshot: { version: 1, tabs: [{ url: 'https://example.test/' }], groups: [], activeTabIndex: 0 },
 }
 
-function fixture(options: { archive?: boolean; writes?: Array<{ ok: boolean; apply: boolean }> } = {}) {
+function fixture(options: { archive?: boolean; emptyCatalog?: boolean; input?: ImportBrowserProfileInput; writes?: Array<{ ok: boolean; apply: boolean }> } = {}) {
   let nextId = 0
-  const registry = new SpaceRegistry({ profiles: () => [profile], load: () => null, save() {}, uuid: () => `new-space-${++nextId}` })
+  const profiles = [profile]
+  const registry = new SpaceRegistry({ profiles: () => profiles, load: () => options.emptyCatalog ? { version: 1, spaces: [] } : null, save() {}, uuid: () => `new-space-${++nextId}` })
   const before: BrowserShellProfileTabSessionSnapshot = { version: 3, windows: [{
     id: 'existing', updatedAt: 1, tabs: [{ id: 'existing-tab', url: 'https://before.test/' }], groups: [], activeTabId: 'existing-tab',
   }], lastActiveWindowId: 'existing' }
@@ -28,6 +30,7 @@ function fixture(options: { archive?: boolean; writes?: Array<{ ok: boolean; app
   const source = readFileSync(new URL('../../src/main/features/profiles/import/browser-import-spaces.ts', import.meta.url), 'utf8')
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const dependencies: Record<string, unknown> = {
+    '@shared/profiles/palette': palette,
     '@main/features/profiles/registry/profile-registry': { getProfileRegistry: () => ({ getProfile: () => profile }) },
     '@shared/profiles/imported-tabs-session': importedSession,
     '@shared/profiles/imported-tabs-startup': startup,
@@ -46,8 +49,42 @@ function fixture(options: { archive?: boolean; writes?: Array<{ ok: boolean; app
   }
   const exports = {} as { attachImportedSpace: typeof attachImportedSpace; orderImportedSpaces: typeof orderImportedSpaces }
   runInNewContext(code, { exports, require: (name: string) => { assert.ok(name in dependencies, name); return dependencies[name] } })
-  return { registry, before, native: () => native, run: () => exports.attachImportedSpace(profile, input, false), order: exports.orderImportedSpaces }
+  return { registry, before, profiles, attach: exports.attachImportedSpace, native: () => native,
+    run: () => exports.attachImportedSpace(profile, options.input ?? input, false), order: exports.orderImportedSpaces }
 }
+
+test('each new account explicitly creates its first Space in an authoritative catalog', () => {
+  const f = fixture({ emptyCatalog: true })
+  assert.equal(f.registry.list().length, 0)
+  const first = f.attach(profile, input, true)
+  assert.equal(first, profile.id)
+  assert.equal(f.registry.spaceForSession(profile.id, 'imported-startup-window')?.id, first)
+  const next = { ...profile, id: 'second-account', name: 'Second', partition: 'persist:second-account' }
+  f.profiles.push(next)
+  assert.equal(f.registry.list().length, 1, 'registration alone must not synthesize a Space')
+  const second = f.attach(next, { ...input, sourceWorkspaceName: 'Second work' }, true)
+  assert.equal(second, next.id)
+  assert.equal(f.registry.spaceForSession(next.id, 'imported-startup-window')?.id, second)
+  f.attach(next, { ...input, sourceWorkspaceName: 'Renamed' }, true)
+  assert.deepEqual(f.registry.list().map(space => [space.id, space.name]), [[profile.id, 'Work'], [next.id, 'Renamed']])
+})
+
+test('a later Space containing only empty folders is archived and persisted through native session conversion', () => {
+  const empty: ImportBrowserProfileInput = { ...input, sourceBrowser: 'dia', pendingImportedTabsSnapshot: {
+    version: 1, tabs: [], activeTabIndex: null, groups: [
+      { id: 'empty', name: 'Empty folder', collapsed: true, createdAt: 1, tabIndexes: [] },
+    ],
+  } }
+  const f = fixture({ input: empty })
+  f.run()
+  assert.equal(f.native()?.windows.length, 2)
+  assert.equal(f.native()?.windows[1].tabs.length, 0)
+  assert.equal(f.native()?.windows[1].groups[0].preserveWhenEmpty, true)
+  const failed = fixture({ input: empty, archive: false })
+  assert.throws(failed.run, /archive could not be saved/)
+  assert.deepEqual(failed.native(), failed.before)
+  assert.equal(failed.registry.list().length, 1)
+})
 
 test('imported Space order follows the source without reordering unrelated Spaces', () => {
   const f = fixture()

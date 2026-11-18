@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   planImportedTabsForStartup,
+  selectedImportedTabsSnapshot,
 } from '../../src/shared/profiles/imported-tabs-startup.ts'
 import type { BrowserShellImportedTabsSnapshot } from '../../src/shared/profiles/contracts.ts'
 
@@ -78,6 +79,40 @@ test('ordinary imported tabs stay outside groups', () => {
   })
 
   assert.deepEqual(plan.startupSnapshot?.groups, [])
+})
+
+test('empty-only folders retain archive and native restore identity without inventing a tab', async () => {
+  const source: BrowserShellImportedTabsSnapshot = { version: 1, tabs: [], activeTabIndex: null,
+    groups: [{ id: 'empty', name: 'Empty folder', collapsed: true, createdAt: 123, pinned: true,
+      sourceId: 'dia-folder', tabIndexes: [], metadata: { fixture: 'retained' } }] }
+  const plan = planImportedTabsForStartup(source)
+  assert.deepEqual(plan.archiveSnapshot, source)
+  assert.deepEqual(plan.startupSnapshot?.groups, source.groups)
+  assert.deepEqual(plan.startupSnapshot?.tabs, [])
+  assert.equal(plan.startupSnapshot?.activeTabIndex, null)
+  assert.notEqual(plan.startupSnapshot?.groups[0].metadata, source.groups[0].metadata)
+  const { importedTabsSnapshotToTabSessionSnapshot } = await import('../../src/shared/profiles/imported-tabs-session')
+  const native = importedTabsSnapshotToTabSessionSnapshot(plan.startupSnapshot)!
+  assert.equal(native.tabs.length, 0)
+  assert.equal(native.groups[0].preserveWhenEmpty, true)
+  assert.equal(native.groups[0].id, 'empty')
+  assert.equal(native.activeTabId, null)
+  assert.deepEqual(planImportedTabsForStartup(selectedImportedTabsSnapshot(source, { tabGroups: false })), {})
+  assert.deepEqual(planImportedTabsForStartup(selectedImportedTabsSnapshot(source, { tabs: false })), {})
+})
+
+test('empty-only groups still enforce native admission limits', () => {
+  assert.throws(() => planImportedTabsForStartup({ version: 1, tabs: [], activeTabIndex: null,
+    groups: Array.from({ length: 201 }, (_, index) => ({ id: `g-${index}`, name: 'Empty', collapsed: false, createdAt: 1, tabIndexes: [] })) }), /restore limit/)
+})
+
+test('no valid selected tabs retains truly empty groups, not groups whose invalid tabs were discarded', () => {
+  const plan = planImportedTabsForStartup({ version: 1, tabs: [{ url: '' }], activeTabIndex: 0, groups: [
+    { id: 'nonempty', name: 'Invalid tab', collapsed: false, createdAt: 1, tabIndexes: [0] },
+    { id: 'empty', name: 'Empty folder', collapsed: false, createdAt: 1, tabIndexes: [] },
+  ] })
+  assert.deepEqual(plan.startupSnapshot?.groups.map(group => group.id), ['empty'])
+  assert.equal(plan.startupSnapshot?.activeTabIndex, null)
 })
 
 test('native conversion keeps split position, pinned group placement and empty folder identity', async () => {

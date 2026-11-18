@@ -351,13 +351,10 @@ async function importJob(job: ImportJob): Promise<ImportOutcome> {
           throw new Error('Choose an export smaller than 256 MB.')
         const bytes = await readFile(job.file)
         try {
-          const batches = parseSafariArchive(bytes).filter(
-            (batch) =>
-              job.kind === 'browser' ||
-              (job.kind === 'autofill'
-                ? ['cards', 'addresses'].includes(batch.kind)
-                : batch.kind === job.kind),
-          )
+          const stores: readonly ImportStore[] | undefined = job.kind === 'browser' ? undefined
+            : job.kind === 'autofill' ? ['cards', 'addresses']
+              : job.kind === 'passwords' || job.kind === 'bookmarks' || job.kind === 'history' ? [job.kind] : []
+          const batches = parseSafariArchive(bytes, stores)
           if (!batches.length)
             return {
               label: candidate.name,

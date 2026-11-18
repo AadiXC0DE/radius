@@ -196,15 +196,11 @@ function startupSnapshotFromIndexes(
   snapshot: BrowserShellImportedTabsSnapshot,
   selectedIndexes: readonly number[],
 ): BrowserShellImportedTabsSnapshot | undefined {
-  if (selectedIndexes.length === 0) return undefined
-
   const selectedTabs = selectedIndexes
     .map((sourceIndex) => ({ sourceIndex, tab: snapshot.tabs[sourceIndex] }))
     .filter((entry): entry is { sourceIndex: number; tab: BrowserShellImportedTabEntry } => Boolean(entry.tab))
-  if (selectedTabs.length === 0) return undefined
-
   const indexBySourceIndex = new Map(selectedTabs.map(({ sourceIndex }, index) => [sourceIndex, index]))
-  const activeTabIndex = typeof snapshot.activeTabIndex === 'number'
+  const activeTabIndex = selectedTabs.length === 0 ? null : typeof snapshot.activeTabIndex === 'number'
     ? indexBySourceIndex.get(snapshot.activeTabIndex) ?? 0
     : 0
   const tabs = selectedTabs.map(({ tab: sourceTab }, index) => {
@@ -228,6 +224,8 @@ function startupSnapshotFromIndexes(
     }),
   })).filter(group => group.tabIndexes.length > 0 || snapshot.groups.find(source => source.id === group.id)?.tabIndexes.length === 0)
 
+  if (tabs.length === 0 && groups.length === 0) return undefined
+
   return {
     version: 1,
     tabs,
@@ -241,7 +239,7 @@ export function planImportedTabsForStartup(
   snapshot: BrowserShellImportedTabsSnapshot | null | undefined,
   options: ImportedTabsStartupPlanOptions = {},
 ): ImportedTabsStartupPlan {
-  if (!snapshot?.tabs.length) return {}
+  if (!snapshot || (!snapshot.tabs.length && !snapshot.groups.length)) return {}
 
   // The native normalizer admits 100 history entries per tab. Refuse a lossy
   // import before creating its destination rather than silently clipping it.

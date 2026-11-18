@@ -389,7 +389,7 @@ function createOrImportProfileInternal(
   })
   // Recovery data is not a restore trigger. Archive the complete source before
   // creating a cookie-gated Profile, never put it in pending/native metadata.
-  if (options.deferStartupTabs && options.pendingImportedTabsSnapshot?.tabs.length &&
+  if (options.deferStartupTabs && importedTabsPlan.archiveSnapshot &&
     !writeImportedTabsArchive(id, options.pendingImportedTabsSnapshot)) {
     throw new Error('Couldn’t preserve the original tabs for recovery. The import was not started.')
   }
@@ -446,7 +446,7 @@ function createOrImportProfileInternal(
   startPreparingProfileBuiltIns(record)
 
   const persistedProfile = registry.upsertProfile(record)
-  if (!options.deferStartupTabs && importedTabsPlan.archiveSnapshot?.tabs.length
+  if (!options.deferStartupTabs && importedTabsPlan.archiveSnapshot
     && !writeImportedTabsArchive(persistedProfile.id, importedTabsPlan.archiveSnapshot)) {
     throw new Error('The imported tab recovery archive could not be saved.')
   }

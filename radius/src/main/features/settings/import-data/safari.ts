@@ -6,11 +6,12 @@ import {
   parseHistoryFile,
   parsePasswordFile,
 } from './file-parsers'
-import type { ImportBatch, ImportCard } from './models'
+import type { ImportBatch, ImportCard, ImportStore } from './models'
 
-export function parseSafariArchive(bytes: Buffer): ImportBatch[] {
+export function parseSafariArchive(bytes: Buffer, selectedStores?: readonly ImportStore[]): ImportBatch[] {
   const files = readImportZIP(bytes)
   const batches: ImportBatch[] = []
+  const wants = (kind: ImportStore) => !selectedStores || selectedStores.includes(kind)
   try {
     for (const [name, data] of files) {
       if (
@@ -19,22 +20,27 @@ export function parseSafariArchive(bytes: Buffer): ImportBatch[] {
       )
         continue
       const text = data.toString('utf8')
-      if (/\.html?$/i.test(name) && /NETSCAPE-BOOKMARK|<DL/i.test(text))
+      if (wants('bookmarks') && /\.html?$/i.test(name) && /NETSCAPE-BOOKMARK|<DL/i.test(text))
         batches.push({ kind: 'bookmarks', entries: parseBookmarkFile(text) })
       else if (/\.csv$/i.test(name)) {
-        if (/password/i.test(text.split(/\r?\n/, 1)[0]))
+        if (/password/i.test(text.split(/\r?\n/, 1)[0]) && wants('passwords'))
           batches.push({ kind: 'passwords', entries: parsePasswordFile(text) })
-        else if (/history/i.test(name))
+        else if (/history/i.test(name) && wants('history'))
           batches.push({
             kind: 'history',
             entries: parseHistoryFile(text, 'csv'),
           })
       } else if (/\.json$/i.test(name)) {
+        if (!wants('cards') && !wants('history')) continue
+        if (/payment.?cards/i.test(name) && !wants('cards')) continue
+        if (/history/i.test(name) && !wants('history')) continue
         const value = JSON.parse(text)
         if (value.metadata?.data_type === 'payment_cards') {
-          if (!Array.isArray(value.data))
+          if (!wants('cards')) continue
+          const rows = value.payment_cards ?? value.data
+          if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row)))
             throw new Error('Invalid Safari cards export.')
-          const entries = value.data.map(
+          const entries = rows.map(
             (row: Record<string, unknown>): ImportCard => ({
               name: String(row.cardholder_name ?? ''),
               cardNumber: String(row.card_number ?? ''),
@@ -48,6 +54,7 @@ export function parseSafariArchive(bytes: Buffer): ImportBatch[] {
           /history/i.test(name) ||
           value.metadata?.data_type === 'browsing_history'
         ) {
+          if (!wants('history')) continue
           batches.push({
             kind: 'history',
             entries: parseHistoryFile(
@@ -58,7 +65,7 @@ export function parseSafariArchive(bytes: Buffer): ImportBatch[] {
         }
       }
     }
-    if (!batches.length)
+    if (!batches.length && !selectedStores)
       throw new Error('This ZIP does not contain Safari browsing data.')
     return batches
   } finally {
