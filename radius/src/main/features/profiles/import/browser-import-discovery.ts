@@ -1,10 +1,8 @@
 import { mergeImportedTabSnapshots } from '@inspector/profile-extractor'
 import { CHROMIUM_IMPORT_SOURCES, isChromiumImportSource } from '@shared/profiles/import-sources'
-import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { promisify } from 'node:util'
 
 import type {
   BrowserImportAvailability,
@@ -33,8 +31,6 @@ type ChromiumBrowserConfig = {
   userDataPaths: string[]
   workspaceProfiles?: boolean
 }
-
-const execFileAsync = promisify(execFile)
 
 const DISCOVERY_ORDER: BrowserImportSource[] = ['arc', 'dia', 'chrome', 'brave', 'safari', 'firefox']
 const ARC_SYSTEM_PROFILE_NAME = '__ARC_SYSTEM_PROFILE'
@@ -978,113 +974,6 @@ function diaPinnedTabsSnapshot(userDataPath: string, profileDirectoryName: strin
     : null
 }
 
-async function diaLivePinnedTabsSnapshot(
-  options: { frontWindowOnly?: boolean } = {},
-): Promise<BrowserShellImportedTabsSnapshot | null> {
-  try {
-    await execFileAsync('/usr/bin/pgrep', ['-x', 'Dia'], { timeout: 1_000 })
-  } catch {
-    return null
-  }
-
-  const script = `
-set fieldDelimiter to ASCII character 31
-set rowDelimiter to ASCII character 30
-set output to ""
-tell application "Dia"
-  set frontWindowOnly to ${options.frontWindowOnly ? 'true' : 'false'}
-  set didReadFrontWindow to false
-  repeat with w in windows
-    if frontWindowOnly and didReadFrontWindow then exit repeat
-    set didReadFrontWindow to true
-    repeat with t in tabs of w
-      if isPinned of t then
-        set output to output & (URL of t as text) & fieldDelimiter & (title of t as text) & fieldDelimiter & (id of t as text) & rowDelimiter
-      end if
-    end repeat
-  end repeat
-end tell
-return output
-`
-
-  let output: string
-  try {
-    const result = await execFileAsync('/usr/bin/osascript', ['-e', script], {
-      encoding: 'utf8',
-      maxBuffer: 1024 * 1024,
-      timeout: 3_000,
-    })
-    output = result.stdout
-  } catch {
-    return null
-  }
-
-  const tabs: BrowserShellImportedTabsSnapshot['tabs'] = []
-  const seenUrls = new Set<string>()
-  for (const row of output.split('\u001e')) {
-    const [rawUrl, rawTitle, rawId] = row.split('\u001f')
-    const url = valueAsString(rawUrl)
-    if (!url || seenUrls.has(url)) continue
-    seenUrls.add(url)
-    const title = valueAsString(rawTitle)
-    const sourceId = valueAsString(rawId)
-    tabs.push({
-      url,
-      ...(title ? { title } : {}),
-      ...(sourceId ? { sourceId } : {}),
-      pinned: true,
-    })
-  }
-
-  return tabs.length > 0
-    ? {
-        version: 1,
-        tabs,
-        groups: [],
-        activeTabIndex: null,
-      }
-    : null
-}
-
-function normalizeDiaProfileLabel(value: string | undefined): string {
-  return (value ?? '')
-    .trim()
-    .toLocaleLowerCase()
-    .replace(/\u2026/g, '')
-    .replace(/\s+/g, ' ')
-}
-
-function diaProfileTitleMatches(title: string | null, profileName: string): boolean {
-  const normalizedTitle = normalizeDiaProfileLabel(title ?? '')
-  const normalizedProfileName = normalizeDiaProfileLabel(profileName)
-  if (!normalizedTitle || !normalizedProfileName) return false
-  return normalizedTitle === normalizedProfileName ||
-    normalizedTitle.startsWith(`${normalizedProfileName}:`)
-}
-
-async function diaFrontWindowTitle(): Promise<string | null> {
-  const script = `
-tell application "System Events"
-  if not (exists process "Dia") then return ""
-  tell process "Dia"
-    if (count of windows) is 0 then return ""
-    return name of window 1 as text
-  end tell
-end tell
-`
-  try {
-    const { stdout } = await execFileAsync('/usr/bin/osascript', ['-e', script], {
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024,
-      timeout: 2_000,
-    })
-    const output = stdout.trim()
-    return output || null
-  } catch {
-    return null
-  }
-}
-
 function snapshotHasUrlOverlap(
   snapshot: BrowserShellImportedTabsSnapshot | null,
   pinnedSnapshot: BrowserShellImportedTabsSnapshot | null,
@@ -1111,15 +1000,11 @@ export type DiaPinnedTabsRefreshResult = {
 export type DiaPinnedTabsRefreshDependencies = {
   prepareSafeStoragePassword: () => Promise<string>
   readEncryptedPinnedTabsSnapshot: typeof readDiaEncryptedPinnedTabsSnapshot
-  readLivePinnedTabsSnapshot: typeof diaLivePinnedTabsSnapshot
-  readFrontWindowTitle: typeof diaFrontWindowTitle
 }
 
 const defaultDiaPinnedTabsRefreshDependencies: DiaPinnedTabsRefreshDependencies = {
   prepareSafeStoragePassword: () => getChromiumSafeStoragePassword('dia'),
   readEncryptedPinnedTabsSnapshot: readDiaEncryptedPinnedTabsSnapshot,
-  readLivePinnedTabsSnapshot: diaLivePinnedTabsSnapshot,
-  readFrontWindowTitle: diaFrontWindowTitle,
 }
 
 function hasDiaEncryptedTabsDatabase(profile: DiscoveredBrowserImportProfile): boolean {
@@ -1130,10 +1015,6 @@ function hasDiaEncryptedTabsDatabase(profile: DiscoveredBrowserImportProfile): b
 
 function diaEncryptedTabsWarning(profile: DiscoveredBrowserImportProfile): string {
   return `Dia tabs for ${profile.profileName} could not be decrypted. Other selected data can still be imported.`
-}
-
-function diaLiveTabsAmbiguousWarning(): string {
-  return 'Dia live tabs could not be matched to a unique selected profile. Other selected data can still be imported.'
 }
 
 export async function refreshDiaPinnedTabsForSelectedProfiles(
@@ -1156,11 +1037,6 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
 
   const warnings: string[] = []
   const refreshedProfiles: DiscoveredBrowserImportProfile[] = []
-  const liveFallbackCandidates: Array<{
-    profileIndex: number
-    profile: DiscoveredBrowserImportProfile
-    sessionSnapshot: BrowserShellImportedTabsSnapshot
-  }> = []
 
   for (const profile of profiles) {
     if (profile.browser !== 'dia') {
@@ -1194,46 +1070,10 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
       continue
     }
 
-    const profileIndex = refreshedProfiles.length
+    // Dia's encrypted tab store is the only pinned-tab source. Radius does not
+    // script Dia over Apple Events, so an unreadable store keeps the session
+    // snapshot and reports the warning above.
     refreshedProfiles.push(profile)
-    liveFallbackCandidates.push({ profileIndex, profile, sessionSnapshot })
-  }
-
-  if (liveFallbackCandidates.length > 0) {
-    const [livePinnedSnapshot, frontWindowTitle] = await Promise.all([
-      dependencies.readLivePinnedTabsSnapshot({ frontWindowOnly: true }),
-      dependencies.readFrontWindowTitle(),
-    ])
-    if (livePinnedSnapshot) {
-      const titleMatches = ({ profile }: typeof liveFallbackCandidates[number]) =>
-        diaProfileTitleMatches(
-          frontWindowTitle,
-          profile.sourceProfileName ?? profile.profileName,
-        )
-      const titleCandidates = liveFallbackCandidates.filter(titleMatches)
-      let matchingCandidate: typeof liveFallbackCandidates[number] | undefined
-      if (titleCandidates.length === 1) {
-        matchingCandidate = titleCandidates[0]
-      } else if (titleCandidates.length > 1) {
-        warnings.push(diaLiveTabsAmbiguousWarning())
-      } else if (
-        liveFallbackCandidates.length === 1 &&
-        snapshotHasUrlOverlap(liveFallbackCandidates[0].sessionSnapshot, livePinnedSnapshot)
-      ) {
-        matchingCandidate = liveFallbackCandidates[0]
-      } else if (liveFallbackCandidates.length > 1) {
-        warnings.push(diaLiveTabsAmbiguousWarning())
-      }
-      if (matchingCandidate) {
-        refreshedProfiles[matchingCandidate.profileIndex] = {
-          ...matchingCandidate.profile,
-          pendingImportedTabsSnapshot: mergePinnedTabsByUrl(
-            matchingCandidate.sessionSnapshot,
-            livePinnedSnapshot,
-          ),
-        }
-      }
-    }
   }
 
   return {
