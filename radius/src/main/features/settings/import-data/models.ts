@@ -43,6 +43,8 @@ export type ImportWriteResult = {
   count: number
   skipped: number
   warnings: string[]
+  notes?: string[]
+  retryable?: boolean
 }
 export interface ImportDestinationWriter {
   write(batch: ImportBatch): Promise<ImportWriteResult>

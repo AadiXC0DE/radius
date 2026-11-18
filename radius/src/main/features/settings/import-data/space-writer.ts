@@ -10,6 +10,7 @@ import { mergePinnedTabsByUrl } from '@main/features/profiles/import/browser-imp
 import type { ImportContext } from './context'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { runBrowserImport } from '@main/features/profiles/import/browser-import-orchestrator'
+import { createProfile } from '@main/features/profiles/import/create-or-import-profile'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { readChromiumLastTabsSnapshot } from '@main/features/profiles/import/chromium-session-import'
 import { readTabSessionProfile, writeTabSessionProfileSnapshot } from '@main/features/tabs/tab-session-store'
@@ -53,6 +54,17 @@ export async function importSpaceProfileSession(job: ImportJob, context: ImportC
 
 /** Registers a profile without selecting it, opening windows or restoring source tabs. */
 export async function ensureImportedProfile(job: ImportJob): Promise<BrowserShellProfileRecord> {
+  // A selected export is read by runtime.ts, not by a live-browser importer.
+  // File candidates have no source profile path: never stat it or use that
+  // empty path as provenance to reuse another archive's destination.
+  if (job.file) {
+    let profile = profiles.get(job)
+    if (!profile) {
+      profile = createProfile({ name: job.candidate.name })
+      profiles.set(job, profile)
+    }
+    return profile
+  }
   assertSingleSpaceImportProfile(job.candidate, job.spaces ?? [job.candidate])
   let profile = recordedSpaceImportProfile(job.candidate) ?? profiles.get(job)
   if (!profile) {

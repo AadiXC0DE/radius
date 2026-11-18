@@ -55,10 +55,10 @@ export class ChromiumDestinationWriter implements ImportDestinationWriter {
     if (batch.kind === 'addresses' || batch.kind === 'cards')
       return this.writeAutofill(batch)
     if (batch.kind === 'cookies') return this.writeCookies(batch.entries)
+    if (batch.kind === 'bookmarks') return this.writeBookmarks(batch.entries)
     const method = {
       passwords: 'importPasswords',
       cookies: 'importCookies',
-      bookmarks: 'importBookmarks',
       history: 'importHistory',
     }[batch.kind] as 'importPasswords'
     const write = this.session[method]
@@ -82,6 +82,38 @@ export class ChromiumDestinationWriter implements ImportDestinationWriter {
     if (!result.success && !warnings.length)
       warnings.push(`Couldn’t save ${batch.kind}.`)
     return { count: result.counts?.[batch.kind] ?? 0, skipped, warnings }
+  }
+  private async writeBookmarks(
+    entries: Extract<ImportBatch, { kind: 'bookmarks' }>['entries'],
+  ): Promise<ImportWriteResult> {
+    if (typeof this.session.importBookmarks !== 'function')
+      throw new Error('This Radius engine cannot import bookmarks.')
+    // Native bookmark insertion is not an upsert, even with conflictPolicy:
+    // 'skip'. Once called it may have created folders/URLs before failing.
+    // Never replay this stage on a retry of another store in the same job.
+    try {
+      const result = await this.session.importBookmarks(entries)
+      const skipped = (result.skipped ?? []).reduce((sum, item) => sum + (item.count ?? 0), 0)
+      const empty = (result.skipped ?? []).filter(item => item.reason === 'empty-node')
+        .reduce((sum, item) => sum + (item.count ?? 0), 0)
+      const warnings = [
+        ...(result.warnings ?? []),
+        ...(result.skipped ?? []).filter(item => item.reason !== 'empty-node').map(item => item.reason),
+      ]
+      if (!result.success && !warnings.length) warnings.push('Couldn’t finish saving bookmarks.')
+      return {
+        count: result.counts?.bookmarkUrls ?? result.counts?.bookmarks ?? 0,
+        skipped,
+        warnings,
+        notes: empty ? [`${empty} empty bookmark folders were skipped.`] : [],
+        retryable: false,
+      }
+    } catch {
+      return {
+        count: 0, skipped: 0, retryable: false,
+        warnings: ['Bookmark import was interrupted. Some bookmarks may already have been added; review them before starting another import.'],
+      }
+    }
   }
   private async writeCookies(
     entries: ImportCookie[],

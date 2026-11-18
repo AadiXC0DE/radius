@@ -314,6 +314,8 @@ async function importJob(job: ImportJob): Promise<ImportOutcome> {
       label: batch.kind,
       count: result.count,
       skipped: result.skipped + skipped,
+      notes: result.notes,
+      retryable: result.retryable,
       warnings: [
         ...result.warnings,
         ...(skipped
@@ -370,20 +372,21 @@ async function importJob(job: ImportJob): Promise<ImportOutcome> {
           bytes.fill(0)
         }
       }
-      const text = await fileText(job.file)
-      return await write(
-        job.kind === 'passwords'
-          ? { kind: 'passwords', entries: parsePasswordFile(text) }
-          : job.kind === 'bookmarks'
-            ? { kind: 'bookmarks', entries: parseBookmarkFile(text) }
-            : {
-                kind: 'history',
-                entries: parseHistoryFile(
-                  text,
-                  job.file.toLowerCase().endsWith('.json') ? 'json' : 'csv',
-                ),
-              },
-      )
+      const file = job.file
+      await progress.stage('file', async () => {
+        const text = await fileText(file)
+        return write(
+          job.kind === 'passwords'
+            ? { kind: 'passwords', entries: parsePasswordFile(text) }
+            : job.kind === 'bookmarks'
+              ? { kind: 'bookmarks', entries: parseBookmarkFile(text) }
+              : {
+                  kind: 'history',
+                  entries: parseHistoryFile(text, file.toLowerCase().endsWith('.json') ? 'json' : 'csv'),
+                },
+        )
+      })
+      return progress.result(candidate.name)
     }
     if (source === 'firefox' || source === 'zen') {
       if (job.kind !== 'history')
