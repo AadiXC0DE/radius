@@ -2,6 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createProfileWindowManager } from '../../src/main/features/profiles/window-manager/profile-window-manager.ts'
+import { configureProfileSpacePresentation, createProfileSpaceSurface, attachProfileSpacePresentation,
+  presentProfileSpace, forgetProfileSpacePresentation,
+} from '../../src/main/features/profiles/window-manager/profile-space-presentation.ts'
 
 type FakeWindow = {
   id: number
@@ -60,6 +63,39 @@ function createTestProfileWindowManager() {
 
   return { manager, windowsById }
 }
+
+test('neutral host focus and window reuse resolve the selected registered profile, not Default', {
+  skip: process.platform !== 'darwin',
+}, () => {
+  const { manager, windowsById } = createTestProfileWindowManager()
+  const host = Object.assign(createFakeWindow(100, { focused: true, minimized: true }), {
+    presentBrowserViewportSource: () => true,
+  })
+  const bootstrap = Object.assign(createFakeWindow(101), { setBrowserWindowPresentationHost: () => true })
+  const imported = Object.assign(createFakeWindow(102), { setBrowserWindowPresentationHost: () => true })
+  configureProfileSpacePresentation({ present: () => true, focus: () => {} }, {
+    cancelSwitches: () => {}, ready: async () => {}, hide: () => {}, show: () => {},
+    selected: () => {}, rehost: () => {}, reportError: error => { throw error },
+  })
+  for (const window of [host, bootstrap, imported]) windowsById.set(window.id, window)
+  manager.registerWindow('default', bootstrap as never)
+  manager.registerWindow('imported', imported as never)
+  try {
+    createProfileSpaceSurface(host as never, bootstrap as never)
+    attachProfileSpacePresentation(bootstrap as never, imported as never)
+    presentProfileSpace(bootstrap as never, imported as never)
+    assert.equal(manager.getWindowProfileId(host.id), null)
+    assert.equal(manager.getFocusedWindowProfileId(), 'imported')
+    const result = manager.focusOrCreateProfileWindow('imported', () => { throw new Error('Must reuse active runtime') })
+    assert.equal(result.window, imported)
+    assert.equal(result.created, false)
+    assert.equal(host.restoreCalls, 1)
+    assert.equal(host.focusCalls, 1)
+    assert.equal(imported.showCalls, 0)
+    manager.unregisterWindow(bootstrap.id)
+    assert.equal(manager.getFocusedWindowProfileId(), 'imported')
+  } finally { forgetProfileSpacePresentation(host.id) }
+})
 
 test('focusOrCreateProfileWindow focuses an existing window for the profile', () => {
   const { manager, windowsById } = createTestProfileWindowManager()

@@ -18,33 +18,8 @@ static napi_value ShowNuxInBrowserWindow(napi_env env, napi_callback_info info) 
 }
 
 static void NuxHostCleanup(void* data) {
-  [RadiusNuxHandoffCover.shared close];
   ClearNuxCallbackReferences();
   [[RadiusNuxWindowController sharedController] close];
-}
-
-static napi_value BeginNuxBrowserHandoff(napi_env env, napi_callback_info info) {
-  size_t argc = 1; napi_value argv[1];
-  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-  void* bytes = nullptr; size_t length = 0; void* raw = nullptr;
-  if (!NSThread.isMainThread || !argc ||
-      napi_get_buffer_info(env, argv[0], &bytes, &length) != napi_ok || length != sizeof(raw)) return BoolResult(env, false);
-  memcpy(&raw, bytes, sizeof(raw));
-  if (!raw) return BoolResult(env, false);
-  NSWindow* source = [RadiusNuxWindowController sharedController].browserHost.window;
-  NSWindow* destination = ((__bridge NSView*)raw).window;
-  NSView* frame = source.contentView.superview ?: source.contentView;
-  return BoolResult(env, [RadiusNuxHandoffCover.shared beginFromView:frame toWindow:destination]);
-}
-
-static napi_value EndNuxBrowserHandoff(napi_env env, napi_callback_info info) {
-  if (!NSThread.isMainThread) return BoolResult(env, false);
-  size_t argc = 1; napi_value argv[1]; bool cancelled = false;
-  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
-  if (argc) napi_get_value_bool(env, argv[0], &cancelled);
-  if (cancelled) [RadiusNuxHandoffCover.shared close];
-  else [RadiusNuxHandoffCover.shared finish];
-  return BoolResult(env, true);
 }
 
 static napi_value CompleteNuxInBrowserWindow(napi_env env, napi_callback_info info) {

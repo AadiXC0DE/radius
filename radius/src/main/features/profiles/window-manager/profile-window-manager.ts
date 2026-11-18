@@ -117,7 +117,7 @@ export function createProfileWindowManager(
       for (const [profileId, ids] of profileIdToWindowIds.entries()) {
         for (const id of ids) {
           const window = browserWindow.fromId(id)
-          if (window && !window.isDestroyed() && window.isFocused()) {
+          if (window && !window.isDestroyed() && profileSpaceHost(window).isFocused()) {
             return windowIdToProfileId.get(activeProfileSpaceWindow(window).id) ?? profileId
           }
         }
@@ -150,19 +150,19 @@ export function createProfileWindowManager(
       const existing = this.getWindowForProfile(profileId)
       // Explicit "open window" must not expose a retained background runtime
       // whose content is leased to another visible surface.
-      if (existing && (profileSpaceHost(existing) !== existing
-        || activeProfileSpaceWindow(existing) !== existing)) {
+      if (existing && activeProfileSpaceWindow(existing) !== existing) {
         return { window: createWindow(profileId), created: true }
       }
       if (existing) {
-        if (existing.isMinimized()) {
-          existing.restore()
+        const host = profileSpaceHost(existing)
+        if (host.isMinimized()) {
+          host.restore()
         }
         if (windowActivationSuppressed()) {
-          existing.showInactive()
+          host.showInactive()
         } else {
-          existing.show()
-          existing.focus()
+          host.show()
+          host.focus()
         }
         return { window: existing, created: false }
       }

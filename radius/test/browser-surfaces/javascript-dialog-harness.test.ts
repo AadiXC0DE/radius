@@ -42,6 +42,7 @@ function harness(closing = false) {
       nativeTheme: {}, dialog: { showMessageBox: () => { throw new Error('unexpected fallback') } },
     },
     'node:crypto': { randomUUID },
+    '@main/windows/app-quit-presentation': { appQuitPresentation: { presentPrompt: () => null } },
     '../profiles/window-manager/profile-space-presentation': { profileSpaceHost: () => parent,
       presentProfileSpaceClosePrompt: () => {
         if (!closing) return null

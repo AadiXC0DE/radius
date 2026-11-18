@@ -26,8 +26,6 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"showNuxWindow", nullptr, ShowNuxWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showNuxInBrowserWindow", nullptr, ShowNuxInBrowserWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"completeNuxInBrowserWindow", nullptr, CompleteNuxInBrowserWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
-    {"beginNuxBrowserHandoff", nullptr, BeginNuxBrowserHandoff, nullptr, nullptr, nullptr, napi_default, nullptr},
-    {"endNuxBrowserHandoff", nullptr, EndNuxBrowserHandoff, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showNuxConfirmation", nullptr, ShowNuxConfirmation, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"updateNuxWindow", nullptr, UpdateNuxWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"focusNuxWindow", nullptr, FocusNuxWindow, nullptr, nullptr, nullptr, napi_default, nullptr},

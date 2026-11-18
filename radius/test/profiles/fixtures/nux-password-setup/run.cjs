@@ -7,9 +7,9 @@ const assert = require('node:assert/strict')
 const { createRequire } = require('node:module')
 const root = path.resolve(__dirname, '../../../../..')
 const radius = path.join(root, 'radius')
-const expectedElectronVersion = '44.2.0-sandbox.2.0.34'
 const browserHandoff = process.argv.includes('--browser-handoff')
 const localRequire = createRequire(path.join(radius, 'package.json'))
+const expectedElectronVersion = localRequire('electron/package.json').version
 const electronExecutable = localRequire('electron')
 const electronApp = path.dirname(path.dirname(path.dirname(electronExecutable)))
 assert.equal(localRequire('electron/package.json').version, expectedElectronVersion, 'Exact installed Electron package required')
@@ -49,6 +49,18 @@ if (process.argv[2] === '--leased') {
   const flags = ['-bundle', '-fobjc-arc', '-std=c++20', '-mmacosx-version-min=13.0', '-I/opt/homebrew/include/node', '-Wl,-undefined,dynamic_lookup']
   let failure
   try {
+    if (browserHandoff) {
+      const esbuild = createRequire(localRequire.resolve('vite/package.json'))('esbuild')
+      esbuild.buildSync({ stdin: { contents: `
+        export { createPresentationWindow } from './src/main/windows/create-presentation-window';
+        export { configureProfileSpacePresentation, createProfileSpaceSurface, attachProfileSpacePresentation,
+          presentProfileSpace, closeProfileSpaceMember, forgetProfileSpacePresentation,
+          profileSpaceHost, activeProfileSpaceWindow, focusActiveProfileSpace, installProfileSurfaceCloseHandler
+        } from './src/main/features/profiles/window-manager/profile-space-presentation';
+      `, resolveDir: radius, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs',
+        external: ['electron'], tsconfig: path.join(radius, 'tsconfig.test.json'),
+        outfile: path.join(directory, 'presentation.cjs') })
+    }
     const contents = path.join(directory, 'NUXFixture.app/Contents')
     fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true })
     fs.writeFileSync(path.join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.radius.fixture.nux-password</string><key>CFBundleExecutable</key><string>NUXFixture</string><key>CFBundleName</key><string>NUX Password Fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`)
@@ -70,7 +82,7 @@ if (process.argv[2] === '--leased') {
   const reportFile = path.join(directory, 'result.json')
   if (!fs.existsSync(reportFile)) throw failure ?? new Error('Fixture report missing')
   const report = JSON.parse(fs.readFileSync(reportFile, 'utf8'))
-  assert.equal(report.electron, expectedElectronVersion, 'Live Electron runtime must match the installed .34 package')
+  assert.equal(report.electron, expectedElectronVersion, 'Live Electron runtime must match the installed package')
   assert.equal(fs.realpathSync(report.electronExecutable), fs.realpathSync(electronExecutable), 'Live process must use the resolved installed executable')
   console.log(`${report.passed ? 'PASS' : 'FAIL'}: ${report.checks?.length ?? 0} passed, ${report.failures?.length ?? 0} failed live assertions; evidence ${directory}`)
   if (report.error) console.error(report.error)

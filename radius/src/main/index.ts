@@ -1105,6 +1105,7 @@ import {
 } from '@main/windows/agent-window-mode'
 import { createBrowserShellWindowOpenHandler } from '@main/windows/browser-shell-window-open-policy'
 import { createBrowserWindow } from '@main/windows/create-browser-window'
+import { createPresentationWindow } from '@main/windows/create-presentation-window'
 import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
 import { AppQuitLifecycle, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
@@ -1211,6 +1212,7 @@ import {
   activeProfileSpaceWindow, attachProfileSpacePresentation, configureProfileSpacePresentation,
   forgetProfileSpacePresentation, presentProfileSpace, profileSpaceHost, stableProfileWindowEnabled,
   installProfileSurfaceCloseHandler, profileSpaceIsClosing, closeProfileSpaceMember,
+  createProfileSpaceSurface, isProfileSpacePresentationHost, focusActiveProfileSpace,
 } from '@main/features/profiles/window-manager/profile-space-presentation'
 import { presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/features/native-shell/native-browser-shell'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
@@ -4019,11 +4021,14 @@ function retireCompletedNuxBootstrapProfile(host?: BrowserWindow): Promise<void>
           if (active && (active.isDestroyed() || spaceForWindow(active)?.profileId !== activeProfileId)) return false
           if (host && !host.isDestroyed() && activeProfileSpaceWindow(host) !== active) return false
           const windows = candidateWindows()
-          return windows.length === 0 || (windows.length === 1 && windows[0] === host && active !== host)
+          return windows.length === 0 || (windows.length === 1 && host !== undefined
+            && profileSpaceHost(windows[0]) === host && active !== windows[0])
         },
         close: async () => {
           const windows = candidateWindows()
-          return windows.length === 0 || (windows.length === 1 && windows[0] === host && await closeProfileSpaceMember(windows[0]))
+          return windows.length === 0 || (windows.length === 1 && host !== undefined
+            && profileSpaceHost(windows[0]) === host && active !== windows[0]
+            && await closeProfileSpaceMember(windows[0]))
         },
         selectDefault: id => { profileRegistry.setDefaultProfile(id) },
         removeProfile: id => { profileRegistry.removeProfile(id) },
@@ -4152,9 +4157,8 @@ async function completeStartupNativeNuxInBrowserWindow(bridge: MacNativeSettings
     // Native close callback is delivered after the overlay has detached. Only
     // then persist completion; cancelled/failed preparations remain resumable.
     startupNativeNuxCloseRequestedAsCompletion = true
-    // Only an imported destination can retire the temporary host. Keep a native
-    // snapshot over that window swap; the ordinary same-host path just fades.
-    if (target !== host) bridge.beginNuxBrowserHandoff(target.getNativeWindowHandle())
+    // Content and chrome are already committed behind the actual NUX overlay.
+    // Detach it on the same native host; never substitute a screenshot/window.
     if (!bridge.completeNuxInBrowserWindow()) {
       startupNativeNuxCloseRequestedAsCompletion = false
       throw new Error('The NUX overlay could not finish in its browser window.')
@@ -4164,7 +4168,6 @@ async function completeStartupNativeNuxInBrowserWindow(bridge: MacNativeSettings
     nativeNuxPendingHarnessConnection?.controller?.abort()
     nativeNuxPendingHarnessConnection = null
   } catch (error) {
-    bridge.endNuxBrowserHandoff(true)
     startupNativeNuxPreparation = null
     if (!isCurrent()) return
     startupNativeNuxCloseRequestedAsCompletion = false
@@ -4220,18 +4223,21 @@ async function playStartupNativeNux(): Promise<boolean> {
       startupNativeNuxPreparation = null
       nativeNuxBrowserImportDiscovery.reset()
       if (completed) {
+        // The native overlay restores its prior responder while detaching.
+        // Return keyboard ownership to the selected runtime only AFTER that.
+        if (browserWindow && !browserWindow.isDestroyed()) {
+          try { focusActiveProfileSpace(browserWindow) }
+          catch (error) { console.warn('[browser-shell:nux] Could not restore browser focus', error) }
+        }
         markNativeNuxStartupCompleted()
         try { nativeNuxBootstrapStore().complete() }
         catch (error) { console.warn('[browser-shell:nux] temporary Profile cleanup record retained', error) }
         if (startupNativeNuxGettingStartedSeeded) markNativeNuxGettingStartedTabsSeeded()
-        // The native overlay is now detached. Closing its temporary host can
-        // safely transfer the visible window to the selected imported Space.
+        // Only the inactive bootstrap runtime is retired. The presentation
+        // window has no Profile and outlives every individual Space runtime.
         if (browserWindow) void retireCompletedNuxBootstrapProfile(browserWindow).catch(error => {
           console.warn('[browser-shell:nux] temporary Profile retained after cleanup failure', error)
-        }).finally(() => bridge.endNuxBrowserHandoff())
-        else bridge.endNuxBrowserHandoff()
-      } else {
-        bridge.endNuxBrowserHandoff(true)
+        })
       }
       resolve(completed)
     }
@@ -4269,7 +4275,18 @@ async function playStartupNativeNux(): Promise<boolean> {
       if (!selectedSpace) throw new Error('No initial Space is available.')
       const saved = readTabSessionWindows(selectedSpace.profileId)
         .find(window => spaceRegistry.spaceForSession(selectedSpace.profileId, window.id)?.id === selectedSpace.id)
-      browserWindow = createAndRegisterManagedWindow({
+      if (!stableProfileWindowEnabled) throw new Error('Same-window NUX requires the native Space host.')
+      const host = createPresentationWindow()
+      browserWindow = host
+      startupNativeNuxBrowserWindow = host
+      installProfileSurfaceCloseHandler(host, () => true,
+        error => console.error('[nux] Presentation close failed', error))
+      externalLinkWindowHistory.observe(host)
+      host.once('closed', () => {
+        forgetProfileSpacePresentation(host.id)
+        if (!settled) { nativeNuxAnalytics.finish(false); finish(false) }
+      })
+      createAndRegisterManagedWindow({
         profileId: selectedSpace.profileId, spaceId: selectedSpace.id, show: false,
         ...(saved ? { tabSessionWindowId: saved.id, browserTabSessionWindow: {
           version: 3, tabs: saved.tabs, groups: saved.groups, activeTabId: saved.activeTabId,
@@ -4278,18 +4295,20 @@ async function playStartupNativeNux(): Promise<boolean> {
         beforeLoad: (window) => {
           // Install the opaque native layer before browser chrome/ContentsViews
           // are allowed to load. No browser frame can flash before the NUX.
-          startupNativeNuxBrowserWindow = window
-          browserWindow = window
-          opened = bridge.showNuxInBrowserWindow(window.getNativeWindowHandle(), data, callbacks)
-          window.once('closed', () => {
-            if (!settled) { nativeNuxAnalytics.finish(false); finish(false) }
-          })
+          try { createProfileSpaceSurface(host, window) }
+          catch (error) { window.destroy(); throw error }
+          opened = bridge.showNuxInBrowserWindow(host.getNativeWindowHandle(), data, callbacks)
         },
       })
     } catch (error) {
       console.warn('[browser-shell:nux] same-window startup could not attach', error)
       opened = false
       bridge.closeNuxWindow()
+      // A failed initial lease has no browser behind it. Do not leave an
+      // empty presentation window visible or mistake it for a restored shell.
+      if (browserWindow && !browserWindow.isDestroyed() && !isProfileSpacePresentationHost(browserWindow)) {
+        browserWindow.destroy()
+      }
     }
     if (!opened) {
       console.warn('[browser-shell:nux] startup NUX skipped because the native window did not open')
@@ -4536,7 +4555,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
 function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
   const focused = BrowserWindow.getFocusedWindow()
-  const currentSpace = focused ? spaceForWindow(focused) : null
+  const currentSpace = focused ? spaceForWindow(activeProfileSpaceWindow(focused)) : null
   const space = options.spaceId ? spaceRegistry.get(options.spaceId)
     : options.tabSessionWindowId ? spaceRegistry.spaceForSession(profileId, options.tabSessionWindowId)
     : currentSpace?.profileId === profileId ? currentSpace : spaceRegistry.list().find(candidate => candidate.profileId === profileId)
@@ -5590,7 +5609,8 @@ function isExternalLinkWindow(window: BrowserWindow, profileId?: string): boolea
   if (window.isDestroyed() || profileSpaceIsClosing(window)) return false
   const host = profileSpaceHost(window)
   if (host.isDestroyed() || profileSpaceIsClosing(host) || speculativeSpaceWindows.has(host.id)) return false
-  if (getWindowContext(window).mode !== 'browser' || getWindowContext(host).mode !== 'browser') return false
+  if (getWindowContext(window).mode !== 'browser'
+    || (!isProfileSpacePresentationHost(host) && getWindowContext(host).mode !== 'browser')) return false
   const space = spaceForWindow(window)
   return Boolean(space && !isPrivateBrowsingProfileId(space.profileId)
     && profileRegistry.getProfile(space.profileId) && (!profileId || space.profileId === profileId))
@@ -6439,9 +6459,13 @@ function registerSettingsHandlers(): void {
 
   ipcMain.handle(BROWSER_SHELL_FOCUS_HOST_CHANNEL, (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
-    if (!window || window.isDestroyed()) return false
-    // Only move focus within an already-focused window; never activate a background app.
-    if (!window.isFocused()) return false
+    if (!window || window.isDestroyed() || event.sender.isDestroyed()) return false
+    // The runtime can be hidden behind a presentation-only host. Only the
+    // selected runtime may move focus within that already-focused host;
+    // never activate a background app or let an inactive Space steal focus.
+    if (activeProfileSpaceWindow(window) !== window) return false
+    const host = profileSpaceHost(window)
+    if (host.isDestroyed() || !host.isFocused()) return false
     event.sender.focus()
     return true
   })
@@ -8061,7 +8085,7 @@ app.whenReady().then(async () => {
     const browserWindows = BrowserWindow.getAllWindows().filter(window =>
       !window.isDestroyed() && getWindowContext(window).mode === 'browser'
       && profileWindowManager.getWindowProfileId(window.id))
-    if (!browserWindows.some(window => window.isVisible() && !window.isMinimized())) {
+    if (!browserWindows.some(window => profileSpaceHost(window).isVisible() && !profileSpaceHost(window).isMinimized())) {
       const lastSpaceId = readLastActiveSpace()
       const window = browserWindows.find(window =>
         spaceForWindow(window)?.id === lastSpaceId) ?? browserWindows[0]
