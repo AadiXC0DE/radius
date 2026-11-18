@@ -161,7 +161,7 @@ int main(){@autoreleasepool{
       NSTextField* label=[NSTextField labelWithString:@"Decoration"];label.frame=composite.bounds;[composite addSubview:label];[host.overlay addSubview:composite];
       NSUInteger before=probe.count;Click(label,NSMakePoint(20,20));Check(probe.count==before+1,@"Decorative descendants retain the button's action ownership");
       NSView* scrim=[[NSView alloc]initWithFrame:host.overlay.bounds];scrim.wantsLayer=YES;scrim.layer.zPosition=1000000;
-      [window.contentView addSubview:scrim positioned:NSWindowAbove relativeTo:nil];
+      [host.overlay.superview addSubview:scrim positioned:NSWindowAbove relativeTo:nil];
       before=probe.count;Click(composite,NSMakePoint(20,20));Check(probe.count==before,@"Higher modal layer blocks underlying action");
       [scrim removeFromSuperview];
       for(NSUInteger i=0;i<4;i++){

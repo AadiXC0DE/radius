@@ -88,7 +88,11 @@ static void RadiusNuxTracePointer(NSEvent* event,NSView* root,NSString* route) {
 - (instancetype)initWithBrowserView:(NSView*)view {
   NSWindow* window = view.window;
   NSView* content = window.contentView;
-  NSView* container = content;
+  // Chromium's content root consults renderer drag regions before visiting
+  // native children. The NUX must be a sibling of that root, not its child:
+  // AppKit then resolves controls before Chromium can consume the click.
+  // Preserve Electron's contentView, delegate and NSWindow ownership.
+  NSView* container = content.superview;
   if (!window || !content || !container || NSIsEmptyRect(content.bounds)) return nil;
   self = [super init];
   if (!self) return nil;
@@ -108,15 +112,15 @@ static void RadiusNuxTracePointer(NSEvent* event,NSView* root,NSString* route) {
   _overlay.identifier = @"radius-nux-browser-overlay";
   _overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   _overlay.wantsLayer = YES;
-  // Native browser guests/chrome use 1000/2000. Shared Settings confirmation
-  // dialogs use 1000000, so they can still cover the NUX in the same window.
-  _overlay.layer.zPosition = 900000;
-  [container addSubview:_overlay positioned:NSWindowAbove relativeTo:nil];
+  // NUX dialogs belong inside this overlay (currentSceneContainer). Higher
+  // sibling overlays in the native frame retain their own input ownership.
+  [self keepOverlayAboveBrowser];
   __weak RadiusNuxBrowserHost* weakSelf = self;
   _eventMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown handler:^NSEvent*(NSEvent* event) {
     RadiusNuxBrowserHost* host = weakSelf;
     if (!host || host.detached || event.window != host.window) return event;
     if (host.finishing) return nil;
+    if (host.overlay.hidden || host.overlay.alphaValue <= 0) return event;
     [host keepOverlayAboveBrowser];
     for (NSView* sibling in host.overlay.superview.subviews)
       if (sibling != host.overlay && !sibling.hidden && sibling.alphaValue > 0 &&
@@ -184,15 +188,25 @@ static void RadiusNuxTracePointer(NSEvent* event,NSView* root,NSString* route) {
 - (void)keepOverlayAboveBrowser {
   if (self.detached) return;
   NSView* content = self.window.contentView;
-  NSView* container = content;
+  NSView* container = content.superview;
   if (!container) return;
-  self.overlay.frame = [content convertRect:content.bounds toView:container];
+  NSRect frame = [content convertRect:content.bounds toView:container];
+  if (!NSEqualRects(self.overlay.frame, frame)) self.overlay.frame = frame;
   NSView* modal = nil;
   for (NSView* view in container.subviews)
-    if (view != self.overlay && view.layer.zPosition > self.overlay.layer.zPosition) { modal = view; break; }
-  if (modal) [container addSubview:self.overlay positioned:NSWindowBelow relativeTo:modal];
-  else if (self.overlay.superview != container || container.subviews.lastObject != self.overlay)
-    [container addSubview:self.overlay positioned:NSWindowAbove relativeTo:nil];
+    if (view != self.overlay && view != content && !view.hidden && view.alphaValue > 0 &&
+        view.layer.zPosition > self.overlay.layer.zPosition) { modal = view; break; }
+  // The AppKit titlebar/traffic lights must remain above onboarding too.
+  NSView* titlebar = [self.window standardWindowButton:NSWindowCloseButton];
+  while (titlebar && titlebar.superview != container) titlebar = titlebar.superview;
+  NSArray<NSView*>* siblings = container.subviews;
+  if (titlebar && titlebar != content && (!modal ||
+      [siblings indexOfObjectIdenticalTo:titlebar] < [siblings indexOfObjectIdenticalTo:modal])) modal = titlebar;
+  NSUInteger index = [siblings indexOfObjectIdenticalTo:self.overlay];
+  NSUInteger anchor = [siblings indexOfObjectIdenticalTo:modal ?: content];
+  BOOL ordered = self.overlay.superview == container && index != NSNotFound &&
+    (modal ? index + 1 == anchor : index == anchor + 1);
+  if (!ordered) [container addSubview:self.overlay positioned:modal ? NSWindowBelow : NSWindowAbove relativeTo:modal ?: content];
 }
 - (void)detach {
   if (self.detached) return;

@@ -130,7 +130,8 @@ int main(void) { @autoreleasepool {
       Check(host != nil, "valid hidden browser accepts NUX view lease");
       Check(host.window == window && window.windowNumber == identity && NSApp.windows.count == count, "attaching creates no NSWindow and preserves native identity");
       Check(window.contentView == browser && field.superview == browser, "browser content tree is not replaced");
-      Check(host.overlay.window == window && host.overlay.superview.subviews.lastObject == host.overlay, "NUX covers the actual browser in its native parent");
+      Check(host.overlay.window == window && host.overlay.superview == browser.superview &&
+        ![host.overlay isDescendantOf:browser], "NUX is outside Chromium's content hit-test gate in the same window");
       NSScrollView* scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(80,80,400,300)];
       NSView* document=[[NSView alloc]initWithFrame:NSMakeRect(0,0,400,300)];scroll.documentView=document;
       [host.overlay addSubview:scroll];
@@ -164,9 +165,9 @@ int main(void) { @autoreleasepool {
       Check(![host handleBackgroundDrag:right]&&window.dragCount==1,"Right clicks retain context-menu semantics");
       NSView* confirmation = [[NSView alloc] initWithFrame:browser.bounds];
       confirmation.wantsLayer = YES; confirmation.layer.zPosition = 1000000;
-      [browser addSubview:confirmation]; [host keepOverlayAboveBrowser];
+      [host.overlay.superview addSubview:confirmation]; [host keepOverlayAboveBrowser];
       Check(![host handleBackgroundDrag:down],"Native modal above onboarding blocks background dragging");
-      Check(browser.subviews.lastObject == confirmation && host.overlay.layer.zPosition < confirmation.layer.zPosition,
+      Check(host.overlay.superview.subviews.lastObject == confirmation && host.overlay.layer.zPosition < confirmation.layer.zPosition,
         "external native confirmations remain above the NUX view");
       [confirmation removeFromSuperview];
       BrowserImportDialogHelper* importer = [BrowserImportDialogHelper new];
