@@ -3,6 +3,8 @@ import type {
   SiteMenuAction,
   SiteMenuShowRequest,
   SiteMenuShowResponse,
+  SiteControlsState,
+  PageSiteControlCommand,
 } from '@shared/site-menu/contracts'
 
 type SecurityCapableWebContents = {
@@ -31,6 +33,8 @@ export interface RendererSiteToolbarTarget {
   setAdsBlocked: (blocked: boolean) => Promise<void>
   getAutoPipEnabled: () => Promise<boolean>
   setAutoPipEnabled: (enabled: boolean) => Promise<void>
+  getDeveloperModeEnabled?: () => Promise<boolean>
+  setDeveloperModeEnabled?: (enabled: boolean) => Promise<void>
   openAdvancedSettings: () => void
   openThreatProtectionSettings: () => Promise<void> | void
 }
@@ -71,6 +75,9 @@ export class RendererSiteToolbarService {
   private target: RendererSiteToolbarTarget | null = null
   private targetGeneration = 0
   private menuOpen = false
+  // Pending writes belong to a document target, not the current selection.
+  // Switching A -> B -> A must still wait for A's original write.
+  private readonly pageActionSettlements = new Map<string, Promise<void>>()
   private readonly listeners = new Set<() => void>()
   private snapshot: RendererSiteToolbarSnapshot = {
     menuOpen: false,
@@ -114,6 +121,91 @@ export class RendererSiteToolbarService {
     return this.openMenu(tabId, { x: 0, y: 0, width: 0, height: 0 }, null, 'page-actions')
   }
 
+  /** An exact document/session command from the native card, never the next active tab. */
+  async performPageAction(tabId: number, url: string, command: PageSiteControlCommand,
+    sessionId: string, sourceCellId: string | null): Promise<boolean> {
+    const target = this.target
+    const generation = this.targetGeneration
+    const mutating = command !== 'refresh'
+    const targetKey = JSON.stringify([tabId, url])
+    if (!target || target.tabId !== tabId || target.url !== url || !/^https?:\/\//i.test(url) ||
+        (mutating && this.pageActionSettlements.has(targetKey))) return false
+    let settle = () => {}
+    let settlement: Promise<void> | undefined
+    if (mutating) {
+      settlement = new Promise<void>(resolve => { settle = resolve })
+      this.pageActionSettlements.set(targetKey, settlement)
+    }
+    try {
+      if (!mutating) await this.waitForPageAction(target)
+      if (!this.isCurrent(target, generation)) return false
+      const controls = await this.readSiteControls(target)
+      if (!this.isCurrent(target, generation)) return false
+      switch (command) {
+        case 'toggle-ads':
+          if (controls.adsBlocked === null) return false
+          await target.setAdsBlocked(!controls.adsBlocked)
+          return true
+        case 'toggle-auto-pip':
+          if (controls.autoPip === null) return false
+          await target.setAutoPipEnabled(!controls.autoPip)
+          return true
+        case 'toggle-developer-mode':
+          if (controls.developerMode === null || !target.setDeveloperModeEnabled) return false
+          await target.setDeveloperModeEnabled(!controls.developerMode)
+          return true
+        case 'refresh': {
+          const { host, secure } = this.describeUrl(url)
+          await this.host.showMenu({ presentation: 'page-actions', pageActionsSessionId: sessionId,
+            sourceTabId: tabId, sourceCellId, url, host, secure, siteControls: controls,
+            adsBlocked: controls.adsBlocked ?? false, autoPip: controls.autoPip ?? false, screenX: 0, screenY: 0 })
+          return this.isCurrent(target, generation)
+        }
+      }
+      return false
+    } catch (error) {
+      console.error('[browser-shell] site control failed', error)
+      return false
+    } finally {
+      // Update the existing native card after success or failure. Never reopen
+      // it: the host validates the original session, tab, pane and document.
+      if (mutating && this.isCurrent(target, generation)) {
+        try {
+          const controls = await this.readSiteControls(target)
+          if (this.isCurrent(target, generation)) {
+            const { host, secure } = this.describeUrl(url)
+            await this.host.showMenu({ presentation: 'page-actions', pageActionsSessionId: sessionId,
+              sourceTabId: tabId, sourceCellId, url, host, secure, siteControls: controls,
+              adsBlocked: controls.adsBlocked ?? false, autoPip: controls.autoPip ?? false, screenX: 0, screenY: 0 })
+          }
+        } catch (error) {
+          console.error('[browser-shell] site control readback failed', error)
+        }
+      }
+      if (settlement && this.pageActionSettlements.get(targetKey) === settlement) this.pageActionSettlements.delete(targetKey)
+      settle()
+    }
+  }
+
+  private async readSiteControls(target: RendererSiteToolbarTarget): Promise<SiteControlsState> {
+    const read = async (get?: () => Promise<boolean>): Promise<boolean | null> => {
+      try {
+        const value = await get?.()
+        return typeof value === 'boolean' ? value : null
+      } catch { return null }
+    }
+    const [adsBlocked, autoPip, developerMode] = await Promise.all([
+      read(target.getAdsBlocked), read(target.getAutoPipEnabled), read(target.getDeveloperModeEnabled),
+    ])
+    return { adsBlocked, autoPip, developerMode }
+  }
+
+  private async waitForPageAction(target: RendererSiteToolbarTarget): Promise<void> {
+    const key = JSON.stringify([target.tabId, target.url])
+    let pending: Promise<void> | undefined
+    while ((pending = this.pageActionSettlements.get(key))) await pending
+  }
+
   async openMenu(
     tabId: number,
     anchorRect: NativeBrowserShellAnchorRect,
@@ -128,8 +220,11 @@ export class RendererSiteToolbarService {
     this.menuOpen = true
     this.publish()
     try {
-      const [adsBlocked, autoPip, threatProtection] = presentation === 'page-actions'
-        ? [false, false, undefined] as const
+      await this.waitForPageAction(target)
+      if (!this.isCurrent(target, generation)) return false
+      const siteControls = presentation === 'page-actions' ? await this.readSiteControls(target) : undefined
+      const [adsBlocked, autoPip, threatProtection] = siteControls
+        ? [siteControls.adsBlocked ?? false, siteControls.autoPip ?? false, undefined] as const
         : await Promise.all([
         target.getAdsBlocked().catch(() => false),
         target.getAutoPipEnabled().catch(() => false),
@@ -141,6 +236,7 @@ export class RendererSiteToolbarService {
       const origin = this.host.getWindowScreenOrigin()
       const result = await this.host.showMenu({
         ...(presentation ? { presentation } : {}),
+        ...(siteControls ? { siteControls } : {}),
         sourceTabId: tabId,
         sourceCellId,
         url: target.url,

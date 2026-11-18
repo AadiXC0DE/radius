@@ -30,7 +30,8 @@ enum RadiusNativeSidebarPointer {
 
   static func hoverRect(for view: NSView) -> NSRect {
     guard view.window != nil, !view.isHiddenOrHasHiddenAncestor,
-      (view as? NSControl)?.isEnabled != false else { return .zero }
+      (view as? NSControl)?.isEnabled != false ||
+        (view as? RadiusNativeSidebarActionButton)?.retainsDisabledHover == true else { return .zero }
     var ancestor: NSView? = view
     while let current = ancestor {
       guard current.alphaValue > 0 else { return .zero }

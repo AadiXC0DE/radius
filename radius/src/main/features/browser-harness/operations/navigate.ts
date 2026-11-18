@@ -4,6 +4,7 @@ import { browserSessions } from '../session/index.ts'
 
 import { parseBrowserNavigateInput } from './browser-harness-inputs.ts'
 import { normalizeBrowserHarnessTab } from './browser-harness-observation.ts'
+import { captchaSkillInjectionFor } from './captcha-skill-injection.ts'
 import { domainSkillDisclosureForUrl } from './domain-skill-disclosure.ts'
 
 import { normalizedOpenedPage } from './session-tabs.ts'
@@ -34,11 +35,13 @@ export async function navigate(
 
   const observation = await observe(page.wc, context)
   const domainSkillAvailable = await domainSkillDisclosureForUrl(context, session, page.wc.getURL())
+  const captchaSkill = await captchaSkillInjectionFor(session, page.wc)
   return {
     ok: true,
     tab: normalizeBrowserHarnessTab(context, page.wc),
     observation,
     ...(domainSkillAvailable ? { domainSkillAvailable } : {}),
+    ...(captchaSkill ? { captchaSkill } : {}),
     ...(created ? { opened: normalizedOpenedPage(page), background: true } : {}),
   }
 }

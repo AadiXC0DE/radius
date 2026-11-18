@@ -15,7 +15,10 @@ export interface CodexThreadRecovery {
   sourceThreadId: string
   replacementThreadId: string | null
   seedMessageId: string | null
+  reason: CodexContextRecoveryReason
 }
+
+export type CodexContextRecoveryReason = 'invalid-encrypted-content' | 'image-limit'
 
 export class CodexBridgeThreadStore {
   private readonly db: AgentChatDatabase
@@ -53,20 +56,20 @@ export class CodexBridgeThreadStore {
   getRecovery(conversationId: string): CodexThreadRecovery | null {
     return this.db.prepare(`
       SELECT source_thread_id AS sourceThreadId, replacement_thread_id AS replacementThreadId,
-        seed_message_id AS seedMessageId FROM codex_bridge_thread_recoveries WHERE conversation_id = ?
+        seed_message_id AS seedMessageId, reason FROM codex_bridge_thread_recoveries WHERE conversation_id = ?
     `).get(conversationId) as CodexThreadRecovery | undefined ?? null
   }
 
-  markRejected(conversationId: string, threadId: string): void {
+  markRejected(conversationId: string, threadId: string, reason: CodexContextRecoveryReason = 'invalid-encrypted-content'): void {
     // A late failure from an older run must not quarantine a newer mapping.
     this.db.prepare(`
-      INSERT INTO codex_bridge_thread_recoveries (conversation_id, source_thread_id)
-      SELECT conversation_id, codex_thread_id FROM codex_bridge_threads
+      INSERT INTO codex_bridge_thread_recoveries (conversation_id, source_thread_id, reason)
+      SELECT conversation_id, codex_thread_id, ? FROM codex_bridge_threads
       WHERE conversation_id = ? AND codex_thread_id = ?
       ON CONFLICT(conversation_id) DO UPDATE SET source_thread_id = excluded.source_thread_id,
-        replacement_thread_id = NULL, seed_message_id = NULL
+        replacement_thread_id = NULL, seed_message_id = NULL, reason = excluded.reason
       WHERE codex_bridge_thread_recoveries.source_thread_id != excluded.source_thread_id
-    `).run(conversationId, threadId)
+    `).run(reason, conversationId, threadId)
   }
 
   stageRecovery(conversationId: string, sourceThreadId: string, replacementThreadId: string, seedMessageId: string, expectedReplacementThreadId: string | null = null): boolean {

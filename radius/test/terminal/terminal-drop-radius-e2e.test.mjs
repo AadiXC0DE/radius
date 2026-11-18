@@ -228,7 +228,6 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
     MAIN_VITE_WORKOS_CLIENT_ID: process.env.MAIN_VITE_WORKOS_CLIENT_ID || 'client_test_radius_terminal_drop',
     MAIN_VITE_INSPECTOR_API_BASE_URL: 'http://localhost:3090',
-    MAIN_VITE_TCC_API_KEY: 'offline-libghostty-verification',
     INSPECTOR_API_BASE_URL: 'http://localhost:3090',
     INSPECTOR_ANTHROPIC_BASE_URL: 'http://localhost:3090/api/anthropic/v1',
     INSPECTOR_CEREBRAS_BASE_URL: 'http://localhost:3090/api/cerebras/v1',

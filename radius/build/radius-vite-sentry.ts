@@ -45,7 +45,10 @@ export function buildMainSentryDefines(): Record<string, string> {
   return {
     'process.env.RADIUS_BROWSER_SENTRY_DSN': JSON.stringify(process.env.RADIUS_BROWSER_SENTRY_DSN ?? RADIUS_BROWSER_SENTRY_DSN),
     'process.env.SENTRY_DSN': JSON.stringify(process.env.SENTRY_DSN ?? ''),
-    'process.env.RADIUS_BROWSER_SENTRY_ENABLE_DEV': JSON.stringify(process.env.RADIUS_BROWSER_SENTRY_ENABLE_DEV ?? ''),
+    // RADIUS_BROWSER_SENTRY_ENABLE_DEV is deliberately not inlined: the main
+    // process reads it at launch, so an unpackaged build (the eval fleet
+    // bundle) can turn Sentry on per run. Inlined, it froze to the build
+    // shell's value and the launch flag did nothing.
   }
 }
 

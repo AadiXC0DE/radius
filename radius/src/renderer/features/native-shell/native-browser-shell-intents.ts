@@ -73,6 +73,7 @@ export interface NativeBrowserShellIntentEffects {
   executeBookmarkBarCommand: (intent: IntentFor<'bookmark-bar-command'>) => Promise<boolean>
   openPermissionPrompt: (intent: IntentFor<'open-permission-prompt'>) => Promise<boolean>
   openSiteMenu: (intent: IntentFor<'open-site-menu'>) => Promise<boolean>
+  pageSiteControl?: (intent: IntentFor<'page-site-control'>) => Promise<boolean>
   executeExtensionAction: (intent: IntentFor<'execute-extension-action'>) => Promise<boolean>
   openExtensionActionContextMenu: (
     intent: IntentFor<'open-extension-action-context-menu'>,
@@ -627,6 +628,15 @@ export async function dispatchNativeBrowserShellIntent({
       return await effects.openPermissionPrompt(intent)
         ? accepted()
         : rejected('The permission prompt could not be opened.')
+    }
+    case 'page-site-control': {
+      const presentation = toolbarPresentationForTarget(state, intent.tabId, intent.cellId)
+      const tab = state.tabs.find((candidate) => candidate.tabId === intent.tabId)
+      if (!presentation || !presentation.siteActionEnabled || tab?.url !== intent.url ||
+          !/^https?:\/\//i.test(intent.url)) return rejected('The site control target has changed.')
+      // Do not focus a different pane on behalf of an old popover.
+      if (state.activeTabId !== intent.tabId) return rejected('The site is no longer active.')
+      return await effects.pageSiteControl?.(intent) ? accepted() : rejected('The site control is unavailable.')
     }
     case 'open-site-menu': {
       const presentation = toolbarPresentationForTarget(

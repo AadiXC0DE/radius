@@ -89,28 +89,91 @@ final class RadiusNativeSpaceLookView: NSView {
   override var allowsVibrancy: Bool { false }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func draw(_ dirtyRect: NSRect) {
-    guard let look, look.valid, !bounds.isEmpty else { return }
+    guard let look, look.valid, !bounds.isEmpty,
+      let context = NSGraphicsContext.current?.cgContext else { return }
+    RadiusNativeSpaceArtwork(look: look, dark: dark,
+      reduceTransparency: reduceTransparency, increaseContrast: increaseContrast,
+      scale: window?.backingScaleFactor ?? 2)
+      .draw(in: bounds, context: context)
+  }
+}
+
+/// Immutable drawing inputs resolved on the main actor. Background rasterization
+/// owns its bitmap, graphics context and symbol image; it never touches an NSView.
+/// NSColor/NSGradient are immutable, and the symbol is resolved to CGImage first.
+struct RadiusNativeSpaceArtwork: @unchecked Sendable {
+  let look: RadiusNativeSpaceLook
+  let dark: Bool
+  let reduceTransparency: Bool
+  let increaseContrast: Bool
+  let ground: NSColor
+  let gradients: [NSGradient]
+  let symbol: CGImage?
+  let symbolSize: CGSize
+
+  @MainActor init(look: RadiusNativeSpaceLook, dark: Bool,
+    reduceTransparency: Bool, increaseContrast: Bool, scale: CGFloat = 2) {
+    self.look = look; self.dark = dark
+    self.reduceTransparency = reduceTransparency; self.increaseContrast = increaseContrast
     let ground = dark ? NSColor(srgbRed: 0.08, green: 0.08, blue: 0.09, alpha: 1)
       : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1)
-    let opacity = reduceTransparency ? 1 : look.glass ? 0 : 1-look.transparency
-    ground.withAlphaComponent(opacity).setFill(); bounds.fill()
-    let strength = increaseContrast ? 0.08 : look.glass ? 0.20 : 0.15+0.60*(1-look.transparency)
-    for stop in look.colors {
+    self.ground = ground
+    let strength = increaseContrast ? 0.08 : look.glass ? 0.20 : 0.75
+    gradients = look.colors.compactMap { stop in
       let color = NSColor.radiusHex(stop.hex, fallback: ground)
+      return NSGradient(colors: [color.withAlphaComponent(strength), color.withAlphaComponent(0)])
+    }
+    if look.drawings != "none", !increaseContrast {
+      let name = look.drawings == "browser" ? "globe" : look.drawings == "life" ? "leaf" : "moon.stars"
+      let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(paletteColors: [dark ? .white : .black]))
+      image?.isTemplate = false
+      symbolSize = .init(width: 28, height: 28)
+      symbol = image.flatMap { Self.renderSymbol($0, scale: scale) }
+    } else { symbol = nil; symbolSize = .zero }
+  }
+
+  @MainActor private static func renderSymbol(_ image: NSImage, scale: CGFloat) -> CGImage? {
+    guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
+      pixelsWide: Int(ceil(28 * scale)), pixelsHigh: Int(ceil(28 * scale)),
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+      let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+    bitmap.size = .init(width: 28, height: 28)
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    context.cgContext.scaleBy(x: scale, y: scale)
+    context.cgContext.translateBy(x: 0, y: 28); context.cgContext.scaleBy(x: 1, y: -1)
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context.cgContext, flipped: true)
+    image.draw(in: .init(x: 0, y: 0, width: 28, height: 28), from: .zero,
+      operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    return bitmap.cgImage
+  }
+
+  func draw(in bounds: CGRect, context: CGContext) {
+    guard look.valid, !bounds.isEmpty else { return }
+    let opacity = reduceTransparency || look.glass ? 1 : 1-look.transparency
+    guard opacity > 0 else { return }
+    // Compose ground, tint, texture and drawings as one surface, then apply
+    // transparency once. Fading just the ground left tint/grain visible at
+    // 100% and made the slider's effective opacity depend on the grain value.
+    context.saveGState()
+    context.clip(to: bounds)
+    context.setAlpha(opacity)
+    context.beginTransparencyLayer(auxiliaryInfo: nil)
+    defer { context.endTransparencyLayer(); context.restoreGState() }
+    if reduceTransparency || !look.glass { ground.setFill(); bounds.fill() }
+    for (stop, gradient) in zip(look.colors, gradients) {
       let center = CGPoint(x: bounds.width*stop.x, y: bounds.height*stop.y)
       let radius = max(bounds.width, bounds.height)*0.95
-      let gradient = NSGradient(colors: [color.withAlphaComponent(strength), color.withAlphaComponent(0)])
-      gradient?.draw(fromCenter: center, radius: 0, toCenter: center, radius: radius,
+      gradient.draw(fromCenter: center, radius: 0, toCenter: center, radius: radius,
         options: [.drawsBeforeStartingLocation, .drawsAfterEndingLocation])
     }
-    if !increaseContrast, let context = NSGraphicsContext.current?.cgContext {
+    if look.grain > 0 && !increaseContrast {
       RadiusNativeSpaceGrain.draw(in: bounds, amount: look.grain, context: context)
     }
-    guard look.drawings != "none", !increaseContrast else { return }
-    let symbol = look.drawings == "browser" ? "globe" : look.drawings == "life" ? "leaf" : "moon.stars"
-    guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(paletteColors: [dark ? .white : .black])) else { return }
-    image.isTemplate = false
+    guard let symbol else { return }
+    let image = NSImage(cgImage: symbol, size: symbolSize)
     for row in 0...Int(bounds.height/96) {
       for column in 0...Int(bounds.width/96) {
         image.draw(in: CGRect(x: column*96 + (row%2)*36+12, y: row*96+14, width: 28, height: 28),

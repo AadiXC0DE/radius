@@ -48,6 +48,7 @@ const bundledMainDeps = [
   '@inspector/chat-core',
   '@inspector/contracts',
   '@inspector/logger',
+  '@inspector/observability',
   '@inspector/profile-extractor',
   '@sandbox-technologies/radius-cli/protocol',
   'yaml',
@@ -86,7 +87,6 @@ const alias = buildRadiusViteAliases({
 const REQUIRED_MAIN_BUILD_ENV = [
   'MAIN_VITE_WORKOS_CLIENT_ID',
   'MAIN_VITE_INSPECTOR_API_BASE_URL',
-  'MAIN_VITE_TCC_API_KEY',
 ]
 
 function assertRequiredMainBuildEnv(mode: string): void {

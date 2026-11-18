@@ -21,6 +21,8 @@ export interface ToolContext {
     id?: string
     baseUrl?: string
   } & Record<string, unknown>
+  /** A caller-resolved Responses endpoint for web_search, used as given. */
+  hostedSearchTransport?: { url: string; modelId: string; headers: Record<string, string> }
 }
 
 export type ToolUpdate = (value: unknown) => void

@@ -1,3 +1,5 @@
+import { isChatAgentFailureEvent } from './chat-failure-sentry-filter.ts'
+
 export const SENTRY_DIAGNOSTICS_GET_STATE_CHANNEL = 'browser-shell:sentry-diagnostics:get-state'
 export const SENTRY_DIAGNOSTICS_CHANGED_EVENT = 'browser-shell:sentry-diagnostics:changed'
 
@@ -50,7 +52,7 @@ export function sentryDiagnosticTraceSampleRate(
 
 type EventProcessor = (...args: never[]) => unknown
 
-/** Keep the SDK's exact filters for normal accounts, bypass noise/dedupe for diagnostics. */
+/** Preserve explicit chat failures through noise filters; diagnostics also bypass dedupe. */
 export function withSentryDiagnosticFilter<T extends { name: string; processEvent?: EventProcessor }>(
   integration: T,
   fullDiagnostics: () => boolean,
@@ -60,7 +62,9 @@ export function withSentryDiagnosticFilter<T extends { name: string; processEven
   return {
     ...integration,
     processEvent(...args: Parameters<EventProcessor>) {
-      return fullDiagnostics() ? args[0] : processEvent.apply(integration, args)
+      const event = args[0] as { tags?: Record<string, unknown> } | undefined
+      const explicitChatFailure = integration.name !== 'Dedupe' && (isChatAgentFailureEvent(event) || event?.tags?.ownedOperation === 'true')
+      return fullDiagnostics() || explicitChatFailure ? args[0] : processEvent.apply(integration, args)
     },
   }
 }

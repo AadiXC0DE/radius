@@ -1,8 +1,8 @@
 import AppKit
 import QuartzCore
 
-/// Matching is based on visible content and page-local geometry, never native
-/// tab IDs: the same pinned destination has a different owner in each Space.
+/// Shared list chrome matches by visible content and page-local geometry.
+/// Tab rows, including pinned destinations, travel with their owning Space.
 @MainActor
 struct RadiusNativeSpaceStationaryElement {
   let content: [[String]]
@@ -102,6 +102,7 @@ final class RadiusNativeSpacePageHost {
   private var entries: [ObjectIdentifier: Entry] = [:]
   private var visible: Set<ObjectIdentifier> = []
   private var selected: ObjectIdentifier?
+  private var spaceOrder: [String] = []
   private var from: CGFloat = 0
   private var target: CGFloat = 0
   private var elapsed: Double = 0
@@ -146,6 +147,8 @@ final class RadiusNativeSpacePageHost {
     }
     let entry = Entry(page: page, home: home, spacesView: spacesView, searchText: searchText)
     entry.backdrop = backdrop; entry.floatingBackdrop = floatingBackdrop
+    backdrop?.onSpaceAppearanceChanged = { [weak self] in self?.prepareArtwork() }
+    floatingBackdrop?.onSpaceAppearanceChanged = { [weak self] in self?.prepareArtwork() }
     entries[id] = entry
     spacesView?.setSelectionPresentation(spaceIndicatorWeights)
     page.autoresizingMask = []
@@ -158,13 +161,16 @@ final class RadiusNativeSpacePageHost {
     update(page, eligible: true)
   }
 
-  func update(_ page: RadiusNativeSpacePageView, eligible: Bool, spaceId: String? = nil) {
+  func update(_ page: RadiusNativeSpacePageView, eligible: Bool, spaceId: String? = nil,
+    spaces: [RadiusNativeSpace]? = nil) {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     let id = ObjectIdentifier(page)
     guard let entry = entries[id], let home = entry.home else { return }
     entry.eligible = eligible
     if let spaceId { entry.spaceId = spaceId }
+    if let spaces { spaceOrder = spaces.map(\.id) }
+    prepareArtwork()
     if page.appearance?.name != home.effectiveAppearance.name { page.appearance = home.effectiveAppearance }
     if page.frame.size != home.bounds.size { page.setFrameSize(home.bounds.size) }
     if isInteracting, selected != id, eligible, let spaceId = entry.spaceId,
@@ -395,6 +401,7 @@ final class RadiusNativeSpacePageHost {
   }
 
   private func applyVisibility() {
+    prepareArtwork()
     surface.acceptsPageInput = !isAnimating && !isInteracting
     for (id, entry) in entries {
       let hidden = !visible.contains(id)
@@ -410,6 +417,27 @@ final class RadiusNativeSpacePageHost {
       entry.page.acceptsSpaceInput = id == selected && surface.acceptsPageInput && entry.eligible
     }
     updateSearchText()
+  }
+
+  /// Only the current page and its adjacent destinations warm artwork. All
+  /// retained shells share the same window cache; hidden pages never pin a
+  /// full-window image per Space or enqueue work for the whole collection.
+  private func prepareArtwork() {
+    var appearances: [RadiusNativeSpaceBackdropAppearance] = []
+    if let selected, let source = entries[selected], source.eligible,
+      let id = source.spaceId, let index = spaceOrder.firstIndex(of: id) {
+      for slot in [index, index - 1, index + 1] where spaceOrder.indices.contains(slot) {
+        if let neighbour = entries.values.first(where: { $0.spaceId == spaceOrder[slot] && $0.eligible }),
+          let appearance = neighbour.backdrop?.spaceAppearance {
+          appearances.append(appearance)
+        }
+      }
+    }
+    for (id, entry) in entries {
+      let paints = id == selected ? appearances : []
+      entry.backdrop?.spacePresentationView.prepare(paints)
+      entry.floatingBackdrop?.spacePresentationView.prepare(paints)
+    }
   }
 
   private func setPosition(_ value: CGFloat) {
@@ -553,6 +581,10 @@ final class RadiusNativeSpacePageHost {
     restoreStationaryElements()
     let id = ObjectIdentifier(page)
     guard let entry = entries.removeValue(forKey: id) else { return }
+    entry.backdrop?.onSpaceAppearanceChanged = nil
+    entry.floatingBackdrop?.onSpaceAppearanceChanged = nil
+    entry.backdrop?.spacePresentationView.prepare([])
+    entry.floatingBackdrop?.spacePresentationView.prepare([])
     entry.searchPresentation.restore()
     page.onCreationTranslation?(0)
     entry.spacesView?.setSelectionPresentation(nil)
@@ -562,6 +594,7 @@ final class RadiusNativeSpacePageHost {
     visible.remove(id)
     if isInteracting { _ = presentSwipePosition() }
     if selected == id { selected = nil; visible = [] }
+    prepareArtwork()
     page.isHidden = false; page.setAccessibilityHidden(false)
     page.acceptsSpaceInput = true
     page.autoresizingMask = entry.autoresizingMask

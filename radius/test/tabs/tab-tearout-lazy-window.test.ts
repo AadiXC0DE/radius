@@ -21,6 +21,7 @@ function harness(spaceCount = 1) {
   const created: FakeWindow[] = []
   const panels: Array<{ method: string; args: unknown[] }> = []
   let nextId = 1
+  let theme: { accentColor: string; dark: boolean } | undefined
   let creationError: Error | undefined
   let pendingAtBootstrap: boolean | undefined
   let capture = async () => ({ isEmpty: () => true })
@@ -87,7 +88,7 @@ function harness(spaceCount = 1) {
         profileSpaceHost: (window: FakeWindow) => hosts.get(window.id) ?? window,
       }
       if (name.endsWith('/native-browser-shell')) return {
-        getNativeBrowserShellTheme: () => undefined,
+        getNativeBrowserShellTheme: () => theme,
         getNativeBrowserShellTearOutTargetLayout: () => undefined,
         nativeBrowserShellTearOutSource: () => null,
         updateNativeBrowserShellTearOutTarget: () => false,
@@ -152,6 +153,7 @@ function harness(spaceCount = 1) {
   return {
     source, created, panels, timers, tab, call, begin, spaces, companions,
     queueAdoption: main.queuePendingTabAdoption,
+    setTheme: (value: { accentColor: string; dark: boolean }) => { theme = value },
     addWindow: () => new FakeWindow(),
     setHost: (host: FakeWindow) => { hosts.set(source.id, host); source.visible = false },
     pendingAtBootstrap: () => pendingAtBootstrap,
@@ -177,10 +179,13 @@ test('split preview uses the moved visible Space host while the source retains t
   const h = harness()
   const host = h.addWindow()
   h.setHost(host)
+  h.setTheme({ accentColor: '#a26cd4', dark: false })
   host.bounds = { x: 700, y: 350, width: 1400, height: 900 }
   const { previewSessionId } = await h.begin()
   const start = h.panels.find(entry => entry.method === 'startPreview')!
   assert.deepEqual(start.args[1], host.getNativeWindowHandle())
+  assert.equal((start.args[2] as { accentColor: string }).accentColor, '#a26cd4')
+  assert.equal((start.args[2] as { appearance: string }).appearance, 'light')
   assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }), 'right')
   assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }, host), null)
   h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId })
@@ -266,12 +271,12 @@ test('a failed window constructor rejects commit and releases the preview for so
   const h = harness()
   const { previewSessionId } = await h.begin()
   h.failCreation(new Error('constructor failed'))
-  assert.throws(() => h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId }), /constructor failed/)
+  await assert.rejects(h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId }), /constructor failed/)
   assert.equal(h.source.destroyed, false)
   assert.equal(h.created.length, 0)
   assert.equal(h.timers.size, 0)
   assert.ok(h.panels.some((entry) => entry.method === 'cancelPreview'))
-  assert.throws(() => h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId }), /No tear-out preview/)
+  await assert.rejects(h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId }), /No tear-out preview/)
 })
 
 test('source close during capture cannot create an orphan preview or hidden window', async () => {
@@ -387,7 +392,7 @@ for (const failure of ['main-frame load', 'renderer gone', 'window closed'] as c
 test('subframe failure or a superseded load does not cancel the destination shell', async () => {
   const h = harness()
   const { previewSessionId } = await h.begin()
-  h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId })
+  const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId })
   const target = h.created[0]
   target.webContents.emit('did-fail-load', {}, -105, 'failed', target.url, false)
   target.webContents.emit('did-fail-load', {}, -3, 'aborted', target.url, true)
@@ -397,6 +402,7 @@ test('subframe failure or a superseded load does not cancel the destination shel
   assert.equal(target.destroyed, true, 'a ready but unconsumed shell still expires')
   assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL), null)
   assert.equal(target.webContents.eventNames().length, 0)
+  await assert.rejects(commit, /not accepted/)
 })
 
 test('a consumed transfer is not rolled back by a later host renderer failure', async () => {
@@ -417,7 +423,7 @@ test('a consumed transfer is not rolled back by a later host renderer failure', 
 test('closing the source during destination loading releases its listeners and pending state', async () => {
   const h = harness()
   const { previewSessionId } = await h.begin()
-  h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId })
+  const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId })
   const target = h.created[0]
   h.source.close()
   assert.equal(target.destroyed, true)
@@ -425,6 +431,7 @@ test('closing the source during destination loading releases its listeners and p
   assert.equal(target.webContents.eventNames().length, 0)
   assert.equal(target.listenerCount('closed'), 0)
   assert.equal(h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target), null)
+  await assert.rejects(commit, /not accepted/)
 })
 
 test('closing an existing destination rejects the handoff and leaves the source alive', async () => {

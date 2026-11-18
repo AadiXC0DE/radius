@@ -24,6 +24,7 @@ test('Space settings actions persist, reorder, and repaint the real native brows
     ['src/main/features/settings/space-settings-snapshot.ts', 'snapshot'],
     ['src/main/features/settings/space-settings-actions.ts', 'actions'],
     ['src/main/features/native-shell/space-look-projection.ts', 'look'],
+    ['src/main/features/profiles/space-icon-editor.ts', 'icon-editor'],
   ]) await esbuild.build({ entryPoints: [join(radius, entry)], bundle: true, platform: 'node', format: 'cjs',
     outfile: join(dir, `${name}.cjs`), tsconfig: join(radius, 'tsconfig.test.json') })
   assert(process.env.RADIUS_NODE_HEADERS, 'Use the exact Electron lane’s Node headers')

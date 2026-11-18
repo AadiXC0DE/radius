@@ -9,6 +9,7 @@ import {
 import { SqliteChatConversationIndexStore } from './chat-conversation-index.ts'
 import { restorationAssistantTextHash } from './chat-turn-restoration-layout.ts'
 import { prepareChatTurnRestorationLayouts } from './chat-turn-restoration-preload.ts'
+import { recoverChatHistoryReplies } from './chat-history-recovery.ts'
 
 export interface SqliteChatHistoryState {
   updatedAt: number
@@ -295,18 +296,25 @@ export class SqliteChatHistoryStore {
     const session = this.selectSession.get(key.scopeHash, key.sessionHash) as { updated_at: number } | undefined
     if (!session) return emptyChatHistory()
 
-    const messages = this.selectMessages
+    const savedMessages = this.selectMessages
       .all(key.scopeHash, key.sessionHash)
       .map((row, index) => {
         const messageJson = String((row as { message_json: string }).message_json)
         return withoutRestorationLayout(parsePersistedMessage(messageJson, `SQLite chat_messages row ${index}`))
       })
+    const messages = recoverChatHistoryReplies(this.db, request.sessionId, savedMessages)
     const layouts = await prepareChatTurnRestorationLayouts(this.db, request.sessionId)
     let turnIndex = -1
+    let nextTurnIndex = 0
     const finalAssistantByTurn = new Map<number, SqliteChatHistoryMessage>()
     for (const message of messages) {
       const metadata = isRecord(message.metadata) ? message.metadata : {}
-      if (message.role === 'user' && metadata.delivery !== 'steer') turnIndex += 1
+      if (message.role === 'user' && metadata.delivery !== 'steer') {
+        const stampedIndex = metadata.activeTurnIndex
+        turnIndex = typeof stampedIndex === 'number' && Number.isInteger(stampedIndex) && stampedIndex >= 0
+          ? stampedIndex : nextTurnIndex
+        nextTurnIndex = Math.max(nextTurnIndex, turnIndex + 1)
+      }
       if (message.role === 'assistant' && turnIndex >= 0) finalAssistantByTurn.set(turnIndex, message)
     }
     for (const [index, message] of finalAssistantByTurn) {

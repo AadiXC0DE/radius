@@ -6,7 +6,7 @@ import test from 'node:test'
 import { createAppIconController } from '../../src/main/features/appearance/app-icon-controller'
 import { buildAppIconOptions } from '../../src/main/features/settings/app-icon-snapshot'
 import { RadiusConfigFile, preferenceConfigPath, validateRadiusConfiguration } from '../../src/main/features/settings/radius-config-file'
-import { APP_ICON_OPTIONS, normalizeAppIconId, type AppIconId } from '../../src/shared/settings/app-icons'
+import { APP_ICON_OPTIONS, DEFAULT_APP_ICON_ID, normalizeAppIconId, type AppIconId } from '../../src/shared/settings/app-icons'
 
 test('default Dock artwork and dev/production icons use Cobalt Enamel', () => {
   const cobalt = readFileSync(new URL('../../assets/app-icons/cobalt.png', import.meta.url))
@@ -22,11 +22,10 @@ test('only the four approved blues are choosable; retired preferences remain rea
 })
 
 test('icon snapshots expose the saved selection when it belongs to the approved set', () => {
-  for (const selected of [...APP_ICON_OPTIONS.map(option => option.id), '../unknown']) {
+  for (const selected of [...APP_ICON_OPTIONS.map(option => option.id), 'default', '../unknown', undefined]) {
     const options = buildAppIconOptions(selected, path => `/assets/${path}`)
-    const approved = APP_ICON_OPTIONS.some(option => option.id === selected)
-    assert.equal(options.filter(option => option.selected).length, approved ? 1 : 0)
-    assert.equal(options.find(option => option.selected)?.id, approved ? normalizeAppIconId(selected) : undefined)
+    assert.equal(options.filter(option => option.selected).length, 1)
+    assert.equal(options.find(option => option.selected)?.id, normalizeAppIconId(selected))
     for (const option of options) {
       assert.equal(option.imagePath, `/assets/app-icons/${option.id}.png`)
       assert.deepEqual(option.actionPayload, { type: 'update-preference', key: 'appIcon', value: option.id })
@@ -54,24 +53,30 @@ test('Dock updates deduplicate successful selections and restore Default', () =>
   })
   assert.equal(select('cobalt'), true)
   assert.equal(select('cobalt'), true)
+  assert.equal(select('glacier'), true)
   assert.equal(select('default'), true)
   assert.equal(select('invalid'), true)
-  assert.deepEqual(applied, ['cobalt', 'default'])
+  assert.deepEqual(applied, ['cobalt', 'glacier', 'cobalt'])
 })
 
 test('missing artwork falls back safely and can be retried after it becomes available', () => {
   const applied: AppIconId[] = []
-  const missing = new Set<AppIconId>(['ink', 'default'])
+  const missing = new Set<AppIconId>(['ink', DEFAULT_APP_ICON_ID])
   const select = createAppIconController({
     load: id => ({ id, isEmpty: () => missing.has(id) }),
     apply: image => applied.push(image.id),
   })
   assert.equal(select('ink'), false)
   assert.deepEqual(applied, [])
-  missing.delete('default')
+  missing.delete(DEFAULT_APP_ICON_ID)
   assert.equal(select('ink'), false)
-  assert.deepEqual(applied, ['default'])
+  assert.deepEqual(applied, [DEFAULT_APP_ICON_ID])
   missing.delete('ink')
   assert.equal(select('ink'), true)
-  assert.deepEqual(applied, ['default', 'ink'])
+  assert.deepEqual(applied, [DEFAULT_APP_ICON_ID, 'ink'])
+})
+
+test('new installs and legacy default preferences select Cobalt Enamel without overwriting explicit choices', () => {
+  for (const value of [undefined, null, 'default', 'invalid']) assert.equal(normalizeAppIconId(value), 'cobalt')
+  for (const value of ['powder', 'cobalt', 'ink', 'glacier', 'porcelain']) assert.equal(normalizeAppIconId(value), value)
 })

@@ -69,7 +69,8 @@ import {
   parseCodexBridgeRuntimeModel,
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 import type { ToolDefinition } from '../../src/main/lib/pi/runtime-extension/types.ts'
-import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
+import type { BrowserShellChatEndPayload, BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
+import { buildHarnessFailureReport } from '../../src/main/lib/observability/agent-harness-failure-data.ts'
 
 type CanonicalEventGrammarModule = typeof import('@inspector/chat-core/agent/canonical-event-grammar')
 
@@ -817,6 +818,38 @@ test('codex app-server client rejects JSON-RPC errors and pending requests on ex
   }
 })
 
+test('codex client bounds exit draining plus diagnostics when a descendant retains stderr', { timeout: 10000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-codex-exit-drain-'))
+  const runtime = await writeFakeBundledCodex(dir, `
+    const { spawn } = await import('node:child_process')
+    const { writeSync } = await import('node:fs')
+    spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4500)'], { stdio: ['ignore', 'ignore', 2] })
+    writeSync(2, 'Error: failed to initialize sqlite state runtime under /tmp/example: failed to initialize state runtime at /tmp/example\\n')
+    process.exit(1)
+  `)
+  const restore = useProcessResourcesPath(runtime.resourcesPath)
+  const client = new CodexAppServerClient()
+  let exits = 0
+  client.on('exit', (_code, _signal, failure) => {
+    exits += 1
+    assert.equal(failure.failureCode, 'sqlite_state_init_failed')
+  })
+  try {
+    const started = Date.now()
+    await assert.rejects(client.initialize(), /exited with code 1/)
+    // The 1s pipe drain and 1.5s snapshot deadline both precede RPC rejection.
+    assert.ok(Date.now() - started < 3500, 'bounded drain and diagnostics should finish before the inherited pipe closes')
+    assert.equal(exits, 1)
+    // A later close event must not report the same exit a second time.
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, started + 5000 - Date.now())))
+    assert.equal(exits, 1)
+  } finally {
+    client.close()
+    restore()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('codex dynamic tools convert definitions and tool results to app-server content items', async () => {
   const capturedResults: unknown[] = []
   const definition: ToolDefinition = {
@@ -1542,6 +1575,80 @@ test('codex turn diffs create a synthetic file tool when dynamic tools made the 
     { toolId: 'codex-turn-diff-turn-1', snapshotScope: 'turn', path: 'src/app.ts' },
     { toolId: 'codex-turn-diff-turn-1', snapshotScope: 'turn', path: 'src/new.ts' },
   ])
+})
+
+test('codex turn diff updates send only the files that changed', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-1', 'request-1')
+  const fileDiff = (path: string, lines: string[]) => [
+    `diff --git a/${path} b/${path}`,
+    'new file mode 100644',
+    '--- /dev/null',
+    `+++ b/${path}`,
+    `@@ -0,0 +1,${lines.length} @@`,
+    ...lines.map((line) => `+${line}`),
+  ].join('\n')
+  const update = (files: Record<string, string[]>, turnId = 'turn-1') => normalizer.normalize({
+    method: 'turn/diff/updated',
+    params: { threadId: 'thread-1', turnId, diff: Object.entries(files).map(([path, lines]) => fileDiff(path, lines)).join('\n') },
+  })
+  const sent = (events: ReturnType<typeof update>) => events.map((event) => ({
+    path: (event.payload.file as { path?: string } | undefined)?.path ?? null,
+    snapshotPaths: event.payload.snapshotPaths,
+    args: event.payload.args,
+  }))
+
+  // The first update of a turn sends every file.
+  assert.deepEqual(sent(update({ 'a.json': ['1'], 'b.json': ['1'] })), [
+    { path: 'a.json', snapshotPaths: ['a.json', 'b.json'], args: { path: '2 files' } },
+    { path: 'b.json', snapshotPaths: ['a.json', 'b.json'], args: { path: '2 files' } },
+  ])
+  // A third file appears: only it is sent, and the path list still names all three.
+  assert.deepEqual(sent(update({ 'a.json': ['1'], 'b.json': ['1'], 'c.json': ['1'] })), [
+    { path: 'c.json', snapshotPaths: ['a.json', 'b.json', 'c.json'], args: { path: '3 files' } },
+  ])
+  // The same diff again says nothing new.
+  assert.deepEqual(update({ 'a.json': ['1'], 'b.json': ['1'], 'c.json': ['1'] }), [])
+  // One file changes.
+  assert.deepEqual(sent(update({ 'a.json': ['1'], 'b.json': ['1', '2'], 'c.json': ['1'] })), [
+    { path: 'b.json', snapshotPaths: ['a.json', 'b.json', 'c.json'], args: { path: '3 files' } },
+  ])
+  // A file leaves the diff and nothing else changes: the shorter path list
+  // has to reach consumers, so one remaining file carries it.
+  assert.deepEqual(sent(update({ 'b.json': ['1', '2'], 'c.json': ['1'] })), [
+    { path: 'b.json', snapshotPaths: ['b.json', 'c.json'], args: { path: '2 files' } },
+  ])
+  // The diff empties once; a repeated empty diff is not resent.
+  const cleared = update({})
+  assert.deepEqual(cleared.map((event) => [event.payload.snapshotCleared, event.payload.snapshotPaths]), [[true, []]])
+  assert.deepEqual(update({}), [])
+
+  // Another turn starts from nothing, and so does this turn after it ends.
+  assert.deepEqual(sent(update({ 'a.json': ['1'] }, 'turn-2')).map((entry) => entry.path), ['a.json'])
+  assert.deepEqual(sent(update({ 'a.json': ['1'] })).map((entry) => entry.path), ['a.json'])
+  normalizer.normalize({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } })
+  assert.deepEqual(sent(update({ 'a.json': ['1'] })).map((entry) => entry.path), ['a.json'])
+})
+
+test('codex turn diff updates stay proportional to what a turn writes', () => {
+  // The shape that exhausted the renderers' heap: a turn writes many large
+  // files one after another, and every write republishes the turn's diff.
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-1', 'request-1')
+  const body = Array.from({ length: 2_000 }, (_, line) => `+{"row": ${line}, "value": "${'x'.repeat(80)}"}`).join('\n')
+  const files: string[] = []
+  let patchChars = 0
+  let events = 0
+  for (let index = 0; index < 15; index++) {
+    files.push(`diff --git a/data-${index}.json b/data-${index}.json\nnew file mode 100644\n--- /dev/null\n+++ b/data-${index}.json\n@@ -0,0 +1,2000 @@\n${body}`)
+    // Codex republishes after the write and again after each later command.
+    for (let repeat = 0; repeat < 3; repeat++) {
+      for (const event of normalizer.normalize({ method: 'turn/diff/updated', params: { turnId: 'turn-1', diff: files.join('\n') } })) {
+        events += 1
+        patchChars += String((event.payload.file as { patch?: string } | undefined)?.patch ?? '').length
+      }
+    }
+  }
+  assert.equal(events, 15)
+  assert.ok(patchChars < 15 * (body.length + 200), `sent ${patchChars} patch characters for ${15 * body.length} written`)
 })
 
 test('codex final plan item carries an after-turn review proposal', () => {
@@ -2764,6 +2871,102 @@ test('codex stop interrupts the active app-server turn and finishes as aborted',
     await rm(dir, { recursive: true, force: true })
   }
 })
+for (const scenario of ['sqlite', 'signal', 'early-clean-exit', 'completed', 'cancelled'] as const) {
+test(`codex bridge preserves terminal diagnostics for ${scenario}`, { timeout: 15000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-codex-exit-'))
+  const codexHome = join(dir, 'codex-home')
+  await mkdir(codexHome)
+  const runtime = await writeFakeBundledCodex(dir, `
+    const { createInterface } = await import('node:readline')
+    const { writeSync } = await import('node:fs')
+    const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        if (${JSON.stringify(scenario)} === 'sqlite') {
+          // No newline: preserve the last stderr fragment on stream end.
+          writeSync(2, 'Error: failed to initialize sqlite state runtime under /Users/private-name/.codex: failed to initialize state runtime at /Users/private-name/.codex')
+          process.exit(1)
+        }
+        send({ id: message.id, result: {} })
+      } else if (message.method === 'thread/start') {
+        send({ id: message.id, result: { thread: { id: 'thread-exit-test' } } })
+      } else if (message.method === 'turn/start') {
+        send({ id: message.id, result: { turn: { id: 'turn-exit-test', status: 'running' } } })
+        setTimeout(() => {
+          if (${JSON.stringify(scenario)} === 'signal') process.kill(process.pid, 'SIGTERM')
+          else if (${JSON.stringify(scenario)} === 'early-clean-exit') process.exit(0)
+          else if (${JSON.stringify(scenario)} === 'completed') {
+            // Completion and process exit can arrive together.
+            writeSync(1, JSON.stringify({ method: 'turn/completed', params: { turn: { id: 'turn-exit-test', status: 'completed' } } }) + '\\n')
+            process.exit(0)
+          } else {
+            send({ method: 'turn/started', params: { threadId: 'thread-exit-test', turnId: 'turn-exit-test' } })
+            send({ method: 'item/started', params: { threadId: 'thread-exit-test', turnId: 'turn-exit-test', item: { id: 'message-exit-test', type: 'agentMessage', text: '' } } })
+            send({ method: 'item/agentMessage/delta', params: { threadId: 'thread-exit-test', turnId: 'turn-exit-test', itemId: 'message-exit-test', delta: 'Ready to cancel' } })
+          }
+        }, 10)
+      } else if (message.method === 'turn/interrupt') {
+        process.kill(process.pid, 'SIGTERM')
+      }
+    })
+  `)
+  const restore = useProcessResourcesPath(runtime.resourcesPath)
+  const requestId = `request-exit-${scenario}`
+  const endPayloads: BrowserShellChatEndPayload[] = []
+  try {
+    await runCodexBridgeChat({
+      requestId, chatId: 'chat-exit-test', cwd: dir,
+      environment: { CODEX_HOME: codexHome },
+      request: {
+        requestId, conversationId: `conversation-${dir}`, sessionId: 'chat-exit-test',
+        context: {
+          identity: { browserTabId: 1, conversationId: 'conversation-exit-test', sessionId: 'chat-exit-test', scopeId: 'scope-exit-test', projectPath: dir, persistenceRootPath: join(dir, 'persist') },
+          runtime: { provider: 'codex-bridge', model: 'codex-bridge/gpt-5.6-radius', intelligenceLevel: 'medium', speed: 'standard', agentExecutionMode: 'project', permissionMode: 'ask' },
+          openBrowserTabs: [],
+        },
+        request: { scopeId: 'scope-exit-test', messages: [{ id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Run the exit test' }] }] },
+      },
+      sink: {
+        emitCanonicalEvents: () => { if (scenario === 'cancelled') abortCodexBridgeRun(requestId) },
+        authFallback: () => {},
+        end: (payload) => endPayloads.push(payload),
+      },
+    })
+    assert.equal(endPayloads.length, 1, 'exit and pending-RPC rejection must settle once')
+    const end = endPayloads[0]
+    const report = buildHarnessFailureReport(JSON.parse(JSON.stringify(end)), {
+      requestId, runId: 'run-exit-test', turnId: 'turn-exit-test', conversationId: 'conversation-exit-test', provider: 'codex-bridge', model: 'test-model',
+    })
+    if (scenario === 'completed' || scenario === 'cancelled') {
+      assert.equal(end.ok, scenario === 'completed')
+      if (scenario === 'cancelled') assert.equal(end.reason, 'aborted')
+      assert.equal(end.harnessFailure, undefined)
+      assert.equal(report, null)
+      return
+    }
+    assert.equal(end.ok, false)
+    assert.equal(end.reason, 'error')
+    assert.ok(end.harnessFailure)
+    assert.ok(end.harnessFailure.processAgeMs >= 0)
+    assert.equal(end.harnessFailure.phase, scenario === 'sqlite' ? 'startup' : 'turn')
+    assert.equal(end.harnessFailure.failureCode, scenario === 'sqlite' ? 'sqlite_state_init_failed' : 'app_server_exited')
+    assert.equal(end.harnessFailure.exitCode, scenario === 'signal' ? null : scenario === 'sqlite' ? 1 : 0)
+    assert.equal(end.harnessFailure.signal, scenario === 'signal' ? 'SIGTERM' : null)
+    assert.ok(report)
+    assert.equal(report.options.extra.runId, 'run-exit-test')
+    assert.equal(report.options.extra.failureCode, end.harnessFailure.failureCode)
+    if (scenario === 'sqlite') {
+      assert.match(end.message ?? '', /couldn't initialize its local database/)
+      assert.equal(end.harnessFailure.sqliteCause, 'unknown')
+    }
+    assert.doesNotMatch(JSON.stringify({ end, report }), /private-name|database is locked|corrupt/)
+  } finally {
+    restore()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+}
 
 test('codex bridge steer rejects when there is no active run', async () => {
   // The app-server has no queue: turn/steer only lands on the in-flight turn.

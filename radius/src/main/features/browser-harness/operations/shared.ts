@@ -1,4 +1,4 @@
-import type { WebContents } from 'electron'
+import { BrowserWindow, type WebContents } from 'electron'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import {
@@ -7,10 +7,12 @@ import {
   type AgentTabsResponse,
 } from '@shared/tabs/agent-tabs'
 
+import { isBrowserShellWindow } from '../../../lib/browser-shell-windows.ts'
 import { getAllTrackedWebContents } from '../session/web-contents-tracker.ts'
 
 import { BROWSER_INPUT_TIMEOUT_MS, BROWSER_VISIBLE_DOM_TEXT_LIMIT } from './browser-harness-constants.ts'
 import { parseBrowserHarnessTargetId } from './browser-harness-inputs.ts'
+import { withoutShellWindowContents } from './shell-window-filter.ts'
 import {
   buildBrowserHarnessObservation,
   diffBrowserHarnessTargets,
@@ -73,10 +75,27 @@ export function agentTabTargetWebContentsId(tab: AgentTabSnapshot | null | undef
   return tab?.targetId ? parseBrowserHarnessTargetId(tab.targetId) : null
 }
 
+/**
+ * WebContents ids of the app's own shell windows (the renderer that draws the
+ * tab strip and chat). Matched by window identity, not URL: the renderer's
+ * file:// path differs between dev, fleet and packaged builds.
+ */
+function shellWindowWebContentsIds(): Set<number> {
+  const ids = new Set<number>()
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed() || !isBrowserShellWindow(window.id)) continue
+    ids.add(window.webContents.id)
+  }
+  return ids
+}
+
 export function getTargetSnapshots(
   context: RadiusAgentHostBrowserHarnessContext | undefined,
 ): BrowserHarnessTargetSnapshot[] {
-  return snapshotBrowserHarnessTargets(getAllTrackedWebContents(), context)
+  return snapshotBrowserHarnessTargets(
+    withoutShellWindowContents(getAllTrackedWebContents(), shellWindowWebContentsIds()),
+    context,
+  )
 }
 
 export async function observe(

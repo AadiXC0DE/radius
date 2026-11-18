@@ -81,6 +81,7 @@ public enum RadiusNativeShellIntent: Sendable {
   )
   case openPermissionPrompt(tabId: Int, cellId: String?, promptId: String, anchorRect: CGRect)
   case openSiteMenu(tabId: Int, cellId: String?, anchorRect: CGRect)
+  case pageSiteControl(tabId: Int, cellId: String?, url: String, sessionId: String, command: RadiusNativePageSiteControlCommand)
   case executeExtensionAction(
     tabId: Int,
     cellId: String?,
@@ -177,6 +178,7 @@ public enum RadiusNativeShellIntent: Sendable {
     case .bookmarkBarCommand: .bookmarkBarCommand
     case .openPermissionPrompt: .openPermissionPrompt
     case .openSiteMenu: .openSiteMenu
+    case .pageSiteControl: .pageSiteControl
     case .executeExtensionAction: .executeExtensionAction
     case .openExtensionActionContextMenu: .openExtensionActionContextMenu
     case .openSplitMenu: .openSplitMenu
@@ -227,6 +229,7 @@ public enum RadiusNativeShellIntent: Sendable {
       .bookmarkBarCommand(let tabId, _, _, _, _),
       .openPermissionPrompt(let tabId, _, _, _),
       .openSiteMenu(let tabId, _, _),
+      .pageSiteControl(let tabId, _, _, _, _),
       .executeExtensionAction(let tabId, _, _, _),
       .openExtensionActionContextMenu(let tabId, _, _, _, _),
       .openSplitMenu(let tabId, _, _),
@@ -339,6 +342,12 @@ public enum RadiusNativeShellIntent: Sendable {
       payload["cellId"] = cellId ?? NSNull()
       payload["promptId"] = promptId
       payload["anchorRect"] = Self.jsonObject(anchorRect)
+    case .pageSiteControl(let tabId, let cellId, let url, let sessionId, let command):
+      payload["tabId"] = tabId
+      payload["cellId"] = cellId ?? NSNull()
+      payload["url"] = url
+      payload["sessionId"] = sessionId
+      payload["command"] = command.rawValue
     case .openSiteMenu(let tabId, let cellId, let anchorRect):
       payload["tabId"] = tabId
       payload["cellId"] = cellId ?? NSNull()

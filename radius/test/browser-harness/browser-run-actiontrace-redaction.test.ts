@@ -48,12 +48,10 @@ test('per-action observation evidence is stripped from the model-visible browser
 
   // The model must not see any of the nested per-action DOM snapshots.
   assert.doesNotMatch(modelText, new RegExp(NESTED_DOM_MARKER))
-  assert.match(modelText, /omitted from model context; retained in artifact log/)
 
-  // Lightweight action metadata is still useful feedback and must survive.
-  assert.match(modelText, /"action": "CLICK"/)
-  assert.match(modelText, /role \\"button\\"|role \"button\"/)
-  assert.match(modelText, /css:#go/)
+  // The trace is judge evidence: none of it, metadata included, reaches the model.
+  assert.doesNotMatch(modelText, /actionTrace|"action":"CLICK"|<button id=/)
+  assert.doesNotMatch(modelText, /css:#go/)
 })
 
 test('full per-action evidence is preserved in details for artifact logging', () => {
@@ -69,13 +67,11 @@ test('full per-action evidence is preserved in details for artifact logging', ()
   )
 })
 
-test('redactedBrowserHarnessValue collapses action-trace evidence but keeps non-trace observations', () => {
+test('redactedBrowserHarnessValue drops the action trace but keeps non-trace observations', () => {
   const value = browserRunResultWithEvidence()
-  const redacted = redactedBrowserHarnessValue(value) as Record<string, unknown>
-  const trace = redacted.actionTrace as Array<Record<string, unknown>>
-  assert.equal(typeof trace[0].observation, 'string')
-  assert.equal(typeof trace[0].screenshot, 'string')
-  assert.equal(typeof trace[0].image, 'string')
+  const redacted = redactedBrowserHarnessValue({ ...value, actionTraceDropped: 0 }) as Record<string, unknown>
+  assert.equal('actionTrace' in redacted, false)
+  assert.equal('actionTraceDropped' in redacted, false)
   // The top-level result object is the page state the model legitimately needs.
   assert.deepEqual(redacted.result, { url: 'https://example.com/', title: 'Example' })
 })
@@ -235,7 +231,7 @@ test('model-visible tool text is capped far below the provider 10MB output limit
 test('failed browser_run preserves partial progress and review evidence while remaining a tool error', () => {
   const value = {
     ok: false, error: 'locator.fill: unsupported option "force"',
-    partialProgress: { operations: [{ method: 'tab.locator("#price").fill', status: 'returned' }], inputDispatch: { count: 4, completion: 'uncertain' } },
+    partialProgress: { completedActions: ['fill on #price'], inputDispatched: true },
     actionTrace: browserRunResultWithEvidence().actionTrace,
     reviewEvidence: { operations: [{ method: 'fill', result: { value: NESTED_DOM_MARKER } }] },
   }

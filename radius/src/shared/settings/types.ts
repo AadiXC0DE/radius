@@ -435,6 +435,7 @@ export type NativeSettingsAction =
         | 'keepMacAwake'
         | 'warnBeforeQuitting'
         | 'spaceSwipeHaptics'
+        | 'fitPdfsInSplitView'
         | 'updateAutomatically'
         | 'preferredEditor'
         | 'addCoAuthorTrailer'
@@ -550,6 +551,7 @@ export type NativeSettingsAction =
   | { type: 'choose-default-download-directory' }
   | { type: 'set-default-download-directory'; directory: string }
   | { type: 'set-ask-download-location'; value: boolean }
+  | { type: 'set-space-profile'; spaceId: string; profileId: string }
   | { type: 'delete-space'; spaceId: string }
   | { type: 'open-space'; spaceId: string; sourceWindowId?: number }
   | {

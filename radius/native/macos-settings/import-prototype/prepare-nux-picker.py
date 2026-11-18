@@ -27,6 +27,7 @@ favicon = declaration("RadiusNativeBrowserShellController.swift", "private func 
 segment_view = declaration("RadiusNativeBrowserShellController.swift", "private final class RadiusNativeSplitSegmentView:", "final class RadiusNativeTabRowView:")
 # Only visibility changes; the actual split segment renderer is unchanged.
 segment_view = segment_view.replace("private final class RadiusNativeSplitSegmentView:", "final class RadiusNativeSplitSegmentView:", 1)
+hover_card_marker = declaration("RadiusNativeSidebarTooltips.swift", "protocol RadiusNativeTabHoverCardProviding:", "/// Apply the shared native tooltip")
 pointer = declaration("RadiusPointerDragGesture.swift", "public struct RadiusPointerDragGesture:", "class RadiusNativeInteractiveView:")
 policy = declaration("RadiusTabInteraction.swift", "public struct RadiusTabInteractionPolicy:", "/// Pure pointer interpretation")
 shortcut = declaration("RadiusNativeTabShortcutHints.swift", "final class RadiusNativeTabShortcutHintView:")
@@ -45,7 +46,7 @@ corners = declaration("RadiusNativePageCorners.swift", "enum RadiusNativePageCor
 output.write_text("// Generated from production sources; renderers and geometry unchanged.\nimport AppKit\nimport QuartzCore\nimport CoreVideo\n" +
     geometry + color + keyboard + "enum RadiusNativeSidebarBrowserGeometry {\n" + search +
     split_models + split_pane + split_geometry + chrome_constants + split_chrome + drag_type +
-    segments + favicon + pointer + policy + shortcut + driver + segment_view + projects_header +
+    segments + favicon + pointer + policy + shortcut + driver + hover_card_marker + segment_view + projects_header +
     card_paint + card_path + "enum RadiusNativeBrowserCardChromePlan {\n" + card_factory + "}\n" + card_layers + corners)
 
 # Fixture payloads follow the same production catalog, not lookalike rows. Fail

@@ -1,3 +1,5 @@
+import type { BeginSpaceOperation, SpaceOperation, SpaceOperationAttributes } from '@main/lib/observability/space-lifecycle'
+
 /** A logical browser surface retains one live tab runtime per Space.
  * Multiple Spaces may use the same Profile/cookie partition.
  * No tabs are copied, reparented, closed or reconstructed when switching.
@@ -5,10 +7,11 @@
 export interface ProfileSpaceWindow { id: number; isDestroyed(): boolean }
 
 export class ProfileSpaceSwitchCancelledError extends Error {
-  constructor() { super('The Space switch was cancelled.'); this.name = 'ProfileSpaceSwitchCancelledError' }
+  constructor(options?: ErrorOptions) { super('The Space switch was cancelled.', options); this.name = 'ProfileSpaceSwitchCancelledError' }
 }
 
 export interface ProfileSpacesHost<W extends ProfileSpaceWindow> {
+  beginOperation?: BeginSpaceOperation
   spaceId(window: W): string | null
   hasSpace(spaceId: string): boolean
   create(spaceId: string, source: W): W
@@ -56,6 +59,20 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
 
   constructor(private readonly host: ProfileSpacesHost<W>) {}
 
+  private async observe<T>(operation: SpaceOperation, source: W,
+    work: (attributes: SpaceOperationAttributes) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const diagnostic = this.host.beginOperation?.(operation, { sourceWindowId: source.id })
+    const attributes: SpaceOperationAttributes = {}
+    try {
+      const result = await work(attributes)
+      diagnostic?.finish('succeeded', attributes)
+      return result
+    } catch (error) {
+      diagnostic?.finish(signal?.aborted || error instanceof ProfileSpaceSwitchCancelledError ? 'cancelled' : 'failed', attributes)
+      throw error
+    }
+  }
+
   private surfaceFor(source: W, sourceSpace: string): Surface<W> {
     let surface = this.surfaces.get(source.id)
     if (!surface) {
@@ -69,7 +86,12 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
   private ready(window: W): Promise<void> {
     let pending = this.readiness.get(window.id)
     if (!pending) {
-      pending = Promise.resolve().then(() => this.host.ready(window))
+      pending = Promise.resolve().then(() => this.host.ready(window)).catch(error => {
+        // Readiness adapters can reject with their original error on teardown.
+        // Preserve cancellation through every operation sharing this wait.
+        if (window.isDestroyed()) throw new ProfileSpaceSwitchCancelledError({ cause: error })
+        throw error
+      })
       this.readiness.set(window.id, pending)
       void pending.finally(() => {
         if (this.readiness.get(window.id) === pending) this.readiness.delete(window.id)
@@ -131,7 +153,10 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     }
     // Defer work until the coalescing promise is installed (creation can call
     // back into the host). This is a construction barrier, not idle prewarming.
-    const pending = Promise.resolve().then(prepare)
+    const pending = Promise.resolve().then(() => this.observe('prepare-collection', source, async attributes => {
+      await prepare()
+      attributes.spaceCount = surface.published.size
+    }))
     surface.preparing = pending
     try {
       await pending
@@ -219,6 +244,14 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
 
   /** Retain a destination for tab adoption without changing the visible Space. */
   async prepareTransferTarget(source: W, spaceId: string): Promise<W> {
+    return this.observe('prepare-transfer', source, async attributes => {
+      const target = await this.performPrepareTransferTarget(source, spaceId)
+      attributes.targetWindowId = target.id
+      return target
+    })
+  }
+
+  private async performPrepareTransferTarget(source: W, spaceId: string): Promise<W> {
     const sourceSpace = this.host.spaceId(source)
     if (source.isDestroyed() || !sourceSpace || !this.host.hasSpace(spaceId) || sourceSpace === spaceId) {
       throw new Error('This Space is no longer available.')
@@ -241,6 +274,15 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
   }
 
   async switchTo(source: W, spaceId: string, signal?: AbortSignal): Promise<{ window: W; created: boolean }> {
+    return this.observe('switch', source, async attributes => {
+      const result = await this.switchWithIntent(source, spaceId, signal)
+      attributes.targetWindowId = result.window.id
+      attributes.created = result.created
+      return result
+    }, signal)
+  }
+
+  private async switchWithIntent(source: W, spaceId: string, signal?: AbortSignal): Promise<{ window: W; created: boolean }> {
     signal?.throwIfAborted()
     const sourceSpace = this.host.spaceId(source)
     if (source.isDestroyed() || !sourceSpace || !this.host.hasSpace(sourceSpace)

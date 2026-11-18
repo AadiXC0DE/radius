@@ -291,13 +291,21 @@ public func radiusNativeTabsUpdateTearOutTarget(
 @_cdecl("RadiusNativeTabsCopyTearOutSource")
 public func radiusNativeTabsCopyTearOutSource(
   _ controllerPointer: UnsafeMutableRawPointer?, _ operationID: UnsafePointer<CChar>?,
-  _ tabID: Int64, _ action: UnsafePointer<CChar>?
+  _ tabID: Int64, _ action: UnsafePointer<CChar>?, _ returnFromRectJSON: UnsafePointer<CChar>?
 ) -> UnsafeMutablePointer<CChar>? {
   guard let controllerPointer, let operationID, let action, let tabID = Int(exactly: tabID) else { return nil }
   let operation = String(cString: operationID), phase = String(cString: action)
+  var returnFromRect: CGRect?
+  if let json = returnFromRectJSON, let data = String(cString: json).data(using: .utf8),
+    let value = try? JSONSerialization.jsonObject(with: data) as? [String: Double],
+    let x = value["x"], let y = value["y"], let width = value["width"], let height = value["height"],
+    [x, y, width, height].allSatisfy(\.isFinite), width > 0, height > 0 {
+    returnFromRect = CGRect(x: x, y: y, width: width, height: height)
+  }
+
   return onMain {
     let controller = Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(controllerPointer).takeUnretainedValue()
-    guard let value = controller.tearOutSource(operationID: operation, tabID: tabID, action: phase),
+    guard let value = controller.tearOutSource(operationID: operation, tabID: tabID, action: phase, returnFromRect: returnFromRect),
       let data = try? JSONSerialization.data(withJSONObject: value),
       let json = String(data: data, encoding: .utf8) else { return nil }
     return strdup(json)

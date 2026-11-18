@@ -23,7 +23,7 @@ bool RadiusNativeTabsUpdateAppUpdate(void* controller, const char* presentation_
 bool RadiusNativeTabsUpdateTearOutTarget(
   void* controller, const char* event_json);
 char* RadiusNativeTabsCopyTearOutSource(
-  void* controller, const char* operation_id, int64_t tab_id, const char* action);
+  void* controller, const char* operation_id, int64_t tab_id, const char* action, const char* return_from_rect_json);
 bool RadiusNativeTabsOpenTabSearch(
   void* controller, bool allow_collapsed_sidebar_reveal);
 bool RadiusNativeTabsRequestSidebarToggle(void* controller);
@@ -689,13 +689,14 @@ napi_value UpdateNativeBrowserShellAppUpdate(napi_env env, napi_callback_info in
 }
 
 napi_value CopyNativeBrowserShellTearOutSource(napi_env env, napi_callback_info info) {
-  size_t argc = 4;
-  napi_value args[4];
+  size_t argc = 5;
+  napi_value args[5];
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
   if (argc < 4) return OwnedStringOrNullValue(env, nullptr);
   const std::string shell_id = StringArgument(env, args[0]);
   const std::string operation_id = StringArgument(env, args[1]);
   const std::string action = StringArgument(env, args[3]);
+  const std::string return_rect = argc > 4 ? StringArgument(env, args[4]) : "";
   int64_t tab_id = 0;
   if (napi_get_value_int64(env, args[2], &tab_id) != napi_ok || tab_id <= 0)
     return OwnedStringOrNullValue(env, nullptr);
@@ -703,7 +704,7 @@ napi_value CopyNativeBrowserShellTearOutSource(napi_env env, napi_callback_info 
   if (found == Shells().end() || !found->second->swift_controller)
     return OwnedStringOrNullValue(env, nullptr);
   return OwnedStringOrNullValue(env, RadiusNativeTabsCopyTearOutSource(
-    found->second->swift_controller, operation_id.c_str(), tab_id, action.c_str()));
+    found->second->swift_controller, operation_id.c_str(), tab_id, action.c_str(), return_rect.c_str()));
 }
 
 napi_value UpdateNativeBrowserShellTearOutTarget(

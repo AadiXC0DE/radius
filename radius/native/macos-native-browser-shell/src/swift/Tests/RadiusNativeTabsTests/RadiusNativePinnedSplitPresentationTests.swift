@@ -76,6 +76,71 @@ final class RadiusNativePinnedSplitPresentationTests: XCTestCase {
     }
   }
 
+  func testDraggingAcrossPinnedBoundaryUsesDestinationSplitContentsBeforeRelease() throws {
+    _ = NSApplication.shared
+    for initiallyPinned in [false, true] { for reducedMotion in [false, true] {
+      let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 960, height: 720),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      let root = try XCTUnwrap(window.contentView)
+      let suite = "SplitPinDrag.\(UUID().uuidString)"
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      let input = RadiusNativeBrowserShellState(shellId: suite, activeTabId: 2, sidebarWidth: 320,
+        tabs: [.init(tabId: 10, title: "Pinned neighbor", pinned: true),
+          .init(tabId: 1, title: "Left pane", pinned: initiallyPinned),
+          .init(tabId: 2, title: "Right pane", active: true, pinned: initiallyPinned),
+          .init(tabId: 20, title: "Normal neighbor")],
+        splitLayout: .init(slots: [.init(id: "split-slot", root: .split(id: "split", axis: .horizontal,
+          children: [.leaf(id: "left", tabId: 1), .leaf(id: "right", tabId: 2)], sizes: [0.5, 0.5]))]))
+      var intents: [[String: Any]] = []
+      let controller = RadiusNativeBrowserShellController(sourceView: root, state: input,
+        intentDelivery: .legacyJSON { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults))
+      controller.debugSetReducedMotion(reducedMotion)
+      XCTAssertTrue(controller.attach())
+      defer { controller.detach(); window.close(); defaults.removePersistentDomain(forName: suite) }
+      root.layoutSubtreeIfNeeded()
+      let rows = descendants(root).compactMap { $0 as? RadiusNativeTabRowView }
+      let row = try XCTUnwrap(rows.first { $0.item.tabIds == [1, 2] })
+      let receiver = try XCTUnwrap(row.contextMenuSourceView(forTabId: 2))
+      func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+      }
+      receiver.mouseDown(with: try event(.leftMouseDown,
+        receiver.convert(.init(x: receiver.bounds.midX, y: receiver.bounds.midY), to: nil)))
+      // Cross both ways in the same gesture to exercise content replacement,
+      // including an interrupted shape animation, before any native commit.
+      var dropPoint = CGPoint.zero
+      for pinned in [!initiallyPinned, initiallyPinned, !initiallyPinned] {
+        let target = try XCTUnwrap(descendants(root).compactMap { $0 as? RadiusNativeTabRowView }
+          .first { $0.item.tabIds == [pinned ? 10 : 20] })
+        let point = target.convert(.init(x: target.bounds.midX, y: target.bounds.midY), to: nil)
+        dropPoint = point
+        receiver.mouseDragged(with: try event(.leftMouseDragged, point))
+        root.layoutSubtreeIfNeeded()
+        let item = try XCTUnwrap(controller.debugDragGhostItem)
+        XCTAssertEqual(item.kind, pinned ? .pinnedTab : .tab)
+        XCTAssertEqual(item.tabIds, [1, 2])
+        XCTAssertEqual(item.segments.map(\.tabId), pinned ? [] : [1, 2])
+        let ghost = try XCTUnwrap(descendants(root).compactMap { $0 as? RadiusNativeTabRowView }
+          .first { $0.item.id == item.id })
+        let icon = try XCTUnwrap(ghost.subviews.compactMap { $0 as? RadiusNativeTabFaviconView }.first)
+        XCTAssertEqual(icon.isHidden, !pinned)
+        if pinned { XCTAssertNotNil(icon.contentTintColor, "Use the pinned collection glyph") }
+        XCTAssertFalse(controller.debugDragGhostHidden)
+        XCTAssertEqual(ghost.alphaValue, 1)
+      }
+      XCTAssertFalse(intents.contains { $0["action"] as? String == "reorder-tab" })
+      receiver.mouseUp(with: try event(.leftMouseUp, dropPoint))
+      let commits = intents.filter { $0["action"] as? String == "reorder-tab" }
+      XCTAssertEqual(commits.count, 1)
+      XCTAssertEqual(commits.first?["tabIds"] as? [Int], [1, 2])
+      XCTAssertEqual(commits.first?["targetPinned"] as? Bool, !initiallyPinned)
+      XCTAssertFalse(window.isVisible, "Native pointer tests must not activate a window")
+    } }
+  }
+
   func testClosingEitherPaneKeepsPinnedGridAndProjectsAtExactlyTheSameCoordinates() throws {
     _ = NSApplication.shared
     for neighbors in [0, 4, 5, 10] { for retained in [false, true] { for reducedMotion in [false, true] {

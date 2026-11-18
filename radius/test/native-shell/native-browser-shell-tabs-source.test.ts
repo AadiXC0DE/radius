@@ -49,6 +49,15 @@ test('native tabs source publishes a read-only projection without becoming tab a
   assert.equal(notifications, 1)
 })
 
+test('unbound site controls reject instead of reporting disabled settings or successful writes', async () => {
+  const source = new NativeBrowserShellTabsSource(contextValue())
+  const commands = source.getSnapshot()
+  await assert.rejects(commands.getAdsBlocked(), /unavailable/)
+  await assert.rejects(commands.getAutoPipEnabled(), /unavailable/)
+  await assert.rejects(commands.setAdsBlocked(true), /unavailable/)
+  await assert.rejects(commands.setAutoPipEnabled(true), /unavailable/)
+})
+
 test('native tabs source keeps stable command identities and fences released owners', async () => {
   const source = new NativeBrowserShellTabsSource(contextValue({
     addTab: async () => 1,

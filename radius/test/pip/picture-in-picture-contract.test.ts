@@ -45,6 +45,205 @@ test('browser-shell applies PiP app options with the Electron app receiver', () 
   assert.match(pipSource, /role: 'close'/)
 })
 
+test('macOS video PiP suppresses the native titlebar seam without replacing the frame', {
+  skip: skipWhenExternalSourceMissing(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm'),
+}, () => {
+  const nativeWindowSource = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm')
+
+  assert.match(nativeWindowSource, /params->titlebar_appears_transparent = true;/)
+  assert.match(nativeWindowSource, /params->window_class = remote_cocoa::mojom::WindowClass::kFrameless;/)
+  assert.match(nativeWindowSource, /params->style_mask = NSWindowStyleMaskFullSizeContentView;/)
+})
+
+test('macOS PiP glass shares one material without replacing native input or playback ownership', {
+  skip: skipWhenExternalSourceMissing(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_glass_background.h'),
+}, () => {
+  const glassSource = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_glass_background.h')
+    + externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_glass_background.cc')
+  const styleSource = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_style.h')
+  const playbackSource = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/playback_image_button.cc')
+
+  assert.match(styleSource, /SetBackground\(std::make_unique<GlassBackground>\(button, seek\)\)/)
+  assert.match(glassSource, /SetBackgroundBlur\(opaque \? 0\.f : kGlassBlurSigma\)/)
+  assert.match(glassSource, /SetBackdropFilterBounds/)
+  assert.match(glassSource, /prefers_reduced_transparency\(\)/)
+  assert.match(glassSource, /PreferredContrast::kMore/)
+  assert.match(glassSource, /SetSlideDuration\(kInteractionDuration\)/)
+  assert.match(glassSource, /ShouldRenderRichAnimation/)
+  assert.match(playbackSource, /SetPlayButtonBackground\(\)\s*{\s*#if !BUILDFLAG\(IS_MAC\)/)
+  assert.match(playbackSource, /SetPauseButtonBackground\(\)\s*{\s*#if !BUILDFLAG\(IS_MAC\)/)
+})
+
+test('macOS PiP symbol implementation is excluded from non-Mac builds', {
+  skip: skipWhenExternalSourceMissing(electronSourceRoot, 'chromium_src/BUILD.gn'),
+}, () => {
+  const build = externalSource(electronSourceRoot, 'chromium_src/BUILD.gn')
+  const macSources = build.match(/if \(is_mac\) \{\s*sources \+= \[([^\]]+)\]/)?.[1]
+  assert.ok(macSources)
+  const symbol = '"//chrome/browser/ui/views/overlay/mac_pip_symbols.mm"'
+  assert.ok(macSources.includes(symbol))
+  assert.equal(build.split(symbol).length - 1, 1)
+})
+
+test('macOS PiP uses circular skip icons and a timestamped glass timeline', {
+  skip: skipWhenExternalSourceMissing(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_style.h'),
+}, () => {
+  const style = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_style.h')
+  const window = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_views.cc')
+  assert.match(style, /kSeekInterval = base::Seconds\(15\)/)
+  const symbols = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_symbols.mm')
+  assert.match(style, /GetSeekSymbol\(glyph == Glyph::kSeekForward\)/)
+  assert.match(symbols, /@"gobackward\.15"/)
+  assert.match(symbols, /@"goforward\.15"/)
+  assert.match(symbols, /weight:NSFontWeightRegular/)
+  assert.doesNotMatch(style, /kSeekLabelGap/)
+  assert.match(style, /seek \? bounds\.width\(\) : bounds\.height\(\)/)
+  assert.match(window, /ConfigureButton\(this, \/\*header=\*\/false, \/\*seek=\*\/true\)/)
+  assert.match(window, /std::make_unique<mac_pip::GlassPanel>/)
+  assert.match(window, /GetTimelineLayout/)
+  assert.match(window, /mac_remaining_time_->SetText/)
+})
+
+test('macOS PiP skip buttons kick only their rings without delaying native seeks', {
+  skip: skipWhenExternalSourceMissing(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_seek_kick.h'),
+}, () => {
+  const window = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_views.cc')
+  const motion = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_seek_kick.h')
+  const symbols = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_symbols.mm')
+  const clickHandler = window.match(/void NotifyClick\(const ui::Event& event\) override\s*{([^}]+)}/)?.[1]
+  assert.ok(clickHandler)
+  assert.match(clickHandler.replace(/\/\/[^\n]*/g, ''), /^\s*kick_\.Kick\(\);\s*SimpleOverlayWindowImageButton::NotifyClick\(event\);\s*$/)
+  assert.match(window, /kick_\(this, forward\)/)
+  assert.match(motion, /direction_\(forward \? 1\.f : -1\.f\)/)
+  assert.match(window, /kick_\.angle\(\)/)
+  assert.match(motion, /LinearAnimation\(kSeekKickDuration, 120, delegate\)/)
+  assert.match(motion, /ShouldRenderRichAnimation/)
+  assert.match(motion, /now - last_press_ < kSeekKickQuietInterval/)
+  assert.match(motion, /last_press_ = now;\s*Stop\(\);/)
+  assert.match(motion, /if \(repeated \|\| !gfx::Animation::ShouldRenderRichAnimation\(\)\) return;/)
+  assert.doesNotMatch(motion, /PostDelayedTask|OneShotTimer/)
+  assert.ok(symbols.indexOf('draw(parts.number, x, y)') < symbols.indexOf('rotate(ring_rotation)'))
+  assert.match(symbols, /draw\(parts.ring, 0, 0\)/)
+})
+
+test('YouTube ad skipping uses the native media-session PiP action', {
+  skip: skipWhenExternalSourceMissing(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_views.cc'),
+}, () => {
+  const window = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_views.cc')
+  const preload = source('src/preload/contentview-keybindings.ts')
+  const adapter = source('src/preload/youtube-pip-ad-skip.ts')
+  assert.match(preload, /installYouTubePipAdSkip\(window,/)
+  assert.match(preload, /hostBridge\.activateElement/)
+  assert.doesNotMatch(adapter, /button\.click\(/)
+  assert.match(window, /make_unique<SkipAdLabelButton>/)
+  assert.match(window, /overlay->controller_->SkipAd\(\)/)
+  assert.match(window, /skip_ad_controls_view_->SetBoundsRect\(skip_bounds\)/)
+  assert.match(window, /mac_pip::SkipAdBounds/)
+  const skipButton = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/skip_ad_label_button.cc')
+  assert.match(skipButton, /vector_icons::kSkipNextIcon/)
+  assert.match(skipButton, /SetHorizontalAlignment\(gfx::ALIGN_RIGHT\)/)
+  assert.match(adapter, /mediaSession\.setActionHandler\('skipad'/)
+  assert.match(adapter, /doc\.pictureInPictureElement/)
+  assert.doesNotMatch(adapter, /currentTime\s*=|playbackRate\s*=|setInterval\(/)
+})
+
+test('macOS PiP pinch resizing is native and scoped to the window lifecycle', {
+  skip: skipWhenExternalSourceMissing(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm'),
+}, () => {
+  const native = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm')
+  assert.match(native, /NSEventMaskMagnify/)
+  assert.match(native, /event\.window != _window/)
+  assert.match(native, /event\.type == NSEventTypeMagnify/)
+  assert.match(native, /OnNativeWidgetUserResizeStarted/)
+  assert.match(native, /OnNativeWidgetUserResizeEnded/)
+  assert.match(native, /_session\.Update\(event\.magnification\)/)
+  assert.match(native, /BeginInteractiveResize\(\)/)
+  assert.match(native, /OnLiveResizeToFrame\(gfx::ScreenRectToNSRect\(bounds\)\)/)
+  assert.match(native, /EndInteractiveResize/)
+  assert.match(native, /generation != _resizeGeneration/)
+  assert.match(native, /SetInteractiveResizeEnabled\(false\)/)
+  assert.doesNotMatch(native, /CATransactionCoordinator|PinchResizeFrames|SetBounds\(bounds\)/)
+  assert.doesNotMatch(native, /NSMagnificationGestureRecognizer alloc/)
+  assert.match(native, /OnWindowDestroying[\s\S]*?pinch_gesture_\.reset/)
+  assert.doesNotMatch(native, /addGlobalMonitor|setZoomFactor|setZoomLevel/)
+})
+
+test('macOS PiP fills rounded video bounds and excludes next-track hit targets', {
+  skip: skipWhenExternalSourceMissing(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_views.cc'),
+}, () => {
+  const window = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_views.cc')
+  assert.match(window, /mac_pip::IsRoundedVideoSize\(window_size, GetNaturalSize\(\)\)/)
+  assert.match(window, /letterbox_region\.set_size\(window_size\)/)
+  const next = window.slice(window.indexOf('const bool should_enable_next ='), window.indexOf('previous_track_controls_view_->SetEnabled'))
+  assert.match(next, /#if BUILDFLAG\(IS_MAC\)[\s\S]*?show_next_slide_button_;\s*#else/)
+  assert.match(next, /next_track_controls_view_->SetVisible\(should_enable_next\)/)
+  assert.match(window, /GetNextTrackControlsBounds\(\)\s*{\s*return next_track_controls_view_->IsDrawn\(\)/)
+})
+
+test('video PiP opts into atomic GPU resize without enabling global CA features', {
+  skip: skipWhenExternalSourceMissing(chromiumSourceRoot, 'ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm'),
+}, () => {
+  const native = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm')
+  const bridge = externalSource(chromiumSourceRoot, 'components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm')
+  const factory = externalSource(chromiumSourceRoot, 'content/browser/compositor/viz_process_transport_factory.cc')
+  const traits = externalSource(chromiumSourceRoot, 'services/viz/privileged/cpp/renderer_settings_mojom_traits.cc')
+  const gpu = externalSource(chromiumSourceRoot, 'ui/accelerated_widget_mac/ca_layer_tree_coordinator.mm')
+  assert.match(native, /GetCompositor\(\)->SetRequiresAtomicResize\(\)/)
+  assert.match(factory, /requires_atomic_resize =\s*compositor->requires_atomic_resize\(\)/)
+  assert.match(traits, /requires_atomic_resize = data.requires_atomic_resize\(\)/)
+  assert.match(gpu, /requires_atomic_resize_ \|\|/)
+  assert.match(gpu, /ca_context_ = nil;/)
+  assert.match(bridge, /if \(interactive_resize_active_\) return false;/)
+  assert.match(bridge, /queued_pending_window_frame = new_window_frame;/)
+  assert.match(bridge, /generation == bridge->interactive_resize_generation_/)
+  assert.match(bridge, /SendWindowFrameChangeToHost\(\[window_ frame\]\);\s*CompleteInteractiveResize\(\)/)
+  assert.match(native, /NSWindowDidResizeNotification/)
+  assert.match(native, /size_fraction_for_width\(_window.frame.size.width\)/)
+})
+
+test('preload control activation consumes a gesture and never exposes a page-world click API', {
+  skip: skipWhenExternalSourceMissing(electronSourceRoot, 'shell/renderer/contents_view_preload_bindings.cc'),
+}, () => {
+  const native = externalSource(electronSourceRoot, 'shell/renderer/contents_view_preload_bindings.cc')
+  const activate = native.slice(native.indexOf('bool HostBridgeActivateElement('), native.indexOf('void HostBridgeOn('))
+  assert.match(activate, /GetPreloadStates\(\)\.contains\(frame\)/)
+  assert.match(activate, /GetCurrentContext\(\) != frame->GetScriptContextFromWorldId/)
+  assert.match(activate, /ContentsViewPreloadBindings::kIsolatedWorldId/)
+  assert.match(activate, /element.GetDocument\(\).GetFrame\(\) != frame/)
+  assert.match(activate, /InteractionDisallowedReason/)
+  assert.match(activate, /ConsumeTransientUserActivation\(\)/)
+  assert.match(activate, /element.SimulateAccessibilityClick\(\)/)
+  assert.doesNotMatch(activate, /NotifyUserActivation/)
+})
+
+test('macOS two-finger movement stays local and cancels cleanly', {
+  skip: skipWhenExternalSourceMissing(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_move.h'),
+}, () => {
+  const native = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_native_widget_mac.mm')
+  const window = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/video_overlay_window_views.cc')
+  const motion = externalSource(chromiumSourceRoot, 'chrome/browser/ui/views/overlay/mac_pip_move.h')
+  assert.match(native, /addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel/)
+  assert.match(native, /event.window != _window/)
+  assert.match(native, /!event.hasPreciseScrollingDeltas/)
+  assert.match(native, /event.momentumPhase != NSEventPhaseNone/)
+  assert.match(native, /NSEventPhaseCancelled/)
+  assert.match(native, /const double dy = event.scrollingDeltaY \* direction;/)
+  assert.match(native, /removeMonitor:scroll_monitor/)
+  assert.match(native, /NSApplicationDidResignActiveNotification/)
+  assert.match(native, /NSHapticFeedbackManager.defaultPerformer/)
+  assert.match(native, /NSHapticFeedbackPatternAlignment/)
+  assert.match(window, /interaction_\.Release\(timestamp\)/)
+  assert.match(window, /interaction_\.Pan\(dx, dy, timestamp\)/)
+  assert.match(window, /std::make_unique<views::CompositorAnimationRunner>\(this\)/)
+  assert.match(window, /void VideoOverlayWindowViews::Hide\(\)[\s\S]*?CancelNativeMovement\(\)/)
+  assert.match(window, /void VideoOverlayWindowViews::OnNativeWidgetUserResizeStarted\(\)\s*{\s*CancelNativeMovement\(\)/)
+  assert.match(motion, /enum class State { kIdle, kMouseDrag, kGestureDrag, kResize, kSettling }/)
+  assert.doesNotMatch(window + motion, /move_rest_size_|MoveLiftAnimation|kMoveLiftScale/)
+  assert.match(window, /SetMovementFeedback/)
+  assert.match(native, /EventTimeStampFromSeconds\(event.timestamp\)/)
+  assert.doesNotMatch(native, /addGlobalMonitor/)
+})
+
 test('Electron owns the Chromium browser-initiated automatic PiP default', {
   skip: skipWhenExternalSourceMissing(electronSourceRoot, 'shell/browser/feature_list.cc'),
 }, () => {

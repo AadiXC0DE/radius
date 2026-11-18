@@ -143,18 +143,11 @@ test('Radius settings read and write Electron content-blocking prefs', () => {
   assert.match(settingsRouterSource, /setContentBlockingPrefs/)
   assert.match(settingsRouterSource, /reloadActiveTabsForContentBlockingProfile/)
   assert.match(nativePrivacyRendererSource, /RowWithId\(rows, @"enable-content-blocking"\)/)
-  assert.match(nativePrivacyRendererSource, /contentBlockingEnabled/)
+  // The three sub-options follow the master checkbox: the pane disables
+  // them whenever content blocking itself is off.
   assert.match(
     nativePrivacyRendererSource,
-    /addBlockingCheckbox\(blockAdsRow,\s*@"Block ads"[\s\S]*contentBlockingEnabled/,
-  )
-  assert.match(
-    nativePrivacyRendererSource,
-    /addBlockingCheckbox\(blockTrackersRow,\s*@"Block trackers"[\s\S]*contentBlockingEnabled/,
-  )
-  assert.match(
-    nativePrivacyRendererSource,
-    /addBlockingCheckbox\(cookieRow,\s*@"Block cookie banners"[\s\S]*contentBlockingEnabled/,
+    /@"block-ads", @"block-trackers", @"block-cookie-banners"[\s\S]*presented\[@"enabled"\] = @\(blockingEnabled\)/,
   )
   assert.match(
     settingsRouterSource,

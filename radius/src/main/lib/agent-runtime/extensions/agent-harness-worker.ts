@@ -30,7 +30,9 @@ import type {
 } from '@shared/agent-runtime/agent-harness-process-protocol'
 import { writeJsonLineToWritable } from '@main/lib/encoding/safe-utf8'
 import { redactHarnessLogText, redactHarnessLogValue } from '@main/lib/agent-runtime/harness-debug-log.ts'
-import type { RuntimeManagedAgentExtension } from './types.ts'
+import type { RuntimeAgentTurnSink, RuntimeManagedAgentExtension } from './types.ts'
+import { interceptTurn, stopReplayedTurn } from './turn-recording.ts'
+import { replayNormalizerFactory } from './turn-replay-normalizers.ts'
 import { createCodexRuntimeExtension } from '@main/extensions/agent-harnesses/codex/index.ts'
 import { createCursorRuntimeExtension } from '@main/extensions/agent-harnesses/cursor/index.ts'
 import { createClaudeCodeRuntimeExtension } from '@main/extensions/agent-harnesses/claude-code/index.ts'
@@ -214,8 +216,99 @@ function handleSettingsCancel(
   return { canceled: true }
 }
 
+/** The sink of one turn: every call becomes a notification to the main process. */
+function turnSink(params: AgentHarnessProcessTurnStartParams): RuntimeAgentTurnSink {
+  return {
+    emitEvent: (event, modelId) => {
+      notify({
+        jsonrpc: '2.0',
+        method: 'events/legacy',
+        params: {
+          requestId: params.requestId,
+          modelId,
+          event,
+        },
+      })
+    },
+    emitCanonicalEvents: (events, modelId) => {
+      notify({
+        jsonrpc: '2.0',
+        method: 'events/canonical',
+        params: {
+          requestId: params.requestId,
+          modelId,
+          events,
+        },
+      })
+    },
+    updateConversationTitle: (update) => {
+      logHarnessTitleDebug('worker:title-notification-sent', {
+        requestId: params.requestId,
+        chatId: params.chatId,
+        source: update.source ?? null,
+        replacePolicy: update.replacePolicy ?? null,
+        titleLength: update.title.length,
+        titlePreview: update.title.slice(0, 80),
+      })
+      notify({
+        jsonrpc: '2.0',
+        method: 'conversation/title',
+        params: {
+          requestId: params.requestId,
+          ...update,
+        },
+      })
+    },
+    authFallback: (message) => {
+      notify({
+        jsonrpc: '2.0',
+        method: 'auth/fallback',
+        params: {
+          requestId: params.requestId,
+          message: redactHarnessLogText(message),
+        },
+      })
+    },
+    end: (payload) => {
+      notify({
+        jsonrpc: '2.0',
+        method: 'turn/end',
+        params: {
+          requestId: params.requestId,
+          payload: redactHarnessLogValue(payload) as typeof payload,
+        },
+      })
+    },
+  }
+}
+
+function latestUserText(params: AgentHarnessProcessTurnStartParams): string {
+  const messages = params.request.request.messages ?? []
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message?.role !== 'user') continue
+    const text = (message.parts ?? [])
+      .map((part) => {
+        const typed = part as { type?: unknown; text?: unknown } | null
+        return typed?.type === 'text' && typeof typed.text === 'string' ? typed.text : ''
+      })
+      .join('\n')
+      .trim()
+    if (text) return text
+  }
+  return ''
+}
+
 function startTurn(params: AgentHarnessProcessTurnStartParams): void {
   logFirstTurnTiming('agent-harness-worker', 'turn-start-received', { requestId: params.requestId })
+  // Evaluation builds can record this turn, or play a recorded one in place of
+  // the provider (turn-recording.ts). Nothing downstream of the sink knows.
+  const sink = interceptTurn({
+    extension, chatId: params.chatId, requestId: params.requestId,
+    modelId: params.request.context.runtime.model ?? null, userText: latestUserText(params),
+    sink: turnSink(params), normalizerFactory: replayNormalizerFactory,
+  })
+  if (!sink) return
   void applyScopedEnv(params.secrets?.env, async () => {
     await extension.turn.start({
       requestId: params.requestId,
@@ -228,68 +321,7 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
       browserHarnessRpc: params.browserHarnessRpc,
       radiusProductSkillPaths: params.radiusProductSkillPaths,
       radiusProductSkillPluginPaths: params.radiusProductSkillPluginPaths,
-      sink: {
-        emitEvent: (event, modelId) => {
-          notify({
-            jsonrpc: '2.0',
-            method: 'events/legacy',
-            params: {
-              requestId: params.requestId,
-              modelId,
-              event,
-            },
-          })
-        },
-        emitCanonicalEvents: (events, modelId) => {
-          notify({
-            jsonrpc: '2.0',
-            method: 'events/canonical',
-            params: {
-              requestId: params.requestId,
-              modelId,
-              events,
-            },
-          })
-        },
-        updateConversationTitle: (update) => {
-          logHarnessTitleDebug('worker:title-notification-sent', {
-            requestId: params.requestId,
-            chatId: params.chatId,
-            source: update.source ?? null,
-            replacePolicy: update.replacePolicy ?? null,
-            titleLength: update.title.length,
-            titlePreview: update.title.slice(0, 80),
-          })
-          notify({
-            jsonrpc: '2.0',
-            method: 'conversation/title',
-            params: {
-              requestId: params.requestId,
-              ...update,
-            },
-          })
-        },
-        authFallback: (message) => {
-          notify({
-            jsonrpc: '2.0',
-            method: 'auth/fallback',
-            params: {
-              requestId: params.requestId,
-              message: redactHarnessLogText(message),
-            },
-          })
-        },
-        end: (payload) => {
-          notify({
-            jsonrpc: '2.0',
-            method: 'turn/end',
-            params: {
-              requestId: params.requestId,
-              payload: redactHarnessLogValue(payload) as typeof payload,
-            },
-          })
-        },
-      },
+      sink,
     })
   }).catch((error) => {
     const message = redactHarnessLogText(error instanceof Error ? error.message : String(error))
@@ -319,6 +351,8 @@ async function handleSteer(params: AgentHarnessProcessTurnSteerParams): Promise<
 }
 
 async function handleAbort(params: AgentHarnessProcessTurnAbortParams): Promise<void> {
+  // A turn replayed from a recording has no harness run to abort.
+  if (stopReplayedTurn(params.requestId)) return
   await extension.turn.abort(params)
 }
 

@@ -144,6 +144,17 @@ final class RadiusNativeUpdateControlTests: XCTestCase {
       if let control = view as? RadiusNativeAppUpdateControl { return control }
       return view.subviews.lazy.compactMap { updateControl(in: $0) }.first
     }
+    func downloadsControl(in view: NSView) -> RadiusNativeDownloadsControlView? {
+      if let control = view as? RadiusNativeDownloadsControlView { return control }
+      return view.subviews.lazy.compactMap { downloadsControl(in: $0) }.first
+    }
+    let downloads = try XCTUnwrap(downloadsControl(in: window.contentView!))
+    let navigation = try XCTUnwrap(downloads.superview as? RadiusNativeNavigationControlsView)
+    XCTAssertFalse(downloads.isHiddenOrHasHiddenAncestor)
+    XCTAssertEqual(downloads.frame.size, CGSize(width: 28, height: 28))
+    XCTAssertEqual(downloads.frame.maxX + RadiusNativeNavigationChromeGeometry.gap,
+      navigation.debugVisiblePageActionFrames.first?.minX)
+    let downloadsFrame = downloads.frame
     let control = try XCTUnwrap(updateControl(in: window.contentView!))
     XCTAssertFalse(control.isHidden)
     XCTAssertGreaterThan(control.frame.width, 0)
@@ -195,12 +206,8 @@ final class RadiusNativeUpdateControlTests: XCTestCase {
     controller.update(state: state(false), animated: false)
     controller.updateAppUpdate(.init())
     XCTAssertTrue(control.isHidden)
-    XCTAssertFalse(downloads.isHidden)
-    XCTAssertEqual(downloads.frame, updateFrame)
-    let downloadButton = try XCTUnwrap(downloads.subviews.compactMap { $0 as? NSButton }.first)
-    downloads.layoutSubtreeIfNeeded()
-    XCTAssertEqual(downloadButton.frame.size, updateButtonSize)
-    XCTAssertNotNil(downloads.subviews.first { $0 is RadiusNativeGlassEffectView })
+    XCTAssertFalse(downloads.isHiddenOrHasHiddenAncestor)
+    XCTAssertEqual(downloads.frame, downloadsFrame)
     XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
   }
 }

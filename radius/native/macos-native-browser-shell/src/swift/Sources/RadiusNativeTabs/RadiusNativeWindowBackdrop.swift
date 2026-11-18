@@ -121,6 +121,7 @@ final class RadiusNativeWindowBackdropView: NSView {
   private let tintView = RadiusNativeWindowTintView(frame: .zero)
   private let spaceLookView = RadiusNativeSpaceLookView(frame: .zero)
   let spacePresentationView = RadiusNativeSpaceBackdropPresentationView(frame: .zero)
+  var onSpaceAppearanceChanged: (() -> Void)?
   var spaceAppearance: RadiusNativeSpaceBackdropAppearance {
     .init(theme: theme, look: spaceLookView.look, dark: spaceLookView.look == nil ? dark : spaceLookView.dark)
   }
@@ -132,14 +133,7 @@ final class RadiusNativeWindowBackdropView: NSView {
     let wasPresenting = !spacePresentationView.samples.isEmpty
     spacePresentationView.samples = next
     if wasPresenting != !next.isEmpty { refreshEnvironment() }
-    else { updatePresentedGlassOpacity() }
     CATransaction.commit()
-  }
-  private var presentationReducesTransparency = false
-  private func updatePresentedGlassOpacity() {
-    let next: CGFloat = !spacePresentationView.samples.isEmpty && !presentationReducesTransparency
-      ? spacePresentationView.samples.reduce(0) { $0 + ($1.appearance.look?.glass == false ? 0 : $1.weight) } : 1
-    if glassView.alphaValue != next { glassView.alphaValue = next }
   }
   private var paintedPath: CGPath?
   private var theme = RadiusNativeWindowGlassTheme(accentColor: .clear)
@@ -212,6 +206,7 @@ final class RadiusNativeWindowBackdropView: NSView {
     addSubview(spaceLookView, positioned: .below, relativeTo: tintView)
     spacePresentationView.autoresizingMask = [.width, .height]
     spacePresentationView.isHidden = true
+    spacePresentationView.onReadinessChanged = { [weak self] in self?.refreshEnvironment() }
     addSubview(spacePresentationView)
     setAccessibilityIdentifier("radius.native-shell.window-glass")
     setAccessibilityHidden(true)
@@ -226,6 +221,7 @@ final class RadiusNativeWindowBackdropView: NSView {
     guard spaceLookView.look != look || spaceLookView.dark != dark else { return }
     spaceLookView.look = look; spaceLookView.dark = dark
     refreshEnvironment()
+    onSpaceAppearanceChanged?()
   }
 
   func updateTheme(_ theme: RadiusNativeWindowGlassTheme, dark: Bool) {
@@ -233,6 +229,7 @@ final class RadiusNativeWindowBackdropView: NSView {
     self.theme = theme; self.dark = dark
     appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     refreshEnvironment()
+    onSpaceAppearanceChanged?()
   }
 
   override func viewDidMoveToWindow() {
@@ -268,17 +265,21 @@ final class RadiusNativeWindowBackdropView: NSView {
     // One low-alpha theme wash keeps the profile hint consistent across glass
     // materials and both sidebar modes. The live material stays underneath;
     // leave its own tint unset so the color is not applied twice.
-    let presenting = !spacePresentationView.samples.isEmpty
-    spacePresentationView.isHidden = !presenting
     spacePresentationView.updateEnvironment(active: active, reduceTransparency: reduceTransparency,
       increaseContrast: increaseContrast)
+    // A cold blend keeps the current live artwork while its endpoints prepare.
+    // The gesture can move immediately without blank or partially blended paint.
+    let presenting = spacePresentationView.isReady
+    spacePresentationView.isHidden = !presenting
     spaceLookView.isHidden = presenting
     tintView.isHidden = presenting || spaceLookView.look != nil
     spaceLookView.reduceTransparency = reduceTransparency
     spaceLookView.increaseContrast = increaseContrast
-    glassView.isHidden = requiresOpaqueBackground || (!presenting && spaceLookView.look?.glass == false && !reduceTransparency)
-    presentationReducesTransparency = reduceTransparency
-    updatePresentedGlassOpacity()
+    // Keep one stable material beneath all look modes. Opaque artwork covers
+    // it naturally; transparent artwork reveals it. Fading/removing the glass
+    // as well would apply transparency twice and cause mode/Space-switch jumps.
+    glassView.isHidden = requiresOpaqueBackground
+    glassView.alphaValue = 1
     let paint = theme.paint(dark: dark, active: active,
       reduceTransparency: reduceTransparency, increaseContrast: increaseContrast)
     guard currentPaint != paint else { return }

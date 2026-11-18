@@ -62,6 +62,7 @@ export function createHostedSearchRequest(
 }
 
 export function resolveHostedSearchTransport(ctx: ToolContext | undefined): HostedSearchTransport {
+  if (ctx?.hostedSearchTransport) return ctx.hostedSearchTransport
   const model = ctx && ctx.model && typeof ctx.model === 'object' ? ctx.model : {}
   if (model.provider === OPENAI_CODEX_PROVIDER_ID) {
     const credential = readOpenAICodexCredential()

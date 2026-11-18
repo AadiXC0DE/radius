@@ -29,7 +29,7 @@ export function buildSpaceSettingsSnapshot(
       const originDescription = source ? `From ${importSourceName(source as SettingsImportSource)}${sourceName ? ` › ${sourceName}` : ''}${origin?.spaceName && origin.spaceName !== sourceName && origin.spaceName !== space.name ? ` › ${origin.spaceName}` : ''}` : undefined
       return [{ id: space.id, name: space.name, profileId: profile.id, profileName: profile.name,
         originDescription, signInsDescription, linkedSpaceId: peers[0]?.id,
-        canDelete: visible.some(other => other.profileId === space.profileId && other.id !== space.id),
+        canDelete: visible.length > 1,
         downloadDirectory: downloads.directory(space.id), defaultDownloadDirectory: typeof downloads.defaultDirectory === 'function' ? downloads.defaultDirectory(profile.id) : downloads.defaultDirectory,
         icon: space.icon, shortcut: shortcuts[index] || undefined, tabCount: tabCounts.get(space.id), colorId: color.id, colorHex: space.look ? spaceLookAccent(space.look) : color.hex, look: space.look ?? defaultSpaceLook(space.color) }]
     }),

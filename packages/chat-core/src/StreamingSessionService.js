@@ -21,6 +21,7 @@ import { getActiveUserTurnIndex, isSteeringUserMessage } from './chat-turns';
 import { createContextWindowManager, ConversationSummarizer, ImageStripper, truncateOldToolResults, TokenCounterService, } from './context';
 import { createLogger } from '@inspector/logger';
 import { CheckpointRefStore } from './CheckpointRefStore';
+import { getAgentErrorDetails } from './agent-error';
 const log = createLogger('chat');
 // ============================================================================
 // Service Implementation
@@ -817,11 +818,19 @@ class StreamingSessionServiceImpl {
                 return;
             }
             // Notify telemetry: streaming failed
-            const errorMessage = error instanceof Error ? error.message : String(error);
+            const details = getAgentErrorDetails(error);
+            const errorMessage = details.message ?? 'The agent stopped without providing an error message.';
+            const errorType = details.type ?? 'Error';
+            const sessionError = error instanceof Error ? error : new Error(errorMessage);
+            if (!(error instanceof Error))
+                sessionError.name = errorType;
             this.telemetry.onStreamingFailed?.({
                 sessionId,
-                errorType: error instanceof Error ? error.name : 'unknown',
+                errorType,
                 errorMessage,
+                errorCode: details.code,
+                model: options?.body?.model,
+                provider: options?.body?.provider,
                 durationBeforeFailMs: session.streamStartTime
                     ? Date.now() - session.streamStartTime
                     : undefined,
@@ -829,6 +838,10 @@ class StreamingSessionServiceImpl {
             void this.telemetry.errorRun?.({
                 sessionKey: this.getKey(scopeId, sessionId),
                 message: errorMessage,
+                errorType,
+                errorCode: details.code,
+                model: options?.body?.model,
+                provider: options?.body?.provider,
             });
             this.updateState(session, {
                 ...(rollbackMessagesOnError ? { messages: rollbackMessagesOnError } : {}),
@@ -839,7 +852,7 @@ class StreamingSessionServiceImpl {
                     kind: lifecycleKind,
                     activeTurnIndex,
                 },
-                error: error instanceof Error ? error : new Error(String(error)),
+                error: sessionError,
             });
             if (rollbackMessagesOnError || options?.preflight) {
                 throw error;

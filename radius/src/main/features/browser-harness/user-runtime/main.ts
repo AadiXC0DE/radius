@@ -208,6 +208,7 @@ function createBrowserRuntimeApi(
     getObservation: options.getObservation,
     captureScreenshot: options.captureScreenshot,
     recordAction: options.recordAction,
+    signal: options.cellGuard?.signal,
   })
   const verify = options.recordCheckpoint
     ? createVerifyFacade({
@@ -751,15 +752,16 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     ok: !failure,
     ...(failure ? {
       error: partial ? `${partial.message} Failure: ${failure}` : failure,
+      // What the model needs to avoid redoing work, and nothing else: which
+      // actions landed (already named in `error`; listed here in full) and
+      // whether any input reached the page. The per-operation list, the generic
+      // message and the completeness counters were dropped after the Nov 12
+      // fleet-250 review (the message repeated `error`, omittedOperations was 0
+      // in 217 of 217 failed cells); reviewers still get every operation in
+      // `reviewEvidence`.
       partialProgress: {
-        message: partial ? partial.message : 'Earlier operations may have changed the page. Inspect completed operations and current state before retrying.',
         ...(partial ? { completedActions: partial.completedActions, ...(partial.consumedTarget ? { consumedTarget: partial.consumedTarget } : {}) } : {}),
-        inputDispatch: { ...inputDispatch, completion: inputDispatch.count ? 'uncertain; observe before retrying' : 'no input dispatch recorded' },
-        operations: reviewSnapshot.operations
-          .filter(op => op.result?.value !== '[API handle; see subsequent calls]')
-          .slice(-20).map(op => ({ method: op.method, status: op.status, inputDispatch: op.inputDispatch ?? { count: 0 }, ...(op.error ? { error: op.error } : {}) })),
-        omittedOperations: Math.max(0, reviewSnapshot.operations.filter(op => op.result?.value !== '[API handle; see subsequent calls]').length - 20) + reviewSnapshot.dropped,
-        evidenceComplete: reviewSnapshot.complete,
+        inputDispatched: inputDispatch.count > 0,
       },
     } : { result: serializeBrowserRunResult(result) }),
     ...(lateCompletion
@@ -793,11 +795,6 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       }
       return snapshot ? { taskConstraints: snapshot } : {}
     })()),
-    session: {
-      key: sessionKey,
-      cellCount: session.cellCount,
-      persistent: true,
-    },
     logs: [...logs],
   }
 }

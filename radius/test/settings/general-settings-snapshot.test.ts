@@ -4,9 +4,16 @@ import { buildGeneralSettingsRows } from '../../src/main/features/settings/gener
 import { withNativeSettingsUpdateState } from '../../src/shared/updates/native-update-presentation'
 import type { BrowserShellUpdateState } from '../../src/shared/updates/contracts'
 import type { NativeSettingsSnapshot } from '../../src/shared/settings/types'
-const preferences = { keepMacAwake: false, warnBeforeQuitting: true, updateAutomatically: true, spaceSwipeHaptics: true }
+const preferences = { keepMacAwake: false, warnBeforeQuitting: true, updateAutomatically: true, spaceSwipeHaptics: true, fitPdfsInSplitView: true }
 const state = { status: 'no-update', currentVersion: '1.2.3', channel: 'stable', requestedChannel: 'stable', updateChecksEnabled: true, buildMetadata: {} } as BrowserShellUpdateState
 const runtime = { openAtLogin: true, loginSupported: true, downloads: { defaultDirectory: '/Downloads', promptForDownload: false } }
+test('PDF split fitting is a live configurable checkbox', () => {
+  for (const fitPdfsInSplitView of [true, false]) {
+    const row = buildGeneralSettingsRows({ ...preferences, fitPdfsInSplitView }, state, runtime).find(row => row.id === 'fit-pdfs-in-split-view')
+    assert.equal(row?.checkboxValue, fitPdfsInSplitView)
+    assert.deepEqual(row?.actionPayload, { type: 'update-preference', key: 'fitPdfsInSplitView', value: !fitPdfsInSplitView })
+  }
+})
 test('General reflects runtime state and exposes real actions in three groups', () => {
   const rows = buildGeneralSettingsRows(preferences, state, runtime)
   assert.equal(rows.filter(row => row.kind === 'section-header').length, 2)

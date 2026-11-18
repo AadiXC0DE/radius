@@ -128,6 +128,13 @@ export function registerSiteMenuHandlers(): void {
     (event, request: SiteMenuShowRequest): SiteMenuShowResponse => {
       const normalizedRequest: SiteMenuShowRequest = {
         presentation: request?.presentation === 'page-actions' ? 'page-actions' : undefined,
+        pageActionsSessionId: typeof request?.pageActionsSessionId === 'string'
+          ? request.pageActionsSessionId.slice(0, 128) : undefined,
+        siteControls: request?.siteControls ? {
+          adsBlocked: typeof request.siteControls.adsBlocked === 'boolean' ? request.siteControls.adsBlocked : null,
+          autoPip: typeof request.siteControls.autoPip === 'boolean' ? request.siteControls.autoPip : null,
+          developerMode: typeof request.siteControls.developerMode === 'boolean' ? request.siteControls.developerMode : null,
+        } : undefined,
         sourceTabId: Number.isInteger(request?.sourceTabId) && Number(request.sourceTabId) > 0
           ? Number(request.sourceTabId)
           : undefined,

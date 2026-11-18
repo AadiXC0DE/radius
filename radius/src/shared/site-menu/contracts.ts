@@ -32,6 +32,9 @@ export interface SiteMenuThreatProtectionSummary {
 export interface SiteMenuShowRequest {
   /** The toolbar's quick actions card; omission preserves the permissions menu. */
   presentation?: 'page-actions'
+  /** Refresh only this already-open native card; never reopen a dismissed card. */
+  pageActionsSessionId?: string
+  siteControls?: SiteControlsState
   /** Exact native-shell source identity; omitted by legacy DOM callers. */
   sourceTabId?: number
   sourceCellId?: string | null
@@ -54,6 +57,15 @@ export interface SiteMenuShowRequest {
   screenX: number
   screenY: number
 }
+
+export interface SiteControlsState {
+  /** null means unavailable, not Off. */
+  adsBlocked: boolean | null
+  autoPip: boolean | null
+  developerMode: boolean | null
+}
+
+export type PageSiteControlCommand = 'refresh' | 'toggle-ads' | 'toggle-auto-pip' | 'toggle-developer-mode'
 
 export interface SiteMenuShowResponse {
   action: SiteMenuAction | null

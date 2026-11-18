@@ -68,6 +68,7 @@ export function buildRadiusViteAliases(input: {
     { find: 'remark-gfm', replacement: resolve(input.rootDir, 'node_modules/remark-gfm') },
     { find: 'streamdown', replacement: resolve(input.rootDir, 'node_modules/streamdown') },
     { find: 'tailwind-merge', replacement: resolve(input.rootDir, 'node_modules/tailwind-merge') },
+    { find: '@inspector/brand-icons/glyphs', replacement: resolve(input.packagesDir, 'brand-icons/src/glyphs.ts') },
     { find: '@inspector/brand-icons', replacement: resolve(input.packagesDir, 'brand-icons/src/index.tsx') },
     { find: '@inspector/contracts', replacement: resolve(input.packagesDir, 'contracts/src/index.ts') },
     { find: /^@inspector\/ghostty-terminal\/ghostty-vt\.wasm/, replacement: resolve(input.packagesDir, 'ghostty-terminal/assets/ghostty-vt.wasm') },
@@ -83,6 +84,7 @@ export function buildRadiusViteAliases(input: {
     { find: '@inspector/chat-core/model-picker', replacement: resolve(input.packagesDir, 'chat-core/src/modelPickerResolver.ts') },
     { find: '@inspector/chat-core/thinking-level-indicator', replacement: resolve(input.packagesDir, 'chat-core/src/thinkingLevelIndicator.ts') },
     { find: '@inspector/chat-core/visualization', replacement: resolve(input.packagesDir, 'chat-core/src/visualization.ts') },
+    { find: '@inspector/chat-core/agent-error', replacement: resolve(input.packagesDir, 'chat-core/src/agent-error.ts') },
     { find: '@inspector/chat-core', replacement: resolve(input.packagesDir, 'chat-core/src/index.ts') },
   )
 

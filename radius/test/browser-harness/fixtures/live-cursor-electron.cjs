@@ -300,7 +300,7 @@ async function main() {
     const chat = await tab.webContents.executeJavaScript(`{
       document.documentElement.classList.toggle('dark', ${dark});
       document.documentElement.dataset.privateBrowsing = ${JSON.stringify(String(mode === 'private'))};
-      for (const [key, value] of Object.entries(${JSON.stringify(buildProfileFrameStyle(profile.hex, profile.id))}))
+      for (const [key, value] of Object.entries(${JSON.stringify(buildProfileFrameStyle(profile.hex, ''))}))
         document.documentElement.style.setProperty(key, value);
       document.getElementById('theme-name').textContent = ${JSON.stringify(`${profile.label} · ${mode}`)};
       const style = getComputedStyle(document.getElementById('sent-message'));

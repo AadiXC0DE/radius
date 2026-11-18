@@ -875,6 +875,8 @@ export function registerTabTearOutHandlers(
         },
         windowSnapshotDataUrl,
         tabSnapshotDataUrl: nativeSource?.tabSnapshotDataUrl ?? request.tabSnapshotDataUrl,
+        nativeTabGlass: Boolean(nativeSource),
+        nativeTabGlassCornerRadius: nativeSource?.tabCornerRadius,
         tabRect: request.tabRect,
       })
       if (!started) {
@@ -912,8 +914,8 @@ export function registerTabTearOutHandlers(
             nativeDragOperationId, request.tab.tabId, 'position')
           if (!current) throw new Error('The native tab drag ended before preview handoff')
           updateNativeTabDragPreview(previewSessionId, session, tearOutPreviewBridge, current,
-            (action) => nativeBrowserShellTearOutSource(sourceWindow.id,
-              nativeDragOperationId, request.tab.tabId, action))
+            (action, returnFromRect) => nativeBrowserShellTearOutSource(sourceWindow.id,
+              nativeDragOperationId, request.tab.tabId, action, returnFromRect))
           session.lastPointer = current.pointer
           session.lastPreviewBounds = current.docked ? current.tabRect
             : getPreviewBounds(current.pointer, session.previewOffset, session.previewSize)
@@ -962,8 +964,8 @@ export function registerTabTearOutHandlers(
       session.lastPreviewBounds = liveSource.tabRect
     }
     if (liveSource && nativeOperationId && updateNativeTabDragPreview(request.previewSessionId, session, tearOutPreviewBridge, liveSource,
-      action => nativeBrowserShellTearOutSource(session.sourceWindowId, nativeOperationId,
-        session.tab.tabId, action))) {
+      (action, returnFromRect) => nativeBrowserShellTearOutSource(session.sourceWindowId, nativeOperationId,
+        session.tab.tabId, action, returnFromRect))) {
       return
     }
     if (phase === 'reordering') {

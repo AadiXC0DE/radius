@@ -11,13 +11,17 @@ final class RadiusNativeChromeMaterialTests: XCTestCase {
     defer { window.close() }
     let controls = RadiusNativeNavigationControlsView()
     controls.sidebarLayout = true
+    let downloads = RadiusNativeDownloadsControlView()
+    controls.downloadsControlView = downloads
     window.contentView?.addSubview(controls)
     let glasses = controls.subviews.compactMap { $0 as? RadiusNativeGlassEffectView }
     XCTAssertEqual(glasses.count, 2)
     let sidebar = try XCTUnwrap(glasses.first { $0.identifier?.rawValue == "radius.toolbar.sidebar-glass" })
     let navigation = try XCTUnwrap(glasses.first { $0.identifier?.rawValue == "radius.toolbar.navigation-glass" })
     for dark in [false, true] { for collapsed in [false, true] { for width: CGFloat in [180, 220, 360] {
+      for showsDownloads in [false, true] {
         controls.frame = RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: width)
+        downloads.update(presentation: .init(visible: showsDownloads), dark: dark)
         controls.update(activeTab: .init(tabId: 1, title: "Page", canGoBack: true),
           sidebarCollapsed: collapsed, dark: dark)
         controls.layoutSubtreeIfNeeded()
@@ -41,6 +45,7 @@ final class RadiusNativeChromeMaterialTests: XCTestCase {
           let native = try XCTUnwrap(sidebar.effectView as? NSGlassEffectView)
           XCTAssertNil(native.tintColor, "Sidebar glass stays neutral in both toggle states")
         }
+      }
     } } }
     controls.sidebarLayout = false
     controls.compactSplit = true

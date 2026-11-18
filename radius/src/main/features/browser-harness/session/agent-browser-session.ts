@@ -152,6 +152,9 @@ export class AgentBrowserSession {
   // Domains whose saved skill has already been surfaced to the agent in this
   // session, so mid-run navigation disclosures fire once per domain.
   readonly disclosedSkillDomains = new Set<string>()
+  // Set once the captcha-solver skill body has been attached to a tool result
+  // in this session; later challenges get a one-line reminder instead.
+  captchaSkillInjected = false
   lastUsedAt: number
 
   private readonly deps: AgentBrowserSessionDeps

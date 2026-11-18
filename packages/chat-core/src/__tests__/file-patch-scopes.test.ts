@@ -74,6 +74,59 @@ describe('item and turn file patch scopes', () => {
     expect(replayed.fileChangeSummary).toEqual({ filesChanged: 5, linesAdded: 5, linesRemoved: 0 })
   })
 
+  it('rolls the turn summary up when each turn update carries only the file that changed', () => {
+    // What the Codex bridge sends: a turn snapshot event names every path in
+    // the snapshot but carries one changed file, addressed to whichever edit
+    // tool is active. Each tool must still see the whole turn so far.
+    const reducer = new RadiusAgentEventReducer()
+    const events = [event(1, 'turn.started', { transcript: { interleavedTools: 'all' } })]
+    const files = Array.from({ length: 5 }, (_, index) => ({
+      path: `line-${index + 1}.txt`, kind: 'add', linesAdded: 1, linesRemoved: 0,
+      patch: `@@ -0,0 +1 @@\n+This is line ${index + 1}.\n`,
+    }))
+
+    for (const [index, file] of files.entries()) {
+      const toolId = `edit-${index + 1}`
+      events.push(event(events.length + 1, 'tool.started', {
+        toolId, toolName: 'CodexApplyPatch', args: { path: `/workspace/${file.path}` },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+      }))
+      events.push(event(events.length + 1, 'file.patch.updated', {
+        toolId, snapshotScope: 'item', snapshotPaths: [`/workspace/${file.path}`],
+        file: { ...file, path: `/workspace/${file.path}` },
+      }))
+      events.push(event(events.length + 1, 'file.patch.updated', {
+        toolId, snapshotScope: 'turn', snapshotPaths: files.slice(0, index + 1).map((entry) => entry.path),
+        file,
+      }))
+
+      const state = reducer.apply(events, { isStreaming: true })
+      expect(state.fileChangeSummary).toEqual({ filesChanged: index + 1, linesAdded: index + 1, linesRemoved: 0 })
+      const tools = toolsFromItems(state.agentItems)
+      expect(withTurnFilePatchSnapshot(tools[index]).payload).toMatchObject({
+        result: { success: { files: files.slice(0, index + 1), linesAdded: index + 1, linesRemoved: 0, snapshotScope: 'turn' } },
+      })
+      // Earlier tools keep the turn as it was when they were the active one.
+      if (index > 0) {
+        expect((withTurnFilePatchSnapshot(tools[0]).payload as { result: { success: { files: unknown[] } } })
+          .result.success.files).toHaveLength(1)
+      }
+    }
+
+    // The first file leaves the turn's diff; the event carries another file.
+    events.push(event(events.length + 1, 'file.patch.updated', {
+      toolId: 'edit-5', snapshotScope: 'turn', snapshotPaths: files.slice(1).map((entry) => entry.path), file: files[1],
+    }))
+    events.push(event(events.length + 1, 'turn.completed', { exitCode: 0 }))
+    const completed = reducer.apply(events, { isStreaming: false })
+    expect(completed.fileChangeSummary).toEqual({ filesChanged: 4, linesAdded: 4, linesRemoved: 0 })
+    expect(withTurnFilePatchSnapshot(toolsFromItems(completed.agentItems)[4]).payload).toMatchObject({
+      result: { success: { files: files.slice(1), linesAdded: 4 } },
+    })
+    const replayed = new RadiusAgentEventReducer().apply(events, { isStreaming: false })
+    expect(replayed.agentItems).toEqual(completed.agentItems)
+  })
+
   it.each(['', '/workspace/'])('keeps a genuinely multi-file call intact with path prefix %s', (prefix) => {
     const reducer = new RadiusAgentEventReducer()
     const files = ['first.ts', 'second.ts'].map((path) => ({ path, kind: 'modify', linesAdded: 2, linesRemoved: 1 }))

@@ -6,6 +6,9 @@
  * the provider stream was doing. Pure module: no electron imports, usable from
  * the worker bundle.
  */
+import { summarizeCodexDiagnostic } from './harness-diagnostic-summary.ts'
+import { isCodexSqliteInitializationFailure } from '../codex/app-server-failure.ts'
+
 export const HARNESS_DIAGNOSTIC_PREFIX = '[radius-diagnostic] '
 
 export type HarnessDiagnosticLevel = 'debug' | 'info' | 'warning' | 'error'
@@ -92,6 +95,13 @@ export function codexSseEventType(tail: string): string | null {
 
 /** `spanNoise` lets a caller that already ran isCodexTracingSpanNoise(line) skip the rescan. */
 export function classifyCodexAppServerLogLine(line: string, spanNoise?: boolean): Omit<HarnessDiagnostic, 'source'> | null {
+  if (isCodexSqliteInitializationFailure(line)) {
+    return {
+      category: 'state.sqlite-init-failed',
+      level: 'error',
+      message: 'Codex could not initialize its local SQLite state.',
+    }
+  }
   const { level, tail } = splitCodexLogLine(line)
   const sseType = codexSseEventType(tail)
   if (sseType) {
@@ -103,11 +113,11 @@ export function classifyCodexAppServerLogLine(line: string, spanNoise?: boolean)
   for (const pattern of CODEX_STREAM_HEALTH_PATTERNS) {
     if (pattern.targets && !pattern.targets.test(tail)) continue
     if (pattern.test.test(tail)) {
-      return { category: pattern.category, level: pattern.level, message: tail.slice(0, 600) }
+      return { category: pattern.category, level: pattern.level, message: tail.slice(0, 600), data: { ...summarizeCodexDiagnostic(tail) } }
     }
   }
   if ((level === 'ERROR' || level === 'WARN') && !/^codex_core_plugins::/.test(tail)) {
-    return { category: `log.${level.toLowerCase()}`, level: level === 'ERROR' ? 'error' : 'warning', message: tail.slice(0, 600) }
+    return { category: `log.${level.toLowerCase()}`, level: level === 'ERROR' ? 'error' : 'warning', message: tail.slice(0, 600), data: { ...summarizeCodexDiagnostic(tail) } }
   }
   return null
 }

@@ -97,18 +97,15 @@ export function useWebContentsBrowserControls(
 
   const getAdsBlocked = useCallback(async (): Promise<boolean> => {
     const url = state?.url.trim()
-    if (!url) return false
-    try {
-      const blockingState = await window.browserShell.contentBlocking.getSiteState({ url })
-      return blockingState.effectiveEnabled
-    } catch {
-      return false
-    }
+    if (!url || !window.browserShell.contentBlocking?.setSiteEnabled) throw new Error('Ad blocking controls unavailable')
+    const blockingState = await window.browserShell.contentBlocking.getSiteState({ url })
+    if (typeof blockingState?.effectiveEnabled !== 'boolean') throw new Error('Ad blocking state unavailable')
+    return blockingState.effectiveEnabled
   }, [state?.url])
 
   const setAdsBlocked = useCallback(async (blocked: boolean) => {
     const url = state?.url.trim()
-    if (!url) return
+    if (!url) throw new Error('Ad blocking controls unavailable')
     try {
       await window.browserShell.contentBlocking.setSiteEnabled({ url, enabled: blocked })
       if (typedWebContents && !typedWebContents.isDestroyed) {
@@ -117,30 +114,28 @@ export function useWebContentsBrowserControls(
       }
     } catch (error) {
       console.error('[browser-shell] set ads blocking failed', error)
+      throw error
     }
   }, [onNavigate, state?.url, typedWebContents])
 
   const getAutoPipEnabled = useCallback(async (): Promise<boolean> => {
     const url = state?.url.trim()
-    if (!typedWebContents?.contentSettings || !url) return false
-    try {
-      const value = await typedWebContents.contentSettings.get('auto-picture-in-picture', url)
-      return value !== 'block'
-    } catch {
-      return false
-    }
+    if (!typedWebContents?.contentSettings?.get || !typedWebContents.contentSettings.set || !url || typedWebContents.isDestroyed) throw new Error('Automatic PiP controls unavailable')
+    const value = await typedWebContents.contentSettings.get('auto-picture-in-picture', url)
+    if (typeof value !== 'string' || !value) throw new Error('Automatic PiP state unavailable')
+    return value !== 'block'
   }, [state?.url, typedWebContents])
 
   const setAutoPipEnabled = useCallback(async (enabled: boolean) => {
     const url = state?.url.trim()
-    if (!typedWebContents?.contentSettings || !url) return
+    if (!typedWebContents?.contentSettings?.set || !url || typedWebContents.isDestroyed) throw new Error('Automatic PiP controls unavailable')
     let host = ''
     try {
       host = new URL(url).hostname
     } catch {
-      return
+      throw new Error('Automatic PiP site unavailable')
     }
-    if (!host) return
+    if (!host) throw new Error('Automatic PiP site unavailable')
     try {
       await typedWebContents.contentSettings.set(
         'auto-picture-in-picture',
@@ -149,6 +144,7 @@ export function useWebContentsBrowserControls(
       )
     } catch (error) {
       console.error('[browser-shell] set auto picture-in-picture failed', error)
+      throw error
     }
   }, [state?.url, typedWebContents])
 

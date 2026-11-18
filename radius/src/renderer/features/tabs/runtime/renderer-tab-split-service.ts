@@ -1,3 +1,6 @@
+import { rendererChatRuntimeService } from '@renderer/features/chat/host/renderer-chat-runtime-service'
+import { isChatCreationUrl } from '@shared/chat/chat-creation-seed'
+import { seedChatCreation } from './chat-creation-seed'
 import {
   buildRadiusCoreTerminalPopoutPageUrl,
   parseTerminalPopoutPageUrl,
@@ -18,7 +21,12 @@ import {
   recordBenchmarkEvent,
 } from '../lib/benchmark-diagnostics'
 import type { TabManager, WebContentsHandle } from './tab-manager'
-import { browserShellMetadataWithTabExtras, type BrowserShellTabExtras } from '../state/tab-extras-store'
+import { browserShellMetadataWithTabExtras, browserShellTabExtrasFromMetadata, browserShellTabExtrasStore, type BrowserShellTabExtras } from '../state/tab-extras-store'
+import { buildTabGroupsFromNativeSnapshots } from '../groups/tab-groups'
+import { resolveNewChatWorkspace } from '@renderer/features/chat/lib/chat-workspace-inheritance'
+import { rendererChatHostStore } from '@renderer/features/chat/host/renderer-chat-host-store'
+import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
+import { withWorkspaceTabPresentation } from '../lib/workspace-tab-descriptor'
 import type {
   TabWorkspaceModel,
   WorkspaceActivationOutcome,
@@ -207,6 +215,32 @@ export class RendererTabSplitService {
   private owner: object | null = null
   private binding: RendererTabSplitRuntimeBinding | null = null
 
+  constructor(
+    private readonly readExtras = browserShellTabExtrasStore.getExtras,
+    private readonly readProject: (id: string) => ProjectRecord | undefined =
+      id => rendererChatHostStore.getSnapshot().projectsById[id],
+    private readonly readRuntime = rendererChatRuntimeService.getRuntimeSelectionForTab,
+  ) {}
+
+  private newTabMetadata(
+    binding: RendererTabSplitRuntimeBinding,
+    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
+    anchorTabId: number | null,
+  ): unknown {
+    if (anchorTabId === null) return undefined
+    const anchor = snapshot.states.find(state => state.id === anchorTabId)
+    const extras = { ...this.readExtras(anchorTabId), ...browserShellTabExtrasFromMetadata(anchor?.metadata) }
+    const tabGroups = buildTabGroupsFromNativeSnapshots(
+      snapshot.states.map(state => ({ tabId: state.id, groupId: state.groupId ?? -1 })),
+      snapshot.groups, binding.workspaceModel.getLatest().groups,
+    )
+    const scope = resolveNewChatWorkspace({ browserTabId: anchorTabId, tabGroups, extras,
+      readProject: this.readProject, entryPoint: 'new-split' })
+    // A fresh unassigned pane must not inherit the source conversation's
+    // scratch folder, draft, page attachment, or conversation id.
+    return scope.projectPath ? browserShellMetadataWithTabExtras(undefined, scope, false) : undefined
+  }
+
   bind(owner: object, binding: RendererTabSplitRuntimeBinding): () => boolean {
     this.owner = owner
     this.binding = binding
@@ -343,8 +377,14 @@ export class RendererTabSplitService {
     ) return null
     const anchorTabId = explicitAnchorTabId ?? focusedLeaf(before.layout)?.tabId ?? before.activeTabId
     const expectedRevision = before.revision
-    const url = binding.resolveBlankTabUrl('new-tab')
-    if (!url) return null
+    const rawUrl = binding.resolveBlankTabUrl('new-tab')
+    if (!rawUrl) return null
+    const scope = browserShellTabExtrasFromMetadata(this.newTabMetadata(binding, before, anchorTabId))
+    const metadata = browserShellMetadataWithTabExtras(undefined, {
+      ...scope,
+      ...(anchorTabId !== null ? { startChatRuntime: this.readRuntime(anchorTabId) } : {}),
+    }, false)
+    const url = seedChatCreation(withWorkspaceTabPresentation(rawUrl, browserShellTabExtrasFromMetadata(metadata)), browserShellTabExtrasFromMetadata(metadata))
     binding.workspaceModel.clearAutoLastTabReplacement()
     const anchor = anchorTabId === null
       ? null
@@ -356,6 +396,7 @@ export class RendererTabSplitService {
           activeTab: 'created',
           cause: { source: 'radius', label: 'runtime.split-tab-with-new-tab' },
           expectedRevision,
+          ...(metadata ? { metadata } : {}),
         })
       : await binding.workspaceModel.createActiveTab(url, {
           cause: { source: 'radius', label: 'runtime.split-tab-with-new-tab.no-anchor' },
@@ -393,10 +434,14 @@ export class RendererTabSplitService {
         : null
     if (explicitAnchorTabId !== null && requestedAnchorTabId === null) return null
     const anchorTabId = requestedAnchorTabId ?? focusedLeaf(before.layout)?.tabId ?? before.activeTabId
-    const url = splitTabUrl(rawValue)
-    const metadata = options.tabExtras
-      ? browserShellMetadataWithTabExtras(undefined, options.tabExtras, false)
-      : undefined
+    const inheritedMetadata = options.tabExtras ? undefined : this.newTabMetadata(binding, before, anchorTabId)
+    const scope = options.tabExtras ?? browserShellTabExtrasFromMetadata(inheritedMetadata)
+    const metadata = isChatCreationUrl(splitTabUrl(rawValue)) && anchorTabId !== null
+      ? browserShellMetadataWithTabExtras(undefined, {
+          ...scope, startChatRuntime: scope?.startChatRuntime ?? this.readRuntime(anchorTabId),
+        }, false)
+      : options.tabExtras ? browserShellMetadataWithTabExtras(undefined, options.tabExtras, false) : inheritedMetadata
+    const url = seedChatCreation(withWorkspaceTabPresentation(splitTabUrl(rawValue), browserShellTabExtrasFromMetadata(metadata)), browserShellTabExtrasFromMetadata(metadata))
     const anchor = anchorTabId === null
       ? null
       : binding.tabManager.list().find((handle) => handle.id === anchorTabId) ?? null

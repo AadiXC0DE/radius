@@ -176,6 +176,118 @@ static void TestColorButtonHoverCleanup(void) {
   [editor removeFromSuperview];[window close];
 }
 
+static void TestColorButtonRetainedPixels(void) {
+  for(NSString* appearance in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]) {
+    RadiusSettingsColorEditor* editor=[[RadiusSettingsColorEditor alloc]initWithFrame:NSZeroRect];
+    editor.appearance=[NSAppearance appearanceNamed:appearance];
+    for(RadiusSettingsActionButton* button in @[editor.addButton,editor.removeButton]) {
+      button.enabled=YES;
+      NSBitmapImageRep* bitmap=[[NSBitmapImageRep alloc]initWithBitmapDataPlanes:nil pixelsWide:26 pixelsHigh:26
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+      NSGraphicsContext* context=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+      [NSGraphicsContext saveGraphicsState];NSGraphicsContext.currentContext=context;
+      [button.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        // Reuse the backing store, as a layer-backed control does on repaint.
+        for(NSInteger cycle=0;cycle<4;cycle++) {
+          button.hovered=YES;[button highlight:YES];[button drawRect:button.bounds];
+          Check([bitmap colorAtX:5 y:13].alphaComponent>0.05,@"Color action paints its pressed background");
+          [button highlight:NO];button.hovered=NO;button.state=NSControlStateValueOff;
+          [button drawRect:button.bounds];
+          Check([bitmap colorAtX:5 y:13].alphaComponent==0,@"Idle repaint erases the previous color-action background pixels");
+          button.hovered=YES;[button drawRect:button.bounds];button.enabled=NO;[button drawRect:button.bounds];
+          Check([bitmap colorAtX:5 y:13].alphaComponent==0,@"Disabling a color action erases the previous hover pixels");
+          button.enabled=YES;
+        }
+      }];
+      [NSGraphicsContext restoreGraphicsState];
+    }
+  }
+}
+
+static NSEvent* TexturePointer(RadiusSettingsTextureSlider* slider, NSEventType type, CGFloat x) {
+  return [NSEvent mouseEventWithType:type location:[slider convertPoint:NSMakePoint(x,15) toView:nil]
+    modifierFlags:0 timestamp:0 windowNumber:slider.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+}
+
+static void TestTextureSliderInteraction(void) {
+  NSWindow* window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,288,398)
+    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+  window.releasedWhenClosed=NO;
+  RadiusSettingsColorEditor* editor=[[RadiusSettingsColorEditor alloc]initWithFrame:NSZeroRect];window.contentView=editor;
+  Check(editor.addButton.superview==editor.colorActions && editor.removeButton.superview==editor.colorActions,@"Plus and minus belong to their own section");
+  Check(NSMaxY(editor.field.frame)<=NSMinY(editor.colorActions.frame),@"Color actions do not overlap the dot field");
+  Check(NSContainsRect(editor.colorActions.bounds,editor.addButton.frame) && NSContainsRect(editor.colorActions.bounds,editor.removeButton.frame),@"Both color action hit areas stay in the footer");
+  Check(fabs(NSMidX(NSUnionRect(editor.addButton.frame,editor.removeButton.frame))-NSMidX(editor.colorActions.bounds))<0.01,@"Color actions are centered as a pair");
+  Check([editor.glassSlider.valueLabel hitTest:NSZeroPoint]==nil,@"Value bubbles never intercept palette or slider input");
+  __block NSInteger previews=0,lookCommits=0;__block NSDictionary* lastLook=nil;
+  editor.onLookPreview=^(NSDictionary* look){previews++;lastLook=look;};
+  editor.onLookCommit=^(NSDictionary* look){lookCommits++;lastLook=look;};
+  [editor.glassSlider mouseDown:TexturePointer(editor.glassSlider,NSEventTypeLeftMouseDown,12+0.34*editor.glassSlider.trackWidth)];
+  Check(previews==1 && lookCommits==0 && fabs([lastLook[@"transparency"]doubleValue]-0.34)<0.001,@"Real editor receives live transparency previews");
+  [editor.glassSlider mouseUp:TexturePointer(editor.glassSlider,NSEventTypeLeftMouseUp,editor.glassSlider.thumbX)];
+  Check(lookCommits==1 && ![lastLook[@"glass"]boolValue],@"Pointer release persists transparency exactly once");
+  [window makeFirstResponder:nil];
+
+  RadiusSettingsTextureSlider* slider=[[RadiusSettingsTextureSlider alloc]initWithFrame:editor.glassSlider.frame];
+  [editor addSubview:slider];slider.valueLabel=editor.glassSlider.valueLabel;
+  __block NSInteger commits=0;slider.onCommit=^{commits++;};
+  slider.doubleValue=0.34;
+  CGFloat selected=0.34*slider.trackWidth;
+  Check(fabs([slider waveOffsetAtX:10])>1,@"Selected transparency has a visible squiggle");
+  Check([slider waveOffsetAtX:selected]==0 && [slider waveOffsetAtX:selected+10]==0,@"Wave becomes a straight line at and after the thumb");
+  Check(fabs([slider waveOffsetAtX:selected-0.01]-sin((selected-0.01)/7.5)*4.5)<0.001,@"Wave retains its amplitude right up to the thumb, without a moving taper");
+  slider.doubleValue=0;Check([slider waveOffsetAtX:0]==0,@"Zero transparency has no selected wave");
+  slider.doubleValue=0.34;[slider updateValueLabel];
+  Check([slider.accessibilityValue doubleValue]==0.34 && [slider.valueLabel.stringValue isEqual:@"Transparency 34%"],@"Tooltip and accessibility reflect loaded values");
+  NSEvent* hover=[NSEvent enterExitEventWithType:NSEventTypeMouseEntered location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:0 trackingNumber:0 userData:nullptr];
+  [slider mouseEntered:hover];Check(!slider.valueLabel.hidden,@"Hover reveals the value");
+  [slider mouseExited:hover];Check(slider.valueLabel.hidden,@"Leaving an unfocused slider hides the value");
+  CGFloat fixedPeak=[slider waveOffsetAtX:10];
+  Check([slider waveOffsetAtX:100]==0,@"Unrevealed wave remains hidden");
+  [slider mouseDown:TexturePointer(slider,NSEventTypeLeftMouseDown,slider.thumbX)];
+  [slider mouseDragged:TexturePointer(slider,NSEventTypeLeftMouseDragged,12+0.68*slider.trackWidth)];
+  Check(slider.dragging && fabs(slider.doubleValue-0.68)<0.001 && commits==0,@"Dragging previews immediately without committing");
+  Check([slider waveOffsetAtX:10]==fixedPeak,@"Dragging preserves the position and height of existing peaks");
+  Check(fabs([slider waveOffsetAtX:100]-sin(100/7.5)*4.5)<0.001,@"Dragging right reveals more of the fixed wave");
+  Check(NSContainsRect(editor.bounds,slider.valueLabel.frame),@"Value tooltip stays inside the picker");
+  [slider mouseUp:TexturePointer(slider,NSEventTypeLeftMouseUp,slider.thumbX)];
+  Check(!slider.dragging && commits==1 && [slider waveOffsetAtX:10]==fixedPeak,@"Release commits once without shifting the wave");
+  [slider mouseDown:TexturePointer(slider,NSEventTypeLeftMouseDown,slider.thumbX)];
+  Check([slider waveOffsetAtX:10]==fixedPeak,@"Re-grabbing leaves the wave stationary");
+  [slider mouseUp:TexturePointer(slider,NSEventTypeLeftMouseUp,slider.thumbX)];
+  [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:RadiusInteractionDuration+0.05]];
+  Check([slider waveOffsetAtX:10]==fixedPeak && fabs(slider.doubleValue-0.68)<0.001,@"There is no trailing motion after release");
+
+  [slider mouseDown:TexturePointer(slider,NSEventTypeLeftMouseDown,80)];
+  [slider mouseDragged:TexturePointer(slider,NSEventTypeLeftMouseDragged,12+0.34*slider.trackWidth)];
+  Check([slider waveOffsetAtX:10]==fixedPeak && [slider waveOffsetAtX:100]==0,@"Dragging left hides the wave without translating or shrinking it");
+  for(CGFloat x=0;x<slider.doubleValue*slider.trackWidth;x+=1){
+    Check(fabs([slider waveOffsetAtX:x]-sin(x/7.5)*4.5)<0.001,@"Every revealed sample uses the same stationary waveform");
+  }
+  [slider mouseUp:TexturePointer(slider,NSEventTypeLeftMouseUp,slider.thumbX)];
+  [slider mouseDown:TexturePointer(slider,NSEventTypeLeftMouseDown,500)];
+  Check(slider.glass && slider.doubleValue==1,@"Dragging right retains the distinct Glass endpoint");
+  [slider mouseUp:TexturePointer(slider,NSEventTypeLeftMouseUp,500)];
+  [slider accessibilityPerformDecrement];Check(!slider.glass && slider.doubleValue==1,@"Keyboard and VoiceOver leave Glass at 100 percent");
+  [slider accessibilityPerformIncrement];Check(slider.glass,@"Keyboard and VoiceOver can reenter Glass");
+  [slider mouseDown:TexturePointer(slider,NSEventTypeLeftMouseDown,-100)];
+  Check(!slider.glass && slider.doubleValue==0,@"Dragging outside the left edge clamps to zero");
+  [slider mouseUp:TexturePointer(slider,NSEventTypeLeftMouseUp,-100)];
+
+  RadiusSettingsTextureSlider* grain=editor.grainSlider;
+  grain.doubleValue=0.2;CGFloat unselected=[grain grainOpacityAtX:100];
+  Check([grain grainOpacityAtX:10]>unselected,@"Grain speckles distinguish the selected and unselected regions");
+  grain.doubleValue=0.8;Check([grain grainOpacityAtX:100]>unselected,@"Grain selection follows the thumb");
+  [grain mouseDown:TexturePointer(grain,NSEventTypeLeftMouseDown,500)];
+  Check(!grain.glass && grain.doubleValue==1,@"Grain uses the full track without a Glass endpoint");
+  [grain mouseUp:TexturePointer(grain,NSEventTypeLeftMouseUp,500)];
+  [slider mouseDown:TexturePointer(slider,NSEventTypeLeftMouseDown,100)];
+  [slider mouseUp:TexturePointer(slider,NSEventTypeLeftMouseUp,100)];
+  [slider removeFromSuperview];
+  Check(!slider.dragging && slider.valueLabel.hidden,@"Detaching the picker immediately clears dragging and tooltip");
+  [window close];
+}
+
 static void TestColorEditorResizing(NSString* artifacts) {
   NSScreen* testScreen=nil;
   if(artifacts && getenv("CODEX_VIRTUAL_DISPLAY_ID")) {
@@ -185,6 +297,7 @@ static void TestColorEditorResizing(NSString* artifacts) {
   }
   for (NSNumber* dark in @[@NO,@YES]) {
     RadiusSettingsColorEditor* editor=[[RadiusSettingsColorEditor alloc]initWithFrame:NSZeroRect];
+    if(artifacts){NSMutableDictionary* look=[RadiusDefaultLook(@"#EBC8D0") mutableCopy];look[@"glass"]=@NO;look[@"transparency"]=@0.34;look[@"grain"]=@0.2;[editor configureLook:look];editor.glassSlider.hovered=YES;[editor.glassSlider updateValueLabel];}
     RadiusSettingsPopover* popover=[RadiusSettingsPopover new];
     NSViewController* controller=[NSViewController new];controller.view=editor;
     popover.contentViewController=controller;popover.contentSize=editor.frame.size;
@@ -234,6 +347,8 @@ int main(int argc, char** argv) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     TestColorButtonHoverCleanup();
+    TestColorButtonRetainedPixels();
+    TestTextureSliderInteraction();
     NSString* colorArtifacts=argc>2 && strcmp(argv[1],"--color-layout")==0?[NSString stringWithUTF8String:argv[2]]:nil;
     if(colorArtifacts)[NSFileManager.defaultManager createDirectoryAtPath:colorArtifacts withIntermediateDirectories:YES attributes:nil error:nil];
     TestColorEditorResizing(colorArtifacts);
@@ -653,6 +768,19 @@ int main(int argc, char** argv) {
       @"items":@[@{@"id":@"space-one",@"name":@"Projects",@"profileId":@"one",@"profileName":@"One",@"colorId":@"blue",@"canDelete":@YES,@"tabCount":@0,@"defaultDownloadDirectory":@"/Users/example/Downloads"}],
       @"profiles":@[@{@"id":@"one",@"name":@"One"},@{@"id":@"two",@"name":@"Two"}],@"defaultProfileId":@"one",
       @"colorOptions":@[@{@"id":@"blue",@"label":@"Blue",@"hex":@"#3296BF"}]}};
+    for (NSString* editor in @[@"icon", @"rename", @"theme"]) {
+      PreferencesWindowController* linked = [[PreferencesWindowController alloc] init];
+      NSMutableDictionary* linkedSnapshot = [c.snapshot mutableCopy];
+      linkedSnapshot[@"selectedPaneId"] = @"spaces";
+      linkedSnapshot[@"metadata"] = @{@"spaceId":@"space-one", @"spaceEditor":editor};
+      NSString* json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:linkedSnapshot options:0 error:nil] encoding:NSUTF8StringEncoding];
+      Check([linked showWithSnapshotJson:json], @"Space menu opens native Settings");
+      Check([linked.selectedSpaceId isEqual:@"space-one"], @"Space menu targets the clicked identity");
+      if ([editor isEqual:@"icon"]) Check(linked.spaceIconPopover.isShown, @"Icon command opens its picker");
+      if ([editor isEqual:@"theme"]) Check(linked.spaceLookPopover.isShown, @"Theme command opens its editor");
+      if ([editor isEqual:@"rename"]) Check(linked.spaceNameField.currentEditor != nil, @"Rename command focuses the Space name");
+      [linked.spaceIconPopover performClose:nil]; [linked.spaceLookPopover performClose:nil]; [linked.window orderOut:nil];
+    }
     [c selectPane:@"spaces" emitAction:YES];
     Check(!c.selectedSpaceId.length && !c.creatingSpace,@"Spaces opens its independent list");
     [c visitSettingsRoute:@{@"paneId":@"spaces",@"spaceId":@"space-one"}];

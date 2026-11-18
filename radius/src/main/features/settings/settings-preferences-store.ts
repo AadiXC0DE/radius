@@ -1,4 +1,4 @@
-import { normalizeAppIconId, type AppIconId } from '@shared/settings/app-icons'
+import { DEFAULT_APP_ICON_ID, normalizeAppIconId, type AppIconId } from '@shared/settings/app-icons'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 
@@ -40,6 +40,7 @@ export type NativeSettingsPreferences = {
   keepMacAwake: boolean
   warnBeforeQuitting: boolean
   spaceSwipeHaptics: boolean
+  fitPdfsInSplitView: boolean
   updateAutomatically: boolean
   defaultDownloadDirectory: string
   askWhereToSaveDownloads: boolean
@@ -125,7 +126,7 @@ function parseStringRecord(value: unknown): Record<string, string> {
 
 const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   chatModelFavorites: {},
-  appIcon: 'default',
+  appIcon: DEFAULT_APP_ICON_ID,
   themePreference: 'system',
   tabLayout: 'sidebar',
   devToolsMode: 'inline',
@@ -135,6 +136,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   keepMacAwake: false,
   warnBeforeQuitting: true,
   spaceSwipeHaptics: true,
+  fitPdfsInSplitView: true,
   updateAutomatically: false,
   defaultDownloadDirectory: '',
   askWhereToSaveDownloads: false,
@@ -187,6 +189,7 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     keepMacAwake: next.keepMacAwake === true,
     warnBeforeQuitting: next.warnBeforeQuitting !== false,
     spaceSwipeHaptics: next.spaceSwipeHaptics !== false,
+    fitPdfsInSplitView: next.fitPdfsInSplitView !== false,
     updateAutomatically: next.updateAutomatically === true,
     defaultDownloadDirectory: typeof next.defaultDownloadDirectory === 'string' ? next.defaultDownloadDirectory : '',
     askWhereToSaveDownloads: next.askWhereToSaveDownloads === true,

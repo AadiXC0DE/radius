@@ -1,18 +1,54 @@
 import type { NativeTabTearOutSource } from '../native-shell/native-browser-shell-bridge'
 import type { NativeTabTearOutPreviewBridge } from './native-tab-tearout-preview-bridge'
 
+type NativeTabDragState = { nativePreviewClaimed?: boolean; nativeDocked?: boolean }
+type NativeTabDragPreview = Pick<NativeTabTearOutPreviewBridge,
+  'isPreviewReady' | 'updatePreview' | 'beginLift' | 'returnToDockedReplica'>
+  & Partial<Pick<NativeTabTearOutPreviewBridge, 'getPreviewBounds'>>
+/** Re-entry hands the row back on this pointer sample. Glass must not wait
+ * for the detached preview's spring or a follow-up opacity transition. */
+function returnToNativeSidebar(
+  id: string, state: NativeTabDragState, preview: NativeTabDragPreview,
+  source: (action: 'position' | 'release', returnFromRect?: NativeTabTearOutSource['tabRect']) => NativeTabTearOutSource | null,
+): void {
+  const current = source('position')
+  if (!current?.docked) return
+  const returnFromRect = preview.getPreviewBounds?.(id) ?? undefined
+  if (!preview.returnToDockedReplica(id, { bounds: current.tabRect, alphaOverride: 0 })) return
+  state.nativeDocked = true
+  try {
+    if (!source('release', returnFromRect)) {
+      preview.updatePreview(id, { bounds: current.tabRect, pointer: current.pointer, alphaOverride: 1 })
+      return
+    }
+  } catch (error) {
+    preview.updatePreview(id, { bounds: current.tabRect, pointer: current.pointer, alphaOverride: 1 })
+    console.warn('[tab-tearout] returning the native sidebar row failed', error)
+    return
+  }
+  state.nativePreviewClaimed = false
+  state.nativeDocked = true
+}
+
 /** Start with only the split targets visible. AppKit retains the sidebar row
  * until a live detach decision permits the floating preview to claim it. */
 export function updateNativeTabDragPreview(
   previewSessionId: string,
-  state: { nativePreviewClaimed?: boolean; nativeDocked?: boolean },
-  preview: Pick<NativeTabTearOutPreviewBridge,
-    'isPreviewReady' | 'updatePreview' | 'beginLift' | 'returnToDockedReplica'>,
+  state: NativeTabDragState,
+  preview: NativeTabDragPreview,
   current: NativeTabTearOutSource,
-  source: (action: 'capture' | 'claim' | 'release') => NativeTabTearOutSource | null,
+  source: (action: 'capture' | 'claim' | 'release' | 'position', returnFromRect?: NativeTabTearOutSource['tabRect']) => NativeTabTearOutSource | null,
 ): boolean {
   if (state.nativePreviewClaimed) {
-    return updateNativeTabTearOutMorph(previewSessionId, state, preview, current)
+    if (!current.docked) {
+      if (!state.nativeDocked) return false
+      preview.updatePreview(previewSessionId, { pointer: current.pointer })
+      preview.beginLift(previewSessionId)
+      state.nativeDocked = false
+      return true
+    }
+    returnToNativeSidebar(previewSessionId, state, preview, source)
+    return true
   }
   if (current.docked) {
     preview.updatePreview(previewSessionId, {
@@ -26,6 +62,7 @@ export function updateNativeTabDragPreview(
   if (!captured?.tabSnapshotDataUrl || !preview.updatePreview(previewSessionId, {
     bounds: captured.tabRect, pointer: captured.pointer, tabRect: captured.tabRect,
     tabSnapshotDataUrl: captured.tabSnapshotDataUrl, alphaOverride: 0,
+    nativeTabGlassCornerRadius: captured.tabCornerRadius,
   })) {
     throw new Error('The native tab drag could not refresh its preview before handoff')
   }
@@ -60,35 +97,6 @@ export function handoffNativeTabTearOutPreview(
   return claimed
 }
 
-/** Returns true when the source sidebar owns the current drag geometry.
- * Reversals retarget once; ordinary pointer samples never restart the spring. */
-export function updateNativeTabTearOutMorph(
-  previewSessionId: string,
-  state: { nativeDocked?: boolean },
-  preview: Pick<NativeTabTearOutPreviewBridge, 'returnToDockedReplica' | 'updatePreview' | 'beginLift'>,
-  source: NativeTabTearOutSource,
-): boolean {
-  if (source.docked) {
-    if (!state.nativeDocked) {
-      preview.returnToDockedReplica(previewSessionId, { bounds: source.tabRect, alphaOverride: 1 })
-      state.nativeDocked = true
-    } else {
-      preview.updatePreview(previewSessionId, {
-        bounds: source.tabRect, pointer: source.pointer, tabRect: source.tabRect, alphaOverride: 1,
-      })
-    }
-    return true
-  }
-  if (state.nativeDocked) {
-    // Do not jump to pointer-centered bounds before sampling the visible morph.
-    preview.updatePreview(previewSessionId, { pointer: source.pointer })
-    preview.beginLift(previewSessionId)
-    state.nativeDocked = false
-    return true
-  }
-  return false
-}
-
 /** Keep a single visible owner through mouse-up, not just through re-entry.
  * A bounded wait also releases the row if a panel/window disappears. */
 export async function returnNativeTabTearOutPreview(
@@ -102,7 +110,9 @@ export async function returnNativeTabTearOutPreview(
     // A reorder-only session never owned visible row pixels. Retire its split
     // targets without briefly revealing the hidden replica on mouse-up/Escape.
     const current = claimed ? source('position') : null
-    if (current && preview.returnToDockedReplica(previewSessionId, { bounds: current.tabRect, alphaOverride: 1 })) {
+    if (current?.docked) {
+      preview.returnToDockedReplica(previewSessionId, { bounds: current.tabRect, alphaOverride: 0 })
+    } else if (current && preview.returnToDockedReplica(previewSessionId, { bounds: current.tabRect, alphaOverride: 1 })) {
       const deadline = performance.now() + 2_000
       while (preview.isPreviewReady(previewSessionId) && !preview.isPreviewSettled(previewSessionId)
         && performance.now() < deadline) {

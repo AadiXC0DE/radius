@@ -5,6 +5,61 @@ import XCTest
 
 @MainActor
 final class RadiusNativeNavigationChromeTests: XCTestCase {
+  func testCreationSwipeCarriesDownloadsAndProgressThroughReversalAndCancel() throws {
+    let controls = RadiusNativeNavigationControlsView(
+      frame: RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: 300))
+    let downloads = RadiusNativeDownloadsControlView(frame: .zero)
+    controls.sidebarLayout = true
+    controls.downloadsControlView = downloads
+    downloads.update(presentation: .init(visible: true, showProgress: true, progress: 0.5),
+      dark: false, reducedMotion: true)
+    controls.layoutSubtreeIfNeeded()
+    let reload = try XCTUnwrap(controls.subviews.first {
+      $0.accessibilityIdentifier() == "radius.toolbar.reload"
+    })
+    let toggle = try XCTUnwrap(controls.subviews.first {
+      $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar"
+    })
+    let frame = downloads.frame
+    let progressFrame = downloads.debugProgressFrame
+    let hitPoint = CGPoint(x: controls.frame.minX + frame.midX,
+      y: controls.frame.minY + frame.midY)
+    XCTAssertNotNil(controls.hitTest(hitPoint))
+
+    for translation: CGFloat in [-15, -80, -30, 0] {
+      controls.presentSpaceCreation(translation: translation, hidden: false)
+      // Download updates and sidebar relayouts must not reset the swipe.
+      downloads.update(presentation: .init(visible: true, showProgress: true, progress: 0.5),
+        dark: false, reducedMotion: true)
+      controls.needsLayout = true
+      controls.layoutSubtreeIfNeeded()
+      XCTAssertEqual(downloads.layer?.transform.m41, translation)
+      XCTAssertEqual(downloads.layer?.transform.m41, reload.layer?.transform.m41)
+      XCTAssertEqual(downloads.frame, frame)
+      XCTAssertEqual(downloads.debugProgressFrame, progressFrame)
+      XCTAssertEqual(toggle.layer?.transform.m41, 0)
+      XCTAssertFalse(downloads.isHidden)
+      XCTAssertEqual(downloads.isAccessibilityHidden(), translation != 0)
+      if translation != 0 {
+        XCTAssertNil(controls.hitTest(hitPoint), "Moving downloads cannot act at stale coordinates")
+      } else {
+        XCTAssertNotNil(controls.hitTest(hitPoint))
+      }
+    }
+
+    controls.presentSpaceCreation(translation: 0, hidden: false, interactive: false)
+    XCTAssertNil(controls.hitTest(hitPoint))
+    XCTAssertTrue(downloads.isAccessibilityHidden())
+    controls.presentSpaceCreation(translation: 0, hidden: true)
+    XCTAssertTrue(downloads.isHidden)
+    // The shell restores download visibility from its presentation on exit.
+    downloads.update(presentation: .init(visible: true), dark: false, reducedMotion: true)
+    controls.presentSpaceCreation(translation: 0, hidden: false)
+    XCTAssertFalse(downloads.isHidden)
+    XCTAssertFalse(downloads.isAccessibilityHidden())
+    XCTAssertNotNil(controls.hitTest(hitPoint))
+  }
+
   func testCreationSlidesPageActionsWithTheirGlassAndRestoresAfterCancel() throws {
     let controls = RadiusNativeNavigationControlsView(
       frame: RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: 300))
@@ -20,6 +75,65 @@ final class RadiusNativeNavigationChromeTests: XCTestCase {
     let pageActions = controls.subviews.filter {
       ["radius.toolbar.navigate-back", "radius.toolbar.navigate-forward", "radius.toolbar.reload"]
         .contains($0.accessibilityIdentifier())
+    }
+    XCTAssertEqual(pageActions.count, 3)
+    let glass = try XCTUnwrap(controls.subviews.first { $0.identifier?.rawValue == "radius.toolbar.navigation-glass" })
+    let toggle = try XCTUnwrap(controls.subviews.first { $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar" })
+    let frames = pageActions.map(\.frame)
+    for translation: CGFloat in [-15, -80, -30] {
+      controls.presentSpaceCreation(translation: translation, hidden: false)
+      controls.update(activeTab: tab, sidebarCollapsed: false, dark: false)
+      controls.layoutSubtreeIfNeeded()
+      for view in pageActions + [glass] {
+        XCTAssertEqual(view.layer?.transform.m41, translation)
+        XCTAssertTrue(view.isAccessibilityHidden())
+        XCTAssertFalse(view.isHidden)
+      }
+      XCTAssertEqual(pageActions.map(\.frame), frames)
+      XCTAssertEqual(toggle.layer?.transform.m41, 0)
+      controls.debugPerformNavigateBack(); controls.debugPerformNavigateForward(); controls.debugPerformReload()
+      XCTAssertEqual(actions, 0, "Moving controls cannot act at their stale model coordinates")
+    }
+    controls.presentSpaceCreation(translation: 0, hidden: true)
+    controls.update(activeTab: tab, sidebarCollapsed: false, dark: false)
+    controls.layoutSubtreeIfNeeded()
+    XCTAssertTrue((pageActions + [glass]).allSatisfy(\.isHidden))
+    controls.debugPerformToggleSidebar()
+    XCTAssertEqual(toggles, 1)
+    controls.presentSpaceCreation(translation: 0, hidden: false)
+    XCTAssertTrue(pageActions.allSatisfy { !$0.isHidden && !$0.isAccessibilityHidden() })
+    controls.debugPerformNavigateBack(); controls.debugPerformNavigateForward(); controls.debugPerformReload()
+    XCTAssertEqual(actions, 3)
+  }
+
+  func testDownloadsSitsImmediatelyBeforeNavigationInASeparateSquare() {
+    let controls = RadiusNativeNavigationControlsView(frame: .zero)
+    let downloads = RadiusNativeDownloadsControlView(frame: .zero)
+    controls.sidebarLayout = true
+    controls.downloadsControlView = downloads
+    downloads.update(presentation: .init(visible: true), dark: false)
+
+    for width: CGFloat in [180, 200, 220, 280, 360] {
+      for inset: CGFloat in [0, 10] {
+        var frame = RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: width)
+        frame.size.width += inset
+        controls.frame = frame
+        controls.sidebarTrailingExtension = inset
+        controls.update(activeTab: nil, sidebarCollapsed: inset > 0, dark: false)
+        controls.layoutSubtreeIfNeeded()
+
+        XCTAssertTrue(downloads.superview === controls)
+        XCTAssertGreaterThanOrEqual(downloads.frame.minX,
+          controls.debugSidebarFrame.maxX + RadiusNativeNavigationChromeGeometry.gap)
+        XCTAssertEqual(downloads.frame.size, CGSize(width: 28, height: 28))
+        XCTAssertEqual(downloads.frame.midY, controls.debugSidebarFrame.midY)
+        let actions = controls.debugVisiblePageActionFrames
+        XCTAssertFalse(actions.isEmpty, "Reload must remain available")
+        XCTAssertEqual(actions[0].minX,
+          downloads.frame.maxX + RadiusNativeNavigationChromeGeometry.gap)
+        XCTAssertLessThanOrEqual(actions.last!.maxX, controls.bounds.width)
+        for action in actions { XCTAssertGreaterThanOrEqual(action.width, 18) }
+      }
     }
     XCTAssertEqual(pageActions.count, 3)
     let glass = try XCTUnwrap(controls.subviews.first { $0.identifier?.rawValue == "radius.toolbar.navigation-glass" })

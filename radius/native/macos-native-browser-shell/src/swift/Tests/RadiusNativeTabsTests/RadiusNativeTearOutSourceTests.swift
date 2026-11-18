@@ -88,9 +88,12 @@ final class RadiusNativeTearOutSourceTests: XCTestCase {
         XCTAssertLessThan(first.maxX, controller.debugSidebarFrameInRoot.maxX + 1)
         XCTAssertFalse(controller.debugDragGhostHidden)
         let captured = try XCTUnwrap(controller.tearOutSource(operationID: op, tabID: 1, action: "capture"))
+        XCTAssertEqual(captured["tabCornerRadius"] as? Double, pinned ? 11 : 12)
         let url = try XCTUnwrap(captured["tabSnapshotDataUrl"] as? String)
         let png = try XCTUnwrap(Data(base64Encoded: String(url.dropFirst("data:image/png;base64,".count))))
-        XCTAssertNotNil(NSBitmapImageRep(data: png))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: png))
+        XCTAssertLessThan(try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 4)).alphaComponent, 0.01,
+          "The foreground snapshot must not bake in an opaque material")
         XCTAssertFalse(controller.debugDragGhostHidden, "Preparation cannot remove the only visible source")
         source.mouseDragged(with: event(.leftMouseDragged, .init(x: 550, y: press.y - 25)))
         let latest = try XCTUnwrap(controller.debugDragGhostFrame)
@@ -114,6 +117,68 @@ final class RadiusNativeTearOutSourceTests: XCTestCase {
         XCTAssertFalse(controller.debugDragGhostHidden, "Failed external presentation restores the source")
       }
     }
+  }
+
+  func testReturningGlassIsImmediatelyOpaqueWithoutMovingTheRow() throws {
+    for reducedMotion in [false, true] {
+      try withDrag { controller, source, press, intents in
+        let op = try operation(intents())
+        _ = controller.tearOutSource(operationID: op, tabID: 1, action: "claim")
+        source.mouseDragged(with: event(.leftMouseDragged, press))
+        let ghost = try XCTUnwrap(descendants(source.window!.contentView!).first {
+          !$0.hitTestingEnabled && $0.item.tabIds.contains(1)
+        })
+        ghost.motionConfiguration = .radiusDefaults.respectingReducedMotion(reducedMotion)
+        let frame = ghost.frame
+        _ = controller.tearOutSource(operationID: op, tabID: 1, action: "release")
+        XCTAssertFalse(ghost.isHidden)
+        XCTAssertEqual(ghost.frame, frame)
+        XCTAssertEqual(ghost.layer?.opacity, 1)
+        XCTAssertNil(ghost.layer?.animation(forKey: "radius.tearOutGlassReturn"))
+        source.mouseDragged(with: event(.leftMouseDragged, .init(x: 550, y: press.y)))
+        _ = controller.tearOutSource(operationID: op, tabID: 1, action: "claim")
+        XCTAssertNil(ghost.layer?.animation(forKey: "radius.tearOutGlassReturn"))
+      }
+    }
+  }
+
+  func testReturningGlassMovesFromPreviewWithFullOpacityAndCanReliftMidAnimation() throws {
+    for reducedMotion in [false, true] { for split in [false, true] {
+      try withDrag(split: split) { controller, source, press, intents in
+        let op = try operation(intents())
+        _ = controller.tearOutSource(operationID: op, tabID: 1, action: "claim")
+        source.mouseDragged(with: event(.leftMouseDragged, press))
+        let ghost = try XCTUnwrap(descendants(source.window!.contentView!).first {
+          !$0.hitTestingEnabled && $0.item.tabIds.contains(1)
+        })
+        ghost.motionConfiguration = .radiusDefaults.respectingReducedMotion(reducedMotion)
+        let model = ghost.frame
+        let position = try XCTUnwrap(controller.tearOutSource(operationID: op, tabID: 1, action: "position"))
+        let rect = try XCTUnwrap(position["tabRect"] as? [String: CGFloat])
+        let from = CGRect(x: try XCTUnwrap(rect["x"]) + 120,
+          y: try XCTUnwrap(rect["y"]) - 20, width: 210, height: 140)
+        _ = controller.tearOutSource(operationID: op, tabID: 1, action: "release", returnFromRect: from)
+        XCTAssertFalse(ghost.isHidden)
+        XCTAssertEqual(ghost.layer?.opacity, 1)
+        XCTAssertEqual(ghost.frame, model, "Pointer/slot layout must remain authoritative")
+        let animation = ghost.layer?.animation(forKey: "radius.tearOutReturnGeometry") as? CABasicAnimation
+        if reducedMotion { XCTAssertNil(animation) }
+        else {
+          XCTAssertEqual(try XCTUnwrap(animation).duration,
+            RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
+          XCTAssertEqual(ghost.tearOutPresentationFrame.width, 210)
+          XCTAssertEqual(ghost.tearOutPresentationFrame.height, 140)
+          XCTAssertEqual(ghost.tearOutPresentationFrame.minX, model.minX + 120, accuracy: 0.001)
+          XCTAssertEqual(ghost.tearOutPresentationFrame.minY, model.minY - 20, accuracy: 0.001)
+        }
+        source.mouseDragged(with: event(.leftMouseDragged, .init(x: 550, y: press.y)))
+        let claim = try XCTUnwrap(controller.tearOutSource(operationID: op, tabID: 1, action: "claim"))
+        let claimedRect = try XCTUnwrap(claim["tabRect"] as? [String: CGFloat])
+        XCTAssertEqual(claimedRect["width"], reducedMotion ? model.width : 210)
+        XCTAssertTrue(ghost.isHidden)
+        XCTAssertNil(ghost.layer?.animation(forKey: "radius.tearOutReturnGeometry"))
+      }
+    } }
   }
 
   func testSidewaysRowStaysLockedAcrossDetachBoundaryUntilHandoff() throws {

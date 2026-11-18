@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   type AgentAssistantEvent,
   type AgentPlanProposal,
@@ -656,6 +657,15 @@ function pathFromDiffHeader(patch: string): string | null {
   return header?.[2]?.trim() ?? header?.[1]?.trim() ?? null
 }
 
+/** Identifies what a file's change says, without keeping its text alive. */
+function fileChangeFingerprint(file: ReturnType<typeof normalizeFileChangeForDisplay>): string {
+  const hash = createHash('sha1')
+  for (const part of [file.kind, file.patch ?? '', file.beforeFullFileContent ?? '', file.afterFullFileContent ?? '']) {
+    hash.update(String(part.length)).update('\0').update(part)
+  }
+  return hash.digest('base64')
+}
+
 function splitTurnDiff(diff: string): CodexFileChange[] {
   if (!diff.trim()) return []
   const starts: number[] = []
@@ -733,6 +743,7 @@ function toolEvent(args: {
   kind: RuntimeAgentCanonicalEventInput['kind']
   status?: RuntimeAgentCanonicalEventInput['status']
   toolId: string
+  progressGroupId?: string
   toolName: string
   label: string
   args?: Record<string, unknown>
@@ -749,6 +760,7 @@ function toolEvent(args: {
     source: CODEX_BRIDGE_EVENT_SOURCE,
     payload: {
       toolId: args.toolId,
+      ...(args.progressGroupId ? { progressGroupId: args.progressGroupId } : {}),
       toolName: args.toolName,
       label: args.label,
       ...(args.args ? { args: args.args } : {}),
@@ -817,6 +829,9 @@ export class CodexCanonicalEventNormalizer {
   private readonly citationStateByItemId = new Map<string, CodexCitationStreamState>()
   private readonly messageMetadataByItemId = new Map<string, Pick<AgentAssistantEvent, 'phase' | 'delivery' | 'startedAtMs'>>()
   private readonly activeFileToolIdByTurnId = new Map<string, string>()
+  // What the last turn/diff/updated said about each file, per turn (path ->
+  // fingerprint). See turnDiffEvents.
+  private readonly turnDiffFilesByTurnId = new Map<string, Map<string, string>>()
   private readonly dynamicToolDetailsByItemId = new Map<string, unknown>()
   private readonly subagentModels = new Map<string, Record<string, string>>()
   private readonly compactions = new Map<string, { id: string; completed: boolean; legacy: boolean }>()
@@ -935,6 +950,7 @@ export class CodexCanonicalEventNormalizer {
         kind: 'tool.output.delta',
         status: 'running',
         toolId: commandActionToolId(itemId, 0, actions.length),
+        progressGroupId: itemId,
         toolName: 'CodexCommandExec',
         label: commandActionLabel(action, false),
         args: commandActionArgs(action, undefined),
@@ -1044,12 +1060,7 @@ export class CodexCanonicalEventNormalizer {
       // edit tool so the completed transcript can still render review actions.
       const toolId = this.activeFileToolIdByTurnId.get(turnId) ?? `codex-turn-diff-${turnId}`
       this.activeFileToolIdByTurnId.set(turnId, toolId)
-      return this.filePatchEvents(
-        toolId,
-        splitTurnDiff(diff).map(normalizeFileChangeForDisplay),
-        raw,
-        'turn',
-      )
+      return this.turnDiffEvents(turnId, toolId, splitTurnDiff(diff).map(normalizeFileChangeForDisplay), raw)
     }
 
     if (method === 'turn/started') {
@@ -1094,6 +1105,7 @@ export class CodexCanonicalEventNormalizer {
       this.clearPlanDeltaText()
       this.commandActionsByItemId.clear()
       this.activeFileToolIdByTurnId.clear()
+      this.turnDiffFilesByTurnId.clear()
       const unfinished = [...this.compactions.values()].filter((entry) => !entry.completed)
       this.compactions.clear()
       return unfinished.map(({ id }) => toolEvent({
@@ -1213,18 +1225,60 @@ export class CodexCanonicalEventNormalizer {
     return this.turnError(notification, message, raw)
   }
 
+  /**
+   * Events for one `turn/diff/updated`, which carries the whole turn's diff
+   * every time any file changes.
+   *
+   * Only the files whose diff differs from the previous update are sent. Each
+   * event still lists every path in the snapshot (`snapshotPaths`), and every
+   * consumer keeps the files it already has for listed paths and drops the
+   * rest, so the snapshot they hold is the same as if all files were resent.
+   *
+   * Resending all of them made the event stream grow with the square of the
+   * number of files a turn writes: a turn that wrote fifteen 200 KB data files
+   * produced 187 MB of patch events for 3 MB of files, every renderer holding
+   * the conversation kept all of them, and both ran out of heap.
+   */
+  private turnDiffEvents(
+    turnId: string,
+    toolId: string,
+    files: ReturnType<typeof normalizeFileChangeForDisplay>[],
+    raw: CodexNotification,
+  ): RuntimeAgentCanonicalEventInput[] {
+    const previous = this.turnDiffFilesByTurnId.get(turnId)
+    const current = new Map(files.map((file) => [file.path, fileChangeFingerprint(file)]))
+    this.turnDiffFilesByTurnId.set(turnId, current)
+    // The first update of a turn is always sent, also when it is empty.
+    if (!previous) return this.filePatchEvents(toolId, files, raw, 'turn')
+
+    const changed = files.filter((file) => previous.get(file.path) !== current.get(file.path))
+    if (changed.length > 0) return this.filePatchEvents(toolId, changed, raw, 'turn', files)
+    const pathRemoved = [...previous.keys()].some((path) => !current.has(path))
+    if (!pathRemoved) return []
+    // A file left the diff and nothing else changed. The path list is what
+    // removes it; it travels on an event, so resend one remaining file (or the
+    // cleared marker when none remain).
+    return this.filePatchEvents(toolId, files.slice(0, 1), raw, 'turn', files)
+  }
+
+  /**
+   * @param files The files to send, one event each.
+   * @param snapshotFiles Every file in the snapshot these events belong to,
+   *   when only some of them are being sent.
+   */
   private filePatchEvents(
     toolId: string,
     files: ReturnType<typeof normalizeFileChangeForDisplay>[],
     raw: CodexNotification,
     snapshotScope: 'item' | 'turn' = 'item',
+    snapshotFiles: ReturnType<typeof normalizeFileChangeForDisplay>[] = files,
   ): RuntimeAgentCanonicalEventInput[] {
-    const snapshotPaths = files.map((file) => file.path)
+    const snapshotPaths = snapshotFiles.map((file) => file.path)
     const payloadBase = {
       toolId,
       toolName: 'CodexApplyPatch',
       label: 'Applying patch',
-      args: { path: files.length === 1 ? files[0]?.path ?? 'file' : `${files.length} files` },
+      args: { path: snapshotFiles.length === 1 ? snapshotFiles[0]?.path ?? 'file' : `${snapshotFiles.length} files` },
       tool: patchToolMetadata(),
       snapshotPaths,
       snapshotScope,
@@ -1425,6 +1479,7 @@ export class CodexCanonicalEventNormalizer {
         kind: 'tool.started',
         status: 'running',
         toolId: commandActionToolId(itemId, index, actions.length),
+        progressGroupId: itemId,
         toolName: 'CodexCommandExec',
         label: commandActionLabel(action, false),
         args: commandActionArgs(action, item.cwd),
@@ -1453,6 +1508,7 @@ export class CodexCanonicalEventNormalizer {
       kind: 'tool.completed',
       status,
       toolId: commandActionToolId(itemId, index, actions.length),
+      progressGroupId: itemId,
       toolName: 'CodexCommandExec',
       label: commandActionLabel(action, true),
       args: commandActionArgs(action, item.cwd),

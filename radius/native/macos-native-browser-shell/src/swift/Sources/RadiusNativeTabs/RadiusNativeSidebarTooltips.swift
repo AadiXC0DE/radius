@@ -1,5 +1,9 @@
 import AppKit
 
+/// Tab rows and split panes already present the interactive tab hover card.
+/// Their accessibility button role must not opt them into a second tooltip.
+protocol RadiusNativeTabHoverCardProviding: AnyObject {}
+
 /// Apply the shared native tooltip to dynamically realized sidebar buttons.
 @MainActor
 enum RadiusNativeSidebarTooltips {
@@ -9,7 +13,10 @@ enum RadiusNativeSidebarTooltips {
     if label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "new tab" {
       clear(in: root); return
     }
-    if let explicit = root.toolTip, !explicit.isEmpty {
+    if root is RadiusNativeTabHoverCardProviding {
+      RadiusNativeTooltip.remove(from: root)
+      automatic.removeObject(forKey: root)
+    } else if let explicit = root.toolTip, !explicit.isEmpty {
       RadiusNativeTooltip.install(on: root, title: explicit)
       automatic.removeObject(forKey: root)
     } else if (root is NSButton || root.accessibilityRole() == .button), !label.isEmpty,

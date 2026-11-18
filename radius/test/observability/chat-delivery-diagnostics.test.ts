@@ -85,3 +85,78 @@ test('a broken telemetry sink cannot interrupt delivery or settlement', async ()
     assert.equal((await pending).ok, true)
   } finally { outbox.dispose(); restore() }
 })
+
+test('workspace monitoring groups failures, counts resolutions, and excludes workspace contents', () => {
+  const captured: unknown[] = []
+  const metrics: unknown[] = []
+  const reporter = createChatDeliveryReporter({
+    captureMessage: (message, context) => captured.push({ message, ...context }),
+    metrics: { count: (_name, _value, options) => metrics.push(options) },
+  })
+  reporter('workspace.resolved', { browserTabId: 7, entryPoint: 'page-chat-split',
+    workspaceKind: 'worktree', workspaceSource: 'group', correctedTabProject: true })
+  const context = { browserTabId: 7, entryPoint: 'page-chat-split', cwdMatches: false,
+    projectPath: '/private/repo', sourceProjectPath: '/private/source', workspaceId: '/private/id',
+    url: 'https://private.test', error: new Error('/private/error'),
+  } as ChatDeliveryContext
+  reporter('workspace.binding_mismatch', context)
+  reporter('workspace.binding_mismatch', context)
+  assert.equal(captured.length, 1)
+  assert.equal(metrics.length, 3)
+  assert.deepEqual(metrics[0], { attributes: { stage: 'workspace.resolved',
+    entryPoint: 'page-chat-split', workspaceSource: 'group', workspaceKind: 'worktree' } })
+  assert.ok(!JSON.stringify(captured).includes('private'))
+  assert.match(JSON.stringify(captured), /chat-delivery.*workspace.binding_mismatch/)
+  reporter('workspace.unresolved', { workspaceSource: '/private/path', workspaceKind: '/private/path',
+    entryPoint: '/private/path' } as unknown as ChatDeliveryContext)
+  assert.ok(!JSON.stringify(captured).includes('private'))
+})
+
+
+test('native workspace seed diagnostics retain bounded dimensions without private metadata', () => {
+  const events: unknown[] = []
+  const reporter = createChatDeliveryReporter({ captureMessage: (message, context) => events.push({ message, ...context }) })
+  reporter('workspace.binding_mismatch', { browserTabId: 7, entryPoint: 'tab-metadata-sync',
+    workspaceSource: 'native', workspaceKind: 'worktree', reason: 'initial-workspace-seed', metadataMatches: false,
+    projectPath: '/private/worktree', workspaceId: 'private-id' } as ChatDeliveryContext)
+  assert.equal(events.length, 1)
+  assert.match(JSON.stringify(events), /tab-metadata-sync/)
+  assert.match(JSON.stringify(events), /native/)
+  assert.ok(!JSON.stringify(events).includes('private'))
+})
+
+
+test('workspace diagnostics omit identifiers and arbitrary strings from every telemetry sink', () => {
+  const outputs: unknown[] = []
+  const reporter = createChatDeliveryReporter({
+    captureMessage: (message, context) => outputs.push({ sink: 'issue', message, ...context }),
+    addBreadcrumb: breadcrumb => outputs.push({ sink: 'breadcrumb', ...breadcrumb }),
+    logger: {
+      info: (message, context) => outputs.push({ sink: 'info', message, context }),
+      warn: (message, context) => outputs.push({ sink: 'warn', message, context }),
+      error: (message, context) => outputs.push({ sink: 'error', message, context }),
+    },
+    metrics: { count: (name, value, options) => outputs.push({ sink: 'metric', name, value, options }) },
+  })
+  const context = {
+    browserTabId: 73129, webContentsId: 73130, conversationId: 'private-chat', groupId: 'private-group',
+    clientMessageId: 'private-message', turnId: 'private-turn', operationId: 'private-operation',
+    channel: 'private-channel', status: 'private-status', reason: '/private/reason',
+    entryPoint: 'page-chat-split', workspaceKind: 'worktree', workspaceSource: 'group',
+    cwdMatches: false, metadataMatches: false,
+  } as const
+  for (const stage of ['workspace.bound', 'workspace.binding_mismatch', 'workspace.resolved',
+    'workspace.unresolved', 'workspace.split_failed'] as const) {
+    reporter(stage, context)
+  }
+  assert.equal(outputs.length, 18)
+  assert.doesNotMatch(JSON.stringify(outputs), /private|73129|73130/)
+  for (const output of outputs) assert.match(JSON.stringify(output), /page-chat-split/)
+  outputs.length = 0
+  reporter('workspace.binding_mismatch', { browserTabId: 1 })
+  reporter('workspace.binding_mismatch', { browserTabId: 1 })
+  reporter('workspace.binding_mismatch', { browserTabId: 2 })
+  assert.equal(outputs.length, 9, 'local tab identities still deduplicate issues per tab while counting every occurrence')
+  reporter('workspace.bound', { cwdMatches: '/private/path', metadataMatches: 'private-metadata' } as unknown as ChatDeliveryContext)
+  assert.doesNotMatch(JSON.stringify(outputs), /browserTabId|private/)
+})

@@ -15,6 +15,7 @@ export const READ_ONLY_BROWSER_HARNESS_METHODS = new Set([
   'browser_state',
   'browser_screenshot',
   'browser_visible_dom',
+  'browser_window_capture',
   'browser_tabs',
   'browser_wait',
 ])

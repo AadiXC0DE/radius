@@ -4,6 +4,7 @@ import type { NativeBrowserShellTabsSourceSnapshot } from '@renderer/features/na
 import { isChatComposerSurfaceUrl } from '@renderer/features/tabs/lib/active-guest-focus'
 import { browserShellTabExtrasFromMetadata, type BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
+import { withWorkspaceTabPresentation } from '@renderer/features/tabs/lib/workspace-tab-descriptor'
 import {
   tabGroupProjectContext, tabProjectFromExtras, type TabProject as OmnibarProject,
 } from '@renderer/features/tabs/lib/tab-project-context'
@@ -154,7 +155,9 @@ export async function performOmnibarDefaultAction(
         throw new Error('The blank pane is no longer available.')
       }
       if (groupProject) projectActions?.attachProject(target.tabId, groupProject)
-      await navigate(target.tabId, url)
+      const workspace = current.groupProject ?? projectActions?.readTabExtras(target.tabId)
+        ?? browserShellTabExtrasFromMetadata(target.metadata)
+      await navigate(target.tabId, withWorkspaceTabPresentation(url, workspace))
       return target.tabId
     }
     result = action !== 'contact-team' && commandHeld && context.anchorTabId !== null

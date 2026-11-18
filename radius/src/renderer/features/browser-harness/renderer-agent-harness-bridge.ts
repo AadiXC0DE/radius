@@ -48,6 +48,14 @@ export function createRendererAgentHarnessBridge(deps: HarnessBridgeDependencies
         })),
       }
     },
+    /** Brings a tab to the front, e.g. the task page after its chat opened in a tab of its own. */
+    async activateTab(tabId: number) {
+      const snapshot = deps.snapshot()
+      if (!snapshot?.ready) throw new Error('Radius tab services are not ready.')
+      if (!snapshot.tabs.some(tab => tab.tabId === tabId)) throw new Error('The tab no longer exists.')
+      await snapshot.setActiveTab(tabId)
+      return { ok: true, activeTabId: tabId }
+    },
     async openChat(request: OpenHarnessChatRequest) {
       const snapshot = deps.snapshot()
       if (!snapshot?.ready) throw new Error('Radius tab services are not ready.')

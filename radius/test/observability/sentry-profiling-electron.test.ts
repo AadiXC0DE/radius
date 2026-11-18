@@ -10,6 +10,7 @@ test('the pinned Electron runtime emits CPU samples only for the diagnostic acco
 }, (t) => {
   const script = String.raw`
     const assert = require('node:assert/strict')
+    require('tsx/cjs')
     const fs = require('node:fs')
     const { createRequire } = require('node:module')
     const sdkRequire = createRequire(fs.realpathSync(require.resolve('@sentry/electron/main')))

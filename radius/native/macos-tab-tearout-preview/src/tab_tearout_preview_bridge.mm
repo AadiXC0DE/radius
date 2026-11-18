@@ -10,6 +10,7 @@
 #include "preview_motion.h"
 #include "preview_chrome.h"
 #include "split_drop_glass.h"
+#include "tab_drag_glass.h"
 
 NSString* const kBoundsKey = @"bounds";
 NSString* const kDebugTuningKey = @"debugTuning";
@@ -401,6 +402,7 @@ NSImage* DecodeImageFromDataUrl(NSString* dataUrl);
   CALayer* _windowSnapshotLayer;
   CALayer* _windowImageLayer;
   CALayer* _tabSnapshotLayer;
+  BSTabDragGlassView* _tabGlassView;
   CALayer* _incomingTabSnapshotLayer;
   // CAShapeLayer applied as `_cardLayer.mask` during the docked replica
   // phase so the visible content is clipped to the tab body + flare wings,
@@ -457,6 +459,9 @@ NSImage* DecodeImageFromDataUrl(NSString* dataUrl);
   self.layer.masksToBounds = NO;
   self.layer.backgroundColor = NSColor.clearColor.CGColor;
   _debugTuning = ResolveDebugTuning(payload);
+  if (BoolOrDefault(payload, @"nativeTabGlass", NO)) {
+    _debugTuning.dockedCornerRadius = NumberOrDefault(payload, @"nativeTabGlassCornerRadius", _debugTuning.dockedCornerRadius);
+  }
   _hasTriggeredFirstVisibleStableLayout = NO;
   _tabSnapshotSwapGeneration = 0;
   self.firstVisibleStableLayoutObserved = NO;
@@ -510,6 +515,13 @@ NSImage* DecodeImageFromDataUrl(NSString* dataUrl);
   _incomingTabSnapshotLayer.opacity = 0.0f;
 
 
+  if (_isVertical && BoolOrDefault(payload, @"nativeTabGlass", NO)) {
+    _tabGlassView = [[BSTabDragGlassView alloc] initWithFrame:self.bounds dark:PayloadUsesDarkAppearance(payload)];
+    [self addSubview:_tabGlassView];
+    _tabGlassView.layer.opacity = _tabSnapshotLayer.opacity;
+    _tabGlassView.layer.zPosition = 0.5;
+  }
+
   [_cardLayer addSublayer:_tabSnapshotLayer];
   [_cardLayer addSublayer:_incomingTabSnapshotLayer];
   _cardLayer.zPosition = 1;
@@ -555,6 +567,8 @@ NSImage* DecodeImageFromDataUrl(NSString* dataUrl);
   const CGRect chromeFrame = [self chromeFrameForCardBounds:_cardLayer.bounds];
   _miniatureView.frame = chromeFrame;
   [self layoutWindowSnapshotImage];
+  _tabGlassView.frame = _cardLayer.frame;
+  [_tabGlassView setCornerRadius:cornerRadius];
   _tabSnapshotLayer.frame = _cardLayer.bounds;
   _tabSnapshotLayer.contentsRect = [self tabSnapshotContentsRect];
   _tabSnapshotLayer.cornerRadius = cornerRadius;
@@ -778,6 +792,11 @@ NSImage* DecodeImageFromDataUrl(NSString* dataUrl);
   return animation.fromValue ? [animation.fromValue doubleValue] : layer.opacity;
 }
 
+- (NSArray<CALayer*>*)morphLayers {
+  return _tabGlassView ? @[_windowSnapshotLayer, _tabSnapshotLayer, _tabGlassView.layer]
+                       : @[_windowSnapshotLayer, _tabSnapshotLayer];
+}
+
 - (CGFloat)visibleWindowOpacity { return [self visibleOpacityForLayer:_windowSnapshotLayer]; }
 - (CGFloat)visibleTabOpacity { return [self visibleOpacityForLayer:_tabSnapshotLayer]; }
 - (BOOL)isMorphSettled {
@@ -793,16 +812,18 @@ NSImage* DecodeImageFromDataUrl(NSString* dataUrl);
        fabs(windowOpacity - (lifted ? 1 : 0)) > 0.001 ||
        fabs(tabOpacity - (lifted ? 0 : 1)) > 0.001);
   CATransform3D start = PreviewTransformFromRect(sourceRect, self.bounds.size);
-  for (CALayer* layer in @[_windowSnapshotLayer, _tabSnapshotLayer]) {
+  for (CALayer* layer in [self morphLayers]) {
     AnimatePreviewValue(layer, @"transform", [NSValue valueWithCATransform3D:start],
                         [NSValue valueWithCATransform3D:CATransform3DIdentity], animate);
   }
   AnimatePreviewValue(_windowSnapshotLayer, @"opacity", @(windowOpacity), @(lifted ? 1 : 0), animate);
   AnimatePreviewValue(_tabSnapshotLayer, @"opacity", @(tabOpacity), @(lifted ? 0 : 1), animate);
+  if (_tabGlassView) AnimatePreviewValue(_tabGlassView.layer, @"opacity", @(tabOpacity), @(lifted ? 0 : 1), animate);
   const CGFloat radius = lifted ? kPreviewOuterRadius : _debugTuning.dockedCornerRadius;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   _cardLayer.cornerRadius = radius;
+  [_tabGlassView setCornerRadius:radius];
   _tabSnapshotLayer.cornerRadius = radius;
   _incomingTabSnapshotLayer.cornerRadius = radius;
   [CATransaction commit];
@@ -823,7 +844,7 @@ NSImage* DecodeImageFromDataUrl(NSString* dataUrl);
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   [self commitIncomingTabSnapshotIfNeeded];
-  for (CALayer* layer in @[_windowSnapshotLayer, _tabSnapshotLayer]) {
+  for (CALayer* layer in [self morphLayers]) {
     [layer removeAnimationForKey:@"radius.preview.transform"];
     [layer removeAnimationForKey:@"radius.preview.opacity"];
     layer.transform = CATransform3DIdentity;
@@ -863,6 +884,8 @@ NSImage* DecodeImageFromDataUrl(NSString* dataUrl);
   const CGRect chromeFrame = [self chromeFrameForCardBounds:_cardLayer.bounds];
   _miniatureView.frame = chromeFrame;
   [self layoutWindowSnapshotImage];
+  _tabGlassView.frame = _cardLayer.frame;
+  [_tabGlassView setCornerRadius:cornerRadius];
   _tabSnapshotLayer.frame = _cardLayer.bounds;
   _tabSnapshotLayer.contentsRect = [self tabSnapshotContentsRect];
   _incomingTabSnapshotLayer.frame = _cardLayer.bounds;
@@ -891,7 +914,11 @@ NSImage* DecodeImageFromDataUrl(NSString* dataUrl);
   }
 
   _debugTuning = ResolveDebugTuning(payload);
+  if (BoolOrDefault(payload, @"nativeTabGlass", NO)) {
+    _debugTuning.dockedCornerRadius = NumberOrDefault(payload, @"nativeTabGlassCornerRadius", _debugTuning.dockedCornerRadius);
+  }
   [_miniatureView setDark:PayloadUsesDarkAppearance(payload)];
+  _tabGlassView.appearance = NativeAppearanceForPayload(payload);
   NSImage* updatedTabSnapshot = DecodeImageFromDataUrl(payload[kTabSnapshotKey]);
   [self applyUpdatedTabSnapshot:updatedTabSnapshot animated:animated];
 
@@ -928,6 +955,11 @@ NSImage* DecodeImageFromDataUrl(NSString* dataUrl);
   // pointer-follow update only geometry; neither can finish/restart the fade.
   CALayer* windowPresentation = _windowSnapshotLayer.presentationLayer;
   CALayer* tabPresentation = _tabSnapshotLayer.presentationLayer;
+  if (_tabGlassView) {
+    AnimatePreviewValue(_tabGlassView.layer, @"opacity",
+        @([self visibleOpacityForLayer:_tabGlassView.layer]), @(tabOpacity), animated);
+    [_tabGlassView setCornerRadius:cornerRadius];
+  }
   AnimatePreviewValue(_windowSnapshotLayer, @"opacity",
       @(windowPresentation ? windowPresentation.opacity : _windowSnapshotLayer.opacity),
       @(windowOpacity), animated);
@@ -1830,7 +1862,7 @@ void HideSplitDropZonesForSession(BSTabTearOutPreviewSession* session, BOOL anim
 // reverse animation. The NSPanel is just a transparent envelope; its frame must
 // never be used as the visible card's starting shape.
 NSTimeInterval MorphPreviewForSession(BSTabTearOutPreviewSession* session,
-                                      NSRect target, BOOL lifted) {
+                                      NSRect target, BOOL lifted, BOOL immediate = NO) {
   BSTabTearOutPreviewView* previewView = session.previewView;
   const NSRect source = [session.panel convertRectToScreen:
       [previewView convertRect:[previewView visibleCardFrame] toView:nil]];
@@ -1844,12 +1876,13 @@ NSTimeInterval MorphPreviewForSession(BSTabTearOutPreviewSession* session,
   [previewView layout];
   const NSRect sourceInPreview = NSMakeRect(NSMinX(source)-NSMinX(target),
       NSMaxY(target)-NSMaxY(source), NSWidth(source), NSHeight(source));
-  [previewView animateMorphFromRect:sourceInPreview lifted:lifted
-                     windowOpacity:windowOpacity tabOpacity:tabOpacity];
+  [previewView animateMorphFromRect:immediate ? previewView.bounds : sourceInPreview lifted:lifted
+                     windowOpacity:immediate ? (lifted ? 1 : 0) : windowOpacity
+                        tabOpacity:immediate ? (lifted ? 0 : 1) : tabOpacity];
   session.lastDockedFrame = target;
   session.hasLastDockedFrame = YES;
   const NSUInteger generation = ++session.liftGeometryGeneration;
-  const NSTimeInterval duration = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion
+  const NSTimeInterval duration = immediate || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion
       ? 0 : PreviewSpring(@"transform").settlingDuration;
   __weak BSTabTearOutPreviewSession* weakSession = session;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)),
@@ -1923,7 +1956,9 @@ bool ReturnToDockedReplicaForSessionId(NSString* sessionId, NSDictionary* target
   // compact "tab is being dragged, not popped out" state.
   ShowSplitDropZonesForSession(session, NO);
 
-  MorphPreviewForSession(session, targetFrame, NO);
+  // A native sidebar owner is already at its live slot. Reset hidden geometry
+  // synchronously too, so an immediate re-lift cannot sample an old return spring.
+  MorphPreviewForSession(session, targetFrame, NO, targetPanelAlpha == 0);
 
   // Restore or hide the panel-level alpha depending on who owns the in-strip
   // visual. React-owned drags pass alphaOverride=0 and keep only the React
@@ -2336,6 +2371,9 @@ bool StartPreviewForSessionId(NSString* sessionId, NSView* sourceView, NSDiction
   [panel orderFrontRegardless];
   [panel setAlphaValue:initialPanelAlpha];
   [panel displayIfNeeded];
+  // Glass can finish its initial layout while the panel is still hidden.
+  // Observe readiness after ordering it, even if no geometry changed.
+  previewView.needsLayout = YES;
   [previewView layoutSubtreeIfNeeded];
   [previewView displayIfNeeded];
   [panel setAlphaValue:initialPanelAlpha];
@@ -2527,6 +2565,34 @@ napi_value UpdatePreview(napi_env env, napi_callback_info info) {
   return CreateBoolean(env, result);
 }
 
+napi_value GetPreviewBounds(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  __block NSRect rect = NSZeroRect;
+  NSString* sessionId = argc ? GetStringArgument(env, args[0]) : nil;
+  const bool found = RunBoolOnMainThread(^bool {
+    if (!sessionId.length) return false;
+    BSTabTearOutPreviewSession* session = PreviewSessions()[sessionId];
+    if (!session || session.ending) return false;
+    rect = [session.panel convertRectToScreen:
+        [session.previewView convertRect:[session.previewView visibleCardFrame] toView:nil]];
+    return true;
+  });
+  napi_value result;
+  if (!found) { napi_get_null(env, &result); return result; }
+  napi_create_object(env, &result);
+  NSDictionary* screenRect = ScreenRectDictionaryFromNSRect(rect);
+  const double values[] = {[screenRect[@"x"] doubleValue], [screenRect[@"y"] doubleValue], rect.size.width, rect.size.height};
+  const char* keys[] = {"x", "y", "width", "height"};
+  for (int i = 0; i < 4; ++i) {
+    napi_value value;
+    napi_create_double(env, values[i], &value);
+    napi_set_named_property(env, result, keys[i], value);
+  }
+  return result;
+}
+
 napi_value IsPreviewReady(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value args[1];
@@ -2693,6 +2759,7 @@ napi_value Init(napi_env env, napi_value exports) {
       {"getSplitDropZoneIntent", nullptr, GetSplitDropZoneIntent, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"isPreviewReady", nullptr, IsPreviewReady, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"isPreviewSettled", nullptr, IsPreviewSettled, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"getPreviewBounds", nullptr, GetPreviewBounds, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"performHapticFeedback", nullptr, PerformHapticFeedback, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"returnToDockedReplica", nullptr, ReturnToDockedReplica, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"startPreview", nullptr, StartPreview, nullptr, nullptr, nullptr, napi_default, nullptr},

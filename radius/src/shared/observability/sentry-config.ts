@@ -2,8 +2,12 @@ export const RADIUS_BROWSER_APP_ID = 'radiusbrowser'
 export const RADIUS_BROWSER_SENTRY_DSN =
   ''
 export const RADIUS_BROWSER_SENTRY_PROJECT = 'radius'
+// Environment for agent-harness (eval fleet) launches, kept apart from the
+// release channels real users report under.
+export const RADIUS_BROWSER_SENTRY_EVAL_ENVIRONMENT = 'eval'
 
 export type RadiusBrowserSentryMetadata = {
+  version?: string
   releaseLane?: string
   releaseChannel?: string
   updateChecksEnabled?: boolean
@@ -52,9 +56,11 @@ export function getRadiusBrowserSentryEnvironment(
   metadata: RadiusBrowserSentryMetadata,
   isPackaged: boolean,
 ): string {
+  if (!isPackaged) return 'local'
+  if (metadata.version?.includes('-nightly.')) return 'nightly'
   const env = metadata.releaseChannel?.trim()
   if (env) return env
-  return isPackaged ? 'production' : 'local'
+  return 'stable'
 }
 
 export function buildRadiusBrowserSentryTags(

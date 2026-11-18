@@ -1,4 +1,5 @@
 import { homedir } from 'node:os'
+import { CliLoginDiagnostics } from './cli-login-diagnostics.ts'
 
 const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60 * 1000
 const MAX_OUTPUT_TAIL_LENGTH = 2_000
@@ -68,6 +69,16 @@ function errorDetail(outputTail: string): string {
 }
 
 export async function runHiddenCliLogin(options: HiddenCliLoginOptions): Promise<void> {
+  const diagnostics = new CliLoginDiagnostics()
+  try {
+    await runHiddenCliLoginProcess(options, diagnostics)
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw error
+    throw diagnostics.failure(error)
+  }
+}
+
+async function runHiddenCliLoginProcess(options: HiddenCliLoginOptions, diagnostics: CliLoginDiagnostics): Promise<void> {
   if (options.signal?.aborted) throw createLoginAbortError(options.label)
   const { spawn } = await import('node-pty')
   if (options.signal?.aborted) throw createLoginAbortError(options.label)
@@ -88,6 +99,7 @@ export async function runHiddenCliLogin(options: HiddenCliLoginOptions): Promise
       cwd,
       env,
     })
+    diagnostics.started()
     let timeout: NodeJS.Timeout | null = null
     let completionPoll: NodeJS.Timeout | null = null
     let dataDisposable: { dispose(): void } | null = null
@@ -146,9 +158,11 @@ export async function runHiddenCliLogin(options: HiddenCliLoginOptions): Promise
     }
 
     dataDisposable = child.onData((data) => {
+      diagnostics.observe(data)
       outputTail = appendOutputTail(outputTail, data)
     })
     exitDisposable = child.onExit(({ exitCode, signal }) => {
+      diagnostics.exited(exitCode, signal)
       childExited = true
       if (exitCode === 0) {
         finish(() => {
@@ -195,6 +209,7 @@ export async function runHiddenCliLogin(options: HiddenCliLoginOptions): Promise
       return
     }
     timeout = setTimeout(() => {
+      diagnostics.timedOut()
       finish(() => {
         killChildIfRunning()
         reject(new Error(`${options.label} login timed out. Finish the browser sign-in and try again.`))

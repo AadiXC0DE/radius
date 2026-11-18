@@ -494,8 +494,6 @@ export class DownloadService {
             'Choose another folder in this Space’s settings, then try the download again.'))
           return
         }
-      }
-      if (contents && !contents.isDestroyed()) {
         presentInitialNavigationDownload(contents, item.getURLChain())
       }
       if (typeof snapshotSession.getDownloadSnapshots === 'function') return

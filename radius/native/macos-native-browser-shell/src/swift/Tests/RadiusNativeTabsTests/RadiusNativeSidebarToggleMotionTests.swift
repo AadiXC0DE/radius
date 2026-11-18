@@ -301,8 +301,9 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
           XCTAssertEqual(row.minY, originalRow.minY, accuracy: 0.001)
           XCTAssertEqual(row.height, originalRow.height, accuracy: 0.001)
           XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minY, 0, accuracy: 0.001)
-          XCTAssertEqual(f.controller.debugSidebarFrameInRoot.width, 290, accuracy: 0.001,
-            "The floating gutter must not resize the page tree during drawer travel")
+          XCTAssertEqual(f.controller.debugSidebarFrameInRoot.width,
+            290 + RadiusNativeBrowserGeometryEngine.outerInset, accuracy: 0.001,
+            "The docked gutter must remain part of the page tree during drawer travel")
           f.refresh()
         }
         f.settle()
@@ -561,7 +562,8 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     XCTAssertGreaterThan(f.controller.debugSidebarFrameInRoot.minX, moving.minX)
     XCTAssertEqual(f.controller.debugSidebarFrameInRoot.minY, 0, accuracy: 0.001)
     f.settle()
-    XCTAssertEqual(f.controller.debugSidebarFrameInRoot, CGRect(x: 0, y: 0, width: 290, height: 720))
+    XCTAssertEqual(f.controller.debugSidebarFrameInRoot, CGRect(x: 0, y: 0,
+      width: 290 + RadiusNativeBrowserGeometryEngine.outerInset, height: 720))
     XCTAssertEqual(f.controller.debugSidebarOpacity, 1)
     XCTAssertEqual(f.clock.activeCount, 0)
     f.advance(1)

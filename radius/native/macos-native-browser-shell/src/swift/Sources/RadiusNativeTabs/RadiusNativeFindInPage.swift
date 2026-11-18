@@ -116,12 +116,26 @@ private final class RadiusNativeFindInPagePanel: NSPanel {
 }
 
 @MainActor
-private final class RadiusNativeFindInPageTextField: RadiusNativeTextField {
+final class RadiusNativeFindInPageTextField: RadiusNativeTextField {
   var onPrevious: (() -> Void)?
   var onNext: (() -> Void)?
   var onClose: (() -> Void)?
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    if modifiers.contains(.command), !modifiers.contains(.control),
+       !modifiers.contains(.option) {
+      switch event.charactersIgnoringModifiers?.lowercased() {
+      case "g":
+        if modifiers.contains(.shift) { onPrevious?() } else { onNext?() }
+        return true
+      case "f" where !modifiers.contains(.shift):
+        selectText(nil)
+        return true
+      default:
+        break
+      }
+    }
     switch event.keyCode {
     case 53:
       onClose?()

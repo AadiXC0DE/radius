@@ -105,6 +105,7 @@ export function isContentSnippet(content, fileContent) {
 // Re-exports from internal helper modules
 // ============================================================================
 export { generateInstanceId, getSessionKey } from './ids';
+export { getAgentErrorDetails } from './agent-error';
 export { notifyListeners } from './listeners';
 export { SyncBus } from './sync-bus';
 export { parseSSEStream } from './sse';

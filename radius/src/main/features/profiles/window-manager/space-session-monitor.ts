@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { withSentryMain } from '@main/lib/observability/sentry-runtime'
+import { withSentryMain, type SentryMainSdk } from '@main/lib/observability/sentry-runtime'
 import type { SpaceSessionDecision, SpaceSessionReference } from './space-session-router'
+
+function emitDiagnostic(callback: (sentry: SentryMainSdk) => void): void {
+  try { withSentryMain(callback) } catch { /* Telemetry must not prevent restoring or saving Spaces. */ }
+}
 
 const launchSalt = randomUUID()
 const fingerprint = (value: unknown) => createHash('sha256').update(launchSalt).update(JSON.stringify(value)).digest('hex').slice(0, 16)
@@ -25,7 +29,12 @@ export function projectSpaceSessionDecision(decision: SpaceSessionDecision) {
 export function reportSpaceSessionDecision(decision: SpaceSessionDecision): void {
   const anomaly = decision.reason === 'missing-associated' || decision.reason === 'unassigned'
   const data = projectSpaceSessionDecision(decision)
-  withSentryMain(Sentry => {
+  emitDiagnostic(Sentry => {
+    const attributes = { reason: data.reason, source: data.source ?? '', space: data.space,
+      selected: data.selected ?? '', tabCount: data.selectedCounts.tabs, groupCount: data.selectedCounts.groups,
+      candidateCount: data.candidateCount }
+    if (anomaly) Sentry.logger.warn('radius.space.session-selection', attributes)
+    else Sentry.logger.info('radius.space.session-selection', attributes)
     Sentry.addBreadcrumb({ category: 'space-session-restore', message: 'space-session-selection',
       level: anomaly ? 'warning' : 'info', data })
     if (anomaly) Sentry.captureMessage('Space session restore requires attention', {
@@ -36,8 +45,11 @@ export function reportSpaceSessionDecision(decision: SpaceSessionDecision): void
 }
 
 export function reportSpaceSessionStorageFailure(operation: 'read' | 'write' | 'invalid'): void {
-  withSentryMain(Sentry => Sentry.captureMessage('Space session association storage failed', {
-    level: 'error', fingerprint: ['space-session-storage', operation],
-    tags: { component: 'space-session-restore', operation },
-  }))
+  emitDiagnostic(Sentry => {
+    Sentry.logger.error('radius.space.session-storage', { operation })
+    Sentry.captureMessage('Space session association storage failed', {
+      level: 'error', fingerprint: ['space-session-storage', operation],
+      tags: { component: 'space-session-restore', operation },
+    })
+  })
 }

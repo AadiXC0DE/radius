@@ -10,6 +10,7 @@ export interface SpaceStoreData { version: 1; spaces: BrowserShellSpace[] }
 /** Product metadata only. Native sessions stay in their real Profile partition. */
 export class SpaceRegistry {
   private spaces: BrowserShellSpace[]
+  private needsLegacyMigration: boolean
   private lookPreviews = new Map<string, ReturnType<typeof defaultSpaceLook>>()
   private importRecoveryRequired = false
 
@@ -21,6 +22,7 @@ export class SpaceRegistry {
     now?(): number
   }) {
     const data = host.load()
+    this.needsLegacyMigration = data == null
     if (data == null) this.spaces = []
     else {
       const stored = data as Partial<SpaceStoreData>
@@ -125,11 +127,16 @@ export class SpaceRegistry {
 
   private reconcile(): BrowserShellProfileRecord[] {
     const profiles = this.host.profiles().filter(profile => !profile.offTheRecord)
-    const missing = profiles.filter(profile => !this.spaces.some(space => space.profileId === profile.id))
-    if (missing.length) this.commit([...this.spaces, ...missing.map(profile => ({
-      id: this.spaces.some(space => space.id === profile.id) ? `space-${(this.host.uuid ?? randomUUID)()}` : profile.id, profileId: profile.id, name: profile.name.trim().slice(0, 80) || 'Space',
-      color: getProfileColorDefinition(profile.color).id, createdAtMs: profile.createdAtMs,
-    }))])
+    // Migrate pre-Spaces profiles once, retaining their legacy session IDs.
+    // An existing catalog is authoritative: a profile with no Spaces is valid,
+    // including after deletion, reassignment, or creating/importing a profile.
+    if (this.needsLegacyMigration && profiles.length) {
+      this.commit(profiles.map(profile => ({
+        id: profile.id, profileId: profile.id, name: profile.name.trim().slice(0, 80) || 'Space',
+        color: getProfileColorDefinition(profile.color).id, createdAtMs: profile.createdAtMs,
+      })))
+      this.needsLegacyMigration = false
+    }
     return profiles
   }
 
@@ -190,16 +197,6 @@ export class SpaceRegistry {
     if (!current || !profile) throw new Error('Choose an existing Profile for this Space.')
     if (current.profileId === profileId) return
     const next = this.spaces.map(space => space.id === id ? { ...space, profileId } : space)
-    // Profiles keep an entry point even when their last Space switches sign-ins.
-    if (!next.some(space => space.profileId === current.profileId)) {
-      const previous = this.host.profiles().find(profile => profile.id === current.profileId)
-      if (previous) {
-        const replacementId = `space-${(this.host.uuid ?? randomUUID)()}`
-        if (next.some(space => space.id === replacementId)) throw new Error('Space identity collision. Please try again.')
-        next.push({ id: replacementId, profileId: previous.id, name: previous.name.trim().slice(0, 80) || 'Space',
-          color: getProfileColorDefinition(previous.color).id, createdAtMs: (this.host.now ?? Date.now)() })
-      }
-    }
     this.commit(next)
   }
 
@@ -211,11 +208,11 @@ export class SpaceRegistry {
 
   canRemove(id: string): boolean {
     const space = this.get(id)
-    return Boolean(space && this.list().some(other => other.profileId === space.profileId && other.id !== id))
+    return Boolean(space && this.list().some(other => other.id !== id))
   }
 
   remove(id: string): void {
-    if (!this.canRemove(id)) throw new Error('Keep at least one Space for this Profile. Create another Space first.')
+    if (!this.canRemove(id)) throw new Error('Keep at least one Space in Radius. Create another Space first.')
     this.commit(this.spaces.filter(space => space.id !== id))
     this.lookPreviews.delete(id)
   }

@@ -96,7 +96,7 @@ function defaultSessionStorage(): RendererNewtabCommandStorage | null {
 
 function defaultGetDefaultBrowserStatus(): Promise<DefaultBrowserStatus> {
   if (typeof window === 'undefined') return Promise.resolve(DEFAULT_BROWSER_STATUS_PENDING)
-  return window.browserShell.getDefaultBrowserStatus()
+  return window.browserShell?.getDefaultBrowserStatus?.() ?? Promise.resolve(DEFAULT_BROWSER_STATUS_PENDING)
 }
 
 function defaultSetDefaultBrowser(): Promise<DefaultBrowserStatus> {
@@ -181,6 +181,7 @@ export class RendererNewtabCommandService {
     })
     this.syncAuthCompletionListener(owner, generation)
     this.consumePendingAuthCompleted(owner, generation, 'runtime-ready')
+    this.cachedDefaultBrowserStatus(owner, generation)
   }
 
   release(owner: object): boolean {
@@ -278,6 +279,11 @@ export class RendererNewtabCommandService {
         this.consumePendingAuthCompleted(owner, generation, 'newtab-ready')
       },
     })
+  }
+
+  /** Last host-owned status, for a new document's first paint. */
+  getCachedDefaultBrowserPresentation(): DefaultBrowserStatus | null {
+    return this.defaultBrowserStatusCache.value
   }
 
   private cachedDefaultBrowserStatus(

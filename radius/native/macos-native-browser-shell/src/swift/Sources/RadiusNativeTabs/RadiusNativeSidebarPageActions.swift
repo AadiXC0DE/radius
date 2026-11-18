@@ -3,6 +3,19 @@ import AppKit
 enum RadiusNativeSidebarPageAction: Equatable {
   case copyLink, share, split, bookmark, bookmarks, install, terminal, diff, siteSettings, manageExtensions
   case extensionAction(String)
+  case siteControl(RadiusNativePageSiteControlCommand)
+}
+
+/// Give the card its own responder path instead of forwarding Escape to the
+/// webpage. AppKit's transient-popover default is insufficient in an Electron host.
+private final class RadiusNativePageActionsRootView: RadiusNativeInteractiveView {
+  var onCancel: (() -> Void)?
+  override var acceptsFirstResponder: Bool { true }
+  override func cancelOperation(_ sender: Any?) { onCancel?() }
+  override func keyDown(with event: NSEvent) {
+    if event.keyCode == 53 { cancelOperation(nil) }
+    else { super.keyDown(with: event) }
+  }
 }
 
 /// Own the whole heading/grid hover region, including the gaps between tiles.
@@ -65,15 +78,20 @@ final class RadiusNativeSidebarPageActions: NSObject, NSPopoverDelegate {
   private var onAction: ((RadiusNativeSidebarPageAction) -> Void)?
   private var onClose: (() -> Void)?
   private(set) weak var sourceView: NSView?
+  private(set) var sessionId = UUID().uuidString
+  private(set) var siteURL = ""
+  private var siteButtons: [RadiusNativePageSiteControlCommand: RadiusNativeSiteControlButton] = [:]
   var isShown: Bool { popover.isShown }
 
   func show(from source: NSView, presentation: RadiusNativeSinglePaneLayout,
-            dark: Bool, onAction: @escaping (RadiusNativeSidebarPageAction) -> Void,
+            dark: Bool, url: String = "", siteControls: RadiusNativeSiteControlsState? = nil,
+            onAction: @escaping (RadiusNativeSidebarPageAction) -> Void,
             onClose: @escaping () -> Void) {
     guard source.window?.isVisible == true else { return }
     let anchorInWindow = source.convert(source.bounds, to: nil)
     let availableBelow = anchorInWindow.minY - (source.window?.contentLayoutRect.minY ?? 0) - 12
     let controller = makeContent(presentation: presentation, dark: dark, maxHeight: availableBelow,
+      url: url, siteControls: siteControls,
       onAction: onAction, onClose: onClose)
     sourceView = source
     popover.contentViewController = controller
@@ -81,19 +99,26 @@ final class RadiusNativeSidebarPageActions: NSObject, NSPopoverDelegate {
     popover.delegate = self
     popover.show(relativeTo: source.bounds, of: source,
       preferredEdge: RadiusNativePopoverPlacement.pageEdge(anchorIsFlipped: source.isFlipped))
+    controller.view.window?.makeFirstResponder(controller.view)
     updateSourceState(open: true)
   }
 
   func makeContent(presentation: RadiusNativeSinglePaneLayout, dark: Bool, maxHeight: CGFloat = 520,
+    url: String = "", siteControls: RadiusNativeSiteControlsState? = nil,
     onAction: @escaping (RadiusNativeSidebarPageAction) -> Void, onClose: @escaping () -> Void = {}) -> NSViewController {
     dismiss()
     popover = NSPopover()
+    sessionId = UUID().uuidString; siteURL = url
     self.onAction = onAction; self.onClose = onClose
     let controller = NSViewController()
-    let width: CGFloat = 244, inset: CGFloat = 12, gap: CGFloat = 8
+    let parsedURL = URL(string: url)
+    let hasSiteControls = ["http", "https"].contains(parsedURL?.scheme?.lowercased() ?? "") && parsedURL?.host?.isEmpty == false
+    let width = RadiusNativePageControlMetrics.cardWidth
+    let inset = RadiusNativePageControlMetrics.inset, gap = RadiusNativePageControlMetrics.tileGap
     let contentWidth = width - inset * 2
     let tileWidth = (contentWidth - gap * 3) / 4
-    let root = RadiusNativeInteractiveView(frame: CGRect(x: 0, y: 0, width: width, height: 400))
+    let root = RadiusNativePageActionsRootView(frame: CGRect(x: 0, y: 0, width: width, height: 400))
+    root.onCancel = { [weak self] in self?.dismiss() }
     let stack = NSStackView()
     stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 6
     stack.edgeInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
@@ -211,6 +236,32 @@ final class RadiusNativeSidebarPageActions: NSObject, NSPopoverDelegate {
     addTile(add)
     section.addArrangedSubview(extensions)
     stack.addArrangedSubview(section)
+    if hasSiteControls {
+      let heading = RadiusNativeTextField(labelWithString: "This site")
+      heading.font = .systemFont(ofSize: 13, weight: .semibold); heading.textColor = .labelColor
+      heading.setAccessibilityIdentifier("radius.page-actions.heading.site")
+      stack.setCustomSpacing(10, after: section)
+      stack.addArrangedSubview(heading)
+      let rows = NSStackView(); rows.orientation = .vertical; rows.spacing = 1
+      rows.setAccessibilityRole(.group); rows.setAccessibilityLabel("This site")
+      for (title, symbol, selectedSymbol, command) in [
+        ("Block ads and trackers", "shield", "checkmark.shield", RadiusNativePageSiteControlCommand.toggleAds),
+        ("Automatic Picture in Picture", "pip", "pip.fill", .toggleAutoPip)
+      ] {
+        let row = RadiusNativeSiteControlButton(title: title, symbol: symbol, selectedSymbol: selectedSymbol)
+        row.update(dark: dark, surface: .siteControl)
+        row.setAccessibilityIdentifier("radius.page-actions.\(command.rawValue)")
+        row.target = self; row.action = #selector(pressed(_:))
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+        row.heightAnchor.constraint(equalToConstant: RadiusNativePageControlMetrics.rowHeight).isActive = true
+        callbacks[ObjectIdentifier(row)] = .siteControl(command)
+        siteButtons[command] = row
+        rows.addArrangedSubview(row)
+      }
+      stack.addArrangedSubview(rows)
+      if let siteControls { updateSiteControls(siteControls) }
+    }
     root.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     controller.view = root
     let height = stack.fittingSize.height
@@ -220,10 +271,15 @@ final class RadiusNativeSidebarPageActions: NSObject, NSPopoverDelegate {
     return controller
   }
 
+  func updateSiteControls(_ controls: RadiusNativeSiteControlsState) {
+    siteButtons[.toggleAds]?.configure(value: controls.adsBlocked)
+    siteButtons[.toggleAutoPip]?.configure(value: controls.autoPip, host: URL(string: siteURL)?.host)
+  }
+
   func dismiss() {
     // Clear state before AppKit/consumer callbacks can reenter or replace us.
     let close = onClose
-    onAction = nil; onClose = nil; callbacks.removeAll()
+    onAction = nil; onClose = nil; callbacks.removeAll(); siteButtons.removeAll()
     updateSourceState(open: false); sourceView = nil
     popover.delegate = nil
     popover.close()
@@ -232,7 +288,7 @@ final class RadiusNativeSidebarPageActions: NSObject, NSPopoverDelegate {
   func popoverDidClose(_ notification: Notification) {
     guard (notification.object as AnyObject?) === popover else { return }
     updateSourceState(open: false); sourceView = nil
-    let close = onClose; onClose = nil; onAction = nil; callbacks.removeAll(); close?()
+    let close = onClose; onClose = nil; onAction = nil; callbacks.removeAll(); siteButtons.removeAll(); close?()
   }
   private func updateSourceState(open: Bool) {
     (sourceView as? RadiusNativeURLBarActionButton)?.setPageActionsOpen(open)
@@ -240,6 +296,13 @@ final class RadiusNativeSidebarPageActions: NSObject, NSPopoverDelegate {
   }
   @objc private func pressed(_ sender: NSButton) {
     guard sender.isEnabled, let action = callbacks[ObjectIdentifier(sender)] else { return }
+    if case .siteControl = action {
+      // Keep the same card alive while the browser writes and reads back its
+      // setting. Serialize clicks until updateSiteControls restores availability.
+      for button in siteButtons.values { button.isEnabled = false }
+      onAction?(action)
+      return
+    }
     let callback = onAction
     dismiss()
     callback?(action)

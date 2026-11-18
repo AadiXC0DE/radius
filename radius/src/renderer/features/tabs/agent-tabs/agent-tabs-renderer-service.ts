@@ -3,7 +3,7 @@ import type {
   AgentTabsResponse,
 } from '@shared/tabs/agent-tabs'
 import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
-import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
+import { isChatPageUrl, parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
 import type { BrowserTab } from '@renderer/features/tabs/runtime/browser-tab-model'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
@@ -236,6 +236,7 @@ export class AgentTabsRendererService {
         current.tabGroups,
         (tabId) => this.ownership.ownership(tabId),
         (url) => parseChatPageUrl(url) !== null,
+        (url) => isChatPageUrl(url) && parseChatPageUrl(url) === null,
       ),
     }
   }

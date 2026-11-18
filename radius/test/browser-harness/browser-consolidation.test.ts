@@ -25,7 +25,7 @@ import { runBrowserSkillConsolidation } from '../../src/main/features/browser-ha
 import {
   getActiveDomainSkillVersion,
   noteActiveDomainSkillVersion,
-} from '../../src/main/lib/observability/tcc/domain-skill-versions.ts'
+} from '../../src/main/lib/observability/chat-telemetry/domain-skill-versions.ts'
 
 async function withTempRoot(fn: (root: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'radius-browser-consolidation-'))

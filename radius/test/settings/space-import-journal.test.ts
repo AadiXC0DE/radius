@@ -245,10 +245,11 @@ test('multi-Space native write with partial output is preserved, not falsely rol
   assert.equal(fresh.writes(), 0)
 })
 
-test('reconciliation-created defaults are owned and compensated with their import', t => {
+test('importing into an explicit empty catalog creates no default Space and compensates only the import', t => {
   const root = temporary(t), f = openFixture(root, { version: 1, spaces: [] })
   assert.throws(() => f.run(point => { if (point === 'catalog-published') throw new Error('crash') }))
-  assert.equal(f.catalog().spaces.length, 2)
+  assert.equal(f.catalog().spaces.length, 1)
+  assert.equal(f.catalog().spaces[0].name, imported()[0].candidate.name)
   assert.equal(openFixture(root).recover()[0].state, 'rolled-back')
   assert.equal(openFixture(root).catalog().spaces.length, 0)
 })

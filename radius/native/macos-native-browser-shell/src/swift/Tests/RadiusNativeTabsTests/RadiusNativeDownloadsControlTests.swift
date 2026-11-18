@@ -5,80 +5,75 @@ import XCTest
 
 @MainActor
 final class RadiusNativeDownloadsControlTests: XCTestCase {
-  func testLargerIconKeepsTheExistingButtonSize() throws {
+  func testIconIsCenteredWithinTheExistingGlassButton() throws {
     let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
     control.update(presentation: .init(visible: true), dark: false, reducedMotion: true)
     let button = try XCTUnwrap(control.subviews.compactMap { $0 as? NSButton }.first)
-    let original = try XCTUnwrap(NSImage(systemSymbolName: "arrow.down.circle",
-      accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 15, weight: .regular)))
-    let enlargedImage = button.image
-    let enlargedFrame = control.debugIconFrame
-    button.image = original
-    let originalFrame = control.debugIconFrame
-    button.image = enlargedImage
-    XCTAssertGreaterThan(enlargedFrame.width, originalFrame.width)
-    XCTAssertGreaterThanOrEqual(enlargedFrame.height, originalFrame.height)
-    XCTAssertEqual(control.debugIconFrame.midX, control.bounds.midX, accuracy: 0.5)
-    XCTAssertEqual(button.frame, RadiusNativeSpacesLayout.utilityControlFrame(in: control.bounds))
+    XCTAssertEqual(control.debugIconFrame, CGRect(x: 6, y: 6, width: 16, height: 16))
+    XCTAssertEqual(button.frame, control.bounds)
+    let glass = try XCTUnwrap(control.subviews.compactMap { $0 as? RadiusNativeGlassEffectView }.first)
+    XCTAssertEqual(glass.frame, button.frame)
+    XCTAssertEqual(glass.cornerRadius, RadiusNativeNavigationChromeGeometry.controlCornerRadius)
+    XCTAssertNil(glass.hitTest(.init(x: 14, y: 14)))
   }
 
-  func testThickerProgressKeepsAClearGapBelowTheCircle() {
-    let control = RadiusNativeDownloadsControlView(frame: .zero)
-    for size in [CGSize(width: 32, height: 32), CGSize(width: 42, height: 32)] {
-      control.frame.size = size
-      for progress in [0.1, 0.5, 1.0] {
-        control.update(presentation: .init(visible: true, showProgress: true, progress: progress),
-          dark: false, reducedMotion: true)
-        XCTAssertEqual(control.debugProgressFrame.height, 3)
-        XCTAssertEqual(control.debugProgressTrackFrame.height, 3)
-        XCTAssertGreaterThanOrEqual(control.debugProgressFrame.minY - control.debugIconFrame.maxY, 2)
-        XCTAssertEqual(control.debugProgressFrame.minY, control.bounds.maxY - 3)
-        XCTAssertLessThanOrEqual(control.debugProgressFrame.maxY, control.bounds.maxY)
-        XCTAssertEqual(control.debugProgressCornerRadius, 1.5)
-      }
-    }
-  }
-
-  func testLargerSymbolActuallyRendersLargerInBothThemes() throws {
-    _ = NSApplication.shared
-    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 28, height: 28),
-      styleMask: [.borderless], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    defer { window.close() }
+  func testFrostStaysInsideTheGlassAndBehindTheIcon() throws {
     let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
-    window.contentView?.addSubview(control)
-    let button = try XCTUnwrap(control.subviews.compactMap { $0 as? NSButton }.first)
-    let enlargedImage = button.image
-    let original = try XCTUnwrap(NSImage(systemSymbolName: "arrow.down.circle",
-      accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 15, weight: .regular)))
-    original.isTemplate = true
-    for dark in [false, true] {
-      control.update(presentation: .init(visible: true), dark: dark, reducedMotion: true)
-      var renderedBounds: [CGRect] = []
-      for image in [original, try XCTUnwrap(enlargedImage)] {
-        button.image = image
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
-          pixelsWide: 56, pixelsHigh: 56, bitsPerSample: 8, samplesPerPixel: 4,
-          hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        bitmap.size = button.bounds.size
-        bitmap.bitmapData?.initialize(repeating: 0, count: bitmap.bytesPerRow * bitmap.pixelsHigh)
-        button.cacheDisplay(in: button.bounds, to: bitmap)
-        var inkBounds = CGRect.null
-        for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
-          if (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 {
-            inkBounds = inkBounds.union(CGRect(x: x, y: y, width: 1, height: 1))
-          }
-        } }
-        XCTAssertFalse(inkBounds.isNull)
-        renderedBounds.append(inkBounds)
-      }
-      XCTAssertGreaterThan(renderedBounds[1].width, renderedBounds[0].width)
-      XCTAssertGreaterThan(renderedBounds[1].height, renderedBounds[0].height)
-    }
-    XCTAssertFalse(window.isVisible)
+    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.5),
+      dark: false, reducedMotion: true)
+    let frost = control.subviews[1]
+    XCTAssertEqual(frost.frame, control.bounds)
+    XCTAssertEqual(frost.layer?.masksToBounds, true)
+    XCTAssertEqual(control.debugProgressCornerRadius, RadiusNativeNavigationChromeGeometry.controlCornerRadius)
+    XCTAssertNil(frost.hitTest(.init(x: 14, y: 14)))
+    XCTAssertTrue(control.subviews.last is NSButton)
+    XCTAssertEqual(control.debugIconFrame.midY, control.bounds.midY, accuracy: 0.5)
+    control.update(presentation: .init(visible: true), dark: false)
+    XCTAssertTrue(frost.isHidden)
   }
 
-  func testGlassProgressHasABrightLipAndDeepBlueBaseWithoutAnOuterGlow() throws {
+  func testVisibleIconArtworkIsCenteredAtStandardAndRetinaResolution() throws {
+    let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
+    let button = try XCTUnwrap(control.subviews.compactMap { $0 as? NSButton }.first)
+    for scale in [1, 2] { for dark in [false, true] {
+      control.update(presentation: .init(visible: true), dark: dark, reducedMotion: true)
+      let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
+        pixelsWide: 28 * scale, pixelsHigh: 28 * scale, bitsPerSample: 8, samplesPerPixel: 4,
+        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+      bitmap.size = button.bounds.size
+      bitmap.bitmapData?.initialize(repeating: 0, count: bitmap.bytesPerRow * bitmap.pixelsHigh)
+      NSGraphicsContext.saveGraphicsState()
+      // bitmap.size already establishes the backing scale; scaling the context
+      // again would crop a magnified glyph and hide real alignment regressions.
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+      if button.isFlipped {
+        NSGraphicsContext.current?.cgContext.translateBy(x: 0, y: button.bounds.height)
+        NSGraphicsContext.current?.cgContext.scaleBy(x: 1, y: -1)
+      }
+      (button.cell as? NSButtonCell)?.drawImage(try XCTUnwrap(button.image),
+        withFrame: button.bounds, in: button)
+      NSGraphicsContext.restoreGraphicsState()
+      var inkBounds = CGRect.null
+      var solidPixels = 0
+      for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
+        let alpha = bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0
+        if alpha > 0.1 { inkBounds = inkBounds.union(CGRect(x: x, y: y, width: 1, height: 1)) }
+        if alpha > 0.6 { solidPixels += 1 }
+      } }
+      XCTAssertFalse(inkBounds.isNull)
+      XCTAssertEqual(inkBounds.midX, CGFloat(14 * scale), accuracy: 0.01)
+      XCTAssertEqual(inkBounds.midY, CGFloat(14 * scale), accuracy: 0.01)
+      XCTAssertEqual(inkBounds.width, CGFloat(16 * scale), accuracy: 1)
+      XCTAssertEqual(inkBounds.height, inkBounds.width)
+      XCTAssertGreaterThan(solidPixels, 20 * scale * scale, "Strokes must retain a crisp core")
+      if let directory = ProcessInfo.processInfo.environment["RADIUS_DOWNLOAD_ICON_ARTIFACT_DIR"] {
+        try bitmap.representation(using: .png, properties: [:])?.write(to:
+          URL(fileURLWithPath: directory).appendingPathComponent("downloads-icon-\(scale)x-\(dark ? "dark" : "light").png"))
+      }
+    } }
+  }
+
+  func testFrostHasATranslucentBlueBodyAndGlowInBothThemes() throws {
     let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
     for dark in [false, true] {
       control.update(presentation: .init(visible: true, showProgress: true, progress: 0.6),
@@ -93,17 +88,17 @@ final class RadiusNativeDownloadsControlTests: XCTestCase {
       XCTAssertGreaterThan(highlight.greenComponent, base.greenComponent)
       for color in colors {
         XCTAssertGreaterThanOrEqual(color.blueComponent, color.greenComponent)
-        XCTAssertEqual(color.alphaComponent, 1)
+        XCTAssertLessThan(color.alphaComponent, 1)
+        XCTAssertGreaterThan(color.alphaComponent, 0)
       }
-      XCTAssertEqual(control.debugProgressShadowOpacity, 0)
-      XCTAssertEqual(control.debugProgressAnchorPoint.x, 0)
+      XCTAssertGreaterThan(control.debugProgressShadowOpacity, 0)
+      XCTAssertEqual(control.debugProgressAnchorPoint.y, 1)
     }
   }
 
-  func testPressMatchesFooterButtonsWithoutChangingTheHitTarget() throws {
+  func testPressMatchesToolbarButtonsWithoutChangingTheHitTarget() throws {
     let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
     let button = try XCTUnwrap(control.subviews.compactMap { $0 as? NSButton }.first)
-
 
     for dark in [false, true] {
       control.update(presentation: .init(visible: true), dark: dark)
@@ -115,7 +110,7 @@ final class RadiusNativeDownloadsControlTests: XCTestCase {
       XCTAssertEqual(color.alphaComponent, dark ? 0.20 : 0.14, accuracy: 0.001)
       if dark { XCTAssertGreaterThan(color.redComponent, 0.9) }
       else { XCTAssertLessThan(color.redComponent, 0.15) }
-      XCTAssertEqual(button.layer?.cornerRadius, 12)
+      XCTAssertEqual(button.layer?.cornerRadius, RadiusNativeNavigationChromeGeometry.controlCornerRadius)
       XCTAssertEqual(button.frame, frame)
       button.highlight(false)
       XCTAssertEqual(button.layer?.backgroundColor?.alpha, 0)
@@ -123,97 +118,232 @@ final class RadiusNativeDownloadsControlTests: XCTestCase {
     }
   }
 
-  func testProgressGrowsFromTheLeftAtEveryFractionAndAfterResize() {
+  func testFrostFillsFromTheBottomAtEveryFractionAndAfterResize() {
     let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
-    for width: CGFloat in [28, 42] {
-      control.frame.size.width = width
+    for height: CGFloat in [28, 42] {
+      control.frame.size.height = height
       for progress in [0.0, 0.2, 0.65, 1.0] {
         control.update(presentation: .init(visible: true, showProgress: true, progress: progress),
           dark: false, reducedMotion: true)
-        XCTAssertEqual(control.debugProgressAnchorPoint, CGPoint(x: 0, y: 0.5))
-        XCTAssertEqual(control.debugProgressFrame.minX, control.debugProgressTrackFrame.minX, accuracy: 0.001)
-        XCTAssertEqual(control.debugProgressFrame.width,
-          control.debugProgressTrackFrame.width * progress, accuracy: 0.001)
+        XCTAssertEqual(control.debugProgressAnchorPoint, CGPoint(x: 0.5, y: 1))
+        XCTAssertEqual(control.debugProgressFrame.maxY, control.debugProgressTrackFrame.maxY, accuracy: 0.001)
+        XCTAssertEqual(control.debugProgressFrame.height,
+          control.debugProgressTrackFrame.height * progress, accuracy: 0.001)
       }
     }
   }
 
-  func testProgressUpdatesUseTheSharedInteractionDurationAndKeepTheirLeftEdge() throws {
+  func testFirstProgressReportAnimatesFromEmpty() {
     let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
+    control.update(presentation: .init(visible: true), dark: false, reducedMotion: false)
     control.update(presentation: .init(visible: true, showProgress: true, progress: 0.2),
       dark: false, reducedMotion: false)
-    let startWidth = control.debugProgressFrame.width
-    let next = RadiusNativeDownloadsPresentation(visible: true, showProgress: true, progress: 0.6)
-    control.update(presentation: next, dark: false, reducedMotion: false)
-    let animation = try XCTUnwrap(control.debugProgressAnimation)
-    XCTAssertEqual(animation.keyPath, "bounds.size.width")
-    XCTAssertEqual(try XCTUnwrap(animation.fromValue as? NSNumber).doubleValue, startWidth, accuracy: 0.001)
-    XCTAssertEqual(try XCTUnwrap(animation.toValue as? NSNumber).doubleValue,
-      control.debugProgressTrackFrame.width * 0.6, accuracy: 0.001)
-    XCTAssertEqual(animation.duration, RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
-    XCTAssertEqual(control.debugProgressFrame.minX, control.debugProgressTrackFrame.minX)
-    control.update(presentation: next, dark: true, reducedMotion: false)
-    XCTAssertNotNil(control.debugProgressAnimation, "A theme/state echo must not interrupt the sweep")
+    XCTAssertEqual(control.debugProgressFrame.height, 0)
+    control.debugAdvanceWater(by: 1.0 / 60)
+    let firstFrame = control.debugProgressFrame.height
+    XCTAssertGreaterThan(firstFrame, 0)
+    XCTAssertLessThan(firstFrame, 28 * 0.2)
+    control.debugAdvanceWater(by: 0.1)
+    XCTAssertGreaterThan(control.debugProgressFrame.height, firstFrame)
+    XCTAssertLessThan(control.debugProgressFrame.height, 28 * 0.2)
+    control.debugAdvanceWater(by: 1)
+    XCTAssertEqual(control.debugProgressFrame.height, 28 * 0.2, accuracy: 0.001)
   }
 
-  func testCompletionUsesLeftAnchoredWidthAndStopsWhenANewTransferStarts() throws {
+  func testWaterRetargetsWithoutResettingItsLevelOrVelocity() {
     let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
-    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.25,
-      progressCompletionMs: 700), dark: false, reducedMotion: false)
-    let animation = try XCTUnwrap(control.debugCompletionAnimation)
-    XCTAssertEqual(animation.keyPath, "bounds.size.width")
-    XCTAssertEqual(try XCTUnwrap(animation.fromValue as? NSNumber).doubleValue,
-      control.debugProgressTrackFrame.width * 0.25, accuracy: 0.001)
-    XCTAssertEqual(try XCTUnwrap(animation.toValue as? NSNumber).doubleValue,
-      control.debugProgressTrackFrame.width, accuracy: 0.001)
-    XCTAssertEqual(control.debugProgressAnchorPoint.x, 0)
-    XCTAssertEqual(control.debugProgressFrame.minX, control.debugProgressTrackFrame.minX)
-
-    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.1),
-      dark: false, reducedMotion: false)
-    XCTAssertNil(control.debugCompletionAnimation)
-    XCTAssertNil(control.debugProgressAnimation)
-    XCTAssertEqual(control.debugProgressFrame.width, control.debugProgressTrackFrame.width * 0.1, accuracy: 0.001)
-
-    // A fast new transfer can already exceed the old completion's starting
-    // fraction. It must reset, not animate backwards from the old full bar.
-    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.25,
-      progressCompletionMs: 700), dark: false, reducedMotion: false)
-    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.5),
-      dark: false, reducedMotion: false)
-    XCTAssertNil(control.debugCompletionAnimation)
-    XCTAssertNil(control.debugProgressAnimation)
-    XCTAssertEqual(control.debugProgressFrame.width, control.debugProgressTrackFrame.width * 0.5, accuracy: 0.001)
+    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.2), dark: false, reducedMotion: false)
+    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.6), dark: false, reducedMotion: false)
+    control.debugAdvanceWater(by: 0.1)
+    let level = control.debugProgressFrame.height
+    let velocity = control.debugWaterVelocity
+    XCTAssertGreaterThan(velocity, 0)
+    XCTAssertGreaterThan(level, 28 * 0.2)
+    XCTAssertLessThan(level, 28 * 0.6)
+    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.8), dark: true, reducedMotion: false)
+    XCTAssertEqual(control.debugProgressFrame.height, level)
+    XCTAssertEqual(control.debugWaterVelocity, velocity)
+    control.debugAdvanceWater(by: 0.1)
+    XCTAssertGreaterThan(control.debugProgressFrame.height, level)
+    let beforeCompletion = control.debugProgressFrame.height
+    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.1,
+      progressCompletionMs: 120), dark: false, reducedMotion: false)
+    XCTAssertEqual(control.debugProgressFrame.height, beforeCompletion,
+      "Completion metadata must not reset the water to an earlier fraction")
+    control.debugAdvanceWater(by: 0.1)
+    XCTAssertGreaterThan(control.debugProgressFrame.height, beforeCompletion)
   }
 
-  func testCompletionShimmerSweepsLeftToRightOnlyInsideTheIcon() throws {
+  func testWaterMotionIsIndependentOfDisplayRefreshRate() {
+    var slow = RadiusNativeDownloadWaterMotion()
+    var fast = RadiusNativeDownloadWaterMotion()
+    slow.target = 0.8; fast.target = 0.8
+    for _ in 0..<30 { slow.advance(by: 1.0 / 60) }
+    for _ in 0..<60 { fast.advance(by: 1.0 / 120) }
+    XCTAssertEqual(slow.level, fast.level, accuracy: 0.000001)
+    XCTAssertEqual(slow.velocity, fast.velocity, accuracy: 0.000001)
+    XCTAssertLessThanOrEqual(slow.level, 0.8)
+    XCTAssertGreaterThan(slow.level, 0.79)
+  }
+
+  func testWaterSurfaceMovesBetweenDownloadUpdates() throws {
     let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
+    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.5), dark: false, reducedMotion: false)
+    control.debugAdvanceWater(by: 1)
+    let path = try XCTUnwrap(control.debugWavePath)
+    let level = control.debugProgressFrame.height
+    control.debugAdvanceWater(by: 0.2)
+    XCTAssertNotEqual(control.debugWavePath, path)
+    XCTAssertEqual(control.debugProgressFrame.height, level, accuracy: 0.001)
+    XCTAssertFalse(control.debugDisplayDriverRunning, "Detached controls must not run a display link")
+  }
+
+  func testSloshConservesWaterAndReflectsAtTheCupWalls() {
+    var slosh = RadiusNativeDownloadSloshMotion()
+    slosh.begin()
+    for _ in 0..<120 {
+      slosh.advance(by: 1.0 / 60, depth: 0.5, inflow: 0.25)
+      var area = 0.0
+      for i in 0...100 {
+        let weight = i == 0 || i == 100 ? 0.5 : 1.0
+        area += weight * slosh.offset(at: Double(i) / 100) / 100
+      }
+      XCTAssertEqual(area, 0, accuracy: 0.000001, "Sloshing must not add or remove water")
+      XCTAssertEqual(slosh.offset(at: 0.0001), slosh.offset(at: 0), accuracy: 0.000001)
+      XCTAssertEqual(slosh.offset(at: 0.9999), slosh.offset(at: 1), accuracy: 0.000001)
+    }
+  }
+
+  func testSloshSwingsBetweenWallsAndSettlesWithoutInflow() {
+    var slosh = RadiusNativeDownloadSloshMotion()
+    slosh.begin()
+    let initialDifference = slosh.offset(at: 0) - slosh.offset(at: 1)
+    XCTAssertGreaterThan(initialDifference, 0)
+    XCTAssertGreaterThan(slosh.wallCurlStrength(at: 1), slosh.wallCurlStrength(at: 0))
+    for _ in 0..<45 { slosh.advance(by: 1.0 / 60, depth: 0.5, inflow: 0) }
+    XCTAssertLessThan(slosh.offset(at: 0) - slosh.offset(at: 1), 0,
+      "The crest must travel to the opposite wall")
+    XCTAssertGreaterThan(slosh.wallCurlStrength(at: 0), slosh.wallCurlStrength(at: 1),
+      "The raised curl must follow the water to the opposite wall")
+    for _ in 0..<1200 { slosh.advance(by: 1.0 / 60, depth: 0.5, inflow: 0) }
+    XCTAssertEqual(slosh.offset(at: 0), 0, accuracy: 0.01)
+    XCTAssertEqual(slosh.offset(at: 1), 0, accuracy: 0.01)
+    XCTAssertEqual(slosh.wallCurlStrength(at: 0), 0, accuracy: 0.01)
+    XCTAssertEqual(slosh.wallCurlStrength(at: 1), 0, accuracy: 0.01)
+  }
+
+  func testWallImpactsThrowDropletsAboveTheWaterAndReducedMotionClearsThem() {
+    let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
+    let progress = RadiusNativeDownloadsPresentation(visible: true, showProgress: true, progress: 0.5)
+    control.update(presentation: progress, dark: false, reducedMotion: false)
+    var sawAirborneDroplet = false
+    var sawDropletFall = false
+    var previousY: CGFloat?
+    for _ in 0..<240 {
+      control.debugAdvanceWater(by: 1.0 / 120)
+      let positions = control.debugSplashPositions
+      for position in positions {
+        XCTAssertTrue(control.bounds.contains(position), "Splash droplets must stay inside the cup")
+        if position.y < control.debugProgressFrame.minY { sawAirborneDroplet = true }
+      }
+      if let y = positions.first?.y, let previousY, y > previousY { sawDropletFall = true }
+      previousY = positions.first?.y
+    }
+    XCTAssertTrue(sawAirborneDroplet)
+    XCTAssertTrue(sawDropletFall, "Gravity must return the splash toward the water")
+    control.update(presentation: progress, dark: false, reducedMotion: true)
+    XCTAssertTrue(control.debugSplashPositions.isEmpty)
+    control.debugAdvanceWater(by: 1)
+    XCTAssertTrue(control.debugSplashPositions.isEmpty)
+  }
+
+  func testCompletionDrainsContinuouslyAndANewTransferCancelsIt() {
+    let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
+    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.9), dark: false, reducedMotion: false)
+    control.debugAdvanceWater(by: 1)
+    control.update(presentation: .init(visible: true, shimmering: true), dark: false, reducedMotion: false)
+    XCTAssertEqual(control.debugProgressFrame.height, 28 * 0.9, accuracy: 0.001)
+    control.debugAdvanceWater(by: RadiusNativeDownloadIconTrace.duration)
+    XCTAssertEqual(control.debugProgressFrame.height, 28, accuracy: 0.001)
+    control.debugAdvanceWater(by: 0.12)
+    XCTAssertEqual(control.debugProgressFrame.height, 28 * 0.75, accuracy: 0.001)
+    control.update(presentation: .init(visible: true), dark: false, reducedMotion: false)
+    XCTAssertFalse(control.subviews[1].isHidden, "An early completion flag must not cut off the drain")
+    control.debugAdvanceWater(by: 0.12)
+    XCTAssertEqual(control.debugProgressFrame.height, 28 * 0.5, accuracy: 0.001)
     control.update(presentation: .init(visible: true, shimmering: true), dark: true, reducedMotion: false)
-    let animation = try XCTUnwrap(control.debugShimmerAnimation)
-    XCTAssertEqual(animation.keyPath, "position.x")
-    XCTAssertLessThan(try XCTUnwrap(animation.fromValue as? NSNumber).doubleValue, 0)
-    XCTAssertGreaterThan(try XCTUnwrap(animation.toValue as? NSNumber).doubleValue, 0)
-    XCTAssertEqual(animation.duration, 0.52)
-    XCTAssertTrue(control.debugShimmerMaskedToIcon)
-    control.update(presentation: .init(visible: true), dark: true, reducedMotion: false)
-    XCTAssertNil(control.debugShimmerAnimation)
+    control.debugAdvanceWater(by: 0.24)
+    XCTAssertEqual(control.debugProgressFrame.height, 0)
+    control.update(presentation: .init(visible: true, showProgress: true, progress: 0.2), dark: false, reducedMotion: false)
+    XCTAssertEqual(control.debugProgressFrame.height, 0, "The next download must also rise from empty")
+    control.debugAdvanceWater(by: 0.2)
+    XCTAssertGreaterThan(control.debugProgressFrame.height, 0)
+    XCTAssertLessThan(control.debugProgressFrame.height, 28 * 0.2)
+    control.debugAdvanceWater(by: 1)
+    XCTAssertEqual(control.debugProgressFrame.height, 28 * 0.2, accuracy: 0.001)
   }
 
-  func testReducedMotionAndHiddenControlsCancelAnimations() {
+  func testReducedMotionStopsWavesAndHiddenControlsStopTheClock() {
     let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
-    let completed = RadiusNativeDownloadsPresentation(visible: true, showProgress: true,
-      progress: 0.4, progressCompletionMs: 700, shimmering: true)
-    control.update(presentation: completed, dark: false, reducedMotion: false)
-    control.update(presentation: completed, dark: false, reducedMotion: true)
-    XCTAssertNil(control.debugCompletionAnimation)
-    XCTAssertNil(control.debugProgressAnimation)
-    XCTAssertNil(control.debugShimmerAnimation)
-    XCTAssertEqual(control.debugProgressFrame.width, control.debugProgressTrackFrame.width)
-
+    let progress = RadiusNativeDownloadsPresentation(visible: true, showProgress: true, progress: 0.4)
+    control.update(presentation: progress, dark: false, reducedMotion: true)
+    let path = control.debugWavePath
+    control.debugAdvanceWater(by: 0.2)
+    XCTAssertEqual(control.debugWavePath, path)
+    XCTAssertEqual(control.debugProgressFrame.height, 28 * 0.4, accuracy: 0.001)
+    XCTAssertFalse(control.debugDisplayDriverRunning)
+    control.update(presentation: .init(visible: true, shimmering: true), dark: false, reducedMotion: true)
+    XCTAssertTrue(control.subviews[1].isHidden)
     control.update(presentation: .init(), dark: false, reducedMotion: false)
     XCTAssertTrue(control.isHidden)
-    XCTAssertNil(control.debugCompletionAnimation)
-    XCTAssertNil(control.debugShimmerAnimation)
+    XCTAssertFalse(control.debugDisplayDriverRunning)
+  }
+
+  func testCompletionHoldsFullWaterUntilTheEntireIconTraceFinishes() {
+    let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
+    let step = RadiusNativeDownloadIconTrace.step
+    control.update(presentation: .init(visible: true, showProgress: true, progress: 1), dark: false, reducedMotion: false)
+    control.update(presentation: .init(visible: true, shimmering: true), dark: false, reducedMotion: false)
+    control.debugAdvanceWater(by: step * 0.5)
+    XCTAssertEqual(control.debugIconTrace.glyph, .download)
+    XCTAssertEqual(control.debugIconTrace.fraction, 0.5, accuracy: 0.001)
+    control.debugAdvanceWater(by: step)
+    XCTAssertEqual(control.debugIconTrace.glyph, .checkmark)
+    XCTAssertEqual(control.debugIconTrace.fraction, 0.5, accuracy: 0.001)
+    control.debugAdvanceWater(by: step)
+    XCTAssertEqual(control.debugIconTrace.fraction, 1)
+    control.update(presentation: .init(visible: true), dark: true, reducedMotion: false)
+    XCTAssertEqual(control.debugIconTrace.glyph, .checkmark, "State/theme echoes must not reset the trace")
+    XCTAssertEqual(control.debugProgressFrame.height, 28, accuracy: 0.001)
+    control.debugAdvanceWater(by: step * 4)
+    XCTAssertEqual(control.debugProgressFrame.height, 28, accuracy: 0.001)
+    XCTAssertEqual(control.debugIconTrace.glyph, .download)
+    XCTAssertEqual(control.debugIconTrace.fraction, 0.5, accuracy: 0.001)
+    control.debugAdvanceWater(by: step * 0.5)
+    XCTAssertEqual(control.debugIconTrace.fraction, 1, accuracy: 0.001)
+    XCTAssertEqual(control.debugProgressFrame.height, 28, accuracy: 0.001)
+    control.debugAdvanceWater(by: 0.24)
+    XCTAssertEqual(control.debugProgressFrame.height, 14, accuracy: 0.001)
+    control.debugAdvanceWater(by: 0.24)
+    XCTAssertEqual(control.debugProgressFrame.height, 0, accuracy: 0.001)
+  }
+
+  func testNewDownloadCancelsCheckTraceAndReducedMotionUsesInstantGlyphs() {
+    let control = RadiusNativeDownloadsControlView(frame: .init(x: 0, y: 0, width: 28, height: 28))
+    let active = RadiusNativeDownloadsPresentation(visible: true, showProgress: true, progress: 0.5)
+    let finished = RadiusNativeDownloadsPresentation(visible: true, shimmering: true)
+    control.update(presentation: active, dark: false, reducedMotion: false)
+    control.update(presentation: finished, dark: false, reducedMotion: false)
+    control.debugAdvanceWater(by: RadiusNativeDownloadIconTrace.step * 3)
+    XCTAssertEqual(control.debugIconTrace.glyph, .checkmark)
+    control.update(presentation: active, dark: false, reducedMotion: false)
+    XCTAssertEqual(control.debugIconTrace.glyph, .download)
+    XCTAssertEqual(control.debugIconTrace.fraction, 1)
+    control.update(presentation: finished, dark: false, reducedMotion: true)
+    XCTAssertEqual(control.debugIconTrace.glyph, .checkmark)
+    XCTAssertEqual(control.debugIconTrace.fraction, 1)
+    control.update(presentation: .init(visible: true), dark: false, reducedMotion: true)
+    XCTAssertEqual(control.debugIconTrace.glyph, .download)
   }
 
   func testDownloadsControlReflectsVisibilityProgressAndAccessibility() {

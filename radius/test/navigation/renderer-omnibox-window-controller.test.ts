@@ -410,7 +410,7 @@ test('address and New Tab menus preserve the project-aware group creation port',
     const session = harness.sessionBegins[0]
     assert.deepEqual(session.defaultActions?.map(row => row.title),
       ['New Chat in Group', 'New Terminal in Group', 'New Terminal', 'New Chat', 'Contact the team'])
-    assert.equal(session.initialValue, 'https://example.test/path')
+    assert.equal(session.initialValue, newTab ? '' : 'https://example.test/path')
     await session.performDefaultAction?.('new-chat-in-group', false)
     assert.deepEqual(groups, ['project-group'])
   }
@@ -434,13 +434,13 @@ test('Cmd+L and Cmd+T enable Tab for Actions and advertise it unless disabled in
       assert.equal(request.actionsTabEnabled, tabToActivate !== false)
       assert.equal(request.placeholder, tabToActivate !== false
         ? 'Search or enter URL. Tab for actions' : 'Search or enter URL')
-      assert.equal(request.initialValue, 'https://example.test/path')
-      assert.equal(request.selectInitialText, true)
+      assert.equal(request.initialValue, newTab ? '' : 'https://example.test/path')
+      assert.equal(request.selectInitialText, !newTab)
     }
   }
 })
 
-test('new-tab search selects the source URL without navigating or creating until submission', async () => {
+test('new-tab search opens empty without navigating or creating until submission', async () => {
   const harness = createHarness()
   const owner = {}
   const destinations: string[] = []
@@ -448,13 +448,13 @@ test('new-tab search selects the source URL without navigating or creating until
   assert.equal(await harness.controller.activateForNewTab(owner, url => destinations.push(url)), true)
   assert.deepEqual(destinations, [])
   const begin = harness.sessionBegins.at(-1)!
-  assert.equal(begin.initialValue, 'https://example.test/path')
+  assert.equal(begin.initialValue, '')
   assert.equal(begin.currentUrl, 'https://example.test/path')
   assert.equal(begin.opensNewTab, true)
   assert.equal(begin.isShowingFriendlyUrlValue, false)
   assert.equal(harness.overlayRequests.at(-1)?.placeholder, 'Search or enter URL. Tab for actions')
-  assert.equal(harness.overlayRequests.at(-1)?.initialValue, 'https://example.test/path')
-  assert.equal(harness.overlayRequests.at(-1)?.selectInitialText, true)
+  assert.equal(harness.overlayRequests.at(-1)?.initialValue, '')
+  assert.equal(harness.overlayRequests.at(-1)?.selectInitialText, false)
   begin.navigate('https://new.example/')
   assert.deepEqual(destinations, ['https://new.example/'])
 })
@@ -474,11 +474,13 @@ test('both project menus offer the same deduplicated group actions', async () =>
   }
 })
 
-test('address selector and Command-T keep internal pages empty and document URLs fully selected', async () => {
+test('Command-T always opens empty while the address selector selects document URLs', async () => {
   for (const newTab of [false, true]) {
     for (const url of [
       'https://example.test/search?q=a%20b&next=%2F#details',
       'http://localhost:3000/chat',
+      'file:///tmp/document.html',
+      'blob:https://example.test/document',
       'radius://chat/?id=conversation',
       'radius://terminal/?scopeId=s&conversationId=c&terminalInstanceId=t',
       'radius://diffs/', 'radius://files/', 'about:blank', 'chrome://newtab/',
@@ -496,12 +498,12 @@ test('address selector and Command-T keep internal pages empty and document URLs
       if (newTab) await harness.controller.activateForNewTab(owner, () => assert.fail('dismissed'))
       else await harness.controller.activateSurface(owner)
       const request = harness.overlayRequests[0]
-      const isWebPage = /^https?:/.test(url)
-      assert.equal(request.initialValue, isWebPage ? url : '', url)
-      assert.equal(request.selectInitialText, isWebPage, url)
+      const selectsDocumentUrl = !newTab && /^(https?|file|blob):/.test(url)
+      assert.equal(request.initialValue, selectsDocumentUrl ? url : '', url)
+      assert.equal(request.selectInitialText, selectsDocumentUrl, url)
       assert.equal(harness.sessionBegins[0].opensNewTab, newTab, url)
       assert.deepEqual(request.suggestions,
-        isWebPage ? [] : harness.sessionBegins[0].defaultActions, url)
+        selectsDocumentUrl ? [] : harness.sessionBegins[0].defaultActions, url)
       assert.deepEqual(request.defaultActions,
         harness.sessionBegins[0].defaultActions, 'Native clear-to-empty actions must survive a prefilled URL')
       assert.equal(harness.surfaceCalls.some(call => call.startsWith('navigate:')), false)

@@ -302,3 +302,33 @@ test('the presentation seed supplies the discovered model label before the host 
     'GPT-5.6 Sol (Azure)',
   )
 })
+
+
+test('bootstrap model aliases retain seeded effort and speed until the host catalog replaces them', async () => {
+  const data = await import('../../src/renderer/features/chat/runtime/browser-shell-runtime-provider-data.ts')
+  const { createNewtabPresentationSeed } = await import('../../src/shared/internal-pages/newtab-presentation-seed.ts')
+  const model = 'claude-code/fable'
+  const seed = createNewtabPresentationSeed({
+    profile: { id: 'alias', colorId: 'blue', colorHex: '#0a84ff', offTheRecord: false },
+    runtime: {
+      selection: { provider: 'claude-code', model, credentialSource: 'claude-native-config',
+        intelligenceLevel: 'high', speed: 'standard', agentExecutionMode: 'project', permissionMode: 'bypass', chatMode: 'agent' },
+      modelLabel: 'Fable 5.1', intelligenceLabel: 'High', intelligenceBars: 3, intelligenceTotalBars: 5,
+      showIntelligence: true, showSpeed: false,
+    },
+  })
+  try {
+    data.applyRuntimeProviderModelsFromSettingsPreferences({})
+    data.applyRuntimeProviderPresentationSeed(seed)
+    assert.equal(data.shouldShowIntelligenceControlForRuntimeModel(model), true)
+    assert.ok(data.intelligenceOptionsForRuntimeModel(model).some(option => option.id === 'high'))
+    assert.equal(data.speedOptionsForRuntimeModel(model).some(option => option.id === 'fast'), false)
+    // An unchanged label must not suppress an updated presentation seed.
+    data.applyRuntimeProviderPresentationSeed({ ...seed, runtime: { ...seed.runtime, showIntelligence: false, showSpeed: true } })
+    assert.equal(data.shouldShowIntelligenceControlForRuntimeModel(model), false)
+    assert.equal(data.speedOptionsForRuntimeModel(model).some(option => option.id === 'fast'), true)
+    data.applyRuntimeProviderModelsFromSettingsPreferences({})
+    assert.equal(data.speedOptionsForRuntimeModel(model).some(option => option.id === 'fast'), false,
+      'authoritative catalog replacement must retire the temporary seed')
+  } finally { data.applyRuntimeProviderModelsFromSettingsPreferences({}) }
+})

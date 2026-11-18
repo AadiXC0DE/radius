@@ -30,17 +30,17 @@ export interface RadiusBrandAsset {
 export const radiusBrandIconAssets = {
   appIconComposerSource: {
     id: "icon.app.composer-source",
-    title: "Radius App Icon Composer Source",
+    title: "Previous Radius App Icon Composer Source",
     category: "app-icon",
-    intent: "production",
+    intent: "reference",
     format: "directory",
     packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/icons/radius-app-icon.icon`,
     sourcePath: "packages/brand/src/assets/icons/radius-app-icon.icon",
     description:
-      "Editable Icon Composer source for the production Radius app icon, including the glass treatment and appearance-specific background gradients.",
-    use: ["regenerating platform icon renditions", "future app icon adjustments", "release asset provenance"],
+      "Historical Icon Composer source for the previous glass app icon. Production Cobalt Enamel artwork comes from radius/assets/app-icons/masters/cobalt.svg.",
+    use: ["historical artwork reference", "release asset provenance"],
     avoid: ["Do not ship this source directory directly as a runtime image."],
-    tags: ["app-icon", "icon-composer", "source", "macos", "production"],
+    tags: ["app-icon", "icon-composer", "source", "macos", "reference"],
   },
   appIconPng: {
     id: "icon.app.png",
@@ -51,7 +51,7 @@ export const radiusBrandIconAssets = {
     packagePath: `${RADIUS_BRAND_ASSET_PACKAGE_ROOT}/icons/app-icon.png`,
     sourcePath: "packages/brand/src/assets/icons/app-icon.png",
     description:
-      "1024px production PNG rendered from the Icon Composer source, with the white outline mark on a dark translucent glass field.",
+      "1024px production Cobalt Enamel PNG, identical to the default runtime Dock icon and the packaged macOS icon rendition.",
     use: [
       "desktop app identity",
       "Dock and taskbar contexts",

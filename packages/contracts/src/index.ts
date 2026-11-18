@@ -1,4 +1,5 @@
 export * from './browser-telemetry'
+export * from './chat-turn-telemetry'
 
 export type ChatRole = 'system' | 'user' | 'assistant'
 
@@ -16,31 +17,6 @@ export type {
   WorkOSAuthUser,
   WorkOSAuthVerifyEmailRequest,
 } from './workos-auth'
-
-export {
-  buildTccAgentName,
-  buildTccIdentityMetadata,
-  buildTccModelMetadata,
-  buildTccRunMetadata,
-  compactTccString,
-  normalizeTccProvider,
-  parseTccRuntimeModel,
-  sanitizeTccAgentSegment,
-  stringTccMetadata,
-  stringifyTccMetadataValue,
-  tccEmailDomain,
-  tccEnvironmentFromApiKey,
-  tccMetadataFingerprint,
-} from './tcc-metadata.js'
-
-export type {
-  TccAuthenticatedIdentity,
-  TccEnvironment,
-  TccMetadataValue,
-  TccModelMetadataOptions,
-  TccRunMetadataOptions,
-  TccRuntimeModelMetadata,
-} from './tcc-metadata.js'
 
 export type ChatAttachmentKind =
   | 'image'
@@ -271,6 +247,8 @@ export interface ResolvedAttachmentContent {
 }
 
 export interface ChatMessageMetadata {
+  /** Explicit recovery continuation requested by the Codex error banner. */
+  codexContextRecovery?: 'image-limit'
   runId?: string
   callId?: string
   clientMessageId?: string
@@ -506,6 +484,9 @@ export interface ChatTelemetry {
     sessionId: string
     errorType: string
     errorMessage: string
+    errorCode?: string
+    model?: string
+    provider?: string
     durationBeforeFailMs?: number
   }): void
   onStreamingCancelled?(payload: {
@@ -536,7 +517,7 @@ export interface ChatTelemetry {
     cachedTokens?: number
   }): void
 
-  // ---- Run lifecycle (TCC-style structured runs) -------------------------
+  // ---- Run lifecycle (structured runs) -----------------------------------
   startRun?(payload: {
     sessionKey: string
     sessionId: string
@@ -550,7 +531,14 @@ export interface ChatTelemetry {
     model?: string
     provider?: string
   }): Promise<void> | void
-  errorRun?(payload: { sessionKey: string; message: string }): Promise<void> | void
+  errorRun?(payload: {
+    sessionKey: string
+    message: string
+    errorType?: string
+    errorCode?: string
+    model?: string
+    provider?: string
+  }): Promise<void> | void
   cancelRun?(payload: { sessionKey: string }): void
 
   // ---- Checkpoint outcomes ----------------------------------------------

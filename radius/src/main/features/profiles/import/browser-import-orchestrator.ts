@@ -1,4 +1,5 @@
 import { ImportContext } from '@main/features/settings/import-data/context'
+import { observeOperation } from '@main/lib/observability/operation'
 import { isChromiumImportSource } from '@shared/profiles/import-sources'
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -402,6 +403,13 @@ async function importBrowserExtensions(
 
 export async function runSingleBrowserImport(input: ImportBrowserProfileInput, context?: ImportContext,
   registry: ProfileRegistry = getProfileRegistry(), identity?: { id: string; operationId: string }): Promise<BrowserImportProfileResult> {
+  return observeOperation('browser.import', () => runSingleBrowserImportImpl(input, context, registry, identity), {}, {
+    isSuccess: result => result.profile !== null,
+  })
+}
+
+async function runSingleBrowserImportImpl(input: ImportBrowserProfileInput, context: ImportContext | undefined,
+  registry: ProfileRegistry, identity?: { id: string; operationId: string }): Promise<BrowserImportProfileResult> {
   const options = defaultImportOptions(input)
   const summary = buildInitialSummary(input, options)
   let importStage: BrowserImportTelemetryStage = 'profile-create'

@@ -749,6 +749,8 @@ import {
   setDefaultBrowser,
   startDefaultBrowserDebugServer,
 } from '@main/features/default-browser/default-browser'
+import { ExternalLinkWindowHistory } from '@main/features/default-browser/external-link-window-history'
+import { ExternalLinkDeliveryQueue } from '@main/features/default-browser/external-link-delivery-queue'
 import {
   extractExternalFilePathsFromArgv,
   handleExternalFileOpen,
@@ -768,9 +770,9 @@ import {
 } from '@shared/window-controls/contracts'
 import { createAppIconController } from '@main/features/appearance/app-icon-controller'
 import { keepRadiusInDock, scheduleMacOSDockRepair } from '@main/lib/macos-dock-integration'
-import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { browserSync } from '@main/features/sync/sync-service'
 import { refreshSyncSettingsWindow } from '@main/features/settings/settings-router'
+import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
 import { registerDownloadsForAllProfiles } from '@main/features/downloads/session'
 import {
@@ -783,6 +785,7 @@ import {
   registerContentBlockingHandlers,
 } from '@main/features/content-blocking/content-blocking'
 import { initializeContentBlockingForSkippedOnboarding } from '@main/features/content-blocking/content-blocking-startup'
+import { applyConfiguredSecureDns, applyPrivacySecurityDefaults, secureDnsModeFromPreferences } from '@main/features/content-blocking/privacy-security-defaults'
 import { registerAuthDialogHandlers } from '@main/features/auth/auth-dialogs'
 import { registerJavaScriptDialogHandlers } from '@main/features/dialogs/javascript-dialogs'
 import { registerDialogPlaygroundHandlers } from '@main/features/dialogs/dialog-playground'
@@ -1137,7 +1140,7 @@ import {
   setAppearancePreference,
 } from '@main/features/appearance/appearance-controller'
 import { watchRadiusSettingsToml } from '@main/features/settings/radius-settings-toml'
-import { openRadiusConfigInTab } from '@main/features/settings/radius-config'
+import { getRadiusConfig, openRadiusConfigInTab } from '@main/features/settings/radius-config'
 import { applyConfiguredContentBlocking, setConfiguredContentBlocking } from '@main/features/settings/content-blocking-config'
 import {
   BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
@@ -1201,6 +1204,7 @@ import { createSpaceSessionRouter } from '@main/features/profiles/window-manager
 import { preparedSpaceHasContent } from '@main/features/profiles/window-manager/prepared-space-session'
 import { reportTabSessionFailure } from '@main/features/tabs/tab-session-monitor'
 import type { SpaceSessionReference } from '@main/features/profiles/window-manager/space-session-router'
+import { ProfileSpaceSwitchCancelledError } from '@main/features/profiles/window-manager/profile-spaces-controller'
 import { createProfileSpaces, readLastActiveSpace, waitForSpaceWindow } from '@main/features/profiles/window-manager/profile-spaces'
 import {
   activeProfileSpaceWindow, attachProfileSpacePresentation, configureProfileSpacePresentation,
@@ -1211,7 +1215,7 @@ import { presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { getProfileColorDefinition } from '@shared/profiles/palette'
 import type { BrowserShellSpace, CreateSpaceInput } from '@shared/profiles/spaces'
-import { spaceIdForProfileSelection } from '@main/features/profiles/window-manager/profile-space-selection'
+import { spaceIdForProfileSelection, spaceForInitialBrowserWindow } from '@main/features/profiles/window-manager/profile-space-selection'
 import { createProfileSpaceShortcutHandlers } from '@main/features/profiles/window-manager/profile-space-shortcuts'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -1228,6 +1232,7 @@ import {
   refreshAutomaticUpdateSettings,
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
+import { beginSpaceOperation } from '@main/lib/observability/space-lifecycle'
 import { startStartupReadinessDiagnostics, recordStartupReadiness, recordUpdateRestartReadiness } from '@main/lib/observability/startup-readiness'
 import {
   captureNuxProductAnalyticsEvent,
@@ -1638,6 +1643,8 @@ type IncognitoOptInExtensionApi = {
 
 const profileRegistry = getProfileRegistry()
 const profileWindowManager = getProfileWindowManager()
+const externalLinkWindowHistory = new ExternalLinkWindowHistory()
+const externalLinkDeliveryQueue = new ExternalLinkDeliveryQueue()
 const spaceRegistry = getSpaceRegistry()
 const spaceIdsByWindow = new Map<number, string>()
 const spaceCreationRequests = new Map<number, number>()
@@ -1681,26 +1688,36 @@ function spaceForWindow(window: BrowserWindow): BrowserShellSpace | null {
   return id ? spaceRegistry.get(id) : spaceRegistry.spaceForSession(profileId, getTabSessionWindowId(window.id))
 }
 function createSpaceRuntime(spaceId: string, source: BrowserWindow, prewarmSpace = false): BrowserWindow {
-  const space = spaceRegistry.get(spaceId)
-  if (!space) throw new Error('The selected Space no longer exists.')
-  const profileId = space.profileId
-  const sourceSession = spaceSessionReference(source)
-  if (!sourceSession) throw new Error('Missing source Space session.')
-  const { reference, saved } = getSpaceSessionRouter().select(sourceSession, space)
-  return createAndRegisterManagedWindow({
-    profileId, spaceId, prewarmSpace, tabSessionWindowId: reference.sessionId,
-    show: false, bounds: profileSpaceHost(source).getNormalBounds(),
-    beforeLoad: window => {
-      try { attachProfileSpacePresentation(source, window) }
-      catch (error) { window.destroy(); throw error }
-    },
-    ...(saved ? {
-      tabSessionWindowId: saved.id,
-      browserTabSessionWindow: { version: 3, tabs: saved.tabs, groups: saved.groups,
-        activeTabId: saved.activeTabId, ...(saved.layout ? { layout: saved.layout } : {}) },
-    } : {}),
-  })
+  const operation = beginSpaceOperation('restore-runtime', { sourceWindowId: source.id, speculative: prewarmSpace })
+  try {
+    const space = spaceRegistry.get(spaceId)
+    if (!space) throw new Error('The selected Space no longer exists.')
+    const profileId = space.profileId
+    const sourceSession = spaceSessionReference(source)
+    if (!sourceSession) throw new Error('Missing source Space session.')
+    const { reference, saved } = getSpaceSessionRouter().select(sourceSession, space)
+    const window = createAndRegisterManagedWindow({
+      profileId, spaceId, prewarmSpace, tabSessionWindowId: reference.sessionId,
+      show: false, bounds: profileSpaceHost(source).getNormalBounds(),
+      beforeLoad: window => {
+        try { attachProfileSpacePresentation(source, window) }
+        catch (error) { window.destroy(); throw error }
+      },
+      ...(saved ? {
+        tabSessionWindowId: saved.id,
+        browserTabSessionWindow: { version: 3, tabs: saved.tabs, groups: saved.groups,
+          activeTabId: saved.activeTabId, ...(saved.layout ? { layout: saved.layout } : {}) },
+      } : {}),
+    })
+    operation.finish('succeeded', { targetWindowId: window.id, restored: Boolean(saved),
+      tabCount: saved?.tabs.length ?? 0, groupCount: saved?.groups.length ?? 0 })
+    return window
+  } catch (error) {
+    operation.finish('failed')
+    throw error
+  }
 }
+
 configureProfileSpacePresentation({
   present: (source, target) => {
     refreshNativeProfileSpaces()
@@ -1732,6 +1749,7 @@ configureProfileSpacePresentation({
   reportError: error => console.error('[spaces] Surface lifecycle failed', error),
 })
 const profileSpaces = createProfileSpaces({
+  beginOperation: beginSpaceOperation,
   diagnostic: (phase, window, source) => recordStartupReadiness(phase, { windowId: window.id, webContentsId: window.webContents.id, sourceWindowId: source?.id }),
   ...(stableProfileWindowEnabled ? { present: async (source: BrowserWindow, target: BrowserWindow) => {
     presentProfileSpace(source, target)
@@ -1774,47 +1792,57 @@ async function selectBrowserSpace(source: BrowserWindow, spaceId: string, signal
 
 async function selectBrowserProfileSpace(source: BrowserWindow, profileId: string): Promise<OpenProfileWindowResult> {
   const spaceId = spaceIdForProfileSelection(spaceRegistry.list(), profileId, spaceForWindow(activeProfileSpaceWindow(source))?.id ?? null)
-  if (!spaceId) throw new Error('This Profile has no available Space.')
+  if (!spaceId) throw new Error('This Profile has no Space. Choose it for a new or existing Space in Settings.')
   return selectBrowserSpace(source, spaceId)
 }
 
 async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput, draftId: string, signal?: AbortSignal): Promise<BrowserShellSpace> {
-  signal?.throwIfAborted()
-  if (!spaceForWindow(source) || getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in regular browser windows.')
-  const key = `${source.id}:${draftId}`
-  const fingerprint = JSON.stringify(input)
-  let draft = createdSpaceDrafts.get(key)
-  if (draft && draft.input !== fingerprint) throw new Error('This Space was already created. Retry without changing the saved details.')
-  if (!draft) {
-    draft = { input: fingerprint, space: spaceRegistry.create(input) }
-    createdSpaceDrafts.set(key, draft)
-    refreshNativeProfileSpaces()
-  }
-  let onAbort: (() => void) | undefined
-  const cancelled = signal ? new Promise<never>((_, reject) => {
-    onAbort = () => reject(signal.reason)
-    signal.addEventListener('abort', onAbort, { once: true })
-  }) : null
-  const wait = <T>(operation: Promise<T>): Promise<T> => cancelled ? Promise.race([operation, cancelled]) : operation
+  const operation = beginSpaceOperation('create', { sourceWindowId: source.id })
+  let reusedDraft = false, rolledBack = false
   try {
     signal?.throwIfAborted()
-    await wait(profileSpaces.prepareCollection(source))
-    signal?.throwIfAborted()
-    await wait(selectBrowserSpace(source, draft.space.id, signal))
-    draft.completed = true
-    return draft.space
-  } catch (error) {
-    if (signal?.aborted && !draft.completed && (!createdSpaceDrafts.has(key) || createdSpaceDrafts.get(key) === draft)) {
-      profileSpaces.cancelPending(source.id, draft.space.id)
-      if (spaceRegistry.canRemove(draft.space.id) && profileSpaces.discardUnclaimedSpace(draft.space.id)) {
-        spaceRegistry.remove(draft.space.id)
-        createdSpaceDrafts.delete(key)
-        refreshNativeProfileSpaces()
-      }
+    if (!spaceForWindow(source) || getWindowContext(source).mode !== 'browser') throw new Error('Spaces are only available in regular browser windows.')
+    const key = `${source.id}:${draftId}`
+    const fingerprint = JSON.stringify(input)
+    let draft = createdSpaceDrafts.get(key)
+    reusedDraft = Boolean(draft)
+    if (draft && draft.input !== fingerprint) throw new Error('This Space was already created. Retry without changing the saved details.')
+    if (!draft) {
+      draft = { input: fingerprint, space: spaceRegistry.create(input) }
+      createdSpaceDrafts.set(key, draft)
+      refreshNativeProfileSpaces()
     }
+    let onAbort: (() => void) | undefined
+    const cancelled = signal ? new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+    }) : null
+    const wait = <T>(operation: Promise<T>): Promise<T> => cancelled ? Promise.race([operation, cancelled]) : operation
+    try {
+      signal?.throwIfAborted()
+      await wait(profileSpaces.prepareCollection(source))
+      signal?.throwIfAborted()
+      await wait(selectBrowserSpace(source, draft.space.id, signal))
+      draft.completed = true
+      operation.finish('succeeded', { reusedDraft })
+      return draft.space
+    } catch (error) {
+      if (signal?.aborted && !draft.completed && (!createdSpaceDrafts.has(key) || createdSpaceDrafts.get(key) === draft)) {
+        profileSpaces.cancelPending(source.id, draft.space.id)
+        if (spaceRegistry.canRemove(draft.space.id) && profileSpaces.discardUnclaimedSpace(draft.space.id)) {
+          spaceRegistry.remove(draft.space.id)
+          rolledBack = true
+          createdSpaceDrafts.delete(key)
+          refreshNativeProfileSpaces()
+        }
+      }
+      throw error
+    } finally {
+      if (onAbort) signal?.removeEventListener('abort', onAbort)
+    }
+  } catch (error) {
+    operation.finish(signal?.aborted || error instanceof ProfileSpaceSwitchCancelledError ? 'cancelled' : 'failed', { reusedDraft, rolledBack })
     throw error
-  } finally {
-    if (onAbort) signal?.removeEventListener('abort', onAbort)
   }
 }
 
@@ -2025,10 +2053,11 @@ function resolveProfileId(profileId?: string): string {
   const focusedNormalProfileId = focusedProfileId && !isPrivateBrowsingProfileId(focusedProfileId)
     ? focusedProfileId
     : null
-  return explicitProfileId
-    ?? focusedNormalProfileId
+  if (explicitProfileId) return explicitProfileId
+  const preferred = focusedNormalProfileId
     ?? profileRegistry.getDefaultProfileId()
     ?? ensureDefaultProfile(profileRegistry).id
+  return spaceForInitialBrowserWindow(spaceRegistry.list(), undefined, preferred)?.profileId ?? preferred
 }
 
 function profileIdShouldPersistBrowserState(profileId: string | null): boolean {
@@ -4242,7 +4271,10 @@ function refreshApplicationMenu(): void {
     },
     keepInDock: keepRadiusInDock,
     isDefaultBrowser: () => getDefaultBrowserStatus().isDefault,
-    listProfiles: () => profileRegistry.listProfiles(),
+    listProfiles: () => {
+      const usedProfiles = new Set(spaceRegistry.list().map(space => space.profileId))
+      return profileRegistry.listProfiles().filter(profile => usedProfiles.has(profile.id))
+    },
     getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
     listRecentChats: () => {
       if (!applicationMenuChatConversationIndex) return []
@@ -4446,6 +4478,9 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
     isVisible: window.isVisible(),
     currentUrl: window.webContents.getURL(),
   })
+  // Observe real focus, not construction: hidden prewarming must not replace
+  // the external-link destination. Resolve the host's selected Space on use.
+  externalLinkWindowHistory.observe(window)
   window.on('focus', () => {
     if (stableProfileWindowEnabled) {
       profileSpaces.schedulePrewarm(activeProfileSpaceWindow(window))
@@ -4599,6 +4634,10 @@ function openProfileWindow(profileId: string): OpenProfileWindowResult {
   const profile = profileRegistry.getProfile(profileId)
   if (!profile) {
     throw new Error(`Unknown profile: ${profileId}`)
+  }
+
+  if (!spaceRegistry.list().some(space => space.profileId === profileId)) {
+    throw new Error('This Profile has no Space. Choose it for a new or existing Space in Settings.')
   }
 
   const { window, created } = profileWindowManager.focusOrCreateProfileWindow(profileId, (nextProfileId) => {
@@ -5432,11 +5471,106 @@ function openPagePopupWindow(
   return { opened: true, windowId: popupWindow.id }
 }
 
-function openUrlInProfile(profileId: string, url: string): void {
-  const result = openProfileWindow(profileId)
-  const window = BrowserWindow.fromId(result.windowId)
-  if (!window) return
-  sendOpenUrlInTab(window, { url })
+function isExternalLinkWindow(window: BrowserWindow, profileId?: string): boolean {
+  if (window.isDestroyed() || profileSpaceIsClosing(window)) return false
+  const host = profileSpaceHost(window)
+  if (host.isDestroyed() || profileSpaceIsClosing(host) || speculativeSpaceWindows.has(host.id)) return false
+  if (getWindowContext(window).mode !== 'browser' || getWindowContext(host).mode !== 'browser') return false
+  const space = spaceForWindow(window)
+  return Boolean(space && !isPrivateBrowsingProfileId(space.profileId)
+    && profileRegistry.getProfile(space.profileId) && (!profileId || space.profileId === profileId))
+}
+
+function lastActiveExternalLinkWindow(profileId?: string): BrowserWindow | null {
+  const focused = BrowserWindow.getFocusedWindow()
+  const hosts = [...(focused ? [focused] : []), ...externalLinkWindowHistory.mostRecentFirst()]
+  for (const host of hosts) {
+    if (host.isDestroyed() || profileSpaceHost(host) !== host) continue
+    const selected = activeProfileSpaceWindow(host)
+    if (isExternalLinkWindow(selected, profileId)) return selected
+  }
+  return null
+}
+
+function resolveExternalLinkProfileId(profileId?: string): string {
+  if (profileId && !isPrivateBrowsingProfileId(profileId) && profileRegistry.getProfile(profileId)) return profileId
+  const window = lastActiveExternalLinkWindow()
+  const currentSpace = window ? spaceForWindow(window) : null
+  if (currentSpace) return currentSpace.profileId
+  // Only external navigation uses the saved Space when no real window has
+  // focus history (cold launch / all windows closed). Generic menus and window
+  // creation retain their own profile-selection policy.
+  const lastSpaceId = readLastActiveSpace()
+  const lastProfileId = lastSpaceId ? spaceRegistry.get(lastSpaceId)?.profileId : null
+  if (lastProfileId && !isPrivateBrowsingProfileId(lastProfileId) && profileRegistry.getProfile(lastProfileId)) return lastProfileId
+  const preferred = profileRegistry.getDefaultProfileId() ?? ensureDefaultProfile(profileRegistry).id
+  const spaces = spaceRegistry.list().filter(space => !isPrivateBrowsingProfileId(space.profileId)
+    && profileRegistry.getProfile(space.profileId))
+  return spaceForInitialBrowserWindow(spaces, undefined, preferred)?.profileId ?? preferred
+}
+
+function profileNavigationWindow(profileId: string): BrowserWindow | null {
+  const lastActive = lastActiveExternalLinkWindow(profileId)
+  if (lastActive) return lastActive
+  const windows = profileWindowManager.getWindowsForProfile(profileId)
+    .filter(window => isExternalLinkWindow(window, profileId))
+  const active = (window: BrowserWindow) => activeProfileSpaceWindow(profileSpaceHost(window)) === window
+  const lastSpaceId = readLastActiveSpace()
+  const selected = (window: BrowserWindow) => spaceForWindow(window)?.id === lastSpaceId
+  return windows.find(window => active(window) && profileSpaceHost(window).isFocused())
+    ?? windows.find(window => active(window) && selected(window))
+    ?? windows.find(window => active(window) && profileSpaceHost(window).isVisible())
+    ?? windows.find(selected)
+    ?? windows.find(active)
+    ?? windows[0]
+    ?? null
+}
+
+function openUrlInProfile(profileId: string, url: string): Promise<void> {
+  const open = async () => {
+    // An incoming navigation is not an explicit request for a new window.
+    // The canonical profile window may be a hidden, leased Space runtime.
+    let window = profileNavigationWindow(profileId)
+    if (!window) {
+      const profile = profileRegistry.getProfile(profileId)
+      if (!profile) throw new Error(`Unknown profile: ${profileId}`)
+      const lastSpaceId = readLastActiveSpace()
+      const lastSpace = lastSpaceId ? spaceRegistry.get(lastSpaceId) : null
+      window = createAndRegisterManagedWindow({
+        profileId,
+        ...(browserImportWindowRestore(profile, readTabSessionWindows(profileId)) ?? {}),
+        ...(lastSpace?.profileId === profileId ? { spaceId: lastSpace.id } : {}),
+      })
+    }
+    // Pin the destination at receipt, then serialize selection + delivery on
+    // its physical host. Parallel Space switches intentionally cancel older
+    // switches, but an earlier URL must never be cancelled by a later URL.
+    const target = window
+    return externalLinkDeliveryQueue.enqueue(profileSpaceHost(target).id, async () => {
+      await waitForSpaceWindow(target)
+      await waitForNativeBrowserShell(target.webContents)
+      await profileSpaces.prepareCollection(target)
+      const source = activeProfileSpaceWindow(profileSpaceHost(target))
+      if (source !== target) {
+        const space = spaceForWindow(target)
+        if (!space) throw new Error('The link’s Space is no longer available.')
+        await selectBrowserSpace(source, space.id)
+      }
+      const host = profileSpaceHost(target)
+      if (target.isDestroyed() || host.isDestroyed() || profileSpaceIsClosing(target)) {
+        throw new Error('The browser window closed before the link could open.')
+      }
+      // Wait for real document/chrome readiness before showing the physical host;
+      // never show the hidden source window or bypass cold-start preparation.
+      if (host.isMinimized()) host.restore()
+      showWindowRespectingActivationMode(host)
+      sendOpenUrlInTab(target, { url })
+    })
+  }
+  const pending = open()
+  // Settings/OS event callbacks may ignore the promise; keep failures observed.
+  void pending.catch(error => console.error('[browser-shell] Could not open incoming link', { profileId, error }))
+  return pending
 }
 
 function createPrivateBrowsingWindowForProfile(
@@ -5679,8 +5813,7 @@ async function restoreInitialBrowserWindows(
   }
 
   const lastSpace = readLastActiveSpace()
-  const selectedSpace = (lastSpace ? spaceRegistry.get(lastSpace) : null)
-    ?? spaceRegistry.get(resolveProfileId())
+  const selectedSpace = spaceForInitialBrowserWindow(spaceRegistry.list(), lastSpace, resolveProfileId())
   if (!selectedSpace) throw new Error('No initial Space is available.')
   const profileId = selectedSpace.profileId
   const restoredWindows = readTabSessionWindows(profileId)
@@ -5889,8 +6022,15 @@ async function importFromAnotherBrowser(options: {
       setDefaultProfile: (profileId) => {
         profileRegistry.setDefaultProfile(profileId)
       },
-      openProfileWindow,
+      openProfileWindow: profileId => {
+        if (spaceRegistry.list().some(space => space.profileId === profileId)) return openProfileWindow(profileId)
+        // Importing sign-ins need not create a browser Space. Keep the source
+        // window and let the user choose where to use the imported Profile.
+        openSettingsWindow({ profileId, section: 'spaces' })
+        return undefined
+      },
       closeSourceWindow: ({ importedWindowId }) => {
+        if (importedWindowId === null) return
         closeBrowserImportSourceWindow({
           sourceWindow: focusedWindow,
           importedWindowId,
@@ -5910,22 +6050,12 @@ async function importFromAnotherBrowser(options: {
   }
 }
 
-async function createProfileFromPrompt(name: string, sourceWindowId?: number): Promise<string> {
-  const source = typeof sourceWindowId === 'number' && Number.isSafeInteger(sourceWindowId)
-    ? BrowserWindow.fromId(sourceWindowId) : focusedBrowserShellWindowForShortcut({})
-  const profile = createProfile({
-    name,
-  })
-  // Announce the registry mutation before any cold target attaches its shell.
+async function createProfileFromPrompt(name: string): Promise<string> {
+  const profile = createProfile({ name })
   broadcastProfilesUpdated()
   await prepareProfileBuiltIns(profile)
-  const activeSource = source ? profileSpaces.activeWindowFor(source) : null
-  const sourceProfile = activeSource && !activeSource.isDestroyed()
-    ? profileWindowManager.getWindowProfileId(activeSource.id) : null
-  if (activeSource && sourceProfile && profileRegistry.getProfile(sourceProfile)) {
-    await profileSpaces.prepareCollection(activeSource)
-    await profileSpaces.switchTo(activeSource, profile.id)
-  } else openProfileWindow(profile.id)
+  // Profiles own sign-ins. They become visible browser Spaces only when the
+  // user chooses them for a new Space or reassigns an existing one.
   refreshApplicationMenu()
   refreshSettingsWindow({ profileId: profile.id, section: 'profiles' })
   broadcastProfilesUpdated()
@@ -5978,8 +6108,9 @@ async function deleteProfileFromSettings(profileId: string): Promise<string | nu
     throw new Error('Unable to find that profile.')
   }
 
-  const fallbackProfileId = profiles.find((profile) => profile.id !== profileId)?.id
-    ?? profileRegistry.getDefaultProfileId()
+  const remainingSpace = spaceRegistry.list().find(space => space.profileId !== profileId)
+  if (!remainingSpace) throw new Error('Move a Space to another Profile before deleting this Profile.')
+  const fallbackProfileId = remainingSpace.profileId
   if (!fallbackProfileId) {
     throw new Error('Unable to choose a remaining profile.')
   }
@@ -6048,7 +6179,7 @@ async function applySettingsPreferenceUpdates(updates: unknown): Promise<NativeS
 async function deleteBrowserSpace(spaceId: string): Promise<void> {
   if (deletingSpaceIds.size) throw new Error('A Space is already being deleted. Try again when it finishes.')
   const space = spaceRegistry.get(spaceId)
-  if (!space || !spaceRegistry.canRemove(spaceId)) throw new Error('Keep at least one Space for this Profile. Create another Space first.')
+  if (!space || !spaceRegistry.canRemove(spaceId)) throw new Error('Keep at least one Space in Radius. Create another Space first.')
   const sessions = (readTabSessionProfile(space.profileId)?.windows ?? [])
     .filter(saved => spaceRegistry.spaceForSession(space.profileId, saved.id)?.id === spaceId)
   deletingSpaceIds.add(spaceId)
@@ -6322,16 +6453,16 @@ app.on('open-url', (event, url) => {
     openWorkOSAuthCallbackUrl(url)
     return
   }
-  if (handleExternalFileOpenUrl(url, { openUrlInProfile, resolveProfileId })) {
+  if (handleExternalFileOpenUrl(url, { openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })) {
     return
   }
-  handleDefaultBrowserOpenUrl(url, { openUrlInProfile, resolveProfileId })
+  handleDefaultBrowserOpenUrl(url, { openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
 })
 
 if (process.platform === 'darwin') {
   app.on('open-file', (event, filePath) => {
     event.preventDefault()
-    handleExternalFileOpen(filePath, { openUrlInProfile, resolveProfileId })
+    handleExternalFileOpen(filePath, { openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
   })
 }
 
@@ -6556,6 +6687,7 @@ app.on('session-created', (browserSession) => {
     browserSession,
     process.env[SKIP_STARTUP_NUX_ENV] === '1',
   )
+  applyPrivacySecurityDefaults(browserSession)
 })
 
 app.whenReady().then(async () => {
@@ -6588,6 +6720,7 @@ app.whenReady().then(async () => {
     session.defaultSession,
     process.env[SKIP_STARTUP_NUX_ENV] === '1',
   )
+  applyPrivacySecurityDefaults(session.defaultSession)
   startupDebug('main:when-ready:start', {
     windowCount: BrowserWindow.getAllWindows().length,
   })
@@ -6618,6 +6751,7 @@ app.whenReady().then(async () => {
     for (const profile of profileRegistry.listProfiles()) {
       if (!profile.offTheRecord) applyConfiguredContentBlocking(profile.id, session.fromPartition(profile.partition))
     }
+    applyConfiguredSecureDns(session.defaultSession, secureDnsModeFromPreferences(getRadiusConfig().read().preferences))
     broadcastSettingsPreferencesUpdated()
     broadcastProfilesUpdated()
   })
@@ -6643,6 +6777,7 @@ app.whenReady().then(async () => {
   for (const profile of profileRegistry.listProfiles()) {
     if (!profile.offTheRecord) applyConfiguredContentBlocking(profile.id, session.fromPartition(profile.partition))
   }
+  applyConfiguredSecureDns(session.defaultSession, secureDnsModeFromPreferences(getRadiusConfig().read().preferences))
   if (await runHarnessChromeCookieSeedIfRequested()) {
     // Seed-builder run: cookies imported into the default profile and flushed to
     // disk. Quit before opening any window so the harness can clone the seed.
@@ -6811,7 +6946,7 @@ app.whenReady().then(async () => {
       }
     },
     deleteSpace: deleteBrowserSpace,
-    onSpacesChanged: refreshNativeProfileSpaces,
+    onSpacesChanged: () => { refreshNativeProfileSpaces(); refreshApplicationMenu() },
     onSpaceLookPreview: () => publishNativeProfileSpaces(),
     openSpace: async (spaceId, sourceWindowId) => {
       const source = (sourceWindowId ? BrowserWindow.fromId(sourceWindowId) : null) ?? focusedBrowserShellWindowForShortcut({})
@@ -6866,10 +7001,10 @@ app.whenReady().then(async () => {
   }
   flushPendingWorkOSAuthCallbackUrls()
   for (const url of extractDefaultBrowserUrlsFromArgv(process.argv)) {
-    openDefaultBrowserUrl(url, { openUrlInProfile, resolveProfileId })
+    openDefaultBrowserUrl(url, { openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
   }
   for (const filePath of extractExternalFilePathsFromArgv(process.argv)) {
-    openExternalFilePath(filePath, { openUrlInProfile, resolveProfileId })
+    openExternalFilePath(filePath, { openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
   }
   startDefaultBrowserDebugServer()
   registerContentBlockingHandlers({
@@ -7774,8 +7909,8 @@ app.whenReady().then(async () => {
   } finally {
     // Even if restoring prior windows fails, mark routing ready and drain any queued
     // default-browser URLs so the handoff never stalls silently for the whole session.
-    markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId })
-    markExternalFileRoutingReady({ openUrlInProfile, resolveProfileId })
+    markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
+    markExternalFileRoutingReady({ openUrlInProfile, resolveProfileId: resolveExternalLinkProfileId })
     startupDebug('main:after-restore-initial-windows', {
       windowCount: BrowserWindow.getAllWindows().length,
     })
@@ -7875,6 +8010,9 @@ async function runAppQuitCleanup(): Promise<void> {
     // Persistent Claude Code SDK sessions (and their background tasks) die with the app.
     import('@main/lib/claude-code/session-manager.ts')
       .then(({ closeAllClaudeCodeSessions }) => closeAllClaudeCodeSessions()),
+    // Let chat turns that are already being reported to the backend land.
+    import('@main/lib/observability/chat-telemetry/chat-turn-recorder.ts')
+      .then(({ chatTurnTelemetryRecorder }) => chatTurnTelemetryRecorder.flush(2_000)),
   ]).then((results) => {
     for (const result of results) {
       if (result.status === 'rejected') {

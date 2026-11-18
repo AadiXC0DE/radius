@@ -28,6 +28,13 @@ test('private and orphaned spaces are excluded from settings and profile choices
   assert.equal(buildSpaceSettingsSnapshot([], []).defaultProfileId, undefined)
 })
 
+test('the last space of one profile can be removed while another profile has a visible space', () => {
+  const available = [profiles[0], { ...profiles[0], id: 'work', name: 'Work' }]
+  const spaces = available.map(profile => ({ id: profile.id, profileId: profile.id, name: profile.name, color: 'blue' as const, createdAtMs: 1 }))
+  assert.deepEqual(buildSpaceSettingsSnapshot(spaces, available).items.map(space => space.canDelete), [true, true])
+  assert.equal(buildSpaceSettingsSnapshot(spaces.slice(0, 1), available).items[0].canDelete, false)
+})
+
 
 test('shortcuts follow visible saved order, custom bindings and real tab counts', () => {
   const spaces = ['private', 'personal', 'personal'].map((profileId, i) => ({ id: `s${i}`, profileId, name: `Space ${i}`, color: 'blue' as const, icon: '🧪', createdAtMs: i }))

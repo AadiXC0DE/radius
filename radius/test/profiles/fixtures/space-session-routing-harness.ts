@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { spaceForInitialBrowserWindow } from '../../../src/main/features/profiles/window-manager/profile-space-selection'
 
 /** Exercise the shipped main-process entry points with injected Electron
  * boundaries, rather than duplicating the restore/selection algorithm. */
@@ -16,5 +17,7 @@ export function loadSpaceSessionRouting(context: Record<string, unknown>, source
   const code = ts.transpileModule(declarations.map(statement => statement.getText(tree)).join('\n'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText
+  context.spaceForInitialBrowserWindow ??= spaceForInitialBrowserWindow
+  context.beginSpaceOperation ??= () => ({ finish() {} })
   return vm.runInContext(`${code}\n({${[...names].join(',')}})`, vm.createContext(context))
 }

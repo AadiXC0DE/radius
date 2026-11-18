@@ -1,8 +1,11 @@
+import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
+import { recordChatCreationSeedCheck } from './creation-monitoring'
+import { chatCreationSeed } from './creation-bootstrap'
+import { creationBranchLabel, chatCreationScopeKey } from '@shared/chat/chat-creation-seed'
 import type { ReadSubagents } from '@inspector/chat-core'
 import { useComposerKeybindings } from '@renderer/features/chat/runtime/use-composer-keybindings'
 import { useChatModelFavorites } from '@renderer/features/chat/runtime/use-chat-model-favorites'
 import { useAsyncQuestionFlow } from '@renderer/features/chat/components/use-async-question-flow'
-import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
 import { WorktreeCreationFailure } from '../newtab/components/worktree-creation-failure'
 import '../newtab/components/worktree-creation-failure.css'
@@ -145,6 +148,7 @@ import { usePlanReplyFlow } from '@renderer/features/chat/components/use-plan-re
 import { AgentItemRenderer } from '@renderer/features/chat/components/agent-item-renderer'
 import { BrowserShellUserMessage } from '@renderer/features/chat/components/browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from '@renderer/features/chat/components/chat-error-banner'
+import { getCodexImageLimitRecoveryInput } from '@renderer/features/chat/host/chat-error-recovery'
 import Tooltip from '@renderer/components/native-tooltip'
 import { CitationSourceProvider } from '@renderer/features/chat/components/citation-source-context'
 import { derivePlanProgressState } from '@renderer/features/chat/plan-progress/plan-progress-model'
@@ -828,6 +832,8 @@ function ChatInternalPage({
   const [queuedMessages, setQueuedMessages] = React.useState<QueuedComposerMessage[]>([])
   const queuedMessageIdRef = React.useRef(0)
   const [dismissedErrorMessage, setDismissedErrorMessage] = React.useState<string | null>(null)
+  const recoveryInFlightRef = React.useRef<string | null>(null)
+  const [recoveryRetryError, setRecoveryRetryError] = React.useState<{ chatId: string; message: string } | null>(null)
   const [profileColorHex, setProfileColorHex] = React.useState(DEFAULT_INTERNAL_CHAT_ACCENT)
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
   const isTerminalOpenRef = React.useRef(isTerminalOpen)
@@ -835,7 +841,7 @@ function ChatInternalPage({
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
-    React.useState<DefaultBrowserPromptState>('unknown')
+    React.useState<DefaultBrowserPromptState>(chatCreationSeed?.defaultBrowserPrompt ?? 'unknown')
   const [worktreePendingArchive, setWorktreePendingArchive] =
     React.useState<NewtabRecentProject | null>(null)
   const [worktreePendingDelete, setWorktreePendingDelete] =
@@ -1091,6 +1097,9 @@ function ChatInternalPage({
     },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
       logDefaultBrowserPromptDebug('[internal-chat:default-browser] status', { isDefault, canPrompt })
+      if (chatCreationSeed) recordChatCreationSeedCheck('default-browser',
+        chatCreationSeed.defaultBrowserPrompt === 'unknown' ? null
+          : (chatCreationSeed.defaultBrowserPrompt === 'visible') === (!isDefault && canPrompt))
       setDefaultBrowserPromptState((current) => {
         if (isDefault || !canPrompt) return 'dismissed'
         if (current === 'pending') return 'visible'
@@ -1395,7 +1404,9 @@ function ChatInternalPage({
         // A snapshot can consume the pending receipt before the route changes.
         // The submitted runtime still identifies this as the same surface.
         || firstSubmitRuntime !== null
-      if (!isFirstSubmitAdoption) {
+      const isInheritedSplitBirth = chatCreationSeed?.runtimeInherited === true
+        && chatPageContextBootstrap.read().seed?.chatId === chatId
+      if (!isFirstSubmitAdoption && !isInheritedSplitBirth) {
         setStartRuntimeOverride(null)
         setFirstSubmitRuntime(null)
         restoreStoredPageState(chatId)
@@ -1484,6 +1495,10 @@ function ChatInternalPage({
     [projectAttachmentPath, recentProjects],
   )
   const composerProjectPath = projectAttachmentPath ?? context?.identity.projectPath ?? null
+  const matchesCreationProject = Boolean(chatCreationSeed?.project && (
+    projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
+    || (composerProjectPath && chatCreationScopeKey(composerProjectPath) === chatCreationSeed.project.scopeKey)
+  ))
   const worktreeStatus = resolveSurfaceWorktreeStatus(
     projectAttachment.worktreeStatus,
     attachedRecentProject?.worktreeStatus,
@@ -1493,10 +1508,11 @@ function ChatInternalPage({
   const isWorktreeCreating = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'creating'
   const isWorktreeFailed = projectAttachment.workspaceKind === 'worktree' && worktreeStatus === 'failed'
   const isWorktreeUnavailable = isWorktreeCreating || isWorktreeFailed
+  // The attachment placeholder is presentation only. Starting a workflow for
+  // it accepts the bridge's initial empty-path reset as a resolved Git result.
   const branchWorkflowProjectPath = isWorktreeUnavailable
     ? null
     : composerProjectPath
-    ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
   const {
     branchOptions,
     branchNames,
@@ -1549,7 +1565,9 @@ function ChatInternalPage({
     snapshot?.route.chatId ?? null, snapshot?.runtime,
   )
   const [startRuntimeOverride, setStartRuntimeOverride] =
-    React.useState<BrowserShellRuntimeSelection | null>(null)
+    React.useState<BrowserShellRuntimeSelection | null>(() =>
+      chatCreationSeed?.runtimeInherited && BOOTSTRAP_PRESENTATION_SEED
+        ? BOOTSTRAP_PRESENTATION_SEED.runtime.selection : null)
   const [conversationRuntimeOverride, setConversationRuntimeOverride] =
     React.useState<{ chatId: string; runtime: BrowserShellRuntimeSelection } | null>(null)
   React.useEffect(() => {
@@ -1573,6 +1591,13 @@ function ChatInternalPage({
     const overrideRevision = localRuntimeOverride.revision ?? -1
     return overrideRevision > snapshotRevision ? localRuntimeOverride : snapshotRuntime
   }, [defaultRuntime, firstSubmitRuntime, localRuntimeOverride, snapshot?.runtime])
+  React.useEffect(() => {
+    debugHarnessSelection('internal-chat:runtime-presented', {
+      chatId: resolvedChatId, provider: runtime.provider, model: runtime.model,
+      intelligenceLevel: runtime.intelligenceLevel, speed: runtime.speed,
+      inherited: chatCreationSeed?.runtimeInherited === true,
+    })
+  }, [resolvedChatId, runtime.provider, runtime.model, runtime.intelligenceLevel, runtime.speed])
   const stageNextTabRuntimeDefaults = React.useCallback((
     patch: Partial<BrowserShellRuntimeSelection>,
   ) => {
@@ -1614,10 +1639,19 @@ function ChatInternalPage({
     })
   }, [resolvedChatId, snapshot?.runtime])
 
+  React.useEffect(() => {
+    if (!chatCreationSeed?.runtimeInherited || !snapshot?.runtime || !BOOTSTRAP_PRESENTATION_SEED) return
+    const expected = BOOTSTRAP_PRESENTATION_SEED.runtime.selection
+    const actual = snapshot.runtime
+    recordChatCreationSeedCheck('runtime', expected.provider === actual.provider && expected.model === actual.model
+      && expected.intelligenceLevel === actual.intelligenceLevel && expected.speed === actual.speed)
+  }, [snapshot?.runtime])
+
   const applyOptimisticRuntimePatch = React.useCallback((
     patch: Partial<BrowserShellRuntimeSelection>,
     source: string,
   ) => {
+    if (chatCreationSeed?.runtimeInherited) recordChatCreationSeedCheck('runtime', null)
     setFirstSubmitRuntime(null)
     const base = runtime
     const revision = (base.revision ?? 0) + 1
@@ -1645,7 +1679,8 @@ function ChatInternalPage({
       return
     }
     setStartRuntimeOverride(nextRuntime)
-  }, [resolvedChatId, runtime, setFirstSubmitRuntime])
+    postChatCommand({ type: 'select-start-runtime', runtime: nextRuntime })
+  }, [postChatCommand, resolvedChatId, runtime, setFirstSubmitRuntime])
 
   const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
@@ -2079,11 +2114,16 @@ function ChatInternalPage({
     () => modelOptionsWithProviderConnectionStatus(modelOptions, runtime.provider, providerConnectionStatus),
     [modelOptions, providerConnectionStatus, runtime.provider],
   )
+  React.useEffect(() => {
+    setRecoveryRetryError(null)
+  }, [resolvedChatId, snapshot?.session?.errorMessage])
   const visibleError = React.useMemo(() => {
-    const errorMessage = startSubmitError ?? snapshot?.session?.errorMessage?.trim()
+    const errorMessage = startSubmitError
+      ?? (recoveryRetryError?.chatId === resolvedChatId ? recoveryRetryError.message : null)
+      ?? snapshot?.session?.errorMessage?.trim()
     if (!errorMessage || dismissedErrorMessage === errorMessage) return null
     return new Error(errorMessage)
-  }, [dismissedErrorMessage, snapshot?.session?.errorMessage, startSubmitError])
+  }, [dismissedErrorMessage, recoveryRetryError, resolvedChatId, snapshot?.session?.errorMessage, startSubmitError])
   // While an existing conversation is still resolving — we have a chat id (from
   // the URL) but the host snapshot hasn't arrived yet — don't flash the new-chat
   // hero; it would briefly replace the chat on every reload. A chat with no id
@@ -2107,8 +2147,10 @@ function ChatInternalPage({
   const shouldUseStartComposerController = isStartSurface
   const shouldRenderStartComposerControls = isStartSurface && !isStartSubmitPending
   const projectAttachmentWorkspace = React.useMemo(
-    () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
-    [attachedRecentProject, projectAttachment],
+    () => workspaceMetadataWithFallback(projectAttachment, workspaceMetadataWithFallback(
+      attachedRecentProject, matchesCreationProject ? chatCreationSeed?.project : null,
+    )),
+    [attachedRecentProject, projectAttachment, matchesCreationProject],
   )
   const composerProjectLabel = projectAttachment.projectLabel
     ?? context?.identity.projectLabel
@@ -2132,9 +2174,16 @@ function ChatInternalPage({
   const canRenderTerminalDock = Boolean(terminalConversationId)
   const shouldReserveTerminalDockSpace = canRenderTerminalDock && isTerminalOpen && !isStartSurface
   const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
+  // Git and attachment snapshots arrive independently. A ready Git snapshot
+  // cannot retire the creation seed until it belongs to this destination.
+  const hasResolvedSurfaceBranch = surfaceGit?.status === 'ready' && (
+    composerProjectPath ? surfaceGit.projectPath === composerProjectPath
+      : Boolean(matchesCreationProject && surfaceGit.projectPath
+        && chatCreationScopeKey(surfaceGit.projectPath) === chatCreationSeed?.project?.scopeKey)
+  )
   const composerBranchName = hasResolvedBranchStatus
     ? currentBranch
-    : surfaceGit?.projectPath === composerProjectPath && surfaceGit.status === 'ready'
+    : hasResolvedSurfaceBranch
       ? surfaceGit.currentBranch
       : null
   const branchTriggerLabel = pendingBranchName
@@ -2145,7 +2194,20 @@ function ChatInternalPage({
         ? 'Branch unavailable'
         : branchError
           ? 'Branch unavailable'
-          : composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
+          : composerBranchName ?? (!hasResolvedBranchStatus && !hasResolvedSurfaceBranch && matchesCreationProject
+            ? creationBranchLabel(chatCreationSeed) : null) ?? BRANCH_TRIGGER_LABEL_FALLBACK
+  React.useEffect(() => {
+    if (!chatCreationSeed || newtabTabSnapshot.browserTabId === null
+      || projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH) return
+    recordChatCreationSeedCheck('scope', chatCreationSeed.project
+      ? Boolean(composerProjectPath && chatCreationScopeKey(composerProjectPath) === chatCreationSeed.project.scopeKey)
+      : !hasAttachedProject)
+    if (hasResolvedBranchStatus || hasResolvedSurfaceBranch) {
+      recordChatCreationSeedCheck('branch', chatCreationSeed.branch === null ? null
+        : chatCreationSeed.branch === composerBranchName)
+    }
+  }, [newtabTabSnapshot.browserTabId, projectAttachment.projectPath, composerProjectPath,
+    hasAttachedProject, hasResolvedBranchStatus, hasResolvedSurfaceBranch, composerBranchName])
   const isBranchControlLoading = isWorktreeCreating
   const isBranchControlDisabled = isWorktreeUnavailable || isSwitchingBranch
   const showBranchControl = hasAttachedProject
@@ -2918,6 +2980,41 @@ function ChatInternalPage({
       })()
       return
     }
+    const recoveryInput = getCodexImageLimitRecoveryInput(runtime.provider, snapshot?.session?.errorMessage)
+    if (recoveryInput) {
+      if (!resolvedChatId || isStreaming || !runtimeSelectionAuthoritative || recoveryInFlightRef.current) return
+      const clientMessageId = createClientMessageId()
+      recoveryInFlightRef.current = clientMessageId
+      setRecoveryRetryError(null)
+      setDismissedErrorMessage(null)
+      // An explicit receipt keeps repeated clicks from racing startup. This
+      // appends a continuation and leaves both history and composer untouched.
+      const result = chatCommandResultWaiter.wait(clientMessageId, {
+        operation: 'context-recovery', conversationId: resolvedChatId,
+      })
+      try {
+        postChatCommand({
+          type: 'send', chatId: resolvedChatId, clientMessageId,
+          runtime: runtimeCommandSnapshot(runtime), preserveDraft: true,
+          text: recoveryInput.text,
+          codexContextRecovery: recoveryInput.metadata.codexContextRecovery,
+        })
+      } catch (error) {
+        chatCommandResultWaiter.settle({
+          clientMessageId, ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+      void result.then((receipt) => {
+        if (!receipt.ok) {
+          setRecoveryRetryError({ chatId: resolvedChatId,
+            message: receipt.error ?? 'The host did not accept conversation recovery.' })
+        }
+      }).finally(() => {
+        if (recoveryInFlightRef.current === clientMessageId) recoveryInFlightRef.current = null
+      })
+      return
+    }
     const retryEntry = findErrorRetryUserMessageEntry(userMessageEntries, confirmedMessages.length)
     if (!retryEntry) {
       setDismissedErrorMessage(null)
@@ -2948,7 +3045,9 @@ function ChatInternalPage({
         messageIndex: retryEntry.messageIndex,
       },
     })
-  }, [confirmedMessages, firstChatSubmit, post, startSubmitError, submitText, userMessageEntries])
+  }, [chatCommandResultWaiter, confirmedMessages, firstChatSubmit, isStreaming, post, postChatCommand,
+    resolvedChatId, runtime, runtimeSelectionAuthoritative, snapshot?.session?.errorMessage,
+    startSubmitError, submitText, userMessageEntries])
 
   const planReplyActiveConversation = React.useMemo(() => ({
     browserTabId: typeof browserTabId === 'number' ? browserTabId : -1,
@@ -4186,7 +4285,8 @@ function ChatInternalPage({
           !isStartTransitioning ? (
             <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
               <div className="newtab-default-browser-copy">
-                <span>Radius works best as your default browser</span>
+                <span className="newtab-default-browser-copy-full">Radius works best as your default browser</span>
+                <span className="newtab-default-browser-copy-compact">Make Radius your default</span>
               </div>
               <div className="newtab-default-browser-actions">
                 <button

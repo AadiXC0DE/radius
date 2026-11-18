@@ -4,6 +4,38 @@ import XCTest
 
 @MainActor
 final class RadiusNativeSpaceHostTests: XCTestCase {
+  func testArtworkPreparationFollowsOnlyTheSelectedSpaceAndItsNeighbours() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 400),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let home = try XCTUnwrap(window.contentView)
+    let host = RadiusNativeSpacePageHost()
+    let pages = (0..<5).map { _ in RadiusNativeSpacePageView(frame: home.bounds) }
+    let backdrops = (0..<5).map { _ in RadiusNativeWindowBackdropView(frame: home.bounds) }
+    let spaces = (0..<5).map { RadiusNativeSpace(id: "s\($0)", name: "Space \($0)", color: "#7788aa", active: $0 == 2) }
+    defer { pages.forEach { host.unregister($0) }; window.close() }
+    for index in pages.indices {
+      let backdrop = backdrops[index]
+      backdrop.updateTheme(.init(accentColor: .rgb255(Double(index) * 40, 100, 200)), dark: false)
+      home.addSubview(backdrop); backdrop.update(path: CGPath(rect: home.bounds, transform: nil))
+      home.addSubview(pages[index])
+      host.register(pages[index], in: home, presented: index == 2, backdrop: backdrop)
+      host.update(pages[index], eligible: true, spaceId: spaces[index].id, spaces: spaces)
+    }
+    XCTAssertEqual(backdrops[2].spacePresentationView.preparedAppearances,
+      [2, 1, 3].map { backdrops[$0].spaceAppearance })
+    XCTAssertTrue([0, 1, 3, 4].allSatisfy { backdrops[$0].spacePresentationView.preparedAppearances.isEmpty })
+    backdrops[1].updateTheme(.init(accentColor: .rgb255(255, 10, 20)), dark: true)
+    XCTAssertEqual(backdrops[2].spacePresentationView.preparedAppearances[1], backdrops[1].spaceAppearance)
+    XCTAssertTrue(host.select(pages[4], direction: 1, animated: false))
+    XCTAssertEqual(backdrops[4].spacePresentationView.preparedAppearances,
+      [4, 3].map { backdrops[$0].spaceAppearance })
+    XCTAssertTrue(backdrops[2].spacePresentationView.preparedAppearances.isEmpty)
+    host.unregister(pages[3])
+    XCTAssertEqual(backdrops[4].spacePresentationView.preparedAppearances, [backdrops[4].spaceAppearance])
+  }
+
   @MainActor private final class Fixture {
     let window: NSWindow
     var shells: [RadiusNativeBrowserShellController] = []
@@ -53,7 +85,7 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     }
   }
 
-  func testIdenticalPinsProjectsAndTabsChromeStayFixedAcrossSwipeAndReversal() throws {
+  func testIdenticalPinsTravelWhileProjectsAndTabsChromeStayFixedAcrossSwipeAndReversal() throws {
     for active in [false, true] {
       let f = try Fixture(sharedPinned: true, pinnedActive: active, sharedPinnedCount: 2); defer { f.close() }
       let host = RadiusNativeSpacePageHost.forWindow(f.window)
@@ -72,7 +104,8 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
         for index in indices {
           let page = pages[index]
           let elements = try XCTUnwrap(page.stationaryElements?())
-          XCTAssertEqual(elements.count, 6, "Pins, projects, divider, Tabs header, and New Tab")
+          XCTAssertEqual(elements.count, 5, "Projects, divider, Tabs header, and New Tab")
+          XCTAssertFalse(elements.contains { $0.content.first?.first == "pinned-layout" })
           for kind in ["projectsBoundary", "tabsHeader", "newTab"] {
             XCTAssertEqual(elements.filter { $0.content.first?.first == kind }.count, 1)
           }
@@ -84,12 +117,19 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
                 "Space \(index), \(element.content), view \(view.identifier?.rawValue ?? String(describing: type(of: view)))")
             }
           }
+          if active {
+            let selection = try XCTUnwrap(descendants(page).first {
+              $0.identifier?.rawValue == "radius.tab.selection-glide.pinned"
+            })
+            XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(selection.layer).transform),
+              "The active pinned highlight must travel with its favicon")
+          }
           XCTAssertEqual(pins[index].frame, originalFrames[index])
           XCTAssertTrue(pins[index].superview === parents[index])
           XCTAssertFalse(page.acceptsSpaceInput)
-          for row in descendants(page).compactMap({ $0 as? RadiusNativeTabRowView }) where !row.item.pinned {
+          for row in descendants(page).compactMap({ $0 as? RadiusNativeTabRowView }) {
             XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(row.layer).transform),
-              "Ordinary tabs continue travelling with their Space")
+              "Pinned and ordinary tabs must travel with their Space, including identical pins")
           }
         }
       }
@@ -115,6 +155,76 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
         }
       }
       XCTAssertTrue(pages[1].acceptsSpaceInput)
+    }
+  }
+
+  func testCaptureSpaceSwipeDirections() throws {
+    guard let output = ProcessInfo.processInfo.environment["RADIUS_SPACE_CLIP_CAPTURE"],
+      let displayID = ProcessInfo.processInfo.environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init),
+      let screen = NSScreen.screens.first(where: {
+        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+      }) else { throw XCTSkip("Requires isolated capture") }
+    for active in [false, true] {
+      for translation: CGFloat in [-100, 100] {
+        let f = try Fixture(sharedPinned: true, pinnedActive: active, sharedPinnedCount: 2)
+        defer { f.close() }
+        let host = RadiusNativeSpacePageHost.forWindow(f.window)
+        XCTAssertTrue(f.shells[1].presentSpace(from: f.shells[0], direction: 1))
+        host.settle()
+        f.window.setFrameOrigin(.init(x: screen.frame.minX + 40, y: screen.frame.minY + 40))
+        XCTAssertTrue(screen.frame.contains(f.window.frame))
+        f.window.orderFront(nil)
+        defer { f.window.orderOut(nil) }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+        let page = try XCTUnwrap(descendants(host.surface).compactMap { $0 as? RadiusNativeSpacePageView }
+          .first { $0.acceptsSpaceInput })
+        host.trackSwipe(from: page, spaces: f.states[1].spaces, translation: translation)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        capture.arguments = ["-x", "-o", "-l", String(f.window.windowNumber), output + (active ? "-active" : "") + "-\(Int(translation)).png"]
+        try capture.run(); capture.waitUntilExit()
+        XCTAssertEqual(capture.terminationStatus, 0)
+        host.cancelSwipe(from: page, animated: false)
+      }
+    }
+  }
+
+  func testSwipePagesCoverTheDockedGutterWithoutChangingRowOrFooterWidths() throws {
+    let f = try Fixture(sharedPinned: true, sharedPinnedCount: 2)
+    defer { f.close() }
+    let host = RadiusNativeSpacePageHost.forWindow(f.window)
+    func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    let pages = descendants(host.surface).compactMap { $0 as? RadiusNativeSpacePageView }
+      .filter { $0.stationaryElements != nil }
+    let width = CGFloat(f.states[0].sidebarWidth)
+    let edge = width + RadiusNativeBrowserGeometryEngine.outerInset
+    let rows = pages.flatMap { descendants($0).compactMap { $0 as? RadiusNativeTabRowView } }
+    XCTAssertFalse(rows.isEmpty)
+    let frames = rows.map(\.frame)
+    let footers = descendants(try XCTUnwrap(f.window.contentView)).compactMap { $0 as? RadiusNativeSpacesView }
+    XCTAssertFalse(footers.isEmpty)
+    let footerFrames = footers.map(\.frame)
+    XCTAssertTrue(f.shells[1].presentSpace(from: f.shells[0], direction: 1))
+    host.settle()
+    let source = try XCTUnwrap(pages.first { $0.acceptsSpaceInput })
+    for translation: CGFloat in [-200, -100, -40, 40, 100, 200] {
+      host.trackSwipe(from: source, spaces: f.states[1].spaces, translation: translation)
+      XCTAssertEqual(host.surface.frame.maxX, edge,
+        "Moving rows must paint up to the browser card, not stop inside its leading gutter")
+      for page in pages where !page.isHidden {
+        XCTAssertEqual(page.bounds.width, edge)
+        let document = try XCTUnwrap(descendants(page).compactMap { $0 as? RadiusNativeShellDocumentView }.first)
+        let clip = try XCTUnwrap(document.superview as? NSClipView)
+        let scroll = try XCTUnwrap(clip.superview as? NSScrollView)
+        for view in [document, clip, scroll] as [NSView] {
+          XCTAssertEqual(view.bounds.width, edge, "Every regular-tab clip must reach the same right edge")
+        }
+      }
+      XCTAssertEqual(rows.map(\.frame), frames, "Extending transparent clips cannot widen the rows")
+      XCTAssertEqual(footers.map(\.frame), footerFrames, "The dot strip keeps its logical centerline")
+      host.cancelSwipe(from: source, animated: false)
     }
   }
 

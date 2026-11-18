@@ -13,7 +13,7 @@ import { groupInterleavedBatches } from './agent/group-interleaved';
 import { isCompactionItem, isPlanItem, isSubagentItem } from './agent/tool-semantics';
 import { legacyInterleavedModeForSource } from './agent/legacy-harness-compat';
 import { reconcileText } from './agent/reconcile-text';
-import { mergeFilePatchSnapshot } from './agent/file-patch-snapshot';
+import { isTurnFilePatchEvent, mergeFilePatchSnapshot } from './agent/file-patch-snapshot';
 function isSyntheticPermissionCallId(callId) {
     return (callId.startsWith('codex-permission-') ||
         callId.startsWith('claude-permission-') ||
@@ -52,6 +52,9 @@ export class IncrementalAgentProcessor {
     toolByCallId = new Map();
     // Track which tools belong to which thinking item (for nesting) - legacy, kept for reference
     toolParentThinkingKey = new Map();
+    // The latest turn-wide file snapshot per turn, shared by the edit tools of
+    // that turn (see mergeFilePatchSnapshot).
+    turnFileSnapshotByTurnId = new Map();
     // Adapter tracking for agent-specific behavior
     adapterId;
     // Harness-declared interleaved grouping mode (turn.started payload); when
@@ -186,6 +189,7 @@ export class IncrementalAgentProcessor {
         this.assistantBoundaryPrefixBySegmentKey.clear();
         this.toolByCallId.clear();
         this.toolParentThinkingKey.clear();
+        this.turnFileSnapshotByTurnId.clear();
         this.interleavedBatchesByRunId.clear();
         this.toolsInInterleaved.clear();
         this.thinkingSequenceByRunId.clear();
@@ -857,12 +861,20 @@ export class IncrementalAgentProcessor {
             const nextStreamingOutput = isFilePatchSnapshot
                 ? (evt.streamingOutput ?? '')
                 : existingOutput + (evt.streamingOutput ?? '');
-            item.payload = isFilePatchSnapshot
-                ? mergeFilePatchSnapshot(existingPayload, evt)
-                : {
+            if (isFilePatchSnapshot) {
+                const turnKey = typeof rawRecord?.turnId === 'string' && rawRecord.turnId ? rawRecord.turnId : runId;
+                const merged = mergeFilePatchSnapshot(existingPayload, evt, this.turnFileSnapshotByTurnId.get(turnKey));
+                if (isTurnFilePatchEvent(evt) && merged.turnFileSnapshot) {
+                    this.turnFileSnapshotByTurnId.set(turnKey, merged.turnFileSnapshot);
+                }
+                item.payload = merged;
+            }
+            else {
+                item.payload = {
                     ...existingPayload,
                     streamingOutput: nextStreamingOutput,
                 };
+            }
             // Set status to streaming to show streaming content in UI
             if (item.status !== 'completed') {
                 item.status = 'streaming';

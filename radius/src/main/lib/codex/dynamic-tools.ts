@@ -77,6 +77,10 @@ export async function handleCodexDynamicToolCall(args: {
   params: CodexDynamicToolCallParams
   definitions: readonly ToolDefinition[]
   planMode: boolean
+  /** Read-only tools that stay callable in plan mode (web search). */
+  planModeAllowedTools?: ReadonlySet<string>
+  /** Aborted when the run stops, so an in-flight tool call does not outlive it. */
+  signal?: AbortSignal
   onResult?: (metadata: CodexDynamicToolResultMetadata) => void
 }): Promise<CodexDynamicToolCallResponse> {
   const toolName = typeof args.params.tool === 'string' ? args.params.tool : ''
@@ -88,7 +92,7 @@ export async function handleCodexDynamicToolCall(args: {
     }
   }
 
-  if (args.planMode) {
+  if (args.planMode && !args.planModeAllowedTools?.has(toolName)) {
     return {
       success: false,
       contentItems: [{ type: 'inputText', text: 'Plan mode: Radius browser harness tools are disabled. Switch to agent mode to operate the browser.' }],
@@ -100,6 +104,7 @@ export async function handleCodexDynamicToolCall(args: {
     const result = await definition.execute(
       args.params.callId || `codex-tool-${Date.now()}`,
       preparedArgs,
+      args.signal,
     )
     if (args.params.callId) {
       args.onResult?.({

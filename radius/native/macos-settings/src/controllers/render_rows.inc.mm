@@ -151,10 +151,7 @@
     [self.paneContainer addSubview:card];
 
     // Render rows inside card
-    // Sync is a sequential setup/status flow. Its snapshot is ordered from top
-    // to bottom; retain the legacy coordinate convention for other panes.
-    BOOL syncTopToBottom = [NativeString(pane[@"id"], @"") isEqualToString:@"sync"];
-    CGFloat rowY = syncTopToBottom ? cardHeight : 0.0;
+    CGFloat rowY = 0.0;
 
     for (NSUInteger i = 0; i < sectionRows.count; i++) {
       NSDictionary* row = sectionRows[i];
@@ -170,11 +167,10 @@
       NSString* caption = RadiusSettingsCaption(row);
       if ([row[@"id"] isEqual:@"default-download-directory"]) caption = [caption stringByAbbreviatingWithTildeInPath];
       CGFloat thisRowHeight = heightForRow(row);
-      if (syncTopToBottom) rowY -= thisRowHeight;
 
       // Separator between rows
       if (i > 0) {
-        NSView* separator = [[RadiusSettingsDividerView alloc] initWithFrame:NSMakeRect(cardPaddingH, syncTopToBottom ? rowY + thisRowHeight : rowY, innerWidth, 0.5)];
+        NSView* separator = [[RadiusSettingsDividerView alloc] initWithFrame:NSMakeRect(cardPaddingH, rowY, innerWidth, 0.5)];
         [card addSubview:separator];
       }
 
@@ -478,7 +474,7 @@
         }
       }
 
-      if (!syncTopToBottom) rowY += thisRowHeight;
+      rowY += thisRowHeight;
     }
 
     y += cardHeight + RadiusSettingsStackGap;

@@ -389,10 +389,8 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     }
   }
 
-  func testHoverSnapsImmediatelyAndCancelsKeyboardMotionWithoutRepeatedEdits() throws {
-    var time = 0.0
-    let clock = RadiusRowAnimationClock(now: { time }, automaticallyDriven: false)
-    let (window, editor) = makeEditor(selectionClock: clock)
+  func testHoverAndKeyboardSelectionStayImmediateWithoutRepeatedEdits() throws {
+    let (window, editor) = makeEditor()
     defer { editor.dismissActiveSession() }
     let rows = actionRows(editor)
     let highlight = try XCTUnwrap(descendants(editor).compactMap { $0 as? RadiusNativeOmniboxSelectionHighlight }.first)
@@ -406,21 +404,19 @@ final class RadiusNativeOmniboxActionRowStyleTests: XCTestCase {
     }
     try hover(1, time: 1)
     XCTAssertEqual(highlight.frame, rows[1].frame)
-    XCTAssertEqual(clock.activeCount, 0)
+    XCTAssertTrue(highlight.layer?.animationKeys()?.isEmpty ?? true)
     field.setSelectedRange(NSRange(location: 2, length: 0))
     try hover(1, time: 2)
     XCTAssertEqual(field.selectedRange(), NSRange(location: 2, length: 0), "Repeated motion within a row must not rewrite the preview")
     editor.debugMoveSelection(by: -1)
-    time = 0.02
-    clock.advance()
+    XCTAssertEqual(highlight.frame, rows[0].frame)
     try hover(0, time: 3)
     XCTAssertEqual(highlight.frame, rows[0].frame)
-    XCTAssertEqual(clock.activeCount, 0, "Hover cancels motion even when entering its destination")
+    XCTAssertTrue(highlight.layer?.animationKeys()?.isEmpty ?? true, "Pointer selection never schedules delayed motion")
     try hover(1, time: 4)
     XCTAssertEqual(highlight.frame, rows[1].frame)
-    XCTAssertEqual(clock.activeCount, 0)
-    time = 1
-    clock.advance()
+    XCTAssertTrue(highlight.layer?.animationKeys()?.isEmpty ?? true)
+    editor.layoutSubtreeIfNeeded()
     XCTAssertEqual(highlight.frame, rows[1].frame, "No delayed frame may move the highlight back")
     XCTAssertFalse(window.isVisible)
   }

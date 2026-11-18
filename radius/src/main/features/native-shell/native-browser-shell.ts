@@ -1,4 +1,9 @@
+import { prepareChatCreationDocument } from './chat-creation-presentation'
+import { readChatCreationSeed } from '@shared/chat/chat-creation-seed'
+import { LatestPresentation } from '@shared/native-shell/latest-presentation'
+import { withSentryMain } from '@main/lib/observability/sentry-runtime'
 import { SpaceLookProjection, spaceLookUsesDarkAppearance } from './space-look-projection'
+import { syncPdfSplitView } from '../pdf/pdf-split-view'
 import type { SpaceLook } from '@shared/profiles/space-look'
 import { recordStartupReadiness } from '@main/lib/observability/startup-readiness'
 import type { CreateSpaceInput } from '@shared/profiles/spaces'
@@ -88,6 +93,8 @@ type NativeBrowserShellOwner = {
   geometryRetryAttempts: number
   publishedThemeColor?: string
   latestGeometry: NativeBrowserShellGeometry | null
+  creationPresentation?: LatestPresentation<NativeBrowserShellState>
+  requestedRevision?: number
   spaceCommands?: NativeSpaceCommandRouter | null
 }
 
@@ -105,6 +112,7 @@ export function subscribeNativeBrowserShellPresentation(sender: WebContents, lis
 }
 
 function notifyPresentation(owner: NativeBrowserShellOwner): void {
+  syncPdfSplitView(owner.state.shellId, owners.has(owner.state.shellId) ? owner.state.splitLayout.slots : null)
   // A small window-scoped push keeps previews live without reloading Profiles
   // or broadcasting a different Space's theme to other browser windows.
   if (owner.publishedThemeColor !== owner.state.accentColor && !owner.sender.isDestroyed()) {
@@ -281,10 +289,11 @@ export function updateNativeBrowserShellTearOutTarget(
 export function nativeBrowserShellTearOutSource(
   windowId: number, operationId: string, tabId: number,
   action: 'capture' | 'claim' | 'release' | 'position',
+  returnFromRect?: NativeBrowserShellRect,
 ) {
   const owner = ownerForWindowId(windowId)
   if (!owner || owner.sourceWindow.isDestroyed()) return null
-  return getNativeBrowserShellBridge().tearOutSource(owner.state.shellId, operationId, tabId, action)
+  return getNativeBrowserShellBridge().tearOutSource(owner.state.shellId, operationId, tabId, action, returnFromRect)
 }
 
 function windowContentBounds(window: BrowserWindow): NativeBrowserShellRect {
@@ -331,7 +340,11 @@ function createViewportGeometryController(
     focusBrowserTabViewport: (webContentsId) => (
       window.focusBrowserTabViewport?.(webContentsId) === true
     ),
-    waitForBrowserTabViewportPresentation: waitForPresentation,
+    waitForBrowserTabViewportPresentation: waitForPresentation ? async (id) => {
+      const contents = window.getBrowserTabs().find(tab => tab.webContents?.id === id)?.webContents
+      if (!contents || contents.isDestroyed()) return false
+      return waitForPresentation(id)
+    } : undefined,
   }, onViewportsReady, onViewportPresented)
 }
 
@@ -458,7 +471,16 @@ export function transitionNativeBrowserShellSpace(source: WebContents, target: W
 export function presentNativeBrowserShellSpace(source: WebContents, target: WebContents, direction: -1 | 1): boolean {
   const sourceId = getNativeBrowserShellIdForWebContents(source)
   const targetId = getNativeBrowserShellIdForWebContents(target)
-  return Boolean(sourceId && targetId && getNativeBrowserShellBridge().presentSpace(sourceId, targetId, direction))
+  if (!sourceId || !targetId || !getNativeBrowserShellBridge().presentSpace(sourceId, targetId, direction)) return false
+  // Electron has selected the target before chrome hands off. Warm switches
+  // need no layout update, but a receipt attempted while hidden is no longer
+  // valid. Renew it here rather than waiting for navigation/reload to repaint.
+  const owner = ownerForSender(target)
+  if (owner) {
+    const result = owner.viewportGeometry.resumePresentation(owner.state)
+    if (result === 'pending') scheduleGeometryRetry(owner)
+  }
+  return true
 }
 
 export function rehostNativeBrowserShell(sender: WebContents): boolean {
@@ -592,6 +614,7 @@ export function registerNativeBrowserShellHandlers(options: {
       recordStartupReadiness('native-shell:detached', { windowId: owner.sourceWindow.id, webContentsId: owner.sender.id })
       shellReadiness.markDetached(owner.sender)
       options.pageReadinessChanged?.(owner.sourceWindow, false)
+      owner.creationPresentation?.dispose()
       clearGeometryRetry(owner)
       owner.viewportFocus.release()
       owner.agentControlFocus.release()
@@ -702,11 +725,12 @@ export function registerNativeBrowserShellHandlers(options: {
       }
       const selectSpace = options.selectSpace
       const createSpace = options.createSpace
+      const reorderSpaces = options.reorderSpaces
       const spaceCommands = selectSpace ? new NativeSpaceCommandRouter({
         current: () => owners.get(state.shellId) === owner && !sender.isDestroyed() &&
           !sourceWindow.isDestroyed() && sourceWindow.webContents === sender ? owner.state : null,
         select: spaceId => selectSpace(sourceWindow, spaceId),
-        reorder: options.reorderSpaces ? ids => options.reorderSpaces!(sourceWindow, ids) : undefined,
+        reorder: reorderSpaces ? ids => reorderSpaces(sourceWindow, ids) : undefined,
         create: createSpace ? (input, draftId, signal) => createSpace(sourceWindow, input, draftId, signal) : undefined,
         acknowledge: result => { bridge.acknowledgeCommand(state.shellId, result) },
       }) : null
@@ -790,41 +814,64 @@ export function registerNativeBrowserShellHandlers(options: {
       if (
         !owner
         || owner.sender !== event.sender
-        || state.revision < owner.state.revision
+        || state.revision < (owner.requestedRevision ?? owner.state.revision)
       ) {
         traceNativeShell('update-rejected', { reason: !owner ? 'no-owner' : owner.sender !== event.sender ? 'sender-mismatch' : 'stale-revision', ownerRevision: owner?.state.revision, state: traceStateSummary(state) })
         return false
       }
-      const previousState = owner.state
-      owner.state = state
-      traceNativeShell('update', traceStateSummary(state))
-      const mainRendererResult = owner.mainRendererGeometry.applyState(
-            state,
-            windowContentBounds(owner.sourceWindow),
-          )
-      if (mainRendererResult !== 'applied') {
-        owner.state = previousState
-        {
-          owner.mainRendererGeometry.applyState(
-            previousState,
-            windowContentBounds(owner.sourceWindow),
-          )
+      owner.requestedRevision = state.revision
+      owner.creationPresentation ??= new LatestPresentation(next => {
+        const leaves = (node: NativeBrowserShellState['splitLayout']['slots'][number]['root']): number[] =>
+          node.kind === 'leaf' ? [node.tabId] : node.children.flatMap(leaves)
+        const slot = next.splitLayout.slots.find(slot => slot.id === next.splitLayout.activeSlotId)
+        const visible = new Set(next.singlePaneLayout.enabled
+          ? [next.singlePaneLayout.targetWebContentsId] : slot ? leaves(slot.root) : [])
+        if (next.browserContentHidden || next.contentFullscreen) return []
+        return next.tabs.flatMap(tab => {
+          if (!visible.has(tab.tabId)) return []
+          const seed = readChatCreationSeed(tab.url)
+          const contents = electronWebContents.fromId(tab.tabId)
+          const pending = contents ? prepareChatCreationDocument(contents, seed) : null
+          return pending ? [pending] : []
+        })
+      }, state => {
+        if (owners.get(state.shellId) !== owner || owner.sender.isDestroyed() || owner.sourceWindow.isDestroyed()) return false
+        const previousState = owner.state
+        owner.state = state
+        traceNativeShell('update', traceStateSummary(state))
+        const mainRendererResult = owner.mainRendererGeometry.applyState(
+          state, windowContentBounds(owner.sourceWindow),
+        )
+        if (mainRendererResult !== 'applied') {
+          owner.state = previousState
+          {
+            owner.mainRendererGeometry.applyState(
+              previousState,
+              windowContentBounds(owner.sourceWindow),
+            )
+          }
+          return false
         }
-        return false
-      }
-      const updated = bridge.update(state.shellId, state)
-      if (!updated) {
-        owner.state = previousState
-        {
-          owner.mainRendererGeometry.applyState(
-            previousState,
-            windowContentBounds(owner.sourceWindow),
-          )
+        const updated = bridge.update(state.shellId, state)
+        if (!updated) {
+          owner.state = previousState
+          {
+            owner.mainRendererGeometry.applyState(
+              previousState,
+              windowContentBounds(owner.sourceWindow),
+            )
+          }
+          return false
         }
-        return false
-      }
-      reconcileGeometry(owner)
-      return updated
+        reconcileGeometry(owner)
+        return updated
+      }, result => {
+        void withSentryMain(Sentry => Sentry.captureMessage('Deferred chat creation shell update failed', {
+          level: 'error', tags: { component: 'chat-creation', stage: 'shell-update', result },
+          fingerprint: ['chat-creation', 'shell-update-failed'],
+        }))
+      })
+      return owner.creationPresentation.submit(state)
     },
   )
 
