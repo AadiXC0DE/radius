@@ -56,7 +56,8 @@ app.whenReady().then(async () => {
       for(const x of [2,size.width*.5,130,size.width-2]) for(const y of [2,22,size.height-2]) {
         addon.updateNuxWindow(JSON.stringify({phase:'auth',busy:false}))
         // Keep a native field editor active before clicking each provider.
-        assert(click('authPasswordHost',2,2).editorFocused,'field padding focuses editor')
+        const fieldHit=click('authPasswordHost',2,2)
+        assert(fieldHit.editorFocused,`field padding focuses editor: ${JSON.stringify(fieldHit)}`)
         const count=actions.filter(a=>a.type==='auth-oauth').length
         const hit=click(key,x,y)
         await delay(10)

@@ -73,9 +73,12 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
   data[@"focused"]=@([window.firstResponder isKindOfClass:NSView.class]&&
     (((NSView*)window.firstResponder)==view||[(NSView*)window.firstResponder isDescendantOf:view]));
   data[@"signup"]=[controller valueForKey:@"authSignupMode"]?:@NO;
+  data[@"responder"]=window.firstResponder?NSStringFromClass(window.firstResponder.class):@"nil";
   if([view respondsToSelector:NSSelectorFromString(@"activeInputField")]) {
     NSTextField* field=[view valueForKey:@"activeInputField"];
     data[@"editorFocused"]=@(field.currentEditor!=nil&&field.currentEditor==window.firstResponder);
+    data[@"inputEnabled"]=@(field.enabled);
+    data[@"inputHidden"]=@(field.hidden);
     data[@"revealed"]=[view valueForKey:@"revealsSecureText"]?:@NO;
   }
   NSRect rect=[view convertRect:view.bounds toView:nil];
