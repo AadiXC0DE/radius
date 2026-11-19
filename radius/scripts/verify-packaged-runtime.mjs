@@ -159,6 +159,7 @@ function parseArgs(argv) {
     arch: '',
     skipExecute: false,
     makeFixture: '',
+    fixtureAsarFiles: [],
   }
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -181,6 +182,10 @@ function parseArgs(argv) {
     }
     if (arg.startsWith('--make-fixture=')) {
       args.makeFixture = arg.slice('--make-fixture='.length)
+      continue
+    }
+    if (arg === '--fixture-asar-file') {
+      args.fixtureAsarFiles.push(argv[++index] ?? '')
       continue
     }
     if (arg.startsWith('-')) {
@@ -744,7 +749,7 @@ function writeFixtureAsar(asarPath, files) {
   ]))
 }
 
-function makeFixture(root, arch) {
+function makeFixture(root, arch, extraAsarFiles = []) {
   const runtime = sharpRuntimeByArch[arch]
   if (!runtime) fail(`unsupported fixture architecture: ${arch}`)
 
@@ -759,6 +764,7 @@ function makeFixture(root, arch) {
     'out/main/main.js': 'const __vite_import_meta_env__ = { "MAIN_VITE_INSPECTOR_API_BASE_URL": "https://radiusbrowser.com", "MAIN_VITE_WORKOS_CLIENT_ID": "client_radius_fixture" };\n'
       + 'const WORKOS_AUTH_REDIRECT_URI = "radius-workos-auth://callback";\n'
       + 'console.log("fixture");\n'.repeat(80),
+    ...Object.fromEntries(extraAsarFiles.map((relativePath) => [relativePath, 'fixture packaged file'])),
   })
   writeFileSync(path.join(resourcesPath, 'Info.plist'), '<plist></plist>')
 
@@ -846,7 +852,7 @@ function makeFixture(root, arch) {
 
 const args = parseArgs(process.argv.slice(2))
 if (args.makeFixture) {
-  makeFixture(args.makeFixture, normalizeArch(args.arch) || 'arm64')
+  makeFixture(args.makeFixture, normalizeArch(args.arch) || 'arm64', args.fixtureAsarFiles.filter(Boolean))
 } else {
   verifyPackagedRuntime(args)
 }
