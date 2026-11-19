@@ -1,7 +1,7 @@
 {
   "name": "radiusbrowser",
   "productName": "Radius",
-  "version": "0.1.100-nightly.60",
+  "version": "0.1.100-nightly.62",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "type": "module",
@@ -80,6 +80,7 @@
     "test:browser-harness": "tsx --tsconfig tsconfig.test.json --test test/browser-harness/*.test.ts",
     "test:browser-surfaces": "tsx --tsconfig tsconfig.test.json --test test/browser-surfaces/*.test.ts",
     "test:native-shell": "pnpm check:native-shell-protocol && tsx --tsconfig tsconfig.test.json --test test/native-shell/*.test.ts test/navigation/renderer-omnibox-default-actions.test.ts test/navigation/renderer-omnibox-tab-search.test.ts test/navigation/omnibar-native-payload.test.ts test/navigation/renderer-omnibox-action-service.test.ts test/navigation/renderer-omnibox-chromium-session-service.test.ts test/navigation/renderer-omnibox-focused-session-service.test.ts test/navigation/renderer-omnibox-interaction-service.test.ts test/navigation/renderer-omnibox-local-scope-service.test.ts test/navigation/renderer-omnibox-presentation-service.test.ts test/navigation/renderer-omnibox-query-state-service.test.ts test/navigation/renderer-omnibox-result-mapper.test.ts test/navigation/renderer-omnibox-session-controller.test.ts test/navigation/renderer-omnibox-session-lifecycle.test.ts test/navigation/renderer-omnibox-submission-service.test.ts test/navigation/renderer-omnibox-window-controller.test.ts test/navigation/renderer-window-search-provider-service.test.ts",
+    "test:text-suggestions:e2e": "node scripts/run-text-suggestion-anchor-e2e.mjs",
     "test:native-sidebar-release-matrix": "node scripts/run-native-sidebar-release-matrix.mjs",
     "test:native-sidebar-drag-e2e": "node scripts/radius-native-sidebar-drag-smoke-virtual-display.mjs",
     "test:native-sidebar-multi-window-e2e": "node scripts/radius-native-sidebar-multi-window-smoke-virtual-display.mjs",
