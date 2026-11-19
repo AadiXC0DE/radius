@@ -8,6 +8,7 @@ import type { AgentConnectionStatusMap } from '../../src/shared/agent-auth/conne
 import type { BrowserShellAgentHarnessConnectResponse } from '../../src/shared/agent-auth/contracts'
 import { AgentConnectBanner } from '../../src/renderer/features/chat/components/agent-connect-banner'
 import {
+  deliverConnectHeldSend,
   useAgentConnectGate,
   type AgentConnectGate,
 } from '../../src/renderer/features/chat/hooks/use-agent-connect-gate'
@@ -387,4 +388,99 @@ it('shows a sign-in failure for a connect started from the model picker', async 
   expect(view.text()).toContain('Could not start Claude.')
   expect(view.text()).toContain('Use your Claude plan in Radius.')
   expect(view.text()).toContain('Continue with Claude')
+})
+
+it('does not hold a send whose conversation changed while its status was read', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false }, scopeKey: 'chat-1' })
+  const read = deferred<BrowserShellAgentHarnessConnectResponse>()
+  view.check.mockImplementationOnce(() => read.promise)
+  let stopped = false
+  let pending!: Promise<boolean>
+  await act(async () => { pending = view.gate().gate({ text: 'for chat 1' }, 'codex-bridge') })
+
+  view.update({ scopeKey: 'chat-2' })
+  await act(async () => {
+    read.resolve({ status: 'not-connected' })
+    stopped = await pending
+  })
+
+  // Stopped, but not kept where a later connection could deliver it to chat 2.
+  expect(stopped).toBe(true)
+  expect(view.banner()).toBeNull()
+  view.update({ connectionStatus: { 'codex-bridge': true } })
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('drops a held message when the conversation changes in the same update that connects the provider', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false }, scopeKey: 'chat-1' })
+  await view.hold({ text: 'for chat 1' }, 'codex-bridge')
+
+  view.update({ scopeKey: 'chat-2', connectionStatus: { 'codex-bridge': true } })
+
+  expect(view.onProceed).not.toHaveBeenCalled()
+  expect(view.banner()).toBeNull()
+})
+
+it('holds a send in a new conversation while a status read from the previous one is still out', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false }, scopeKey: 'chat-1' })
+  const read = deferred<BrowserShellAgentHarnessConnectResponse>()
+  view.check.mockImplementationOnce(() => read.promise)
+  let pending!: Promise<boolean>
+  await act(async () => { pending = view.gate().gate({ text: 'for chat 1' }, 'codex-bridge') })
+
+  view.update({ scopeKey: 'chat-2' })
+  expect(await view.hold({ text: 'for chat 2' }, 'codex-bridge')).toBe(true)
+  expect(view.text()).toContain('Connect your ChatGPT plan')
+
+  await act(async () => {
+    read.resolve({ status: 'not-connected' })
+    await pending
+  })
+  view.update({ connectionStatus: { 'codex-bridge': true } })
+
+  expect(view.onProceed).toHaveBeenCalledTimes(1)
+  expect(view.onProceed).toHaveBeenCalledWith({ text: 'for chat 2' })
+})
+
+it('does not hold a send when the model picker connected another provider during its status read', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false, 'claude-code': false } })
+  const read = deferred<BrowserShellAgentHarnessConnectResponse>()
+  view.check.mockImplementationOnce(() => read.promise)
+  let pending!: Promise<boolean>
+  await act(async () => { pending = view.gate().gate({ text: 'for claude' }, 'claude-code') })
+
+  view.requestConnect('codex-bridge')
+  await act(async () => {
+    read.resolve({ status: 'not-connected' })
+    await pending
+  })
+
+  expect(view.banner()?.prompt.provider).toBe('codex-bridge')
+  expect(view.banner()?.holdsMessage).toBe(false)
+  view.update({ connectionStatus: { 'codex-bridge': true, 'claude-code': true } })
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('runs the stale-session warning before a released message goes out', async () => {
+  const send = vi.fn<(held: Held) => void>()
+  const warn = { gate: vi.fn(async () => true) }
+  await deliverConnectHeldSend({ text: 'hello' }, {
+    staleResumeGate: warn,
+    conversationId: 'chat-1',
+    provider: 'codex-bridge',
+    send,
+  })
+  // The warning card took the send over; it decides what happens next.
+  expect(warn.gate).toHaveBeenCalledWith({ text: 'hello' }, 'chat-1', 'codex-bridge')
+  expect(send).not.toHaveBeenCalled()
+
+  const clear = { gate: vi.fn(async () => false) }
+  await deliverConnectHeldSend({ text: 'hello' }, {
+    staleResumeGate: clear,
+    conversationId: 'chat-1',
+    provider: 'codex-bridge',
+    send,
+  })
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(send).toHaveBeenCalledWith({ text: 'hello' })
 })

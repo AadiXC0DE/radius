@@ -30,6 +30,8 @@ import {
 } from '@shared/agent-auth/connect-prompt'
 import type { BrowserShellAgentHarnessConnectResponse } from '@shared/agent-auth/contracts'
 
+import type { StaleResumeGate } from './use-stale-resume-gate'
+
 export interface AgentConnectBannerState {
   prompt: AgentConnectPrompt
   /** A message is waiting on this provider and sends once it is connected. */
@@ -64,7 +66,8 @@ export interface AgentConnectGate<T> {
    * Evaluate a send about to dispatch. Resolves true when the send was held:
    * the caller must stop and leave the composer as it is. A send is only ever
    * held on an explicit "disconnected"; when a fresh status cannot be read,
-   * the one the composer already has decides.
+   * the one the composer already has decides. A send that went out of date
+   * while its status was read (the conversation changed) is stopped, not held.
    */
   gate: (held: T, provider: string | null | undefined) => Promise<boolean>
   /**
@@ -77,6 +80,24 @@ export interface AgentConnectGate<T> {
   banner: AgentConnectBannerState | null
 }
 
+/**
+ * Deliver a send the connect gate released, on a surface whose send path runs
+ * its gates before this point. The connect gate held the send before the
+ * stale-resume gate saw it, so that warning still has to run: the send goes
+ * out only when the stale-resume gate does not hold it in turn.
+ */
+export async function deliverConnectHeldSend<T>(held: T, options: {
+  staleResumeGate: Pick<StaleResumeGate<T>, 'gate'> | null | undefined
+  conversationId: string
+  provider: string
+  send: (held: T) => void
+}): Promise<void> {
+  const heldForWarning = options.staleResumeGate
+    ? await options.staleResumeGate.gate(held, options.conversationId, options.provider)
+    : false
+  if (!heldForWarning) options.send(held)
+}
+
 /** A status read must not stall a send for longer than this. */
 const CONNECT_CHECK_TIMEOUT_MS = 4_000
 
@@ -84,6 +105,8 @@ interface PendingConnect<T> {
   /** The send waiting on the provider; null when the banner was opened without one. */
   held: { value: T } | null
   prompt: AgentConnectPrompt
+  /** The conversation this belongs to; nothing is delivered once it changes. */
+  scopeKey: string | null
 }
 
 export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): AgentConnectGate<T> {
@@ -98,11 +121,15 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
   // Only the newest sign-in attempt may report back: starting a second one
   // cancels the first, whose late "not connected" must not clear `busy`.
   const connectAttemptRef = React.useRef(0)
+  // Counts every change to what is pending, so a status read that was in
+  // flight across one can tell its answer is about an older state.
+  const pendingVersionRef = React.useRef(0)
 
   const setPending = React.useCallback((next: PendingConnect<T> | null) => {
     // The same provider is still being connected: a sign-in in flight carries on.
     const sameProvider = !!next && pendingRef.current?.prompt.provider === next.prompt.provider
     pendingRef.current = next
+    pendingVersionRef.current += 1
     setPendingState(next)
     if (sameProvider) return
     connectAttemptRef.current += 1
@@ -114,7 +141,11 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
     const current = pendingRef.current
     if (!current) return
     setPending(null)
-    if (current.held) optionsRef.current.onProceed(current.held.value)
+    // `onProceed` sends into whatever conversation is open now, so a send held
+    // in another one is dropped instead.
+    if (current.held && current.scopeKey === (optionsRef.current.scopeKey ?? null)) {
+      optionsRef.current.onProceed(current.held.value)
+    }
   }, [optionsRef, setPending])
 
   const isConnectedNow = React.useCallback(async (provider: string): Promise<boolean> => {
@@ -132,23 +163,35 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
     }
   }, [optionsRef])
 
-  // A second Enter while the status is being read must not become a second send.
-  const checkingRef = React.useRef(false)
+  // A second Enter while the status is being read must not become a second
+  // send. Scoped to the conversation, so a read left over from another one
+  // cannot swallow a send made here.
+  const checkingRef = React.useRef<{ scopeKey: string | null } | null>(null)
   const gate = React.useCallback(async (held: T, provider: string | null | undefined) => {
     const prompt = agentConnectPromptForProvider(provider, optionsRef.current.connectionStatus)
     if (prompt) {
-      if (checkingRef.current) return true
-      checkingRef.current = true
+      const scopeKey = optionsRef.current.scopeKey ?? null
+      if (checkingRef.current?.scopeKey === scopeKey) return true
+      const checking = { scopeKey }
+      checkingRef.current = checking
+      const pendingVersion = pendingVersionRef.current
       let connected = false
       try {
         // The composer's status says disconnected; make sure that is still true.
         connected = await isConnectedNow(prompt.provider)
       } finally {
-        checkingRef.current = false
+        if (checkingRef.current === checking) checkingRef.current = null
       }
       if (!connected) {
-        setPending({ held: { value: held }, prompt })
-        optionsRef.current.onHold?.()
+        // The read took a moment. If the conversation changed meanwhile, or the
+        // banner was opened, dismissed or replaced, this send is out of date:
+        // stop it, but do not hold it where it could be delivered later.
+        const outdated = (optionsRef.current.scopeKey ?? null) !== scopeKey
+          || pendingVersionRef.current !== pendingVersion
+        if (!outdated) {
+          setPending({ held: { value: held }, prompt, scopeKey })
+          optionsRef.current.onHold?.()
+        }
         return true
       }
     }
@@ -220,7 +263,7 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
       return
     }
     if (pendingRef.current?.prompt.provider !== provider) {
-      setPending({ held: null, prompt })
+      setPending({ held: null, prompt, scopeKey: optionsRef.current.scopeKey ?? null })
       optionsRef.current.onHold?.()
     }
     startSignIn(provider)

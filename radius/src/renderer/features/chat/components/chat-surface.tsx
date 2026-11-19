@@ -53,6 +53,7 @@ import { useChatAuthFallback } from '@renderer/features/chat/host/hooks/use-chat
 import { useChatErrorRetry } from '@renderer/features/chat/host/hooks/use-chat-error-retry'
 import { useChatSend, type PreparedChatSend } from '@renderer/features/chat/host/hooks/use-chat-send'
 import {
+  deliverConnectHeldSend,
   useAgentConnectGate,
   type AgentConnectGate,
 } from '@renderer/features/chat/hooks/use-agent-connect-gate'
@@ -2154,13 +2155,21 @@ function ShellChatComposerControllerHost({
   const openAgentSettings = React.useCallback(() => {
     void window.browserShell.openSettings({ section: 'chat' })
   }, [])
+  const proceedConnectHeldSend = React.useCallback((held: PreparedChatSend) => {
+    void deliverConnectHeldSend(held, {
+      staleResumeGate: staleResumeGateRef.current,
+      conversationId: activeConversation.conversation.id,
+      provider: (held.runtime ?? chatContext.runtime).provider,
+      send: proceedHeldStaleSend,
+    }).catch(() => undefined)
+  }, [activeConversation.conversation.id, chatContext.runtime, proceedHeldStaleSend])
   const agentConnectGate = useAgentConnectGate<PreparedChatSend>({
     connectionStatus: agentConnectionStatus,
     scopeKey: activeConversation.conversation.id,
     connect: connectAgentHarness,
     check: checkAgentHarness,
     openSettings: openAgentSettings,
-    onProceed: proceedHeldStaleSend,
+    onProceed: proceedConnectHeldSend,
     // The banner takes the place of an error left by an earlier attempt.
     onHold: session.clearError,
   })
