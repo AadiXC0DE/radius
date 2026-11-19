@@ -24,7 +24,8 @@ function mountGate(advice: { warn: boolean; summarizeCommand?: string }) {
   const root = createRoot(container)
   const onProceed = vi.fn<(held: Held) => void>()
   const onSummarizeFirst = vi.fn<(held: Held, command: string) => void>()
-  const requestAdvice = vi.fn(async () => ({ idleMinutes: 600, estimatedTokens: 250_000, ...advice }))
+  const adviceResponse = { idleMinutes: 600, estimatedTokens: 250_000, ...advice }
+  const requestAdvice = vi.fn(async () => adviceResponse)
   const dismissWarning = vi.fn(async () => undefined)
   let gate!: StaleResumeGate<Held>
   function Harness() {
@@ -39,6 +40,8 @@ function mountGate(advice: { warn: boolean; summarizeCommand?: string }) {
   return {
     onProceed,
     onSummarizeFirst,
+    requestAdvice,
+    adviceResponse,
     gate: () => gate,
     hold: async (held: Held) => {
       let result = false
@@ -92,5 +95,45 @@ it('ignores a cancel when nothing is held', async () => {
   const view = mountGate({ warn: false })
   view.cancel()
   expect(await view.hold({ text: 'hello' })).toBe(false)
+  expect(view.gate().notice).toBe(false)
+})
+
+it('does not bring back a send whose draft changed while the advice was looked up', async () => {
+  const view = mountGate({ warn: true })
+  let answer!: (advice: typeof view.adviceResponse) => void
+  view.requestAdvice.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+  let stopped = false
+  let pending!: Promise<boolean>
+  await act(async () => { pending = view.gate().gate({ text: 'hello' }, 'chat-1', 'claude-code') })
+
+  // The user edits before the advice arrives.
+  view.cancel()
+  await act(async () => {
+    answer(view.adviceResponse)
+    stopped = await pending
+  })
+
+  // Stopped, with no warning to resume the old message from.
+  expect(stopped).toBe(true)
+  expect(view.gate().notice).toBe(false)
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('still lets a send through when no warning is due, even if the draft changed meanwhile', async () => {
+  const view = mountGate({ warn: false })
+  let answer!: (advice: typeof view.adviceResponse) => void
+  view.requestAdvice.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+  let stopped = true
+  let pending!: Promise<boolean>
+  await act(async () => { pending = view.gate().gate({ text: 'hello' }, 'chat-1', 'claude-code') })
+
+  // Typing the next message right after Enter must not swallow the send.
+  view.cancel()
+  await act(async () => {
+    answer(view.adviceResponse)
+    stopped = await pending
+  })
+
+  expect(stopped).toBe(false)
   expect(view.gate().notice).toBe(false)
 })
