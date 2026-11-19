@@ -261,3 +261,49 @@ test('Safari watcher waits for a stable new ZIP and only selects it', async (t) 
   stopped.stop()
   await stopped.scan()
 })
+
+test('Chromium bookmarks come from both the profile and the account store', async (t) => {
+  const bookmarks = (links: Record<string, Array<{ name: string; url: string }>>) => JSON.stringify({
+    version: 1,
+    roots: Object.fromEntries(Object.entries(links).map(([root, children]) => [root, {
+      type: 'folder',
+      name: root === 'bookmark_bar' ? 'Bookmarks bar' : 'Other bookmarks',
+      children: children.map((child) => ({ type: 'url', ...child })),
+    }])),
+  })
+  const context = new ImportContext(async () => {
+    throw new Error('Unexpected key access')
+  })
+  const urls = async (path: string) => {
+    const { batch } = await new ChromiumImportReader('chrome', path, context).read('bookmarks')
+    assert.equal(batch.kind, 'bookmarks')
+    return batch.kind === 'bookmarks'
+      ? batch.entries.map((root) => [root.title, (root.children ?? []).map((child) => child.url)])
+      : []
+  }
+
+  // Signed in, everything saved to the account: no local Bookmarks file at all.
+  const accountOnly = temp(t)
+  writeFileSync(join(accountOnly, 'AccountBookmarks'), bookmarks({
+    bookmark_bar: [{ name: 'Account', url: 'https://account.example/' }],
+  }))
+  assert.deepEqual(await urls(accountOnly), [['Bookmarks bar', ['https://account.example/']]])
+
+  // Both stores: each root arrives once, with the links of both.
+  const both = temp(t)
+  writeFileSync(join(both, 'Bookmarks'), bookmarks({
+    bookmark_bar: [{ name: 'Local', url: 'https://local.example/' }],
+    other: [{ name: 'Local other', url: 'https://other.example/' }],
+  }))
+  writeFileSync(join(both, 'AccountBookmarks'), bookmarks({
+    bookmark_bar: [{ name: 'Account', url: 'https://account.example/' }],
+  }))
+  assert.deepEqual(await urls(both), [
+    ['Bookmarks bar', ['https://local.example/', 'https://account.example/']],
+    ['Other bookmarks', ['https://other.example/']],
+  ])
+
+  // Neither store: an empty batch, as before.
+  assert.deepEqual(await urls(temp(t)), [])
+  await context.dispose()
+})
