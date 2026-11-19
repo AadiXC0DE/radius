@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
+import { EventEmitter } from 'node:events'
+import type { BrowserWindow } from 'electron'
+import { browserPromptsSuppressed, suppressBrowserPrompts } from '../../src/main/features/browser-surfaces/browser-prompt-suppression'
 import { defaultSpaceLook, parseSpaceLook, type SpaceLook } from '../../src/shared/profiles/space-look'
 
 const ts: typeof import('typescript') = createRequire(import.meta.url)('typescript')
@@ -221,20 +224,31 @@ test('startup installs a view before load and never opens a standalone NUX panel
   assert.match(restore, /getWindowContext\(window\).mode === 'browser'\)\) return/)
 })
 
-for (const nativeCompleted of [true, false]) {
-  test(`actual startup callback persists completion only when native fade reports ${nativeCompleted}`, async () => {
+for (const outcome of ['complete', 'cancel', 'unavailable', 'throw', 'closed'] as const) {
+  test(`actual startup NUX prompt suppression lifecycle: ${outcome}`, async () => {
+    const nativeCompleted = outcome === 'complete'
     const events: string[] = []
     let onClose: ((completed: boolean) => void) | undefined
-    const window = { isDestroyed: () => false, getNativeWindowHandle: () => Buffer.alloc(8), once: () => {} }
+    const window = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false, getNativeWindowHandle: () => Buffer.alloc(8),
+    }) as unknown as BrowserWindow
     let current = true
     const state = {
       exports: {} as { start: () => Promise<boolean> },
       console: { warn: () => {} },
+      suppressBrowserPrompts,
+      isProfileSpacePresentationHost: () => true,
+      forgetProfileSpacePresentation: () => {},
+      showWindowRespectingActivationMode: () => {},
       createMacNativeSettingsBridge: () => ({
         isAvailable: () => true,
         showNuxInBrowserWindow: (_handle: Buffer, _data: unknown, callbacks: { onClose: (completed: boolean) => void }) => {
-          onClose = callbacks.onClose; events.push('attach-before-load'); return true
+          assert.equal(browserPromptsSuppressed(window), true, 'guard installed before native attachment')
+          onClose = callbacks.onClose; events.push('attach-before-load')
+          if (outcome === 'throw') throw new Error('fixture attach failed')
+          return outcome !== 'unavailable'
         },
+        closeNuxWindow: () => {},
         focusNuxWindow: () => { events.push('show-nux') },
       }),
       nativeNuxImportLifecycle: { startSession: () => () => current, invalidate: () => { current = false } },
@@ -257,7 +271,7 @@ for (const nativeCompleted of [true, false]) {
       startupNativeNuxInProgress: false, startupNativeNuxCloseRequestedAsCompletion: false,
       startupNativeNuxCompletionPending: false, startupNativeNuxGettingStartedSeeded: false,
       startupNativeNuxBrowserWindow: null,
-      nativeNuxAnalytics: { start: () => {}, finish: () => {} },
+      nativeNuxAnalytics: { start: () => {}, finish: () => {}, stepFailed: () => {} },
       nativeNuxBrowserImportDiscovery: { reset: () => {}, prewarm: () => {} },
       nativeNuxPendingHarnessConnection: null, nativeNuxPendingEmailVerification: null,
       disposeNativeNuxPasswordSetup: () => {},
@@ -266,6 +280,7 @@ for (const nativeCompleted of [true, false]) {
       readLastActiveSpace: () => null, resolveProfileId: () => 'profile',
       spaceRegistry: { get: () => ({ id: 'profile', profileId: 'profile' }) }, readTabSessionWindows: () => [],
       createAndRegisterManagedWindow: (options: { show: boolean; beforeLoad: (window: unknown) => void }) => {
+        assert.equal(browserPromptsSuppressed(window), true, 'guard installed before any runtime can load')
         assert.equal(options.show, false); options.beforeLoad(window); events.push('load-browser'); return window
       },
     }
@@ -273,10 +288,19 @@ for (const nativeCompleted of [true, false]) {
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
     runInNewContext(code, state)
     const completion = state.exports.start()
+    if (outcome === 'unavailable' || outcome === 'throw') {
+      assert.equal(await completion, false)
+      assert.equal(browserPromptsSuppressed(window), false, 'failed attachment cannot leave the browser blocked')
+      return
+    }
     assert.deepEqual(events, ['attach-before-load', 'load-browser', 'show-nux'])
+    assert.equal(browserPromptsSuppressed(window), true)
     state.startupNativeNuxCloseRequestedAsCompletion = true
-    assert.ok(onClose); onClose(nativeCompleted)
+    assert.equal(browserPromptsSuppressed(window), true, 'completion click must not unblock during the fade')
+    if (outcome === 'closed') window.emit('closed')
+    else { assert.ok(onClose); onClose(nativeCompleted) }
     assert.equal(await completion, nativeCompleted)
+    assert.equal(browserPromptsSuppressed(window), false)
     assert.equal(events.includes('persist-completed'), nativeCompleted)
     assert.equal(events.includes('restore-browser-focus'), nativeCompleted)
     assert.equal(events.includes('retire-bootstrap'), nativeCompleted)
@@ -284,6 +308,57 @@ for (const nativeCompleted of [true, false]) {
     assert.equal(state.startupNativeNuxInProgress, false)
     await new Promise(setImmediate)
     assert.equal(events.includes('uncover'), false, 'The actual overlay fades; no snapshot cover exists')
+  })
+}
+
+for (const outcome of ['complete', 'unavailable', 'throw', 'replaced'] as const) {
+  test(`actual dev NUX replay prompt suppression lifecycle: ${outcome}`, () => {
+    const host = Object.assign(new EventEmitter(), { getNativeWindowHandle: () => Buffer.alloc(8) }) as unknown as BrowserWindow
+    const runtime = { id: 2 }
+    const closes: (() => void)[] = []
+    let generation = 0
+    const setup = { snapshot: () => ({}) }
+    const state = {
+      exports: {} as { replay: (section: string) => void },
+      console: { warn() {} }, suppressBrowserPrompts,
+      nativeNuxImportLifecycle: {
+        startSession: () => { const own = ++generation; return () => own === generation },
+        invalidate: () => { generation++ },
+      },
+      createNativeNuxPasswordSetup: () => setup,
+      nativeNuxPasswordSetup: setup, nativeNuxPasswordSetupAvailable: false,
+      disposeNativeNuxPasswordSetup: () => {},
+      nativeNuxBrowserImportDiscovery: { reset() {}, prewarm() {} },
+      focusedBrowserShellWindowForShortcut: () => runtime,
+      profileSpaceHost: (source: unknown) => { assert.equal(source, runtime); return host },
+      nativeNuxInitialColor: () => '#112233', nativeNuxInitialLook: () => defaultSpaceLook(),
+      nativeNuxWorkspace: () => ({}), nativeNuxAgentHarnesses: () => [], nativeNuxAssets: () => ({}),
+      createMacNativeSettingsBridge: () => ({
+        showNuxInBrowserWindow: (_handle: unknown, _data: unknown, callbacks: { onClose: () => void }) => {
+          assert.equal(browserPromptsSuppressed(host), true)
+          closes.push(callbacks.onClose)
+          if (outcome === 'throw') throw new Error('fixture attach failed')
+          return outcome !== 'unavailable'
+        },
+        focusNuxWindow() {},
+      }),
+    }
+    const code = ts.transpileModule(`${functions(main, ['replayNuxFromDevMenu'])}\nexports.replay = replayNuxFromDevMenu`,
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+    runInNewContext(code, state)
+    if (outcome === 'throw') assert.throws(() => state.exports.replay('splash'), /fixture attach failed/)
+    else state.exports.replay('splash')
+    if (outcome === 'complete' || outcome === 'replaced') {
+      assert.equal(browserPromptsSuppressed(host), true)
+      if (outcome === 'replaced') {
+        state.exports.replay('splash')
+        closes[0]()
+        assert.equal(browserPromptsSuppressed(host), true, 'stale close cannot uncover newer replay')
+      }
+      closes.at(-1)!()
+    }
+    assert.equal(browserPromptsSuppressed(host), false)
+    assert.equal(host.listenerCount('closed'), 0)
   })
 }
 

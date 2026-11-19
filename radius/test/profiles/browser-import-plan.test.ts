@@ -44,7 +44,7 @@ test('duplicate selections and conflicting same-account selections fail before m
   assert.throws(() => planBrowserImport({ profiles: Array.from({ length: 51 }, (_, i) => input({ sourceWorkspaceId: String(i) })) }), /50-space/)
 })
 
-function harness(options: { failSpace?: string; failProfile?: string; failOrder?: boolean } = {}) {
+function harness(options: { failSpace?: string; failProfile?: string; failOrder?: boolean; partialCookies?: boolean; failTabs?: boolean } = {}) {
   const creates: ImportBrowserProfileInput[] = []
   const cookies: string[] = []
   const spaces: Array<{ profile: string; workspace?: string; first: boolean }> = []
@@ -74,7 +74,10 @@ function harness(options: { failSpace?: string; failProfile?: string; failOrder?
         }
       },
       prepareProfileBuiltIns: async () => {}, waitForImportedStartupTabs: async () => {},
-      publishDeferredImportedStartupTabs: async (profile: BrowserShellProfileRecord) => profile,
+      publishDeferredImportedStartupTabs: async (profile: BrowserShellProfileRecord) => {
+        if (options.failTabs) throw new Error('Native tab write failed')
+        return profile
+      },
     },
     '@main/features/profiles/registry/profile-registry': { getProfileRegistry: () => ({
       upsertProfile: (profile: BrowserShellProfileRecord) => { profileRecords.set(profile.id, profile); return profile },
@@ -84,6 +87,9 @@ function harness(options: { failSpace?: string; failProfile?: string; failOrder?
     '@main/features/downloads/session': { registerDownloadsForSession() {} },
     './browser-secret-import': { importBrowserSecretsToProfile: async (request: { profile: BrowserShellProfileRecord }) => {
       cookies.push(request.profile.id)
+      if (options.partialCookies) return { imported: ['cookies'], counts: { cookies: 879 },
+        skipped: { cookies: 1 }, warnings: ['Some sign-ins were rejected by the browser.'],
+        warningDetails: [{ surface: 'cookies', count: 1, reason: 'Rejected entry' }] }
       return { imported: ['cookies'], counts: { cookies: 3 }, warnings: [], skipped: {} }
     } },
     './browser-extension-import': {}, './safari-archive-import': {},
@@ -131,6 +137,30 @@ test('orchestrator imports account data once and preserves interleaved source-sp
   ])
   assert.equal(result.profiles[2].summary.counts?.cookies, undefined, 'Account totals must not be double-counted')
   assert.deepEqual(h.order(), [`${first}:space-a`, `${second}:space-a`, `${first}:b`])
+})
+
+test('17 Arc Spaces survive one skipped cookie out of 880 in their shared account', async () => {
+  const h = harness({ partialCookies: true })
+  const inputs = Array.from({ length: 17 }, (_, i) => input({ sourceWorkspaceId: `arc-${i}`, sourceWorkspaceName: `Space ${i}` }))
+  const result = await h.run({ profiles: inputs })
+  assert.equal(h.creates.length, 1)
+  assert.equal(h.cookies.length, 1)
+  assert.equal(h.spaces.length, 17)
+  assert.equal(new Set(result.profiles.map(p => p.spaceId)).size, 17)
+  assert.ok(result.profiles.every(p => p.profile && p.spaceId && p.tabsReady && p.summary.status === 'partial'))
+  assert.equal(result.profiles[0].summary.counts?.cookies, 879)
+  assert.ok(result.profiles.slice(1).every(p => p.summary.counts?.cookies === undefined && p.summary.counts?.tabs === 1))
+  assert.equal(h.order().length, 17)
+  const receipt = h.store.load(result.operationId!)!
+  assert.equal(receipt.accounts[0].members.filter(member => member.result?.spaceId).length, 17)
+})
+
+test('actual native tab-publication failure is not advertised as imported Spaces', async () => {
+  const h = harness({ failTabs: true })
+  const result = await h.run({ profiles: [input(), input({ sourceWorkspaceId: 'b' })] })
+  assert.equal(h.spaces.length, 0)
+  assert.ok(result.profiles.every(p => p.profile === null && !p.summary.success))
+  assert.equal(result.recoveryRequired, true)
 })
 
 test('space write failure is not success and cannot copy credentials into a substitute account', async () => {

@@ -30,6 +30,55 @@ function source(relativePath: string): string {
   return readFileSync(resolve(repoRoot, relativePath), 'utf8')
 }
 
+test('permission prompt failures do not show a native banner or disturb an existing error', () => {
+  const controller = source(
+    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
+  )
+  const failure = controller.slice(controller.indexOf('private func showCommandFailure('))
+  // Return before touching either the banner or its existing dismissal timer.
+  assert.match(failure, /guard action != \.openPermissionPrompt else \{\s*NSLog\([^\n]+\)\s*return\s*\}\s*commandStatusHideWorkItem\?\.cancel\(\)/)
+  assert.match(failure, /commandStatusView\.showFailure\(displayMessage, dark: state\.dark\)/)
+})
+
+test('unavailable permission prompts remain rejected with diagnostics, not falsely accepted', async () => {
+  const { state, tabs } = nativeShellTestState()
+  const toolbar = { ...state.splitPaneToolbars[0], permissionPromptId: 'permission-test' }
+  assert.ok(toolbar.tabId)
+  let attempts = 0
+  const input = {
+    state: { ...state, splitPaneToolbars: [toolbar] },
+    actions: { tabs, tabGroups: [], tabSlots: [] } as unknown as NativeBrowserShellCommandActions,
+    effects: {
+      openPermissionPrompt: async () => { attempts++; return false },
+    } as unknown as NativeBrowserShellIntentEffects,
+    intent: {
+      protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
+      commandId: 'unavailable-permission',
+      shellId: state.shellId,
+      sourceRevision: state.revision,
+      sourceNativeRevision: state.nativeRevision,
+      sourceNativeLayoutRevision: state.nativeLayoutRevision,
+      action: 'open-permission-prompt',
+      tabId: toolbar.tabId,
+      cellId: toolbar.cellId,
+      promptId: 'permission-test',
+      anchorRect: { x: 1, y: 2, width: 24, height: 24 },
+    } as const,
+  }
+  const outcome = await dispatchNativeBrowserShellIntent(input)
+  assert.equal(outcome.status, 'rejected')
+  assert.equal(outcome.message, 'The permission prompt could not be opened.')
+  assert.equal(outcome.acceptedRevision, null)
+  assert.equal(attempts, 1)
+
+  const stale = await dispatchNativeBrowserShellIntent({
+    ...input, intent: { ...input.intent, promptId: 'expired-permission' },
+  })
+  assert.equal(stale.status, 'rejected')
+  assert.equal(stale.message, 'The permission prompt is no longer available.')
+  assert.equal(attempts, 1)
+})
+
 test('tab renaming stays in the native row and never creates a sheet', () => {
   const inlineRename = source(
     'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeInlineTabTitle.swift',

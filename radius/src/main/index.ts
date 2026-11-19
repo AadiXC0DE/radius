@@ -1190,6 +1190,7 @@ import { createNuxImportLifecycle } from '@main/features/nux/nux-import-coordina
 import { nuxAppearancePreview, refreshNuxAppearancePreview } from '@main/features/nux/nux-appearance-preview'
 import { NuxBootstrapStore, recoverNuxBootstrapProfile } from '@main/features/nux/nux-bootstrap-store'
 import { nuxProfileDebug } from '@main/features/nux/nux-profile-debug'
+import { suppressBrowserPrompts } from '@main/features/browser-surfaces/browser-prompt-suppression'
 import { loadFaviconMaps, faviconForUrl } from '@main/features/profiles/import/lib/source-favicon-maps'
 import { createNuxImportResultPage } from '@main/features/nux/nux-import-result-page'
 import { NuxPasswordSetup, type NuxPasswordCapabilities } from '@main/features/nux/nux-password-setup'
@@ -3741,6 +3742,8 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
       let nextDiscovery = discovered
       let importOutcome: BrowserImportOutcome | undefined
       for (;;) {
+        nativeNuxImportedProfileIds = []
+        nativeNuxPreparedWorkspace = undefined
         const attempt = await runNuxImportAttempt({
           isCurrent,
           runWizard: () => runBrowserImportWizardWithOutcome({
@@ -3753,13 +3756,18 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
           prepareProfiles: async (profiles) => {
             nuxProfileDebug('import:prepare-profiles', () => ({ current: isCurrent(),
               profiles: profiles.map(profile => ({ id: profile.id, createdAtMs: profile.createdAtMs })) }))
-            if (isCurrent()) {
-              nativeNuxBootstrapStore().imported(profiles)
-              nativeNuxImportedProfileIds = profiles.map(profile => profile.id)
+            if (!isCurrent()) return
+            if (profiles.some(profile => !profileRegistry.getProfile(profile.id) ||
+              !spaceRegistry.list().some(space => space.profileId === profile.id))) {
+              throw new Error('The imported profiles have no published Spaces.')
             }
             await runBrowserImportLaunch({ mode: 'nux' }, {
               runBrowserImportWizard: async () => profiles,
-              setDefaultProfile: (profileId) => { if (isCurrent()) profileRegistry.setDefaultProfile(profileId) },
+              setDefaultProfile: (profileId) => {
+                if (isCurrent() && !profileRegistry.setDefaultProfile(profileId)) {
+                  throw new Error('The imported profile could not be selected.')
+                }
+              },
               openProfileWindow,
               refreshApplicationMenu: () => { if (isCurrent()) refreshApplicationMenu() },
               // NUX owns this window. Building the separate Settings snapshot
@@ -3767,6 +3775,10 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
               // can paint; opening Settings later reads the committed catalog.
               refreshSettingsWindow: () => {},
             })
+            if (isCurrent()) {
+              nativeNuxBootstrapStore().imported(profiles)
+              nativeNuxImportedProfileIds = [...new Set(profiles.map(profile => profile.id))]
+            }
             nuxProfileDebug('import:prepared', () => ({ current: isCurrent(),
               importedProfileIds: nativeNuxImportedProfileIds, defaultProfileId: profileRegistry.getDefaultProfileId() }))
           },
@@ -3892,31 +3904,38 @@ function replayNuxFromDevMenu(section: DevNuxReplaySection): void {
     ?? findHostBrowserShellWindow()
     ?? createAndRegisterManagedWindow({ show: false })
   const replayHost = profileSpaceHost(replayWindow)
-  const opened = bridge.showNuxInBrowserWindow(
-    replayHost.getNativeWindowHandle(),
-    {
-      phase: section,
-      nuxColor: nativeNuxInitialColor(),
-      nuxLook: nativeNuxInitialLook(),
-      nuxWorkspace: nativeNuxWorkspace(),
-      passwordSetup: passwordSetup.snapshot(),
-      firstName: 'there',
-      agentHarnesses: nativeNuxAgentHarnesses(),
-      assets: nativeNuxAssets(),
-    },
-    {
-      onAction: (action) => {
-        if (!isCurrentImportSession()) return
-        void handleNativeNuxAction(action)
+  const releaseBrowserPrompts = suppressBrowserPrompts(replayHost)
+  let opened = false
+  try {
+    opened = bridge.showNuxInBrowserWindow(
+      replayHost.getNativeWindowHandle(),
+      {
+        phase: section,
+        nuxColor: nativeNuxInitialColor(),
+        nuxLook: nativeNuxInitialLook(),
+        nuxWorkspace: nativeNuxWorkspace(),
+        passwordSetup: passwordSetup.snapshot(),
+        firstName: 'there',
+        agentHarnesses: nativeNuxAgentHarnesses(),
+        assets: nativeNuxAssets(),
       },
-      onClose: () => {
-        if (isCurrentImportSession()) {
-          nativeNuxImportLifecycle.invalidate()
-          disposeNativeNuxPasswordSetup()
-        }
+      {
+        onAction: (action) => {
+          if (!isCurrentImportSession()) return
+          void handleNativeNuxAction(action)
+        },
+        onClose: () => {
+          releaseBrowserPrompts()
+          if (isCurrentImportSession()) {
+            nativeNuxImportLifecycle.invalidate()
+            disposeNativeNuxPasswordSetup()
+          }
+        },
       },
-    },
-  )
+    )
+  } finally {
+    if (!opened) releaseBrowserPrompts()
+  }
   if (!opened) {
     if (nativeNuxPasswordSetup === passwordSetup) disposeNativeNuxPasswordSetup()
     if (isCurrentImportSession()) nativeNuxImportLifecycle.invalidate()
@@ -4204,12 +4223,14 @@ async function playStartupNativeNux(): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     let settled = false
     let browserWindow: BrowserWindow | null = null
+    let releaseBrowserPrompts = () => {}
     const finish = (completed: boolean): void => {
       nuxProfileDebug('nux:finish', () => ({ completed, settled, hostId: browserWindow?.id,
         hostDestroyed: browserWindow?.isDestroyed(), seeded: startupNativeNuxGettingStartedSeeded,
         record: nativeNuxBootstrapStore().read() }))
       if (settled) return
       settled = true
+      releaseBrowserPrompts()
       nativeNuxPendingHarnessConnection?.controller?.abort()
       nativeNuxPendingHarnessConnection = null
       nativeNuxPendingEmailVerification = null
@@ -4277,6 +4298,7 @@ async function playStartupNativeNux(): Promise<boolean> {
         .find(window => spaceRegistry.spaceForSession(selectedSpace.profileId, window.id)?.id === selectedSpace.id)
       if (!stableProfileWindowEnabled) throw new Error('Same-window NUX requires the native Space host.')
       const host = createPresentationWindow()
+      releaseBrowserPrompts = suppressBrowserPrompts(host)
       browserWindow = host
       startupNativeNuxBrowserWindow = host
       installProfileSurfaceCloseHandler(host, () => true,

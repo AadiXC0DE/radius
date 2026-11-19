@@ -487,18 +487,20 @@ async function runSingleBrowserImportImpl(input: ImportBrowserProfileInput, cont
       }
     }
     if (options.cookies) {
-      if (cookiesReady) {
-        importStage = 'startup-tabs'
-        captureBrowserImportStage(input.sourceBrowser, importStage, options)
-        try {
-          profile = await publishDeferredImportedStartupTabs(profile,
-            selectedImportedTabsSnapshot(input.pendingImportedTabsSnapshot, options), registry)
-          tabsPublished = true
-        } catch {
-          mergedSummary.warnings.push('Startup-tab publication did not finish. Some imported tabs may already be saved; completion counts are unavailable. The original tabs remain in the recovery archive.')
-        }
-      } else {
-        mergedSummary.warnings.push('Imported tabs were not opened because website sign-ins were not verified. The original tabs remain in the recovery archive.')
+      // Wait for the sign-in attempt, not perfect cookie fidelity. A rejected
+      // or duplicate cookie must not discard unrelated tabs or entire Spaces.
+      // Keep the partial sign-in facts; pages may require signing in again.
+      if (!cookiesReady) {
+        mergedSummary.warnings.push('Some website sign-ins could not be verified. You may need to sign in again on those sites.')
+      }
+      importStage = 'startup-tabs'
+      captureBrowserImportStage(input.sourceBrowser, importStage, options)
+      try {
+        profile = await publishDeferredImportedStartupTabs(profile,
+          selectedImportedTabsSnapshot(input.pendingImportedTabsSnapshot, options), registry)
+        tabsPublished = true
+      } catch {
+        mergedSummary.warnings.push('Startup-tab publication did not finish. Some imported tabs may already be saved; completion counts are unavailable. The original tabs remain in the recovery archive.')
       }
     }
     if (mergedSummary.stores?.extensions === true && isChromiumSource(input.sourceBrowser)) {
@@ -549,7 +551,7 @@ async function runSingleBrowserImportImpl(input: ImportBrowserProfileInput, cont
       sourceProfilePath: input.sourceProfilePath,
       profile: persistedProfile,
       summary: mergedSummary,
-      tabsReady: cookiesReady,
+      tabsReady: tabsPublished,
     }
   } catch (error) {
     captureBrowserImportFailure(input.sourceBrowser, importStage, options, error, {
@@ -659,9 +661,12 @@ async function runJournaledBrowserImport(input: BrowserImportRunInput, store: Br
         continue
       }
       try {
-        // A sign-in failure in this account cannot open its other Spaces early.
-        const spaceInput = result.tabsReady === false ? { ...member.input,
-          importOptions: { ...member.input.importOptions, tabs: false, tabGroups: false } } : member.input
+        // This flag reflects native tab publication, never cookie fidelity.
+        // Do not advertise a Space whose native startup session failed to save.
+        if (result.tabsReady === false && member.input.importOptions?.tabs !== false) {
+          throw new Error('The imported tab session could not be saved. Your source browser is unchanged.')
+        }
+        const spaceInput = member.input
         const spaceId = spaceInput.importOptions?.tabs === false ? null
           : attachImportedSpace(result.profile, spaceInput, offset === 0, spaces, registry)
         if (spaceId) spaceIds.set(member.index, spaceId)

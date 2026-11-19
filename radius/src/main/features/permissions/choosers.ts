@@ -12,6 +12,7 @@ import { getNativeChooserDialogBridge } from '@main/features/permissions/native-
 import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
 import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import { activeProfileSpaceWindow, onProfileSpaceDeactivated, profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
+import { browserPromptsSuppressed, onBrowserPromptsSuppressed } from '@main/features/browser-surfaces/browser-prompt-suppression'
 
 interface ActiveChooserDialog {
   dismiss: () => boolean
@@ -58,7 +59,7 @@ export async function showChooserFallbackDialog(
 ): Promise<BrowserShellChooserDialogResponse> {
   if (signal?.aborted || sourceWindow.isDestroyed() || activeProfileSpaceWindow(sourceWindow) !== sourceWindow) return { action: 'cancel' }
   const presentationWindow = profileSpaceHost(sourceWindow)
-  if (presentationWindow.isDestroyed()) return { action: 'cancel' }
+  if (presentationWindow.isDestroyed() || browserPromptsSuppressed(presentationWindow)) return { action: 'cancel' }
   const controller = new AbortController()
   const cancel = () => controller.abort()
   const sender = sourceWindow.webContents
@@ -67,6 +68,7 @@ export async function showChooserFallbackDialog(
   sourceWindow.once('close', cancel)
   if (presentationWindow !== sourceWindow) presentationWindow.once('closed', cancel)
   const stopTracking = onProfileSpaceDeactivated(sourceWindow, cancel)
+  const stopTrackingSuppression = onBrowserPromptsSuppressed(presentationWindow, cancel)
   try {
     const items: BrowserShellChooserCertificate[] = request.certificates ?? []
     const itemLabels = items.map(certificateLabel)
@@ -108,6 +110,7 @@ export async function showChooserFallbackDialog(
     return { action: 'cancel' }
   } finally {
     stopTracking()
+    stopTrackingSuppression()
     signal?.removeEventListener('abort', cancel)
     sender.removeListener('destroyed', cancel)
     sourceWindow.removeListener('close', cancel)
@@ -145,7 +148,7 @@ export function registerChooserHandlers(): void {
         return { action: 'cancel' }
       }
       const presentationWindow = profileSpaceHost(sourceWindow)
-      if (presentationWindow.isDestroyed()) return { action: 'cancel' }
+      if (presentationWindow.isDestroyed() || browserPromptsSuppressed(presentationWindow)) return { action: 'cancel' }
 
       const promptId = request.promptId || `chooser-${Date.now()}-${Math.random().toString(36).slice(2)}`
       const normalizedRequest: BrowserShellChooserDialogRequest = {
@@ -233,9 +236,11 @@ export function registerChooserHandlers(): void {
         let settled = false
         let activeDialog: ActiveChooserDialog
         let stopTracking = () => {}
+        let stopTrackingSuppression = () => {}
 
         const cleanup = (): void => {
           stopTracking()
+          stopTrackingSuppression()
           sender.removeListener('destroyed', dismiss)
           sourceWindow.removeListener('close', dismiss)
           if (presentationWindow !== sourceWindow) presentationWindow.removeListener('closed', dismiss)
@@ -285,6 +290,7 @@ export function registerChooserHandlers(): void {
         sourceWindow.once('close', dismiss)
         if (presentationWindow !== sourceWindow) presentationWindow.once('closed', dismiss)
         stopTracking = onProfileSpaceDeactivated(sourceWindow, dismiss)
+        stopTrackingSuppression = onBrowserPromptsSuppressed(presentationWindow, dismiss)
         void presenter.responsePromise.then(settle, (error) => {
           console.error('[browser-shell] chooser presenter failed', error)
           settle({ action: 'cancel' })

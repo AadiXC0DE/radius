@@ -873,6 +873,16 @@ async function runBrowserImportWizardFlow(
     ensureCurrent()
     importResult = await runBrowserImport({ profiles: preparedInputs, ...recovery }, context, prepared)
     ensureCurrent()
+    if (prepared) {
+      // A private account without a destination Space cannot be offered as a
+      // successful NUX import. In particular, never publish([]), return those
+      // staged objects, then dispose their data behind the appearance screen.
+      importResult = { ...importResult, profiles: importResult.profiles.map(entry =>
+        entry.profile && (!entry.spaceId || !prepared.spaces.get(entry.spaceId))
+          ? { ...entry, profile: null, summary: { ...entry.summary, success: false, status: 'failed' as const,
+            warnings: [...entry.summary.warnings, 'The imported profile has no saved Space. Please retry the import.'] } }
+          : entry) }
+    }
     const registry = prepared?.spaces ?? getSpaceRegistry()
     // Resolve the complete theme before review, against the private catalog.
     // Selection and customization must render the exact same destination Look.
@@ -931,14 +941,17 @@ async function runBrowserImportWizardFlow(
         return []
       }
       const kept = new Set(review.selectedProfileIds ?? [])
+      const failedIndexes = new Set(importResult.profiles.flatMap((entry, index) => !entry.profile ? [index] : []))
       const keepIndexes = new Set(selectedProfiles.flatMap((profile, index) => kept.has(profile.id) &&
         importResult.profiles[index]?.profile ? [index] : []))
-      selectedProfiles = selectedProfiles.filter((_, index) => keepIndexes.has(index))
-      importResult = { ...importResult, profiles: importResult.profiles.filter((_, index) => keepIndexes.has(index)) }
-      if (!selectedProfiles.length) {
+      if (!keepIndexes.size) {
         reportOutcome({ status: 'skipped', reason: 'no-selection' })
         return []
       }
+      // Keep failed selections in the outcome so reviewing the successful
+      // Spaces cannot silently turn a partially failed batch into success.
+      selectedProfiles = selectedProfiles.filter((_, index) => keepIndexes.has(index) || failedIndexes.has(index))
+      importResult = { ...importResult, profiles: importResult.profiles.filter((_, index) => keepIndexes.has(index) || failedIndexes.has(index)) }
       prepared.publish(importResult.profiles.flatMap(entry => entry.profile && entry.spaceId ? [entry.spaceId] : []))
       const keptSpaces = new Set(importResult.profiles.map(entry => entry.spaceId))
       const spaces = workspace.spaces.filter(space => keptSpaces.has(space.id))

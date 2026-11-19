@@ -273,9 +273,7 @@ static BOOL RadiusNuxLoadExistingPreview(void) {
     [self addSubview:self.chatView positioned:NSWindowBelow relativeTo:self.demoCanvas];
   }
   if(self.chatView){
-    self.chatView.playbackMotion=frame[@"chatMotion"];
-    self.chatView.responseWords=[frame[@"responseWords"]isKindOfClass:NSNumber.class]?frame[@"responseWords"]:nil;
-    self.chatView.draftText=[frame[@"draft"]isKindOfClass:NSString.class]?frame[@"draft"]:nil;
+    [self.chatView applyPlaybackFrame:frame];
   }
   [self updateSearchLoading];
   [self updateSidebarSwipe];
@@ -541,12 +539,10 @@ static BOOL RadiusNuxLoadExistingPreview(void) {
 
 - (void)buildAgentPanel:(NSRect)frame {
   if(!self.chatView)self.chatView=[[RadiusSettingsNuxChatView alloc] initWithFrame:frame];
-  self.chatView.playbackMotion=self.playbackFrame[@"chatMotion"];
-  self.chatView.responseWords=[self.playbackFrame[@"responseWords"]isKindOfClass:NSNumber.class]?self.playbackFrame[@"responseWords"]:nil;
-  self.chatView.draftText=[self.playbackFrame[@"draft"]isKindOfClass:NSString.class]?self.playbackFrame[@"draft"]:nil;
+  if(self.playbackFrame)[self.chatView applyPlaybackFrame:self.playbackFrame];
   self.chatView.appearance=self.effectiveAppearance;
   self.chatView.alphaValue=1;
-  self.chatView.showsResult=self.beat==4;
+  if(!self.playbackFrame)self.chatView.showsResult=self.beat==4;
   self.chatView.identifier=self.beat==3?@"nux-demo-agent-working":@"nux-demo-agent-result";
   self.chatView.frame=frame;
   if(self.chatView.superview!=self.demoCanvas)[self.demoCanvas addSubview:self.chatView];

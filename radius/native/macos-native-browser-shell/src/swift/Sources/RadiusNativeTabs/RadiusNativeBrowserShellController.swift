@@ -10756,6 +10756,12 @@ final class RadiusNativeBrowserShellController: NSObject {
     _ message: String,
     action: RadiusNativeIntentAction
   ) {
+    // Permission prompts can expire or be suppressed during onboarding. Keep the
+    // rejected acknowledgement, but do not surface an unactionable sidebar error.
+    guard action != .openPermissionPrompt else {
+      NSLog("[RadiusNativeBrowserShell] Permission prompt unavailable; skipping failure banner.")
+      return
+    }
     commandStatusHideWorkItem?.cancel()
     let subject = action == .reorderGroup
       ? "group"

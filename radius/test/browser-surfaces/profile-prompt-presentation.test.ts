@@ -5,6 +5,8 @@ import { resolve } from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
+import type { BrowserWindow } from 'electron'
+import * as suppression from '../../src/main/features/browser-surfaces/browser-prompt-suppression'
 
 function harness(kind: 'permission' | 'chooser', swift: boolean, fallback = false) {
   const sender = Object.assign(new EventEmitter(), { id: 12 })
@@ -44,6 +46,7 @@ function harness(kind: 'permission' | 'chooser', swift: boolean, fallback = fals
         subscriptions.add(callback); return () => subscriptions.delete(callback)
       },
     },
+    '@main/features/browser-surfaces/browser-prompt-suppression': suppression,
     '@main/features/native-shell/native-browser-shell': { getNativeBrowserShellIdForWebContents: () => 'source-shell' },
     '@main/features/native-shell/native-browser-shell-bridge': { getNativeBrowserShellBridge: () => bridge },
     '@main/features/permissions/native-permission-popover-bridge': { getNativePermissionPopoverBridge: () => bridge },
@@ -61,11 +64,50 @@ function harness(kind: 'permission' | 'chooser', swift: boolean, fallback = fals
     require: (name: string) => { assert.ok(name in dependencies, name); return dependencies[name] } })
   exports[kind === 'permission' ? 'registerPermissionsHandlers' : 'registerChooserHandlers']()
   const request = kind === 'permission'
-    ? { kind: 'notifications', host: 'fixture.invalid', anchorRect: { x: 10, y: 10, width: 20, height: 20 } }
+    ? { kind: 'storage-access', host: 'fixture.invalid', anchorRect: { x: 10, y: 10, width: 20, height: 20 } }
     : { kind: 'client-certificate', promptId: 'fixture', origin: 'https://fixture.invalid', certificates: [{ certIndex: 3, subject: 'Fixture certificate' }] }
   return { source, host, sender, subscriptions, show: () => handlers.get('show')!({ sender }, request),
+    coverWithNux: () => suppression.suppressBrowserPrompts(host as unknown as BrowserWindow),
     deactivate: () => { active = false; for (const callback of [...subscriptions]) callback() },
     complete: (value: unknown) => complete(value), get parent() { return parent }, get hides() { return hides } }
+}
+
+for (const [kind, swift, fallback] of [
+  ['permission', true, false], ['permission', false, false],
+  ['chooser', true, false], ['chooser', false, false], ['chooser', false, true],
+] as const) {
+  const label = `${kind}/${fallback ? 'OS fallback' : swift ? 'Swift' : 'legacy'}`
+  const accepted = kind === 'permission' ? 'allow' : fallback ? { response: 0 } : { action: 'select-certificate', certIndex: 3 }
+  const assertCancelled = (result: unknown) => kind === 'permission'
+    ? assert.equal(result, 'dismiss') : assert.equal((result as { action: string }).action, 'cancel')
+
+  test(`${label}: active imported runtime cannot prompt through NUX; handoff restores prompts`, { timeout: 1000 }, async () => {
+    const h = harness(kind, swift, fallback)
+    const release = h.coverWithNux()
+    assertCancelled(await h.show())
+    assert.equal(h.parent, undefined, 'no native presenter or OS fallback is invoked')
+    release()
+    const pending = h.show()
+    assert.notEqual(h.parent, undefined)
+    h.complete(accepted)
+    const result = await pending
+    if (kind === 'permission') assert.equal(result, 'allow')
+    else assert.equal((result as { action: string }).action, 'select-certificate')
+  })
+
+  test(`${label}: replay dismisses an existing prompt and ignores its late approval`, { timeout: 1000 }, async () => {
+    const h = harness(kind, swift, fallback)
+    const pending = h.show()
+    const release = h.coverWithNux()
+    assertCancelled(await pending)
+    h.complete(accepted)
+    assert.equal(h.hides, fallback ? 0 : 1)
+    assert.equal(h.subscriptions.size, 0)
+    release()
+    const secondRelease = h.coverWithNux()
+    assert.equal(h.hides, fallback ? 0 : 1, 'settled presenters removed suppression listeners')
+    secondRelease()
+  })
 }
 
 test('OS certificate fallback uses physical host and retains the original certificate index', async () => {

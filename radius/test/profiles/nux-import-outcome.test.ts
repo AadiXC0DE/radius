@@ -118,7 +118,7 @@ for (const outcome of outcomes) {
       },
       acknowledge: async () => assert.fail('NUX must not acknowledge any result'),
     })
-    assert.equal(result.advance, true)
+    assert.equal(result.advance, outcome.status !== 'failed')
     assert.equal(result.abandoned, false)
     assert.deepEqual(result.outcome, outcome)
     assert.deepEqual(events, [outcome.status === 'partial' || outcome.status === 'failed'
@@ -128,27 +128,27 @@ for (const outcome of outcomes) {
 }
 
 for (const outcome of outcomes.filter(outcome => outcome.status === 'failed' || outcome.status === 'cancelled')) {
-  test(`${outcome.status}: settled attempt proceeds without a result decision`, async () => {
+  test(`${outcome.status}: failed imports return to selection; cancellation can skip without a result decision`, async () => {
     const result = await runNuxImportAttempt({
       runWizard: async () => ({ profiles: [], outcome }),
       prepareProfiles: async () => assert.fail('No committed profile records were supplied'),
       analytics: { interaction: () => {}, stepFailed: () => {} },
       acknowledge: async () => assert.fail('No result decision required'),
     })
-    assert.equal(result.advance, true)
+    assert.equal(result.advance, outcome.status !== 'failed')
     assert.equal(result.abandoned, false)
     assert.deepEqual(result.outcome, outcome)
   })
 }
 
-test('thrown import continues setup while retaining failure and failure-only telemetry', async () => {
+test('thrown import returns to source selection with failure-only telemetry', async () => {
   const result = await runNuxImportAttempt({
     runWizard: async () => { throw new Error('private path or provider payload') },
     prepareProfiles: async () => assert.fail('must not prepare on a thrown import'),
     analytics: { interaction: () => assert.fail('must not report completion/skip'), stepFailed: (_action, reason) => assert.equal(reason, 'import_failed') },
     acknowledge: async () => assert.fail('Thrown import has no result page'),
   })
-  assert.equal(result.advance, true)
+  assert.equal(result.advance, false)
   assert.deepEqual(result.outcome, { status: 'failed', reason: 'unexpected-error' })
 })
 
@@ -178,7 +178,7 @@ test('profile preparation failure retains known import counts without acknowledg
     analytics: { interaction: () => assert.fail('must not record completed'), stepFailed: (_action, reason) => assert.equal(reason, 'import_failed') },
     acknowledge: async () => assert.fail('Preparation failure has no result page'),
   })
-  assert.equal(result.advance, true)
+  assert.equal(result.advance, false)
   const outcome = result.outcome
   if (outcome.status !== 'failed') return assert.fail('expected failed')
   assert.equal(outcome.reason, 'setup-failed')
@@ -223,7 +223,7 @@ test('unconfirmed profile records never get promoted by NUX', async () => {
     analytics: { interaction: () => assert.fail('must not record success'), stepFailed: () => {} },
     acknowledge: async () => 'continue',
   })
-  assert.equal(result.advance, true)
+  assert.equal(result.advance, false)
 })
 
 for (const outcome of outcomes) {

@@ -27,6 +27,7 @@ function fixture(options: { archive?: boolean; emptyCatalog?: boolean; input?: I
   }], lastActiveWindowId: 'existing' }
   let native: BrowserShellProfileTabSessionSnapshot | null = structuredClone(before)
   let writes = 0
+  const archives: string[] = []
   const source = readFileSync(new URL('../../src/main/features/profiles/import/browser-import-spaces.ts', import.meta.url), 'utf8')
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const dependencies: Record<string, unknown> = {
@@ -44,14 +45,31 @@ function fixture(options: { archive?: boolean; emptyCatalog?: boolean; input?: I
         return result.ok
       },
     },
-    './imported-tabs-archive-store': { writeImportedTabsArchive: () => options.archive !== false },
+    './imported-tabs-archive-store': { writeImportedTabsArchive: (id: string) => { archives.push(id); return options.archive !== false } },
     './arc-import-presentation': { mapArcImportPresentation },
   }
   const exports = {} as { attachImportedSpace: typeof attachImportedSpace; orderImportedSpaces: typeof orderImportedSpaces }
   runInNewContext(code, { exports, require: (name: string) => { assert.ok(name in dependencies, name); return dependencies[name] } })
-  return { registry, before, profiles, attach: exports.attachImportedSpace, native: () => native,
+  return { registry, before, profiles, archives, attach: exports.attachImportedSpace, native: () => native,
     run: () => exports.attachImportedSpace(profile, options.input ?? input, false), order: exports.orderImportedSpaces }
 }
+
+test('17 same-account Arc Spaces retain separate native sessions and later-Space recovery archives', () => {
+  const f = fixture()
+  const ids = Array.from({ length: 17 }, (_, index) => f.attach(profile, {
+    ...input, sourceWorkspaceId: `source-${index}`, sourceWorkspaceName: `Space ${index}`,
+    pendingImportedTabsSnapshot: { version: 1, tabs: [{ url: `https://fixture.invalid/${index}` }], groups: [], activeTabIndex: 0 },
+  }, index === 0))
+  assert.equal(new Set(ids).size, 17)
+  assert.equal(f.registry.list().length, 17)
+  assert.equal(f.native()?.windows.length, 17)
+  assert.equal(f.archives.length, 16, 'first archive belongs to account creation; each later Space gets its own')
+  assert.equal(new Set(f.archives).size, 16)
+  for (let index = 1; index < ids.length; index++) {
+    const window = f.native()!.windows.find(window => f.registry.spaceForSession(profile.id, window.id)?.id === ids[index])
+    assert.equal(window?.tabs[0].url, `https://fixture.invalid/${index}`)
+  }
+})
 
 test('each new account explicitly creates its first Space in an authoritative catalog', () => {
   const f = fixture({ emptyCatalog: true })
