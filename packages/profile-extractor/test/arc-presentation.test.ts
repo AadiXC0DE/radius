@@ -148,6 +148,23 @@ test('Arc presentation: cross-account shared descendants are quarantined, not co
   assert.ok(codes(parsed).includes('arc_ambiguous_item_owner'))
 })
 
+test('Arc presentation: records stored after their own id read cleanly; an id without its record is still reported', () => {
+  // Arc's StorableSidebar.json writes items and spaces as [id, record, id, record, …].
+  const keyed = (records: Json[]): Json[] => records.flatMap(record => [record.id, record]) as Json[]
+  const records = [root('p', ['pin']), root('u', ['a', 'b']), tab('pin'), tab('a'), tab('b')]
+  const spaces = [space('first'), space('second', 'Profile 2', { newContainerIDs: [] })]
+  const plain = parseArcPresentation(fixture(records, spaces))
+  const parsed = parseArcPresentation(fixture(keyed(records), keyed(spaces)))
+  assert.deepEqual(codes(parsed), codes(plain), 'The id entries add no warnings')
+  assert.ok(!codes(parsed).includes('arc_invalid_item') && !codes(parsed).includes('arc_invalid_space'))
+  assert.deepEqual(parsed.spaces.map(s => s.presentation.spaceId), ['first', 'second'])
+  assert.deepEqual(parsed.spaces[0]!.snapshot.tabs.map(t => t.sourceId), ['pin', 'a', 'b'])
+
+  const stray = parseArcPresentation(fixture([...keyed(records), 'no-record', 'mismatch', tab('other')], [...keyed(spaces), 'no-space']))
+  assert.equal(codes(stray).filter(code => code === 'arc_invalid_item').length, 2)
+  assert.equal(codes(stray).filter(code => code === 'arc_invalid_space').length, 1)
+})
+
 test('Arc presentation: cycle, duplicate reference, duplicate record, invalid item and orphan diagnostics', () => {
   const parsed = parseArcPresentation(fixture([root('p', []), root('u', ['cycle', 'a', 'a']), root('cycle', ['cycle']), tab('a'), tab('a', { title: 'Last version' }), tab('orphan'), { data: {} }]))
   assert.equal(parsed.spaces[0]!.snapshot.tabs[0]!.customTitle, 'Last version')
