@@ -28,7 +28,7 @@ export function arrangeNativeSettingsPanes(panes: Record<SettingsSectionId, Nati
   panes.extensions = page('extensions', 'Extensions', 'puzzlepiece.extension', take('advanced', ['disable-extension-newtab-overrides']))
   panes.privacy.rows = [...rows('privacy'), ...take('advanced', ['share-chat-telemetry'])]
 
-  const aiIds = ['default-chat-model', 'default-chat-effort', 'enter-during-turn', 'hide-reasoning-events', 'add-co-author-trailer', 'completion-sound']
+  const aiIds = ['default-chat-effort', 'enter-during-turn', 'hide-reasoning-events', 'add-co-author-trailer', 'completion-sound']
   const aiRows = take('advanced', aiIds)
   panes.chat = {
     ...panes.chat, label: 'AI', title: 'AI', toolbarLabel: 'AI',

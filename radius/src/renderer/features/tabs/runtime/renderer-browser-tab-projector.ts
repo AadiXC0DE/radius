@@ -72,7 +72,7 @@ export type BrowserWebContentsHandle = WebContentsHandle & {
     get: (type: string, url: string) => Promise<string>
     set: (type: string, pattern: string, value: string) => Promise<void>
   }
-  executeJavaScript?: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>
+  executeJavaScript?: <T = unknown>(code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }) => Promise<T>
   internalPages?: {
     onMessage?: (channel: string, handler: (payload: unknown) => void) => () => void
     postMessage?: (channel: string, payload?: unknown) => void

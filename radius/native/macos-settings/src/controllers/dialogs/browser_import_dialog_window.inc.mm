@@ -34,6 +34,7 @@
     self.browserImportDialogHelper.chromeAccessContent.superview != nil &&
     self.browserImportDialogHelper.embeddedInNux == isNuxPresentation;
   dialogHelper.chromeAccessRequired = chromeAccessRequired;
+  dialogHelper.reviewPreparedImport = isNuxPresentation && [DictionaryValue(data, @"reviewPreparedImport") boolValue];
   if (reusingImportPanel) {
     panel = self.browserImportPanel;
     [self.browserImportDialogHelper.importFlowView stopAnimation];
@@ -46,7 +47,9 @@
   }
 
   if (!reusingImportPanel && isNuxPresentation && [[RadiusNuxWindowController sharedController] isVisible]) {
-    panelContent = [[RadiusNuxWindowController sharedController] installImportContentViewWithSize:NSMakeSize(importPanelWidth, importPanelHeight)
+    // Onboarding owns the whole scene; 940×545 remains only the standalone size.
+    NSSize sceneSize = [RadiusNuxWindowController sharedController].sceneView.bounds.size;
+    panelContent = [[RadiusNuxWindowController sharedController] installImportContentViewWithSize:sceneSize
                                                                                       delegate:dialogHelper];
     panel = [RadiusNuxWindowController sharedController].panel;
     isEmbeddedNuxPresentation = panelContent != nil && panel != nil;
@@ -86,41 +89,41 @@
   FlippedView* sourceContent = [[FlippedView alloc] initWithFrame:panelContent.bounds];
   sourceContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   sourceContent.wantsLayer = YES;
-  sourceContent.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  sourceContent.layer.backgroundColor = (isEmbeddedNuxPresentation ? NSColor.clearColor : NSColor.whiteColor).CGColor;
   [panelContent addSubview:sourceContent];
 
   FlippedView* passwordContent = [[FlippedView alloc] initWithFrame:panelContent.bounds];
   passwordContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   passwordContent.wantsLayer = YES;
-  passwordContent.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  passwordContent.layer.backgroundColor = (isEmbeddedNuxPresentation ? NSColor.clearColor : NSColor.whiteColor).CGColor;
   passwordContent.hidden = YES;
   [panelContent addSubview:passwordContent];
 
   FlippedView* arcSpacesContent = [[FlippedView alloc] initWithFrame:panelContent.bounds];
   arcSpacesContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   arcSpacesContent.wantsLayer = YES;
-  arcSpacesContent.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  arcSpacesContent.layer.backgroundColor = (isEmbeddedNuxPresentation ? NSColor.clearColor : NSColor.whiteColor).CGColor;
   arcSpacesContent.hidden = YES;
   [panelContent addSubview:arcSpacesContent];
 
   FlippedView* safariContent = [[FlippedView alloc] initWithFrame:panelContent.bounds];
   safariContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   safariContent.wantsLayer = YES;
-  safariContent.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  safariContent.layer.backgroundColor = (isEmbeddedNuxPresentation ? NSColor.clearColor : NSColor.whiteColor).CGColor;
   safariContent.hidden = YES;
   [panelContent addSubview:safariContent];
 
   FlippedView* chromeAccessContent = [[FlippedView alloc] initWithFrame:panelContent.bounds];
   chromeAccessContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   chromeAccessContent.wantsLayer = YES;
-  chromeAccessContent.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  chromeAccessContent.layer.backgroundColor = (isEmbeddedNuxPresentation ? NSColor.clearColor : NSColor.whiteColor).CGColor;
   chromeAccessContent.hidden = YES;
   [panelContent addSubview:chromeAccessContent];
 
   FlippedView* importContent = [[FlippedView alloc] initWithFrame:panelContent.bounds];
   importContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   importContent.wantsLayer = YES;
-  importContent.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  importContent.layer.backgroundColor = (isEmbeddedNuxPresentation ? NSColor.clearColor : NSColor.whiteColor).CGColor;
   importContent.hidden = YES;
   [panelContent addSubview:importContent];
 
@@ -129,8 +132,16 @@
   dialogHelper.safariContent = safariContent;
   dialogHelper.chromeAccessContent = chromeAccessContent;
   dialogHelper.passwordContent = passwordContent;
+  dialogHelper.nuxPasswordPromptImagePath = passwordPromptImagePath;
   dialogHelper.importContent = importContent;
 
+  NSMutableArray<NSView*>* sourceKeyViews = [NSMutableArray array];
+  if (isEmbeddedNuxPresentation) {
+    [sourceKeyViews addObjectsFromArray:[dialogHelper installNuxSourceInView:sourceContent
+                                                               browserCards:browserCards
+                                                                   warnings:discoveryWarnings
+                                                              targetAppName:targetAppName]];
+  } else {
   CGFloat leftWidth = 560.0;
   CGFloat heroX = leftWidth;
   CGFloat heroWidth = NSWidth(sourceContent.bounds) - heroX;
@@ -212,7 +223,6 @@
   browserList.wantsLayer = YES;
   browserList.layer.backgroundColor = NSColor.clearColor.CGColor;
   browserScroll.documentView = browserList;
-  NSMutableArray<NSView*>* sourceKeyViews = [NSMutableArray array];
 
   if (hasDiscoveryWarnings) {
     NSView* warningBanner = [[NSView alloc] initWithFrame:NSMakeRect(34, 148, 492, 50)];
@@ -475,6 +485,7 @@
     browserList.nextKeyView = sourceKeyViews.firstObject;
   }
   dialogHelper.nextButton = nextButton;
+  }
   [dialogHelper installChromeAccessViewInView:chromeAccessContent retry:resumeChromeImport && chromeAccessRequired];
   [dialogHelper installProfileSelectionOverlayInView:sourceContent targetAppName:targetAppName];
   [dialogHelper installArcSpacesViewInView:arcSpacesContent targetAppName:targetAppName];
@@ -482,6 +493,9 @@
                                     imagePath:safariExportImagePath
                                 targetAppName:targetAppName];
 
+  if (isEmbeddedNuxPresentation) {
+    [dialogHelper installNuxPasswordConsentInView:passwordContent];
+  } else {
   NSString* fallbackAppName = [NSRunningApplication currentApplication].localizedName ?: @"Radius";
   if ([fallbackAppName isEqualToString:@"Electron"]) fallbackAppName = @"Radius";
   NSString* importAppName = targetAppName.length > 0 ? targetAppName : fallbackAppName;
@@ -544,6 +558,7 @@
   importButton.layer.cornerRadius = 8.0;
   [self adjustTrailingReturnGlyphForButton:importButton baselineOffset:-1.0];
   [passwordContent addSubview:importButton];
+  }
 
   RadiusAgentActivateApp();
   if (!isEmbeddedNuxPresentation && !reusingImportPanel) {
@@ -571,6 +586,24 @@
     resumeChromeImport = chromeAccessRequired || [dialogHelper.browserProfiles[@"chrome"] count] > 0;
   } else {
     resumeChromeImport = NO;
+  }
+  if (isEmbeddedNuxPresentation) {
+    if(dialogHelper.reviewPreparedImport){
+      NSString* browserId=NativeString(DictionaryValue(browserCards.firstObject,@"browser"),@"");
+      [dialogHelper setBrowserId:browserId selected:YES];
+      dialogHelper.safariArchivePath=NativeString(DictionaryValue(data,@"safariArchivePath"),@"");
+      [dialogHelper showImportStepView:sourceContent direction:1 animated:NO];
+      [dialogHelper renderNuxProfileSelection:browserId];
+      NSModalResponse response=[NSApp runModalForWindow:panel];
+      BOOL confirmed=response==NSModalResponseOK&&dialogHelper.nuxImportRequested;
+      if(!confirmed)clearImportDialogState(NO);
+      return @{@"confirmed":@(confirmed),@"importPasswords":@(confirmed),
+        @"selectedBrowsers":dialogHelper.selectedBrowserIds.copy?:@[],
+        @"selectedProfileIds":[dialogHelper selectedProfileIdsForSelectedBrowsers]?:@[]};
+    }
+    NSDictionary* result = [dialogHelper runNuxSelectionInPanel:panel resumeChromeImport:resumeChromeImport];
+    if (![result[@"confirmed"] boolValue]) clearImportDialogState(![result[@"rediscover"] boolValue]);
+    return result;
   }
   BOOL shouldShowPasswordPrompt = NO;
   BOOL chromeAccessGranted = NO;

@@ -8,7 +8,7 @@ import {
   updateNativeBrowserShellTearOutTarget,
 } from '@main/features/native-shell/native-browser-shell'
 import { getNativeSidebarOverlayBridge } from '@main/features/sidebar/native-sidebar-overlay-bridge'
-import { profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
+import { activeProfileSpaceWindow, profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
 import { createNativeTabTearOutPreviewBridge } from '@main/features/tabs/native-tab-tearout-preview-bridge'
 import { hitTestTearOutTargetLayout } from '@main/features/tabs/tab-tearout-target'
 import { captureTearOutContentSnapshot } from '@main/features/tabs/tab-tearout-snapshot'
@@ -463,7 +463,8 @@ export function registerTabTearOutHandlers(
     for (const candidate of candidates) {
       if (candidate.id === sourceWindowId) continue
       if (candidate.isDestroyed()) continue
-      if (candidate.isMinimized() || !candidate.isVisible()) continue
+      const host = profileSpaceHost(candidate)
+      if (activeProfileSpaceWindow(candidate) !== candidate || host.isMinimized() || !host.isVisible()) continue
       const nativeLayout = getNativeBrowserShellTearOutTargetLayout(candidate.id)
       const layout = nativeLayout === undefined
         ? (() => {

@@ -22,8 +22,6 @@ import { runBrowserImport } from '@main/features/profiles/import/browser-import-
 import {
   consumePendingImportedTabs,
   createProfile,
-  importBrowserProfile,
-  importChromeProfile,
   prepareProfileBuiltIns,
 } from '@main/features/profiles/import/create-or-import-profile'
 import { pickBrowserProfileDirectory, pickChromeProfileDirectory } from '@main/features/profiles/import/chrome-profile-picker'
@@ -121,9 +119,10 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
   })
 
   ipcMain.handle(PROFILE_IMPORT_BROWSER_CHANNEL, async (_event, input: ImportBrowserProfileInput): Promise<BrowserShellProfileRecord> => {
-    const profile = importBrowserProfile(input)
-    await prepareProfileBuiltIns(profile)
+    const result = await runBrowserImport({ profiles: [input] })
     deps.onProfilesChanged?.()
+    const profile = result.profiles[0]?.profile
+    if (!profile) throw new Error(`Browser import needs attention. Import reference: ${result.operationId ?? 'unavailable'}. ${result.warnings.join(' ')}`)
     return profile
   })
 
@@ -134,9 +133,12 @@ export function registerProfileIpc(deps: RegisterProfileIpcDeps): void {
   })
 
   ipcMain.handle(PROFILE_IMPORT_CHANNEL, async (_event, input: ImportChromeProfileInput): Promise<BrowserShellProfileRecord> => {
-    const profile = importChromeProfile(input)
-    await prepareProfileBuiltIns(profile)
+    const result = await runBrowserImport({ profiles: [{ sourceBrowser: 'chrome', sourceProfilePath: input.chromeProfilePath,
+      name: input.name, avatar: input.avatar, importOptions: input.importOptions,
+    }] })
     deps.onProfilesChanged?.()
+    const profile = result.profiles[0]?.profile
+    if (!profile) throw new Error(`Browser import needs attention. Import reference: ${result.operationId ?? 'unavailable'}. ${result.warnings.join(' ')}`)
     return profile
   })
 

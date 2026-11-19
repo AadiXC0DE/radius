@@ -57,6 +57,17 @@ static const CGFloat RadiusNuxAuthTextInsetX = 14.0;
 static const CGFloat RadiusNuxAuthTextFieldRightInsetX = 14.0;
 static const CGFloat RadiusNuxAuthRevealButtonSize = 28.0;
 static const CGFloat RadiusNuxAuthRevealButtonRightInset = 8.0;
+static const CGFloat RadiusNuxAuthRevealHitSize = 44.0;
+
+// Keep the eye artwork unchanged while sharing the Settings buttons' complete
+// cell hit area, mouse-up cancellation, keyboard and accessibility behavior.
+@interface RadiusNuxAuthRevealButton : NSButton
+@end
+@implementation RadiusNuxAuthRevealButton
++ (Class)cellClass { return RadiusSettingsActionButtonCell.class; }
+- (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+@end
 
 // Text alignment between the blurred (cell-drawn) and focused (field-editor)
 // states is left entirely to stock NSTextFieldCell editor management. Custom
@@ -153,19 +164,6 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 - (BOOL)mouseDownCanMoveWindow {
   return NO;
 }
-- (void)mouseDown:(NSEvent*)event {
-  RadiusAgentActivateApp();
-  [self.window makeKeyAndOrderFront:nil];
-  [self.window makeFirstResponder:self];
-  if (event.clickCount >= 2) {
-    [self selectText:self];
-    return;
-  }
-  [super mouseDown:event];
-  if (!self.currentEditor) {
-    [self selectText:self];
-  }
-}
 @end
 
 @interface RadiusNuxAuthSecureTextField : NSSecureTextField
@@ -194,19 +192,6 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 }
 - (BOOL)mouseDownCanMoveWindow {
   return NO;
-}
-- (void)mouseDown:(NSEvent*)event {
-  RadiusAgentActivateApp();
-  [self.window makeKeyAndOrderFront:nil];
-  [self.window makeFirstResponder:self];
-  if (event.clickCount >= 2) {
-    [self selectText:self];
-    return;
-  }
-  [super mouseDown:event];
-  if (!self.currentEditor) {
-    [self selectText:self];
-  }
 }
 @end
 
@@ -269,11 +254,9 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
   // AppKit's live secure field editor masks text with glyphs that the bundled
   // FK Grotesk trial font does not contain. Keep the canonical secure field on
   // the system font so pasted and typed passwords remain visibly masked while
-  // focused; the revealed plain-text twin still uses the branded font.
-  field.font = secure
-                 ? RadiusNuxSecureTextFont(17.0)
-                 : RadiusNuxSansFont(17.0, NSFontWeightRegular);
-  field.textColor = HexColor(0x202020);
+  // focused; both secure and revealed fields share the Settings system font.
+  field.font = [NSFont systemFontOfSize:15];
+  field.textColor = NSColor.labelColor;
   field.delegate = self;
   field.placeholderString = @"";
   RadiusNuxConfigureSingleLineTextField(field);
@@ -309,16 +292,16 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
       self.revealedInputField.hidden = YES;
       [self addSubview:self.revealedInputField];
 
-      self.revealButton = [[NSButton alloc] initWithFrame:NSMakeRect(NSWidth(frame) - RadiusNuxAuthRevealButtonSize - RadiusNuxAuthRevealButtonRightInset,
-                                                                     floor((NSHeight(frame) - RadiusNuxAuthRevealButtonSize) / 2.0),
-                                                                     RadiusNuxAuthRevealButtonSize,
-                                                                     RadiusNuxAuthRevealButtonSize)];
+      self.revealButton = [[RadiusNuxAuthRevealButton alloc] initWithFrame:NSMakeRect(NSWidth(frame) - RadiusNuxAuthRevealHitSize,
+                                                                     floor((NSHeight(frame) - RadiusNuxAuthRevealHitSize) / 2.0),
+                                                                     RadiusNuxAuthRevealHitSize,
+                                                                     RadiusNuxAuthRevealHitSize)];
       self.revealButton.autoresizingMask = NSViewMinXMargin;
       [self.revealButton setButtonType:NSButtonTypeMomentaryChange];
       self.revealButton.bordered = NO;
       self.revealButton.imagePosition = NSImageOnly;
       self.revealButton.focusRingType = NSFocusRingTypeNone;
-      self.revealButton.contentTintColor = [[NSColor blackColor] colorWithAlphaComponent:0.45];
+      self.revealButton.contentTintColor = NSColor.secondaryLabelColor;
       self.revealButton.target = self;
       self.revealButton.action = @selector(toggleRevealSecureText:);
       [self updateRevealButtonAppearance];
@@ -327,7 +310,7 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 
     self.floatingLabel = [NSTextField labelWithString:self.labelText];
     self.floatingLabel.autoresizingMask = NSViewWidthSizable;
-    self.floatingLabel.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.38];
+    self.floatingLabel.textColor = NSColor.secondaryLabelColor;
     self.floatingLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     self.floatingLabel.editable = NO;
     self.floatingLabel.selectable = NO;
@@ -410,6 +393,7 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 
   NSTextField* fromField = [self activeInputField];
   BOOL wasEditing = [self hasActiveInputEditor];
+  NSRange selection = wasEditing ? fromField.currentEditor.selectedRange : NSMakeRange(fromField.stringValue.length, 0);
   self.revealsSecureText = reveals;
   NSTextField* toField = [self activeInputField];
 
@@ -422,7 +406,8 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
     [self.window makeFirstResponder:toField];
     NSText* editor = toField.currentEditor;
     if ([editor isKindOfClass:NSText.class]) {
-      [editor setSelectedRange:NSMakeRange(toField.stringValue.length, 0)];
+      NSUInteger start = MIN(selection.location, toField.stringValue.length);
+      [editor setSelectedRange:NSMakeRange(start, MIN(selection.length, toField.stringValue.length - start))];
     }
     self.editing = YES;
   }
@@ -457,15 +442,24 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 - (NSView*)hitTest:(NSPoint)point {
   // hitTest receives the point in the superview's coordinate system.
   NSPoint localPoint = self.superview ? [self convertPoint:point fromView:self.superview] : point;
-  if (!self.enabledState || self.hidden || self.alphaValue <= 0.01 || !NSPointInRect(localPoint, self.bounds)) return nil;
+  if (self.isHiddenOrHasHiddenAncestor || self.alphaValue <= 0.01 || !NSPointInRect(localPoint, self.bounds)) return nil;
+  // Disabled fields still own their painted rectangle; it must not fall
+  // through to a window drag or an obscured control while submitting.
+  if (!self.enabledState) return self;
   if (self.revealButton && !self.revealButton.hidden && self.revealButton.enabled &&
       NSPointInRect(localPoint, self.revealButton.frame)) {
     return self.revealButton;
   }
   NSTextField* active = [self activeInputField];
-  if (!active.hidden && active.enabled) {
+  if (!active.hidden && active.enabled && [self hasActiveInputEditor]) {
     NSPoint inputPoint = [active convertPoint:localPoint fromView:self];
     if (NSPointInRect(inputPoint, active.bounds)) {
+      // The field editor owns caret placement, double-click and drag selection.
+      // Returning the NSTextField directly bypasses its NSTextView descendants.
+      // Start at the input so the passive floating label cannot occlude its
+      // editor during the focus/label transition.
+      NSView* hit = [active hitTest:localPoint];
+      if (hit && (hit == active || [hit isDescendantOf:active] || hit == active.currentEditor)) return hit;
       return active;
     }
   }
@@ -494,6 +488,9 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
   NSTextField* active = [self activeInputField];
   if (!self.enabledState || !active.enabled) return;
   BOOL selectAllText = event.clickCount >= 2;
+  // A click in padding/label should focus an unfocused input. Once editing,
+  // padding must not repeatedly reset the caret or destroy a text selection.
+  if ([self hasActiveInputEditor] && !selectAllText) return;
 
   self.editing = YES;
   [self updateLabelAnimated:YES];
@@ -516,15 +513,7 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 
 - (void)drawRect:(NSRect)dirtyRect {
   (void)dirtyRect;
-  NSRect strokeRect = NSInsetRect(self.bounds, 0.5, 0.5);
-  NSBezierPath* fieldPath = [NSBezierPath bezierPathWithRoundedRect:strokeRect xRadius:8.0 yRadius:8.0];
-  [(self.hovered && self.enabledState ? HexColor(0xFDFDFD) : NSColor.whiteColor) setFill];
-  [fieldPath fill];
-  BOOL focused = self.editing || [self hasActiveInputEditor];
-  CGFloat borderAlpha = self.hovered && !focused ? 0.18 : 0.12;
-  [[[NSColor blackColor] colorWithAlphaComponent:borderAlpha] setStroke];
-  fieldPath.lineWidth = 1.0;
-  [fieldPath stroke];
+  RadiusSettingsDrawTextFieldBackground(self,self.hovered && self.enabledState,self.editing || [self hasActiveInputEditor]);
 }
 
 - (void)setEnabled:(BOOL)enabled {
@@ -583,6 +572,7 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
 }
 
 - (void)updateLabelAnimated:(BOOL)animated {
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) animated = NO;
   BOOL activeEditor = [self hasActiveInputEditor];
   NSTextField* activeField = [self activeInputField];
   NSTextField* inactiveField = activeField == self.inputField ? self.revealedInputField : self.inputField;
@@ -592,24 +582,25 @@ static void RadiusNuxConfigureSingleLineTextField(NSTextField* field) {
   CGFloat accessoryInset = [self trailingAccessoryInset];
   NSRect fieldFrame = floating ? RadiusNuxAuthTextFieldFrameForHost(self.bounds, 25.0, 24.0, accessoryInset)
                                : RadiusNuxAuthTextFieldFrameForHost(self.bounds, 10.0, 36.0, accessoryInset);
-  NSFont* labelFont = RadiusNuxSansFont((floating ? 13.0 : 17.0), NSFontWeightRegular);
-  NSColor* labelColor = [[NSColor blackColor] colorWithAlphaComponent:(floating ? 0.44 : 0.38)];
+  NSFont* labelFont = [NSFont systemFontOfSize:floating ? 12 : 15];
+  NSColor* labelColor = NSColor.secondaryLabelColor;
   BOOL applyImmediately = animated && (self.editing || activeEditor);
   void (^changes)(void) = ^{
     self.floatingLabel.font = labelFont;
     self.floatingLabel.textColor = labelColor;
     if (animated && !applyImmediately) {
       self.floatingLabel.animator.frame = labelFrame;
-      activeField.animator.frame = fieldFrame;
     } else {
       self.floatingLabel.frame = labelFrame;
-      activeField.frame = fieldFrame;
     }
+    // Only the passive label animates. AppKit's live field editor and the
+    // editable field must always agree on the input rectangle.
+    activeField.frame = fieldFrame;
     inactiveField.frame = fieldFrame;
   };
   if (animated) {
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-      context.duration = 0.12;
+      context.duration = RadiusInteractionDuration;
       context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
       changes();
     }];
@@ -637,6 +628,37 @@ static NSImage* RadiusNuxTintedImage(NSImage* image, NSSize size, NSColor* color
   [tintedImage unlockFocus];
   return tintedImage;
 }
+
+// Provider identity, with the shared Settings button's background and layout.
+static NSImage* RadiusNuxGithubBrandImage(NSColor* color) {
+  // Exact Octicon path/viewBox rendered by github.com/primer/react/pulls,
+  // inspected 2026-11-16. Do not substitute the favicon or crop its bounds.
+  static NSImage* mark=nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSString* svg=@"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"96\" height=\"96\" viewBox=\"0 0 24 24\"><path fill=\"black\" d=\"M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943\"/></svg>";
+    mark=[[NSImage alloc]initWithData:[svg dataUsingEncoding:NSUTF8StringEncoding]];
+  });
+  return RadiusNuxTintedImage(mark,NSMakeSize(96,96),color);
+}
+
+@interface RadiusSettingsAuthProviderButton : RadiusSettingsActionButton
+@property(nonatomic) RadiusNuxAuthProviderIcon providerIcon;
+- (void)refreshProviderImage;
+@end
+@implementation RadiusSettingsAuthProviderButton
+- (void)setProviderIcon:(RadiusNuxAuthProviderIcon)icon { _providerIcon=icon;[self refreshProviderImage]; }
+- (void)refreshProviderImage {
+  NSImage* image=RadiusNuxAuthProviderIconImage(self.providerIcon);
+  if(self.providerIcon==RadiusNuxAuthProviderIconGitHub){
+    NSColor* ink=SettingsViewUsesDarkAppearance(self)?NSColor.whiteColor:HexColor(0x181616);
+    image=RadiusNuxTintedImage(image,NSMakeSize(64,64),ink);
+  }
+  self.image=image;self.needsDisplay=YES;
+}
+- (void)viewDidMoveToWindow { [super viewDidMoveToWindow];[self refreshProviderImage]; }
+- (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance];[self refreshProviderImage]; }
+@end
 
 @interface RadiusNuxAuthButton : NSButton
 @property(nonatomic, assign) BOOL nuxPrimary;

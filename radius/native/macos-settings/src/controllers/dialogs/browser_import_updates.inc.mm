@@ -14,7 +14,10 @@
     // were readable. Populate the progress details from the completed scan.
     helper.browserImportItems[browserId] = importItems;
   }
-  [helper showImportProgressWithPasswords:includeSecrets importItemIds:importItemIds];
+  if([NativeString(DictionaryValue(data,@"stage"),@"") isEqual:@"keychain"]){
+    if(!helper.embeddedInNux||!helper.passwordContent)return NO;
+    [helper showNuxKeychainPreparation];
+  }else [helper showImportProgressWithPasswords:includeSecrets importItemIds:importItemIds];
   [panel makeKeyAndOrderFront:nil];
   return YES;
 }

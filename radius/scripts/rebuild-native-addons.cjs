@@ -156,10 +156,30 @@ function computeFingerprint(addonDir) {
   const usesSharedDialogStyle = ['macos-worktree-delete-dialog', 'macos-password-save-prompt', 'macos-chooser-dialog'].includes(path.basename(addonDir))
   const sharedDialogInputs = ['dialog-style.h', 'dialog-button.inc.h'].map((file) => path.join(nativeRoot, file)).filter(existsSync)
   const inputFiles = [bindingGyp, ...walkSync(srcDir),
+    // NUX embeds the existing Spaces prototype and production browser chrome.
+    // They live outside src/ and must invalidate the addon's cached build too.
+    ...(path.basename(addonDir) === 'macos-settings' ? [
+      ...walkSync(path.join(addonDir, 'import-prototype')),
+      ...walkSync(path.join(nativeRoot, 'macos-native-browser-shell', 'src', 'swift', 'Sources', 'RadiusNativeTabs')),
+      ...['passive-nux-terminal.ts', 'terminal-presentation.ts', 'terminal-engine.ts', 'terminal-constants.ts'].map((file) =>
+        path.resolve(nativeRoot, '../src/renderer/features/terminal', file)),
+      ...walkSync(path.resolve(nativeRoot, '../../packages/ghostty-terminal')),
+      ...walkSync(path.resolve(nativeRoot, '../src/renderer/features/chat/preview')),
+      ...walkSync(path.resolve(nativeRoot, '../../packages/chat-ui/src')),
+      ...walkSync(path.resolve(nativeRoot, '../../packages/ui/src')),
+      path.resolve(nativeRoot, '../src/renderer/shared/styles/browser-shell.css'),
+      path.resolve(nativeRoot, '../build/radius-vite-aliases.ts'),
+      ...walkSync(path.resolve(nativeRoot, '../../packages/brand/src/css')),
+      ...walkSync(path.resolve(nativeRoot, '../../packages/chat-core/src')),
+      ...['project-folder-picker-light.png', 'project-folder-picker-dark.png'].map((file) =>
+        path.resolve(nativeRoot, '../assets/settings/nux', file)),
+      path.resolve(nativeRoot, '../src/renderer/features/navigation/services/renderer-omnibox-default-actions.ts'),
+      path.resolve(nativeRoot, '../src/shared/shortcuts/contracts.ts'),
+    ] : []),
     ...(path.basename(addonDir) === 'macos-native-browser-shell'
       ? ['preview_chrome.h', 'preview_image_layout.h', 'preview_path_geometry.h']
         .map(file => path.join(nativeRoot, 'macos-tab-tearout-preview/src', file)) : []),
-    ...(path.basename(addonDir) === 'macos-native-browser-shell'
+    ...(['macos-native-browser-shell', 'macos-settings'].includes(path.basename(addonDir))
       ? [path.join(nativeRoot, 'pane-kit/Package.swift'),
         ...walkSync(path.join(nativeRoot, 'pane-kit/Sources/RadiusPaneKit'))] : []),
     // Sentry's native implementation lives in bindings/, not src/.
@@ -234,6 +254,13 @@ function staleReason(addonDir, fingerprint) {
   }
   const productPath = path.join(addonDir, 'build', 'Release', `${fingerprint.targetName}.node`)
   if (!existsSync(productPath)) return 'native binary missing'
+  if (path.basename(addonDir) === 'macos-settings' && [
+    'libradius-nux-preview.dylib', 'RadiusNuxPreviewResources.bundle/Contents/Info.plist',
+    'RadiusNuxPreviewResources.bundle/Contents/Resources/TerminalPreview.html',
+    'RadiusNuxPreviewResources.bundle/Contents/Resources/ChatPreview.html',
+  ].some(file => !existsSync(path.join(addonDir, 'build', 'Release', file)))) {
+    return 'NUX browser preview or resources missing'
+  }
   if (path.basename(addonDir) === 'macos-native-browser-shell'
     && !existsSync(path.join(addonDir, 'build', 'Release', 'libRadiusNativeTabs.dylib'))) {
     return 'Swift library missing'

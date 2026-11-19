@@ -173,11 +173,13 @@ test('Chromium session import restores last tabs, active tab, pinned state, and 
   assert.deepEqual(snapshot?.tabs, [
     {
       url: 'https://pinned.example/',
+      sourceSessionId: 101,
       title: 'Pinned',
       pinned: true,
     },
     {
       url: 'https://grouped.example/',
+      sourceSessionId: 202,
       title: 'Grouped',
       groupId: 'chromium-11-22',
     },

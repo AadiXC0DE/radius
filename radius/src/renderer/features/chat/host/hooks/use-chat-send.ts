@@ -91,6 +91,12 @@ interface UseChatSendOptions {
    * untouched and the gate's own UI re-dispatches or drops the prepared send.
    */
   preSendGate?: (prepared: PreparedChatSend) => Promise<boolean>
+  /**
+   * The composer's current draft version. Read when a composer send starts,
+   * before anything is awaited, and carried on the prepared send so a gate
+   * that holds it can later tell whether the composer still holds that draft.
+   */
+  draftVersion?: () => number | undefined
 }
 
 /**
@@ -128,6 +134,8 @@ interface SendTextOptions {
 }
 
 export interface PreparedChatSend {
+  /** The composer's draft version when this send started; see `draftVersion`. */
+  draftVersion?: number
   text: string
   displayText: string
   metadata?: ChatMessageMetadata
@@ -489,8 +497,11 @@ export function useChatSend(options: UseChatSendOptions): {
       } = opts
       if (isStreaming) return
 
+      // Preparing waits on attachment reads; this is the draft being sent.
+      const draftVersion = opts.draftVersion?.()
       const prepared = await prepareSendText(text, mentionContexts, sendOptions)
       if (!prepared) return
+      if (draftVersion !== undefined) prepared.draftVersion = draftVersion
 
       // Held by a pre-submit gate (composer untouched); its card takes over.
       if (opts.preSendGate && await opts.preSendGate(prepared).catch(() => false)) return

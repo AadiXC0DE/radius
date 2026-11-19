@@ -93,6 +93,20 @@ test('a new user window cannot claim an old window session while preparing Space
   assert.notEqual(choice.reference.sessionId, 'legacy')
 })
 
+test('a newly imported Space claims its seed in the running browser exactly once', () => {
+  const f = fixture(), root = f.ref('default'), other = f.ref('default')
+  f.router.remember(root, { durable: true })
+  f.router.remember(other, { durable: true })
+  const imported = saved(`space:${encodeURIComponent(f.research.id)}:import`, 19)
+  f.profiles.set('work', { version: 3, lastActiveWindowId: imported.id, windows: [imported] })
+  const selected = f.router.select(root, f.research)
+  assert.equal(selected.saved, imported, 'First live Space preparation restores the imported tabs')
+  assert.equal(f.router.select(other, f.research).saved, null, 'Another browser window must not steal or clone the imported session')
+  const restarted = new SpaceSessionRouter(f.host)
+  assert.equal(restarted.select(root, f.research).saved?.id, imported.id)
+  assert.equal(restarted.select(other, f.research).saved, null)
+})
+
 test('a surface with an unsaved prepared Space still restarts as an independent surface', () => {
   const f = fixture(), roots = [f.ref('work'), f.ref('work')]
   f.profiles.set('work', { version: 3, lastActiveWindowId: roots[1].sessionId, windows: roots.map(root => saved(root.sessionId, 3)) })
@@ -104,6 +118,21 @@ test('a surface with an unsaved prepared Space still restarts as an independent 
   assert.equal(restarted.additionalStartupRoots(f.research, prepared).length, 0)
   assert.equal(f.profiles.get('work')!.windows.length, 2)
 })
+
+for (const seed of ['imported-startup-window', 'space:work:imported-startup-window']) {
+  test(`NUX claims legacy importer seed ${seed} before creating a native window`, () => {
+    const f = fixture(), root = f.ref('default'), other = f.ref('default')
+    f.router.remember(root); f.router.remember(other)
+    const imported = saved(seed, 16)
+    f.profiles.set('work', { version: 3, windows: [imported], lastActiveWindowId: seed })
+    const decision = f.router.select(root, f.registry.get('work')!)
+    assert.equal(decision.saved, imported)
+    assert.equal(decision.reference.sessionId, seed)
+    assert.equal(f.router.select(other, f.registry.get('work')!).saved, null)
+    const restarted = new SpaceSessionRouter(f.host)
+    assert.equal(restarted.select(root, f.registry.get('work')!).saved?.tabs.length, 16)
+  })
+}
 
 test('a missing associated snapshot is reported and never replaced with another surface', () => {
   const f = fixture(), root = f.ref('work'), own = f.ref('default')

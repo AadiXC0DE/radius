@@ -143,6 +143,101 @@ int main() {
     Key(window, 36, @"\r");
     Check([Result()[@"decision"] isEqual:@"cancel"], "Return preserves a warning's safe default");
 
+    NSDictionary* deleteSpace = @{
+      @"fields" : @[], @"title" : @"Delete “Work”?",
+      @"detail" : @"Its tabs will close and its settings will be removed. The Profile and its sign-ins will stay.",
+      @"primaryLabel" : @"Delete", @"primaryKind" : @"danger",
+      @"cancelLabel" : @"Cancel", @"defaultAction" : @"cancel",
+      @"dismissesOnOutsideClick" : @NO, @"dialogStyle" : @"settings-modal",
+    };
+    for (NSString* appearance in @[@"light", @"dark"]) {
+      NSMutableDictionary* payload = [deleteSpace mutableCopy];
+      payload[@"appearance"] = appearance;
+      session = show(payload);
+      Check(window.contentView.subviews.lastObject == session.overlayView, "space confirmation sits above native content");
+      Check(session.defaultButton != session.primaryButton, "space deletion defaults to Cancel");
+      for (NSButton* button in session.actionButtons) {
+        CheckButtonLabelFits((BSWorktreeDialogButton*)button);
+        Check(NSContainsRect(session.dialogCard.bounds, button.frame), "space deletion actions fit the card");
+      }
+      Capture(session.dialogCard, [NSString stringWithFormat:@"delete-space-%@.png", appearance]);
+      NSPoint backdrop = [session.overlayView convertPoint:NSMakePoint(5, 5) toView:nil];
+      [session.overlayView mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:backdrop modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1]];
+      Check(!session.resolved, "space deletion ignores backdrop clicks");
+      Key(window, 36, @"\r");
+      Check([Result()[@"decision"] isEqual:@"cancel"], "Return cancels space deletion");
+      Check(!WorktreeDialogSessions()[@"test"], "space cancellation removes its overlay");
+    }
+    session = show(deleteSpace);
+    Key(window, 53, @"\e");
+    Check([Result()[@"decision"] isEqual:@"cancel"], "Escape cancels space deletion");
+    session = show(deleteSpace);
+    [session.primaryButton performClick:nil];
+    Check([Result()[@"decision"] isEqual:@"accept"], "explicit Delete confirms space deletion");
+
+    // A download can finish navigating just after its warning is presented.
+    // Reproduce the resulting native browser focus handoff after initial focus.
+    NSTextView* page = [[NSTextView alloc] initWithFrame:NSMakeRect(20, 20, 400, 220)];
+    [window.contentView addSubview:page];
+    NSDictionary* download = @{
+      @"fields" : @[], @"title" : @"Radian 27.3 (1).dmg may be dangerous",
+      @"detail" : @"Chromium flagged this download before completion.\nDanger type: dangerous-file",
+      @"primaryLabel" : @"Keep", @"cancelLabel" : @"Discard",
+      @"defaultAction" : @"cancel", @"dismissesOnOutsideClick" : @NO,
+    };
+    for (NSNumber* code in @[@53, @36, @76]) {
+      [window makeFirstResponder:page];
+      session = show(download);
+      Check([session ownsFirstResponder], "download initially focuses Discard");
+      [window makeFirstResponder:page];
+      Check(![session ownsFirstResponder], "reproduced browser reclaiming focus behind warning");
+      Capture(window.contentView, @"download-warning-focus-race.png");
+      Key(window, code.unsignedShortValue, code.intValue == 53 ? @"\e" : @"\r");
+      Check([Result()[@"decision"] isEqual:@"cancel"], "download shortcut discards even after browser reclaims focus");
+      Check(window.firstResponder == page, "download dismissal restores browser focus");
+    }
+    session = show(download);
+    [window makeFirstResponder:page];
+    Key(window, 48, @"\t");
+    Check(window.firstResponder == session.primaryButton, "Tab recovers dialog focus and advances to Keep");
+    Key(window, 48, @"\t", NSEventModifierFlagShift);
+    Check(window.firstResponder == session.defaultButton, "Shift Tab returns to Discard");
+    Key(window, 48, @"\t");
+    Key(window, 49, @" ");
+    Check([Result()[@"decision"] isEqual:@"accept"], "explicit keyboard selection still keeps the download");
+
+    for (NSString* scope in @[@"page", @"inactive", @"hidden", @"nonmodal"]) {
+      session = show(download);
+      if ([scope isEqual:@"page"]) session.pageScoped = YES;
+      if ([scope isEqual:@"inactive"]) SetDialogKeyboardActiveImpl(@"test", false);
+      if ([scope isEqual:@"hidden"]) SetDialogVisibleImpl(@"test", false);
+      if ([scope isEqual:@"nonmodal"]) session.trapsFocus = NO;
+      [window makeFirstResponder:page];
+      Key(window, 53, @"\e");
+      Check(!session.resolved && window.firstResponder == page, "non-owning prompts do not reclaim keyboard focus");
+      HideDialogImpl(@"test");
+    }
+    session = show(download);
+    [window makeFirstResponder:page];
+    Key(window, 36, @"\r", NSEventModifierFlagCommand);
+    Check(!session.resolved && window.firstResponder == page, "modified Return is not a dialog shortcut");
+    NSWindow* otherWindow = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    otherWindow.releasedWhenClosed = NO;
+    Key(otherWindow, 53, @"\e");
+    Check(!session.resolved, "warning does not consume another window's Escape");
+    [otherWindow close];
+    NSMutableDictionary* upperPayload = [download mutableCopy];
+    upperPayload[@"dialogKind"] = @"form";
+    upperPayload[@"resultFormat"] = @"json";
+    Check(ShowDialogImpl(@"upper", window.contentView, upperPayload, reinterpret_cast<napi_threadsafe_function>(1), nullptr), "second warning attaches");
+    BSWorktreeDeleteDialogSession* upper = WorktreeDialogSessions()[@"upper"];
+    [window makeFirstResponder:page];
+    Key(window, 53, @"\e");
+    Check(upper.resolved && !session.resolved, "only the frontmost warning recovers Escape");
+    Key(window, 53, @"\e");
+    Check(session.resolved, "underlying warning recovers after the top warning closes");
+    [page removeFromSuperview];
+
     NSDictionary* discard = @{
       @"fields" : @[],
       @"title" : @"Discard changes?",

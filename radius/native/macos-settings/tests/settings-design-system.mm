@@ -426,9 +426,9 @@ int main(int argc, char** argv) {
     glass.selectedSegment = 1;
     [glass sendAction:glass.action to:glass.target];
     CABasicAnimation* movement = (CABasicAnimation*)[glass.selectionGlass.layer animationForKey:@"settings.selection.position"];
-    Check(movement && fabs(movement.duration-RadiusSettingsSelectionDuration)<0.001,@"Segment changes use the measured Yab selector duration");
+    Check(movement && fabs(movement.duration-RadiusSettingsSelectionDuration)<0.001,@"Segment changes use the approved measured selector duration");
     Check([glass.selectionGlass.layer animationForKey:@"settings.selection.contour"]==nil,@"The moving lens does not add a width pulse absent from the reference");
-    // Independent center positions measured from Yab's recorded System→Light
+    // Independent center positions measured from the recorded System→Light
     // transition. Fractions are normalized to the measured 200ms travel.
     const CGFloat reference[][2]={{0.0915,0.182},{0.2415,0.486},{0.35,0.703},{0.4335,0.815},{0.5415,0.899},{0.6335,0.948},{0.7335,0.969},{0.8335,0.997},{0.925,1}};
     for (const auto& sample : reference) Check(fabs(RadiusSettingsSelectionProgress(sample[0])-sample[1])<0.012,@"Translation follows the recorded reference within one point at the measured width");
@@ -527,9 +527,9 @@ int main(int argc, char** argv) {
         @"actionPayload" : payload},
       @{@"id" : @"chat", @"kind" : @"section-header", @"label" : @"Chat"},
       @{@"id" : @"model",
-        @"label" : @"Default model",
-        @"description" : @"Model new agent chats start with.",
-        @"menuOptions" : @[ @{@"label" : @"GPT-6",
+        @"label" : @"Default effort",
+        @"description" : @"Reasoning effort new agent chats start with.",
+        @"menuOptions" : @[ @{@"label" : @"Medium",
           @"selected" : @YES,
           @"actionPayload" : payload} ]},
       @{@"id" : @"reasoning",
@@ -580,7 +580,7 @@ int main(int argc, char** argv) {
     [c selectPane:@"advanced" emitAction:NO];
     Check([c.settingsSidebar.visibleItems[(NSUInteger)c.settingsSidebar.tableView.selectedRow][@"paneId"] isEqual:@"advanced"], @"Programmatic navigation synchronizes the sidebar");
 
-    NSTextField* first = Label(c.paneContainer, @"Default model");
+    NSTextField* first = Label(c.paneContainer, @"Default effort");
     NSTextField* second = Label(c.paneContainer, @"Hide reasoning events");
     Check(first && second && [first convertPoint:NSZeroPoint toView:c.paneContainer].y < [second convertPoint:NSZeroPoint toView:c.paneContainer].y, @"Rows follow snapshot reading order");
     NSTextField* caption = Label(c.paneContainer, @"Ignore extension New Tab Page overrides and keep Radius as the New Tab page. Existing extensions stay installed, and their other features continue to work.");
@@ -666,12 +666,12 @@ int main(int argc, char** argv) {
       NSRect frame = RadiusSettingsAnchoredPanelFrame(NSMakeRect(-210,85,10,10),NSMakeSize(260,360),safeScreen,(NSRectEdge)edge.integerValue);
       Check(NSContainsRect(NSInsetRect(safeScreen,8,8),frame),@"Popups clamp on screens with negative coordinates at every edge");
     }
-    panes[@"profiles"] = @{@"id":@"profiles",@"kind":@"profiles",@"profiles":@{@"items":@[
+    panes[@"profiles"] = @{@"id":@"profiles",@"kind":@"profiles",@"listRows":@[@{@"id":@"import-browser",@"label":@"Bring in profiles",@"buttonLabel":@"Bring In…",@"actionPayload":@{@"type":@"import-data",@"operation":@"open",@"kind":@"browser"}}],@"profiles":@{@"items":@[
       @{@"id":@"one",@"name":@"One"},@{@"id":@"two",@"name":@"Two"}]}};
     [c selectPane:@"profiles" emitAction:YES];
     BOOL hasProfileImport = NO;
-    for (NSView* view in Descendants(c.paneContainer)) if ([view isKindOfClass:NSButton.class] && [[(NSButton*)view accessibilityLabel] isEqual:@"Import Profile"]) {
-      hasProfileImport = [(NSButton*)view action] == @selector(performNativeRowAction:) && [objc_getAssociatedObject(view,kActionPayloadKey)[@"type"] isEqual:@"import-chrome-profile"];
+    for (NSView* view in Descendants(c.paneContainer)) if ([view isKindOfClass:NSButton.class] && [(NSButton*)view action] == @selector(performNativeRowAction:)) {
+      hasProfileImport = [(NSButton*)view action] == @selector(performNativeRowAction:) && [objc_getAssociatedObject(view,kActionPayloadKey)[@"type"] isEqual:@"import-data"];
     }
     Check(hasProfileImport,@"Profiles exposes the existing multi-browser import action");
     [c visitSettingsRoute:@{@"paneId":@"profiles",@"profileId":@"two"}];

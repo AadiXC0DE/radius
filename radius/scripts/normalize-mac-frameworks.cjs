@@ -152,6 +152,11 @@ function prunePlatformBundles(unpackedPath, targetArch) {
     (name) => !targetArch || name === targetArch,
     removed,
   );
+  // Rampart runs on the native runtime on Apple Silicon. Only Intel, which has
+  // no native ORT binary, loads the WASM runtime.
+  if (targetArch === "arm64") {
+    removePath(unpackedPath, "node_modules/onnxruntime-web", removed);
+  }
 
   const keepDarwinNodePty = (name) => {
     if (!name.startsWith("darwin-")) return false;

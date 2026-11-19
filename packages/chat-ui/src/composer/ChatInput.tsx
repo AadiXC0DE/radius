@@ -987,6 +987,7 @@ export function ChatInput({
           onChange={(model, selection) => handleModelChange(model, selection, false)}
           onDefaultModelChange={modelFeature.onDefaultModelChange}
           onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel}
+          onConnectProvider={modelFeature.onConnectProvider}
           onModelSelected={() => editorRef.current?.commands.focus()}
         />
       ) : (

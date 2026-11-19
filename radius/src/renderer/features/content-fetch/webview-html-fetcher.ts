@@ -14,8 +14,13 @@ const DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 const IFRAME_CONTENT_MARKER = 'data-dia-iframe-content'
 
 export interface WebContentsLike {
-  executeJavaScript<T = unknown>(code: string, userGesture?: boolean): Promise<T>
+  executeJavaScript<T = unknown>(code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }): Promise<T>
 }
+
+// Reading a page is not the user interacting with it. A tab script carries
+// user activation unless told otherwise, and activation is sticky: it would let
+// the page start sound for the rest of the document's life.
+const READ_ONLY = { userGesture: false } as const
 
 export interface WebContentsState {
   url: string
@@ -68,7 +73,7 @@ export async function runRendererExtract(
     const preInjectionJS = request.preInjectionJS
     if (preInjectionJS) {
       await runWithTimeout(
-        () => webContents.executeJavaScript(preInjectionJS),
+        () => webContents.executeJavaScript(preInjectionJS, '', READ_ONLY),
         timeoutMs,
         'preInjectionJS timeout',
       )
@@ -90,7 +95,7 @@ export async function runRendererExtract(
     const integrationScript = request.integrationScript
     if (integrationScript) {
       const result = await runWithTimeout(
-        () => webContents.executeJavaScript(integrationScript),
+        () => webContents.executeJavaScript(integrationScript, '', READ_ONLY),
         timeoutMs,
         'integrationScript timeout',
       )
@@ -121,7 +126,7 @@ export async function runRendererExtract(
     }
 
     const raw = await runWithTimeout(
-      () => webContents.executeJavaScript<string>(RAW_OUTER_HTML_JS),
+      () => webContents.executeJavaScript<string>(RAW_OUTER_HTML_JS, '', READ_ONLY),
       timeoutMs,
       'outerHTML timeout',
     )
@@ -197,7 +202,7 @@ async function waitForXPath(
     } catch (e) { return false; }
   })()`
   while (Date.now() < deadline) {
-    const ok = await webContents.executeJavaScript<boolean>(probe)
+    const ok = await webContents.executeJavaScript<boolean>(probe, '', READ_ONLY)
     if (ok) return true
     await new Promise((r) => setTimeout(r, XPATH_POLL_INTERVAL_MS))
   }

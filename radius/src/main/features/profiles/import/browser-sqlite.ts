@@ -1,38 +1,30 @@
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 export const SQLITE_CLI_CANDIDATES = ['/usr/bin/sqlite3', '/opt/homebrew/bin/sqlite3', 'sqlite3']
 
 export function copySqliteSnapshot(sourcePath: string): { path: string; cleanup: () => void } {
-  const dir = join(tmpdir(), `radius-browser-import-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`)
-  mkdirSync(dir, { recursive: true })
-  const targetPath = join(dir, basename(sourcePath))
-  copyFileSync(sourcePath, targetPath)
-
-  for (const suffix of ['-wal', '-shm']) {
-    const sidecar = `${sourcePath}${suffix}`
-    if (existsSync(sidecar)) {
-      try {
-        copyFileSync(sidecar, `${targetPath}${suffix}`)
-      } catch {
-        // Sidecars can rotate while the source browser is running; the base
-        // snapshot is still useful for best-effort import reads.
-      }
-    }
+  const dir = mkdtempSync(join(tmpdir(), 'radius-browser-import-'))
+  const targetPath = join(dir, 'snapshot.sqlite')
+  const cleanup = () => rmSync(dir, { recursive: true, force: true })
+  let lastError: unknown
+  for (const executable of SQLITE_CLI_CANDIDATES) {
+    if (executable.startsWith('/') && !existsSync(executable)) continue
+    try {
+      // SQLite's backup API takes a consistent view of the live DB and its WAL.
+      execFileSync(executable, ['-cmd', '.timeout 3000', '-readonly', sourcePath, `.backup "${targetPath}"`], {
+        timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      // A backup inherits WAL mode; make this private snapshot self-contained
+      // before opening it read-only (no live WAL/SHM files are copied).
+      execFileSync(executable, [targetPath, 'PRAGMA journal_mode=DELETE;'], { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] })
+      return { path: targetPath, cleanup }
+    } catch (error) { lastError = error }
   }
-
-  return {
-    path: targetPath,
-    cleanup: () => {
-      try {
-        rmSync(dir, { recursive: true, force: true })
-      } catch {
-        // Best-effort temp cleanup.
-      }
-    },
-  }
+  cleanup()
+  throw new Error(`Could not snapshot ${basename(sourcePath)}: ${sqliteErrorMessage(lastError)}`)
 }
 
 function sqliteErrorMessage(error: unknown): string {
@@ -53,9 +45,22 @@ export function querySqliteRows(dbPath: string, sql: string): Array<Record<strin
       return JSON.parse(output) as Array<Record<string, unknown>>
     } catch (error) {
       lastError = error
+      // Another sqlite3 would print the same rows and overflow the same way.
+      if (isSqliteOutputOverflow(error)) break
     }
   }
-  throw new Error(`Could not read ${basename(dbPath)} with sqlite3. Install the macOS sqlite3 CLI or rebuild native sqlite support. ${sqliteErrorMessage(lastError)}`.trim())
+  throw new Error(
+    `Could not read ${basename(dbPath)} with sqlite3. Install the macOS sqlite3 CLI or rebuild native sqlite support. ${sqliteErrorMessage(lastError)}`.trim(),
+    { cause: lastError },
+  )
+}
+
+/** True when a query failed only because its result outgrew the output buffer. */
+export function isSqliteOutputOverflow(error: unknown): boolean {
+  for (let current = error; current instanceof Error; current = current.cause) {
+    if ((current as NodeJS.ErrnoException).code === 'ENOBUFS') return true
+  }
+  return false
 }
 
 export function querySqliteSnapshot(sourcePath: string, sql: string): Array<Record<string, unknown>> {

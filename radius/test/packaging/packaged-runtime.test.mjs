@@ -147,6 +147,65 @@ test('packaged runtime verifier rejects an app missing the target sharp binding'
   assert.match(result.stderr, /sharp-darwin-x64 native binding.*missing/)
 })
 
+for (const { arch, accepted } of [{ arch: 'arm64', accepted: false }, { arch: 'x64', accepted: true }]) {
+  test(`packaged runtime verifier ${accepted ? 'accepts' : 'rejects'} the WASM ONNX runtime (${arch})`, () => {
+    const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
+    try {
+      const appPath = createFixture(fixtureRoot, arch)
+      const wasmPath = path.join(
+        appPath,
+        'Contents',
+        'Resources',
+        'app.asar.unpacked',
+        'node_modules',
+        'onnxruntime-web',
+        'dist',
+        'ort-wasm-simd-threaded.wasm',
+      )
+      mkdirSync(path.dirname(wasmPath), { recursive: true })
+      writeFileSync(wasmPath, 'fake wasm runtime')
+
+      const result = spawnSync(process.execPath, [scriptPath, appPath, '--arch', arch, '--skip-execute'], { encoding: 'utf8' })
+      if (accepted) {
+        assert.equal(result.status, 0, result.stderr)
+      } else {
+        assert.notEqual(result.status, 0)
+        assert.match(result.stderr, /WASM ONNX runtime \(Intel-only fallback\) must not be packaged/)
+      }
+    } finally {
+      rmSync(fixtureRoot, { recursive: true, force: true })
+    }
+  })
+}
+
+for (const { label, files, error } of [
+  {
+    label: 'rejects a browser-only tesseract.js-core build',
+    files: ['node_modules/tesseract.js-core/tesseract-core.wasm', 'node_modules/tesseract.js-core/tesseract-core.wasm.js'],
+    error: /browser-only tesseract\.js-core builds must not be present in app\.asar \(node_modules\/tesseract\.js-core\/tesseract-core\.wasm\.js\)/,
+  },
+  {
+    label: 'accepts the tesseract.js-core engines the Node loader reads',
+    files: ['node_modules/tesseract.js-core/tesseract-core.js', 'node_modules/tesseract.js-core/tesseract-core.wasm'],
+  },
+]) {
+  test(`packaged runtime verifier ${label}`, () => {
+    const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
+    try {
+      const appPath = createFixture(fixtureRoot, 'arm64', files)
+      const result = spawnSync(process.execPath, [scriptPath, appPath, '--arch', 'arm64', '--skip-execute'], { encoding: 'utf8' })
+      if (error) {
+        assert.notEqual(result.status, 0)
+        assert.match(result.stderr, error)
+      } else {
+        assert.equal(result.status, 0, result.stderr)
+      }
+    } finally {
+      rmSync(fixtureRoot, { recursive: true, force: true })
+    }
+  })
+}
+
 test('packaged runtime verifier rejects an app missing the Radius Core extension', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'arm64')
@@ -328,13 +387,14 @@ test('packaged runtime verifier rejects the legacy Sol auth callback protocol', 
   assert.match(result.stderr, /radius-workos-auth callback protocol is not baked/)
 })
 
-function createFixture(root, arch) {
+function createFixture(root, arch, asarFiles = []) {
   return execFileSync(process.execPath, [
     scriptPath,
     '--make-fixture',
     root,
     '--arch',
     arch,
+    ...asarFiles.flatMap((relativePath) => ['--fixture-asar-file', relativePath]),
   ], {
     encoding: 'utf8',
   }).trim()

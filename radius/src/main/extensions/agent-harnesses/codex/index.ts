@@ -28,7 +28,7 @@ import type {
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import { openPathInDefaultApp } from '@main/lib/agent-runtime/open-path.ts'
 import { radiusBrowserUseSkillInstruction } from '@main/lib/browser-use/skill-reference.ts'
-import type { CodexAppServerAccountInfo } from '../../../lib/codex/account-info.ts'
+import { codexAccountNeedsOpenAiLogin, type CodexAppServerAccountInfo } from '../../../lib/codex/account-info.ts'
 import type { CodexBridgeResolvedNativeConfig } from '../../../lib/codex/native-config.ts'
 import type { CodexHomeMode } from '../../../lib/codex/user-config.ts'
 
@@ -212,6 +212,8 @@ function codexAuthStatusFromAccountInfo(info: CodexAppServerAccountInfo): Runtim
       authLabel: 'Codex config',
     }
   }
+
+  if (codexAccountNeedsOpenAiLogin(info)) return disconnectedCodexAuthStatus()
 
   return {
     connected: true,

@@ -3,6 +3,7 @@ import { resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin, loadEnv, type UserConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { RADIUS_MAIN_ESM_SHIM } from './scripts/radius-vite-esm-shim.ts'
 
 import {
   buildMainSentryDefines,
@@ -138,6 +139,7 @@ const config: UserConfig = {
     build: {
       sourcemap: enableSourceMaps,
       rollupOptions: {
+        output: { banner: RADIUS_MAIN_ESM_SHIM },
         input: {
           main: resolve(__dirname, 'src/main/index.ts'),
           'rampart-model-worker': resolve(__dirname, 'src/main/features/rampart/model-worker.ts'),
@@ -147,6 +149,7 @@ const config: UserConfig = {
             __dirname,
             'src/main/features/profiles/import/browser-import-discovery-worker.ts',
           ),
+          'browser-import-read-worker': resolve(__dirname, 'src/main/features/profiles/import/browser-import-read-worker.ts'),
           'project-git-worker': resolve(__dirname, 'src/main/lib/project-git/project-git-worker.ts')
         }
       }

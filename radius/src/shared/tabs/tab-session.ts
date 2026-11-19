@@ -5,8 +5,8 @@ export const TAB_SESSION_FLUSH_COMPLETE_CHANNEL = 'browser-shell:tabs:session:fl
 export const TAB_SESSION_INITIAL_ARGUMENT = '--browser-shell-initial-tab-session='
 export const TAB_SESSION_INITIAL_ARGUMENT_MAX_BYTES = 128_000
 
-const DEFAULT_MAX_TABS = 500
-const DEFAULT_MAX_GROUPS = 200
+const DEFAULT_MAX_TABS = Number.POSITIVE_INFINITY
+const DEFAULT_MAX_GROUPS = Number.POSITIVE_INFINITY
 const DEFAULT_MAX_WINDOWS = 50
 const DEFAULT_MAX_NAVIGATION_ENTRIES = 100
 const DEFAULT_MAX_FAVICONS = 8
@@ -520,9 +520,9 @@ function metadataWithoutPreservedEmptyGroupPolicy(metadata: unknown): unknown | 
   return root
 }
 
-export function browserShellTabSessionSnapshotForNativeRestore(
-  snapshot: BrowserShellTabSessionSnapshot,
-): BrowserShellTabSessionSnapshot {
+export function browserShellTabSessionSnapshotForNativeRestore<T extends BrowserShellTabSessionSnapshot | BrowserShellProfileWindowSession>(
+  snapshot: T,
+): T {
   return {
     ...snapshot,
     tabs: snapshot.tabs.map((tab) => ({
@@ -607,7 +607,7 @@ export function normalizeBrowserShellProfileTabSessionSnapshot(
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
   if (record['version'] !== 3 || !Array.isArray(record['windows'])) return null
-  const maxWindows = limits.maxWindows ?? DEFAULT_MAX_WINDOWS
+  const maxWindows = limits.maxWindows ?? Number.POSITIVE_INFINITY
   const seenWindowIds = new Set<string>()
   const windows = record['windows']
     .map((window) => normalizeProfileWindowSession(window, limits))

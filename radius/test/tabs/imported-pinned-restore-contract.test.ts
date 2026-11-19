@@ -50,6 +50,7 @@ test('imported browser tab snapshots are converted to persisted restore snapshot
     tabs: [
       {
         id: 'imported-tab-0',
+        restoreDisposition: 'on-demand',
         url: 'https://example.com/pinned',
         title: 'Pinned',
         favicons: ['https://example.com/favicon.ico'],
@@ -57,6 +58,7 @@ test('imported browser tab snapshots are converted to persisted restore snapshot
       },
       {
         id: 'imported-tab-1',
+        restoreDisposition: 'on-demand',
         url: 'https://example.com/a',
         title: 'A',
         groupId: 'group-work',
@@ -65,6 +67,7 @@ test('imported browser tab snapshots are converted to persisted restore snapshot
       },
       {
         id: 'imported-tab-2',
+        restoreDisposition: 'immediate',
         url: 'https://example.com/b',
         title: 'B',
         groupId: 'group-work',

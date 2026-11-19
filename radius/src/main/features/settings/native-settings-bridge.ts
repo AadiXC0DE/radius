@@ -2,6 +2,7 @@ import { parseSpaceLook, type SpaceLook } from '@shared/profiles/space-look'
 import { parseSpaceIcon } from '@shared/profiles/spaces'
 import type {
   NativeSettingsAction,
+  NativeSettingsActionReply,
   NativeSettingsSnapshot,
 } from '@shared/settings/contracts'
 import type { AppearanceSnapshot } from '@shared/appearance/contracts'
@@ -12,6 +13,7 @@ import {
 } from '@shared/product-analytics/contracts'
 import { loadNativeModule, parseNativeAction } from '@main/lib/native/load-native-module'
 import { CHROME_ACCESS_OUTCOMES, type ChromeAccessOutcome } from '@shared/observability/browser-import-flow-telemetry'
+import { parseNuxPasswordSetupAction, type NuxPasswordSetupAction, type NuxPasswordSetupSnapshot } from '@shared/nux/password-setup'
 
 type NativeBridgeModule = {
   showSpaceIconEditor?: (handle: Buffer, json: string, onAction: (json: string) => void) => boolean
@@ -20,7 +22,7 @@ type NativeBridgeModule = {
   closeSpaceThemeEditor?: () => boolean
   showSettingsWindow: (
     snapshotJson: string,
-    callbacks?: { onAction?: (actionJson: string) => void; onClose?: () => void },
+    callbacks?: { onAction?: (actionJson: string) => string | void; onClose?: () => void },
   ) => boolean
   updateSettingsWindow: (snapshotJson: string) => boolean
   updateSettingsAppearance: (appearanceJson: string) => boolean
@@ -57,6 +59,13 @@ type NativeBridgeModule = {
     callbacks?: { onAction?: (actionJson: string) => void; onClose?: () => void },
   ) => boolean
   updateNuxWindow?: (dataJson: string) => boolean
+  showNuxInBrowserWindow?: (
+    handle: Buffer,
+    dataJson: string,
+    callbacks?: { onAction?: (actionJson: string) => void; onClose?: (completed: boolean) => void },
+  ) => boolean
+  completeNuxInBrowserWindow?: () => boolean
+  showNuxConfirmation?: (dataJson: string) => number
   focusNuxWindow?: () => boolean
   closeNuxWindow?: () => boolean
 }
@@ -65,8 +74,11 @@ export type BrowserImportDialogProfile = {
   id: string
   name: string
   detail?: string
+  colorHex?: string
+  look?: import('@shared/profiles/space-look').SpaceLook
+  icon?: string
   previewItems?: {
-    url: string
+    url?: string
     title?: string
     domain?: string
     faviconDataUrl?: string
@@ -103,6 +115,9 @@ export type NativeNuxPhase =
   | 'welcome'
   | 'postcard'
   | 'import'
+  | 'import-result'
+  | 'appearance'
+  | 'password-setup'
   | 'subscription'
   | 'privacy'
   | 'default-browser'
@@ -115,7 +130,10 @@ export type NativeNuxSubscriptionProvider =
   | 'anthropic'
   | 'github-copilot'
 export type NativeNuxAction =
-  | { type: 'analytics-step-viewed'; step: NativeNuxPhase }
+  | NuxPasswordSetupAction
+  | { type: 'analytics-step-viewed'; step: Exclude<NativeNuxPhase, 'password-setup' | 'appearance' | 'import-result'> }
+  | { type: 'import-result'; resultId: string; decision: 'continue' | 'choose-source' }
+  | { type: 'set-nux-color'; color: string; look?: SpaceLook; spaceLooks?: Record<string, SpaceLook> }
   | { type: 'analytics-ignored' }
   | {
       type: 'analytics-interaction'
@@ -170,7 +188,13 @@ export type NativeNuxHarness = {
 }
 
 export type NativeNuxWindowData = {
+  nuxWorkspace?: ReturnType<typeof import('@main/features/nux/nux-appearance-preview').nuxAppearancePreview>
+  nuxLook?: SpaceLook
+  importResult?: { id: string; title: string; detail: string; status: string }
+  nuxColor?: string
+  nuxColorError?: string
   phase?: NativeNuxPhase
+  passwordSetup?: NuxPasswordSetupSnapshot
   firstName?: string
   lastName?: string
   agentHarnesses?: NativeNuxHarness[]
@@ -182,6 +206,7 @@ export type NativeNuxWindowData = {
     monoRegularFontPath?: string
     monoMediumFontPath?: string
     splashLogoImagePath?: string
+    ghosttyLogoImagePath?: string
     cardOpeningFramePaths?: string[]
     subscriptionHeroImagePath?: string
     privacyHeroImagePath?: string
@@ -203,7 +228,13 @@ export type NativeNuxWindowData = {
 }
 
 export type NativeNuxWindowUpdate = {
+  nuxWorkspace?: NativeNuxWindowData['nuxWorkspace']
+  nuxLook?: SpaceLook
+  importResult?: NativeNuxWindowData['importResult']
+  nuxColor?: string
+  nuxColorError?: string
   phase?: NativeNuxPhase
+  passwordSetup?: NuxPasswordSetupSnapshot
   firstName?: string
   lastName?: string
   agentHarnesses?: NativeNuxWindowData['agentHarnesses']
@@ -295,7 +326,7 @@ export type MacNativeSettingsBridge = {
   closeSpaceThemeEditor: () => boolean
   showWindow: (
     snapshot: NativeSettingsSnapshot,
-    callbacks?: { onAction?: (action: NativeSettingsAction) => void; onClose?: () => void },
+    callbacks?: { onAction?: (action: NativeSettingsAction) => NativeSettingsActionReply | void; onClose?: () => void },
   ) => boolean
   updateWindow: (snapshot: NativeSettingsSnapshot) => boolean
   updateAppearance: (appearance: AppearanceSnapshot) => boolean
@@ -321,6 +352,9 @@ export type MacNativeSettingsBridge = {
     warnings?: string[]
     chromeAccessRequired?: boolean
     resumeChromeImport?: boolean
+    /** Review the fully prepared source tree without starting another import. */
+    reviewPreparedImport?: boolean
+    safariArchivePath?: string
   }, onChromeAccessEvent?: (outcome: ChromeAccessOutcome, elapsedMs: number) => void) => {
     confirmed: boolean
     rediscover?: boolean
@@ -331,6 +365,8 @@ export type MacNativeSettingsBridge = {
     safariArchivePath?: string
   }
   showBrowserImportProgress: (data: {
+    /** Keep the Keychain explanation visible until authorization has resolved. */
+    stage?: 'keychain' | 'transfer'
     includeSecrets?: boolean
     importItemIds?: string[]
     importItems?: BrowserImportDialogItem[]
@@ -347,6 +383,13 @@ export type MacNativeSettingsBridge = {
     callbacks?: { onAction?: (action: NativeNuxAction) => void; onClose?: () => void },
   ) => boolean
   updateNuxWindow: (data: NativeNuxWindowUpdate) => boolean
+  showNuxInBrowserWindow: (
+    handle: Buffer,
+    data: NativeNuxWindowData,
+    callbacks?: { onAction?: (action: NativeNuxAction) => void; onClose?: (completed: boolean) => void },
+  ) => boolean
+  completeNuxInBrowserWindow: () => boolean
+  showNuxConfirmation: (data: { title: string; detail: string; primaryLabel: string; secondaryLabel?: string }) => number
   focusNuxWindow: () => boolean
   closeNuxWindow: () => boolean
 }
@@ -393,6 +436,28 @@ function nativeNuxAuthMode(value: unknown): NativeNuxAuthMode {
 function parseNativeNuxAction(actionJson: string): NativeNuxAction {
   try {
     const parsed = JSON.parse(actionJson) as Partial<NativeNuxAction>
+    if (parsed.type === 'password-setup') return parseNuxPasswordSetupAction(parsed) ?? { type: 'analytics-ignored' }
+    if (parsed.type === 'import-result') {
+      return typeof parsed.resultId === 'string' && /^[a-z\d-]{1,80}$/i.test(parsed.resultId)
+        && (parsed.decision === 'continue' || parsed.decision === 'choose-source')
+        ? { type: 'import-result', resultId: parsed.resultId, decision: parsed.decision }
+        : { type: 'analytics-ignored' }
+    }
+    if (parsed.type === 'set-nux-color') {
+      const look = parsed.look === undefined ? undefined : parseSpaceLook(parsed.look)
+      if (parsed.look !== undefined && !look) return { type: 'analytics-ignored' }
+      let spaceLooks: Record<string, SpaceLook> | undefined
+      if (parsed.spaceLooks !== undefined) {
+        if (!parsed.spaceLooks || typeof parsed.spaceLooks !== 'object' || Array.isArray(parsed.spaceLooks)
+          || Object.keys(parsed.spaceLooks).length > 64) return { type: 'analytics-ignored' }
+        const entries = Object.entries(parsed.spaceLooks).map(([id, value]) => [id, parseSpaceLook(value)] as const)
+        if (entries.some(([id, value]) => !id || id.length > 512 || !value)) return { type: 'analytics-ignored' }
+        spaceLooks = Object.fromEntries(entries) as Record<string, SpaceLook>
+      }
+      return typeof parsed.color === 'string' && /^#[\da-f]{6}$/i.test(parsed.color)
+        ? { type: 'set-nux-color', color: parsed.color.toUpperCase(), ...(look ? { look } : {}), ...(spaceLooks ? { spaceLooks } : {}) }
+        : { type: 'analytics-ignored' }
+    }
     if (
       parsed.type === 'start-auth'
       || parsed.type === 'startup-animation-complete'
@@ -408,6 +473,9 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
 
     if (parsed.type === 'analytics-step-viewed') {
       const step = requiredString(parsed.step)
+      // Keep the new phase out of legacy telemetry until its schema is added.
+      // It is a valid screen, never a request to close the native window.
+      if (step === 'password-setup' || step === 'appearance' || step === 'import-result') return { type: 'analytics-ignored' }
       const validSteps: NativeNuxPhase[] = [
         'splash',
         'intro',
@@ -421,7 +489,7 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
         'stamp',
       ]
       if (!step || !validSteps.includes(step as NativeNuxPhase)) return { type: 'close' }
-      return { type: 'analytics-step-viewed', step: step as NativeNuxPhase }
+      return { type: 'analytics-step-viewed', step: step as Exclude<NativeNuxPhase, 'password-setup' | 'appearance' | 'import-result'> }
     }
 
     if (parsed.type === 'analytics-interaction') {
@@ -580,7 +648,8 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
           ? (actionJson) => {
               const action = parseNativeAction(actionJson, NOOP_ACTION)
               logNativeSettingsApiKeyAction(action)
-              callbacks.onAction?.(action)
+              const reply = callbacks.onAction?.(action)
+              return reply ? JSON.stringify(reply) : undefined
             }
           : undefined,
         onClose: callbacks?.onClose,
@@ -712,6 +781,24 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
       const mod = load()
       if (!mod || typeof mod.updateNuxWindow !== 'function') return false
       return mod.updateNuxWindow(JSON.stringify(data))
+    },
+    showNuxInBrowserWindow(handle, data, callbacks) {
+      const mod = load()
+      if (!mod || typeof mod.showNuxInBrowserWindow !== 'function' || !Buffer.isBuffer(handle)) return false
+      return mod.showNuxInBrowserWindow(handle, JSON.stringify(data), {
+        onAction: callbacks?.onAction
+          ? (actionJson) => callbacks.onAction?.(parseNativeNuxAction(actionJson))
+          : undefined,
+        onClose: callbacks?.onClose,
+      })
+    },
+    completeNuxInBrowserWindow() {
+      const mod = load()
+      return mod?.completeNuxInBrowserWindow?.() ?? false
+    },
+    showNuxConfirmation(data) {
+      const mod = load()
+      return mod?.showNuxConfirmation?.(JSON.stringify(data)) ?? -1
     },
     focusNuxWindow() {
       const mod = load()

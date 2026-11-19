@@ -1,3 +1,5 @@
+import { DIA_TAB_TREE_SQL, diaTabTreeFromRows } from './dia-tab-tree.js'
+import { mergeImportedTabSnapshots } from './tab-snapshot-merge.js'
 import { execFileSync } from 'node:child_process'
 import { createDecipheriv, createHash, createHmac, pbkdf2Sync } from 'node:crypto'
 import {
@@ -50,6 +52,12 @@ import type {
   SurfaceAvailability,
 } from './types.js'
 import { chromiumExtensionCount } from './chromium-extensions.js'
+import { readChromiumSession, readChromiumBookmarks as readArdiaChromiumBookmarks, chromiumChromeChannelRoots } from './chromium-reader.js'
+import { discoverBraveProfiles, readBraveSession, readBraveBookmarks } from './brave-reader.js'
+import { readDiaSession } from './dia-reader.js'
+import { parseArcPresentation, selectArcPresentationSnapshot } from './arc-presentation.js'
+import { discoverFirefoxExtractorProfiles, extractFirefoxReaderProfile } from './firefox-extractor-adapter.js'
+import { chromiumSessionForImport } from './chromium-import-policy.js'
 
 const SESSION_SIGNATURE = 'SNSS'
 const SESSION_HEADER_BYTES = 8
@@ -201,7 +209,7 @@ const BROWSER_SUPPORT_CONFIG_BY_SOURCE = new Map<ExtractableBrowser, BrowserSupp
 const CHROMIUM_SOURCE_MAP: Record<ChromiumSourceCategory, readonly string[][]> = {
   localState: [['Local State']],
   preferences: [['Preferences']],
-  bookmarks: [['Bookmarks'], ['Bookmarks.json']],
+  bookmarks: [['Bookmarks'], ['AccountBookmarks'], ['Bookmarks.json']],
   history: [['History']],
   webData: [['Web Data']],
   favicons: [['Favicons']],
@@ -272,11 +280,22 @@ type ArcWorkspaceSnapshot = {
   name: string
   profileDirectoryName: string
   snapshot: ExtractedTabsSnapshot
+  presentation?: Record<string, unknown>
+  warnings?: ProfileExtractorWarning[]
+}
+
+type ArcCollectedGroup = {
+  name: string
+  tabIndexes: number[]
+  sourceId?: string
+  parentId?: string
+  pinned?: boolean
+  orderIndex?: number
 }
 
 type ArcTabCollectorState = {
   tabs: ExtractedTabsSnapshot['tabs']
-  groups: Map<string, { name: string; tabIndexes: number[] }>
+  groups: Map<string, ArcCollectedGroup>
   splits: NonNullable<ExtractedTabsSnapshot['splits']>
   itemsById: Map<string, Record<string, unknown>>
   seenItemIds: Set<string>
@@ -805,6 +824,8 @@ function browserSupportConfig(source: ExtractableBrowser): BrowserSupportConfig 
 }
 
 function browserSortIndex(source: ExtractableBrowser): number {
+  if (source === 'brave') return 3
+  if (source === 'firefox') return 5
   return browserSupportConfig(source).sortIndex
 }
 
@@ -812,11 +833,14 @@ function chromiumConfigs(home: string): ChromiumBrowserConfig[] {
   return BROWSER_SUPPORT_CONFIGS
     .filter((config): config is BrowserSupportConfig & { source: Extract<ExtractableBrowser, 'arc' | 'dia' | 'chrome'>; engine: 'chromium' } =>
       config.engine === 'chromium')
-    .map((config) => ({
+    .flatMap((config) => config.source === 'chrome'
+      ? chromiumChromeChannelRoots({ platform: 'darwin', basePath: join(home, 'Library', 'Application Support') })
+        .map(root => ({ source: config.source, name: root.channel === 'stable' ? config.displayName : `${config.displayName} ${root.channel}`, userDataPaths: [root.path] }))
+      : [{
       source: config.source,
       name: config.displayName,
       userDataPaths: config.platformRoots.map((segments) => join(home, ...segments)),
-    }))
+    }])
 }
 
 function accountDomainFromEmail(value?: string): string | undefined {
@@ -1138,17 +1162,38 @@ function sqliteCount(
   }
 }
 
-function sqliteTableCount(dbPath: string, tableName: string): number {
-  if (!pathExists(dbPath) || !sqliteTableExists(dbPath, tableName)) return 0
-  const rows = querySqliteSnapshot(dbPath, `SELECT COUNT(*) AS count FROM ${sqliteIdentifier(tableName)}`)
-  return Math.max(0, Number(rows[0]?.count ?? 0) || 0)
-}
-
-function safeSqliteTableCount(dbPath: string, tableName: string): number {
+/**
+ * Row counts for several tables of one database, from a single snapshot and
+ * two sqlite3 runs however many tables are asked about. A table the database
+ * does not have counts as 0, as does every table when the database cannot be
+ * opened. Throws only when the counting itself fails.
+ */
+function sqliteTableCounts<Table extends string>(dbPath: string, tableNames: readonly Table[]): Record<Table, number> {
+  const counts = Object.fromEntries(tableNames.map((name) => [name, 0])) as Record<Table, number>
+  if (!pathExists(dbPath)) return counts
+  let snapshot: SqliteSnapshot | undefined
   try {
-    return sqliteTableCount(dbPath, tableName)
-  } catch {
-    return 0
+    let existing: Set<string>
+    try {
+      snapshot = copySqliteSnapshot(dbPath)
+      existing = new Set(
+        querySqliteRows(snapshot.path, `SELECT name FROM sqlite_master WHERE type = 'table'`)
+          .map((row) => valueAsString(row.name)?.toLowerCase() ?? ''),
+      )
+    } catch {
+      return counts
+    }
+    const present = tableNames.filter((name) => existing.has(name.toLowerCase()))
+    if (present.length === 0) return counts
+    const [row] = querySqliteRows(snapshot.path, `
+      SELECT ${present.map((name, index) => `(SELECT COUNT(*) FROM ${sqliteIdentifier(name)}) AS count_${index}`).join(', ')}
+    `)
+    present.forEach((name, index) => {
+      counts[name] = Math.max(0, Number(row?.[`count_${index}`] ?? 0) || 0)
+    })
+    return counts
+  } finally {
+    snapshot?.cleanup()
   }
 }
 
@@ -1392,17 +1437,32 @@ function chromiumDownloadHistorySummary(profilePath: string, warnings: ProfileEx
   }
 }
 
-function chromiumAutofillSummary(profilePath: string, warnings?: ProfileExtractorWarning[]): ExtractedAutofillSummary | undefined {
+const WEB_DATA_COUNTED_TABLES = [
+  'autofill', 'addresses', 'autofill_profiles', 'credit_cards', 'masked_credit_cards', 'plus_addresses',
+] as const
+type WebDataTableCounts = Record<(typeof WEB_DATA_COUNTED_TABLES)[number], number>
+
+function webDataTableCounts(webDataPath: string): WebDataTableCounts {
+  return sqliteTableCounts(webDataPath, WEB_DATA_COUNTED_TABLES)
+}
+
+/** `tableCounts` lets a caller that also needs these counts share one read of Web Data. */
+function chromiumAutofillSummary(
+  profilePath: string,
+  warnings?: ProfileExtractorWarning[],
+  tableCounts: (webDataPath: string) => WebDataTableCounts = webDataTableCounts,
+): ExtractedAutofillSummary | undefined {
   const webDataPath = chromiumSourcePath(profilePath, 'webData')
   if (!webDataPath || !pathExists(webDataPath)) return undefined
 
   try {
+    const counts = tableCounts(webDataPath)
     const summary: ExtractedAutofillSummary = {
-      formEntryCount: sqliteTableCount(webDataPath, 'autofill'),
-      addressCount: sqliteTableCount(webDataPath, 'addresses') + sqliteTableCount(webDataPath, 'autofill_profiles'),
-      creditCardCount: sqliteTableCount(webDataPath, 'credit_cards'),
-      maskedCreditCardCount: sqliteTableCount(webDataPath, 'masked_credit_cards'),
-      plusAddressCount: sqliteTableCount(webDataPath, 'plus_addresses'),
+      formEntryCount: counts.autofill,
+      addressCount: counts.addresses + counts.autofill_profiles,
+      creditCardCount: counts.credit_cards,
+      maskedCreditCardCount: counts.masked_credit_cards,
+      plusAddressCount: counts.plus_addresses,
     }
     return Object.values(summary).some((count) => count > 0) ? summary : undefined
   } catch (error) {
@@ -1786,8 +1846,32 @@ function chromiumAvailability(
   const hasDiaEncryptedTabsDb = source === 'dia' && pathReadable(join(profilePath, 'tabs.db'))
   const hasSessionTabGroups = Boolean(tabsSnapshot?.groups.length)
   const hasBookmarks = bookmarkPaths.some(pathReadable)
+  // Saved cards and autofill both come from Web Data: read it once for both.
+  const webDataReads = new Map<string, () => WebDataTableCounts>()
+  const sharedWebDataTableCounts = (path: string): WebDataTableCounts => {
+    let read = webDataReads.get(path)
+    if (!read) {
+      try {
+        const counts = webDataTableCounts(path)
+        read = () => counts
+      } catch (error) {
+        read = () => { throw error }
+      }
+      webDataReads.set(path, read)
+    }
+    return read()
+  }
+  const hasSavedCards = (): boolean => {
+    if (!webDataPath) return false
+    try {
+      return sharedWebDataTableCounts(webDataPath).credit_cards > 0
+    } catch {
+      return false
+    }
+  }
   return [
-    { surface: 'tabs', available: Boolean(tabsSnapshot?.tabs.length) },
+    { surface: 'tabs', available: Boolean(tabsSnapshot?.tabs.length) || pathExists(join(profilePath, 'Sessions_Encrypted')),
+      ...(pathExists(join(profilePath, 'Sessions_Encrypted')) ? { requiresUserConsent: true } : {}) },
     {
       surface: 'tabGroups',
       available: hasSessionTabGroups || hasDiaEncryptedTabsDb,
@@ -1830,10 +1914,10 @@ function chromiumAvailability(
     },
     {
       surface: 'creditCards',
-      available: Boolean(webDataPath && safeSqliteTableCount(webDataPath, 'credit_cards') > 0),
+      available: hasSavedCards(),
       requiresUserConsent: true,
     },
-    { surface: 'autofill', available: Boolean(chromiumAutofillSummary(profilePath)) },
+    { surface: 'autofill', available: Boolean(chromiumAutofillSummary(profilePath, undefined, sharedWebDataTableCounts)) },
     { surface: 'preferences', available: Boolean(preferencesPath) },
     { surface: 'favicons', available: Boolean(faviconsPath) },
     {
@@ -2106,6 +2190,7 @@ function buildImportedTabsSnapshot(
       const index = importedTabs.length
       importedTabs.push({
         url: navigation.url.trim(),
+        sourceSessionId: tab.id,
         ...(navigation.title ? { title: navigation.title } : {}),
         ...(tab.groupId ? { groupId: tab.groupId } : {}),
         ...(tab.pinned && !tab.groupId ? { pinned: true } : {}),
@@ -2323,6 +2408,8 @@ function parseChromiumSessionBuffers(buffers: readonly Buffer[]): ExtractedTabsS
 }
 
 export function readChromiumLastTabsSnapshot(profilePath: string): ExtractedTabsSnapshot | null {
+  const modern = readChromiumSession(profilePath)
+  if (modern.value || modern.status !== 'missing') return chromiumSessionForImport(modern.value).snapshot
   for (const candidates of chromiumSessionFileCandidateSets(profilePath)) {
     const buffers = candidates
       .map(safeReadFile)
@@ -2378,11 +2465,6 @@ function stringEntriesFromArray(value: unknown): string[] {
     : []
 }
 
-function arcImportedGroupId(name: string): string {
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
-  return `imported-${slug || 'group'}`
-}
-
 function addArcImportedTab(
   state: ArcTabCollectorState,
   url: string,
@@ -2401,7 +2483,7 @@ function addArcImportedTab(
     return existingIndex
   }
 
-  const groupId = currentGroupName ? arcImportedGroupId(currentGroupName) : undefined
+  const groupId = currentGroupName ?? undefined
   const tabIndex = state.tabs.length
   state.tabs.push({
     url: normalizedUrl,
@@ -2533,7 +2615,16 @@ function collectArcItemById(
   const url = arcTabUrlFromItem(item)
   const title = valueAsString(item.title) ?? valueAsString(item.name)
   const isList = Boolean(recordValue(data, 'list')) || (childIds.length > 0 && title !== null)
-  const nextGroupName = !url && isList && title ? title : currentGroupName
+  let nextGroupName = currentGroupName
+  if (!url && isList && title) {
+    nextGroupName = `arc-${itemId}`
+    state.groups.set(nextGroupName, {
+      name: title ?? 'Untitled folder', sourceId: itemId,
+      ...(currentGroupName ? { parentId: currentGroupName } : {}),
+      ...(pinned ? { pinned: true } : {}),
+      orderIndex: state.tabs.length, tabIndexes: [],
+    })
+  }
   const tabIndexes: number[] = []
 
   if (url) {
@@ -2639,7 +2730,7 @@ function arcSpaceContainerRefs(space: Record<string, unknown>): Array<{ id: stri
 
 function snapshotFromCollectedArcTabs(
   tabs: ExtractedTabsSnapshot['tabs'],
-  groups: Map<string, { name: string; tabIndexes: number[] }>,
+  groups: Map<string, ArcCollectedGroup>,
   splits: NonNullable<ExtractedTabsSnapshot['splits']> = [],
 ): ExtractedTabsSnapshot {
   const groupedTabIndexes = new Set([...groups.values()].flatMap((group) => group.tabIndexes))
@@ -2653,6 +2744,7 @@ function snapshotFromCollectedArcTabs(
     }),
     groups: [...groups.entries()].map(([id, group]) => ({
       id,
+      ...group,
       name: group.name,
       collapsed: false,
       createdAt: Date.now(),
@@ -2679,46 +2771,34 @@ function snapshotWithLastSessionActiveTab(
 function collectArcTabs(
   value: unknown,
   tabs: ExtractedTabsSnapshot['tabs'],
-  groups: Map<string, { name: string; tabIndexes: number[] }>,
-  currentGroupName: string | null = null,
+  groups: Map<string, ArcCollectedGroup>,
+  currentGroupId: string | null = null,
+  pinned = false,
 ): void {
   if (Array.isArray(value)) {
-    for (const child of value) collectArcTabs(child, tabs, groups, currentGroupName)
+    for (const child of value) collectArcTabs(child, tabs, groups, currentGroupId, pinned)
     return
   }
   if (!isRecord(value)) return
-
   const title = valueAsString(value.title) ?? valueAsString(value.name)
-  const childEntries = [
-    value.children,
-    value.items,
-    value.tabs,
-    value.pinnedTabs,
-    value.sidebarItems,
-  ].filter((entry) => Array.isArray(entry))
-
+  const sourceId = valueAsString(value.id) ?? valueAsString(value.uuid)
   const objectType = `${value.type ?? value.kind ?? value.containerType ?? ''}`.toLowerCase()
-  const nextGroupName = childEntries.length > 0 && title && objectType.includes('folder')
-    ? title
-    : currentGroupName
-
+  const isPinned = pinned || value.pinned === true
+  let groupId = currentGroupId
+  if (objectType.includes('folder')) {
+    groupId = `arc-${sourceId ?? `legacy-folder-${groups.size}`}`
+    groups.set(groupId, {name: title ?? 'Untitled folder', tabIndexes: [], orderIndex: tabs.length,
+      ...(sourceId ? {sourceId} : {}), ...(currentGroupId ? {parentId:currentGroupId} : {}), ...(isPinned ? {pinned:true} : {})})
+  }
   const url = findFirstUrl(value.url ?? value.href ?? value.tab ?? value.data)
   if (url) {
-    const groupId = nextGroupName ? `imported-${nextGroupName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : undefined
     const tabIndex = tabs.length
-    tabs.push({
-      url,
-      ...(groupId ? { groupId } : {}),
-    })
-    if (groupId && nextGroupName) {
-      const group = groups.get(groupId) ?? { name: nextGroupName, tabIndexes: [] }
-      group.tabIndexes.push(tabIndex)
-      groups.set(groupId, group)
-    }
+    tabs.push({url, ...(title ? {title} : {}), ...(sourceId ? {sourceId} : {}),
+      ...(groupId ? {groupId} : {}), ...(isPinned ? {pinned:true} : {})})
+    if (groupId) groups.get(groupId)?.tabIndexes.push(tabIndex)
   }
-
-  for (const childArray of childEntries) {
-    collectArcTabs(childArray, tabs, groups, nextGroupName)
+  for (const key of ['children','items','tabs','pinnedTabs','sidebarItems']) {
+    if (Array.isArray(value[key])) collectArcTabs(value[key], tabs, groups, groupId, isPinned || key === 'pinnedTabs')
   }
 }
 
@@ -2733,9 +2813,8 @@ function arcLegacyWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorksp
     .map((space, index) => {
       if (!isRecord(space)) return null
       const tabs: ExtractedTabsSnapshot['tabs'] = []
-      const groups = new Map<string, { name: string; tabIndexes: number[] }>()
+      const groups = new Map<string, ArcCollectedGroup>()
       collectArcTabs(space, tabs, groups)
-      if (tabs.length === 0) return null
       const name = valueAsString(space.title) ?? valueAsString(space.name) ?? `Arc Space ${index + 1}`
       if (isArcSystemProfile('arc', name)) return null
       return {
@@ -2762,8 +2841,6 @@ function arcSidebarWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorks
       const id = valueAsString(item.id)
       if (id) itemsById.set(id, item)
     }
-    if (itemsById.size === 0) continue
-
     const spaces = objectEntriesFromMixedArray(container.spaces)
     for (const [index, space] of spaces.entries()) {
       const name = valueAsString(space.title) ?? valueAsString(space.name) ?? `Arc Space ${index + 1}`
@@ -2774,7 +2851,7 @@ function arcSidebarWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorks
       seenSpaceIds.add(id)
 
       const tabs: ExtractedTabsSnapshot['tabs'] = []
-      const groups = new Map<string, { name: string; tabIndexes: number[] }>()
+      const groups = new Map<string, ArcCollectedGroup>()
       const state: ArcTabCollectorState = {
         tabs,
         groups,
@@ -2786,10 +2863,12 @@ function arcSidebarWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorks
 
       const topAppContainerId = arcTopAppContainerIdForSpace(container, space)
       if (topAppContainerId) {
-        collectArcItemById(topAppContainerId, state, null, true)
+        const indexes = collectArcItemById(topAppContainerId, state, null, true)
+        for (const index of indexes) state.tabs[index].sourceSection = 'favorites'
       }
       for (const ref of arcSpaceContainerRefs(space)) {
-        collectArcItemById(ref.id, state, null, ref.pinned)
+        const indexes = collectArcItemById(ref.id, state, null, ref.pinned)
+        for (const index of indexes) state.tabs[index].sourceSection ??= ref.pinned ? 'pinned' : 'tabs'
       }
       workspaces.push({
         id,
@@ -2803,7 +2882,7 @@ function arcSidebarWorkspaceSnapshots(parsed: Record<string, unknown>): ArcWorks
   return workspaces
 }
 
-function arcWorkspaceSnapshots(userDataPath: string): ArcWorkspaceSnapshot[] {
+function arcWorkspaceSnapshots(userDataPath: string, warnings: ProfileExtractorWarning[] = []): ArcWorkspaceSnapshot[] {
   const candidates = [
     join(dirname(userDataPath), 'StorableSidebar.json'),
     join(userDataPath, 'StorableSidebar.json'),
@@ -2814,233 +2893,32 @@ function arcWorkspaceSnapshots(userDataPath: string): ArcWorkspaceSnapshot[] {
     .find((value) => value !== null)
   if (!isRecord(parsed)) return []
 
+  const presentation = parseArcPresentation(parsed)
+  if (presentation.status !== 'failed') {
+    warnings.push(...presentation.warnings)
+    return presentation.spaces.flatMap(space => {
+      if (!space.profileDirectoryName) return []
+      const selected = selectArcPresentationSnapshot(presentation, {
+        spaceId: space.id, profileDirectoryName: space.profileDirectoryName, includeFavorites: true,
+      })
+      return selected.snapshot ? [{ id: space.id, name: space.name, profileDirectoryName: space.profileDirectoryName,
+        snapshot: selected.snapshot, presentation: space.presentation, warnings: selected.warnings }] : []
+    })
+  }
+
   const sidebarWorkspaces = arcSidebarWorkspaceSnapshots(parsed)
   return sidebarWorkspaces.length > 0 ? sidebarWorkspaces : arcLegacyWorkspaceSnapshots(parsed)
 }
 
-function diaContainerProfileId(container: Record<string, unknown>): string | null {
-  const id = recordValue(container, 'id')
-  return valueAsString(id?.profileID)
-    ?? valueAsString(recordValue(id, 'profile')?._0)
-    ?? valueAsString(container.profileID)
+function mergePinnedTabsByUrl(snapshot: ExtractedTabsSnapshot, pinnedSnapshot: ExtractedTabsSnapshot | null): ExtractedTabsSnapshot {
+  return mergeImportedTabSnapshots(snapshot, pinnedSnapshot)
 }
 
-function diaProfileIdAliases(directoryName: string): Set<string> {
-  const aliases = new Set<string>([directoryName])
-  if (directoryName === 'Default') aliases.add('Profile 1')
-  return aliases
-}
-
-function isDiaPinnedContainer(container: Record<string, unknown>): boolean {
-  const id = recordValue(container, 'id')
-  const containerId = recordValue(id, 'container')
-  return Boolean(
-    containerId &&
-      (
-        Object.prototype.hasOwnProperty.call(containerId, 'favorites') ||
-        Object.prototype.hasOwnProperty.call(containerId, 'pinned') ||
-        Object.prototype.hasOwnProperty.call(containerId, 'topApp')
-      ),
-  )
-}
-
-function diaWebContentRecord(value: unknown): Record<string, unknown> | null {
-  if (!isRecord(value)) return null
-  const variant = recordValue(value, 'variant')
-  const webContent = recordValue(variant, 'webContent')
-  const nested = recordValue(webContent, '_0')
-  return nested ?? webContent
-}
-
-function diaTabUrlFromEntry(entry: Record<string, unknown>): string | null {
-  const webContent = diaWebContentRecord(entry)
-  return valueAsString(webContent?.url)
-    ?? valueAsString(webContent?._0)
-    ?? valueAsString(entry.url)
-    ?? findFirstUrl(entry)
-}
-
-function diaTabTitleFromEntry(entry: Record<string, unknown>): string | undefined {
-  const webContent = diaWebContentRecord(entry)
-  return valueAsString(webContent?.title)
-    ?? valueAsString(entry.title)
-    ?? undefined
-}
-
-function collectDiaPinnedTabsFromEntry(
-  value: unknown,
-  tabs: ExtractedTabsSnapshot['tabs'],
-  seenUrls: Set<string>,
-): void {
-  if (Array.isArray(value)) {
-    for (const entry of value) collectDiaPinnedTabsFromEntry(entry, tabs, seenUrls)
-    return
-  }
-  if (!isRecord(value)) return
-
-  const url = diaTabUrlFromEntry(value)
-  if (url) {
-    const normalizedUrl = url.trim()
-    if (!seenUrls.has(normalizedUrl)) {
-      const title = diaTabTitleFromEntry(value)
-      const sourceId = valueAsString(value.id)
-      seenUrls.add(normalizedUrl)
-      tabs.push({
-        url: normalizedUrl,
-        ...(title ? { title } : {}),
-        ...(sourceId ? { sourceId } : {}),
-        pinned: true,
-      })
-    }
-  }
-
-  collectDiaPinnedTabsFromEntry(value.contents, tabs, seenUrls)
-  collectDiaPinnedTabsFromEntry(value.tabs, tabs, seenUrls)
-}
-
-function diaPinnedTabsSnapshot(userDataPath: string, profileDirectoryName: string): ExtractedTabsSnapshot | null {
-  const parsed = readJsonFile(join(dirname(userDataPath), 'StorableProfileContainers.json'))
-  if (!isRecord(parsed)) return null
-
-  const profileAliases = diaProfileIdAliases(profileDirectoryName)
-  const tabs: ExtractedTabsSnapshot['tabs'] = []
-  const seenUrls = new Set<string>()
-  for (const container of objectEntriesFromMixedArray(parsed.containers)) {
-    const profileId = diaContainerProfileId(container)
-    if (profileId && !profileAliases.has(profileId)) continue
-    if (!isDiaPinnedContainer(container)) continue
-    collectDiaPinnedTabsFromEntry(container.tabs, tabs, seenUrls)
-  }
-
-  return tabs.length > 0
-    ? {
-        version: 1,
-        tabs,
-        groups: [],
-        activeTabIndex: null,
-      }
-    : null
-}
-
-function snapshotHasUrlOverlap(
-  snapshot: ExtractedTabsSnapshot | null,
-  pinnedSnapshot: ExtractedTabsSnapshot | null,
-): boolean {
-  if (!snapshot?.tabs.length || !pinnedSnapshot?.tabs.length) return false
-  const urls = new Set(snapshot.tabs.map((tab) => tab.url.trim()).filter(Boolean))
-  return pinnedSnapshot.tabs.some((tab) => urls.has(tab.url.trim()))
-}
-
-function diaPinnedTabsSnapshotForProfile(
-  userDataPath: string,
-  profileDirectoryName: string,
-  sessionSnapshot: ExtractedTabsSnapshot | null,
-): ExtractedTabsSnapshot | null {
-  const flushedPinnedSnapshot = diaPinnedTabsSnapshot(userDataPath, profileDirectoryName)
-  return snapshotHasUrlOverlap(sessionSnapshot, flushedPinnedSnapshot) ? flushedPinnedSnapshot : null
-}
-
-function mergePinnedTabsByUrl(
-  snapshot: ExtractedTabsSnapshot,
-  pinnedSnapshot: ExtractedTabsSnapshot | null,
-): ExtractedTabsSnapshot {
-  if (!pinnedSnapshot || (pinnedSnapshot.tabs.length === 0 && pinnedSnapshot.groups.length === 0)) return snapshot
-  let changed = false
-  const tabs = [...snapshot.tabs]
-  const existingIndexesByUrl = new Map<string, number[]>()
-  for (const [index, tab] of tabs.entries()) {
-    const url = tab.url.trim()
-    if (!url) continue
-    const indexes = existingIndexesByUrl.get(url) ?? []
-    indexes.push(index)
-    existingIndexesByUrl.set(url, indexes)
-  }
-
-  const usedGroupedExistingIndexes = new Set<number>()
-  const incomingIndexToMergedIndex = new Map<number, number>()
-
-  for (const [incomingIndex, incomingTab] of pinnedSnapshot.tabs.entries()) {
-    const url = incomingTab.url.trim()
-    if (!url) continue
-
-    const existingIndexes = existingIndexesByUrl.get(url) ?? []
-    const groupedExistingIndexes = existingIndexes.filter((index) =>
-      !usedGroupedExistingIndexes.has(index) &&
-      (tabs[index]?.groupId === incomingTab.groupId || !tabs[index]?.groupId)
-    )
-    const existingIndex = incomingTab.groupId
-      ? groupedExistingIndexes.find((index) => !tabs[index]?.pinned)
-        ?? groupedExistingIndexes.find((index) => tabs[index]?.groupId === incomingTab.groupId)
-      : existingIndexes[0]
-
-    if (existingIndex !== undefined) {
-      if (incomingTab.groupId) usedGroupedExistingIndexes.add(existingIndex)
-      incomingIndexToMergedIndex.set(incomingIndex, existingIndex)
-      const existingTab = tabs[existingIndex]
-      if (!existingTab) continue
-      const nextTab = {
-        ...existingTab,
-        ...(incomingTab.pinned && !existingTab.pinned ? { pinned: true } : {}),
-        ...(incomingTab.groupId && existingTab.groupId !== incomingTab.groupId ? { groupId: incomingTab.groupId } : {}),
-        ...(incomingTab.title && !existingTab.title ? { title: incomingTab.title } : {}),
-        ...(incomingTab.sourceId && !existingTab.sourceId ? { sourceId: incomingTab.sourceId } : {}),
-      }
-      if (nextTab !== existingTab) {
-        tabs[existingIndex] = nextTab
-        changed = true
-      }
-      continue
-    }
-
-    const mergedIndex = tabs.length
-    incomingIndexToMergedIndex.set(incomingIndex, mergedIndex)
-    const indexes = existingIndexesByUrl.get(url) ?? []
-    indexes.push(mergedIndex)
-    existingIndexesByUrl.set(url, indexes)
-    changed = true
-    tabs.push({ ...incomingTab, url })
-  }
-
-  const groups = snapshot.groups.map((group) => ({
-    ...group,
-    tabIndexes: [...group.tabIndexes],
-  }))
-  const groupIndexesById = new Map(groups.map((group, index) => [group.id, index]))
-
-  for (const incomingGroup of pinnedSnapshot.groups) {
-    const mappedTabIndexes = incomingGroup.tabIndexes.flatMap((incomingIndex) => {
-      const mappedIndex = incomingIndexToMergedIndex.get(incomingIndex)
-      return mappedIndex === undefined ? [] : [mappedIndex]
-    })
-    if (mappedTabIndexes.length === 0) continue
-
-    const existingGroupIndex = groupIndexesById.get(incomingGroup.id)
-    if (existingGroupIndex !== undefined) {
-      const existingGroup = groups[existingGroupIndex]
-      if (!existingGroup) continue
-      const tabIndexes = [...existingGroup.tabIndexes]
-      for (const mappedIndex of mappedTabIndexes) {
-        if (!tabIndexes.includes(mappedIndex)) tabIndexes.push(mappedIndex)
-      }
-      if (tabIndexes.length !== existingGroup.tabIndexes.length) {
-        groups[existingGroupIndex] = { ...existingGroup, tabIndexes }
-        changed = true
-      }
-      continue
-    }
-
-    groupIndexesById.set(incomingGroup.id, groups.length)
-    groups.push({
-      ...incomingGroup,
-      tabIndexes: mappedTabIndexes,
-    })
-    changed = true
-  }
-
-  return changed ? { ...snapshot, tabs, groups } : snapshot
-}
-
-function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfileCandidate[] {
+function discoverChromiumProfiles(
+  config: ChromiumBrowserConfig,
+  warnings: ProfileExtractorWarning[] = [],
+  skipSurfaceProbes = false,
+): ExtractedProfileCandidate[] {
   if (config.source === 'chrome') assertChromeImportPathsReadable(config.userDataPaths)
   const userDataPath = existingDirectory(config.userDataPaths)
   if (!userDataPath) return []
@@ -3052,7 +2930,7 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
   const profileState = loadChromiumProfileState(userDataPath)
   const profileInfo = profileState.infoCache
   const lastUsedProfileDirectoryName = profileState.lastUsedProfileDirectoryName
-  const arcWorkspaces = config.source === 'arc' ? arcWorkspaceSnapshots(userDataPath) : []
+  const arcWorkspaces = config.source === 'arc' ? arcWorkspaceSnapshots(userDataPath, warnings) : []
   const directoryNames = new Set<string>(['Default'])
   for (const profileDir of Object.keys(profileInfo)) {
     if (profileDir && !isArcSystemProfile(config.source, profileDir)) directoryNames.add(profileDir)
@@ -3072,26 +2950,22 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
 
   const profiles: ExtractedProfileCandidate[] = []
   const sessionSnapshots = new Map<string, ExtractedTabsSnapshot | null>()
+  const sessionWarnings = new Map<string, ProfileExtractorWarning[]>()
   const sortedDirectoryNames = [...directoryNames].sort((a, b) =>
     compareChromiumProfileDirectoryNames(a, b, lastUsedProfileDirectoryName)
   )
-  const existingProfileDirectoryNames = sortedDirectoryNames.filter((directoryName) =>
-    !isArcSystemProfile(config.source, directoryName) &&
-    pathExists(join(userDataPath, directoryName)),
-  )
-  const fallbackArcDirectoryName = existingProfileDirectoryNames.includes('Default')
-    ? 'Default'
-    : existingProfileDirectoryNames[0]
-  const emittedArcWorkspaceIds = new Set<string>()
-
   const sessionSnapshotForProfile = (profilePath: string): ExtractedTabsSnapshot | null => {
     if (!sessionSnapshots.has(profilePath)) {
-      sessionSnapshots.set(profilePath, readChromiumLastTabsSnapshot(profilePath))
+      const read = config.source === 'dia' ? readDiaSession(profilePath, userDataPath) : readChromiumSession(profilePath)
+      const mapped = config.source === 'dia' ? { snapshot: read.value, warnings: [] } : chromiumSessionForImport(read.value)
+      sessionSnapshots.set(profilePath, mapped.snapshot)
+      sessionWarnings.set(profilePath, [...read.warnings, ...mapped.warnings].map(entry => ({ ...entry, browser: config.source })))
     }
     return sessionSnapshots.get(profilePath) ?? null
   }
 
   const pushProfile = (directoryName: string, workspace?: ArcWorkspaceSnapshot): boolean => {
+    if (!directoryName || directoryName === '.' || directoryName === '..' || /[/\\\x00]/.test(directoryName)) return false
     if (isArcSystemProfile(config.source, directoryName)) return false
     const profilePath = join(userDataPath, directoryName)
     if (!pathExists(profilePath)) return false
@@ -3111,23 +2985,11 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
     if (isArcSystemProfile(config.source, profileName)) return false
     const profileDetail = chromiumProfileDetail(metadata, profileName)
     const rawSessionSnapshot = sessionSnapshotForProfile(profilePath)
-    const diaPinnedSnapshot = config.source === 'dia'
-      ? diaPinnedTabsSnapshotForProfile(userDataPath, directoryName, rawSessionSnapshot)
-      : null
-    const sessionSnapshot = config.source === 'dia'
-      ? (
-          rawSessionSnapshot || diaPinnedSnapshot
-            ? mergePinnedTabsByUrl(
-                rawSessionSnapshot ?? { version: 1, tabs: [], groups: [], activeTabIndex: null },
-                diaPinnedSnapshot,
-              )
-            : null
-        )
-      : rawSessionSnapshot
-    const pendingTabsSnapshot = workspace?.snapshot?.tabs.length
+    const sessionSnapshot = rawSessionSnapshot
+    const pendingTabsSnapshot = workspace
       ? snapshotWithLastSessionActiveTab(workspace.snapshot, sessionSnapshot)
       : sessionSnapshot ?? undefined
-    const availability = chromiumAvailability(profilePath, pendingTabsSnapshot, config.source)
+    const availability = skipSurfaceProbes ? [] : chromiumAvailability(profilePath, pendingTabsSnapshot, config.source)
     profiles.push({
       id: workspace ? `${config.source}:${profilePath}:${workspace.id}` : `${config.source}:${profilePath}`,
       browser: config.source,
@@ -3143,6 +3005,7 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
           }
         : {}),
       ...(pendingTabsSnapshot ? { pendingTabsSnapshot } : {}),
+      ...(workspace?.presentation ? { sourcePresentation: workspace.presentation } : {}),
       isWorkspaceProfile: Boolean(workspace),
       supportedSurfaces: supportedSurfaces(availability),
       availability,
@@ -3151,38 +3014,31 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig): ExtractedProfi
             code: 'dia_compatibility',
             message: 'Dia support uses Chromium-compatible profile detection and may need path updates as Dia evolves.',
             browser: 'dia',
-          })]
-        : [],
+          }), ...(sessionWarnings.get(profilePath) ?? [])]
+        : [...(sessionWarnings.get(profilePath) ?? []), ...(workspace?.warnings ?? [])],
     })
     return true
   }
 
-  for (const directoryName of sortedDirectoryNames) {
-    if (config.source === 'arc' && arcWorkspaces.length > 0) {
-      const workspacesForProfile = arcWorkspaces.filter((workspace) =>
-        workspace.profileDirectoryName === directoryName,
-      )
-      for (const workspace of workspacesForProfile) {
-        if (pushProfile(directoryName, workspace)) {
-          emittedArcWorkspaceIds.add(workspace.id)
-        }
-      }
-      continue
-    }
-
-    pushProfile(directoryName)
-  }
-
-  if (config.source === 'arc' && arcWorkspaces.length > 0 && fallbackArcDirectoryName) {
+  if (config.source === 'arc' && arcWorkspaces.length > 0) {
+    // Sidebar order is independent of profile order. Never substitute another
+    // account's profile when a space's actual owner is missing.
     for (const workspace of arcWorkspaces) {
-      if (emittedArcWorkspaceIds.has(workspace.id)) continue
-      const directoryName = existingProfileDirectoryNames.includes(workspace.profileDirectoryName)
-        ? workspace.profileDirectoryName
-        : fallbackArcDirectoryName
-      if (pushProfile(directoryName, workspace)) {
-        emittedArcWorkspaceIds.add(workspace.id)
+      if (!pushProfile(workspace.profileDirectoryName, workspace)) {
+        warnings.push(warning({
+          code: 'arc_workspace_profile_unavailable',
+          message: `Arc space "${workspace.name}" was not offered because its own profile is unavailable. No other profile was substituted.`,
+          browser: 'arc', surface: 'profiles', recoverable: true,
+          suggestedAction: 'Restore access to the original Arc profile and retry.',
+        }))
       }
     }
+    const workspaceOwners = new Set(arcWorkspaces.map(workspace => workspace.profileDirectoryName))
+    for (const directoryName of sortedDirectoryNames) {
+      if (!workspaceOwners.has(directoryName)) pushProfile(directoryName)
+    }
+  } else {
+    for (const directoryName of sortedDirectoryNames) pushProfile(directoryName)
   }
 
   return profiles
@@ -3242,13 +3098,28 @@ function discoverSafariProfile(home: string, safariArchivePath?: string): Extrac
 
 export function discoverBrowserProfiles(options: ExtractProfilesOptions = {}): BrowserDiscoveryResult {
   const home = options.homeDir ?? homedir()
-  const requestedBrowsers = new Set(options.browsers ?? BROWSER_SUPPORT_CONFIGS.map((config) => config.source))
+  const requestedBrowsers = new Set(options.browsers ?? [...BROWSER_SUPPORT_CONFIGS.map((config) => config.source), 'brave', 'firefox'])
   const profiles: ExtractedProfileCandidate[] = []
   const warnings: ProfileExtractorWarning[] = []
 
+  if (requestedBrowsers.has('brave')) {
+    const brave = discoverBraveProfiles({ homeDir: home })
+    for (const profile of brave.profiles) {
+      const read = readBraveSession(profile)
+      const mapped = chromiumSessionForImport(read.value)
+      profiles.push({ ...profile, ...(mapped.snapshot ? { pendingTabsSnapshot: mapped.snapshot } : {}), warnings: [...profile.warnings, ...read.warnings, ...mapped.warnings] })
+    }
+    warnings.push(...brave.warnings)
+  }
+  if (requestedBrowsers.has('firefox')) {
+    const firefox = discoverFirefoxExtractorProfiles(home)
+    profiles.push(...firefox.profiles)
+    warnings.push(...firefox.warnings)
+  }
+
   for (const config of chromiumConfigs(home).filter((entry) => requestedBrowsers.has(entry.source))) {
     try {
-      profiles.push(...discoverChromiumProfiles(config))
+      profiles.push(...discoverChromiumProfiles(config, warnings, options.skipSurfaceProbes))
     } catch (error) {
       // Chrome has one configured root. Preserve the attempted path on denial:
       // stat/exists may also be blocked, but the warning still needs this path
@@ -3390,6 +3261,10 @@ function chromeAppName(browser: ExtractableBrowser): string | null {
       return 'Dia'
     case 'safari':
       return 'Safari'
+    case 'brave':
+      return 'Brave Browser'
+    case 'firefox':
+      return null
   }
 }
 
@@ -3631,7 +3506,10 @@ function keychainServiceCandidates(source: ExtractableBrowser): string[] {
     case 'dia':
       return ['Dia', 'Dia Browser', 'The Browser Company Dia']
     case 'safari':
+    case 'firefox':
       return []
+    case 'brave':
+      return ['Brave']
   }
 }
 
@@ -3792,8 +3670,8 @@ callback_t = ctypes.CFUNCTYPE(
     ctypes.POINTER(ctypes.c_char_p),
 )
 
-lib.sqlite3_open.argtypes = [ctypes.c_char_p, ctypes.POINTER(sqlite3_p)]
-lib.sqlite3_open.restype = ctypes.c_int
+lib.sqlite3_open_v2.argtypes = [ctypes.c_char_p, ctypes.POINTER(sqlite3_p), ctypes.c_int, ctypes.c_char_p]
+lib.sqlite3_open_v2.restype = ctypes.c_int
 lib.sqlite3_close.argtypes = [sqlite3_p]
 lib.sqlite3_close.restype = ctypes.c_int
 lib.sqlite3_key.argtypes = [sqlite3_p, ctypes.c_void_p, ctypes.c_int]
@@ -3808,7 +3686,7 @@ lib.sqlite3_exec.argtypes = [
 lib.sqlite3_exec.restype = ctypes.c_int
 
 db = sqlite3_p()
-rc = lib.sqlite3_open(payload["dbPath"].encode(), ctypes.byref(db))
+rc = lib.sqlite3_open_v2(payload["dbPath"].encode(), ctypes.byref(db), 1, None)
 if rc != 0:
     raise RuntimeError("sqlite_open_failed")
 
@@ -3840,94 +3718,6 @@ finally:
 sys.stdout.write(json.dumps(rows))
 `
 
-const DIA_PINNED_TABS_SQL = `
-  SELECT
-    container.kind AS container_kind,
-    tab_node."order" AS tab_order,
-    tabs.id AS tab_id,
-    web_contents.url AS url,
-    web_contents.title AS title
-  FROM nodes container
-  JOIN nodes tab_node
-    ON tab_node.parent_id = container.id
-    AND tab_node.kind = 'tab'
-    AND tab_node.deleted_at IS NULL
-  JOIN tabs
-    ON tabs.node_id = tab_node.id
-  LEFT JOIN nodes content_pane_node
-    ON content_pane_node.parent_id = tab_node.id
-    AND content_pane_node.kind = 'content_pane'
-    AND content_pane_node.deleted_at IS NULL
-  LEFT JOIN content_panes
-    ON content_panes.node_id = content_pane_node.id
-  LEFT JOIN web_contents
-    ON web_contents.content_pane_id = content_panes.id
-  WHERE container.parent_id IS NULL
-    AND container.deleted_at IS NULL
-    AND container.kind IN ('favorites', 'pinned_container')
-    AND length(web_contents.url) > 0
-  ORDER BY
-    CASE container.kind WHEN 'favorites' THEN 0 ELSE 1 END,
-    container.id,
-    tab_node."order",
-    web_contents.id
-`
-
-const DIA_GROUP_TABS_SQL = `
-  SELECT
-    tab_groups.id AS group_id,
-    tab_groups.title AS group_title,
-    tab_groups.creation_date AS group_creation_date,
-    group_node.id AS group_node_id,
-    group_node."order" AS group_order,
-    tab_node."order" AS tab_order,
-    tabs.id AS tab_id,
-    web_contents.url AS url,
-    web_contents.title AS title
-  FROM tab_groups
-  JOIN nodes group_node
-    ON group_node.id = tab_groups.node_id
-    AND group_node.kind = 'group'
-    AND group_node.deleted_at IS NULL
-  JOIN nodes window_node
-    ON window_node.id = group_node.parent_id
-    AND window_node.kind = 'window'
-    AND window_node.deleted_at IS NULL
-  JOIN nodes tab_node
-    ON tab_node.parent_id = group_node.id
-    AND tab_node.kind = 'tab'
-    AND tab_node.deleted_at IS NULL
-  JOIN tabs
-    ON tabs.node_id = tab_node.id
-  LEFT JOIN nodes content_pane_node
-    ON content_pane_node.parent_id = tab_node.id
-    AND content_pane_node.kind = 'content_pane'
-    AND content_pane_node.deleted_at IS NULL
-  LEFT JOIN content_panes
-    ON content_panes.node_id = content_pane_node.id
-  LEFT JOIN web_contents
-    ON web_contents.content_pane_id = content_panes.id
-  WHERE length(web_contents.url) > 0
-  ORDER BY
-    window_node."order",
-    group_node."order",
-    tab_node."order",
-    web_contents.id
-`
-
-function diaEncryptedGroupId(value: string): string {
-  const normalized = value.replace(/[^A-Za-z0-9_.:-]+/g, '-').replace(/^-+|-+$/g, '')
-  return `dia-${normalized || 'group'}`
-}
-
-function diaDateToUnixMs(value: unknown): number | null {
-  const text = valueAsString(value)
-  if (!text) return null
-  const normalized = text.includes('T') ? text : text.replace(' ', 'T')
-  const withZone = /(?:Z|[+-]\d\d:?\d\d)$/.test(normalized) ? normalized : `${normalized}Z`
-  const parsed = Date.parse(withZone)
-  return Number.isFinite(parsed) ? parsed : null
-}
 
 function queryDiaSqlcipherSnapshotRows(
   dbPath: string,
@@ -3939,10 +3729,9 @@ function queryDiaSqlcipherSnapshotRows(
   const databaseKey = deriveDiaDatabaseKey(databaseIdentifier)
   if (!databaseKey) return []
 
-  const snapshot = copySqliteSnapshot(dbPath)
   try {
     const input = JSON.stringify({
-      dbPath: snapshot.path,
+      dbPath,
       keyHex: databaseKey.toString('hex'),
       libraryPath: grdbPath,
       sql,
@@ -3965,7 +3754,7 @@ function queryDiaSqlcipherSnapshotRows(
     }
     throw new Error(lastError ? errorMessage(lastError) : 'No usable Python interpreter was found.')
   } finally {
-    snapshot.cleanup()
+    databaseKey.fill(0)
   }
 }
 
@@ -3974,93 +3763,8 @@ function readDiaEncryptedPinnedTabsSnapshot(
   profileDirectoryName: string,
 ): ExtractedTabsSnapshot | null {
   const tabsDbPath = join(userDataPath, profileDirectoryName, 'tabs.db')
-  if (!pathExists(tabsDbPath)) return null
-  const databaseIdentifier = `profile/${profileDirectoryName}/tabs`
-
-  let pinnedRows: Array<Record<string, unknown>> = []
-  let groupRows: Array<Record<string, unknown>> = []
-  let readError: unknown = null
-
-  try {
-    pinnedRows = queryDiaSqlcipherSnapshotRows(tabsDbPath, databaseIdentifier, DIA_PINNED_TABS_SQL)
-  } catch (error) {
-    readError = error
-  }
-
-  try {
-    groupRows = queryDiaSqlcipherSnapshotRows(tabsDbPath, databaseIdentifier, DIA_GROUP_TABS_SQL)
-  } catch (error) {
-    readError ??= error
-  }
-
-  if (readError && pinnedRows.length === 0 && groupRows.length === 0) throw readError
-
-  const seenUrls = new Set<string>()
-  const tabs: ExtractedTabsSnapshot['tabs'] = []
-
-  for (const row of pinnedRows) {
-    const url = valueAsString(row.url)
-    if (!url || !isImportableRestoredUrl(url) || seenUrls.has(url)) continue
-    seenUrls.add(url)
-    const title = valueAsString(row.title)
-    const sourceId = valueAsString(row.tab_id)
-    tabs.push({
-      url,
-      ...(title ? { title } : {}),
-      ...(sourceId ? { sourceId } : {}),
-      pinned: true,
-    })
-  }
-
-  const groupsById = new Map<string, { name: string; createdAt: number; tabIndexes: number[] }>()
-  const seenGroupTabs = new Set<string>()
-
-  for (const row of groupRows) {
-    const rawGroupId = valueAsString(row.group_id) ?? valueAsString(row.group_node_id)
-    const url = valueAsString(row.url)
-    if (!rawGroupId || !url || !isImportableRestoredUrl(url)) continue
-
-    const groupId = diaEncryptedGroupId(rawGroupId)
-    const sourceId = valueAsString(row.tab_id)
-    const tabKey = `${groupId}\0${sourceId ?? valueAsString(row.tab_order) ?? url}`
-    if (seenGroupTabs.has(tabKey)) continue
-    seenGroupTabs.add(tabKey)
-
-    const existingGroup = groupsById.get(groupId)
-    const group = existingGroup ?? {
-      name: valueAsString(row.group_title) ?? `Dia Group ${groupsById.size + 1}`,
-      createdAt: diaDateToUnixMs(row.group_creation_date) ?? Date.now(),
-      tabIndexes: [],
-    }
-    if (!existingGroup) groupsById.set(groupId, group)
-
-    const title = valueAsString(row.title)
-    const tabIndex = tabs.length
-    tabs.push({
-      url,
-      ...(title ? { title } : {}),
-      ...(sourceId ? { sourceId } : {}),
-      groupId,
-    })
-    group.tabIndexes.push(tabIndex)
-  }
-
-  const groups = [...groupsById.entries()].map(([id, group]) => ({
-    id,
-    name: group.name,
-    collapsed: false,
-    createdAt: group.createdAt,
-    tabIndexes: group.tabIndexes,
-  }))
-
-  return tabs.length > 0 || groups.length > 0
-    ? {
-        version: 1,
-        tabs,
-        groups,
-        activeTabIndex: null,
-      }
-    : null
+  if (!existsSync(tabsDbPath)) return null
+  return diaTabTreeFromRows(queryDiaSqlcipherSnapshotRows(tabsDbPath, `profile/${profileDirectoryName}/tabs`, DIA_TAB_TREE_SQL)).snapshot
 }
 
 function safariBookmarkNode(value: unknown): ExtractedBookmarkNode | null {
@@ -4525,7 +4229,7 @@ function collectUrlRecords(
       ?? valueAsString(value.title)
       ?? valueAsString(value.TabTitle)
       ?? undefined
-    const groupId = nextGroupName ? arcImportedGroupId(nextGroupName) : undefined
+    const groupId = nextGroupName ? `imported-${nextGroupName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'group'}` : undefined
     tabs.push({
       url,
       ...(title ? { title } : {}),
@@ -4958,6 +4662,7 @@ export function extractProfile(
   options: ExtractProfilesOptions = {},
 ): BrowserProfileExtraction {
   const internalOptions = options as InternalExtractOptions
+  if (profile.browser === 'firefox') return extractFirefoxReaderProfile(profile, options)
   if (profile.browser === 'safari') {
     return extractSafariProfile(profile, internalOptions)
   }
@@ -4999,7 +4704,14 @@ function extractChromiumProfile(
       browser: profile.browser,
       surface: 'tabs',
     },
-    () => profile.pendingTabsSnapshot ?? readChromiumLastTabsSnapshot(profile.profilePath),
+    () => {
+      if (profile.pendingTabsSnapshot) return profile.pendingTabsSnapshot
+      const read = profile.browser === 'dia' ? readDiaSession(profile.profilePath, profile.userDataPath)
+        : profile.browser === 'brave' ? readBraveSession(profile) : readChromiumSession(profile.profilePath)
+      const mapped = profile.browser === 'dia' ? { snapshot: read.value, warnings: [] } : chromiumSessionForImport(read.value)
+      warnings.push(...read.warnings, ...mapped.warnings)
+      return mapped.snapshot
+    },
     profile.pendingTabsSnapshot ?? null,
   )
   if (profile.browser === 'dia' && profile.userDataPath) {
@@ -5038,7 +4750,12 @@ function extractChromiumProfile(
           browser: profile.browser,
           surface: 'bookmarks',
         },
-        () => readChromiumBookmarks(profile.profilePath, warnings),
+        () => {
+          const read = profile.browser === 'brave' ? readBraveBookmarks(profile) : readArdiaChromiumBookmarks(profile.profilePath)
+          warnings.push(...read.warnings.map(entry => ({ ...entry, browser: profile.browser })))
+          if (read.status === 'missing' && pathExists(join(profile.profilePath, 'Bookmarks.json'))) return readChromiumBookmarks(profile.profilePath, warnings)
+          return read.value
+        },
         [],
       )
     : []

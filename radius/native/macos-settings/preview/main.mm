@@ -4,6 +4,9 @@
 static void StubAction(NSString* json);
 #define RADIUS_SETTINGS_STUB_ACTION(json) StubAction(json)
 #import "../src/macos_settings_bridge.mm"
+#import "password-preview.inc.mm"
+#import "password-checks.inc.mm"
+#import "password-import-checks.inc.mm"
 
 static PreferencesWindowController* stubController;
 static NSMutableDictionary* stubSnapshot;
@@ -346,6 +349,7 @@ static void StubAction(NSString* json) {
   NSMutableDictionary* fresh = ReadObject(stubFixturePath);
   if (!fresh) return;
   stubSnapshot = fresh;
+  [(RadiusPasswordPreviewController*)stubController resetPasswordScenario:@"standard"];
   [stubActions removeAllObjects];
   RenderFixture();
   SaveState();
@@ -354,6 +358,9 @@ static void StubAction(NSString* json) {
 
 int main(int argc, char** argv) {
   @autoreleasepool {
+    // Pure Foundation checks: no NSApplication, windows, displays, or files.
+    if (argc == 2 && strcmp(argv[1], "--password-model-checks") == 0)
+      return RunPasswordPreviewModelChecks() || RunPasswordImportModelChecks();
     if (argc != 6) {
       fprintf(stderr, "Use pnpm dev:settings to launch this host.\n");
       return 2;
@@ -375,7 +382,7 @@ int main(int argc, char** argv) {
       [stubActions addObject:initialTheme];
       ApplyFixtureAction(initialTheme);
     }
-    stubController = [[PreferencesWindowController alloc] init];
+    stubController = [[RadiusPasswordPreviewController alloc] init];
     NSString* pane = NativeString(state[@"pane"], [NSString stringWithUTF8String:argv[3]]);
     stubController.selectedPaneId = SnapshotPane(stubSnapshot, pane) ? pane : @"account";
     stubController.settingsSidebar.searchField.stringValue = NativeString(state[@"search"], @"");
@@ -392,7 +399,11 @@ int main(int argc, char** argv) {
       [stubController applySettingsRoute:history[historyIndex]];
     }
 
+    if (strcmp(argv[5], "password-check") == 0)
+      return RunPasswordPreviewHarnessChecks((RadiusPasswordPreviewController*)stubController) || RunPasswordImportHarnessChecks((RadiusPasswordPreviewController*)stubController);
+
     if (strcmp(argv[5], "check") == 0) {
+      if (RunPasswordPreviewModelChecks() || RunPasswordImportModelChecks() || RunPasswordPreviewHarnessChecks((RadiusPasswordPreviewController*)stubController) || RunPasswordImportHarnessChecks((RadiusPasswordPreviewController*)stubController)) return 1;
       for (NSDictionary* item in SnapshotToolbarItems(stubSnapshot)) {
         [stubController selectPane:item[@"paneId"] emitAction:NO];
       }

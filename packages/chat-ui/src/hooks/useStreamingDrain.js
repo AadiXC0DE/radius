@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { TranscriptPlaybackContext } from '../contexts/TranscriptPlaybackContext';
 import { mergeStreamingText } from '../helpers/streamingTextUtils';
 import { nextDisplayLen, } from '../helpers/streamingDrainController';
 // Cap a single tick's `dt` so a backgrounded tab returning after seconds of
@@ -8,6 +9,7 @@ function isDocumentHidden() {
     return typeof document !== 'undefined' && document.visibilityState === 'hidden';
 }
 export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
+    const playbackControlled = React.useContext(TranscriptPlaybackContext)?.textIsPlaybackControlled === true;
     const fallbackKey = React.useId();
     const resolvedKey = segmentKey ?? fallbackKey;
     // A hidden document runs no animation frames, so a typewriter reveal can
@@ -16,7 +18,7 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
     // hidden DOM holds at that moment is the first thing the user sees. Settle
     // hidden revisions immediately so the hidden DOM always carries the
     // current text; animate only text that lands while the user is looking.
-    const hidden = isDocumentHidden();
+    const hidden = !playbackControlled && isDocumentHidden();
     // Monotonically-merged source text. Lives in a ref so we can mutate it
     // during render without triggering an extra setState — `mergeStreamingText`
     // is idempotent so React 18 strict-mode double-render is safe.
@@ -53,7 +55,7 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
         }
     }
     else {
-        const nextMerged = mergeStreamingText(mergedTextRef.current, text);
+        const nextMerged = playbackControlled ? text : mergeStreamingText(mergedTextRef.current, text);
         if (nextMerged !== mergedTextRef.current) {
             mergedTextRef.current = nextMerged;
         }
@@ -80,7 +82,7 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
     // compositor may still paint) is current. Becoming visible: defensive
     // fallback for any revision that slipped past the render-time settle.
     React.useEffect(() => {
-        if (typeof document === 'undefined')
+        if (playbackControlled || typeof document === 'undefined')
             return undefined;
         const settlePendingText = () => {
             lastTickAtRef.current = null;
@@ -93,8 +95,10 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
         };
         document.addEventListener('visibilitychange', settlePendingText);
         return () => document.removeEventListener('visibilitychange', settlePendingText);
-    }, []);
+    }, [playbackControlled]);
     React.useEffect(() => {
+        if (playbackControlled)
+            return undefined;
         if (isFinalRef.current && sourceLenRef.current <= displayLenRef.current) {
             rafIdRef.current = null;
             lastTickAtRef.current = null;
@@ -142,8 +146,8 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
         // Re-arm the loop on segment change OR when the source has new bytes to
         // drain (covers the case where the loop stopped after isFinal then a
         // brand-new segment arrives).
-    }, [resolvedKey, sourceLen, isFinal]);
+    }, [resolvedKey, sourceLen, isFinal, playbackControlled]);
     const merged = mergedTextRef.current;
-    const displayText = merged.slice(0, Math.min(displayLen, merged.length));
+    const displayText = playbackControlled ? text : merged.slice(0, Math.min(displayLen, merged.length));
     return { displayText, segmentKey: resolvedKey, settledVersion };
 }

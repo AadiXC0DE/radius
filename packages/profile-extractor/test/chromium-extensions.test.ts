@@ -125,6 +125,22 @@ test('Chromium extension discovery reports the source toolbar pinned state', () 
   }
 })
 
+test('extension imports preserve explicit file-access grants without broadening unknown or denied permissions', () => {
+  const profilePath = mkdtempSync(join(tmpdir(), 'profile-extractor-extension-grants-'))
+  const id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  try {
+    makeExtension(profilePath, id, '1.0_0', { name: 'Synthetic', version: '1.0' })
+    for (const value of [undefined, false, 'true', 1, true]) {
+      writeJson(join(profilePath, 'Preferences'), { extensions: { settings: { [id]: { newAllowFileAccess: value } } } })
+      assert.equal(discoverChromiumExtensions(profilePath)[0]?.allowFileAccessInSource, value === true)
+    }
+    writeJson(join(profilePath, 'Secure Preferences'), { extensions: { settings: { [id]: { newAllowFileAccess: false } } } })
+    assert.equal(discoverChromiumExtensions(profilePath)[0]?.allowFileAccessInSource, false, 'Secure Preferences overrides a plain-file grant')
+  } finally {
+    rmSync(profilePath, { recursive: true, force: true })
+  }
+})
+
 test('Chromium extension discovery only returns loadable MV2 and MV3 browser extensions', () => {
   const profilePath = mkdtempSync(join(tmpdir(), 'profile-extractor-extension-compat-'))
   try {

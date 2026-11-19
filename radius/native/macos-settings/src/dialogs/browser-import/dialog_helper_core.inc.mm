@@ -1,3 +1,5 @@
+#import "nux_import_controls.inc.mm"
+
 static NSInteger const kBrowserImportNextResponse = 1001;
 static NSInteger const kBrowserImportBackResponse = 1002;
 static NSInteger const kBrowserImportArcSpacesResponse = 1003;
@@ -6,6 +8,7 @@ static NSInteger const kBrowserImportRediscoverResponse = 1005;
 static NSInteger const kBrowserImportChromeAccessGrantedResponse = 1006;
 static NSInteger const kBrowserImportSkipResponse = 1007;
 static const void* kBrowserImportBrowserIdKey = &kBrowserImportBrowserIdKey;
+static const void* kBrowserImportOverlayGenerationKey = &kBrowserImportOverlayGenerationKey;
 static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwords__";
 
 static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
@@ -47,6 +50,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 @property(nonatomic, strong) FlippedView* currentImportStepContent;
 @property(nonatomic, strong) ImportFlowAnimationView* importFlowView;
 @property(nonatomic, assign) BOOL embeddedInNux;
+@property(nonatomic, assign) BOOL reviewPreparedImport;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, NSButton*>* arcSpaceCheckboxes;
 @property(nonatomic, strong) FlippedView* arcSpacesList;
 @property(nonatomic, strong) FlippedView* arcSpacesPreviewContainer;
@@ -58,12 +62,53 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 @property(nonatomic, strong) FlippedView* profileSelectionModal;
 @property(nonatomic, strong) NSTextField* profileSelectionTitle;
 @property(nonatomic, strong) NSTextField* profileSelectionSubtitle;
-@property(nonatomic, strong) FlippedView* profileSelectionList;
+@property(nonatomic, strong) NSView* profileSelectionList;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, NSButton*>* profileSelectionCheckboxes;
 @property(nonatomic, copy) NSString* profileSelectionBrowserId;
 @property(nonatomic, strong) FlippedView* overwriteConfirmationOverlay;
 @property(nonatomic, assign) BOOL overwriteConfirmationAccepted;
 @property(nonatomic, copy) NSString* targetAppName;
+// Explicit NUX presentation references; never infer controls by walking the view tree.
+@property(nonatomic, strong) RadiusSettingsOnboardingPage* nuxSourcePage;
+@property(nonatomic, strong) NSTextField* nuxSourceDetails;
+@property(nonatomic, strong) NSButton* nuxProfileButton;
+@property(nonatomic, strong) NSButton* nuxPasswordButton;
+@property(nonatomic, strong) RadiusSettingsOnboardingPage* nuxPasswordPage;
+@property(nonatomic, strong) NSButton* nuxPasswordBackButton;
+@property(nonatomic, copy) NSString* nuxPasswordPromptImagePath;
+@property(nonatomic, copy) NSString* nuxPasswordBrowserId;
+@property(nonatomic, copy) NSArray<NSString*>* nuxPasswordSelectedProfileIds;
+@property(nonatomic, strong) NSButton* nuxSafariButton;
+@property(nonatomic, strong) NSButton* nuxProfileDoneButton;
+@property(nonatomic, strong) NSButton* nuxOverwriteSafeButton;
+@property(nonatomic, strong) RadiusNuxImportWorkspacePreview* nuxSpacesPreview;
+@property(nonatomic, copy) NSString* nuxWorkspaceJSON;
+@property(nonatomic, copy) NSString* nuxPreviewProfileId;
+@property(nonatomic, copy) NSString* nuxSafariExportImagePath;
+@property(nonatomic) BOOL nuxImportRequested;
+- (NSArray<NSView*>*)installNuxSourceInView:(FlippedView*)parent browserCards:(NSArray*)cards warnings:(NSArray*)warnings targetAppName:(NSString*)name;
+- (void)installNuxPasswordConsentInView:(FlippedView*)parent;
+- (BOOL)shouldShowNuxPasswordImportPage;
+- (void)showNuxPasswordImportScreen;
+- (void)confirmNuxPasswordImport:(id)sender;
+- (void)nuxPasswordBack:(id)sender;
+- (BOOL)nuxSourceControlsAreCurrent;
+- (void)continueNuxSource:(id)sender;
+- (void)installNuxChromeAccessInView:(FlippedView*)parent retry:(BOOL)retry;
+- (void)installNuxSafariInView:(FlippedView*)parent;
+- (void)installNuxArcSpacesInView:(FlippedView*)parent;
+- (void)installNuxProfileSelectionInView:(NSView*)parent;
+- (void)renderNuxProfileSelection:(NSString*)browserId;
+- (void)renderNuxProgress:(NSArray<NSDictionary*>*)items browserId:(NSString*)browserId;
+- (void)showNuxKeychainPreparation;
+- (void)updateNuxSourceDetails;
+- (void)updateNuxWorkspacePreview;
+- (void)confirmNuxSpacesImport:(id)sender;
+- (void)nuxSpacesBack:(id)sender;
+- (void)continueNuxSafariArchive:(id)sender;
+- (NSDictionary*)runNuxSelectionInPanel:(NSPanel*)panel resumeChromeImport:(BOOL)resume;
+- (NSDictionary*)preparedNuxSourceImportResult;
+- (BOOL)showNuxOverwriteConfirmation:(NSArray<NSString*>*)names inPanel:(NSPanel*)panel targetAppName:(NSString*)name;
 - (NSArray<NSDictionary*>*)arcProfiles;
 - (void)installArcSpacesViewInView:(FlippedView*)parentView targetAppName:(NSString*)targetAppName;
 - (void)showArcSpacesSelectionScreen;
@@ -143,6 +188,15 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 }
 
 - (NSButton*)currentEmbeddedNuxForwardButton {
+  if (self.embeddedInNux) {
+    if (self.overwriteConfirmationOverlay && !self.overwriteConfirmationOverlay.hidden) return self.nuxOverwriteSafeButton;
+    if (self.passwordContent && self.currentImportStepContent == self.passwordContent) return self.nuxPasswordButton;
+    if (self.profileSelectionOverlay && !self.profileSelectionOverlay.hidden) return self.nuxProfileDoneButton;
+    if (self.importContent && self.currentImportStepContent == self.importContent) return nil;
+    if (self.chromeAccessContent && self.currentImportStepContent == self.chromeAccessContent) return self.chromeAccessContinueButton;
+    if (self.safariContent && self.currentImportStepContent == self.safariContent) return self.nuxSafariButton;
+    return self.nextButton;
+  }
   if (self.importContent && self.currentImportStepContent == self.importContent) return nil;
   if (self.chromeAccessContent && self.currentImportStepContent == self.chromeAccessContent) {
     return self.chromeAccessContinueButton;
@@ -167,8 +221,8 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
                profileCount:(NSInteger)profileCount {
   if (browserId.length == 0) return;
   self.browserCardButtons[browserId] = card;
-  self.browserSelectorRings[browserId] = selectorRing;
-  self.browserSelectorDots[browserId] = selectorDot;
+  if (selectorRing) self.browserSelectorRings[browserId] = selectorRing;
+  if (selectorDot) self.browserSelectorDots[browserId] = selectorDot;
   self.browserProfileCounts[browserId] = @(MAX(0, profileCount));
   self.browserProfiles[browserId] = profiles ? profiles : @[];
   self.browserImportItems[browserId] = importItems ? importItems : @[];
@@ -232,6 +286,11 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 
 - (void)applyBrowserId:(NSString*)browserId selected:(BOOL)selected {
   NSButton* card = self.browserCardButtons[browserId];
+  if (self.embeddedInNux) {
+    card.state = selected ? NSControlStateValueOn : NSControlStateValueOff;
+    card.needsDisplay = YES;
+    return;
+  }
   NSView* selectorRing = self.browserSelectorRings[browserId];
   NSView* selectorDot = self.browserSelectorDots[browserId];
   if ([card isKindOfClass:[BrowserImportCardButton class]]) {
@@ -265,13 +324,16 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
         (self.chromeAccessRequired && [browserId isEqualToString:@"chrome"])) {
       hasSelection = YES;
     } else {
-      hasSelection = [browserId isEqualToString:@"arc"]
+      hasSelection = self.embeddedInNux
+                       ? ([browserId isEqualToString:@"safari"] || [self.browserProfiles[browserId] count] > 0)
+                       : [browserId isEqualToString:@"arc"]
                        ? [self.browserProfiles[browserId] count] > 0
                        : [self.selectedProfileIdsByBrowser[browserId] count] > 0;
     }
   }
   self.nextButton.enabled = hasSelection;
-  self.nextButton.alphaValue = hasSelection ? 1.0 : 0.42;
+  self.nextButton.alphaValue = self.embeddedInNux || hasSelection ? 1.0 : 0.42;
+  if (self.embeddedInNux) [self updateNuxSourceDetails];
   [self refreshEmbeddedNuxNavigation];
 }
 
@@ -288,6 +350,10 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 }
 
 - (void)updateProfileButtonForBrowserId:(NSString*)browserId {
+  if (self.embeddedInNux) {
+    [self updateNuxSourceDetails];
+    return;
+  }
   NSButton* button = self.browserProfileButtons[browserId];
   if (!button) return;
   button.title = [self profileButtonTitleForBrowserId:browserId];
@@ -316,6 +382,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 }
 
 - (void)toggleBrowserSelection:(id)sender {
+  if (self.embeddedInNux && ![self nuxSourceControlsAreCurrent]) return;
   NSString* browserId = objc_getAssociatedObject(sender, kBrowserImportBrowserIdKey);
   if (browserId.length == 0) return;
   if ([self.selectedBrowserIdSet containsObject:browserId]) {
@@ -360,6 +427,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 - (void)resetImportStepLayer:(NSView*)view {
   view.alphaValue = 1.0;
   if (view.layer) {
+    [view.layer removeAnimationForKey:@"nux-page-blur"];view.layer.filters=nil;
     for (NSString* key in @[@"browser-import-step-opacity-in", @"browser-import-step-position-in",
                             @"browser-import-step-opacity-out", @"browser-import-step-position-out"]) {
       [view.layer removeAnimationForKey:key];
@@ -383,6 +451,9 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 
 - (void)showImportOverlay:(NSView*)overlay modal:(NSView*)modal animated:(BOOL)animated {
   if (!overlay) return;
+  NSUInteger generation = [objc_getAssociatedObject(overlay, kBrowserImportOverlayGenerationKey) unsignedIntegerValue] + 1;
+  objc_setAssociatedObject(overlay, kBrowserImportOverlayGenerationKey, @(generation), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  animated = animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   overlay.hidden = NO;
   overlay.wantsLayer = YES;
   modal.wantsLayer = YES;
@@ -394,8 +465,10 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   [self refreshEmbeddedNuxNavigation];
   if (!animated) return;
 
-  CFTimeInterval duration = 0.22;
-  CAMediaTimingFunction* timing = [CAMediaTimingFunction functionWithControlPoints:
+  if(self.embeddedInNux&&[overlay isKindOfClass:RadiusSettingsOnboardingPage.class])RadiusOnboardingBlur(overlay,YES);
+
+  CFTimeInterval duration = self.embeddedInNux ? RadiusNuxNarrativeDuration : RadiusInteractionDuration;
+  CAMediaTimingFunction* timing = self.embeddedInNux ? RadiusNuxNarrativeTiming() : [CAMediaTimingFunction functionWithControlPoints:
                                                                               0.16:1.0
                                                                                   :0.3
                                                                                   :1.0];
@@ -426,6 +499,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   }
 
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if ([objc_getAssociatedObject(overlay, kBrowserImportOverlayGenerationKey) unsignedIntegerValue] != generation) return;
     [self refreshEmbeddedNuxNavigation];
   });
 }
@@ -434,10 +508,13 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
                     modal:(NSView*)modal
                  animated:(BOOL)animated
                completion:(dispatch_block_t)completion {
+  animated = animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   if (!overlay) {
     if (completion) completion();
     return;
   }
+  NSUInteger generation = [objc_getAssociatedObject(overlay, kBrowserImportOverlayGenerationKey) unsignedIntegerValue] + 1;
+  objc_setAssociatedObject(overlay, kBrowserImportOverlayGenerationKey, @(generation), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   if (!animated) {
     overlay.hidden = YES;
     overlay.alphaValue = 1.0;
@@ -448,7 +525,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 
   overlay.wantsLayer = YES;
   modal.wantsLayer = YES;
-  CFTimeInterval duration = 0.18;
+  CFTimeInterval duration = RadiusInteractionDuration;
   CAMediaTimingFunction* timing = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
 
   if (modal.layer) {
@@ -468,6 +545,8 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
       overlay.animator.alphaValue = 0.0;
     }
     completionHandler:^{
+      // A reopened picker owns its visibility; an old fade must not dismiss it.
+      if ([objc_getAssociatedObject(overlay, kBrowserImportOverlayGenerationKey) unsignedIntegerValue] != generation) return;
       overlay.hidden = YES;
       overlay.alphaValue = 1.0;
       if (modal.layer) {
@@ -492,9 +571,8 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   }
 
   NSUInteger transitionGeneration = ++self.importStepTransitionGeneration;
-  BOOL interruptedTransition = [self.currentImportStepContent.layer animationForKey:@"browser-import-step-opacity-in"] != nil;
   BOOL shouldAnimate = animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion &&
-    !interruptedTransition && outgoingViews.count > 0 && self.currentImportStepContent != targetView;
+    outgoingViews.count > 0 && self.currentImportStepContent != targetView;
   self.currentImportStepContent = targetView;
   if (targetView.superview) {
     [targetView.superview addSubview:targetView positioned:NSWindowAbove relativeTo:nil];
@@ -530,10 +608,10 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   }
 
   CGFloat sign = direction < 0.0 ? -1.0 : 1.0;
-  CGFloat incomingTravel = 24.0 * sign;
-  CGFloat outgoingTravel = -18.0 * sign;
-  CFTimeInterval duration = RadiusInteractionDuration;
-  CAMediaTimingFunction* timing = [CAMediaTimingFunction functionWithControlPoints:
+  CGFloat incomingTravel = self.embeddedInNux ? 0 : 24.0 * sign;
+  CGFloat outgoingTravel = self.embeddedInNux ? 0 : -18.0 * sign;
+  CFTimeInterval duration = self.embeddedInNux ? RadiusNuxNarrativeDuration : RadiusInteractionDuration;
+  CAMediaTimingFunction* timing = self.embeddedInNux ? RadiusNuxNarrativeTiming() : [CAMediaTimingFunction functionWithControlPoints:
                                                                               0.16:1.0
                                                                                   :0.3
                                                                                   :1.0];
@@ -544,6 +622,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   incomingOpacity.duration = duration;
   incomingOpacity.timingFunction = timing;
   [targetView.layer addAnimation:incomingOpacity forKey:@"browser-import-step-opacity-in"];
+  if(self.embeddedInNux)RadiusOnboardingBlur(targetView,YES);
 
   CABasicAnimation* incomingTransform = [CABasicAnimation animationWithKeyPath:@"transform"];
   incomingTransform.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeTranslation(incomingTravel, 0.0, 0.0)];
@@ -554,10 +633,11 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 
   for (FlippedView* view in outgoingViews) {
     [self setImportStepView:view visible:YES];
+    if(self.embeddedInNux)RadiusOnboardingBlur(view,NO);
     CABasicAnimation* outgoingOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
     outgoingOpacity.fromValue = @((CGFloat)view.layer.opacity);
     outgoingOpacity.toValue = @(0.0);
-    outgoingOpacity.duration = duration * 0.82;
+    outgoingOpacity.duration = self.embeddedInNux ? duration : duration * 0.82;
     outgoingOpacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     view.layer.opacity = 0.0;
     [view.layer addAnimation:outgoingOpacity forKey:@"browser-import-step-opacity-out"];
@@ -583,3 +663,5 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   });
   [self refreshEmbeddedNuxNavigation];
 }
+
+#import "nux_presentation.inc.mm"

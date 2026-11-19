@@ -24,6 +24,7 @@ import { fetchTabAttachment, setRendererTransport } from './content-fetch-contro
 import { tabContextDebugLog } from './debug-log.ts'
 import { getContentPrefetcher } from './content-prefetcher.ts'
 import { snapshotSources } from './conversation-sources-registry.ts'
+import { browserShellWindowForWindow } from '../browser-shell-windows'
 
 const DEFAULT_TIMEOUT_MS = 20_000
 
@@ -33,9 +34,12 @@ function responseChannel(requestId: string): string {
 
 function pickRendererWebContents(): WebContents | null {
   const focused = BrowserWindow.getFocusedWindow()
-  if (focused && !focused.isDestroyed()) return focused.webContents
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) return win.webContents
+  for (const candidate of [focused, ...BrowserWindow.getAllWindows()]) {
+    // A presentation host has an empty renderer; auxiliary windows may not
+    // install the extraction listener either. Resolve a live shell runtime
+    // in BOTH focused and background dispatch paths.
+    const runtime = browserShellWindowForWindow(candidate)
+    if (runtime && !runtime.isDestroyed() && !runtime.webContents.isDestroyed()) return runtime.webContents
   }
   return null
 }

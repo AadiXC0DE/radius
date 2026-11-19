@@ -1,3 +1,7 @@
+import { getSettingsImportFlow } from './import-data/runtime'
+import { arrangeSettingsImports } from './import-data/presentation'
+import { buildSavedDataPane } from './saved-data-settings'
+import { getSavedDataLibrarySnapshot } from './saved-data-runtime'
 import { buildAppIconOptions } from './app-icon-snapshot'
 import { arrangeNativeSettingsPanes } from '@shared/settings/presentation'
 import { syncSettingsRows, syncSettingsState } from '@main/features/sync/sync-settings'
@@ -108,6 +112,8 @@ type ElectronContentBlockingSession = Session & {
 }
 
 const NATIVE_ICON_TO_SF_SYMBOL: Record<SettingsIconId, string> = {
+  key: 'key',
+  creditcard: 'creditcard',
   account: 'person.crop.rectangle',
   tabs: 'square.on.square',
   privacy: 'hand.raised',
@@ -165,7 +171,7 @@ const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINIT
   }))
 
 const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
-  'general', 'appearance', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'privacy',
+  'general', 'appearance', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'passwords', 'autofill', 'privacy',
   'extensions', 'advanced', 'about',
 ]
 
@@ -352,51 +358,12 @@ function effectiveDefaultChatModelId(
 }
 
 /**
- * Build the Advanced → Chat "Default model" dropdown from the same runtime
- * catalogs the new-chat resolver validates against. Pi internal-runtime models
- * and disabled entries are omitted (they aren't user-pickable for a new chat).
- * Selecting an option writes `[chat] default_model` to ~/.radius/settings.toml via
- * the `set-default-chat-model` action.
- *
- * The row reflects the *effective* new-chat model: the hand-declared default
- * when it still exists in a catalog, otherwise the bundled default provider's
- * catalog default — matching `resolveInitialRuntimeSelection` on the renderer.
- */
-function buildDefaultChatModelMenu(
-  runtimeCatalogs: AgentHarnessRuntimeCatalogsByProvider,
-  declaredModelId: string | undefined,
-): DefaultChatModelMenu {
-  const catalogs = selectableRuntimeCatalogs(runtimeCatalogs)
-  const effectiveModelId = effectiveDefaultChatModelId(runtimeCatalogs, declaredModelId)
-  let value = 'System default'
-  const menuOptions = catalogs.flatMap((catalog, catalogIndex) =>
-    catalog.models
-      .filter((model) => !model.disabled)
-      .map((model, modelIndex) => {
-        const selected = model.id === effectiveModelId
-        const label = `${catalog.shortLabel} · ${model.label}`
-        if (selected) value = label
-        return {
-          id: model.id,
-          label,
-          selected,
-          // Separator line between provider groups so the long flat list
-          // reads as Claude Code / Codex / Cursor sections.
-          ...(catalogIndex > 0 && modelIndex === 0 ? { separatorBefore: true } : {}),
-          actionPayload: { type: 'set-default-chat-model' as const, model: model.id },
-        }
-      }),
-  )
-
-  return { value, menuOptions }
-}
-
-/**
  * Build the Advanced → Chat "Default effort" dropdown: the reasoning-effort
  * level new agent chats start with, persisted as `[chat] effort` in
  * ~/.radius/settings.toml via the `set-default-chat-effort` action. Options come
- * from the effective default chat model's supported levels (the same model the
- * "Default model" row shows), and the selected value mirrors the renderer's
+ * from the effective default chat model's supported levels (the hand-declared
+ * default when it still exists in a catalog, otherwise the bundled default
+ * provider's catalog default), and the selected value mirrors the renderer's
  * `clampRuntimeIntelligenceLevelForRuntimeModel`, so the row reflects the
  * effort a new chat will actually use. Absent when that model doesn't think.
  */
@@ -1151,7 +1118,7 @@ function buildNativeChatPane(options: {
       id: agent.id,
       label: agent.label,
       logo: agent.logo,
-      // Presentational only; the default for new chats is Advanced -> Default model.
+      // Presentational only; the default for new chats is set from the model picker.
       selected: index === 0,
       actionPayload: { type: 'noop', reason: 'Harness selection is controlled by the chat runtime.' },
     })),
@@ -1215,6 +1182,13 @@ function getContentBlockingPrefsForSettings(
   }
 }
 
+/** The Bring In pane as native Settings shows it, for a snapshot or an action reply. */
+export function buildSettingsImportPane(): NativeSettingsPaneSnapshot {
+  const pane = getSettingsImportFlow().snapshot()
+  for (const row of pane.rows ?? []) if (row.id === 'safari-export-guide') row.imagePath = resolveBrowserShellAssetPath('settings/browser-import/safari-export-menu.png')
+  return pane
+}
+
 export async function buildNativeSettingsSnapshot(
   options?: SettingsWindowShowOptions,
   buildOptions: { harnessAuthMode?: HarnessAuthSnapshotMode } = {},
@@ -1227,7 +1201,6 @@ export async function buildNativeSettingsSnapshot(
   const runtimeCatalogs = listRuntimeManagedAgentRuntimeCatalogs({
     preferences: { ...preferences, piRuntimeModelOverrides: getPiRuntimeModelOverrides() },
   })
-  const defaultChatModelMenu = buildDefaultChatModelMenu(runtimeCatalogs, declaredChatDefaults?.model)
   const defaultChatEffortMenu = buildDefaultChatEffortMenu(
     runtimeCatalogs,
     declaredChatDefaults?.model,
@@ -1543,22 +1516,6 @@ export async function buildNativeSettingsSnapshot(
                 profileId: options?.profileId,
               },
             }),
-            infoRow('passwords', 'Passwords', {
-              value: 'key',
-              actionPayload: {
-                type: 'open-profile-url',
-                url: 'radius://password-manager/passwords',
-                profileId: options?.profileId,
-              },
-            }),
-            infoRow('credit-cards', 'Credit Cards', {
-              value: 'creditcard',
-              actionPayload: {
-                type: 'open-profile-url',
-                url: 'radius://settings/payments',
-                profileId: options?.profileId,
-              },
-            }),
             infoRow('notifications', 'Notifications', {
               value: 'bell.badge',
               actionPayload: {
@@ -1601,11 +1558,6 @@ export async function buildNativeSettingsSnapshot(
               },
             }),
             sectionHeader('advanced-chat-header', 'Chat'),
-            infoRow('default-chat-model', 'Default model', {
-              description: 'Model new agent chats start with. Saved to ~/.radius/config.toml.',
-              value: defaultChatModelMenu.value,
-              menuOptions: defaultChatModelMenu.menuOptions,
-            }),
             ...(defaultChatEffortMenu
               ? [infoRow('default-chat-effort', 'Default effort', {
                   description: 'Reasoning effort new agent chats start with. Saved to ~/.radius/config.toml.',
@@ -1686,8 +1638,16 @@ export async function buildNativeSettingsSnapshot(
     }),
   }
   arrangeNativeSettingsPanes(panes)
+  const savedDataProfiles = getProfileRegistry().listProfiles().filter(profile => !profile.offTheRecord)
+  for (const section of ['passwords', 'autofill'] as const) {
+    panes[section] = buildSavedDataPane(section, savedDataProfiles)
+  }
+  panes['saved-data'] = getSavedDataLibrarySnapshot()
+  arrangeSettingsImports(panes, getSettingsImportFlow())
+  panes.imports = buildSettingsImportPane()
 
-  const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === selectedPaneId) ? selectedPaneId : 'general'
+  const toolbarPaneId = panes[selectedPaneId]?.parentPaneId ?? selectedPaneId
+  const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === toolbarPaneId) ? toolbarPaneId : 'general'
 
   return {
     selectedPaneId,

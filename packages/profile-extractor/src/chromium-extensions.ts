@@ -12,6 +12,9 @@ export type ChromiumExtensionInstallation = {
   path: string
   /** Pinned to the source browser's toolbar; null when the profile records no pinning state. */
   pinnedInSource: boolean | null
+  fromStore?: boolean
+  /** Explicit source grant only; discovery must not grant file access. */
+  allowFileAccessInSource?: boolean
 }
 
 export type ChromiumExtensionImportCompatibility =
@@ -22,7 +25,10 @@ type ChromiumExtensionPreferences = {
   extensions?: {
     settings?: Record<string, {
       state?: unknown
+      from_webstore?: unknown
+      file_access?: unknown
       disable_reasons?: unknown
+      newAllowFileAccess?: unknown
     }>
     pinned_extensions?: unknown
   }
@@ -208,13 +214,17 @@ export function discoverChromiumExtensions(profilePath: string): ChromiumExtensi
   return extensionIds
     .filter((extensionId) => CHROMIUM_EXTENSION_ID_PATTERN.test(extensionId))
     .filter((extensionId) => enabledByPreferences(preferences, extensionId))
-    .map((extensionId) => {
+    .map((extensionId): ChromiumExtensionInstallation | null => {
       const installation = latestVersionDirectory(join(extensionRoot, extensionId))
       return installation
         ? {
             ...installation,
             id: extensionId,
+            ...(typeof preferences.extensions?.settings?.[extensionId]?.from_webstore === 'boolean'
+              ? { fromStore: preferences.extensions.settings[extensionId].from_webstore as boolean } : {}),
             pinnedInSource: pinnedIds === null ? null : pinnedIds.has(extensionId),
+            allowFileAccessInSource: preferences.extensions?.settings?.[extensionId]?.newAllowFileAccess === true
+              || preferences.extensions?.settings?.[extensionId]?.file_access === true,
           }
         : null
     })

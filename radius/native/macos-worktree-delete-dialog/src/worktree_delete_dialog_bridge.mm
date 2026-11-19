@@ -2067,6 +2067,20 @@ NSRect OverlayRectInContainer(NSView* sourceView, NSView* containerView) {
   return [sourceView convertRect:overlay toView:containerView];
 }
 
+bool CanReclaimModalKeyboardFocus(BSWorktreeDeleteDialogSession* session) {
+  // Page-scoped prompts deliberately yield to browser chrome and other panes.
+  // A window modal must keep its advertised shortcuts after Chromium focuses
+  // the underlying page, but must never take them from a newer dialog/sheet.
+  if (session.pageScoped || !session.trapsFocus || session.parentWindow.attachedSheet) return false;
+  for (NSView* view in session.containerView.subviews.reverseObjectEnumerator) {
+    if ([view isKindOfClass:BSWorktreeDeleteDialogRootView.class] &&
+        !view.isHiddenOrHasHiddenAncestor) {
+      return view == session.overlayView;
+    }
+  }
+  return false;
+}
+
 void InstallKeyMonitor(BSWorktreeDeleteDialogSession* session) {
   __weak BSWorktreeDeleteDialogSession* weakSession = session;
   session.keyMonitor = [NSEvent
@@ -2077,7 +2091,6 @@ void InstallKeyMonitor(BSWorktreeDeleteDialogSession* session) {
                                    if (strongSession.overlayView.hidden) return event;
                                    if (!strongSession.keyboardActive) return event;
                                    if (event.window != strongSession.parentWindow) return event;
-                                   if (![strongSession ownsFirstResponder]) return event;
                                    NSString* chars = event.charactersIgnoringModifiers ?: @"";
                                    NSEventModifierFlags modifiers =
                                      event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
@@ -2085,6 +2098,15 @@ void InstallKeyMonitor(BSWorktreeDeleteDialogSession* session) {
                                      (modifiers & (NSEventModifierFlagCommand |
                                                     NSEventModifierFlagOption |
                                                     NSEventModifierFlagControl)) != 0;
+                                   if (![strongSession ownsFirstResponder]) {
+                                     BOOL isDialogKey = event.keyCode == 53 || [chars isEqualToString:@"\e"] ||
+                                       (strongSession.acceptsReturnKey && (event.keyCode == 36 || event.keyCode == 76)) ||
+                                       (strongSession.trapsFocus && (event.keyCode == 48 || event.keyCode == 49));
+                                     if (hasCommandOptionOrControl || !isDialogKey ||
+                                         !CanReclaimModalKeyboardFocus(strongSession)) return event;
+                                     [strongSession focusInitialControl];
+                                     if (![strongSession ownsFirstResponder]) return event;
+                                   }
                                    if (event.keyCode == 48) {
                                      if (hasCommandOptionOrControl || !strongSession.trapsFocus) {
                                        return event;

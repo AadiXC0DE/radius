@@ -14,7 +14,7 @@ final class RadiusNativeUpdateControlTests: XCTestCase {
         XCTAssertEqual(footer.update.maxY, 692)
         XCTAssertEqual(footer.update.width, 32)
         XCTAssertGreaterThanOrEqual(footer.spaces.width, 24)
-        let controls = [footer.update, footer.spaces, footer.addSpace] + (downloads ? [footer.downloads] : [])
+        let controls = [footer.update, footer.spaces, footer.addSpace]
         for (index, frame) in controls.enumerated() {
           XCTAssertTrue(CGRect(x: 0, y: 0, width: width, height: 700).contains(frame))
           for other in controls.dropFirst(index + 1) { XCTAssertFalse(frame.intersects(other)) }
@@ -159,7 +159,11 @@ final class RadiusNativeUpdateControlTests: XCTestCase {
     XCTAssertFalse(control.isHidden)
     XCTAssertGreaterThan(control.frame.width, 0)
     XCTAssertTrue(control.superview!.bounds.contains(control.frame))
+    let downloads = try XCTUnwrap(control.superview?.subviews.compactMap { $0 as? RadiusNativeDownloadsControlView }.first)
+    XCTAssertTrue(downloads.isHidden)
+    let updateFrame = control.frame
     let button = control.button
+    let updateButtonSize = button.frame.size
     XCTAssertEqual(control.frame.width, 32)
     XCTAssertEqual(button.frame.size, CGSize(width: 24, height: 24))
     XCTAssertEqual(button.attributedTitle.string, "")
@@ -182,20 +186,22 @@ final class RadiusNativeUpdateControlTests: XCTestCase {
     XCTAssertEqual(intents.last?["updateAction"] as? String, "download-update")
     if let directory = ProcessInfo.processInfo.environment["RADIUS_UPDATE_EVIDENCE_DIR"] {
       try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-      for dark in [false, true] {
-        controller.update(state: state(true, dark: dark), animated: false)
+      for dark in [false, true] { for updating in [false, true] {
+        controller.update(state: state(updating, dark: dark), animated: false)
+        controller.updateAppUpdate(.init(visible: updating, enabled: true))
+        let prefix = updating ? "update" : "downloads"
         let sidebar = try XCTUnwrap(control.superview)
         sidebar.layoutSubtreeIfNeeded(); sidebar.displayIfNeeded()
         let bitmap = try XCTUnwrap(sidebar.bitmapImageRepForCachingDisplay(in: sidebar.bounds))
         sidebar.cacheDisplay(in: sidebar.bounds, to: bitmap)
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(
-          to: URL(fileURLWithPath: directory).appendingPathComponent(dark ? "footer-dark.png" : "footer-light.png"))
+          to: URL(fileURLWithPath: directory).appendingPathComponent("\(prefix)-\(dark ? "dark" : "light").png"))
         let footerBounds = CGRect(x: 0, y: sidebar.bounds.maxY - 56, width: sidebar.bounds.width, height: 56)
         let footerBitmap = try XCTUnwrap(sidebar.bitmapImageRepForCachingDisplay(in: footerBounds))
         sidebar.cacheDisplay(in: footerBounds, to: footerBitmap)
         try XCTUnwrap(footerBitmap.representation(using: .png, properties: [:])).write(
-          to: URL(fileURLWithPath: directory).appendingPathComponent(dark ? "footer-crop-dark.png" : "footer-crop-light.png"))
-      }
+          to: URL(fileURLWithPath: directory).appendingPathComponent("\(prefix)-crop-\(dark ? "dark" : "light").png"))
+      } }
     }
     controller.update(state: state(false), animated: false)
     controller.updateAppUpdate(.init())

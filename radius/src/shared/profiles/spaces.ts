@@ -1,5 +1,6 @@
 import { parseSpaceLook, type SpaceLook } from './space-look'
 import { isProfileColorId, type ProfileColorId } from './palette'
+import type { BrowserImportOrigin } from './import-origin'
 
 /** A Space owns presentation and window sessions, never a cookie partition. */
 export interface BrowserShellSpace {
@@ -10,6 +11,7 @@ export interface BrowserShellSpace {
   icon?: string
   look?: SpaceLook
   createdAtMs: number
+  importOrigin?: BrowserImportOrigin
 }
 
 export interface CreateSpaceInput { profileId: string; name: string; color: ProfileColorId; look?: SpaceLook; icon?: string }

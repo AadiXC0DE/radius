@@ -20,7 +20,7 @@ export function writeImportedTabsArchive(
   profileId: string | null,
   snapshot: BrowserShellImportedTabsSnapshot | null | undefined,
 ): boolean {
-  if (!snapshot?.tabs.length) return false
+  if (!snapshot || (!snapshot.tabs.length && !snapshot.groups.length)) return false
   try {
     writeJsonAtomic(importedTabsArchivePath(profileId), snapshot)
     return true

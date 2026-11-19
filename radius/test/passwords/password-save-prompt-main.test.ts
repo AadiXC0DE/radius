@@ -42,6 +42,12 @@ const hooks = registerHooks({
     if (specifier === '@main/features/passwords/native-password-save-prompt-bridge') {
       return { shortCircuit: true, url: 'data:text/javascript,export const getNativePasswordSavePromptBridge = () => globalThis.__passwordPromptMainTestBridge' }
     }
+    if (specifier === '@main/features/native-shell/native-browser-shell-bridge') {
+      return { shortCircuit: true, url: 'data:text/javascript,export const getNativeBrowserShellBridge = () => ({ isPasswordSavePromptAvailable: () => false })' }
+    }
+    if (specifier === '@main/features/native-shell/native-browser-shell') {
+      return { shortCircuit: true, url: 'data:text/javascript,export const getNativeBrowserShellIdForWebContents = () => null' }
+    }
     if (specifier === '@shared/password-save-prompt/contracts') {
       return nextResolve(new URL('../../src/shared/password-save-prompt/contracts.ts', import.meta.url).href, context)
     }

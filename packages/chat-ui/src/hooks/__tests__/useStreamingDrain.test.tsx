@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useStreamingDrain } from '../useStreamingDrain'
+import { TranscriptPlaybackContext } from '../../contexts/TranscriptPlaybackContext'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true
@@ -45,6 +46,19 @@ describe('useStreamingDrain', () => {
     })
     container.remove()
     vi.restoreAllMocks()
+  })
+
+  it('replay uses supplied prefixes, supports seeking, and never starts its own clock', async () => {
+    for (const text of ['', 'Greptile flagged', 'Greptile flagged two fixes', 'Greptile', '']) {
+      await act(async () => {
+        root.render(<TranscriptPlaybackContext.Provider value={{ elapsedMs: 1000, disclosureOpenFraction: 0, textIsPlaybackControlled: true }}>
+          <StreamingDrainProbe text={text} isFinal={false} />
+        </TranscriptPlaybackContext.Provider>)
+      })
+      expect(container.textContent).toBe(text)
+      expect(requestAnimationFrameSpy).not.toHaveBeenCalled()
+      expect(container.firstElementChild?.getAttribute('data-settled-version')).toBe('0')
+    }
   })
 
   it('does not schedule a drain frame for already-complete historical text', async () => {

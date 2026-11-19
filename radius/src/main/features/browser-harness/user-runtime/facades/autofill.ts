@@ -3,16 +3,13 @@ import type { Rectangle, WebContents } from 'electron'
 import { getBrowserPageSession } from '../../page-session/index.ts'
 import { withTimeout } from '../../operations/browser-harness-utils.ts'
 import { BROWSER_RUN_INPUT_TIMEOUT_MS } from '../constants.ts'
-import {
-  parseBrowserRunClickInput,
-  parseBrowserRunDomNodeInput,
-} from '../inputs.ts'
+import { parseBrowserRunClickInput } from '../inputs.ts'
 import {
   sendClickToWebContents,
   type BrowserRunCursorMove,
 } from '../native-input.ts'
 
-type AutofillKind = 'password' | 'address' | 'payment' | 'generated-password'
+type AutofillKind = 'address' | 'payment'
 type FilledFieldKind = 'username' | 'password' | 'address' | 'payment'
 
 type AutofillSuggestion = {
@@ -38,9 +35,19 @@ type AutofillActionResult = {
 
 type NativeAutofillWebContents = WebContents & {
   _autofillState?: () => unknown
-  _autofillAccept?: (input: { id?: string; index?: number }) => unknown
   _autofillDismiss?: () => unknown
-  _passwordsFillBestMatch?: (input: { submit?: boolean }) => unknown
+}
+
+type CredentialApiUnavailableResult = {
+  success: false
+  reason: 'credential_api_unavailable'
+}
+
+// P5 is default-off until native actor/target grants and readback protections
+// are audited. This semantic API gate is not a sandbox for other agent tools.
+// No environment flag, unlocked vault, or caller-supplied approval enables it.
+function credentialApiUnavailable(): CredentialApiUnavailableResult {
+  return { success: false, reason: 'credential_api_unavailable' }
 }
 
 export type BrowserRunAutofillFacadeOptions = {
@@ -49,10 +56,8 @@ export type BrowserRunAutofillFacadeOptions = {
 }
 
 const AUTOFILL_KINDS = new Set<AutofillKind>([
-  'password',
   'address',
   'payment',
-  'generated-password',
 ])
 
 const FILLED_FIELD_KINDS = new Set<FilledFieldKind>([
@@ -104,13 +109,16 @@ function normalizeState(value: unknown): AutofillState {
     ? raw.suggestions.flatMap((item): AutofillSuggestion[] => {
         const suggestion = asRecord(item)
         const kind = suggestion.kind
+        // Do not expose even opaque credential IDs, account labels, or lock
+        // metadata before authorization. Unknown kinds also fail closed.
+        if (typeof kind !== 'string' || !AUTOFILL_KINDS.has(kind as AutofillKind)) {
+          return []
+        }
         if (
           typeof suggestion.id !== 'string' ||
           typeof suggestion.index !== 'number' ||
           !Number.isInteger(suggestion.index) ||
-          suggestion.index < 0 ||
-          typeof kind !== 'string' ||
-          !AUTOFILL_KINDS.has(kind as AutofillKind)
+          suggestion.index < 0
         ) {
           return []
         }
@@ -118,16 +126,16 @@ function normalizeState(value: unknown): AutofillState {
           id: suggestion.id,
           index: suggestion.index,
           kind: kind as AutofillKind,
-          label: kind === 'generated-password' ? null : normalizeStringOrNull(suggestion.label),
-          sublabel: kind === 'generated-password' ? null : normalizeStringOrNull(suggestion.sublabel),
+          label: normalizeStringOrNull(suggestion.label),
+          sublabel: normalizeStringOrNull(suggestion.sublabel),
           ...(suggestion.locked === true ? { locked: true } : {}),
         }]
       })
     : []
 
   return {
-    visible: raw.visible === true,
-    anchor,
+    visible: suggestions.length > 0 && raw.visible === true,
+    anchor: suggestions.length > 0 ? anchor : null,
     suggestions,
   }
 }
@@ -208,27 +216,10 @@ export function createAutofillFacades(options: BrowserRunAutofillFacadeOptions):
         ? { shown: true }
         : { shown: false, reason: 'no_suggestions' }
     },
-    accept: (input: unknown = {}) => {
-      const candidate = asRecord(input)
-      const id = typeof candidate.id === 'string' && candidate.id.trim()
-        ? candidate.id.trim()
-        : undefined
-      const index = typeof candidate.index === 'number' &&
-        Number.isInteger(candidate.index) &&
-        candidate.index >= 0
-        ? candidate.index
-        : undefined
-      if (!id && index === undefined) {
-        throw new Error('tab.autofill.accept expects an opaque id or suggestion index.')
-      }
-      if (typeof native._autofillAccept !== 'function') {
-        return { success: false, reason: 'no_suggestions' }
-      }
-      return normalizeActionResult(native._autofillAccept.call(wc, {
-        ...(id ? { id } : {}),
-        ...(index === undefined ? {} : { index }),
-      }))
-    },
+    // A popup can change between state() and acceptance. Client-side filtering
+    // cannot make even an address ID/index safe; disable all semantic accept
+    // until native revision-bound selection and authorization are available.
+    accept: (_input: unknown = {}): CredentialApiUnavailableResult => credentialApiUnavailable(),
     dismiss: () => {
       if (typeof native._autofillDismiss !== 'function') {
         return { success: true }
@@ -238,20 +229,9 @@ export function createAutofillFacades(options: BrowserRunAutofillFacadeOptions):
   }
 
   const passwords = {
-    fillBestMatch: async (input: unknown = {}) => {
-      const nodeId = optionalNodeId(input)
-      if (nodeId) {
-        parseBrowserRunDomNodeInput(input, 'tab.passwords.fillBestMatch')
-        await autofill.trigger({ node_id: nodeId })
-      }
-      if (typeof native._passwordsFillBestMatch !== 'function') {
-        return { success: false, reason: 'no_suggestions' }
-      }
-      const candidate = asRecord(input)
-      return normalizeActionResult(native._passwordsFillBestMatch.call(wc, {
-        submit: candidate.submit === true,
-      }))
-    },
+    // Keep the compatibility response async, but deny before reading input,
+    // resolving/focusing/clicking a node, native fill, or submission.
+    fillBestMatch: async (_input: unknown = {}): Promise<CredentialApiUnavailableResult> => credentialApiUnavailable(),
   }
 
   return { autofill, passwords }

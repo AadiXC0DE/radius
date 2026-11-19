@@ -72,7 +72,7 @@ test('native session ownership has no route-8 rollback modes or file fallback', 
 
   assert.doesNotMatch(equivalenceSource, /TabSessionReadMode|selectTabSessionRead|RADIUS_TAB_SESSION_READ_MODE/)
   assert.doesNotMatch(storeSource, /legacy|shadow|route8|writeProfileSnapshotFile|readProfileSnapshotFile/)
-  assert.match(storeSource, /return normalizeProfileSnapshot\(browserSession\.getBrowserTabSession\(\)\)/)
+  assert.match(storeSource, /const raw = browserSession\.getBrowserTabSession\(\)[\s\S]*const snapshot = normalizeProfileSnapshot\(raw\)/)
 
   const profileWriter = storeSource.slice(
     storeSource.indexOf('function writeProfileSnapshot('),
@@ -80,7 +80,7 @@ test('native session ownership has no route-8 rollback modes or file fallback', 
   )
   assert.match(
     profileWriter,
-    /browserSession\.setBrowserTabSession\([\s\S]*compareTabSessionSnapshots\(readback, normalized\)\.equivalent/,
+    /browserSession\.setBrowserTabSession\(nativeSnapshot\)[\s\S]*compareTabSessionSnapshots\(readback, nativeSnapshot\)\.equivalent/,
     'profile writes must use the native store and verify a complete readback',
   )
 

@@ -1,7 +1,7 @@
 import { createFeedbackCorrelation } from './feedback-correlation'
 import { privateReplayOptions } from './replay-policy'
 import { setDiagnosticReporter } from '@inspector/logger'
-import { sanitizeSentryEvent, sanitizeSentryLog, safeErrorAttributes } from '@inspector/observability'
+import { sanitizeSentryBreadcrumb, sanitizeSentryEvent, sanitizeSentryLog, safeErrorAttributes } from '@inspector/observability'
 import * as Sentry from '@sentry/electron/renderer'
 import { init as reactInit } from '@sentry/react'
 import { getRadiusCoreSentryDiagnostics } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
@@ -66,6 +66,7 @@ export function initSentryRenderer(options: { feedback?: boolean } = {}): void {
         sendDefaultPii: false,
         maxBreadcrumbs: 60,
         maxValueLength: 1024,
+        beforeBreadcrumb: sanitizeSentryBreadcrumb,
         beforeSendLog: sanitizeSentryLog,
         beforeSendTransaction: sanitizeSentryEvent,
         tracePropagationTargets: [/^https:\/\/(?:www\.)?(?:radiusbrowser\.com|tryinspector\.com|release-kit\.dev)(?:\/|$)/],

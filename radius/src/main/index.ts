@@ -1,3 +1,4 @@
+import { startHistoryImports } from './features/settings/import-data/history-runtime'
 // Must be the first import: installs `error` listeners on stdout/stderr
 // before anything else can log, so a Ctrl+C teardown that closes the
 // parent pipe doesn't surface as an EPIPE uncaught exception popup.
@@ -7,6 +8,8 @@ import '@main/lib/swallow-stdio-epipe'
 // crashes — install before any dependency can register one.
 import '@main/lib/observability/fatal-signal-guard-install'
 import { spaceContextMenuItems } from '@main/features/profiles/space-context-menu'
+import { confirmSpaceDeletion } from '@main/features/profiles/space-deletion'
+import { showNativeBrowserDialog } from '@main/features/dialogs/native-browser-dialog'
 import { openSpaceThemeEditor } from '@main/features/profiles/space-theme-editor'
 import { openSpaceIconEditor } from '@main/features/profiles/space-icon-editor'
 import { applyGeneralRuntimeSettings, initializeGeneralRuntimeSettings } from '@main/features/settings/general-runtime-settings'
@@ -14,10 +17,10 @@ import { commitSpaceProfileChange } from '@main/features/profiles/registry/chang
 import { getSpaceDownloadSettings } from '@main/features/settings/space-download-settings'
 import { downloadService } from '@main/features/downloads/download-service'
 import { configureSpaceSettingsTabCounts } from '@main/features/settings/space-settings-snapshot'
-import { spaceLookAccent } from '@shared/profiles/space-look'
+import { defaultSpaceLook, parseSpaceLook, spaceLookAccent } from '@shared/profiles/space-look'
 
 import { execFile } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 // #region DEBUG
 import { appendFileSync } from 'node:fs'
@@ -25,7 +28,6 @@ import { appendFileSync } from 'node:fs'
 import { textFileRevision, writeBrowserShellTextFile } from '@main/lib/files/write-text-file'
 import { existsSync, mkdirSync, promises as fsPromises, readFileSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
@@ -661,8 +663,8 @@ import {
   type BrowserShellProfileWindowSession,
   type BrowserShellTabSessionSnapshot,
 } from '@shared/tabs/tab-session'
+import { ensureGettingStartedTabGroup } from '@main/features/nux/getting-started-tab-group'
 import {
-  GETTING_STARTED_TAB_GROUP_NAME,
   GETTING_STARTED_TAB_URLS,
   withGettingStartedTabGroup,
 } from '@shared/tabs/getting-started-tabs'
@@ -732,17 +734,8 @@ import {
   type BrowserShellExtensionInstallConfirmRequest,
   type BrowserShellExtensionInstallConfirmResponse,
 } from '@shared/browser-extensions/install-contracts'
-import type { BrowserShellNuxStampAsset } from '@shared/nux/contracts'
-import {
-  getBundledFallbackStamp,
-  getRandomBundledStampOwnerTag,
-  getRandomStamp,
-} from '@main/features/nux/nux-stamps'
 import { installApplicationMenu, syncApplicationUpdateMenu, type DevNuxReplaySection } from '@main/lib/application-menu'
-import {
-  ensureRadiusCommandForCurrentApp,
-  showRadiusTerminalCommandRepair,
-} from '@main/features/cli/command-line-tool'
+import { ensureRadiusCommandForCurrentApp } from '@main/features/cli/command-line-tool'
 import {
   extractDefaultBrowserUrlsFromArgv,
   getDefaultBrowserStatus,
@@ -1109,6 +1102,7 @@ import {
 } from '@main/windows/agent-window-mode'
 import { createBrowserShellWindowOpenHandler } from '@main/windows/browser-shell-window-open-policy'
 import { createBrowserWindow } from '@main/windows/create-browser-window'
+import { createPresentationWindow } from '@main/windows/create-presentation-window'
 import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
 import { AppQuitLifecycle, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
@@ -1121,6 +1115,7 @@ import {
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
 import {
   configureProfileSettingsActions,
+  connectAgentHarnessFromChat,
   setSpaceProfileFromMenu,
   openSettingsWindow,
   refreshSettingsWindow,
@@ -1189,6 +1184,16 @@ import {
 import { runChromeBrowserImportWizard } from '@main/features/profiles/import/browser-import-dialog'
 import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
 import { createNuxBrowserImportDiscovery } from '@main/features/nux/nux-browser-import-discovery'
+import { createNuxImportLifecycle } from '@main/features/nux/nux-import-coordinator'
+import { nuxAppearancePreview, refreshNuxAppearancePreview } from '@main/features/nux/nux-appearance-preview'
+import { NuxBootstrapStore, recoverNuxBootstrapProfile } from '@main/features/nux/nux-bootstrap-store'
+import { nuxInitialBrowserSession } from '@main/features/nux/nux-bootstrap-profile'
+import { nuxProfileDebug } from '@main/features/nux/nux-profile-debug'
+import { suppressBrowserPrompts } from '@main/features/browser-surfaces/browser-prompt-suppression'
+import { loadFaviconMaps, faviconForUrl } from '@main/features/profiles/import/lib/source-favicon-maps'
+import { createNuxImportResultPage } from '@main/features/nux/nux-import-result-page'
+import { NuxPasswordSetup, type NuxPasswordCapabilities } from '@main/features/nux/nux-password-setup'
+import type { BrowserImportOutcome } from '@main/features/nux/nux-import-outcome'
 import {
   type BrowserImportLaunchResult,
   runBrowserImportLaunch,
@@ -1207,6 +1212,7 @@ import {
   activeProfileSpaceWindow, attachProfileSpacePresentation, configureProfileSpacePresentation,
   forgetProfileSpacePresentation, presentProfileSpace, profileSpaceHost, stableProfileWindowEnabled,
   installProfileSurfaceCloseHandler, profileSpaceIsClosing, closeProfileSpaceMember,
+  createProfileSpaceSurface, isProfileSpacePresentationHost, focusActiveProfileSpace,
 } from '@main/features/profiles/window-manager/profile-space-presentation'
 import { presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/features/native-shell/native-browser-shell'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
@@ -1877,6 +1883,14 @@ const appQuitLifecycle = new AppQuitLifecycle({
 let updateRestartWindowCloseGuarded = false
 let startupNativeNuxInProgress = false
 let startupNativeNuxCloseRequestedAsCompletion = false
+let startupNativeNuxBrowserWindow: BrowserWindow | null = null
+let startupNativeNuxCompletionPending = false
+let startupNativeNuxGettingStartedSeeded = false
+let startupNativeNuxPreparation: {
+  host: BrowserWindow
+  key: string
+  promise: Promise<BrowserWindow | null>
+} | null = null
 let startupAgentRuntimeProvisioningScheduled = false
 let startupRadiusCommandRepairScheduled = false
 
@@ -2137,6 +2151,23 @@ function setBrowserTabShortcutFocusState(
 function isBrowserTabShortcutTerminalFocused(windowId: number): boolean {
   const state = browserTabShortcutFocusByWindowId.get(windowId)
   return state !== undefined && (state.localTerminal || state.contentTerminal)
+}
+
+function revealBrowserSpaceWindow(window: BrowserWindow): void {
+  if (stableProfileWindowEnabled) {
+    // Dock activation can arrive before ready-to-show or name an inactive
+    // retained runtime. Reveal its physical host without selecting that
+    // runtime in just the JS controller: native chrome/viewport ownership
+    // must remain on the already-presented Space.
+    const host = profileSpaceHost(window)
+    if (host.isDestroyed()) return
+    if (host.isMinimized()) host.restore()
+    showWindowRespectingActivationMode(host)
+    return
+  }
+  if (window.isMinimized()) window.restore()
+  for (const sibling of profileSpaces.activate(window)) sibling.hide()
+  showWindowRespectingActivationMode(window)
 }
 
 function focusedBrowserShellWindowForShortcut(options: { targetWindow?: BrowserWindow }): BrowserWindow | null {
@@ -2401,42 +2432,23 @@ function populateNativeGettingStartedTabGroup(window: BrowserWindow): boolean {
     'main.dev.populate-new-user-education-tabs',
     GETTING_STARTED_TAB_URLS.length,
   )
-  const createdTabIds = GETTING_STARTED_TAB_URLS.map((url) => {
-    const created = nativeWindow.createBrowserTab?.({
-      active: false,
-      allowChromeHistory: profile.allowChromeHistory !== false,
-      allowChromeSettings: profile.allowChromeSettings !== false,
-      allowChromeWebUI: profile.allowChromeWebUI !== false,
-      allowPopups: true,
-      autoDiscardable: true,
-      cause,
-      currentWindowCauseJson: newTabShortcutCauseJson(cause),
-      highlighted: false,
-      partition: profile.partition,
-      preloadPath: getContentViewKeybindingsPreloadPath(),
-      url,
-      webPreferences: radiusContentWebPreferencesForNewTab(window),
-    })
-    const tabId = Number(created?.id)
-    if (!Number.isInteger(tabId) || tabId <= 0) {
-      throw new Error(`Failed to create the New User Education tab for ${url}`)
-    }
-    return tabId
-  })
-
-  const group = nativeWindow.groupBrowserTabs(createdTabIds)
-  const groupId = Number(group?.id)
-  if (!Number.isInteger(groupId) || groupId <= 0) {
-    throw new Error('Failed to create the New User Education tab group.')
-  }
-  const updatedGroup = nativeWindow.updateBrowserTabGroup(groupId, {
-    collapsed: false,
-    title: GETTING_STARTED_TAB_GROUP_NAME,
-  })
-  if (!updatedGroup) {
-    throw new Error('Failed to title the New User Education tab group.')
-  }
-  return Boolean(nativeWindow.setBrowserTabHighlighted(createdTabIds[0], true))
+  const createTab = nativeWindow.createBrowserTab.bind(nativeWindow)
+  return ensureGettingStartedTabGroup(window, (url) => createTab({
+    active: false,
+    allowChromeHistory: profile.allowChromeHistory !== false,
+    allowChromeSettings: profile.allowChromeSettings !== false,
+    allowChromeWebUI: profile.allowChromeWebUI !== false,
+    allowPopups: true,
+    autoDiscardable: true,
+    cause,
+    currentWindowCauseJson: newTabShortcutCauseJson(cause),
+    highlighted: false,
+    partition: profile.partition,
+    preloadPath: getContentViewKeybindingsPreloadPath(),
+    resultMode: 'details',
+    url,
+    webPreferences: radiusContentWebPreferencesForNewTab(window),
+  }))
 }
 
 let nativeNewTabShortcutFallbackLogged = false
@@ -2724,11 +2736,8 @@ function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
     subscriptionHeroImagePath: resolveBrowserShellAssetPath('settings/nux/connect-agents-hero.png'),
     privacyHeroImagePath: resolveBrowserShellAssetPath('settings/nux/privacy-hero.png'),
     defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/default-browser-hero.png'),
+    ghosttyLogoImagePath: resolveBrowserShellAssetPath('settings/editor-icons/ghostty.svg'),
     stampPageBackgroundImagePath: resolveBrowserShellAssetPath('settings/nux/stamp_page_background.png'),
-    launchAudioPath: resolveBrowserShellAssetPath('settings/nux/a-new-way-to-work.mp3'),
-    pixelTransitionAudioPath: resolveBrowserShellAssetPath('settings/nux/pixel-transition.mp3'),
-    headlineTransitionAudioPath: resolveBrowserShellAssetPath('settings/nux/pixelated-glitch.mp3'),
-    envelopeOpeningAudioPath: resolveBrowserShellAssetPath('settings/nux/envelope-opening.mp3'),
   }
 }
 
@@ -2889,138 +2898,7 @@ function applyClientHintHeaderExperimentIfRequested(): void {
   console.info('[experiment] UA client-hint headers injected on', sessions.size, 'sessions')
 }
 
-type NativeNuxStampImagePaths = Pick<
-  NonNullable<NativeNuxWindowData['assets']>,
-  | 'stampId'
-  | 'stampDisplayName'
-  | 'stampRarity'
-  | 'stampDropRatePercent'
-  | 'stampOwnerTag'
-  | 'stampImagePath'
-  | 'stampGrayImagePath'
-  | 'stampColorImagePath'
->
-
-let cachedNativeNuxStampImagePaths: NativeNuxStampImagePaths | undefined
 let devForceChromeImportAccess = false
-let pendingNativeNuxStampImagePaths: Promise<NativeNuxStampImagePaths | undefined> | null = null
-
-function resolveBundledNativeNuxStampAssetPath(stampId: string, variant: BrowserShellNuxStampAsset['variant']): string {
-  const relativePath = join('stamps/nux', stampId, `${variant}.png`)
-  if (app.isPackaged) return resolveBrowserShellAssetPath(relativePath)
-  return join(app.getAppPath(), '../website/public', relativePath)
-}
-
-async function downloadNativeNuxStampAsset(
-  asset: BrowserShellNuxStampAsset,
-  stampId: string,
-): Promise<string | undefined> {
-  const stampUrl = asset.url
-  if (stampUrl.startsWith('file://')) return fileURLToPath(stampUrl)
-  if (!/^https?:\/\//i.test(stampUrl)) return stampUrl || undefined
-
-  const response = await fetch(stampUrl, {
-    signal: AbortSignal.timeout(8_000),
-  })
-  if (!response.ok) return undefined
-
-  const bytes = Buffer.from(await response.arrayBuffer())
-  const hash = createHash('sha256').update(stampUrl).digest('hex').slice(0, 16)
-  const contentType = response.headers.get('content-type') ?? ''
-  const extension = contentType.includes('jpeg') || contentType.includes('jpg') ? 'jpg' : 'png'
-  const stampDir = join(app.getPath('userData'), 'nux-stamps')
-  mkdirSync(stampDir, { recursive: true })
-  const stampPath = join(stampDir, `${stampId}-${asset.variant}-${hash}.${extension}`)
-  writeFileSync(stampPath, bytes)
-  return stampPath
-}
-
-async function resolveNativeNuxStampImagePaths(
-  options: { excludeId?: string; excludeOwnerTag?: string } = {},
-): Promise<NativeNuxStampImagePaths | undefined> {
-  try {
-    const remoteResult = await getRandomStamp({ excludeId: options.excludeId })
-    const stamp = remoteResult.success
-      ? remoteResult.stamp
-      : getBundledFallbackStamp(resolveBundledNativeNuxStampAssetPath, { excludeId: options.excludeId })
-    if (!remoteResult.success) {
-      console.warn('[browser-shell:nux] random stamp lookup failed; using bundled fallback', {
-        reason: remoteResult.reason,
-        error: remoteResult.error,
-      })
-    }
-
-    const [defaultStampPath, grayStampPath, colorStampPath] = await Promise.all([
-      downloadNativeNuxStampAsset(stamp.asset, stamp.id),
-      stamp.grayAsset ? downloadNativeNuxStampAsset(stamp.grayAsset, stamp.id) : undefined,
-      stamp.colorAsset ? downloadNativeNuxStampAsset(stamp.colorAsset, stamp.id) : undefined,
-    ])
-    const stampImagePath = colorStampPath ?? defaultStampPath ?? grayStampPath
-    if (!stampImagePath && !grayStampPath && !colorStampPath) return undefined
-
-    const paths: NativeNuxStampImagePaths = {
-      stampId: stamp.id,
-      stampDisplayName: stamp.displayName,
-      ...(stamp.rarity ? { stampRarity: stamp.rarity } : {}),
-      ...(typeof stamp.dropRatePercent === 'number'
-        ? { stampDropRatePercent: stamp.dropRatePercent }
-        : {}),
-      stampOwnerTag: getRandomBundledStampOwnerTag(options.excludeOwnerTag),
-      ...(stampImagePath ? { stampImagePath } : {}),
-      ...(grayStampPath ? { stampGrayImagePath: grayStampPath } : {}),
-      ...(colorStampPath ? { stampColorImagePath: colorStampPath } : {}),
-    }
-    return paths
-  } catch (error) {
-    console.warn('[browser-shell:nux] random stamp unavailable:', error)
-    return undefined
-  }
-}
-
-function loadNativeNuxStampImagePaths(): Promise<NativeNuxStampImagePaths | undefined> {
-  if (cachedNativeNuxStampImagePaths) return Promise.resolve(cachedNativeNuxStampImagePaths)
-  if (pendingNativeNuxStampImagePaths) return pendingNativeNuxStampImagePaths
-
-  pendingNativeNuxStampImagePaths = resolveNativeNuxStampImagePaths()
-    .then((stampImagePaths) => {
-      cachedNativeNuxStampImagePaths = stampImagePaths
-      return stampImagePaths
-    })
-    .finally(() => {
-      pendingNativeNuxStampImagePaths = null
-    })
-  return pendingNativeNuxStampImagePaths
-}
-
-function hydrateNativeNuxStamp(bridge: MacNativeSettingsBridge): void {
-  void loadNativeNuxStampImagePaths().then((stampImagePaths) => {
-    if (!stampImagePaths) return
-    bridge.updateNuxWindow({
-      assets: stampImagePaths,
-    })
-  })
-}
-
-async function rerollNativeNuxStamp(bridge: MacNativeSettingsBridge, excludeId?: string): Promise<void> {
-  const stampImagePaths = await resolveNativeNuxStampImagePaths({
-    excludeId,
-    excludeOwnerTag: cachedNativeNuxStampImagePaths?.stampOwnerTag,
-  })
-  if (!stampImagePaths) {
-    console.warn('[browser-shell:nux] reroll stamp unavailable')
-    return
-  }
-  cachedNativeNuxStampImagePaths = stampImagePaths
-
-  const updated = bridge.updateNuxWindow({
-    phase: 'stamp',
-    assets: {
-      ...nativeNuxAssets(),
-      ...stampImagePaths,
-    },
-  })
-  if (updated) bridge.focusNuxWindow()
-}
 
 const nativeNuxBrowserImportDiscovery = createNuxBrowserImportDiscovery(async () => {
   const startedAt = performance.now()
@@ -3077,14 +2955,16 @@ function getNativeNuxPasswordAuthErrorMessage(
   return rawError || 'Radius could not sign in with those credentials.'
 }
 
-function showNativeNuxWelcomeAfterAuth(
+function showNativeNuxAgentAfterAuth(
   bridge: MacNativeSettingsBridge,
   session: BrowserShellWorkOSAuthSession,
 ): void {
+  if (session.authenticated !== true) return
   const updated = bridge.updateNuxWindow({
-    phase: 'welcome',
+    phase: 'subscription',
     firstName: nativeNuxFirstName(session),
     lastName: nativeNuxLastName(session),
+    agentHarnesses: nativeNuxAgentHarnesses(),
     busy: false,
   })
   if (updated) {
@@ -3152,7 +3032,7 @@ function finishNativeNuxHarnessConnection(harnessSetup: NativeNuxHarnessSetup): 
 
   const bridge = createMacNativeSettingsBridge()
   const updated = bridge.updateNuxWindow({
-    phase: 'privacy',
+    phase: 'subscription',
     authenticatedHarnesses: [harnessSetup.config.id],
     assets: nativeNuxAssets(),
   })
@@ -3174,7 +3054,71 @@ function showNativeNuxHarnessConnectionError(
   bridge.focusNuxWindow()
 }
 
-let nativeNuxImportInFlight = false
+const nativeNuxImportLifecycle = createNuxImportLifecycle()
+const nativeNuxImportResultPage = createNuxImportResultPage()
+function nativeNuxApplePasswordsEnabled(): boolean {
+  return process.env.RADIUS_NUX_APPLE_PASSWORDS === '1'
+}
+let nativeNuxPasswordSetup: NuxPasswordSetup | null = null
+let nativeNuxPasswordSetupAvailable = false
+
+function disposeNativeNuxPasswordSetup(): void {
+  nativeNuxImportResultPage.cancel()
+  nativeNuxPasswordSetup?.dispose()
+  nativeNuxPasswordSetup = null
+  nativeNuxPasswordSetupAvailable = false
+}
+
+function createNativeNuxPasswordSetup(importOutcome?: BrowserImportOutcome, capabilities?: NuxPasswordCapabilities): NuxPasswordSetup {
+  disposeNativeNuxPasswordSetup()
+  // Safe defaults only. A verified registry may later supply read-only
+  // getSnapshot/subscribe here; do not attach provider commands or probes.
+  const setup = new NuxPasswordSetup({ importOutcome, capabilities, onChange: () => {
+    if (nativeNuxApplePasswordsEnabled() && nativeNuxPasswordSetup === setup && nativeNuxPasswordSetupAvailable) {
+      createMacNativeSettingsBridge().updateNuxWindow({ phase: 'password-setup', passwordSetup: setup.snapshot() })
+    }
+  } })
+  nativeNuxPasswordSetup = setup
+  return setup
+}
+
+async function handleNativeNuxPasswordSetupAction(action: Extract<NativeNuxAction, { type: 'password-setup' }>): Promise<void> {
+  const setup = nativeNuxPasswordSetup
+  if (!setup || !nativeNuxPasswordSetupAvailable) return
+  if (!nativeNuxApplePasswordsEnabled()) {
+    // Keep session ownership, but never enter the hidden page or execute one
+    // of its stale actions. Color Continue/Not now request only `show`.
+    if (action.sessionId !== setup.sessionId) return
+    if (action.operation === 'show') createMacNativeSettingsBridge().updateNuxWindow({ phase: 'default-browser' })
+    return
+  }
+  const transition = setup.handle(action)
+  if (transition.kind === 'ignored') return
+  const bridge = createMacNativeSettingsBridge()
+  if (action.operation === 'back') {
+    bridge.updateNuxWindow({ phase: 'appearance', nuxColor: nativeNuxInitialColor(), nuxLook: nativeNuxInitialLook(), nuxWorkspace: nativeNuxWorkspace() })
+    return
+  }
+  if (!bridge.updateNuxWindow({ phase: 'password-setup', passwordSetup: setup.snapshot() })) {
+    if (nativeNuxPasswordSetup === setup) disposeNativeNuxPasswordSetup()
+    return
+  }
+  if (transition.kind !== 'continue') return
+  try {
+    const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
+    if (nativeNuxPasswordSetup !== setup || !transition.finish()) return
+    bridge.updateNuxWindow({
+      phase: 'default-browser',
+      agentHarnesses: nativeNuxAgentHarnesses(),
+      authenticatedHarnesses,
+      assets: nativeNuxAssets(),
+    })
+  } catch {
+    if (nativeNuxPasswordSetup === setup && transition.fail()) {
+      bridge.updateNuxWindow({ phase: 'password-setup', passwordSetup: setup.snapshot() })
+    }
+  }
+}
 let nativeNuxAuthInFlight = false
 let nativeNuxPendingHarnessConnection: {
   harnessId: string
@@ -3217,7 +3161,7 @@ async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { ty
         auth_mode: action.mode,
         auth_method: 'password',
       })
-      showNativeNuxWelcomeAfterAuth(bridge, result.session)
+      showNativeNuxAgentAfterAuth(bridge, result.session)
       return
     }
 
@@ -3317,7 +3261,7 @@ async function handleNativeNuxVerifyEmail(action: Extract<NativeNuxAction, { typ
         auth_mode: pendingVerification.mode,
         auth_method: 'email_verification',
       })
-      showNativeNuxWelcomeAfterAuth(bridge, result.session)
+      showNativeNuxAgentAfterAuth(bridge, result.session)
       return
     }
 
@@ -3423,7 +3367,7 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
         auth_method: 'oauth',
         provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
       })
-      showNativeNuxWelcomeAfterAuth(bridge, result.session)
+      showNativeNuxAgentAfterAuth(bridge, result.session)
       return
     }
 
@@ -3601,19 +3545,11 @@ function handleNativeNuxHarnessCancel(
   })
 }
 
-function showNativeNuxStamp(bridge: MacNativeSettingsBridge): void {
-  const updated = bridge.updateNuxWindow({
-    phase: 'stamp',
-    assets: nativeNuxAssets(),
-  })
-  if (updated) bridge.focusNuxWindow()
-  hydrateNativeNuxStamp(bridge)
-}
-
 function trackNativeNuxInteraction(action: Exclude<
   NativeNuxAction,
   { type: 'analytics-step-viewed' | 'analytics-interaction' | 'analytics-ignored' }
 >): void {
+  if (action.type === 'password-setup' || action.type === 'set-nux-color' || action.type === 'import-result') return
   if (action.type === 'auth-password') {
     nativeNuxAnalytics.interaction('auth_submitted', {
       auth_mode: action.mode,
@@ -3647,7 +3583,7 @@ function trackNativeNuxInteraction(action: Exclude<
     return
   }
   if (action.type === 'set-content-blocking') {
-    nativeNuxAnalytics.interaction('content_blocking_selected', { enabled: action.enabled })
+    // Retired NUX action: do not report a preference selection that was ignored.
     return
   }
 
@@ -3669,6 +3605,54 @@ function trackNativeNuxInteraction(action: Exclude<
 
 async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
+  if (action.type === 'import-result') {
+    nativeNuxImportResultPage.choose(action.resultId, action.decision)
+    return
+  }
+  if (action.type === 'set-nux-color') {
+    // Selection is a native draft until Continue. Use the same durable Space
+    // appearance record as Settings; preserve customizations outside this editor.
+    if (!/^#[\da-f]{6}$/i.test(action.color)) return
+    const setup = nativeNuxPasswordSetup
+    if (!setup || !nativeNuxPasswordSetupAvailable) return
+    try {
+      const space = nativeNuxAppearanceSpace()
+      if (!space) throw new Error('The selected Space is unavailable.')
+      const profileId = space.profileId
+      const look = action.look === undefined ? null : parseSpaceLook(action.look)
+      if (action.look !== undefined && !look) return
+      const previous = space.look ?? defaultSpaceLook(space.color)
+      if (action.spaceLooks !== undefined) {
+        const allowed = new Set(nativeNuxAppearanceSpaces().map(item => item.id))
+        if (Object.keys(action.spaceLooks).some(id => !allowed.has(id))) throw new Error('A Space is no longer available.')
+        // NUX edits colors and material. Keep each Space's other customizations.
+        const looks = Object.fromEntries(Object.entries(action.spaceLooks).map(([id, draft]) => {
+          const parsed = parseSpaceLook(draft)
+          const current = spaceRegistry.get(id)
+          if (!parsed || !current) throw new Error('Invalid Space colors.')
+          return [id, { ...(current.look ?? defaultSpaceLook(current.color)), colors: parsed.colors,
+            glass: parsed.glass, transparency: parsed.transparency, grain: parsed.grain }]
+        }))
+        spaceRegistry.updateLooks(looks)
+      } else {
+        spaceRegistry.update(space.id, { look: look ?? { ...previous, colors: [{ hex: action.color.toUpperCase(), x: 0.38, y: 0.25 }] } })
+      }
+      refreshNativeProfileSpaces()
+      refreshSettingsWindow({ profileId })
+      prewarmStartupNativeNuxBrowser()
+      await handleNativeNuxPasswordSetupAction({ type: 'password-setup', operation: 'show', sessionId: setup.sessionId })
+    } catch (error) {
+      console.warn('[browser-shell:nux] could not save Space color', error)
+      if (nativeNuxPasswordSetup === setup) bridge.updateNuxWindow({
+        phase: 'appearance', nuxColor: action.color, ...(action.look ? { nuxLook: action.look } : {}), nuxColorError: 'Couldn’t save this color. Try again.',
+      })
+    }
+    return
+  }
+  if (action.type === 'password-setup') {
+    await handleNativeNuxPasswordSetupAction(action)
+    return
+  }
   if (action.type === 'analytics-step-viewed') {
     nativeNuxAnalytics.stepViewed(action.step)
     return
@@ -3727,41 +3711,114 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   }
 
   if (action.type === 'start-import') {
-    if (nativeNuxImportInFlight) return
-    nativeNuxImportInFlight = true
+    startupNativeNuxPreparation = null
+    nuxProfileDebug('import:start-request', () => ({ importedProfileIds: nativeNuxImportedProfileIds,
+      record: nativeNuxBootstrapStore().read() }))
+    const run = await nativeNuxImportLifecycle.begin()
+    if (!run) return
+    nativeNuxImportedProfileIds = []
+    nativeNuxPreparedWorkspace = undefined
+    const isCurrent = run.isCurrent
     try {
-      const discoveryIsReady = nativeNuxBrowserImportDiscovery.hasSnapshot()
-      const updated = discoveryIsReady
-        ? true
-        : bridge.updateNuxWindow({
-            phase: 'import',
-            assets: nativeNuxAssets(),
-          })
-      const focused = bridge.focusNuxWindow()
-      if (!updated || !focused) {
-        console.warn('[browser-shell:nux] import skipped because the native NUX host is unavailable')
+      if (!isCurrent()) return
+      // Native close clears its panel; focus returns false instead of creating
+      // one. Reject missing hosts before updating a scene or starting discovery.
+      if (!bridge.focusNuxWindow()) {
+        nativeNuxImportLifecycle.invalidate()
         return
       }
+      nativeNuxBootstrapStore().imported([])
+      // Discovery begins when the app launches, while the tutorial/account
+      // screens are in use. Do not insert a separate discovery/loading page.
       const discovered = await nativeNuxBrowserImportDiscovery.consume()
-      try {
-        const result = await importFromAnotherBrowser({
-          mode: 'nux',
-          discovered,
+      if (!isCurrent()) return
+      const { runNuxImportAttempt } = await import('./features/nux/nux-import-coordinator')
+      if (!isCurrent()) return
+      const { nuxImportResultMessage } = await import('./features/nux/nux-import-outcome')
+      if (!isCurrent()) return
+      const { runBrowserImportWizardWithOutcome } = await import('./features/profiles/import/browser-import-dialog')
+      if (!isCurrent()) return
+      let nextDiscovery = discovered
+      let importOutcome: BrowserImportOutcome | undefined
+      for (;;) {
+        nativeNuxImportedProfileIds = []
+        nativeNuxPreparedWorkspace = undefined
+        const attempt = await runNuxImportAttempt({
+          isCurrent,
+          runWizard: () => runBrowserImportWizardWithOutcome({
+            presentationMode: 'nux',
+            discovered: nextDiscovery,
+            isCurrent,
+            forceChromeAccess: devForceChromeImportAccess,
+            onPreparedWorkspace: workspace => { if (isCurrent()) nativeNuxPreparedWorkspace = workspace },
+          }),
+          prepareProfiles: async (profiles) => {
+            nuxProfileDebug('import:prepare-profiles', () => ({ current: isCurrent(),
+              profiles: profiles.map(profile => ({ id: profile.id, createdAtMs: profile.createdAtMs })) }))
+            if (!isCurrent()) return
+            if (profiles.some(profile => !profileRegistry.getProfile(profile.id) ||
+              !spaceRegistry.list().some(space => space.profileId === profile.id))) {
+              throw new Error('The imported profiles have no published Spaces.')
+            }
+            await runBrowserImportLaunch({ mode: 'nux' }, {
+              runBrowserImportWizard: async () => profiles,
+              setDefaultProfile: (profileId) => {
+                if (isCurrent() && !profileRegistry.setDefaultProfile(profileId)) {
+                  throw new Error('The imported profile could not be selected.')
+                }
+              },
+              openProfileWindow,
+              refreshApplicationMenu: () => { if (isCurrent()) refreshApplicationMenu() },
+              // NUX owns this window. Building the separate Settings snapshot
+              // here probes unrelated preferences before the appearance page
+              // can paint; opening Settings later reads the committed catalog.
+              refreshSettingsWindow: () => {},
+            })
+            if (isCurrent()) {
+              nativeNuxBootstrapStore().imported(profiles)
+              nativeNuxImportedProfileIds = [...new Set(profiles.map(profile => profile.id))]
+            }
+            nuxProfileDebug('import:prepared', () => ({ current: isCurrent(),
+              importedProfileIds: nativeNuxImportedProfileIds, defaultProfileId: profileRegistry.getDefaultProfileId() }))
+          },
+          analytics: nativeNuxAnalytics,
+          acknowledge: async (outcome) => {
+            const message = nuxImportResultMessage(outcome)
+            return nativeNuxImportResultPage.show((id) => {
+              if (!isCurrent()) return false
+              const shown = bridge.updateNuxWindow({ phase: 'import-result', importResult: {
+                id, title: message.message, detail: message.detail, status: outcome.status,
+              } })
+              if (!shown) nativeNuxImportLifecycle.invalidate()
+              return shown
+            })
+          },
         })
-        nativeNuxAnalytics.interaction(result ? 'import_completed' : 'import_skipped')
-      } catch (error) {
-        nativeNuxAnalytics.stepFailed('import_started', 'import_failed')
-        throw error
+        if (!isCurrent() || attempt.abandoned) return
+        importOutcome = attempt.outcome
+        nuxProfileDebug('import:attempt-result', () => ({ current: isCurrent(), advance: attempt.advance,
+          status: attempt.outcome?.status, importedProfileIds: nativeNuxImportedProfileIds }))
+        if (attempt.advance) break
+        // This reopens selection only; every import still requires fresh consent.
+        nextDiscovery = await nativeNuxBrowserImportDiscovery.consume()
+        if (!isCurrent()) return
       }
-      const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses()
+      if (!isCurrent()) return
+      const passwordSetup = createNativeNuxPasswordSetup(importOutcome)
+      passwordSetup.handle({ type: 'password-setup', operation: 'show', sessionId: passwordSetup.sessionId })
+      nativeNuxPasswordSetupAvailable = true
+      prewarmStartupNativeNuxBrowser()
       bridge.updateNuxWindow({
-        phase: 'subscription',
-        agentHarnesses: nativeNuxAgentHarnesses(),
-        authenticatedHarnesses,
+        phase: 'appearance',
+        nuxColor: nativeNuxInitialColor(),
+        nuxLook: nativeNuxInitialLook(),
+        nuxWorkspace: nativeNuxWorkspace(),
+        nuxColorError: '',
+        passwordSetup: passwordSetup.snapshot(),
         assets: nativeNuxAssets(),
       })
     } finally {
-      nativeNuxImportInFlight = false
+      run.finish()
     }
     return
   }
@@ -3803,65 +3860,88 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   }
 
   if (action.type === 'reroll-stamp') {
-    await rerollNativeNuxStamp(bridge, action.stampId)
+    // Retired page: ignore callbacks from older native builds.
     return
   }
 
   if (action.type === 'set-content-blocking') {
-    applyNativeNuxContentBlockingChoice(action.enabled)
-    const updated = bridge.updateNuxWindow({
-      phase: 'default-browser',
-      assets: nativeNuxAssets(),
-    })
-    if (updated) bridge.focusNuxWindow()
+    // Retired onboarding action. Ignore stale callbacks without changing the
+    // user's blocker preferences or navigating from a newer screen.
     return
   }
 
   if (action.type === 'set-default-browser') {
+    if (startupNativeNuxCompletionPending) return
     setDefaultBrowser()
     refreshApplicationMenu()
-    showNativeNuxStamp(bridge)
-    return
   }
 
-  if (action.type === 'show-stamp') {
-    showNativeNuxStamp(bridge)
-    return
-  }
-
-  if (action.type === 'close') {
+  // Both final choices open the prepared browser directly. Keep accepting the
+  // old "show-stamp" decline callback from native builds predating this change.
+  if (action.type === 'close' || action.type === 'set-default-browser' || action.type === 'show-stamp') {
+    if (startupNativeNuxBrowserWindow) {
+      await completeStartupNativeNuxInBrowserWindow(bridge)
+      return
+    }
+    disposeNativeNuxPasswordSetup()
+    nativeNuxImportLifecycle.invalidate()
     startupNativeNuxCloseRequestedAsCompletion = nativeNuxAnalytics.isActive()
     nativeNuxPendingHarnessConnection?.controller?.abort()
     nativeNuxPendingHarnessConnection = null
-    bridge.closeNuxWindow()
+    if (!bridge.completeNuxInBrowserWindow()) bridge.closeNuxWindow()
   }
 }
 
 function replayNuxFromDevMenu(section: DevNuxReplaySection): void {
+  const isCurrentImportSession = nativeNuxImportLifecycle.startSession()
+  const passwordSetup = createNativeNuxPasswordSetup()
+  nativeNuxPasswordSetupAvailable = ['subscription', 'default-browser', 'stamp'].includes(section)
   const bridge = createMacNativeSettingsBridge()
   nativeNuxBrowserImportDiscovery.reset()
   nativeNuxBrowserImportDiscovery.prewarm()
-  const opened = bridge.showNuxWindow(
-    {
-      phase: section,
-      firstName: 'there',
-      agentHarnesses: nativeNuxAgentHarnesses(),
-      assets: nativeNuxAssets(),
-    },
-    {
-      onAction: (action) => {
-        void handleNativeNuxAction(action)
+  const replayWindow = focusedBrowserShellWindowForShortcut({})
+    ?? findHostBrowserShellWindow()
+    ?? createAndRegisterManagedWindow({ show: false })
+  const replayHost = profileSpaceHost(replayWindow)
+  const releaseBrowserPrompts = suppressBrowserPrompts(replayHost)
+  let opened = false
+  try {
+    opened = bridge.showNuxInBrowserWindow(
+      replayHost.getNativeWindowHandle(),
+      {
+        phase: section,
+        nuxColor: nativeNuxInitialColor(),
+        nuxLook: nativeNuxInitialLook(),
+        nuxWorkspace: nativeNuxWorkspace(),
+        passwordSetup: passwordSetup.snapshot(),
+        firstName: 'there',
+        agentHarnesses: nativeNuxAgentHarnesses(),
+        assets: nativeNuxAssets(),
       },
-    },
-  )
+      {
+        onAction: (action) => {
+          if (!isCurrentImportSession()) return
+          void handleNativeNuxAction(action)
+        },
+        onClose: () => {
+          releaseBrowserPrompts()
+          if (isCurrentImportSession()) {
+            nativeNuxImportLifecycle.invalidate()
+            disposeNativeNuxPasswordSetup()
+          }
+        },
+      },
+    )
+  } finally {
+    if (!opened) releaseBrowserPrompts()
+  }
   if (!opened) {
+    if (nativeNuxPasswordSetup === passwordSetup) disposeNativeNuxPasswordSetup()
+    if (isCurrentImportSession()) nativeNuxImportLifecycle.invalidate()
     console.warn('[browser-shell:nux] native replay window unavailable')
     return
   }
   bridge.focusNuxWindow()
-  if (section !== 'import') {
-    hydrateNativeNuxStamp(bridge)
-  }
   if (section === 'import') {
     void handleNativeNuxAction({ type: 'start-import' })
   }
@@ -3909,6 +3989,218 @@ function openJavaScriptDialogPlaygroundFromDevMenu(): void {
   sendOpenUrlInTab(window, { url: DIALOG_PLAYGROUND_URL })
 }
 
+let nativeNuxImportedProfileIds: string[] = []
+let nativeNuxPreparedWorkspace: ReturnType<typeof nuxAppearancePreview> | undefined
+function nativeNuxBootstrapStore(): NuxBootstrapStore {
+  return new NuxBootstrapStore(join(app.getPath('userData'), 'nux-bootstrap-profile.json'))
+}
+let nativeNuxBootstrapRetirement: Promise<void> | null = null
+
+function retireCompletedNuxBootstrapProfile(host?: BrowserWindow): Promise<void> {
+  nuxProfileDebug('cleanup:requested', () => ({ hostId: host?.id, pending: !!nativeNuxBootstrapRetirement }))
+  if (nativeNuxBootstrapRetirement) return nativeNuxBootstrapRetirement
+  const pending = (async () => {
+    const store = nativeNuxBootstrapStore()
+    const record = store.read()
+    if (!record || deletingSpaceIds.size || (host && host.isDestroyed())) {
+      nuxProfileDebug('cleanup:skipped', () => ({ record, deletingSpaceIds: [...deletingSpaceIds], hostDestroyed: host?.isDestroyed() }))
+      return
+    }
+    const active = host ? activeProfileSpaceWindow(host) : null
+    if (active?.isDestroyed()) return
+    // Without a live host this runs before startup window restoration. Only a
+    // recorded, surviving imported Profile may replace the temporary default.
+    const activeProfileId = active ? spaceForWindow(active)?.profileId ?? null
+      : [profileRegistry.getDefaultProfileId(), ...record.imports.map(item => item.id)]
+        .find(id => id && record.imports.some(item => item.id === id) && profileRegistry.getProfile(id) &&
+          spaceRegistry.list().some(space => space.profileId === id)) ?? null
+    const candidateWindows = () => BrowserWindow.getAllWindows().filter(window => !window.isDestroyed() &&
+      profileWindowManager.getWindowProfileId(window.id) === record.owner.id)
+    nuxProfileDebug('cleanup:context', () => ({ record, hostId: host?.id, activeWindowId: active?.id, activeProfileId,
+      defaultProfileId: profileRegistry.getDefaultProfileId(),
+      windows: BrowserWindow.getAllWindows().filter(window => !window.isDestroyed()).map(window => ({
+        id: window.id, profileId: profileWindowManager.getWindowProfileId(window.id),
+        spaceId: spaceForWindow(window)?.id, spaceProfileId: spaceForWindow(window)?.profileId })),
+      spaces: spaceRegistry.snapshotForImport().map(space => ({ id: space.id, profileId: space.profileId,
+        createdAtMs: space.createdAtMs, defaultName: space.name === 'Default', look: !!space.look, icon: !!space.icon })),
+    }))
+    deletingSpaceIds.add(record.owner.id)
+    try {
+      const outcome = await recoverNuxBootstrapProfile(store, activeProfileId, {
+        profile: id => profileRegistry.getProfile(id),
+        spaces: () => spaceRegistry.snapshotForImport(),
+        sessions: id => readTabSessionProfile(id, true),
+        canClose: () => {
+          nuxProfileDebug('cleanup:window-guard', () => ({ hostId: host?.id, activeId: active?.id,
+            activeDestroyed: active?.isDestroyed(), activeProfileId,
+            currentActiveProfileId: active && !active.isDestroyed() ? spaceForWindow(active)?.profileId : null,
+            currentActiveWindowId: host && !host.isDestroyed() ? activeProfileSpaceWindow(host)?.id : null,
+            candidateWindowIds: candidateWindows().map(window => window.id) }))
+          if (active && (active.isDestroyed() || spaceForWindow(active)?.profileId !== activeProfileId)) return false
+          if (host && !host.isDestroyed() && activeProfileSpaceWindow(host) !== active) return false
+          const windows = candidateWindows()
+          return windows.length === 0 || (windows.length === 1 && host !== undefined
+            && profileSpaceHost(windows[0]) === host && active !== windows[0])
+        },
+        close: async () => {
+          const windows = candidateWindows()
+          return windows.length === 0 || (windows.length === 1 && host !== undefined
+            && profileSpaceHost(windows[0]) === host && active !== windows[0]
+            && await closeProfileSpaceMember(windows[0]))
+        },
+        selectDefault: id => { profileRegistry.setDefaultProfile(id) },
+        removeProfile: id => { profileRegistry.removeProfile(id) },
+        removeSpace: id => spaceRegistry.removeImportEntries([id], space => space.profileId === id &&
+          space.createdAtMs === record.owner.createdAtMs),
+      })
+      startupDebug('main:startup-nux:bootstrap-cleanup', { outcome })
+      nuxProfileDebug('cleanup:result', () => ({ outcome, record: store.read(),
+        defaultProfileId: profileRegistry.getDefaultProfileId(), profileIds: profileRegistry.listProfiles().map(profile => profile.id) }))
+      if (outcome === 'retired' && activeProfileId) {
+        refreshApplicationMenu()
+        refreshSettingsWindow({ profileId: activeProfileId, section: 'profiles' })
+        broadcastProfilesUpdated()
+      }
+    } finally { deletingSpaceIds.delete(record.owner.id) }
+  })()
+  nativeNuxBootstrapRetirement = pending
+  void pending.finally(() => { if (nativeNuxBootstrapRetirement === pending) nativeNuxBootstrapRetirement = null }).catch(() => {})
+  return pending
+}
+
+function nativeNuxAppearanceSpaces() {
+  const all = spaceRegistry.list()
+  if (nativeNuxImportedProfileIds.length) return nativeNuxImportedProfileIds.flatMap(id => all.filter(space => space.profileId === id))
+  const profileId = profileRegistry.getDefaultProfileId() ?? resolveProfileId()
+  return all.filter(space => space.profileId === profileId)
+}
+
+function nativeNuxAppearanceSpace() {
+  const spaces = nativeNuxAppearanceSpaces()
+  // The retained onboarding window may still belong to the pre-import Profile.
+  // Choose from committed import destinations, not that window's old Profile.
+  return spaces.find(space => space.id === readLastActiveSpace()) ?? spaces[0]
+}
+
+function nativeNuxWorkspace() {
+  const prepared = refreshNuxAppearancePreview(nativeNuxPreparedWorkspace, nativeNuxAppearanceSpaces(), nativeNuxAppearanceSpace()?.id)
+  if (prepared) return prepared
+  const sessions = new Map<string, ReturnType<typeof readTabSessionProfile>>()
+  const icons = new Map<string, ReturnType<typeof loadFaviconMaps>>()
+  return nuxAppearancePreview(nativeNuxAppearanceSpaces(), nativeNuxAppearanceSpace()?.id, space => {
+    if (!sessions.has(space.profileId)) sessions.set(space.profileId, readTabSessionProfile(space.profileId))
+    return (sessions.get(space.profileId)?.windows ?? [])
+      .filter(window => spaceRegistry.spaceForSession(space.profileId, window.id)?.id === space.id)
+  }, (space, url) => {
+    if (!icons.has(space.profileId)) {
+      const profile = profileRegistry.getProfile(space.profileId)
+      const path = profile ? session.fromPartition(profile.partition).getStoragePath() : null
+      icons.set(space.profileId, loadFaviconMaps(path ?? undefined))
+    }
+    const cached = icons.get(space.profileId)
+    return cached ? faviconForUrl(cached, url) : undefined
+  }, { hideBlankBootstrapTabs: nativeNuxImportedProfileIds.length === 0 })
+}
+
+function nativeNuxInitialLook() {
+  const space = nativeNuxAppearanceSpace()
+  return space?.look ?? defaultSpaceLook(space?.color)
+}
+
+function nativeNuxInitialColor(): string {
+  return spaceLookAccent(nativeNuxInitialLook())
+}
+
+function prepareStartupNativeNuxBrowser(): Promise<BrowserWindow | null> {
+  const host = startupNativeNuxBrowserWindow
+  if (!host || host.isDestroyed() || !startupNativeNuxInProgress) return Promise.resolve(null)
+  const selectedSpace = nativeNuxAppearanceSpace() ?? spaceForWindow(activeProfileSpaceWindow(host))
+  const key = JSON.stringify([selectedSpace?.id, selectedSpace?.look, selectedSpace?.color])
+  const previous = startupNativeNuxPreparation
+  if (previous?.host === host && previous.key === key) return previous.promise
+  const preparation = { host, key, promise: Promise.resolve<BrowserWindow | null>(null) }
+  startupNativeNuxPreparation = preparation
+  const isCurrent = () => startupNativeNuxPreparation === preparation && startupNativeNuxInProgress
+    && startupNativeNuxBrowserWindow === host && !host.isDestroyed()
+  preparation.promise = (async () => {
+    // Serialize changes of destination; an older preparation must never win
+    // a race against a more recent selection/theme or a new import session.
+    await previous?.promise.catch(() => null)
+    if (!isCurrent()) return null
+    let target = activeProfileSpaceWindow(host)
+    await profileSpaces.prepareCollection(target)
+    if (!isCurrent()) return null
+    if (selectedSpace && spaceForWindow(target)?.id !== selectedSpace.id) {
+      if (!stableProfileWindowEnabled) throw new Error('Same-window NUX requires the native Space host.')
+      const switched = await profileSpaces.switchTo(target, selectedSpace.id)
+      if (!isCurrent()) return null
+      target = switched.window
+    }
+    await waitForSpaceWindow(target)
+    if (!isCurrent()) return null
+    await waitForNativeBrowserShell(target.webContents)
+    if (!isCurrent()) return null
+    await profileSpaces.prepareCollection(target)
+    if (!isCurrent()) return null
+    if (profileSpaceHost(target) !== host) throw new Error('The browser no longer belongs to the NUX window.')
+    return target
+  })().catch(error => {
+    if (startupNativeNuxPreparation === preparation) startupNativeNuxPreparation = null
+    throw error
+  })
+  return preparation.promise
+}
+
+function prewarmStartupNativeNuxBrowser(): void {
+  void prepareStartupNativeNuxBrowser().catch(error => {
+    // Prewarming is speculative: the final action retries, without interrupting
+    // the user with an error while they are still choosing their preferences.
+    console.warn('[browser-shell:nux] browser prewarm deferred until completion', error)
+  })
+}
+
+async function completeStartupNativeNuxInBrowserWindow(bridge: MacNativeSettingsBridge): Promise<void> {
+  const host = startupNativeNuxBrowserWindow
+  if (!host || host.isDestroyed() || startupNativeNuxCompletionPending) return
+  startupNativeNuxCompletionPending = true
+  const isCurrent = () => startupNativeNuxInProgress && startupNativeNuxBrowserWindow === host && !host.isDestroyed()
+  try {
+    const target = await prepareStartupNativeNuxBrowser()
+    if (!isCurrent()) return
+    if (!target || target.isDestroyed() || profileSpaceHost(target) !== host)
+      throw new Error('The prepared browser is no longer available.')
+    if (!startupNativeNuxGettingStartedSeeded) {
+      startupNativeNuxGettingStartedSeeded = populateNativeGettingStartedTabGroup(target)
+    }
+    // Native close callback is delivered after the overlay has detached. Only
+    // then persist completion; cancelled/failed preparations remain resumable.
+    startupNativeNuxCloseRequestedAsCompletion = true
+    // Content and chrome are already committed behind the actual NUX overlay.
+    // Detach it on the same native host; never substitute a screenshot/window.
+    if (!bridge.completeNuxInBrowserWindow()) {
+      startupNativeNuxCloseRequestedAsCompletion = false
+      throw new Error('The NUX overlay could not finish in its browser window.')
+    }
+    disposeNativeNuxPasswordSetup()
+    nativeNuxImportLifecycle.invalidate()
+    nativeNuxPendingHarnessConnection?.controller?.abort()
+    nativeNuxPendingHarnessConnection = null
+  } catch (error) {
+    startupNativeNuxPreparation = null
+    if (!isCurrent()) return
+    startupNativeNuxCloseRequestedAsCompletion = false
+    console.warn('[browser-shell:nux] browser preparation failed; leaving NUX available to retry', error)
+    nativeNuxAnalytics.stepFailed('nux_window_open', 'browser_handoff_failed')
+    bridge.showNuxConfirmation({
+      title: 'Couldn’t open your browser yet',
+      detail: 'Your setup is saved. Try Open Radius again.', primaryLabel: 'OK',
+    })
+    if (isCurrent()) bridge.focusNuxWindow()
+  } finally {
+    if (startupNativeNuxBrowserWindow === host && !startupNativeNuxCloseRequestedAsCompletion) startupNativeNuxCompletionPending = false
+  }
+}
+
 async function playStartupNativeNux(): Promise<boolean> {
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
@@ -3916,57 +4208,156 @@ async function playStartupNativeNux(): Promise<boolean> {
     return false
   }
 
+  const isCurrentImportSession = nativeNuxImportLifecycle.startSession()
+  const passwordSetup = createNativeNuxPasswordSetup()
   markNativeNuxStartupStarted()
   startupNativeNuxInProgress = true
   startupNativeNuxCloseRequestedAsCompletion = false
+  startupNativeNuxCompletionPending = false
+  startupNativeNuxGettingStartedSeeded = false
+  startupNativeNuxPreparation = null
   nativeNuxAnalytics.start()
-  nativeNuxBrowserImportDiscovery.reset()
+  // Retain the metadata-only discovery started at app readiness.
   nativeNuxBrowserImportDiscovery.prewarm()
   return new Promise<boolean>((resolve) => {
     let settled = false
+    let browserWindow: BrowserWindow | null = null
+    let releaseBrowserPrompts = () => {}
     const finish = (completed: boolean): void => {
+      nuxProfileDebug('nux:finish', () => ({ completed, settled, hostId: browserWindow?.id,
+        hostDestroyed: browserWindow?.isDestroyed(), seeded: startupNativeNuxGettingStartedSeeded,
+        record: nativeNuxBootstrapStore().read() }))
       if (settled) return
       settled = true
+      releaseBrowserPrompts()
+      nativeNuxPendingHarnessConnection?.controller?.abort()
+      nativeNuxPendingHarnessConnection = null
+      nativeNuxPendingEmailVerification = null
+      if (isCurrentImportSession()) {
+        nativeNuxImportLifecycle.invalidate()
+        disposeNativeNuxPasswordSetup()
+      }
       startupNativeNuxInProgress = false
+      startupNativeNuxBrowserWindow = null
+      startupNativeNuxCompletionPending = false
+      startupNativeNuxPreparation = null
       nativeNuxBrowserImportDiscovery.reset()
-      if (completed) markNativeNuxStartupCompleted()
+      if (completed) {
+        // The native overlay restores its prior responder while detaching.
+        // Return keyboard ownership to the selected runtime only AFTER that.
+        if (browserWindow && !browserWindow.isDestroyed()) {
+          try { focusActiveProfileSpace(browserWindow) }
+          catch (error) { console.warn('[browser-shell:nux] Could not restore browser focus', error) }
+        }
+        markNativeNuxStartupCompleted()
+        try { nativeNuxBootstrapStore().complete() }
+        catch (error) { console.warn('[browser-shell:nux] temporary Profile cleanup record retained', error) }
+        if (startupNativeNuxGettingStartedSeeded) markNativeNuxGettingStartedTabsSeeded()
+        // Only the inactive bootstrap runtime is retired. The presentation
+        // window has no Profile and outlives every individual Space runtime.
+        if (browserWindow) void retireCompletedNuxBootstrapProfile(browserWindow).catch(error => {
+          console.warn('[browser-shell:nux] temporary Profile retained after cleanup failure', error)
+        })
+      }
       resolve(completed)
     }
 
-    const opened = bridge.showNuxWindow(
+    const data: NativeNuxWindowData =
       {
         phase: 'splash',
+        nuxColor: nativeNuxInitialColor(),
+        nuxLook: nativeNuxInitialLook(),
+        nuxWorkspace: nativeNuxWorkspace(),
+        passwordSetup: passwordSetup.snapshot(),
         firstName: 'there',
         agentHarnesses: nativeNuxAgentHarnesses(),
         assets: nativeNuxAssets(),
-      },
-      {
-        onAction: (action) => {
+      }
+    const callbacks = {
+        onAction: (action: NativeNuxAction) => {
+          nuxProfileDebug('nux:action', () => ({ type: action.type, current: isCurrentImportSession() }))
+          if (!isCurrentImportSession()) return
           void handleNativeNuxAction(action)
         },
-        onClose: () => {
-          nativeNuxAnalytics.finish(startupNativeNuxCloseRequestedAsCompletion)
+        onClose: (nativeCompleted: boolean) => {
+          nuxProfileDebug('nux:close', () => ({ nativeCompleted,
+            requestedCompletion: startupNativeNuxCloseRequestedAsCompletion }))
+          const completed = nativeCompleted && startupNativeNuxCloseRequestedAsCompletion
+          nativeNuxAnalytics.finish(completed)
           startupNativeNuxCloseRequestedAsCompletion = false
-          finish(true)
+          finish(completed)
         },
-      },
-    )
+      }
+    let opened = false
+    try {
+      const lastSpace = readLastActiveSpace()
+      const selectedSpace = (lastSpace ? spaceRegistry.get(lastSpace) : null) ?? spaceRegistry.get(resolveProfileId())
+      if (!selectedSpace) throw new Error('No initial Space is available.')
+      const saved = readTabSessionWindows(selectedSpace.profileId)
+        .find(window => spaceRegistry.spaceForSession(selectedSpace.profileId, window.id)?.id === selectedSpace.id)
+      if (!stableProfileWindowEnabled) throw new Error('Same-window NUX requires the native Space host.')
+      const host = createPresentationWindow()
+      releaseBrowserPrompts = suppressBrowserPrompts(host)
+      browserWindow = host
+      startupNativeNuxBrowserWindow = host
+      installProfileSurfaceCloseHandler(host, () => true,
+        error => console.error('[nux] Presentation close failed', error))
+      externalLinkWindowHistory.observe(host)
+      host.once('closed', () => {
+        forgetProfileSpacePresentation(host.id)
+        if (!settled) { nativeNuxAnalytics.finish(false); finish(false) }
+      })
+      createAndRegisterManagedWindow({
+        profileId: selectedSpace.profileId, spaceId: selectedSpace.id, show: false,
+        ...(saved ? { tabSessionWindowId: saved.id } : {}),
+        browserTabSessionWindow: nuxInitialBrowserSession(saved ? {
+          version: 3, tabs: saved.tabs, groups: saved.groups, activeTabId: saved.activeTabId,
+          ...(saved.layout ? { layout: saved.layout } : {}),
+        } : undefined, nativeNuxBootstrapStore().read()?.owner, profileRegistry.getProfile(selectedSpace.profileId)),
+        beforeLoad: (window) => {
+          // Install the opaque native layer before browser chrome/ContentsViews
+          // are allowed to load. No browser frame can flash before the NUX.
+          try { createProfileSpaceSurface(host, window) }
+          catch (error) { window.destroy(); throw error }
+          opened = bridge.showNuxInBrowserWindow(host.getNativeWindowHandle(), data, callbacks)
+        },
+      })
+    } catch (error) {
+      console.warn('[browser-shell:nux] same-window startup could not attach', error)
+      opened = false
+      bridge.closeNuxWindow()
+      // A failed initial lease has no browser behind it. Do not leave an
+      // empty presentation window visible or mistake it for a restored shell.
+      if (browserWindow && !browserWindow.isDestroyed() && !isProfileSpacePresentationHost(browserWindow)) {
+        browserWindow.destroy()
+      }
+    }
     if (!opened) {
       console.warn('[browser-shell:nux] startup NUX skipped because the native window did not open')
       nativeNuxAnalytics.stepFailed('nux_window_open', 'native_window_unavailable')
       nativeNuxAnalytics.finish(false)
       finish(false)
+      // Failed attachment never creates a substitute NUX window. Keep a real
+      // browser reachable and allow the next launch to resume setup.
+      if (browserWindow && !browserWindow.isDestroyed()) showWindowRespectingActivationMode(browserWindow)
       return
     }
 
     bridge.focusNuxWindow()
-    hydrateNativeNuxStamp(bridge)
   })
 }
 
 async function restoreStartupNuxOrInitialBrowserWindows(
   hasStoredProfilesBeforeBootstrap: boolean,
 ): Promise<void> {
+  try {
+    // Also finishes an interrupted profile/catalog cleanup before a stale Space
+    // can be restored. Missing/corrupt ownership never authorizes deletion.
+    if (hasCompletedNativeNuxStartup()) nativeNuxBootstrapStore().complete()
+    await retireCompletedNuxBootstrapProfile()
+  } catch (error) {
+    console.warn('[browser-shell:nux] temporary Profile cleanup deferred until next startup', error)
+  }
   if (process.env[SKIP_STARTUP_NUX_ENV] === '1') {
     startupDebug('main:startup-nux:skipped-env', {
       env: SKIP_STARTUP_NUX_ENV,
@@ -3982,6 +4373,10 @@ async function restoreStartupNuxOrInitialBrowserWindows(
       completed,
       windowCount: BrowserWindow.getAllWindows().length,
     })
+    // The NUX already owns an actual browser, including retained Space runtimes.
+    // Do not restore a second visible window after fading out its native view.
+    if (BrowserWindow.getAllWindows().some(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser')) return
+    if (appQuitRequested) return
   }
 
   const shouldSeedGettingStartedTabs = shouldSeedNativeNuxGettingStartedTabs()
@@ -4020,15 +4415,9 @@ function refreshApplicationMenu(): void {
         ? focused : createAndRegisterManagedWindow()
       beginBrowserSpaceCreation(window)
     },
-    importFromAnotherBrowser: () => {
-      void importFromAnotherBrowser({ mode: 'in-app' })
-    },
     setDefaultBrowser: () => {
       setDefaultBrowser()
       refreshApplicationMenu()
-    },
-    repairTerminalCommand: () => {
-      void showRadiusTerminalCommandRepair()
     },
     keepInDock: keepRadiusInDock,
     isDefaultBrowser: () => getDefaultBrowserStatus().isDefault,
@@ -4182,7 +4571,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
 function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
   const focused = BrowserWindow.getFocusedWindow()
-  const currentSpace = focused ? spaceForWindow(focused) : null
+  const currentSpace = focused ? spaceForWindow(activeProfileSpaceWindow(focused)) : null
   const space = options.spaceId ? spaceRegistry.get(options.spaceId)
     : options.tabSessionWindowId ? spaceRegistry.spaceForSession(profileId, options.tabSessionWindowId)
     : currentSpace?.profileId === profileId ? currentSpace : spaceRegistry.list().find(candidate => candidate.profileId === profileId)
@@ -5236,7 +5625,8 @@ function isExternalLinkWindow(window: BrowserWindow, profileId?: string): boolea
   if (window.isDestroyed() || profileSpaceIsClosing(window)) return false
   const host = profileSpaceHost(window)
   if (host.isDestroyed() || profileSpaceIsClosing(host) || speculativeSpaceWindows.has(host.id)) return false
-  if (getWindowContext(window).mode !== 'browser' || getWindowContext(host).mode !== 'browser') return false
+  if (getWindowContext(window).mode !== 'browser'
+    || (!isProfileSpacePresentationHost(host) && getWindowContext(host).mode !== 'browser')) return false
   const space = spaceForWindow(window)
   return Boolean(space && !isPrivateBrowsingProfileId(space.profileId)
     && profileRegistry.getProfile(space.profileId) && (!profileId || space.profileId === profileId))
@@ -5937,6 +6327,28 @@ async function applySettingsPreferenceUpdates(updates: unknown): Promise<NativeS
   return getNativeSettingsPreferences()
 }
 
+async function deleteBrowserSpace(spaceId: string): Promise<void> {
+  if (deletingSpaceIds.size) throw new Error('A Space is already being deleted. Try again when it finishes.')
+  const space = spaceRegistry.get(spaceId)
+  if (!space || !spaceRegistry.canRemove(spaceId)) throw new Error('Keep at least one Space in Radius. Create another Space first.')
+  const sessions = (readTabSessionProfile(space.profileId)?.windows ?? [])
+    .filter(saved => spaceRegistry.spaceForSession(space.profileId, saved.id)?.id === spaceId)
+  deletingSpaceIds.add(spaceId)
+  try {
+    const windows = BrowserWindow.getAllWindows().filter(window => !window.isDestroyed() && spaceForWindow(window)?.id === spaceId)
+    for (const window of windows) {
+      if (!window.isDestroyed() && !await closeProfileSpaceMember(window)) return
+    }
+    // Commit only after every native close accepted; the Profile partition remains intact.
+    spaceRegistry.remove(spaceId)
+    for (const saved of sessions) {
+      removeTabSessionWindow(space.profileId, saved.id)
+      getSpaceSessionRouter().forget({ profileId: space.profileId, spaceId, sessionId: saved.id })
+    }
+    getSpaceDownloadSettings().set(spaceId, null)
+  } finally { deletingSpaceIds.delete(spaceId) }
+}
+
 function registerSettingsHandlers(): void {
   ipcMain.handle('browser-shell:settings:open', (_event, options) => {
     return openSettingsWindow(options)
@@ -6063,9 +6475,13 @@ function registerSettingsHandlers(): void {
 
   ipcMain.handle(BROWSER_SHELL_FOCUS_HOST_CHANNEL, (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
-    if (!window || window.isDestroyed()) return false
-    // Only move focus within an already-focused window; never activate a background app.
-    if (!window.isFocused()) return false
+    if (!window || window.isDestroyed() || event.sender.isDestroyed()) return false
+    // The runtime can be hidden behind a presentation-only host. Only the
+    // selected runtime may move focus within that already-focused host;
+    // never activate a background app or let an inactive Space steal focus.
+    if (activeProfileSpaceWindow(window) !== window) return false
+    const host = profileSpaceHost(window)
+    if (host.isDestroyed() || !host.isFocused()) return false
     event.sender.focus()
     return true
   })
@@ -6430,6 +6846,31 @@ app.on('session-created', (browserSession) => {
 })
 
 app.whenReady().then(async () => {
+  // Metadata-only speculative discovery. Password/Keychain access still waits
+  // for the user's explicit Import action in the wizard.
+  nativeNuxBrowserImportDiscovery.prewarm()
+  // Resolve interrupted import state before extensions, menus, background
+  // imports or any ordinary window-creation route can publish browser state.
+  const { recoverSettingsSpaceImports } = await import('./features/settings/import-data/space-import-recovery')
+  const { acknowledgeSpaceImportRecovery, spaceImportRecoveryMessage } = await import('./features/settings/import-data/space-import-startup')
+  const continueAfterImportRecovery = await acknowledgeSpaceImportRecovery({
+    recover: recoverSettingsSpaceImports,
+    acknowledge: async issue => {
+      const result = await dialog.showMessageBox({
+        type: 'warning',
+        ...spaceImportRecoveryMessage(issue),
+        buttons: ['Continue with current data', 'Quit'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+      })
+      return result.response === 0
+    },
+  })
+  if (!continueAfterImportRecovery) {
+    app.quit()
+    return
+  }
   initializeContentBlockingForSkippedOnboarding(
     session.defaultSession,
     process.env[SKIP_STARTUP_NUX_ENV] === '1',
@@ -6469,6 +6910,7 @@ app.whenReady().then(async () => {
     broadcastSettingsPreferencesUpdated()
     broadcastProfilesUpdated()
   })
+  startHistoryImports()
   const initialAppearance = initializeAppearanceController()
   onAppearanceSnapshotChanged((snapshot) => {
     updateNativeSettingsAppearance(snapshot)
@@ -6483,7 +6925,22 @@ app.whenReady().then(async () => {
   scheduleStartupRadiusCommandRepair()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
-  ensureDefaultProfile(profileRegistry)
+  nuxProfileDebug('bootstrap:before-ensure', () => ({ hasStoredProfilesBeforeBootstrap,
+    shouldPlay: shouldPlayNativeNuxOnStartup(false), defaultProfileId: profileRegistry.getDefaultProfileId(),
+    profileIds: profileRegistry.listProfiles().map(profile => profile.id) }))
+  const bootstrapProfile = ensureDefaultProfile(profileRegistry)
+  try {
+    if (!hasStoredProfilesBeforeBootstrap && shouldPlayNativeNuxOnStartup(false)) {
+      nativeNuxBootstrapStore().own(bootstrapProfile)
+    }
+    const bootstrapOwnership = nativeNuxBootstrapStore().read()
+    nativeNuxImportedProfileIds = bootstrapOwnership?.imports.filter(item =>
+      profileRegistry.getProfile(item.id)?.createdAtMs === item.createdAtMs).map(item => item.id) ?? []
+    nuxProfileDebug('bootstrap:ready', () => ({ bootstrapProfileId: bootstrapProfile.id,
+      record: bootstrapOwnership, importedProfileIds: nativeNuxImportedProfileIds }))
+  } catch (error) {
+    console.warn('[browser-shell:nux] temporary Profile ownership unavailable; preserving existing profiles', error)
+  }
   for (const profile of profileRegistry.listProfiles()) {
     if (!profile.offTheRecord) applyConfiguredContentBlocking(profile.id, session.fromPartition(profile.partition))
   }
@@ -6655,27 +7112,7 @@ app.whenReady().then(async () => {
         refreshNativeProfileSpaces()
       }
     },
-    deleteSpace: async spaceId => {
-      if (deletingSpaceIds.size) throw new Error('A Space is already being deleted. Try again when it finishes.')
-      const space = spaceRegistry.get(spaceId)
-      if (!space || !spaceRegistry.canRemove(spaceId)) throw new Error('Keep at least one Space in Radius. Create another Space first.')
-      const sessions = (readTabSessionProfile(space.profileId)?.windows ?? [])
-        .filter(saved => spaceRegistry.spaceForSession(space.profileId, saved.id)?.id === spaceId)
-      deletingSpaceIds.add(spaceId)
-      try {
-        const windows = BrowserWindow.getAllWindows().filter(window => !window.isDestroyed() && spaceForWindow(window)?.id === spaceId)
-        for (const window of windows) {
-          if (!window.isDestroyed() && !await closeProfileSpaceMember(window)) return
-        }
-        // Commit only after every native close accepted; the Profile partition remains intact.
-        spaceRegistry.remove(spaceId)
-        for (const saved of sessions) {
-          removeTabSessionWindow(space.profileId, saved.id)
-          getSpaceSessionRouter().forget({ profileId: space.profileId, spaceId, sessionId: saved.id })
-        }
-        getSpaceDownloadSettings().set(spaceId, null)
-      } finally { deletingSpaceIds.delete(spaceId) }
-    },
+    deleteSpace: deleteBrowserSpace,
     onSpacesChanged: () => { refreshNativeProfileSpaces(); refreshApplicationMenu() },
     onSpaceLookPreview: () => publishNativeProfileSpaces(),
     openSpace: async (spaceId, sourceWindowId) => {
@@ -6882,6 +7319,26 @@ app.whenReady().then(async () => {
       const items = spaceContextMenuItems(spaceId, {
         space: id => spaceRegistry.get(id), profiles: () => profileRegistry.listProfiles(),
         openSettings: openSettingsWindow, setProfile: setSpaceProfileFromMenu, sourceWindowId: source.id,
+        canDelete: id => !deletingSpaceIds.size && spaceRegistry.canRemove(id),
+        deleteSpace: async id => {
+          await confirmSpaceDeletion(id, {
+            get: value => spaceRegistry.get(value), canDelete: value => !deletingSpaceIds.size && spaceRegistry.canRemove(value),
+            isCurrent: () => !source.isDestroyed() && !window.isDestroyed() && activeProfileSpaceWindow(source) === source,
+            confirm: async payload => {
+              const result = await showNativeBrowserDialog(source, payload)
+              if (result.decision !== 'show-failed') return result.decision === 'accept'
+              if (source.isDestroyed() || window.isDestroyed()) return false
+              const fallback = await dialog.showMessageBox(window, {
+                type: 'warning', message: payload.title, detail: payload.detail,
+                buttons: ['Cancel', 'Delete'], defaultId: 0, cancelId: 0, noLink: true,
+              })
+              return fallback.response === 1
+            },
+            remove: deleteBrowserSpace,
+          })
+          refreshNativeProfileSpaces()
+          refreshSettingsWindow()
+        },
         removeIcon: id => {
           if (window.isDestroyed()) return
           spaceRegistry.update(id, { icon: '' })
@@ -6993,7 +7450,7 @@ app.whenReady().then(async () => {
   ))
   registerDurableStateFlushHandler()
   registerSkillsHandlers()
-  registerAgentAuthIpcHandlers()
+  registerAgentAuthIpcHandlers({ connectHarness: connectAgentHarnessFromChat })
   registerProjectGitHandlers()
   registerProjectSettingsHandlers()
   registerWorktreeHandlers({ openUrlInTab: sendOpenUrlInTab })
@@ -7644,14 +8101,12 @@ app.whenReady().then(async () => {
     const browserWindows = BrowserWindow.getAllWindows().filter(window =>
       !window.isDestroyed() && getWindowContext(window).mode === 'browser'
       && profileWindowManager.getWindowProfileId(window.id))
-    if (!browserWindows.some(window => window.isVisible() && !window.isMinimized())) {
+    if (!browserWindows.some(window => profileSpaceHost(window).isVisible() && !profileSpaceHost(window).isMinimized())) {
       const lastSpaceId = readLastActiveSpace()
       const window = browserWindows.find(window =>
         spaceForWindow(window)?.id === lastSpaceId) ?? browserWindows[0]
       if (window) {
-        if (window.isMinimized()) window.restore()
-        for (const sibling of profileSpaces.activate(window)) sibling.hide()
-        showWindowRespectingActivationMode(window)
+        revealBrowserSpaceWindow(window)
       }
     }
   })

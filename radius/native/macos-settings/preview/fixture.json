@@ -4,6 +4,12 @@
   "selectedPaneId": "appearance",
   "toolbarItems": [
     {
+      "id": "passwords",
+      "label": "Passwords",
+      "paneId": "passwords",
+      "icon": "key"
+    },
+    {
       "id": "general",
       "label": "General",
       "paneId": "general",
@@ -71,6 +77,31 @@
     }
   ],
   "panes": {
+    "passwords": {
+      "id": "passwords",
+      "label": "Passwords",
+      "toolbarLabel": "Passwords",
+      "toolbarIcon": "key",
+      "kind": "rows",
+      "passwordPrototype": true,
+      "rows": []
+    },
+    "password-manager": {
+      "id": "password-manager",
+      "label": "Password Manager · Synthetic",
+      "parentPaneId": "passwords",
+      "kind": "rows",
+      "passwordPrototype": true,
+      "rows": []
+    },
+    "password-detail": {
+      "id": "password-detail",
+      "label": "Synthetic Login",
+      "parentPaneId": "passwords",
+      "kind": "rows",
+      "passwordPrototype": true,
+      "rows": []
+    },
     "account": {
       "id": "account",
       "label": "Account",
@@ -353,34 +384,6 @@
           "id": "ai-preferences-header",
           "label": "Conversations",
           "kind": "section-header"
-        },
-        {
-          "id": "default-chat-model",
-          "kind": "info",
-          "label": "Default model",
-          "value": "GPT-6",
-          "menuOptions": [
-            {
-              "id": "gpt-6",
-              "label": "GPT-6",
-              "selected": true,
-              "actionPayload": {
-                "type": "update-preference",
-                "key": "defaultChatModel",
-                "value": "gpt-6"
-              }
-            },
-            {
-              "id": "gpt-6.1",
-              "label": "GPT-6.1",
-              "selected": false,
-              "actionPayload": {
-                "type": "update-preference",
-                "key": "defaultChatModel",
-                "value": "gpt-6.1"
-              }
-            }
-          ]
         },
         {
           "id": "default-chat-effort",

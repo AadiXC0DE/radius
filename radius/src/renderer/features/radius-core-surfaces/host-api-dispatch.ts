@@ -740,6 +740,11 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
       scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
     )
   }
+  if (path === 'agent.connectAuth') {
+    return await browserShell.connectAgentHarness(
+      scopedArgs[0] as Parameters<typeof browserShell.connectAgentHarness>[0],
+    )
+  }
   if (path === 'agent.getSubagents') {
     return await browserShell.chatSubagentsGet(scopedArgs[0] as Parameters<typeof browserShell.chatSubagentsGet>[0])
   }

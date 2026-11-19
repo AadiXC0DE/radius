@@ -65,6 +65,8 @@ final class RadiusNativeTabFaviconView: NSView {
     super.init(frame: frame)
     wantsLayer = true
     addSubview(imageView)
+    imageView.wantsLayer = true
+    imageView.layer?.masksToBounds = true
     imageView.setAccessibilityElement(false)
     setAccessibilityElement(false)
     activityLayer.name = RadiusNativeChatActivityMotion.animationKey
@@ -113,6 +115,10 @@ final class RadiusNativeTabFaviconView: NSView {
     imageView.frame = bounds
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    // Use the same silhouette as a missing favicon, including imported icons.
+    // Only the image is clipped; streaming activity retains its full bounds.
+    imageView.layer?.cornerRadius = RadiusNativeFaviconFallbackResolver.resolve(
+      active: false, dark: false, containerSize: min(bounds.width, bounds.height)).cornerRadius
     activityLayer.bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
     activityLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
     let scale = max(0, min(bounds.width, bounds.height)) / 32

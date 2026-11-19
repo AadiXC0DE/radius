@@ -5,7 +5,7 @@ export type SpaceSessionReference = { profileId: string; spaceId: string; sessio
 type Assignment = SpaceSessionReference & { durable: boolean }
 export type SpaceSessionRoutingState = { version: 1; surfaces: Assignment[][] }
 export type SpaceSessionDecision = {
-  reason: 'associated' | 'last-active' | 'newest' | 'new' | 'missing-associated' | 'unassigned'
+  reason: 'associated' | 'imported' | 'last-active' | 'newest' | 'new' | 'missing-associated' | 'unassigned'
   source: SpaceSessionReference
   space: Pick<BrowserShellSpace, 'id' | 'profileId'>
   selected: SpaceSessionReference | null
@@ -110,12 +110,19 @@ export class SpaceSessionRouter {
     if (!surface) throw new Error('Missing source Space session assignment')
     const candidates = this.candidates(space)
     const associated = surface.find(ref => ref.spaceId === space.id)
+    // Import seeds have no owning window yet. The first live surface may claim
+    // one without granting new windows access to unrelated saved sessions.
+    const imported = candidates.find(item => (item.id === `space:${encodeURIComponent(space.id)}:import`
+      || item.id === `space:${encodeURIComponent(space.id)}:imported-startup-window`
+      || (space.id === space.profileId && item.id === 'imported-startup-window'))
+      && !this.owners.has(key(this.reference(space, item.id))))
     const saved = associated ? candidates.find(item => item.id === associated.sessionId) ?? null
-      : this.legacyRestoreSurfaces.has(surface)
+      : imported ?? (this.legacyRestoreSurfaces.has(surface)
         ? candidates.find(item => !this.owners.has(key(this.reference(space, item.id)))) ?? null : null
+      )
     const reference = this.reference(space, associated?.sessionId ?? saved?.id ?? this.host.newSessionId(space.id))
     const reason = associated ? (!saved && associated.durable ? 'missing-associated' : 'associated')
-      : !saved ? 'new' : saved.id === this.host.readProfile(space.profileId)?.lastActiveWindowId ? 'last-active' : 'newest'
+      : !saved ? 'new' : saved === imported ? 'imported' : saved.id === this.host.readProfile(space.profileId)?.lastActiveWindowId ? 'last-active' : 'newest'
     this.remember(reference, { source, durable: Boolean(saved) })
     this.host.report({ source, space, selected: reference, candidates, saved, reason })
     return { reference, saved }

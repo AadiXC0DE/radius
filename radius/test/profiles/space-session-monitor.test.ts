@@ -66,8 +66,9 @@ test('native persistence failures report once per failure class and honor Sentry
   const code = ts.transpileModule(readFileSync(new URL('../../src/main/features/tabs/tab-session-monitor.ts', import.meta.url), 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText
-  vm.runInNewContext(code, { exports, require: () => ({ withSentryMain: (run: (sdk: unknown) => void) => {
-    if (enabled) run({ captureMessage: (message: string, context: unknown) => events.push({ message, context }) })
+  vm.runInNewContext(code, { exports, require: () => ({ safeErrorAttributes: () => ({}), withSentryMain: (run: (sdk: unknown) => void) => {
+    if (enabled) run({ getActiveSpan: () => undefined, metrics: { count() {} }, logger: { error() {} },
+      captureMessage: (message: string, context: unknown) => events.push({ message, context }) })
   } }) })
   exports.reportTabSessionFailure('read', 'native-error')
   assert.equal(events.length, 0)

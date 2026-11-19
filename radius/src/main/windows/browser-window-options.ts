@@ -304,7 +304,7 @@ export function buildBrowserWindowOptions(
       : Math.max(resolvedBrowserTabSessionWindow?.tabs.length ?? 0, 1),
     ...(contentPartition ? { partition: contentPartition } : {}),
   }
-  if (resolvedBrowserTabSessionWindow?.tabs.length) {
+  if (resolvedBrowserTabSessionWindow && (resolvedBrowserTabSessionWindow.tabs.length || resolvedBrowserTabSessionWindow.groups.length)) {
     options.browserTabSessionWindow = browserShellTabSessionSnapshotForNativeRestore(
       resolvedBrowserTabSessionWindow,
     )

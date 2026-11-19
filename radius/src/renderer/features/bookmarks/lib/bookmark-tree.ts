@@ -1,8 +1,7 @@
 import type { BookmarkPopoverFolderEntry } from '@shared/bookmarks/contracts'
 
-export const ROOT_BOOKMARKS_BAR_ID = '1'
-export const ROOT_OTHER_BOOKMARKS_ID = '2'
-export const ROOT_MOBILE_BOOKMARKS_ID = '3'
+import { ROOT_BOOKMARKS_BAR_ID, ROOT_OTHER_BOOKMARKS_ID, ROOT_MOBILE_BOOKMARKS_ID } from '@shared/bookmarks/roots'
+export { ROOT_BOOKMARKS_BAR_ID, ROOT_OTHER_BOOKMARKS_ID, ROOT_MOBILE_BOOKMARKS_ID } from '@shared/bookmarks/roots'
 
 export type BookmarkNode = {
   id: string

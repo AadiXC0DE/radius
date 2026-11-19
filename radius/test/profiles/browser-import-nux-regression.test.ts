@@ -18,7 +18,7 @@ function readNativeSettingsSource(): string {
       const fullPath = resolve(directory, entry)
       if (statSync(fullPath).isDirectory()) {
         collectSources(fullPath)
-      } else if (entry.endsWith('.mm')) {
+      } else if (entry.endsWith('.mm') && !entry.endsWith('_tests.mm')) {
         chunks.push(readFileSync(fullPath, 'utf8'))
       }
     }
@@ -26,6 +26,13 @@ function readNativeSettingsSource(): string {
 
   collectSources(nativeSettingsRoot)
   return chunks.join('\n')
+}
+
+function nuxMethod(name: string): string {
+  const source = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+  const match = source.match(new RegExp('- \\([^\\n]+\\)' + name + '(?::[^\\n]+)? \\{[\\s\\S]*?\\n\\}'))
+  assert.ok(match, `missing NUX method ${name}`)
+  return match[0]
 }
 
 function assertOrdered(source: string, patterns: RegExp[], label: string): void {
@@ -58,11 +65,12 @@ test('browser import NUX mode promotes Chrome last-used profile without opening 
   assert.match(dialog, /function prioritizeImportedProfiles/)
 
   assertOrdered(dialog, [
-    /const diaTabsRefresh = await refreshDiaPinnedTabsForSelectedProfiles\(selectedProfiles\)/,
+    /const diaTabsRefresh = await refreshDiaPinnedTabsForSelectedProfiles\(selectedProfiles,/,
     /selectedProfiles = diaTabsRefresh\.profiles/,
     /const preferredSelectedProfile = preferredChromeImportProfile\(selectedProfiles\) \?\? selectedProfiles\[0\] \?\? null/,
     /const importInputProfiles = selectedProfiles\.map/,
-    /importResult = await runBrowserImport\(\{ profiles: importInputProfiles \}\)/,
+    /const preparedInputs = importInputProfiles\.map\(prepareBrowserImportSource\)/,
+    /importResult = await runBrowserImport\(\{ profiles: preparedInputs, \.\.\.recovery \}\)/,
     /const preferredImportedProfile = importedProfileForSource/,
     /const prioritizedImportedProfiles = prioritizeImportedProfiles\(importedProfiles, preferredImportedProfile\)/,
     /return prioritizedImportedProfiles/,
@@ -103,7 +111,7 @@ test('native NUX makes non-interactive content draggable without stealing contro
 test('in-app browser import opens the imported profile without replacing the existing default', () => {
   const main = readBrowserShellSource('src/main/index.ts')
 
-  assert.match(main, /importFromAnotherBrowser: \(\) => \{\s*void importFromAnotherBrowser\(\{ mode: 'in-app' \}\)\s*\}/)
+  assert.doesNotMatch(main, /importFromAnotherBrowser: \(\) =>/, 'The app menu no longer starts the import wizard')
   assert.match(main, /importChromeProfile: \(\) => importFromAnotherBrowser\(\{ mode: 'in-app' \}\)/)
   assert.match(main, /closeSourceWindow: \(\{ importedWindowId \}\) => \{/)
   assert.match(main, /closeBrowserImportSourceWindow\(\{/)
@@ -124,18 +132,17 @@ test('browser import progress paints and yields before heavy Chrome import work'
   assertOrdered(dialog, [
     /bridge\.showBrowserImportProgress\(\{/,
     /await waitForImportProgressPaint\(\)/,
-    /const requestedSecretProfiles = selectedProfiles\.filter/,
-    /await prepareBrowserSecretImportAccess/,
     /const importInputProfiles = selectedProfiles\.map/,
-    /importResult = await runBrowserImport\(\{ profiles: importInputProfiles \}\)/,
+    /const preparedInputs = importInputProfiles\.map\(prepareBrowserImportSource\)/,
+    /importResult = await runBrowserImport\(\{ profiles: preparedInputs, \.\.\.recovery \}\)/,
   ], 'progress UI paints before secret/import work')
 
   assert.match(orchestrator, /const IMPORT_PROFILE_STAGE_YIELD_MS = 16/)
   assert.match(orchestrator, /function waitForImportProfileStageYield/)
   assertOrdered(orchestrator, [
-    /for \(const profileInput of input\.profiles\) \{/,
+    /for \(const \[accountIndex, group\] of plan.entries\(\)\) \{/,
     /await waitForImportProfileStageYield\(\)/,
-    /profiles\.push\(await runSingleBrowserImport\(profileInput\)\)/,
+    /await runSingleBrowserImport\(first.input, \{ id: account.destinationProfileId, operationId: receipt.id \}\)/,
     /await waitForImportProfileStageYield\(\)/,
   ], 'per-profile import yields')
 
@@ -211,19 +218,20 @@ test('browser import surfaces discovery failures and permits a real rescan', () 
   assert.match(bridge, /contentsOfDirectoryAtURL/)
 })
 
-test('native NUX pins its window to light appearance', () => {
-  const nativeNux = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
-
-  assert.match(
-    nativeNux,
-    /static void RadiusNuxApplyLightAppearance\(NSWindow\* window\) \{[\s\S]*?NSAppearance\* lightAppearance = \[NSAppearance appearanceNamed:NSAppearanceNameAqua\];[\s\S]*?window\.appearance = lightAppearance;[\s\S]*?window\.contentView\.appearance = lightAppearance;[\s\S]*?\}/,
-    'NUX should resolve dynamic AppKit text colors against Aqua even when the app is in dark mode',
-  )
-  assertOrdered(nativeNux, [
-    /if \(!self\.panel\) \{[\s\S]*?\[self\.backdropView addSubview:self\.sceneView\];[\s\S]*?\}/,
-    /RadiusNuxApplyLightAppearance\(self\.panel\);/,
+test('native NUX follows the Settings system appearance', () => {
+  const nux = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+  const backdrop = readBrowserShellSource('native/macos-settings/src/ui/nux_browser_import_host.inc.mm')
+  const design = readBrowserShellSource('native/macos-settings/src/ui/settings_design_system.inc.mm')
+  assertOrdered(nux, [
+    /\[self\.backdropView addSubview:self\.sceneView\];/,
+    /self\.panel\.appearance = nil;/,
     /RadiusAgentActivateApp\(\);/,
-  ], 'NUX applies light appearance before rendering scenes')
+  ], 'NUX inherits macOS appearance before presenting')
+  assert.doesNotMatch(nux, /RadiusNuxApplyLightAppearance\(self\.panel\);/)
+  assert.match(backdrop, /@interface NuxBrowserImportBackdropView : RadiusSettingsPageView/)
+  assert.doesNotMatch(backdrop, /NuxBackdropCellHash|drawDitherInCell|hoverPoint/)
+  assert.match(design, /@implementation RadiusSettingsPageView[\s\S]*?\[NSColor\.controlBackgroundColor setFill\]/)
+  assert.match(design, /viewDidChangeEffectiveAppearance[\s\S]*?self\.needsDisplay = YES/)
 })
 
 test('Chrome permission recovery is conditional and retains the import host', () => {
@@ -249,57 +257,36 @@ test('Chrome permission recovery is conditional and retains the import host', ()
   assert.match(nativeDialog, /accessResponse == kBrowserImportChromeAccessGrantedResponse[\s\S]*?chromeAccessGranted = YES;[\s\S]*?shouldShowPasswordPrompt = YES;[\s\S]*?continue;/)
 })
 
-test('native NUX keeps text-bearing cards on integral geometry', () => {
-  const nativeBridge = readNativeSettingsSource()
-  const nuxSource = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
-
-  function methodSource(methodName: string, nextMethodName: string): string {
-    const start = nuxSource.indexOf(methodName)
-    const end = nuxSource.indexOf(nextMethodName, start + methodName.length)
-    assert.ok(start >= 0 && end > start, `${methodName} should be present`)
-    return nuxSource.slice(start, end)
-  }
-
-  assert.match(nativeBridge, /static NSRect RadiusNuxIntegralRect\(NSRect rect\)/)
-  assert.match(nativeBridge, /static NSRect RadiusNuxCenteredIntegralRect\(NSRect bounds, CGFloat width, CGFloat height\)/)
-
-  for (const source of [
-    methodSource('- (void)renderSubscriptionScene {', '- (void)renderPrivacyScene {'),
-    methodSource('- (void)renderPrivacyScene {', '- (void)renderDefaultBrowserScene {'),
-    methodSource('- (void)renderDefaultBrowserScene {', '- (void)renderStampRevealScene {'),
-    methodSource('- (void)renderStampRevealScene {', '- (NSArray<NSString*>*)cardOpeningFramePaths {'),
+test('native NUX uses full Settings pages with scrollable bodies and persistent footers', () => {
+  const nux = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+  const finish = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_settings_finish.inc.mm')
+  const start = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_settings_start.inc.mm')
+  const page = readBrowserShellSource('native/macos-settings/src/ui/settings_onboarding.inc.mm')
+  const dialog = readBrowserShellSource('native/macos-settings/src/controllers/dialogs/browser_import_dialog_window.inc.mm')
+  for (const [entry, renderer] of [
+    ['renderSubscriptionScene', 'renderSettingsSubscriptionScene'],
+    ['renderPrivacyScene', 'renderSettingsPrivacyScene'],
+    ['renderDefaultBrowserScene', 'renderSettingsDefaultBrowserScene'],
+    ['renderStampRevealScene', 'renderSettingsStampScene'],
+    ['renderPostcardScene', 'renderSettingsPostcardScene'],
   ]) {
-    assert.match(source, /const CGFloat cardHeight = 545\.0/)
-    assert.match(source, /NSRect cardFrame = RadiusNuxCenteredIntegralRect\(bounds, cardWidth, cardHeight\);/)
-    assert.doesNotMatch(source, /NSMidY\(bounds\) - cardHeight \/ 2\.0/)
+    assert.match(nux, new RegExp('- \\(void\\)' + entry + ' \\{\\s*\\[self ' + renderer + '\\];\\s*\\}'))
   }
-
-  const postcardSource = methodSource('- (void)renderPostcardScene {', '- (void)renderCompletedPostcardSceneForNavigation {')
-  const openingSource = methodSource('- (void)startCardOpeningScene {', '- (void)renderCardOpeningFrame {')
-  const advanceOpeningSource = methodSource('- (void)advanceCardOpeningFrame:(NSTimer*)timer {', '- (void)beginReadingCardAnimation {')
-  const beginReadingSource = methodSource('- (void)beginReadingCardAnimation {', '- (void)finishReadingCardAnimation:(NSTimer*)timer {')
-  const openingSoundSource = methodSource('- (void)playEnvelopeOpeningSoundIfConfigured {', '- (void)stopEnvelopeOpeningSound {')
-  assert.match(openingSource, /scheduledTimerWithTimeInterval:\(1\.0 \/ 10\.0\)/)
-  assert.match(openingSource, /\[self playEnvelopeOpeningSoundIfConfigured\]/)
-  assert.match(openingSoundSource, /sound\.loops = YES/)
-  assert.match(openingSoundSource, /sound\.volume = RadiusNuxEnvelopeOpeningSoundVolume/)
-  assert.match(nativeBridge, /static const CGFloat RadiusNuxEnvelopeOpeningSoundVolume = 0\.12/)
-  assert.match(beginReadingSource, /\[self stopEnvelopeOpeningSound\]/)
-  assertOrdered(advanceOpeningSource, [
-    /self\.cardFrameIndex >= \(NSInteger\)frames\.count - 1/,
-    /\[self beginReadingCardAnimation\]/,
-    /self\.cardFrameIndex \+= 1/,
-    /\[self renderCardOpeningFrame\]/,
-  ], 'NUX plays each ordered envelope frame before switching to the final message')
-  assert.match(postcardSource, /NSString\* openFramePath = openingFrames\.lastObject/)
-  assert.match(postcardSource, /postcardImageSize\.height \/ postcardImageSize\.width/)
-  assert.match(postcardSource, /NSRect cardFrame = RadiusNuxCenteredIntegralRect\(bounds, cardWidth, cardHeight\)/)
-  assert.match(postcardSource, /if \(step >= 3\) cardFrame\.origin\.y -= 24\.0/)
-  assert.match(postcardSource, /initWithFrame:cardFrame/)
-  assert.match(postcardSource, /messageLabel\.frame = RadiusNuxIntegralRect/)
-  assert.match(postcardSource, /cardWidth \* 0\.10, cardHeight \* 0\.38, cardWidth \* 0\.65, cardHeight \* 0\.50/)
-  assert.doesNotMatch(postcardSource, /addStampToCard/)
-  assert.doesNotMatch(postcardSource, /cardContainer\.layer\.transform = CATransform3DMakeRotation/)
+  assert.equal((finish.match(/initWithFrame:scene\.bounds/g) ?? []).length, 4)
+  assert.match(start, /initWithFrame:scene\.bounds title:title subtitle:subtitle step:step total:9/)
+  assert.match(finish, /RadiusOnboardingCenteredBodyFrame\(page, 520, height\)/)
+  assert.doesNotMatch(finish, /cardHeight = 545|RadiusNuxCenteredIntegralRect|BrandImportHeroView/)
+  assert.match(page, /bodyScroll\.hasVerticalScroller = YES/)
+  assert.match(page, /setDocumentHeight:\(CGFloat\)height/)
+  assert.match(page, /self\.footer\.frame = NSMakeRect/)
+  assert.match(page, /self\.progress\.frame = NSMakeRect\(\(width-progressWidth\)\/2,/)
+  assert.match(page, /placePrimaryButton:\(NSButton\*\)primary secondaryButton:\(NSButton\*\)secondary/)
+  assert.match(dialog, /NSSize sceneSize = \[RadiusNuxWindowController sharedController\]\.sceneView\.bounds\.size/)
+  const host = nux.match(/- \(FlippedView\*\)installImportContentViewWithSize:[^\n]+\{[\s\S]*?\n\}/)?.[0] ?? ''
+  assert.ok(host.length > 0)
+  assert.match(host, /FlippedView\* panelContent = \[\[FlippedView alloc\] initWithFrame:scene\.bounds\]/)
+  assert.doesNotMatch(host, /layer\.cornerRadius|layer\.borderWidth|CATransform3DMakeScale/)
+  assert.match(host, /accessibilityDisplayShouldReduceMotion[\s\S]*?fade\.duration = RadiusInteractionDuration/)
 })
 
 test('NUX import handoff keeps the existing panel in place', () => {
@@ -308,8 +295,10 @@ test('NUX import handoff keeps the existing panel in place', () => {
 
   assert.match(main, /nativeNuxBrowserImportDiscovery\.prewarm/)
   assert.match(main, /const discovered = await nativeNuxBrowserImportDiscovery\.consume\(\)/)
-  assert.match(main, /await importFromAnotherBrowser\(\{\s*mode: 'nux',\s*discovered,\s*\}\)/)
-  assert.match(main, /const authenticatedHarnesses = await nativeNuxAuthenticatedHarnesses\(\)[\s\S]*?bridge\.updateNuxWindow\(\{\s*phase: 'subscription',\s*agentHarnesses: nativeNuxAgentHarnesses\(\),\s*authenticatedHarnesses,\s*assets: nativeNuxAssets\(\),\s*\}\)/)
+  assert.match(main, /await runNuxImportAttempt\(\{/)
+  assert.match(main, /runWizard: \(\) => runBrowserImportWizardWithOutcome\(\{\s*presentationMode: 'nux',\s*discovered: nextDiscovery,/)
+  assert.match(main, /if \(attempt\.advance\) break/)
+  assert.match(main, /const passwordSetup = createNativeNuxPasswordSetup\(importOutcome\)[\s\S]*?nativeNuxPasswordSetupAvailable = true[\s\S]*?bridge\.updateNuxWindow\(\{\s*phase: 'appearance',[\s\S]*?passwordSetup: passwordSetup\.snapshot\(\)/)
   assert.match(nativeBridge, /- \(void\)startImport:\(id\)sender \{[\s\S]*?if \(self\.importStartRequested\) return;[\s\S]*?EmitNuxActionPayload\(@\{@"type" : @"start-import"\}\)/)
   assert.doesNotMatch(nativeBridge, /- \(void\)startImport:\(id\)sender \{[\s\S]*?\[self renderImportLoadingScene\]/)
   assert.match(nativeBridge, /renderSubscriptionScene/)
@@ -331,9 +320,34 @@ test('NUX finishes with default-browser choice and collectible stamp screen', ()
   const nuxController = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
   const nuxAuthControls = readBrowserShellSource('native/macos-settings/src/ui/nux_auth_controls.inc.mm')
   const nativeBridge = readNativeSettingsSource()
+  const finish = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_settings_finish.inc.mm')
+  const page = readBrowserShellSource('native/macos-settings/src/ui/settings_onboarding.inc.mm')
   const finishNuxStart = nativeBridge.indexOf('- (void)finishNux:')
   const finishNuxEnd = nativeBridge.indexOf('- (void)selectSubscriptionProviderId:', finishNuxStart)
   const finishNuxSource = nativeBridge.slice(finishNuxStart, finishNuxEnd)
+
+  // Active renderers use Settings primitives; legacy classes may remain compiled
+  // for retained action/modal implementations, so do not assert their artwork.
+  assert.match(page, /label\.font = \[NSFont systemFontOfSize:/)
+  assert.match(page, /label\.textColor = heading \? NSColor\.labelColor : NSColor\.secondaryLabelColor/)
+  assert.match(nuxController, /\[self renderSettingsPrivacyScene\]/)
+  assert.match(nuxAuthControls, /\[NSFont systemFontOfSize:/)
+  assert.match(finish, /option\.action = @selector\(choosePrivacyOption:\)/)
+  assert.match(finish, /RadiusOnboardingAction\([^,\n]*, self, @selector\(confirmPrivacyChoice:\), YES\)/)
+  assert.match(finish, /option\.action = @selector\(chooseDefaultBrowserOption:\)/)
+  assert.match(finish, /RadiusOnboardingAction\([^,\n]*, self, @selector\(confirmDefaultBrowserChoice:\), YES\)/)
+  assert.match(finish, /RadiusSettingsChoiceRow\* option/)
+  assert.match(finish, /RadiusOnboardingAction\([^,\n]*,\s*self,\s*@selector\(skipSubscription:\),\s*NO\)/)
+  assert.match(finish, /self\.stampExportView = stampHost/)
+  assert.match(finish, /NSString\* firstName = \[self\.firstName stringByTrimmingCharactersInSet:/)
+  assert.match(finish, /NSString\* lastName = \[self\.lastName stringByTrimmingCharactersInSet:/)
+  assert.match(finish, /\[firstName caseInsensitiveCompare:@"there"\] == NSOrderedSame/)
+  assert.match(finish, /RadiusOnboardingLabel\(owner\.uppercaseString/)
+  assert.match(finish, /SEL actions\[\] = \{@selector\(shareStamp:\), @selector\(downloadStamp:\), @selector\(rerollStamp:\)\}/)
+  assert.match(finish, /button\.accessibilityLabel = \[titles\[index\] stringByAppendingString:/)
+  assert.match(finish, /RadiusOnboardingAction\([^,\n]*, self, @selector\(finishNux:\), YES\)/)
+  assert.match(finish, /\[page placePrimaryButton:self\.stampFinishButton secondaryButton:nil\]/)
+  assert.doesNotMatch(finish, /\[self showStampConfettiInView:|scratchView|stampScratchUnlocked/)
 
   assert.match(nativeSettingsBridge, /\| 'privacy'/)
   assert.match(nativeSettingsBridge, /\| 'default-browser'/)
@@ -428,40 +442,21 @@ test('NUX finishes with default-browser choice and collectible stamp screen', ()
   assert.match(nuxFonts, /RadiusNuxDisplayText\(NSString\* string\)[\s\S]*?return string \?: @"";/)
   assert.doesNotMatch(nuxFonts, /RadiusNuxAteliaFont/)
   assert.doesNotMatch(nativeBridge, /RadiusNuxHandwritingFont/)
-  assert.doesNotMatch(nuxController, /\[NSFont (?:systemFontOfSize|monospacedSystemFontOfSize|boldSystemFontOfSize):/)
-  assert.doesNotMatch(nuxAuthControls, /\[NSFont (?:systemFontOfSize|monospacedSystemFontOfSize|boldSystemFontOfSize):/)
-  assert.match(nativeBridge, /RadiusNuxLandingHeadline\(@"A new way to ", @"work", 36\.0, NSColor\.whiteColor\)/)
-  assert.match(nativeBridge, /RadiusNuxLandingHeadline\(@"Everything you need, just ", @"one tab away", 36\.0, NSColor\.whiteColor\)/)
-  assert.match(nativeBridge, /RadiusNuxLandingHeadline\(@"Your browser is now your ", @"IDE", 36\.0, NSColor\.whiteColor\)/)
-  assert.doesNotMatch(nativeBridge, /RadiusNuxDisplayText\(@"A NEW WAY TO WORK"\)/)
   assert.match(nativeBridge, /- \(void\)renderPrivacyScene/)
-  assert.match(nativeBridge, /RadiusNuxScreenTitleText\(YES, @"Skip the ads and trackers"\)/)
-  assert.match(nativeBridge, /Browse with fewer distractions thanks to a built-in ad blocker\. You can always use your own Chrome extensions too\./)
-  assert.match(nativeBridge, /settings\/nux\/privacy-hero\.png/)
-  assert.match(nativeBridge, /Yes, use our built in Radius Adblock/)
-  assert.match(nativeBridge, /No, I want to wait 30 seconds to watch a YouTube video\./)
-  assert.match(nativeBridge, /buttonWithTitle:@"Next ↩" target:self action:@selector\(confirmPrivacyChoice:\)/)
   assert.match(nativeBridge, /privacyNextButton\.enabled = hasSelection/)
   assert.match(nativeBridge, /- \(void\)confirmPrivacyChoice:\(id\)sender \{[\s\S]*?@"type" : @"set-content-blocking"[\s\S]*?@"enabled" : @\(\[choice isEqualToString:@"yes"\]\)/)
   assert.match(nativeBridge, /- \(void\)renderDefaultBrowserScene/)
-  assert.match(nativeBridge, /RadiusNuxScreenTitleText\(YES, @"Settle down with Radius"\)/)
-  assert.match(nativeBridge, /settings\/nux\/default-browser-hero\.png/)
-  assert.match(nativeBridge, /Yes, make Radius my default browser/)
-  assert.match(nativeBridge, /No, still exploring my options/)
-  assert.match(nativeBridge, /buttonWithTitle:@"Next ↩" target:self action:@selector\(confirmDefaultBrowserChoice:\)/)
   assert.match(nativeBridge, /defaultBrowserNextButton\.enabled = hasSelection/)
-  assert.match(nativeBridge, /settings\/provider-icons\/codex-logo\.png/)
-  assert.match(nativeBridge, /buttonWithTitle:@"Skip" target:self action:@selector\(skipSubscription:\)/)
-  assert.match(nativeBridge, /- \(void\)skipSubscription:\(id\)sender \{[\s\S]*?\[self renderPrivacyScene\]/)
+  assert.match(nuxMethod('skipSubscription'), /\[self showSkipSubscriptionConfirmation\]/)
+  assert.doesNotMatch(nuxMethod('skipSubscription'), /renderSettingsPostcardScene|renderPrivacyScene/)
   assert.match(nativeBridge, /subscriptionDeviceCode/)
   assert.match(nativeBridge, /showSubscriptionDeviceCodeModalAnimated/)
   assert.match(nativeBridge, /\[self addBottomNavigationToScene:scene\];[\s\S]*?\[self showSubscriptionDeviceCodeModalAnimated:NO\]/)
   assert.match(nativeBridge, /const CGFloat modalHeight = 294\.0/)
-  assert.match(nativeBridge, /auth will open in system browser/)
-  assert.match(nativeBridge, /Click the code to copy \+ continue/)
-  assert.doesNotMatch(nativeBridge, /Copy this code into GitHub to finish connecting\./)
-  assert.doesNotMatch(nativeBridge, /codeButton\.toolTip/)
-  assert.match(nativeBridge, /buttonWithTitle:code target:self action:@selector\(copySubscriptionDeviceCode:\)/)
+  assert.match(nativeBridge, /RadiusOnboardingAction\(code, self, @selector\(copySubscriptionDeviceCode:\), NO\)/)
+  assert.match(nativeBridge, /codeButton\.accessibilityLabel = \[NSString stringWithFormat:/)
+  assert.match(nativeBridge, /codeButton\.toolTip = self\.subscriptionDeviceCodeUrl\.length > 0/)
+  assert.match(nativeBridge, /RadiusOnboardingAction\([^,\n]*, self, @selector\(dismissSubscriptionDeviceCodeModal:\), NO\)/)
   assert.match(nativeBridge, /- \(void\)copySubscriptionDeviceCode:\(id\)sender \{[\s\S]*?\[\[NSPasteboard generalPasteboard\] setString:code forType:NSPasteboardTypeString\][\s\S]*?@"type" : @"open-device-code-url"[\s\S]*?@"url" : url/)
   assert.match(nativeSettingsBridge, /\| \{ type: 'open-device-code-url'; url: string \}/)
   assert.match(nativeSettingsBridge, /if \(parsed\.type === 'open-device-code-url'\) \{[\s\S]*?const url = requiredString\(parsed\.url\)[\s\S]*?type: 'open-device-code-url',[\s\S]*?url,/)
@@ -478,8 +473,7 @@ test('NUX finishes with default-browser choice and collectible stamp screen', ()
   assert.match(agentAuth, /deviceCodeState\.latest = info[\s\S]*?for \(const subscriber of getSubscribers\(\)\)[\s\S]*?notifyAgentAuthDeviceCodeSubscriber\(providerId, subscriber, info\)/)
   assert.match(agentAuth, /existing\.deviceCodeState\.latest[\s\S]*?notifyAgentAuthDeviceCodeSubscriber\(providerId, options, existing\.deviceCodeState\.latest\)/)
   assert.match(agentAuth, /shouldOpenDeviceCodeInBrowser: \(\) => \([\s\S]*?subscriber\.openDeviceCodeInBrowser !== false/)
-  assert.match(nativeBridge, /NSString\* nextButtonTitle = @"Continue ↩"[\s\S]*?nextButton\.keyEquivalent = @"\\r"/)
-  assert.doesNotMatch(nativeBridge, /GitHub opened in your browser\. Click the code to copy it/)
+  assert.match(page, /if \(prominent\) button\.keyEquivalent = @"\\r"/)
   assert.match(nativeBridge, /\[\[NSPasteboard generalPasteboard\] setString:code forType:NSPasteboardTypeString\]/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"default-browser"\]\) \{\s*return self\.defaultBrowserNextButton;\s*\}/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"privacy"\]\) \{\s*return self\.privacyNextButton;\s*\}/)
@@ -492,44 +486,15 @@ test('NUX finishes with default-browser choice and collectible stamp screen', ()
   assert.doesNotMatch(nativeBridge, /command-line-tool|commandLineTool|renderCommandLineToolScene/)
   assert.match(nativeBridge, /EmitNuxActionPayload\(@\{@"type" : @"close"\}\)/)
   assert.match(nativeBridge, /- \(void\)renderStampRevealScene/)
-  assert.match(nativeBridge, /settings\/nux\/stamp_page_background\.png/)
   assert.doesNotMatch(nativeBridge, /Scratch to unlock!/)
   assert.doesNotMatch(nativeBridge, /RadiusNuxStampScratchView\* scratchView/)
   assert.doesNotMatch(nativeBridge, /stampScratchUnlocked/)
-  assert.match(nativeBridge, /const CGFloat stampWidth = 260\.0/)
-  assert.match(nativeBridge, /const CGFloat stampHeight = 350\.0/)
-  assert.match(nativeBridge, /const CGFloat stampY = 74\.0/)
-  assert.match(nativeBridge, /NSRect cardFrame = RadiusNuxCenteredIntegralRect\(bounds, cardWidth, cardHeight\);\s*cardFrame\.origin\.y \+= 12\.0;/)
-  assert.match(nativeBridge, /const CGFloat stampStatusY = NSMaxY\(stampContentFrame\) \+ 10\.0/)
-  assert.match(nativeBridge, /const CGFloat stampActionY = stampStatusY \+ 36\.0/)
-  assert.match(nativeBridge, /NSImageView\* stampView/)
-  assert.match(nativeBridge, /stampView\.layer\.minificationFilter = kCAFilterNearest/)
-  assert.match(nativeBridge, /stampView\.layer\.magnificationFilter = kCAFilterNearest/)
   assert.match(nativeBridge, /@"stampRarity"/)
-  assert.match(nativeBridge, /@"stampDropRatePercent"/)
-  assert.match(nativeBridge, /NSString\* stampOwnerFirstName =/)
-  assert.match(nativeBridge, /NSString\* stampOwnerLastName =/)
-  assert.match(nativeBridge, /\[stampOwnerFirstName caseInsensitiveCompare:@"there"\] != NSOrderedSame/)
-  assert.match(nativeBridge, /RadiusNuxLabel\(stampOwnerFirstName\.uppercaseString,[\s\S]*?NSMakeRect\(28\.0, 46\.0, stampWidth - 56\.0, 34\.0\)[\s\S]*?NSTextAlignmentLeft/)
-  assert.match(nativeBridge, /RadiusNuxLabel\(stampOwnerLastName\.uppercaseString,[\s\S]*?NSMakeRect\(28\.0, 18\.0, stampWidth - 56\.0, 34\.0\)[\s\S]*?NSTextAlignmentLeft/)
-  assert.match(nativeBridge, /RadiusNuxMonoFont\(24\.0, NSFontWeightBold\)/)
+  assert.match(finish, /DictionaryValue\(assets, @"stampRarity"\)/)
   assert.match(nativeBridge, /@"stampOwnerTag"/)
-  assert.match(nativeBridge, /CGFloat tagWidth = MIN\(stampWidth - 56\.0, ceil\(tagLabel\.fittingSize\.width\) \+ 14\.0\)/)
-  assert.match(nativeBridge, /tagLabel\.frame = NSMakeRect\(7\.0, 3\.0, tagWidth - 14\.0, 16\.0\)/)
-  assert.match(nativeBridge, /NSMakeRect\(28\.0, 84\.0, tagWidth, 22\.0\)/)
-  assert.match(nativeBridge, /tagPill\.layer\.cornerRadius = 5\.0/)
   assert.match(main, /stampOwnerTag: getRandomBundledStampOwnerTag\(options\.excludeOwnerTag\)/)
   assert.match(main, /excludeOwnerTag: cachedNativeNuxStampImagePaths\?\.stampOwnerTag/)
-  assert.match(nativeBridge, /@"Stamp owner: %@"/)
   assert.match(main, /lastName: nativeNuxLastName\(session\)/)
-  assert.match(nativeBridge, /buttonWithTitle:@"Enter Radius ↩" target:self action:@selector\(finishNux:\)/)
-  assert.match(nativeBridge, /const CGFloat finishButtonWidth = 146\.0/)
-  assert.match(nativeBridge, /finishButton\.enabled = YES/)
-  assert.match(nativeBridge, /const CGFloat stampActionButtonWidth = 44\.0/)
-  assert.match(nativeBridge, /const CGFloat stampActionButtonHeight = 44\.0/)
-  assert.match(nativeBridge, /stampActionButtonWithSymbol:@"square\.and\.arrow\.up" toolTip:@"Share stamp"[\s\S]*?action:@selector\(shareStamp:\)/)
-  assert.match(nativeBridge, /stampActionButtonWithSymbol:@"arrow\.down\.to\.line" toolTip:@"Save stamp"[\s\S]*?action:@selector\(downloadStamp:\)/)
-  assert.match(nativeBridge, /stampActionButtonWithSymbol:@"arrow\.triangle\.2\.circlepath" toolTip:@"Get another stamp"[\s\S]*?action:@selector\(rerollStamp:\)/)
   assert.match(nativeBridge, /self\.stampExportView = stampHost/)
   assert.match(nativeBridge, /- \(NSString\*\)personalizedStampExportPath/)
   assert.match(nativeBridge, /cacheDisplayInRect:exportView\.bounds toBitmapImageRep:bitmap/)
@@ -538,8 +503,6 @@ test('NUX finishes with default-browser choice and collectible stamp screen', ()
   assert.match(nativeBridge, /if \(ownerTag\.length > 0\) \[fileNameParts addObject:ownerTag\]/)
   assert.match(nativeBridge, /- \(void\)shareStamp:\(id\)sender \{[\s\S]*?NSString\* exportPath = \[self personalizedStampExportPath\]/)
   assert.match(nativeBridge, /- \(void\)downloadStamp:\(id\)sender \{[\s\S]*?NSString\* exportPath = \[self personalizedStampExportPath\]/)
-  assert.match(nativeBridge, /button\.imagePosition = NSImageOnly/)
-  assert.match(nativeBridge, /button\.accessibilityLabel = toolTip/)
   assert.match(nativeBridge, /EmitNuxActionPayload\(@\{\s*@"type" : @"reroll-stamp"/)
   assert.match(nativeBridge, /@interface RadiusNuxConfettiOverlayView : FlippedView/)
   assert.match(nativeBridge, /- \(void\)showStampConfettiInView:\(NSView\*\)view/)
@@ -547,18 +510,18 @@ test('NUX finishes with default-browser choice and collectible stamp screen', ()
   assert.match(nativeBridge, /emitter\.name = @"nux-stamp-confetti"/)
   assert.match(nativeBridge, /emitter\.emitterShape = kCAEmitterLayerLine/)
   assert.match(nativeBridge, /emitter\.emitterSize = CGSizeMake\(NSWidth\(overlay\.bounds\) \+ 80\.0, 1\.0\)/)
-  assert.match(nativeBridge, /\[self showStampConfettiInView:scene\]/)
   assert.doesNotMatch(finishNuxSource, /stampScratchUnlocked/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"subscription"\]\) \{[\s\S]*?\[self connectSelectedSubscriptionProvider:sender\]/)
-  assert.match(nativeBridge, /if \(\[phase isEqualToString:@"privacy"\]\) \{[\s\S]*?\[self renderSubscriptionScene\]/)
+  assert.match(nuxMethod('navigateBackward'), /if \(\[phase isEqualToString:@"privacy"\]\) \{\s*\[self emitPasswordSetupOperation:@"show"\];\s*return;/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"default-browser"\]\) \{[\s\S]*?\[self renderPrivacyScene\]/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"stamp"\]\) \{[\s\S]*?self\.stampConfettiShown = NO;[\s\S]*?\[self renderDefaultBrowserScene\]/)
 })
 
-test('NUX provider connection advances and uses agent harness setup lanes', () => {
+test('NUX agent selection is isolated; explicit Connect uses setup lanes and authenticated Continue advances to import', () => {
   const main = readBrowserShellSource('src/main/index.ts')
   const nativeSettingsBridge = readBrowserShellSource('src/main/features/settings/native-settings-bridge.ts')
   const nativeBridge = readNativeSettingsSource()
+  const finish = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_settings_finish.inc.mm')
 
   assert.match(nativeSettingsBridge, /export type NativeNuxHarnessSetupLane = \{[\s\S]*?id: string[\s\S]*?credentialType: BrowserShellAgentCredentialType[\s\S]*?label: string[\s\S]*?description\?: string[\s\S]*?primaryActionLabel\?: string[\s\S]*?apiKeyPlaceholder\?: string/)
   assert.match(nativeSettingsBridge, /export type NativeNuxHarness = \{[\s\S]*?id: string[\s\S]*?setupLanes: NativeNuxHarnessSetupLane\[\][\s\S]*?helpDescription\?: string[\s\S]*?docsUrl\?: string/)
@@ -568,28 +531,27 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.match(nativeBridge, /- \(NSDictionary\*\)agentHarnessForId:[\s\S]*?@"id"[\s\S]*?isEqualToString:normalizedHarnessId/)
   assert.match(nativeBridge, /- \(NSDictionary\*\)setupLaneForHarness:[\s\S]*?@"setupLanes"[\s\S]*?@"credentialType"/)
   assert.match(nativeBridge, /- \(NSString\*\)setupSubtitleForSubscriptionProvider:\(NSDictionary\*\)provider \{[\s\S]*?@"setupLanes"[\s\S]*?@"label"[\s\S]*?componentsJoinedByString:@" · "/)
-  assert.match(nativeBridge, /subtitle:\[self setupSubtitleForSubscriptionProvider:provider\]/)
+  assert.match(finish, /option\.connected\s*=\s*\[self isSubscriptionProviderAuthenticated:identity\]/)
+  assert.match(finish, /RadiusSettingsOnboardingChoice\* option/)
+  assert.match(readBrowserShellSource('native/macos-settings/src/ui/settings_nux_choices.inc.mm'), /@interface RadiusSettingsOnboardingChoice : RadiusSettingsPreviewChoice/)
   assert.match(main, /parseAgentHarnessSettingsConfigSources\(listAgentHarnessSettingsConfigSources\(\)\)/)
   assert.match(main, /function nativeNuxCanShowCredentialTypeAsAuthOption\([\s\S]*?credentialType === 'ambient' \|\| credentialType === 'api-key' \|\| credentialType === 'oauth'/)
   assert.match(main, /function nativeNuxAgentHarnesses\(\): NonNullable<NativeNuxWindowData\['agentHarnesses'\]> \{[\s\S]*?config\.shortLabel \?\? config\.label[\s\S]*?lane\.description[\s\S]*?lane\.primaryActionLabel[\s\S]*?apiKeyField\?\.placeholder[\s\S]*?config\.advancedSetup\?\.description[\s\S]*?config\.advancedSetup\?\.docsUrl/)
   assert.match(main, /function nativeNuxHasUsableHarnessAuth\([\s\S]*?status\?\.connected === true[\s\S]*?status\.credentialType === 'oauth'[\s\S]*?status\.credentialType === 'api-key'[\s\S]*?status\.credentialType === 'ambient'/)
   assert.match(main, /async function nativeNuxAuthenticatedHarnesses\(\): Promise<string\[]> \{[\s\S]*?const runtimeProvider = config\.runtimeProvider[\s\S]*?if \(!runtimeProvider\) return null[\s\S]*?config\.setupLanes[\s\S]*?getRuntimeManagedAgentSettingsStatus\(runtimeProvider, \{ setupLaneId: lane\.id \}\)[\s\S]*?statuses\.some\(nativeNuxHasUsableHarnessAuth\)[\s\S]*?config\.id/)
   assert.match(main, /agentHarnesses: nativeNuxAgentHarnesses\(\),\s*assets: nativeNuxAssets\(\)/)
-  assert.match(nativeBridge, /RadiusNuxScreenTitleText\(YES, @"Choose your harness"\)/)
-  assert.match(nativeBridge, /NSString\* bodyCopy = @"Choose an agent and connect with one of its available authentication methods\. You can change this later in Settings\."/)
-  assert.match(nativeBridge, /NSArray\* providers = \[self agentHarnesses\]/)
-  assert.match(nativeBridge, /DictionaryValue\(provider, @"id"\)[\s\S]*?DictionaryValue\(provider, @"label"\)[\s\S]*?DictionaryValue\(provider, @"logo"\)/)
+  assert.match(finish, /NSArray\* providers = \[self agentHarnesses\]/)
+  assert.match(finish, /NativeString\(provider\[@"id"\],@""\)[\s\S]*?NativeString\(provider\[@"label"\],@"Agent"\)[\s\S]*?option\.identifier\s*=\s*identity[\s\S]*?option\.action\s*=\s*@selector\(connectSubscriptionProvider:\)/)
   assert.doesNotMatch(nativeBridge, /NSString\* apiKeyLinkTitle/)
   assert.doesNotMatch(nativeBridge, /Use an API key instead/)
   assert.doesNotMatch(nativeBridge, /Use CLI login instead/)
   assert.doesNotMatch(nativeBridge, /RadiusNuxAgentProviders|RadiusNuxApiKeyProviderForAgent|RadiusNuxAccountProviderForAgent|RadiusNuxAgentUsesApiKeyOnly/)
   assert.match(nativeBridge, /- \(BOOL\)isSubscriptionProviderAuthenticated:\(NSString\*\)providerId \{[\s\S]*?@"authenticatedHarnesses"[\s\S]*?isEqualToString:normalizedProviderId/)
-  assert.match(nativeBridge, /selectedProvider\.length > 0[\s\S]*?!\[self isSubscriptionProviderAuthenticated:selectedProvider\][\s\S]*?self\.selectedSubscriptionProvider = @""/)
-  assert.match(nativeBridge, /if \(selectedProvider\.length == 0\) \{[\s\S]*?\[self isSubscriptionProviderAuthenticated:providerId\][\s\S]*?self\.selectedSubscriptionProvider = providerId/)
+  assert.match(finish, /if\(!self\.subscriptionOptionButtons\[selected\]\)[\s\S]*?isSubscriptionProviderAuthenticated:[\s\S]*?if\(!selected\.length\)[\s\S]*?providers\.firstObject[\s\S]*?\[self selectSubscriptionProviderId:selected\]/)
   assert.match(nativeBridge, /- \(BOOL\)hasAuthenticatedSubscriptionSelection \{[\s\S]*?selectedSubscriptionProvider[\s\S]*?isSubscriptionProviderAuthenticated:selectedProvider/)
-  assert.match(nativeBridge, /BOOL hasSelection = \[self hasAuthenticatedSubscriptionSelection\][\s\S]*?self\.subscriptionNextButton\.enabled = hasSelection[\s\S]*?self\.subscriptionNextButton\.alphaValue = hasSelection \? 1\.0 : 0\.42/)
+  assert.match(nuxMethod('updateSubscriptionNextButtonState'), /BOOL connected = \[self hasAuthenticatedSubscriptionSelection\][\s\S]*?BOOL hasSelection = harness != nil[\s\S]*?connected \? @"Continue" : \[NSString stringWithFormat:@"Connect %@",name\][\s\S]*?enabled = hasSelection && !self\.harnessConnectionBusy/)
   assert.match(nativeBridge, /static void RadiusNuxStyleSecondaryFilledActionButton\(NSButton\* button\) \{[\s\S]*?button\.layer\.backgroundColor = HexColor\(0xF0F1F3\)\.CGColor[\s\S]*?button\.contentTintColor = HexColor\(0x4E5258\)/)
-  assert.match(nativeBridge, /NSButton\* skipButton = \[NSButton buttonWithTitle:@"Skip"[\s\S]*?skipButton\.frame = NSMakeRect\(34\.0, 482\.0, skipButtonWidth, 38\.0\)[\s\S]*?RadiusNuxStyleSecondaryFilledActionButton\(skipButton\)/)
+  assert.match(finish, /\[page placePrimaryButton:self\.subscriptionNextButton secondaryButton:RadiusOnboardingAction\([^,\n]*,\s*self,\s*@selector\(skipSubscription:\),\s*NO\)\]/)
   assert.doesNotMatch(nativeBridge, /skipButton\.frame = NSMakeRect\(NSMinX\(nextButton\.frame\)/)
   const skipActionStart = nativeBridge.lastIndexOf('- (void)skipSubscription:')
   const skipActionEnd = nativeBridge.indexOf('- (void)showSkipSubscriptionConfirmation', skipActionStart)
@@ -603,44 +565,46 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.match(skipModalSource, /const CGFloat modalHeight = 220\.0/)
   assert.match(skipModalSource, /RadiusNuxDismissibleScrimView\* overlay = \[\[RadiusNuxDismissibleScrimView alloc\] initWithFrame:parentView\.bounds\]/)
   assert.match(skipModalSource, /overlay\.dismissalTarget = self[\s\S]*?overlay\.dismissalAction = @selector\(dismissSkipSubscriptionConfirmation:\)/)
-  assert.match(skipModalSource, /RadiusNuxLabel\(@"A provider is required for AI features"/)
-  assert.match(skipModalSource, /Without one, chat and agent features won't work\. Setup usually takes less than a minute\./)
-  assert.doesNotMatch(skipModalSource, /highly recommend|attributedBody|recommendationRange/)
-  assert.match(skipModalSource, /RadiusNuxDestructiveActionButton\* skipButton[\s\S]*?title:@"Continue without AI"[\s\S]*?action:@selector\(confirmSkipSubscription:\)/)
-  assert.match(skipModalSource, /buttonWithTitle:@"Choose a provider"[\s\S]*?action:@selector\(dismissSkipSubscriptionConfirmation:\)/)
-  assert.match(skipModalSource, /chooseProviderButton\.keyEquivalent = @"\\r"/)
-  assert.match(skipModalSource, /chooseProviderButton\.layer\.backgroundColor = NSColor\.blackColor\.CGColor/)
+  assert.match(skipModalSource, /RadiusSettingsActionButton\* skipButton = RadiusOnboardingAction\([^,\n]*, self, @selector\(confirmSkipSubscription:\), NO\)/)
+  assert.match(skipModalSource, /RadiusSettingsActionButton\* chooseProviderButton = RadiusOnboardingAction\([^,\n]*, self, @selector\(dismissSkipSubscriptionConfirmation:\), YES\)/)
+  assert.match(skipModalSource, /RadiusSettingsGroup\(modal\.bounds, YES\)/)
+  assert.match(skipModalSource, /accessibilityDisplayShouldReduceMotion[\s\S]*?context\.duration = RadiusInteractionDuration/)
+  assert.match(skipModalSource, /chooseProviderButton\.keyEquivalentModifierMask = 0/)
   assert.doesNotMatch(skipModalSource, /AdjustTrailingReturnGlyphForButton\(chooseProviderButton/)
   assert.match(skipModalSource, /const CGFloat skipButtonWidth = 190\.0[\s\S]*?const CGFloat chooseProviderButtonWidth = 176\.0[\s\S]*?const CGFloat buttonX = modalWidth - 28\.0 - buttonGroupWidth/)
-  assert.match(nativeBridge, /@interface RadiusNuxDestructiveActionButton : NSButton/)
   assert.match(nativeBridge, /@interface RadiusNuxDismissibleScrimView : ModalScrimView[\s\S]*?@property\(nonatomic, weak\) id dismissalTarget[\s\S]*?@property\(nonatomic, assign\) SEL dismissalAction/)
   assert.match(nativeBridge, /@implementation RadiusNuxDismissibleScrimView[\s\S]*?- \(void\)mouseDown:\(NSEvent\*\)event \{[\s\S]*?\[NSApp sendAction:self\.dismissalAction to:self\.dismissalTarget from:self\]/)
-  assert.match(nativeBridge, /RadiusNuxDestructiveActionButton[\s\S]*?self\.font = RadiusNuxSansFont\(15\.0, NSFontWeightRegular\)/)
-  assert.match(nativeBridge, /- \(void\)updateAppearance \{[\s\S]*?backgroundColor = HexColor\(0xFDEBEC\)[\s\S]*?titleColor = HexColor\(0xC43C47\)[\s\S]*?self\.highlighted[\s\S]*?backgroundColor = HexColor\(0xA92F39\)[\s\S]*?self\.hoveringAction[\s\S]*?backgroundColor = HexColor\(0xC43C47\)/)
-  assert.match(nativeBridge, /RadiusNuxDestructiveActionButton[\s\S]*?- \(void\)mouseEntered:[\s\S]*?self\.hoveringAction = YES[\s\S]*?- \(void\)mouseExited:[\s\S]*?self\.hoveringAction = NO/)
   assert.doesNotMatch(nativeBridge, /RadiusNuxStyleDestructiveFilledActionButton/)
   assert.match(nativeBridge, /static BOOL RadiusNuxButtonUsesPrimaryReturn\(NSButton\* button\) \{[\s\S]*?button\.keyEquivalent[\s\S]*?button\.title containsString:@"↩"/)
   assert.match(nativeBridge, /- \(BOOL\)handleDismissModalKeyEquivalent:\(NSEvent\*\)event \{[\s\S]*?RadiusNuxIsPlainEscapeKeyEvent\(event\)[\s\S]*?dismissSkipSubscriptionConfirmation:nil/)
-  assert.match(nativeBridge, /- \(void\)confirmSkipSubscription:\(id\)sender \{[\s\S]*?hideSkipSubscriptionConfirmationAnimated:NO[\s\S]*?\[self renderPrivacyScene\]/)
+  assert.match(nuxMethod('confirmSkipSubscription'), /hideSkipSubscriptionConfirmationAnimated:NO[\s\S]*?@"type"\s*:\s*@"subscription-skipped"[\s\S]*?\[self renderSettingsPostcardScene\]/)
   assert.match(nativeBridge, /- \(NSButton\*\)activeForwardActionButton \{[\s\S]*?visiblePrimaryReturnButtonInView:self\.skipSubscriptionOverlay[\s\S]*?visiblePrimaryReturnButtonInView:self\.apiKeyOverlay/)
-  assert.match(nativeBridge, /- \(void\)connectSubscriptionProvider:\(id\)sender \{[\s\S]*?self\.pendingHarnessId = provider;[\s\S]*?\[self showAuthMethodModalForSelectedProvider\]/)
-  assert.doesNotMatch(nativeBridge, /- \(void\)connectSubscriptionProvider:\(id\)sender \{[\s\S]*?\[self selectSubscriptionProviderId:provider\]/)
+  assert.match(nuxMethod('connectSubscriptionProvider'), /\[self selectSubscriptionProviderId:provider\]/)
+  assert.doesNotMatch(nuxMethod('connectSubscriptionProvider'), /showAuthMethodModalForSelectedProvider|connect-harness|renderSettingsPostcardScene|pendingHarnessId\s*=/)
   assert.doesNotMatch(nativeBridge, /- \(void\)updateSubscriptionDeviceCode:[\s\S]*?self\.selectedSubscriptionProvider = self\.subscriptionDeviceCodeProvider/)
-  assert.match(nativeBridge, /- \(void\)connectSelectedSubscriptionProvider:\(id\)sender \{[\s\S]*?if \(provider\.length == 0\) return;[\s\S]*?\[self updateSubscriptionDeviceCode:@"" url:@"" provider:@""\];[\s\S]*?\[self renderPrivacyScene\]/)
-  assert.doesNotMatch(nativeBridge, /- \(void\)connectSelectedSubscriptionProvider:\(id\)sender \{[\s\S]*?\[self showAuthMethodModalForSelectedProvider\]/)
-  const authMethodStart = nativeBridge.indexOf('- (void)showAuthMethodModalForSelectedProvider')
-  const authMethodSource = nativeBridge.slice(
-    authMethodStart,
-    nativeBridge.indexOf('- (void)showApiKeyModalForSelectedProvider', authMethodStart),
-  )
+  assertOrdered(nuxMethod('connectSelectedSubscriptionProvider'), [
+    /if \(provider\.length == 0\) return;/,
+    /if \(!\[self isSubscriptionProviderAuthenticated:provider\]\) \{\s*self\.pendingHarnessId = provider;\s*\[self showAuthMethodModalForSelectedProvider\];\s*return;\s*\}/,
+    /@"type"\s*:\s*@"subscription-continued"/,
+    /\[self renderSettingsPostcardScene\]/,
+  ], 'Only authenticated Continue advances; unconnected Connect opens setup and returns')
+  const authMethodSource = nuxMethod('showAuthMethodModalForSelectedProvider')
   assert.doesNotMatch(authMethodSource, /RadiusNuxSubscriptionLogoView/)
-  assert.match(authMethodSource, /NSString\* harnessId = self\.pendingHarnessId[\s\S]*?agentHarnessForId:harnessId/)
-  assert.match(authMethodSource, /NSMakeRect\(28\.0, 31\.0, modalWidth - 92\.0, 26\.0\)/)
-  assert.match(authMethodSource, /body\.frame = NSMakeRect\(28\.0, 60\.0, modalWidth - 56\.0, 42\.0\)/)
-  assert.match(nativeBridge, /- \(void\)showAuthMethodModalForSelectedProvider \{[\s\S]*?setupLaneForHarness:harness credentialType:@"ambient"[\s\S]*?setupLaneForHarness:harness credentialType:@"oauth"[\s\S]*?setupLaneForHarness:harness credentialType:@"api-key"[\s\S]*?@"primaryActionLabel"[\s\S]*?@selector\(chooseSelectedAgentAccountAuth:\)[\s\S]*?authDividerLineWithFrame[\s\S]*?@"OR"[\s\S]*?authTextFieldWithFrame:NSMakeRect\(28\.0, 198\.0, modalWidth - 56\.0, 56\.0\)[\s\S]*?@"apiKeyPlaceholder"[\s\S]*?secure:YES[\s\S]*?@"description"[\s\S]*?apiDescriptionLabel\.frame = NSMakeRect\(28\.0, 258\.0[\s\S]*?stores the key securely on this Mac[\s\S]*?@selector\(submitApiKeyModal:\)/)
-  assert.match(nativeBridge, /- \(void\)showApiKeyModalForSelectedProvider \{[\s\S]*?authTextFieldWithFrame:NSMakeRect\(28\.0, 68\.0, modalWidth - 56\.0, 56\.0\)[\s\S]*?@"apiKeyPlaceholder"[\s\S]*?secure:YES[\s\S]*?stores the key securely on this Mac[\s\S]*?body\.frame = NSMakeRect\(28\.0, 128\.0/)
+  assert.match(authMethodSource, /NSString\* harnessId\s*=\s*self\.pendingHarnessId[\s\S]*?agentHarnessForId:harnessId/)
+  assert.match(authMethodSource, /setupLaneForHarness:harness credentialType:@"ambient"[\s\S]*?setupLaneForHarness:harness credentialType:@"oauth"[\s\S]*?setupLaneForHarness:harness credentialType:@"api-key"/)
+  assert.match(authMethodSource, /if\(!accountLane\)\{if\(apiKeyLane\)\[self showApiKeyModalForSelectedProvider\];return;\}/)
+  assert.match(authMethodSource, /RadiusSettingsGroup\([\s\S]*?self\.apiKeyModal=modal/)
+  assert.match(authMethodSource, /RadiusOnboardingAction\(@"Use an API key",self,@selector\(chooseNuxApiKeyMethod:\),NO\)/)
+  assert.match(authMethodSource, /@"primaryActionLabel"[\s\S]*?RadiusOnboardingAction\(label,self,@selector\(chooseSelectedAgentAccountAuth:\),YES\)/)
+  assert.doesNotMatch(authMethodSource, /authTextFieldWithFrame|@selector\(submitApiKeyModal:\)|EmitNuxActionPayload/,
+    'Method chooser cannot accept or submit an API key through its sign-in Return action')
+  assert.equal((authMethodSource.match(/RadiusOnboardingAction\([^\n]+,YES\)/g) ?? []).length, 1,
+    'Method chooser has exactly one default Return action')
+  assert.match(nuxMethod('chooseNuxApiKeyMethod'), /if\(self\.harnessConnectionBusy\)return;\s*\[self showApiKeyModalForSelectedProvider\]/)
+  assert.doesNotMatch(nuxMethod('chooseNuxApiKeyMethod'), /EmitNuxActionPayload|connect-harness/)
+  assert.match(nativeBridge, /- \(void\)showApiKeyModalForSelectedProvider \{[\s\S]*?self\.apiKeyField = \[self authTextFieldWithFrame:[\s\S]*?@"apiKeyPlaceholder"[\s\S]*?secure:YES[\s\S]*?DictionaryValue\(apiKeyLane, @"description"\)/)
   assert.match(nativeBridge, /secureContentLabel = \[self\.labelText rangeOfString:@"key" options:NSCaseInsensitiveSearch\][\s\S]*?@"API key"[\s\S]*?NSString\* visibilityAction = self\.revealsSecureText \? @"Hide" : @"Show"/)
-  assert.match(nativeBridge, /- \(void\)updateHarnessConnectionBusy:\(BOOL\)busy error:\(NSString\*\)error \{[\s\S]*?self\.apiKeyField\.enabled = !busy[\s\S]*?self\.apiKeyConnectButton\.enabled = !busy[\s\S]*?@"Connecting\.\.\."[\s\S]*?self\.apiKeyErrorLabel\.stringValue = normalizedError/)
+  assert.match(nuxMethod('updateHarnessConnectionBusy'), /self\.apiKeyField\.enabled = !busy[\s\S]*?self\.apiKeyConnectButton\.enabled = !busy[\s\S]*?@"Connecting…"[\s\S]*?self\.apiKeyErrorLabel\.stringValue = normalizedError/)
   assert.doesNotMatch(nativeBridge, /apiKeyProgressIndicator|nuxLeadingAccessoryView/)
   assert.match(nativeBridge, /- \(void\)setAgentAccountLoginBusy:\(BOOL\)busy \{[\s\S]*?updateHarnessConnectionBusy:busy error:@""[\s\S]*?@"Opening browser\.\.\."/)
   const chooseAccountAuthSource = nativeBridge.match(
@@ -654,7 +618,7 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.match(nativeSettingsBridge, /parsed\.type === 'connect-harness'[\s\S]*?requiredString\(parsed\.harnessId\)[\s\S]*?requiredString\(parsed\.setupLaneId\)[\s\S]*?apiKey: optionalString\(parsed\.apiKey\)/)
   assert.match(nativeSettingsBridge, /parsed\.type === 'cancel-harness-connect'[\s\S]*?requiredString\(parsed\.harnessId\)[\s\S]*?requiredString\(parsed\.setupLaneId\)/)
   assert.match(nativeBridge, /- \(void\)cancelApiKeyModal:\(id\)sender \{[\s\S]*?self\.harnessConnectionBusy && !self\.agentAccountLoginBusy[\s\S]*?@"type" : @"cancel-harness-connect"[\s\S]*?@"harnessId" : self\.pendingHarnessId[\s\S]*?hideApiKeyModalAnimated:YES[\s\S]*?self\.pendingHarnessId = @""/)
-  assert.match(nativeBridge, /NSButton\* cancelButton = \[NSButton buttonWithTitle:@"Cancel" target:self action:@selector\(cancelApiKeyModal:\)\][\s\S]*?RadiusNuxStyleSecondaryFilledActionButton\(cancelButton\)[\s\S]*?authButtonWithTitle:@"Connect ↩"[\s\S]*?connectButton\.keyEquivalent = @"\\r"/)
+  assert.match(nativeBridge, /RadiusSettingsActionButton\* cancelButton = RadiusOnboardingAction\([^,\n]*, self, @selector\(cancelApiKeyModal:\), NO\)[\s\S]*?RadiusSettingsActionButton\* connectButton = RadiusOnboardingAction\([^,\n]*, self, @selector\(submitApiKeyModal:\), YES\)[\s\S]*?connectButton\.keyEquivalent = @"\\r"/)
   assert.match(nativeBridge, /@implementation RadiusNuxAuthButton[\s\S]*?rangeOfString:@"↩" options:NSBackwardsSearch[\s\S]*?NSImage\* trailingImage = returnGlyphRange\.location == NSNotFound \? nil : self\.image[\s\S]*?colorWithAlphaComponent:0\.62[\s\S]*?RadiusNuxTintedImage\(trailingImage/)
   assert.doesNotMatch(nativeBridge, /authButtonWithTitle:@"Account"/)
   assert.doesNotMatch(nativeBridge, /authButtonWithTitle:@"API Key ↩"/)
@@ -690,7 +654,7 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.match(main, /function nativeNuxDefaultChatModelForHarness\(harnessSetup: NativeNuxHarnessSetup\): string \| null \{[\s\S]*?listRuntimeManagedAgentRuntimeCatalogs\([\s\S]*?\[harnessSetup\.provider\][\s\S]*?catalog\?\.defaultModel/)
   assert.match(finishConnectionSource, /nativeNuxDefaultChatModelForHarness\(harnessSetup\)[\s\S]*?setNativeDefaultChatModel\(defaultChatModel\)/)
   assert.match(finishConnectionSource, /authenticatedHarnesses: \[harnessSetup\.config\.id\]/)
-  assert.match(finishConnectionSource, /bridge\.updateNuxWindow\(\{\s*phase: 'privacy'/)
+  assert.match(finishConnectionSource, /bridge\.updateNuxWindow\(\{\s*phase: 'subscription'/)
   assert.doesNotMatch(finishConnectionSource, /updateNativeSettingsPreferences/)
   assert.doesNotMatch(finishConnectionSource, /defaultInferenceProvider/)
   assert.match(main, /function setNativeNuxHarnessActiveSetupLane\(harnessId: string, setupLaneId: string\): void \{[\s\S]*?agentHarnessActiveSetupLanes:[\s\S]*?\[harnessId\]: setupLaneId/)
@@ -704,7 +668,7 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.match(nativeSettingsBridge, /harnessConnectionBusy\?: boolean[\s\S]*?harnessConnectionError\?: string/)
   assert.match(nativeBridge, /harnessConnectionBusyValue[\s\S]*?harnessConnectionErrorValue[\s\S]*?updateHarnessConnectionBusy:busy error:error/)
   assert.match(nativeSettingsBridge, /\| \{ type: 'open-harness-docs'; url: string \}/)
-  assert.match(nativeBridge, /addHarnessHelpButtonForHarness:[\s\S]*?questionmark\.circle[\s\S]*?showSelectedHarnessHelp:[\s\S]*?buttonWithTitle:@"Read docs"[\s\S]*?@"type" : @"open-harness-docs"/)
+  assert.match(nativeBridge, /addHarnessHelpButtonForHarness:[\s\S]*?questionmark\.circle[\s\S]*?showSelectedHarnessHelp:[\s\S]*?action:@selector\(openSelectedHarnessDocs:\)[\s\S]*?@"type" : @"open-harness-docs"/)
   assert.match(main, /if \(action\.type === 'open-harness-docs'\)[\s\S]*?isAllowedNativeNuxExternalUrl\(action\.url\)[\s\S]*?shell\.openExternal\(action\.url\)/)
   assert.match(nativeBridge, /- \(BOOL\)focus \{[\s\S]*?RadiusAgentActivateApp\(\)[\s\S]*?\[self\.panel orderFrontRegardless\][\s\S]*?\[self\.panel makeKeyAndOrderFront:nil\]/)
   assert.match(nativeBridge, /RadiusNuxConfigureSingleLineTextField\(field\)/)
@@ -728,22 +692,31 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.doesNotMatch(nativeBridge, /apiKey\.frame = NSMakeRect\(34\.0, 488\.0/)
   assert.match(nativeBridge, /@implementation ModalScrimView[\s\S]*?addCursorRect:self\.bounds cursor:NSCursor\.arrowCursor/)
   assert.match(nativeBridge, /- \(void\)mouseEntered:\(NSEvent\*\)event \{\s*if \(!ViewOwnsCurrentHitForEvent\(self, event\)\) return;\s*self\.hoveringOption = YES;/)
-  assert.match(nativeBridge, /- \(void\)clearSubscriptionOptionHoverStates \{[\s\S]*?option\.hoveringOption = NO;[\s\S]*?option\.needsDisplay = YES;/)
+  assert.match(nativeBridge, /- \(void\)clearSubscriptionOptionHoverStates \{[\s\S]*?option\.hovered = NO;[\s\S]*?option\.needsDisplay = YES;/)
   assert.match(nativeBridge, /- \(void\)showApiKeyModalForSelectedProvider \{[\s\S]*?\[self clearSubscriptionOptionHoverStates\];[\s\S]*?ModalScrimView\* overlay = \[\[ModalScrimView alloc\] initWithFrame:parentView\.bounds\]/)
 })
 
-test('NUX navigation arrows are hidden early and mirror the active primary action later', () => {
+test('NUX Settings Back navigation and keyboard forwarding respect active actions', () => {
   const nativeBridge = readNativeSettingsSource()
+  const nux = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+  const start = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_settings_start.inc.mm')
+
+  assert.match(nux, /@\[@"splash", @"intro", @"auth", @"welcome", @"appearance", @"password-setup"\] containsObject:phase/)
+  const navigation = nux.match(/- \(void\)addBottomNavigationToScene:[^\n]+\{[\s\S]*?\n\}/)?.[0] ?? ''
+  assert.ok(navigation.length > 0)
+  assertOrdered(navigation, [/self\.navigationBackButton = nil;/, /self\.navigationForwardButton = nil;/, /if \(!scene \|\| !\[self shouldShowBottomNavigation\]\) return;/], 'Navigation clears stale buttons before rebuilding')
+  assert.match(navigation, /RadiusSettingsNavigationButton\* back[\s\S]*?action:@selector\(navigateBackward:\)/)
+  assert.match(navigation, /back\.frame = NSMakeRect\(20,NSHeight\(scene\.bounds\)-50,36,36\)/)
+  assert.doesNotMatch(navigation, /navigationForwardButton = back|navigationForwardButton = \[/)
+  const traversal = nux.match(/- \(void\)appendEmbeddedImportKeyboardNavigationViewsFromView:[^\n]+\{[\s\S]*?\n\}/)?.[0] ?? ''
+  assert.match(traversal, /isKindOfClass:NSButton\.class[\s\S]*?button\.enabled && button\.action[\s\S]*?\[keyViews addObject:view\]/)
+  assert.doesNotMatch(traversal, /RadiusNuxButtonUsesPrimaryReturn\(button\)/)
+  assert.match(start, /welcome\?@selector\(continueFromIntro:\):@selector\(advanceNuxTutorial:\),YES/)
+  assert.doesNotMatch(start, /scheduledTimerWithTimeInterval|CIPixellate|playEnvelopeOpeningSound/)
+  assert.match(nux, /if \(\[phase isEqualToString:@"auth"\]\) return !self\.authBusy/)
+  assert.match(nux, /return !\[snapshot\[@"busy"\] boolValue\] && !\[snapshot\[@"view"\] isEqual:@"import-summary"\]/)
 
   assert.match(nativeBridge, /- \(BOOL\)shouldShowBottomNavigation \{[\s\S]*?\[phase isEqualToString:@"postcard"\][\s\S]*?\[phase isEqualToString:@"import"\][\s\S]*?\[phase isEqualToString:@"subscription"\][\s\S]*?\[phase isEqualToString:@"privacy"\][\s\S]*?\[phase isEqualToString:@"default-browser"\][\s\S]*?\[phase isEqualToString:@"stamp"\]/)
-  assert.match(nativeBridge, /if \(!\[self shouldShowBottomNavigation\]\) \{[\s\S]*?self\.navigationBackButton = nil;[\s\S]*?self\.navigationForwardButton = nil;[\s\S]*?return;[\s\S]*?\}/)
-  assert.match(nativeBridge, /self\.introTimer = \[NSTimer scheduledTimerWithTimeInterval:RadiusNuxIntroBeatDuration[\s\S]*?selector:@selector\(advanceIntroSequence:\)/)
-  assert.match(nativeBridge, /- \(void\)advanceIntroSequence:\(NSTimer\*\)timer \{[\s\S]*?nextIndex >= 3[\s\S]*?\[self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO\]/)
-  assert.match(nativeBridge, /\[CIFilter filterWithName:@"CIPixellate"\]/)
-  assert.match(nativeBridge, /RadiusNuxIntroPixelateScaleKeyPath = @"filters\.nuxIntroPixelate\.inputScale"/)
-  assert.match(nativeBridge, /- \(void\)transitionIntroHeadline:\(NSTextField\*\)headline toIndex:\(NSUInteger\)nextIndex \{[\s\S]*?pixelateOut[\s\S]*?headline\.attributedStringValue = RadiusNuxIntroHeadlineAtIndex\(nextIndex\)[\s\S]*?pixelateIn/)
-  assert.match(nativeBridge, /accessibilityDisplayShouldReduceMotion[\s\S]*?headline\.attributedStringValue = RadiusNuxIntroHeadlineAtIndex\(nextIndex\)/)
-  assert.doesNotMatch(nativeBridge, /nux-intro-headline-roll-in/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"postcard"\] \|\| \[phase isEqualToString:@"import"\]\) return NO/)
   assert.match(nativeBridge, /return \[phase isEqualToString:@"subscription"\] \|\| \[phase isEqualToString:@"privacy"\] \|\| \[phase isEqualToString:@"default-browser"\] \|\| \[phase isEqualToString:@"stamp"\]/)
   assert.doesNotMatch(nativeBridge, /command-line-tool|commandLineTool/)
@@ -753,51 +726,76 @@ test('NUX navigation arrows are hidden early and mirror the active primary actio
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"import"\] && self\.embeddedImportContentView\) \{[\s\S]*?return self\.embeddedImportForwardActionButton \?: \[self visiblePrimaryReturnButtonInView:self\.embeddedImportContentView\];[\s\S]*?\}/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"import"\]\) \{[\s\S]*?NSButton\* importForwardButton = \[self activeForwardActionButton\];[\s\S]*?\[importForwardButton performClick:sender\]/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"subscription"\]\) \{[\s\S]*?NSButton\* modalButton = \[self visiblePrimaryReturnButtonInView:self\.skipSubscriptionOverlay\];[\s\S]*?visiblePrimaryReturnButtonInView:self\.apiKeyOverlay[\s\S]*?\[self connectSelectedSubscriptionProvider:sender\]/)
-  assert.match(nativeBridge, /- \(BOOL\)canNavigateForward \{[\s\S]*?\[phase isEqualToString:@"subscription"\][\s\S]*?return modalButton \? modalButton\.enabled : \[self hasAuthenticatedSubscriptionSelection\]/)
+  assert.match(nuxMethod('canNavigateForward'), /\[phase isEqualToString:@"subscription"\][\s\S]*?return modalButton \? modalButton\.enabled : self\.subscriptionNextButton\.enabled/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"privacy"\]\) \{[\s\S]*?\[self confirmPrivacyChoice:sender\]/)
   assert.match(nativeBridge, /- \(void\)refreshEmbeddedNuxNavigation \{[\s\S]*?\[nuxController setEmbeddedImportForwardActionButton:\[self currentEmbeddedNuxForwardButton\]\];[\s\S]*?\}/)
   assert.match(nativeBridge, /- \(NSButton\*\)currentEmbeddedNuxForwardButton \{[\s\S]*?if \(self\.importContent && self\.currentImportStepContent == self\.importContent\) return nil;[\s\S]*?return self\.nextButton;[\s\S]*?\}/)
 })
 
-test('NUX auth success keeps the login-to-card scene continuous', () => {
-  const nativeBridge = readNativeSettingsSource()
-  const letterViewStart = nativeBridge.indexOf('@implementation RadiusNuxWelcomeLetterView')
-  const letterViewEnd = nativeBridge.indexOf('@interface RadiusNuxOpenCardHintButton', letterViewStart)
-  const letterViewSource = nativeBridge.slice(letterViewStart, letterViewEnd)
-  const continuityStart = nativeBridge.indexOf('- (BOOL)renderWelcomeSceneFromAuthContinuityIfPossible')
-  const continuityEnd = nativeBridge.indexOf('- (void)renderWelcomeScene', continuityStart)
-  const continuitySource = nativeBridge.slice(continuityStart, continuityEnd)
+test('NUX Settings auth preserves credential, verification and welcome actions', () => {
+  const nux = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+  const start = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_settings_start.inc.mm')
+  const auth = start.slice(start.indexOf('- (void)renderSettingsAuthSceneWithMode:'))
+  assert.match(nux, /\[self renderSettingsAuthSceneWithMode:mode email:email error:error busy:busy authStep:authStep\]/)
+  assert.match(auth, /!verification && !RadiusNuxAuthIsVerificationStep\(self\.authStep\)[\s\S]*?\[self\.phase isEqual:@"auth"\][\s\S]*?\[self transitionAuthFormToSignupMode:signup email:email error:error busy:busy\]/)
+  assert.match(auth, /self\.authStep=verification\?@"verify-email":@"credentials"/)
+  assert.match(auth, /self\.authVerificationEmail=verification\?\(email\?:@""\):@""/)
+  assert.match(auth, /settingsPageForPhase:@"auth"[\s\S]*?RadiusSettingsGroup\(frame,YES\)/)
+  assert.match(auth, /placeholder:@"Password" secure:YES parent:form/)
+  assert.match(auth, /placeholder:@"Confirm Password" secure:YES parent:form/)
+  assert.match(auth, /placeholder:@"Verification code" secure:NO parent:form/)
+  for (const action of ['submitAuthForm', 'submitAuthVerificationCode', 'goBackFromAuthVerification', 'startGoogleAuth', 'startGitHubAuth', 'toggleAuthMode']) {
+    assert.match(auth, new RegExp('@selector\\(' + action + ':\\)'))
+  }
+  assert.match(auth, /owner\.authPasswordHost applyRevealsSecureText:value/)
+  assert.match(auth, /owner\.authConfirmHost applyRevealsSecureText:value/)
+  assert.match(auth, /\[self connectAuthFieldKeyViewLoop\]/)
+  assert.match(auth, /\[page placePrimaryButton:self\.authSubmitButton secondaryButton:nil\]/)
+  assert.match(auth, /\[self layoutSettingsAuthForm\];\[self setAuthBusy:busy\]/)
+  assert.match(auth, /self\.authEnvelopeView=nil/)
+  assert.doesNotMatch(auth, /RadiusNuxWelcomeLetterView|playEnvelopeOpeningSound|beginReadingCardAnimation/)
+  assert.match(nux, /- \(void\)renderWelcomeScene \{\s*\[self renderSettingsWelcomeScene\];\s*\}/)
+  assert.match(start, /settingsPageForPhase:@"welcome"[\s\S]*?@selector\(openPostcard:\)/)
+  assert.match(start, /renderSettingsPostcardScene[\s\S]*?self\.readingCardStep = 3[\s\S]*?@selector\(startImport:\)/)
+})
 
-  assert.match(nativeBridge, /RadiusNuxWelcomeLetterView\* envelope = \[\[RadiusNuxWelcomeLetterView alloc\] initWithFrame:envelopeFrame/)
-  assert.match(nativeBridge, /hoverImage:nil\s+target:nil\s+action:NULL/)
-  assert.match(nativeBridge, /self\.authEnvelopeView = envelope/)
-  assert.ok(letterViewStart >= 0 && letterViewEnd > letterViewStart)
-  assert.match(letterViewSource, /if \(self\.clickTarget && self\.clickAction\) \{\s*\[self addCursorRect:self\.bounds cursor:NSCursor\.pointingHandCursor\];\s*\}/)
-  assert.ok(continuityStart >= 0 && continuityEnd > continuityStart)
-  assert.match(continuitySource, /self\.phase = @"welcome"[\s\S]*?formPane\.animator\.frame = NSMakeRect\(-NSWidth\(formStartFrame\) - 24\.0/)
-  assert.match(continuitySource, /NSPoint movingCardStartPosition = movingCardPresentationLayer \? movingCardPresentationLayer\.position : movingCard\.layer\.position/)
-  assert.match(nativeBridge, /NSRect envelopeFrame = RadiusNuxAuthEnvelopeFrame\(bounds, letter\)/)
-  assert.match(continuitySource, /CABasicAnimation\* cardPosition = \[CABasicAnimation animationWithKeyPath:@"position"\]/)
-  assert.match(continuitySource, /CGFloat movingCardScaleX = NSWidth\(movingCardTargetBounds\) > 0\.0 \? NSWidth\(movingCardStartBounds\) \/ NSWidth\(movingCardTargetBounds\) : 1\.0/)
-  assert.doesNotMatch(continuitySource, /CABasicAnimation\* cardBounds = \[CABasicAnimation animationWithKeyPath:@"bounds"\]/)
-  assert.match(continuitySource, /movingCard\.frame = movingCardTargetFrame/)
-  assert.doesNotMatch(continuitySource, /movingCard\.animator\.frame = movingCardTargetFrame/)
-  assert.match(continuitySource, /openHint\.previewView = movingCard/)
-  assert.match(continuitySource, /movingCard\.clickTarget = self/)
-  assert.match(continuitySource, /nux-auth-to-welcome-card-transform/)
-  assert.match(nativeBridge, /if \(\[self renderWelcomeSceneFromAuthContinuityIfPossible\]\) return;/)
-  assert.doesNotMatch(continuitySource, /sceneContainerForPhase:@"welcome"/)
-  assert.doesNotMatch(continuitySource, /finalLetterView/)
+test('tutorial forward navigation cannot bypass the five beats and color stays a draft until Continue', () => {
+  const start = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_settings_start.inc.mm')
+  const appearance = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_settings_appearance.inc.mm')
+  assert.match(start, /RadiusSettingsNuxBrowserDemo\* demo/)
+  assert.match(start, /self\.nuxTutorialStep<4[\s\S]*?self\.nuxTutorialStep\+\+[\s\S]*?renderIntroScene[\s\S]*?skipNuxTutorial:sender/)
+  assert.match(start, /skipNuxTutorial:\(id\)sender \{\s*EmitNuxActionPayload\(@\{@"type":@"start-auth"\}\)/)
+  assert.match(nuxMethod('navigateForward'), /if \(\[phase isEqualToString:@"intro"\]\) \{\s*\[self advanceNuxTutorial:sender\];\s*return;/,
+    'Generic forward uses the same one-beat action as the tutorial footer')
+  assert.match(appearance, /settingsPageForPhase:@"appearance"[\s\S]*?step:4/)
+  assert.match(appearance, /RadiusSettingsNuxColorField alloc/)
+  assert.match(appearance, /RadiusSettingsLookSwatch\* swatch/)
+  const choose = appearance.slice(appearance.indexOf('- (void)chooseNuxColor:'), appearance.indexOf('- (void)confirmNuxColor:'))
+  assert.doesNotMatch(choose, /EmitNuxActionPayload|set-nux-color|updateNativeSettingsPreferences/)
+  const skip = appearance.slice(appearance.indexOf('- (void)skipNuxColor:'))
+  assert.match(skip, /emitPasswordSetupOperation:@"show"/)
+  assert.doesNotMatch(skip, /set-nux-color|updateNativeSettingsPreferences/)
 })
 
 test('startup NUX is the first fresh-user surface before browser windows restore', () => {
   const main = readBrowserShellSource('src/main/index.ts')
   const nativeNux = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+  const start = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_settings_start.inc.mm')
   const nativeSettingsBridge = readBrowserShellSource('src/main/features/settings/native-settings-bridge.ts')
 
   assert.match(main, /const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state\.json'/)
   assert.match(main, /function shouldPlayNativeNuxOnStartup\(hasStoredProfilesBeforeBootstrap: boolean\): boolean \{[\s\S]*?if \(hasCompletedNativeNuxStartup\(state\)\) return false[\s\S]*?if \(hasStartedNativeNuxStartup\(state\)\) return true[\s\S]*?return !hasStoredProfilesBeforeBootstrap/)
-  assert.match(main, /async function playStartupNativeNux\(\): Promise<boolean> \{[\s\S]*?markNativeNuxStartupStarted\(\)[\s\S]*?startupNativeNuxInProgress = true[\s\S]*?nativeNuxBrowserImportDiscovery\.prewarm\(\)[\s\S]*?bridge\.showNuxWindow\([\s\S]*?phase: 'splash'[\s\S]*?onClose: \(\) => \{[\s\S]*?nativeNuxAnalytics\.finish\(startupNativeNuxCloseRequestedAsCompletion\)[\s\S]*?finish\(true\)[\s\S]*?hydrateNativeNuxStamp\(bridge\)/)
+  const startup = main.slice(main.indexOf('async function playStartupNativeNux('), main.indexOf('async function restoreStartupNuxOrInitialBrowserWindows('))
+  assertOrdered(startup, [
+    /markNativeNuxStartupStarted\(\)/, /startupNativeNuxInProgress = true/,
+    /nativeNuxBrowserImportDiscovery\.prewarm\(\)/, /phase: 'splash'/,
+    /onClose: \(nativeCompleted: boolean\) => \{\s*const completed = nativeCompleted && startupNativeNuxCloseRequestedAsCompletion\s*nativeNuxAnalytics\.finish\(completed\)/,
+    /finish\(completed\)/,
+    /createAndRegisterManagedWindow\(\{[\s\S]*?show: false/,
+    /beforeLoad: \(window\) => \{[\s\S]*?bridge\.showNuxInBrowserWindow\(window\.getNativeWindowHandle\(\), data, callbacks\)/,
+    /hydrateNativeNuxStamp\(bridge\)/,
+  ], 'Fresh NUX attaches before browser content and completion requires the native handoff acknowledgement')
+  assert.doesNotMatch(startup, /bridge\.showNuxWindow\(/, 'Startup must not create a second standalone NUX window')
   assert.match(main, /async function restoreStartupNuxOrInitialBrowserWindows\([\s\S]*?await playStartupNativeNux\(\)[\s\S]*?shouldSeedNativeNuxGettingStartedTabs\(\)[\s\S]*?restoreInitialBrowserWindows\(\{[\s\S]*?seedGettingStartedTabs: shouldSeedGettingStartedTabs/)
   assert.match(main, /function markNativeNuxStartupCompleted\(\): void \{[\s\S]*?gettingStartedTabsPending: true/)
   assert.match(main, /function markNativeNuxGettingStartedTabsSeeded\(\): void \{[\s\S]*?gettingStartedTabsPending: false[\s\S]*?gettingStartedTabsSeededAtMs: Date\.now\(\)/)
@@ -805,8 +803,10 @@ test('startup NUX is the first fresh-user surface before browser windows restore
   assert.match(main, /await restoreStartupNuxOrInitialBrowserWindows\(hasStoredProfilesBeforeBootstrap\)/)
   assert.match(nativeSettingsBridge, /\| \{ type: 'startup-animation-complete' \}/)
   assert.match(nativeSettingsBridge, /parsed\.type === 'startup-animation-complete'/)
-  assert.match(nativeNux, /static const NSTimeInterval RadiusNuxInitialAnimationCompletionDelay = 1\.10/)
-  assert.match(nativeNux, /if \(!nextVerificationStep && !self\.startupAnimationCompletionEmitted\) \{[\s\S]*?completionDelay = shouldAnimate \? RadiusNuxInitialAnimationCompletionDelay : 0\.0;[\s\S]*?EmitNuxActionPayload\(@\{ @"type" : @"startup-animation-complete" \}\)/)
+  assert.match(nativeNux, /self\.startupAnimationCompletionEmitted = NO/)
+  assert.match(start, /if\s*\(!verification\s*&&\s*!self\.startupAnimationCompletionEmitted\)\s*\{\s*self\.startupAnimationCompletionEmitted\s*=\s*YES;\s*EmitNuxActionPayload\(@\{\s*@"type"\s*:\s*@"startup-animation-complete"\s*\}\);?\s*\}/)
+  assert.equal((start.match(/@"startup-animation-complete"/g) ?? []).length, 1)
+  assertOrdered(start, [/\[self layoutSettingsAuthForm\]/, /\[self setAuthBusy:busy\]/, /@"startup-animation-complete"/], 'Initial auth presentation signals readiness only after layout and busy state')
   assert.match(main, /if \(action\.type === 'startup-animation-complete'\) \{[\s\S]*?if \(startupNativeNuxInProgress\) \{[\s\S]*?scheduleStartupAgentRuntimeProvisioning\('nux-initial-animation-complete'\)/)
   assert.match(main, /function scheduleStartupAgentRuntimeProvisioning\([\s\S]*?if \(startupAgentRuntimeProvisioningScheduled\) return[\s\S]*?void scheduleAgentRuntimeProvisioning\(\)/)
   assert.equal(main.match(/scheduleAgentRuntimeProvisioning\(\)/g)?.length, 1)
@@ -826,8 +826,8 @@ test('startup NUX reports every rendered phase and distinguishes completion from
   assert.match(nativeNux, /self\.phase = phase \?: @"";\s*\[self emitAnalyticsStepViewedIfNeeded:self\.phase\]/)
   assert.match(nativeNux, /@"type" : @"subscription-skipped"/)
   assert.match(nativeNux, /@"type" : @"subscription-continued"/)
-  assert.match(main, /nativeNuxAnalytics\.start\(\)[\s\S]*?bridge\.showNuxWindow/)
-  assert.match(main, /nativeNuxAnalytics\.finish\(startupNativeNuxCloseRequestedAsCompletion\)/)
+  assert.match(main, /nativeNuxAnalytics\.start\(\)[\s\S]*?bridge\.showNuxInBrowserWindow/)
+  assert.match(main, /const completed = nativeCompleted && startupNativeNuxCloseRequestedAsCompletion\s*nativeNuxAnalytics\.finish\(completed\)/)
 
   const interactionStart = main.indexOf('function trackNativeNuxInteraction')
   const interactionEnd = main.indexOf('async function handleNativeNuxAction', interactionStart)

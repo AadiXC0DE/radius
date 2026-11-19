@@ -9,7 +9,9 @@ static NSString* RadiusSettingsMiniatureId(NSString* paneId, NSString* symbol) {
   if ([symbol isEqual:@"bookmark"] || [symbol isEqual:@"bookmark.fill"]) return @"bookmark";
   if ([symbol isEqual:@"sparkles"]) return @"agent";
   if ([symbol isEqual:@"rectangle.on.rectangle"]) return @"tab";
-  NSDictionary* aliases = @{@"chat":@"agent", @"tabs":@"startup", @"developers":@"advanced"};
+  if ([symbol isEqual:@"key"] || [symbol isEqual:@"key.fill"]) return @"key";
+  if ([symbol isEqual:@"creditcard"] || [symbol isEqual:@"creditcard.fill"]) return @"card";
+  NSDictionary* aliases = @{@"chat":@"agent", @"tabs":@"startup", @"developers":@"advanced", @"passwords":@"key", @"autofill":@"card"};
   NSString* iconId = aliases[paneId] ?: paneId;
   NSString* key = [NSString stringWithFormat:@"%@-24-light", iconId];
   return RadiusSettingsMiniatureAssets()[key] ? iconId : nil;

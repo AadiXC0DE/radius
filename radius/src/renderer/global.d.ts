@@ -317,7 +317,11 @@ import type {
   BrowserShellSkillsGetResponse,
   BrowserShellSkillsLoadResponse,
 } from '@shared/skills/contracts'
-import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
+import type {
+  BrowserShellAgentAuthStatuses,
+  BrowserShellAgentHarnessConnectRequest,
+  BrowserShellAgentHarnessConnectResponse,
+} from '@shared/agent-auth/contracts'
 import type {
   BrowserShellWorkOSAuthActionResult,
   BrowserShellWorkOSAuthPasswordRequest,
@@ -1193,7 +1197,7 @@ declare global {
     readonly isDestroyed: boolean
     getBrowserIdentity?: () => { browserTabId: number; browserWindowId: number }
     loadURL(url: string): Promise<void> | void
-    executeJavaScript?(code: string): Promise<unknown>
+    executeJavaScript?(code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }): Promise<unknown>
     reload(options?: { ignoreCache?: boolean }): void
     stop(): void
     goBack(): void
@@ -2082,7 +2086,7 @@ declare global {
     closeDevTools(): void
     send(channel: string, ...args: unknown[]): void
     sendToInternalPage(channel: string, payload?: unknown): void
-    executeJavaScript<T = unknown>(code: string, userGesture?: boolean): Promise<T>
+    executeJavaScript<T = unknown>(code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }): Promise<T>
     observeState(callback: (state: ElectronWebContentsObservedState) => void): () => void
     capturePage(rect?: { x: number; y: number; width: number; height: number }): Promise<Uint8Array | null>
     navigation: { classifyInput(query: string): Promise<unknown> }
@@ -2698,6 +2702,9 @@ declare global {
       }
       isAgentHarnessEnabled: boolean
       getAgentAuthStatuses: () => Promise<BrowserShellAgentAuthStatuses>
+      connectAgentHarness: (
+        request: BrowserShellAgentHarnessConnectRequest,
+      ) => Promise<BrowserShellAgentHarnessConnectResponse>
       onAgentAuthChanged: (
         callback: (statuses: BrowserShellAgentAuthStatuses) => void,
       ) => () => void

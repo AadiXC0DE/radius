@@ -106,6 +106,10 @@
     EmitActionPayload(@{@"type":@"select-section",@"section":@"profiles"});
   }
 }
+- (void)showLinkedSpaceSettings:(id)sender {
+  NSString* linkedId = NativeString([self selectedSpaceItem][@"linkedSpaceId"], @"");
+  if (linkedId.length) [self visitSettingsRoute:@{@"paneId":@"spaces",@"spaceId":linkedId}];
+}
 - (void)openSelectedSpace:(id)sender {
   if (self.selectedSpaceId.length) EmitActionPayload(@{@"type":@"open-space",@"spaceId":self.selectedSpaceId});
 }
@@ -205,13 +209,17 @@
     for (NSDictionary* item in items) {
       RadiusSettingsSpaceRow* row = [RadiusSettingsSpaceRow buttonWithTitle:item[@"name"] target:self action:@selector(showSpaceDetail:)];
       row.frame = NSMakeRect(0,rowY,cardWidth,RadiusSpaceRowHeight); row.spaceId=item[@"id"];row.spaceIcon=NativeString(item[@"icon"],@"");row.shortcut=item[@"shortcut"];row.tabCount=item[@"tabCount"]; row.accessibilityLabel = item[@"name"];
-      row.accessibilityHelp = @"Open settings for this Space";
+      NSMutableArray* captions=[NSMutableArray array];
+      for(NSString* key in @[@"originDescription",@"signInsDescription"])if([item[key] length])[captions addObject:item[key]];
+      row.importCaption=[captions componentsJoinedByString:@" · "];row.toolTip=row.importCaption;
+      row.accessibilityHelp = [NSString stringWithFormat:@"Open settings for this Space. %@", row.importCaption ?: @""];
       objc_setAssociatedObject(row,kActionPayloadKey,item[@"id"],OBJC_ASSOCIATION_COPY_NONATOMIC); [list addSubview:row];
       rowY += RadiusSpaceRowHeight; [list addSubview:[[RadiusSettingsDividerView alloc] initWithFrame:NSMakeRect(10,rowY,cardWidth-20,0.5)]];
     }
     RadiusSettingsActionButton* add = [RadiusSettingsActionButton buttonWithTitle:@"＋  Add Space" target:self action:@selector(showCreateSpacePage:)];
     add.plain = YES; add.accessibilityLabel = @"Add Space"; add.enabled = profiles.count > 0; add.frame = NSMakeRect(cardWidth-130,rowY+8,120,28); add.autoresizingMask = NSViewMinXMargin; [list addSubview:add];
     y += list.frame.size.height;
+    if (NativeArray(pane[@"listRows"]).count) y = [self renderProfileRows:pane[@"listRows"] atY:y+10];
   } else {
     RadiusSettingsGroupView* identity = RadiusSettingsGroup(NSMakeRect(20,y,cardWidth,88),YES); [self.paneContainer addSubview:identity];
     NSTextField* label = [self makePrimaryLabel:@"Name"]; label.frame = NSMakeRect(10,13,180,18); [identity addSubview:label];
@@ -223,6 +231,11 @@
     [identity addSubview:[[RadiusSettingsDividerView alloc]initWithFrame:NSMakeRect(10,44,cardWidth-20,0.5)]];
     NSTextField* iconLabel=[self makePrimaryLabel:@"Icon"];iconLabel.frame=NSMakeRect(10,57,180,18);[identity addSubview:iconLabel];
     RadiusSettingsSpaceIconButton* icon=[RadiusSettingsSpaceIconButton buttonWithTitle:@"" target:self action:@selector(showSpaceIconPicker:)];icon.frame=NSMakeRect(cardWidth-40,50,30,30);icon.spaceIcon=self.creatingSpace?self.spaceDraftIcon:NativeString(selected[@"icon"],@"");icon.accessibilityLabel=@"Choose Space icon";[identity addSubview:icon];y+=98;
+    NSString* origin = NativeString(selected[@"originDescription"], @"");
+    if (!self.creatingSpace && origin.length) {
+      NSTextField* sourceNote = RadiusSettingsNote(origin, NSMakeRect(30,y,cardWidth-20,18));
+      sourceNote.toolTip=origin;sourceNote.accessibilityLabel=origin;[self.paneContainer addSubview:sourceNote];y+=28;
+    }
     RadiusSettingsGroupView* look = RadiusSettingsGroup(NSMakeRect(20,y,cardWidth,54),YES); [self.paneContainer addSubview:look];
     NSTextField* lookLabel = [self makePrimaryLabel:@"Look"]; lookLabel.frame = NSMakeRect(10,9,200,18); [look addSubview:lookLabel];
     [look addSubview:RadiusSettingsNote(@"Customize this space’s color and texture.",NSMakeRect(10,27,cardWidth-66,17))];
@@ -234,7 +247,11 @@
     if (self.creatingSpace) for (NSDictionary* profile in profiles) if ([profile[@"id"] isEqual:self.spaceDraftProfileId]) profileName = profile[@"name"];
     RadiusSettingsGroupView* signins = RadiusSettingsGroup(NSMakeRect(20,y,cardWidth,54),YES); [self.paneContainer addSubview:signins];
     NSTextField* signinLabel = [self makePrimaryLabel:@"Sign-ins"]; signinLabel.frame = NSMakeRect(10,9,180,18); [signins addSubview:signinLabel];
-    [signins addSubview:RadiusSettingsNote(@"Shared with spaces using this profile.",NSMakeRect(10,27,cardWidth-200,17))];
+    NSString* relationship=self.creatingSpace ? @"Shared with spaces using this profile." : NativeString(selected[@"signInsDescription"],@"Its own sign-ins");
+    if (!self.creatingSpace && [NativeString(selected[@"linkedSpaceId"],@"") length]) {
+      RadiusSettingsActionButton* link=[RadiusSettingsActionButton buttonWithTitle:relationship target:self action:@selector(showLinkedSpaceSettings:)];
+      link.plain=YES;link.font=[NSFont systemFontOfSize:11];link.alignment=NSTextAlignmentLeft;link.frame=NSMakeRect(5,25,MIN(cardWidth-210,[relationship sizeWithAttributes:@{NSFontAttributeName:link.font}].width+10),22);link.toolTip=relationship;link.accessibilityLabel=relationship;[signins addSubview:link];
+    } else [signins addSubview:RadiusSettingsNote(relationship,NSMakeRect(10,27,cardWidth-210,17))];
     RadiusSettingsPopUpButton* profile = [[RadiusSettingsPopUpButton alloc]initWithFrame:NSMakeRect(cardWidth-200,13,190,28) pullsDown:NO];
     profile.menu = [self spaceProfileMenu]; profile.action = nil; profile.font = [NSFont systemFontOfSize:13];
     NSString* selectedProfileId = self.creatingSpace ? self.spaceDraftProfileId : selected[@"profileId"];

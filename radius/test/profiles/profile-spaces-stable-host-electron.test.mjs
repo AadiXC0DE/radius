@@ -17,6 +17,14 @@ test('retained native spaces page within one visible host without profile window
   const dir = await mkdtemp(join(process.env.RADIUS_SPACES_OUTPUT ?? tmpdir(), 'stable-host-'))
   const require = createRequire(import.meta.url)
   const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild')
+  const ts = require('typescript')
+  const main = ts.createSourceFile('main.ts', await readFile(join(radius, 'src/main/index.ts'), 'utf8'), ts.ScriptTarget.Latest, true)
+  const reveal = main.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'revealBrowserSpaceWindow')
+  assert(reveal)
+  await writeFile(join(dir, 'reactivation.cjs'), ts.transpileModule(
+    'exports.createReveal = ({ stableProfileWindowEnabled, profileSpaceHost, profileSpaces, showWindowRespectingActivationMode }) => {\n'
+      + reveal.getText(main) + '\nreturn revealBrowserSpaceWindow\n}',
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)
   for (const [entry, name] of [
     ['src/main/features/profiles/window-manager/profile-spaces-controller.ts', 'controller'],
     ['src/main/features/profiles/window-manager/profile-space-shortcuts.ts', 'shortcuts'],
@@ -55,6 +63,7 @@ test('retained native spaces page within one visible host without profile window
   assert(report.commands.every(command => command.createdRuntime === false), 'Native selection never constructs a runtime')
   assert.equal(report.windowMutationsDuringSwitch, 0)
   assert.equal(report.personalDataAccessed, false)
+  assert.equal(report.reactivationChecks, 2)
   assert(report.switches.length >= 8)
   assert.equal(report.inactiveHoverChecks.length, 8)
   for (const check of report.inactiveHoverChecks) {

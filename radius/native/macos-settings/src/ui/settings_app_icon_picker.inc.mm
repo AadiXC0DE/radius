@@ -73,7 +73,7 @@
 - (void)tick:(id)sender { [self.owner advanceSettlementAtTime:CACurrentMediaTime()]; }
 @end
 
-// User-requested Yab-style smooth settling is deliberately slower than the 80 ms
+// User-requested smooth settling is deliberately slower than the 80 ms
 // feedback token. Tracking itself has no duration or delay; it follows input.
 static constexpr CFTimeInterval RadiusAppIconSettleDuration=0.32;
 static NSComparisonResult RadiusAppIconDepthOrder(__kindof NSView* a,__kindof NSView* b,void* context) {

@@ -18,11 +18,12 @@ import {
   type BrowserShellNativeProfileTabSessionSnapshot,
   type BrowserShellTabSessionSnapshot,
 } from '@shared/tabs/tab-session'
-import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
+import { getProfileRegistry, type ProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { compareTabSessionSnapshots } from '@main/features/tabs/tab-session-equivalence'
 import { requirePersistedBrowserTabIds } from '@shared/tabs/live-browser-tab-ids'
 import { reportTabSessionFailure, reportTabSessionSuccess } from './tab-session-monitor'
 import { observeSyncOperation } from '@main/lib/observability/operation'
+import { activeProfileSpaceWindow, profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
 
 type ResolveProfileId = (windowId: number) => string | null
 type RegisterTabSessionHandlersOptions = {
@@ -44,24 +45,15 @@ type BrowserWindowWithNormalBounds = BrowserWindow & {
   getNormalBounds?: () => Rectangle
 }
 
-const MAX_TABS = 500
-const MAX_GROUPS = 200
 const MAX_WINDOWS = 50
 const windowSessionIds = new Map<number, string>()
 
 function normalizeSnapshot(value: unknown): BrowserShellTabSessionSnapshot | null {
-  return normalizeBrowserShellTabSessionSnapshot(value, {
-    maxTabs: MAX_TABS,
-    maxGroups: MAX_GROUPS,
-  })
+  return normalizeBrowserShellTabSessionSnapshot(value)
 }
 
 function normalizeProfileSnapshot(value: unknown): BrowserShellProfileTabSessionSnapshot | null {
-  return normalizeBrowserShellProfileTabSessionSnapshot(value, {
-    maxTabs: MAX_TABS,
-    maxGroups: MAX_GROUPS,
-    maxWindows: MAX_WINDOWS,
-  })
+  return normalizeBrowserShellProfileTabSessionSnapshot(value)
 }
 
 function boundsSnapshot(bounds: Rectangle): BrowserShellPersistedWindowBounds {
@@ -86,8 +78,7 @@ function captureWindowState(window: BrowserWindow): BrowserShellPersistedWindowS
   }
 }
 
-function profileSessionFor(profileId: string | null): BrowserProfileSession | null {
-  const registry = getProfileRegistry()
+function profileSessionFor(profileId: string | null, registry = getProfileRegistry()): BrowserProfileSession | null {
   const resolvedProfileId =
     profileId && profileId.trim() ? profileId : registry.getDefaultProfileId()
   const profile = resolvedProfileId ? registry.getProfile(resolvedProfileId) : null
@@ -130,13 +121,16 @@ function canWriteWindowSnapshotToNative(snapshot: BrowserShellTabSessionSnapshot
   return snapshot.tabs.length > 0 || snapshot.groups.length > 0
 }
 
-function readProfileSnapshot(profileId: string | null, strict = false): BrowserShellProfileTabSessionSnapshot | null {
-  return observeSyncOperation('persistence.read', () => readProfileSnapshotImpl(profileId, strict))
+/** The native store answered, but with something that is not a tab session. */
+class InvalidNativeTabSessionError extends Error {}
+
+function readProfileSnapshot(profileId: string | null, strict = false, registry = getProfileRegistry()): BrowserShellProfileTabSessionSnapshot | null {
+  return observeSyncOperation('persistence.read', () => readProfileSnapshotImpl(profileId, strict, registry))
 }
 
-function readProfileSnapshotImpl(profileId: string | null, strict = false): BrowserShellProfileTabSessionSnapshot | null {
+function readProfileSnapshotImpl(profileId: string | null, strict: boolean, registry: ProfileRegistry): BrowserShellProfileTabSessionSnapshot | null {
   const startedAt = performance.now()
-  const browserSession = profileSessionFor(profileId)
+  const browserSession = profileSessionFor(profileId, registry)
   if (typeof browserSession?.getBrowserTabSession !== 'function') {
     reportTabSessionFailure('read', 'api-unavailable')
     if (strict) throw new Error('Native browser tab session read API is unavailable')
@@ -150,7 +144,7 @@ function readProfileSnapshotImpl(profileId: string | null, strict = false): Brow
     if (raw != null && !snapshot) {
       invalidSnapshot = true
       reportTabSessionFailure('read', 'invalid-snapshot')
-      if (strict) throw new Error('Invalid native browser tab session')
+      if (strict) throw new InvalidNativeTabSessionError('Invalid native browser tab session')
       return null
     }
     reportTabSessionSuccess('read', performance.now() - startedAt)
@@ -167,30 +161,35 @@ function readProfileSnapshotImpl(profileId: string | null, strict = false): Brow
 function writeProfileSnapshot(
   profileId: string | null,
   snapshot: BrowserShellProfileTabSessionSnapshot,
+  registry = getProfileRegistry(),
 ): boolean {
-  return observeSyncOperation('persistence.write', () => writeProfileSnapshotImpl(profileId, snapshot))
+  return observeSyncOperation('persistence.write', () => writeProfileSnapshotImpl(profileId, snapshot, registry))
 }
 
-function writeProfileSnapshotImpl(profileId: string | null, snapshot: BrowserShellProfileTabSessionSnapshot): boolean {
+function writeProfileSnapshotImpl(profileId: string | null, snapshot: BrowserShellProfileTabSessionSnapshot, registry: ProfileRegistry): boolean {
   const startedAt = performance.now()
   const normalized = normalizeProfileSnapshot(snapshot)
   if (!normalized) return false
-  const browserSession = profileSessionFor(profileId)
+  const browserSession = profileSessionFor(profileId, registry)
   if (!canWriteProfileSnapshotToNative(normalized)) return false
   if (typeof browserSession?.setBrowserTabSession !== 'function') {
     reportTabSessionFailure('write', 'api-unavailable')
     console.error('[browser-shell] native browser tab session write API is unavailable')
     return false
   }
+  let previous: BrowserShellProfileTabSessionSnapshot | null | undefined
   try {
-    browserSession.setBrowserTabSession(
-      browserShellProfileTabSessionSnapshotForNativeRestore(normalized),
-    )
+    previous = readProfileSnapshot(profileId, true, registry)
+    // Restore preparation adds tab loading policy. Verify what we submit,
+    // including that policy, rather than the pre-import representation.
+    const nativeSnapshot = browserShellProfileTabSessionSnapshotForNativeRestore(normalized)
+    browserSession.setBrowserTabSession(nativeSnapshot)
     const readback = typeof browserSession.getBrowserTabSession === 'function'
       ? normalizeProfileSnapshot(browserSession.getBrowserTabSession())
       : null
-    if (!readback || !compareTabSessionSnapshots(readback, normalized).equivalent) {
-      reportTabSessionFailure('write', 'round-trip-mismatch', { phase: 'verify-profile', elapsedMs: performance.now() - startedAt, windowCount: normalized.windows.length, tabCount: normalized.windows.reduce((count, window) => count + window.tabs.length, 0) })
+    if (!readback || !compareTabSessionSnapshots(readback, nativeSnapshot).equivalent) {
+      restorePreviousNativeSnapshot(browserSession, previous)
+      reportTabSessionFailure('write', 'round-trip-mismatch')
       console.error('[browser-shell] native browser tab session write did not round-trip')
       return false
     }
@@ -198,9 +197,28 @@ function writeProfileSnapshotImpl(profileId: string | null, snapshot: BrowserShe
     reportTabSessionSuccess('write', performance.now() - startedAt)
     return true
   } catch (error) {
-    reportTabSessionFailure('write', 'native-error', { error, phase: 'set-profile', elapsedMs: performance.now() - startedAt })
+    if (previous !== undefined) restorePreviousNativeSnapshot(browserSession, previous)
+    reportTabSessionFailure('write', 'native-error')
     console.warn('[browser-shell] failed to save native browser tab session snapshot', error)
     return false
+  }
+}
+
+/** A lossy native write must not replace the user's last complete session. */
+function restorePreviousNativeSnapshot(
+  browserSession: BrowserProfileSession,
+  previous: BrowserShellProfileTabSessionSnapshot | null,
+): void {
+  try {
+    if (previous) browserSession.setBrowserTabSession?.(previous)
+    else browserSession.clearBrowserTabSession?.()
+    const restored = normalizeProfileSnapshot(browserSession.getBrowserTabSession?.())
+    if (previous ? !restored || !compareTabSessionSnapshots(restored, previous).equivalent : restored !== null) {
+      throw new Error('Session rollback did not round-trip')
+    }
+  } catch {
+    reportTabSessionFailure('write', 'native-error')
+    console.error('[browser-shell] could not restore the previous complete tab session')
   }
 }
 
@@ -231,8 +249,9 @@ function clearProfileSnapshotImpl(profileId: string | null): boolean {
 export function writeTabSessionProfileSnapshot(
   profileId: string | null,
   snapshot: BrowserShellProfileTabSessionSnapshot | null,
+  registry?: ProfileRegistry,
 ): boolean {
-  return snapshot ? writeProfileSnapshot(profileId, snapshot) : clearProfileSnapshot(profileId)
+  return snapshot ? writeProfileSnapshot(profileId, snapshot, registry) : clearProfileSnapshot(profileId)
 }
 
 function writeProfileWindowSnapshot(
@@ -258,30 +277,48 @@ function writeProfileWindowSnapshotImpl(profileId: string | null, windowSessionI
   }
   const browserSession = profileSessionFor(profileId)
   if (!canWriteWindowSnapshotToNative(snapshot)) return false
-  const expectedProfileSnapshot = upsertProfileWindowSession(
-    readProfileSnapshot(profileId),
-    windowSessionId,
-    snapshot,
-    {
-      active: options.active,
-      maxWindows: MAX_WINDOWS,
-      updatedAt,
-    },
-  )
+  const nativeWindowSnapshot = {
+    ...windowSnapshot,
+    ...browserShellTabSessionSnapshotForNativeRestore(snapshot),
+  }
   if (typeof browserSession?.setBrowserTabSessionWindow !== 'function') {
     reportTabSessionFailure('write', 'api-unavailable')
     console.error('[browser-shell] native browser tab session window write API is unavailable')
     return false
   }
+  let previousProfileSnapshot: BrowserShellProfileTabSessionSnapshot | null
+  try {
+    previousProfileSnapshot = readProfileSnapshot(profileId, true)
+  } catch (error) {
+    // A session that cannot be read is not an empty one. Without it there is
+    // nothing to check the write against, and rolling back a failed write
+    // would clear every saved window of the profile. Leave it untouched. A
+    // stored value that is not a session at all cannot be restored either, so
+    // that one is still replaced.
+    if (!(error instanceof InvalidNativeTabSessionError)) {
+      console.warn('[browser-shell] skipped saving a tab session window; the saved session could not be read', error)
+      return false
+    }
+    previousProfileSnapshot = null
+  }
+  // Retain every imported space when one window is subsequently saved.
+  const maxWindows = Math.max(MAX_WINDOWS, (previousProfileSnapshot?.windows.length ?? 0) + 1)
+  const expectedProfileSnapshot = upsertProfileWindowSession(
+    previousProfileSnapshot,
+    windowSessionId,
+    nativeWindowSnapshot,
+    {
+      active: options.active,
+      maxWindows,
+      updatedAt,
+    },
+  )
   try {
     browserSession.setBrowserTabSessionWindow(
-      {
-        ...windowSnapshot,
-        ...browserShellTabSessionSnapshotForNativeRestore(windowSnapshot),
-      },
+      nativeWindowSnapshot,
       {
         active: options.active,
-        maxWindows: MAX_WINDOWS,
+        maxWindows,
         updatedAt,
       },
     )
@@ -289,7 +326,8 @@ function writeProfileWindowSnapshotImpl(profileId: string | null, windowSessionI
       ? normalizeProfileSnapshot(browserSession.getBrowserTabSession())
       : null
     if (!readback || !compareTabSessionSnapshots(readback, expectedProfileSnapshot).equivalent) {
-      reportTabSessionFailure('write', 'round-trip-mismatch', { phase: 'verify-window', elapsedMs: performance.now() - startedAt, tabCount: snapshot.tabs.length, groupCount: snapshot.groups.length })
+      restorePreviousNativeSnapshot(browserSession, previousProfileSnapshot)
+      reportTabSessionFailure('write', 'round-trip-mismatch')
       console.error('[browser-shell] native browser tab session window write did not round-trip')
       return false
     }
@@ -297,7 +335,8 @@ function writeProfileWindowSnapshotImpl(profileId: string | null, windowSessionI
     reportTabSessionSuccess('write', performance.now() - startedAt)
     return true
   } catch (error) {
-    reportTabSessionFailure('write', 'native-error', { error, phase: 'set-window', elapsedMs: performance.now() - startedAt })
+    if (browserSession) restorePreviousNativeSnapshot(browserSession, previousProfileSnapshot)
+    reportTabSessionFailure('write', 'native-error')
     console.warn('[browser-shell] failed to save native browser tab session window', error)
     return false
   }
@@ -328,8 +367,8 @@ export function readTabSessionWindows(profileId: string | null): BrowserShellPro
 }
 
 /** Preserve last-active metadata for consumers selecting a single session. */
-export function readTabSessionProfile(profileId: string, strict = false): BrowserShellProfileTabSessionSnapshot | null {
-  return readProfileSnapshot(profileId, strict)
+export function readTabSessionProfile(profileId: string, strict = false, registry?: ProfileRegistry): BrowserShellProfileTabSessionSnapshot | null {
+  return readProfileSnapshot(profileId, strict, registry)
 }
 
 /** Reconciliation must preserve saved tabs even when their Space is inactive. */
@@ -417,14 +456,14 @@ function writeSnapshot(
     window && !window.isDestroyed()
       ? normalizeSnapshot({
         ...normalized,
-        window: captureWindowState(window),
+        window: captureWindowState(profileSpaceHost(window)),
       }) ?? normalized
       : normalized
   const windowSessionId = window && !window.isDestroyed()
     ? getOrCreateWindowSessionId(window, profileId)
     : readProfileSnapshot(profileId)?.lastActiveWindowId ?? 'window-1'
   return writeProfileWindowSnapshot(profileId, windowSessionId, withWindowState, {
-    active: window ? window.isFocused() : true,
+    active: window ? activeProfileSpaceWindow(window) === window && profileSpaceHost(window).isFocused() : true,
   })
 }
 

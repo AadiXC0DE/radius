@@ -5,6 +5,7 @@ import { useStreamingDrain } from '../hooks/useStreamingDrain';
 import { useSettleStreamingTokenFades } from '../hooks/useSettleStreamingTokenFades';
 import { MemoryCitationsView } from './MemoryCitationsView';
 import { useToolHostContext } from '../tools/ToolHostContext';
+import { TranscriptPlaybackContext } from '../contexts/TranscriptPlaybackContext';
 const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents();
 const StreamingAssistantMarkdown = React.memo(function StreamingAssistantMarkdown({ text, segmentId, visualizationSourceId, isStreaming, components, containerRef, }) {
     if (!text)
@@ -26,6 +27,7 @@ const StreamingAssistantMarkdown = React.memo(function StreamingAssistantMarkdow
  * streaming state — all of that lives in `useStreamingDrain`.
  */
 export function SharedAssistantTextView({ text, segmentId: segmentIdProp, runId, isFinal = false, memoryCitation, components, }) {
+    const playbackControlled = React.useContext(TranscriptPlaybackContext)?.textIsPlaybackControlled === true;
     const { fileLinkFromMarkdownHref, normalizeMarkdownHref, openMarkdownFileHref } = useToolHostContext();
     const markdownComponents = React.useMemo(() => components ?? (normalizeMarkdownHref || fileLinkFromMarkdownHref || openMarkdownFileHref
         ? createAssistantMarkdownComponents({
@@ -40,7 +42,7 @@ export function SharedAssistantTextView({ text, segmentId: segmentIdProp, runId,
         segmentKey: segmentIdProp ?? runId,
     });
     const containerRef = React.useRef(null);
-    useSettleStreamingTokenFades(containerRef, settledVersion, Boolean(text) && !isFinal);
+    useSettleStreamingTokenFades(containerRef, settledVersion, !playbackControlled && Boolean(text) && !isFinal);
     if (!displayText)
         return null;
     return (<>

@@ -194,6 +194,17 @@ describe('T3 runtime picker', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
+  it('connects a disconnected provider in place instead of opening settings when the host can', async () => {
+    const onOpenSettings = vi.fn(), onConnectProvider = vi.fn()
+    await render({ groups: [groups[0], { ...groups[1], connected: false }], onOpenSettings, onConnectProvider })
+    await click('[aria-label="Select model"]')
+    await click('[aria-label="Claude"]')
+    await click('.t3-provider-connect button')
+    expect(onConnectProvider).toHaveBeenCalledWith('claude')
+    expect(onOpenSettings).not.toHaveBeenCalled()
+    expect(container.querySelector('[aria-label="Select model"]')?.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('keeps disconnected provider icons clickable and restores the model list on connection', async () => {
     await render({ groups: [groups[0], { ...groups[1], connected: false }] })
     await click('[aria-label="Select model"]')

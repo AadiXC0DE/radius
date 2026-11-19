@@ -39,6 +39,8 @@ const PROFILE_EXTRACTOR_BROWSER_TO_RADIUS_SOURCE = {
   dia: 'dia',
   chrome: 'chrome',
   safari: 'safari',
+  brave: 'brave',
+  firefox: 'firefox',
 } satisfies Record<ExtractableBrowser, BrowserImportSource>
 
 const PROFILE_EXTRACTOR_SURFACE_TO_RADIUS_SURFACE = {
@@ -118,24 +120,36 @@ export function toRadiusImportedTabsSnapshot(
 
   return {
     version: 1,
+    ...(snapshot.warnings?.length ? { warnings: [...snapshot.warnings] } : {}),
+    ...(snapshot.sourceIsAuthoritative ? { sourceIsAuthoritative: true } : {}),
     tabs: snapshot.tabs.map((tab) => {
       const favicon = faviconForImportedTab(tab, faviconLookup)
       return {
+        ...tab,
         url: tab.url,
         ...(tab.title ? { title: tab.title } : {}),
         ...(tab.sourceId ? { sourceId: tab.sourceId } : {}),
         ...(tab.groupId ? { groupId: tab.groupId } : {}),
         ...(tab.pinned ? { pinned: true } : {}),
+        ...(tab.windowId ? { windowId: tab.windowId } : {}),
+        ...(typeof tab.active === 'boolean' ? { active: tab.active } : {}),
+        ...(tab.customTitle ? { customTitle: tab.customTitle } : {}),
+        ...(tab.sourceRole ? { sourceRole: tab.sourceRole } : {}),
+        ...(tab.navigationHistory ? { navigationHistory: structuredClone(tab.navigationHistory) } : {}),
+        ...(tab.metadata ? { metadata: structuredClone(tab.metadata) } : {}),
         ...(favicon ? { favicons: [favicon] } : {}),
       }
     }),
     groups: snapshot.groups.map((group) => ({
+      ...group,
       id: group.id,
       name: group.name,
       collapsed: group.collapsed,
       createdAt: group.createdAt,
       ...(group.pinned ? { pinned: true } : {}),
       tabIndexes: [...group.tabIndexes],
+      ...(group.color ? { color: group.color } : {}),
+      ...(group.metadata ? { metadata: structuredClone(group.metadata) } : {}),
     })),
     ...(splits && splits.length > 0 ? { splits } : {}),
     activeTabIndex: snapshot.activeTabIndex,
@@ -166,6 +180,7 @@ export function toRadiusDiscoveredBrowserImportProfile(
     supportedSurfaces: toRadiusSupportedSurfaces(profile.supportedSurfaces),
     availability: toRadiusAvailability(profile.availability),
     warnings: profile.warnings.map(formatProfileExtractorWarning),
+    ...(profile.sourcePresentation ? { sourcePresentation: structuredClone(profile.sourcePresentation) } : {}),
   }
 }
 
@@ -206,6 +221,8 @@ export function toRadiusImportBrowserProfileInput(
         ? { sourceUserDataPath: profile.profilePath }
         : {}),
     sourceProfileName: profile.profileName,
+    ...(profile.warnings.length ? { sourceWarnings: profile.warnings.map(formatProfileExtractorWarning) } : {}),
+    ...(profile.sourcePresentation ? { sourcePresentation: structuredClone(profile.sourcePresentation) } : {}),
     ...(profile.workspaceId ? { sourceWorkspaceId: profile.workspaceId } : {}),
     ...(profile.workspaceName ? { sourceWorkspaceName: profile.workspaceName } : {}),
     ...(importOptions ? { importOptions } : {}),

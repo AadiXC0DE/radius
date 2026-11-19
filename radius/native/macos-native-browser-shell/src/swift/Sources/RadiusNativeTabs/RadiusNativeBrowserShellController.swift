@@ -216,6 +216,7 @@ final class RadiusNativeProjectsToggleCell: NSButtonCell {
 }
 
 private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarPointerTarget {
+  var alwaysShowsDisclosure = false { didSet { updatePresentation() } }
   var collapsed = false { didSet { updatePresentation() } }
   var addingProject = false { didSet { updatePresentation() } }
   var dark = false { didSet { updatePresentation() } }
@@ -316,7 +317,7 @@ private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarP
     toggleButton.font = .systemFont(ofSize: CGFloat(visualStyle.headerFontSize), weight: .regular)
     toggleButton.contentTintColor = visualStyle.secondaryText(dark: dark).nsColor
     toggleButton.image =
-      collapsed || hovered
+      collapsed || hovered || alwaysShowsDisclosure
       ? NSImage(
         systemSymbolName: collapsed ? "chevron.right" : "chevron.down",
         accessibilityDescription: collapsed ? "Expand projects" : "Collapse projects"
@@ -3414,7 +3415,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   func rehost(to view: NSView) -> Bool {
     guard let window = view.window, let container = window.contentView,
       !container.bounds.isEmpty, window.attachedSheet == nil else { return false }
-    detach()
+    detach(preservingSidebar: true)
     sourceView = view
     isSpacePresented = true
     return attach()
@@ -4664,7 +4665,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     return event
   }
 
-  func detach() {
+  func detach(preservingSidebar: Bool = false) {
     paneDragPresenter?.onPresentation = nil
     paneDragPresenter?.cancel()
     paneChromePresentation = .idle
@@ -4845,14 +4846,22 @@ final class RadiusNativeBrowserShellController: NSObject {
     dragAllowedCollapsedGroupIDs.removeAll()
     dragHitTestItems.removeAll()
     tabPlacementMachine.reset()
-    rowViews.removeAll()
+    // Rehosting moves these containers intact. Retain the keyed views (and
+    // favicon rasters) and let the first nonanimated layout reconcile them.
+    // Final disposal must remove views before forgetting their identities.
+    if !preservingSidebar {
+      for view in rowViews.values { view.removeFromSuperview() }
+      rowViews.removeAll()
+      for view in chromeViews.values { view.removeFromSuperview() }
+      chromeViews.removeAll()
+      for view in groupBackgroundViews.values { view.removeFromSuperview() }
+      groupBackgroundViews.removeAll()
+      presentationItems.removeAll()
+    }
     tabDocumentView.setAccessibilityChildren(nil)
     tabDocumentView.setAccessibilitySelectedChildren(nil)
     sidebarAccessibilityKey = nil
     accessibilitySelectedChild = nil
-    chromeViews.removeAll()
-    groupBackgroundViews.removeAll()
-    presentationItems.removeAll()
     sidebarReconciliationKey = nil
     sidebarSceneCache.reset()
     trafficLights?.restore(from: rootView)
@@ -10747,6 +10756,12 @@ final class RadiusNativeBrowserShellController: NSObject {
     _ message: String,
     action: RadiusNativeIntentAction
   ) {
+    // Permission prompts can expire or be suppressed during onboarding. Keep the
+    // rejected acknowledgement, but do not surface an unactionable sidebar error.
+    guard action != .openPermissionPrompt else {
+      NSLog("[RadiusNativeBrowserShell] Permission prompt unavailable; skipping failure banner.")
+      return
+    }
     commandStatusHideWorkItem?.cancel()
     let subject = action == .reorderGroup
       ? "group"

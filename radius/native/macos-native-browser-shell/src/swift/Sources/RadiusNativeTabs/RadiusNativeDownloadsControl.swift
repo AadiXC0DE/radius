@@ -328,6 +328,7 @@ final class RadiusNativeDownloadsControlView: NSView {
       // Do not restart a curve or zero velocity for each progress report.
       water.target = target
     }
+    if !isDraining { progressFillLayer.removeAnimation(forKey: "drain") }
     isHidden = !presentation.visible
     frostView.isHidden = !showsWater
     button.setAccessibilityValue(presentation.showProgress

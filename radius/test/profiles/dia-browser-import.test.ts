@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import type { DiscoveredBrowserImportProfile } from '../../src/shared/profiles/contracts.ts'
 import {
@@ -179,7 +179,7 @@ test('Dia import overlays flushed favorites onto Chromium session tabs as pinned
   })
 })
 
-test('Dia import appends pinned favorites that are absent from Chromium session tabs', () => {
+test('Dia import preserves sidebar order including favorites absent from Chromium sessions', () => {
   withTempHome((home) => {
     const userDataPath = join(home, 'Library', 'Application Support', 'Dia', 'User Data')
     const profilePath = join(userDataPath, 'Default')
@@ -238,10 +238,10 @@ test('Dia import appends pinned favorites that are absent from Chromium session 
       url: tab.url,
       pinned: tab.pinned === true,
     })), [
+      { url: 'https://www.figma.com/login', pinned: true },
       { url: 'https://accounts.google.com/b/0/AddMailService', pinned: true },
       { url: 'https://www.reddit.com/', pinned: true },
       { url: 'https://arxiv.org/abs/2504.13587', pinned: false },
-      { url: 'https://www.figma.com/login', pinned: true },
     ])
   })
 })
@@ -291,15 +291,21 @@ test('Dia import preserves distinct profile labels when Local State repeats name
   })
 })
 
-test('Dia live pinned-tab fallback matches original labels after duplicate names are disambiguated', async () => {
+test('Dia pinned tabs without a readable encrypted store keep the session snapshot', async () => {
+  const sessionSnapshot = {
+    version: 1 as const,
+    tabs: [{ url: 'https://session.test/', title: 'Session tab' }],
+    groups: [],
+    activeTabIndex: 0,
+  }
   const profile: DiscoveredBrowserImportProfile = {
     id: 'dia:profile-2',
     browser: 'dia',
     browserName: 'Dia',
-    profileName: 'Michael 2',
-    sourceProfileName: 'Michael',
+    profileName: 'Michael',
     profilePath: '/tmp/nonexistent/Profile 2',
     userDataPath: '/tmp/nonexistent',
+    pendingImportedTabsSnapshot: sessionSnapshot,
     supportedSurfaces: ['tabs'],
     availability: [],
     warnings: [],
@@ -308,106 +314,18 @@ test('Dia live pinned-tab fallback matches original labels after duplicate names
   const result = await refreshDiaPinnedTabsForSelectedProfiles([profile], {
     prepareSafeStoragePassword: async () => '',
     readEncryptedPinnedTabsSnapshot: async () => null,
-    readLivePinnedTabsSnapshot: async () => ({
-      version: 1,
-      tabs: [{ url: 'https://live-only.test/', title: 'Live only', pinned: true }],
-      groups: [],
-      activeTabIndex: null,
-    }),
-    readFrontWindowTitle: async () => 'Michael',
   })
 
-  assert.deepEqual(result.profiles[0]?.pendingImportedTabsSnapshot?.tabs, [
-    { url: 'https://live-only.test/', title: 'Live only', pinned: true },
-  ])
+  assert.equal(result.profiles[0], profile)
+  assert.deepEqual(result.warnings, [])
 })
 
-test('Dia live pinned-tab fallback does not guess between duplicate-name profiles', async () => {
-  const profiles: DiscoveredBrowserImportProfile[] = ['Default', 'Profile 2'].map((directoryName, index) => ({
-    id: `dia:${directoryName}`,
-    browser: 'dia',
-    browserName: 'Dia',
-    profileName: index === 0 ? 'Michael' : 'Michael 2',
-    sourceProfileName: 'Michael',
-    profilePath: `/tmp/nonexistent/${directoryName}`,
-    userDataPath: '/tmp/nonexistent',
-    supportedSurfaces: ['tabs'],
-    availability: [],
-    warnings: [],
-  }))
-
-  const result = await refreshDiaPinnedTabsForSelectedProfiles(profiles, {
-    prepareSafeStoragePassword: async () => '',
-    readEncryptedPinnedTabsSnapshot: async () => null,
-    readLivePinnedTabsSnapshot: async () => ({
-      version: 1,
-      tabs: [{ url: 'https://live-only.test/', title: 'Live only', pinned: true }],
-      groups: [],
-      activeTabIndex: null,
-    }),
-    readFrontWindowTitle: async () => 'Michael',
-  })
-
-  assert.equal(result.profiles[0]?.pendingImportedTabsSnapshot, undefined)
-  assert.equal(result.profiles[1]?.pendingImportedTabsSnapshot, undefined)
-  assert.deepEqual(result.warnings, [
-    'Dia live tabs could not be matched to a unique selected profile. Other selected data can still be imported.',
-  ])
-})
-
-test('Dia live pinned-tab fallback does not use session overlap to guess between duplicate titles', async () => {
-  const profiles: DiscoveredBrowserImportProfile[] = [
-    {
-      id: 'dia:Default',
-      browser: 'dia',
-      browserName: 'Dia',
-      profileName: 'Michael',
-      sourceProfileName: 'Michael',
-      profilePath: '/tmp/nonexistent/Default',
-      userDataPath: '/tmp/nonexistent',
-      supportedSurfaces: ['tabs'],
-      availability: [],
-      warnings: [],
-    },
-    {
-      id: 'dia:Profile 2',
-      browser: 'dia',
-      browserName: 'Dia',
-      profileName: 'Michael 2',
-      sourceProfileName: 'Michael',
-      profilePath: '/tmp/nonexistent/Profile 2',
-      userDataPath: '/tmp/nonexistent',
-      pendingImportedTabsSnapshot: {
-        version: 1,
-        tabs: [{ url: 'https://matching-session.test/', title: 'Session tab' }],
-        groups: [],
-        activeTabIndex: 0,
-      },
-      supportedSurfaces: ['tabs'],
-      availability: [],
-      warnings: [],
-    },
-  ]
-
-  const result = await refreshDiaPinnedTabsForSelectedProfiles(profiles, {
-    prepareSafeStoragePassword: async () => '',
-    readEncryptedPinnedTabsSnapshot: async () => null,
-    readLivePinnedTabsSnapshot: async () => ({
-      version: 1,
-      tabs: [{ url: 'https://matching-session.test/', title: 'Live pinned tab', pinned: true }],
-      groups: [],
-      activeTabIndex: null,
-    }),
-    readFrontWindowTitle: async () => 'Michael',
-  })
-
-  assert.equal(result.profiles[0]?.pendingImportedTabsSnapshot, undefined)
-  assert.deepEqual(result.profiles[1]?.pendingImportedTabsSnapshot?.tabs, [
-    { url: 'https://matching-session.test/', title: 'Session tab' },
-  ])
-  assert.deepEqual(result.warnings, [
-    'Dia live tabs could not be matched to a unique selected profile. Other selected data can still be imported.',
-  ])
+test('Dia import never scripts Dia over Apple Events', () => {
+  const source = readFileSync(
+    resolve(import.meta.dirname, '../../src/main/features/profiles/import/browser-import-discovery.ts'),
+    'utf8',
+  )
+  assert.doesNotMatch(source, /osascript|tell application/)
 })
 
 test('Dia encrypted tab access retries after a failed Safe Storage attempt', async () => {
@@ -446,8 +364,6 @@ test('Dia encrypted tab access retries after a failed Safe Storage attempt', asy
       encryptedReadAttempts += 1
       return encryptedSnapshot
     },
-    readLivePinnedTabsSnapshot: async () => null,
-    readFrontWindowTitle: async () => null,
   }
 
   const firstAttempt = await refreshDiaPinnedTabsForSelectedProfiles([profile], dependencies)
@@ -489,8 +405,6 @@ test('Dia encrypted tab refresh yields to the event loop while profile data is r
       await new Promise((resolve) => setTimeout(resolve, 25))
       return null
     },
-    readLivePinnedTabsSnapshot: async () => null,
-    readFrontWindowTitle: async () => null,
   })
   setTimeout(() => {
     timerFired = true
@@ -499,4 +413,23 @@ test('Dia encrypted tab refresh yields to the event loop while profile data is r
   await new Promise((resolve) => setTimeout(resolve, 5))
   assert.equal(timerFired, true)
   await refreshPromise
+})
+
+test('discovery scans only the requested sources', () => {
+  withTempHome((home) => {
+    const support = join(home, 'Library', 'Application Support')
+    for (const root of ['Dia/User Data', 'Google/Chrome', 'Arc/User Data']) {
+      mkdirSync(join(support, root, 'Default'), { recursive: true })
+      writeFileSync(join(support, root, 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Person' } } } }))
+    }
+    const browsers = (requested?: string[]) => [...new Set(
+      discoverBrowserImports(requested ? { browsers: requested } : undefined).profiles.map((profile) => profile.browser),
+    )].sort()
+
+    assert.deepEqual(browsers(), ['arc', 'chrome', 'dia'])
+    assert.deepEqual(browsers(['dia']), ['dia'])
+    assert.deepEqual(browsers(['chrome', 'arc', 'edge']), ['arc', 'chrome'])
+    assert.deepEqual(browsers(['edge']), [])
+    assert.deepEqual(browsers([]), [])
+  })
 })
