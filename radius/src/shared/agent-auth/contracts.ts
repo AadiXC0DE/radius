@@ -28,3 +28,33 @@ export type BrowserShellAgentAuthStatuses = Record<BrowserShellAgentAuthId, Brow
 
 export const AGENT_AUTH_GET_STATUSES_CHANNEL = 'browser-shell:agent-auth:get-statuses'
 export const AGENT_AUTH_CHANGED_EVENT = 'browser-shell:agent-auth:changed'
+
+/**
+ * Chat asks the main process to run a harness's own sign-in flow (the one
+ * Settings and onboarding use) for the provider a held message needs.
+ */
+export const AGENT_AUTH_CONNECT_HARNESS_CHANNEL = 'browser-shell:agent-auth:connect-harness'
+
+export type BrowserShellAgentHarnessConnectRequest = {
+  provider: string
+  /**
+   * `check` re-reads the provider's status and never starts a sign-in. The
+   * status feed can lag a login done outside Radius, so chat asks once before
+   * it holds a message.
+   */
+  mode?: 'sign-in' | 'check'
+}
+
+export type BrowserShellAgentHarnessConnectResponse =
+  /** The provider reports connected (already, or the sign-in just finished). */
+  | { status: 'connected' }
+  /** Not connected: a `check`, a cancelled sign-in, or one that left no credentials. */
+  | { status: 'not-connected' }
+  /**
+   * The sign-in is running and the user is still in it. This call does not
+   * wait for a person to log in; the auth-changed broadcast reports success.
+   */
+  | { status: 'started' }
+  /** This provider has no sign-in flow (an API key lane); open Settings. */
+  | { status: 'needs-settings' }
+  | { status: 'error'; message: string }

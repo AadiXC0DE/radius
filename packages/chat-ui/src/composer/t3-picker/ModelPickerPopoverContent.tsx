@@ -36,6 +36,8 @@ export type ModelPickerPopoverContentProps = {
   keybindings: ComposerKeybindings
   settingsLabel: string
   onOpenSettings?: () => void
+  /** Connect the browsed provider in place; the connect button opens settings without it. */
+  onConnectProvider?: (provider: string) => void
   onDefaultModelChange?: (entry: ModelPickerEntry) => void
   searchRef: React.RefObject<HTMLInputElement | null>
   connectRef: React.RefObject<HTMLButtonElement | null>
@@ -44,7 +46,7 @@ export type ModelPickerPopoverContentProps = {
 
 export default function ModelPickerPopoverContent({ groups, entries, visibleEntries, visibleKeys, jumpEntries, selected, selectedProvider,
   browsedGroup, needsConnection, query, setQuery, setProvider, closePicker, selectModel, toggleFavorite, isFavorite, hostFavorites,
-  favoriteError, keybindings, settingsLabel, onOpenSettings, onDefaultModelChange, searchRef, connectRef, highlightedModelKeyRef }: ModelPickerPopoverContentProps) {
+  favoriteError, keybindings, settingsLabel, onOpenSettings, onConnectProvider, onDefaultModelChange, searchRef, connectRef, highlightedModelKeyRef }: ModelPickerPopoverContentProps) {
   // Cold open: this body arrives from a lazy chunk after the popover (and the
   // parent's focus effect, which only watches open/provider/connection) has
   // already run against null refs. Focus the search/connect control once the
@@ -75,7 +77,8 @@ export default function ModelPickerPopoverContent({ groups, entries, visibleEntr
       <div className="t3-provider-connect">
         <span className="t3-provider-connect-icon" aria-hidden="true">{browsedGroup.icon}</span>
         <span>Connect {browsedGroup.label} to choose a model.</span>
-        <button ref={connectRef} type="button" disabled={!onOpenSettings} onClick={() => { closePicker(); onOpenSettings?.() }}>Connect {browsedGroup.label}</button>
+        <button ref={connectRef} type="button" disabled={!onConnectProvider && !onOpenSettings}
+          onClick={() => { closePicker(); if (onConnectProvider) onConnectProvider(browsedGroup.id); else onOpenSettings?.() }}>Connect {browsedGroup.label}</button>
       </div>
       <div className="t3-keyboard-help">Providers: {providerHelp} · Esc Close</div>
     </div> : <Combobox.Root<string> inline open autoHighlight items={entries.map(entry => entry.key)} filteredItems={[...visibleKeys]}

@@ -85,7 +85,7 @@ function ModelPickerPlaceholder({ groups, visibleEntries, jumpEntries, selected,
     </div>}
   </div>;
 }
-export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindings: suppliedKeybindings, favorites: hostFavorites, disabled, enableShortcut = true, openDirection = 'up', onActivate, onChange, onDefaultModelChange, onOpenSettings, settingsLabel = 'Harnesses', onModelSelected, onToggleSpeed }) {
+export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindings: suppliedKeybindings, favorites: hostFavorites, disabled, enableShortcut = true, openDirection = 'up', onActivate, onChange, onDefaultModelChange, onOpenSettings, onConnectProvider, settingsLabel = 'Harnesses', onModelSelected, onToggleSpeed }) {
     const [open, setOpen] = React.useState(null);
     const [query, setQuery] = React.useState('');
     const [provider, setProvider] = React.useState(null);
@@ -262,7 +262,7 @@ export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindin
       </Popover.Trigger>
       <PickerPopover ref={modelPopupRef} side={side} initialFocus={needsConnection ? connectRef : searchRef} finalFocus={restoreComposerFocus} data-t3-floating="" aria-label="Select model" id="model-selector-dropdown">
         {ModelPickerPopoverContent
-            ? <ModelPickerPopoverContent groups={groups} entries={entries} visibleEntries={visibleEntries} visibleKeys={visibleKeys} jumpEntries={jumpEntries} selected={selected} selectedProvider={selectedProvider} browsedGroup={browsedGroup} needsConnection={needsConnection} query={query} setQuery={setQuery} setProvider={setProvider} closePicker={() => setOpen(null)} selectModel={selectModel} toggleFavorite={toggleFavorite} isFavorite={isFavorite} hostFavorites={hostFavorites} favoriteError={favoriteError} keybindings={keybindings} settingsLabel={settingsLabel} onOpenSettings={onOpenSettings} onDefaultModelChange={onDefaultModelChange ? entry => onDefaultModelChange(entry.option.id, selectionFor(entry)) : undefined} searchRef={searchRef} connectRef={connectRef} highlightedModelKeyRef={highlightedModelKeyRef}/>
+            ? <ModelPickerPopoverContent groups={groups} entries={entries} visibleEntries={visibleEntries} visibleKeys={visibleKeys} jumpEntries={jumpEntries} selected={selected} selectedProvider={selectedProvider} browsedGroup={browsedGroup} needsConnection={needsConnection} query={query} setQuery={setQuery} setProvider={setProvider} closePicker={() => setOpen(null)} selectModel={selectModel} toggleFavorite={toggleFavorite} isFavorite={isFavorite} hostFavorites={hostFavorites} favoriteError={favoriteError} keybindings={keybindings} settingsLabel={settingsLabel} onOpenSettings={onOpenSettings} onConnectProvider={onConnectProvider} onDefaultModelChange={onDefaultModelChange ? entry => onDefaultModelChange(entry.option.id, selectionFor(entry)) : undefined} searchRef={searchRef} connectRef={connectRef} highlightedModelKeyRef={highlightedModelKeyRef}/>
             : <ModelPickerPlaceholder groups={groups} visibleEntries={visibleEntries} jumpEntries={jumpEntries} selected={selected} selectedProvider={selectedProvider} browsedGroup={browsedGroup} needsConnection={needsConnection} isFavorite={isFavorite} keybindings={keybindings} settingsLabel={settingsLabel} showSettings={Boolean(onOpenSettings)} showDefault={Boolean(onDefaultModelChange)}/>}
       </PickerPopover>
     </Popover.Root>

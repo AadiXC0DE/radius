@@ -503,8 +503,11 @@ import {
 } from '@shared/skills/contracts'
 import {
   AGENT_AUTH_CHANGED_EVENT,
+  AGENT_AUTH_CONNECT_HARNESS_CHANNEL,
   AGENT_AUTH_GET_STATUSES_CHANNEL,
   type BrowserShellAgentAuthStatuses,
+  type BrowserShellAgentHarnessConnectRequest,
+  type BrowserShellAgentHarnessConnectResponse,
 } from '@shared/agent-auth/contracts'
 import {
   WORKOS_AUTH_CHANGED_EVENT,
@@ -2978,6 +2981,9 @@ export const browserShell = {
 
   getAgentAuthStatuses: () => {
     return ipcRenderer.invoke(AGENT_AUTH_GET_STATUSES_CHANNEL) as Promise<BrowserShellAgentAuthStatuses>
+  },
+  connectAgentHarness: (request: BrowserShellAgentHarnessConnectRequest) => {
+    return ipcRenderer.invoke(AGENT_AUTH_CONNECT_HARNESS_CHANNEL, request) as Promise<BrowserShellAgentHarnessConnectResponse>
   },
   onAgentAuthChanged: (callback: (statuses: BrowserShellAgentAuthStatuses) => void) => {
     const handler = (_event: IpcRendererEvent, statuses: BrowserShellAgentAuthStatuses) => {

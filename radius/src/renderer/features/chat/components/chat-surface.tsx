@@ -53,6 +53,11 @@ import { useChatAuthFallback } from '@renderer/features/chat/host/hooks/use-chat
 import { useChatErrorRetry } from '@renderer/features/chat/host/hooks/use-chat-error-retry'
 import { useChatSend, type PreparedChatSend } from '@renderer/features/chat/host/hooks/use-chat-send'
 import {
+  deliverConnectHeldSend,
+  useAgentConnectGate,
+  type AgentConnectGate,
+} from '@renderer/features/chat/hooks/use-agent-connect-gate'
+import {
   useStaleResumeGate,
   type StaleResumeGate,
 } from '@renderer/features/chat/hooks/use-stale-resume-gate'
@@ -162,6 +167,7 @@ import { debugChatReviewDiff, warnChatReviewDiff } from '@renderer/features/chat
 import { AgentItemRenderer } from './agent-item-renderer'
 import { CitationSourceProvider } from './citation-source-context'
 import { useConversationSources } from './use-conversation-sources'
+import { AgentConnectBanner } from './agent-connect-banner'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
 import { SubagentWorkspace, type SubagentWorkspaceProps } from '@inspector/chat-ui/tools'
@@ -1515,6 +1521,8 @@ export interface ChatComposerController {
   queue: ChatInputProps['queue']
   promptHistory: ChatInputProps['promptHistory']
   preSendNotice?: ChatInputProps['preSendNotice']
+  /** Shown above the composer while a send is held for a provider sign-in. */
+  connectBanner?: React.ReactNode
   shellClassName?: ChatInputProps['shellClassName']
   editor: ChatInputProps['editor']
   shortcuts: ChatInputProps['shortcuts']
@@ -1601,6 +1609,7 @@ function ShellChatComposerControllerHost({
   const isStreaming = session.isStreaming
   const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(session.agentRuns)
   const staleResumeGateRef = React.useRef<StaleResumeGate<PreparedChatSend> | null>(null)
+  const agentConnectGateRef = React.useRef<AgentConnectGate<PreparedChatSend> | null>(null)
   const prewarmRef = React.useRef<{ key: string; requestedAtMs: number } | null>(null)
   // Queued messages live in a module store keyed per conversation: they
   // survive tab/conversation switches and unmounts, and the store's
@@ -1957,10 +1966,16 @@ function ShellChatComposerControllerHost({
     editorRef,
     clearEditorContent: () => clearSubmittedComposerEditorContent(editorRef),
     preSendGate: (prepared) => {
-      const gate = staleResumeGateRef.current
-      if (!gate) return Promise.resolve(false)
       const provider = (prepared.runtime ?? chatContext.runtime).provider
-      return gate.gate(prepared, activeConversation.conversation.id, provider)
+      // A provider that is not connected cannot run the turn at all, so this
+      // comes before the cost warning about resuming a stale session.
+      const connectGate = agentConnectGateRef.current
+      return (connectGate ? connectGate.gate(prepared, provider) : Promise.resolve(false)).then((held) => {
+        if (held) return true
+        const gate = staleResumeGateRef.current
+        if (!gate) return false
+        return gate.gate(prepared, activeConversation.conversation.id, provider)
+      })
     },
   })
 
@@ -2123,6 +2138,45 @@ function ShellChatComposerControllerHost({
     onSummarizeFirst: summarizeThenSendHeldSend,
   })
   staleResumeGateRef.current = staleResumeGate
+
+  const { statuses: agentAuthStatuses } = useAgentAuthStatuses()
+  const agentConnectionStatus = React.useMemo(
+    () => buildProviderConnectionStatus(agentAuthStatuses),
+    [agentAuthStatuses],
+  )
+  const connectAgentHarness = React.useCallback(
+    (provider: string) => window.browserShell.connectAgentHarness({ provider }),
+    [],
+  )
+  const checkAgentHarness = React.useCallback(
+    (provider: string) => window.browserShell.connectAgentHarness({ provider, mode: 'check' }),
+    [],
+  )
+  const openAgentSettings = React.useCallback(() => {
+    void window.browserShell.openSettings({ section: 'chat' })
+  }, [])
+  const activeConversationIdRef = useLatestRef(activeConversation.conversation.id)
+  const proceedConnectHeldSend = React.useCallback((held: PreparedChatSend) => {
+    const conversationId = activeConversation.conversation.id
+    void deliverConnectHeldSend(held, {
+      staleResumeGate: staleResumeGateRef.current,
+      conversationId,
+      provider: (held.runtime ?? chatContext.runtime).provider,
+      isCurrentConversation: () => activeConversationIdRef.current === conversationId,
+      send: proceedHeldStaleSend,
+    }).catch(() => undefined)
+  }, [activeConversation.conversation.id, activeConversationIdRef, chatContext.runtime, proceedHeldStaleSend])
+  const agentConnectGate = useAgentConnectGate<PreparedChatSend>({
+    connectionStatus: agentConnectionStatus,
+    scopeKey: activeConversation.conversation.id,
+    connect: connectAgentHarness,
+    check: checkAgentHarness,
+    openSettings: openAgentSettings,
+    onProceed: proceedConnectHeldSend,
+    // The banner takes the place of an error left by an earlier attempt.
+    onHold: session.clearError,
+  })
+  agentConnectGateRef.current = agentConnectGate
 
   const handleSteerWithContentOrQueue = React.useCallback(
     async (content: { text: string; html: string }): Promise<boolean> => {
@@ -2475,6 +2529,8 @@ function ShellChatComposerControllerHost({
       favorites: modelFavorites,
       keybindings: composerKeybindings,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
+      // Same sign-in and banner a held message gets, not a trip to Settings.
+      onConnectProvider: (provider: string) => agentConnectGateRef.current?.requestConnect(provider),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }),
@@ -2589,6 +2645,7 @@ function ShellChatComposerControllerHost({
       queue: queueFeature,
       promptHistory: promptHistoryFeature,
       preSendNotice: staleResumeGate.notice,
+      connectBanner: <AgentConnectBanner banner={agentConnectGate.banner} />,
       editor: editorFeature,
       shortcuts: shortcutsFeature,
       showBranchDropdown,
@@ -2618,6 +2675,7 @@ function ShellChatComposerControllerHost({
       showBranchDropdown,
       speedFeature,
       staleResumeGate.notice,
+      agentConnectGate.banner,
     ],
   )
 
@@ -2634,6 +2692,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
 
   return (
     <div className="browser-shell-chat-composer-stack">
+      {controller.connectBanner}
       {showBranchDropdown ? (
         <div className="newtab-controls chat-input-project-strip">
           <ChatBranchDropdown

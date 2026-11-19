@@ -1115,6 +1115,7 @@ import {
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
 import {
   configureProfileSettingsActions,
+  connectAgentHarnessFromChat,
   setSpaceProfileFromMenu,
   openSettingsWindow,
   refreshSettingsWindow,
@@ -7449,7 +7450,7 @@ app.whenReady().then(async () => {
   ))
   registerDurableStateFlushHandler()
   registerSkillsHandlers()
-  registerAgentAuthIpcHandlers()
+  registerAgentAuthIpcHandlers({ connectHarness: connectAgentHarnessFromChat })
   registerProjectGitHandlers()
   registerProjectSettingsHandlers()
   registerWorktreeHandlers({ openUrlInTab: sendOpenUrlInTab })

@@ -186,6 +186,11 @@ export type ChatInputModelsFeature = {
   onChange?: (model: string, selection?: ChatInputModelSelection) => void
   onDefaultModelChange?: (model: string, selection?: ChatInputModelSelection) => void
   onOpenSettings?: () => void
+  /**
+   * Connect a disconnected provider group (by group id) from the picker's
+   * connect view. Without it the connect button opens settings.
+   */
+  onConnectProvider?: (provider: string) => void
   settingsLabel?: string
   openDirection?: 'up' | 'down'
   menuBoundarySelector?: string

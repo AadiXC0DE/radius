@@ -317,7 +317,11 @@ import type {
   BrowserShellSkillsGetResponse,
   BrowserShellSkillsLoadResponse,
 } from '@shared/skills/contracts'
-import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
+import type {
+  BrowserShellAgentAuthStatuses,
+  BrowserShellAgentHarnessConnectRequest,
+  BrowserShellAgentHarnessConnectResponse,
+} from '@shared/agent-auth/contracts'
 import type {
   BrowserShellWorkOSAuthActionResult,
   BrowserShellWorkOSAuthPasswordRequest,
@@ -2698,6 +2702,9 @@ declare global {
       }
       isAgentHarnessEnabled: boolean
       getAgentAuthStatuses: () => Promise<BrowserShellAgentAuthStatuses>
+      connectAgentHarness: (
+        request: BrowserShellAgentHarnessConnectRequest,
+      ) => Promise<BrowserShellAgentHarnessConnectResponse>
       onAgentAuthChanged: (
         callback: (statuses: BrowserShellAgentAuthStatuses) => void,
       ) => () => void

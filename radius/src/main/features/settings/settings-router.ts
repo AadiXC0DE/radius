@@ -94,8 +94,11 @@ import {
   ensureAgentHarnessUserExtensionRoot,
   executeRuntimeManagedAgentSettingsAction,
   getAgentHarnessSetupLane,
+  getRuntimeManagedAgentAuthStatus,
   submitRuntimeManagedAgentSettings,
 } from '@main/lib/agent-runtime/extensions/service.ts'
+import type { BrowserShellAgentHarnessConnectResponse } from '@shared/agent-auth/contracts'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
 import { openFileInRadiusTab } from '@main/lib/agent-runtime/open-path.ts'
@@ -661,6 +664,73 @@ export function connectNativeSettingsAgent(
     })
   void handled
   return handled
+}
+
+const CHAT_HARNESS_SIGN_IN_REPLY_WAIT_MS = 4_000
+
+/**
+ * Run a harness's sign-in for chat, when a message is held because its
+ * provider is not connected. It goes through the same action Settings runs, so
+ * a login started here and one started in Settings share cancellation, the
+ * active setup lane, the model catalog and the auth-changed broadcast.
+ */
+export async function connectAgentHarnessFromChat(
+  provider: string,
+  mode: 'sign-in' | 'check' = 'sign-in',
+): Promise<BrowserShellAgentHarnessConnectResponse> {
+  const runtimeProvider = provider as BrowserShellRuntimeProvider
+  const config = getAgentHarnessSetupLane(runtimeProvider)?.config
+  if (!config?.runtimeProvider) return { status: 'needs-settings' }
+  const harnessProvider = config.runtimeProvider
+
+  // The same lane the status feed reports. A login done outside Radius (a
+  // terminal, say) changes this without any broadcast, so publish it when it
+  // turns out to be connected already.
+  const activeSetupLaneId = getNativeSettingsPreferences().agentHarnessActiveSetupLanes[config.id]
+  const activeStatus = await getRuntimeManagedAgentAuthStatus(harnessProvider, {
+    ...(activeSetupLaneId ? { setupLaneId: activeSetupLaneId } : {}),
+  }).catch(() => null)
+  if (activeStatus?.connected) {
+    emitAgentAuthChanged()
+    return { status: 'connected' }
+  }
+  if (mode === 'check') return { status: 'not-connected' }
+
+  const lane = config.setupLanes.find((candidate) => candidate.primaryActionId)
+  const actionId = lane?.primaryActionId
+  if (!lane || !actionId) return { status: 'needs-settings' }
+
+  const signIn = (async (): Promise<BrowserShellAgentHarnessConnectResponse> => {
+    try {
+      await handleMacNativeActionImpl({
+        type: 'execute-harness-settings-action',
+        provider: harnessProvider,
+        harnessId: config.id,
+        setupLaneId: lane.id,
+        actionId,
+      })
+      // A cancelled sign-in resolves like a finished one; ask the harness.
+      const status = await getRuntimeManagedAgentAuthStatus(harnessProvider, { setupLaneId: lane.id })
+      return { status: status?.connected ? 'connected' : 'not-connected' }
+    } catch (error) {
+      console.warn('[settings-router] chat harness sign-in failed', { provider, error })
+      return { status: 'error', message: error instanceof Error ? error.message : String(error) }
+    }
+  })()
+
+  // Report a sign-in that settles at once (it could not start, or there was
+  // nothing to do). Otherwise the user is in a browser for as long as they
+  // like, and the page bridge gives a request 15 s: answer now and let the
+  // auth-changed broadcast report success.
+  let replyTimer: NodeJS.Timeout | undefined
+  const stillRunning = new Promise<BrowserShellAgentHarnessConnectResponse>((resolve) => {
+    replyTimer = setTimeout(() => resolve({ status: 'started' }), CHAT_HARNESS_SIGN_IN_REPLY_WAIT_MS)
+  })
+  try {
+    return await Promise.race([signIn, stillRunning])
+  } finally {
+    clearTimeout(replyTimer)
+  }
 }
 
 export function setNativeDefaultChatModel(model: string): void {
