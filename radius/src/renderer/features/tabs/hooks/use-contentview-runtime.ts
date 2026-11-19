@@ -3569,6 +3569,10 @@ export function useContentViewRuntime(options: {
         try {
           await typed.executeJavaScript(
             `(() => { window.location.replace(${JSON.stringify(loadTarget)}); return true; })()`,
+            '',
+            // The outgoing page must not gain user activation from a navigation
+            // the browser performs on its behalf.
+            { userGesture: false },
           )
         } catch (error) {
           console.warn('[browser-shell] replace navigation failed; falling back to loadURL', error)
