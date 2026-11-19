@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 
 import type { DiscoverBrowserImportsResult } from '../../src/shared/profiles/contracts.ts'
+import * as discoveryScope from '../../src/main/features/profiles/import/browser-import-discovery-scope.ts'
 
 const source = readFileSync(new URL('../../src/main/features/profiles/import/browser-import-discovery-background.ts', import.meta.url), 'utf8')
 const code = ts.transpileModule(source, {
@@ -19,6 +20,8 @@ function harness(spawnError?: Error) {
   let kills = 0
   let threads = 0
   let terminations = 0
+  const forkArgs: string[][] = []
+  const threadArgs: string[][] = []
   let timeout: (() => void) | null = null
   const worker = Object.assign(new EventEmitter(), { kill: () => { kills++; return true } })
   class ThreadWorker extends EventEmitter {
@@ -35,17 +38,19 @@ function harness(spawnError?: Error) {
     'node:fs': { existsSync: () => true },
     'node:path': path,
     'node:worker_threads': { Worker: class extends ThreadWorker {
-      constructor() { super(); threadInstances.push(this) }
+      constructor(_entry: string, options: { argv: string[] }) { super(); threadInstances.push(this); threadArgs.push(options.argv) }
     } },
-    electron: { utilityProcess: { fork: () => {
+    './browser-import-discovery-scope.ts': discoveryScope,
+    electron: { utilityProcess: { fork: (_entry: string, args: string[]) => {
       forks++
+      forkArgs.push(args)
       if (spawnError) throw spawnError
       return worker
     } } },
   }
   const exports = {} as {
-    discoverBrowserImportsInBackground: () => Promise<DiscoverBrowserImportsResult>
-    discoverBrowserImportsWithGrantedAccess: () => Promise<DiscoverBrowserImportsResult>
+    discoverBrowserImportsInBackground: (browsers?: readonly string[]) => Promise<DiscoverBrowserImportsResult>
+    discoverBrowserImportsWithGrantedAccess: (browsers?: readonly string[]) => Promise<DiscoverBrowserImportsResult>
   }
   runInNewContext(code, {
     exports,
@@ -68,6 +73,8 @@ function harness(spawnError?: Error) {
     worker,
     expire: () => { assert.ok(timeout); timeout() },
     get forks() { return forks },
+    forkArgs,
+    threadArgs,
     get kills() { return kills },
     get thread() { return threadInstances.at(-1)! },
     get threads() { return threads },
@@ -89,6 +96,34 @@ test('concurrent callers share a worker and a later retry starts a fresh worker'
   assert.equal(h.forks, 2)
   h.worker.emit('message', { ok: true, result })
   await retry
+})
+
+test('a scan limited to chosen sources tells its worker, and never borrows or lends a scan of other sources', async () => {
+  const h = harness()
+  const everything = h.scan()
+  const dia = h.scan(['dia'])
+  assert.equal(h.scan(['dia']), dia, 'The same sources share one scan')
+  assert.notEqual(dia, everything)
+  const several = h.scan(['chrome', 'arc', 'chrome'])
+  assert.equal(h.scan(['arc', 'chrome']), several, 'Order and repeats do not start another scan')
+  const granted = h.scanGranted(['chrome'])
+  assert.deepEqual(h.forkArgs, [[], ['--browsers=dia'], ['--browsers=arc,chrome']])
+  assert.deepEqual(h.threadArgs, [['--browsers=chrome']])
+  assert.deepEqual(h.forkArgs.map(discoveryScope.discoveryScopeFromArgs), [undefined, ['dia'], ['arc', 'chrome']])
+  const result = { profiles: [], warnings: [] }
+  h.worker.emit('message', { ok: true, result })
+  h.thread.emit('message', { ok: true, result })
+  await Promise.all([everything, dia, several, granted])
+  const again = h.scan(['dia'])
+  assert.equal(h.forks, 4, 'A finished scan is not reused')
+  h.worker.emit('message', { ok: true, result })
+  await again
+})
+
+test('the worker reads its sources from its arguments, whatever else is passed', () => {
+  assert.equal(discoveryScope.discoveryScopeFromArgs(['/electron', '/worker.js']), undefined)
+  assert.deepEqual(discoveryScope.discoveryScopeFromArgs(['/electron', '--type=utility', '--browsers=dia,safari']), ['dia', 'safari'])
+  assert.deepEqual(discoveryScope.discoveryScopeFromArgs(discoveryScope.discoveryScopeArgs([])), [])
 })
 
 test('a granted scan shares the process scope in a thread and never reuses an unprivileged scan', async () => {

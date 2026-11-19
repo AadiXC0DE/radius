@@ -1293,10 +1293,13 @@ export function browserImportSourceDisplayName(source: BrowserImportSource): str
 
 const PACKAGED_BROWSER_SOURCES = ['arc', 'dia', 'chrome', 'brave', 'safari', 'firefox'] as const
 
-function discoverPackagedBrowserImports(home: string): DiscoverBrowserImportsResult {
+function discoverPackagedBrowserImports(
+  home: string,
+  browsers: Array<(typeof PACKAGED_BROWSER_SOURCES)[number]>,
+): DiscoverBrowserImportsResult {
   const discovery = discoverPackagedBrowserProfiles({
     homeDir: home,
-    browsers: [...PACKAGED_BROWSER_SOURCES],
+    browsers,
   })
   const radiusDiscovery = toRadiusDiscoverBrowserImportsResult(discovery)
   return {
@@ -1305,13 +1308,21 @@ function discoverPackagedBrowserImports(home: string): DiscoverBrowserImportsRes
   }
 }
 
-export function discoverBrowserImports(): DiscoverBrowserImportsResult {
+/**
+ * Scans every supported source, or only those named in `browsers` when the
+ * caller already knows which it wants. Names this scan does not cover are
+ * skipped.
+ */
+export function discoverBrowserImports(options: { browsers?: readonly string[] } = {}): DiscoverBrowserImportsResult {
   const home = homedir()
-  const packagedDiscovery = discoverPackagedBrowserImports(home)
-  const legacySafariProfiles = packagedDiscovery.profiles.some((profile) => profile.browser === 'safari')
+  const requested = options.browsers
+  const browsers = PACKAGED_BROWSER_SOURCES.filter((source) => !requested || requested.includes(source))
+  const packagedDiscovery = discoverPackagedBrowserImports(home, browsers)
+  const safari = browsers.includes('safari')
+  const legacySafariProfiles = !safari || packagedDiscovery.profiles.some((profile) => profile.browser === 'safari')
     ? []
     : discoverSafariProfile()
-  const directSafari = existsSync(join(home, 'Library', 'Safari'))
+  const directSafari = safari && existsSync(join(home, 'Library', 'Safari'))
     ? discoverSafariDirectProfiles({ safariDirectory: join(home, 'Library', 'Safari') }) : { profiles: [], warnings: [] }
   const safariPaths = new Set([...packagedDiscovery.profiles, ...legacySafariProfiles].filter(profile => profile.browser === 'safari').map(profile => profile.profilePath))
   const namedSafariProfiles: DiscoveredBrowserImportProfile[] = directSafari.profiles.filter(profile => !safariPaths.has(profile.sourceProfilePath)).map(profile => {

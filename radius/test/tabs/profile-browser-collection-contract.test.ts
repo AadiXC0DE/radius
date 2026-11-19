@@ -22722,8 +22722,8 @@ test('Electron keeps Chrome import-data command on Settings compatibility surfac
   const radiusImportDiscovery = readWorkspaceFile(
     'radius/src/main/features/profiles/import/browser-import-discovery.ts',
   )
-  assertIncludes(radiusImportDiscovery, 'export function discoverBrowserImports(): DiscoverBrowserImportsResult')
-  assertIncludes(radiusImportDiscovery, 'discoverPackagedBrowserImports(home)')
+  assertIncludes(radiusImportDiscovery, 'export function discoverBrowserImports(options: { browsers?: readonly string[] } = {}): DiscoverBrowserImportsResult')
+  assertIncludes(radiusImportDiscovery, 'discoverPackagedBrowserImports(home, browsers)')
   assertIncludes(radiusImportDiscovery, 'discoverSafariProfile()')
 
   const radiusImportDialog = readWorkspaceFile(

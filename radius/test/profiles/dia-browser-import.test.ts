@@ -414,3 +414,22 @@ test('Dia encrypted tab refresh yields to the event loop while profile data is r
   assert.equal(timerFired, true)
   await refreshPromise
 })
+
+test('discovery scans only the requested sources', () => {
+  withTempHome((home) => {
+    const support = join(home, 'Library', 'Application Support')
+    for (const root of ['Dia/User Data', 'Google/Chrome', 'Arc/User Data']) {
+      mkdirSync(join(support, root, 'Default'), { recursive: true })
+      writeFileSync(join(support, root, 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Person' } } } }))
+    }
+    const browsers = (requested?: string[]) => [...new Set(
+      discoverBrowserImports(requested ? { browsers: requested } : undefined).profiles.map((profile) => profile.browser),
+    )].sort()
+
+    assert.deepEqual(browsers(), ['arc', 'chrome', 'dia'])
+    assert.deepEqual(browsers(['dia']), ['dia'])
+    assert.deepEqual(browsers(['chrome', 'arc', 'edge']), ['arc', 'chrome'])
+    assert.deepEqual(browsers(['edge']), [])
+    assert.deepEqual(browsers([]), [])
+  })
+})
