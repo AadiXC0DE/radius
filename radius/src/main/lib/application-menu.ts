@@ -35,7 +35,6 @@ type ApplicationMenuDeps = {
   openProfileWindow: (profileId: string) => void
   createSpace: () => void
   setDefaultBrowser: () => void
-  repairTerminalCommand: () => void
   keepInDock: () => void
   isDefaultBrowser: () => boolean
   listProfiles: () => BrowserShellProfileRecord[]
@@ -268,10 +267,6 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
           label: 'Set as Default Browser',
           enabled: !isDefaultBrowser,
           click: () => deps.setDefaultBrowser(),
-        },
-        {
-          label: 'Repair Terminal Command…',
-          click: () => deps.repairTerminalCommand(),
         },
         {
           label: 'Keep Radius in Dock…',

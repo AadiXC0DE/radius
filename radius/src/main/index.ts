@@ -735,10 +735,7 @@ import {
   type BrowserShellExtensionInstallConfirmResponse,
 } from '@shared/browser-extensions/install-contracts'
 import { installApplicationMenu, syncApplicationUpdateMenu, type DevNuxReplaySection } from '@main/lib/application-menu'
-import {
-  ensureRadiusCommandForCurrentApp,
-  showRadiusTerminalCommandRepair,
-} from '@main/features/cli/command-line-tool'
+import { ensureRadiusCommandForCurrentApp } from '@main/features/cli/command-line-tool'
 import {
   extractDefaultBrowserUrlsFromArgv,
   getDefaultBrowserStatus,
@@ -4420,9 +4417,6 @@ function refreshApplicationMenu(): void {
     setDefaultBrowser: () => {
       setDefaultBrowser()
       refreshApplicationMenu()
-    },
-    repairTerminalCommand: () => {
-      void showRadiusTerminalCommandRepair()
     },
     keepInDock: keepRadiusInDock,
     isDefaultBrowser: () => getDefaultBrowserStatus().isDefault,

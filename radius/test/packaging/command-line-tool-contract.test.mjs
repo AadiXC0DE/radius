@@ -34,7 +34,7 @@ test('startup repair and the app menu share verified command installation health
   assert.match(main, /!app\.isPackaged && process\.env\[ENABLE_CLI_STARTUP_REPAIR_IN_DEV_ENV\] !== '1'/)
   assert.match(main, /ensureRadiusCommandForCurrentApp\(\)/)
   assert.match(main, /scheduleStartupRadiusCommandRepair\(\)/)
-  assert.match(main, /showRadiusTerminalCommandRepair\(\)/)
+  assert.doesNotMatch(main, /showRadiusTerminalCommandRepair/, 'The terminal command is repaired at launch, not from a menu')
   assert.doesNotMatch(main, /scheduleRadiusCommandInstallPrompt/)
   assert.doesNotMatch(preferences, /commandLineToolPromptVersion/)
   assert.doesNotMatch(main, /phase: 'command-line-tool'/)
