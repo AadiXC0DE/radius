@@ -18,6 +18,20 @@ export interface CodexAppServerAccountInfo {
   planType?: string
   authMode?: string
   modelProvider?: string
+  /**
+   * `account/read` reports whether the active Codex provider needs an OpenAI
+   * login. Absent when the app-server did not answer `account/read`.
+   */
+  requiresOpenaiAuth?: boolean
+}
+
+/**
+ * True when Codex has no account and says its provider needs an OpenAI login:
+ * the user has never signed in. A `config.toml` provider that brings its own
+ * credentials reports `requiresOpenaiAuth: false` and is not covered here.
+ */
+export function codexAccountNeedsOpenAiLogin(info: CodexAppServerAccountInfo): boolean {
+  return !info.accountType && info.requiresOpenaiAuth === true
 }
 
 type CodexMetadataClient = Pick<CodexAppServerClient, 'initialize' | 'request' | 'close'>
@@ -42,10 +56,15 @@ function optionalString(value: unknown): string | undefined {
 }
 
 function accountInfoFromReadResponse(response: unknown): CodexAppServerAccountInfo {
-  const account = asRecord(asRecord(response)?.account)
-  if (!account) return {}
+  const root = asRecord(response)
+  const requiresOpenaiAuth = typeof root?.requiresOpenaiAuth === 'boolean'
+    ? { requiresOpenaiAuth: root.requiresOpenaiAuth }
+    : {}
+  const account = asRecord(root?.account)
+  if (!account) return requiresOpenaiAuth
   const accountType = optionalString(account.type)
   return {
+    ...requiresOpenaiAuth,
     ...(accountType ? { accountType } : {}),
     ...(optionalString(account.email) ? { email: optionalString(account.email) } : {}),
     ...(optionalString(account.planType) ? { planType: optionalString(account.planType) } : {}),
@@ -113,6 +132,11 @@ export async function refreshCodexAppServerAccountInfo(
       accountInfo = {}
     }
 
+    // Starting a thread succeeds without credentials, so it cannot tell a
+    // signed-out user from a working provider. When Codex itself says a login
+    // is required there is nothing more to learn from it.
+    if (codexAccountNeedsOpenAiLogin(accountInfo)) return accountInfo
+
     try {
       const response = await client.request('thread/start', {
         model: options.model ?? CODEX_BRIDGE_DEFAULT_MODEL_ID,
@@ -128,7 +152,10 @@ export async function refreshCodexAppServerAccountInfo(
         ...(modelProvider ? { modelProvider } : {}),
       }
     } catch (error) {
-      if (Object.keys(accountInfo).length > 0) return accountInfo
+      // Only a real account is worth reporting without a resolved provider;
+      // `requiresOpenaiAuth: false` alone says nothing about whether it works.
+      const { requiresOpenaiAuth: _requiresOpenaiAuth, ...account } = accountInfo
+      if (Object.keys(account).length > 0) return accountInfo
       throw error
     }
   }
