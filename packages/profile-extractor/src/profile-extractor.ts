@@ -1162,17 +1162,38 @@ function sqliteCount(
   }
 }
 
-function sqliteTableCount(dbPath: string, tableName: string): number {
-  if (!pathExists(dbPath) || !sqliteTableExists(dbPath, tableName)) return 0
-  const rows = querySqliteSnapshot(dbPath, `SELECT COUNT(*) AS count FROM ${sqliteIdentifier(tableName)}`)
-  return Math.max(0, Number(rows[0]?.count ?? 0) || 0)
-}
-
-function safeSqliteTableCount(dbPath: string, tableName: string): number {
+/**
+ * Row counts for several tables of one database, from a single snapshot and
+ * two sqlite3 runs however many tables are asked about. A table the database
+ * does not have counts as 0, as does every table when the database cannot be
+ * opened. Throws only when the counting itself fails.
+ */
+function sqliteTableCounts<Table extends string>(dbPath: string, tableNames: readonly Table[]): Record<Table, number> {
+  const counts = Object.fromEntries(tableNames.map((name) => [name, 0])) as Record<Table, number>
+  if (!pathExists(dbPath)) return counts
+  let snapshot: SqliteSnapshot | undefined
   try {
-    return sqliteTableCount(dbPath, tableName)
-  } catch {
-    return 0
+    let existing: Set<string>
+    try {
+      snapshot = copySqliteSnapshot(dbPath)
+      existing = new Set(
+        querySqliteRows(snapshot.path, `SELECT name FROM sqlite_master WHERE type = 'table'`)
+          .map((row) => valueAsString(row.name)?.toLowerCase() ?? ''),
+      )
+    } catch {
+      return counts
+    }
+    const present = tableNames.filter((name) => existing.has(name.toLowerCase()))
+    if (present.length === 0) return counts
+    const [row] = querySqliteRows(snapshot.path, `
+      SELECT ${present.map((name, index) => `(SELECT COUNT(*) FROM ${sqliteIdentifier(name)}) AS count_${index}`).join(', ')}
+    `)
+    present.forEach((name, index) => {
+      counts[name] = Math.max(0, Number(row?.[`count_${index}`] ?? 0) || 0)
+    })
+    return counts
+  } finally {
+    snapshot?.cleanup()
   }
 }
 
@@ -1416,17 +1437,32 @@ function chromiumDownloadHistorySummary(profilePath: string, warnings: ProfileEx
   }
 }
 
-function chromiumAutofillSummary(profilePath: string, warnings?: ProfileExtractorWarning[]): ExtractedAutofillSummary | undefined {
+const WEB_DATA_COUNTED_TABLES = [
+  'autofill', 'addresses', 'autofill_profiles', 'credit_cards', 'masked_credit_cards', 'plus_addresses',
+] as const
+type WebDataTableCounts = Record<(typeof WEB_DATA_COUNTED_TABLES)[number], number>
+
+function webDataTableCounts(webDataPath: string): WebDataTableCounts {
+  return sqliteTableCounts(webDataPath, WEB_DATA_COUNTED_TABLES)
+}
+
+/** `tableCounts` lets a caller that also needs these counts share one read of Web Data. */
+function chromiumAutofillSummary(
+  profilePath: string,
+  warnings?: ProfileExtractorWarning[],
+  tableCounts: (webDataPath: string) => WebDataTableCounts = webDataTableCounts,
+): ExtractedAutofillSummary | undefined {
   const webDataPath = chromiumSourcePath(profilePath, 'webData')
   if (!webDataPath || !pathExists(webDataPath)) return undefined
 
   try {
+    const counts = tableCounts(webDataPath)
     const summary: ExtractedAutofillSummary = {
-      formEntryCount: sqliteTableCount(webDataPath, 'autofill'),
-      addressCount: sqliteTableCount(webDataPath, 'addresses') + sqliteTableCount(webDataPath, 'autofill_profiles'),
-      creditCardCount: sqliteTableCount(webDataPath, 'credit_cards'),
-      maskedCreditCardCount: sqliteTableCount(webDataPath, 'masked_credit_cards'),
-      plusAddressCount: sqliteTableCount(webDataPath, 'plus_addresses'),
+      formEntryCount: counts.autofill,
+      addressCount: counts.addresses + counts.autofill_profiles,
+      creditCardCount: counts.credit_cards,
+      maskedCreditCardCount: counts.masked_credit_cards,
+      plusAddressCount: counts.plus_addresses,
     }
     return Object.values(summary).some((count) => count > 0) ? summary : undefined
   } catch (error) {
@@ -1810,6 +1846,29 @@ function chromiumAvailability(
   const hasDiaEncryptedTabsDb = source === 'dia' && pathReadable(join(profilePath, 'tabs.db'))
   const hasSessionTabGroups = Boolean(tabsSnapshot?.groups.length)
   const hasBookmarks = bookmarkPaths.some(pathReadable)
+  // Saved cards and autofill both come from Web Data: read it once for both.
+  const webDataReads = new Map<string, () => WebDataTableCounts>()
+  const sharedWebDataTableCounts = (path: string): WebDataTableCounts => {
+    let read = webDataReads.get(path)
+    if (!read) {
+      try {
+        const counts = webDataTableCounts(path)
+        read = () => counts
+      } catch (error) {
+        read = () => { throw error }
+      }
+      webDataReads.set(path, read)
+    }
+    return read()
+  }
+  const hasSavedCards = (): boolean => {
+    if (!webDataPath) return false
+    try {
+      return sharedWebDataTableCounts(webDataPath).credit_cards > 0
+    } catch {
+      return false
+    }
+  }
   return [
     { surface: 'tabs', available: Boolean(tabsSnapshot?.tabs.length) || pathExists(join(profilePath, 'Sessions_Encrypted')),
       ...(pathExists(join(profilePath, 'Sessions_Encrypted')) ? { requiresUserConsent: true } : {}) },
@@ -1855,10 +1914,10 @@ function chromiumAvailability(
     },
     {
       surface: 'creditCards',
-      available: Boolean(webDataPath && safeSqliteTableCount(webDataPath, 'credit_cards') > 0),
+      available: hasSavedCards(),
       requiresUserConsent: true,
     },
-    { surface: 'autofill', available: Boolean(chromiumAutofillSummary(profilePath)) },
+    { surface: 'autofill', available: Boolean(chromiumAutofillSummary(profilePath, undefined, sharedWebDataTableCounts)) },
     { surface: 'preferences', available: Boolean(preferencesPath) },
     { surface: 'favicons', available: Boolean(faviconsPath) },
     {
