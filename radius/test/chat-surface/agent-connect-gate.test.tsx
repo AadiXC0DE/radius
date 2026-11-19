@@ -9,6 +9,7 @@ import type { BrowserShellAgentHarnessConnectResponse } from '../../src/shared/a
 import { AgentConnectBanner } from '../../src/renderer/features/chat/components/agent-connect-banner'
 import {
   deliverConnectHeldSend,
+  heldSendOwnsDraft,
   useAgentConnectGate,
   type AgentConnectGate,
 } from '../../src/renderer/features/chat/hooks/use-agent-connect-gate'
@@ -618,4 +619,25 @@ it('ignores draft changes when nothing is held', async () => {
   view.draftChanged()
   expect(view.banner()?.prompt.provider).toBe('codex-bridge')
   expect(view.text()).toContain('Open sign-in again')
+})
+
+it('tells whether the composer still holds the draft a held send was made from', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  // Read when the send starts, before any wait.
+  const heldDraftVersion = view.gate().draftVersion()
+  expect(heldSendOwnsDraft(heldDraftVersion, view.gate().draftVersion())).toBe(true)
+
+  // The user edits while the send waits on sign-in or the stale-session warning.
+  view.draftChanged()
+  expect(heldSendOwnsDraft(heldDraftVersion, view.gate().draftVersion())).toBe(false)
+
+  // A send made from the edited draft owns it; the older one still does not.
+  const newerDraftVersion = view.gate().draftVersion()
+  expect(heldSendOwnsDraft(newerDraftVersion, view.gate().draftVersion())).toBe(true)
+  expect(heldSendOwnsDraft(heldDraftVersion, view.gate().draftVersion())).toBe(false)
+})
+
+it('treats a send with no recorded draft version as owning the draft', () => {
+  // Sends that never went through a composer gate clear as they always did.
+  expect(heldSendOwnsDraft(undefined, 3)).toBe(true)
 })

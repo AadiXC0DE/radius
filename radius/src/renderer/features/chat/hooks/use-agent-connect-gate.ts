@@ -122,6 +122,20 @@ export async function deliverConnectHeldSend<T>(held: T, options: {
   if (!heldForWarning && options.isStillCurrent()) options.send(held)
 }
 
+/**
+ * Whether the composer still holds the draft a held send was made from.
+ * Delivering a held send clears the composer, which is only right while it
+ * does; once the draft has moved on, the send may still go out but must leave
+ * the composer alone. `heldDraftVersion` is the gate's draft version read
+ * when the send started, before any wait.
+ */
+export function heldSendOwnsDraft(
+  heldDraftVersion: number | undefined,
+  currentDraftVersion: number | undefined,
+): boolean {
+  return heldDraftVersion === undefined || heldDraftVersion === currentDraftVersion
+}
+
 /** A status read must not stall a send for longer than this. */
 const CONNECT_CHECK_TIMEOUT_MS = 4_000
 
