@@ -34,8 +34,13 @@ describe('T3 runtime picker cold open', () => {
   it('focuses the search box once the lazily loaded body arrives', async () => {
     await act(async () => root.render(<T3RuntimePicker value="astra" groups={groups} effort={effort} />))
     await act(async () => { container.querySelector<HTMLElement>('[aria-label="Select model"]')!.click() })
-    // Cold: the popover is open but only the loading shell exists.
-    expect(document.querySelector('[data-model-picker-loading]')).not.toBeNull()
+    // Cold: the popover is open but only the loading shell exists. It already
+    // draws the picker's frame and the selected provider's models, and is inert.
+    const placeholder = document.querySelector('[data-model-picker-loading]')
+    expect(placeholder).not.toBeNull()
+    expect(placeholder!.hasAttribute('inert')).toBe(true)
+    expect([...placeholder!.querySelectorAll('.t3-model-row-text > span')].map((label) => label.textContent)).toEqual(['6 Astra', '6 Sol'])
+    expect(placeholder!.querySelectorAll('.t3-provider-button').length).toBe(3)
     expect(document.querySelector('input[aria-label="Search models"]')).toBeNull()
 
     releaseContent()
@@ -45,6 +50,7 @@ describe('T3 runtime picker cold open', () => {
 
     const search = document.querySelector<HTMLInputElement>('input[aria-label="Search models"]')
     expect(search).not.toBeNull()
+    expect(document.querySelector('[data-model-picker-loading]')).toBeNull()
     expect(document.activeElement).toBe(search)
     // Typing goes to the search box and filters the list.
     await act(async () => {
