@@ -885,6 +885,13 @@ function ChatInternalPage({
   const drainingQueuedMessageRef = React.useRef<string | null>(null)
   const staleResumeGateRef = React.useRef<StaleResumeGate<StaleHeldSubmit> | null>(null)
   const agentConnectGateRef = React.useRef<AgentConnectGate<ConnectHeldSubmit> | null>(null)
+  // The composer's draft changed: text edited, attachment added or removed,
+  // page card removed. A send held by either gate was made from the draft as
+  // it was, so it is given up; the user sends again from what is there now.
+  const noteComposerDraftChanged = React.useCallback(() => {
+    agentConnectGateRef.current?.draftChanged()
+    staleResumeGateRef.current?.cancel()
+  }, [])
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const unbindPageFocusRef = React.useRef<(() => void) | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
@@ -2527,10 +2534,9 @@ function ChatInternalPage({
   const handleDraftContentChange = React.useCallback((content: { html: string }) => {
     const html = content.html.trim()
     const next = html && html !== '<p></p>' ? html : undefined
-    // An edit gives up a send held for sign-in; delivering it would clear this draft.
-    if (draftHtmlRef.current !== next) agentConnectGateRef.current?.draftChanged()
+    if (draftHtmlRef.current !== next) noteComposerDraftChanged()
     draftHtmlRef.current = next
-  }, [])
+  }, [noteComposerDraftChanged])
 
   const handleAddSelectionToChat = React.useCallback((text: string) => {
     addQuoteAttachment(text)
@@ -2663,8 +2669,10 @@ function ChatInternalPage({
       sendEvenIfDraftChanged?: boolean
     } = {},
   ): Promise<boolean> => {
-    // Read before any wait below: this is the draft the send is made from.
+    // Read before any wait below: this is the draft the send is made from, and
+    // the mentions and page card it carries.
     const draftVersionAtSubmit = options.heldDraftVersion ?? agentConnectGateRef.current?.draftVersion()
+    const mentionContextsAtSubmit = options.mentionContexts ?? getMentionContexts()
     const submittedDraft = {
       text: content.plainText ?? content.text,
       html: editorHtmlFromContent(options.htmlContent ?? content.html, content.text),
@@ -2722,7 +2730,11 @@ function ChatInternalPage({
       const gateProvider = runtimeForModelSelection(content.modelSelection).provider
       // The warning can sit there while the composer stays editable; remember
       // which draft this send came from.
-      const heldOptions = { ...options, heldDraftVersion: draftVersionAtSubmit }
+      const heldOptions = {
+        ...options,
+        heldDraftVersion: draftVersionAtSubmit,
+        mentionContexts: mentionContextsAtSubmit,
+      }
       if (staleGate && await staleGate.gate({ content, options: heldOptions }, resolvedChatId, gateProvider)) {
         debugChatSend('internal-page:submit-held-stale-resume', {
           chatId: resolvedChatId,
@@ -2779,7 +2791,7 @@ function ChatInternalPage({
       return false
     }
 
-    const mentionContexts = options.mentionContexts ?? getMentionContexts()
+    const mentionContexts = mentionContextsAtSubmit
     const tabAttachments = buildTabAttachments(mentionContexts)
     const pageReferences = pageReferencesFromTabAttachments(tabAttachments)
     const htmlContent = (options.htmlContent ?? content.html).trim() || undefined
@@ -3400,8 +3412,8 @@ function ChatInternalPage({
   // Attachments are part of the draft a held send was made from.
   const composerAttachmentsKey = `${attachments.attachments.map(item => item.id).join(',')}|${quoteAttachments.map(item => item.id).join(',')}`
   React.useEffect(() => {
-    agentConnectGateRef.current?.draftChanged()
-  }, [composerAttachmentsKey])
+    noteComposerDraftChanged()
+  }, [composerAttachmentsKey, noteComposerDraftChanged])
 
   const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()
@@ -3813,12 +3825,12 @@ function ChatInternalPage({
       mergeQuoteAttachmentsIntoFeature(baseAttachmentFeature, quoteAttachments, removeQuoteAttachment),
       attachedPageContext,
       (id: string) => {
-        // Removing the page card changes what a message held for sign-in would send.
-        agentConnectGateRef.current?.draftChanged()
+        // Removing the page card changes what a held message would send.
+        noteComposerDraftChanged()
         dismissPageContext(id)
       },
     ),
-    [attachedPageContext, baseAttachmentFeature, dismissPageContext, quoteAttachments, removeQuoteAttachment],
+    [attachedPageContext, baseAttachmentFeature, dismissPageContext, noteComposerDraftChanged, quoteAttachments, removeQuoteAttachment],
   )
   useDocumentPasteWithin(inputShellRef, attachments.handlePaste)
 

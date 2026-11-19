@@ -64,19 +64,33 @@ export interface StaleResumeGate<T> {
   /**
    * Evaluate a send about to dispatch. Resolves true when the send was held
    * (caller must stop; the card takes over) and false to proceed. Fails open
-   * on any transport/advisor error.
+   * on any transport/advisor error. Also resolves true, without holding, when
+   * a warning is due but `cancel` ran while the advice was looked up.
    */
   gate: (held: T, conversationId: string, provider: string) => Promise<boolean>
   /** ChatInput `preSendNotice` feature for the currently held send, if any. */
   notice: ChatInputPreSendNoticeFeature | false
+  /**
+   * Give up the held send and close the warning. Surfaces call this when the
+   * composer's draft changes: the held send was made from the draft as it
+   * was, and delivering it later would either clear what the user has written
+   * since or go out with attachments it was not sent with. Sending the edited
+   * draft brings the warning back. A no-op when nothing is held.
+   */
+  cancel: () => void
 }
 
 export function useStaleResumeGate<T>(options: UseStaleResumeGateOptions<T>): StaleResumeGate<T> {
   const { requestAdvice, dismissWarning, onProceed, onSummarizeFirst } = options
   const [pending, setPending] = React.useState<HeldStaleSend<T> | null>(null)
 
+  // Advances on every `cancel`, so an advice request that was out across one
+  // can tell the draft it asked about is gone.
+  const cancelEpochRef = React.useRef(0)
+
   const gate = React.useCallback(async (held: T, conversationId: string, provider: string) => {
     if (!conversationId || !provider) return false
+    const cancelEpoch = cancelEpochRef.current
     let advice: BrowserShellChatResumeAdviceResponse | null | undefined
     try {
       advice = await requestAdvice({ conversationId, provider })
@@ -84,6 +98,11 @@ export function useStaleResumeGate<T>(options: UseStaleResumeGateOptions<T>): St
       return false
     }
     if (!advice?.warn) return false
+    // The draft changed while the advice was looked up. Showing the warning
+    // now would hold a send the composer no longer matches, so the send is
+    // stopped instead; the user sends again from what is there. A send that
+    // needs no warning is not affected: it goes out as it always did.
+    if (cancelEpochRef.current !== cancelEpoch) return true
     setPending({ held, provider, advice })
     return true
   }, [requestAdvice])
@@ -131,5 +150,10 @@ export function useStaleResumeGate<T>(options: UseStaleResumeGateOptions<T>): St
     }
   }, [dismissWarning, onProceed, onSummarizeFirst, pending])
 
-  return { gate, notice }
+  const cancel = React.useCallback(() => {
+    cancelEpochRef.current += 1
+    setPending(null)
+  }, [])
+
+  return { gate, notice, cancel }
 }
