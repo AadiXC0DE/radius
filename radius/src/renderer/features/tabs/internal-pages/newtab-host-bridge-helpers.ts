@@ -8,7 +8,7 @@ import type { WebContentsHandle } from '../runtime/tab-manager'
 import { recordChatDeliveryDiagnostic } from '../../../../shared/observability/chat-delivery-diagnostics'
 
 export type NewtabHostWebContents = Omit<WebContentsHandle, 'internalPages'> & {
-  executeJavaScript?: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>
+  executeJavaScript?: <T = unknown>(code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }) => Promise<T>
   internalPages?: {
     getInfo?: () => unknown
     onMessage?: (channel: string, handler: (payload: unknown) => void) => () => void
@@ -22,7 +22,7 @@ export type NewtabHostWebContents = Omit<WebContentsHandle, 'internalPages'> & {
 
 export type InternalPageMessageTarget = Pick<NewtabHostWebContents, 'internalPages' | 'sendToInternalPage'> & {
   id?: number
-  executeJavaScript?: (code: string, userGesture?: boolean) => Promise<unknown>
+  executeJavaScript?: (code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }) => Promise<unknown>
 }
 
 /**

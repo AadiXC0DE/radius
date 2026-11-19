@@ -177,7 +177,7 @@ type PwaCapableWebContents = WebContentsHandle & {
 }
 
 type ScriptCapableWebContents = WebContentsHandle & {
-  executeJavaScript?: (code: string) => Promise<unknown>
+  executeJavaScript?: (code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }) => Promise<unknown>
 }
 
 let browserDisplayNamePromise: Promise<string> | null = null
@@ -1010,7 +1010,8 @@ async function applyChromeWebStoreBranding(wc: WebContentsHandle): Promise<void>
   if (!isChromeWebStoreUrl(wc.url)) return
 
   const browserName = await getBrowserDisplayName()
-  await scriptCapable.executeJavaScript(buildChromeWebStoreBrandingScript(browserName))
+  // Restyling the page is not user input; do not hand it user activation.
+  await scriptCapable.executeJavaScript(buildChromeWebStoreBrandingScript(browserName), '', { userGesture: false })
 }
 
 function appWindowRequest(app: InstalledWebAppRecord, fallbackUrl: string) {
