@@ -527,9 +527,9 @@ int main(int argc, char** argv) {
         @"actionPayload" : payload},
       @{@"id" : @"chat", @"kind" : @"section-header", @"label" : @"Chat"},
       @{@"id" : @"model",
-        @"label" : @"Default model",
-        @"description" : @"Model new agent chats start with.",
-        @"menuOptions" : @[ @{@"label" : @"GPT-6",
+        @"label" : @"Default effort",
+        @"description" : @"Reasoning effort new agent chats start with.",
+        @"menuOptions" : @[ @{@"label" : @"Medium",
           @"selected" : @YES,
           @"actionPayload" : payload} ]},
       @{@"id" : @"reasoning",
@@ -580,7 +580,7 @@ int main(int argc, char** argv) {
     [c selectPane:@"advanced" emitAction:NO];
     Check([c.settingsSidebar.visibleItems[(NSUInteger)c.settingsSidebar.tableView.selectedRow][@"paneId"] isEqual:@"advanced"], @"Programmatic navigation synchronizes the sidebar");
 
-    NSTextField* first = Label(c.paneContainer, @"Default model");
+    NSTextField* first = Label(c.paneContainer, @"Default effort");
     NSTextField* second = Label(c.paneContainer, @"Hide reasoning events");
     Check(first && second && [first convertPoint:NSZeroPoint toView:c.paneContainer].y < [second convertPoint:NSZeroPoint toView:c.paneContainer].y, @"Rows follow snapshot reading order");
     NSTextField* caption = Label(c.paneContainer, @"Ignore extension New Tab Page overrides and keep Radius as the New Tab page. Existing extensions stay installed, and their other features continue to work.");

@@ -3,14 +3,13 @@ import Combine
 
 enum ImportSource: String, CaseIterable, Identifiable, Codable {
     case arc, dia, chrome, brave, edge, vivaldi, chromium, helium, comet, aside
-    case safari, passwordCSV, bookmarkHTML, historyFile, contacts, extensions
+    case safari, passwordCSV, bookmarkHTML, historyFile, extensions
     var id: String { rawValue }
     var title: String {
         switch self {
         case .passwordCSV: "Password CSV"
         case .bookmarkHTML: "Bookmark HTML"
         case .historyFile: "History JSON / CSV"
-        case .contacts: "Your Card in Contacts"
         case .extensions: "Extensions"
         default: rawValue.prefix(1).uppercased() + rawValue.dropFirst()
         }
@@ -27,7 +26,6 @@ enum ImportSource: String, CaseIterable, Identifiable, Codable {
         case .passwordCSV: [.passwords]
         case .bookmarkHTML: [.bookmarks]
         case .historyFile: [.history]
-        case .contacts: [.addresses]
         case .extensions: [.extensions]
         default: ImportCategory.allCases
         }
@@ -37,7 +35,6 @@ enum ImportSource: String, CaseIterable, Identifiable, Codable {
         case .passwordCSV: "privacy"
         case .bookmarkHTML: "bookmark"
         case .historyFile: "startup"
-        case .contacts: "account"
         case .extensions: "extensions"
         default: "download"
         }
@@ -271,7 +268,7 @@ protocol ImportBackend {
 }
 
 /// Only synthetic records. This backend never opens browser databases, Keychain,
-/// Contacts, or export contents, and never installs an extension.
+/// or export contents, and never installs an extension.
 struct StubImportBackend: ImportBackend {
     private static func tab(title: String, domain: String) -> ImportedTabPreview {
         let data = Bundle.main.url(forResource: domain, withExtension: "png", subdirectory: "FixtureFavicons")
@@ -307,7 +304,7 @@ struct StubImportBackend: ImportBackend {
     }
     func result(for work: ImportWork, outcome: StubOutcome, allowAccess: Bool, ordinal: Int) -> ImportWork {
         var result = work
-        if !allowAccess && ((work.source.isBrowser && work.category.needsKey) || work.source == .contacts) {
+        if !allowAccess && work.source.isBrowser && work.category.needsKey {
             result.status = .blocked
             result.detail = "Access was not granted. This data was not checked for duplicates."
         } else {
@@ -364,7 +361,7 @@ final class ImportFlowManager: ObservableObject {
     var sourceLabel: String { orderedSources.map(\.title).joined(separator: ", ") }
     var currentRun: ImportRun? { runs.first { $0.id == selectedRunID } }
     var isRunning: Bool { runs.contains(where: \.running) }
-    var needsAccess: Bool { makePlan().contains { $0.source == .contacts || ($0.source.isBrowser && $0.category.needsKey) } }
+    var needsAccess: Bool { makePlan().contains { $0.source.isBrowser && $0.category.needsKey } }
     var canContinue: Bool {
         switch stage {
         case .welcome, .sources: return !sources.isEmpty
@@ -491,7 +488,6 @@ final class ImportFlowManager: ObservableObject {
             if outcome == .unavailable { navigate(.unavailable) }
             else if sources == [.safari] { navigate(.safariExport) }
             else if sources.first?.isFile == true { navigate(.file) }
-            else if sources == [.contacts] { navigate(.review) }
             else if sources == [.extensions] { navigate(.extensions) }
             else { navigate(.review) }
         case .profiles, .categories, .spaces, .extensions, .destination, .file, .safariExport: navigate(.review)

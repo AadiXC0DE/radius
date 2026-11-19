@@ -2,7 +2,6 @@ static napi_value Init(napi_env env, napi_value exports) {
   napi_add_env_cleanup_hook(env, SpaceThemeCleanup, nullptr);
   napi_add_env_cleanup_hook(env, NuxHostCleanup, nullptr);
   napi_property_descriptor descriptors[] = {
-    {"readImportContact", nullptr, ReadImportContact, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showSpaceThemeEditor", nullptr, ShowSpaceThemeEditor, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"closeSpaceThemeEditor", nullptr, CloseSpaceThemeEditor, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showSpaceIconEditor", nullptr, ShowSpaceIconEditor, nullptr, nullptr, nullptr, napi_default, nullptr},

@@ -153,7 +153,7 @@ struct ImportPrototypeView: View {
                 SettingsRule()
                 routeRow("Bookmarks and history", "HTML, JSON, or CSV export", "bookmark") { flow.chooseSource(.bookmarkHTML); flow.navigate(.sources) }
                 SettingsRule()
-                routeRow("Cards and addresses", "Browser, Safari export, or Your Card in Contacts", "account") { flow.chooseSource(.contacts); flow.navigate(.sources) }
+                routeRow("Cards and addresses", "Browser or Safari export", "account") { flow.chooseSource(.chrome); flow.categories = [.cards, .addresses]; flow.navigate(.sources) }
                 SettingsRule()
                 routeRow("Extensions", "Reinstall supported copies from the store", "extensions") { flow.chooseSource(.extensions); flow.navigate(.extensions) }
             }
@@ -169,7 +169,7 @@ struct ImportPrototypeView: View {
                 ForEach([ImportSource.brave, .edge, .vivaldi, .chromium, .helium, .comet, .aside]) { source in Button(source.title) { flow.chooseSource(source, multiple: multiple) } }
                 Divider()
                 Button("Firefox / Zen password export…") { flow.chooseSource(.passwordCSV) }
-                ForEach([ImportSource.passwordCSV, .bookmarkHTML, .historyFile, .contacts, .extensions]) { source in Button(source.title) { flow.chooseSource(source) } }
+                ForEach([ImportSource.passwordCSV, .bookmarkHTML, .historyFile, .extensions]) { source in Button(source.title) { flow.chooseSource(source) } }
                 Divider()
                 Toggle("Select several browsers", isOn: $multiple)
             }.fixedSize().modifier(SettingsMenuHover())
@@ -328,7 +328,7 @@ struct ImportPrototypeView: View {
     }
     private var access: some View {
         VStack(spacing: 16) {
-            SettingsHeading(title: flow.sources == [.contacts] ? "Bring your contact details" : "Unlock your saved details", subtitle: flow.sources == [.contacts] ? "Allow access to Your Card." : "Allow access to bring them with you.", artwork: "privacy")
+            SettingsHeading(title: "Unlock your saved details", subtitle: "Allow access to bring them with you.", artwork: "privacy")
             HStack {
                 Button("Skip") { flow.start(allowAccess: false) }
                 Button("Allow") { flow.start() }.buttonStyle(SettingsActionStyle(prominent: true)).keyboardShortcut(.defaultAction)

@@ -386,34 +386,6 @@
           "kind": "section-header"
         },
         {
-          "id": "default-chat-model",
-          "kind": "info",
-          "label": "Default model",
-          "value": "GPT-6",
-          "menuOptions": [
-            {
-              "id": "gpt-6",
-              "label": "GPT-6",
-              "selected": true,
-              "actionPayload": {
-                "type": "update-preference",
-                "key": "defaultChatModel",
-                "value": "gpt-6"
-              }
-            },
-            {
-              "id": "gpt-6.1",
-              "label": "GPT-6.1",
-              "selected": false,
-              "actionPayload": {
-                "type": "update-preference",
-                "key": "defaultChatModel",
-                "value": "gpt-6.1"
-              }
-            }
-          ]
-        },
-        {
           "id": "default-chat-effort",
           "label": "Default effort",
           "menuOptions": [

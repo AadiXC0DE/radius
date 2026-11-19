@@ -46,7 +46,6 @@
         "OTHER_CPLUSPLUSFLAGS": [ "-std=c++20" ],
         "OTHER_LDFLAGS": [
           "-framework", "AppKit",
-          "-framework", "Contacts",
           "-framework", "CoreImage",
           "-framework", "QuartzCore",
           "-framework", "Metal",

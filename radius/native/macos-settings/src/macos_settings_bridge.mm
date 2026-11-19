@@ -1,5 +1,4 @@
 #import <AppKit/AppKit.h>
-#import <Contacts/Contacts.h>
 #include <string>
 #import <CoreImage/CoreImage.h>
 #import <CoreText/CoreText.h>
@@ -85,5 +84,4 @@ static void RadiusSettingsPresentMenu(NSMenu* menu, NSView* anchor);
 #import "menus/extension_actions_menu_napi.inc.mm"
 #import "menus/site_menu_napi.inc.mm"
 #import "bridge/napi/certificate_panel.inc.mm"
-#import "bridge/napi/import_contacts.inc.mm"
 #import "bridge/napi/module_init.inc.mm"

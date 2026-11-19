@@ -16,7 +16,6 @@ export type SettingsImportSource =
   | 'password-file'
   | 'bookmark-file'
   | 'history-file'
-  | 'contacts'
 export type SettingsImportKind =
   | 'browser'
   | 'tabs'
@@ -58,7 +57,6 @@ const sourceNames: Partial<Record<SettingsImportSource, string>> = {
   'password-file': 'CSV File…',
   'bookmark-file': 'HTML File…',
   'history-file': 'JSON or CSV File…',
-  contacts: 'Your Card in Contacts',
 }
 export const importSourceName = (source: SettingsImportSource): string =>
   sourceNames[source] ?? source[0].toUpperCase() + source.slice(1)
@@ -76,7 +74,7 @@ export function importSources(
         'password-file',
       ]
     case 'autofill':
-      return ['all', ...SETTINGS_IMPORT_BROWSERS, 'safari', 'contacts']
+      return ['all', ...SETTINGS_IMPORT_BROWSERS, 'safari']
     case 'firefox':
       return ['firefox', 'zen']
     case 'bookmarks':
