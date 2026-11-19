@@ -74,6 +74,7 @@ class CdpClient {
   constructor(wsUrl) {
     this.nextId = 1
     this.pending = new Map()
+    this.injectedScriptIds = []
     this.opened = new Promise((resolveOpened, rejectOpened) => {
       this.ws = new WebSocket(wsUrl)
       this.ws.once('open', resolveOpened)
@@ -92,6 +93,11 @@ class CdpClient {
       message = JSON.parse(String(data))
     } catch {
       return
+    }
+    // Scripts with no URL are injected ones: evaluated by the browser chrome,
+    // an extension or this test, not loaded by the page.
+    if (message.method === 'Debugger.scriptParsed' && !message.params?.url) {
+      this.injectedScriptIds.push(message.params.scriptId)
     }
     const pending = message.id ? this.pending.get(message.id) : null
     if (!pending) return
@@ -300,10 +306,12 @@ async function createFixtureServer() {
   return { server, origin: `http://127.0.0.1:${server.address().port}` }
 }
 
+const PROBE_MARKER = '/* radius-block-autoplay-probe */'
+
 // What a page can do on its own: start an <audio> element and a Web Audio
 // context. Media element playback can be held back for a never-shown frame, so
 // a hidden tab is only asserted on refusal.
-const AUTOPLAY_PROBE = `(async () => {
+const AUTOPLAY_PROBE = `${PROBE_MARKER}(async () => {
   const media = document.createElement('audio')
   media.src = '/tone.wav'
   media.volume = 0.01
@@ -324,7 +332,7 @@ const AUTOPLAY_PROBE = `(async () => {
   return { play, audioContext, activated: navigator.userActivation.hasBeenActive }
 })()`
 
-const AUDIBLE_MEDIA_PROBE = `(() => {
+const AUDIBLE_MEDIA_PROBE = `${PROBE_MARKER}(() => {
   const media = [...document.querySelectorAll('video, audio')]
   return {
     activated: navigator.userActivation.hasBeenActive,
@@ -340,7 +348,34 @@ async function connectToTab(cdpPort, url) {
     30_000,
     `tab ${url}`,
   )
-  return new CdpClient(target.webSocketDebuggerUrl)
+  const client = new CdpClient(target.webSocketDebuggerUrl)
+  await client.send('Debugger.enable')
+  return client
+}
+
+// Anything the browser itself ran in the page. A script executed with a
+// synthetic user gesture activates the page, which defeats Block Autoplay, so a
+// failure names the scripts that were injected.
+async function describeInjectedScripts(tabClient) {
+  const sources = []
+  for (const scriptId of tabClient.injectedScriptIds.slice(0, 40)) {
+    try {
+      const { scriptSource } = await tabClient.send('Debugger.getScriptSource', { scriptId })
+      if (!scriptSource || scriptSource.startsWith(PROBE_MARKER)) continue
+      sources.push(scriptSource.replace(/\s+/g, ' ').slice(0, 160))
+    } catch {
+      // The script was collected.
+    }
+  }
+  return `scripts injected into the page (${sources.length}):\n${sources.map((source) => `  - ${source}`).join('\n')}`
+}
+
+async function assertUntouched(tabClient, label) {
+  const activated = await tabClient.evaluate(`${PROBE_MARKER}navigator.userActivation.hasBeenActive`)
+  if (activated) {
+    await sleep(1_500)
+    assert.fail(`${label} was given user activation without any user input; ${await describeInjectedScripts(tabClient)}`)
+  }
 }
 
 async function clickPage(tabClient) {
@@ -415,6 +450,8 @@ test(FIXTURE_TEST, { skip, timeout: 300_000 }, async () => {
     const activeTab = await connect(activeUrl)
     const backgroundTab = await connect(backgroundUrl)
 
+    await assertUntouched(activeTab, 'the foreground tab')
+    await assertUntouched(backgroundTab, 'the background tab')
     assert.deepEqual(
       await activeTab.evaluate(AUTOPLAY_PROBE, { awaitPromise: true }),
       { play: 'NotAllowedError', audioContext: 'suspended', activated: false },
@@ -450,7 +487,9 @@ test(LIVE_TEST, { skip: skip || (LIVE_URL ? false : 'set RADIUS_BLOCK_AUTOPLAY_E
       if (state.audible > 0) break
     }
     console.log(JSON.stringify({ checkpoint: 'Block Autoplay live page', url: LIVE_URL, ...state }))
-    assert.equal(state.activated, false, 'the test must not have activated the live page')
+    if (state.activated) {
+      assert.fail(`the live page was given user activation without any user input; ${await describeInjectedScripts(liveTab)}`)
+    }
     assert.ok(state.total > 0, `live page has no media element to judge: ${JSON.stringify(state)}`)
     assert.equal(state.audible, 0, `live page started audible media on its own: ${JSON.stringify(state)}`)
   })
