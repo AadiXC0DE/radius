@@ -119,8 +119,6 @@ async function discover(
   kind: SettingsImportKind,
   source: SettingsImportSource,
 ): Promise<ImportCandidate[]> {
-  if (source === 'contacts')
-    return [{ id: 'contacts', name: 'Your Card', source, profilePath: '' }]
   const sources =
     source === 'all' ? Object.keys(CHROMIUM_IMPORT_SOURCES) : [source]
   // The source is already chosen here, so only it is scanned.
@@ -328,23 +326,6 @@ async function importJob(job: ImportJob): Promise<ImportOutcome> {
     }
   }
   try {
-    if (source === 'contacts') {
-      let json: string
-      try {
-        json = await createMacNativeSettingsBridge().readImportContact()
-      } catch (error) {
-        return {
-          label: 'Your Card',
-          count: 0,
-          warnings: [
-            error instanceof Error
-              ? error.message
-              : 'Couldn’t read your card in Contacts.',
-          ],
-        }
-      }
-      return await write({ kind: 'addresses', entries: JSON.parse(json) })
-    }
     if (job.file) {
       if (source === 'safari') {
         const info = await stat(job.file)

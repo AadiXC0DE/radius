@@ -45,7 +45,7 @@ if (process.argv[2] === '--leased') {
   fs.mkdirSync(build, { recursive: true })
   const directory = fs.mkdtempSync(path.join(build, browserHandoff ? 'nux-browser-handoff-' : 'nux-password-live-'))
   console.log(`Evidence directory: ${directory}`)
-  const frameworks = ['AppKit', 'Contacts', 'CoreImage', 'CoreText', 'QuartzCore', 'Metal', 'Security', 'SecurityInterface', 'UniformTypeIdentifiers'].flatMap(name => ['-framework', name])
+  const frameworks = ['AppKit', 'CoreImage', 'CoreText', 'QuartzCore', 'Metal', 'Security', 'SecurityInterface', 'UniformTypeIdentifiers'].flatMap(name => ['-framework', name])
   const flags = ['-bundle', '-fobjc-arc', '-std=c++20', '-mmacosx-version-min=13.0', '-I/opt/homebrew/include/node', '-Wl,-undefined,dynamic_lookup']
   let failure
   try {

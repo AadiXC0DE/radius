@@ -358,51 +358,12 @@ function effectiveDefaultChatModelId(
 }
 
 /**
- * Build the Advanced → Chat "Default model" dropdown from the same runtime
- * catalogs the new-chat resolver validates against. Pi internal-runtime models
- * and disabled entries are omitted (they aren't user-pickable for a new chat).
- * Selecting an option writes `[chat] default_model` to ~/.radius/settings.toml via
- * the `set-default-chat-model` action.
- *
- * The row reflects the *effective* new-chat model: the hand-declared default
- * when it still exists in a catalog, otherwise the bundled default provider's
- * catalog default — matching `resolveInitialRuntimeSelection` on the renderer.
- */
-function buildDefaultChatModelMenu(
-  runtimeCatalogs: AgentHarnessRuntimeCatalogsByProvider,
-  declaredModelId: string | undefined,
-): DefaultChatModelMenu {
-  const catalogs = selectableRuntimeCatalogs(runtimeCatalogs)
-  const effectiveModelId = effectiveDefaultChatModelId(runtimeCatalogs, declaredModelId)
-  let value = 'System default'
-  const menuOptions = catalogs.flatMap((catalog, catalogIndex) =>
-    catalog.models
-      .filter((model) => !model.disabled)
-      .map((model, modelIndex) => {
-        const selected = model.id === effectiveModelId
-        const label = `${catalog.shortLabel} · ${model.label}`
-        if (selected) value = label
-        return {
-          id: model.id,
-          label,
-          selected,
-          // Separator line between provider groups so the long flat list
-          // reads as Claude Code / Codex / Cursor sections.
-          ...(catalogIndex > 0 && modelIndex === 0 ? { separatorBefore: true } : {}),
-          actionPayload: { type: 'set-default-chat-model' as const, model: model.id },
-        }
-      }),
-  )
-
-  return { value, menuOptions }
-}
-
-/**
  * Build the Advanced → Chat "Default effort" dropdown: the reasoning-effort
  * level new agent chats start with, persisted as `[chat] effort` in
  * ~/.radius/settings.toml via the `set-default-chat-effort` action. Options come
- * from the effective default chat model's supported levels (the same model the
- * "Default model" row shows), and the selected value mirrors the renderer's
+ * from the effective default chat model's supported levels (the hand-declared
+ * default when it still exists in a catalog, otherwise the bundled default
+ * provider's catalog default), and the selected value mirrors the renderer's
  * `clampRuntimeIntelligenceLevelForRuntimeModel`, so the row reflects the
  * effort a new chat will actually use. Absent when that model doesn't think.
  */
@@ -1157,7 +1118,7 @@ function buildNativeChatPane(options: {
       id: agent.id,
       label: agent.label,
       logo: agent.logo,
-      // Presentational only; the default for new chats is Advanced -> Default model.
+      // Presentational only; the default for new chats is set from the model picker.
       selected: index === 0,
       actionPayload: { type: 'noop', reason: 'Harness selection is controlled by the chat runtime.' },
     })),
@@ -1233,7 +1194,6 @@ export async function buildNativeSettingsSnapshot(
   const runtimeCatalogs = listRuntimeManagedAgentRuntimeCatalogs({
     preferences: { ...preferences, piRuntimeModelOverrides: getPiRuntimeModelOverrides() },
   })
-  const defaultChatModelMenu = buildDefaultChatModelMenu(runtimeCatalogs, declaredChatDefaults?.model)
   const defaultChatEffortMenu = buildDefaultChatEffortMenu(
     runtimeCatalogs,
     declaredChatDefaults?.model,
@@ -1591,11 +1551,6 @@ export async function buildNativeSettingsSnapshot(
               },
             }),
             sectionHeader('advanced-chat-header', 'Chat'),
-            infoRow('default-chat-model', 'Default model', {
-              description: 'Model new agent chats start with. Saved to ~/.radius/config.toml.',
-              value: defaultChatModelMenu.value,
-              menuOptions: defaultChatModelMenu.menuOptions,
-            }),
             ...(defaultChatEffortMenu
               ? [infoRow('default-chat-effort', 'Default effort', {
                   description: 'Reasoning effort new agent chats start with. Saved to ~/.radius/config.toml.',

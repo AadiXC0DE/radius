@@ -20,9 +20,7 @@ const app = join(output, 'Radius Password Preview.app')
 const appBin = join(app, 'Contents/MacOS/settings-password-preview')
 mkdirSync(dirname(appBin), { recursive: true })
 const next = `${appBin}.${process.pid}.next`
-// The shared bridge now imports Contacts; the existing dev runner omits its
-// linkage. Explicitly link here without changing that out-of-scope runner.
-const frameworks = ['AppKit', 'Contacts', 'CoreImage', 'CoreText', 'QuartzCore', 'Metal', 'Security', 'SecurityInterface', 'UniformTypeIdentifiers']
+const frameworks = ['AppKit', 'CoreImage', 'CoreText', 'QuartzCore', 'Metal', 'Security', 'SecurityInterface', 'UniformTypeIdentifiers']
 const build = spawnSync('clang++', ['-fobjc-arc', '-std=c++20', '-mmacosx-version-min=13.0', `-I${headers}`,
   join(preview, 'main.mm'), '-o', next, ...frameworks.flatMap(name => ['-framework', name]), '-Wl,-undefined,dynamic_lookup'], { stdio: 'inherit' })
 if (build.status !== 0) { rmSync(next, { force: true }); process.exit(build.status ?? 1) }
