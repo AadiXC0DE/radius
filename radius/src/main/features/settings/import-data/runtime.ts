@@ -119,11 +119,12 @@ async function discover(
   kind: SettingsImportKind,
   source: SettingsImportSource,
 ): Promise<ImportCandidate[]> {
-  const core = await (chromeAccessActive
-    ? discoverBrowserImportsWithGrantedAccess()
-    : discoverBrowserImportsInBackground())
   const sources =
     source === 'all' ? Object.keys(CHROMIUM_IMPORT_SOURCES) : [source]
+  // The source is already chosen here, so only it is scanned.
+  const core = await (chromeAccessActive
+    ? discoverBrowserImportsWithGrantedAccess(sources)
+    : discoverBrowserImportsInBackground(sources))
   let candidates: ImportCandidate[] = core.profiles
     .filter((p) => sources.includes(p.browser))
     .map((p) => ({

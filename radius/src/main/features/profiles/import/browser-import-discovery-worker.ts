@@ -1,6 +1,7 @@
 import type { DiscoverBrowserImportsResult } from '@shared/profiles/contracts'
 
 import { discoverBrowserImports } from './browser-import-discovery.ts'
+import { discoveryScopeFromArgs } from './browser-import-discovery-scope.ts'
 
 export type BrowserImportDiscoveryWorkerMessage =
   | { ok: true; result: DiscoverBrowserImportsResult }
@@ -37,7 +38,7 @@ function post(message: BrowserImportDiscoveryWorkerMessage): void {
 setInterval(() => {}, 60_000)
 
 try {
-  post({ ok: true, result: discoverBrowserImports() })
+  post({ ok: true, result: discoverBrowserImports({ browsers: discoveryScopeFromArgs(process.argv) }) })
 } catch (error) {
   post({ ok: false, error: error instanceof Error ? error.message : String(error) })
 }
