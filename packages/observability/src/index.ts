@@ -181,6 +181,20 @@ export function sanitizeSentryLog<T extends { message: string; attributes?: Reco
   return { ...log, message: redactDiagnosticText(log.message), attributes: sanitizeDiagnosticData(log.attributes) as Record<string, unknown> }
 }
 
+/**
+ * Runs when a breadcrumb is recorded, not when an event is sent: the SDK caches
+ * the scope on disk for native crash reports, and that copy must not hold raw
+ * console arguments (page URLs, prompt requests). Each process needs this hook,
+ * because renderer breadcrumbs reach the main scope without passing main's.
+ */
+export function sanitizeSentryBreadcrumb<T extends { message?: string; data?: Record<string, unknown> }>(crumb: T): T {
+  return {
+    ...crumb,
+    ...(typeof crumb.message === 'string' ? { message: redactDiagnosticText(crumb.message) } : {}),
+    ...(crumb.data ? { data: sanitizeDiagnosticData(crumb.data) as Record<string, unknown> } : {}),
+  }
+}
+
 /** Optional SDK wrappers must not prevent, repeat, or change application work. */
 export function withOptionalInstrumentation<T>(work: () => Promise<T>, instrument: (run: () => Promise<T>) => Promise<T>): Promise<T> {
   let pending: Promise<T> | undefined
