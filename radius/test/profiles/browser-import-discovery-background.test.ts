@@ -23,7 +23,7 @@ function harness(spawnError?: Error) {
   const forkArgs: string[][] = []
   const threadArgs: string[][] = []
   let timeout: (() => void) | null = null
-  const worker = Object.assign(new EventEmitter(), { kill: () => { kills++; return true } })
+  const workers: EventEmitter[] = []
   class ThreadWorker extends EventEmitter {
     constructor() {
       super()
@@ -45,6 +45,8 @@ function harness(spawnError?: Error) {
       forks++
       forkArgs.push(args)
       if (spawnError) throw spawnError
+      const worker = Object.assign(new EventEmitter(), { kill: () => { kills++; return true } })
+      workers.push(worker)
       return worker
     } } },
   }
@@ -70,7 +72,9 @@ function harness(spawnError?: Error) {
     telemetry,
     scan: exports.discoverBrowserImportsInBackground,
     scanGranted: exports.discoverBrowserImportsWithGrantedAccess,
-    worker,
+    /** The most recently forked utility process. */
+    get worker() { return workers.at(-1)! },
+    workers,
     expire: () => { assert.ok(timeout); timeout() },
     get forks() { return forks },
     forkArgs,
@@ -110,14 +114,32 @@ test('a scan limited to chosen sources tells its worker, and never borrows or le
   assert.deepEqual(h.forkArgs, [[], ['--browsers=dia'], ['--browsers=arc,chrome']])
   assert.deepEqual(h.threadArgs, [['--browsers=chrome']])
   assert.deepEqual(h.forkArgs.map(discoveryScope.discoveryScopeFromArgs), [undefined, ['dia'], ['arc', 'chrome']])
-  const result = { profiles: [], warnings: [] }
-  h.worker.emit('message', { ok: true, result })
-  h.thread.emit('message', { ok: true, result })
-  await Promise.all([everything, dia, several, granted])
-  const again = h.scan(['dia'])
-  assert.equal(h.forks, 4, 'A finished scan is not reused')
-  h.worker.emit('message', { ok: true, result })
-  await again
+
+  const [everythingWorker, diaWorker, severalWorker] = h.workers
+  const finished = new Set<string>()
+  const scans = { everything, dia, several, granted }
+  for (const [name, scan] of Object.entries(scans)) void scan.then(() => { finished.add(name) })
+  const settle = () => new Promise<void>((resolve) => { setImmediate(resolve) })
+  const result = (warning: string) => ({ profiles: [], warnings: [warning] })
+
+  diaWorker.emit('message', { ok: true, result: result('dia') })
+  assert.deepEqual((await dia).warnings, ['dia'])
+  await settle()
+  assert.deepEqual([...finished], ['dia'], 'Finishing one scan leaves the others running')
+  assert.equal(h.scan(), everything, 'A finished scan does not release another scan still in flight')
+  assert.equal(h.scan(['arc', 'chrome']), several)
+  const diaAgain = h.scan(['dia'])
+  assert.notEqual(diaAgain, dia, 'A finished scan is not reused')
+  assert.equal(h.forks, 4)
+
+  severalWorker.emit('message', { ok: true, result: result('arc,chrome') })
+  everythingWorker.emit('message', { ok: true, result: result('everything') })
+  h.thread.emit('message', { ok: true, result: result('granted chrome') })
+  h.worker.emit('message', { ok: true, result: result('dia again') })
+  assert.deepEqual((await several).warnings, ['arc,chrome'])
+  assert.deepEqual((await everything).warnings, ['everything'])
+  assert.deepEqual((await granted).warnings, ['granted chrome'])
+  assert.deepEqual((await diaAgain).warnings, ['dia again'])
 })
 
 test('the worker reads its sources from its arguments, whatever else is passed', () => {
