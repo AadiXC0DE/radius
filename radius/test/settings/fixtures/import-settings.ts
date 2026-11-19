@@ -16,7 +16,7 @@ async function main() {
       await discoveryGate
       if (discoveryOutcome === 'error') throw new Error('Fixture discovery failure')
       if (discoveryOutcome === 'empty') return []
-      return (source === 'contacts' ? ['Your Card'] : kind === 'extensions'
+      return (kind === 'extensions'
         ? ['1Password', 'uBlock Origin']
         : ['Personal', 'Work']
       ).map((name, i) => ({
@@ -24,7 +24,7 @@ async function main() {
         name,
         source,
         profilePath: `/fixture/${i}`,
-        detail: source === 'contacts' ? 'Contacts' : kind === 'extensions' ? 'Personal · Chrome' : source[0].toUpperCase()+source.slice(1),
+        detail: kind === 'extensions' ? 'Personal · Chrome' : source[0].toUpperCase()+source.slice(1),
       }))
     },
     import: async (job) => {
@@ -134,13 +134,6 @@ async function main() {
   capture('file')
   await flow.handle({ type: 'import-data', operation: 'start' })
   capture('results')
-  await flow.handle({
-    type: 'import-data',
-    operation: 'source',
-    kind: 'autofill',
-    source: 'contacts',
-  })
-  capture('contacts')
   discoveryOutcome = 'error'
   await flow.handle({ type: 'import-data', operation: 'source', kind: 'tabs', source: 'arc' })
   capture('discovery-error')

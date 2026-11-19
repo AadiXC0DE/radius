@@ -216,7 +216,7 @@ test('every Settings source route opens; source selection never imports', async 
   assert.equal(calls.length, 0)
   assert.deepEqual(importSources('tabs'), SETTINGS_IMPORT_BROWSERS)
   assert.ok(importSources('passwords').includes('all'))
-  assert.ok(importSources('autofill').includes('contacts'))
+  assert.ok(!(importSources('autofill') as string[]).includes('contacts'))
 })
 test('only checked profiles go into the chosen destination after Start', async () => {
   const { flow, calls } = setup()
@@ -387,9 +387,9 @@ test('history reads Safari microseconds and CSV dates', () => {
   assert.throws(() => parseHistoryFile('{}', 'json'))
 })
 
-test('cards and Contacts require Start before credentials or writes', async () => {
+test('cards and addresses require Start before credentials or writes', async () => {
   const { flow, calls } = setup()
-  for (const source of ['contacts', 'all'] as const) {
+  for (const source of ['chrome', 'all'] as const) {
     await flow.handle(action('source', { kind: 'autofill', source }))
     assert.equal(calls.length, 0)
     assert.ok(flow.snapshot().rows!.some(row => row.id === 'import-start'))
