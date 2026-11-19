@@ -111,7 +111,7 @@ test('native NUX makes non-interactive content draggable without stealing contro
 test('in-app browser import opens the imported profile without replacing the existing default', () => {
   const main = readBrowserShellSource('src/main/index.ts')
 
-  assert.match(main, /importFromAnotherBrowser: \(\) => \{\s*void importFromAnotherBrowser\(\{ mode: 'in-app' \}\)\s*\}/)
+  assert.doesNotMatch(main, /importFromAnotherBrowser: \(\) =>/, 'The app menu no longer starts the import wizard')
   assert.match(main, /importChromeProfile: \(\) => importFromAnotherBrowser\(\{ mode: 'in-app' \}\)/)
   assert.match(main, /closeSourceWindow: \(\{ importedWindowId \}\) => \{/)
   assert.match(main, /closeBrowserImportSourceWindow\(\{/)
