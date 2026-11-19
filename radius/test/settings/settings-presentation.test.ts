@@ -13,11 +13,11 @@ test('settings reorganization preserves control payloads and separates tasks', (
   const panes = {
     account: pane('account', ['appearance-header', 'theme-preference']),
     tabs: pane('tabs', []),
-    advanced: pane('advanced', ['files-header', 'radius-config', 'preferred-editor', 'advanced-extensions-header', 'disable-extension-newtab-overrides', 'advanced-chat-header', 'default-chat-model', 'default-chat-effort', 'enter-during-turn', 'hide-reasoning-events', 'add-co-author-trailer', 'share-chat-telemetry', 'completion-sound']),
+    advanced: pane('advanced', ['files-header', 'radius-config', 'preferred-editor', 'advanced-extensions-header', 'disable-extension-newtab-overrides', 'advanced-chat-header', 'default-chat-effort', 'enter-during-turn', 'hide-reasoning-events', 'add-co-author-trailer', 'share-chat-telemetry', 'completion-sound']),
     chat: pane('chat', []), privacy: pane('privacy', ['share-content-data']), about: pane('about', []),
   } as Record<SettingsSectionId, NativeSettingsPaneSnapshot>
   const editor = panes.advanced.rows!.find(row => row.id === 'preferred-editor')!
-  const model = panes.advanced.rows!.find(row => row.id === 'default-chat-model')!
+  const effort = panes.advanced.rows!.find(row => row.id === 'default-chat-effort')!
   const telemetry = panes.advanced.rows!.find(row => row.id === 'share-chat-telemetry')!
   arrangeNativeSettingsPanes(panes)
   assert.deepEqual(panes.account.rows, [])
@@ -26,7 +26,7 @@ test('settings reorganization preserves control payloads and separates tasks', (
   assert.deepEqual(panes.extensions.rows!.map(row => row.id), ['disable-extension-newtab-overrides'])
   assert.deepEqual(panes.advanced.rows!.map(row => row.id), ['radius-config', 'preferred-editor'])
   assert.ok(panes.advanced.rows!.includes(editor), 'Default IDE keeps its original preference action')
-  assert.ok(panes.chat.rows!.includes(model), 'Moving controls must retain the exact action object')
+  assert.ok(panes.chat.rows!.includes(effort), 'Moving controls must retain the exact action object')
   assert.ok(panes.privacy.rows!.includes(telemetry))
   assert.ok(!panes.chat.rows!.includes(telemetry))
 })
@@ -49,7 +49,8 @@ test('standalone fixture includes the relocated controls for visual iteration', 
   assert.ok(hasRow('appearance', 'theme-preference'))
   assert.ok(hasRow('extensions', 'disable-extension-newtab-overrides'))
   assert.ok(hasRow('privacy', 'share-chat-telemetry'))
-  for (const id of ['default-chat-model', 'default-chat-effort', 'enter-during-turn', 'add-co-author-trailer']) {
+  for (const id of ['default-chat-effort', 'enter-during-turn', 'add-co-author-trailer']) {
     assert.ok(hasRow('chat', id), `AI fixture is missing ${id}`)
   }
+  assert.ok(!hasRow('chat', 'default-chat-model'), 'Default model is not offered in Settings')
 })
