@@ -1611,6 +1611,13 @@ function ShellChatComposerControllerHost({
   const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(session.agentRuns)
   const staleResumeGateRef = React.useRef<StaleResumeGate<PreparedChatSend> | null>(null)
   const agentConnectGateRef = React.useRef<AgentConnectGate<PreparedChatSend> | null>(null)
+  // The composer's draft changed: text edited, attachment added or removed,
+  // page card removed. A send held by either gate was made from the draft as
+  // it was, so it is given up; the user sends again from what is there now.
+  const noteComposerDraftChanged = React.useCallback(() => {
+    agentConnectGateRef.current?.draftChanged()
+    staleResumeGateRef.current?.cancel()
+  }, [])
   // A gate-held send can wait on sign-in or on the stale-session warning while
   // the composer stays editable; each carries the draft version it started from.
   const composerDraftVersion = React.useCallback(() => agentConnectGateRef.current?.draftVersion(), [])
@@ -2198,14 +2205,14 @@ function ShellChatComposerControllerHost({
     const html = content.html ?? content.text
     if (lastDraftHtmlRef.current !== html) {
       lastDraftHtmlRef.current = html
-      agentConnectGateRef.current?.draftChanged()
+      noteComposerDraftChanged()
     }
     setInputContent(content)
-  }, [setInputContent])
+  }, [noteComposerDraftChanged, setInputContent])
   const composerAttachmentsKey = `${imageAttachments.map(item => item.id).join(',')}|${quoteAttachments.map(item => item.id).join(',')}`
   React.useEffect(() => {
-    agentConnectGateRef.current?.draftChanged()
-  }, [composerAttachmentsKey])
+    noteComposerDraftChanged()
+  }, [composerAttachmentsKey, noteComposerDraftChanged])
 
   const handleSteerWithContentOrQueue = React.useCallback(
     async (content: { text: string; html: string }): Promise<boolean> => {
@@ -2501,8 +2508,8 @@ function ShellChatComposerControllerHost({
         isCurrentTabAttachmentId: isPageAttachmentId,
         isMentionedTabAttachmentId,
         onRemoveCurrentTab: (id) => {
-          // Removing a page card changes what a message held for sign-in would send.
-          agentConnectGateRef.current?.draftChanged()
+          // Removing a page card changes what a held message would send.
+          noteComposerDraftChanged()
           removeCurrentTabAttachment(id)
         },
         onRemoveMentionedTab: (id) => removeMentionedTabFromEditor(editorRef.current, id),
@@ -2513,6 +2520,7 @@ function ShellChatComposerControllerHost({
       currentTabPageItems,
       editorRef,
       mentionedTabPageItems,
+      noteComposerDraftChanged,
       removeCurrentTabAttachment,
     ],
   )

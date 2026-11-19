@@ -69,6 +69,14 @@ export interface StaleResumeGate<T> {
   gate: (held: T, conversationId: string, provider: string) => Promise<boolean>
   /** ChatInput `preSendNotice` feature for the currently held send, if any. */
   notice: ChatInputPreSendNoticeFeature | false
+  /**
+   * Give up the held send and close the warning. Surfaces call this when the
+   * composer's draft changes: the held send was made from the draft as it
+   * was, and delivering it later would either clear what the user has written
+   * since or go out with attachments it was not sent with. Sending the edited
+   * draft brings the warning back. A no-op when nothing is held.
+   */
+  cancel: () => void
 }
 
 export function useStaleResumeGate<T>(options: UseStaleResumeGateOptions<T>): StaleResumeGate<T> {
@@ -131,5 +139,7 @@ export function useStaleResumeGate<T>(options: UseStaleResumeGateOptions<T>): St
     }
   }, [dismissWarning, onProceed, onSummarizeFirst, pending])
 
-  return { gate, notice }
+  const cancel = React.useCallback(() => setPending(null), [])
+
+  return { gate, notice, cancel }
 }
