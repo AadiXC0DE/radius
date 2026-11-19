@@ -1,8 +1,8 @@
 /**
  * AgentConnectBanner — shown above the chat input when a message was held
- * because its provider is not connected. It says which account to connect and
- * starts that sign-in; the held message sends itself once the provider is
- * connected.
+ * because its provider is not connected, or when the model picker's connect
+ * button was used. It says which account to connect and starts that sign-in;
+ * a held message sends itself once the provider is connected.
  *
  * Uses the shared chat status banner shell, like the error and auth-fallback
  * banners, so it only owns the connect copy and action wiring.
@@ -41,7 +41,11 @@ export function AgentConnectBanner({ banner }: AgentConnectBannerProps) {
             {shown.prompt.title}
           </div>
           <div className="mt-1 text-sm leading-snug text-neutral-500 dark:text-neutral-400">
-            {signingIn ? 'Finish signing in. Your message sends when you are connected.' : shown.prompt.description}
+            {!signingIn
+              ? shown.prompt.description
+              : shown.holdsMessage
+                ? 'Finish signing in. Your message sends when you are connected.'
+                : 'Finish signing in to start chatting.'}
           </div>
           {shown.error ? (
             <div className="mt-1 text-sm leading-snug text-red-600 dark:text-red-400" role="alert">

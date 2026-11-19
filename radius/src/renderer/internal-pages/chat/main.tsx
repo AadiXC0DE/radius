@@ -3797,6 +3797,8 @@ function ChatInternalPage({
       favorites: modelFavorites,
       keybindings: composerKeybindings,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
+      // Same sign-in and banner a held message gets, not a trip to Settings.
+      onConnectProvider: (provider: string) => agentConnectGateRef.current?.requestConnect(provider),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }) : false,

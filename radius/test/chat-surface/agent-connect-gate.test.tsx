@@ -78,6 +78,7 @@ function mountGate(initial: { connectionStatus: AgentConnectionStatusMap | null;
     onHold,
     banner: () => gate.banner,
     gate: () => gate,
+    requestConnect: (provider: string) => act(() => { gate.requestConnect(provider) }),
     hold: async (held: Held, provider: string) => {
       let result = false
       await act(async () => { result = await gate.gate(held, provider) })
@@ -307,4 +308,83 @@ it('drops an older held message when a newer send goes out on a connected provid
 
   view.update({ connectionStatus: { 'codex-bridge': true, 'claude-code': true } })
   expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('starts the sign-in from the model picker and shows the banner with nothing held', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false, 'claude-code': false } })
+
+  view.requestConnect('codex-bridge')
+
+  expect(view.connect).toHaveBeenCalledWith('codex-bridge')
+  expect(view.openSettings).not.toHaveBeenCalled()
+  expect(view.text()).toContain('Connect your ChatGPT plan')
+  expect(view.text()).toContain('Finish signing in to start chatting.')
+  expect(view.text()).not.toContain('Your message sends')
+  expect(view.text()).toContain('Open sign-in again')
+
+  await view.settle(0, { status: 'started' })
+  view.update({ connectionStatus: { 'codex-bridge': true, 'claude-code': false } })
+
+  expect(view.banner()).toBeNull()
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('keeps a message held for the provider the model picker connects', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  await view.hold({ text: 'hello' }, 'codex-bridge')
+
+  view.requestConnect('codex-bridge')
+  expect(view.connect).toHaveBeenCalledTimes(1)
+  expect(view.text()).toContain('Your message sends when you are connected.')
+
+  view.update({ connectionStatus: { 'codex-bridge': true } })
+  expect(view.onProceed).toHaveBeenCalledTimes(1)
+  expect(view.onProceed).toHaveBeenCalledWith({ text: 'hello' })
+})
+
+it('drops a message held for one provider when the model picker connects another', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false, 'claude-code': false } })
+  await view.hold({ text: 'for claude' }, 'claude-code')
+
+  view.requestConnect('codex-bridge')
+  expect(view.text()).toContain('Connect your ChatGPT plan')
+  expect(view.text()).not.toContain('Your message sends')
+
+  view.update({ connectionStatus: { 'codex-bridge': true, 'claude-code': true } })
+  expect(view.banner()).toBeNull()
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('keeps the sign-in running when a message is sent while the picker banner is up', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  view.requestConnect('codex-bridge')
+
+  expect(await view.hold({ text: 'hello' }, 'codex-bridge')).toBe(true)
+  expect(view.text()).toContain('Your message sends when you are connected.')
+  expect(view.text()).toContain('Open sign-in again')
+
+  // The sign-in started before the message still reports back.
+  await view.settle(0, { status: 'connected' })
+  expect(view.onProceed).toHaveBeenCalledWith({ text: 'hello' })
+})
+
+it('sends the model picker to Settings for a provider with no sign-in', async () => {
+  const view = mountGate({ connectionStatus: { cursor: false } })
+
+  view.requestConnect('cursor')
+
+  expect(view.openSettings).toHaveBeenCalledTimes(1)
+  expect(view.connect).not.toHaveBeenCalled()
+  expect(view.banner()).toBeNull()
+})
+
+it('shows a sign-in failure for a connect started from the model picker', async () => {
+  const view = mountGate({ connectionStatus: { 'claude-code': false } })
+  view.requestConnect('claude-code')
+
+  await view.settle(0, { status: 'error', message: 'Could not start Claude.' })
+
+  expect(view.text()).toContain('Could not start Claude.')
+  expect(view.text()).toContain('Use your Claude plan in Radius.')
+  expect(view.text()).toContain('Continue with Claude')
 })

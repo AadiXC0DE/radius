@@ -8,6 +8,10 @@
 // itself as soon as the provider reports connected, however that happened:
 // the banner's own sign-in, Settings, or a login in a terminal.
 //
+// The model picker's "Connect <provider>" button opens the same banner with
+// the sign-in already running and nothing held; it closes once the provider
+// is connected.
+//
 // The status the composer holds can lag a login done outside Radius, which
 // nothing broadcasts. So before holding, and whenever the window regains focus
 // while a send is held, the gate asks the main process for the current status.
@@ -19,6 +23,7 @@ import * as React from 'react'
 
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import {
+  agentConnectPromptFor,
   agentConnectPromptForProvider,
   type AgentConnectionStatusMap,
   type AgentConnectPrompt,
@@ -27,6 +32,8 @@ import type { BrowserShellAgentHarnessConnectResponse } from '@shared/agent-auth
 
 export interface AgentConnectBannerState {
   prompt: AgentConnectPrompt
+  /** A message is waiting on this provider and sends once it is connected. */
+  holdsMessage: boolean
   /** A sign-in started from this banner is in flight; connecting again restarts it. */
   busy: boolean
   error: string | null
@@ -48,7 +55,7 @@ export interface UseAgentConnectGateOptions<T> {
   check: (provider: string) => Promise<BrowserShellAgentHarnessConnectResponse>
   openSettings: () => void
   onProceed: (held: T) => void
-  /** Called when a send is held, e.g. to clear an error left by an earlier try. */
+  /** Called when the banner opens, e.g. to clear an error left by an earlier try. */
   onHold?: () => void
 }
 
@@ -60,34 +67,45 @@ export interface AgentConnectGate<T> {
    * the one the composer already has decides.
    */
   gate: (held: T, provider: string | null | undefined) => Promise<boolean>
+  /**
+   * Start connecting a provider without a send, as the model picker's connect
+   * button does: the banner opens with the sign-in running. A send already
+   * held for this provider stays held; one held for another provider is
+   * dropped, since connecting this provider cannot deliver it.
+   */
+  requestConnect: (provider: string) => void
   banner: AgentConnectBannerState | null
 }
 
 /** A status read must not stall a send for longer than this. */
 const CONNECT_CHECK_TIMEOUT_MS = 4_000
 
-interface HeldConnectSend<T> {
-  held: T
+interface PendingConnect<T> {
+  /** The send waiting on the provider; null when the banner was opened without one. */
+  held: { value: T } | null
   prompt: AgentConnectPrompt
 }
 
 export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): AgentConnectGate<T> {
   const optionsRef = useLatestRef(options)
 
-  const [pending, setPendingState] = React.useState<HeldConnectSend<T> | null>(null)
+  const [pending, setPendingState] = React.useState<PendingConnect<T> | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   // Mirrors `pending` so a release can never deliver the same send twice (the
   // sign-in result and the status broadcast both arrive on success).
-  const pendingRef = React.useRef<HeldConnectSend<T> | null>(null)
+  const pendingRef = React.useRef<PendingConnect<T> | null>(null)
   // Only the newest sign-in attempt may report back: starting a second one
   // cancels the first, whose late "not connected" must not clear `busy`.
   const connectAttemptRef = React.useRef(0)
 
-  const setPending = React.useCallback((next: HeldConnectSend<T> | null) => {
+  const setPending = React.useCallback((next: PendingConnect<T> | null) => {
+    // The same provider is still being connected: a sign-in in flight carries on.
+    const sameProvider = !!next && pendingRef.current?.prompt.provider === next.prompt.provider
     pendingRef.current = next
-    connectAttemptRef.current += 1
     setPendingState(next)
+    if (sameProvider) return
+    connectAttemptRef.current += 1
     setBusy(false)
     setError(null)
   }, [])
@@ -96,7 +114,7 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
     const current = pendingRef.current
     if (!current) return
     setPending(null)
-    optionsRef.current.onProceed(current.held)
+    if (current.held) optionsRef.current.onProceed(current.held.value)
   }, [optionsRef, setPending])
 
   const isConnectedNow = React.useCallback(async (provider: string): Promise<boolean> => {
@@ -129,13 +147,13 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
         checkingRef.current = false
       }
       if (!connected) {
-        setPending({ held, prompt })
+        setPending({ held: { value: held }, prompt })
         optionsRef.current.onHold?.()
         return true
       }
     }
-    // This send is going out; whatever was held before it is superseded.
-    if (pendingRef.current) setPending(null)
+    // This send is going out; a send held before it is superseded.
+    if (pendingRef.current?.held) setPending(null)
     return false
   }, [isConnectedNow, optionsRef, setPending])
 
@@ -165,14 +183,7 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
     if (pendingRef.current) setPending(null)
   }, [scopeKey, setPending])
 
-  const onConnect = React.useCallback(() => {
-    const current = pendingRef.current
-    if (!current) return
-    if (current.prompt.action === 'settings') {
-      optionsRef.current.openSettings()
-      return
-    }
-    const provider = current.prompt.provider
+  const startSignIn = React.useCallback((provider: string) => {
     const attempt = ++connectAttemptRef.current
     setBusy(true)
     setError(null)
@@ -194,11 +205,34 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
       })
   }, [optionsRef, release])
 
+  const onConnect = React.useCallback(() => {
+    const current = pendingRef.current
+    if (!current) return
+    if (current.prompt.action === 'settings') optionsRef.current.openSettings()
+    else startSignIn(current.prompt.provider)
+  }, [optionsRef, startSignIn])
+
+  const requestConnect = React.useCallback((provider: string) => {
+    const prompt = agentConnectPromptFor(provider)
+    // An API-key provider has no sign-in to run; Settings is where the key goes.
+    if (prompt.action === 'settings') {
+      optionsRef.current.openSettings()
+      return
+    }
+    if (pendingRef.current?.prompt.provider !== provider) {
+      setPending({ held: null, prompt })
+      optionsRef.current.onHold?.()
+    }
+    startSignIn(provider)
+  }, [optionsRef, setPending, startSignIn])
+
   const onDismiss = React.useCallback(() => setPending(null), [setPending])
 
   const banner = React.useMemo<AgentConnectBannerState | null>(() => (
-    pending ? { prompt: pending.prompt, busy, error, onConnect, onDismiss } : null
+    pending
+      ? { prompt: pending.prompt, holdsMessage: !!pending.held, busy, error, onConnect, onDismiss }
+      : null
   ), [busy, error, onConnect, onDismiss, pending])
 
-  return { gate, banner }
+  return { gate, requestConnect, banner }
 }

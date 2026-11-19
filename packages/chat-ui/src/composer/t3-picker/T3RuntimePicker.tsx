@@ -63,6 +63,7 @@ type Props = {
   onChange?: (model: string, selection: ChatInputModelSelection) => void
   onDefaultModelChange?: (model: string, selection: ChatInputModelSelection) => void
   onOpenSettings?: () => void
+  onConnectProvider?: (provider: string) => void
   settingsLabel?: string
   onModelSelected?: () => void
 }
@@ -134,7 +135,7 @@ function ModelPickerPlaceholder({ groups, visibleEntries, jumpEntries, selected,
 }
 
 export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindings: suppliedKeybindings, favorites: hostFavorites, disabled, enableShortcut = true,
-  openDirection = 'up', onActivate, onChange, onDefaultModelChange, onOpenSettings,
+  openDirection = 'up', onActivate, onChange, onDefaultModelChange, onOpenSettings, onConnectProvider,
   settingsLabel = 'Harnesses', onModelSelected, onToggleSpeed }: Props) {
   const [open, setOpen] = React.useState<'model' | 'effort' | null>(null)
   const [query, setQuery] = React.useState('')
@@ -301,7 +302,7 @@ export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindin
             selected={selected} selectedProvider={selectedProvider} browsedGroup={browsedGroup} needsConnection={needsConnection}
             query={query} setQuery={setQuery} setProvider={setProvider} closePicker={() => setOpen(null)} selectModel={selectModel}
             toggleFavorite={toggleFavorite} isFavorite={isFavorite} hostFavorites={hostFavorites} favoriteError={favoriteError}
-            keybindings={keybindings} settingsLabel={settingsLabel} onOpenSettings={onOpenSettings}
+            keybindings={keybindings} settingsLabel={settingsLabel} onOpenSettings={onOpenSettings} onConnectProvider={onConnectProvider}
             onDefaultModelChange={onDefaultModelChange ? entry => onDefaultModelChange(entry.option.id, selectionFor(entry)) : undefined}
             searchRef={searchRef} connectRef={connectRef} highlightedModelKeyRef={highlightedModelKeyRef} />
           : <ModelPickerPlaceholder groups={groups} visibleEntries={visibleEntries} jumpEntries={jumpEntries} selected={selected}

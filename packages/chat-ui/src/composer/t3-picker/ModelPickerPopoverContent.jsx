@@ -9,7 +9,7 @@ import * as React from 'react';
 import { Combobox } from '@base-ui/react/combobox';
 import { Toolbar } from '@base-ui/react/toolbar';
 import { Check, Search, Star } from 'lucide-react';
-export default function ModelPickerPopoverContent({ groups, entries, visibleEntries, visibleKeys, jumpEntries, selected, selectedProvider, browsedGroup, needsConnection, query, setQuery, setProvider, closePicker, selectModel, toggleFavorite, isFavorite, hostFavorites, favoriteError, keybindings, settingsLabel, onOpenSettings, onDefaultModelChange, searchRef, connectRef, highlightedModelKeyRef }) {
+export default function ModelPickerPopoverContent({ groups, entries, visibleEntries, visibleKeys, jumpEntries, selected, selectedProvider, browsedGroup, needsConnection, query, setQuery, setProvider, closePicker, selectModel, toggleFavorite, isFavorite, hostFavorites, favoriteError, keybindings, settingsLabel, onOpenSettings, onConnectProvider, onDefaultModelChange, searchRef, connectRef, highlightedModelKeyRef }) {
     // Cold open: this body arrives from a lazy chunk after the popover (and the
     // parent's focus effect, which only watches open/provider/connection) has
     // already run against null refs. Focus the search/connect control once the
@@ -39,7 +39,10 @@ export default function ModelPickerPopoverContent({ groups, entries, visibleEntr
       <div className="t3-provider-connect">
         <span className="t3-provider-connect-icon" aria-hidden="true">{browsedGroup.icon}</span>
         <span>Connect {browsedGroup.label} to choose a model.</span>
-        <button ref={connectRef} type="button" disabled={!onOpenSettings} onClick={() => { closePicker(); onOpenSettings?.(); }}>Connect {browsedGroup.label}</button>
+        <button ref={connectRef} type="button" disabled={!onConnectProvider && !onOpenSettings} onClick={() => { closePicker(); if (onConnectProvider)
+            onConnectProvider(browsedGroup.id);
+        else
+            onOpenSettings?.(); }}>Connect {browsedGroup.label}</button>
       </div>
       <div className="t3-keyboard-help">Providers: {providerHelp} · Esc Close</div>
     </div> : <Combobox.Root inline open autoHighlight items={entries.map(entry => entry.key)} filteredItems={[...visibleKeys]} filter={null} value={selected?.key ?? null} onValueChange={selectModel} onItemHighlighted={key => { highlightedModelKeyRef.current = key ?? null; }}>

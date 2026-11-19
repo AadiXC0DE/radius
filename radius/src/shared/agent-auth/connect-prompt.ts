@@ -57,10 +57,16 @@ export function isAgentProviderDisconnected(
   return connectionStatus[provider] === false
 }
 
+/** The connect prompt for a provider, whatever its status. */
+export function agentConnectPromptFor(provider: string): AgentConnectPrompt {
+  return { provider, ...(CONNECT_PROMPT_COPY[provider] ?? FALLBACK_CONNECT_PROMPT_COPY) }
+}
+
+/** The connect prompt for a provider that is disconnected; null when it is not. */
 export function agentConnectPromptForProvider(
   provider: string | null | undefined,
   connectionStatus: AgentConnectionStatusMap | null | undefined,
 ): AgentConnectPrompt | null {
   if (!provider || !isAgentProviderDisconnected(provider, connectionStatus)) return null
-  return { provider, ...(CONNECT_PROMPT_COPY[provider] ?? FALLBACK_CONNECT_PROMPT_COPY) }
+  return agentConnectPromptFor(provider)
 }
