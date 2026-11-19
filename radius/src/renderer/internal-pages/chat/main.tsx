@@ -2654,12 +2654,17 @@ function ChatInternalPage({
       /** Set when re-dispatching a send held until its provider connected. */
       skipAgentConnectGate?: boolean
       /**
-       * The connect gate's draft version when a held send was released. The
-       * send is dropped if the draft changed before the composer is cleared.
+       * The composer's draft version when a held send was made. If the draft
+       * has changed by the time the send would clear the composer, the send is
+       * dropped, or with `sendEvenIfDraftChanged` goes out without clearing.
        */
       heldDraftVersion?: number
+      /** Set when the user explicitly released a held send (the stale-session warning). */
+      sendEvenIfDraftChanged?: boolean
     } = {},
   ): Promise<boolean> => {
+    // Read before any wait below: this is the draft the send is made from.
+    const draftVersionAtSubmit = options.heldDraftVersion ?? agentConnectGateRef.current?.draftVersion()
     const submittedDraft = {
       text: content.plainText ?? content.text,
       html: editorHtmlFromContent(options.htmlContent ?? content.html, content.text),
@@ -2717,10 +2722,7 @@ function ChatInternalPage({
       const gateProvider = runtimeForModelSelection(content.modelSelection).provider
       // The warning can sit there while the composer stays editable; remember
       // which draft this send came from.
-      const heldOptions = {
-        ...options,
-        heldDraftVersion: options.heldDraftVersion ?? agentConnectGateRef.current?.draftVersion(),
-      }
+      const heldOptions = { ...options, heldDraftVersion: draftVersionAtSubmit }
       if (staleGate && await staleGate.gate({ content, options: heldOptions }, resolvedChatId, gateProvider)) {
         debugChatSend('internal-page:submit-held-stale-resume', {
           chatId: resolvedChatId,
@@ -2730,12 +2732,16 @@ function ChatInternalPage({
       }
     }
 
-    // A send released by the connect gate waited on the checks above, and
-    // waits again on the attachment reads below. Sending clears the composer,
-    // so it must still hold the draft that was held each time a wait ends.
+    // A held send waited on the checks above, and waits again on the
+    // attachment reads below. Sending clears the composer, which is only right
+    // while it still holds the draft the send was made from. A send released
+    // automatically (its provider connected) is dropped once the draft has
+    // changed; one the user released explicitly still goes out, and the
+    // composer is left as it is.
     const heldDraftChanged = () => options.heldDraftVersion !== undefined
       && agentConnectGateRef.current?.draftVersion() !== options.heldDraftVersion
-    if (heldDraftChanged()) return false
+    const shouldClearComposer = () => options.clearComposerOnSend !== false && !heldDraftChanged()
+    if (heldDraftChanged() && !options.sendEvenIfDraftChanged) return false
 
     const trimmed = content.text.trim()
     let liveAttachments: ChatAttachment[]
@@ -2754,7 +2760,7 @@ function ChatInternalPage({
     )
     // Last wait before the composer is cleared for an existing chat. (A new
     // chat clears later, and only a draft that still matches what was sent.)
-    if (heldDraftChanged()) return false
+    if (heldDraftChanged() && !options.sendEvenIfDraftChanged) return false
     const imageAttachments = [...liveAttachments, ...seededAttachments]
     const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
@@ -2854,7 +2860,7 @@ function ChatInternalPage({
         }, () => {
           // The outbox owns the full retry payload before clearing the editor.
           // Late receipts must not clear a new draft, even with identical text.
-          if (options.clearComposerOnSend === false) return
+          if (!shouldClearComposer()) return
           if (matchesSubmittedChatDraft({
             text: draftLatestRef.current,
             html: editorHtmlFromContent(draftHtmlRef.current, draftLatestRef.current),
@@ -2926,7 +2932,8 @@ function ChatInternalPage({
         },
       ])
     }
-    if (options.clearComposerOnSend !== false) {
+    const clearComposer = shouldClearComposer()
+    if (clearComposer) {
       updateDraft('')
       clearEditorContent(editorRef.current)
       attachments.clearAttachments()
@@ -2964,7 +2971,7 @@ function ChatInternalPage({
         throw new Error(commandResult.error ?? 'Host rejected the edited message.')
       }
     }
-    if (options.clearComposerOnSend !== false && options.includeComposerAttachments !== false) {
+    if (clearComposer && options.includeComposerAttachments !== false) {
       consumePageContext(mentionContexts)
     }
     return true
@@ -3288,15 +3295,13 @@ function ChatInternalPage({
     await getRadiusCoreChatApi()?.dismissResumeWarning?.(request)
   }, [])
   const proceedHeldStaleSubmit = React.useCallback((held: StaleHeldSubmit) => {
-    // The user chose to send this from the warning. If the composer has moved
-    // on since the send was made, it still goes out, but what is there now is
-    // kept instead of cleared.
-    const draftMoved = held.options.heldDraftVersion !== undefined
-      && agentConnectGateRef.current?.draftVersion() !== held.options.heldDraftVersion
+    // The user chose to send this from the warning, so it goes out whatever
+    // happened to the composer since. `submitContent` leaves the composer
+    // alone if the draft has moved on by the time it would clear it.
     void submitContent(held.content, {
       ...held.options,
       skipStaleResumeGate: true,
-      ...(draftMoved ? { heldDraftVersion: undefined, clearComposerOnSend: false } : {}),
+      sendEvenIfDraftChanged: true,
     }).catch(() => undefined)
   }, [submitContent])
   const summarizeThenSendHeldSubmit = React.useCallback((held: StaleHeldSubmit, summarizeCommand: string) => {

@@ -53,8 +53,8 @@ import { useChatAuthFallback } from '@renderer/features/chat/host/hooks/use-chat
 import { useChatErrorRetry } from '@renderer/features/chat/host/hooks/use-chat-error-retry'
 import { useChatSend, type PreparedChatSend } from '@renderer/features/chat/host/hooks/use-chat-send'
 import {
-  createHeldDraftTracker,
   deliverConnectHeldSend,
+  heldSendOwnsDraft,
   useAgentConnectGate,
   type AgentConnectGate,
 } from '@renderer/features/chat/hooks/use-agent-connect-gate'
@@ -1611,11 +1611,12 @@ function ShellChatComposerControllerHost({
   const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(session.agentRuns)
   const staleResumeGateRef = React.useRef<StaleResumeGate<PreparedChatSend> | null>(null)
   const agentConnectGateRef = React.useRef<AgentConnectGate<PreparedChatSend> | null>(null)
-  // Which draft each gate-held send came from. A held send can wait on sign-in
-  // or on the stale-session warning while the composer stays editable.
-  const heldDraftTracker = React.useMemo(
-    () => createHeldDraftTracker<PreparedChatSend>(() => agentConnectGateRef.current?.draftVersion() ?? 0),
-    [],
+  // A gate-held send can wait on sign-in or on the stale-session warning while
+  // the composer stays editable; each carries the draft version it started from.
+  const composerDraftVersion = React.useCallback(() => agentConnectGateRef.current?.draftVersion(), [])
+  const heldSendStillOwnsDraft = React.useCallback(
+    (held: PreparedChatSend) => heldSendOwnsDraft(held.draftVersion, composerDraftVersion()),
+    [composerDraftVersion],
   )
   const prewarmRef = React.useRef<{ key: string; requestedAtMs: number } | null>(null)
   // Queued messages live in a module store keyed per conversation: they
@@ -1972,8 +1973,8 @@ function ShellChatComposerControllerHost({
     beginConversationTurn: hostActions.beginConversationTurn,
     editorRef,
     clearEditorContent: () => clearSubmittedComposerEditorContent(editorRef),
+    draftVersion: composerDraftVersion,
     preSendGate: (prepared) => {
-      heldDraftTracker.record(prepared)
       const provider = (prepared.runtime ?? chatContext.runtime).provider
       // A provider that is not connected cannot run the turn at all, so this
       // comes before the cost warning about resuming a stale session.
@@ -2080,9 +2081,9 @@ function ShellChatComposerControllerHost({
   const proceedHeldStaleSend = React.useCallback((held: PreparedChatSend) => {
     // The composer stays editable while a send is held. If the draft changed
     // since, the held send still goes out, but what is there now is kept.
-    if (heldDraftTracker.ownsDraft(held)) clearComposerAfterHeldSend()
+    if (heldSendStillOwnsDraft(held)) clearComposerAfterHeldSend()
     void handleSendPrepared(held).catch(() => undefined)
-  }, [clearComposerAfterHeldSend, handleSendPrepared, heldDraftTracker])
+  }, [clearComposerAfterHeldSend, handleSendPrepared, heldSendStillOwnsDraft])
   const summarizeThenSendHeldSend = React.useCallback((held: PreparedChatSend, summarizeCommand: string) => {
     // Sequencing rides the host-owned queue: the compact command is enqueued
     // ahead of the held message and the store drains in order, waiting for
@@ -2094,7 +2095,7 @@ function ShellChatComposerControllerHost({
       activeConversation.conversation.id,
       held.runtime ?? chatContext.runtime,
     )
-    if (heldDraftTracker.ownsDraft(held)) clearComposerAfterHeldSend()
+    if (heldSendStillOwnsDraft(held)) clearComposerAfterHeldSend()
     void (async () => {
       const enqueue = (
         prepared: PreparedChatSend,
@@ -2127,7 +2128,7 @@ function ShellChatComposerControllerHost({
     activeConversation.scopeId,
     chatContext,
     clearComposerAfterHeldSend,
-    heldDraftTracker,
+    heldSendStillOwnsDraft,
     hostActions,
     prepareSendText,
     quoteAttachments,
@@ -2175,10 +2176,10 @@ function ShellChatComposerControllerHost({
       provider: (held.runtime ?? chatContext.runtime).provider,
       // Sending clears the composer, so nothing may have changed in it either.
       isStillCurrent: () => activeConversationIdRef.current === conversationId
-        && heldDraftTracker.ownsDraft(held),
+        && heldSendStillOwnsDraft(held),
       send: proceedHeldStaleSend,
     }).catch(() => undefined)
-  }, [activeConversation.conversation.id, activeConversationIdRef, chatContext.runtime, heldDraftTracker, proceedHeldStaleSend])
+  }, [activeConversation.conversation.id, activeConversationIdRef, chatContext.runtime, heldSendStillOwnsDraft, proceedHeldStaleSend])
   const agentConnectGate = useAgentConnectGate<PreparedChatSend>({
     connectionStatus: agentConnectionStatus,
     scopeKey: activeConversation.conversation.id,

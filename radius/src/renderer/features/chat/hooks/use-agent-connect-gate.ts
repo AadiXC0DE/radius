@@ -123,25 +123,17 @@ export async function deliverConnectHeldSend<T>(held: T, options: {
 }
 
 /**
- * Remembers which draft each held send was made from. Delivering a held send
- * clears the composer, which is only right while the composer still holds
- * that draft; once the draft has moved on, the send may still go out but must
- * leave the composer alone.
+ * Whether the composer still holds the draft a held send was made from.
+ * Delivering a held send clears the composer, which is only right while it
+ * does; once the draft has moved on, the send may still go out but must leave
+ * the composer alone. `heldDraftVersion` is the gate's draft version read
+ * when the send started, before any wait.
  */
-export function createHeldDraftTracker<T extends object>(currentDraftVersion: () => number): {
-  /** Call when a send is handed to the pre-send gates, before any wait. */
-  record: (held: T) => void
-  /** True while the composer still holds the draft `held` was made from. */
-  ownsDraft: (held: T) => boolean
-} {
-  const versions = new WeakMap<T, number>()
-  return {
-    record: (held) => { versions.set(held, currentDraftVersion()) },
-    ownsDraft: (held) => {
-      const version = versions.get(held)
-      return version === undefined || version === currentDraftVersion()
-    },
-  }
+export function heldSendOwnsDraft(
+  heldDraftVersion: number | undefined,
+  currentDraftVersion: number | undefined,
+): boolean {
+  return heldDraftVersion === undefined || heldDraftVersion === currentDraftVersion
 }
 
 /** A status read must not stall a send for longer than this. */
