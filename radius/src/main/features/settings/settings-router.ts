@@ -15,6 +15,7 @@ import chokidar from 'chokidar'
 
 import type {
   NativeSettingsAction,
+  NativeSettingsActionReply,
   SettingsWindowRefreshBehavior,
   SettingsWindowShowOptions,
 } from '@shared/settings/contracts'
@@ -24,6 +25,7 @@ import type { AppearanceSnapshot } from '@shared/appearance/contracts'
 import { setAppearancePreference } from '@main/features/appearance/appearance-controller'
 
 import { MacNativeSettingsPresenter } from './settings-presenter'
+import { buildSettingsImportPane } from './settings-snapshot-builder'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
 import { getRadiusConfig } from './radius-config'
 import { setConfiguredContentBlocking } from './content-blocking-config'
@@ -385,6 +387,7 @@ function getMacPresenter(): MacNativeSettingsPresenter {
       void handleMacNativeAction(action).catch((error) => {
         void handleMacNativeActionFailure(action, error)
       })
+      return importEntryReply(action)
     },
     onClose: () => {
       leaveSavedDataLibrary()
@@ -397,6 +400,16 @@ function getMacPresenter(): MacNativeSettingsPresenter {
   })
 
   return macPresenter
+}
+
+/**
+ * Native opens Bring In the moment an entry is picked, before any snapshot can
+ * follow. The flow has already taken the action up to its first wait, so its
+ * pane is the one to open on rather than whatever the last import left behind.
+ */
+function importEntryReply(action: NativeSettingsAction): NativeSettingsActionReply | undefined {
+  if (action.type !== 'import-data' || (action.operation !== 'open' && action.operation !== 'source')) return undefined
+  return { panes: { imports: buildSettingsImportPane() } }
 }
 
 function isPiConfigFile(filePath: string): boolean {

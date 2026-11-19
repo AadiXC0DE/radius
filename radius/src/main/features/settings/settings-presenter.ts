@@ -1,5 +1,6 @@
 import type {
   NativeSettingsAction,
+  NativeSettingsActionReply,
   NativeSettingsSnapshot,
   SettingsWindowRefreshBehavior,
   SettingsWindowPresenter,
@@ -21,7 +22,7 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
     private readonly deps: {
       bridge: MacNativeSettingsBridge
       onBridgeUnavailable?: () => void
-      onAction?: (action: NativeSettingsAction) => void
+      onAction?: (action: NativeSettingsAction) => NativeSettingsActionReply | void
       onClose?: () => void
     },
   ) {}

@@ -1,7 +1,9 @@
 // Real Settings controller; fixture-only actions, no credentials or preferences.
 #import <AppKit/AppKit.h>
 static NSString* capturedImportAction;
+static NSString* importActionReply;
 #define RADIUS_SETTINGS_STUB_ACTION(json) capturedImportAction=[json copy]
+#define RADIUS_SETTINGS_STUB_ACTION_REPLY(json) importActionReply
 #import "../src/macos_settings_bridge.mm"
 static void Check(BOOL ok, NSString* message) { if (!ok) { NSLog(@"FAIL: %@",message); exit(1); } }
 static NSArray<NSView*>* Descendants(NSView* root) {
@@ -19,7 +21,8 @@ int main(int argc,char**argv){@autoreleasepool{
   PreferencesWindowController* controller=[PreferencesWindowController new];
   NSMutableDictionary* panes=[@{@"spaces":fixtures[@"spaces-section"],@"profiles":fixtures[@"profiles-section"],@"extensions":fixtures[@"extensions-section"],@"imports":fixtures[@"home"]} mutableCopy];
   panes[@"passwords"]=fixtures[@"passwords-section"];panes[@"autofill"]=fixtures[@"autofill-section"];panes[@"saved-data"]=fixtures[@"saved-passwords"];
-  controller.snapshot=@{@"selectedPaneId":@"spaces",@"panes":panes,@"toolbarItems":@[@{@"id":@"spaces",@"paneId":@"spaces"},@{@"id":@"profiles",@"paneId":@"profiles"},@{@"id":@"extensions",@"paneId":@"extensions"}]};
+  NSDictionary* snapshot=@{@"selectedPaneId":@"spaces",@"panes":panes,@"toolbarItems":@[@{@"id":@"spaces",@"paneId":@"spaces"},@{@"id":@"profiles",@"paneId":@"profiles"},@{@"id":@"extensions",@"paneId":@"extensions"}]};
+  controller.snapshot=snapshot;
   controller.selectedPaneId=@"spaces";[controller rebuildToolbar];[controller rebuildPaneContent];
   NSButton* entry=[NSButton buttonWithTitle:@"Bring In" target:nil action:nil];
   NSDictionary* action=@{@"type":@"import-data",@"operation":@"open",@"kind":@"tabs"};
@@ -48,8 +51,18 @@ int main(int argc,char**argv){@autoreleasepool{
   [controller selectPane:@"extensions" emitAction:YES];
   NSPopUpButton* popup=[NSPopUpButton new];[popup addItemWithTitle:@"Chrome"];
   objc_setAssociatedObject(popup.selectedItem,kActionPayloadKey,@{@"type":@"import-data",@"operation":@"source",@"kind":@"extensions",@"source":@"chrome"},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  // The pane on hand is the previous import's finished review; the handler answers with this pick's discovery.
+  importActionReply=JsonString(@{@"panes":@{@"imports":fixtures[@"loading-spaces"]}});
   [controller settingsPopupSelectionChanged:popup];
+  importActionReply=nil;
   Check([controller.selectedPaneId isEqual:@"imports"],@"Source menus also navigate into imports");
+  NSUInteger openingSpinners=0,previousChoices=0;
+  for(NSView* view in Descendants(controller.paneContainer)){
+    if([view isKindOfClass:NSProgressIndicator.class])openingSpinners++;
+    if([view isKindOfClass:RadiusSettingsImportChoiceRow.class])previousChoices++;
+  }
+  Check(openingSpinners==1 && previousChoices==0,@"A source pick opens on its own discovery, never the previous import's review");
+  controller.snapshot=snapshot;
   for(NSString* theme in @[@"light",@"dark"]){
     controller.window.appearance=[NSAppearance appearanceNamed:[theme isEqual:@"dark"]?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
     for(NSString* name in fixtures){
