@@ -76,20 +76,38 @@ export function loadFaviconMaps(profilePath: string | undefined): SourceFaviconM
   if (!existsSync(dbPath)) return maps
 
   try {
-    const rows = queryFaviconCache(dbPath, `
-      SELECT icon_mapping.page_url, hex(favicon_bitmaps.image_data) AS image_data_hex
+    // An icon is shared by every page of its site. Joining the bitmaps onto
+    // the pages repeats each image once per page, which for a long-lived
+    // profile is more than one query can return. Read each image once and
+    // match it to its pages here.
+    const [bitmaps, pages] = queryFaviconCache(dbPath, [`
+      SELECT icon_id, width, hex(image_data) AS image_data_hex
+      FROM favicon_bitmaps
+      WHERE length(image_data) > 0
+      ORDER BY width DESC
+    `, `
+      SELECT icon_mapping.page_url, icon_mapping.icon_id
       FROM icon_mapping
       JOIN favicons ON icon_mapping.icon_id = favicons.id
-      JOIN favicon_bitmaps ON favicon_bitmaps.icon_id = favicons.id
-      WHERE length(favicon_bitmaps.image_data) > 0
-      ORDER BY favicon_bitmaps.width DESC
-    `)
-    for (const row of rows) {
-      const pageUrl = String(row.page_url ?? '')
+    `])
+    const widestByIcon = new Map<unknown, { width: number; dataUrl: string }>()
+    for (const row of bitmaps) {
       const imageHex = String(row.image_data_hex ?? '')
+      if (!imageHex || widestByIcon.has(row.icon_id)) continue
+      widestByIcon.set(row.icon_id, {
+        width: Number(row.width) || 0,
+        dataUrl: `data:image/png;base64,${Buffer.from(imageHex, 'hex').toString('base64')}`,
+      })
+    }
+    const icons = pages.flatMap((row) => {
+      const icon = widestByIcon.get(row.icon_id)
+      return icon ? [{ pageUrl: String(row.page_url ?? ''), ...icon }] : []
+    })
+    // Widest first, so a page, its origin and its host each keep their sharpest icon.
+    icons.sort((a, b) => b.width - a.width)
+    for (const { pageUrl, dataUrl } of icons) {
       const normalized = normalizeSourceFaviconUrl(pageUrl) ?? pageUrl
-      if (!pageUrl || !imageHex || maps.byUrl.has(normalized)) continue
-      const dataUrl = `data:image/png;base64,${Buffer.from(imageHex, 'hex').toString('base64')}`
+      if (!pageUrl || maps.byUrl.has(normalized)) continue
       maps.byUrl.set(normalized, dataUrl)
       const origin = originForUrl(pageUrl)
       if (origin && !maps.byOrigin.has(origin)) maps.byOrigin.set(origin, dataUrl)
