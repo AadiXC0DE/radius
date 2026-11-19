@@ -28,6 +28,7 @@ import {
 import { runBrowserImport } from './browser-import-orchestrator'
 import { createPreparedBrowserImport } from './prepared-browser-import'
 import { readImportInBackground } from './background-import-task'
+import { attachDiaTabFavicons } from './lib/dia-tab-favicons'
 import { ImportContext } from '@main/features/settings/import-data/context'
 import { readDiaEncryptedTabTree } from './dia-sqlcipher-tabs'
 import { expandDiaImportSpaces } from './dia-import-spaces'
@@ -214,33 +215,6 @@ function workspacePreviewItemsForProfile(profile: DiscoveredBrowserImportProfile
       ...(faviconDataUrl ? { faviconDataUrl } : {}),
     }
   })
-}
-
-// Dia keeps each tab's artwork, including favorites that were never loaded,
-// outside the Chromium Favicons store. Carry it on the snapshot so the review
-// preview and the imported tabs both show it. Local files only, read off-thread.
-async function attachDiaTabFavicons(
-  profiles: DiscoveredBrowserImportProfile[],
-): Promise<DiscoveredBrowserImportProfile[]> {
-  return Promise.all(profiles.map(async (profile) => {
-    const snapshot = profile.pendingImportedTabsSnapshot
-    if (profile.browser !== 'dia' || !snapshot?.tabs.length) return profile
-    try {
-      const icons = await readImportInBackground({
-        kind: 'dia-favicons',
-        profilePath: profile.profilePath,
-        userDataPath: profile.userDataPath,
-        tabs: snapshot.tabs.map(tab => ({ url: tab.url, sourceId: tab.sourceId })),
-      })
-      return { ...profile, pendingImportedTabsSnapshot: { ...snapshot, tabs: snapshot.tabs.map((tab, index) => {
-        const icon = icons[index]
-        return icon && !tab.favicons?.length ? { ...tab, favicons: [icon] } : tab
-      }) } }
-    } catch {
-      // Site icons are cosmetic: the tabs still import and load their own later.
-      return profile
-    }
-  }))
 }
 
 function browserDisplayName(browser: BrowserImportSource, fallback: string): string {
@@ -753,7 +727,7 @@ async function runBrowserImportWizardFlow(
   // Preserve Dia's individual spaces and their themes after the consented read;
   // do not collapse its entire tab tree into one default-colored workspace.
   selectedProfiles = expandDiaImportSpaces(diaTabsRefresh.profiles, diaTrees)
-  selectedProfiles = await attachDiaTabFavicons(selectedProfiles)
+  selectedProfiles = await attachDiaTabFavicons(selectedProfiles, task => readImportInBackground(task))
   ensureCurrent()
   const sourceAppearances = await Promise.all(selectedProfiles.map(async profile => {
     const candidate = await addImportAppearance({ id: profile.id, source: profile.browser,

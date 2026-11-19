@@ -88,6 +88,7 @@ function harness(results: DialogResult[], scans: Array<() => Promise<DiscoverBro
     } },
     './browser-import-recovery': { chooseBrowserImportRecovery: async () => ({}) },
     './chromium-session-unlock': { unlockChromiumImportTabs: async (profile: unknown) => { events.push('unlock-tabs'); return profile } },
+    './lib/dia-tab-favicons': { attachDiaTabFavicons: async (profiles: unknown) => profiles },
     './browser-import-source-read': { prepareBrowserImportSource: (input: unknown) => input, browserImportFidelityWarnings: () => fidelityWarnings },
     './browser-secret-import': { prepareBrowserSecretImportAccess: async () => {
       events.push('secrets')

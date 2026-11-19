@@ -200,15 +200,18 @@ export function faviconForUrl(maps: SourceFaviconMaps, url: string): string | un
     ?? maps.byHost.get(hostForUrl(url) ?? '')
 }
 
+// Dia's cache sits beside "User Data"; hydrated candidates may carry only the profile path.
+function diaUserDataPathForContext(context: Pick<SourceFaviconContext, 'profilePath' | 'userDataPath'>): string | undefined {
+  return context.userDataPath ?? (context.profilePath ? dirname(context.profilePath) : undefined)
+}
+
 export function createSourceFaviconLookup(context: SourceFaviconContext): SourceFaviconLookup {
-  // Dia's cache sits beside "User Data"; hydrated candidates may carry only the profile path.
-  const diaUserDataPath = context.userDataPath ?? (context.profilePath ? dirname(context.profilePath) : undefined)
   return {
     maps: loadFaviconMaps(context.profilePath),
     arcSidebarCache: context.browser === 'arc'
       ? loadArcSidebarFaviconCache(context.userDataPath)
       : new Map<string, string>(),
-    diaFaviconCache: loadDiaFaviconCache(context.browser === 'dia' ? diaUserDataPath : undefined),
+    diaFaviconCache: loadDiaFaviconCache(context.browser === 'dia' ? diaUserDataPathForContext(context) : undefined),
   }
 }
 
@@ -225,7 +228,11 @@ export function faviconForImportedTab(
   // Prefer a sharp icon: Dia's own artwork at >= 32 px, then a >= 32 px
   // Chromium bitmap for the page, and only then Dia's small (16 px) image.
   if (dia.width >= PREFERRED_FAVICON_MIN_WIDTH) return dia.dataUrl
-  return cached && pngDataUrlWidth(cached) >= PREFERRED_FAVICON_MIN_WIDTH ? cached : dia.dataUrl
+  // A sharper Chromium bitmap only wins when previews can carry it; otherwise
+  // the usable Dia image would be replaced by one the caller has to drop.
+  return cached && cached.length <= SOURCE_FAVICON_MAX_DATA_URL_LENGTH && pngDataUrlWidth(cached) >= PREFERRED_FAVICON_MIN_WIDTH
+    ? cached
+    : dia.dataUrl
 }
 
 /** Best local icon for each imported Dia tab, aligned with `tabs`. Returns plain
@@ -234,9 +241,20 @@ export function diaFaviconsForImportedTabs(
   context: Pick<SourceFaviconContext, 'profilePath' | 'userDataPath'>,
   tabs: readonly SourceFaviconTab[],
 ): Array<string | null> {
-  const lookup = createSourceFaviconLookup({ ...context, browser: 'dia' })
+  const diaFaviconCache = loadDiaFaviconCache(diaUserDataPathForContext(context))
+  // Copying and reading the Chromium Favicons database is the expensive part;
+  // skip it entirely when Dia's own artwork already covers every tab sharply.
+  let lookup: SourceFaviconLookup | undefined
+  const chromiumLookup = (): SourceFaviconLookup => (lookup ??= {
+    maps: loadFaviconMaps(context.profilePath),
+    arcSidebarCache: new Map<string, string>(),
+    diaFaviconCache,
+  })
   return tabs.map((tab) => {
-    const favicon = faviconForImportedTab(tab, lookup)
+    const dia = tab.sourceId ? diaFaviconCache.get(tab.sourceId) : undefined
+    const favicon = dia && dia.width >= PREFERRED_FAVICON_MIN_WIDTH
+      ? dia.dataUrl
+      : faviconForImportedTab(tab, chromiumLookup())
     return favicon && favicon.length <= SOURCE_FAVICON_MAX_DATA_URL_LENGTH ? favicon : null
   })
 }

@@ -12,6 +12,8 @@ import {
   faviconForImportedTab,
   SOURCE_FAVICON_MAX_DATA_URL_LENGTH,
 } from '../../src/main/features/profiles/import/lib/source-favicon-maps'
+import { attachDiaTabFavicons } from '../../src/main/features/profiles/import/lib/dia-tab-favicons'
+import type { DiscoveredBrowserImportProfile } from '../../src/shared/profiles/contracts'
 
 // Content pane ids and cache file names observed in a Dia 1.57.1 profile.
 const CALENDAR_PANE = '11111111-2222-4333-8444-555555555555'
@@ -101,4 +103,78 @@ test('a 16 px Dia icon yields to a sharper Chromium bitmap and is kept when ther
   } finally {
     rmSync(dia.root, { recursive: true, force: true })
   }
+})
+
+test('a sharper Chromium bitmap too large for previews does not replace a usable Dia icon', () => {
+  const dia = diaFixture()
+  try {
+    const small = pngHeader(16)
+    dia.write(YOUTUBE_PANE, small)
+    const oversizedSharp = pngHeader(64, SOURCE_FAVICON_MAX_DATA_URL_LENGTH)
+    execFileSync('sqlite3', [join(dia.profilePath, 'Favicons'), `
+      CREATE TABLE icon_mapping(page_url TEXT, icon_id INTEGER);
+      CREATE TABLE favicons(id INTEGER);
+      CREATE TABLE favicon_bitmaps(icon_id INTEGER, image_data BLOB, width INTEGER);
+      INSERT INTO icon_mapping VALUES ('https://youtube.com/',1);
+      INSERT INTO favicons VALUES (1);
+      INSERT INTO favicon_bitmaps VALUES (1,x'${oversizedSharp.toString('hex')}',64);
+    `])
+
+    const icons = diaFaviconsForImportedTabs({ profilePath: dia.profilePath, userDataPath: dia.userDataPath }, [
+      { url: 'https://youtube.com', sourceId: YOUTUBE_PANE },
+    ])
+    assert.deepEqual(icons, [dataUrl(small)])
+  } finally {
+    rmSync(dia.root, { recursive: true, force: true })
+  }
+})
+
+test('Dia Spaces from one source profile share a single favicon read', async () => {
+  const space = (id: string, tabs: Array<{ url: string; sourceId?: string; favicons?: string[] }>): DiscoveredBrowserImportProfile => ({
+    id,
+    browser: 'dia',
+    browserName: 'Dia',
+    profileName: id,
+    profilePath: '/synthetic/Dia/User Data/Default',
+    userDataPath: '/synthetic/Dia/User Data',
+    pendingImportedTabsSnapshot: { version: 1, tabs, groups: [], activeTabIndex: null },
+    supportedSurfaces: ['tabs'],
+    availability: [],
+    warnings: [],
+  })
+  const profiles = [
+    space('work', [{ url: 'https://calendar.google.com', sourceId: CALENDAR_PANE }, { url: 'https://only-work.test/' }]),
+    space('home', [{ url: 'https://calendar.google.com', sourceId: CALENDAR_PANE }, { url: 'https://kept.test/', favicons: ['data:image/png;base64,kept'] }]),
+    { ...space('chrome', [{ url: 'https://chrome.test/' }]), browser: 'chrome' as const, profilePath: '/synthetic/Chrome/Default' },
+  ]
+  const reads: Array<{ profilePath: string; tabs: Array<{ url: string; sourceId?: string }> }> = []
+  let active = 0
+  let maxActive = 0
+  const result = await attachDiaTabFavicons(profiles, async (task) => {
+    active += 1
+    maxActive = Math.max(maxActive, active)
+    reads.push({ profilePath: task.profilePath, tabs: task.tabs })
+    await new Promise(resolve => setTimeout(resolve, 5))
+    active -= 1
+    return task.tabs.map(tab => (tab.sourceId === CALENDAR_PANE ? 'data:image/png;base64,calendar' : null))
+  })
+
+  assert.equal(reads.length, 1)
+  assert.equal(maxActive, 1)
+  assert.equal(reads[0]?.profilePath, '/synthetic/Dia/User Data/Default')
+  assert.deepEqual(reads[0]?.tabs.map(tab => tab.url), ['https://calendar.google.com', 'https://only-work.test/', 'https://kept.test/'])
+  assert.deepEqual(result[0]?.pendingImportedTabsSnapshot?.tabs.map(tab => tab.favicons), [['data:image/png;base64,calendar'], undefined])
+  assert.deepEqual(result[1]?.pendingImportedTabsSnapshot?.tabs.map(tab => tab.favicons), [['data:image/png;base64,calendar'], ['data:image/png;base64,kept']])
+  assert.equal(result[2], profiles[2])
+})
+
+test('a failed Dia favicon read leaves the imported tabs unchanged', async () => {
+  const profile: DiscoveredBrowserImportProfile = {
+    id: 'dia:default', browser: 'dia', browserName: 'Dia', profileName: 'Default',
+    profilePath: '/synthetic/Dia/User Data/Default', userDataPath: '/synthetic/Dia/User Data',
+    pendingImportedTabsSnapshot: { version: 1, tabs: [{ url: 'https://calendar.google.com', sourceId: CALENDAR_PANE }], groups: [], activeTabIndex: null },
+    supportedSurfaces: ['tabs'], availability: [], warnings: [],
+  }
+  const [result] = await attachDiaTabFavicons([profile], async () => { throw new Error('worker unavailable') })
+  assert.equal(result, profile)
 })
