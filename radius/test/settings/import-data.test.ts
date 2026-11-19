@@ -90,6 +90,27 @@ test('leaving slow discovery cancels it; late results cannot replace a newer sou
   assert.equal(calls.length, 0)
 })
 
+test('a source pick presents its own discovery before its action yields, never the previous review', async () => {
+  let finish!: () => void
+  const scan = new Promise<void>((resolve) => { finish = resolve })
+  const { flow } = setup({
+    discover: async (_kind, source) => {
+      if (source === 'dia') await scan
+      return [{ id: source, name: source, source, profilePath: `/test/${source}` }]
+    },
+  })
+  await flow.handle(action('source', { kind: 'tabs', source: 'arc' }))
+  assert.ok(flow.snapshot().rows!.some((row) => row.id === 'import-select-arc'))
+  // Native Settings opens the pane from the reply to this call, with no snapshot in between.
+  const pick = flow.handle(action('source', { kind: 'tabs', source: 'dia' }))
+  const opening = flow.snapshot()
+  assert.equal(opening.introDescription, 'From Dia')
+  assert.deepEqual(opening.rows!.map((row) => row.id), ['import-discovering'])
+  finish()
+  await pick
+  assert.ok(flow.snapshot().rows!.some((row) => row.id === 'import-select-dia'))
+})
+
 test('failed and empty discovery recover without displaying import controls', async () => {
   let attempts = 0
   const { flow } = setup({ discover: async () => {

@@ -2,6 +2,7 @@ import { parseSpaceLook, type SpaceLook } from '@shared/profiles/space-look'
 import { parseSpaceIcon } from '@shared/profiles/spaces'
 import type {
   NativeSettingsAction,
+  NativeSettingsActionReply,
   NativeSettingsSnapshot,
 } from '@shared/settings/contracts'
 import type { AppearanceSnapshot } from '@shared/appearance/contracts'
@@ -21,7 +22,7 @@ type NativeBridgeModule = {
   closeSpaceThemeEditor?: () => boolean
   showSettingsWindow: (
     snapshotJson: string,
-    callbacks?: { onAction?: (actionJson: string) => void; onClose?: () => void },
+    callbacks?: { onAction?: (actionJson: string) => string | void; onClose?: () => void },
   ) => boolean
   updateSettingsWindow: (snapshotJson: string) => boolean
   updateSettingsAppearance: (appearanceJson: string) => boolean
@@ -326,7 +327,7 @@ export type MacNativeSettingsBridge = {
   closeSpaceThemeEditor: () => boolean
   showWindow: (
     snapshot: NativeSettingsSnapshot,
-    callbacks?: { onAction?: (action: NativeSettingsAction) => void; onClose?: () => void },
+    callbacks?: { onAction?: (action: NativeSettingsAction) => NativeSettingsActionReply | void; onClose?: () => void },
   ) => boolean
   updateWindow: (snapshot: NativeSettingsSnapshot) => boolean
   updateAppearance: (appearance: AppearanceSnapshot) => boolean
@@ -649,7 +650,8 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
           ? (actionJson) => {
               const action = parseNativeAction(actionJson, NOOP_ACTION)
               logNativeSettingsApiKeyAction(action)
-              callbacks.onAction?.(action)
+              const reply = callbacks.onAction?.(action)
+              return reply ? JSON.stringify(reply) : undefined
             }
           : undefined,
         onClose: callbacks?.onClose,

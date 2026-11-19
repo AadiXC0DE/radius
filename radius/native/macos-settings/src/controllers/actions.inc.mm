@@ -138,6 +138,16 @@
   RadiusSettingsPresentMenu(agentMenu, sender);
 }
 
+- (void)adoptPanesFromActionReply:(NSString*)replyJson {
+  NSDictionary* panes = SnapshotPanes(ParseSnapshotJson(replyJson));
+  if (!panes.count) return;
+  NSMutableDictionary* snapshot = [self.snapshot mutableCopy];
+  NSMutableDictionary* merged = [SnapshotPanes(self.snapshot) mutableCopy];
+  [merged addEntriesFromDictionary:panes];
+  snapshot[@"panes"] = merged;
+  self.snapshot = snapshot;
+}
+
 - (void)performNativeRowAction:(id)sender {
   id associated = objc_getAssociatedObject(sender, kActionPayloadKey);
   if ([associated isKindOfClass:[NSDictionary class]]) {
@@ -167,7 +177,11 @@
       if (entry && ![self.selectedPaneId isEqual:@"imports"] && SnapshotPane(self.snapshot,@"imports")) {
         if ([self.selectedPaneId isEqual:@"profiles"] && self.showingProfileDetail && self.selectedProfileId.length)
           payload[@"profileId"] = self.selectedProfileId;
+        // The pane held here still describes the previous import. The handler
+        // answers with the one this action starts, so that is what opens.
+        [self adoptPanesFromActionReply:EmitActionPayload(payload)];
         [self visitSettingsRoute:@{@"paneId":@"imports"}];
+        return;
       } else if ([payload[@"operation"] isEqual:@"back"] && [self.selectedPaneId isEqual:@"imports"]) {
         if (self.navigationIndex > 0) [self settingsGoBack:nil];
         else [self selectPane:NativeString(SnapshotPane(self.snapshot,@"imports")[@"parentPaneId"],@"profiles") emitAction:YES];

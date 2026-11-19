@@ -1221,6 +1221,13 @@ function getContentBlockingPrefsForSettings(
   }
 }
 
+/** The Bring In pane as native Settings shows it, for a snapshot or an action reply. */
+export function buildSettingsImportPane(): NativeSettingsPaneSnapshot {
+  const pane = getSettingsImportFlow().snapshot()
+  for (const row of pane.rows ?? []) if (row.id === 'safari-export-guide') row.imagePath = resolveBrowserShellAssetPath('settings/browser-import/safari-export-menu.png')
+  return pane
+}
+
 export async function buildNativeSettingsSnapshot(
   options?: SettingsWindowShowOptions,
   buildOptions: { harnessAuthMode?: HarnessAuthSnapshotMode } = {},
@@ -1682,7 +1689,7 @@ export async function buildNativeSettingsSnapshot(
   }
   panes['saved-data'] = getSavedDataLibrarySnapshot()
   arrangeSettingsImports(panes, getSettingsImportFlow())
-  for (const row of panes.imports.rows ?? []) if (row.id === 'safari-export-guide') row.imagePath = resolveBrowserShellAssetPath('settings/browser-import/safari-export-menu.png')
+  panes.imports = buildSettingsImportPane()
 
   const toolbarPaneId = panes[selectedPaneId]?.parentPaneId ?? selectedPaneId
   const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === toolbarPaneId) ? toolbarPaneId : 'general'
