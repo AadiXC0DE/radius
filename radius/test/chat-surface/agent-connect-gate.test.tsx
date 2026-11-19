@@ -80,6 +80,7 @@ function mountGate(initial: { connectionStatus: AgentConnectionStatusMap | null;
     banner: () => gate.banner,
     gate: () => gate,
     requestConnect: (provider: string) => act(() => { gate.requestConnect(provider) }),
+    draftChanged: () => act(() => { gate.draftChanged() }),
     hold: async (held: Held, provider: string) => {
       let result = false
       await act(async () => { result = await gate.gate(held, provider) })
@@ -468,7 +469,7 @@ it('runs the stale-session warning before a released message goes out', async ()
     staleResumeGate: warn,
     conversationId: 'chat-1',
     provider: 'codex-bridge',
-    isCurrentConversation: () => true,
+    isStillCurrent: () => true,
     send,
   })
   // The warning card took the send over; it decides what happens next.
@@ -480,14 +481,14 @@ it('runs the stale-session warning before a released message goes out', async ()
     staleResumeGate: clear,
     conversationId: 'chat-1',
     provider: 'codex-bridge',
-    isCurrentConversation: () => true,
+    isStillCurrent: () => true,
     send,
   })
   expect(send).toHaveBeenCalledTimes(1)
   expect(send).toHaveBeenCalledWith({ text: 'hello' })
 })
 
-it('drops a released message when the conversation changed during the stale-session check', async () => {
+it('drops a released message when the conversation or draft changed during the stale-session check', async () => {
   const send = vi.fn<(held: Held) => void>()
   let current = true
   const clear = { gate: vi.fn(async () => { current = false; return false }) }
@@ -495,10 +496,25 @@ it('drops a released message when the conversation changed during the stale-sess
     staleResumeGate: clear,
     conversationId: 'chat-1',
     provider: 'codex-bridge',
-    isCurrentConversation: () => current,
+    isStillCurrent: () => current,
     send,
   })
   expect(send).not.toHaveBeenCalled()
+})
+
+it('lets a surface see that the draft changed after a message was released', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  await view.hold({ text: 'hello' }, 'codex-bridge')
+  let versionAtRelease = -1
+  view.onProceed.mockImplementation(() => { versionAtRelease = view.gate().draftVersion() })
+
+  view.update({ connectionStatus: { 'codex-bridge': true } })
+  expect(view.onProceed).toHaveBeenCalledTimes(1)
+  expect(view.gate().draftVersion()).toBe(versionAtRelease)
+
+  // The surface is still checking the stale-session warning when the user types.
+  view.draftChanged()
+  expect(view.gate().draftVersion()).not.toBe(versionAtRelease)
 })
 
 it('stops a send whose conversation changed during its status read even when the provider is connected', async () => {
@@ -551,4 +567,55 @@ it('drops a message held for another provider when the model picker opens Settin
   expect(view.banner()).toBeNull()
   view.update({ connectionStatus: { 'claude-code': true, cursor: false } })
   expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('gives up a held message when the draft is edited, and keeps the banner', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  await view.hold({ text: 'hello' }, 'codex-bridge')
+  view.clickAction()
+  expect(view.text()).toContain('Your message sends when you are connected.')
+
+  // Sending the held message would clear what the user is typing now.
+  view.draftChanged()
+
+  expect(view.banner()?.holdsMessage).toBe(false)
+  expect(view.text()).toContain('Connect your ChatGPT plan')
+  expect(view.text()).not.toContain('Your message sends')
+  // The sign-in that was running carries on.
+  expect(view.text()).toContain('Open sign-in again')
+
+  view.update({ connectionStatus: { 'codex-bridge': true } })
+  expect(view.banner()).toBeNull()
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('does not hold a send whose draft was edited while its status was read', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  const read = deferred<BrowserShellAgentHarnessConnectResponse>()
+  view.check.mockImplementationOnce(() => read.promise)
+  let stopped = false
+  let pending!: Promise<boolean>
+  await act(async () => { pending = view.gate().gate({ text: 'hello' }, 'codex-bridge') })
+
+  view.draftChanged()
+  await act(async () => {
+    read.resolve({ status: 'not-connected' })
+    stopped = await pending
+  })
+
+  expect(stopped).toBe(true)
+  expect(view.banner()).toBeNull()
+  view.update({ connectionStatus: { 'codex-bridge': true } })
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('ignores draft changes when nothing is held', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  view.draftChanged()
+  expect(view.banner()).toBeNull()
+
+  view.requestConnect('codex-bridge')
+  view.draftChanged()
+  expect(view.banner()?.prompt.provider).toBe('codex-bridge')
+  expect(view.text()).toContain('Open sign-in again')
 })

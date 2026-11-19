@@ -121,6 +121,9 @@ function canWriteWindowSnapshotToNative(snapshot: BrowserShellTabSessionSnapshot
   return snapshot.tabs.length > 0 || snapshot.groups.length > 0
 }
 
+/** The native store answered, but with something that is not a tab session. */
+class InvalidNativeTabSessionError extends Error {}
+
 function readProfileSnapshot(profileId: string | null, strict = false, registry = getProfileRegistry()): BrowserShellProfileTabSessionSnapshot | null {
   return observeSyncOperation('persistence.read', () => readProfileSnapshotImpl(profileId, strict, registry))
 }
@@ -141,7 +144,7 @@ function readProfileSnapshotImpl(profileId: string | null, strict: boolean, regi
     if (raw != null && !snapshot) {
       invalidSnapshot = true
       reportTabSessionFailure('read', 'invalid-snapshot')
-      if (strict) throw new Error('Invalid native browser tab session')
+      if (strict) throw new InvalidNativeTabSessionError('Invalid native browser tab session')
       return null
     }
     reportTabSessionSuccess('read', performance.now() - startedAt)
@@ -278,7 +281,26 @@ function writeProfileWindowSnapshotImpl(profileId: string | null, windowSessionI
     ...windowSnapshot,
     ...browserShellTabSessionSnapshotForNativeRestore(snapshot),
   }
-  const previousProfileSnapshot = readProfileSnapshot(profileId)
+  if (typeof browserSession?.setBrowserTabSessionWindow !== 'function') {
+    reportTabSessionFailure('write', 'api-unavailable')
+    console.error('[browser-shell] native browser tab session window write API is unavailable')
+    return false
+  }
+  let previousProfileSnapshot: BrowserShellProfileTabSessionSnapshot | null
+  try {
+    previousProfileSnapshot = readProfileSnapshot(profileId, true)
+  } catch (error) {
+    // A session that cannot be read is not an empty one. Without it there is
+    // nothing to check the write against, and rolling back a failed write
+    // would clear every saved window of the profile. Leave it untouched. A
+    // stored value that is not a session at all cannot be restored either, so
+    // that one is still replaced.
+    if (!(error instanceof InvalidNativeTabSessionError)) {
+      console.warn('[browser-shell] skipped saving a tab session window; the saved session could not be read', error)
+      return false
+    }
+    previousProfileSnapshot = null
+  }
   // Retain every imported space when one window is subsequently saved.
   const maxWindows = Math.max(MAX_WINDOWS, (previousProfileSnapshot?.windows.length ?? 0) + 1)
   const expectedProfileSnapshot = upsertProfileWindowSession(
@@ -291,11 +313,6 @@ function writeProfileWindowSnapshotImpl(profileId: string | null, windowSessionI
       updatedAt,
     },
   )
-  if (typeof browserSession?.setBrowserTabSessionWindow !== 'function') {
-    reportTabSessionFailure('write', 'api-unavailable')
-    console.error('[browser-shell] native browser tab session window write API is unavailable')
-    return false
-  }
   try {
     browserSession.setBrowserTabSessionWindow(
       nativeWindowSnapshot,

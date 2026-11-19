@@ -2524,7 +2524,10 @@ function ChatInternalPage({
 
   const handleDraftContentChange = React.useCallback((content: { html: string }) => {
     const html = content.html.trim()
-    draftHtmlRef.current = html && html !== '<p></p>' ? html : undefined
+    const next = html && html !== '<p></p>' ? html : undefined
+    // An edit gives up a send held for sign-in; delivering it would clear this draft.
+    if (draftHtmlRef.current !== next) agentConnectGateRef.current?.draftChanged()
+    draftHtmlRef.current = next
   }, [])
 
   const handleAddSelectionToChat = React.useCallback((text: string) => {
@@ -2648,6 +2651,11 @@ function ChatInternalPage({
       skipStaleResumeGate?: boolean
       /** Set when re-dispatching a send held until its provider connected. */
       skipAgentConnectGate?: boolean
+      /**
+       * The connect gate's draft version when a held send was released. The
+       * send is dropped if the draft changed before the composer is cleared.
+       */
+      heldDraftVersion?: number
     } = {},
   ): Promise<boolean> => {
     const submittedDraft = {
@@ -2714,6 +2722,13 @@ function ChatInternalPage({
       }
     }
 
+    // A send released by the connect gate waited on the checks above, and
+    // waits again on the attachment reads below. Sending clears the composer,
+    // so it must still hold the draft that was held each time a wait ends.
+    const heldDraftChanged = () => options.heldDraftVersion !== undefined
+      && agentConnectGateRef.current?.draftVersion() !== options.heldDraftVersion
+    if (heldDraftChanged()) return false
+
     const trimmed = content.text.trim()
     let liveAttachments: ChatAttachment[]
     try {
@@ -2729,6 +2744,9 @@ function ChatInternalPage({
     const seededAttachments = await persistImageAttachmentDataUrls(
       options.attachments ?? options.imageAttachments ?? [],
     )
+    // Last wait before the composer is cleared for an existing chat. (A new
+    // chat clears later, and only a draft that still matches what was sent.)
+    if (heldDraftChanged()) return false
     const imageAttachments = [...liveAttachments, ...seededAttachments]
     const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
@@ -3335,7 +3353,11 @@ function ChatInternalPage({
     void window.browserShell.openSettings({ section: 'chat' })
   }, [])
   const proceedConnectHeldSubmit = React.useCallback((held: ConnectHeldSubmit) => {
-    void submitContent(held.content, { ...held.options, skipAgentConnectGate: true }).catch(() => undefined)
+    void submitContent(held.content, {
+      ...held.options,
+      skipAgentConnectGate: true,
+      heldDraftVersion: agentConnectGateRef.current?.draftVersion(),
+    }).catch(() => undefined)
   }, [submitContent])
   const visibleErrorMessageRef = useLatestRef(visibleError?.message ?? null)
   const dismissErrorForConnectBanner = React.useCallback(() => {
@@ -3353,6 +3375,11 @@ function ChatInternalPage({
     onHold: dismissErrorForConnectBanner,
   })
   agentConnectGateRef.current = agentConnectGate
+  // Attachments are part of the draft a held send was made from.
+  const composerAttachmentsKey = `${attachments.attachments.map(item => item.id).join(',')}|${quoteAttachments.map(item => item.id).join(',')}`
+  React.useEffect(() => {
+    agentConnectGateRef.current?.draftChanged()
+  }, [composerAttachmentsKey])
 
   const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()
@@ -3763,7 +3790,11 @@ function ChatInternalPage({
     () => withPageContextAttachment(
       mergeQuoteAttachmentsIntoFeature(baseAttachmentFeature, quoteAttachments, removeQuoteAttachment),
       attachedPageContext,
-      dismissPageContext,
+      (id: string) => {
+        // Removing the page card changes what a message held for sign-in would send.
+        agentConnectGateRef.current?.draftChanged()
+        dismissPageContext(id)
+      },
     ),
     [attachedPageContext, baseAttachmentFeature, dismissPageContext, quoteAttachments, removeQuoteAttachment],
   )

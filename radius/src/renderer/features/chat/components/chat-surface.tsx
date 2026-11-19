@@ -2158,11 +2158,14 @@ function ShellChatComposerControllerHost({
   const activeConversationIdRef = useLatestRef(activeConversation.conversation.id)
   const proceedConnectHeldSend = React.useCallback((held: PreparedChatSend) => {
     const conversationId = activeConversation.conversation.id
+    const draftVersion = agentConnectGateRef.current?.draftVersion()
     void deliverConnectHeldSend(held, {
       staleResumeGate: staleResumeGateRef.current,
       conversationId,
       provider: (held.runtime ?? chatContext.runtime).provider,
-      isCurrentConversation: () => activeConversationIdRef.current === conversationId,
+      // Sending clears the composer, so nothing may have changed in it either.
+      isStillCurrent: () => activeConversationIdRef.current === conversationId
+        && agentConnectGateRef.current?.draftVersion() === draftVersion,
       send: proceedHeldStaleSend,
     }).catch(() => undefined)
   }, [activeConversation.conversation.id, activeConversationIdRef, chatContext.runtime, proceedHeldStaleSend])
@@ -2177,6 +2180,21 @@ function ShellChatComposerControllerHost({
     onHold: session.clearError,
   })
   agentConnectGateRef.current = agentConnectGate
+  // A send held for sign-in is given up once the draft it came from changes;
+  // delivering it would clear what the user has written or attached since.
+  const lastDraftHtmlRef = React.useRef<string | null>(null)
+  const handleInputContentChange = React.useCallback<typeof setInputContent>((content) => {
+    const html = content.html ?? content.text
+    if (lastDraftHtmlRef.current !== html) {
+      lastDraftHtmlRef.current = html
+      agentConnectGateRef.current?.draftChanged()
+    }
+    setInputContent(content)
+  }, [setInputContent])
+  const composerAttachmentsKey = `${imageAttachments.map(item => item.id).join(',')}|${quoteAttachments.map(item => item.id).join(',')}`
+  React.useEffect(() => {
+    agentConnectGateRef.current?.draftChanged()
+  }, [composerAttachmentsKey])
 
   const handleSteerWithContentOrQueue = React.useCallback(
     async (content: { text: string; html: string }): Promise<boolean> => {
@@ -2471,7 +2489,11 @@ function ShellChatComposerControllerHost({
         mentionedTabPageItems,
         isCurrentTabAttachmentId: isPageAttachmentId,
         isMentionedTabAttachmentId,
-        onRemoveCurrentTab: removeCurrentTabAttachment,
+        onRemoveCurrentTab: (id) => {
+          // Removing a page card changes what a message held for sign-in would send.
+          agentConnectGateRef.current?.draftChanged()
+          removeCurrentTabAttachment(id)
+        },
         onRemoveMentionedTab: (id) => removeMentionedTabFromEditor(editorRef.current, id),
       }),
     [
@@ -2574,7 +2596,7 @@ function ShellChatComposerControllerHost({
       workspacePath: chatContext.identity.cwdPath,
       extensions: inputExtensions,
       onLongTextPaste: capabilities.attachments ? attachments.addPastedText : undefined,
-      onContentChange: setInputContent,
+      onContentChange: handleInputContentChange,
       onEditorReady: handleEditorReady,
       onFocus: handleComposerFocus,
       onSendWithContent: handleSendWithContent,
@@ -2600,7 +2622,7 @@ function ShellChatComposerControllerHost({
       inputExtensions,
       attachments.addPastedText,
       capabilities.attachments,
-      setInputContent,
+      handleInputContentChange,
     ],
   )
   const shortcutsFeature = React.useMemo(
