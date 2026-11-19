@@ -28,7 +28,8 @@ type ModelPickerPopoverContentComponent = typeof import('./ModelPickerPopoverCon
 let modelPickerPopoverContent: ModelPickerPopoverContentComponent | null = null
 let modelPickerPopoverContentLoad: Promise<void> | null = null
 const modelPickerPopoverContentListeners = new Set<() => void>()
-function warmModelPickerPopoverContent() {
+/** Starts or joins the body's load. Settles once a picker that opens next renders the body, or the load has failed. */
+export function preloadModelPickerPopoverContent(): Promise<void> {
   modelPickerPopoverContentLoad ??= import('./ModelPickerPopoverContent').then(module => {
     modelPickerPopoverContent = module.default
     for (const listener of modelPickerPopoverContentListeners) listener()
@@ -37,7 +38,9 @@ function warmModelPickerPopoverContent() {
     modelPickerPopoverContentLoad = null
     console.error('[model-picker] could not load the popover body', error)
   })
+  return modelPickerPopoverContentLoad
 }
+function warmModelPickerPopoverContent() { void preloadModelPickerPopoverContent() }
 function subscribeModelPickerPopoverContent(listener: () => void) {
   modelPickerPopoverContentListeners.add(listener)
   return () => { modelPickerPopoverContentListeners.delete(listener) }

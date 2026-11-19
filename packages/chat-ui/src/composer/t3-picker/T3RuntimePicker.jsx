@@ -15,7 +15,8 @@ import { modelPickerEntryKey as entryKey, modelPickerSelectionFor as selectionFo
 let modelPickerPopoverContent = null;
 let modelPickerPopoverContentLoad = null;
 const modelPickerPopoverContentListeners = new Set();
-function warmModelPickerPopoverContent() {
+/** Starts or joins the body's load. Settles once a picker that opens next renders the body, or the load has failed. */
+export function preloadModelPickerPopoverContent() {
     modelPickerPopoverContentLoad ??= import('./ModelPickerPopoverContent').then(module => {
         modelPickerPopoverContent = module.default;
         for (const listener of modelPickerPopoverContentListeners)
@@ -25,7 +26,9 @@ function warmModelPickerPopoverContent() {
         modelPickerPopoverContentLoad = null;
         console.error('[model-picker] could not load the popover body', error);
     });
+    return modelPickerPopoverContentLoad;
 }
+function warmModelPickerPopoverContent() { void preloadModelPickerPopoverContent(); }
 function subscribeModelPickerPopoverContent(listener) {
     modelPickerPopoverContentListeners.add(listener);
     return () => { modelPickerPopoverContentListeners.delete(listener); };
