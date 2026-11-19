@@ -8,6 +8,10 @@
 // itself as soon as the provider reports connected, however that happened:
 // the banner's own sign-in, Settings, or a login in a terminal.
 //
+// Delivering a held send clears the composer, so the send is given up if the
+// draft is edited while it waits; the banner stays so the user can still
+// connect.
+//
 // The model picker's "Connect <provider>" button opens the same banner with
 // the sign-in already running and nothing held; it closes once the provider
 // is connected.
@@ -78,6 +82,13 @@ export interface AgentConnectGate<T> {
    * dropped, since connecting this provider cannot deliver it.
    */
   requestConnect: (provider: string) => void
+  /**
+   * The composer's draft changed: its text was edited, or an attachment was
+   * added or removed. Delivering a held send clears the composer, so a send
+   * held from an earlier draft is given up rather than wipe out what the user
+   * has written since. The banner stays, without the promise to send.
+   */
+  draftChanged: () => void
   banner: AgentConnectBannerState | null
 }
 
@@ -276,6 +287,13 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
     startSignIn(provider)
   }, [optionsRef, setPending, startSignIn])
 
+  const draftChanged = React.useCallback(() => {
+    // A status read still out belongs to the draft as it was.
+    epochRef.current += 1
+    const current = pendingRef.current
+    if (current?.held) setPending({ ...current, held: null })
+  }, [setPending])
+
   const onDismiss = React.useCallback(() => setPending(null), [setPending])
 
   const banner = React.useMemo<AgentConnectBannerState | null>(() => (
@@ -284,5 +302,5 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
       : null
   ), [busy, error, onConnect, onDismiss, pending])
 
-  return { gate, requestConnect, banner }
+  return { gate, requestConnect, draftChanged, banner }
 }

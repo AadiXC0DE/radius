@@ -2524,7 +2524,10 @@ function ChatInternalPage({
 
   const handleDraftContentChange = React.useCallback((content: { html: string }) => {
     const html = content.html.trim()
-    draftHtmlRef.current = html && html !== '<p></p>' ? html : undefined
+    const next = html && html !== '<p></p>' ? html : undefined
+    // An edit gives up a send held for sign-in; delivering it would clear this draft.
+    if (draftHtmlRef.current !== next) agentConnectGateRef.current?.draftChanged()
+    draftHtmlRef.current = next
   }, [])
 
   const handleAddSelectionToChat = React.useCallback((text: string) => {
@@ -3353,6 +3356,11 @@ function ChatInternalPage({
     onHold: dismissErrorForConnectBanner,
   })
   agentConnectGateRef.current = agentConnectGate
+  // Attachments are part of the draft a held send was made from.
+  const composerAttachmentsKey = `${attachments.attachments.map(item => item.id).join(',')}|${quoteAttachments.map(item => item.id).join(',')}`
+  React.useEffect(() => {
+    agentConnectGateRef.current?.draftChanged()
+  }, [composerAttachmentsKey])
 
   const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()
