@@ -384,6 +384,8 @@ type StaleHeldSubmit = {
     htmlContent?: string
     includeComposerAttachments?: boolean
     clearComposerOnSend?: boolean
+    /** The composer's draft version when the send was made; see `submitContent`. */
+    heldDraftVersion?: number
   }
 }
 
@@ -2713,7 +2715,13 @@ function ChatInternalPage({
     if (!options.skipStaleResumeGate && !options.resubmit && resolvedChatId && !firstChatSubmit.pendingClientMessageId && content.text.trim()) {
       const staleGate = staleResumeGateRef.current
       const gateProvider = runtimeForModelSelection(content.modelSelection).provider
-      if (staleGate && await staleGate.gate({ content, options }, resolvedChatId, gateProvider)) {
+      // The warning can sit there while the composer stays editable; remember
+      // which draft this send came from.
+      const heldOptions = {
+        ...options,
+        heldDraftVersion: options.heldDraftVersion ?? agentConnectGateRef.current?.draftVersion(),
+      }
+      if (staleGate && await staleGate.gate({ content, options: heldOptions }, resolvedChatId, gateProvider)) {
         debugChatSend('internal-page:submit-held-stale-resume', {
           chatId: resolvedChatId,
           provider: gateProvider,
@@ -3280,7 +3288,16 @@ function ChatInternalPage({
     await getRadiusCoreChatApi()?.dismissResumeWarning?.(request)
   }, [])
   const proceedHeldStaleSubmit = React.useCallback((held: StaleHeldSubmit) => {
-    void submitContent(held.content, { ...held.options, skipStaleResumeGate: true }).catch(() => undefined)
+    // The user chose to send this from the warning. If the composer has moved
+    // on since the send was made, it still goes out, but what is there now is
+    // kept instead of cleared.
+    const draftMoved = held.options.heldDraftVersion !== undefined
+      && agentConnectGateRef.current?.draftVersion() !== held.options.heldDraftVersion
+    void submitContent(held.content, {
+      ...held.options,
+      skipStaleResumeGate: true,
+      ...(draftMoved ? { heldDraftVersion: undefined, clearComposerOnSend: false } : {}),
+    }).catch(() => undefined)
   }, [submitContent])
   const summarizeThenSendHeldSubmit = React.useCallback((held: StaleHeldSubmit, summarizeCommand: string) => {
     if (!held.content.text.trim()) {

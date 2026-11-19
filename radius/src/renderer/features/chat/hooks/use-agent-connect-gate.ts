@@ -122,6 +122,28 @@ export async function deliverConnectHeldSend<T>(held: T, options: {
   if (!heldForWarning && options.isStillCurrent()) options.send(held)
 }
 
+/**
+ * Remembers which draft each held send was made from. Delivering a held send
+ * clears the composer, which is only right while the composer still holds
+ * that draft; once the draft has moved on, the send may still go out but must
+ * leave the composer alone.
+ */
+export function createHeldDraftTracker<T extends object>(currentDraftVersion: () => number): {
+  /** Call when a send is handed to the pre-send gates, before any wait. */
+  record: (held: T) => void
+  /** True while the composer still holds the draft `held` was made from. */
+  ownsDraft: (held: T) => boolean
+} {
+  const versions = new WeakMap<T, number>()
+  return {
+    record: (held) => { versions.set(held, currentDraftVersion()) },
+    ownsDraft: (held) => {
+      const version = versions.get(held)
+      return version === undefined || version === currentDraftVersion()
+    },
+  }
+}
+
 /** A status read must not stall a send for longer than this. */
 const CONNECT_CHECK_TIMEOUT_MS = 4_000
 

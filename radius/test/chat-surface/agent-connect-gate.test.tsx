@@ -8,6 +8,7 @@ import type { AgentConnectionStatusMap } from '../../src/shared/agent-auth/conne
 import type { BrowserShellAgentHarnessConnectResponse } from '../../src/shared/agent-auth/contracts'
 import { AgentConnectBanner } from '../../src/renderer/features/chat/components/agent-connect-banner'
 import {
+  createHeldDraftTracker,
   deliverConnectHeldSend,
   useAgentConnectGate,
   type AgentConnectGate,
@@ -618,4 +619,33 @@ it('ignores draft changes when nothing is held', async () => {
   view.draftChanged()
   expect(view.banner()?.prompt.provider).toBe('codex-bridge')
   expect(view.text()).toContain('Open sign-in again')
+})
+
+it('tells whether the composer still holds the draft a held send was made from', () => {
+  let version = 0
+  const tracker = createHeldDraftTracker<Held>(() => version)
+  const first = { text: 'first' }
+  tracker.record(first)
+  expect(tracker.ownsDraft(first)).toBe(true)
+
+  // The user edits while the send waits on sign-in or the stale-session warning.
+  version += 1
+  expect(tracker.ownsDraft(first)).toBe(false)
+
+  // A send made from the edited draft owns it; the older one still does not.
+  const second = { text: 'second' }
+  tracker.record(second)
+  expect(tracker.ownsDraft(second)).toBe(true)
+  expect(tracker.ownsDraft(first)).toBe(false)
+})
+
+it('follows the gate\'s own draft version', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  const tracker = createHeldDraftTracker<Held>(() => view.gate().draftVersion())
+  const held = { text: 'hello' }
+  tracker.record(held)
+  expect(tracker.ownsDraft(held)).toBe(true)
+
+  view.draftChanged()
+  expect(tracker.ownsDraft(held)).toBe(false)
 })
