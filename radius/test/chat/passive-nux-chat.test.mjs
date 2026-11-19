@@ -206,6 +206,8 @@ test('the completed tool precedes word-by-word streaming without remounting or i
       assert.match(answerText(), expected)
       assert.doesNotMatch(answerText(), absent)
       assert(document.querySelector('[data-nux-word-reveal] .streaming-token'), 'app streaming token spans are present during partial response')
+      assert.equal(document.querySelector('[data-nux-word-reveal]').closest('[data-streaming-style-part="worked-disclosure-body"]'), null,
+        'streaming final-answer text must be outside the collapsed work drawer, as in the app')
       // The production composer's Generating dots may animate independently;
       // assert the assistant markdown itself stays fixed on the supplied word.
       const paused = answerText()
@@ -235,7 +237,7 @@ test('playback owns work duration, continuous text, caret and drawer folding', a
     root.dataset.radiusChatWords = '4'
     root.dataset.radiusChatMotion = JSON.stringify({ elapsed: 3, reveal: 0.5, open: 1, caret: false })
     await delay(100)
-    assert.match(document.querySelector('[data-streaming-style-part="worked-disclosure-title"]').textContent, /Working for 3s/)
+    assert.match(document.querySelector('[data-streaming-style-part="worked-disclosure-title"]').textContent, /Worked for 3s/)
     assert.equal(document.querySelectorAll('[data-nux-word-tail]').length, 0, 'visible text is never re-masked')
     const text = () => document.querySelector('[data-nux-word-reveal]').textContent
     let previous = text()
@@ -256,7 +258,7 @@ test('playback owns work duration, continuous text, caret and drawer folding', a
     await delay(80)
     assert.equal(text(), halfway, 'seeking reproduces the same text')
     await delay(1100)
-    assert.match(document.querySelector('[data-streaming-style-part="worked-disclosure-title"]').textContent, /Working for 3s/)
+    assert.match(document.querySelector('[data-streaming-style-part="worked-disclosure-title"]').textContent, /Worked for 3s/)
     delete root.dataset.radiusChatWords
     root.dataset.radiusChatMotion = JSON.stringify({ elapsed: 7, reveal: 1, open: 0.5, caret: true })
     await delay(100)

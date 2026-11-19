@@ -217,16 +217,19 @@ const unverifiedCookies: Array<[string, BrowserSecretImportResult]> = [
   ['warning detail', { ...complete(), warningDetails: [{ surface: 'cookies' as const, reason: 'Synthetic failure' }] }],
 ]
 for (const [name, cookieResult] of unverifiedCookies) {
-  test(`${name} keeps tabs unpublished and returns partial facts with the original archive`, async () => {
+  test(`${name} retains tabs after the cookie attempt and reports partial sign-in facts`, async () => {
     const f = fixture()
     f.cookies(async () => cookieResult)
     const result = await f.orchestrator.runSingleBrowserImport(input())
     assert.ok(result.profile)
     assert.equal(result.summary.success, true, 'profile exists, but warnings make the outcome partial')
-    assert.ok(result.summary.warnings.some(w => w.includes('not verified')))
-    assert.equal(result.summary.imported.includes('tabs'), false)
-    assert.equal(result.summary.counts?.tabs, undefined)
-    assert.ok(!f.events.some(event => ['pending', 'seed', 'preload'].includes(event)))
+    assert.ok(result.summary.warnings.some(w => w.includes('sign in again')))
+    assert.equal(result.summary.status, 'partial')
+    assert.equal(result.tabsReady, true)
+    assert.equal(result.summary.imported.includes('tabs'), true)
+    assert.equal(result.summary.counts?.tabs, 1)
+    assert.ok(f.events.indexOf('cookies-complete') < f.events.indexOf('seed'))
+    assert.equal(f.sessions.get(result.profile.id)?.windows[0].tabs.length, 1)
     assert.deepEqual([...f.archives.values()], [original])
   })
 }
@@ -239,7 +242,8 @@ test('cookie exception is partial and other optional secrets cannot certify cook
   assert.ok(result.profile)
   assert.ok(f.events.includes('passwords'))
   assert.equal(result.summary.stores?.passwords, true)
-  assert.ok(!f.events.includes('seed'))
+  assert.ok(f.events.includes('seed'))
+  assert.equal(result.tabsReady, true)
   assert.deepEqual([...f.archives.values()], [original])
 })
 
@@ -255,15 +259,16 @@ test('verified empty cookie source permits publication despite unrelated passwor
 })
 
 for (const browser of ['safari', 'firefox'] as const) {
-  test(`${browser} cookie warnings keep the original archive inactive`, async () => {
+  test(`${browser} cookie warnings preserve tabs and the original recovery archive`, async () => {
     const f = fixture()
     f.cookies(async () => ({ ...complete(), warningDetails: [{ surface: 'cookies', reason: 'Synthetic uncertainty' }] }))
     const selected = input(); selected.sourceBrowser = browser
     const result = await f.orchestrator.runSingleBrowserImport(selected)
     assert.ok(result.profile)
-    assert.ok(!f.events.some(event => ['pending', 'seed', 'preload'].includes(event)))
+    assert.ok(f.events.includes('seed'))
     assert.deepEqual([...f.archives.values()], [original])
-    assert.equal(result.summary.counts?.tabs, undefined)
+    assert.equal(result.summary.counts?.tabs, 1)
+    assert.equal(result.tabsReady, true)
   })
 }
 
@@ -285,6 +290,7 @@ test('native seed failure does not publish pending tabs or preload; original rem
   assert.equal(result.profile.pendingImportedTabsSnapshot, undefined)
   assert.ok(!f.events.includes('pending') && !f.events.includes('preload'))
   assert.equal(result.summary.counts?.tabs, undefined)
+  assert.equal(result.tabsReady, false, 'native write failure must not be mistaken for partial cookie success')
   assert.ok(result.summary.warnings.some(w => w.includes('recovery archive')))
   assert.deepEqual([...f.archives.values()], [original])
 })
@@ -302,23 +308,21 @@ test('native seed success followed by Profile persistence failure reports uncert
   assert.deepEqual([...f.archives.values()], [original])
 })
 
-test('failed cookies leave the persisted Profile and its later restore path disconnected from the recovery archive', async () => {
+test('failed cookies preserve a durable native tab session and do not require rereading recovery data on restart', async () => {
   const f = fixture()
   f.cookies(async () => { throw new Error('Synthetic cookie failure') })
   const result = await f.orchestrator.runSingleBrowserImport(input())
   assert.ok(result.profile)
   const persisted = structuredClone(f.records.get(result.profile.id)!)
-  assert.equal(persisted.pendingImportedTabsSnapshot, undefined)
+  assert.ok(persisted.pendingImportedTabsSnapshot)
   assert.equal((f.createOptions()?.metadata as Record<string, unknown>).pendingImportedTabsSnapshot, undefined)
-  assert.equal(f.sessions.size, 0)
+  assert.equal(f.sessions.size, 1)
   assert.deepEqual(f.archives.get(persisted.id), original)
-  assert.equal(browserImportWindowRestore(persisted, []), null)
-  // Reopening/refreshing the Profile through the production creation module
-  // must not turn its separate recovery archive into an automatic restore seed.
+  assert.ok(browserImportWindowRestore(persisted, f.sessions.get(persisted.id)!.windows))
   const refreshed = f.creation.enableChromeInternalPagesForProfile(persisted.id)!
-  assert.equal(refreshed.pendingImportedTabsSnapshot, undefined)
-  assert.equal(browserImportWindowRestore(refreshed, []), null)
-  assert.ok(!f.events.some(event => ['pending', 'seed', 'preload'].includes(event)))
+  assert.ok(refreshed.pendingImportedTabsSnapshot)
+  assert.ok(browserImportWindowRestore(refreshed, f.sessions.get(persisted.id)!.windows))
+  assert.equal(f.events.filter(event => event === 'seed').length, 1)
 })
 
 test('archive failure aborts before Profile creation or secret access', async () => {

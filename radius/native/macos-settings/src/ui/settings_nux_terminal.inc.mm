@@ -173,8 +173,21 @@ static Class RadiusNuxPassiveWebViewClass(void) {
 @property(nonatomic,copy) NSNumber* responseWords;
 @property(nonatomic,copy) NSDictionary* playbackMotion;
 - (void)updatePreviewState;
+- (void)applyPlaybackFrame:(NSDictionary*)frame;
 @end
 @implementation RadiusSettingsNuxChatView
+- (void)applyPlaybackFrame:(NSDictionary*)frame {
+  NSDictionary* motion=frame[@"chatMotion"];
+  NSNumber* words=[frame[@"responseWords"]isKindOfClass:NSNumber.class]?frame[@"responseWords"]:nil;
+  NSString* draft=[frame[@"draft"]isKindOfClass:NSString.class]?frame[@"draft"]:nil;
+  BOOL result=[frame[@"visualBeat"]integerValue]==4;
+  if(_showsResult==result&&(_playbackMotion==motion||[_playbackMotion isEqual:motion])&&
+     (_responseWords==words||[_responseWords isEqual:words])&&(_draftText==draft||[_draftText isEqual:draft]))return;
+  // One tutorial frame is one WebKit commit. Separate setters published the
+  // new clock with the previous text, then text with the previous run state.
+  _playbackMotion=[motion copy];_responseWords=[words copy];_draftText=[draft copy];_showsResult=result;
+  [self updatePreviewState];
+}
 - (void)setPlaybackMotion:(NSDictionary*)value {
   if([_playbackMotion isEqual:value])return;
   _playbackMotion=[value copy];[self updatePreviewState];

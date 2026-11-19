@@ -95,10 +95,9 @@ export async function runNuxImportAttempt(deps: {
       deps.analytics.stepFailed('import_started', `import_${outcome.status}`)
       break
   }
-  // Every settled attempt continues setup without a result interstitial. This
-  // advances the NUX, not the import status: failed/cancelled outcomes and their
-  // telemetry remain unchanged. Closing/replaying the host still abandons the
-  // attempt, including invalidation during the final telemetry callback.
+  // A failed import must return to source selection, not an empty appearance
+  // editor. Partial imports with real published destinations may still advance;
+  // cancellation/skip retains the normal no-import setup path.
   if (!isCurrent()) return abandoned()
-  return { outcome, advance: true, abandoned: false }
+  return { outcome, advance: outcome.status !== 'failed', abandoned: false }
 }

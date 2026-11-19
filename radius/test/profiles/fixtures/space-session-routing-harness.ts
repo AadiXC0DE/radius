@@ -20,5 +20,6 @@ export function loadSpaceSessionRouting(context: Record<string, unknown>, source
   context.spaceForInitialBrowserWindow ??= spaceForInitialBrowserWindow
   context.beginSpaceOperation ??= () => ({ finish() {} })
   context.externalLinkWindowHistory ??= { observe() {} }
+  context.recordUpdateRestartReadiness ??= () => {}
   return vm.runInContext(`${code}\n({${[...names].join(',')}})`, vm.createContext(context))
 }

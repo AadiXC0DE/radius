@@ -8,7 +8,7 @@ output_root="$(cd "$output_root" && pwd)"
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/radius-nux-relocation.XXXXXX")"
 trap 'rm -rf "$test_root"' EXIT
 clang++ -fobjc-arc -std=c++20 -mmacosx-version-min=13.0 \
-  "$prototype_root/nux-prototype-bridge-check.mm" -o "$test_root/check" -framework AppKit
+  "$prototype_root/nux-prototype-bridge-check.mm" -o "$test_root/check" -framework AppKit -framework QuartzCore
 "$test_root/check" "$output_root/libradius-nux-preview.dylib"
 relocated="$test_root/Relocated App/Contents/Resources/native"
 mkdir -p "$relocated"

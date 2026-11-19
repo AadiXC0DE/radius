@@ -114,14 +114,14 @@ export async function runFetchWebContent(
     }
     if (!isAllowed(url)) {
       tabContextDebugLog('[TOOL] allowlist-miss', url)
-      emitTelemetry({ name: 'inspector.tab-context.tool.allowlist_miss', attributes: { url } })
+      emitTelemetry({ name: 'inspector.tab-context.tool.allowlist_miss' })
       items.push({ url, ok: false, reason: 'allowlist-miss', message: 'URL not in fetch_web_content allowlist' })
       // Important: remember the URL so the model can't try the same one twice.
       remembered.add(url)
       newRememberedURLs.push(url)
       continue
     }
-    emitTelemetry({ name: 'inspector.tab-context.tool.fetch_web_content', attributes: { url } })
+    emitTelemetry({ name: 'inspector.tab-context.tool.fetch_web_content' })
     const descriptor: BrowserTabAttachmentDescriptor = {
       kind: 'browser-tab',
       tabId: 'fwc:' + url,
@@ -232,13 +232,13 @@ export function runFetchWebContentFromMap(
       continue
     }
     if (!isAllowed(url)) {
-      emitTelemetry({ name: 'inspector.tab-context.tool.allowlist_miss', attributes: { url } })
+      emitTelemetry({ name: 'inspector.tab-context.tool.allowlist_miss' })
       items.push({ url, ok: false, reason: 'allowlist-miss' })
       remembered.add(url)
       newRememberedURLs.push(url)
       continue
     }
-    emitTelemetry({ name: 'inspector.tab-context.tool.fetch_web_content', attributes: { url } })
+    emitTelemetry({ name: 'inspector.tab-context.tool.fetch_web_content' })
     const html = htmlByUrl.get(url)
     if (!html) {
       items.push({ url, ok: false, reason: 'fetch-failed', message: 'no html in map' })

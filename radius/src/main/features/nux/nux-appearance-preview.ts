@@ -12,8 +12,10 @@ export function refreshNuxAppearancePreview(
 ): ReturnType<typeof nuxAppearancePreview> | undefined {
   if (!prepared) return undefined
   const previews = new Map(prepared.spaces.map(space => [space.id, space]))
-  const selected = spaces.find(space => space.id === selectedSpaceId) ?? spaces[0]
-  const visible = selected ? [selected, ...spaces.filter(space => space.id !== selected.id)].slice(0, 64) : []
+  // Match the native switcher's catalog limit and order. Selecting a Space
+  // changes its active dot, never its position in the strip.
+  const visible = spaces.slice(0, 100)
+  const selected = visible.find(space => space.id === selectedSpaceId) ?? visible[0]
   const updated: ReturnType<typeof nuxAppearancePreview>['spaces'] = []
   for (const space of visible) {
     const preview = previews.get(space.id)
@@ -36,13 +38,17 @@ export function nuxAppearancePreview(
   cachedFavicon: (space: BrowserShellSpace, url: string) => string | undefined = () => undefined,
   options: { hideBlankBootstrapTabs?: boolean } = {},
 ) {
-  const selected = spaces.find(space => space.id === selectedSpaceId) ?? spaces[0]
-  const visible = selected ? [selected, ...spaces.filter(space => space.id !== selected.id)].slice(0, 64) : []
+  const visible = spaces.slice(0, 100)
+  const selected = visible.find(space => space.id === selectedSpaceId) ?? visible[0]
+  const order = new Map(visible.map((space, index) => [space.id, index]))
+  // Allocate the bounded artwork budget to the selected Space first, but
+  // restore catalog order before presenting the switcher.
+  const projectionOrder = selected ? [selected, ...visible.filter(space => space.id !== selected.id)] : []
   let remainingTabs = 512
   let faviconBudget = 1024 * 1024
   return {
     selectedSpaceID: selected?.id ?? '',
-    spaces: visible.map(space => {
+    spaces: projectionOrder.map(space => {
       const windows = windowsForSpace(space)
       const tabs = windows.flatMap(window => window.tabs)
         .filter(tab => !options.hideBlankBootstrapTabs || !isBlankNuxBootstrapTab(tab, space.profileId))
@@ -67,6 +73,6 @@ export function nuxAppearancePreview(
             ...(favicon ? { faviconDataUrl: favicon } : {}) }
         }),
       }
-    }),
+    }).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)),
   }
 }

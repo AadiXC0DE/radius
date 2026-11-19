@@ -462,7 +462,7 @@ export async function waitForImportedStartupTabs(profileId: string): Promise<voi
   }
 }
 
-/** Called only after selected cookies are verified. Uses the same native seed
+/** Called after the selected cookie import attempt settles. Uses the same native seed
  * and preload primitives as normal imports; no renderer restore simulation.
  * Native persistence precedes Profile persistence: a thrown error does not
  * imply that no tabs were saved, nor that native rollback was verified. */

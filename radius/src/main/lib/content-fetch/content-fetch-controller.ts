@@ -203,9 +203,10 @@ export async function fetchTabAttachment(
     out = await extractor.run(ctx)
   } catch (err) {
     if (err instanceof ContentFetchError) {
+      // The code is in the event name. Fetcher messages can quote the page URL.
       emitTelemetry({
         name: `inspector.tab-context.error.${err.code}` as Parameters<typeof emitTelemetry>[0]['name'],
-        attributes: { extractor: extractor.name, url, message: err.message },
+        attributes: { extractor: extractor.name },
       })
     }
     throw err
@@ -213,7 +214,6 @@ export async function fetchTabAttachment(
   const elapsed = Date.now() - startedAt
   emitFetch({
     extractor: extractor.name,
-    url,
     elapsedMs: elapsed,
     bytes: out.markdown.length,
     methods: out.methods.join(','),

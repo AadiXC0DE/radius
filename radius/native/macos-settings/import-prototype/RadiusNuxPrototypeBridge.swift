@@ -150,23 +150,15 @@ public final class RadiusNuxPrototypeView: NSView {
         didSet { setAccessibilityRole(onSelectWorkspace == nil ? .image : .group) }
     }
     private var workspaceButtons: [NSView] {
-        func collect(_ view: NSView) -> [NSView] {
-            if view.identifier?.rawValue.hasPrefix("nux-space/") == true { return [view] }
-            return view.subviews.flatMap(collect)
-        }
-        return workspaceProvided && onSelectWorkspace != nil ? collect(sidebar) : []
+        workspaceProvided && onSelectWorkspace != nil ? sidebar.spaceButtons : []
     }
     public override func hitTest(_ point: NSPoint) -> NSView? {
+        guard workspaceProvided, onSelectWorkspace != nil else { return nil }
         let local = convert(point, from: superview)
-        return workspaceButtons.first { button in
-            guard !button.isHidden, button.bounds.contains(button.convert(local, from: self)), bounds.contains(local) else { return false }
-            var ancestor = button.superview
-            while let view = ancestor, view !== self {
-                if view is NSClipView, !view.bounds.contains(view.convert(local, from: self)) { return false }
-                ancestor = view.superview
-            }
-            return true
-        }
+        guard bounds.contains(local) else { return nil }
+        // Route the whole strip, not only painted dots: its native scroll view
+        // must receive wheel events between targets without swiping Spaces.
+        return sidebar.spacesView.hitTest(sidebar.convert(local, from: self))
     }
     public override func accessibilityChildren() -> [Any]? { workspaceButtons }
 
@@ -438,7 +430,7 @@ public final class RadiusNuxPrototypeView: NSView {
                 guard let self else { return }
                 let restoreFocus = self.workspaceButtons.contains { self.window?.firstResponder === $0 }
                 self.onSelectWorkspace?(id)
-                if restoreFocus, let button = self.workspaceButtons.first(where: { $0.identifier?.rawValue == "nux-space/" + id }) {
+                if restoreFocus, let button = self.sidebar.spaceButtons.first(where: { $0.space?.id == id }) {
                     self.window?.makeFirstResponder(button)
                 }
             })
@@ -637,7 +629,7 @@ public final class RadiusNuxPrototypeView: NSView {
         workspaceProvided = true; workspaceSpaces = []; workspaceSelectedID = ""; fixtureContents = nil
         guard json.utf8.count <= 2 * 1024 * 1024, let data = json.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let spaces = object["spaces"] as? [[String: Any]], spaces.count <= 64 else { return false }
+              let spaces = object["spaces"] as? [[String: Any]], spaces.count <= RadiusNativeSpace.maximumCount else { return false }
         workspaceSelectedID = String((object["selectedSpaceID"] as? String ?? "").prefix(512))
         var ids = Set<String>()
         for space in spaces {
@@ -681,25 +673,13 @@ public final class RadiusNuxPrototypeView: NSView {
     }
     @objc(configureWorkspaceJSON:)
     @discardableResult public func configureWorkspaceJSON(_ json: String) -> Bool {
-        let previousID = workspaceSelectedID
-        let previousIndex = workspaceSpaces.firstIndex { $0.id == previousID }
         let valid = applyWorkspaceJSON(json)
-        let nextIndex = workspaceSpaces.firstIndex { $0.id == workspaceSelectedID }
-        let switching = valid && previousID != workspaceSelectedID &&
-            workspaceSpaces.contains { $0.id == previousID } && previousIndex != nil && nextIndex != nil
-        if switching {
-            // Core Animation stores CATransition under its reserved key.
-            sidebar.layer?.removeAnimation(forKey: "transition")
-            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                sidebar.wantsLayer = true
-                let slide = CATransition()
-                slide.type = .push
-                slide.subtype = nextIndex! > previousIndex! ? .fromRight : .fromLeft
-                slide.duration = SettingsStyle.motion
-                slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                sidebar.layer?.add(slide, forKey: "transition")
-            }
-        }
+        // The live SpacePageHost keeps footer chrome stationary and updates
+        // only indicator selection. A push on this ancestor moves the retained
+        // dots and plus even though their own frames/scroll offset never change.
+        // Refresh the preview content in place; the shared Space buttons own
+        // their normal selection feedback (including Reduced Motion).
+        sidebar.layer?.removeAnimation(forKey: "transition")
         updateExistingViews(); return valid
     }
     @objc(configureLookJSON:)

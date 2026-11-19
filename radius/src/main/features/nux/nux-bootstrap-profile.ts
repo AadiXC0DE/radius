@@ -1,8 +1,9 @@
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import { nuxProfileDebug } from './nux-profile-debug'
 import type { BrowserShellSpace } from '@shared/profiles/spaces'
-import type { BrowserShellPersistedTabEntry, BrowserShellProfileTabSessionSnapshot } from '@shared/tabs/tab-session'
+import type { BrowserShellPersistedTabEntry, BrowserShellProfileTabSessionSnapshot, BrowserShellTabSessionSnapshot } from '@shared/tabs/tab-session'
 import { readRadiusCoreSurfaceInstanceFromMetadata } from '@shared/radius-core-surfaces/surface-metadata'
+import { parseRadiusCoreSurfaceFromUrl } from '@shared/radius-core-surfaces/urls'
 import {
   NEWTAB_PRESENTATION_SEED_QUERY_PARAM,
   NEWTAB_PRESENTATION_COLOR_QUERY_PARAM,
@@ -15,15 +16,47 @@ const presentationParameters = new Set([
   NEWTAB_PRESENTATION_PRIVATE_QUERY_PARAM,
 ])
 
+/** The fresh setup runtime is hidden behind native onboarding. It must not
+ * start an interactive Chat page: restoring focus after a system sheet can
+ * otherwise send input into the temporary Profile before the import handoff.
+ * Existing sessions (including real chats on a resumed setup) are untouched. */
+export function nuxInitialBrowserSession(
+  saved: BrowserShellTabSessionSnapshot | undefined,
+  owner: Pick<BrowserShellProfileRecord, 'id' | 'createdAtMs'> | null | undefined,
+  profile: BrowserShellProfileRecord | null | undefined,
+): BrowserShellTabSessionSnapshot | undefined {
+  if (saved) return saved
+  if (!owner || !profile || owner.id !== profile.id || owner.createdAtMs !== profile.createdAtMs) return undefined
+  return { version: 3, tabs: [{ id: 'nux-bootstrap-blank', url: 'about:blank' }],
+    groups: [], activeTabId: 'nux-bootstrap-blank' }
+}
+
+/** Diagnose disposal decisions without logging URLs, queries or chat IDs. */
+function bootstrapHistoryKind(value: string): string {
+  if (isBlankBootstrapTabUrl(value)) return 'blank'
+  try {
+    const url = new URL(value)
+    const surface = parseRadiusCoreSurfaceFromUrl(url)
+    if (surface && ['chat', 'newtab'].includes(surface.surfaceName)) return 'chat-with-content-or-unknown-parameters'
+    return ['http:', 'https:'].includes(url.protocol) ? 'web' : 'other'
+  } catch { return 'invalid' }
+}
+
 function isBlankBootstrapTabUrl(value: string): boolean {
   if (value === 'about:blank') return true
   try {
     const url = new URL(value)
     // The current new-tab surface is chat, with presentation-only parameters.
     // Conversations, drafts, hashes and unknown routes are not disposable.
-    return url.protocol === 'radius:' && ['chat', 'newtab'].includes(url.hostname)
-      && !url.username && !url.password && !url.port && !url.hash
+    // Native navigation history can retain the extension-backed spelling of
+    // the exact same blank Core surface. Do not treat arbitrary extensions or
+    // broad chrome:// aliases as disposable browsing history.
+    const surface = parseRadiusCoreSurfaceFromUrl(url)
+    const blankSurface = surface && ['chat', 'newtab'].includes(surface.surfaceName)
+    const legacyNewtab = url.protocol === 'radius:' && url.hostname === 'newtab'
       && (url.pathname === '' || url.pathname === '/')
+    return Boolean(blankSurface || legacyNewtab)
+      && !url.username && !url.password && !url.port && !url.hash
       && [...url.searchParams.keys()].every(key => presentationParameters.has(key))
   } catch { return false }
 }
@@ -81,6 +114,7 @@ export function canRetireNuxBootstrapProfile(input: {
       tabs: window.tabs.map(tab => ({ id: tab.id, blank: isBlankNuxBootstrapTab(tab, profile?.id),
         blankUrl: isBlankBootstrapTabUrl(tab.url), pinned: !!tab.pinned, grouped: !!tab.groupId,
         metadata: tab.metadata != null, historyCount: tab.navigationHistory?.entries.length ?? 0,
+        historyKinds: (tab.navigationHistory?.entries ?? []).map(entry => bootstrapHistoryKind(entry.url)),
         nonblankHistory: (tab.navigationHistory?.entries ?? []).some(entry => !isBlankBootstrapTabUrl(entry.url)) })) })) ?? null,
   }))
   if (!candidate || !profile || profile.id !== candidate.id || profile.createdAtMs !== candidate.createdAtMs

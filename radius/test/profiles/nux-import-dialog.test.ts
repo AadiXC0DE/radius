@@ -141,6 +141,31 @@ test('NUX explicit Import includes supported passwords even when an older native
   assert.equal(passwords(unsupported), false, 'NUX never invents unsupported password import capability')
 })
 
+test('a staged Arc account with no destination Spaces never reaches review or appearance', async () => {
+  const h = harness({ result: { profiles: [{ ...successful.profiles[0], spaceId: undefined, tabsReady: false }], warnings: [] } })
+  const result = await h.typed()
+  assert.equal(result.outcome.status, 'failed')
+  assert.equal(result.profiles.length, 0)
+  assert.equal(h.published.length, 0)
+  assert.equal(h.workspaces.length, 0)
+  assert.ok(!h.flowEvents.includes('review'))
+})
+
+test('reviewing good Spaces retains failures from other selected Spaces in the outcome', async () => {
+  const ids = ['one', 'two']
+  const h = harness({ preparedIds: ids, result: { profiles: [
+    { ...successful.profiles[0], profile: { ...imported, id: 'one' }, spaceId: 'one' },
+    { ...successful.profiles[0], profile: null, spaceId: undefined,
+      summary: { success: false, imported: [], warnings: ['Native session failed'] } },
+  ], warnings: ['Native session failed'] } })
+  const result = await h.typed()
+  assert.equal(result.outcome.status, 'partial')
+  assert.equal('failedProfileCount' in result.outcome && result.outcome.failedProfileCount, 1)
+  assert.equal(result.profiles.length, 1)
+  assert.deepEqual(h.published, ['one'])
+  assert.equal(h.workspaces[0].spaces.length, 1)
+})
+
 test('NUX finishes slow import before review and publishes only after review', async () => {
   const h = harness()
   await h.typed()

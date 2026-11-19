@@ -239,7 +239,7 @@ export type BrowserImportRunInput = {
 
 export type BrowserImportProfileResult = {
   spaceId?: string
-  /** Sign-in readiness applies to every Space in the same source account. */
+  /** Native startup-tab publication completed after the sign-in attempt. Not cookie fidelity. */
   tabsReady?: boolean
   reused?: boolean
   sourceId?: string

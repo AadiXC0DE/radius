@@ -25,6 +25,7 @@ function moduleAt(path: string, dependencies: Record<string, unknown>) {
 const { createProfileRegistry } = moduleAt('../../src/main/features/profiles/registry/profile-registry.ts', {
   '@shared/profiles/palette': {}, './profile-store': {},
   '@main/features/settings/profile-config': {},
+  '@main/features/nux/nux-profile-debug': { nuxProfileDebug() {} },
 })
 function fixture(failPublish = false, observePublication = false) {
   let writes = 0
@@ -146,6 +147,46 @@ test('invalid selection makes no live changes', async () => {
   assert.equal(f.writes(), 0)
   await f.stage.dispose()
   assert.equal(f.cleared.length, 2)
+})
+
+test('empty publication cannot pass off private Profiles as committed imports', () => {
+  const f = fixture()
+  assert.throws(() => f.stage.publish([]), /No imported Spaces/)
+  assert.equal(f.writes(), 0)
+  assert.equal(f.live.listProfiles().length, 0)
+})
+
+test('publication verifies the live catalog rather than trusting a private profile record', () => {
+  const f = fixture()
+  f.liveSpaces.publishImportEntries = () => {}
+  assert.throws(() => f.stage.publish(f.ids), /not published/)
+  assert.equal(f.live.listProfiles().length, 0)
+})
+
+test('17 Arc Spaces survive private review, live publication, preview refresh and theme saving', async () => {
+  const f = fixture(false, true), profileId = f.ids[0]
+  const first = f.stage.spaces.get(profileId)
+  const spaces = [first, ...Array.from({ length: 16 }, (_, index) =>
+    f.stage.spaces.create({ profileId, name: `Arc Space ${index + 2}`, color: 'blue' }))]
+  f.native.set(profileId, { version: 3, windows: spaces.map((space, index) => ({
+    id: index === 0 ? 'imported-startup-window' : `space:${space.id}:import`, updatedAt: 1,
+    tabs: [{ id: `tab-${index}`, url: `https://fixture.invalid/${index}`, title: `Tab ${index}` }], groups: [],
+  })) })
+  const prepared = await f.stage.preparePreview(() => undefined)
+  assert.equal(prepared.spaces.filter(space => space.previewItems.length === 1).length, 17)
+  f.stage.publish(spaces.map(space => space.id))
+  assert.equal(f.live.listProfiles().length, 1, 'one Arc account owns all 17 Spaces')
+  assert.equal(f.liveSpaces.list().length, 17)
+  const colors = Object.fromEntries(spaces.map(space => [space.id, { ...prepared.spaces.find(p => p.id === space.id)!.look,
+    colors: [{ hex: '#33AA66', x: 0.3, y: 0.2 }] }]))
+  f.liveSpaces.updateLooks(colors)
+  const refreshed = nuxAppearancePreview(f.liveSpaces.list(), spaces[16].id, space =>
+    (f.native.get(space.profileId)?.windows ?? []).filter(window => f.liveSpaces.spaceForSession(space.profileId, window.id)?.id === space.id))
+  assert.equal(refreshed.spaces.length, 17)
+  assert.equal(refreshed.selectedSpaceID, spaces[16].id)
+  assert.ok(refreshed.spaces.every(space => space.previewItems.length === 1 && space.colorHex === '#33AA66'))
+  await f.stage.dispose()
+  assert.ok(!f.cleared.includes(`persist:profile-${profileId}`))
 })
 
 test('review keeps a later Space without publishing its deselected sibling or duplicating sign-ins', async () => {

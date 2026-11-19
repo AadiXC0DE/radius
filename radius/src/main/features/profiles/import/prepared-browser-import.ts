@@ -35,6 +35,7 @@ export function createPreparedBrowserImport() {
           spaces.spaceForSession(space.profileId, window.id)?.id === space.id), cachedFavicon)
     },
     publish(ids: readonly string[]) {
+      if (!ids.length) throw new Error('No imported Spaces are ready to publish. Please retry the import.')
       const keptSpaces = [...new Set(ids)].map(id => {
         const space = spaces.get(id)
         if (!space) throw new Error('A prepared import is no longer available.')
@@ -85,6 +86,13 @@ export function createPreparedBrowserImport() {
         if (live.upsertProfiles) live.upsertProfiles(records)
         else for (const profile of records) live.upsertProfile(profile)
       })
+      // The review works against a private catalog. A staged profile object is
+      // not evidence that the live browser can open or customize its Spaces.
+      for (const space of keptSpaces) {
+        if (!live.getProfile(space.profileId) || getSpaceRegistry().get(space.id)?.profileId !== space.profileId) {
+          throw new Error('The selected import was not published to the browser. Please retry the import.')
+        }
+      }
     },
     async dispose() {
       for (const profile of registry.listProfiles()) {

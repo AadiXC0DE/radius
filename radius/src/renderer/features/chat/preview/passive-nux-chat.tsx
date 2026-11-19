@@ -63,6 +63,10 @@ function previewRuns(toolWorking: boolean, wordCount: number): AgentRunEntry[] {
           comments: ['Handle an empty space before restoring tabs.', 'Keep the selected tab after a sidebar update.'] } } }) },
     }],
   }, ...(!toolWorking && text ? [{ kind: 'assistant' as const, key: 'nux-answer', runId: 'nux-run', segmentId: 'nux-answer', isFinal: wordCount >= answerWords.length,
+    // Match message.delta from the real app: final_answer describes where
+    // the text belongs, not whether its bytes have finished streaming. Without
+    // this phase, live text is classified as work and hidden in the closed drawer.
+    phase: 'final_answer' as const,
     text }] : [])],
 }] }
 

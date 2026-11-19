@@ -94,6 +94,12 @@ private struct RadiusImportTabEntry {
 
 @MainActor
 final class RadiusImportSidebarView: NSView {
+    // Retain the live browser's switcher across preview/theme updates. Its
+    // density, hit targets and manual scroll position have one owner.
+    let spacesView = RadiusNativeSpacesView(frame: .zero)
+    var spaceButtons: [RadiusNativeSpaceButton] {
+        spacesView.accessibilityChildren()?.compactMap { $0 as? RadiusNativeSpaceButton } ?? []
+    }
     private let metrics = RadiusNativeTabStyle.sidebarBrowser.metrics
     private let tokens = RadiusNativeTabAppearance.radiusDefaults
     private var spaces: [ImportPreviewSpaceIdentity] = []
@@ -199,7 +205,7 @@ final class RadiusImportSidebarView: NSView {
         guard bounds.width > 0 else { return }
         renderedSize = bounds.size
         let previousScroll = subviews.compactMap { $0 as? NSScrollView }.first?.contentView.bounds.origin ?? .zero
-        subviews.forEach { $0.removeFromSuperview() }
+        subviews.filter { $0 !== spacesView }.forEach { $0.removeFromSuperview() }
         // The containing browser window owns the one continuous glass/tint
         // surface. Sidebar chrome stays transparent at the page seam.
         // Browser header: 88pt, traffic lights and navigation over a 36pt field.
@@ -321,61 +327,30 @@ final class RadiusImportSidebarView: NSView {
         scroll.scrollerStyle = .overlay; scroll.horizontalScrollElasticity = .none
         let document = RadiusImportFlippedView(frame: CGRect(x: 0, y: 0, width: bounds.width,
             height: max(scroll.bounds.height, y-metrics.sidebarHeaderHeight+8)))
-        for view in subviews.filter({ $0.frame.minY >= metrics.sidebarHeaderHeight }) {
+        for view in subviews.filter({ $0 !== spacesView && $0.frame.minY >= metrics.sidebarHeaderHeight }) {
             view.removeFromSuperview(); view.frame.origin.y -= metrics.sidebarHeaderHeight
             document.addSubview(view)
         }
         scroll.documentView = document; addSubview(scroll)
         scroll.contentView.scroll(to: previousScroll); scroll.reflectScrolledClipView(scroll.contentView)
         // Space identity lives in the real browser's bottom switcher, not a card header.
-        let footerY = bounds.height-40
-        let footerWidth = max(0, bounds.width-80)
-        let targetWidth: CGFloat = 28
-        let totalWidth = CGFloat(spaces.count)*targetWidth
-        let footerScroll = RadiusImportPreviewScrollView(frame: CGRect(x: 40, y: footerY, width: footerWidth, height: 32))
-        footerScroll.onHorizontalScroll = { [weak self] in self?.scrollWheel(with: $0) }
-        footerScroll.drawsBackground = false; footerScroll.borderType = .noBorder
-        footerScroll.hasHorizontalScroller = false; footerScroll.hasVerticalScroller = false
-        footerScroll.automaticallyAdjustsContentInsets = false
-        let footerContent = RadiusImportFlippedView(frame: CGRect(x: 0, y: 0, width: max(footerWidth, totalWidth), height: 32))
-        let leading = max(0, (footerWidth-totalWidth)/2)
-        for (index, space) in spaces.enumerated() {
-            let isSelected = space.id == selectedSpaceID
-            let button = control(CGRect(x: leading+CGFloat(index)*targetWidth, y: 0, width: targetWidth, height: 32), label: space.name + " Space")
-            button.radius = 6
-            button.identifier = .init("nux-space/" + space.id)
-            button.toolTip = space.name
-            button.setAccessibilityRole(.radioButton)
-            button.setAccessibilityValue(isSelected ? 1 : 0)
-            button.actionHandler = { [weak self] in self?.onSelectSpace?(space.id) }
-            button.paint = { [weak self] rect, _ in
-                guard let self else { return }
-                let rgb = space.appearance.colorRGB ?? 0x808080
-                let color = NSColor(srgbRed: Double((rgb >> 16) & 255)/255,
-                    green: Double((rgb >> 8) & 255)/255, blue: Double(rgb & 255)/255, alpha: 1)
-                if isSelected && space.appearance.icon != nil {
-                    color.withAlphaComponent(0.20).setFill()
-                    NSBezierPath(roundedRect: self.spaceSelectionFrame(in: rect), xRadius: 6, yRadius: 6).fill()
-                }
-                switch space.appearance.icon {
-                case .emoji(let value):
-                    (value as NSString).draw(at: self.spaceEmojiFrame(value, in: rect).origin,
-                        withAttributes: [.font: NSFont.systemFont(ofSize: 15)])
-                case .symbol(let value): self.symbol(value, in: CGRect(x: 6, y: 8, width: 16, height: 16))
-                case .image(let data): NSImage(data: data)?.draw(in: CGRect(x: 6, y: 8, width: 16, height: 16))
-                case nil:
-                    let diameter: CGFloat = isSelected ? 8 : 6
-                    color.withAlphaComponent(isSelected ? 1 : 0.65).setFill()
-                    NSBezierPath(ovalIn: CGRect(x: rect.midX-diameter/2, y: rect.midY-diameter/2, width: diameter, height: diameter)).fill()
-                }
+        let footer = RadiusNativeSpacesLayout.footer(width: bounds.width, height: bounds.height, addSpaceVisible: true)
+        spacesView.frame = footer.spaces
+        spacesView.onSelect = { [weak self] id in self?.onSelectSpace?(id) }
+        spacesView.update(spaces: spaces.map { space in
+            let icon: String?
+            switch space.appearance.icon {
+            case .emoji(let value): icon = value
+            case .symbol(let value): icon = "symbol:" + value
+            case .image, nil: icon = nil
             }
-            button.removeFromSuperview(); footerContent.addSubview(button)
-        }
-        footerScroll.documentView = footerContent; addSubview(footerScroll)
-        if let index = spaces.firstIndex(where: { $0.id == selectedSpaceID }), totalWidth > footerWidth {
-            footerScroll.contentView.scroll(to: CGPoint(x: min(totalWidth-footerWidth, max(0, CGFloat(index)*targetWidth-(footerWidth-targetWidth)/2)), y: 0))
-        }
-        let plus = control(CGRect(x: bounds.width-36, y: footerY, width: 28, height: 32), label: "Create Space (preview)")
+            return RadiusNativeSpace(id: space.id, name: space.name,
+                color: String(format: "#%06X", space.appearance.colorRGB ?? 0x808080),
+                active: space.id == selectedSpaceID, icon: icon)
+        }, dark: dark)
+        if spacesView.superview == nil { addSubview(spacesView) }
+        spacesView.layoutSubtreeIfNeeded()
+        let plus = control(footer.addSpace, label: "Create Space (preview)")
         plus.paint = { [weak self] rect, _ in self?.symbol("plus", in: rect.insetBy(dx: 8, dy: 10)) }
     }
     // These belong to the illustrative browser, never to the wizard window.

@@ -20,6 +20,7 @@ import { getNativePermissionPopoverBridge } from '@main/features/permissions/nat
 import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
 import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import { activeProfileSpaceWindow, onProfileSpaceDeactivated, profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
+import { browserPromptsSuppressed, onBrowserPromptsSuppressed } from '@main/features/browser-surfaces/browser-prompt-suppression'
 
 interface ActivePermissionPopover {
   promptId: string
@@ -115,6 +116,12 @@ export function registerPermissionsHandlers(): void {
       }
       const presentationWindow = profileSpaceHost(sourceWindow)
       if (presentationWindow.isDestroyed()) return 'dismiss'
+      if (browserPromptsSuppressed(presentationWindow)) {
+        tracePermissionSiteMain('show IPC dismissed: onboarding covers host', {
+          windowId: sourceWindow.id, hostWindowId: presentationWindow.id, kind: request?.kind,
+        })
+        return 'dismiss'
+      }
 
       const nativeShellId = getNativeBrowserShellIdForWebContents(event.sender)
       const useSwiftPresenter = Boolean(
@@ -156,9 +163,11 @@ export function registerPermissionsHandlers(): void {
           let settled = false
           let dismiss: () => void = () => {}
           let stopTracking = () => {}
+          let stopTrackingSuppression = () => {}
 
           const cleanup = (): void => {
             stopTracking()
+            stopTrackingSuppression()
             sender.removeListener('destroyed', dismiss)
             sourceWindow.removeListener('close', dismiss)
             if (presentationWindow !== sourceWindow) presentationWindow.removeListener('closed', dismiss)
@@ -209,6 +218,7 @@ export function registerPermissionsHandlers(): void {
           sourceWindow.once('close', dismiss)
           if (presentationWindow !== sourceWindow) presentationWindow.once('closed', dismiss)
           stopTracking = onProfileSpaceDeactivated(sourceWindow, dismiss)
+          stopTrackingSuppression = onBrowserPromptsSuppressed(presentationWindow, dismiss)
 
           const normalizedRequest: PermissionPopoverRequest = {
             sourceTabId:

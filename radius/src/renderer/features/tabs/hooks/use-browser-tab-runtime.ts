@@ -6,7 +6,6 @@ import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current
 import { consumePendingImportedTabs } from '@renderer/features/profiles/lib/profile-window-actions'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/hooks/use-settings-preferences-snapshot'
 import { buildNewtabPresentationSeed } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
-import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
 import { useContentViewRuntime } from './use-contentview-runtime'
 
@@ -41,20 +40,16 @@ export function useBrowserTabRuntime({
       : null,
     [agentAuthStatuses, currentProfile, settingsPreferences],
   )
-  const importedRestoreSnapshot = React.useMemo(
-    () => importedTabsSnapshotToTabSessionSnapshot(currentProfile?.pendingImportedTabsSnapshot),
-    [currentProfile?.pendingImportedTabsSnapshot],
-  )
-  const handleImportedTabsConsumed = React.useCallback(() => {
-    if (!currentProfile?.id) return
-    void consumePendingImportedTabs(currentProfile.id)
-  }, [currentProfile?.id])
   const {
     getTabChatRestoreMetadata,
     handleRestoredTabSnapshotEntries,
   } = useChatTabRestore({
     currentProfileId: currentProfile?.id,
   })
+  const handleImportedTabsConsumed = React.useCallback(() => {
+    if (!currentProfile?.id) return
+    void consumePendingImportedTabs(currentProfile.id)
+  }, [currentProfile?.id])
   const runtime = useContentViewRuntime({
     initialUrl: window.browserShell.hasPendingTabTearOut()
       ? 'about:blank'
@@ -67,7 +62,10 @@ export function useBrowserTabRuntime({
     allowChromeSettings: currentProfile?.allowChromeSettings !== false,
     allowChromeWebUI: currentProfile?.allowChromeWebUI !== false,
     closeWindowOnLastTab,
-    restoreSnapshot: importedRestoreSnapshot,
+    // Imports are published to native per-window sessions before launch. The
+    // profile-wide pending snapshot belongs to no particular Space: using it
+    // here makes empty sibling Spaces expect another Space's precreated tabs.
+    // useContentViewRuntime consumes only this window's constructor snapshot.
     onRestoreSnapshotConsumed: handleImportedTabsConsumed,
     getTabChatRestoreMetadata,
     onRestoredTabSnapshotEntries: handleRestoredTabSnapshotEntries,
