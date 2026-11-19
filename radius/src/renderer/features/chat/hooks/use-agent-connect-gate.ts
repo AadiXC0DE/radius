@@ -67,7 +67,8 @@ export interface AgentConnectGate<T> {
    * the caller must stop and leave the composer as it is. A send is only ever
    * held on an explicit "disconnected"; when a fresh status cannot be read,
    * the one the composer already has decides. A send that went out of date
-   * while its status was read (the conversation changed) is stopped, not held.
+   * while its status was read (the conversation changed, or a newer send went
+   * out) is stopped, not held.
    */
   gate: (held: T, provider: string | null | undefined) => Promise<boolean>
   /**
@@ -90,12 +91,14 @@ export async function deliverConnectHeldSend<T>(held: T, options: {
   staleResumeGate: Pick<StaleResumeGate<T>, 'gate'> | null | undefined
   conversationId: string
   provider: string
+  /** False once the surface shows another conversation; the send is then dropped. */
+  isCurrentConversation: () => boolean
   send: (held: T) => void
 }): Promise<void> {
   const heldForWarning = options.staleResumeGate
     ? await options.staleResumeGate.gate(held, options.conversationId, options.provider)
     : false
-  if (!heldForWarning) options.send(held)
+  if (!heldForWarning && options.isCurrentConversation()) options.send(held)
 }
 
 /** A status read must not stall a send for longer than this. */
@@ -121,15 +124,16 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
   // Only the newest sign-in attempt may report back: starting a second one
   // cancels the first, whose late "not connected" must not clear `busy`.
   const connectAttemptRef = React.useRef(0)
-  // Counts every change to what is pending, so a status read that was in
-  // flight across one can tell its answer is about an older state.
-  const pendingVersionRef = React.useRef(0)
+  // Advances on every send that reaches the gate and every change to what is
+  // pending, so a status read that was in flight across one can tell its
+  // answer is about an older state.
+  const epochRef = React.useRef(0)
 
   const setPending = React.useCallback((next: PendingConnect<T> | null) => {
     // The same provider is still being connected: a sign-in in flight carries on.
     const sameProvider = !!next && pendingRef.current?.prompt.provider === next.prompt.provider
     pendingRef.current = next
-    pendingVersionRef.current += 1
+    epochRef.current += 1
     setPendingState(next)
     if (sameProvider) return
     connectAttemptRef.current += 1
@@ -174,7 +178,7 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
       if (checkingRef.current?.scopeKey === scopeKey) return true
       const checking = { scopeKey }
       checkingRef.current = checking
-      const pendingVersion = pendingVersionRef.current
+      const epoch = ++epochRef.current
       let connected = false
       try {
         // The composer's status says disconnected; make sure that is still true.
@@ -182,18 +186,19 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
       } finally {
         if (checkingRef.current === checking) checkingRef.current = null
       }
+      // The read took a moment. If the conversation changed meanwhile, a newer
+      // send went out, or the banner was opened, dismissed or replaced, this
+      // send is out of date whatever the answer: stop it, and do not hold it
+      // where it could be delivered later.
+      if ((optionsRef.current.scopeKey ?? null) !== scopeKey || epochRef.current !== epoch) return true
       if (!connected) {
-        // The read took a moment. If the conversation changed meanwhile, or the
-        // banner was opened, dismissed or replaced, this send is out of date:
-        // stop it, but do not hold it where it could be delivered later.
-        const outdated = (optionsRef.current.scopeKey ?? null) !== scopeKey
-          || pendingVersionRef.current !== pendingVersion
-        if (!outdated) {
-          setPending({ held: { value: held }, prompt, scopeKey })
-          optionsRef.current.onHold?.()
-        }
+        setPending({ held: { value: held }, prompt, scopeKey })
+        optionsRef.current.onHold?.()
         return true
       }
+    } else {
+      // A send that needs no status read still supersedes one waiting on a read.
+      epochRef.current += 1
     }
     // This send is going out; a send held before it is superseded.
     if (pendingRef.current?.held) setPending(null)
@@ -259,6 +264,8 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
     const prompt = agentConnectPromptFor(provider)
     // An API-key provider has no sign-in to run; Settings is where the key goes.
     if (prompt.action === 'settings') {
+      // Choosing another provider gives up a message held for a different one.
+      if (pendingRef.current?.held && pendingRef.current.prompt.provider !== provider) setPending(null)
       optionsRef.current.openSettings()
       return
     }

@@ -468,6 +468,7 @@ it('runs the stale-session warning before a released message goes out', async ()
     staleResumeGate: warn,
     conversationId: 'chat-1',
     provider: 'codex-bridge',
+    isCurrentConversation: () => true,
     send,
   })
   // The warning card took the send over; it decides what happens next.
@@ -479,8 +480,75 @@ it('runs the stale-session warning before a released message goes out', async ()
     staleResumeGate: clear,
     conversationId: 'chat-1',
     provider: 'codex-bridge',
+    isCurrentConversation: () => true,
     send,
   })
   expect(send).toHaveBeenCalledTimes(1)
   expect(send).toHaveBeenCalledWith({ text: 'hello' })
+})
+
+it('drops a released message when the conversation changed during the stale-session check', async () => {
+  const send = vi.fn<(held: Held) => void>()
+  let current = true
+  const clear = { gate: vi.fn(async () => { current = false; return false }) }
+  await deliverConnectHeldSend({ text: 'hello' }, {
+    staleResumeGate: clear,
+    conversationId: 'chat-1',
+    provider: 'codex-bridge',
+    isCurrentConversation: () => current,
+    send,
+  })
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('stops a send whose conversation changed during its status read even when the provider is connected', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false }, scopeKey: 'chat-1' })
+  const read = deferred<BrowserShellAgentHarnessConnectResponse>()
+  view.check.mockImplementationOnce(() => read.promise)
+  let stopped = false
+  let pending!: Promise<boolean>
+  await act(async () => { pending = view.gate().gate({ text: 'for chat 1' }, 'codex-bridge') })
+
+  view.update({ scopeKey: 'chat-2' })
+  await act(async () => {
+    read.resolve({ status: 'connected' })
+    stopped = await pending
+  })
+
+  // Letting it through now would send it from whatever conversation is open.
+  expect(stopped).toBe(true)
+  expect(view.banner()).toBeNull()
+})
+
+it('stops an older send when a newer one went out during its status read', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': true, 'claude-code': false } })
+  const read = deferred<BrowserShellAgentHarnessConnectResponse>()
+  view.check.mockImplementationOnce(() => read.promise)
+  let older = false
+  let pending!: Promise<boolean>
+  await act(async () => { pending = view.gate().gate({ text: 'hello' }, 'claude-code') })
+
+  // The user switched to a connected provider and sent again.
+  expect(await view.hold({ text: 'hello' }, 'codex-bridge')).toBe(false)
+  await act(async () => {
+    read.resolve({ status: 'not-connected' })
+    older = await pending
+  })
+
+  expect(older).toBe(true)
+  expect(view.banner()).toBeNull()
+  view.update({ connectionStatus: { 'codex-bridge': true, 'claude-code': true } })
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('drops a message held for another provider when the model picker opens Settings for Cursor', async () => {
+  const view = mountGate({ connectionStatus: { 'claude-code': false, cursor: false } })
+  await view.hold({ text: 'for claude' }, 'claude-code')
+
+  view.requestConnect('cursor')
+
+  expect(view.openSettings).toHaveBeenCalledTimes(1)
+  expect(view.banner()).toBeNull()
+  view.update({ connectionStatus: { 'claude-code': true, cursor: false } })
+  expect(view.onProceed).not.toHaveBeenCalled()
 })

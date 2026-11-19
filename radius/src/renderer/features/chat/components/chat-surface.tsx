@@ -2155,14 +2155,17 @@ function ShellChatComposerControllerHost({
   const openAgentSettings = React.useCallback(() => {
     void window.browserShell.openSettings({ section: 'chat' })
   }, [])
+  const activeConversationIdRef = useLatestRef(activeConversation.conversation.id)
   const proceedConnectHeldSend = React.useCallback((held: PreparedChatSend) => {
+    const conversationId = activeConversation.conversation.id
     void deliverConnectHeldSend(held, {
       staleResumeGate: staleResumeGateRef.current,
-      conversationId: activeConversation.conversation.id,
+      conversationId,
       provider: (held.runtime ?? chatContext.runtime).provider,
+      isCurrentConversation: () => activeConversationIdRef.current === conversationId,
       send: proceedHeldStaleSend,
     }).catch(() => undefined)
-  }, [activeConversation.conversation.id, chatContext.runtime, proceedHeldStaleSend])
+  }, [activeConversation.conversation.id, activeConversationIdRef, chatContext.runtime, proceedHeldStaleSend])
   const agentConnectGate = useAgentConnectGate<PreparedChatSend>({
     connectionStatus: agentConnectionStatus,
     scopeKey: activeConversation.conversation.id,
