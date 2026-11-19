@@ -45,9 +45,22 @@ export function querySqliteRows(dbPath: string, sql: string): Array<Record<strin
       return JSON.parse(output) as Array<Record<string, unknown>>
     } catch (error) {
       lastError = error
+      // Another sqlite3 would print the same rows and overflow the same way.
+      if (isSqliteOutputOverflow(error)) break
     }
   }
-  throw new Error(`Could not read ${basename(dbPath)} with sqlite3. Install the macOS sqlite3 CLI or rebuild native sqlite support. ${sqliteErrorMessage(lastError)}`.trim())
+  throw new Error(
+    `Could not read ${basename(dbPath)} with sqlite3. Install the macOS sqlite3 CLI or rebuild native sqlite support. ${sqliteErrorMessage(lastError)}`.trim(),
+    { cause: lastError },
+  )
+}
+
+/** True when a query failed only because its result outgrew the output buffer. */
+export function isSqliteOutputOverflow(error: unknown): boolean {
+  for (let current = error; current instanceof Error; current = current.cause) {
+    if ((current as NodeJS.ErrnoException).code === 'ENOBUFS') return true
+  }
+  return false
 }
 
 export function querySqliteSnapshot(sourcePath: string, sql: string): Array<Record<string, unknown>> {
