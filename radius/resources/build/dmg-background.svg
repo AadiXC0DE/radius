@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="450" viewBox="0 0 640 450">
+  <!-- Keep the 1x canvas aligned with electron-builder.yml's Finder window. -->
+  <!-- Preserve the established scene, slogan and arrow; the old wordmark is not part of this crop. -->
+  <image width="640" height="330" href="data:image/png;base64,{{SCENE}}"/>
+  <path fill="#faf6eb" d="M0 330h640v120H0z"/>
+  <!-- The current production icon is composited at (25, 348), 64x64 by the exporter. -->
+  <text x="102" y="390" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="600" fill="#243b58">Radius</text>
+  <text x="609" y="386" text-anchor="end" font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#53708d">Drag Radius to Applications</text>
+</svg>
