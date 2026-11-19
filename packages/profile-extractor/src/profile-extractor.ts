@@ -2914,7 +2914,11 @@ function mergePinnedTabsByUrl(snapshot: ExtractedTabsSnapshot, pinnedSnapshot: E
   return mergeImportedTabSnapshots(snapshot, pinnedSnapshot)
 }
 
-function discoverChromiumProfiles(config: ChromiumBrowserConfig, warnings: ProfileExtractorWarning[] = []): ExtractedProfileCandidate[] {
+function discoverChromiumProfiles(
+  config: ChromiumBrowserConfig,
+  warnings: ProfileExtractorWarning[] = [],
+  skipSurfaceProbes = false,
+): ExtractedProfileCandidate[] {
   if (config.source === 'chrome') assertChromeImportPathsReadable(config.userDataPaths)
   const userDataPath = existingDirectory(config.userDataPaths)
   if (!userDataPath) return []
@@ -2985,7 +2989,7 @@ function discoverChromiumProfiles(config: ChromiumBrowserConfig, warnings: Profi
     const pendingTabsSnapshot = workspace
       ? snapshotWithLastSessionActiveTab(workspace.snapshot, sessionSnapshot)
       : sessionSnapshot ?? undefined
-    const availability = chromiumAvailability(profilePath, pendingTabsSnapshot, config.source)
+    const availability = skipSurfaceProbes ? [] : chromiumAvailability(profilePath, pendingTabsSnapshot, config.source)
     profiles.push({
       id: workspace ? `${config.source}:${profilePath}:${workspace.id}` : `${config.source}:${profilePath}`,
       browser: config.source,
@@ -3115,7 +3119,7 @@ export function discoverBrowserProfiles(options: ExtractProfilesOptions = {}): B
 
   for (const config of chromiumConfigs(home).filter((entry) => requestedBrowsers.has(entry.source))) {
     try {
-      profiles.push(...discoverChromiumProfiles(config, warnings))
+      profiles.push(...discoverChromiumProfiles(config, warnings, options.skipSurfaceProbes))
     } catch (error) {
       // Chrome has one configured root. Preserve the attempted path on denial:
       // stat/exists may also be blocked, but the warning still needs this path

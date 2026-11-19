@@ -445,6 +445,13 @@ export type ExtractProfilesOptions = {
   includeSiteStorage?: boolean
   includeLiveTabs?: boolean
   /**
+   * Discovery opens each Chromium profile's databases to learn which surfaces
+   * hold data. A caller that already knows what it will import can skip that:
+   * those profiles are then listed with empty `availability` and
+   * `supportedSurfaces`, which say nothing about what the profile contains.
+   */
+  skipSurfaceProbes?: boolean
+  /**
    * Reading Dia's encrypted tabs.db requires the Dia Safe Storage Keychain item.
    * Discovery never touches this. Extraction only does it when this flag is true.
    */

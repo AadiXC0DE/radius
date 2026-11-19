@@ -17,6 +17,7 @@ import {
   discoverBrowserProfiles as discoverPackagedBrowserProfiles,
 } from '@inspector/profile-extractor'
 
+import type { DiscoveryScope } from './browser-import-discovery-scope.ts'
 import { readChromiumLastTabsSnapshot } from './chromium-session-import.ts'
 import { toRadiusDiscoverBrowserImportsResult } from './lib/profile-extractor-radius-adapter.ts'
 
@@ -1296,10 +1297,12 @@ const PACKAGED_BROWSER_SOURCES = ['arc', 'dia', 'chrome', 'brave', 'safari', 'fi
 function discoverPackagedBrowserImports(
   home: string,
   browsers: Array<(typeof PACKAGED_BROWSER_SOURCES)[number]>,
+  skipSurfaceProbes: boolean,
 ): DiscoverBrowserImportsResult {
   const discovery = discoverPackagedBrowserProfiles({
     homeDir: home,
     browsers,
+    skipSurfaceProbes,
   })
   const radiusDiscovery = toRadiusDiscoverBrowserImportsResult(discovery)
   return {
@@ -1309,15 +1312,15 @@ function discoverPackagedBrowserImports(
 }
 
 /**
- * Scans every supported source, or only those named in `browsers` when the
- * caller already knows which it wants. Names this scan does not cover are
+ * Scans every supported source in full, or as narrowed by `scope` when the
+ * caller already knows what it wants. Sources this scan does not cover are
  * skipped.
  */
-export function discoverBrowserImports(options: { browsers?: readonly string[] } = {}): DiscoverBrowserImportsResult {
+export function discoverBrowserImports(scope: DiscoveryScope = {}): DiscoverBrowserImportsResult {
   const home = homedir()
-  const requested = options.browsers
+  const requested = scope.browsers
   const browsers = PACKAGED_BROWSER_SOURCES.filter((source) => !requested || requested.includes(source))
-  const packagedDiscovery = discoverPackagedBrowserImports(home, browsers)
+  const packagedDiscovery = discoverPackagedBrowserImports(home, browsers, scope.skipSurfaceProbes === true)
   const safari = browsers.includes('safari')
   const legacySafariProfiles = !safari || packagedDiscovery.profiles.some((profile) => profile.browser === 'safari')
     ? []

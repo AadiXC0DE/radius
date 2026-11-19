@@ -37,7 +37,7 @@ test('browser import discovery covers the required browser sources in priority o
   assert.match(source, /PACKAGED_BROWSER_SOURCES = \['arc', 'dia', 'chrome', 'brave', 'safari', 'firefox'\] as const/)
   assert.match(source, /discoverPackagedBrowserProfiles/)
   assert.match(source, /toRadiusDiscoverBrowserImportsResult/)
-  assert.match(source, /discoverPackagedBrowserImports\(home, browsers\)/)
+  assert.match(source, /discoverPackagedBrowserImports\(home, browsers, scope\.skipSurfaceProbes === true\)/)
   assert.doesNotMatch(source, /chromiumConfigs\.flatMap\(discoverChromiumProfiles\)/)
   const packageReader = readFileSync(resolve(repoRoot, '../packages/profile-extractor/src/profile-extractor.ts'), 'utf8')
   assert.match(packageReader, /discoverBraveProfiles\(\{ homeDir: home \}\)/)
