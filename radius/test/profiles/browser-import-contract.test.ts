@@ -469,7 +469,7 @@ test('Radius exposes multi-browser import IPC while keeping Chrome compatibility
   assert.match(main, /profileWindowManager\.getWindowProfileId\(windowId\)/)
   assert.match(sourceWindow, /export function closeBrowserImportSourceWindow/)
   assert.match(sourceWindow, /sourceWindow\.close\(\)/)
-  assert.match(main, /importFromAnotherBrowser: \(\) => \{\s*void importFromAnotherBrowser\(\{ mode: 'in-app' \}\)\s*\}/)
+  assert.doesNotMatch(main, /importFromAnotherBrowser: \(\) =>/)
   assert.match(main, /importChromeProfile: \(\) => importFromAnotherBrowser\(\{ mode: 'in-app' \}\)/)
   assert.doesNotMatch(main, /importChromeProfile: importFromAnotherBrowser/)
   assert.match(dialog, /Favorites/)

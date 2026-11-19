@@ -34,7 +34,6 @@ type ApplicationMenuDeps = {
   runUpdateAction: () => void
   openProfileWindow: (profileId: string) => void
   createSpace: () => void
-  importFromAnotherBrowser: () => void
   setDefaultBrowser: () => void
   repairTerminalCommand: () => void
   keepInDock: () => void
@@ -262,15 +261,9 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
         { role: 'about' },
         updateMenuItem,
         { type: 'separator' },
-        // `app.open-settings` is in the registry (`menuId: 'app'`); the
-        // entry here lets us interleave the standard "Import from
-        // Another Browser" item without losing the registry-driven
-        // Cmd+, accelerator.
+        // `app.open-settings` is in the registry (`menuId: 'app'`), which
+        // gives it the registry-driven Cmd+, accelerator.
         ...shortcutMenuItems('app', shortcutSnapshot),
-        {
-          label: 'Import from Another Browser',
-          click: () => deps.importFromAnotherBrowser(),
-        },
         {
           label: 'Set as Default Browser',
           enabled: !isDefaultBrowser,

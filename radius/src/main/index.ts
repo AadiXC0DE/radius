@@ -4417,9 +4417,6 @@ function refreshApplicationMenu(): void {
         ? focused : createAndRegisterManagedWindow()
       beginBrowserSpaceCreation(window)
     },
-    importFromAnotherBrowser: () => {
-      void importFromAnotherBrowser({ mode: 'in-app' })
-    },
     setDefaultBrowser: () => {
       setDefaultBrowser()
       refreshApplicationMenu()
