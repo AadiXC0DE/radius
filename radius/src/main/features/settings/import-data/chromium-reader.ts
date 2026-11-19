@@ -1,4 +1,4 @@
-import { parseChromiumBookmarks } from './file-parsers'
+import { mergeChromiumBookmarkStores, parseChromiumBookmarks } from './file-parsers'
 import { readImportInBackground } from '@main/features/profiles/import/background-import-task'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -123,13 +123,14 @@ export class ChromiumImportReader {
     if (this.background) return readImportInBackground({ kind: 'chromium', source: this.source,
       profilePath: this.profilePath, store: kind }, this.context)
     if (kind === 'bookmarks') {
-      const path = join(this.profilePath, 'Bookmarks')
-      if (!existsSync(path)) return { batch: { kind, entries: [] }, skipped: 0 }
+      // A profile can have local bookmarks, account bookmarks, or both; a
+      // signed-in profile may keep all of its links in the account file.
+      const stores = ['Bookmarks', 'AccountBookmarks']
+        .map((name) => join(this.profilePath, name))
+        .filter((path) => existsSync(path))
+        .map((path) => parseChromiumBookmarks(readFileSync(path, 'utf8')))
       return {
-        batch: {
-          kind,
-          entries: parseChromiumBookmarks(readFileSync(path, 'utf8')),
-        },
+        batch: { kind, entries: mergeChromiumBookmarkStores(stores) },
         skipped: 0,
       }
     }

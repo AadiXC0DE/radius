@@ -203,3 +203,32 @@ export function parseChromiumBookmarks(text: string): ImportedBookmarkNode[] {
   }
   return Object.values(file.roots ?? {}).flatMap(convert)
 }
+
+/**
+ * Combine the bookmark stores of one Chromium profile. Chrome keeps bookmarks
+ * saved to the signed-in account in `AccountBookmarks`, next to the profile's
+ * local `Bookmarks`, and both files have the same root folders (Bookmarks bar,
+ * Other bookmarks, ...). Roots with the same title are merged into one folder
+ * so the destination gets each root once, with the links of every store.
+ */
+export function mergeChromiumBookmarkStores(
+  stores: ReadonlyArray<ReadonlyArray<ImportedBookmarkNode>>,
+): ImportedBookmarkNode[] {
+  const merged: ImportedBookmarkNode[] = []
+  const folders = new Map<string, ImportedBookmarkNode & { children: ImportedBookmarkNode[] }>()
+  for (const root of stores.flat()) {
+    if (!root.children) {
+      merged.push(root)
+      continue
+    }
+    const existing = folders.get(root.title)
+    if (existing) {
+      existing.children.push(...root.children)
+      continue
+    }
+    const folder = { ...root, children: [...root.children] }
+    folders.set(root.title, folder)
+    merged.push(folder)
+  }
+  return merged
+}
