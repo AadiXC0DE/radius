@@ -38,7 +38,7 @@ function post(message: BrowserImportDiscoveryWorkerMessage): void {
 setInterval(() => {}, 60_000)
 
 try {
-  post({ ok: true, result: discoverBrowserImports({ browsers: discoveryScopeFromArgs(process.argv) }) })
+  post({ ok: true, result: discoverBrowserImports(discoveryScopeFromArgs(process.argv)) })
 } catch (error) {
   post({ ok: false, error: error instanceof Error ? error.message : String(error) })
 }

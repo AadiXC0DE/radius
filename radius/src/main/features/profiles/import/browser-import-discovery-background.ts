@@ -7,7 +7,7 @@ import { utilityProcess } from 'electron'
 import type { DiscoverBrowserImportsResult } from '@shared/profiles/contracts'
 import { captureBrowserImportFlowEvent } from '@main/lib/observability/browser-import-sentry-adapter'
 
-import { discoveryScopeArgs } from './browser-import-discovery-scope.ts'
+import { discoveryScopeArgs, type DiscoveryScope } from './browser-import-discovery-scope.ts'
 import type { BrowserImportDiscoveryWorkerMessage } from './browser-import-discovery-worker.ts'
 
 // Discovery's own subprocess probes are individually time-bounded, so a
@@ -23,34 +23,34 @@ const inFlightGrantedDiscovery: InFlightScans = new Map()
 /**
  * Runs `discoverBrowserImports()` in a utility process so its synchronous
  * filesystem sweep and execFileSync probes (sqlite3, osascript, python) never
- * block the main-process event loop. Pass `browsers` when the caller already
- * knows which sources it wants; without it every source is scanned, as the
- * import wizard's picker needs. Concurrent callers asking for the same sources
+ * block the main-process event loop. Pass a scope when the caller already
+ * knows what it wants; without one every source is scanned in full, as the
+ * import wizard's picker needs. Concurrent callers asking for the same scope
  * share one scan; results are not cached beyond the in-flight call.
  */
-export function discoverBrowserImportsInBackground(browsers?: readonly string[]): Promise<DiscoverBrowserImportsResult> {
-  return sharedScan(inFlightDiscovery, false, browsers)
+export function discoverBrowserImportsInBackground(scope?: DiscoveryScope): Promise<DiscoverBrowserImportsResult> {
+  return sharedScan(inFlightDiscovery, false, scope)
 }
 
 /** Keep the picker's process-wide security scope, without running on the UI thread. */
-export function discoverBrowserImportsWithGrantedAccess(browsers?: readonly string[]): Promise<DiscoverBrowserImportsResult> {
+export function discoverBrowserImportsWithGrantedAccess(scope?: DiscoveryScope): Promise<DiscoverBrowserImportsResult> {
   // Never reuse an unprivileged prewarm scan that started before the grant.
-  return sharedScan(inFlightGrantedDiscovery, true, browsers)
+  return sharedScan(inFlightGrantedDiscovery, true, scope)
 }
 
 function sharedScan(
   inFlight: InFlightScans,
   preserveProcessAccess: boolean,
-  browsers?: readonly string[],
+  scope?: DiscoveryScope,
 ): Promise<DiscoverBrowserImportsResult> {
-  const scopeArgs = discoveryScopeArgs(browsers)
-  const scope = scopeArgs.join()
-  const existing = inFlight.get(scope)
+  const scopeArgs = discoveryScopeArgs(scope)
+  const key = scopeArgs.join(' ')
+  const existing = inFlight.get(key)
   if (existing) return existing
   const scan = runDiscoveryWorker(preserveProcessAccess, scopeArgs).finally(() => {
-    inFlight.delete(scope)
+    inFlight.delete(key)
   })
-  inFlight.set(scope, scan)
+  inFlight.set(key, scan)
   return scan
 }
 

@@ -121,10 +121,12 @@ async function discover(
 ): Promise<ImportCandidate[]> {
   const sources =
     source === 'all' ? Object.keys(CHROMIUM_IMPORT_SOURCES) : [source]
-  // The source is already chosen here, so only it is scanned.
+  // The source and the kind of data are already chosen here, so only that
+  // source is scanned and its profiles are not probed for what they hold.
+  const scope = { browsers: sources, skipSurfaceProbes: true }
   const core = await (chromeAccessActive
-    ? discoverBrowserImportsWithGrantedAccess(sources)
-    : discoverBrowserImportsInBackground(sources))
+    ? discoverBrowserImportsWithGrantedAccess(scope)
+    : discoverBrowserImportsInBackground(scope))
   let candidates: ImportCandidate[] = core.profiles
     .filter((p) => sources.includes(p.browser))
     .map((p) => ({
