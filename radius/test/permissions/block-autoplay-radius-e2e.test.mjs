@@ -332,6 +332,15 @@ const AUTOPLAY_PROBE = `${PROBE_MARKER}(async () => {
   return { play, audioContext, activated: navigator.userActivation.hasBeenActive }
 })()`
 
+// A background tab can be frozen, so its timers and promise callbacks may never
+// run. This asks the same question without waiting on the page.
+const BACKGROUND_PROBE = `${PROBE_MARKER}(() => {
+  const context = new AudioContext()
+  const audioContext = context.state
+  context.close().catch(() => undefined)
+  return { audioContext, activated: navigator.userActivation.hasBeenActive }
+})()`
+
 const AUDIBLE_MEDIA_PROBE = `${PROBE_MARKER}(() => {
   const media = [...document.querySelectorAll('video, audio')]
   return {
@@ -396,6 +405,7 @@ async function openTabs(hostClient, request) {
     { awaitPromise: true, userGesture: true },
   )
   assert.equal(typeof opened?.activeTabId, 'number', `tabs did not open: ${JSON.stringify(opened)}`)
+  return opened
 }
 
 // Launches a real Radius window on a fresh, signed-in profile and hands the
@@ -446,20 +456,23 @@ test(FIXTURE_TEST, { skip, timeout: 300_000 }, async () => {
   await withRadius(async ({ hostClient, fixture, connect }) => {
     const activeUrl = `${fixture.origin}/active`
     const backgroundUrl = `${fixture.origin}/background`
-    await openTabs(hostClient, { activeUrl, backgroundUrls: [backgroundUrl], timeoutMs: 30_000 })
+    const opened = await openTabs(hostClient, { activeUrl, backgroundUrls: [backgroundUrl], timeoutMs: 30_000 })
+    const backgroundTabId = opened.backgroundTabIds?.[0]
+    assert.equal(typeof backgroundTabId, 'number', `background tab did not open: ${JSON.stringify(opened)}`)
     const activeTab = await connect(activeUrl)
     const backgroundTab = await connect(backgroundUrl)
+    const blocked = { play: 'NotAllowedError', audioContext: 'suspended', activated: false }
 
     await assertUntouched(activeTab, 'the foreground tab')
     await assertUntouched(backgroundTab, 'the background tab')
     assert.deepEqual(
       await activeTab.evaluate(AUTOPLAY_PROBE, { awaitPromise: true }),
-      { play: 'NotAllowedError', audioContext: 'suspended', activated: false },
+      blocked,
       'an untouched foreground tab must not start sound',
     )
     assert.deepEqual(
-      await backgroundTab.evaluate(AUTOPLAY_PROBE, { awaitPromise: true }),
-      { play: 'NotAllowedError', audioContext: 'suspended', activated: false },
+      await backgroundTab.evaluate(BACKGROUND_PROBE),
+      { audioContext: 'suspended', activated: false },
       'an untouched background tab must not start sound',
     )
 
@@ -469,9 +482,24 @@ test(FIXTURE_TEST, { skip, timeout: 300_000 }, async () => {
       { play: 'played', audioContext: 'running', activated: true },
       'one real click must unlock playback in that tab',
     )
-    const backgroundAfter = await backgroundTab.evaluate(AUTOPLAY_PROBE, { awaitPromise: true })
-    assert.equal(backgroundAfter.play, 'NotAllowedError', 'a click in one tab must not unlock another')
-    assert.equal(backgroundAfter.audioContext, 'suspended', 'a click in one tab must not unlock another')
+
+    // A click in one tab must not unlock another, and neither does merely
+    // switching to it: bringing a tab to the front is not using the page.
+    assert.deepEqual(
+      await backgroundTab.evaluate(BACKGROUND_PROBE),
+      { audioContext: 'suspended', activated: false },
+      'a click in one tab must not unlock another',
+    )
+    await hostClient.evaluate(
+      `window.__browserShellBenchmark.focusTab(${JSON.stringify(backgroundTabId)})`,
+      { awaitPromise: true, userGesture: true },
+    )
+    await sleep(1_000)
+    assert.deepEqual(
+      await backgroundTab.evaluate(AUTOPLAY_PROBE, { awaitPromise: true }),
+      blocked,
+      'switching to a tab must not let it start sound',
+    )
   })
 })
 
