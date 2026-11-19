@@ -7,7 +7,7 @@
 import * as React from 'react'
 import { Popover } from '@base-ui/react/popover'
 import { Menu } from '@base-ui/react/menu'
-import { Brain } from 'lucide-react'
+import { Brain, Check, Search, Star } from 'lucide-react'
 import { resolveModelPicker } from '@inspector/chat-core/model-picker'
 import { defaultComposerKeybindings, type ComposerKeybindings, type ComposerShortcutAction } from '@inspector/chat-core/composer-keybindings'
 import type { ChatInputIntelligenceFeature, ChatInputModelGroup, ChatInputModelOption, ChatInputModelSelection, ChatInputModelsFeature } from '../composerTypes'
@@ -18,14 +18,32 @@ import { type ModelPickerEntry as Entry, modelPickerEntryKey as entryKey, modelP
 // The popover body (Combobox, Toolbar, searchable list) only matters once a
 // picker opens. Keep it out of the chat page's critical chunk; the trigger
 // buttons below stay synchronous so the composer's geometry never waits.
-const loadModelPickerPopoverContent = () => import('./ModelPickerPopoverContent')
-const ModelPickerPopoverContent = React.lazy(loadModelPickerPopoverContent)
-let modelPickerPopoverContentWarmed = false
+//
+// The loaded component is held here instead of behind React.lazy + Suspense:
+// a lazy component suspends on its first render even when its chunk is already
+// in memory, and React then keeps the fallback up for 300 ms before revealing
+// the content. Reading the holder renders a warm body in the opening commit and
+// swaps a cold one in as soon as its import resolves.
+type ModelPickerPopoverContentComponent = typeof import('./ModelPickerPopoverContent').default
+let modelPickerPopoverContent: ModelPickerPopoverContentComponent | null = null
+let modelPickerPopoverContentLoad: Promise<void> | null = null
+const modelPickerPopoverContentListeners = new Set<() => void>()
 function warmModelPickerPopoverContent() {
-  if (modelPickerPopoverContentWarmed) return
-  modelPickerPopoverContentWarmed = true
-  void loadModelPickerPopoverContent().catch(() => { modelPickerPopoverContentWarmed = false })
+  modelPickerPopoverContentLoad ??= import('./ModelPickerPopoverContent').then(module => {
+    modelPickerPopoverContent = module.default
+    for (const listener of modelPickerPopoverContentListeners) listener()
+  }, (error: unknown) => {
+    // An opened picker stays on its placeholder; say why instead of failing silently.
+    modelPickerPopoverContentLoad = null
+    console.error('[model-picker] could not load the popover body', error)
+  })
 }
+function subscribeModelPickerPopoverContent(listener: () => void) {
+  modelPickerPopoverContentListeners.add(listener)
+  return () => { modelPickerPopoverContentListeners.delete(listener) }
+}
+const loadedModelPickerPopoverContent = () => modelPickerPopoverContent
+const noModelPickerPopoverContent = () => null
 
 type Props = {
   value: string
@@ -48,6 +66,70 @@ type Props = {
 
 function modelLabel(label: string) { return label.replace(/^GPT[-\s]*/i, '') }
 
+/**
+ * What an opened picker shows until the popover body has loaded: the body's
+ * own frame, drawn from data the trigger already holds, with the same elements
+ * and class names so the swap does not move anything. It is inert; the body
+ * takes focus when it mounts. Keep it in step with ModelPickerPopoverContent.
+ */
+function ModelPickerPlaceholder({ groups, visibleEntries, jumpEntries, selected, selectedProvider, browsedGroup, needsConnection,
+  isFavorite, keybindings, settingsLabel, showSettings, showDefault }: {
+  groups: readonly ChatInputModelGroup[]
+  visibleEntries: readonly Entry[]
+  jumpEntries: readonly Entry[]
+  selected: Entry | undefined
+  selectedProvider: string | null | undefined
+  browsedGroup: ChatInputModelGroup | undefined
+  needsConnection: boolean
+  isFavorite: (entry: Entry) => boolean
+  keybindings: ComposerKeybindings
+  settingsLabel: string
+  showSettings: boolean
+  showDefault: boolean
+}) {
+  const providerHelp = [keybindings.label('provider-previous'), keybindings.label('provider-next')].filter(Boolean).join(' / ') || 'Tab to sidebar'
+  const jumpLabel = (entry: Entry) => jumpEntries.includes(entry)
+    ? keybindings.label(`model-select-${jumpEntries.indexOf(entry) + 1}` as ComposerShortcutAction) : null
+  return <div className="t3-model-picker" data-model-picker-content="" data-model-picker-loading="" aria-busy="true" inert>
+    <div className="t3-model-sidebar">
+      <button type="button" className="t3-provider-button" aria-pressed={selectedProvider === 'favorites'}><Star aria-hidden="true" /></button>
+      <div className="t3-picker-divider" />
+      {groups.map(group => <button key={group.id} type="button" className="t3-provider-button" aria-pressed={selectedProvider === group.id}>
+        {group.icon ?? <span>{group.label.slice(0, 1)}</span>}
+      </button>)}
+    </div>
+    {needsConnection && browsedGroup ? <div className="t3-model-main">
+      <div className="t3-provider-connect">
+        <span className="t3-provider-connect-icon" aria-hidden="true">{browsedGroup.icon}</span>
+        <span>Connect {browsedGroup.label} to choose a model.</span>
+        <button type="button">Connect {browsedGroup.label}</button>
+      </div>
+      <div className="t3-keyboard-help">Providers: {providerHelp} · Esc Close</div>
+    </div> : <div className="t3-model-main">
+      <div className="t3-model-search"><Search aria-hidden="true" /><input readOnly tabIndex={-1} placeholder="Search models..." /></div>
+      <div className="t3-model-list">
+        {visibleEntries.map(entry => <div key={entry.key} className="t3-model-row" data-disabled={entry.group.disabled || entry.option.disabled ? '' : undefined}>
+          <span className="t3-model-row-text"><span>{entry.option.label}</span>
+            {selectedProvider === 'favorites' && <small>{entry.group.label}</small>}
+            {(entry.group.disabled || entry.option.disabled) && <small className="t3-model-description">{entry.option.description ?? `Unavailable. Check ${entry.group.label} in ${settingsLabel}.`}</small>}
+          </span>
+          <button type="button" className="t3-favorite-button"><Star aria-hidden="true" fill={isFavorite(entry) ? 'currentColor' : 'none'} /></button>
+          {jumpLabel(entry) && <kbd className="t3-jump-key">{jumpLabel(entry)}</kbd>}
+          <Check aria-hidden="true" className="t3-model-check" style={{ visibility: selected?.key === entry.key ? undefined : 'hidden' }} />
+        </div>)}
+        {visibleEntries.length === 0 && <div className="t3-model-empty">{selectedProvider === 'favorites' ? 'Star models to add favorites.' : 'No models found.'}</div>}
+      </div>
+      <div className="t3-keyboard-help">↑↓ Navigate · Enter Select · Esc Close<br />Providers: {providerHelp}</div>
+      {(showSettings || showDefault) && <div className="t3-model-footer">
+        {showDefault && selected && <button type="button" disabled={selected.isDefault || selected.group.disabled || selected.option.disabled}>
+          {selected.isDefault ? 'Default model' : 'Set as default model'}
+        </button>}
+        {showSettings && <button type="button">{settingsLabel}</button>}
+      </div>}
+    </div>}
+  </div>
+}
+
 export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindings: suppliedKeybindings, favorites: hostFavorites, disabled, enableShortcut = true,
   openDirection = 'up', onActivate, onChange, onDefaultModelChange, onOpenSettings,
   settingsLabel = 'Harnesses', onModelSelected, onToggleSpeed }: Props) {
@@ -58,6 +140,8 @@ export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindin
   const favorites = hostFavorites?.keys ?? localFavorites
   const [favoriteError, setFavoriteError] = React.useState<string | null>(null)
   const favoriteKeys = React.useMemo(() => new Set(favorites), [favorites])
+  const ModelPickerPopoverContent = React.useSyncExternalStore(
+    subscribeModelPickerPopoverContent, loadedModelPickerPopoverContent, noModelPickerPopoverContent)
   const highlightedModelKeyRef = React.useRef<string | null>(null)
   const searchRef = React.useRef<HTMLInputElement>(null)
   const connectRef = React.useRef<HTMLButtonElement>(null)
@@ -164,13 +248,13 @@ export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindin
     return () => document.removeEventListener('keydown', handler, true)
   }, [])
   React.useEffect(() => {
-    // Fetch the popover body once the page is idle, behind first paint and the
-    // transcript, so opening the picker never waits on a chunk request.
+    // Fetch the popover body right behind the composer's first paint. Waiting
+    // for an idle period left a busy page (a restoring transcript) cold for
+    // seconds; the request itself is off the main thread.
     if (typeof window === 'undefined') return
-    const idle = window.requestIdleCallback?.bind(window)
-    if (idle) { const id = idle(() => warmModelPickerPopoverContent(), { timeout: 4000 }); return () => window.cancelIdleCallback?.(id) }
-    const timer = window.setTimeout(warmModelPickerPopoverContent, 2000)
-    return () => window.clearTimeout(timer)
+    let timer = 0
+    const frame = window.requestAnimationFrame(() => { timer = window.setTimeout(warmModelPickerPopoverContent, 0) })
+    return () => { window.cancelAnimationFrame(frame); window.clearTimeout(timer) }
   }, [])
 
   function selectModel(key: string | null) {
@@ -209,15 +293,17 @@ export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindin
         <ControlChevron />
       </Popover.Trigger>
       <PickerPopover ref={modelPopupRef} side={side} initialFocus={needsConnection ? connectRef : searchRef} finalFocus={restoreComposerFocus} data-t3-floating="" aria-label="Select model" id="model-selector-dropdown">
-        <React.Suspense fallback={<div className="t3-model-picker" data-model-picker-content="" data-model-picker-loading="" aria-busy="true" />}>
-          <ModelPickerPopoverContent groups={groups} entries={entries} visibleEntries={visibleEntries} visibleKeys={visibleKeys} jumpEntries={jumpEntries}
+        {ModelPickerPopoverContent
+          ? <ModelPickerPopoverContent groups={groups} entries={entries} visibleEntries={visibleEntries} visibleKeys={visibleKeys} jumpEntries={jumpEntries}
             selected={selected} selectedProvider={selectedProvider} browsedGroup={browsedGroup} needsConnection={needsConnection}
             query={query} setQuery={setQuery} setProvider={setProvider} closePicker={() => setOpen(null)} selectModel={selectModel}
             toggleFavorite={toggleFavorite} isFavorite={isFavorite} hostFavorites={hostFavorites} favoriteError={favoriteError}
             keybindings={keybindings} settingsLabel={settingsLabel} onOpenSettings={onOpenSettings}
             onDefaultModelChange={onDefaultModelChange ? entry => onDefaultModelChange(entry.option.id, selectionFor(entry)) : undefined}
             searchRef={searchRef} connectRef={connectRef} highlightedModelKeyRef={highlightedModelKeyRef} />
-        </React.Suspense>
+          : <ModelPickerPlaceholder groups={groups} visibleEntries={visibleEntries} jumpEntries={jumpEntries} selected={selected}
+            selectedProvider={selectedProvider} browsedGroup={browsedGroup} needsConnection={needsConnection} isFavorite={isFavorite}
+            keybindings={keybindings} settingsLabel={settingsLabel} showSettings={Boolean(onOpenSettings)} showDefault={Boolean(onDefaultModelChange)} />}
       </PickerPopover>
     </Popover.Root>
     {showEffort && <Menu.Root open={!disabled && open === 'effort'} onOpenChange={next => setOpen(current => next ? 'effort' : current === 'effort' ? null : current)}>
