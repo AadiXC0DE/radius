@@ -1,5 +1,6 @@
 // Standalone dylib ABI/reuse checks. No addon, engine, window, or import starts.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #include <dlfcn.h>
 #include <math.h>
@@ -255,9 +256,74 @@ int main(int argc, const char** argv) { @autoreleasepool {
       NSArray* buttons=[view accessibilityChildren];
       Check(buttons.count==60,"All imported spaces remain available in the overflow switcher");
       NSView* last=buttons.lastObject;
-      Check(NSContainsRect(last.superview.visibleRect,last.frame),"Last selected space scrolls fully into view with 60 spaces");
+      Check([NSStringFromClass(last.class) hasSuffix:@".RadiusNativeSpaceButton"],"Preview uses the actual browser Space button");
+      Check(fabs(last.frame.size.width-12)<0.001,"Large imports compress to the native minimum before scrolling");
+      [last scrollRectToVisible:last.bounds];
+      Check(NSContainsRect(last.superview.visibleRect,last.frame),"Manual overflow scrolling reveals every imported Space");
       clickedSpace=nil;[(NSButton*)last performClick:nil];
       Check([clickedSpace isEqual:@"arc-59"],"Overflow space buttons still select the correct imported space");
+    }
+    for(NSNumber* countValue in @[@1,@6,@10,@12,@17,@60,@100]){
+      NSInteger count=countValue.integerValue;
+      NSMutableArray* rows=[NSMutableArray array];
+      for(NSInteger index=0;index<count;index++)[rows addObject:@{
+        @"id":[NSString stringWithFormat:@"density-%ld",(long)index],@"name":@"Imported Space",
+        @"selected":@YES,@"colorHex":@"#7DAFEF"}];
+      NSMutableDictionary* payload=[@{@"selectedSpaceID":@"density-0",@"spaces":rows} mutableCopy];
+      auto apply=[&](){
+        NSData* data=[NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+        updateWorkspace(raw,[[[NSString alloc]initWithData:data encoding:NSUTF8StringEncoding] UTF8String]);
+        [view layoutSubtreeIfNeeded];
+      };
+      apply();
+      NSArray<NSView*>* buttons=[view accessibilityChildren];
+      Check(buttons.count==count,"No preview-only limit on the number of imported Spaces");
+      NSView* first=buttons.firstObject;
+      NSScrollView* scroll=first.enclosingScrollView;
+      Check(scroll!=nil,"Spaces use the live native scrolling component");
+      CGFloat width=MIN(28,MAX(12,scroll.bounds.size.width/count));
+      for(NSView* button in buttons){
+        Check(fabs(button.frame.size.width-width)<0.001,"All Space targets use native adaptive density");
+        NSPoint point=[view convertPoint:NSMakePoint(NSMidX(button.bounds),NSMidY(button.bounds)) fromView:button];
+        if(NSContainsRect(button.superview.visibleRect,button.frame))
+          Check([view hitTest:[view convertPoint:point toView:view.superview]]==button,"Visible compressed dots route to their exact native hit targets");
+      }
+      if(count*12<=scroll.bounds.size.width)
+        Check(NSContainsRect(first.superview.visibleRect,buttons.lastObject.frame),"Every Space fits without overflow when native density allows it");
+      else {
+        [scroll.contentView scrollToPoint:NSZeroPoint];
+        clickedSpace=nil;
+        CGEventRef wheel=CGEventCreateScrollWheelEvent(nullptr,kCGScrollEventUnitPixel,2,0,-24);
+        [first scrollWheel:[NSEvent eventWithCGEvent:wheel]];
+        CFRelease(wheel);
+        Check(scroll.contentView.bounds.origin.x>0,"Wheel events on a dot scroll the native overflow strip");
+        Check(clickedSpace==nil,"Overflow scrolling never switches the selected Space");
+      }
+      [scroll.contentView scrollToPoint:NSMakePoint(MIN(48,MAX(0,scroll.documentView.bounds.size.width-scroll.bounds.size.width)),0)];
+      NSPoint origin=scroll.contentView.bounds.origin;
+      NSArray* frames=[buttons valueForKey:@"frame"];
+      payload[@"selectedSpaceID"]=[NSString stringWithFormat:@"density-%ld",(long)count-1];
+      apply();
+      NSArray* updated=[view accessibilityChildren];
+      Check(updated.firstObject==first,"Selection retains native Space controls instead of rebuilding them");
+      Check(NSEqualPoints(origin,scroll.contentView.bounds.origin),"Selection does not recenter or jump the Space strip");
+      Check([frames isEqual:[updated valueForKey:@"frame"]],"Selection does not change compressed hitboxes");
+      // Stable model frames alone miss a CATransition on an ancestor: Core
+      // Animation can still push the entire footer across the screen.
+      for(NSString* selectedID in @[@"density-0",payload[@"selectedSpaceID"],@"density-0"]){
+        payload[@"selectedSpaceID"]=selectedID;
+        apply();
+        for(NSView* ancestor=first;ancestor;ancestor=ancestor.superview){
+          Check([ancestor.layer animationForKey:@"transition"]==nil,
+            "Rapid Space switches never animate the footer or any ancestor as a whole");
+          Check(!ancestor.layer||CATransform3DIsIdentity(ancestor.layer.transform),
+            "Space switcher ancestors remain stationary during selection");
+        }
+        Check(NSEqualPoints(origin,scroll.contentView.bounds.origin),"Rapid switches retain manual overflow position");
+      }
+      [buttons.lastObject scrollRectToVisible:buttons.lastObject.bounds];
+      clickedSpace=nil;[(NSButton*)buttons.lastObject performClick:nil];
+      Check([clickedSpace isEqual:[NSString stringWithFormat:@"density-%ld",(long)count-1]],"Last Space remains selectable at every density");
     }
     updateWorkspace(raw,"{\"spaces\":[]}");Check(![[view valueForKey:@"hasTutorialFixture"] boolValue],"No sample data for empty spaces");release(raw);
     raw=createWorkspace(960,430,nullptr);view=(__bridge NSView*)raw;Check(![[view valueForKey:@"hasTutorialFixture"] boolValue]&&[[view valueForKey:@"workspaceName"] length]==0,"Nil incoming metadata creates empty preview");release(raw);

@@ -56,8 +56,11 @@ if engine_guard not in pointer:
 pointer = pointer.replace(engine_guard, "")
 control_paint = (browser_sources / "RadiusNativeTabChromeAppearance.swift").read_text()
 control_paint = control_paint.replace("(kind == .group || kind == .groupToggle) ? 0.12\n        : RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000", "RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000")
+keyboard = declaration("RadiusNativeBrowserShellController.swift", "enum RadiusNativeTabKeyboardInteraction {", "extension RadiusNativeRGBA {")
+color_source = (browser_sources / "RadiusTabModels.swift").read_text()
+color = "extension NSColor {" + color_source.split("extension NSColor {", 1)[1]
 (output.parent / "BrowserGroups.generated.swift").write_text(
-    "// Generated native group declarations and standalone pointer adapter.\nimport AppKit\n" + models + commands + pointer + control_paint)
+    "// Generated native group declarations and standalone pointer adapter.\nimport AppKit\n" + models + commands + pointer + control_paint + keyboard + color)
 navigation = (browser_sources / "RadiusNativeNavigationChrome.swift").read_text()
 # Reuse native navigation paint, layout and button states. Engine placement and
 # download hosting are not needed in the fixture; native tooltips use AppKit.

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { metadataWithRadiusCoreSurfaceInstance } from '../../src/shared/radius-core-surfaces/surface-metadata'
-import { canRetireNuxBootstrapProfile, retireNuxBootstrapProfile } from '../../src/main/features/nux/nux-bootstrap-profile'
+import { buildRadiusCoreExtensionSurfaceUrl, RADIUS_CORE_EXTENSION_ID } from '../../src/shared/radius-core-surfaces'
+import { canRetireNuxBootstrapProfile, nuxInitialBrowserSession, retireNuxBootstrapProfile } from '../../src/main/features/nux/nux-bootstrap-profile'
 
 function fixture(): Parameters<typeof canRetireNuxBootstrapProfile>[0] {
   return {
@@ -14,6 +15,36 @@ function fixture(): Parameters<typeof canRetireNuxBootstrapProfile>[0] {
     importedProfileIds: ['personal', 'work'], activeProfileId: 'personal',
   }
 }
+
+test('fresh setup uses an inert native placeholder, never a live hidden Chat surface', () => {
+  const f = fixture()
+  const snapshot = nuxInitialBrowserSession(undefined, f.candidate, f.profile)!
+  assert.deepEqual(snapshot.tabs.map(tab => tab.url), ['about:blank'])
+  f.sessions!.windows[0] = { ...snapshot, id: 'bootstrap', updatedAt: 1 }
+  assert.equal(canRetireNuxBootstrapProfile(f), true)
+  assert.equal(nuxInitialBrowserSession(undefined, null, f.profile), undefined)
+  assert.equal(nuxInitialBrowserSession(undefined, f.candidate, { ...f.profile!, id: 'imported' }), undefined)
+  assert.equal(nuxInitialBrowserSession(undefined, f.candidate, { ...f.profile!, createdAtMs: 999 }), undefined)
+  const saved = { ...snapshot, tabs: [{ id: 'keep', url: 'radius://chat/?id=real-conversation' }] }
+  assert.equal(nuxInitialBrowserSession(saved, f.candidate, f.profile), saved)
+})
+
+test('native Core extension history for an untouched blank tab does not retain the bootstrap Profile', () => {
+  for (const surface of ['chat', 'newtab'] as const) {
+    const f = fixture(), tab = f.sessions!.windows[0].tabs[0]
+    const url = buildRadiusCoreExtensionSurfaceUrl(surface, { query: { radiusColorHex: '#7DAFEF' } })
+    tab.url = 'radius://chat/'
+    tab.metadata = metadataWithRadiusCoreSurfaceInstance({ radius: { tabExtras: { profileId: 'default' } } }, tab.url)
+    tab.navigationHistory = { activeIndex: 0, entries: [{ url }] }
+    assert.equal(canRetireNuxBootstrapProfile(f), true)
+    for (const unsafe of [url.replace(RADIUS_CORE_EXTENSION_ID, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
+      `${url}&id=conversation`, `${url}&draft=keep`, `${url}#content`,
+      buildRadiusCoreExtensionSurfaceUrl('terminal'), `chrome-extension://user@${RADIUS_CORE_EXTENSION_ID}/pages/chat/index.html`]) {
+      tab.navigationHistory.entries[0].url = unsafe
+      assert.equal(canRetireNuxBootstrapProfile(f), false, unsafe)
+    }
+  }
+})
 
 test('only a fresh, untouched onboarding profile can retire after an imported profile is active', () => {
   assert.equal(canRetireNuxBootstrapProfile(fixture()), true)

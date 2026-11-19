@@ -3,6 +3,7 @@ import QuartzCore
 import CoreImage
 
 public struct RadiusNativeSpace: Codable, Equatable, Sendable {
+  static let maximumCount = 100
   public let id: String
   public let name: String
   public let icon: String?
@@ -16,7 +17,7 @@ public struct RadiusNativeSpace: Codable, Equatable, Sendable {
 
   static func normalized(_ values: [Self]) -> [Self] {
     var seen = Set<String>()
-    return values.prefix(100).filter { !$0.id.isEmpty && $0.id.count <= 256 && seen.insert($0.id).inserted }
+    return values.prefix(maximumCount).filter { !$0.id.isEmpty && $0.id.count <= 256 && seen.insert($0.id).inserted }
       .map { .init(id: $0.id, name: String($0.name.prefix(160)), color: String($0.color.prefix(32)), active: $0.active, icon: $0.icon.map { String($0.prefix(64)) }, shortcut: $0.shortcut.map { String($0.prefix(64)) }) }
   }
 }
@@ -602,7 +603,7 @@ final class RadiusNativeSpacesView: NSView {
   // interaction animation; the dragged button never changes width or scale.
   @discardableResult
   func beginReorder(spaceId: String, at point: NSPoint) -> Bool {
-    guard reorderDrag == nil, pendingOrder == nil, spaces.count > 1,
+    guard onReorder != nil, reorderDrag == nil, pendingOrder == nil, spaces.count > 1,
       let button = buttons[spaceId], button.frame.width > 0 else { return false }
     let ids = spaces.map(\.id)
     let startX = buttons.values.map { $0.frame.minX }.min() ?? 0

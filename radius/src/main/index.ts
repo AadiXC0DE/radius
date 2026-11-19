@@ -1189,6 +1189,7 @@ import { createNuxBrowserImportDiscovery } from '@main/features/nux/nux-browser-
 import { createNuxImportLifecycle } from '@main/features/nux/nux-import-coordinator'
 import { nuxAppearancePreview, refreshNuxAppearancePreview } from '@main/features/nux/nux-appearance-preview'
 import { NuxBootstrapStore, recoverNuxBootstrapProfile } from '@main/features/nux/nux-bootstrap-store'
+import { nuxInitialBrowserSession } from '@main/features/nux/nux-bootstrap-profile'
 import { nuxProfileDebug } from '@main/features/nux/nux-profile-debug'
 import { suppressBrowserPrompts } from '@main/features/browser-surfaces/browser-prompt-suppression'
 import { loadFaviconMaps, faviconForUrl } from '@main/features/profiles/import/lib/source-favicon-maps'
@@ -4310,10 +4311,11 @@ async function playStartupNativeNux(): Promise<boolean> {
       })
       createAndRegisterManagedWindow({
         profileId: selectedSpace.profileId, spaceId: selectedSpace.id, show: false,
-        ...(saved ? { tabSessionWindowId: saved.id, browserTabSessionWindow: {
+        ...(saved ? { tabSessionWindowId: saved.id } : {}),
+        browserTabSessionWindow: nuxInitialBrowserSession(saved ? {
           version: 3, tabs: saved.tabs, groups: saved.groups, activeTabId: saved.activeTabId,
           ...(saved.layout ? { layout: saved.layout } : {}),
-        } } : {}),
+        } : undefined, nativeNuxBootstrapStore().read()?.owner, profileRegistry.getProfile(selectedSpace.profileId)),
         beforeLoad: (window) => {
           // Install the opaque native layer before browser chrome/ContentsViews
           // are allowed to load. No browser frame can flash before the NUX.

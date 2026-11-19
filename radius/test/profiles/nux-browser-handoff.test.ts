@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events'
 import type { BrowserWindow } from 'electron'
 import { browserPromptsSuppressed, suppressBrowserPrompts } from '../../src/main/features/browser-surfaces/browser-prompt-suppression'
 import { defaultSpaceLook, parseSpaceLook, type SpaceLook } from '../../src/shared/profiles/space-look'
+import { nuxInitialBrowserSession } from '../../src/main/features/nux/nux-bootstrap-profile'
 
 const ts: typeof import('typescript') = createRequire(import.meta.url)('typescript')
 const main = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
@@ -259,7 +260,9 @@ for (const outcome of ['complete', 'cancel', 'unavailable', 'throw', 'closed'] a
       installProfileSurfaceCloseHandler: () => {},
       externalLinkWindowHistory: { observe: () => {} },
       nuxProfileDebug: () => {},
-      nativeNuxBootstrapStore: () => ({ complete: () => {} }),
+      nativeNuxBootstrapStore: () => ({ complete: () => {}, read: () => ({ owner: { id: 'profile', createdAtMs: 1 } }) }),
+      nuxInitialBrowserSession,
+      profileRegistry: { getProfile: () => ({ id: 'profile', createdAtMs: 1 }) },
       startupNativeNuxPreparation: null,
       createNativeNuxPasswordSetup: () => ({ snapshot: () => ({}) }),
       markNativeNuxStartupStarted: () => {},
@@ -279,8 +282,10 @@ for (const outcome of ['complete', 'cancel', 'unavailable', 'throw', 'closed'] a
       nativeNuxWorkspace: () => ({ selectedSpaceID: '', spaces: [] }),
       readLastActiveSpace: () => null, resolveProfileId: () => 'profile',
       spaceRegistry: { get: () => ({ id: 'profile', profileId: 'profile' }) }, readTabSessionWindows: () => [],
-      createAndRegisterManagedWindow: (options: { show: boolean; beforeLoad: (window: unknown) => void }) => {
+      createAndRegisterManagedWindow: (options: { show: boolean; browserTabSessionWindow?: { tabs: Array<{ url: string }> }; beforeLoad: (window: unknown) => void }) => {
         assert.equal(browserPromptsSuppressed(window), true, 'guard installed before any runtime can load')
+        assert.deepEqual(options.browserTabSessionWindow?.tabs.map(tab => tab.url), ['about:blank'],
+          'The actual startup path must not load an interactive Chat underneath onboarding')
         assert.equal(options.show, false); options.beforeLoad(window); events.push('load-browser'); return window
       },
     }

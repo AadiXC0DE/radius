@@ -7,6 +7,24 @@ import type { BrowserShellPersistedTabEntry } from '../../src/shared/tabs/tab-se
 import { readFileSync } from 'node:fs'
 import { metadataWithRadiusCoreSurfaceInstance } from '../../src/shared/radius-core-surfaces/surface-metadata'
 
+test('large Space previews retain catalog order across selection and cached theme updates', () => {
+  const spaces = Array.from({ length: 100 }, (_, index) => ({ id: `space-${index}`,
+    profileId: 'arc', name: `Space ${index}`, color: 'blue', createdAtMs: index }))
+  const expected = spaces.map(space => space.id)
+  const windows = (space: BrowserShellSpace) => [{ id: space.id, updatedAt: 1, groups: [],
+    tabs: Array.from({ length: 100 }, (_, index) => ({ id: `${space.id}-${index}`, url: 'https://example.test' })) }]
+  for (const selected of [spaces[0], spaces[16], spaces[99]]) {
+    const preview = nuxAppearancePreview(spaces, selected.id, windows)
+    assert.deepEqual(preview.spaces.map(space => space.id), expected)
+    assert.equal(preview.selectedSpaceID, selected.id)
+    assert.equal(preview.spaces.find(space => space.id === selected.id)?.previewItems.length, 100,
+      'the selected Space still gets artwork before the total tab budget is exhausted')
+    const refreshed = refreshNuxAppearancePreview(preview, spaces, spaces[50].id)!
+    assert.deepEqual(refreshed.spaces.map(space => space.id), expected)
+    assert.equal(refreshed.selectedSpaceID, spaces[50].id)
+  }
+})
+
 test('skip-import preview hides native blank-tab metadata only for the owning profile', () => {
   const space = { id: 'default', profileId: 'default', name: 'Default', color: 'blue', createdAtMs: 1 }
   const windows = [{ id: 'host', updatedAt: 1, groups: [], tabs: [{ id: 'blank', url: 'radius://chat/',
@@ -56,11 +74,11 @@ test('appearance uses committed names, icons, colors and tabs without tutorial f
     groups: [{ id: 'group', name: 'Project', collapsed: false, createdAt: 1, tabIds: ['one'] }],
   }])
   assert.equal(preview.selectedSpaceID, 'home')
-  assert.deepEqual(preview.spaces.map(space => space.name), ['Home', 'Design'])
-  assert.equal(preview.spaces[1].colorHex, '#D98899')
-  assert.equal(preview.spaces[0].icon, 'house')
-  assert.equal(preview.spaces[0].previewItems[0].title, 'Home notes')
-  assert.deepEqual(preview.spaces[0].folderNames, ['Project'])
+  assert.deepEqual(preview.spaces.map(space => space.name), ['Design', 'Home'])
+  assert.equal(preview.spaces[0].colorHex, '#D98899')
+  assert.equal(preview.spaces[1].icon, 'house')
+  assert.equal(preview.spaces[1].previewItems[0].title, 'Home notes')
+  assert.deepEqual(preview.spaces[1].folderNames, ['Project'])
   assert.ok(!JSON.stringify(preview).includes('token=secret'))
   assert.deepEqual(spaces, before)
 })

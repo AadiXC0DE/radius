@@ -59,6 +59,7 @@ xcrun swiftc -swift-version 5 -parse-as-library -emit-library -module-name Radiu
   -I "$build_root" "$build_root/RadiusPaneKit.o" \
   -framework AppKit -framework SwiftUI \
   "$browser_sources/RadiusTabStyle.swift" "$browser_sources/RadiusTabChromeLayout.swift" \
+  "$browser_sources/RadiusNativeSpaces.swift" "$browser_sources/RadiusNativeTooltip.swift" \
   "$browser_sources/RadiusNativeTabChromeGlyphs.generated.swift" \
   "$browser_sources/RadiusNativeTextRendering.swift" "$browser_sources/RadiusNativeTabPrimitives.swift" \
   "$browser_sources/RadiusNativeGlassEffectView.swift" "$browser_sources/RadiusNativeTabSelectionSurface.swift" \

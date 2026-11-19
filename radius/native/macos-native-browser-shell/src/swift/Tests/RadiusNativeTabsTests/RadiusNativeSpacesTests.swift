@@ -4,6 +4,19 @@ import Testing
 
 @Suite("Profile Spaces")
 struct RadiusNativeSpacesTests {
+  @Test @MainActor func previewCannotReorderWithoutAPersistenceOwner() throws {
+    let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 100, height: 32))
+    let spaces = [RadiusNativeSpace(id: "a", name: "One", color: "#7788aa", active: true),
+      RadiusNativeSpace(id: "b", name: "Two", color: "#7788aa", active: false)]
+    view.update(spaces: spaces, dark: false); view.layoutSubtreeIfNeeded()
+    let first = try #require((view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }.first)
+    #expect(!view.beginReorder(spaceId: "a", at: first.convert(.init(x: 4, y: 16), to: nil)))
+    var selected: String?
+    view.onSelect = { selected = $0 }
+    first.performClick(nil)
+    #expect(selected == "a")
+  }
+
   @Test @MainActor func sidebarTooltipsFollowButtonsAndExcludeNewTab() {
     let root = NSView()
     let reload = NSButton(); reload.setAccessibilityLabel("Reload")
