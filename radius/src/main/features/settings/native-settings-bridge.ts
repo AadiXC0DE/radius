@@ -49,7 +49,6 @@ type NativeBridgeModule = {
     safariArchivePath?: string
   }
   showBrowserImportProgress: (dataJson: string) => boolean
-  readImportContact?: () => Promise<string>
   requestChromeImportAccess?: (defaultPath: string) => boolean
   restoreChromeImportAccess?: () => boolean
   showBrowserImportOverwriteConfirmation?: (dataJson: string) => boolean
@@ -371,7 +370,6 @@ export type MacNativeSettingsBridge = {
     importItemIds?: string[]
     importItems?: BrowserImportDialogItem[]
   }) => boolean
-  readImportContact: () => Promise<string>
   requestChromeImportAccess: (defaultPath: string) => boolean
   restoreChromeImportAccess: () => boolean
   showBrowserImportOverwriteConfirmation: (data: {
@@ -741,11 +739,6 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
           onChromeAccessEvent?.(outcome as ChromeAccessOutcome, Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0)
         } catch { /* Diagnostics must not unwind the native modal loop. */ }
       })
-    },
-    async readImportContact() {
-      const mod = load()
-      if (!mod?.readImportContact) throw new Error('Rebuild Radius to enable Contacts import.')
-      return mod.readImportContact()
     },
     requestChromeImportAccess(defaultPath) {
       const mod = load()

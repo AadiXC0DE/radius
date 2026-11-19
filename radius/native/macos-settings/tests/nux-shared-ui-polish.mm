@@ -2,7 +2,6 @@
 // ordered onscreen. No Electron, credential providers, defaults or imports run.
 // Compile using the same frameworks as scripts/test-native-nux-settings.sh.
 #import <AppKit/AppKit.h>
-#import <Contacts/Contacts.h>
 #include <string>
 #import <CoreImage/CoreImage.h>
 #import <CoreText/CoreText.h>

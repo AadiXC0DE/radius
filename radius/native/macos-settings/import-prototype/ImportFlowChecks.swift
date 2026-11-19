@@ -179,7 +179,6 @@ enum ImportFlowChecks {
         model.chooseFile(URL(fileURLWithPath: "/sample/wrong.txt")); precondition(model.fileError != nil)
         model.useSampleFile(); precondition(model.fileError == nil)
         model.chooseSource(.passwordCSV); precondition(model.categories == [.passwords] && !model.needsAccess)
-        model.chooseSource(.contacts); precondition(model.needsAccess && model.categories == [.addresses])
         model.chooseSource(.dia)
         precondition(model.chosenProfiles.flatMap(\.spaces).allSatisfy { $0.appearance.colorRGB != nil && $0.appearance.icon == nil })
         let diaCandidates = model.browserPreviewCandidates

@@ -24,7 +24,7 @@ export RADIUS_NUX_PREVIEW_LIBRARY="$output/fixture"
 clang++ -fobjc-arc -std=c++20 -mmacosx-version-min=13.0 \
   -I"$headers" "$radius_root/native/macos-settings/tests/nux-chat-streaming.mm" \
   -o "$output/nux-chat-streaming" \
-  -framework AppKit -framework Contacts -framework CoreImage -framework CoreText -framework QuartzCore \
+  -framework AppKit -framework CoreImage -framework CoreText -framework QuartzCore \
   -framework Metal -framework Security -framework SecurityInterface -framework UniformTypeIdentifiers -framework WebKit \
   -Wl,-undefined,dynamic_lookup
 cd "$radius_root"

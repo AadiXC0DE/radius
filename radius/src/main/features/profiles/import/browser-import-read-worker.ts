@@ -1,7 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { ChromiumImportReader } from '@main/features/settings/import-data/chromium-reader'
 import type { ImportContext } from '@main/features/settings/import-data/context'
-import { loadArcSidebarFaviconCache, loadFaviconMaps } from './lib/source-favicon-maps'
+import { diaFaviconsForImportedTabs, loadArcSidebarFaviconCache, loadFaviconMaps } from './lib/source-favicon-maps'
 import type { ImportReadTask } from './background-import-task'
 import { unlockChromiumImportTabs } from './chromium-session-unlock'
 
@@ -27,6 +27,8 @@ try {
     ? await new ChromiumImportReader(task.source, task.profilePath, context).read(task.store)
     : task.kind === 'chromium-session'
     ? await unlockChromiumImportTabs(task.profile, await context.key())
+    : task.kind === 'dia-favicons'
+    ? diaFaviconsForImportedTabs({ profilePath: task.profilePath, userDataPath: task.userDataPath }, task.tabs)
     : { maps: loadFaviconMaps(task.profilePath), arc: task.arcUserDataPath ? loadArcSidebarFaviconCache(task.arcUserDataPath) : new Map() }
   port.postMessage({ kind: 'result', result })
 } catch {

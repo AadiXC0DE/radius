@@ -28,6 +28,7 @@ import {
 import { runBrowserImport } from './browser-import-orchestrator'
 import { createPreparedBrowserImport } from './prepared-browser-import'
 import { readImportInBackground } from './background-import-task'
+import { attachDiaTabFavicons } from './lib/dia-tab-favicons'
 import { ImportContext } from '@main/features/settings/import-data/context'
 import { readDiaEncryptedTabTree } from './dia-sqlcipher-tabs'
 import { expandDiaImportSpaces } from './dia-import-spaces'
@@ -726,6 +727,8 @@ async function runBrowserImportWizardFlow(
   // Preserve Dia's individual spaces and their themes after the consented read;
   // do not collapse its entire tab tree into one default-colored workspace.
   selectedProfiles = expandDiaImportSpaces(diaTabsRefresh.profiles, diaTrees)
+  selectedProfiles = await attachDiaTabFavicons(selectedProfiles, task => readImportInBackground(task))
+  ensureCurrent()
   const sourceAppearances = await Promise.all(selectedProfiles.map(async profile => {
     const candidate = await addImportAppearance({ id: profile.id, source: profile.browser,
       profilePath: profile.profilePath, name: profile.workspaceName ?? profile.profileName, data: profile })

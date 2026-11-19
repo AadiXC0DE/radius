@@ -12,7 +12,7 @@ export function settingsImportSourceOptions(kind: SettingsImportKind): NativeSet
   return importSources(kind).map((source, index) => ({
     id: source,
     label: importSourceName(source),
-    separatorBefore: index > 0 && ['safari', 'password-file', 'contacts', 'history-file'].includes(source),
+    separatorBefore: index > 0 && ['safari', 'password-file', 'history-file'].includes(source),
     actionPayload: { type: 'import-data', operation: 'source', source, kind },
   }))
 }
