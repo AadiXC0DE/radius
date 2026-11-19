@@ -57,6 +57,9 @@ const emptySnapshot = (): ExtractedTabsSnapshot => ({ version: 1, tabs: [], grou
 const issue = (code: string, message: string, surface: ProfileExtractorWarning['surface'] = 'tabs'): ProfileExtractorWarning =>
   ({ code: `arc_${code}`, message, browser: 'arc', surface, recoverable: true })
 const identity = (...parts: string[]): string => `arc:${JSON.stringify(parts)}`
+/** Arc writes each item and space after its own id: [id, record, id, record, …]. The id entry carries nothing the record lacks. */
+const isRecordKey = (values: unknown[], index: number): boolean =>
+  typeof values[index] === 'string' && values[index] === obj(values[index + 1])?.id
 
 /** Never interpret an unknown explicit owner as Default or accept paths as basenames. */
 function profileDirectory(value: unknown, depth = 0): string | undefined {
@@ -196,7 +199,8 @@ class ItemIndex {
   readonly referenced = new Set<string>()
   readonly owners = new Map<string, Set<string>>()
   constructor(values: unknown[], readonly warnings: ProfileExtractorWarning[]) {
-    for (const value of values) {
+    for (const [position, value] of values.entries()) {
+      if (isRecordKey(values, position)) continue
       const item = obj(value), id = nonempty(item?.id)
       if (!item || !id) { warnings.push(issue('invalid_item', 'An Arc item has no usable identity.')); continue }
       if (this.items.has(id)) warnings.push(issue('duplicate_item_id', `Repeated item identity ${id}; last source record retained.`))
@@ -340,6 +344,7 @@ export function parseArcPresentation(input: unknown): ArcPresentationResult {
   const spacePlans: { space: ArcPresentationSpace; roots: { id: string; role: Role }[] }[] = []
   const identities = new Set<string>()
   for (const [sourceOrder, value] of box.spaces.entries()) {
+    if (isRecordKey(box.spaces, sourceOrder)) continue
     const source = obj(value), id = nonempty(source?.id)
     if (!source || !id) { warnings.push(issue('invalid_space', 'An Arc space has no usable source identity.', 'profiles')); continue }
     const local: ProfileExtractorWarning[] = []
