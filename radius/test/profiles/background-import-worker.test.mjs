@@ -113,3 +113,28 @@ test('encrypted Chrome tabs reuse the authorized key in a worker without changin
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('worker reads Dia tab artwork for a dia-favicons task without a Chromium store', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'radius-worker-dia-favicons-'))
+  try {
+    const userDataPath = join(root, 'Dia', 'User Data')
+    const profilePath = join(userDataPath, 'Default')
+    mkdirSync(profilePath, { recursive: true })
+    mkdirSync(join(root, 'Dia', 'Favicons'))
+    const png = Buffer.alloc(33)
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png)
+    png.writeUInt32BE(13, 8)
+    png.write('IHDR', 12, 'latin1')
+    png.writeUInt32BE(64, 16)
+    png.writeUInt32BE(64, 20)
+    // md5("content_11111111-2222-4333-8444-555555555555"), as Dia names it.
+    writeFileSync(join(root, 'Dia', 'Favicons', 'ed73c06f09802885cf61385ec4a63dbe'), png)
+    const icons = await read({ kind: 'dia-favicons', profilePath, userDataPath, tabs: [
+      { url: 'https://calendar.google.com', sourceId: '11111111-2222-4333-8444-555555555555' },
+      { url: 'https://missing.example/' },
+    ] })
+    assert.deepEqual(icons, [`data:image/png;base64,${png.toString('base64')}`, null])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

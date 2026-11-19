@@ -39,6 +39,7 @@ function harness(options: { keyDenied?: boolean; cancelAfterDenial?: boolean; ke
   const dependencies: Record<string, unknown> = {
     './browser-import-recovery': { chooseBrowserImportRecovery: async () => ({}) },
     './chromium-session-unlock': {},
+    './lib/dia-tab-favicons': { attachDiaTabFavicons: async (profiles: unknown) => profiles },
     './browser-import-source-read': { prepareBrowserImportSource: (input: unknown) => input, browserImportFidelityWarnings: () => [] },
     'node:fs': { readFileSync: () => { throw new Error('No fixture file') } }, 'node:path': path,
     electron: { app: { isPackaged: false, getAppPath: () => '/synthetic/app' }, dialog: { showMessageBox: async (message: typeof messages[number]) => { messages.push(message); events.push('message'); return { response: options.cancelAfterDenial ? 1 : 0 } } } },
