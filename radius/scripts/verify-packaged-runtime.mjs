@@ -519,7 +519,7 @@ function readAsarFile(asarPath, headerInfo, relativePath) {
   }
 }
 
-function assertPackagingHygiene(resourcesPath) {
+function assertPackagingHygiene(resourcesPath, arch) {
   const asarPath = path.join(resourcesPath, 'app.asar')
   const headerInfo = readAsarHeader(asarPath)
   for (const [relativePath, label] of [
@@ -531,6 +531,22 @@ function assertPackagingHygiene(resourcesPath) {
       fail(`${label} must not be present in app.asar (${relativePath})`)
     }
     assertMissing(path.join(`${asarPath}.unpacked`, relativePath), label)
+  }
+
+  // tesseract.js loads the plain .wasm engines in Node; the .wasm.js twins are
+  // browser builds of the same binaries.
+  const browserOcrBuilds = listAsarFiles(headerInfo.header, 'node_modules/tesseract.js-core')
+    .filter((relativePath) => relativePath.endsWith('.wasm.js'))
+  if (browserOcrBuilds.length > 0) {
+    fail(`browser-only tesseract.js-core builds must not be present in app.asar (${browserOcrBuilds.join(', ')})`)
+  }
+
+  // Apple Silicon runs Rampart on the native ONNX runtime. Only Intel loads the WASM one.
+  if (arch === 'arm64') {
+    assertMissing(
+      path.join(`${asarPath}.unpacked`, 'node_modules', 'onnxruntime-web'),
+      'WASM ONNX runtime (Intel-only fallback)',
+    )
   }
 }
 
@@ -674,7 +690,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   assertPackagedRadiusCoreExtension(resourcesPath)
   assertPackagedRadiusWebUiResources(resourcesPath)
   assertPackagedAgentRuntimeManifest(resourcesPath, arch)
-  assertPackagingHygiene(resourcesPath)
+  assertPackagingHygiene(resourcesPath, arch)
   assertPackagingSizeBudgets(appPath, resourcesPath, arch)
   assertPackagedRadiusAuthConfig(resourcesPath)
   runRadiusCliVersionSmoke({ ...radiusCli, skipExecute })

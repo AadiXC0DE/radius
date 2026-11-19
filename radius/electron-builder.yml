@@ -66,6 +66,9 @@ files:
   # Byte-identical duplicate; the N-API binding links libonnxruntime.1.dylib.
   - '!node_modules/onnxruntime-node/bin/napi-v6/darwin/*/libonnxruntime.1.30.0.dylib'
   - '!node_modules/onnxruntime-node/{lib,script}/**'
+  # tesseract.js loads its engine in Node from the plain .wasm files. The
+  # .wasm.js twins embed the same binaries for browsers and are never required.
+  - '!**/node_modules/tesseract.js-core/*.wasm.js'
 extraResources:
   - from: resources/rampart
     to: rampart

@@ -147,6 +147,37 @@ test('packaged runtime verifier rejects an app missing the target sharp binding'
   assert.match(result.stderr, /sharp-darwin-x64 native binding.*missing/)
 })
 
+for (const { arch, accepted } of [{ arch: 'arm64', accepted: false }, { arch: 'x64', accepted: true }]) {
+  test(`packaged runtime verifier ${accepted ? 'accepts' : 'rejects'} the WASM ONNX runtime (${arch})`, () => {
+    const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
+    try {
+      const appPath = createFixture(fixtureRoot, arch)
+      const wasmPath = path.join(
+        appPath,
+        'Contents',
+        'Resources',
+        'app.asar.unpacked',
+        'node_modules',
+        'onnxruntime-web',
+        'dist',
+        'ort-wasm-simd-threaded.wasm',
+      )
+      mkdirSync(path.dirname(wasmPath), { recursive: true })
+      writeFileSync(wasmPath, 'fake wasm runtime')
+
+      const result = spawnSync(process.execPath, [scriptPath, appPath, '--arch', arch, '--skip-execute'], { encoding: 'utf8' })
+      if (accepted) {
+        assert.equal(result.status, 0, result.stderr)
+      } else {
+        assert.notEqual(result.status, 0)
+        assert.match(result.stderr, /WASM ONNX runtime \(Intel-only fallback\) must not be packaged/)
+      }
+    } finally {
+      rmSync(fixtureRoot, { recursive: true, force: true })
+    }
+  })
+}
+
 test('packaged runtime verifier rejects an app missing the Radius Core extension', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'arm64')
