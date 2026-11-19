@@ -2158,11 +2158,14 @@ function ShellChatComposerControllerHost({
   const activeConversationIdRef = useLatestRef(activeConversation.conversation.id)
   const proceedConnectHeldSend = React.useCallback((held: PreparedChatSend) => {
     const conversationId = activeConversation.conversation.id
+    const draftVersion = agentConnectGateRef.current?.draftVersion()
     void deliverConnectHeldSend(held, {
       staleResumeGate: staleResumeGateRef.current,
       conversationId,
       provider: (held.runtime ?? chatContext.runtime).provider,
-      isCurrentConversation: () => activeConversationIdRef.current === conversationId,
+      // Sending clears the composer, so nothing may have changed in it either.
+      isStillCurrent: () => activeConversationIdRef.current === conversationId
+        && agentConnectGateRef.current?.draftVersion() === draftVersion,
       send: proceedHeldStaleSend,
     }).catch(() => undefined)
   }, [activeConversation.conversation.id, activeConversationIdRef, chatContext.runtime, proceedHeldStaleSend])
@@ -2486,7 +2489,11 @@ function ShellChatComposerControllerHost({
         mentionedTabPageItems,
         isCurrentTabAttachmentId: isPageAttachmentId,
         isMentionedTabAttachmentId,
-        onRemoveCurrentTab: removeCurrentTabAttachment,
+        onRemoveCurrentTab: (id) => {
+          // Removing a page card changes what a message held for sign-in would send.
+          agentConnectGateRef.current?.draftChanged()
+          removeCurrentTabAttachment(id)
+        },
         onRemoveMentionedTab: (id) => removeMentionedTabFromEditor(editorRef.current, id),
       }),
     [

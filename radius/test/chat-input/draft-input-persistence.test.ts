@@ -189,8 +189,14 @@ test('Radius composer wires rich draft html back into TipTap on conversation res
 
   assert.match(chatSurfaceSource, /inputHtmlValue/)
   assert.match(chatSurfaceSource, /htmlValue: inputHtmlValue/)
-  assert.match(chatSurfaceSource, /onContentChange: setInputContent/)
-  assert.match(chatInputSource, /onContentChange=\{editor\?\.onContentChange\}/)
+  assert.match(chatSurfaceSource, /onContentChange: handleInputContentChange/)
+  assert.match(
+    chatSurfaceSource,
+    /const handleInputContentChange = [\s\S]{0,400}?setInputContent\(content\)/,
+    'the content-change wrapper must still forward the content to the draft state',
+  )
+  assert.match(chatInputSource, /onContentChange=\{handleEditorContentChange\}/)
+  assert.match(chatInputSource, /const handleEditorContentChange = [\s\S]{0,400}?editor\?\.onContentChange\?\.\(content\)/)
   assert.match(tipTapEditorSource, /onChange\(text\)/)
   assert.match(tipTapEditorSource, /onContentChange\?\.\(\{ text, html: currentEditor\.getHTML\(\) \}\)/)
   assert.match(draftInputSource, /inputHtmlValue: undefined/)

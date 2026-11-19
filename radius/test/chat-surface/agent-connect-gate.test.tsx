@@ -469,7 +469,7 @@ it('runs the stale-session warning before a released message goes out', async ()
     staleResumeGate: warn,
     conversationId: 'chat-1',
     provider: 'codex-bridge',
-    isCurrentConversation: () => true,
+    isStillCurrent: () => true,
     send,
   })
   // The warning card took the send over; it decides what happens next.
@@ -481,14 +481,14 @@ it('runs the stale-session warning before a released message goes out', async ()
     staleResumeGate: clear,
     conversationId: 'chat-1',
     provider: 'codex-bridge',
-    isCurrentConversation: () => true,
+    isStillCurrent: () => true,
     send,
   })
   expect(send).toHaveBeenCalledTimes(1)
   expect(send).toHaveBeenCalledWith({ text: 'hello' })
 })
 
-it('drops a released message when the conversation changed during the stale-session check', async () => {
+it('drops a released message when the conversation or draft changed during the stale-session check', async () => {
   const send = vi.fn<(held: Held) => void>()
   let current = true
   const clear = { gate: vi.fn(async () => { current = false; return false }) }
@@ -496,10 +496,25 @@ it('drops a released message when the conversation changed during the stale-sess
     staleResumeGate: clear,
     conversationId: 'chat-1',
     provider: 'codex-bridge',
-    isCurrentConversation: () => current,
+    isStillCurrent: () => current,
     send,
   })
   expect(send).not.toHaveBeenCalled()
+})
+
+it('lets a surface see that the draft changed after a message was released', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  await view.hold({ text: 'hello' }, 'codex-bridge')
+  let versionAtRelease = -1
+  view.onProceed.mockImplementation(() => { versionAtRelease = view.gate().draftVersion() })
+
+  view.update({ connectionStatus: { 'codex-bridge': true } })
+  expect(view.onProceed).toHaveBeenCalledTimes(1)
+  expect(view.gate().draftVersion()).toBe(versionAtRelease)
+
+  // The surface is still checking the stale-session warning when the user types.
+  view.draftChanged()
+  expect(view.gate().draftVersion()).not.toBe(versionAtRelease)
 })
 
 it('stops a send whose conversation changed during its status read even when the provider is connected', async () => {

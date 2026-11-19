@@ -2651,6 +2651,11 @@ function ChatInternalPage({
       skipStaleResumeGate?: boolean
       /** Set when re-dispatching a send held until its provider connected. */
       skipAgentConnectGate?: boolean
+      /**
+       * The connect gate's draft version when a held send was released. The
+       * send is dropped if the draft changed before the composer is cleared.
+       */
+      heldDraftVersion?: number
     } = {},
   ): Promise<boolean> => {
     const submittedDraft = {
@@ -2715,6 +2720,15 @@ function ChatInternalPage({
         })
         return false
       }
+    }
+
+    // A send released by the connect gate waited on the checks above. Sending
+    // clears the composer, so it must still hold the draft that was held.
+    if (
+      options.heldDraftVersion !== undefined
+      && agentConnectGateRef.current?.draftVersion() !== options.heldDraftVersion
+    ) {
+      return false
     }
 
     const trimmed = content.text.trim()
@@ -3338,7 +3352,11 @@ function ChatInternalPage({
     void window.browserShell.openSettings({ section: 'chat' })
   }, [])
   const proceedConnectHeldSubmit = React.useCallback((held: ConnectHeldSubmit) => {
-    void submitContent(held.content, { ...held.options, skipAgentConnectGate: true }).catch(() => undefined)
+    void submitContent(held.content, {
+      ...held.options,
+      skipAgentConnectGate: true,
+      heldDraftVersion: agentConnectGateRef.current?.draftVersion(),
+    }).catch(() => undefined)
   }, [submitContent])
   const visibleErrorMessageRef = useLatestRef(visibleError?.message ?? null)
   const dismissErrorForConnectBanner = React.useCallback(() => {
@@ -3771,7 +3789,11 @@ function ChatInternalPage({
     () => withPageContextAttachment(
       mergeQuoteAttachmentsIntoFeature(baseAttachmentFeature, quoteAttachments, removeQuoteAttachment),
       attachedPageContext,
-      dismissPageContext,
+      (id: string) => {
+        // Removing the page card changes what a message held for sign-in would send.
+        agentConnectGateRef.current?.draftChanged()
+        dismissPageContext(id)
+      },
     ),
     [attachedPageContext, baseAttachmentFeature, dismissPageContext, quoteAttachments, removeQuoteAttachment],
   )
