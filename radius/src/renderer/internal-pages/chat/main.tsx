@@ -107,9 +107,18 @@ import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/run
 import { debugProjectGitBranchSync } from '@renderer/features/project-git/debug/project-git-branch-sync-debug'
 import { newtabPresentationSeedWithRuntimePatch } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
 import {
+  useAgentConnectGate,
+  type AgentConnectGate,
+} from '@renderer/features/chat/hooks/use-agent-connect-gate'
+import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
+import {
   useStaleResumeGate,
   type StaleResumeGate,
 } from '@renderer/features/chat/hooks/use-stale-resume-gate'
+import type {
+  BrowserShellAgentHarnessConnectRequest,
+  BrowserShellAgentHarnessConnectResponse,
+} from '@shared/agent-auth/contracts'
 import {
   createChatBackgroundTasksRegistry,
   useChatBackgroundTasks,
@@ -147,6 +156,7 @@ import {
 import { usePlanReplyFlow } from '@renderer/features/chat/components/use-plan-reply-flow'
 import { AgentItemRenderer } from '@renderer/features/chat/components/agent-item-renderer'
 import { BrowserShellUserMessage } from '@renderer/features/chat/components/browser-shell-user-message'
+import { AgentConnectBanner } from '@renderer/features/chat/components/agent-connect-banner'
 import { BrowserShellChatErrorBanner } from '@renderer/features/chat/components/chat-error-banner'
 import { getCodexImageLimitRecoveryInput } from '@renderer/features/chat/host/chat-error-recovery'
 import Tooltip from '@renderer/components/native-tooltip'
@@ -377,6 +387,17 @@ type StaleHeldSubmit = {
   }
 }
 
+/** A composer send held until its provider is connected, re-dispatchable verbatim. */
+type ConnectHeldSubmit = {
+  content: ChatInputEditorContent
+  options: StaleHeldSubmit['options'] & {
+    attachments?: ChatAttachment[]
+    quoteAttachments?: ChatSurfaceQuoteAttachment[]
+    resubmit?: { messageIndex: number }
+    skipStaleResumeGate?: boolean
+  }
+}
+
 function internalChatBranchOperationFailure(
   projectPath: string,
   requestId: number,
@@ -582,6 +603,9 @@ type RadiusCoreChatApi = {
   dismissResumeWarning?(
     request: BrowserShellChatResumeWarningDismissRequest,
   ): Promise<BrowserShellChatResumeWarningDismissResponse>
+  connectAuth?(
+    request: BrowserShellAgentHarnessConnectRequest,
+  ): Promise<BrowserShellAgentHarnessConnectResponse>
   getSubagents?: ReadSubagents
   getBackgroundTasks?(
     request: BrowserShellChatBackgroundTasksGetRequest,
@@ -858,6 +882,7 @@ function ChatInternalPage({
   const skipNextPageStatePersistRef = React.useRef(false)
   const drainingQueuedMessageRef = React.useRef<string | null>(null)
   const staleResumeGateRef = React.useRef<StaleResumeGate<StaleHeldSubmit> | null>(null)
+  const agentConnectGateRef = React.useRef<AgentConnectGate<ConnectHeldSubmit> | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const unbindPageFocusRef = React.useRef<(() => void) | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
@@ -2621,6 +2646,8 @@ function ChatInternalPage({
       clearComposerOnSend?: boolean
       /** Set when re-dispatching a send the stale-resume card already vetted. */
       skipStaleResumeGate?: boolean
+      /** Set when re-dispatching a send held until its provider connected. */
+      skipAgentConnectGate?: boolean
     } = {},
   ): Promise<boolean> => {
     const submittedDraft = {
@@ -2655,6 +2682,21 @@ function ChatInternalPage({
     }
     if (startSubmitPendingRef.current) {
       return false
+    }
+
+    // Pre-submit connect gate: a provider that is not connected cannot run
+    // the turn, so hold the send (composer untouched) and offer to connect
+    // instead of letting the provider answer with an auth error. The first
+    // message of a new chat goes through here too.
+    if (!options.skipAgentConnectGate && !firstChatSubmit.pendingClientMessageId) {
+      const connectProvider = runtimeForModelSelection(content.modelSelection).provider
+      if (await agentConnectGateRef.current?.gate({ content, options }, connectProvider)) {
+        debugChatSend('internal-page:submit-held-agent-connect', {
+          chatId: resolvedChatId || null,
+          provider: connectProvider,
+        })
+        return false
+      }
     }
 
     // Pre-submit stale-resume gate: hold the send (composer untouched) when
@@ -3274,6 +3316,43 @@ function ChatInternalPage({
     onSummarizeFirst: summarizeThenSendHeldSubmit,
   })
   staleResumeGateRef.current = staleResumeGate
+
+  const connectAgentHarness = React.useCallback(async (
+    provider: string,
+  ): Promise<BrowserShellAgentHarnessConnectResponse> => {
+    const chatApi = getRadiusCoreChatApi()
+    if (!chatApi?.connectAuth) return { status: 'needs-settings' }
+    return await chatApi.connectAuth({ provider })
+  }, [])
+  const checkAgentHarness = React.useCallback(async (
+    provider: string,
+  ): Promise<BrowserShellAgentHarnessConnectResponse> => {
+    const chatApi = getRadiusCoreChatApi()
+    if (!chatApi?.connectAuth) return { status: 'not-connected' }
+    return await chatApi.connectAuth({ provider, mode: 'check' })
+  }, [])
+  const openAgentSettings = React.useCallback(() => {
+    void window.browserShell.openSettings({ section: 'chat' })
+  }, [])
+  const proceedConnectHeldSubmit = React.useCallback((held: ConnectHeldSubmit) => {
+    void submitContent(held.content, { ...held.options, skipAgentConnectGate: true }).catch(() => undefined)
+  }, [submitContent])
+  const visibleErrorMessageRef = useLatestRef(visibleError?.message ?? null)
+  const dismissErrorForConnectBanner = React.useCallback(() => {
+    // The banner takes the place of an error left by an earlier attempt.
+    const message = visibleErrorMessageRef.current
+    if (message) setDismissedErrorMessage(message)
+  }, [visibleErrorMessageRef])
+  const agentConnectGate = useAgentConnectGate<ConnectHeldSubmit>({
+    connectionStatus: providerConnectionStatus,
+    scopeKey: resolvedChatId || 'new-chat',
+    connect: connectAgentHarness,
+    check: checkAgentHarness,
+    openSettings: openAgentSettings,
+    onProceed: proceedConnectHeldSubmit,
+    onHold: dismissErrorForConnectBanner,
+  })
+  agentConnectGateRef.current = agentConnectGate
 
   const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()
@@ -4034,6 +4113,7 @@ function ChatInternalPage({
       entries: promptHistoryEntries,
     },
     preSendNotice: staleResumeGate.notice,
+    connectBanner: <AgentConnectBanner banner={agentConnectGate.banner} />,
     editor: editorFeature,
     shortcuts: undefined,
     focusHint: COMPOSER_FOCUS_HINT,
@@ -4081,6 +4161,7 @@ function ChatInternalPage({
     snapshot?.conversation?.browserTabId,
     speedFeature,
     staleResumeGate.notice,
+    agentConnectGate.banner,
     updateDraft,
   ])
   const visibleComposerController = React.useMemo<ChatComposerController>(

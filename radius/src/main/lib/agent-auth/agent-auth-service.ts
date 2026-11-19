@@ -5,8 +5,11 @@ import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, type NativeIma
 
 import {
   AGENT_AUTH_CHANGED_EVENT,
+  AGENT_AUTH_CONNECT_HARNESS_CHANNEL,
   AGENT_AUTH_GET_STATUSES_CHANNEL,
   type BrowserShellAgentAuthStatuses,
+  type BrowserShellAgentHarnessConnectRequest,
+  type BrowserShellAgentHarnessConnectResponse,
 } from '@shared/agent-auth/contracts'
 import {
   getPiInferenceProviderDefinition,
@@ -362,10 +365,24 @@ export async function disconnectAgentAuth(
   emitAgentAuthChanged()
 }
 
-export function registerAgentAuthIpcHandlers(): void {
+export function registerAgentAuthIpcHandlers(handlers: {
+  /** Runs a harness sign-in for chat; owned by the settings router. */
+  connectHarness?: (
+    provider: string,
+    mode: 'sign-in' | 'check',
+  ) => Promise<BrowserShellAgentHarnessConnectResponse>
+} = {}): void {
   if (registered) return
   registered = true
   ipcMain.handle(AGENT_AUTH_GET_STATUSES_CHANNEL, () => {
     return getAgentAuthStatuses()
+  })
+  ipcMain.handle(AGENT_AUTH_CONNECT_HARNESS_CHANNEL, async (
+    _event,
+    request: BrowserShellAgentHarnessConnectRequest | undefined,
+  ): Promise<BrowserShellAgentHarnessConnectResponse> => {
+    const provider = typeof request?.provider === 'string' ? request.provider.trim() : ''
+    if (!provider || !handlers.connectHarness) return { status: 'needs-settings' }
+    return await handlers.connectHarness(provider, request?.mode === 'check' ? 'check' : 'sign-in')
   })
 }

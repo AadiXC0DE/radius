@@ -1,0 +1,310 @@
+// @vitest-environment jsdom
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import type { AgentConnectionStatusMap } from '../../src/shared/agent-auth/connect-prompt'
+import type { BrowserShellAgentHarnessConnectResponse } from '../../src/shared/agent-auth/contracts'
+import { AgentConnectBanner } from '../../src/renderer/features/chat/components/agent-connect-banner'
+import {
+  useAgentConnectGate,
+  type AgentConnectGate,
+} from '../../src/renderer/features/chat/hooks/use-agent-connect-gate'
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+type Held = { text: string }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: Error) => void
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
+  return { promise, resolve, reject }
+}
+
+const cleanups: Array<() => void> = []
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()?.()
+})
+
+function mountGate(initial: { connectionStatus: AgentConnectionStatusMap | null; scopeKey?: string }) {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  const connects: Array<{ provider: string; result: ReturnType<typeof deferred<BrowserShellAgentHarnessConnectResponse>> }> = []
+  const connect = vi.fn((provider: string) => {
+    const result = deferred<BrowserShellAgentHarnessConnectResponse>()
+    connects.push({ provider, result })
+    return result.promise
+  })
+  // What the main process answers when asked for the status right now.
+  const live = { connected: false }
+  const check = vi.fn(async (): Promise<BrowserShellAgentHarnessConnectResponse> => (
+    { status: live.connected ? 'connected' : 'not-connected' }
+  ))
+  const openSettings = vi.fn()
+  const onProceed = vi.fn<(held: Held) => void>()
+  const onHold = vi.fn()
+  let gate!: AgentConnectGate<Held>
+  let props = { connectionStatus: initial.connectionStatus, scopeKey: initial.scopeKey ?? 'chat-1' }
+
+  function Harness(current: typeof props) {
+    gate = useAgentConnectGate<Held>({
+      connectionStatus: current.connectionStatus,
+      scopeKey: current.scopeKey,
+      connect,
+      check,
+      openSettings,
+      onProceed,
+      onHold,
+    })
+    return <AgentConnectBanner banner={gate.banner} />
+  }
+  const render = () => act(() => { root.render(<Harness {...props} />) })
+  render()
+  cleanups.push(() => {
+    act(() => root.unmount())
+    container.remove()
+  })
+
+  return {
+    connect,
+    connects,
+    check,
+    live,
+    openSettings,
+    onProceed,
+    onHold,
+    banner: () => gate.banner,
+    gate: () => gate,
+    hold: async (held: Held, provider: string) => {
+      let result = false
+      await act(async () => { result = await gate.gate(held, provider) })
+      return result
+    },
+    focusWindow: () => act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await Promise.resolve()
+      await Promise.resolve()
+    }),
+    update: (next: Partial<typeof props>) => {
+      props = { ...props, ...next }
+      render()
+    },
+    clickAction: () => act(() => {
+      const button = [...container.querySelectorAll('button')].find(node => node.getAttribute('aria-label') !== 'Dismiss')
+      button?.click()
+    }),
+    clickDismiss: () => act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')?.click()
+    }),
+    text: () => container.textContent ?? '',
+    settle: (index: number, result: BrowserShellAgentHarnessConnectResponse) => act(async () => {
+      connects[index]!.result.resolve(result)
+      await Promise.resolve()
+    }),
+  }
+}
+
+it('holds a send for a disconnected Codex and asks for the ChatGPT plan', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false, 'claude-code': false } })
+
+  expect(await view.hold({ text: 'hello' }, 'codex-bridge')).toBe(true)
+
+  expect(view.onProceed).not.toHaveBeenCalled()
+  expect(view.onHold).toHaveBeenCalledTimes(1)
+  expect(view.text()).toContain('Connect your ChatGPT plan')
+  expect(view.text()).toContain('Use your ChatGPT plan in Radius.')
+  expect(view.text()).toContain('Continue with ChatGPT')
+})
+
+it('lets a send through when the provider is connected or its status is still unknown', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': true } })
+  expect(await view.hold({ text: 'hello' }, 'codex-bridge')).toBe(false)
+  expect(view.banner()).toBeNull()
+
+  view.update({ connectionStatus: null })
+  expect(await view.hold({ text: 'hello' }, 'codex-bridge')).toBe(false)
+  expect(view.onHold).not.toHaveBeenCalled()
+  // The normal case costs nothing: no status read when nothing says disconnected.
+  expect(view.check).not.toHaveBeenCalled()
+})
+
+it('signs in from the banner and sends the held message once, even though the status also flips', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  await view.hold({ text: 'hello' }, 'codex-bridge')
+
+  view.clickAction()
+  expect(view.connect).toHaveBeenCalledWith('codex-bridge')
+  expect(view.text()).toContain('Your message sends when you are connected.')
+  expect(view.onProceed).not.toHaveBeenCalled()
+
+  await view.settle(0, { status: 'connected' })
+  view.update({ connectionStatus: { 'codex-bridge': true } })
+
+  expect(view.onProceed).toHaveBeenCalledTimes(1)
+  expect(view.onProceed).toHaveBeenCalledWith({ text: 'hello' })
+  expect(view.banner()).toBeNull()
+})
+
+it('keeps waiting while the user is still signing in, then sends when the status changes', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  await view.hold({ text: 'hello' }, 'codex-bridge')
+  view.clickAction()
+
+  // The main process answers before the user has finished in the browser.
+  await view.settle(0, { status: 'started' })
+  expect(view.onProceed).not.toHaveBeenCalled()
+  expect(view.banner()?.busy).toBe(true)
+  expect(view.text()).toContain('Open sign-in again')
+
+  view.update({ connectionStatus: { 'codex-bridge': true } })
+  expect(view.onProceed).toHaveBeenCalledTimes(1)
+})
+
+it('does not hold when the provider was connected outside Radius and the status is only stale', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  view.live.connected = true
+
+  expect(await view.hold({ text: 'hello' }, 'codex-bridge')).toBe(false)
+
+  expect(view.check).toHaveBeenCalledWith('codex-bridge')
+  expect(view.banner()).toBeNull()
+  expect(view.onHold).not.toHaveBeenCalled()
+})
+
+it('sends a held message when the user comes back after logging in somewhere else', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  await view.hold({ text: 'hello' }, 'codex-bridge')
+
+  view.live.connected = true
+  await view.focusWindow()
+
+  expect(view.onProceed).toHaveBeenCalledTimes(1)
+  expect(view.onProceed).toHaveBeenCalledWith({ text: 'hello' })
+})
+
+it('holds on the status it already has when a fresh one cannot be read', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  view.check.mockRejectedValueOnce(new Error('bridge closed'))
+  expect(await view.hold({ text: 'hello' }, 'codex-bridge')).toBe(true)
+  expect(view.text()).toContain('Connect your ChatGPT plan')
+})
+
+it('treats a second Enter during the status read as the same send', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  view.live.connected = true
+  let first = false
+  let second = false
+  await act(async () => {
+    const a = view.gate().gate({ text: 'hello' }, 'codex-bridge')
+    const b = view.gate().gate({ text: 'hello' }, 'codex-bridge')
+    ;[first, second] = await Promise.all([a, b])
+  })
+  // Only one of the two may go out.
+  expect([first, second].filter(held => !held)).toHaveLength(1)
+})
+
+it('sends the held message when the provider is connected somewhere else, such as Settings', async () => {
+  const view = mountGate({ connectionStatus: { 'claude-code': false } })
+  await view.hold({ text: 'hi claude' }, 'claude-code')
+  expect(view.text()).toContain('Connect your Claude plan')
+
+  view.update({ connectionStatus: { 'claude-code': true } })
+
+  expect(view.connect).not.toHaveBeenCalled()
+  expect(view.onProceed).toHaveBeenCalledTimes(1)
+  expect(view.onProceed).toHaveBeenCalledWith({ text: 'hi claude' })
+})
+
+it('keeps holding after a cancelled sign-in and shows a failed one', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  await view.hold({ text: 'hello' }, 'codex-bridge')
+
+  view.clickAction()
+  await view.settle(0, { status: 'not-connected' })
+  expect(view.onProceed).not.toHaveBeenCalled()
+  expect(view.banner()?.busy).toBe(false)
+  expect(view.text()).toContain('Continue with ChatGPT')
+
+  view.clickAction()
+  await view.settle(1, { status: 'error', message: 'Login server did not start.' })
+  expect(view.onProceed).not.toHaveBeenCalled()
+  expect(view.text()).toContain('Login server did not start.')
+})
+
+it('ignores the result of a sign-in that was restarted', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  await view.hold({ text: 'hello' }, 'codex-bridge')
+
+  view.clickAction()
+  view.clickAction()
+  expect(view.connect).toHaveBeenCalledTimes(2)
+
+  // Starting the second sign-in cancels the first, which then reports late.
+  await view.settle(0, { status: 'not-connected' })
+  expect(view.banner()?.busy).toBe(true)
+
+  await view.settle(1, { status: 'connected' })
+  expect(view.onProceed).toHaveBeenCalledTimes(1)
+})
+
+it('sends Cursor to Settings instead of starting a sign-in', async () => {
+  const view = mountGate({ connectionStatus: { cursor: false } })
+  await view.hold({ text: 'hello' }, 'cursor')
+  expect(view.text()).toContain('Add your Cursor API key')
+
+  view.clickAction()
+
+  expect(view.openSettings).toHaveBeenCalledTimes(1)
+  expect(view.connect).not.toHaveBeenCalled()
+  // Still held: it sends once the key is saved and Cursor reports connected.
+  expect(view.banner()).not.toBeNull()
+  view.update({ connectionStatus: { cursor: true } })
+  expect(view.onProceed).toHaveBeenCalledWith({ text: 'hello' })
+})
+
+it('opens Settings when the provider turns out to have no sign-in flow', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  await view.hold({ text: 'hello' }, 'codex-bridge')
+  view.clickAction()
+  await view.settle(0, { status: 'needs-settings' })
+  expect(view.openSettings).toHaveBeenCalledTimes(1)
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('never sends a dismissed message, even if the provider connects later', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  await view.hold({ text: 'hello' }, 'codex-bridge')
+  view.clickAction()
+
+  view.clickDismiss()
+  expect(view.banner()).toBeNull()
+
+  await view.settle(0, { status: 'connected' })
+  view.update({ connectionStatus: { 'codex-bridge': true } })
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('drops a held message when the conversation changes', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false }, scopeKey: 'chat-1' })
+  await view.hold({ text: 'for chat 1' }, 'codex-bridge')
+
+  view.update({ scopeKey: 'chat-2' })
+  expect(view.banner()).toBeNull()
+
+  view.update({ connectionStatus: { 'codex-bridge': true } })
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
+
+it('drops an older held message when a newer send goes out on a connected provider', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false, 'claude-code': true } })
+  await view.hold({ text: 'held for codex' }, 'codex-bridge')
+
+  expect(await view.hold({ text: 'sent with claude' }, 'claude-code')).toBe(false)
+  expect(view.banner()).toBeNull()
+
+  view.update({ connectionStatus: { 'codex-bridge': true, 'claude-code': true } })
+  expect(view.onProceed).not.toHaveBeenCalled()
+})
