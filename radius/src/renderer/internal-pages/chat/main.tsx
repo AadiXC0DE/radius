@@ -2722,14 +2722,12 @@ function ChatInternalPage({
       }
     }
 
-    // A send released by the connect gate waited on the checks above. Sending
-    // clears the composer, so it must still hold the draft that was held.
-    if (
-      options.heldDraftVersion !== undefined
+    // A send released by the connect gate waited on the checks above, and
+    // waits again on the attachment reads below. Sending clears the composer,
+    // so it must still hold the draft that was held each time a wait ends.
+    const heldDraftChanged = () => options.heldDraftVersion !== undefined
       && agentConnectGateRef.current?.draftVersion() !== options.heldDraftVersion
-    ) {
-      return false
-    }
+    if (heldDraftChanged()) return false
 
     const trimmed = content.text.trim()
     let liveAttachments: ChatAttachment[]
@@ -2746,6 +2744,9 @@ function ChatInternalPage({
     const seededAttachments = await persistImageAttachmentDataUrls(
       options.attachments ?? options.imageAttachments ?? [],
     )
+    // Last wait before the composer is cleared for an existing chat. (A new
+    // chat clears later, and only a draft that still matches what was sent.)
+    if (heldDraftChanged()) return false
     const imageAttachments = [...liveAttachments, ...seededAttachments]
     const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
