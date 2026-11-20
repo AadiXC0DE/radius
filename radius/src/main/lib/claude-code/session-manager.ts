@@ -923,6 +923,13 @@ export class ClaudeCodeSessionManager {
       return
     }
 
+    // The conversation was stopped from outside while this turn, which continues a move, was
+    // still getting its process started: it stays stopped.
+    if (opts.afterMove && this.cancelledMoves.has(request.conversationId)) {
+      await this.stopSession(request.conversationId, 'workspace-move-cancelled')
+      sink.end({ ok: false, reason: 'aborted' })
+      return
+    }
     opts.onSessionReady?.()
     // Refresh the per-turn mutable context the session's tool closures read.
     session.harnessContext.current = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
@@ -1113,8 +1120,13 @@ export class ClaudeCodeSessionManager {
     if (remote && message) {
       // Files attached to a message sent mid-turn are on this Mac too: copy them over
       // first. If that fails the steer fails, and the message is delivered as the next turn.
+      const turn = session.currentTurn
       return this.remoteSessions().prepareTurnText(message, remote).then((text) => {
-        if (session.closed) throw new Error('No active Claude Code session to steer.')
+        // Copying takes time. The turn this message was meant for may have ended meanwhile, and the
+        // session stays open between turns: it must not land in whichever turn is running now.
+        if (session.closed || !turn || turn.finished || session.currentTurn !== turn) {
+          throw new Error('The Claude Code turn ended before the message could reach it.')
+        }
         this.deliverSteer(session, text, inputImages)
       })
     }
@@ -1320,6 +1332,11 @@ export class ClaudeCodeSessionManager {
     // Without a turn to continue in, the person's next message resumes the session where it now is.
     if (!handle) {
       if (!sameLocation(movedTo, to)) this.moveNotes.set(conversationId, outcome.note)
+      return
+    }
+    // Stopped from outside while that turn was being set up: nothing runs in it.
+    if (this.closing || this.cancelledMoves.has(conversationId)) {
+      handle.sink.end({ ok: false, reason: 'aborted' })
       return
     }
     // The continuation's own ending is watched: a process that never starts at

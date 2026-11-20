@@ -2461,6 +2461,7 @@ test('a message sent mid-turn to a session on another Mac has its attached files
   const store = new ClaudeCodeSessionStore(openAgentChatDatabase({ dbPath: join(root, 'test.sqlite') }))
   const copied: string[] = []
   let failCopy = false
+  let holdCopy: Promise<void> | null = null
   const attachments = '/Users/me/Library/Radius/chat-attachments'
   const { manager, clients } = managerWithFakes({
     sessionStore: () => store,
@@ -2469,6 +2470,7 @@ test('a message sent mid-turn to a session on another Mac has its attached files
       isLocalFolder: () => true,
       mirrorFolder: async (from, to) => {
         if (!from.folder.startsWith(attachments)) return
+        if (holdCopy) await holdCopy
         if (failCopy) throw new Error('Could not write attachments: connection lost')
         copied.push(`${from.folder} -> ${to.folder}`)
       },
@@ -2488,12 +2490,27 @@ test('a message sent mid-turn to a session on another Mac has its attached files
   assert.equal(clients[0].sent[1].text, 'Also look at /Users/dev/.radius/remote-claude/attachments/att-9/log.txt')
   assert.equal(clients[0].sent[1].priority, 'now')
 
-  // The copy fails: the steer is not delivered with paths the other Mac cannot read, and the caller hears it.
-  failCopy = true
-  await assert.rejects(async () => { await manager.steerTurn(request.requestId, `And ${attachments}/att-10/x.txt`) }, /connection lost/)
-  assert.equal(clients[0].sent.length, 2)
+  // The turn ends while a later message's files are still being copied: that message is not
+  // slipped into whatever runs next. The caller is told, and sends it as its own turn.
+  let finishCopy: () => void = () => {}
+  holdCopy = new Promise<void>((resolve) => { finishCopy = resolve })
+  const late = Promise.resolve(manager.steerTurn(request.requestId, `One more: ${attachments}/att-11/late.txt`))
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await turn
+  const nextRequest = startRequest({ conversationId: 'remote-steer', text: 'A new question' })
+  const nextTurn = manager.startTurn(turnOpts(nextRequest, recordingSink().sink))
+  await waitUntil(() => clients[0].sent.some((sent) => sent.text === 'A new question'))
+  finishCopy()
+  holdCopy = null
+  await assert.rejects(late, /turn ended before the message could reach it/)
+  assert.ok(!clients[0].sent.some((sent) => sent.text.includes('att-11')), 'the late message did not reach the newer turn')
+
+  // The copy fails: the steer is not delivered with paths the other Mac cannot read, and the caller hears it.
+  failCopy = true
+  await assert.rejects(async () => { await manager.steerTurn(nextRequest.requestId, `And ${attachments}/att-10/x.txt`) }, /connection lost/)
+  assert.ok(!clients[0].sent.some((sent) => sent.text.includes('att-10')))
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await nextTurn
 })
 
 test('a conversation stopped from outside while its session is moving stays stopped and stays where it was', async () => {
@@ -2528,6 +2545,40 @@ test('a conversation stopped from outside while its session is moving stays stop
     assert.equal(options(1).remote, undefined)
     await manager.closeAll()
     await Promise.allSettled([again])
+  })
+})
+
+test('a conversation stopped while its session is starting at the destination does not start there', async () => {
+  await withWorkspaces(async () => {
+    const sessionId = '11111111-2222-4333-8444-555555555555'
+    let releaseStart: () => void = () => {}
+    const starting = new Promise<void>((resolve) => { releaseStart = resolve })
+    let holdStart = false
+    const agentSink = recordingSink()
+    const { manager, clients, clientOptions } = managerWithFakes({
+      // The transcript copies at once; getting the destination ready for the process is what takes time.
+      remoteSessions: movingRemote({ mirrorFolder: async (_from, to) => { if (holdStart && to.place) await starting } }),
+      startAgentTurn: () => ({ requestId: 'agent-req', runId: 'agent-run', sink: agentSink.sink }),
+    })
+    const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
+    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-stopped-late' }), recordingSink().sink))
+    await waitUntil(() => clients.length === 1)
+    clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
+    await options(0).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
+    holdStart = true
+    clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await first
+    await waitUntil(() => clients[0].closed)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+
+    // Deleted while the destination is still being prepared for the process.
+    await manager.stopSession('move-stopped-late', 'conversation-deleted')
+    releaseStart()
+    await waitUntil(() => agentSink.ends.length === 1)
+    assert.deepEqual(agentSink.ends, [{ ok: false, reason: 'aborted' }])
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.ok(clients.slice(1).every((client) => client.closed && client.sent.length === 0), 'nothing was sent to a process there')
+    await manager.closeAll()
   })
 })
 
