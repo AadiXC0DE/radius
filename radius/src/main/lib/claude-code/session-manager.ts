@@ -664,6 +664,8 @@ export class ClaudeCodeSessionManager {
    * start there" must still be answerable afterwards.
    */
   private readonly processStarts = new Map<string, number>()
+  /** Conversations stopped from outside (deleted, their project closed) while their session was moving. */
+  private readonly cancelledMoves = new Set<string>()
   private closing = false
 
   private remoteSessions(): ClaudeCodeRemoteSessions {
@@ -1096,7 +1098,7 @@ export class ClaudeCodeSessionManager {
     return entry.status === 'running' ? 'timeout' : entry.status
   }
 
-  steerTurn(requestId: string, message: string, images?: RadiusAgentHostImage[]): void {
+  steerTurn(requestId: string, message: string, images?: RadiusAgentHostImage[]): void | Promise<void> {
     // Per the turn.steer contract: throw when the message cannot reach the
     // live turn (session already gone) so the chat turn service re-delivers
     // it as the next turn instead of dropping it.
@@ -1107,6 +1109,19 @@ export class ClaudeCodeSessionManager {
     const inputImages: ClaudeCodeUserInputImage[] = (images ?? [])
       .filter((image): image is RadiusAgentHostImage => Boolean(image?.data && image.mimeType))
       .map((image) => ({ mimeType: image.mimeType, data: image.data }))
+    const remote = session.remote
+    if (remote && message) {
+      // Files attached to a message sent mid-turn are on this Mac too: copy them over
+      // first. If that fails the steer fails, and the message is delivered as the next turn.
+      return this.remoteSessions().prepareTurnText(message, remote).then((text) => {
+        if (session.closed) throw new Error('No active Claude Code session to steer.')
+        this.deliverSteer(session, text, inputImages)
+      })
+    }
+    this.deliverSteer(session, message, inputImages)
+  }
+
+  private deliverSteer(session: ClaudeCodeSession, message: string, inputImages: ClaudeCodeUserInputImage[]): void {
     if (!session.client.sendUserMessage(message, inputImages, 'now')) {
       throw new Error('Claude Code input stream rejected the steer.')
     }
@@ -1118,6 +1133,9 @@ export class ClaudeCodeSessionManager {
 
   /** Hard-stop one conversation's session (deletion, watchdog, restart). */
   async stopSession(conversationId: string, reason: string): Promise<void> {
+    // A move has already stopped the process, so there is no session to find; the
+    // stop still has to reach it, or the move would start the conversation again.
+    if (this.moves.has(conversationId) && !reason.startsWith('workspace-move')) this.cancelledMoves.add(conversationId)
     const session = this.sessions.get(conversationId)
     if (!session) return
     this.sessions.delete(conversationId)
@@ -1232,6 +1250,8 @@ export class ClaudeCodeSessionManager {
         const moved = sessionId
           ? await this.remoteSessions().moveSession({ sessionId, from, to, localCwd, claudeHome: session.claudeHome })
           : { attachmentNote: null }
+        // Stopped while the copy ran (its chat was deleted, say): it stays where it was and nothing continues.
+        if (this.cancelledMoves.has(conversationId)) return
         this.setLocation(conversationId, to)
         outcome = {
           notice: `Moved the Claude Code session to ${destination}.`,
@@ -1249,10 +1269,12 @@ export class ClaudeCodeSessionManager {
     })()
     try {
       await moving
-      // Radius is quitting: the session is where the move left it, and its next message resumes it there.
-      if (this.closing) return
+      // Radius is quitting, or the conversation was stopped from outside: the session is
+      // where the move left it, and nothing is started on its behalf.
+      if (this.closing || this.cancelledMoves.has(conversationId)) return
       await this.continueAfterMove({ session, from, to, base, extras, localCwd, outcome: outcome ?? failed('The move did not finish.'), failed, release })
     } finally {
+      this.cancelledMoves.delete(conversationId)
       release()
     }
   }
@@ -1664,6 +1686,7 @@ export class ClaudeCodeSessionManager {
         sessionEnv: args.env ?? process.env,
         claudeHome,
         options: args.options,
+        skillFolders: selectedSkillDirectories(args.request.request.mentionContexts),
       }).catch((error: unknown) => {
         // The conversation's latest state is on that Mac, so it is not quietly restarted here.
         const reason = error instanceof Error ? error.message : String(error)
@@ -2309,8 +2332,8 @@ export function steerClaudeCodeRun(
   requestId: string,
   message: string,
   images?: RadiusAgentHostImage[],
-): void {
-  claudeCodeSessionManager.steerTurn(requestId, message, images)
+): void | Promise<void> {
+  return claudeCodeSessionManager.steerTurn(requestId, message, images)
 }
 
 /** Kill the session (and its background tasks) for a deleted conversation. */

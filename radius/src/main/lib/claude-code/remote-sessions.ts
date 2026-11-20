@@ -59,6 +59,8 @@ export interface RemoteSessionState {
   location: SessionLocation
   /** Local folders that exist on the other Mac, and where. */
   folders: Array<{ local: string; remote: string }>
+  /** Of those, the ones whose paths appear in what the model is told (skills): text naming them is rewritten. */
+  named: Array<{ local: string; remote: string }>
   /** The Claude memory folder for this project here, and its copy there. */
   memory: { local: string; remote: string }
 }
@@ -185,6 +187,8 @@ export class ClaudeCodeRemoteSessions {
     sessionEnv: NodeJS.ProcessEnv
     claudeHome: string
     options: Pick<Options, 'plugins'>
+    /** Folders of skills picked for this conversation: their instructions name files beside them. */
+    skillFolders?: readonly string[]
   }): Promise<{ remote: ClaudeCodeRemoteSpawnConfig; state: RemoteSessionState }> {
     const host = this.host(args.location.host)
     const [{ prepared, plan }, auth] = await Promise.all([this.prepare(host), this.auth(args.sessionEnv)])
@@ -197,11 +201,17 @@ export class ClaudeCodeRemoteSessions {
     ]
     // Skills live in folders on this Mac: copy each one over so the process can load it.
     const pluginFolders = [...new Set((args.options.plugins ?? []).map((plugin) => plugin.path).filter(Boolean))]
-    await Promise.all(pluginFolders.map(async (local) => {
-      const remote = `${base}/plugins/${path.basename(local).replace(/[^A-Za-z0-9._-]/gu, '-')}-${shortHash(local)}`
+    const copyOver = async (local: string, kind: 'plugins' | 'skills'): Promise<{ local: string; remote: string }> => {
+      const remote = `${base}/${kind}/${path.basename(local).replace(/[^A-Za-z0-9._-]/gu, '-')}-${shortHash(local)}`
       await mirror({ place: null, folder: local }, { place: host, folder: remote })
-      folders.push({ local, remote })
-    }))
+      return { local, remote }
+    }
+    folders.push(...await Promise.all(pluginFolders.map((local) => copyOver(local, 'plugins'))))
+    // A skill picked with a mention is a folder too: its instructions point at scripts
+    // and reference files beside it, by this Mac's path.
+    const skillFolders = [...new Set((args.skillFolders ?? []).filter((folder) => folder && !pluginFolders.includes(folder)))]
+    const named = await Promise.all(skillFolders.map((local) => copyOver(local, 'skills')))
+    folders.push(...named)
 
     // Memory follows the session: the other Mac works on a copy of this project's memory folder.
     const memoryProject = claudeProjectFolder(await (this.deps.memoryRoot ?? projectRootForMemory)(args.localCwd))
@@ -228,7 +238,7 @@ export class ClaudeCodeRemoteSessions {
         folders,
         settings: { autoMemoryDirectory: memory.remote },
       },
-      state: { host, location: args.location, folders, memory },
+      state: { host, location: args.location, folders, named, memory },
     }
   }
 
@@ -249,7 +259,13 @@ export class ClaudeCodeRemoteSessions {
    * A turn's text as the other Mac should read it: attachment folders it names
    * are copied over and their paths rewritten.
    */
-  async prepareTurnText(text: string, state: RemoteSessionState): Promise<string> {
+  async prepareTurnText(original: string, state: RemoteSessionState): Promise<string> {
+    // Skill folders were copied when the session started: point the text at the copies.
+    // Longest first, so a folder inside another is not rewritten by its parent's rule.
+    let text = original
+    for (const folder of [...state.named].sort((a, b) => b.local.length - a.local.length)) {
+      text = text.split(folder.local).join(folder.remote)
+    }
     const root = (this.deps.attachmentRoot ?? attachmentScratchRoot)()
     if (!text.includes(root)) return text
     const remoteRoot = remotePathFor(root, state.folders)

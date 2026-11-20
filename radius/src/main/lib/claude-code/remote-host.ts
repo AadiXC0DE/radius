@@ -104,13 +104,49 @@ export function identityGuard(machineId: string): string {
   ].join(' ')
 }
 
+/**
+ * What a script on a saved Mac prints on stderr once it has established that
+ * it is running on that Mac. Nothing is written to its stdin before this: a
+ * different Mac at the same address is sent no file, transcript or input.
+ */
+const HOST_READY_MARKER = 'radius-host-ready'
+
 function spawnAt(place: Place, script: string, name: string, args: readonly string[]): ChildProcess {
   if (place === null) {
     return spawn('/bin/sh', ['-c', script, name, ...args], { stdio: ['pipe', 'pipe', 'pipe'] })
   }
-  const guarded = place.machineId ? `${identityGuard(place.machineId)} ${script}` : script
+  const guarded = place.machineId
+    ? `${identityGuard(place.machineId)} echo ${HOST_READY_MARKER} >&2; ${script}`
+    : script
   const command = hostCommand(place, remoteScriptLine(guarded, name, args))
   return spawn(command.program, command.args, { stdio: ['pipe', 'pipe', 'pipe'] })
+}
+
+/** Whatever a script said on stderr, without the line that only says it may be written to. */
+function withoutReadyMarker(stderr: string): string {
+  return stderr.split('\n').filter((line) => line.trim() !== HOST_READY_MARKER).join('\n')
+}
+
+/**
+ * Resolves true once a process may be written to: at once for this Mac or an
+ * unsaved host, and for a saved Mac when it has reported being that Mac.
+ * Resolves false if it ends without saying so.
+ */
+function mayWrite(child: ChildProcess, place: Place): Promise<boolean> {
+  if (!place?.machineId) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    let seen = ''
+    const onData = (chunk: string | Buffer): void => {
+      seen += String(chunk)
+      if (seen.split('\n').some((line) => line.trim() === HOST_READY_MARKER)) {
+        child.stderr?.off('data', onData)
+        resolve(true)
+      }
+    }
+    child.stderr?.on('data', onData)
+    child.once('close', () => resolve(false))
+    child.once('error', () => resolve(false))
+  })
 }
 
 function collect(child: ChildProcess, timeoutMs: number): Promise<HostRunResult> {
@@ -122,7 +158,7 @@ function collect(child: ChildProcess, timeoutMs: number): Promise<HostRunResult>
       if (settled) return
       settled = true
       clearTimeout(timer)
-      resolve({ status, stdout, stderr })
+      resolve({ status, stdout, stderr: withoutReadyMarker(stderr) })
     }
     const timer = setTimeout(() => {
       stderr += '\nradius: timed out'
@@ -148,8 +184,13 @@ export async function runScript(
 ): Promise<HostRunResult> {
   const child = spawnAt(place, script, 'radius-remote', args)
   child.stdin?.on('error', () => {})
-  child.stdin?.end(options.input ?? '')
-  return await collect(child, options.timeoutMs ?? 30_000)
+  const done = collect(child, options.timeoutMs ?? 30_000)
+  // Input is held back until a saved Mac has shown it is the one that was added.
+  void mayWrite(child, place).then((ready) => {
+    if (ready) child.stdin?.end(options.input ?? '')
+    else child.stdin?.destroy()
+  })
+  return await done
 }
 
 function lastLine(text: string): string {
@@ -178,12 +219,20 @@ export async function pipeScripts(
   to: { place: Place; script: string; args: readonly string[] },
   options: { timeoutMs?: number } = {},
 ): Promise<{ from: HostRunResult; to: HostRunResult }> {
-  const source = spawnAt(from.place, from.script, 'radius-remote', from.args)
-  const sink = spawnAt(to.place, to.script, 'radius-remote', to.args)
-  source.stdin?.end()
-  sink.stdin?.on('error', () => {})
-  if (source.stdout && sink.stdin) source.stdout.pipe(sink.stdin)
   const timeoutMs = options.timeoutMs ?? 120_000
+  // The receiving side starts first, and nothing is read or sent until it has
+  // shown it is the Mac that was added: a different Mac receives no data at all.
+  const sink = spawnAt(to.place, to.script, 'radius-remote', to.args)
+  sink.stdin?.on('error', () => {})
+  const sinkDone = collect(sink, timeoutMs)
+  if (!await mayWrite(sink, to.place)) {
+    sink.stdin?.destroy()
+    return { from: { status: 0, stdout: '', stderr: '' }, to: await sinkDone }
+  }
+  const source = spawnAt(from.place, from.script, 'radius-remote', from.args)
+  source.stdin?.on('error', () => {})
+  source.stdin?.end()
+  if (source.stdout && sink.stdin) source.stdout.pipe(sink.stdin)
   // The source's stdout is consumed by the pipe; only its stderr and status are collected.
   const sourceDone = new Promise<HostRunResult>((resolve) => {
     let stderr = ''
@@ -192,10 +241,10 @@ export async function pipeScripts(
     source.on('error', (error) => { stderr += String(error) })
     source.on('close', (status) => {
       clearTimeout(timer)
-      resolve({ status, stdout: '', stderr })
+      resolve({ status, stdout: '', stderr: withoutReadyMarker(stderr) })
     })
   })
-  const [fromResult, toResult] = await Promise.all([sourceDone, collect(sink, timeoutMs)])
+  const [fromResult, toResult] = await Promise.all([sourceDone, sinkDone])
   return { from: fromResult, to: toResult }
 }
 

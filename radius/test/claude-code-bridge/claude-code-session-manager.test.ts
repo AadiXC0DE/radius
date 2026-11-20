@@ -2456,3 +2456,78 @@ test('a refusal retry for a session on another Mac rewinds it here and puts the 
   await newer
 })
 
+test('a message sent mid-turn to a session on another Mac has its attached files copied first; if that fails, so does the steer', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-remote-steer-'))
+  const store = new ClaudeCodeSessionStore(openAgentChatDatabase({ dbPath: join(root, 'test.sqlite') }))
+  const copied: string[] = []
+  let failCopy = false
+  const attachments = '/Users/me/Library/Radius/chat-attachments'
+  const { manager, clients } = managerWithFakes({
+    sessionStore: () => store,
+    remoteSessions: movingRemote({
+      attachmentRoot: () => attachments,
+      isLocalFolder: () => true,
+      mirrorFolder: async (from, to) => {
+        if (!from.folder.startsWith(attachments)) return
+        if (failCopy) throw new Error('Could not write attachments: connection lost')
+        copied.push(`${from.folder} -> ${to.folder}`)
+      },
+    }),
+  })
+  t.after(async () => {
+    await manager.closeAll()
+    await rm(root, { recursive: true, force: true })
+  })
+  store.setLocation('remote-steer', { host: 'mini', cwd: '/Users/dev/app' })
+  const request = startRequest({ conversationId: 'remote-steer' })
+  const turn = manager.startTurn(turnOpts(request, recordingSink().sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+
+  await manager.steerTurn(request.requestId, `Also look at ${attachments}/att-9/log.txt`)
+  assert.deepEqual(copied, [`${attachments}/att-9 -> /Users/dev/.radius/remote-claude/attachments/att-9`])
+  assert.equal(clients[0].sent[1].text, 'Also look at /Users/dev/.radius/remote-claude/attachments/att-9/log.txt')
+  assert.equal(clients[0].sent[1].priority, 'now')
+
+  // The copy fails: the steer is not delivered with paths the other Mac cannot read, and the caller hears it.
+  failCopy = true
+  await assert.rejects(async () => { await manager.steerTurn(request.requestId, `And ${attachments}/att-10/x.txt`) }, /connection lost/)
+  assert.equal(clients[0].sent.length, 2)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await turn
+})
+
+test('a conversation stopped from outside while its session is moving stays stopped and stays where it was', async () => {
+  await withWorkspaces(async () => {
+    const sessionId = '11111111-2222-4333-8444-555555555555'
+    let releaseCopy: () => void = () => {}
+    const copying = new Promise<void>((resolve) => { releaseCopy = resolve })
+    let agentTurns = 0
+    const { manager, clients, clientOptions } = managerWithFakes({
+      remoteSessions: movingRemote({ copyTranscript: async () => { await copying } }),
+      startAgentTurn: () => { agentTurns += 1; return { requestId: 'agent-req', runId: 'agent-run', sink: recordingSink().sink } },
+    })
+    const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
+    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-deleted' }), recordingSink().sink))
+    await waitUntil(() => clients.length === 1)
+    clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
+    await options(0).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
+    clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await first
+    await waitUntil(() => clients[0].closed)
+
+    // The chat is deleted while its transcript is still being copied.
+    await manager.stopSession('move-deleted', 'conversation-deleted')
+    releaseCopy()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(agentTurns, 0, 'no turn is started for a conversation that was stopped')
+    assert.equal(clients.length, 1, 'no process is started for it either')
+
+    // Were it used again, it would run where it was: the move never took effect.
+    const again = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-deleted', text: 'hello again' }), recordingSink().sink))
+    await waitUntil(() => clients.length === 2)
+    assert.equal(options(1).remote, undefined)
+    await manager.closeAll()
+    await Promise.allSettled([again])
+  })
+})
+

@@ -220,3 +220,42 @@ test('the attachment folders a transcript refers to are found by name, for every
   assert.deepEqual(await attachmentNamesInTranscript('99999999-2222-4333-8444-555555555555', { place: host, cwd: '/x' }, [localRoot]), [])
 })
 
+test('a transfer waits for the saved Mac to identify itself: a different Mac is sent no bytes of it', async (t) => {
+  const { host, home, root } = otherMac(t)
+  // A stand-in ssh that records every byte written towards the other Mac.
+  const ssh = join(root, 'recording-ssh')
+  writeFileSync(ssh, `#!/usr/bin/env node
+const { spawn } = require('node:child_process')
+const fs = require('node:fs')
+const child = spawn('/bin/sh', ['-c', process.argv.at(-1)], { stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, HOME: ${JSON.stringify(home)} } })
+child.stdin.on('error', () => {})
+process.stdin.on('data', (chunk) => { fs.appendFileSync(${JSON.stringify(join(root, 'sent.log'))}, chunk); child.stdin.write(chunk) })
+process.stdin.on('end', () => child.stdin.end())
+child.on('exit', (code) => process.exit(code ?? 1))
+`)
+  chmodSync(ssh, 0o755)
+  process.env.RADIUS_SSH = ssh
+  const sent = (): number => (existsSync(join(root, 'sent.log')) ? readFileSync(join(root, 'sent.log')).length : 0)
+  const local = join(root, 'memory')
+  mkdirSync(local)
+  writeFileSync(join(local, 'MEMORY.md'), 'private notes\n')
+
+  await assert.rejects(
+    () => mirrorFolder({ place: null, folder: local }, { place: { ...host, machineId: `m_${'0'.repeat(32)}` }, folder: join(home, 'copied') }),
+    /A different Mac now answers at mini/,
+  )
+  assert.equal(sent(), 0, 'not one byte of the folder left this Mac')
+  assert.equal(existsSync(join(home, 'copied')), false)
+  const refused = await runScript({ ...host, machineId: `m_${'0'.repeat(32)}` }, 'cat > "$HOME/input"', [], { input: 'private input' })
+  assert.equal(refused.status, 67)
+  assert.equal(sent(), 0)
+
+  // The Mac that was added receives it, and the ready line is not mistaken for something the script said.
+  const same = { ...host, machineId: await thisMacId() }
+  await mirrorFolder({ place: null, folder: local }, { place: same, folder: join(home, 'copied') })
+  assert.equal(readFileSync(join(home, 'copied', 'MEMORY.md'), 'utf8'), 'private notes\n')
+  assert.ok(sent() > 0)
+  const said = await runScript(same, 'echo to-stderr >&2; cat', [], { input: 'hello' })
+  assert.deepEqual([said.status, said.stdout, said.stderr.trim()], [0, 'hello', 'to-stderr'])
+})
+

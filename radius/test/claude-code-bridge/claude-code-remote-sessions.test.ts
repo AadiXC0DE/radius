@@ -113,6 +113,28 @@ test('a turn that names attached files copies those folders over and points the 
   assert.equal(mirrored.length, 0)
 })
 
+test('a skill picked for the conversation is copied with its nearby files, and text naming it points at the copy', async () => {
+  const { sessions, mirrored } = fakeRemote()
+  const skill = '/Users/me/.radius/skills/release-notes'
+  const { remote, state } = await sessions.prepareSpawn({
+    location: { host: 'mini', cwd: '/Users/dev/app' }, localCwd: '/Users/me/code/app', sessionEnv: {}, claudeHome: '/Users/me/.claude',
+    options: { plugins: [{ type: 'local', path: '/Users/me/.radius/skills/review' }] },
+    skillFolders: [skill, '/Users/me/.radius/skills/review'],
+  })
+  const copy = state.named.find((folder) => folder.local === skill)?.remote ?? ''
+  assert.match(copy, /^\/Users\/m6\/\.radius\/remote-claude\/skills\/release-notes-[0-9a-f]{10}$/)
+  assert.ok(mirrored.some((entry) => entry.from === `here:${skill}` && entry.to === `mini:${copy}`))
+  // A folder that is already going over as a plugin is not copied a second time as a skill.
+  assert.equal(state.named.length, 1)
+  // The launcher is told where the folder is, so the session may read it there.
+  assert.ok(remote.folders?.some((folder) => folder.local === skill && folder.remote === copy))
+  const text = `Use the skill.\nSource: ${skill}/SKILL.md\nRun ${skill}/scripts/collect.sh first.`
+  assert.equal(
+    await sessions.prepareTurnText(text, state),
+    `Use the skill.\nSource: ${copy}/SKILL.md\nRun ${copy}/scripts/collect.sh first.`,
+  )
+})
+
 test('text cannot make Radius copy anything but a real attachment folder', async () => {
   const { sessions, mirrored } = fakeRemote()
   const { state } = await sessions.prepareSpawn({

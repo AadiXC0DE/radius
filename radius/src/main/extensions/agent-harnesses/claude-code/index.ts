@@ -164,7 +164,7 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
   },
   steerTurn: async (input) => {
     const { steerClaudeCodeRun } = await import('@main/lib/claude-code/session-manager.ts')
-    steerClaudeCodeRun(input.requestId, input.message, input.images)
+    await steerClaudeCodeRun(input.requestId, input.message, input.images)
   },
   getAuthStatus: async (setupLaneId, secretValues) => {
     const {
