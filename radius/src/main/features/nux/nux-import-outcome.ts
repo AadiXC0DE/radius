@@ -19,6 +19,8 @@ type BrowserImportReportedOutcome = {
   importedProfileCount: number
   failedProfileCount: number
   warningCount: number
+  /** Fixed categories only; raw diagnostics remain in the original receipt. */
+  warningReasons?: BrowserImportWarningReason[]
   categories: BrowserImportCategoryOutcome[]
   preservedProfileCount?: number
 }
@@ -48,6 +50,38 @@ function actionableWarningCount(warnings: readonly string[]): number {
   return warnings.filter(warning => warning !== DIA_COMPATIBILITY_NOTE).length
 }
 
+type BrowserImportWarningReason = 'source-access' | 'destination-rejected' | 'skipped-records'
+  | 'unsupported-destination' | 'unconfirmed-save' | 'other'
+
+// Exact producer messages only. A new/modified diagnostic stays an unclassified
+// warning, and neither source paths nor arbitrary native reason text reach UI.
+const WARNING_REASON_BY_MESSAGE = new Map<string, BrowserImportWarningReason>([
+  ['Confirm Bring In to unlock the selected browser data.', 'source-access'],
+  ['Some sign-ins were rejected by the browser.', 'destination-rejected'],
+  ['Chromium rejected them or they were malformed', 'destination-rejected'],
+  ['Entries were duplicates, unreadable, or rejected by the destination.', 'skipped-records'],
+  ['skipped by the browser import API', 'skipped-records'],
+  ['destination autofill-card writer is unavailable', 'unsupported-destination'],
+  ['session.importPasswords is unavailable in this Electron build', 'unsupported-destination'],
+  ['The browser stopped responding while saving sign-ins. Try again.', 'unconfirmed-save'],
+  ['The browser could not finish saving sign-ins. Try again.', 'unconfirmed-save'],
+  ['Some website sign-ins could not be verified. You may need to sign in again on those sites.', 'unconfirmed-save'],
+])
+for (const surface of ['cookies', 'passwords', 'creditCards']) {
+  WARNING_REASON_BY_MESSAGE.set(`Some ${surface} could not be read from the source browser.`, 'source-access')
+  WARNING_REASON_BY_MESSAGE.set(`Couldn’t import ${surface}. Allow access to the source browser and try again.`, 'source-access')
+  WARNING_REASON_BY_MESSAGE.set(`${surface} were malformed or rejected by the browser store`, 'destination-rejected')
+}
+
+const WARNING_REASON_LINES: Record<BrowserImportWarningReason, string> = {
+  'source-access': 'Source access: Some selected data could not be read or unlocked. Check access to the source browser before retrying.',
+  'destination-rejected': 'Destination rejected data: Some entries were rejected or malformed. Compare affected data with the source before retrying.',
+  'skipped-records': 'Skipped records: Some entries were skipped; they may be duplicates, unreadable, or rejected. Compare imported data with the source before retrying.',
+  'unsupported-destination': 'Unsupported destination: This Radius build cannot import some selected data. Keep the original data and contact Radius support for supported options.',
+  'unconfirmed-save': 'Saving not confirmed: Some data could not be saved or verified. Check the imported data before retrying; keep the source data.',
+  other: 'Other warning: The importer reported an unclassified issue. Keep the source data and contact Radius support before retrying.',
+}
+
 export function browserImportOutcomeFromRun(
   result: BrowserImportRunResult,
   selectedProfileCount: number,
@@ -55,12 +89,24 @@ export function browserImportOutcomeFromRun(
 ): Exclude<BrowserImportOutcome, { status: 'cancelled' | 'skipped' }> {
   const importedProfileIds: string[] = []
   const categories: BrowserImportCategoryOutcome[] = []
+  const warningReasons = new Set<BrowserImportWarningReason>()
+  const addWarnings = (warnings: readonly string[]) => {
+    for (const warning of warnings) {
+      if (warning !== DIA_COMPATIBILITY_NOTE) warningReasons.add(WARNING_REASON_BY_MESSAGE.get(warning) ?? 'other')
+    }
+  }
+  const addDetail = (reason: string) => warningReasons.add(WARNING_REASON_BY_MESSAGE.get(reason) ?? 'other')
+  addWarnings(result.warnings)
+  for (const detail of result.warningDetails ?? []) addDetail(detail.reason)
+  if (additionalWarningCount > 0) warningReasons.add('other')
   let profileWarningCount = 0
   for (const entry of result.profiles) {
     const profileId = entry.summary.success ? entry.profile?.id ?? null : null
     const committed = profileId !== null
     if (profileId) importedProfileIds.push(profileId)
     const details = entry.summary.warningDetails ?? []
+    addWarnings(entry.summary.warnings)
+    for (const detail of details) addDetail(detail.reason)
     profileWarningCount += Math.max(actionableWarningCount(entry.summary.warnings), details.length)
     const surfaces = new Set<BrowserImportSurface>([
       ...Object.keys(entry.summary.counts ?? {}) as BrowserImportSurface[],
@@ -91,7 +137,8 @@ export function browserImportOutcomeFromRun(
   ) + additionalWarningCount
   const importedProfileCount = importedProfileIds.length
   const failedProfileCount = Math.max(selectedProfileCount, result.profiles.length) - importedProfileCount
-  const facts = { importedProfileIds, importedProfileCount, failedProfileCount, warningCount, categories }
+  const facts = { importedProfileIds, importedProfileCount, failedProfileCount, warningCount, categories,
+    ...(warningReasons.size > 0 ? { warningReasons: [...warningReasons] } : {}) }
   if (importedProfileCount === 0) {
     return { ...facts, status: 'failed', reason: 'import-failed' }
   }
@@ -186,7 +233,15 @@ function settingsImportResultMessage(outcome: Exclude<BrowserImportOutcome, { st
     const detail = total.count > 0n ? `${count} reported ${total.count === 1n && !total.unknown ? 'item needs' : 'items need'} review.` : 'Some selected data needs review.'
     lines.push(`${IMPORT_SURFACE_LABELS[surface]}: ${detail}${surface === 'cookies' ? ' You may need to sign in again on affected sites.' : ''}`)
   }
-  if (outcome.warningCount) lines.push(`${outcome.warningCount} import ${outcome.warningCount === 1 ? 'warning requires' : 'warnings require'} review.`)
+  if (outcome.warningCount) {
+    lines.push(`${outcome.warningCount} import ${outcome.warningCount === 1 ? 'warning requires' : 'warnings require'} review.`)
+    // At most one fixed row per reason, including a fallback for older outcomes
+    // that provide a warning count but predate classified reason facts.
+    const reasons = new Set(outcome.warningReasons?.length ? outcome.warningReasons : ['other'])
+    for (const [reason, line] of Object.entries(WARNING_REASON_LINES)) {
+      if (reasons.has(reason)) lines.push(line)
+    }
+  }
   if (outcome.status === 'failed' && outcome.reason === 'unexpected-error') {
     lines.push('The import did not finish normally. Completion counts are unavailable.')
   }
