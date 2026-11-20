@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { StableProfileSpacePresentation } from '../../src/main/features/profiles/window-manager/stable-profile-space-presentation'
+import { retainWindowSessionsDuringClose } from '../../src/main/windows/window-close-session-retention'
 
 test('same-window profiles default on only for macOS and respect explicit opt-out', () => {
   const source = readFileSync(new URL('../../src/main/features/profiles/window-manager/profile-space-presentation.ts', import.meta.url), 'utf8')
@@ -30,6 +31,7 @@ test('app quit/update restart bypass custom surface close coordination', async (
   }).outputText
   const closed: number[] = []
   const dependencies = {
+    '../../../windows/window-close-session-retention': { retainWindowSessionsDuringClose },
     './stable-profile-space-presentation': { StableProfileSpacePresentation },
     './request-profile-window-close': { requestProfileWindowClose: async (window: { id: number }) => {
       closed.push(window.id); return false

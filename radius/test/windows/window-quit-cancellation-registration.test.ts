@@ -7,6 +7,7 @@ import ts from 'typescript'
 import { AppQuitLifecycle, observeWindowQuitCancellation } from '../../src/main/windows/app-quit-lifecycle'
 import { AppQuitPresentation } from '../../src/main/windows/app-quit-presentation'
 import { flushBrowserSessionsBeforeQuit } from '../../src/main/windows/browser-session-quit'
+import { observeWindowSessionRetention } from '../../src/main/windows/window-close-session-retention'
 
 const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true)
@@ -30,6 +31,7 @@ function fixture() {
   const profiles = new Map<number, string>()
   const spaces = new Map<number, string>()
   const flushed: number[] = [], activated: number[] = [], shown: number[] = []
+  const removedSessions: string[] = []
   const counts = { confirmation: 0, preparation: 0, storageFlush: 0, cleanup: 0, cancelled: 0, nativeQuit: 0, updateCancelled: 0 }
   const app = new EventEmitter() as EventEmitter & { quit(): void }
   class TestWindow extends EventEmitter {
@@ -46,7 +48,7 @@ function fixture() {
   }
   const presentation = new AppQuitPresentation<TestWindow>()
   const context = vm.createContext({
-    app, queueMicrotask, observeWindowQuitCancellation,
+    app, queueMicrotask, observeWindowQuitCancellation, observeWindowSessionRetention,
     appQuitRequested: false, updateRestartWindowCloseGuarded: false, startupNativeNuxInProgress: false,
     deletingSpaceIds: new Set(), changingSpaceProfileIds: new Set(), spaceIdsByWindow: spaces,
     BrowserWindow: { getAllWindows: () => windows.filter(window => !window.destroyed) },
@@ -54,17 +56,27 @@ function fixture() {
     profileSpaces: { activeWindowFor: (window: TestWindow) => window,
       activate: (window: TestWindow) => { activated.push(window.id); return [] } },
     profileWindowManager: { getWindowProfileId: (id: number) => profiles.get(id),
+      unregisterWindow: (id: number) => profiles.delete(id),
       registerWindow: (id: string, window: TestWindow) => profiles.set(window.id, id) },
     profileRegistry: { getProfile: (id: string) => ({ id, partition: `persist:${id}` }) },
     resolveProfileId: (id: string) => id ?? 'ordinary',
-    createBrowserWindow: (options: { profileId: string, beforeLoad(window: TestWindow): void }) => {
+    createBrowserWindow: (options: { profileId: string, beforeLoad(window: TestWindow): void,
+      onClosed?(id: number, details: { tabSessionWindowId: string }): void }) => {
       const window = new TestWindow()
       options.beforeLoad(window)
+      window.once('closed', () => options.onClosed?.(window.id, { tabSessionWindowId: `session-${window.id}` }))
       profiles.set(window.id, options.profileId)
       if (!options.profileId.startsWith('private')) spaces.set(window.id, `space-${window.id}`)
       return window
     },
-    registerPrivateBrowsingWindow() {}, installBrowserShellWindowOpenRouting() {}, installProfileSurfaceCloseHandler() {},
+    registerPrivateBrowsingWindow() {}, unregisterPrivateBrowsingWindow() {},
+    installBrowserShellWindowOpenRouting() {}, installProfileSurfaceCloseHandler() {},
+    forgetProfileSpacePresentation: () => null,
+    speculativeSpaceWindows: new Set(), unpersistedSpaceWindows: new Set(), createdSpaceDrafts: new Map(),
+    getSpaceSessionRouter: () => ({ forget() {} }),
+    removeTabSessionWindow: (_profileId: string, sessionId: string) => { removedSessions.push(sessionId); return null },
+    recordRecentlyClosedWindow() {}, cleanupTabTearOutState() {}, cleanupTabSwitcherSessionsForWindow() {},
+    closeNativeBrowserSurfaceForWindow() {}, spaceCreationRequests: new Map(),
     startupDebug() {}, startupWindowLifecycleSummary() {}, startupWindowLifecycleSnapshot() {}, refreshApplicationMenu() {},
     cancelBrowserShellUpdateRestart: () => { counts.updateCancelled++; context.updateRestartWindowCloseGuarded = false },
     showWindowRespectingActivationMode: (window: TestWindow) => { shown.push(window.id); window.showInactive() },
@@ -85,18 +97,58 @@ function fixture() {
     requestQuit: () => app.quit(), failed: error => assert.fail(String(error)),
   })
   context.appQuitLifecycle = lifecycle
+  context.profileSpaces.forget = () => {}
   app.quit = () => {
     const event = closeEvent()
     lifecycle.beforeQuit(event)
     if (!event.defaultPrevented) counts.nativeQuit++
   }
   vm.runInContext(code, context)
-  return { app, lifecycle, counts, windows, context, flushed, activated, shown,
+  return { app, lifecycle, counts, windows, context, flushed, activated, shown, removedSessions,
     privateWindow: () => context.createPrivateBrowsingWindowForProfile({ id: 'private-fixture', partition: 'private-fixture' }) as TestWindow,
     ordinaryWindow: () => context.createManagedWindow({ profileId: 'ordinary' }) as TestWindow,
     utilityWindow: () => new TestWindow(),
   }
 }
+
+for (const veto of ['browser-window-close-cancelled', 'will-prevent-unload'] as const) {
+  test(`a ${veto} in another window must not erase an already-closing quit session`, async () => {
+    const f = fixture()
+    const ordinary = f.ordinaryWindow(), privateWindow = f.privateWindow()
+    f.app.quit()
+    await tick()
+    ordinary.emit('close', closeEvent())
+    if (veto === 'will-prevent-unload') privateWindow.webContents.emit(veto, closeEvent())
+    else privateWindow.emit(veto)
+    await tick()
+    assert.equal(f.lifecycle.phase, 'idle', 'The genuine private veto still cancels quit')
+    assert.equal(f.context.appQuitRequested, false)
+    assert.equal(f.counts.cleanup, 0)
+    ordinary.destroyed = true
+    ordinary.emit('closed')
+    assert.deepEqual(f.removedSessions, [], 'A pending quit close retains its saved session after another window vetoes')
+    f.app.quit()
+    await tick()
+    assert.equal(f.counts.confirmation, 2)
+    assert.equal(f.counts.preparation, 2)
+  })
+}
+
+test('a managed survivor explicitly closed after its own veto removes its saved session normally', async () => {
+  const f = fixture()
+  const ordinary = f.ordinaryWindow()
+  f.privateWindow()
+  f.app.quit(); await tick()
+  ordinary.emit('close', closeEvent())
+  ordinary.emit('browser-window-close-cancelled')
+  await tick()
+  assert.equal(f.context.appQuitRequested, false)
+  const later = closeEvent()
+  ordinary.emit('close', later)
+  assert.equal(later.defaultPrevented, false)
+  ordinary.destroyed = true; ordinary.emit('closed')
+  assert.deepEqual(f.removedSessions, [`session-${ordinary.id}`])
+})
 
 for (const ordinarySpaces of [1, 4]) test(`private native veto resets quit; retry flushes ${ordinarySpaces} newly opened ordinary Spaces`, async () => {
   const f = fixture()
@@ -125,11 +177,12 @@ for (const ordinarySpaces of [1, 4]) test(`private native veto resets quit; retr
   assert.equal(f.lifecycle.phase, 'voting')
 })
 
-test('all constructors install one cancellation observer and release it on close', () => {
+test('constructors release quit observers and the independent managed-session retention observer', () => {
   const f = fixture()
   for (const window of [f.privateWindow(), f.ordinaryWindow(), f.utilityWindow()]) {
-    assert.equal(window.listenerCount('browser-window-close-cancelled'), 1)
-    assert.equal(window.webContents.listenerCount('will-prevent-unload'), 1)
+    const observers = f.context.spaceIdsByWindow.has(window.id) ? 2 : 1
+    assert.equal(window.listenerCount('browser-window-close-cancelled'), observers)
+    assert.equal(window.webContents.listenerCount('will-prevent-unload'), observers)
     window.destroyed = true
     window.emit('closed')
     assert.equal(window.listenerCount('browser-window-close-cancelled'), 0)
