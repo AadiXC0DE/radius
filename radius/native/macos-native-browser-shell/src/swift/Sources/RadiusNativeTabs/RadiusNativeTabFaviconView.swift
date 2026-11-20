@@ -1,50 +1,27 @@
 import AppKit
 import QuartzCore
 
-/// Continuous activity, not an interaction transition: keep the existing chat
-/// SVG's 900 ms cycle and 120 ms stagger instead of flashing at the 80 ms UI
-/// transition rate. Geometry and easing match createChatPageStreamingFaviconSvg.
+/// Continuous activity uses a readable 900 ms revolution, independently of the
+/// shared 80 ms duration for short interaction transitions.
 enum RadiusNativeChatActivityMotion {
   static let duration: CFTimeInterval = 0.9
-  static let stagger: CFTimeInterval = 0.12
   static let animationKey = "radius.chat-activity"
 
-  static func animation(index: Int, epoch: CFTimeInterval) -> CAAnimationGroup {
-    let bounce = CAKeyframeAnimation(keyPath: "transform.translation.y")
-    bounce.values = [0, -8, 0, 0]
-    bounce.keyTimes = [0, 0.35, 0.7, 1]
-    bounce.timingFunctions = [
-      CAMediaTimingFunction(controlPoints: 0.33, 0, 0.67, 1),
-      CAMediaTimingFunction(controlPoints: 0.33, 0, 0.67, 1),
-      CAMediaTimingFunction(name: .linear),
-    ]
-    let opacity = CAKeyframeAnimation(keyPath: "opacity")
-    opacity.values = [0.45, 1, 0.45, 0.45]
-    opacity.keyTimes = bounce.keyTimes
-    bounce.duration = duration
-    opacity.duration = duration
-    let group = CAAnimationGroup()
-    group.animations = [bounce, opacity]
-    group.duration = duration
-    group.beginTime = epoch + Double(index) * stagger
-    group.repeatCount = .infinity
-    group.fillMode = .backwards
-    return group
+  static func animation(epoch: CFTimeInterval) -> CABasicAnimation {
+    let rotation = CABasicAnimation(keyPath: "transform.rotation.z")
+    rotation.fromValue = 0
+    rotation.toValue = Double.pi * 2
+    rotation.duration = duration
+    rotation.beginTime = epoch
+    rotation.repeatCount = .infinity
+    rotation.timingFunction = CAMediaTimingFunction(name: .linear)
+    return rotation
   }
 }
 
-/// NSImage rasterizes SVG favicons, including their SMIL animation. Keep normal
-/// favicons as images, but draw chat activity with compositor-owned dot layers.
-/// No timers, renderer frames, or repeated favicon/whole-shell publications.
+/// Favicons retain their identity while activity is presented separately.
 final class RadiusNativeTabFaviconView: NSView {
   private let imageView = NSImageView()
-  private let activityLayer = CALayer()
-  private let dots = (0..<3).map { _ in CAShapeLayer() }
-  private var streaming = false
-  private var reducedMotion = false
-  private var epoch: CFTimeInterval = 0
-  private weak var observedWindow: NSWindow?
-  private weak var observedClipView: NSClipView?
 
   var image: NSImage? {
     get { imageView.image }
@@ -58,8 +35,6 @@ final class RadiusNativeTabFaviconView: NSView {
     get { imageView.imageScaling }
     set { imageView.imageScaling = newValue }
   }
-  var isStreaming: Bool { streaming }
-  var isAnimating: Bool { dots.contains { $0.animation(forKey: RadiusNativeChatActivityMotion.animationKey) != nil } }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -69,18 +44,47 @@ final class RadiusNativeTabFaviconView: NSView {
     imageView.layer?.masksToBounds = true
     imageView.setAccessibilityElement(false)
     setAccessibilityElement(false)
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    imageView.frame = bounds
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    // Preserve the native favicon silhouette, including imported icons.
+    imageView.layer?.cornerRadius = RadiusNativeFaviconFallbackResolver.resolve(
+      active: false, dark: false, containerSize: min(bounds.width, bounds.height)).cornerRadius
+    CATransaction.commit()
+  }
+}
+
+/// Compositor-owned trailing activity; no timers, renderer frames, or repeated
+/// favicon/whole-shell publications. The indicator never intercepts tab input.
+final class RadiusNativeChatActivityView: NSView {
+  private let activityLayer = CAShapeLayer()
+  private var streaming = false
+  private var reducedMotion = false
+  private var epoch: CFTimeInterval = 0
+  private weak var observedWindow: NSWindow?
+  private weak var observedClipView: NSClipView?
+
+  var isStreaming: Bool { streaming }
+  var isAnimating: Bool { activityLayer.animation(forKey: RadiusNativeChatActivityMotion.animationKey) != nil }
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    setAccessibilityElement(false)
     activityLayer.name = RadiusNativeChatActivityMotion.animationKey
     activityLayer.isHidden = true
-    // The flipped NSView already provides SVG's top-down coordinates. Flipping
-    // this layer again would invert the bounce, sending the dots downward.
+    activityLayer.fillColor = nil
+    activityLayer.lineCap = .round
+    activityLayer.lineWidth = 1.5
+    activityLayer.strokeEnd = 0.75
     layer?.addSublayer(activityLayer)
-    for (index, dot) in dots.enumerated() {
-      dot.bounds = CGRect(x: 0, y: 0, width: 6.8, height: 6.8)
-      dot.position = CGPoint(x: 8 + index * 8, y: 20)
-      dot.path = CGPath(ellipseIn: dot.bounds, transform: nil)
-      dot.opacity = 0.45
-      activityLayer.addSublayer(dot)
-    }
     NSWorkspace.shared.notificationCenter.addObserver(self,
       selector: #selector(refreshAnimation),
       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
@@ -102,27 +106,22 @@ final class RadiusNativeTabFaviconView: NSView {
     self.reducedMotion = reducedMotion
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    imageView.isHidden = streaming
     activityLayer.isHidden = !streaming
     let color = dark ? NSColor.white : NSColor(srgbRed: 34 / 255, green: 32 / 255, blue: 26 / 255, alpha: 1)
-    for dot in dots { dot.fillColor = color.cgColor }
+    activityLayer.strokeColor = color.withAlphaComponent(0.65).cgColor
     CATransaction.commit()
     refreshAnimation()
   }
 
   override func layout() {
     super.layout()
-    imageView.frame = bounds
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    // Use the same silhouette as a missing favicon, including imported icons.
-    // Only the image is clipped; streaming activity retains its full bounds.
-    imageView.layer?.cornerRadius = RadiusNativeFaviconFallbackResolver.resolve(
-      active: false, dark: false, containerSize: min(bounds.width, bounds.height)).cornerRadius
-    activityLayer.bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
+    let side = max(0, min(14, bounds.width, bounds.height))
+    activityLayer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
     activityLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
-    let scale = max(0, min(bounds.width, bounds.height)) / 32
-    activityLayer.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
+    activityLayer.path = CGPath(ellipseIn: activityLayer.bounds.insetBy(dx: 1.5, dy: 1.5), transform: nil)
+    activityLayer.contentsScale = window?.backingScaleFactor ?? 2
     CATransaction.commit()
     refreshAnimation()
   }
@@ -154,15 +153,13 @@ final class RadiusNativeTabFaviconView: NSView {
   func synchronizeAnimation(presented: Bool) {
     let animate = streaming && presented && !reducedMotion
       && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    for (index, dot) in dots.enumerated() {
-      if animate {
-        if dot.animation(forKey: RadiusNativeChatActivityMotion.animationKey) == nil {
-          dot.add(RadiusNativeChatActivityMotion.animation(index: index,
-            epoch: dot.convertTime(epoch, from: nil)), forKey: RadiusNativeChatActivityMotion.animationKey)
-        }
-      } else {
-        dot.removeAnimation(forKey: RadiusNativeChatActivityMotion.animationKey)
+    if animate {
+      if !isAnimating {
+        activityLayer.add(RadiusNativeChatActivityMotion.animation(
+          epoch: activityLayer.convertTime(epoch, from: nil)), forKey: RadiusNativeChatActivityMotion.animationKey)
       }
+    } else {
+      activityLayer.removeAnimation(forKey: RadiusNativeChatActivityMotion.animationKey)
     }
   }
 }
