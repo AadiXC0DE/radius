@@ -43,6 +43,9 @@ export type BrowserShellPersistedNavigationHistory = {
 
 export type BrowserShellTabRestoreDisposition = 'immediate' | 'eager' | 'on-demand'
 
+/** Selection within a saved Space is not demand to present that Space. */
+export type BrowserShellTabSessionRestorePolicy = 'foreground' | 'inactive-space'
+
 export type BrowserShellPersistedTabEntry = {
   /** Stable layout key within this snapshot (`tab-<index>`), not the tab's id. */
   id: string
@@ -522,18 +525,21 @@ function metadataWithoutPreservedEmptyGroupPolicy(metadata: unknown): unknown | 
 
 export function browserShellTabSessionSnapshotForNativeRestore<T extends BrowserShellTabSessionSnapshot | BrowserShellProfileWindowSession>(
   snapshot: T,
+  restoreContentPolicy: BrowserShellTabSessionRestorePolicy = 'foreground',
 ): T {
   return {
     ...snapshot,
     tabs: snapshot.tabs.map((tab) => ({
       ...tab,
-      // The selected page is the only synchronous foreground load. A native
+      // Only a foreground Space's selected page loads synchronously. Native
+      // deferUntilWindowActivation must also gate inactive-Space TabStripModel
+      // selection/binding; an on-demand disposition alone cannot do that. A
       // discard-protection lease marks a streaming or completed-but-unread
       // chat, so keep that page in Chromium's bounded background loader. All
       // other restored pages retain their tab/history metadata but do not
       // create a renderer until the user selects them.
       restoreDisposition:
-        tab.id === snapshot.activeTabId
+        restoreContentPolicy === 'foreground' && tab.id === snapshot.activeTabId
           ? 'immediate'
           : tab.autoDiscardable === false || tab.restoreDisposition === 'eager'
             ? 'eager'
