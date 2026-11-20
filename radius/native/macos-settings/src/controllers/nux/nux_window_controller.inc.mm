@@ -3434,6 +3434,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.navigationBackButton = nil;
   self.navigationForwardButton = nil;
   if (!scene || ![self shouldShowBottomNavigation]) return;
+  // Embedded import pages own their Back/Skip controls. A disabled host Back
+  // at the same coordinates still wins hit-testing and traps Safari users
+  // who cancel the export picker or do not have an archive to continue with.
+  if ([self.phase isEqualToString:@"import"] && self.embeddedImportContentView) return;
   RadiusSettingsNavigationButton* back = [RadiusSettingsNavigationButton buttonWithTitle:@"" target:self action:@selector(navigateBackward:)];
   back.identifier = @"nux-navigation-back";
   back.accessibilityLabel = @"Back";
