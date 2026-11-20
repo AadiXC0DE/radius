@@ -1162,7 +1162,7 @@ export class ClaudeCodeSessionManager {
       }
       this.setLocation(conversationId, to)
       notice = `Moved the Claude Code session to ${destination}.`
-      note = `[Radius] This session now runs on ${destination}. Your file and shell tools work there. Continue with what you were doing.`
+      note = `[Radius] This session now runs on ${destination}. Your file and shell tools work there, and your memory came with you and is kept in step with the Mac Radius runs on. Continue with what you were doing.`
     } catch (error) {
       const reason = redactHarnessLogText(error instanceof Error ? error.message : String(error))
       warnHarnessRuntime('claude-code:workspace-move-failed', { failureStage: 'workspace-move', conversationId, error })

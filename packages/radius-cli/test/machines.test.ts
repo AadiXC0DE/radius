@@ -804,3 +804,34 @@ test('machine update: replaces Radius only on the Mac that was added, including 
   })
 })
 
+test('the app\'s connection: ssh for an ssh target, the Amika CLI for a rig, and never a target ssh would read as an option', async () => {
+  const { listRemoteMachines, remoteCommandFor } = await import('../src/machines-api.js')
+  const previousHome = process.env.RADIUS_HOME
+  const previousSsh = process.env.RADIUS_SSH
+  const home = mkdtempSync(join(tmpdir(), 'radius-machines-api-'))
+  process.env.RADIUS_HOME = home
+  delete process.env.RADIUS_SSH
+  try {
+    const direct = remoteCommandFor('studio')
+    assert.equal(direct.program, 'ssh')
+    assert.equal(direct.args.at(-1), 'studio')
+    assert.ok(direct.args.includes('BatchMode=yes'), 'a background connection never stops to ask')
+    const rig = remoteCommandFor('amika:demo-mac')
+    assert.match(rig.program, /amika$/)
+    assert.deepEqual(rig.args.slice(0, 3), ['rig', 'ssh', '-T'])
+    assert.equal(rig.args.at(-1), 'demo-mac')
+    assert.throws(() => remoteCommandFor('-oProxyCommand=evil'))
+    assert.deepEqual(listRemoteMachines(), [])
+    mkdirSync(home, { recursive: true })
+    writeFileSync(join(home, 'machines.json'), JSON.stringify({ version: 1, machines: [{
+      name: 'desk', target: 'me@desk.local', machineId: 'm_0123456789abcdef0123456789abcdef', hostname: 'desk.local', user: 'me',
+      arch: 'arm64', addedAt: '', lastSeenAt: '', appVersion: null, cliVersion: '0', osVersion: '',
+    }] }))
+    assert.deepEqual(listRemoteMachines(), [{ name: 'desk', target: 'me@desk.local', hostname: 'desk.local', user: 'me', arch: 'arm64' }])
+  } finally {
+    if (previousHome === undefined) delete process.env.RADIUS_HOME
+    else process.env.RADIUS_HOME = previousHome
+    if (previousSsh !== undefined) process.env.RADIUS_SSH = previousSsh
+    rmSync(home, { recursive: true, force: true })
+  }
+})
