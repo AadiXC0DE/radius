@@ -667,6 +667,7 @@ import {
   TAB_SESSION_FLUSH_REQUEST_EVENT,
   tabSessionSnapshotForProfileWindow,
   type BrowserShellProfileWindowSession,
+  type BrowserShellTabSessionRestorePolicy,
   type BrowserShellTabSessionSnapshot,
 } from '@shared/tabs/tab-session'
 import { ensureGettingStartedTabGroup } from '@main/features/nux/getting-started-tab-group'
@@ -1622,6 +1623,7 @@ type CreateManagedWindowOptions = {
   spaceId?: string
   show?: boolean
   prewarmSpace?: boolean
+  restoreContentPolicy?: BrowserShellTabSessionRestorePolicy
   tabSessionWindowId?: string
   beforeLoad?: (window: BrowserWindow) => void
 }
@@ -1716,6 +1718,9 @@ function createSpaceRuntime(spaceId: string, source: BrowserWindow, prewarmSpace
     const { reference, saved } = getSpaceSessionRouter().select(sourceSession, space)
     const window = createAndRegisterManagedWindow({
       profileId, spaceId, prewarmSpace, tabSessionWindowId: reference.sessionId,
+      // Retained and transfer-target runtimes are not foreground content until
+      // native presentation selects them, even when they have a local active tab.
+      restoreContentPolicy: 'inactive-space',
       show: false, bounds: profileSpaceHost(source).getNormalBounds(),
       beforeLoad: window => {
         try { attachProfileSpacePresentation(source, window) }
@@ -4699,6 +4704,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
   return createBrowserWindow({
     bounds: options.bounds,
     browserTabSessionWindow: options.browserTabSessionWindow,
+    restoreContentPolicy: options.restoreContentPolicy,
     chromeStyle: options.chromeStyle,
     partition: profile?.partition,
     profileId,
