@@ -53,7 +53,7 @@
     RadiusSettingsNuxBrowserDemo* demo=[[RadiusSettingsNuxBrowserDemo alloc] initWithFrame:RadiusOnboardingCenteredBodyFrame(page,width,height)];
     self.nuxTutorialDemo=demo;demo.autoresizingMask=NSViewNotSizable;
     [page.body addSubview:demo];page.browserPreview=demo;
-    [page placePrimaryButton:RadiusOnboardingAction(@"Skip tutorial",self,@selector(skipNuxTutorial:),YES)
+    [page placePrimaryButton:RadiusOnboardingAction(@"Continue to login",self,@selector(skipNuxTutorial:),YES)
       secondaryButton:RadiusOnboardingAction(self.nuxTutorialPaused?@"Play":@"Pause",self,@selector(toggleNuxTutorialPlayback:),NO)];
     page.tutorialSpeedButton=RadiusOnboardingAction(@"1×",self,@selector(cycleNuxTutorialSpeed:),NO);
     page.tutorialSpeedButton.identifier=@"nux-tutorial-speed";
