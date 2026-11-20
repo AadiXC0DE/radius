@@ -22,6 +22,7 @@ function harness(updated = true) {
   }).outputText
   runInNewContext(js, {
     exports,
+    nativeNuxSkip: { requested: () => false },
     startupNativeNuxAuthOnly: false,
     nativeNuxFirstName: () => 'Alex', nativeNuxLastName: () => 'Example',
     nativeNuxAgentHarnesses: () => [{ id: 'openai-codex' }],
@@ -37,8 +38,20 @@ function harness(updated = true) {
 
 test('successful auth directly presents agents without an account-ready click', () => {
   const h = harness(); h.complete(true)
-  assert.deepEqual(h.events, [{ phase: 'subscription', firstName: 'Alex', lastName: 'Example',
+  assert.deepEqual(h.events, [{ phase: 'subscription', accountAuthenticated: true, firstName: 'Alex', lastName: 'Example',
     agentHarnesses: [{ id: 'openai-codex' }], busy: false }, 'focus'])
+})
+
+test('successful auth honors an earlier global Skip only after the auth callback finishes', async () => {
+  const events: string[] = []
+  const exports: Record<string, Function> = {}
+  runInNewContext(ts.transpileModule(`export ${route!.getText(ast)}`, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, startupNativeNuxAuthOnly: false, nativeNuxSkip: { requested: () => true, request: () => { events.push('skip') } } })
+  exports.showNativeNuxAgentAfterAuth({ updateNuxWindow: () => assert.fail('optional agents not shown') }, { authenticated: true })
+  assert.deepEqual(events, [])
+  await Promise.resolve()
+  assert.deepEqual(events, ['skip'])
 })
 
 test('returning native auth completes the existing browser instead of restarting optional setup', () => {

@@ -3,6 +3,9 @@
 - (RadiusSettingsOnboardingPage*)nuxPageInView:(NSView*)parent title:(NSString*)title subtitle:(NSString*)subtitle {
   RadiusSettingsOnboardingPage* page = [[RadiusSettingsOnboardingPage alloc]
     initWithFrame:parent.bounds title:title subtitle:subtitle step:3 total:8];
+  // This is setup progress, not the import transfer activity. Settings reuses
+  // these pages without entering the global onboarding lifecycle.
+  page.progress.hidden = self.embeddedInNux && RadiusNuxWindowController.sharedController.browserHost.settingsImport;
   [parent addSubview:page];
   return page;
 }
