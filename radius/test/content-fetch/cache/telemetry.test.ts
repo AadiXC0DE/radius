@@ -76,7 +76,7 @@ function pageTransport(failingHost: string) {
     }
     return {
       ok: true, requestId: request.requestId, tabId: request.tabId, url, title: 'Account',
-      payload: '<html><body><main><p>Balance</p></main></body></html>', payloadBytes: 60,
+      payload: 'Balance', payloadKind: 'markdown', payloadBytes: 7,
       conversionStrategy: 'convertHTMLToMarkdown', linkStyle: 'inline', durationMs: 3,
     }
   }

@@ -64,7 +64,8 @@ test('Notion extractor forwards isReady XPath + pre-injection JS to the renderer
       tabId: request.tabId,
       url: 'https://www.notion.so/MyPage',
       title: 'My Page',
-      payload: '<html><body><div class="notion-page-content"><p>Notion content body</p></div></body></html>',
+      payload: 'Notion content body',
+      payloadKind: 'markdown',
       payloadBytes: 100,
       conversionStrategy: 'convertHTMLToMarkdown',
       linkStyle: 'inline',
@@ -100,17 +101,8 @@ test('GitHub extractor scrapes issue-viewer-container', async () => {
     tabId: request.tabId,
     url: 'https://github.com/foo/bar/issues/42',
     title: 'Bug: thing breaks',
-    payload: `
-      <html>
-        <body>
-          <header>nav</header>
-          <issue-viewer-container>
-            <h1>Issue title</h1>
-            <p>Reproduction steps below.</p>
-          </issue-viewer-container>
-          <footer>nope</footer>
-        </body>
-      </html>`,
+    payload: '# Issue title\n\nReproduction steps below.',
+    payloadKind: 'markdown',
     payloadBytes: 100,
     conversionStrategy: 'convertHTMLToMarkdown',
     linkStyle: 'inline',
@@ -129,8 +121,6 @@ test('GitHub extractor scrapes issue-viewer-container', async () => {
     })
     assert.match(resolved.contentMarkdown, /Issue title/)
     assert.match(resolved.contentMarkdown, /Reproduction steps below/)
-    assert.doesNotMatch(resolved.contentMarkdown, /\bnav\b/)
-    assert.doesNotMatch(resolved.contentMarkdown, /nope/)
     assert.deepEqual(resolved.methods, ['github', 'rule:github@v1'])
   } finally {
     setRendererTransport(null)
@@ -144,17 +134,8 @@ test('Reddit extractor pulls shreddit-comment content', async () => {
     tabId: request.tabId,
     url: 'https://www.reddit.com/r/javascript/comments/abc',
     title: 'JS thread',
-    payload: `
-      <html>
-        <body>
-          <shreddit-comment>
-            <p>First reply</p>
-          </shreddit-comment>
-          <shreddit-comment>
-            <p>Second reply</p>
-          </shreddit-comment>
-        </body>
-      </html>`,
+    payload: 'First reply\n\nSecond reply',
+    payloadKind: 'markdown',
     payloadBytes: 100,
     conversionStrategy: 'convertHTMLToMarkdown',
     linkStyle: 'inline',
@@ -188,14 +169,8 @@ test('Google SERP extractor uses reference linkStyle and matches data-attrid blo
       tabId: request.tabId,
       url: 'https://www.google.com/search?q=node',
       title: 'node - Google Search',
-      payload: `
-        <html>
-          <body>
-            <div data-attrid="kc:/people/person:knowledge">
-              <a href="https://nodejs.org">Node.js</a> is a JavaScript runtime.
-            </div>
-          </body>
-        </html>`,
+      payload: '[Node.js][1] is a JavaScript runtime.\n\n[1]: https://nodejs.org',
+      payloadKind: 'markdown',
       payloadBytes: 100,
       conversionStrategy: 'convertHTMLToMarkdown',
       linkStyle: 'reference',
@@ -215,6 +190,9 @@ test('Google SERP extractor uses reference linkStyle and matches data-attrid blo
     })
     const capturedRequest = captured as ExtractRequest | null
     assert.equal(capturedRequest?.linkStyle, 'reference')
+    // The page picks the content: the rule's selectors go with the request.
+    assert.ok(capturedRequest?.contentSelectors?.some((selector) => selector.includes('data-attrid')))
+    assert.deepEqual(capturedRequest?.landmarkSelectors, ['[role=main]', '[role=article]', 'main', 'article'])
     assert.match(resolved.contentMarkdown, /\[Node\.js\]\[1\]/)
     assert.match(resolved.contentMarkdown, /\[1\]: https:\/\/nodejs\.org/)
     assert.deepEqual(resolved.methods, ['google-serp', 'rule:google-serp@v2'])

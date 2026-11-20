@@ -606,6 +606,11 @@ function formatResolvedTabAttachment(
   const lines: string[] = []
   const title = attachment.title?.trim() || attachment.canonicalUrl
   const errorSuffix = attachment.error ? ` [extraction failed: ${attachment.error.code}]` : ''
+  if (attachment.alreadyProvided) {
+    // Its content is already in the conversation, word for word.
+    lines.push(`${index}. ${title} — ${attachment.canonicalUrl} [unchanged since it was provided earlier in this conversation]`)
+    return lines.join('\n')
+  }
   lines.push(`${index}. ${title} — ${attachment.canonicalUrl}${errorSuffix}`)
   if (attachment.error) {
     lines.push(attachment.error.message)

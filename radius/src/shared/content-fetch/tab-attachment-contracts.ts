@@ -7,9 +7,9 @@
 import type { ConversionStrategy, LinkStyle } from './content-fetch-models'
 
 /**
- * IPC channel: main → renderer (invoke). Asks the renderer to acquire raw
- * page DOM for a tab. The renderer replies with HTML + meta or an error
- * envelope; main runs HTML→Markdown and caches.
+ * IPC channel: main → renderer (invoke). Asks the renderer to read a tab.
+ * The renderer replies with the page's content (markdown produced in the
+ * page, by default) or an error envelope; main keeps the read for reuse.
  */
 export const CONTENT_FETCH_EXTRACT_CHANNEL = 'browser-shell:content-fetch:extract'
 
@@ -30,10 +30,10 @@ export const CONTENT_FETCH_TAB_CLOSED_CHANNEL =
 
 /**
  * IPC channel: renderer → main (send). Renderer hints that a tab is now
- * a likely candidate for attachment (e.g. it just gained focus, or the
- * user typed `@`). Main's prefetcher uses this to warm the cache so the
- * eventual `fetchTabAttachment` call hits a warm cache instead of paying
- * the extract latency live.
+ * a likely candidate for attachment (a loaded page on screen beside a chat
+ * that is given page content). Main's prefetcher reads it and keeps the
+ * result, so the eventual `fetchTabAttachment` call reuses that read
+ * instead of paying for one live.
  */
 export const CONTENT_FETCH_PREFETCH_HINT_CHANNEL =
   'browser-shell:content-fetch:prefetch-hint'
@@ -42,7 +42,7 @@ export interface PrefetchHintPayload {
   tabId: string
   url: string
   partition?: string
-  reason: 'tab-focus' | 'composer-keystroke' | 'manual'
+  reason: 'tab-focus' | 'chat-context' | 'composer-keystroke' | 'manual'
 }
 
 /**
@@ -68,12 +68,33 @@ export interface SourcesGetResponse {
   }>
 }
 
+/**
+ * What the renderer returns for a tab:
+ *   - `markdown`: markdown produced inside the page from its live DOM (the default).
+ *   - `fingerprint`: only the page's change fingerprint, no content.
+ */
+export type ExtractMode = 'markdown' | 'fingerprint'
+
 export interface ExtractRequest {
   requestId: string
   tabId: string
+  mode?: ExtractMode
+  /**
+   * `markdown` mode: content containers a site rule names, tried in order.
+   * The first with enough text is read.
+   */
+  contentSelectors?: string[]
+  /**
+   * `markdown` mode: generic landmarks tried after `contentSelectors`. One is
+   * read only if it holds a real share of the page's text; without a match
+   * the whole body is read.
+   */
+  landmarkSelectors?: string[]
+  /** `markdown` mode: cut the markdown at this many characters. */
+  maxMarkdownChars?: number
   /**
    * Optional readiness XPath; the renderer polls until it resolves before
-   * dumping outerHTML. Mirrors Dia `HTMLScrapingRules.IsReady`.
+   * reading the page. Mirrors Dia `HTMLScrapingRules.IsReady`.
    */
   isReadyXPath?: string
   /**
@@ -84,12 +105,12 @@ export interface ExtractRequest {
   /**
    * Optional integration script: a fully-formed JS module that defines
    * `__runtimeMainFunction()`. The renderer evaluates it and returns the
-   * function's resolved result instead of outerHTML.
+   * function's resolved result instead of the page's markdown.
    */
   integrationScript?: string
   /** Hard timeout for the renderer-side extraction step. */
   timeoutMs?: number
-  /** Soft cap for the raw HTML/JSON payload (bytes). Defaults to 5 MB. */
+  /** Soft cap for an integration's JSON payload (bytes). Defaults to 5 MB. */
   maxPayloadBytes?: number
   /** Conversion strategy hint; controls how the response is shaped. */
   conversionStrategy?: ConversionStrategy
@@ -103,11 +124,25 @@ export type ExtractResponse =
       ok: true
       requestId: string
       tabId: string
+      /**
+       * The tab's URL. In `markdown` and `fingerprint` modes this is the
+       * document's own URL, which is the one the content belongs to.
+       */
       url: string
       title: string
-      /** Raw outerHTML (or JSON for integrations). */
+      /** In-page markdown, or JSON for integrations. Empty for a fingerprint. */
       payload: string
+      /** What `payload` holds. Absent for an integration's JSON. */
+      payloadKind?: ExtractMode
       payloadBytes: number
+      /** `markdown` and `fingerprint` modes: changes when the page's text does. */
+      fingerprint?: string
+      /** `markdown` and `fingerprint` modes: `document.readyState` at the read. */
+      readyState?: string
+      /** `markdown` mode: the markdown was cut at `maxMarkdownChars`. */
+      truncated?: boolean
+      /** `markdown` mode: the content selector that was read, if any. */
+      matchedSelector?: string
       conversionStrategy: ConversionStrategy
       linkStyle: LinkStyle
       durationMs: number

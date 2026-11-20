@@ -3522,9 +3522,9 @@ export const browserShell = {
   },
 
   /**
-   * Tab content-fetch bridge — main asks the renderer to extract a tab's
-   * outerHTML / integration result; the renderer hands back an
-   * `ExtractResponse` over a per-request reply channel.
+   * Tab content-fetch bridge — main asks the renderer to read a tab (as
+   * markdown produced in the page, or an integration result); the renderer
+   * hands back an `ExtractResponse` over a per-request reply channel.
    */
   contentFetch: {
     onExtractRequest(
@@ -3550,8 +3550,8 @@ export const browserShell = {
     },
     /**
      * Renderer → main hint that a tab just became a likely attachment
-     * candidate. Main's prefetcher de-dupes per (partition, url) so calling
-     * this on every focus change is cheap.
+     * candidate. Main reads the page once and keeps the result; a repeat
+     * hint for an unchanged page costs one small probe.
      */
     prefetchHint(payload: PrefetchHintPayload): void {
       ipcRenderer.send(CONTENT_FETCH_PREFETCH_HINT_CHANNEL, payload)

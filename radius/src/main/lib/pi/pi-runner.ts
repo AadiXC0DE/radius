@@ -30,6 +30,7 @@ import {
   type PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 
+import { forgetProvidedTabContext } from '@main/lib/content-fetch/provided-tab-context'
 import { attachResolvedTabContextToRequest } from '@main/lib/content-fetch/resolve-tab-attachments'
 import { buildBrowserHarnessPromptHint } from '@main/features/browser-harness/register-browser-harness-feature'
 import { radiusAgentHostManager } from '@main/lib/agent-runtime/host/agent-host-manager'
@@ -195,8 +196,18 @@ function toPiImages(
   }))
 }
 
-async function resolveAttachmentContext(request: BrowserShellChatStartRequest): Promise<void> {
-  await attachResolvedTabContextToRequest(request, { conversationId: request.conversationId })
+/** Resolves attached pages; the returned function records that the turn delivered them. */
+async function resolveAttachmentContext(request: BrowserShellChatStartRequest): Promise<() => void> {
+  return await attachResolvedTabContextToRequest(request, { conversationId: request.conversationId })
+}
+
+/**
+ * Agent sessions are dropped along with whatever history they held, so no
+ * conversation can be assumed to still have the page content it was given.
+ */
+function resetIdleSessions(): void {
+  radiusAgentHostManager.resetIdlePiSessions()
+  forgetProvidedTabContext()
 }
 
 export async function runPiChat(opts: RunOptions): Promise<void> {
@@ -219,7 +230,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
   try {
     if (selectedModel.provider === PI_AZURE_OPENAI_PROVIDER_ID) {
       await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID)
-      radiusAgentHostManager.resetIdlePiSessions()
+      resetIdleSessions()
       if (selectedModel.modelId === PI_AZURE_OPENAI_CONFIGURE_MODEL_ID) {
         const message = 'Configure an Azure OpenAI deployment in Settings > Agents before starting the selected agent harness.'
         sink.authFallback(message)
@@ -244,7 +255,8 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       return
     }
 
-    await resolveAttachmentContext(request)
+    const commitTabContext = await resolveAttachmentContext(request)
+    let compacted = false
     const browserHarness = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
     const currentUserText = extractCurrentUserText(request)
     const [preparedRequest, browserHarnessHint] = await Promise.all([
@@ -289,6 +301,12 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       images: toPiImages(preparedRequest),
     }, {
       onEvent: (event, eventModelId) => {
+        if (event.type === 'tool_call' && event.tool?.kind === 'compaction') {
+          // The history was just summarised; page content sent earlier, or
+          // with this turn, may no longer be in it word for word.
+          compacted = true
+          forgetProvidedTabContext(request.conversationId)
+        }
         if (hideReasoningEvents && event.type === 'thinking') return
 
         sink.emitEvent(event, eventModelId)
@@ -298,6 +316,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       },
     })
 
+    if (end.ok && !compacted) commitTabContext()
     sink.end(end)
   } catch (err) {
     const isAbort = run.aborted === true
@@ -348,7 +367,7 @@ export async function steerPiRun(requestId: string, message: string, images?: Ra
 export function hasActivePiRuns(): boolean { return activeRuns.size > 0 }
 
 export function resetIdlePiSessions(): void {
-  radiusAgentHostManager.resetIdlePiSessions()
+  resetIdleSessions()
 }
 
 export async function generatePiChatTitle(options: GeneratePiChatTitleOptions): Promise<string | null> {
@@ -403,7 +422,7 @@ export async function prewarmPi(request?: BrowserShellChatPrewarmRequest): Promi
     const selectedModel = parseRuntimeModelForCurrentDefault(request.runtime.model?.trim())
     if (selectedModel.provider === PI_AZURE_OPENAI_PROVIDER_ID) {
       await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID)
-      radiusAgentHostManager.resetIdlePiSessions()
+      resetIdleSessions()
       if (selectedModel.modelId === PI_AZURE_OPENAI_CONFIGURE_MODEL_ID) {
         return { success: true, alreadyWarmed: false }
       }

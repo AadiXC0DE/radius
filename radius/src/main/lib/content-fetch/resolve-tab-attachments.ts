@@ -23,6 +23,7 @@ import {
 import { fetchTabAttachment } from './content-fetch-controller.ts'
 import { tabContextDebugLog } from './debug-log.ts'
 import { getSourcesController } from './conversation-sources-registry.ts'
+import { planProvidedTabContext } from './provided-tab-context.ts'
 
 export interface ResolveTabAttachmentsOptions {
   /** Profile / browsing-session id used for cache scoping. */
@@ -222,16 +223,20 @@ export async function resolveTabAttachments(
  *      the content-fetch controller (`resolveTabAttachments`).
  *   3. Stash the result on `request.request.resolvedTabAttachments` so
  *      the shared prompt builder's `[Tab Context]` block reads from
- *      a single, well-known field.
+ *      a single, well-known field. Content the conversation's model was
+ *      already given, unchanged, is marked so the prompt does not repeat it.
  *
- * Mutates the request in place and returns nothing — keeps runner
- * call sites trivial. Failures inside resolution are non-fatal (each
- * failed attachment surfaces with `error.code` set).
+ * Mutates the request in place. Failures inside resolution are non-fatal
+ * (each failed attachment surfaces with `error.code` set).
+ *
+ * Returns a function to call once the turn has completed: it records that
+ * this turn's page content reached the model, which is what lets later
+ * turns refer back to it.
  */
 export async function attachResolvedTabContextToRequest(
   request: BrowserShellChatStartRequest,
   options: { conversationId?: string } = {},
-): Promise<void> {
+): Promise<() => void> {
   const explicit = (request.request as { tabAttachments?: unknown }).tabAttachments
   const effective = getEffectiveTabAttachmentDescriptors(
     Array.isArray(explicit)
@@ -243,7 +248,7 @@ export async function attachResolvedTabContextToRequest(
     request.request.currentBrowserTab ?? request.context.currentBrowserTab,
     request.request.browserUrl ?? request.context.browserUrl,
   )
-  if (effective.length === 0) return
+  if (effective.length === 0) return () => undefined
   const resolved = await resolveTabAttachments(effective, {
     partition:
       request.context.identity.browsingSessionId ??
@@ -251,5 +256,11 @@ export async function attachResolvedTabContextToRequest(
       undefined,
     conversationId: options.conversationId,
   })
-  ;(request.request as { resolvedTabAttachments?: unknown }).resolvedTabAttachments = resolved
+  const plan = planProvidedTabContext({
+    conversationId: options.conversationId ?? '',
+    messages: request.request.messages ?? [],
+    historyMessages: request.request.historyMessages,
+  }, resolved)
+  ;(request.request as { resolvedTabAttachments?: unknown }).resolvedTabAttachments = plan.attachments
+  return plan.commit
 }

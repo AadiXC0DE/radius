@@ -1,17 +1,31 @@
 /**
- * Renderer-side wrapper around `WebContentsHandle.executeJavaScript` that
- * matches Dia's `WebViewHTMLFetcher`:
- *   - Core JS: `document?.documentElement?.outerHTML || ''`
- *   - 5MB payload cap (`excessiveHTMLPayload`)
- *   - Configurable timeout
- *   - Iframe-content marker for downstream merge
+ * Renderer-side wrapper around `WebContentsHandle.executeJavaScript`.
+ *
+ * A tab is read inside the page: a script walks the live DOM of the main
+ * content and returns markdown, so no HTML leaves the page. `fingerprint`
+ * mode returns only a value that changes when the page's text does, for
+ * callers that hold an earlier read.
  */
 
+import {
+  buildPageFingerprintScript,
+  buildPageReadScript,
+  DEFAULT_PAGE_READ_MAX_CHARS,
+  DEFAULT_PAGE_READ_WAIT_FOR_DOM_MS,
+  parsePageFingerprintResult,
+  parsePageReadResult,
+  type PageReadResult,
+} from '../../../shared/content-fetch/page-reader-script.ts'
 import type { ExtractRequest, ExtractResponse } from '../../../shared/content-fetch/tab-attachment-contracts.ts'
 
 const DEFAULT_TIMEOUT_MS = 12_000
+/**
+ * A tab that was just opened still shows its initial empty document until the
+ * navigation commits. A read waits this long for the real one.
+ */
+const COMMIT_WAIT_MS = 5_000
+const COMMIT_POLL_INTERVAL_MS = 150
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024
-const IFRAME_CONTENT_MARKER = 'data-dia-iframe-content'
 
 export interface WebContentsLike {
   executeJavaScript<T = unknown>(code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }): Promise<T>
@@ -30,25 +44,6 @@ export interface WebContentsState {
 export type ResolveWebContents = (
   tabId: string,
 ) => { webContents: WebContentsLike | null; state: WebContentsState | null }
-
-const RAW_OUTER_HTML_JS = `(() => {
-  try {
-    return document && document.documentElement
-      ? (document.documentElement.outerHTML || '')
-      : '';
-  } catch (e) {
-    return '';
-  }
-})()`
-
-const STRIP_DATA_URI_RE = /(<img[^>]*\bsrc=)["']data:[^"']{200,}["']/gi
-
-function stripBigDataUris(html: string): string {
-  // Matches Dia's pre-cap normalization: drop inline base64 image dumps
-  // BEFORE the size cap so legitimately-small visible pages don't trip
-  // `excessiveHTMLPayload`.
-  return html.replace(STRIP_DATA_URI_RE, '$1"data:stripped"')
-}
 
 export async function runRendererExtract(
   request: ExtractRequest,
@@ -70,6 +65,38 @@ export async function runRendererExtract(
   const maxBytes = request.maxPayloadBytes ?? DEFAULT_MAX_BYTES
 
   try {
+    if (request.mode === 'fingerprint') {
+      const probe = parsePageFingerprintResult(await runWithTimeout(
+        () => webContents.executeJavaScript(buildPageFingerprintScript(), '', READ_ONLY),
+        timeoutMs,
+        'fingerprint timeout',
+      ))
+      if (!probe) {
+        return {
+          ok: false,
+          requestId: request.requestId,
+          tabId: request.tabId,
+          code: 'invalidResponseData',
+          message: 'page fingerprint probe returned no result',
+        }
+      }
+      return {
+        ok: true,
+        requestId: request.requestId,
+        tabId: request.tabId,
+        url: probe.url,
+        title: state.title,
+        payload: '',
+        payloadKind: 'fingerprint',
+        payloadBytes: 0,
+        fingerprint: probe.fingerprint,
+        readyState: probe.readyState,
+        conversionStrategy: request.conversionStrategy ?? 'convertHTMLToMarkdown',
+        linkStyle: request.linkStyle ?? 'text',
+        durationMs: Date.now() - startedAt,
+      }
+    }
+
     const preInjectionJS = request.preInjectionJS
     if (preInjectionJS) {
       await runWithTimeout(
@@ -118,48 +145,42 @@ export async function runRendererExtract(
         payload: payloadStr,
         payloadBytes: payloadStr.length,
         conversionStrategy: request.conversionStrategy ?? 'json',
-        linkStyle: request.linkStyle ?? 'inline',
+        linkStyle: request.linkStyle ?? 'text',
         durationMs: Date.now() - startedAt,
         readinessHit: Boolean(request.isReadyXPath),
         integrationResult: result,
       }
     }
 
-    const raw = await runWithTimeout(
-      () => webContents.executeJavaScript<string>(RAW_OUTER_HTML_JS, '', READ_ONLY),
+    const read = await runWithTimeout(
+      () => readPageMarkdown(webContents, request, state, timeoutMs),
       timeoutMs,
-      'outerHTML timeout',
+      'page read timeout',
     )
-    const html = typeof raw === 'string' ? raw : ''
-    if (!html) {
+    if (!read) {
       return {
         ok: false,
         requestId: request.requestId,
         tabId: request.tabId,
         code: 'invalidResponseData',
-        message: 'document.documentElement.outerHTML returned empty',
-      }
-    }
-    const normalized = stripBigDataUris(html)
-    if (normalized.length > maxBytes) {
-      return {
-        ok: false,
-        requestId: request.requestId,
-        tabId: request.tabId,
-        code: 'excessiveHTMLPayload',
-        message: `HTML payload exceeds ${maxBytes} bytes (got ${normalized.length})`,
+        message: 'the page did not return readable content',
       }
     }
     return {
       ok: true,
       requestId: request.requestId,
       tabId: request.tabId,
-      url: state.url,
-      title: state.title,
-      payload: normalized,
-      payloadBytes: normalized.length,
+      url: read.url,
+      title: read.title || state.title,
+      payload: read.markdown,
+      payloadKind: 'markdown',
+      payloadBytes: read.markdown.length,
+      fingerprint: read.fingerprint,
+      readyState: read.readyState,
+      truncated: read.truncated,
+      ...(read.matchedSelector ? { matchedSelector: read.matchedSelector } : {}),
       conversionStrategy: request.conversionStrategy ?? 'convertHTMLToMarkdown',
-      linkStyle: request.linkStyle ?? 'inline',
+      linkStyle: request.linkStyle ?? 'text',
       durationMs: Date.now() - startedAt,
       readinessHit: Boolean(request.isReadyXPath),
     }
@@ -171,6 +192,40 @@ export async function runRendererExtract(
       code: 'extractorThrew',
       message: err instanceof Error ? err.message : String(err),
     }
+  }
+}
+
+function isWebUrl(url: string): boolean {
+  return /^https?:/i.test(url)
+}
+
+/**
+ * Run the in-page reader. If the tab is headed for a web page but still shows
+ * its initial empty document, wait for the navigation to commit first:
+ * reading that document would return nothing for a page that is about to
+ * exist.
+ */
+async function readPageMarkdown(
+  webContents: WebContentsLike,
+  request: ExtractRequest,
+  state: WebContentsState,
+  timeoutMs: number,
+): Promise<PageReadResult | null> {
+  const script = buildPageReadScript({
+    selectors: request.contentSelectors ?? [],
+    landmarkSelectors: request.landmarkSelectors ?? [],
+    linkStyle: request.linkStyle ?? 'text',
+    maxChars: request.maxMarkdownChars ?? DEFAULT_PAGE_READ_MAX_CHARS,
+    waitForDomMs: Math.min(DEFAULT_PAGE_READ_WAIT_FOR_DOM_MS, Math.floor(timeoutMs / 2)),
+  })
+  const deadline = Date.now() + Math.min(COMMIT_WAIT_MS, Math.floor(timeoutMs / 2))
+  for (;;) {
+    const read = parsePageReadResult(await webContents.executeJavaScript(script, '', READ_ONLY))
+    if (!read) return null
+    const uncommitted = !isWebUrl(read.url) && isWebUrl(state.url)
+    if (!uncommitted) return read
+    if (Date.now() >= deadline) return null
+    await new Promise((resolve) => setTimeout(resolve, COMMIT_POLL_INTERVAL_MS))
   }
 }
 
@@ -207,10 +262,4 @@ async function waitForXPath(
     await new Promise((r) => setTimeout(r, XPATH_POLL_INTERVAL_MS))
   }
   return false
-}
-
-export const __test = {
-  RAW_OUTER_HTML_JS,
-  stripBigDataUris,
-  IFRAME_CONTENT_MARKER,
 }

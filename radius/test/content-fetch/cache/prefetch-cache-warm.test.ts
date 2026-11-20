@@ -22,7 +22,8 @@ test('prefetcher warms the controller; subsequent fetchTabAttachment of the same
       tabId: req.tabId,
       url: 'https://example.com/article',
       title: 'Hello',
-      payload: '<html><body><main><h1>Hello</h1></main></body></html>',
+      payload: '# Hello',
+      payloadKind: 'markdown',
       payloadBytes: 100,
       conversionStrategy: 'convertHTMLToMarkdown',
       linkStyle: 'inline',
@@ -53,10 +54,8 @@ test('prefetcher warms the controller; subsequent fetchTabAttachment of the same
     })
     assert.equal(dispatchCount, 1)
     assert.equal(lastUrl, 'tab:42')
-    // The controller does NOT yet share its cache with the prefetcher
-    // (the cache is per-call); this test just proves the prefetcher
-    // dispatched the work without errors. Phase 5's cache hit sharing
-    // is exercised in cache.test.ts.
+    // This proves the prefetcher dispatched the work without errors. What
+    // a later chat turn reuses from it is covered in tab-read-reuse.test.ts.
   } finally {
     setRendererTransport(null)
   }

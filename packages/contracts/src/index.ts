@@ -225,13 +225,19 @@ export interface ResolvedAttachmentContent {
   /** Stable hash of the URL transform; part of the cache key. */
   urlTransformHash: string
   title: string
-  /** Markdown body produced by html2markdown (or integration response). */
+  /** Markdown body read from the page (or an integration response). */
   contentMarkdown: string
   /** Extractor / integration that produced this content. */
   methods: string[]
   conversionStrategy: 'convertHTMLToMarkdown' | 'json' | 'unknown'
-  linkStyle: 'inline' | 'reference'
+  linkStyle: 'text' | 'inline' | 'reference'
   fetchedAt: number
+  /**
+   * The conversation's model was already given exactly this content in an
+   * earlier turn that is still part of the conversation. The prompt names
+   * the page and says it is unchanged instead of repeating it.
+   */
+  alreadyProvided?: boolean
   /** Filled by Phase 6 (Tiktoken). */
   tokenCount?: number
   truncated: boolean

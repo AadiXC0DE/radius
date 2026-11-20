@@ -166,7 +166,7 @@ test('run() falls back to generic extractor when fetcher returns benign ok:false
   setSessionResolverForTesting(() => ({} as unknown as Session))
 
   // The generic extractor will call ctx.acquire(); we stub it to
-  // return a tiny html doc the html2markdown layer can chew on.
+  // return what a page read returns.
   const ctx = makeExtractorContext('https://www.reddit.com/')
   ctx.acquire = (async () => ({
     ok: true,
@@ -174,9 +174,9 @@ test('run() falls back to generic extractor when fetcher returns benign ok:false
     tabId: '42',
     url: 'https://www.reddit.com/',
     title: 'Reddit',
-    payload:
-      '<html><head><title>Reddit</title></head><body><h1>front page</h1><p>hello world</p></body></html>',
-    payloadBytes: 200,
+    payload: '# front page\n\nhello world',
+    payloadKind: 'markdown',
+    payloadBytes: 27,
     conversionStrategy: 'turndown',
     linkStyle: 'none',
     durationMs: 5,

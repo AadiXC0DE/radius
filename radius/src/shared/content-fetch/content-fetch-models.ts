@@ -26,7 +26,15 @@ export type ContentFetchCallSource =
 
 export type ConversionStrategy = 'convertHTMLToMarkdown' | 'json' | 'unknown'
 
-export type LinkStyle = 'inline' | 'reference'
+/**
+ * How a link is written into the content:
+ *   - `text`: its words only. The default: an address costs as much of the
+ *     prompt as the words do and rarely helps answer a question about the page.
+ *   - `reference`: its words and a number, with the addresses listed at the
+ *     end. For pages that are about their links, such as search results.
+ *   - `inline`: `[words](address)` in place.
+ */
+export type LinkStyle = 'text' | 'inline' | 'reference'
 
 /**
  * Cache policy for a fetch. Mirrors Dia `RefreshMode`. The default is
@@ -42,7 +50,7 @@ export interface ContentFetchOptions {
   timeoutMs?: number
   /** Conversion strategy hint; the extractor may override. */
   conversionStrategy?: ConversionStrategy
-  /** `inline` is the default; `reference` collects `[1]: url` footnotes. */
+  /** `text` is the default; `reference` collects `[1]: url` footnotes. */
   linkStyle?: LinkStyle
   refreshMode?: RefreshMode
   /** Cache scope (profile / browsing-session id). Required for cache safety. */
