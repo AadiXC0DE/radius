@@ -1,9 +1,12 @@
 import type { ImportOutcome } from './flow'
 import type { ImportProgress } from './progress'
 
-/** Publishing a restorable tab is an effect: its first request may use cookies.
- * Awaiting the sign-in attempt is insufficient because stages absorb failures.
- * Keep the dependency here so both retries and the first attempt fail closed.
+/** Sign-ins are attempted first so a tab's first request can carry its cookies,
+ * but they do not gate the tabs. Imported tabs are saved unloaded: nothing is
+ * requested until the user opens one, and a profile with thousands of cookies
+ * nearly always has a few the browser refuses. Withholding every tab for that
+ * leaves an empty profile and no way forward. A sign-in problem is reported
+ * beside the tabs that were brought in; retry reruns only what did not finish.
  */
 export async function runSpaceImportStages(
   progress: ImportProgress,
@@ -13,8 +16,7 @@ export async function runSpaceImportStages(
     spaces: () => Promise<ImportOutcome>
   },
 ): Promise<ImportOutcome> {
-  const ready = await progress.stage('sign-ins', stages.signIns, { countMode: 'replace' })
-  if (!ready) return progress.result(label)
+  await progress.stage('sign-ins', stages.signIns, { countMode: 'replace' })
   await progress.stage('spaces and tabs', stages.spaces)
   return progress.result(label)
 }

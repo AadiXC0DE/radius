@@ -60,6 +60,8 @@ export type ImportFlowDependencies = {
   destinations: () => Array<{ id: string; name: string }>
   refresh: () => void
   begin?: () => void
+  /** Resolves once the current page is on screen. */
+  present?: () => Promise<void>
   end?: () => Promise<void>
   historySources?: () => HistorySource[]
   setHistoryEnabled?: (id: string, enabled: boolean) => void
@@ -725,11 +727,18 @@ export class SettingsImportFlow {
     this.stopWatching = undefined
     try {
       this.deps.begin?.()
+      let presented = false
       for (const task of this.tasks) {
         if (this.stopRequested) break
         if (task.status === 'done' || task.status === 'partial') continue
         task.status = 'running'
         this.deps.refresh()
+        // Put the results page, with its first spinner, on screen before the
+        // first job takes the main thread.
+        if (!presented && this.deps.present) {
+          presented = true
+          try { await this.deps.present() } catch { /* Feedback only. */ }
+        }
         try {
           task.outcome = await this.deps.import(task.job)
           task.status = task.outcome.warnings.length

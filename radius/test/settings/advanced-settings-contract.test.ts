@@ -374,7 +374,17 @@ test('native settings refreshes preserve focus for in-panel actions', () => {
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /macRefreshPreserveFocus \|\|= options\.preserveFocus === true \|\| activeNativeActionPreservesSettingsFocus/,
+    /macRefreshPreserveFocus \|\|= options\.preserveFocus === true\s+\|\| \(options\.preserveFocus !== false && activeNativeActionPreservesSettingsFocus\)/,
+  )
+  // Import progress repaints many times inside one pending action. Each one
+  // re-activating Radius pulled Settings over whatever the user switched to.
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /setSettingsImportRefresh\(\s*\(\) => scheduleMacPresenterRefresh\(\{ harnessAuthMode: 'cached', preserveFocus: false \}\),\s*presentMacSettingsNow,/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /action\.operation === 'start' \|\| action\.operation === 'retry'[\s\S]*?return \{ preserveSettingsFocus: false \}/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,

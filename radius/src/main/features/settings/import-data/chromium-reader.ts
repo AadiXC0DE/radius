@@ -148,6 +148,7 @@ export class ChromiumImportReader {
             : ['Web Data']
     const entries: ImportBatch['entries'][number][] = []
     let skipped = 0
+    const unreadable = new Map<string, number>()
     for (const name of files) {
       const path = join(this.profilePath, name)
       if (!existsSync(path)) continue
@@ -328,8 +329,11 @@ export class ChromiumImportReader {
                 ...(row.has_expires ? { expirationDate: expires } : {}),
               })
             }
-          } catch {
+          } catch (error) {
             skipped++
+            // Fixed messages and OpenSSL codes only; never a value.
+            const reason = String((error as { code?: unknown }).code ?? (error as Error).message ?? 'unknown').slice(0, 80)
+            unreadable.set(reason, (unreadable.get(reason) ?? 0) + 1)
           } finally {
             clear?.fill(0)
           }
@@ -337,6 +341,12 @@ export class ChromiumImportReader {
       } finally {
         snapshot.cleanup()
       }
+    }
+    // "N records could not be read" is all the user sees. An old profile whose
+    // every record fails (for example after its Safe Storage key was replaced)
+    // looks the same as one bad row unless the cause is written down.
+    if (unreadable.size) {
+      console.warn('[imports] unreadable source records', { kind, sourceBrowser: this.source, ...Object.fromEntries(unreadable) })
     }
     return { batch: { kind, entries } as ImportBatch, skipped }
   }

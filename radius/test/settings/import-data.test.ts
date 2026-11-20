@@ -490,3 +490,34 @@ test('Chrome folder access requires its own action and resumes public discovery'
   assert.equal(flow.candidates.length, 1)
   assert.equal(calls.length, 0)
 })
+
+test('the results page is on screen, with its first spinner, before the first job starts', async () => {
+  const events: string[] = []
+  let shown!: () => void
+  const presented = new Promise<void>((resolve) => { shown = resolve })
+  const { flow } = setup({
+    present: async () => {
+      events.push(`present:${flow.snapshot().rows!.find((row) => row.id === 'import-result-p1')?.statusAccessory}`)
+      await presented
+    },
+    import: async (job) => { events.push(`import:${job.candidate.id}`); return { label: job.candidate.name, count: 1, warnings: [] } },
+  })
+  await flow.handle(action('source', { kind: 'tabs', source: 'arc' }))
+  const importing = flow.handle(action('start'))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(events, ['present:loading'], 'no job runs until the page is shown')
+  shown()
+  await importing
+  assert.deepEqual(events, ['present:loading', 'import:p1', 'import:p2'], 'presented once, not per job')
+})
+
+test('a Settings refresh that fails never holds an import back', async () => {
+  let imports = 0
+  const { flow } = setup({
+    present: async () => { throw new Error('native bridge unavailable') },
+    import: async (job) => { imports++; return { label: job.candidate.name, count: 1, warnings: [] } },
+  })
+  await flow.handle(action('source', { kind: 'tabs', source: 'arc' }))
+  await flow.handle(action('start'))
+  assert.equal(imports, 2)
+})

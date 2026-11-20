@@ -16,7 +16,7 @@ function load<T>(name: string, dependencies: Record<string, unknown>): T {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText
   const module = { exports: {} }
-  runInNewContext(output, { module, exports: module.exports, Buffer, setImmediate, setTimeout, clearTimeout,
+  runInNewContext(output, { module, exports: module.exports, Buffer, setImmediate, setTimeout, clearTimeout, performance,
     require(id: string) {
       if (Object.hasOwn(dependencies, id)) return dependencies[id]
       if (id.startsWith('node:')) return require(id)
@@ -29,8 +29,9 @@ const bookmarkBatch: ImportBatch = { kind: 'bookmarks', entries: [
   { title: 'Empty folder', children: [] },
   { title: 'Research', children: [{ title: 'Example', url: 'https://example.invalid' }] },
 ] }
+const writerDependencies = { electron: { app: { on() {}, removeListener() {} } } }
 function writerFor(session: object) {
-  const { ChromiumDestinationWriter } = load<typeof import('../../src/main/features/settings/import-data/writer')>('writer', {})
+  const { ChromiumDestinationWriter } = load<typeof import('../../src/main/features/settings/import-data/writer')>('writer', writerDependencies)
   return new ChromiumDestinationWriter(session as Electron.Session)
 }
 
@@ -169,4 +170,25 @@ test('standalone bookmark file imports retain a terminal partial stage on retry'
     assert.equal(f.bookmarks(), 1)
     assert.equal(f.profiles(), 0)
   } finally { await f.deps.end!() }
+})
+
+function cookieSession(reject: (name: string) => boolean = () => false) {
+  return { cookies: {
+    async set(details: { name: string }) { if (reject(details.name)) throw new Error('Failed to parse cookie') },
+    async flushStore() {},
+  } }
+}
+const cookie = (name: string) => ({ url: 'https://example.invalid/', name, value: 'source', path: '/' })
+
+test('refused cookies are a terminal partial result; an unfinished save can be retried', async () => {
+  const partial = await writerFor(cookieSession(name => name === 'bad')).write({ kind: 'cookies', entries: [cookie('good'), cookie('bad')] } as ImportBatch)
+  assert.equal(partial.count, 1)
+  assert.equal(partial.skipped, 1)
+  assert.equal(partial.warnings.join('|'), 'Some sign-ins were rejected by the browser.')
+  assert.equal(partial.retryable, false)
+  const unsaved = cookieSession()
+  unsaved.cookies.flushStore = async () => { throw new Error('disk') }
+  const retry = await writerFor(unsaved).write({ kind: 'cookies', entries: [cookie('good')] } as ImportBatch)
+  assert.equal(retry.retryable, undefined)
+  assert.match(retry.warnings.join(' '), /Try again/)
 })

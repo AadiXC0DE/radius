@@ -36,7 +36,7 @@ function setup(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'radius-space-runtime-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const f = openFixture(root)
-  const freshModules = () => {
+  const freshModules = (overrides: Record<string, unknown> = {}) => {
     const disk = openFixture(root)
     let profileCreations = 0, sourceReads = 0
     const deps = {
@@ -58,6 +58,7 @@ function setup(t: TestContext) {
         '@main/features/profiles/import/browser-import-orchestrator': { runBrowserImport() { profileCreations++; throw new Error('Must not duplicate Profile') } },
         '@main/features/profiles/import/lib/source-favicon-maps': { createSourceFaviconLookup: () => ({}), faviconForImportedTab: () => undefined },
         '@main/features/profiles/import/chromium-session-import': { readChromiumLastTabsSnapshot() { sourceReads++; throw new Error('Must use supplied source snapshot') } },
+        ...overrides,
       })
     const context = new ImportContext(async () => { sourceReads++; throw new Error('Must not unlock a real source') })
     const candidate = imported()[0].candidate
@@ -154,4 +155,55 @@ test('a native write without durable acknowledgement reaches startup as unresolv
   await assert.rejects(runtime.writer.writeImportedSpaces(runtime.job, runtime.context), /recovery review/)
   assert.equal(runtime.disk.writes(), 0)
   assert.equal(runtime.sourceReads(), 0)
+})
+
+test('a sign-in retry owed from this run is replayed after its tabs were published', async t => {
+  const { f, freshModules } = setup(t)
+  let reads = 0
+  const runtime = freshModules({
+    electron: { session: { fromPartition: () => ({}) } },
+    '@main/features/profiles/registry/profile-registry': { getProfileRegistry: () => ({ listProfiles: () => [
+      { ...profile, importedFromBrowser: 'chrome', importedFrom: '/private/source/path' },
+    ] }) },
+    './chromium-reader': { ChromiumImportReader: class {
+      async read() { reads++; return { batch: { kind: 'cookies', entries: [] }, skipped: 0 } }
+    } },
+    './writer': { ChromiumDestinationWriter: class {
+      async write() { return reads === 1
+        ? { count: 0, skipped: 2, warnings: ['The browser stopped responding while saving sign-ins. Try again.'] }
+        : { count: 2, skipped: 0, warnings: [] } }
+      async close() {}
+    } },
+  })
+  const interrupted = await runtime.writer.importSpaceProfileSession(runtime.job, runtime.context)
+  assert.equal(interrupted.warnings.length, 1)
+  f.run() // Sign-ins no longer gate tabs: the Spaces are published while the retry is owed.
+  assert.equal(runtime.disk.journal.entries()[0].phase, 'committed')
+  const retried = await runtime.writer.importSpaceProfileSession(runtime.job, runtime.context)
+  assert.equal(reads, 2, 'the retry reads the source again instead of reporting the destination as already imported')
+  assert.equal(retried.count, 2)
+  assert.equal(retried.warnings.length, 0)
+  const later = freshModules()
+  assert.equal((await later.writer.importSpaceProfileSession(later.job, later.context)).count, 0,
+    'a later run still leaves an imported destination’s sign-ins alone')
+})
+
+test('unreadable source sign-ins are a terminal partial result', async t => {
+  const { freshModules } = setup(t)
+  const runtime = freshModules({
+    electron: { session: { fromPartition: () => ({}) } },
+    '@main/features/profiles/registry/profile-registry': { getProfileRegistry: () => ({ listProfiles: () => [
+      { ...profile, importedFromBrowser: 'chrome', importedFrom: '/private/source/path' },
+    ] }) },
+    './chromium-reader': { ChromiumImportReader: class {
+      async read() { return { batch: { kind: 'cookies', entries: [] }, skipped: 47 } }
+    } },
+    './writer': { ChromiumDestinationWriter: class {
+      async write() { return { count: 0, skipped: 0, warnings: [] } }
+      async close() {}
+    } },
+  })
+  const result = await runtime.writer.importSpaceProfileSession(runtime.job, runtime.context)
+  assert.equal(result.warnings.join('|'), '47 sign-in records could not be read.')
+  assert.equal(result.retryable, false)
 })

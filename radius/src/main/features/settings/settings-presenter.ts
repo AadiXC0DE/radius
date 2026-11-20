@@ -58,6 +58,11 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
     this.deps.bridge.updateWindow(this.latestSnapshot)
   }
 
+  /** Like `refresh`, for a caller that must know the window has the new state. */
+  refreshNow(options?: SettingsWindowShowOptions, behavior?: SettingsWindowRefreshBehavior): Promise<void> {
+    return this.refreshAsync(options, behavior)
+  }
+
   refresh(options?: SettingsWindowShowOptions, behavior?: SettingsWindowRefreshBehavior): null {
     void this.refreshAsync(options, behavior)
     return null

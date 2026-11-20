@@ -486,7 +486,11 @@ function scheduleMacPresenterRefresh(options: MacPresenterRefreshOptions = {}): 
     return
   }
 
-  macRefreshPreserveFocus ||= options.preserveFocus === true || activeNativeActionPreservesSettingsFocus
+  // A progress update from a long-running action opts out explicitly: it
+  // repaints Settings without activating the app or raising the window over
+  // whatever the user has moved on to.
+  macRefreshPreserveFocus ||= options.preserveFocus === true
+    || (options.preserveFocus !== false && activeNativeActionPreservesSettingsFocus)
   const requestedHarnessAuthMode = options.harnessAuthMode ?? 'refresh'
   // A cached refresh is the latency-sensitive path: it publishes preference
   // changes immediately, then the presenter follows with a full auth refresh.
@@ -508,6 +512,19 @@ function scheduleMacPresenterRefresh(options: MacPresenterRefreshOptions = {}): 
     macRefreshHarnessAuthMode = undefined
     macPresenter?.refresh(latestMacOptions, { preserveFocus, harnessAuthMode })
   }, 0)
+}
+
+/** Publishes the current Settings state now and resolves once AppKit has it.
+ * Never takes focus. Used before work that will occupy the main thread. */
+async function presentMacSettingsNow(): Promise<void> {
+  if (!macPresenter) return
+  if (macRefreshTimer) {
+    clearTimeout(macRefreshTimer)
+    macRefreshTimer = null
+  }
+  macRefreshPreserveFocus = false
+  macRefreshHarnessAuthMode = undefined
+  await macPresenter.refreshNow(latestMacOptions, { harnessAuthMode: 'cached' })
 }
 
 function closeMacPresenterAfterAccountSignOut(): void {
@@ -792,8 +809,19 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         latestMacOptions = { ...latestMacOptions, section: 'imports' }
       else if (action.operation === 'back')
         latestMacOptions = { ...latestMacOptions, section: settingsImportSection(getSettingsImportFlow().kind) }
-      setSettingsImportRefresh(() => scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' }))
+      // Import progress repaints Settings many times while its action is
+      // still pending. Those repaints must not each re-activate Radius.
+      setSettingsImportRefresh(
+        () => scheduleMacPresenterRefresh({ harnessAuthMode: 'cached', preserveFocus: false }),
+        presentMacSettingsNow,
+      )
       await getSettingsImportFlow().handle(action)
+      if (action.operation === 'start' || action.operation === 'retry') {
+        // An import can run for a while. When it ends the user may be in a
+        // browser window looking at what arrived; leave them there.
+        scheduleMacPresenterRefresh({ harnessAuthMode: 'cached', preserveFocus: false })
+        return { preserveSettingsFocus: false }
+      }
       scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'browser-sync': {

@@ -28,9 +28,10 @@ import { recordedSpaceImportProfile, settingsSpaceImportJournal, syncSettingsSpa
 
 const profiles = new WeakMap<ImportJob, BrowserShellProfileRecord>()
 const spaces = new WeakMap<ImportJob, Map<string, string>>()
+const signInsAttempted = new WeakSet<ImportJob>()
 
-/** A space keeps its source profile's website sessions. Complete this stage
- * before publishing restorable tabs, so their first request carries cookies.
+/** A space keeps its source profile's website sessions. This stage runs before
+ * the tabs are published so their first request can carry cookies.
  * The flow tracks it separately: retrying sign-ins must not recreate spaces. */
 export async function importSpaceProfileSession(job: ImportJob, context: ImportContext) {
   const profile = await ensureImportedProfile(job)
@@ -38,17 +39,22 @@ export async function importSpaceProfileSession(job: ImportJob, context: ImportC
     label: 'Sign-ins', count: 0, warnings: [],
     notes: ['This source’s website sessions are not imported with its tabs.'],
   }
-  if (recordedSpaceImportProfile(job.candidate)) return {
+  // Only a destination imported by an earlier run is left alone. Within this
+  // run the tabs may already be published while a sign-in retry is still owed.
+  if (!signInsAttempted.has(job) && recordedSpaceImportProfile(job.candidate)) return {
     label: 'Sign-ins', count: 0, warnings: [],
     notes: ['This destination was already imported. Its current website sign-ins were preserved.'],
   }
+  signInsAttempted.add(job)
   const reader = new ChromiumImportReader(job.candidate.source, job.candidate.profilePath, context)
   const { batch, skipped } = await reader.read('cookies')
   const writer = new ChromiumDestinationWriter(session.fromPartition(profile.partition))
   try {
     const result = await writer.write(batch)
     return { ...result, label: 'Sign-ins', skipped: result.skipped + skipped,
-      warnings: [...result.warnings, ...(skipped ? [`${skipped} sign-in records could not be read.`] : [])] }
+      warnings: [...result.warnings, ...(skipped ? [`${skipped} sign-in records could not be read.`] : [])],
+      // Unreadable source records stay unreadable; only the writer can ask for a retry.
+      ...(skipped && !result.warnings.length ? { retryable: false } : {}) }
   } finally { await writer.close() }
 }
 

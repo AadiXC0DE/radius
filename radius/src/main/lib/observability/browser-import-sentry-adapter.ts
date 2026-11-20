@@ -13,10 +13,15 @@ import {
 import { withSentryMain } from './sentry-runtime'
 import {
   logBrowserImportFlowEvent,
+  logSettingsImportStep,
+  settingsImportStepData,
   type BrowserImportFlowStage,
   type BrowserImportFlowOutcome,
   type BrowserImportFlowAttributes,
+  type SettingsImportStepAttributes,
 } from '@shared/observability/browser-import-flow-telemetry'
+import { redactBrowserImportError } from '@shared/observability/browser-import-sentry-adapter-core'
+import { captureTelemetryError } from '@shared/observability/sentry-telemetry-adapter-core'
 
 export function captureBrowserImportFlowEvent(
   stage: BrowserImportFlowStage,
@@ -35,6 +40,34 @@ export function captureBrowserImportFlowEvent(
 }
 
 const reportedErrors = new WeakSet<object>()
+
+export function captureSettingsImportStep(attributes: SettingsImportStepAttributes): void {
+  try {
+    withSentryMain((sentry) => logSettingsImportStep(sentry, attributes))
+  } catch { /* Best-effort telemetry. */ }
+}
+
+/** The one place a Settings import's real error leaves the process: source
+ * paths are replaced before anything is attached. */
+export function captureSettingsImportFailure(
+  attributes: SettingsImportStepAttributes,
+  error: unknown,
+  sensitivePaths: readonly string[] = [],
+): void {
+  try {
+    if (error !== null && (typeof error === 'object' || typeof error === 'function')) {
+      if (reportedErrors.has(error)) return
+      reportedErrors.add(error)
+    }
+    withSentryMain((sentry) => captureTelemetryError(
+      sentry,
+      'browser-import',
+      'browser_import.settings.step.failed',
+      settingsImportStepData({ ...attributes, outcome: 'failed' }),
+      redactBrowserImportError(error, sensitivePaths),
+    ))
+  } catch { /* Best-effort telemetry. */ }
+}
 
 export function captureBrowserImportStage(
   sourceBrowser: BrowserImportSource,

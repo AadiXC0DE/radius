@@ -48,6 +48,7 @@ import {
   querySqliteSnapshot,
   copySqliteSnapshot,
 } from '@main/features/profiles/import/browser-sqlite'
+import { flushImportDiagnostics, recordImportJobFailure, recordImportStage } from './import-diagnostics'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import {
   parseBookmarkFile,
@@ -58,9 +59,25 @@ import {
 } from './file-parsers'
 
 let refresh = () => {}
-export function setSettingsImportRefresh(callback: () => void): void {
+let present: () => Promise<void> = async () => {}
+export function setSettingsImportRefresh(callback: () => void, presentNow?: () => Promise<void>): void {
   refresh = callback
+  if (presentNow) present = presentNow
   onHistoryImportsChanged(callback)
+}
+/** The first job begins with synchronous source reads and then floods the
+ * main thread with store writes. Put the results page on screen first, so
+ * Bring In responds at once instead of when the import is nearly over. The
+ * wait is bounded: a slow Settings refresh must never hold an import back. */
+async function presentBeforeImport(): Promise<void> {
+  const startedAt = performance.now()
+  await Promise.race([
+    present().catch(() => {}),
+    new Promise<void>((resolve) => setTimeout(resolve, 600)),
+  ])
+  // AppKit draws on its next idle turn.
+  await new Promise<void>((resolve) => setTimeout(resolve, 34))
+  console.info('[imports] results page presented', { elapsedMs: Math.round(performance.now() - startedAt) })
 }
 let flow: SettingsImportFlow | undefined
 let chromeAccessActive = false
@@ -276,14 +293,29 @@ async function importHistory(
     snapshot?.cleanup()
   }
 }
+/** Diagnostics are observers: a failure to record one never fails an import. */
+function observed(run: () => void): void {
+  try { run() } catch { /* Best-effort. */ }
+}
 async function importJob(job: ImportJob): Promise<ImportOutcome> {
+  const startedAt = performance.now()
+  try {
+    return await runImportJob(job)
+  } catch (error) {
+    observed(() => recordImportJobFailure(job, error))
+    throw error
+  } finally {
+    observed(() => flushImportDiagnostics(job, performance.now() - startedAt))
+  }
+}
+async function runImportJob(job: ImportJob): Promise<ImportOutcome> {
   const candidate = job.candidate
   const source = candidate.source
   const context = activeContext
   if (!context) throw new Error('Start the import before reading source data.')
   let progress = jobProgress.get(job)
   if (!progress) {
-    progress = new ImportProgress()
+    progress = new ImportProgress((stage) => recordImportStage(job, stage))
     jobProgress.set(job, progress)
   }
   if (job.kind === 'browser') {
@@ -452,6 +484,7 @@ export function getSettingsImportFlow(): SettingsImportFlow {
     begin: () => {
       activeContext = new ImportContext()
     },
+    present: presentBeforeImport,
     end: async () => {
       const context = activeContext
       activeContext = undefined

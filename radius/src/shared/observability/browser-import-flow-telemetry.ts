@@ -67,3 +67,44 @@ export function logBrowserImportFlowEvent(
     })
   }
 }
+
+export type SettingsImportStepAttributes = {
+  kind: string
+  step: string
+  sourceBrowser: string
+  outcome?: 'completed' | 'partial' | 'failed'
+  elapsedMs?: number
+  runs?: number
+  count?: number
+  skipped?: number
+  warningCount?: number
+}
+
+const label = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
+
+/** Same explicit projection: step names and counts only, never warning text,
+ * paths, URLs or errors. */
+export function settingsImportStepData(attributes: SettingsImportStepAttributes): Record<string, string | number> {
+  const data: Record<string, string | number> = {
+    kind: label(attributes.kind), step: label(attributes.step), sourceBrowser: label(attributes.sourceBrowser),
+  }
+  if (attributes.outcome) data.outcome = attributes.outcome
+  for (const key of ['elapsedMs', 'runs', 'count', 'skipped', 'warningCount'] as const) {
+    const value = attributes[key]
+    if (typeof value === 'number' && Number.isFinite(value)) data[key] = Math.round(value)
+  }
+  return data
+}
+
+/** A Settings → Bring In step and how long it took. A breadcrumb and a log
+ * line, not an issue: a partial sign-in import is ordinary. Thrown errors are
+ * captured separately, where they happen. */
+export function logSettingsImportStep(client: SentryTelemetryClient, attributes: SettingsImportStepAttributes): void {
+  const data = settingsImportStepData(attributes)
+  const event = 'browser_import.settings.step'
+  const level = attributes.outcome === 'failed' ? 'error' : attributes.outcome === 'partial' ? 'warning' : 'info'
+  if (level === 'error') client.logger?.error?.(event, data)
+  else if (level === 'warning') client.logger?.warn?.(event, data)
+  else client.logger?.info?.(event, data)
+  client.addBreadcrumb?.({ category: 'browser-import', message: event, level, data })
+}

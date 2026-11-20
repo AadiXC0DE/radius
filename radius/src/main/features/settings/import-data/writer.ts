@@ -7,6 +7,7 @@ import type {
 } from './models'
 
 class CookieStoreInterrupted extends Error {}
+const COOKIE_WRITE_SLICE = 250
 async function cookieStoreOperation(
   operation: () => Promise<void>,
 ): Promise<void> {
@@ -127,6 +128,11 @@ export class ChromiumDestinationWriter implements ImportDestinationWriter {
       try {
         await cookieStoreOperation(() => this.session.cookies.set(entry))
         count++
+        // Thousands of back-to-back store calls keep the main thread from
+        // ever going idle, and AppKit only draws when it does: progress would
+        // not appear until the last cookie. A real pause every so often lets
+        // Settings repaint and stay responsive.
+        if (count % COOKIE_WRITE_SLICE === 0) await new Promise<void>((resolve) => setTimeout(resolve, 4))
       } catch (error) {
         if (error instanceof CookieStoreInterrupted)
           return {
@@ -140,12 +146,20 @@ export class ChromiumDestinationWriter implements ImportDestinationWriter {
         warnings.push('Some sign-ins were rejected by the browser.')
       }
     }
+    let flushed = true
     try {
       await cookieStoreOperation(() => this.session.cookies.flushStore())
     } catch {
+      flushed = false
       warnings.push('The browser could not finish saving sign-ins. Try again.')
     }
-    return { count, skipped, warnings: [...new Set(warnings)] }
+    return {
+      count,
+      skipped,
+      warnings: [...new Set(warnings)],
+      // A refused cookie is refused again on retry; only an unfinished save is worth repeating.
+      ...(skipped && flushed ? { retryable: false } : {}),
+    }
   }
   private async writeAutofill(
     batch: Extract<ImportBatch, { kind: 'cards' | 'addresses' }>,
