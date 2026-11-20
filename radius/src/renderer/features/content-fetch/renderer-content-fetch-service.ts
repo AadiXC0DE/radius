@@ -1,4 +1,3 @@
-import { rendererChatRuntimeService } from '@renderer/features/chat/host/renderer-chat-runtime-service'
 import type {
   NativeBrowserShellTabsSource,
   NativeBrowserShellTabsSourceSnapshot,
@@ -19,11 +18,6 @@ export interface RendererContentFetchDependencies {
     reason: 'chat-context'
   }) => void
   wire: (options: WireContentFetchOptions) => () => void
-  /**
-   * Whether the chat in this tab is given page content with its prompt. Chats
-   * whose agent reads pages with its own tools have no use for a prefetch.
-   */
-  chatReadsPageContent: (chatTabId: number) => boolean
   setTimer: (callback: () => void, delayMs: number) => unknown
   clearTimer: (timer: unknown) => void
 }
@@ -33,9 +27,6 @@ const DEFAULT_DEPENDENCIES: RendererContentFetchDependencies = {
     window.browserShell?.contentFetch?.prefetchHint?.(request)
   },
   wire: wireContentFetchIntoTabManager,
-  chatReadsPageContent: (chatTabId) => (
-    rendererChatRuntimeService.getRuntimeSelectionForTab(chatTabId).provider === 'pi'
-  ),
   setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
   clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 }
@@ -55,12 +46,12 @@ function isWebUrl(url: string): boolean {
 
 /**
  * The pages worth reading ahead of a chat turn: loaded web pages on screen
- * next to a chat that will be given their content. A page nobody is chatting
- * beside is not read, and neither is one that is still loading.
+ * next to a chat, whose next message is given their content whichever agent
+ * answers it. A page nobody is chatting beside is not read, and neither is
+ * one that is still loading.
  */
 export function prefetchCandidates(
   snapshot: PrefetchSnapshot,
-  chatReadsPageContent: (chatTabId: number) => boolean,
 ): Array<{ tabId: number; url: string }> {
   const activeSlot = snapshot.tabSlots?.find((slot) => slot.active)
   const visibleTabIds = activeSlot
@@ -70,9 +61,7 @@ export function prefetchCandidates(
     const tab = snapshot.tabs.find((candidate) => candidate.tabId === tabId)
     return tab ? [tab] : []
   })
-  const chatBesidePage = visibleTabs.some((tab) => (
-    isChatPageUrl(tab.url) && chatReadsPageContent(tab.tabId)
-  ))
+  const chatBesidePage = visibleTabs.some((tab) => isChatPageUrl(tab.url))
   if (!chatBesidePage) return []
   return visibleTabs.flatMap((tab) => {
     const url = tab.url?.trim() ?? ''
@@ -140,7 +129,7 @@ export class RendererContentFetchService {
     const snapshot = this.source?.getSnapshot()
     if (!snapshot) return
     const current = new Set<string>()
-    for (const tab of prefetchCandidates(snapshot, this.dependencies.chatReadsPageContent)) {
+    for (const tab of prefetchCandidates(snapshot)) {
       const key = `${tab.tabId}\n${tab.url}`
       current.add(key)
       if (this.hinted.has(key)) continue

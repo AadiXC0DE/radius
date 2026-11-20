@@ -33,7 +33,7 @@ function snapshotOf(
 }
 
 /** A service wired to a source and timers the test drives by hand. */
-function harness(initial: NativeBrowserShellTabsSourceSnapshot, chatReadsPageContent = () => true) {
+function harness(initial: NativeBrowserShellTabsSourceSnapshot) {
   let snapshot = initial
   const listeners = new Set<() => void>()
   const source = {
@@ -54,7 +54,6 @@ function harness(initial: NativeBrowserShellTabsSourceSnapshot, chatReadsPageCon
       wireOptions = options
       return () => { unwireCount += 1 }
     },
-    chatReadsPageContent,
     setTimer: (callback, delayMs) => {
       nextTimer += 1
       timers.set(nextTimer, { callback, delayMs })
@@ -167,18 +166,6 @@ test('a navigation is a new page, and a page that comes back is hinted again', (
   ])
 })
 
-test('a chat that reads pages with its own tools does not trigger a prefetch', () => {
-  const asked: number[] = []
-  const h = harness(snapshotOf([PAGE, CHAT], [1, CHAT_TAB]), (chatTabId) => {
-    asked.push(chatTabId)
-    return false
-  })
-  h.settle()
-
-  assert.deepEqual(h.prefetches, [])
-  assert.deepEqual(asked, [CHAT_TAB])
-})
-
 test('only web pages are read ahead', () => {
   const h = harness(snapshotOf([
     { tabId: 1, url: 'radius://settings/' },
@@ -202,7 +189,6 @@ test('content fetch service replaces stale owners and their extraction resolver'
       resolvers.push(options)
       return () => { unwireCount += 1 }
     },
-    chatReadsPageContent: () => true,
     setTimer: () => 0,
     clearTimer: () => {},
   })

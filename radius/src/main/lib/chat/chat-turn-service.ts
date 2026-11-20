@@ -104,6 +104,10 @@ import {
 import { isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
 import {
+  attachTabContextForTurn,
+  type TurnTabContext,
+} from '@main/lib/content-fetch/resolve-tab-attachments'
+import {
   loadRadiusProductSkillRuntimeContext,
   resolveSkillMentionPaths,
   type RadiusProductSkillRuntimeContext,
@@ -372,6 +376,8 @@ interface ActiveTurn {
    * lease). Absent for agent-initiated turns, which have no renderer originator.
    */
   webContents?: WebContents
+  /** The page content attached to this turn, once it has been read. */
+  tabContext?: TurnTabContext
   /**
    * Every webContents currently observing this turn's event stream — the
    * originator plus any host that later subscribes on behalf of a surface
@@ -1709,6 +1715,19 @@ export class ChatTurnService {
           },
         }
       : request
+    // The text of the pages attached to this message goes onto the request
+    // here, once, so every agent runner sends the same thing.
+    try {
+      active.tabContext = await attachTabContextForTurn(resolvedRequest)
+    } catch (error) {
+      warnChatSendDebug('chat-turn-service:tab-context-unavailable', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+    // Reading a page takes a moment; the turn may have been stopped meanwhile.
+    if (!this.activeByTurnId.has(active.turnId) || active.phase !== 'running') return
     const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
     if (extension) {
       await this.runRuntimeExtensionTurn(active, resolvedRequest, cwd, extension)
@@ -2240,6 +2259,7 @@ export class ChatTurnService {
       return
     }
     active.phase = 'ended'
+    active.tabContext?.end(payload.ok)
     // Report before asynchronous snapshot/history work, even with no renderer attached.
     reportHarnessFailureToSentry(payload, {
       requestId: active.requestId,
@@ -2956,6 +2976,7 @@ export class ChatTurnService {
 
   private persistAndBroadcast(active: ActiveTurn, events: CanonicalRadiusAgentEvent[]): void {
     if (events.length === 0) return
+    active.tabContext?.observe(events)
     updateBrowserHarnessCursorEvents(active.controlLease, events)
     for (const event of events) {
       noteTurnActivity(active.stall, event as { kind: string; seq?: number; status?: string; payload?: Record<string, unknown> }, turnStallContext(active), reportTurnStallToSentry)

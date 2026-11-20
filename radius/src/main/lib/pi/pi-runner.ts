@@ -31,7 +31,6 @@ import {
 } from '@shared/pi/codex-runtime-settings'
 
 import { forgetProvidedTabContext } from '@main/lib/content-fetch/provided-tab-context'
-import { attachResolvedTabContextToRequest } from '@main/lib/content-fetch/resolve-tab-attachments'
 import { buildBrowserHarnessPromptHint } from '@main/features/browser-harness/register-browser-harness-feature'
 import { radiusAgentHostManager } from '@main/lib/agent-runtime/host/agent-host-manager'
 import type {
@@ -196,11 +195,6 @@ function toPiImages(
   }))
 }
 
-/** Resolves attached pages; the returned function records that the turn delivered them. */
-async function resolveAttachmentContext(request: BrowserShellChatStartRequest): Promise<() => void> {
-  return await attachResolvedTabContextToRequest(request, { conversationId: request.conversationId })
-}
-
 /**
  * Agent sessions are dropped along with whatever history they held, so no
  * conversation can be assumed to still have the page content it was given.
@@ -255,8 +249,6 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       return
     }
 
-    const commitTabContext = await resolveAttachmentContext(request)
-    let compacted = false
     const browserHarness = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
     const currentUserText = extractCurrentUserText(request)
     const [preparedRequest, browserHarnessHint] = await Promise.all([
@@ -301,12 +293,6 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       images: toPiImages(preparedRequest),
     }, {
       onEvent: (event, eventModelId) => {
-        if (event.type === 'tool_call' && event.tool?.kind === 'compaction') {
-          // The history was just summarised; page content sent earlier, or
-          // with this turn, may no longer be in it word for word.
-          compacted = true
-          forgetProvidedTabContext(request.conversationId)
-        }
         if (hideReasoningEvents && event.type === 'thinking') return
 
         sink.emitEvent(event, eventModelId)
@@ -316,7 +302,6 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       },
     })
 
-    if (end.ok && !compacted) commitTabContext()
     sink.end(end)
   } catch (err) {
     const isAbort = run.aborted === true

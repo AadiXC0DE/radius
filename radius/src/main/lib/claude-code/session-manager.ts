@@ -26,6 +26,7 @@ import {
   claudeCodeSdkModelFromRuntimeModel,
 } from '@shared/claude-code/claude-code-runtime'
 import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
+import { safeBuildTabContextBlock } from '@main/lib/content-fetch/tab-context-prompt.ts'
 import {
   attachmentScratchRoot,
   buildAttachedFilesPromptBlock,
@@ -456,6 +457,8 @@ export async function buildClaudeCodeTurnInput(
   const parts = [extractCurrentUserText(request)]
   if (selectedSkillPrompt) parts.push('', selectedSkillPrompt)
   if (attachedFilesPrompt) parts.push('', attachedFilesPrompt)
+  const tabContext = safeBuildTabContextBlock(request)
+  if (tabContext) parts.push('', tabContext)
   if (referencePaths.size > 0) {
     parts.push('', 'Referenced files:')
     for (const path of referencePaths) parts.push(`- ${path} (${basename(path)})`)

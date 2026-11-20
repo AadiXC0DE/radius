@@ -9,7 +9,6 @@ import type {
   BrowserTabContext,
   ChatAttachment,
   MentionContextDescriptor,
-  ResolvedAttachmentContent,
 } from '@inspector/contracts'
 import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
 import { type PreparedImageAttachment } from '../../../shared/chat/image-helpers.ts'
@@ -27,12 +26,11 @@ import {
 } from '../../../shared/chat/attachment-kinds.ts'
 import { getSkill } from '../skills/skills-service.ts'
 import { getTokenizerRegistry } from '../content-fetch/tokenizer.ts'
+import { buildTabContextBlock } from '../content-fetch/tab-context-prompt.ts'
 import { parseProjectGitDiffPageUrl } from '../../../shared/internal-pages/urls.ts'
 
 const MAX_MENTION_LINES = 120
 const MAX_MENTION_CHARS = 8000
-const MAX_TAB_CONTEXT_TOKENS = 4000
-const MAX_TAB_CONTEXT_CHARS_HARD = 64_000
 const MAX_ATTACHED_CHAT_PAGE_CONTEXT_TOKENS = 3000
 const MAX_DIFF_TAB_PROMPT_URL_CHARS = 150
 
@@ -457,27 +455,6 @@ function buildDevServerContext(request: BrowserShellChatStartRequest): string | 
   ].join('\n')
 }
 
-function clampTabSnippet(
-  markdown: string,
-  modelId: string | undefined,
-): { snippet: string; truncated: boolean; tokenCount: number } {
-  // Hard char ceiling first to avoid pathological inputs (5MB DOM
-  // dumps, etc.) before paying the tokeniser cost.
-  let working = markdown
-  let truncated = false
-  if (working.length > MAX_TAB_CONTEXT_CHARS_HARD) {
-    working = working.slice(0, MAX_TAB_CONTEXT_CHARS_HARD)
-    truncated = true
-  }
-  const tokenizer = getTokenizerRegistry().resolve(modelId)
-  const result = tokenizer.truncate(working, MAX_TAB_CONTEXT_TOKENS)
-  return {
-    snippet: result.text + (result.truncated ? '\n... (truncated)' : ''),
-    truncated: truncated || result.truncated,
-    tokenCount: result.tokenCount,
-  }
-}
-
 function requestAttachedChatPages(
   request: BrowserShellChatStartRequest,
 ): BrowserChatPageAttachmentSnapshot<ChatMessage>[] {
@@ -598,44 +575,10 @@ function buildBrowserTabsAvailableBlock(
   return lines.join('\n')
 }
 
-function formatResolvedTabAttachment(
-  attachment: ResolvedAttachmentContent,
-  index: number,
-  modelId: string | undefined,
-): string {
-  const lines: string[] = []
-  const title = attachment.title?.trim() || attachment.canonicalUrl
-  const errorSuffix = attachment.error ? ` [extraction failed: ${attachment.error.code}]` : ''
-  if (attachment.alreadyProvided) {
-    // Its content is already in the conversation, word for word.
-    lines.push(`${index}. ${title} — ${attachment.canonicalUrl} [unchanged since it was provided earlier in this conversation]`)
-    return lines.join('\n')
-  }
-  lines.push(`${index}. ${title} — ${attachment.canonicalUrl}${errorSuffix}`)
-  if (attachment.error) {
-    lines.push(attachment.error.message)
-    return lines.join('\n')
-  }
-  const { snippet, truncated, tokenCount } = clampTabSnippet(attachment.contentMarkdown.trim(), modelId)
-  if (!snippet) {
-    lines.push('(No extractable content)')
-    return lines.join('\n')
-  }
-  lines.push('```markdown')
-  lines.push(snippet)
-  lines.push('```')
-  if (truncated) lines.push(`(snippet truncated to ${tokenCount} tokens)`)
-  return lines.join('\n')
-}
-
 function buildTabContext(request: BrowserShellChatStartRequest): string | undefined {
-  const resolved = request.request.resolvedTabAttachments ?? []
-  const modelId = request.request.model ?? request.context?.runtime?.model
   const blocks: string[] = []
-  if (resolved.length > 0) {
-    const formatted = resolved.map((att, i) => formatResolvedTabAttachment(att, i + 1, modelId))
-    blocks.push(['[Tab Context]', ...formatted].join('\n'))
-  }
+  const tabContext = buildTabContextBlock(request)
+  if (tabContext) blocks.push(tabContext)
   const available = buildBrowserTabsAvailableBlock(request)
   if (available) blocks.push(available)
   return blocks.length > 0 ? blocks.join('\n\n') : undefined

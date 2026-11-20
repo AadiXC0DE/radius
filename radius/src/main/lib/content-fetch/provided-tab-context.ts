@@ -18,6 +18,8 @@ interface ProvidedPage {
   signature: string
   /** The user message whose turn carried it. */
   messageId: string
+  /** The agent runtime that received it. Another runtime keeps its own history. */
+  runtime: string
 }
 
 const MAX_CONVERSATIONS = 200
@@ -44,6 +46,8 @@ function signatureOf(attachment: ResolvedAttachmentContent): string {
 
 export interface TabContextTurn {
   conversationId: string
+  /** The agent runtime answering this turn (`claude-code`, `codex`, …). */
+  runtime?: string
   /** Messages of this turn; the last user message is the one being sent. */
   messages: readonly Pick<ChatMessage, 'id' | 'role'>[]
   /** The whole conversation when the turn carries it separately. */
@@ -62,9 +66,10 @@ export interface ProvidedTabContextPlan {
 
 /**
  * Decide, for each resolved attachment, whether the model already has it.
- * It does when the same content was committed by an earlier turn whose user
- * message is still in the conversation: an edited or regenerated turn takes
- * its page content with it, and the page is then sent again.
+ * It does when the same content was committed by an earlier turn of the same
+ * agent runtime whose user message is still in the conversation: an edited or
+ * regenerated turn takes its page content with it, a runtime the conversation
+ * was switched to never saw it, and in both cases the page is sent again.
  */
 export function planProvidedTabContext(
   turn: TabContextTurn,
@@ -78,6 +83,7 @@ export function planProvidedTabContext(
   for (const message of turn.historyMessages ?? turn.messages) {
     if (message.role === 'user' && message.id !== currentMessageId) earlierMessageIds.add(message.id)
   }
+  const runtime = turn.runtime ?? ''
   const provided = providedByConversation.get(turn.conversationId)
   const sending: Array<{ key: string; signature: string }> = []
   const attachments = resolved.map((attachment) => {
@@ -85,7 +91,12 @@ export function planProvidedTabContext(
     const key = pageKey(attachment)
     const signature = signatureOf(attachment)
     const earlier = provided?.get(key)
-    if (earlier && earlier.signature === signature && earlierMessageIds.has(earlier.messageId)) {
+    if (
+      earlier
+      && earlier.signature === signature
+      && earlier.runtime === runtime
+      && earlierMessageIds.has(earlier.messageId)
+    ) {
       return { ...attachment, alreadyProvided: true }
     }
     sending.push({ key, signature })
@@ -107,7 +118,7 @@ export function planProvidedTabContext(
       }
       for (const { key, signature } of sending) {
         pages.delete(key)
-        pages.set(key, { signature, messageId: currentMessageId })
+        pages.set(key, { signature, messageId: currentMessageId, runtime })
       }
       while (pages.size > MAX_PAGES_PER_CONVERSATION) {
         const oldest = pages.keys().next().value

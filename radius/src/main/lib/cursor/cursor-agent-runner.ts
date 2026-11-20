@@ -48,6 +48,7 @@ import {
   classifyChatAttachmentKind,
   isImageAttachmentKind,
 } from '@shared/chat/attachment-kinds'
+import { safeBuildTabContextBlock } from '@main/lib/content-fetch/tab-context-prompt.ts'
 import { buildSelectedSkillPrompt } from '@main/lib/skills/selected-skill-context.ts'
 import { getCursorAgentThreadStore } from './thread-map.ts'
 import { cursorCustomToolsFromDefinitions } from './dynamic-tools.ts'
@@ -269,6 +270,8 @@ export async function buildCursorUserMessage(
   if (selectedSkillPrompt) textParts.push(selectedSkillPrompt)
   appendMentionContextLines(textParts, seenMentions, request.request.mentionContexts)
   await appendAttachmentInput({ textParts, images, seenMentions, request })
+  const tabContext = safeBuildTabContextBlock(request)
+  if (tabContext) textParts.push(tabContext)
   const text = textParts.join('\n\n').trim()
   return {
     text: text || (images.length > 0 ? 'Use the attached image input.' : ''),

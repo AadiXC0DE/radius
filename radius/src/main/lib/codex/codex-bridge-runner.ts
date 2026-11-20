@@ -31,6 +31,7 @@ import {
   codexUsesNativeConfigurationDefaults,
 } from '@shared/codex/codex-bridge-runtime'
 import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
+import { safeBuildTabContextBlock } from '@main/lib/content-fetch/tab-context-prompt.ts'
 import {
   buildAttachedFilesPromptBlock,
   prepareFileAttachmentsForAgent,
@@ -512,6 +513,14 @@ export async function buildCodexTurnInput(args: {
   const attachmentRoots = await appendAttachmentInputs(input, seenMentions, fileReferences, args.request)
   for (const root of attachmentRoots) {
     if (!extraWorkspaceRoots.includes(root)) extraWorkspaceRoots.push(root)
+  }
+  const tabContext = safeBuildTabContextBlock(args.request)
+  if (tabContext) {
+    // Text goes before images, as the file references below do.
+    const firstImageIndex = input.findIndex((item) => item.type === 'image')
+    const tabContextInput = { type: 'text', text: tabContext, text_elements: [] }
+    if (firstImageIndex >= 0) input.splice(firstImageIndex, 0, tabContextInput)
+    else input.push(tabContextInput)
   }
   if (fileReferences.length > 0) {
     const referenceInput = {
