@@ -1330,7 +1330,11 @@ export function refreshSettingsWindow(options?: SettingsWindowShowOptions): unkn
     return undefined
   }
 
-  latestMacOptions = options ? { ...latestMacOptions, ...options } : latestMacOptions
+  // Background config refreshes can have no focused BrowserWindow while the
+  // native Settings panel is key. Do not discard its profile-scoped target.
+  latestMacOptions = options
+    ? { ...latestMacOptions, ...options, profileId: options.profileId ?? latestMacOptions?.profileId }
+    : latestMacOptions
 
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
