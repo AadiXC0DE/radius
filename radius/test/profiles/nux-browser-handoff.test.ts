@@ -284,6 +284,7 @@ for (const mode of ['onboarding', 'reauth'] as const) for (const outcome of ['co
         focusNuxWindow: () => { events.push('show-nux') },
       }),
       nativeNuxImportLifecycle: { startSession: () => () => current, invalidate: () => { current = false } },
+      nativeNuxSkip: { reset() {} },
       stableProfileWindowEnabled: true,
       createPresentationWindow: () => window,
       createProfileSpaceSurface: () => {},
@@ -357,6 +358,7 @@ for (const outcome of ['complete', 'unavailable', 'throw', 'replaced'] as const)
     const state = {
       exports: {} as { replay: (section: string) => void },
       console: { warn() {} }, suppressBrowserPrompts,
+      nativeNuxSkip: { reset() {} },
       nativeNuxImportLifecycle: {
         startSession: () => { const own = ++generation; return () => own === generation },
         invalidate: () => { generation++ },
