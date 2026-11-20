@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { readFile, writeFile, mkdir, mkdtemp } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, mkdtemp, unlink } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { RadiusProcess, makeFixture, buildFingerprint, until, json, seedSpace, collectSurface, compareSurfaces } from '../profiles/last-surface-close-radius-e2e.test.mjs'
 export const repo = resolve(import.meta.dirname, '../../..'), radius = join(repo, 'radius')
@@ -79,7 +79,9 @@ async function instrument(runDir, fixture, mainFile, expectedHash) {
     app.on('before-quit',save);app.on('will-quit',save);app.on('quit',save);
   }\n`
   const copy = join(dirname(path), `.w01-private-proof-${runDir.split('/').at(-1)}.mjs`)
-  await writeFile(copy, source + seam, { flag: 'wx' })
+  const retainedCopy = join(runDir, 'instrumented-main.mjs')
+  const instrumentedSha256 = hash(source + seam)
+  await writeFile(retainedCopy, source + seam, { flag: 'wx' })
   fixture.bootstrap = join(runDir, 'bootstrap.mjs')
   await writeFile(fixture.bootstrap, `import {app,ipcMain} from 'electron';app.setAppPath(${JSON.stringify(radius)});
     const driver=globalThis.__w01PrivateDriver={confirmations:0,preparations:0,flushes:[],prompts:[],vetoes:0,preparing:false,allowClose:false};
@@ -87,9 +89,22 @@ async function instrument(runDir, fixture, mainFile, expectedHash) {
     ipcMain.handle=function(channel,handler){if(channel==='browser-shell:dialogs:javascript:show'){ipcMain.handle=original;return original.call(this,channel,(event,request)=>driver.answer(event.sender,request))}return original.call(this,channel,handler)};
     await import(${JSON.stringify(copy)});\n`)
   await json(join(runDir, 'instrumentation.json'), {
-    path, sourceSha256: hash(source), copy, instrumentedSha256: hash(source + seam), seam,
+    path, sourceSha256: hash(source), copy, retainedCopy, instrumentedSha256, seam,
     scope: 'Full Radius main/renderer/native private and ordinary windows. Exact owned private guest prompt decision automated at IPC; production prompt-presentation hooks retained. Lifecycle/flush callbacks counted through delegating wrappers, never replaced.'
   })
+  // Keep the executable beside its build-time relative imports only while the
+  // owned apps need it. The retained artifact is evidence, not a runnable app.
+  await writeFile(copy, source + seam, { flag: 'wx' })
+  return { copy, retainedCopy, instrumentedSha256, sourceSha256: hash(source) }
+}
+
+export async function cleanupPrivateVetoInstrumentation(instrumentation, processes) {
+  if (processes.some(app => !app.exit)) return false
+  // Never discard the executable if the promised evidence copy is absent or
+  // changed. A failed run retains its evidence just like a successful run.
+  assert.equal(hash(await readFile(instrumentation.retainedCopy)), instrumentation.instrumentedSha256)
+  await unlink(instrumentation.copy)
+  return true
 }
 export async function runPrivateVeto({ phase = 'after', output, displayId, onStage = async () => { }, mainFile, expectedHash, sourceCommit = null }) {
   assert(['before', 'after'].includes(phase))
@@ -100,16 +115,14 @@ export async function runPrivateVeto({ phase = 'after', output, displayId, onSta
   const runDir = await mkdtemp(join(output, phase + '-'))
   const fixture = await makeFixture(runDir)
   const fingerprint = await buildFingerprint()
-  await instrument(runDir, fixture, mainFile, expectedHash)
-  const result = { phase, runDir, sourceCommit, fingerprint, mainSha256: JSON.parse(await readFile(join(runDir, 'instrumentation.json'), 'utf8')).sourceSha256, passed: false, events: [] }
+  const instrumentation = await instrument(runDir, fixture, mainFile, expectedHash)
+  const result = { phase, runDir, sourceCommit, fingerprint, mainSha256: instrumentation.sourceSha256, passed: false, events: [] }
   console.log(JSON.stringify({ phase, runDir }))
   const server = createServer((request, response) => {
     const name = request.url?.includes('private') ? 'Private note — must not restore' : request.url?.includes('second') ? 'Second Space' : 'First Space'
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
     response.end(`<!doctype html><title>${name}</title><body style="background:#f4f6f8;color:#152c3c;font:22px system-ui;padding:35px"><h1>${name}</h1><p>Local test page in real Radius.</p><p>${request.url?.includes('private') ? 'This private guest refuses the first close.' : 'Ordinary tabs and groups must survive retry + restart.'}</p><textarea style="font:18px system-ui;width:95%;height:140px">${request.url?.includes('private') ? 'PRIVATE-DO-NOT-PERSIST' : 'ORDINARY-SAVED-CONTENT'}</textarea></body>`)
   })
-  await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
-  const origin = `http://127.0.0.1:${server.address().port}`, privateUrl = origin + '/private'
   const processes = []
   const launch = async () => {
     const app = new VisibleProofProcess({ electron: process.env.RADIUS_ELECTRON_EXEC_PATH, fixture, runDir, generation: processes.length + 1 })
@@ -126,6 +139,11 @@ export async function runPrivateVeto({ phase = 'after', output, displayId, onSta
     await onStage({ name, app, data, state, result, displayId })
   }
   try {
+    await new Promise((resolveListen, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolveListen)
+    })
+    const origin = `http://127.0.0.1:${server.address().port}`, privateUrl = origin + '/private'
     const app = await launch(), initial = (await app.shells())[0].id
     const opened = await app.renderer(initial, `window.browserShell.openPrivateWindow(${JSON.stringify({ url: privateUrl, show: false })})`)
     assert.equal(opened.opened, true, JSON.stringify(opened))
@@ -225,8 +243,16 @@ export async function runPrivateVeto({ phase = 'after', output, displayId, onSta
         await app.cleanupFailure()
       }
     result.exits = processes.map(app => ({ ...app.exit, forcedCleanup: app.forcedCleanup }))
-    await json(join(runDir, 'result.json'), result)
-    await new Promise(resolveClosed => server.close(resolveClosed))
+    await cleanupPrivateVetoInstrumentation(instrumentation, processes).then(removed => {
+      result.executableCopyRemoved = removed
+    }).catch(error => {
+      result.passed = false
+      result.cleanupError = error.stack
+      throw error
+    }).finally(async () => {
+      try { await json(join(runDir, 'result.json'), result) }
+      finally { await new Promise(resolveClosed => server.close(resolveClosed)) }
+    })
     console.log(JSON.stringify({ phase, runDir, passed: result.passed, allOrdinaryRestored: result.allOrdinaryRestored, error: result.error, exits: result.exits }))
   }
   return result
