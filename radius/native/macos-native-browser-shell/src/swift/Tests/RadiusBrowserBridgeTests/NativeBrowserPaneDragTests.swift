@@ -8,6 +8,7 @@ final class FakePaneDrag {
   var phases: [UInt32] = []
   var frames: [ElectronNativeBrowserPaneFrameV1] = []
   var move: ElectronNativeBrowserMovePaneV1?
+  var moveCalls = 0
   var moveStatus: UInt32 = 0
   var finishStatus: UInt32 = 0
   var prepareStatus: UInt32 = 0
@@ -25,6 +26,7 @@ extension FakeBrowser {
     }
     table.move_pane = { host, input, output in
       let fake = FakeBrowser.from(host)
+      fake.paneDrag.moveCalls += 1
       fake.paneDrag.move = input!.pointee
       let status = fake.paneDrag.moveStatus
       if status == 0 { fake.state.layout_revision += 1 }
