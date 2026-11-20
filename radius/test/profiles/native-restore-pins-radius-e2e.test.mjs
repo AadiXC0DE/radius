@@ -6,8 +6,10 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { RadiusProcess, makeFixture, json, repoRoot, radiusRoot, buildFingerprint } from '../lib/isolated-restore-radius-app.mjs'
 import { waitForNativeFixture } from '../lib/native-fixture-process.mjs'
+import { readExpectedElectronVersion, assertElectronRuntimeVersion } from '../lib/electron-runtime-version.mjs'
 
 const enabled = process.env.RADIUS_NATIVE_RESTORE_PINS_E2E === '1'
+const expectedElectron = await readExpectedElectronVersion(radiusRoot)
 const cases = [
   { name: 'two-tabs-pin-last', count: 2, pins: [1], groups: 1 },
   { name: 'ten-tabs-pins-middle-last', count: 10, pins: [4, 9], groups: 3 },
@@ -61,12 +63,12 @@ async function nativePhase(electron, fixture, runDir, snapshot, phase) {
   await json(join(runDir, `${phase}-exit.json`), exit)
   assert.deepEqual(exit, { code: 0, signal: null })
   const result = JSON.parse(await readFile(report, 'utf8'))
-  assert.equal(result.electron, '44.2.0-sandbox.2.0.41')
+  assertElectronRuntimeVersion(result.electron, expectedElectron)
   return result
 }
 
 for (const scenario of cases.filter(s => !process.env.RADIUS_RESTORE_CASE || s.name === process.env.RADIUS_RESTORE_CASE)) test(`full Radius native pin authority: ${scenario.name}`, {
-  skip: !enabled && 'Set RADIUS_NATIVE_RESTORE_PINS_E2E=1 with built Radius and exact .41', timeout: 180_000,
+  skip: !enabled && 'Set RADIUS_NATIVE_RESTORE_PINS_E2E=1 with built Radius and its exact pinned Electron', timeout: 180_000,
 }, async t => {
   const base = process.env.RADIUS_GROUP_RESTORE_E2E_DIR || join(repoRoot, 'tmp/native-pin-restore-e2e')
   await mkdir(base, { recursive: true })
