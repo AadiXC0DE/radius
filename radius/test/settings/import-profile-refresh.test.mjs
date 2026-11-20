@@ -29,7 +29,7 @@ const code = ts.transpileModule([
   ...['harnessExtensionAuthKey', 'isHarnessExtensionSettingsLane', 'getHarnessExtensionAuthSnapshots', 'buildNativeProfilesPane', 'buildNativeSettingsSnapshot']
     .map(name => declaration('snapshot', name)),
   declaration('presenter', 'MacNativeSettingsPresenter'),
-  ...['scheduleMacPresenterRefresh', 'shouldPreserveSettingsFocusAfterAction', 'handleMacNativeAction', 'handleMacNativeActionImpl']
+  ...['getMacPresenter', 'refreshSettingsWindow', 'scheduleMacPresenterRefresh', 'shouldPreserveSettingsFocusAfterAction', 'handleMacNativeAction', 'handleMacNativeActionImpl']
     .map(name => declaration('router', name)),
   declaration('session', 'runSettingsBrowserImport'),
   'globalThis.Presenter = MacNativeSettingsPresenter;',
@@ -50,6 +50,8 @@ function harness({ count = 5, cancelled = false, focusedProfileId = 'default' } 
   let probe = async () => disconnected
   let credentials = async () => ({})
   let nextTimer = 0, focusCalls = 0
+  let windowCallbacks
+  let onUnavailable = () => {}
   const timers = new Map(), updates = [], shows = [], errors = [], probes = [], trace = []
   const config = [{ runtimeProvider: 'synthetic-harness', setupLanes: [{ id: 'native', primaryActionId: 'authenticate', credentialType: 'oauth' }] }]
   const initialOptions = { section: 'profiles', profileId: 'default', sourceWindowId: 42, workspacePath: '/synthetic/workspace' }
@@ -83,6 +85,7 @@ function harness({ count = 5, cancelled = false, focusedProfileId = 'default' } 
     macPresenter: null, latestMacOptions: { ...initialOptions },
     macRefreshTimer: null, macRefreshPreserveFocus: false, macRefreshHarnessAuthMode: undefined,
     activeNativeActionPreservesSettingsFocus: false, isSettingsActionAvailable: () => true,
+    createMacNativeSettingsBridge: () => ({ isAvailable: () => true }), startPiConfigRefreshWatcher() {},
     setTimeout: callback => { const id = ++nextTimer; timers.set(id, callback); return id },
     clearTimeout: id => timers.delete(id), focusMacPresenter: () => { focusCalls++ },
     running: false,
@@ -117,11 +120,11 @@ function harness({ count = 5, cancelled = false, focusedProfileId = 'default' } 
   }
   const presenter = new context.Presenter({
     bridge: {
-      showWindow: snapshot => { shows.push(plain(snapshot)); return true },
+      showWindow: (snapshot, callbacks) => { windowCallbacks = callbacks; shows.push(plain(snapshot)); return true },
       updateWindow: snapshot => { updates.push(plain(snapshot)); trace.push(`update-${snapshot.panes.profiles.profiles.items.length}`); return true },
       focusWindow: () => { focusCalls++; return true }, closeWindow() {},
     },
-    onBridgeUnavailable: () => errors.push('bridge-unavailable'),
+    onBridgeUnavailable: () => { errors.push('bridge-unavailable'); onUnavailable() },
   })
   context.macPresenter = presenter
   return {
@@ -134,8 +137,14 @@ function harness({ count = 5, cancelled = false, focusedProfileId = 'default' } 
       updates.length = 0; probes.length = 0; trace.length = 0
     },
     setProbe(fn) { probe = fn }, setCredentials(fn) { credentials = fn },
+    setOnUnavailable(fn) { onUnavailable = fn },
     async importProfiles() { await context.handleMacNativeAction({ type: 'import-chrome-profile' }) },
     async fire() { const pending = [...timers.values()]; timers.clear(); for (const callback of pending) callback(); await tick() },
+    // The actual exported production caller, including its default full policy.
+    refreshDirect: options => context.refreshSettingsWindow(options),
+    close: () => presenter.close(),
+    nativeClose: () => windowCallbacks.onClose?.(),
+    show: options => presenter.show(options),
     ids() { return updates.at(-1)?.panes.profiles.profiles.items.map(p => p.id) },
     focusCalls: () => focusCalls,
   }
@@ -220,4 +229,147 @@ test('other profile actions retain their existing full-refresh policy', async ()
   const h = harness(); await h.start()
   await h.context.handleMacNativeActionImpl({ type: 'set-default-profile', profileId: 'default' })
   assert.equal(h.context.macRefreshHarnessAuthMode, 'refresh')
+})
+
+for (const rejected of [false, true]) {
+  test(`newer exported full refresh preserves pending import publication, then auth ${rejected ? 'rejects' : 'resolves'}`, async () => {
+    const h = harness(); await h.start()
+    const credentials = deferred(), auth = deferred()
+    h.setCredentials(() => credentials.promise); h.setProbe(() => auth.promise)
+    await h.importProfiles(); await h.fire()
+    h.refreshDirect({ profileId: 'import-2', workspacePath: '/synthetic/newest' }); await tick()
+    credentials.resolve({}); await tick()
+    assert.equal(h.updates.length, 1, 'Newest cached-first generation must publish before status release')
+    assert.equal(h.ids().length, 6)
+    assert.equal(h.updates[0].panes.profiles.profiles.items.find(p => p.isSelected).id, 'import-2')
+    assert.equal(h.updates[0].metadata.workspacePath, '/synthetic/newest')
+    assert.equal(h.probes.length, 1, 'Only the delivered generation starts background auth')
+    assert.equal(h.focusCalls(), 0)
+    if (rejected) auth.reject(new Error('Synthetic status failure'))
+    else auth.resolve(connected)
+    await tick()
+    assert.equal(h.updates.length, 2); assert.equal(h.ids().length, 6)
+    assert.equal(h.context.cachedHarnessExtensionAuthSnapshots['synthetic-harness:native'].connected, !rejected)
+    assert.equal(h.errors.length, 0)
+  })
+}
+
+test('obsolete success cannot clear protection across multiple direct full and newly coalesced cached refreshes', async () => {
+  const h = harness(); await h.start()
+  const gates = Array.from({ length: 4 }, deferred), auth = deferred(); let reads = 0
+  h.setCredentials(() => gates[reads++]?.promise ?? Promise.resolve({})); h.setProbe(() => auth.promise)
+  await h.importProfiles(); await h.fire() // gate 0
+  h.refreshDirect({ profileId: 'import-1' }); await tick() // gate 1
+  gates[0].resolve({}); await tick()
+  h.refreshDirect({ profileId: 'import-2' }); await tick() // gate 2 must still be cached-first
+  gates[1].resolve({}); await tick()
+  gates[2].resolve({}); await tick()
+  assert.equal(h.updates.length, 1); assert.equal(h.ids().length, 6)
+  assert.equal(h.updates[0].panes.profiles.profiles.items.find(p => p.isSelected).id, 'import-2')
+  // Background auth now occupies gate 3. A fresh local request supersedes it.
+  h.context.latestMacOptions = { ...h.context.latestMacOptions, profileId: 'import-4' }
+  h.context.scheduleMacPresenterRefresh({ harnessAuthMode: 'cached', preserveFocus: true })
+  h.context.scheduleMacPresenterRefresh()
+  await h.fire()
+  assert.equal(h.updates.length, 2)
+  assert.equal(h.updates[1].panes.profiles.profiles.items.find(p => p.isSelected).id, 'import-4')
+  assert.equal(h.focusCalls(), 1, 'Only the latest local request owns focus behavior')
+  gates[3].resolve({}); await tick(); auth.resolve(connected); await tick()
+  assert.equal(h.updates.length, 3, 'Only the latest generation may reconcile')
+  assert.equal(h.updates[2].panes.profiles.profiles.items.find(p => p.isSelected).id, 'import-4')
+  assert.equal(h.errors.length, 0)
+})
+
+test('obsolete credential rejection neither clears the newer pending marker nor reports bridge failure', async () => {
+  const h = harness(); await h.start()
+  const gates = Array.from({ length: 3 }, deferred), auth = deferred(); let reads = 0
+  h.setCredentials(() => gates[reads++]?.promise ?? Promise.resolve({})); h.setProbe(() => auth.promise)
+  await h.importProfiles(); await h.fire()
+  h.refreshDirect({ profileId: 'import-2' }); await tick()
+  gates[0].reject(new Error('Obsolete credential read')); await tick()
+  assert.equal(h.errors.length, 0, 'Obsolete failure must not tear down the active presenter')
+  h.refreshDirect({ profileId: 'import-3' }); await tick()
+  gates[1].resolve({}); await tick(); assert.equal(h.updates.length, 0)
+  gates[2].resolve({}); await tick(); assert.equal(h.updates.length, 1)
+  assert.equal(h.ids().length, 6); assert.equal(h.probes.length, 1)
+  auth.resolve(connected); await tick(); assert.equal(h.updates.length, 2)
+})
+
+test('current credential rejection clears cached protection and later direct refresh retains full policy', async () => {
+  const h = harness(); await h.start()
+  const credentials = deferred(), auth = deferred()
+  h.setCredentials(() => credentials.promise)
+  await h.importProfiles(); await h.fire()
+  credentials.reject(new Error('Current credential read')); await tick()
+  assert.deepEqual(h.errors, ['bridge-unavailable']); assert.equal(h.updates.length, 0)
+  h.setCredentials(async () => ({})); h.setProbe(() => auth.promise)
+  h.refreshDirect(); await tick()
+  assert.equal(h.updates.length, 0, 'No pending cached publication: full refresh still waits for auth')
+  auth.resolve(connected); await tick(); assert.equal(h.updates.length, 1)
+})
+
+test('failed owner releases protection before an unavailable callback can start another full refresh', async () => {
+  const h = harness(); await h.start(); const credentials = deferred(), auth = deferred()
+  h.setCredentials(() => credentials.promise); h.setProbe(() => auth.promise)
+  h.setOnUnavailable(() => { h.setCredentials(async () => ({})); h.refreshDirect() })
+  await h.importProfiles(); await h.fire()
+  credentials.reject(new Error('Current credential read')); await tick()
+  assert.deepEqual(h.errors, ['bridge-unavailable']); assert.equal(h.updates.length, 0)
+  auth.resolve(connected); await tick(); assert.equal(h.updates.length, 1)
+})
+
+test('after cached publication, direct full refreshes retain full policy and latest-wins', async () => {
+  const h = harness(); await h.start(); await h.importProfiles(); await h.fire()
+  const published = h.updates.length, gates = [deferred(), deferred()]; let reads = 0
+  h.setProbe(() => gates[reads++].promise)
+  h.refreshDirect({ profileId: 'import-1' }); await tick()
+  h.refreshDirect({ profileId: 'import-5' }); await tick()
+  assert.equal(h.updates.length, published)
+  gates[0].resolve(disconnected); await tick(); assert.equal(h.updates.length, published)
+  gates[1].resolve(connected); await tick()
+  assert.equal(h.updates.length, published + 1)
+  assert.equal(h.updates.at(-1).panes.profiles.profiles.items.find(p => p.isSelected).id, 'import-5')
+})
+
+for (const close of ['close', 'nativeClose']) {
+  for (const rejected of [false, true]) {
+    test(`${close} cancels cached publication before credential ${rejected ? 'rejection' : 'resolution'}`, async () => {
+      const h = harness(); await h.start(); const credentials = deferred()
+      h.setCredentials(() => credentials.promise)
+      await h.importProfiles(); await h.fire(); h[close]()
+      if (rejected) credentials.reject(new Error('Closed credential read'))
+      else credentials.resolve({})
+      await tick()
+      assert.equal(h.updates.length, 0); assert.equal(h.probes.length, 0)
+      assert.equal(h.errors.length, 0, 'Cancelled work is not an unavailable bridge')
+      assert.equal(h.context.macPresenter.pendingCachedRefreshGeneration, undefined)
+    })
+  }
+  for (const reopenFirst of [false, true]) {
+    test(`${close} prevents late auth delivery ${reopenFirst ? 'after reopening' : 'while closed'}`, async () => {
+      const h = harness(); await h.start(); const old = deferred(), next = deferred(); let reads = 0
+      h.setProbe(() => (++reads === 1 ? old.promise : next.promise))
+      await h.importProfiles(); await h.fire(); assert.equal(h.updates.length, 1)
+      h[close]()
+      if (reopenFirst) { h.show({ section: 'profiles', profileId: 'import-3' }); await tick() }
+      old.resolve(connected); await tick(); assert.equal(h.updates.length, 1)
+      if (!reopenFirst) { h.show({ section: 'profiles', profileId: 'import-3' }); await tick() }
+      next.resolve(disconnected); await tick(); assert.equal(h.updates.length, 2)
+      assert.equal(h.updates[1].panes.profiles.profiles.items.find(p => p.isSelected).id, 'import-3')
+      assert.equal(h.errors.length, 0)
+    })
+  }
+}
+
+test('late background auth from a prior generation cannot overwrite a newer cached-first publication', async () => {
+  const h = harness(); await h.start(); const old = deferred(), next = deferred(); let reads = 0
+  h.setProbe(() => (++reads === 1 ? old.promise : next.promise))
+  await h.importProfiles(); await h.fire()
+  const credentials = deferred(); h.setCredentials(() => credentials.promise)
+  h.context.scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' }); await h.fire()
+  h.refreshDirect({ profileId: 'import-5' }); await tick()
+  credentials.resolve({}); await tick(); assert.equal(h.updates.length, 2)
+  old.resolve(connected); await tick(); assert.equal(h.updates.length, 2)
+  next.resolve(disconnected); await tick(); assert.equal(h.updates.length, 3)
+  assert.equal(h.updates[2].panes.profiles.profiles.items.find(p => p.isSelected).id, 'import-5')
 })
