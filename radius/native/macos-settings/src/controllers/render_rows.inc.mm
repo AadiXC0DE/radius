@@ -53,6 +53,9 @@
     return segmentWidth;
   };
   CGFloat (^textWidthForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    if ([row[@"kind"] isEqual:@"selection"]) {
+      return [RadiusSettingsImportChoiceRow textWidthForRowWidth:contentWidth];
+    }
     CGFloat iconInset = NativeString(row[@"leadingIcon"], @"").length ? 38 : 0;
     if ([row[@"checkboxValue"] isKindOfClass:NSNumber.class] || [row[@"toggleValue"] isKindOfClass:NSNumber.class]) {
       CGFloat accessories = MenuOptionsForRow(row).count ? 140 : 0;
@@ -76,6 +79,9 @@
     return MAX(1.0, available);
   };
   CGFloat (^captionHeightForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    if ([row[@"kind"] isEqual:@"selection"]) {
+      return [RadiusSettingsImportChoiceRow detailHeightForText:RadiusSettingsCaption(row) rowWidth:contentWidth];
+    }
     NSTextField* measurement = [NSTextField wrappingLabelWithString:RadiusSettingsCaption(row)];
     measurement.font = [NSFont systemFontOfSize:12];
     return MAX(15.0, ceil([measurement.cell cellSizeForBounds:NSMakeRect(0, 0, textWidthForRow(row), CGFLOAT_MAX)].height));
