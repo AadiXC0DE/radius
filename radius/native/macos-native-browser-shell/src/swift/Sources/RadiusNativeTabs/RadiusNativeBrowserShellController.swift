@@ -2212,11 +2212,29 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var pendingSplitDividers: [RadiusNativeSplitDividerGeometry] = []
   private var pendingSplitChromeHidden = false
   private var paneDragPresenter: RadiusNativePaneDragPresenter?
+  private struct PreparedPaneInput {
+    let configuration: RadiusNativePaneDragPresenter.Configuration?
+    let sidebarGeometry: (slot: RadiusNativeTabSlot, bounds: CGRect, frames: [String: CGRect])?
+    let visibleFrames: [NativeBrowserPaneFrame]
+    let layoutRevision: UInt64
+  }
+  private var preparedPaneInput: PreparedPaneInput?
+  // The revision last published to the input presenter, not merely laid out.
+  private(set) var paneInputConfigurationRevision: UInt64?
+  var debugSidebarPaneInputSlotId: String? { sidebarPaneGeometry?.slot.id }
   private enum PaneChromePresentation { case idle, retained, handingOff }
   private var paneChromePresentation = PaneChromePresentation.idle
   var onPanePreviewRequest: ((String, Int) -> Void)?
   func updatePanePreview(operation: String, dataURI: String?) -> Bool {
     return paneDragPresenter?.updatePreview(operation: operation, dataURI: dataURI) ?? false
+  }
+  private func publishPreparedPaneInput() {
+    let configuration = isSpacePresented ? preparedPaneInput?.configuration : nil
+    sidebarPaneGeometry = isSpacePresented ? preparedPaneInput?.sidebarGeometry : nil
+    paneInputConfigurationRevision = configuration?.projection.snapshot.revision
+    paneDragPresenter?.configure(configuration,
+      visibleFrames: isSpacePresented ? preparedPaneInput?.visibleFrames ?? [] : [],
+      layoutRevision: preparedPaneInput?.layoutRevision ?? 0)
   }
   private var splitPaneOmniboxActivationViews: [String: RadiusNativeOmniboxActivationView] = [:]
   private var splitPaneSplitControlViews: [String: RadiusNativeSplitControlView] = [:]
@@ -2534,6 +2552,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       layoutChrome(animated: false)
     }
     let dismissStart = performanceTrace.beginSpan()
+    // A committed sidebar drop can still own retained surfaces while settling.
+    // Revoke that presentation lease before hiding the outgoing Space.
+    source.paneDragPresenter?.cancel()
     source.dismissTransientSpaceUI(preservingSidebar: true)
     performanceTrace.finishSpan(.spaceDismiss, startedAt: dismissStart, nativeRevision: state.nativeRevision)
     let prepareStart = performanceTrace.beginSpan()
@@ -2550,12 +2571,16 @@ final class RadiusNativeBrowserShellController: NSObject {
     performanceTrace.finishSpan(.spacePrepare, startedAt: prepareStart, nativeRevision: state.nativeRevision)
     let visibilityStart = performanceTrace.beginSpan()
     source.isSpacePresented = false
+    source.publishPreparedPaneInput()
     source.setTabShortcutHintsHeld(false)
     source.rootView.isHidden = true
     source.paneBackingView.isHidden = true
     source.rootView.setAccessibilityHidden(true)
     source.updateSpaceOverlayPresentation()
     isSpacePresented = true
+    // A warm hidden layout is reusable, but its input presenter was suspended.
+    // Rebind the prepared geometry without reconciling every row again.
+    publishPreparedPaneInput()
     rootView.isHidden = state.contentFullscreen
     synchronizeTabShortcutHints()
     paneBackingView.isHidden = rootView.isHidden || browserCardChromePlan == nil
@@ -2619,6 +2644,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     rootView.setAccessibilityHidden(!presented || state.contentFullscreen)
     updateSpaceOverlayPresentation()
     if presented { updateNativeWindowChrome(); layoutChrome(animated: false) }
+    else { publishPreparedPaneInput() }
     reconcileTabPointerHover()
     return true
   }
@@ -4673,6 +4699,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       RadiusNativePaneDragGround.restore(windowBackdropView, to: rootView)
     }
     paneDragPresenter = nil
+    preparedPaneInput = nil
+    paneInputConfigurationRevision = nil
+    sidebarPaneGeometry = nil
     if ProcessInfo.processInfo.environment["RADIUS_NATIVE_SHELL_TRACE"] == "1" {
       FileHandle.standardError.write("[native-shell-trace] swift-detach isAttached=\(isAttached) rootInWindow=\(rootView.superview != nil) headers=\(splitTitleHeaders.count)\n".data(using: .utf8)!)
     }
@@ -5236,15 +5265,17 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
     }
     pendingSplitTitleHeaders = splitPaneToolbarContexts
-    sidebarPaneGeometry = nil
-    if !pageChromeHidden, isSpacePresented, let activeSlot, let card = browserGeometry.browserCardFrame {
+    var preparedSidebarGeometry: (slot: RadiusNativeTabSlot, bounds: CGRect, frames: [String: CGRect])?
+    if !pageChromeHidden, let activeSlot, let card = browserGeometry.browserCardFrame {
       var frames = Dictionary(uniqueKeysWithValues: splitPaneGeometry.map { ($0.cellId, $0.frame) })
       if frames.isEmpty, case .leaf(let id, _) = activeSlot.root { frames[id] = card }
-      if !frames.isEmpty { sidebarPaneGeometry = (activeSlot, card, frames) }
+      if !frames.isEmpty { preparedSidebarGeometry = (activeSlot, card, frames) }
     }
-    if let presenter = paneDragPresenter {
+    // Prepare while hidden too. Eligibility to consume this snapshot is a
+    // presentation decision; it must not erase the cached layout itself.
+    do {
       let configuration: RadiusNativePaneDragPresenter.Configuration?
-      if !pageChromeHidden, isSpacePresented, let activeSlot, let card = browserGeometry.browserCardFrame,
+      if !pageChromeHidden, let activeSlot, let card = browserGeometry.browserCardFrame,
         RadiusNativePaneDragPresenter.supportedPaneCounts.contains(splitPaneGeometry.count),
         splitViewports.count == splitPaneGeometry.count,
         let projection = try? RadiusNativePaneKitAdapter.project(slot: activeSlot,
@@ -5255,7 +5286,7 @@ final class RadiusNativeBrowserShellController: NSObject {
           titles: Dictionary(uniqueKeysWithValues: splitPaneGeometry.map { pane in
             (pane.cellId, state.tabs.first(where: { $0.tabId == pane.tabId })?.title ?? "Pane")
           }), dark: state.dark, accentColor: accent)
-      } else if !pageChromeHidden, isSpacePresented, browserGeometry.enabled,
+      } else if !pageChromeHidden, browserGeometry.enabled,
         let activeSlot, case .leaf(let cellID, let tabID) = activeSlot.root,
         tabID == state.activeTabId,
         let card = browserGeometry.browserCardFrame, let viewport = browserGeometry.viewportRect,
@@ -5273,8 +5304,10 @@ final class RadiusNativeBrowserShellController: NSObject {
         let id = Int32(exactly: tabID), let frame = browserGeometry.viewportRect {
         visiblePaneFrames = [.init(tabID: id, frame: frame)]
       }
-      presenter.configure(configuration, visibleFrames: visiblePaneFrames,
+      preparedPaneInput = .init(configuration: configuration,
+        sidebarGeometry: preparedSidebarGeometry, visibleFrames: visiblePaneFrames,
         layoutRevision: UInt64(max(0, state.nativeLayoutRevision)))
+      publishPreparedPaneInput()
       if paneChromePresentation == .retained { browserCardChromeView.isHidden = true; paneBackingView.isHidden = true }
       for header in splitTitleHeaders.values where paneChromePresentation == .retained { header.isHidden = true }
       for handle in splitResizeHandleViews.values where paneChromePresentation == .retained { handle.isHidden = true }
