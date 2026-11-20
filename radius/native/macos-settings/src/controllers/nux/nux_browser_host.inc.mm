@@ -110,6 +110,9 @@ static NSRect RadiusNuxSettingsRestoredFrame(NSRect original, NSRect imported, N
 @property(nonatomic) NSRect importFrame;
 @property(nonatomic) NSSize settingsMinSize;
 @property(nonatomic) NSSize settingsMaxSize;
+@property(nonatomic, strong) NSView* settingsContent;
+@property(nonatomic) BOOL settingsAutoresizesSubviews;
+@property(nonatomic) NSSize settingsContentSize;
 - (instancetype)initWithBrowserView:(NSView*)view;
 - (instancetype)initWithSettingsView:(NSView*)view;
 - (void)keepOverlayAboveBrowser;
@@ -127,6 +130,16 @@ static NSRect RadiusNuxSettingsRestoredFrame(NSRect original, NSRect imported, N
   self.settingsFrame = window.frame;
   self.settingsMinSize = window.minSize;
   self.settingsMaxSize = window.maxSize;
+  // The import overlay is a sibling of Settings, not a new Settings viewport.
+  // Keep the underlying sidebar/page at their real size while the window is
+  // leased: snapshot updates may rebuild manually laid-out pane children, and
+  // building them at the temporary import width leaves them clipped on return.
+  // Preserving the existing hierarchy also preserves drafts, scroll and focus;
+  // detaching must not rebuild or navigate the Settings page to repair layout.
+  self.settingsContent = window.contentView;
+  self.settingsAutoresizesSubviews = self.settingsContent.autoresizesSubviews;
+  self.settingsContentSize = self.settingsContent.bounds.size;
+  self.settingsContent.autoresizesSubviews = NO;
   // Settings normally has a compact fixed size. Lease enough room for the
   // shared import pages without changing the browser/onboarding window policy.
   NSRect available = window.screen.visibleFrame;
@@ -282,6 +295,15 @@ static NSRect RadiusNuxSettingsRestoredFrame(NSRect original, NSRect imported, N
     window.minSize = self.settingsMinSize;
     window.maxSize = self.settingsMaxSize;
     [window setFrame:frame display:NO];
+    self.settingsContent.autoresizesSubviews = self.settingsAutoresizesSubviews;
+    // The window may have moved to a smaller screen during import. AppKit did
+    // not resize these children while leased; apply only the net change from
+    // their ORIGINAL viewport, never the temporary import size. A replacement
+    // content view belongs to its new owner and must not be laid out by us.
+    if (window.contentView == self.settingsContent && self.settingsAutoresizesSubviews &&
+        !NSEqualSizes(self.settingsContent.bounds.size, self.settingsContentSize))
+      [self.settingsContent resizeSubviewsWithOldSize:self.settingsContentSize];
+    self.settingsContent = nil;
   }
   window.autorecalculatesKeyViewLoop = self.previousAutoKeyLoop;
   window.defaultButtonCell = self.previousDefaultButton;
