@@ -19,6 +19,17 @@ final class RadiusNativePaneDragPresenter: NSObject {
     let accentColor: NSColor
     var sourceTab: RadiusNativeTab? = nil
   }
+  /// Instance-scoped transport seam. Tests supply the existing C-ABI double,
+  /// while the presenter and its real client/surface lease keep all decisions.
+  struct BrowserAccess {
+    var enabled: @MainActor () -> Bool = { RadiusNativePaneDragPresenter.enabled }
+    var open: @MainActor (NSView) throws -> NativeBrowserClient = {
+      try NativeBrowserClient(nativeContentView: Unmanaged.passUnretained($0).toOpaque())
+    }
+  }
+  private let now: () -> TimeInterval
+  private let reducedMotion: () -> Bool
+  private let browser: BrowserAccess
   private weak var root: NSView?
   private weak var source: NSView?
   private weak var modelSource: NSView?
@@ -89,10 +100,14 @@ final class RadiusNativePaneDragPresenter: NSObject {
     return false
   }
   init(root: NSView, source: NSView, modelSource: NSView? = nil, trace: RadiusNativePerformanceTrace? = nil,
-       dragCoordinator: RadiusNativeDragCoordinator = RadiusNativeDragCoordinator()) {
+       dragCoordinator: RadiusNativeDragCoordinator = RadiusNativeDragCoordinator(),
+       now: @escaping () -> TimeInterval = CACurrentMediaTime,
+       reducedMotion: (() -> Bool)? = nil, browser: BrowserAccess? = nil) {
     self.root = root; self.source = source; self.trace = trace
     self.modelSource = modelSource ?? source
     self.dragCoordinator = dragCoordinator
+    self.now = now; self.browser = browser ?? BrowserAccess()
+    self.reducedMotion = reducedMotion ?? { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     chrome.compositorOwnsPanes = true
     super.init()
     chrome.onMiniatureVisibilityChanged = { [weak self] visible in
@@ -172,7 +187,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
     } catch { showSidebarSingleton(nil) }
   }
   @discardableResult func press(cellID: String, event: NSEvent, click: @escaping () -> Void) -> Bool {
-    guard !active, Self.enabled, let root, let source, root.window === event.window,
+    guard !active, browser.enabled(), let root, let source, root.window === event.window,
       !root.isHiddenOrHasHiddenAncestor, let configuration,
       Self.supportedPaneCounts.contains(configuration.panes.count) else { return false }
     do {
@@ -209,8 +224,8 @@ final class RadiusNativePaneDragPresenter: NSObject {
     observers.append(NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated {
-          guard let self, self.presenting, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-          self.motion.retarget(to: self.motion.targetFrames, at: CACurrentMediaTime(), reducedMotion: true)
+          guard let self, self.presenting, self.reducedMotion() else { return }
+          self.motion.retarget(to: self.motion.targetFrames, at: self.now(), reducedMotion: true)
           self.render()
         }
       })
@@ -272,7 +287,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
       captureCardPaint?(slot.id, Int(slot.tabID)).map { (slot.id, $0) }
     })
     dragShadows = RadiusNativePaneDragShadows(styles: paints, outer: frozen.bounds, bounds: root.bounds)
-    let client = try NativeBrowserClient(nativeContentView: Unmanaged.passUnretained(modelSource).toOpaque())
+    let client = try browser.open(modelSource)
     let snapshot = try client.readSnapshot()
     guard snapshot.layoutRevision == frozen.projection.snapshot.revision else {
       try client.close(); throw PaneLayoutError.staleRevision
@@ -299,11 +314,11 @@ final class RadiusNativePaneDragPresenter: NSObject {
     guard let surfaces, let root, let frozen else { return false }
     guard try surfaces.isPrepared(nativeFrames(frozen.viewports)) else {
       if preparation == nil {
-        preparationDeadline = CACurrentMediaTime() + 2
+        preparationDeadline = now() + 2
         let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
           MainActor.assumeIsolated {
             guard let self else { return }
-            if CACurrentMediaTime() >= self.preparationDeadline { self.cancel(); return }
+            if self.now() >= self.preparationDeadline { self.cancel(); return }
             let release = self.interaction.pendingRelease
             if let point = self.drag.location { self.move(to: point) }
             if self.presenting, let point = release {
@@ -320,7 +335,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
       nativeRevision: Int(clamping: surfaces.snapshot.modelRevision))
     preparationStarted = nil
     guard interaction.prepared() else { return false }
-    motion.retarget(to: frozen.panes, at: CACurrentMediaTime(), reducedMotion: true)
+    motion.retarget(to: frozen.panes, at: now(), reducedMotion: true)
     root.addSubview(chrome, positioned: .above, relativeTo: nil)
     chrome.layer?.zPosition = 10000
     onPresentation?(true)
@@ -572,9 +587,9 @@ final class RadiusNativePaneDragPresenter: NSObject {
         }
       } catch { fail(error); return }
     }
-    motion.retarget(to: frames, at: CACurrentMediaTime(),
+    motion.retarget(to: frames, at: now(),
       duration: RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1000,
-      reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+      reducedMotion: reducedMotion())
     render()
     guard motion.isAnimating, stopLink == nil, let root else { return }
     if #available(macOS 14, *) {
@@ -584,12 +599,12 @@ final class RadiusNativePaneDragPresenter: NSObject {
       stopLink = { link.invalidate() }
     }
   }
-  fileprivate func render() {
+  func render() {
     let started = trace?.beginSpan()
     defer { trace?.finishSpan(.paneDragFrame, startedAt: started, nativeRevision: Int(clamping: surfaces?.snapshot.modelRevision ?? 0)) }
     guard active, root?.window != nil, root?.isHiddenOrHasHiddenAncestor == false else { cancel(); return }
     tickCount += 1
-    let sample = motion.sample(at: CACurrentMediaTime())
+    let sample = motion.sample(at: now())
     do {
       frameBuffer.removeAll(keepingCapacity: true)
       shadowFrames.removeAll(keepingCapacity: true)
@@ -666,7 +681,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
     }
   }
   private func startReadiness() {
-    handoffDeadline.begin(at: CACurrentMediaTime())
+    handoffDeadline.begin(at: now())
     guard readiness == nil else { return }
     // This is a bounded post-drop readiness check, not an animation/input delay.
     // No display link runs while waiting on a slow renderer.
@@ -675,9 +690,10 @@ final class RadiusNativePaneDragPresenter: NSObject {
     }
     RunLoop.main.add(readiness!, forMode: .common)
   }
-  private func checkReadiness() {
+  // The timer and deterministic tests enter the same readiness state machine.
+  func checkReadiness() {
     if interaction.phase == .returning {
-      if handoffDeadline.hasExpired(at: CACurrentMediaTime()) { recoverHandoff(); return }
+      if handoffDeadline.hasExpired(at: now()) { recoverHandoff(); return }
       guard !motion.isAnimating else { return }
       let ready = canFinishPresentation?() == true
       trace?.recordCommand(.paneDragReturnReadiness, commandId: previewOperation ?? "",
@@ -691,7 +707,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
       return
     }
     guard let surfaces, surfaces.committed else { return }
-    if handoffDeadline.hasExpired(at: CACurrentMediaTime()) { recoverHandoff(); return }
+    if handoffDeadline.hasExpired(at: now()) { recoverHandoff(); return }
     // The compositor's page receipt does not acknowledge AppKit's chrome
     // geometry. Keep the complete drag presentation until both are ready.
     guard canFinishPresentation?() == true else { return }
@@ -726,7 +742,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
     cancel()
     onFailure?("Pane movement was interrupted: \(error)")
   }
-  private func cancelGesture() {
+  func cancelGesture() {
     guard let frozen, presenting, surfaces?.committed != true else { cancel(); return }
     finishTearOut(.cancel)
     removeMonitor(); drag.cancel(); chrome.pointer = nil; chrome.dropPaneID = nil
