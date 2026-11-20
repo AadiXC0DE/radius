@@ -19,6 +19,16 @@ int main(int argc,char**argv){@autoreleasepool{
   NSString* artifacts=[NSString stringWithUTF8String:argv[2]];
   [NSFileManager.defaultManager createDirectoryAtPath:artifacts withIntermediateDirectories:YES attributes:nil error:nil];
   PreferencesWindowController* controller=[PreferencesWindowController new];
+  NSString* longPreview=@"Arc · A long source profile name with project details and 日本語 to distinguish otherwise identical Spaces · 1 pinned · 20 other · 3 groups";
+  for(NSNumber* width in @[@320,@560]) {
+    RadiusSettingsImportChoiceRow* row=[RadiusSettingsImportChoiceRow buttonWithTitle:@"Project" target:nil action:nil];
+    row.detail=longPreview;row.wrapsDetail=YES;
+    NSTextField* measure=[NSTextField wrappingLabelWithString:longPreview];measure.font=[NSFont systemFontOfSize:12];
+    CGFloat height=ceil([measure.cell cellSizeForBounds:NSMakeRect(0,0,width.doubleValue-48,CGFLOAT_MAX)].height);
+    row.frame=NSMakeRect(0,0,width.doubleValue,height+39);
+    Check([row detailDrawingRect].size.height>=height,@"Long source-profile preview uses the measured multi-line height");
+    Check(NSMaxY([row detailDrawingRect])<=NSHeight(row.bounds)-9,@"Wrapped preview stays within its selectable row");
+  }
   NSMutableDictionary* panes=[@{@"spaces":fixtures[@"spaces-section"],@"profiles":fixtures[@"profiles-section"],@"extensions":fixtures[@"extensions-section"],@"imports":fixtures[@"home"]} mutableCopy];
   panes[@"general"]=fixtures[@"general-section"];panes[@"autofill"]=fixtures[@"autofill-section"];panes[@"saved-data"]=fixtures[@"saved-passwords"];
   NSDictionary* snapshot=@{@"selectedPaneId":@"spaces",@"panes":panes,@"toolbarItems":@[@{@"id":@"spaces",@"paneId":@"spaces"},@{@"id":@"profiles",@"paneId":@"profiles"},@{@"id":@"extensions",@"paneId":@"extensions"}]};

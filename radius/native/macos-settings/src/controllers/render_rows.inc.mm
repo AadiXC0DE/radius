@@ -221,6 +221,7 @@
       } else if ([kind isEqual:@"radio"] || [kind isEqual:@"selection"]) {
         RadiusSettingsChoiceRow* choice = [([kind isEqual:@"selection"] ? RadiusSettingsImportChoiceRow.class : RadiusSettingsChoiceRow.class) buttonWithTitle:label target:self action:@selector(performNativeRowAction:)];
         choice.detail = caption; choice.frame = rowView.bounds;
+        if ([kind isEqual:@"selection"]) ((RadiusSettingsImportChoiceRow*)choice).wrapsDetail = YES;
         choice.state = [row[@"selected"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
         choice.accessibilityRole = [kind isEqual:@"selection"] ? NSAccessibilityCheckBoxRole : NSAccessibilityRadioButtonRole; choice.accessibilityValue = @([row[@"selected"] boolValue]);
         choice.accessibilityLabel = label; choice.accessibilityHelp = caption;

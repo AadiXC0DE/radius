@@ -150,7 +150,8 @@ test('Space review displays isolation and unknown counts without reading secrets
   await flow.handle(action('source', { kind: 'tabs', source: 'arc' }))
   const rows = flow.snapshot().rows!
   assert.equal(rows.find(row => row.id === 'import-space-isolation')?.label, '2 source Profiles')
-  assert.match(rows.find(row => row.id === 'import-space-preview-p1')!.description!, /unavailable.*does not mean/i)
+  assert.match(rows.find(row => row.id === 'import-select-p1')!.description!, /Preview unavailable/)
+  assert.match(rows.find(row => row.id === 'import-space-preview-note')!.label!, /unavailable.*does not mean/i)
   assert.equal(calls.length, 0)
 })
 

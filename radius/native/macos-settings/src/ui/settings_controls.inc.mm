@@ -1162,8 +1162,16 @@ static void RadiusSettingsPresentMenu(NSMenu* menu, NSView* anchor) {
 // Full-row import selection uses the same quiet, trailing checkmark as the wizard.
 @interface RadiusSettingsImportChoiceRow : RadiusSettingsChoiceRow
 @property(nonatomic) BOOL edgeToEdgeHighlight;
+@property(nonatomic) BOOL wrapsDetail;
+- (NSRect)detailDrawingRect;
 @end
 @implementation RadiusSettingsImportChoiceRow
+- (NSRect)detailDrawingRect {
+  // Settings has already measured the caption and grown the row. Use that
+  // height so a long source name cannot clip the preview counts that follow it.
+  if (!self.wrapsDetail) return NSMakeRect(10, (self.bounds.size.height-34)/2+18, self.bounds.size.width-48, 16);
+  return NSMakeRect(10, 28, MAX(0, self.bounds.size.width-48), MAX(16, self.bounds.size.height-38));
+}
 - (BOOL)hasInteractionFeedback {
   if(!self.enabled)return NO;
   if(self.hovered||self.highlighted)return YES;
@@ -1180,10 +1188,15 @@ static void RadiusSettingsPresentMenu(NSMenu* menu, NSView* anchor) {
     if(self.edgeToEdgeHighlight)NSRectFill(self.bounds);
     else [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill];
   }
-  CGFloat y = (self.bounds.size.height-(self.detail.length ? 34 : 17))/2;
+  CGFloat y = self.detail.length && self.wrapsDetail ? 10 : (self.bounds.size.height-(self.detail.length ? 34 : 17))/2;
   NSColor* color = self.enabled ? NSColor.labelColor : NSColor.disabledControlTextColor;
   [self.title drawInRect:NSMakeRect(10,y,self.bounds.size.width-48,17) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:color}];
-  if (self.detail.length) [self.detail drawInRect:NSMakeRect(10,y+18,self.bounds.size.width-48,16) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],NSForegroundColorAttributeName:NSColor.secondaryLabelColor}];
+  if (self.detail.length) {
+    NSMutableParagraphStyle* paragraph = [NSMutableParagraphStyle new];
+    paragraph.lineBreakMode = NSLineBreakByWordWrapping;
+    [self.detail drawWithRect:[self detailDrawingRect] options:NSStringDrawingUsesLineFragmentOrigin
+      attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],NSForegroundColorAttributeName:NSColor.secondaryLabelColor,NSParagraphStyleAttributeName:paragraph} context:nil];
+  }
   if (self.state == NSControlStateValueOn) {
     // Use resolved ink so AppKit's cached symbol does not retain the other theme's palette.
     NSColor* ink = [NSColor colorWithWhite:SettingsViewUsesDarkAppearance(self) ? 0.68 : 0.40 alpha:1];
