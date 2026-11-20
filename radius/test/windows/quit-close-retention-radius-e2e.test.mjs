@@ -114,7 +114,7 @@ for (const scenario of scenarios) test(`quit close retains sessions after genuin
   const unchanged = await instrument(mainPath, appRoot, runDir, fixture)
   const result = { scenario, runDir, mainPath, passed: false, qualification: 'Hidden full Radius runtime; not GUI/video evidence.' }
   const processes = []
-  const launch = async () => { const app = new RadiusProcess({ electron: process.env.RADIUS_ELECTRON_EXEC_PATH, fixture, runDir, generation: processes.length + 1 }); processes.push(app); await app.start(); await json(join(runDir, `containment-${processes.length}.json`), await contain(app, displayId)); return app }
+  const launch = async () => { const app = new RadiusProcess({ electron: process.env.RADIUS_ELECTRON_EXEC_PATH, fixture, runDir, appRoot, generation: processes.length + 1 }); processes.push(app); await app.start(); await json(join(runDir, `containment-${processes.length}.json`), await contain(app, displayId)); return app }
   const server = createServer((_request, response) => { response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }); response.end('<!doctype html><title>Owned private veto fixture</title><p>Private content must never restore.</p>') })
   try {
     await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
