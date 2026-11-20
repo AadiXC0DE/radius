@@ -8,6 +8,7 @@ import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { readExpectedElectronVersion, assertElectronRuntimeVersion } from '../lib/electron-runtime-version.mjs'
 
 // Opt-in full built Radius acceptance. No virtual display, real account, or user input.
 // RADIUS_SPACE_DELETION_E2E=1 RADIUS_ELECTRON_EXEC_PATH=/exact/Electron \\
@@ -16,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 const radiusRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const repoRoot = resolve(radiusRoot, '..')
 const enabled = process.env.RADIUS_SPACE_DELETION_E2E === '1'
-const expectedElectron = '44.2.0-sandbox.2.0.41'
+const expectedElectron = await readExpectedElectronVersion(radiusRoot)
 const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms))
 const matrix = [
   { name:'two-spaces-active-one-tab',counts:[1,1],active:0,remove:0 },
@@ -192,7 +193,7 @@ export class RadiusProcess {
     }, 90_000)
     await this.assertHidden()
     const identity = await this.main('return { electron: process.versions.electron, userData: e.app.getPath("userData"), home: process.env.HOME, radiusHome: process.env.RADIUS_HOME, codexHome: process.env.CODEX_HOME, stableHost: process.env.RADIUS_SPACES_STABLE_HOST }')
-    assert.equal(identity.electron, expectedElectron)
+    assertElectronRuntimeVersion(identity.electron, expectedElectron)
     assert.equal(identity.userData, this.fixture.profile)
     assert.equal(identity.home, this.fixture.home)
     assert.equal(identity.radiusHome, this.fixture.radiusHome)
