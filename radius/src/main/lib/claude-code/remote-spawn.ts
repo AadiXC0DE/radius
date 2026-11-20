@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process'
+import { PassThrough } from 'node:stream'
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 
-import { shellQuote } from './remote-host.ts'
+import { identityGuard, IDENTITY_CHANGED_STATUS, shellQuote } from './remote-host.ts'
 
 /**
  * Run the Claude Code process on another Mac while this Radius keeps the chat.
@@ -25,6 +26,11 @@ export interface ClaudeCodeRemoteSpawnConfig {
   /** How the other Mac is reached, for messages: an ssh destination or `amika:<rig>`. */
   target: string
   /**
+   * The Mac that was added. When set, the launcher there refuses to start
+   * unless it is that Mac, and nothing secret is sent before it has said so.
+   */
+  machineId?: string
+  /**
    * The program and arguments that run one command line there (the command
    * line is appended). Defaults to plain ssh to `target`.
    */
@@ -45,11 +51,25 @@ export interface ClaudeCodeRemoteSpawnConfig {
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u
 
-/** What the SDK itself sets for the process; everything else in the local environment stays here. */
+/**
+ * Settings Radius applies to every Claude Code process it starts. They are
+ * preferences, not credentials or paths, so they hold on another Mac too.
+ */
+const RADIUS_PROCESS_SETTINGS = new Set([
+  'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS',
+  'CLAUDE_CODE_ENABLE_TODO_TOOLS',
+])
+
+/**
+ * What goes with the process to another Mac: what the SDK itself sets, and
+ * Radius's own process settings. Everything else in the local environment
+ * (credentials, paths, config folders) stays here.
+ */
 function forwardsToRemote(name: string): boolean {
   return name === 'CLAUDE_CODE_ENTRYPOINT'
     || name === 'CLAUDE_AGENT_SDK_VERSION'
     || name.startsWith('CLAUDE_CODE_SDK_')
+    || RADIUS_PROCESS_SETTINGS.has(name)
 }
 
 /** The flag-driven form: one target for every session of this app launch. */
@@ -142,12 +162,20 @@ export function remoteClaudeArgs(
 }
 
 /**
- * Runs on the other Mac. Reads `NAME=value` lines from stdin up to a blank
- * line and exports them, so a sign-in token never appears in a command line on
- * either Mac; the rest of stdin goes to Claude Code untouched.
+ * What the launcher prints on stderr once it is running on the right Mac and
+ * about to read its environment. Nothing is written to its stdin before this.
+ */
+export const REMOTE_READY_MARKER = 'radius-remote-ready'
+
+/**
+ * Runs on the other Mac. Announces itself, then reads `NAME=value` lines from
+ * stdin up to a blank line and exports them, so a sign-in token never appears
+ * in a command line on either Mac; the rest of stdin goes to Claude Code
+ * untouched. For a saved Mac the identity check comes first (see launcherScript).
  */
 const REMOTE_SCRIPT = [
   'cwd=$1; exe=$2; version=$3; relative=$4; shift 4;',
+  `echo ${REMOTE_READY_MARKER} >&2;`,
   'while IFS= read -r line; do [ -n "$line" ] || break; export "$line"; done;',
   'if [ -n "$cwd" ]; then cd -- "$cwd" || { echo "radius-remote-claude: no such folder on this Mac: $cwd" >&2; exit 78; }; fi;',
   'if [ -n "$exe" ]; then exec "$exe" "$@"; fi;',
@@ -158,6 +186,10 @@ const REMOTE_SCRIPT = [
   'echo "radius-remote-claude: Radius\'s Claude Code $version is not installed on this Mac (looked for $pinned). Install or update Radius there." >&2;',
   'exit 127',
 ].join(' ')
+
+function launcherScript(config: ClaudeCodeRemoteSpawnConfig): string {
+  return config.machineId ? `${identityGuard(config.machineId)} ${REMOTE_SCRIPT}` : REMOTE_SCRIPT
+}
 
 /** Versions and relative paths become part of a path on the other Mac; keep them to plain path characters. */
 function assertPinned(pinned: ClaudeCodePinnedRuntime): void {
@@ -194,7 +226,7 @@ export function buildRemoteClaudeCommand(
   ]
   const mapped = remoteClaudeArgs(options.args, folders, config.settings)
   const remoteCommand = [
-    'sh', '-c', shellQuote(REMOTE_SCRIPT), 'radius-remote-claude',
+    'sh', '-c', shellQuote(launcherScript(config)), 'radius-remote-claude',
     shellQuote(remoteCwd), shellQuote(config.executable ?? ''),
     shellQuote(config.pinned?.version ?? ''), shellQuote(config.pinned?.executable ?? ''),
     ...mapped.args.map(shellQuote),
@@ -245,21 +277,67 @@ export function createRemoteClaudeSpawner(
       stdio: ['pipe', 'pipe', 'pipe'],
       signal: options.signal,
     })
+    // What the SDK writes is held here until the launcher has proved where it is
+    // running; only then do the environment (with any sign-in) and the SDK's
+    // messages go to the other Mac, in that order.
+    const gate = new PassThrough()
+    let ready = false
+    const open = (): void => {
+      if (ready) return
+      ready = true
+      child.stdin.write(command.preamble)
+      gate.pipe(child.stdin)
+    }
+    // A dead connection surfaces as the process exiting; an EPIPE here must not crash the app.
+    child.stdin.on('error', () => {})
+    gate.on('error', () => {})
+
     // Nothing else reads stderr; left alone, a full pipe would stall the process.
     let pending = ''
+    const line = (text: string): void => {
+      const trimmed = text.trimEnd()
+      if (trimmed.trim() === REMOTE_READY_MARKER) return open()
+      if (trimmed.trim()) hooks.onStderr?.(trimmed)
+    }
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (chunk: string) => {
       pending += chunk
       const lines = pending.split('\n')
       pending = lines.pop() ?? ''
-      for (const line of lines) if (line.trim()) hooks.onStderr?.(line.trimEnd())
+      for (const entry of lines) line(entry)
     })
     child.stderr.on('end', () => {
-      if (pending.trim()) hooks.onStderr?.(pending.trimEnd())
+      if (pending) line(pending)
     })
-    // A dead connection surfaces as the process exiting; an EPIPE here must not crash the app.
-    child.stdin.on('error', () => {})
-    child.stdin.write(command.preamble)
-    return child
+    child.on('exit', (code) => {
+      if (code === IDENTITY_CHANGED_STATUS) {
+        hooks.onStderr?.(`A different Mac now answers at ${config.target}. Nothing was sent to it.`)
+      }
+    })
+
+    type ExitListener = (code: number | null, signal: NodeJS.Signals | null) => void
+    type ErrorListener = (error: Error) => void
+    // The SDK listens on the process for its exit and errors: those are the ssh child's.
+    const forward = (method: 'on' | 'once' | 'off'): SpawnedProcess['on'] => {
+      function register(event: 'exit', listener: ExitListener): void
+      function register(event: 'error', listener: ErrorListener): void
+      function register(event: 'exit' | 'error', listener: ExitListener | ErrorListener): void {
+        if (event === 'exit') child[method]('exit', listener as ExitListener)
+        else child[method]('error', listener as ErrorListener)
+      }
+      return register
+    }
+    const spawned: SpawnedProcess = {
+      stdin: gate,
+      stdout: child.stdout,
+      get killed() { return child.killed },
+      get exitCode() { return child.exitCode },
+      get signalCode() { return child.signalCode },
+      kill: (signal) => child.kill(signal),
+      on: forward('on'),
+      once: forward('once'),
+      off: forward('off'),
+    }
+    return spawned
   }
 }

@@ -10,6 +10,8 @@ export interface RemoteMachine {
   name: string
   /** How it is reached: an ssh destination or `amika:<rig>`. */
   target: string
+  /** The Mac that was added. Whatever answers at `target` must be this one. */
+  machineId: string
   hostname: string
   user: string
   arch: string
@@ -26,6 +28,7 @@ export function listRemoteMachines(): RemoteMachine[] {
   return readMachines().map((machine) => ({
     name: machine.name,
     target: machine.target,
+    machineId: machine.machineId,
     hostname: machine.hostname,
     user: machine.user,
     arch: machine.arch,

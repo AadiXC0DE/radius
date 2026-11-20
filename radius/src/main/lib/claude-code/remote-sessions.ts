@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { lstatSync } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
@@ -13,11 +14,13 @@ import { attachmentScratchRoot } from '@main/lib/chat/file-attachment-processing
 import { pinnedClaudeCodeRuntime } from './binary.ts'
 import { REMOTE_AUTH_MISSING_MESSAGE, resolveRemoteClaudeAuth, type RemoteClaudeAuth } from './remote-auth.ts'
 import {
+  attachmentNamesInTranscript,
   claudeProjectFolder,
   copyTranscript,
   findRemoteHost,
   folderExists,
   hostCommand,
+  isAttachmentFolderName,
   listRemoteHosts,
   mirrorFolder,
   prepareHost,
@@ -73,6 +76,22 @@ export interface RemoteSessionDependencies {
   connectionFor?: (host: RemoteHost) => { program: string; args: string[] }
   attachmentRoot?: () => string
   memoryRoot?: (cwd: string) => Promise<string>
+  attachmentNames?: typeof attachmentNamesInTranscript
+  /** Whether a path on this Mac is a real folder (not a link to one). */
+  isLocalFolder?: (folder: string) => boolean
+}
+
+function isRealFolder(folder: string): boolean {
+  try {
+    return lstatSync(folder).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/** Where a Mac keeps the copies Radius makes for sessions that run there. */
+function remoteBase(home: string): string {
+  return `${home}/.radius/remote-claude`
 }
 
 function defaultPinnedPlan(): PinnedRuntimePlan {
@@ -169,7 +188,7 @@ export class ClaudeCodeRemoteSessions {
   }): Promise<{ remote: ClaudeCodeRemoteSpawnConfig; state: RemoteSessionState }> {
     const host = this.host(args.location.host)
     const [{ prepared, plan }, auth] = await Promise.all([this.prepare(host), this.auth(args.sessionEnv)])
-    const base = `${prepared.home}/.radius/remote-claude`
+    const base = remoteBase(prepared.home)
     const mirror = this.deps.mirrorFolder ?? mirrorFolder
 
     const folders: Array<{ local: string; remote: string }> = [
@@ -201,6 +220,7 @@ export class ClaudeCodeRemoteSessions {
     return {
       remote: {
         target: host.target,
+        ...(host.machineId ? { machineId: host.machineId } : {}),
         connection,
         cwd: args.location.cwd,
         pinned: { version: plan.version, executable: plan.executable },
@@ -210,6 +230,19 @@ export class ClaudeCodeRemoteSessions {
       },
       state: { host, location: args.location, folders, memory },
     }
+  }
+
+  /**
+   * The attachment folder on this Mac for a name found in text, or null. Text
+   * is not trusted to name folders: only a single plain path segment that is a
+   * real folder directly inside the attachment root is ever copied anywhere.
+   */
+  private localAttachmentFolder(name: string): string | null {
+    if (!isAttachmentFolderName(name)) return null
+    const root = (this.deps.attachmentRoot ?? attachmentScratchRoot)()
+    const folder = path.join(root, name)
+    if (path.dirname(folder) !== path.resolve(root) && path.dirname(folder) !== root) return null
+    return (this.deps.isLocalFolder ?? isRealFolder)(folder) ? folder : null
   }
 
   /**
@@ -225,12 +258,21 @@ export class ClaudeCodeRemoteSessions {
     const pattern = new RegExp(`${root.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}/([^/\\s"'<>]+)`, 'gu')
     const names = new Set<string>()
     for (const match of text.matchAll(pattern)) if (match[1]) names.add(match[1])
-    const mirror = this.deps.mirrorFolder ?? mirrorFolder
-    await Promise.all([...names].map((name) => mirror(
-      { place: null, folder: path.join(root, name) },
-      { place: state.host, folder: `${remoteRoot}/${name}` },
-    )))
+    await this.copyAttachments([...names], state.host, remoteRoot)
     return text.split(root).join(remoteRoot)
+  }
+
+  /** Copy this Mac's attachment folders with these names to a host. Names that are not attachment folders are skipped. */
+  private async copyAttachments(names: readonly string[], host: RemoteHost, remoteRoot: string): Promise<string[]> {
+    const mirror = this.deps.mirrorFolder ?? mirrorFolder
+    const copied: string[] = []
+    await Promise.all(names.map(async (name) => {
+      const folder = this.localAttachmentFolder(name)
+      if (!folder) return
+      await mirror({ place: null, folder }, { place: host, folder: `${remoteRoot}/${name}` })
+      copied.push(name)
+    }))
+    return copied
   }
 
   /** Bring memory written on the other Mac back here. A file that is newer here is kept. */
@@ -241,17 +283,41 @@ export class ClaudeCodeRemoteSessions {
     )
   }
 
-  /** Copy the session's transcript to where it will be resumed. */
-  async moveTranscript(args: {
+  /**
+   * Take a session to where it will be resumed: its transcript, and the files
+   * attached earlier in the conversation, which the transcript refers to by
+   * path. Returns a sentence for the model about where those files are now.
+   */
+  async moveSession(args: {
     sessionId: string
     from: SessionLocation | null
     to: SessionLocation | null
     localCwd: string
     claudeHome: string
-  }): Promise<void> {
-    const placeOf = (location: SessionLocation | null): ClaudePlace => (location
-      ? { place: this.host(location.host), cwd: location.cwd }
-      : { place: null, claudeHome: args.claudeHome, cwd: args.localCwd })
-    await (this.deps.copyTranscript ?? copyTranscript)(args.sessionId, placeOf(args.from), placeOf(args.to))
+  }): Promise<{ attachmentNote: string | null }> {
+    const localRoot = (this.deps.attachmentRoot ?? attachmentScratchRoot)()
+    // Each Mac involved is checked now, on this connection: it is the Mac that was added, and it is ready.
+    const side = async (location: SessionLocation | null): Promise<{ place: ClaudePlace; attachments: string; host: RemoteHost | null }> => {
+      if (!location) return { place: { place: null, claudeHome: args.claudeHome, cwd: args.localCwd }, attachments: localRoot, host: null }
+      const host = this.host(location.host)
+      const { prepared } = await this.prepare(host)
+      return { place: { place: host, cwd: location.cwd }, attachments: `${remoteBase(prepared.home)}/attachments`, host }
+    }
+    const [from, to] = await Promise.all([side(args.from), side(args.to)])
+    await (this.deps.copyTranscript ?? copyTranscript)(args.sessionId, from.place, to.place)
+
+    // Earlier turns name attached files where they were then: here, or in a copy on a Mac the session ran on.
+    const roots = [...new Set([localRoot, from.attachments, to.attachments])]
+    const names = await (this.deps.attachmentNames ?? attachmentNamesInTranscript)(args.sessionId, from.place, roots)
+    if (names.length === 0) return { attachmentNote: null }
+    // The files themselves are this Mac's: a destination that is another Mac gets copies.
+    const available = to.host
+      ? await this.copyAttachments(names, to.host, to.attachments)
+      : names.filter((name) => this.localAttachmentFolder(name) !== null)
+    if (available.length === 0) return { attachmentNote: null }
+    const elsewhere = roots.filter((root) => root !== to.attachments)
+    return {
+      attachmentNote: `Files attached earlier in this conversation are in ${to.attachments} here. Where earlier messages name them under ${elsewhere.join(' or ')}, read them from ${to.attachments} instead.`,
+    }
   }
 }

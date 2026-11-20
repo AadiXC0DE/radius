@@ -23,8 +23,23 @@ try {
   ], { cwd: packageRoot, encoding: 'utf8' }))
   const tarball = path.join(temporaryRoot, packed[0].filename)
   const packedPaths = new Set(packed[0].files.map((entry) => entry.path))
-  for (const requiredPath of ['dist/radius', 'dist/protocol.js', 'src/protocol.ts', 'README.md', 'LICENSE']) {
+  for (const requiredPath of ['dist/radius', 'dist/protocol.js', 'dist/machines.js', 'src/protocol.ts', 'types/machines.d.ts', 'README.md', 'LICENSE']) {
     if (!packedPaths.has(requiredPath)) throw new Error(`packed CLI is missing ${requiredPath}`)
+  }
+  // Every entry in the export map must be in the package, and a type entry must not
+  // reach for files that are not: a consumer's compiler would fail on the import.
+  for (const [subpath, entry] of Object.entries(manifest.exports ?? {})) {
+    for (const [condition, target] of Object.entries(entry)) {
+      const packedPath = String(target).replace(/^\.\//u, '')
+      if (!packedPaths.has(packedPath)) throw new Error(`export ${subpath} (${condition}) points at ${packedPath}, which is not packed`)
+      if (condition !== 'types') continue
+      const source = readFileSync(path.join(packageRoot, packedPath), 'utf8')
+      for (const match of source.matchAll(/from\s+['"](\.[^'"]+)['"]/gu)) {
+        const base = path.posix.join(path.posix.dirname(packedPath), match[1]).replace(/\.js$/u, '')
+        const resolved = [`${base}.ts`, `${base}.d.ts`, `${base}/index.d.ts`].some((candidate) => packedPaths.has(candidate))
+        if (!resolved) throw new Error(`types for ${subpath} import ${match[1]}, which is not packed`)
+      }
+    }
   }
   const prefix = path.join(temporaryRoot, 'prefix')
   if (process.platform !== 'darwin') {

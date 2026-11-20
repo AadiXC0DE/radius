@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { homedir } from 'node:os'
+import { homedir, userInfo } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -31,15 +31,26 @@ export interface RemoteClaudeAuth {
 }
 
 export interface RemoteAuthDependencies {
-  /** Reads one generic password from this Mac's keychain; null when there is none. */
+  /** Reads this user's generic password for a service from this Mac's keychain; null when there is none. */
   readKeychain?: (service: string) => Promise<string | null>
   now?: () => number
 }
 
+/**
+ * Items are looked up by service and account, as Claude Code stores its login:
+ * a service can hold entries for other accounts, and the first match by
+ * service alone need not be this user's.
+ */
 async function readKeychainPassword(service: string): Promise<string | null> {
   if (process.platform !== 'darwin') return null
+  let account: string
   try {
-    const { stdout } = await execFileAsync('/usr/bin/security', ['find-generic-password', '-s', service, '-w'], {
+    account = userInfo().username
+  } catch {
+    return null
+  }
+  try {
+    const { stdout } = await execFileAsync('/usr/bin/security', ['find-generic-password', '-s', service, '-a', account, '-w'], {
       timeout: 10_000,
       maxBuffer: 1024 * 1024,
     })

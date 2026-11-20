@@ -3,9 +3,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, ut
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { createHash } from 'node:crypto'
 import {
+  attachmentNamesInTranscript,
   claudeProjectFolder,
   copyTranscript,
+  MACHINE_ID_SCRIPT,
   findRemoteHost,
   folderExists,
   listRemoteHosts,
@@ -144,3 +147,76 @@ test('mirroring a folder copies new and newer files, keeps files that are newer 
   await mirrorFolder({ place: null, folder: join(root, 'no-such-folder') }, { place: host, folder: join(home, 'empty-target') })
   assert.equal(existsSync(join(home, 'empty-target')), true)
 })
+
+/** The id this Mac's Radius CLI reports, as the stand-in "other Mac" is this Mac. */
+async function thisMacId(): Promise<string> {
+  const result = await runScript(null, MACHINE_ID_SCRIPT)
+  assert.match(result.stdout.trim(), /^m_[0-9a-f]{32}$/, 'this Mac has a derivable id')
+  return result.stdout.trim()
+}
+
+test('a saved Mac is checked on every script: a different Mac at the same address gets nothing', async (t) => {
+  const { host, home, root } = otherMac(t)
+  const same: RemoteHost = { ...host, machineId: await thisMacId() }
+  const changed: RemoteHost = { ...host, machineId: `m_${'0'.repeat(32)}` }
+
+  assert.equal((await runScript(same, 'echo ran')).stdout.trim(), 'ran')
+  const refused = await runScript(changed, 'echo ran; touch "$HOME/touched"')
+  assert.equal(refused.status, 67)
+  assert.equal(refused.stdout, '')
+  assert.equal(existsSync(join(home, 'touched')), false)
+
+  // Files and transcripts are not delivered either, and the reason names the Mac to re-add.
+  const local = join(root, 'memory')
+  mkdirSync(local)
+  writeFileSync(join(local, 'MEMORY.md'), 'private\n')
+  await assert.rejects(
+    () => mirrorFolder({ place: null, folder: local }, { place: changed, folder: join(home, 'copied') }),
+    /A different Mac now answers at mini\. Remove mini and add it again/,
+  )
+  assert.equal(existsSync(join(home, 'copied')), false)
+  await assert.rejects(
+    () => prepareHost(changed, { version: '0.3.312', executable: 'package/claude', downloads: {} }),
+    /A different Mac now answers at mini/,
+  )
+  // An id is embedded in the script, so anything that is not an id never gets that far.
+  await assert.rejects(() => runScript({ ...host, machineId: "m_'; rm -rf ~; '" }, 'true'), /not a machine id/)
+})
+
+test('a runtime that is already there is held to the pinned checksum, not just to being executable', async (t) => {
+  const { host, home } = otherMac(t)
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
+  const runtime = join(home, '.radius', 'agent-runtimes', 'claude-code', '0.3.312', `darwin-${arch}`, 'package')
+  mkdirSync(runtime, { recursive: true })
+  const genuine = '#!/bin/sh\necho genuine\n'
+  writeFileSync(join(runtime, 'claude'), genuine)
+  chmodSync(join(runtime, 'claude'), 0o755)
+  const integrity = `sha512-${createHash('sha512').update(genuine).digest('base64')}`
+  const download = { version: '0.3.312', target: `darwin-${arch}`, url: 'https://registry.npmjs.org/x.tgz', integrity: 'sha512-AAAA', executablePath: 'package/claude', executableIntegrity: integrity }
+  const plan = { version: '0.3.312', executable: 'package/claude', downloads: { [arch]: download } }
+  assert.equal((await prepareHost(host, plan)).installed, false)
+
+  // Replaced by something else with the same name: refused, and nothing is deleted or reinstalled over it.
+  writeFileSync(join(runtime, 'claude'), '#!/bin/sh\necho replaced\n')
+  resetPreparedHosts()
+  await assert.rejects(() => prepareHost(host, plan), /Claude Code 0\.3\.312 at .* is not the pinned release; remove that folder and try again/)
+  assert.equal(readFileSync(join(runtime, 'claude'), 'utf8'), '#!/bin/sh\necho replaced\n')
+})
+
+test('the attachment folders a transcript refers to are found by name, for every root they were ever under', async (t) => {
+  const { host, home } = otherMac(t)
+  const id = '11111111-2222-4333-8444-555555555555'
+  const project = join(home, '.claude', 'projects', '-Users-m6-app')
+  mkdirSync(project, { recursive: true })
+  const localRoot = '/Users/me/Library/Application Support/Radius/chat-attachments'
+  const remoteRoot = `${home}/.radius/remote-claude/attachments`
+  writeFileSync(join(project, `${id}.jsonl`), [
+    JSON.stringify({ type: 'user', message: { content: `see ${localRoot}/att-1/report.pdf and ${localRoot}/att-2/data.csv` } }),
+    JSON.stringify({ type: 'user', message: { content: `also ${remoteRoot}/att-3/notes.txt, ${remoteRoot}/att-1/again.txt, ${localRoot}/../Cookies` } }),
+    '',
+  ].join('\n'))
+  const names = await attachmentNamesInTranscript(id, { place: host, cwd: '/Users/dev/app' }, [localRoot, remoteRoot])
+  assert.deepEqual(names.sort(), ['att-1', 'att-2', 'att-3'])
+  assert.deepEqual(await attachmentNamesInTranscript('99999999-2222-4333-8444-555555555555', { place: host, cwd: '/x' }, [localRoot]), [])
+})
+

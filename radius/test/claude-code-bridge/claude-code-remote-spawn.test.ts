@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -57,6 +57,10 @@ test('the ssh command carries no secret and no local environment; both travel on
       env: {
         CLAUDE_CODE_ENTRYPOINT: 'sdk-ts',
         CLAUDE_CODE_SDK_READS_SESSION_STATE: '1',
+        // Radius's own process settings go along; unrelated CLAUDE_ variables do not.
+        CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
+        CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1',
+        CLAUDE_CODE_USE_BEDROCK: '1',
         CLAUDE_CONFIG_DIR: '/Users/me/.claude',
         HOME: '/Users/me',
         ANTHROPIC_API_KEY: 'local-key',
@@ -73,7 +77,7 @@ test('the ssh command carries no secret and no local environment; both travel on
   assert.ok(remote.endsWith(`'/Users/dev/app' '' '' '' '--output-format' 'stream-json' '--append=it'\\''s'`))
   assert.equal(
     command.preamble,
-    'CLAUDE_CODE_ENTRYPOINT=sdk-ts\nCLAUDE_CODE_SDK_READS_SESSION_STATE=1\nCLAUDE_CODE_OAUTH_TOKEN=tok en$1\n\n',
+    'CLAUDE_CODE_ENTRYPOINT=sdk-ts\nCLAUDE_CODE_SDK_READS_SESSION_STATE=1\nCLAUDE_CODE_ENABLE_TODO_TOOLS=1\nCLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1\nCLAUDE_CODE_OAUTH_TOKEN=tok en$1\n\n',
   )
   assert.throws(() => buildRemoteClaudeCommand({ args: [], env: {} }, { target: '-oProxyCommand=x' }, {}), /not an ssh destination/)
   assert.throws(
@@ -231,6 +235,47 @@ test('end to end: the other Mac runs the pinned runtime from Radius\'s folder an
     if (previous === undefined) delete process.env.RADIUS_SSH
     else process.env.RADIUS_SSH = previous
     process.env.PATH = previousPath
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('end to end: a different Mac at a saved Mac\'s address is sent nothing: no sign-in, no messages, and Claude Code never starts', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'radius-remote-spawn-'))
+  const previous = process.env.RADIUS_SSH
+  try {
+    // The stand-in ssh records everything written to the remote command's stdin.
+    const ssh = join(directory, 'recording-ssh')
+    // Like ssh, it ends when the remote command ends, whether or not its own stdin has closed.
+    writeFileSync(ssh, `#!/usr/bin/env node
+const { spawn } = require('node:child_process')
+const fs = require('node:fs')
+const child = spawn('/bin/sh', ['-c', process.argv.at(-1)], { stdio: ['pipe', 'inherit', 'inherit'] })
+child.stdin.on('error', () => {})
+process.stdin.on('data', (chunk) => { fs.appendFileSync(${JSON.stringify(join(directory, 'stdin.log'))}, chunk); child.stdin.write(chunk) })
+process.stdin.on('end', () => child.stdin.end())
+child.on('exit', (code) => process.exit(code ?? 1))
+`)
+    chmodSync(ssh, 0o755)
+    process.env.RADIUS_SSH = ssh
+    const claude = join(directory, 'claude')
+    writeFileSync(claude, `#!/bin/sh\necho started > ${JSON.stringify(join(directory, 'claude-ran'))}\ncat >/dev/null\n`)
+    chmodSync(claude, 0o755)
+    const stderr: string[] = []
+    const child = createRemoteClaudeSpawner(
+      { target: 'mini', machineId: `m_${'0'.repeat(32)}`, cwd: directory, executable: claude, env: { CLAUDE_CODE_OAUTH_TOKEN: 'the-secret-token' } },
+      { onStderr: (line) => stderr.push(line) },
+    )({ command: '/local/claude', args: [], env: { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts' }, signal: new AbortController().signal })
+    child.stdin.write('{"type":"user","message":"private conversation"}\n')
+    const code = await new Promise((resolve) => child.once('exit', resolve))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(code, 67)
+    assert.equal(existsSync(join(directory, 'claude-ran')), false)
+    const sent = existsSync(join(directory, 'stdin.log')) ? readFileSync(join(directory, 'stdin.log'), 'utf8') : ''
+    assert.equal(sent, '', 'nothing reached the other side')
+    assert.ok(stderr.some((line) => line.includes('A different Mac now answers at mini. Nothing was sent to it.')))
+  } finally {
+    if (previous === undefined) delete process.env.RADIUS_SSH
+    else process.env.RADIUS_SSH = previous
     rmSync(directory, { recursive: true, force: true })
   }
 })

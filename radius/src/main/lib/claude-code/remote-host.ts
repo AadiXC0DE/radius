@@ -13,6 +13,12 @@ export interface RemoteHost {
   name: string
   /** An ssh destination or `amika:<rig>`. */
   target: string
+  /**
+   * The Mac that was added under this name. When set, nothing runs on, and
+   * nothing is sent to, whatever answers at `target` unless it is this Mac: an
+   * ssh alias or rig name can come to point at a different one.
+   */
+  machineId?: string
 }
 
 const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/u
@@ -34,7 +40,9 @@ export function remoteScriptLine(script: string, name: string, args: readonly st
 export function listRemoteHosts(env: NodeJS.ProcessEnv = process.env): RemoteHost[] {
   const hosts = new Map<string, RemoteHost>()
   try {
-    for (const machine of listRemoteMachines()) hosts.set(machine.name, { name: machine.name, target: machine.target })
+    for (const machine of listRemoteMachines()) {
+      hosts.set(machine.name, { name: machine.name, target: machine.target, machineId: machine.machineId })
+    }
   } catch {
     // An unreadable registry means no added Macs, not a failed turn.
   }
@@ -68,11 +76,40 @@ export interface HostRunResult {
 /** Where a command runs: another Mac, or this one (`null`). */
 export type Place = RemoteHost | null
 
+const MACHINE_ID = /^m_[0-9a-f]{32}$/u
+/** What a script exits with when the Mac it ran on is not the one that was added. */
+export const IDENTITY_CHANGED_STATUS = 67
+
+/**
+ * Prints the id the Radius CLI reports for this user on this Mac, derived the
+ * same way (`machineId()` in the CLI): from the hardware id and the uid, or the
+ * stored id where the hardware id cannot be read.
+ */
+export const MACHINE_ID_SCRIPT = [
+  'radius_uuid=$(/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | sed -n \'s/.*"IOPlatformUUID" = "\\(.*\\)".*/\\1/p\');',
+  'if [ -n "$radius_uuid" ]; then printf "m_%s\\n" "$(printf "radius-machine:%s:%s" "$radius_uuid" "$(id -u)" | /usr/bin/shasum -a 256 | cut -c1-32)";',
+  'else cat "${RADIUS_HOME:-$HOME/.radius}/machine-id" 2>/dev/null; fi',
+].join(' ')
+
+/**
+ * Shell that refuses to go on unless it is running on the Mac with this id.
+ * It goes in front of every script sent to a saved Mac, so the check and the
+ * work happen on the same connection.
+ */
+export function identityGuard(machineId: string): string {
+  if (!MACHINE_ID.test(machineId)) throw new Error(`"${machineId}" is not a machine id`)
+  return [
+    `radius_actual=$(${MACHINE_ID_SCRIPT});`,
+    `if [ "$radius_actual" != '${machineId}' ]; then echo "radius: a different Mac now answers here; it is not the Mac that was added" >&2; exit ${IDENTITY_CHANGED_STATUS}; fi;`,
+  ].join(' ')
+}
+
 function spawnAt(place: Place, script: string, name: string, args: readonly string[]): ChildProcess {
   if (place === null) {
     return spawn('/bin/sh', ['-c', script, name, ...args], { stdio: ['pipe', 'pipe', 'pipe'] })
   }
-  const command = hostCommand(place, remoteScriptLine(script, name, args))
+  const guarded = place.machineId ? `${identityGuard(place.machineId)} ${script}` : script
+  const command = hostCommand(place, remoteScriptLine(guarded, name, args))
   return spawn(command.program, command.args, { stdio: ['pipe', 'pipe', 'pipe'] })
 }
 
@@ -123,6 +160,15 @@ function failure(what: string, result: HostRunResult): Error {
   return new Error(`${what}: ${lastLine(result.stderr) || `exit ${result.status ?? 'unknown'}`}`)
 }
 
+/** The error for a script that found itself on a different Mac than the one that was added. */
+function identityChanged(host: RemoteHost): Error {
+  return new Error(`A different Mac now answers at ${host.target}. Remove ${host.name} and add it again if that is expected.`)
+}
+
+function failureAt(place: Place, what: string, result: HostRunResult): Error {
+  return place && result.status === IDENTITY_CHANGED_STATUS ? identityChanged(place) : failure(what, result)
+}
+
 /**
  * Stream one script's stdout into another's stdin: the way files move between
  * the two Macs (tar on both ends), with nothing written in between.
@@ -169,42 +215,65 @@ export interface PreparedHost {
  * Code runtime is in Radius's runtime folder, installing it the way Radius
  * does on first use: the pinned download, its checksum, the executable's
  * checksum and its signing team are all verified before anything is moved
- * into place.
+ * into place. A runtime that is already there is checked against the same
+ * pinned checksum and signing team when `$4` is 1.
  */
 const PREPARE_SCRIPT = [
   'set -u;',
-  'version=$1; relative=$2; team=$3;',
+  'version=$1; relative=$2; team=$3; verify=$4; shift 4;',
   'case "$(uname -s)-$(uname -m)" in',
-  '  Darwin-arm64) arch=arm64; url=$4; integrity=$5; file_integrity=$6 ;;',
-  '  Darwin-x86_64) arch=x64; url=$7; integrity=$8; file_integrity=$9 ;;',
+  '  Darwin-arm64) arch=arm64; url=$1; integrity=$2; file_integrity=$3 ;;',
+  '  Darwin-x86_64) arch=x64; url=$4; integrity=$5; file_integrity=$6 ;;',
   '  *) echo "this is not a Mac Radius supports: $(uname -s) $(uname -m)" >&2; exit 64 ;;',
   'esac;',
   'echo "home=$HOME"; echo "arch=$arch";',
   'root="${RADIUS_AGENT_RUNTIME_ROOT:-$HOME/.radius/agent-runtimes}";',
-  'dir="$root/claude-code/$version/darwin-$arch";',
-  'if [ -x "$dir/$relative" ]; then echo "runtime=present"; exit 0; fi;',
-  'if [ -z "$url" ]; then echo "Radius has no Claude Code $version download for this Mac" >&2; exit 64; fi;',
-  'if [ -e "$dir" ]; then echo "an incomplete Claude Code $version is at $dir; remove that folder and try again" >&2; exit 66; fi;',
-  'mkdir -p "$root/claude-code/$version" || exit 66;',
-  'work=$(mktemp -d "$root/.remote-install-XXXXXX") || exit 66;',
-  'trap \'rm -rf "$work"\' EXIT;',
+  'parent="$root/claude-code/$version"; dir="$parent/darwin-$arch";',
   'sri() { printf "sha512-%s" "$(/usr/bin/openssl dgst -sha512 -binary "$1" | /usr/bin/openssl base64 -A)"; };',
+  // The executable is the pinned one: its checksum, and who signed it.
+  'pinned_executable() {',
+  '  [ "$(sri "$1")" = "$file_integrity" ] || { echo "the Claude Code $version executable does not match its pinned checksum" >&2; return 1; };',
+  '  if [ -n "$team" ]; then',
+  '    /usr/bin/codesign --verify --strict "$1" >/dev/null 2>&1 || { echo "the Claude Code $version executable is not validly signed" >&2; return 1; };',
+  '    /usr/bin/codesign -dv --verbose=4 "$1" 2>&1 | grep -q "^TeamIdentifier=$team\\$" || { echo "the Claude Code $version executable is signed by an unexpected team" >&2; return 1; };',
+  '  fi;',
+  '};',
+  'present() {',
+  '  if [ "$verify" = 1 ] && [ -n "$file_integrity" ]; then',
+  '    pinned_executable "$dir/$relative" || { echo "the Claude Code $version at $dir is not the pinned release; remove that folder and try again" >&2; exit 68; };',
+  '    echo "verified=1";',
+  '  fi;',
+  '  echo "runtime=present"; exit 0;',
+  '};',
+  'if [ -x "$dir/$relative" ]; then present; fi;',
+  'if [ -z "$url" ]; then echo "Radius has no Claude Code $version download for this Mac" >&2; exit 64; fi;',
+  'mkdir -p "$parent" || exit 66;',
+  // One install at a time per release: a second Radius waits for the first instead of installing beside it.
+  'lock="$parent/.install-darwin-$arch.lock"; tries=0;',
+  'until mkdir "$lock" 2>/dev/null; do',
+  '  if [ -x "$dir/$relative" ]; then present; fi;',
+  '  if [ -n "$(find "$lock" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then rmdir "$lock" 2>/dev/null; continue; fi;',
+  '  tries=$((tries + 1));',
+  '  if [ "$tries" -gt 150 ]; then echo "another install of Claude Code $version has been running there for too long; remove $lock if none is" >&2; exit 66; fi;',
+  '  sleep 2;',
+  'done;',
+  'work="";',
+  'trap \'rm -rf "$work"; rmdir "$lock" 2>/dev/null\' EXIT;',
+  // It may have been installed while this waited for the lock.
+  'if [ -x "$dir/$relative" ]; then present; fi;',
+  'if [ -e "$dir" ]; then echo "an incomplete Claude Code $version is at $dir; remove that folder and try again" >&2; exit 66; fi;',
+  'work=$(mktemp -d "$root/.remote-install-XXXXXX") || exit 66;',
   '/usr/bin/curl --fail --location --silent --show-error --retry 2 --proto "=https" --output "$work/runtime.tgz" "$url" || { echo "could not download Claude Code $version" >&2; exit 65; };',
   '[ "$(sri "$work/runtime.tgz")" = "$integrity" ] || { echo "the Claude Code $version download does not match its pinned checksum" >&2; exit 65; };',
   'mkdir "$work/extract" && /usr/bin/tar -xzf "$work/runtime.tgz" -C "$work/extract" --no-same-owner || { echo "could not unpack Claude Code $version" >&2; exit 65; };',
   '[ -f "$work/extract/$relative" ] && [ ! -L "$work/extract/$relative" ] || { echo "the Claude Code $version download has no executable" >&2; exit 65; };',
-  '[ "$(sri "$work/extract/$relative")" = "$file_integrity" ] || { echo "the Claude Code $version executable does not match its pinned checksum" >&2; exit 65; };',
   'chmod 755 "$work/extract/$relative";',
-  'if [ -n "$team" ]; then',
-  '  /usr/bin/codesign --verify --strict "$work/extract/$relative" >/dev/null 2>&1 || { echo "the Claude Code $version executable is not validly signed" >&2; exit 65; };',
-  '  /usr/bin/codesign -dv --verbose=4 "$work/extract/$relative" 2>&1 | grep -q "^TeamIdentifier=$team\\$" || { echo "the Claude Code $version executable is signed by an unexpected team" >&2; exit 65; };',
-  'fi;',
+  'pinned_executable "$work/extract/$relative" || exit 65;',
   'printf \'{\\n  "schemaVersion": 1,\\n  "agentId": "claude-code",\\n  "version": "%s",\\n  "target": "darwin-%s",\\n  "integrity": "%s",\\n  "source": "%s",\\n  "installedAt": "%s"\\n}\\n\' "$version" "$arch" "$integrity" "$url" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$work/extract/.radius-runtime.json";',
   'chmod 600 "$work/extract/.radius-runtime.json";',
-  'if mv "$work/extract" "$dir" 2>/dev/null; then echo "runtime=installed"; exit 0; fi;',
-  // Another session finished the same install first.
-  'if [ -x "$dir/$relative" ]; then echo "runtime=present"; exit 0; fi;',
-  'echo "could not put Claude Code $version in place at $dir" >&2; exit 66',
+  // The lock is held and the folder was just seen absent, so this cannot move into an existing one.
+  'mv "$work/extract" "$dir" || { echo "could not put Claude Code $version in place at $dir" >&2; exit 66; };',
+  'echo "verified=1"; echo "runtime=installed"',
 ].join('\n')
 
 export interface PinnedRuntimePlan {
@@ -215,39 +284,53 @@ export interface PinnedRuntimePlan {
   downloads: Partial<Record<'arm64' | 'x64', AgentRuntimeDownloadPlan>>
 }
 
-const prepared = new Map<string, Promise<PreparedHost>>()
+/** Checks of the same host that are running right now share one result. */
+const preparing = new Map<string, Promise<PreparedHost>>()
+/**
+ * When each host's runtime was last checked against the pinned checksum and
+ * signing team. Hashing it costs about a second there, so it is repeated at
+ * most this often per host, as the local installer does for its own.
+ */
+const verifiedAt = new Map<string, number>()
+const RUNTIME_VERIFICATION_TTL_MS = 60 * 60 * 1000
 
 /** Forget what is known about hosts (tests). */
 export function resetPreparedHosts(): void {
-  prepared.clear()
+  preparing.clear()
+  verifiedAt.clear()
 }
 
+/**
+ * Makes sure the Mac at `host` is the one that was added and has the pinned
+ * runtime, on every call: nothing about a host is assumed from an earlier one
+ * except a recent checksum of its runtime.
+ */
 export async function prepareHost(host: RemoteHost, plan: PinnedRuntimePlan): Promise<PreparedHost> {
-  const key = `${host.target}\0${plan.version}`
-  const existing = prepared.get(key)
-  if (existing) return await existing
+  const key = `${host.target}\0${host.machineId ?? ''}\0${plan.version}`
+  const running = preparing.get(key)
+  if (running) return await running
   const attempt = (async (): Promise<PreparedHost> => {
     const arm = plan.downloads.arm64
     const intel = plan.downloads.x64
     const team = arm?.teamIdentifier ?? intel?.teamIdentifier ?? ''
+    const verify = Date.now() - (verifiedAt.get(key) ?? 0) > RUNTIME_VERIFICATION_TTL_MS
     const result = await runScript(host, PREPARE_SCRIPT, [
-      plan.version, plan.executable, team,
+      plan.version, plan.executable, team, verify ? '1' : '0',
       arm?.url ?? '', arm?.integrity ?? '', arm?.executableIntegrity ?? '',
       intel?.url ?? '', intel?.integrity ?? '', intel?.executableIntegrity ?? '',
-    ], { timeoutMs: 10 * 60_000 })
+    ], { timeoutMs: 15 * 60_000 })
     const value = (name: string): string => new RegExp(`^${name}=(.*)$`, 'mu').exec(result.stdout)?.[1]?.trim() ?? ''
     if (result.status !== 0 || !value('home') || !value('runtime')) {
-      throw failure(`Could not get ${host.name} ready for Claude Code ${plan.version}`, result)
+      throw failureAt(host, `Could not get ${host.name} ready for Claude Code ${plan.version}`, result)
     }
+    if (value('verified') === '1') verifiedAt.set(key, Date.now())
     return { home: value('home'), arch: value('arch'), installed: value('runtime') === 'installed' }
   })()
-  prepared.set(key, attempt)
+  preparing.set(key, attempt)
   try {
     return await attempt
-  } catch (error) {
-    // A failure is not a fact about the host: the next session tries again.
-    prepared.delete(key)
-    throw error
+  } finally {
+    preparing.delete(key)
   }
 }
 
@@ -292,8 +375,8 @@ export async function copyTranscript(sessionId: string, from: ClaudePlace, to: C
     { place: from.place, script: EXPORT_TRANSCRIPT, args: [from.claudeHome ?? '', sessionId] },
     { place: to.place, script: IMPORT_TRANSCRIPT, args: [to.claudeHome ?? '', claudeProjectFolder(to.cwd)] },
   )
-  if (result.from.status !== 0) throw failure('Could not read the conversation where it was running', result.from)
-  if (result.to.status !== 0) throw failure('Could not write the conversation where it will run', result.to)
+  if (result.from.status !== 0) throw failureAt(from.place, 'Could not read the conversation where it was running', result.from)
+  if (result.to.status !== 0) throw failureAt(to.place, 'Could not write the conversation where it will run', result.to)
 }
 
 /** `$1` folder: writes its contents as tar, or an empty archive when it does not exist. */
@@ -314,8 +397,8 @@ export async function mirrorFolder(
     { place: from.place, script: EXPORT_FOLDER, args: [from.folder] },
     { place: to.place, script: IMPORT_FOLDER, args: [to.folder] },
   )
-  if (result.from.status !== 0) throw failure(`Could not read ${from.folder}`, result.from)
-  if (result.to.status !== 0) throw failure(`Could not write ${to.folder}`, result.to)
+  if (result.from.status !== 0) throw failureAt(from.place, `Could not read ${from.folder}`, result.from)
+  if (result.to.status !== 0) throw failureAt(to.place, `Could not write ${to.folder}`, result.to)
 }
 
 /** Whether a folder exists at a place. */
@@ -323,3 +406,39 @@ export async function folderExists(place: Place, folder: string): Promise<boolea
   const result = await runScript(place, '[ -d "$1" ]', [folder], { timeoutMs: 20_000 })
   return result.status === 0
 }
+
+/** `$1` Claude's config folder ('' = ~/.claude), `$2` session id, then folders: prints every `<folder>/<name>` the transcript mentions. */
+const ATTACHMENTS_IN_TRANSCRIPT = [
+  'home=${1:-$HOME/.claude}; id=$2; shift 2;',
+  'newest=$(ls -t "$home"/projects/*/"$id".jsonl 2>/dev/null | head -1);',
+  '[ -n "$newest" ] || exit 0;',
+  'for root in "$@"; do grep -oF -e "$root/" "$newest" >/dev/null 2>&1 || continue;',
+  // Fixed-string search for the folder, then the name that follows it on each match.
+  '  LC_ALL=C awk -v root="$root/" \'{ line=$0; while ((i = index(line, root)) > 0) { rest = substr(line, i + length(root)); if (match(rest, /^[A-Za-z0-9][A-Za-z0-9._-]*/)) print substr(rest, 1, RLENGTH); line = rest } }\' "$newest";',
+  'done | sort -u',
+].join(' ')
+
+const ATTACHMENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u
+
+/** A folder name that is safe to join onto an attachment root: one plain path segment. */
+export function isAttachmentFolderName(name: string): boolean {
+  return ATTACHMENT_NAME.test(name) && name !== '.' && name !== '..'
+}
+
+/**
+ * The attachment folders a session's transcript refers to, by name, looking
+ * for any of the given attachment roots (the one on this Mac, and the copies
+ * on other Macs earlier turns ran on).
+ */
+export async function attachmentNamesInTranscript(
+  sessionId: string,
+  at: ClaudePlace,
+  roots: readonly string[],
+): Promise<string[]> {
+  if (!SESSION_ID.test(sessionId)) throw new Error(`"${sessionId}" is not a Claude session id`)
+  if (roots.length === 0) return []
+  const result = await runScript(at.place, ATTACHMENTS_IN_TRANSCRIPT, [at.claudeHome ?? '', sessionId, ...roots], { timeoutMs: 60_000 })
+  if (result.status !== 0) throw failureAt(at.place, 'Could not read the conversation where it was running', result)
+  return result.stdout.split('\n').map((line) => line.trim()).filter(isAttachmentFolderName)
+}
+

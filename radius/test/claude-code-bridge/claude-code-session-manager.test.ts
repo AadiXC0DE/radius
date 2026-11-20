@@ -2139,6 +2139,7 @@ test('the model moves its own session to another Mac and back: checked first, mo
       connectionFor: () => ({ program: 'ssh', args: ['-T', 'dev@mini.local'] }),
       attachmentRoot: () => '/nowhere/chat-attachments',
       memoryRoot: async (cwd) => cwd,
+      attachmentNames: async () => [],
     })
     const agentTurns: Array<{ reason: string; recorder: SinkRecorder }> = []
     const { manager, clients, clientOptions } = managerWithFakes({
@@ -2228,6 +2229,7 @@ test('a move that fails leaves the session where it was and tells the model why'
       connectionFor: () => ({ program: 'ssh', args: ['dev@mini.local'] }),
       attachmentRoot: () => '/nowhere/chat-attachments',
       memoryRoot: async (cwd) => cwd,
+      attachmentNames: async () => [],
     })
     const { manager, clients, clientOptions } = managerWithFakes({
       remoteSessions,
@@ -2250,5 +2252,118 @@ test('a move that fails leaves the session where it was and tells the model why'
     if (previous === undefined) delete process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES
     else process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES = previous
   }
+})
+
+function movingRemote(overrides: ConstructorParameters<typeof ClaudeCodeRemoteSessions>[0] = {}): ClaudeCodeRemoteSessions {
+  return new ClaudeCodeRemoteSessions({
+    listHosts: () => [{ name: 'mini', target: 'dev@mini.local' }],
+    prepareHost: async () => ({ home: '/Users/dev', arch: 'arm64', installed: false }),
+    resolveAuth: async () => ({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'tok' }, source: 'stored-token' }),
+    mirrorFolder: async () => {},
+    copyTranscript: async () => {},
+    folderExists: async () => true,
+    pinnedPlan: () => ({ version: '0.3.312', executable: 'package/claude', downloads: {} }),
+    connectionFor: () => ({ program: 'ssh', args: ['dev@mini.local'] }),
+    attachmentRoot: () => '/nowhere/chat-attachments',
+    memoryRoot: async (cwd) => cwd,
+    attachmentNames: async () => [],
+    ...overrides,
+  })
+}
+
+type MoveOptions = {
+  remote?: { cwd?: string }
+  sdkOptions: { resume?: string; mcpServers: Record<string, { instance: { _registeredTools: Record<string, { handler: (input: Record<string, unknown>, extra: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }> } }> }
+}
+
+async function withWorkspaces(run: () => Promise<void>): Promise<void> {
+  const previous = process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES
+  process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES = '1'
+  try {
+    await run()
+  } finally {
+    if (previous === undefined) delete process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES
+    else process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES = previous
+  }
+}
+
+test('a message sent while the session is moving waits for the move and runs at the destination', async () => {
+  await withWorkspaces(async () => {
+    const sessionId = '11111111-2222-4333-8444-555555555555'
+    let releaseCopy: () => void = () => {}
+    const copying = new Promise<void>((resolve) => { releaseCopy = resolve })
+    const { manager, clients, clientOptions } = managerWithFakes({
+      remoteSessions: movingRemote({ copyTranscript: async () => { await copying } }),
+      startAgentTurn: () => ({ requestId: 'agent-req', runId: 'agent-run', sink: recordingSink().sink }),
+    })
+    const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
+    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-race' }), recordingSink().sink))
+    await waitUntil(() => clients.length === 1)
+    clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
+    const tool = options(0).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace
+    await tool.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
+    clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await first
+    await waitUntil(() => clients[0].closed)
+
+    // The transcript is still being copied when the person sends another message.
+    const impatient = recordingSink()
+    const second = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-race', text: 'Are you there yet?' }), impatient.sink))
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(clients.length, 1, 'nothing restarts where the session is leaving')
+    // A second request to move while one is in flight is refused.
+    assert.match((await tool.handler({ machine: 'local' }, {})).content[0].text, /no longer running|already moving/)
+
+    releaseCopy()
+    await waitUntil(() => clients.length >= 2)
+    assert.equal(options(1).remote?.cwd, '/Users/dev/app')
+    assert.equal(options(1).sdkOptions.resume, sessionId)
+    // The harness's own turn tells the model it has arrived; the person's message follows it in the same session.
+    await waitUntil(() => clients[1].sent.length === 1)
+    assert.match(clients[1].sent[0].text, /This session now runs on mini/)
+    clients[1].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await waitUntil(() => clients[1].sent.some((sent) => sent.text.includes('Are you there yet?')))
+    assert.equal(clients.length, 2, 'one process at the destination, shared by both turns')
+    await manager.closeAll()
+    await Promise.allSettled([second])
+  })
+})
+
+test('a destination that never starts gives the session back to where it was, and the model hears why', async () => {
+  await withWorkspaces(async () => {
+    const sessionId = '11111111-2222-4333-8444-555555555555'
+    let failSpawn = false
+    const { manager, clients, clientOptions } = managerWithFakes({
+      // Checked and reachable when the move is requested; copying skills and memory then fails at start.
+      remoteSessions: movingRemote({
+        mirrorFolder: async (_from, to) => { if (failSpawn && to.place) throw new Error('Could not write /Users/dev/.radius/remote-claude/memory: disk full') },
+      }),
+      startAgentTurn: () => ({ requestId: `agent-req-${Math.random()}`, runId: 'agent-run', sink: recordingSink().sink }),
+    })
+    const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
+    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-reverts' }), recordingSink().sink))
+    await waitUntil(() => clients.length === 1)
+    clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
+    await options(0).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
+    failSpawn = true
+    clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await first
+    await waitUntil(() => clients[0].closed)
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    assert.equal(clients.length, 1, 'no process started at the destination')
+
+    // The next message runs where the session was, and begins with what happened.
+    failSpawn = false
+    const next = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-reverts', text: 'What happened?' }), recordingSink().sink))
+    await waitUntil(() => clients.length === 2)
+    assert.equal(options(1).remote, undefined)
+    assert.equal(options(1).sdkOptions.resume, sessionId)
+    await waitUntil(() => clients[1].sent.length === 1)
+    assert.match(clients[1].sent[0].text, /^\[Radius\] The move to mini:\/Users\/m6\/app failed: .*disk full/)
+    assert.match(clients[1].sent[0].text, /still on this Mac:\/tmp/)
+    assert.match(clients[1].sent[0].text, /What happened\?$/)
+    await manager.closeAll()
+    await Promise.allSettled([next])
+  })
 })
 

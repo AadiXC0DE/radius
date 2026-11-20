@@ -31,7 +31,7 @@
   "files": [
     "dist",
     "src/protocol.ts",
-    "src/machines-api.ts",
+    "types",
     "LICENSE",
     "README.md"
   ],
@@ -48,7 +48,7 @@
       "default": "./dist/protocol.js"
     },
     "./machines": {
-      "types": "./src/machines-api.ts",
+      "types": "./types/machines.d.ts",
       "default": "./dist/machines.js"
     }
   },

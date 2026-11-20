@@ -804,6 +804,11 @@ test('machine update: replaces Radius only on the Mac that was added, including 
   })
 })
 
+// The published declarations for `./machines` are written by hand; this fails to
+// compile when they and the implementation stop describing the same thing.
+const publishedMachinesApi: typeof import('../types/machines.js') = await import('../src/machines-api.js')
+void publishedMachinesApi
+
 test('the app\'s connection: ssh for an ssh target, the Amika CLI for a rig, and never a target ssh would read as an option', async () => {
   const { listRemoteMachines, remoteCommandFor } = await import('../src/machines-api.js')
   const previousHome = process.env.RADIUS_HOME
@@ -827,7 +832,9 @@ test('the app\'s connection: ssh for an ssh target, the Amika CLI for a rig, and
       name: 'desk', target: 'me@desk.local', machineId: 'm_0123456789abcdef0123456789abcdef', hostname: 'desk.local', user: 'me',
       arch: 'arm64', addedAt: '', lastSeenAt: '', appVersion: null, cliVersion: '0', osVersion: '',
     }] }))
-    assert.deepEqual(listRemoteMachines(), [{ name: 'desk', target: 'me@desk.local', hostname: 'desk.local', user: 'me', arch: 'arm64' }])
+    assert.deepEqual(listRemoteMachines(), [{
+      name: 'desk', target: 'me@desk.local', machineId: 'm_0123456789abcdef0123456789abcdef', hostname: 'desk.local', user: 'me', arch: 'arm64',
+    }])
   } finally {
     if (previousHome === undefined) delete process.env.RADIUS_HOME
     else process.env.RADIUS_HOME = previousHome
