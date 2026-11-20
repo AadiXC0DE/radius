@@ -34,8 +34,9 @@ async function read(dom: JSDOM, params: Partial<PageReadParams> = {}) {
   return result
 }
 
-function fingerprint(dom: JSDOM) {
-  const result = parsePageFingerprintResult(dom.window.eval(buildPageFingerprintScript()))
+async function fingerprint(dom: JSDOM, params: Partial<PageReadParams> = {}) {
+  const { waitForDomMs: _wait, ...shape } = { ...PARAMS, ...params }
+  const result = parsePageFingerprintResult(await dom.window.eval(buildPageFingerprintScript(shape)))
   assert.ok(result, 'the probe returns a well-formed result')
   return result
 }
@@ -157,6 +158,21 @@ test('page reader leaves out elements the page does not render', async () => {
   assert.ok(!asked.includes('inline'), 'inline elements are not asked one by one')
 })
 
+test('page reader reads through a wrapper that has no box of its own', async () => {
+  const dom = page(`<main><p>${FILLER}</p><div id="wrapper"><p>Inside the wrapper</p></div><div id="gone"><p>Not on the page</p></div></main>`)
+  // jsdom has no layout; stand in for the browser's answers.
+  dom.window.Element.prototype.checkVisibility = function (this: Element): boolean {
+    return this.id !== 'wrapper' && this.id !== 'gone'
+  }
+  dom.window.document.getElementById('wrapper')?.setAttribute('style', 'display: contents')
+  dom.window.document.getElementById('gone')?.setAttribute('style', 'display: none')
+
+  const { markdown } = await read(dom)
+
+  assert.ok(markdown.includes('Inside the wrapper'), 'a display: contents wrapper still shows its children')
+  assert.ok(!markdown.includes('Not on the page'))
+})
+
 test('page reader skips a landmark that is one small part of the page', async () => {
   const teaser = `<article><h3>Teaser</h3><p>${FILLER}</p></article>`
   const dom = page(`<div class="feed">${teaser.repeat(8)}</div>`)
@@ -216,6 +232,25 @@ test('page reader can keep link addresses in place when asked', async () => {
   assert.ok(markdown.includes('[relative link](https://example.test/guide?x=1 "Guide")'))
 })
 
+test('the character budget stops the walk inside one large list or table', async () => {
+  const items = Array.from({ length: 4_000 }, (_, index) => `<li>Item ${index} ${FILLER}</li>`).join('')
+  const rows = Array.from({ length: 4_000 }, (_, index) => `<tr><td>Row ${index}</td><td>${FILLER}</td></tr>`).join('')
+  for (const body of [`<ul>${items}</ul>`, `<table><tbody>${rows}</tbody></table>`]) {
+    const dom = page(`<main>${body}</main>`)
+    let visited = 0
+    dom.window.Element.prototype.checkVisibility = function (): boolean {
+      visited += 1
+      return true
+    }
+
+    const result = await read(dom, { maxChars: 2_000 })
+
+    assert.equal(result.truncated, true)
+    assert.ok(result.markdown.length <= 2_000)
+    assert.ok(visited < 200, `walked ${visited} elements for a 2,000 character budget`)
+  }
+})
+
 test('page reader can collect links as references', async () => {
   const dom = page(`<main><p>${FILLER}<a href="https://a.test/">A</a> and <a href="https://a.test/">again</a>.</p></main>`)
 
@@ -238,13 +273,49 @@ test('fingerprint matches the read of an unchanged page and changes with its tex
   const dom = page(`<main><p id="p">${FILLER}</p></main>`)
 
   const result = await read(dom)
-  assert.equal(fingerprint(dom).fingerprint, result.fingerprint)
-  assert.equal(fingerprint(dom).url, 'https://example.test/docs/page')
+  const probe = await fingerprint(dom)
+  assert.equal(probe.fingerprint, result.fingerprint)
+  assert.equal(probe.url, 'https://example.test/docs/page')
+  assert.ok(!('markdown' in probe), 'a probe carries no content')
 
   const paragraph = dom.window.document.getElementById('p')
   assert.ok(paragraph)
   paragraph.textContent = paragraph.textContent?.replace('Enough', 'Plenty') ?? ''
-  assert.notEqual(fingerprint(dom).fingerprint, result.fingerprint)
+  assert.notEqual((await fingerprint(dom)).fingerprint, result.fingerprint)
+})
+
+test('fingerprint changes with anything a read would return differently', async () => {
+  const dom = page(`<main><p>${FILLER}</p><div id="more" hidden><p>Expanded section</p></div><div id="host"></div><a id="link" href="/one">A link</a></main>`)
+  const document = dom.window.document
+  const host = document.getElementById('host')
+  assert.ok(host)
+  const shadow = host.attachShadow({ mode: 'open' })
+  shadow.innerHTML = '<p>Shadow text</p>'
+  const before = (await read(dom)).fingerprint
+
+  // A section the page reveals: the body's text is the same as before.
+  document.getElementById('more')?.removeAttribute('hidden')
+  const revealed = (await fingerprint(dom)).fingerprint
+  assert.notEqual(revealed, before)
+  assert.equal((await read(dom)).fingerprint, revealed)
+
+  // Text inside a shadow root is not part of the body's text at all.
+  shadow.innerHTML = '<p>Shadow text, updated</p>'
+  const shadowChanged = (await fingerprint(dom)).fingerprint
+  assert.notEqual(shadowChanged, revealed)
+
+  // The title is part of what is sent.
+  document.title = 'Another title'
+  assert.notEqual((await fingerprint(dom)).fingerprint, shadowChanged)
+})
+
+test('fingerprint is only comparable for the same kind of read', async () => {
+  const dom = page(`<main><p>${FILLER}<a href="/guide">A link</a></p></main>`)
+
+  const asText = (await read(dom)).fingerprint
+  assert.equal((await fingerprint(dom)).fingerprint, asText)
+  assert.notEqual((await fingerprint(dom, { linkStyle: 'inline' })).fingerprint, asText)
+  assert.equal((await fingerprint(dom, { linkStyle: 'inline' })).fingerprint, (await read(dom, { linkStyle: 'inline' })).fingerprint)
 })
 
 test('result parsers reject values that are not reader results', () => {

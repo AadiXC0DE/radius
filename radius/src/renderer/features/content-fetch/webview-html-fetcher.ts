@@ -3,8 +3,8 @@
  *
  * A tab is read inside the page: a script walks the live DOM of the main
  * content and returns markdown, so no HTML leaves the page. `fingerprint`
- * mode returns only a value that changes when the page's text does, for
- * callers that hold an earlier read.
+ * mode does the same walk and returns only a hash of the result, for callers
+ * that hold an earlier read and want to know if it is still current.
  */
 
 import {
@@ -15,6 +15,7 @@ import {
   parsePageFingerprintResult,
   parsePageReadResult,
   type PageReadResult,
+  type PageReadShape,
 } from '../../../shared/content-fetch/page-reader-script.ts'
 import type { ExtractRequest, ExtractResponse } from '../../../shared/content-fetch/tab-attachment-contracts.ts'
 
@@ -67,7 +68,7 @@ export async function runRendererExtract(
   try {
     if (request.mode === 'fingerprint') {
       const probe = parsePageFingerprintResult(await runWithTimeout(
-        () => webContents.executeJavaScript(buildPageFingerprintScript(), '', READ_ONLY),
+        () => webContents.executeJavaScript(buildPageFingerprintScript(readShape(request)), '', READ_ONLY),
         timeoutMs,
         'fingerprint timeout',
       ))
@@ -195,6 +196,16 @@ export async function runRendererExtract(
   }
 }
 
+/** What a read of this request contains. A fingerprint probe must use the same. */
+function readShape(request: ExtractRequest): PageReadShape {
+  return {
+    selectors: request.contentSelectors ?? [],
+    landmarkSelectors: request.landmarkSelectors ?? [],
+    linkStyle: request.linkStyle ?? 'text',
+    maxChars: request.maxMarkdownChars ?? DEFAULT_PAGE_READ_MAX_CHARS,
+  }
+}
+
 function isWebUrl(url: string): boolean {
   return /^https?:/i.test(url)
 }
@@ -212,10 +223,7 @@ async function readPageMarkdown(
   timeoutMs: number,
 ): Promise<PageReadResult | null> {
   const script = buildPageReadScript({
-    selectors: request.contentSelectors ?? [],
-    landmarkSelectors: request.landmarkSelectors ?? [],
-    linkStyle: request.linkStyle ?? 'text',
-    maxChars: request.maxMarkdownChars ?? DEFAULT_PAGE_READ_MAX_CHARS,
+    ...readShape(request),
     waitForDomMs: Math.min(DEFAULT_PAGE_READ_WAIT_FOR_DOM_MS, Math.floor(timeoutMs / 2)),
   })
   const deadline = Date.now() + Math.min(COMMIT_WAIT_MS, Math.floor(timeoutMs / 2))

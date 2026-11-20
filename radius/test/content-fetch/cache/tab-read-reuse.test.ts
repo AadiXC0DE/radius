@@ -83,6 +83,9 @@ test('a chat turn reuses the stored read of a page that has not changed', async 
   const third = await fetchTabAttachment(descriptor({ tabId: 'tab_42', tabIds: ['tab_42'] }), CHAT)
 
   assert.deepEqual(tab.modes(), ['markdown', 'fingerprint', 'fingerprint'])
+  // The probe asks the page for the same read it is being compared with.
+  assert.deepEqual(tab.requests[1].landmarkSelectors, tab.requests[0].landmarkSelectors)
+  assert.equal(tab.requests[1].linkStyle, tab.requests[0].linkStyle)
   assert.equal(second.resolved.contentMarkdown, first.resolved.contentMarkdown)
   assert.deepEqual(second.resolved.methods, ['generic', 'reused'])
   assert.equal(second.resolved.title, 'Page title')

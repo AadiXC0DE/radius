@@ -71,7 +71,9 @@ export interface SourcesGetResponse {
 /**
  * What the renderer returns for a tab:
  *   - `markdown`: markdown produced inside the page from its live DOM (the default).
- *   - `fingerprint`: only the page's change fingerprint, no content.
+ *   - `fingerprint`: only a hash of what that read would return now, no content.
+ *     It is comparable with a read's fingerprint when the request carries the
+ *     same selectors, link style and character limit.
  */
 export type ExtractMode = 'markdown' | 'fingerprint'
 
@@ -135,7 +137,7 @@ export type ExtractResponse =
       /** What `payload` holds. Absent for an integration's JSON. */
       payloadKind?: ExtractMode
       payloadBytes: number
-      /** `markdown` and `fingerprint` modes: changes when the page's text does. */
+      /** `markdown` and `fingerprint` modes: changes when what a read returns does. */
       fingerprint?: string
       /** `markdown` and `fingerprint` modes: `document.readyState` at the read. */
       readyState?: string

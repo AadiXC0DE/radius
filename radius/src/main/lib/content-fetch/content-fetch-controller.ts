@@ -8,7 +8,7 @@
  * The page is read as markdown inside the page, so nothing is converted
  * here. A read is kept in memory per tab and URL and reused, by a prefetch
  * and by every chat turn after it, for as long as the page's fingerprint
- * says its text has not changed.
+ * says a read now would return the same content.
  *
  * Phase 1 ships the generic path only. Phases 2/3/4 register their
  * extractors via `registerExtractor` so the routing layer stays in one
@@ -203,7 +203,7 @@ export function defaultUrlHash(url: string): string {
 
 /** How long a page read stays reusable without being confirmed again. */
 const TAB_READ_TTL_MS = 5 * 60 * 1000
-/** The freshness probe is a few milliseconds of work; a slow one is not worth waiting for. */
+/** The freshness probe is a read without its reply; a slow one is not worth waiting for. */
 const FINGERPRINT_TIMEOUT_MS = 2_000
 const REUSED_METHOD = 'reused'
 
@@ -234,9 +234,22 @@ function withDescriptor(
   return { fetched: result.fetched, resolved: { ...result.resolved, descriptor } }
 }
 
+/** The parts of a read request that decide what the read contains. */
+type ReadShape = Pick<ExtractRequest, 'contentSelectors' | 'landmarkSelectors' | 'linkStyle' | 'maxMarkdownChars'>
+
+function readShapeOf(request: Omit<ExtractRequest, 'requestId'>): ReadShape {
+  return {
+    contentSelectors: request.contentSelectors,
+    landmarkSelectors: request.landmarkSelectors,
+    linkStyle: request.linkStyle,
+    maxMarkdownChars: request.maxMarkdownChars,
+  }
+}
+
 /**
- * Return the stored read of this tab if the page still has the text it had
- * then. Asking costs one small script in the page and no page content.
+ * Return the stored read of this tab if a read now would return the same
+ * content. The page does the read again and answers with its hash only, so
+ * asking costs a few milliseconds in the page and sends no content.
  */
 async function reuseStoredRead(
   descriptor: BrowserTabAttachmentDescriptor,
@@ -248,10 +261,12 @@ async function reuseStoredRead(
   const key = tabReadKey(scope, url, options)
   const stored = cache.get(key)
   const fingerprint = stored?.debug?.fingerprint
-  if (!stored || typeof fingerprint !== 'string') return null
+  const readShape = stored?.debug?.readShape as ReadShape | undefined
+  if (!stored || typeof fingerprint !== 'string' || !readShape) return null
   let probe: ExtractResponse & { ok: true }
   try {
     probe = await transportAcquire({
+      ...readShape,
       tabId: descriptor.tabId ?? descriptor.tabIds[0],
       mode: 'fingerprint',
       timeoutMs: FINGERPRINT_TIMEOUT_MS,
@@ -343,10 +358,16 @@ async function readTabAttachment(
 
   tabContextDebugLog('[CF] route', url, '→', extractor.name)
 
+  // The shape of the page read the extractor asks for; a later freshness
+  // probe has to ask the page the same question.
+  let readShape: ReadShape | undefined
   const ctx: ExtractorContext = {
     descriptor,
     options,
-    acquire: transportAcquire,
+    acquire: async (request) => {
+      if (request.mode !== 'fingerprint') readShape = readShapeOf(request)
+      return await transportAcquire(request)
+    },
   }
 
   const startedAt = Date.now()
@@ -394,12 +415,12 @@ async function readTabAttachment(
       title,
       truncated,
       fetchedAt,
-      ...(out.page?.fingerprint ? { fingerprint: out.page.fingerprint } : {}),
+      ...(out.page?.fingerprint ? { fingerprint: out.page.fingerprint, readShape } : {}),
     },
   }
   // Only a finished, non-empty read is worth keeping: one taken while the
   // document was still arriving would be reused as if it were the page.
-  if (scope && out.page?.fingerprint && out.page.readyState !== 'loading' && out.markdown.trim()) {
+  if (scope && readShape && out.page?.fingerprint && out.page.readyState !== 'loading' && out.markdown.trim()) {
     getTabReadCache().set(tabReadKey(scope, pageUrl, options), fetched)
   }
   const resolved: ResolvedAttachmentContent = {

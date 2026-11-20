@@ -207,6 +207,9 @@ test('fingerprint mode returns the fingerprint and no page content', async () =>
     requestId: 'f1',
     tabId: 'tab:1',
     mode: 'fingerprint',
+    contentSelectors: ['[data-card]'],
+    landmarkSelectors: ['main'],
+    linkStyle: 'reference',
     // A fingerprint probe must not run a rule's page script.
     preInjectionJS: 'document.querySelector("button").click()',
   }, () => ({
@@ -222,4 +225,10 @@ test('fingerprint mode returns the fingerprint and no page content', async () =>
   assert.equal(res.url, 'https://x/article')
   assert.equal(scripts.length, 1)
   assert.ok(!scripts[0].includes('click()'))
+  // The probe is the same read as the one it is compared with, minus the reply.
+  assert.ok(scripts[0].includes('"fingerprintOnly":true'))
+  assert.ok(scripts[0].includes('"selectors":["[data-card]"]'))
+  assert.ok(scripts[0].includes('"landmarkSelectors":["main"]'))
+  assert.ok(scripts[0].includes('"linkStyle":"reference"'))
+  assert.ok(scripts[0].includes('"waitForDomMs":0'))
 })

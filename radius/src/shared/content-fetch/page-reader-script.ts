@@ -3,9 +3,10 @@
  *
  * `buildPageReadScript` walks the live DOM of the page's main content and
  * returns markdown, so the page's HTML never crosses a process boundary and
- * nothing has to parse it afterwards. `buildPageFingerprintScript` returns a
- * cheap value that changes when the page's text changes, so a caller holding
- * an earlier read can tell whether it is still current.
+ * nothing has to parse it afterwards. `buildPageFingerprintScript` does the
+ * same walk and returns only a hash of the result, so a caller holding an
+ * earlier read can tell whether it is still what the page would give now,
+ * without the content being sent again.
  *
  * Both are plain script source: they are evaluated in the page with
  * `executeJavaScript`, so they must not reference anything outside
@@ -42,6 +43,9 @@ export interface PageReadParams {
   waitForDomMs: number
 }
 
+/** The parameters that decide what a read contains. */
+export type PageReadShape = Omit<PageReadParams, 'waitForDomMs'>
+
 export interface PageReadResult {
   version: typeof PAGE_READ_RESULT_VERSION
   /** The document's own URL, which can differ from the tab's last known one. */
@@ -53,6 +57,11 @@ export interface PageReadResult {
   /** True when the markdown was cut at `maxChars`. */
   truncated: boolean
   matchedSelector?: string
+  /**
+   * Hash of the title and markdown. A later fingerprint probe with the same
+   * parameters returns the same value exactly when a read would return the
+   * same content.
+   */
   fingerprint: string
 }
 
@@ -63,23 +72,6 @@ export interface PageFingerprintResult {
   fingerprint: string
 }
 
-/**
- * Length and FNV-1a hash of the body's text. Shared by both scripts so a
- * fingerprint taken with a read compares equal to a later probe of an
- * unchanged page.
- */
-const FINGERPRINT_FUNCTION = String.raw`function () {
-  var text = (document.body && document.body.textContent) || '';
-  var length = text.length;
-  var step = length > 2000000 ? Math.ceil(length / 2000000) : 1;
-  var hash = 2166136261;
-  for (var i = 0; i < length; i += step) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return length + ':' + (hash >>> 0).toString(16);
-}`
-
 const PAGE_READ_FUNCTION = String.raw`async function (params) {
   var MIN_SELECTOR_CHARS = 100;
   var MIN_LANDMARK_SHARE = 0.25;
@@ -89,8 +81,6 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
   var CHROME_TAG = { nav: 1, aside: 1 };
   var CHROME_ROLE = { navigation: 1, banner: 1, contentinfo: 1, complementary: 1, search: 1 };
   var SECTIONING = 'article, section, main, [role=main], [role=article]';
-  var fingerprint = ${FINGERPRINT_FUNCTION};
-
   if (document.readyState === 'loading' && params.waitForDomMs > 0) {
     await new Promise(function (resolve) {
       var timer = setTimeout(resolve, params.waitForDomMs);
@@ -105,9 +95,25 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
     readyState: String(document.readyState),
     markdown: '',
     truncated: false,
-    fingerprint: fingerprint()
+    fingerprint: ''
   };
-  if (!document.body) return result;
+  // The fingerprint is taken from what was read, so anything that changes a
+  // read (text, what is shown, shadow content, a link) changes it too.
+  function finish(markdown) {
+    var text = result.title + '\n' + markdown;
+    var hash = 2166136261;
+    for (var i = 0; i < text.length; i += 1) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    result.fingerprint = text.length + ':' + (hash >>> 0).toString(16);
+    if (params.fingerprintOnly) {
+      return { version: 1, url: result.url, readyState: result.readyState, fingerprint: result.fingerprint };
+    }
+    result.markdown = markdown;
+    return result;
+  }
+  if (!document.body) return finish('');
 
   function tagOf(node) { return node.nodeType === 1 ? String(node.localName || '').toLowerCase() : ''; }
   function isText(node) { return node.nodeType === 3; }
@@ -125,7 +131,10 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
   // on the page the user is looking at.
   function notRendered(node, tag) {
     if (INLINE[tag] === 1 || typeof node.checkVisibility !== 'function') return false;
-    return !node.checkVisibility();
+    if (node.checkVisibility()) return false;
+    // A display: contents wrapper has no box of its own, yet its children are
+    // on the page.
+    return getComputedStyle(node).display !== 'contents';
   }
   function skipped(node) {
     if (node.nodeType !== 1) return !isText(node);
@@ -195,13 +204,16 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
   }
   if (!target) target = document.body;
 
-  var state = { out: [], size: 0, refs: [], listDepth: 0, codeDepth: 0, full: false };
+  var state = { out: [], used: 0, refs: [], listDepth: 0, codeDepth: 0, full: false };
+  // The budget is spent where text is produced, so it also stops the walk
+  // inside one very large list, table or paragraph.
+  function spend(text) {
+    state.used += text.length;
+    if (state.used >= params.maxChars) state.full = true;
+    return text;
+  }
   function push(st, text) {
     st.out.push(text);
-    if (st === state) {
-      state.size += text.length;
-      if (state.size >= params.maxChars) state.full = true;
-    }
   }
   function appendBlock(st, text) {
     if (!text.trim()) return;
@@ -232,13 +244,13 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
   function inlineChildren(node) {
     var children = childrenOf(node);
     var text = '';
-    for (var c = 0; c < children.length; c += 1) text += inlineString(children[c]);
+    for (var c = 0; c < children.length && !state.full; c += 1) text += inlineString(children[c]);
     return text;
   }
   function inlineString(node) {
     if (isText(node)) {
       var value = node.nodeValue || '';
-      return state.codeDepth > 0 ? value : value.replace(/\s+/g, ' ');
+      return spend(state.codeDepth > 0 ? value : value.replace(/\s+/g, ' '));
     }
     if (skipped(node)) return '';
     switch (tagOf(node)) {
@@ -282,7 +294,7 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
     function cellsOf(row) {
       var cells = [];
       var children = childrenOf(row);
-      for (var c = 0; c < children.length; c += 1) {
+      for (var c = 0; c < children.length && !state.full; c += 1) {
         var tag = tagOf(children[c]);
         if (tag !== 'td' && tag !== 'th') continue;
         cells.push(inlineChildren(children[c]).replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim());
@@ -301,7 +313,7 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
     }
     function visit(parent, inHead) {
       var children = childrenOf(parent);
-      for (var c = 0; c < children.length; c += 1) {
+      for (var c = 0; c < children.length && !state.full; c += 1) {
         var child = children[c];
         var tag = tagOf(child);
         if (!tag || skipped(child)) continue;
@@ -327,7 +339,7 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
     if (state.full) return;
     if (isText(node)) {
       var text = node.nodeValue || '';
-      if (text.trim()) push(st, text.replace(/\s+/g, ' '));
+      if (text.trim()) push(st, spend(text.replace(/\s+/g, ' ')));
       return;
     }
     if (skipped(node)) return;
@@ -364,7 +376,7 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
         var lines = [];
         var count = 0;
         var items = childrenOf(node);
-        for (var c = 0; c < items.length; c += 1) {
+        for (var c = 0; c < items.length && !state.full; c += 1) {
           if (tagOf(items[c]) !== 'li' || skipped(items[c])) continue;
           var item = renderInto(items[c]);
           if (!item) continue;
@@ -439,26 +451,20 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
   } else if (state.full) {
     result.truncated = true;
   }
-  result.markdown = markdown;
-  return result;
+  return finish(markdown);
 }`
 
 export function buildPageReadScript(params: PageReadParams): string {
   return `(${PAGE_READ_FUNCTION})(${JSON.stringify(params)})`
 }
 
-const PAGE_FINGERPRINT_SCRIPT = `(function () {
-  var fingerprint = ${FINGERPRINT_FUNCTION};
-  return {
-    version: 1,
-    url: String(location.href),
-    readyState: String(document.readyState),
-    fingerprint: fingerprint()
-  };
-})()`
-
-export function buildPageFingerprintScript(): string {
-  return PAGE_FINGERPRINT_SCRIPT
+/**
+ * The same read as `buildPageReadScript` with these parameters, returning
+ * only its fingerprint. It does not wait for a document that is still
+ * loading: the question is what the page holds now.
+ */
+export function buildPageFingerprintScript(shape: PageReadShape): string {
+  return `(${PAGE_READ_FUNCTION})(${JSON.stringify({ ...shape, waitForDomMs: 0, fingerprintOnly: true })})`
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
