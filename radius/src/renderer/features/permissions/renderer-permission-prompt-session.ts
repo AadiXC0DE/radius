@@ -34,6 +34,17 @@ export interface RendererPermissionPromptRequest {
   respond?: (response: unknown) => Promise<void>
 }
 
+/**
+ * The browser engine giving up on a prompt it was not answered for: after its
+ * own time limit (25 seconds), on navigation, or when the page's renderer or
+ * view went away. It has settled the page by then (a timeout denies).
+ */
+export interface RendererPermissionPromptCancel {
+  id: string
+  kind?: string
+  reason?: string
+}
+
 interface PermissionPayload {
   permissionKind?: string
   requestingOrigin?: string
@@ -507,6 +518,58 @@ export class RendererPermissionPromptSession {
       target.addEventListener('prompt-request', handler)
       this.unsubscribeTarget = () => target.removeEventListener?.('prompt-request', handler)
     }
+    const unsubscribeRequests = this.unsubscribeTarget
+    if (!unsubscribeRequests) return
+    const cancelHandler = (event: RendererPermissionPromptCancel) => {
+      this.handleCancel(event)
+    }
+    let unsubscribeCancels: (() => void) | null = null
+    if (
+      typeof prompts?.addEventListener === 'function' &&
+      typeof prompts.removeEventListener === 'function'
+    ) {
+      prompts.addEventListener('cancel', cancelHandler)
+      unsubscribeCancels = () => prompts.removeEventListener?.('cancel', cancelHandler)
+    } else if (
+      typeof target.addEventListener === 'function' &&
+      typeof target.removeEventListener === 'function'
+    ) {
+      target.addEventListener('prompt-cancelled', cancelHandler)
+      unsubscribeCancels = () => target.removeEventListener?.('prompt-cancelled', cancelHandler)
+    }
+    if (unsubscribeCancels) {
+      const stopCancels = unsubscribeCancels
+      this.unsubscribeTarget = () => {
+        unsubscribeRequests()
+        stopCancels()
+      }
+    }
+  }
+
+  /**
+   * The engine cancelled the prompt on its own. The page already has its
+   * answer and a reply now would be dropped, so nothing is sent back; what is
+   * left is this prompt's popover. Before this was handled it stayed on screen
+   * (six minutes in one eval run), and a click on it stored a site decision
+   * for a request that was already over: "Not now" would then deny the site
+   * silently from that point on.
+   *
+   * Hiding is per window, not per prompt, so this session hides only a
+   * popover it opened itself: a cancel for another prompt, or for a prompt
+   * whose popover never opened, must not take another pane's popover with it.
+   */
+  private handleCancel(event: RendererPermissionPromptCancel): void {
+    if (!event?.id || event.id !== this.activePromptId) return
+    permissionSiteTrace('radius.renderer.permission-service', 'permission prompt cancelled', {
+      promptId: event.id,
+      kind: event.kind,
+      reason: event.reason,
+      popoverShown: this.activePromptInFlight,
+    })
+    if (this.activePromptInFlight) this.dismissActivePopover()
+    // Makes the popover's own late result (a dismiss) inactive, so it stores
+    // and answers nothing.
+    this.clearActivePrompt()
   }
 
   private detachTarget(denyActive: boolean): void {
