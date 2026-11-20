@@ -881,6 +881,7 @@ import {
 } from '@shared/agent-runtime/harness-settings-catalog.ts'
 import {
   handleWorkOSAuthCallbackUrl,
+  getWorkOSAuthSession,
   isWorkOSAuthCallbackUrl,
   passwordSignInToWorkOSAuth,
   passwordSignUpToWorkOSAuth,
@@ -1193,6 +1194,7 @@ import { nuxImportResultMessage } from '@main/features/nux/nux-import-outcome'
 import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
 import { createNuxBrowserImportDiscovery } from '@main/features/nux/nux-browser-import-discovery'
 import { createNuxImportLifecycle } from '@main/features/nux/nux-import-coordinator'
+import { startupNativeAuthMode } from '@main/features/nux/nux-returning-auth'
 import { nuxAppearancePreview, refreshNuxAppearancePreview } from '@main/features/nux/nux-appearance-preview'
 import { NuxBootstrapStore, recoverNuxBootstrapProfile } from '@main/features/nux/nux-bootstrap-store'
 import { nuxInitialBrowserSession } from '@main/features/nux/nux-bootstrap-profile'
@@ -1892,6 +1894,7 @@ const appQuitLifecycle = new AppQuitLifecycle({
 })
 let updateRestartWindowCloseGuarded = false
 let startupNativeNuxInProgress = false
+let startupNativeNuxAuthOnly = false
 let startupNativeNuxCloseRequestedAsCompletion = false
 let startupNativeNuxBrowserWindow: BrowserWindow | null = null
 let startupNativeNuxCompletionPending = false
@@ -2970,6 +2973,10 @@ function showNativeNuxAgentAfterAuth(
   session: BrowserShellWorkOSAuthSession,
 ): void {
   if (session.authenticated !== true) return
+  if (startupNativeNuxAuthOnly) {
+    void completeStartupNativeNuxInBrowserWindow(bridge)
+    return
+  }
   const updated = bridge.updateNuxWindow({
     phase: 'subscription',
     firstName: nativeNuxFirstName(session),
@@ -4134,7 +4141,9 @@ function nativeNuxInitialColor(): string {
 function prepareStartupNativeNuxBrowser(): Promise<BrowserWindow | null> {
   const host = startupNativeNuxBrowserWindow
   if (!host || host.isDestroyed() || !startupNativeNuxInProgress) return Promise.resolve(null)
-  const selectedSpace = nativeNuxAppearanceSpace() ?? spaceForWindow(activeProfileSpaceWindow(host))
+  const selectedSpace = startupNativeNuxAuthOnly
+    ? spaceForWindow(activeProfileSpaceWindow(host))
+    : nativeNuxAppearanceSpace() ?? spaceForWindow(activeProfileSpaceWindow(host))
   const key = JSON.stringify([selectedSpace?.id, selectedSpace?.look, selectedSpace?.color])
   const previous = startupNativeNuxPreparation
   if (previous?.host === host && previous.key === key) return previous.promise
@@ -4183,13 +4192,14 @@ async function completeStartupNativeNuxInBrowserWindow(bridge: MacNativeSettings
   const host = startupNativeNuxBrowserWindow
   if (!host || host.isDestroyed() || startupNativeNuxCompletionPending) return
   startupNativeNuxCompletionPending = true
+  if (startupNativeNuxAuthOnly) bridge.updateNuxWindow({ phase: 'auth', authHandoffReady: true, busy: true })
   const isCurrent = () => startupNativeNuxInProgress && startupNativeNuxBrowserWindow === host && !host.isDestroyed()
   try {
     const target = await prepareStartupNativeNuxBrowser()
     if (!isCurrent()) return
     if (!target || target.isDestroyed() || profileSpaceHost(target) !== host)
       throw new Error('The prepared browser is no longer available.')
-    if (!startupNativeNuxGettingStartedSeeded) {
+    if (!startupNativeNuxAuthOnly && !startupNativeNuxGettingStartedSeeded) {
       startupNativeNuxGettingStartedSeeded = populateNativeGettingStartedTabGroup(target)
     }
     // Native close callback is delivered after the overlay has detached. Only
@@ -4211,9 +4221,13 @@ async function completeStartupNativeNuxInBrowserWindow(bridge: MacNativeSettings
     startupNativeNuxCloseRequestedAsCompletion = false
     console.warn('[browser-shell:nux] browser preparation failed; leaving NUX available to retry', error)
     nativeNuxAnalytics.stepFailed('nux_window_open', 'browser_handoff_failed')
+    if (startupNativeNuxAuthOnly) {
+      bridge.updateNuxWindow({ phase: 'auth', authHandoffReady: true, busy: false,
+        error: 'You’re signed in. Try Open Radius again.' })
+    }
     bridge.showNuxConfirmation({
       title: 'Couldn’t open your browser yet',
-      detail: 'Your setup is saved. Try Open Radius again.', primaryLabel: 'OK',
+      detail: startupNativeNuxAuthOnly ? 'You’re signed in. Try Open Radius again.' : 'Your setup is saved. Try Open Radius again.', primaryLabel: 'OK',
     })
     if (isCurrent()) bridge.focusNuxWindow()
   } finally {
@@ -4221,7 +4235,10 @@ async function completeStartupNativeNuxInBrowserWindow(bridge: MacNativeSettings
   }
 }
 
-async function playStartupNativeNux(): Promise<boolean> {
+async function playStartupNativeNux(
+  mode: 'onboarding' | 'reauth' = 'onboarding',
+  onBrowserCreated?: (window: BrowserWindow) => void,
+): Promise<boolean> {
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
     console.warn('[browser-shell:nux] startup NUX skipped because the native host is unavailable')
@@ -4230,7 +4247,9 @@ async function playStartupNativeNux(): Promise<boolean> {
 
   const isCurrentImportSession = nativeNuxImportLifecycle.startSession()
   const passwordSetup = createNativeNuxPasswordSetup()
-  markNativeNuxStartupStarted()
+  const authOnly = mode === 'reauth'
+  startupNativeNuxAuthOnly = authOnly
+  if (!authOnly) markNativeNuxStartupStarted()
   startupNativeNuxInProgress = true
   startupNativeNuxCloseRequestedAsCompletion = false
   startupNativeNuxCompletionPending = false
@@ -4238,7 +4257,7 @@ async function playStartupNativeNux(): Promise<boolean> {
   startupNativeNuxPreparation = null
   nativeNuxAnalytics.start()
   // Retain the metadata-only discovery started at app readiness.
-  nativeNuxBrowserImportDiscovery.prewarm()
+  if (!authOnly) nativeNuxBrowserImportDiscovery.prewarm()
   return new Promise<boolean>((resolve) => {
     let settled = false
     let browserWindow: BrowserWindow | null = null
@@ -4258,6 +4277,7 @@ async function playStartupNativeNux(): Promise<boolean> {
         disposeNativeNuxPasswordSetup()
       }
       startupNativeNuxInProgress = false
+      startupNativeNuxAuthOnly = false
       startupNativeNuxBrowserWindow = null
       startupNativeNuxCompletionPending = false
       startupNativeNuxPreparation = null
@@ -4269,22 +4289,26 @@ async function playStartupNativeNux(): Promise<boolean> {
           try { focusActiveProfileSpace(browserWindow) }
           catch (error) { console.warn('[browser-shell:nux] Could not restore browser focus', error) }
         }
-        markNativeNuxStartupCompleted()
-        try { nativeNuxBootstrapStore().complete() }
-        catch (error) { console.warn('[browser-shell:nux] temporary Profile cleanup record retained', error) }
-        if (startupNativeNuxGettingStartedSeeded) markNativeNuxGettingStartedTabsSeeded()
-        // Only the inactive bootstrap runtime is retired. The presentation
-        // window has no Profile and outlives every individual Space runtime.
-        if (browserWindow) void retireCompletedNuxBootstrapProfile(browserWindow).catch(error => {
-          console.warn('[browser-shell:nux] temporary Profile retained after cleanup failure', error)
-        })
+        if (!authOnly) {
+          markNativeNuxStartupCompleted()
+          try { nativeNuxBootstrapStore().complete() }
+          catch (error) { console.warn('[browser-shell:nux] temporary Profile cleanup record retained', error) }
+          if (startupNativeNuxGettingStartedSeeded) markNativeNuxGettingStartedTabsSeeded()
+          // Only the inactive bootstrap runtime is retired. The presentation
+          // window has no Profile and outlives every individual Space runtime.
+          if (browserWindow) void retireCompletedNuxBootstrapProfile(browserWindow).catch(error => {
+            console.warn('[browser-shell:nux] temporary Profile retained after cleanup failure', error)
+          })
+        }
       }
       resolve(completed)
     }
 
     const data: NativeNuxWindowData =
       {
-        phase: 'splash',
+        phase: authOnly ? 'auth' : 'splash',
+        authenticationOnly: authOnly,
+        ...(authOnly ? { authMode: 'signin' as const } : {}),
         nuxColor: nativeNuxInitialColor(),
         nuxLook: nativeNuxInitialLook(),
         nuxWorkspace: nativeNuxWorkspace(),
@@ -4327,7 +4351,7 @@ async function playStartupNativeNux(): Promise<boolean> {
         forgetProfileSpacePresentation(host.id)
         if (!settled) { nativeNuxAnalytics.finish(false); finish(false) }
       })
-      createAndRegisterManagedWindow({
+      const initialBrowser = createAndRegisterManagedWindow({
         profileId: selectedSpace.profileId, spaceId: selectedSpace.id, show: false,
         ...(saved ? { tabSessionWindowId: saved.id } : {}),
         browserTabSessionWindow: nuxInitialBrowserSession(saved ? {
@@ -4342,6 +4366,7 @@ async function playStartupNativeNux(): Promise<boolean> {
           opened = bridge.showNuxInBrowserWindow(host.getNativeWindowHandle(), data, callbacks)
         },
       })
+      onBrowserCreated?.(initialBrowser)
     } catch (error) {
       console.warn('[browser-shell:nux] same-window startup could not attach', error)
       opened = false
@@ -4384,19 +4409,44 @@ async function restoreStartupNuxOrInitialBrowserWindows(
       hasStoredProfilesBeforeBootstrap,
     })
   }
-  if (shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap)) {
+  let mode: 'onboarding' | 'reauth' | null = null
+  try {
+    mode = await startupNativeAuthMode({
+      skip: process.env[SKIP_STARTUP_NUX_ENV] === '1',
+      onboarding: shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap),
+      session: getWorkOSAuthSession,
+    })
+  } catch (error) {
+    // Do not mistake a temporarily unavailable Keychain for confirmed sign-out.
+    // The renderer remains auth-gated and can retry its existing session read.
+    console.warn('[browser-shell:nux] account state unavailable at startup', error)
+  }
+  if (mode) {
     startupDebug('main:startup-nux:start', {
       hasStoredProfilesBeforeBootstrap,
     })
-    const completed = await playStartupNativeNux()
+    const reauthBrowser: { current?: BrowserWindow } = {}
+    const completed = await playStartupNativeNux(mode, window => { reauthBrowser.current = window })
     startupDebug('main:startup-nux:end', {
       completed,
       windowCount: BrowserWindow.getAllWindows().length,
     })
+    if (appQuitRequested) return
+    if (mode === 'reauth') {
+      // Reauthentication owns one existing session root, not the complete
+      // saved-window catalog. Continue the ordinary restart/restore path and
+      // exclude only that exact live root to avoid duplicating its auth host.
+      const window = reauthBrowser.current
+      const profileId = window && !window.isDestroyed() ? profileWindowManager.getWindowProfileId(window.id) : null
+      const sessionId = window && !window.isDestroyed() ? getTabSessionWindowId(window.id) : null
+      await restoreInitialBrowserWindows({ seedGettingStartedTabs: false,
+        ...(profileId && sessionId ? { alreadyRestored: { profileId, sessionId } } : {}),
+      })
+      return
+    }
     // The NUX already owns an actual browser, including retained Space runtimes.
     // Do not restore a second visible window after fading out its native view.
     if (BrowserWindow.getAllWindows().some(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser')) return
-    if (appQuitRequested) return
   }
 
   const shouldSeedGettingStartedTabs = shouldSeedNativeNuxGettingStartedTabs()
@@ -5967,9 +6017,12 @@ function reserveBrowserSessionRestore(roots: Array<{ profileId: string; sessionI
   }))
 }
 
+type StartupRestoredWindow = { profileId: string; sessionId: string }
+
 async function restoreProfileBrowserWindows(
   profileId: string,
   restoredWindows: BrowserShellProfileWindowSession[],
+  alreadyRestored?: StartupRestoredWindow,
 ): Promise<number> {
   startupDebug('main:restore-profile-windows:start', {
     profileId,
@@ -5978,6 +6031,7 @@ async function restoreProfileBrowserWindows(
   })
   await waitForRestoredBrowserWindowExtensions(profileId, restoredWindows)
   for (const [index, restoredWindow] of restoredWindows.entries()) {
+    if (alreadyRestored?.profileId === profileId && alreadyRestored.sessionId === restoredWindow.id) continue
     startupDebug('main:restore-profile-windows:create-window', {
       profileId,
       index,
@@ -6006,7 +6060,7 @@ async function restoreProfileBrowserWindows(
   return restoredWindows.length
 }
 
-async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
+async function restoreUpdateRestartBrowserWindows(alreadyRestored?: StartupRestoredWindow): Promise<boolean> {
   startupDebug('main:restore-update-restart:start')
   const intent = consumeUpdateRestartRestoreIntent(readLastActiveSpace())
   if (!intent) {
@@ -6060,7 +6114,7 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
   reserveBrowserSessionRestore([...windowsByProfileId].flatMap(([profileId, windows]) =>
     windows.map(window => ({ profileId, sessionId: window.id }))))
   for (const [profileId, restoredWindows] of windowsByProfileId) {
-    restoredCount += await restoreProfileBrowserWindows(profileId, restoredWindows)
+    restoredCount += await restoreProfileBrowserWindows(profileId, restoredWindows, alreadyRestored)
   }
   startupDebug('main:restore-update-restart:end', {
     restoredCount,
@@ -6070,10 +6124,10 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
 }
 
 async function restoreInitialBrowserWindows(
-  options: { seedGettingStartedTabs?: boolean } = {},
+  options: { seedGettingStartedTabs?: boolean; alreadyRestored?: StartupRestoredWindow } = {},
 ): Promise<boolean> {
   startupDebug('main:restore-initial-windows:start')
-  if (await restoreUpdateRestartBrowserWindows()) {
+  if (await restoreUpdateRestartBrowserWindows(options.alreadyRestored)) {
     startupDebug('main:restore-initial-windows:used-update-restart')
     return false
   }
@@ -6098,6 +6152,7 @@ async function restoreInitialBrowserWindows(
     restoredWindowIds: restoredWindows.map((window) => window.id),
   })
   if (restoredWindows.length === 0) {
+    if (options.alreadyRestored?.profileId === profileId) return false
     startupDebug('main:restore-initial-windows:create-default-window', {
       profileId,
       seedGettingStartedTabs: options.seedGettingStartedTabs === true,
@@ -6141,6 +6196,7 @@ async function restoreInitialBrowserWindows(
         ...(snapshot.layout ? { layout: snapshot.layout } : {}),
       }
     }),
+    options.alreadyRestored,
   )
   startupDebug('main:restore-initial-windows:end-restored-windows', {
     profileId,

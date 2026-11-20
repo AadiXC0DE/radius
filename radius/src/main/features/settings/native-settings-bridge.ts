@@ -194,6 +194,8 @@ export type NativeNuxHarness = {
 }
 
 export type NativeNuxWindowData = {
+  authenticationOnly?: boolean
+  authMode?: NativeNuxAuthMode
   nuxWorkspace?: ReturnType<typeof import('@main/features/nux/nux-appearance-preview').nuxAppearancePreview>
   nuxLook?: SpaceLook
   importResult?: { id: string; title: string; detail: string; status: string }
@@ -234,6 +236,8 @@ export type NativeNuxWindowData = {
 }
 
 export type NativeNuxWindowUpdate = {
+  /** Account auth succeeded; the primary control retries only browser handoff. */
+  authHandoffReady?: boolean
   nuxWorkspace?: NativeNuxWindowData['nuxWorkspace']
   nuxLook?: SpaceLook
   importResult?: NativeNuxWindowData['importResult']

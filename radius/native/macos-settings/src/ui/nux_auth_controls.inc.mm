@@ -4,6 +4,11 @@ typedef NS_ENUM(NSInteger, RadiusNuxAuthProviderIcon) {
   RadiusNuxAuthProviderIconGitHub,
 };
 
+static BOOL RadiusNuxAuthHandoffReady(NSDictionary* configuration) {
+  return [configuration[@"authenticationOnly"] isEqual:@YES] &&
+    [configuration[@"authHandoffReady"] isEqual:@YES];
+}
+
 static NSString* RadiusNuxAuthProviderIconSvg(RadiusNuxAuthProviderIcon providerIcon) {
   if (providerIcon == RadiusNuxAuthProviderIconGoogle) {
     return @"<svg viewBox=\"0 0 18 18\" xmlns=\"http://www.w3.org/2000/svg\">"

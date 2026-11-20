@@ -34,6 +34,7 @@ function harness() {
     console: { warn: () => {} },
     startupNativeNuxBrowserWindow: host as typeof host | null,
     startupNativeNuxInProgress: true,
+    startupNativeNuxAuthOnly: false,
     startupNativeNuxCompletionPending: false,
     startupNativeNuxCloseRequestedAsCompletion: false,
     startupNativeNuxGettingStartedSeeded: false,
@@ -60,6 +61,7 @@ function harness() {
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   runInNewContext(code, state)
   const bridge = {
+    updateNuxWindow: (_data: unknown) => true,
     showNuxConfirmation: () => { events.push('error'); return 0 },
     completeNuxInBrowserWindow: () => { events.push('fade'); return true },
     focusNuxWindow: () => { events.push('focus') },
@@ -80,6 +82,15 @@ test('prepare the real native browser before fading; duplicate Return cannot com
   await h.complete()
   assert.equal(h.events.filter(event => event === 'fade').length, 1)
   assert.equal(h.state.startupNativeNuxCloseRequestedAsCompletion, true)
+})
+
+test('returning auth handoff preserves the active Space and never seeds education tabs', async () => {
+  const h = harness()
+  h.state.startupNativeNuxAuthOnly = true
+  await h.complete()
+  assert.ok(h.events.includes('fade'))
+  assert.ok(!h.events.includes('switch-in-same-host'))
+  assert.ok(!h.events.includes('seed'))
 })
 
 test('final click consumes the prewarmed browser without repeating collection, switch or readiness work', async () => {
@@ -136,6 +147,21 @@ test('failed native completion keeps the actual overlay available and permits re
   assert.ok(h.events.includes('error'))
   assert.equal(h.state.startupNativeNuxCompletionPending, false)
   assert.equal(h.state.startupNativeNuxPreparation, null)
+})
+
+test('failed returning-auth handoff enables Open Radius without another authentication', async () => {
+  const h = harness()
+  h.state.startupNativeNuxAuthOnly = true
+  const updates: unknown[] = []
+  h.bridge.updateNuxWindow = data => { updates.push(JSON.parse(JSON.stringify(data))); return true }
+  h.bridge.completeNuxInBrowserWindow = () => false
+  await h.complete()
+  assert.deepEqual(updates.at(-1), { phase: 'auth', authHandoffReady: true, busy: false,
+    error: 'You’re signed in. Try Open Radius again.' })
+  assert.equal(h.state.startupNativeNuxCompletionPending, false)
+  h.bridge.completeNuxInBrowserWindow = () => { h.events.push('fade'); return true }
+  await h.complete()
+  assert.equal(h.events.filter(event => event === 'fade').length, 1)
 })
 
 for (const type of ['set-default-browser', 'close', 'show-stamp']) {
@@ -225,8 +251,8 @@ test('startup installs a view before load and never opens a standalone NUX panel
   assert.match(restore, /getWindowContext\(window\).mode === 'browser'\)\) return/)
 })
 
-for (const outcome of ['complete', 'cancel', 'unavailable', 'throw', 'closed'] as const) {
-  test(`actual startup NUX prompt suppression lifecycle: ${outcome}`, async () => {
+for (const mode of ['onboarding', 'reauth'] as const) for (const outcome of ['complete', 'cancel', 'unavailable', 'throw', 'closed'] as const) {
+  test(`actual startup NUX prompt suppression lifecycle: ${mode}, ${outcome}`, async () => {
     const nativeCompleted = outcome === 'complete'
     const events: string[] = []
     let onClose: ((completed: boolean) => void) | undefined
@@ -235,15 +261,20 @@ for (const outcome of ['complete', 'cancel', 'unavailable', 'throw', 'closed'] a
     }) as unknown as BrowserWindow
     let current = true
     const state = {
-      exports: {} as { start: () => Promise<boolean> },
+      exports: {} as { start: (mode: 'onboarding' | 'reauth') => Promise<boolean> },
       console: { warn: () => {} },
       suppressBrowserPrompts,
+      startupNativeNuxAuthOnly: false,
       isProfileSpacePresentationHost: () => true,
       forgetProfileSpacePresentation: () => {},
       showWindowRespectingActivationMode: () => {},
       createMacNativeSettingsBridge: () => ({
         isAvailable: () => true,
         showNuxInBrowserWindow: (_handle: Buffer, _data: unknown, callbacks: { onClose: (completed: boolean) => void }) => {
+          const data = _data as { phase: string; authenticationOnly: boolean; authMode?: string }
+          assert.equal(data.phase, mode === 'reauth' ? 'auth' : 'splash')
+          assert.equal(data.authenticationOnly, mode === 'reauth')
+          if (mode === 'reauth') assert.equal(data.authMode, 'signin')
           assert.equal(browserPromptsSuppressed(window), true, 'guard installed before native attachment')
           onClose = callbacks.onClose; events.push('attach-before-load')
           if (outcome === 'throw') throw new Error('fixture attach failed')
@@ -265,7 +296,7 @@ for (const outcome of ['complete', 'cancel', 'unavailable', 'throw', 'closed'] a
       profileRegistry: { getProfile: () => ({ id: 'profile', createdAtMs: 1 }) },
       startupNativeNuxPreparation: null,
       createNativeNuxPasswordSetup: () => ({ snapshot: () => ({}) }),
-      markNativeNuxStartupStarted: () => {},
+      markNativeNuxStartupStarted: () => { assert.equal(mode, 'onboarding', 'reauth must not restart the completion marker') },
       markNativeNuxStartupCompleted: () => { events.push('persist-completed') },
       retireCompletedNuxBootstrapProfile: async (host: unknown) => {
         assert.equal(host, window); events.push('retire-bootstrap')
@@ -292,7 +323,7 @@ for (const outcome of ['complete', 'cancel', 'unavailable', 'throw', 'closed'] a
     const code = ts.transpileModule(`${functions(main, ['playStartupNativeNux'])}\nexports.start = playStartupNativeNux`,
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
     runInNewContext(code, state)
-    const completion = state.exports.start()
+    const completion = state.exports.start(mode)
     if (outcome === 'unavailable' || outcome === 'throw') {
       assert.equal(await completion, false)
       assert.equal(browserPromptsSuppressed(window), false, 'failed attachment cannot leave the browser blocked')
@@ -306,9 +337,9 @@ for (const outcome of ['complete', 'cancel', 'unavailable', 'throw', 'closed'] a
     else { assert.ok(onClose); onClose(nativeCompleted) }
     assert.equal(await completion, nativeCompleted)
     assert.equal(browserPromptsSuppressed(window), false)
-    assert.equal(events.includes('persist-completed'), nativeCompleted)
+    assert.equal(events.includes('persist-completed'), nativeCompleted && mode === 'onboarding')
     assert.equal(events.includes('restore-browser-focus'), nativeCompleted)
-    assert.equal(events.includes('retire-bootstrap'), nativeCompleted)
+    assert.equal(events.includes('retire-bootstrap'), nativeCompleted && mode === 'onboarding')
     assert.equal(state.startupNativeNuxBrowserWindow, null)
     assert.equal(state.startupNativeNuxInProgress, false)
     await new Promise(setImmediate)

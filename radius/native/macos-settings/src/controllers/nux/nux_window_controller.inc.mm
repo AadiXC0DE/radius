@@ -2363,7 +2363,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   } else if ([requestedPhase isEqualToString:@"stamp"]) {
     [self renderStampRevealScene];
   } else if ([requestedPhase isEqualToString:@"auth"]) {
-    [self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO];
+    [self renderAuthFormSceneWithMode:NativeString(data[@"authMode"],@"signup") email:@"" error:@"" busy:NO];
   } else if ([requestedPhase isEqualToString:@"intro"]) {
     [self renderIntroScene];
   } else if ([requestedPhase isEqualToString:@"welcome"]) {
@@ -2767,6 +2767,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   }
   id firstNameValue = DictionaryValue(data, @"firstName");
   if (firstNameValue) merged[@"firstName"] = firstNameValue;
+  if ([data[@"authHandoffReady"] isKindOfClass:NSNumber.class]) merged[@"authHandoffReady"] = data[@"authHandoffReady"];
   id lastNameValue = DictionaryValue(data, @"lastName");
   if (lastNameValue) merged[@"lastName"] = lastNameValue;
   // Replace the complete metadata snapshot, including its session identity.
@@ -3101,6 +3102,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (BOOL)shouldShowBottomNavigation {
+  if ([self.configuration[@"authenticationOnly"] boolValue]) return NO;
   NSString* phase = self.phase ?: @"";
   if ([@[@"splash", @"intro", @"auth", @"welcome", @"appearance", @"password-setup", @"import-result"] containsObject:phase]) return YES;
   return [phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"] || [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"privacy"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
@@ -3396,12 +3398,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (BOOL)canNavigateBackward {
+  if ([self.configuration[@"authenticationOnly"] boolValue] && !RadiusNuxAuthIsVerificationStep(self.authStep)) return NO;
   NSString* phase = self.phase ?: @"";
   if ([phase isEqualToString:@"password-setup"]) {
     NSDictionary* snapshot = NativeDictionary(DictionaryValue(self.configuration, @"passwordSetup"));
     return ![snapshot[@"busy"] boolValue] && ![snapshot[@"view"] isEqual:@"import-summary"];
   }
-  if ([phase isEqualToString:@"auth"]) return !self.authBusy;
+  if ([phase isEqualToString:@"auth"]) return !self.authBusy && !RadiusNuxAuthHandoffReady(self.configuration);
   if ([phase isEqualToString:@"intro"] || [phase isEqualToString:@"welcome"]) return YES;
   if (![self shouldShowBottomNavigation]) return NO;
   if ([phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"]) return NO;
@@ -3704,6 +3707,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)setAuthControlsEnabled:(BOOL)enabled {
+  BOOL primaryEnabled = enabled;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) enabled = NO;
   self.authEmailField.enabled = enabled;
   self.authPasswordField.enabled = enabled;
   self.authConfirmField.enabled = enabled && self.authSignupMode;
@@ -3720,7 +3725,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if ([self.authVerificationCodeField.superview isKindOfClass:RadiusNuxAuthFieldHost.class]) {
     [(RadiusNuxAuthFieldHost*)self.authVerificationCodeField.superview setEnabled:enabled];
   }
-  self.authSubmitButton.enabled = enabled;
+  self.authSubmitButton.enabled = primaryEnabled;
   self.authModeButton.enabled = enabled;
   self.authVerificationBackButton.enabled = enabled;
   self.authGoogleButton.enabled = enabled;
@@ -3733,6 +3738,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.authSubmitButton.title = RadiusNuxAuthIsVerificationStep(self.authStep)
     ? RadiusNuxAuthVerificationSubmitText(busy)
     : RadiusNuxAuthSubmitText(self.authSignupMode, busy);
+  if (RadiusNuxAuthHandoffReady(self.configuration)) self.authSubmitButton.title = busy ? @"Opening..." : @"Open Radius";
+  if (!busy && RadiusNuxAuthHandoffReady(self.configuration)) [self.panel makeFirstResponder:self.authSubmitButton];
   if(RadiusNuxAuthIsVerificationStep(self.authStep))[self layoutSettingsAuthForm];
   if (!busy) {
     self.authGoogleButton.title = @"Google";
@@ -4382,6 +4389,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)toggleAuthMode:(id)sender {
   (void)sender;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) return;
   if(self.authBusy||![self.phase isEqual:@"auth"]||RadiusNuxAuthIsVerificationStep(self.authStep))return;
   NSString* email = self.authEmailField.stringValue ?: @"";
   NSString* nextMode = self.authSignupMode ? @"signin" : @"signup";
@@ -4394,6 +4402,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)submitAuthForm:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) {
+    [self setAuthBusy:YES]; EmitNuxActionPayload(@{@"type":@"close"}); return;
+  }
 
   EmitNuxAnalyticsInteraction(@"auth_submit_selected", @{
     @"authMode" : self.authSignupMode ? @"signup" : @"signin",
@@ -4425,6 +4436,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)submitAuthVerificationCode:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) {
+    [self setAuthBusy:YES]; EmitNuxActionPayload(@{@"type":@"close"}); return;
+  }
 
   EmitNuxAnalyticsInteraction(@"auth_verification_submit_selected", @{
     @"authMethod" : @"email_verification",
@@ -4447,6 +4461,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)goBackFromAuthVerification:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) return;
   [self showAuthError:@""];
   EmitNuxActionPayload(@{ @"type" : @"auth-verification-back" });
 }
@@ -4454,6 +4469,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)startGoogleAuth:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) return;
   EmitNuxAnalyticsInteraction(@"auth_oauth_selected", @{
     @"authMode" : self.authSignupMode ? @"signup" : @"signin",
     @"authMethod" : @"oauth",
@@ -4474,6 +4490,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)startGitHubAuth:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) return;
   EmitNuxAnalyticsInteraction(@"auth_oauth_selected", @{
     @"authMode" : self.authSignupMode ? @"signup" : @"signin",
     @"authMethod" : @"oauth",
