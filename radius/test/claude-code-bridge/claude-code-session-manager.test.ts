@@ -2031,3 +2031,47 @@ test('unexpected SDK closure emits interrupted child lifecycle before ending the
   await turn
   assert.equal(subagentStore.read('closing').agents[0]?.status, 'interrupted')
 })
+
+function requestNamingAPage(conversationId: string): BrowserShellChatStartRequest {
+  const request = startRequest({ conversationId, text: 'and the second paragraph?' })
+  ;(request.request as { resolvedTabAttachments?: unknown }).resolvedTabAttachments = [{
+    descriptor: { kind: 'browser-tab', tabId: 'tab:42', tabIds: ['tab:42'], url: 'https://example.test/article' },
+    canonicalUrl: 'https://example.test/article',
+    urlTransformHash: 'deadbeef',
+    title: 'Article',
+    contentMarkdown: 'The quarterly figures are in the table below.',
+    methods: ['generic'],
+    conversionStrategy: 'convertHTMLToMarkdown',
+    linkStyle: 'text',
+    fetchedAt: 0,
+    truncated: false,
+    // An earlier turn of this conversation delivered it.
+    alreadyProvided: true,
+  }]
+  return request
+}
+
+test('a resumed Claude session is only reminded of a page it was already given', async (t) => {
+  const { manager, clients, sessionIds } = managerWithFakes()
+  t.after(() => manager.closeAll())
+  sessionIds.set('page-resumed', 'claude-session-1')
+  const turn = manager.startTurn(turnOpts(requestNamingAPage('page-resumed'), recordingSink().sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+
+  assert.match(clients[0].sent[0].text, /1\. Article — https:\/\/example\.test\/article \[unchanged since it was provided earlier in this conversation\]/)
+  assert.doesNotMatch(clients[0].sent[0].text, /quarterly figures/)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: 'done', num_turns: 1 })
+  await turn
+})
+
+test('a Claude session with nothing to resume is given the page itself', async (t) => {
+  const { manager, clients } = managerWithFakes()
+  t.after(() => manager.closeAll())
+  const turn = manager.startTurn(turnOpts(requestNamingAPage('page-fresh'), recordingSink().sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+
+  assert.match(clients[0].sent[0].text, /1\. Article — https:\/\/example\.test\/article\n```markdown\nThe quarterly figures are in the table below\.\n```/)
+  assert.doesNotMatch(clients[0].sent[0].text, /unchanged since/)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: 'done', num_turns: 1 })
+  await turn
+})

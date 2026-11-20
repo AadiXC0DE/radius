@@ -48,7 +48,7 @@ import {
   classifyChatAttachmentKind,
   isImageAttachmentKind,
 } from '@shared/chat/attachment-kinds'
-import { safeBuildTabContextBlock } from '@main/lib/content-fetch/tab-context-prompt.ts'
+import { safeBuildTabContextBlock, withFullTabContext } from '@main/lib/content-fetch/tab-context-prompt.ts'
 import { buildSelectedSkillPrompt } from '@main/lib/skills/selected-skill-context.ts'
 import { getCursorAgentThreadStore } from './thread-map.ts'
 import { cursorCustomToolsFromDefinitions } from './dynamic-tools.ts'
@@ -321,7 +321,7 @@ async function createOrResumeCursorAgent(args: {
   customTools: Record<string, SDKCustomTool>
   mode: 'agent' | 'plan'
   store: LocalAgentStore
-}): Promise<SDKAgent> {
+}): Promise<{ agent: SDKAgent; resumed: boolean }> {
   const { Agent } = await import('@cursor/sdk')
   const threadStore = getCursorAgentThreadStore()
   const existingAgentId = threadStore.getCursorAgentId(args.request.conversationId)
@@ -354,7 +354,7 @@ async function createOrResumeCursorAgent(args: {
         conversationId: args.request.conversationId,
         agentId: agent.agentId,
       })
-      return agent
+      return { agent, resumed: true }
     } catch (error) {
       warnHarnessRuntime('cursor-agent:resume-agent-failed-create-new', {
         conversationId: args.request.conversationId,
@@ -382,7 +382,7 @@ async function createOrResumeCursorAgent(args: {
     conversationId: args.request.conversationId,
     agentId: agent.agentId,
   })
-  return agent
+  return { agent, resumed: false }
 }
 
 export async function runCursorAgentChat(opts: RunOptions): Promise<void> {
@@ -486,7 +486,7 @@ export async function runCursorAgentChat(opts: RunOptions): Promise<void> {
     const model: ModelSelection = {
       id: cursorModelFromRuntimeModel(modelId),
     }
-    const agent = await createOrResumeCursorAgent({
+    const { agent, resumed } = await createOrResumeCursorAgent({
       apiKey: resolvedAuth.apiKey,
       cwd,
       request,
@@ -496,6 +496,8 @@ export async function runCursorAgentChat(opts: RunOptions): Promise<void> {
       store,
     })
     active.agent = agent
+    // A new agent has none of the conversation's earlier messages.
+    if (!resumed) userMessage.text = withFullTabContext(userMessage.text, request)
     if (active.aborted) {
       debugHarnessRuntime('cursor-agent:aborted-before-send', {
         requestId,

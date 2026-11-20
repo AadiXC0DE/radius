@@ -31,7 +31,7 @@ import {
   codexUsesNativeConfigurationDefaults,
 } from '@shared/codex/codex-bridge-runtime'
 import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
-import { safeBuildTabContextBlock } from '@main/lib/content-fetch/tab-context-prompt.ts'
+import { safeBuildTabContextBlock, withFullTabContext } from '@main/lib/content-fetch/tab-context-prompt.ts'
 import {
   buildAttachedFilesPromptBlock,
   prepareFileAttachmentsForAgent,
@@ -1256,6 +1256,15 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     })
     active.threadId = thread.threadId
     modelId = thread.modelId
+    if (thread.sessionState !== 'resume') {
+      // A new thread, or one rebuilt from a readable summary of the old one,
+      // has none of the page content earlier messages carried.
+      for (const item of turnInput.input) {
+        if (item.type === 'text' && typeof item.text === 'string') {
+          item.text = withFullTabContext(item.text, request)
+        }
+      }
+    }
     if (thread.recoveryInput) {
       turnInput.input.unshift(thread.recoveryInput)
       emitCanonicalEvents(sink, [normalizer.systemNotice(
