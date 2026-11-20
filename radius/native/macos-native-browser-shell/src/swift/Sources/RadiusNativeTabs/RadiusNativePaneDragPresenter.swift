@@ -21,6 +21,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
   }
   private weak var root: NSView?
   private weak var source: NSView?
+  private weak var modelSource: NSView?
   private weak var trace: RadiusNativePerformanceTrace?
   private var configuration: Configuration?
   private var frozen: Configuration?
@@ -87,9 +88,10 @@ final class RadiusNativePaneDragPresenter: NSObject {
     }
     return false
   }
-  init(root: NSView, source: NSView, trace: RadiusNativePerformanceTrace? = nil,
+  init(root: NSView, source: NSView, modelSource: NSView? = nil, trace: RadiusNativePerformanceTrace? = nil,
        dragCoordinator: RadiusNativeDragCoordinator = RadiusNativeDragCoordinator()) {
     self.root = root; self.source = source; self.trace = trace
+    self.modelSource = modelSource ?? source
     self.dragCoordinator = dragCoordinator
     chrome.compositorOwnsPanes = true
     super.init()
@@ -148,7 +150,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
       let previous = sidebarSingletonSurface; sidebarSingletonSurface = nil
       previous?.cancel(); return
     }
-    guard !active, let config = configuration, let root, let source,
+    guard !active, let config = configuration, let root, let modelSource,
       config.projection.snapshot.revision == split.layoutRevision,
       config.projection.snapshot.root.paneIDs.count == 1,
       let id = config.projection.snapshot.root.paneIDs.first else { return }
@@ -159,7 +161,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
         let header = captureHeader?(id, split.source,
           .init(x: pane.minX, y: pane.minY, width: pane.width, height: viewport.minY - pane.minY), scale)
         let surface = try RadiusNativeSingletonSurface(configuration: config, drop: split,
-          root: root, source: source, header: header, scale: scale)
+          root: root, source: modelSource, header: header, scale: scale)
         sidebarSingletonSurface = surface
         surface.onPresentation = { [weak self] active in self?.onPresentation?(active) }
         surface.onFinished = { [weak self] in self?.showSidebarSingleton(nil, force: true) }
@@ -221,7 +223,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
       }), uniquingKeysWith: { _, rhs in rhs })
   }
   private func beginSurfaces() throws {
-    guard surfaces == nil, let source, let root, let frozen else { return }
+    guard surfaces == nil, let modelSource, let root, let frozen else { return }
     interaction.prepare()
     if frozen.panes.count == 1 {
       // There is no residual split to project. Keep the sole page in place
@@ -270,7 +272,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
       captureCardPaint?(slot.id, Int(slot.tabID)).map { (slot.id, $0) }
     })
     dragShadows = RadiusNativePaneDragShadows(styles: paints, outer: frozen.bounds, bounds: root.bounds)
-    let client = try NativeBrowserClient(nativeContentView: Unmanaged.passUnretained(source).toOpaque())
+    let client = try NativeBrowserClient(nativeContentView: Unmanaged.passUnretained(modelSource).toOpaque())
     let snapshot = try client.readSnapshot()
     guard snapshot.layoutRevision == frozen.projection.snapshot.revision else {
       try client.close(); throw PaneLayoutError.staleRevision

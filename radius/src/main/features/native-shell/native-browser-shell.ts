@@ -794,6 +794,7 @@ export function registerNativeBrowserShellHandlers(options: {
             }
           })
         },
+        nativeSourceWindow.getNativeWindowHandle(),
       )
       if (!shown) {
         diagnostic('native-shell:bridge-show-failed')

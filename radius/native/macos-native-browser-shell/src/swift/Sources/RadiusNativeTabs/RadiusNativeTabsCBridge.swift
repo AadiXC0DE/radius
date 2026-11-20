@@ -206,7 +206,22 @@ public func radiusNativeTabsCreate(
   _ geometryCallback: RadiusNativeTabsGeometryCallback?,
   _ geometryCallbackContext: UnsafeMutableRawPointer?
 ) -> UnsafeMutableRawPointer? {
+  radiusNativeTabsCreateWithModelOwner(sourceViewPointer, sourceViewPointer,
+    stateJSON, callback, callbackContext, geometryCallback, geometryCallbackContext)
+}
+
+@_cdecl("RadiusNativeTabsCreateWithModelOwner")
+public func radiusNativeTabsCreateWithModelOwner(
+  _ sourceViewPointer: UnsafeMutableRawPointer?,
+  _ modelSourceViewPointer: UnsafeMutableRawPointer?,
+  _ stateJSON: UnsafePointer<CChar>?,
+  _ callback: RadiusNativeTabsIntentCallback?,
+  _ callbackContext: UnsafeMutableRawPointer?,
+  _ geometryCallback: RadiusNativeTabsGeometryCallback?,
+  _ geometryCallbackContext: UnsafeMutableRawPointer?
+) -> UnsafeMutableRawPointer? {
   guard let sourceViewPointer,
+    let modelSourceViewPointer,
     let state = decodeState(stateJSON),
     let callback,
     let geometryCallback
@@ -215,8 +230,10 @@ public func radiusNativeTabsCreate(
   }
   return onMain {
     let sourceView = Unmanaged<NSView>.fromOpaque(sourceViewPointer).takeUnretainedValue()
+    let modelSourceView = Unmanaged<NSView>.fromOpaque(modelSourceViewPointer).takeUnretainedValue()
     let controller = RadiusNativeBrowserShellController(
       sourceView: sourceView,
+      modelSourceView: modelSourceView,
       state: state,
       intentHandler: { payload in
         guard JSONSerialization.isValidJSONObject(payload),

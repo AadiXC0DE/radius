@@ -2111,6 +2111,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let sidebarPageActions = RadiusNativeSidebarPageActions()
   private var pendingSidebarPageActionsTarget: RadiusNativeURLBarTarget?
   private weak var sourceView: NSView?
+  // Physical rehosting must never change the Space whose native model owns
+  // the tabs. This can be a hidden runtime window behind a neutral host.
+  private(set) weak var modelSourceView: NSView?
   private weak var parentWindow: NSWindow?
   private let intentDelivery: RadiusNativeIntentDelivery
   private let geometryHandler: RadiusNativeGeometryHandler
@@ -3393,19 +3396,21 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   convenience init(
     sourceView: NSView,
+    modelSourceView: NSView? = nil,
     state: RadiusNativeBrowserShellState,
     intentHandler: @escaping RadiusNativeIntentHandler,
     geometryHandler: @escaping RadiusNativeGeometryHandler = { _ in },
     sidebarPreferenceStore: RadiusNativeSidebarPreferenceStore = .standard,
     applicationIsActive: @escaping () -> Bool = { NSApplication.shared.isActive }
   ) {
-    self.init(sourceView: sourceView, state: state, intentDelivery: .legacyJSON(intentHandler),
+    self.init(sourceView: sourceView, modelSourceView: modelSourceView, state: state, intentDelivery: .legacyJSON(intentHandler),
       geometryHandler: geometryHandler, sidebarPreferenceStore: sidebarPreferenceStore,
       applicationIsActive: applicationIsActive)
   }
 
   init(
     sourceView: NSView,
+    modelSourceView: NSView? = nil,
     state: RadiusNativeBrowserShellState,
     intentDelivery: RadiusNativeIntentDelivery,
     geometryHandler: @escaping RadiusNativeGeometryHandler = { _ in },
@@ -3418,6 +3423,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     let style = RadiusNativeTabStyle.sidebarBrowser
     let metrics = style.metrics(sidebarWidth: state.sidebarWidth)
     self.sourceView = sourceView
+    self.modelSourceView = modelSourceView ?? sourceView
     self.motionCoordinator = motionCoordinator ?? RadiusTabMotionCoordinator()
     selectionGlide = RadiusNativeTabSelectionGlide(clock: selectionAnimationClock)
     selectedTabRevealScroll = RadiusNativeTabRevealScroll(clock: revealAnimationClock)
@@ -3450,6 +3456,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   func attach() -> Bool {
     guard !isAttached,
       let sourceView,
+      let modelSourceView,
+      modelSourceView.window != nil,
       let window = sourceView.window,
       let container = window.contentView,
       !container.bounds.isEmpty
@@ -3458,7 +3466,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     parentWindow = window
     if RadiusNativePaneDragPresenter.enabled {
-      let presenter = RadiusNativePaneDragPresenter(root: rootView, source: sourceView,
+      let presenter = RadiusNativePaneDragPresenter(root: rootView, source: sourceView, modelSource: modelSourceView,
         trace: performanceTrace, dragCoordinator: dragCoordinator)
       presenter.onPreviewRequest = { [weak self] operation, tabID in self?.onPanePreviewRequest?(operation, tabID) }
       presenter.canSplitSingleton = { [weak self] tabID in self?.canSplitSingleton(tabID) == true }
@@ -9097,9 +9105,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard let session = dragCoordinator.begin(source: .sidebar, tabIDs: presentation.draggedTabIds) else { return }
     sidebarDragSession = session
     if NativeBrowserClient.supportsPaneInsertion, presentation.draggedTabIds.count == 1, let source = presentation.draggedTabIds.first,
-      let geometry = sidebarPaneGeometry, let sourceView {
+      let geometry = sidebarPaneGeometry, let modelSourceView {
       do {
-        let client = try NativeBrowserClient(nativeContentView: Unmanaged.passUnretained(sourceView).toOpaque())
+        let client = try NativeBrowserClient(nativeContentView: Unmanaged.passUnretained(modelSourceView).toOpaque())
         do {
           let snapshot = try client.readSnapshot()
           // Rendered model revisions are not native mutation revisions. Freeze
