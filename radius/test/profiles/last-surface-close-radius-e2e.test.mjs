@@ -9,6 +9,7 @@ import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { instrumentPhysicalSurfaceClose, closePhysicalSurface, cleanupPhysicalSurfaceClose } from '../lib/physical-surface-close-fixture.mjs'
 import { readExpectedElectronVersion, assertElectronRuntimeVersion } from '../lib/electron-runtime-version.mjs'
 
 // Full built Radius, not a replacement BrowserWindow fixture. Adapted from the
@@ -483,6 +484,7 @@ for (const scenario of matrix) {
     await json(join(runDir, 'manifest.json'), { scenario, electron, electronVersion, fingerprint,
       gitCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim() })
     const processes = []
+    let instrumentation
     const launch = async () => {
       assert.deepEqual(await buildFingerprint(), fingerprint, 'Built Radius changed concurrently; rerun against a frozen build')
       const app = new RadiusProcess({ electron, fixture, runDir, generation: processes.length + 1 })
@@ -490,6 +492,7 @@ for (const scenario of matrix) {
       return app.start()
     }
     try {
+      instrumentation = await instrumentPhysicalSurfaceClose(radiusRoot, runDir, fixture)
       const app = await launch()
       const firstRoot = (await app.shells())[0].id
       const initialSpaces = await app.renderer(firstRoot, 'window.browserShell.profiles.listSpaces()')
@@ -519,7 +522,7 @@ for (const scenario of matrix) {
         }
         const survivor = await collectSurface(app, lastRoot, spaces, 'before-second-surface')
         const retiredIds = new Set(expected.flatMap(row => row.canonical.tabs.map(tab => tab.id)))
-        await app.closeSurface(firstRoot)
+        await closePhysicalSurface(app, firstRoot)
         await until('ordinary close removes only the first logical surface', async () => {
           const rows = await app.shells()
           return rows.length === spaces.length && originalIds.every(id => !rows.some(row => row.id === id))
@@ -531,7 +534,7 @@ for (const scenario of matrix) {
         assert(afterOrdinaryClose.every(row => row.canonical.tabs.every(tab => !retiredIds.has(tab.id))))
         expected = survivor
       }
-      await app.closeSurface(lastRoot)
+      await closePhysicalSurface(app, lastRoot)
       await app.waitForCleanExit()
       const restored = await launch()
       await until('exact restored Space runtime count', async () => (await restored.shells()).length === spaces.length)
@@ -541,7 +544,7 @@ for (const scenario of matrix) {
       await restored.assertHidden()
       // Cleanup also exercises the real final close; never app.exit()/destroy()
       // or a signal on a successful path.
-      await restored.closeSurface(restoredRoot)
+      await closePhysicalSurface(restored, restoredRoot)
       await restored.waitForCleanExit()
       assert.deepEqual(await buildFingerprint(), fingerprint, 'Built Radius changed during the run; result is invalid')
       await json(join(runDir, 'result.json'), { passed: true, scenario: scenario.name, exits: processes.map(app => app.exit) })
@@ -551,6 +554,7 @@ for (const scenario of matrix) {
       throw error
     } finally {
       for (const app of processes) if (!app.exit) await app.cleanupFailure()
+      if (instrumentation) await cleanupPhysicalSurfaceClose(instrumentation, processes)
     }
   })
 }
