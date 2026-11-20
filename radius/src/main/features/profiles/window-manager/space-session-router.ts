@@ -73,7 +73,7 @@ export class SpaceSessionRouter {
 
   /** Reserve every explicit root before any asynchronous extension wait or
    * eager collection creation. The last-shown surface gets legacy first choice. */
-  reserveRestore(roots: readonly SpaceSessionReference[]): void {
+  reserveRestore(roots: readonly SpaceSessionReference[], options: { reportUnassigned?: boolean } = {}): void {
     for (const root of roots) {
       this.remember(root)
       const surface = this.owners.get(key(root))
@@ -84,6 +84,7 @@ export class SpaceSessionRouter {
         if (space.id !== root.spaceId) this.select(root, space)
       }
     }
+    if (options.reportUnassigned === false) return
     const seen = new Set<string>()
     for (const root of roots) for (const space of this.host.spaces()) {
       if (seen.has(space.id)) continue
@@ -131,6 +132,9 @@ export class SpaceSessionRouter {
   /** A surface that never visited the selected Space still needs its own root
    * on restart; its prepared placeholder intentionally has no native snapshot. */
   additionalStartupRoots(space: BrowserShellSpace, roots: readonly SpaceSessionReference[]): SpaceSessionReference[] {
+    // Reserve explicit roots first, including their legacy counterparts. A
+    // recovery surface may only claim sessions those roots did not consume.
+    this.reserveRestore(roots, { reportUnassigned: false })
     const represented = new Set(roots.map(ref => this.owners.get(key(ref))).filter(Boolean))
     const result: SpaceSessionReference[] = []
     for (const surface of [...this.surfaces]) {
@@ -138,6 +142,23 @@ export class SpaceSessionRouter {
       const durable = surface.find(ref => ref.durable && this.host.readProfile(ref.profileId)?.windows.some(saved => saved.id === ref.sessionId))
       if (!durable) continue
       result.push(this.select(durable, space).reference)
+    }
+    // Legacy snapshots can outnumber the selected Space's windows. Persist a
+    // new logical surface for each leftover in the largest Space, filling it
+    // from other unowned Spaces before allocating another surface. Never
+    // overwrite an existing association or create/copy/delete native tab data.
+    for (const candidateSpace of this.host.spaces()) {
+      for (const saved of this.candidates(candidateSpace)) {
+        const reference = this.reference(candidateSpace, saved.id)
+        if (this.owners.has(key(reference))) continue
+        this.remember(reference, { durable: true })
+        const surface = this.owners.get(key(reference))
+        if (surface) this.legacyRestoreSurfaces.add(surface)
+        for (const other of this.host.spaces()) {
+          if (other.id !== candidateSpace.id) this.select(reference, other)
+        }
+        result.push(this.select(reference, space).reference)
+      }
     }
     return result
   }

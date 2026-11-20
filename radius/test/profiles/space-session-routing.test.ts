@@ -222,6 +222,7 @@ function mainRestoreFixture(update: boolean) {
     BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => windows },
     resolveProfileId: (id?: string) => id ?? 'default', readLastActiveSpace: () => 'work',
     readTabSessionWindows: (id: string) => orderBrowserShellProfileWindowsForStartup(snapshots.get(id)!.windows, snapshots.get(id)!.lastActiveWindowId),
+    readTabSessionProfile: (id: string) => snapshots.get(id) ?? null,
     waitForRestoredBrowserWindowExtensions: async () => {},
     consumeUpdateRestartRestoreIntent: () => update ? { createdAt: 1, windows: roots.map(row => ({ profileId: 'work', tabSessionWindowId: row.id, snapshot: row })) } : null,
     profileIdShouldPersistBrowserState: () => true,
@@ -258,8 +259,23 @@ for (const update of [false, true]) test(`${update ? 'update' : 'ordinary'} star
   const selected = await f.controller.switchTo(foreground, 'default')
   assert.equal(selected.window.snapshot?.tabs.length, 99)
   assert.equal(f.sessionIds.get(selected.window.id), 'legacy-0')
-  assert.equal(f.windows.length, 10)
-  assert.equal(new Set(f.windows.map(window => f.sessionIds.get(window.id))).size, 10)
+  assert.equal(f.windows.length, 12, 'Six surfaces each retain both Spaces')
+  assert.equal(new Set(f.windows.map(window => f.sessionIds.get(window.id))).size, 12)
+  assert.deepEqual(new Set(f.windows.map(window => f.sessionIds.get(window.id)).filter(id => id?.startsWith('legacy-'))),
+    new Set(Array.from({ length: 6 }, (_, i) => `legacy-${i}`)), 'No saved inactive session is left unreachable')
+})
+
+for (const update of [false, true]) test(`${update ? 'update' : 'ordinary'} recovery restores saved selected-Space tabs omitted from initial roots`, async () => {
+  const f = mainRestoreFixture(update)
+  const omitted = f.roots[0]
+  if (update) f.context.consumeUpdateRestartRestoreIntent = () => ({ createdAt: 1, windows: f.roots.slice(1).map(row => ({
+    profileId: 'work', tabSessionWindowId: row.id, snapshot: row,
+  })) })
+  else f.context.readTabSessionWindows = () => f.roots.slice(1)
+  await f.api.restoreInitialBrowserWindows()
+  const recovered = f.windows.find(window => f.sessionIds.get(window.id) === omitted.id)
+  assert(recovered, 'The saved selected-Space session needs its recovered root')
+  assert.deepEqual(recovered.snapshot?.tabs, omitted.tabs, 'A saved recovery root cannot be replaced by an empty placeholder')
 })
 
 test('the actual persistence gate excludes untouched placeholders and promotes user/background work', async () => {

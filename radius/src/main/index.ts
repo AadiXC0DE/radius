@@ -5985,6 +5985,25 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
     ])
   }
 
+  const roots = [...windowsByProfileId].flatMap(([profileId, windows]) => windows.flatMap(window => {
+    const space = spaceRegistry.spaceForSession(profileId, window.id)
+    return space ? [{ profileId, spaceId: space.id, sessionId: window.id }] : []
+  }))
+  const lastRoot = roots.at(-1)
+  const recoverySpace = lastRoot && spaceRegistry.get(lastRoot.spaceId)
+  if (recoverySpace) {
+    const additional = getSpaceSessionRouter().additionalStartupRoots(recoverySpace, roots)
+    if (additional.length) {
+      // An update intent can omit a saved selected-Space session. Restore its
+      // actual snapshot; only a never-visited Space needs an empty placeholder.
+      const saved = readTabSessionProfile(recoverySpace.profileId, true)
+      windowsByProfileId.set(recoverySpace.profileId, [
+        ...additional.map(root => saved?.windows.find(window => window.id === root.sessionId)
+          ?? { id: root.sessionId, updatedAt: 0, tabs: [], groups: [], activeTabId: null }),
+        ...(windowsByProfileId.get(recoverySpace.profileId) ?? []),
+      ])
+    }
+  }
   reserveBrowserSessionRestore([...windowsByProfileId].flatMap(([profileId, windows]) =>
     windows.map(window => ({ profileId, sessionId: window.id }))))
   for (const [profileId, restoredWindows] of windowsByProfileId) {
@@ -6014,9 +6033,11 @@ async function restoreInitialBrowserWindows(
     .filter(window => spaceRegistry.spaceForSession(profileId, window.id)?.id === selectedSpace.id)
   const roots = restoredWindows.map(window => ({ profileId, spaceId: selectedSpace.id, sessionId: window.id }))
   const additionalRoots = getSpaceSessionRouter().additionalStartupRoots(selectedSpace, roots)
-  restoredWindows.unshift(...additionalRoots.map(root => ({
-    id: root.sessionId, updatedAt: 0, tabs: [], groups: [], activeTabId: null,
-  })))
+  if (additionalRoots.length) {
+    const saved = readTabSessionProfile(profileId, true)
+    restoredWindows.unshift(...additionalRoots.map(root => saved?.windows.find(window => window.id === root.sessionId)
+      ?? { id: root.sessionId, updatedAt: 0, tabs: [], groups: [], activeTabId: null }))
+  }
   reserveBrowserSessionRestore(restoredWindows.map(window => ({ profileId, sessionId: window.id })))
   startupDebug('main:restore-initial-windows:profile-state', {
     profileId,

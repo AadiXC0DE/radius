@@ -11,9 +11,11 @@ import { setTimeout, clearTimeout } from 'node:timers'
 
 const require = createRequire(import.meta.url)
 const radiusRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const { build } = createRequire(require.resolve('electron-vite'))('esbuild')
+const dependencyRequire = process.env.RADIUS_TEST_DEPENDENCY_ROOT
+  ? createRequire(join(resolve(process.env.RADIUS_TEST_DEPENDENCY_ROOT), 'package.json')) : require
+const { build } = createRequire(dependencyRequire.resolve('electron-vite'))('esbuild')
 
-test('real native sessions survive app Space selection, update restart and ordinary restart', {
+test('every saved inactive Space session stays reachable through startup, update and restart', {
   skip: process.env.RADIUS_SESSION_RESTORE_E2E !== '1' || process.platform !== 'darwin', timeout: 180_000,
 }, async () => {
   const dir = process.env.RADIUS_SESSION_TEST_DIR || mkdtempSync(join(tmpdir(), 'radius-session-restore-'))
@@ -21,11 +23,13 @@ test('real native sessions survive app Space selection, update restart and ordin
   const bundle = join(dir, 'fixture.cjs')
   await build({ entryPoints: [join(radiusRoot, 'test/profiles/fixtures/space-session-restore-renderer.ts')],
     outfile: join(dir, 'renderer.cjs'), bundle: true, platform: 'node', format: 'iife', target: 'es2022',
-    external: ['electron'], tsconfig: join(radiusRoot, 'tsconfig.test.json'),
+    external: ['electron'], tsconfig: process.env.RADIUS_TEST_TSCONFIG || join(radiusRoot, 'tsconfig.test.json'),
+    nodePaths: process.env.RADIUS_TEST_DEPENDENCY_ROOT ? [join(resolve(process.env.RADIUS_TEST_DEPENDENCY_ROOT), 'node_modules')] : [],
   })
   await build({ entryPoints: [join(radiusRoot, 'test/profiles/fixtures/space-session-restore-electron.ts')],
     outfile: bundle, bundle: true, platform: 'node', format: 'cjs', target: 'node22',
-    external: ['electron'], tsconfig: join(radiusRoot, 'tsconfig.test.json'),
+    external: ['electron'], tsconfig: process.env.RADIUS_TEST_TSCONFIG || join(radiusRoot, 'tsconfig.test.json'),
+    nodePaths: process.env.RADIUS_TEST_DEPENDENCY_ROOT ? [join(resolve(process.env.RADIUS_TEST_DEPENDENCY_ROOT), 'node_modules')] : [],
     banner: { js: `require('electron').app.setActivationPolicy('accessory'); process.on('uncaughtException', error => { require('node:fs').writeFileSync(require('node:path').join(process.env.RADIUS_SESSION_TEST_DIR, process.env.RADIUS_SESSION_TEST_PHASE + '.json'), JSON.stringify({passed:false,error:String(error.stack || error)})); require('electron').app.exit(1); });` },
     logOverride: { 'empty-import-meta': 'silent' },
     plugins: [{ name: 'isolated-profile-and-monitoring', setup(builder) {
@@ -36,7 +40,7 @@ test('real native sessions survive app Space selection, update restart and ordin
         : 'export const withSentryMain = fn => fn(globalThis.__sessionTestSentry)', loader: 'js' }))
     } }],
   })
-  const electron = require('electron')
+  const electron = process.env.RADIUS_ELECTRON_EXEC_PATH || dependencyRequire('electron')
   const version = require(join(radiusRoot, 'package.json')).devDependencies['@sandbox-technologies/electron']
   for (const phase of ['seed', 'update', 'ordinary']) {
     const env = { ...process.env, RADIUS_SESSION_TEST_ROOT: radiusRoot, RADIUS_SESSION_TEST_DIR: dir,
@@ -56,6 +60,8 @@ test('real native sessions survive app Space selection, update restart and ordin
     const report = JSON.parse(readFileSync(join(dir, `${phase}.json`), 'utf8'))
     assert.equal(status, 0, `${phase}: ${report.error || output}`)
     assert.equal(report.passed, true, JSON.stringify(report))
+    assert.deepEqual(report.reachableInactive, report.savedInactive)
+    assert.equal(report.logicalRoots, 6)
     assert.equal(report.largeTabs, 99)
     assert.equal(report.largeGroups, 15)
     assert.equal(report.finalFlush, phase === 'seed' ? 'update' : 'quit')
