@@ -85,8 +85,8 @@ export function getChatPageDoneFaviconDataUri(_color?: string | null, theme?: Br
 
 // Compatibility exports for callers that still think in chat-specific terms.
 // Empty chat pages use the Radius logomark. Once the conversation has message
-// activity it uses Lucide's chat bubble; active agent runs swap in the animated
-// three-ball indicator; completed-but-unviewed chats add a blue unread dot.
+// activity it uses Lucide's chat bubble, including during active agent runs;
+// native tab chrome owns the trailing spinner. Unviewed completions add a blue dot.
 export const CHAT_PAGE_FAVICON_DATA_URI = RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI
 
 const TERMINAL_PAGE_FAVICON_LIGHT_COLOR = '#24292f'
@@ -224,7 +224,7 @@ export function getBrowserTabFaviconsForUrl(
   if (override) return [override]
 
   if (isChatPageUrl(url)) {
-    if (status === 'streaming') return [getChatPageStreamingFaviconDataUri(theme)]
+    if (status === 'streaming') return [getChatPageConversationFaviconDataUri(theme)]
     if (status === 'done') return [getChatPageDoneFaviconDataUri(badgeColor, theme)]
     return [getRadiusInternalPageFaviconDataUri(theme)]
   }

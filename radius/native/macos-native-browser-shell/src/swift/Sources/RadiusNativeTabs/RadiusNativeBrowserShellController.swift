@@ -804,6 +804,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
   private let faviconImages = RadiusNativeTabFaviconImageCache()
   let titleLabel = RadiusNativeInlineTabTitle()
   private let closeButton = RadiusNativeTabChromeButton()
+  private let activityView = RadiusNativeChatActivityView()
   private let shortcutHintView = RadiusNativeTabShortcutHintView(frame: .zero)
   private let statusView = RadiusNativeTabAudioButton()
   private var trackingAreaRef: NSTrackingArea?
@@ -831,6 +832,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
     closeButton.target = self
     closeButton.action = #selector(closePressed)
     addSubview(closeButton)
+    addSubview(activityView)
     addSubview(shortcutHintView)
 
     statusView.onPress = { [weak self] in
@@ -996,6 +998,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
     titleLabel.frame = geometry.titleFrame
     statusView.frame = geometry.statusFrame
     closeButton.frame = geometry.closeFrame
+    activityView.frame = geometry.closeFrame
     shortcutHintView.layoutBadge(anchor: geometry.closeFrame)
     titleLabel.frame = shortcutHintView.titleFrameAvoidingBadge(geometry.titleFrame)
   }
@@ -1041,7 +1044,6 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
       iconView.contentTintColor = nil
     }
 
-    iconView.setActivity(segment.faviconStatus, dark: dark, reducedMotion: reducedMotion)
     statusView.update(muted: segment.muted, tabId: segment.tabId)
     statusView.configure(kind: .closeSplit, active: segment.active, dark: dark, profileTint: .clear,
       reducedMotion: reducedMotion, appearance: visualStyle)
@@ -1051,7 +1053,10 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
     shortcutHintView.font = .systemFont(ofSize: CGFloat(visualStyle.tabTitleFontSize), weight: .regular)
     shortcutHintView.dark = dark
     shortcutHintView.textColor = visualStyle.secondaryText(dark: dark).nsColor
-    let closeVisible = shortcutHintView.isHidden && !titleLabel.isEditing && (hovered || rowHovered || window?.firstResponder === self)
+    let showsActivity = shortcutHintView.isHidden && !titleLabel.isEditing && segment.faviconStatus == .streaming
+    activityView.isHidden = !showsActivity
+    activityView.setActivity(showsActivity ? .streaming : nil, dark: dark, reducedMotion: reducedMotion)
+    let closeVisible = shortcutHintView.isHidden && !titleLabel.isEditing && !showsActivity && (hovered || rowHovered || window?.firstResponder === self)
     closeButton.isHidden = false
     closeButton.isEnabled = closeVisible
     closeButton.alphaValue = closeVisible ? 1 : 0
@@ -1277,6 +1282,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   private let faviconImages = RadiusNativeTabFaviconImageCache()
   private let titleLabel = RadiusNativeInlineTabTitle()
   private let closeButton = RadiusNativeTabChromeButton()
+  private let activityView = RadiusNativeChatActivityView()
   private let shortcutHintView = RadiusNativeTabShortcutHintView(frame: .zero)
   private let titleFadeMask = CAGradientLayer()
   private var titleFadeMaskBounds: CGRect?
@@ -1318,6 +1324,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     closeButton.target = self
     closeButton.action = #selector(closePressed)
     addSubview(closeButton)
+    addSubview(activityView)
     addSubview(shortcutHintView)
 
     statusView.onPress = { [weak self] in
@@ -1475,6 +1482,11 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     groupHeaderView?.frame = bounds
     iconView.frame = geometry.iconFrame
     closeButton.frame = geometry.closeFrame
+    // Pinned tiles have no close control; keep their favicon and place a small
+    // activity badge at its lower trailing edge.
+    activityView.frame = isPinnedTile
+      ? CGRect(x: geometry.iconFrame.maxX - 3, y: geometry.iconFrame.maxY - 5, width: 10, height: 10)
+      : geometry.closeFrame
     shortcutHintView.layoutBadge(anchor: isPinnedTile ? geometry.iconFrame : geometry.closeFrame,
       centered: isPinnedTile)
     statusView.frame = geometry.statusFrame
@@ -1856,11 +1868,14 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     shortcutHintView.font = .systemFont(ofSize: CGFloat(visualStyle.tabTitleFontSize), weight: .regular)
     shortcutHintView.dark = dark
     shortcutHintView.textColor = visualStyle.secondaryText(dark: dark).nsColor
-    closeButton.isHidden = !visualState.closeVisible || titleLabel.isEditing || !shortcutHintView.isHidden
+    let showsActivity = shortcutHintView.isHidden && !titleLabel.isEditing && !isHeader && !isSpacer && !isEmpty
+      && !isSplit && !item.isPinnedSplit && tab?.faviconStatus == .streaming
+    closeButton.isHidden = !visualState.closeVisible || titleLabel.isEditing || !shortcutHintView.isHidden || showsActivity
     closeButton.configure(kind:.closeTab,active:item.active,dark:dark,profileTint:radiusChromeTint(accentColor),
       reducedMotion:motionConfiguration.reducedMotion,appearance:visualStyle)
     iconView.isHidden = isHeader || isSpacer || isEmpty || isSplit || (isPinnedTile && (titleLabel.isEditing || !shortcutHintView.isHidden))
-    iconView.setActivity(iconView.isHidden || item.isPinnedSplit ? nil : tab?.faviconStatus,
+    activityView.isHidden = !showsActivity
+    activityView.setActivity(showsActivity ? .streaming : nil,
       dark: dark, reducedMotion: motionConfiguration.reducedMotion)
     titleLabel.isHidden = (isPinnedTile && !titleLabel.isEditing) || isSpacer || isSplit || (isHeader && groupHeaderView?.isHidden == false)
     statusView.configure(kind: .closeTab, active: item.active, dark: dark,
@@ -1948,7 +1963,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     }
     let focused = window?.firstResponder === self
     let width = titleLabel.bounds.width
-    let interactive = hovered || focused || draggingPresentation
+    let interactive = hovered || focused || draggingPresentation || !activityView.isHidden
     let fadeWidth: CGFloat = interactive ? 34 : 18
     let transparentTailWidth: CGFloat = interactive ? 22 : 0
     guard width > fadeWidth else {
