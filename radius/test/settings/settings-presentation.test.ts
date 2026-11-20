@@ -37,7 +37,7 @@ test('sidebar exposes task pages and legacy visual links reach Appearance', () =
   assert.equal(normalizeSettingsSection('advanced'), 'advanced')
   assert.equal(normalizeSettingsSection(), 'general')
   assert.deepEqual(SETTINGS_NATIVE_TOOLBAR_ITEMS.map(item => item.paneId), [
-    'general', 'appearance', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'passwords', 'autofill', 'privacy', 'extensions', 'advanced', 'about',
+    'general', 'appearance', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'autofill', 'privacy', 'extensions', 'advanced', 'about',
   ])
 })
 

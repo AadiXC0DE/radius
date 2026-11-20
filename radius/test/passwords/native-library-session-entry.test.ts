@@ -139,14 +139,11 @@ test('entry reads only routing state, never credentials, metadata, or authorizat
   assert.equal(showCalls, 1)
 })
 
-test('Settings routes only Passwords open before legacy reads and keeps the native window focused', () => {
+test('Settings gates Passwords instead of opening the unfinished native library', () => {
   const router = readFileSync(new URL('../../src/main/features/settings/settings-router.ts', import.meta.url), 'utf8')
   const savedDataCase = router.slice(router.indexOf("case 'saved-data':"), router.indexOf("case 'import-data':", router.indexOf("case 'saved-data':")))
-  assert.match(savedDataCase, /if \(action.kind === 'passwords' && action.operation === 'open'\)/)
-  assert.match(savedDataCase, /openNativeLibrarySessionEntry\(app as typeof app & NativeLibrarySessionEntryApi\)/)
-  assert.match(savedDataCase, /if \(nativeEntry.handled\) \{\s+if \(!nativeEntry.opened\) throw new Error/)
-  assert.match(savedDataCase, /return \{ preserveSettingsFocus: false \}/)
-  assert.ok(savedDataCase.indexOf('return { preserveSettingsFocus: false }') < savedDataCase.indexOf('latestMacOptions ='))
+  assert.match(router, /if \(!isSettingsActionAvailable\(action\)\) return/)
+  assert.doesNotMatch(savedDataCase, /openNativeLibrarySessionEntry/)
   assert.ok(savedDataCase.indexOf('latestMacOptions =') < savedDataCase.indexOf('await handleSavedDataAction(action,'))
   assert.match(router, /if \(result\?\.preserveSettingsFocus === false\) preserveSettingsFocus = false/)
 })
