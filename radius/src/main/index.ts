@@ -1113,6 +1113,7 @@ import { createBrowserWindow } from '@main/windows/create-browser-window'
 import { createPresentationWindow } from '@main/windows/create-presentation-window'
 import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
 import { AppQuitLifecycle, quitConfirmationSkipped, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
+import { observeWindowSessionRetention } from '@main/windows/window-close-session-retention'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
 import {
   applyTrafficLightPositionForPagePopup,
@@ -4413,6 +4414,7 @@ async function playStartupNativeNux(
       browserWindow = host
       startupNativeNuxBrowserWindow = host
       installProfileSurfaceCloseHandler(host, () => true,
+        () => appQuitRequested || updateRestartWindowCloseGuarded,
         error => console.error('[nux] Presentation close failed', error))
       externalLinkWindowHistory.observe(host)
       host.once('closed', () => {
@@ -4687,6 +4689,7 @@ function installLastBrowserSurfaceCloseHandler(window: BrowserWindow): void {
 }
 
 function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
+  let retainSessionOnClose = () => false
   const profileId = resolveProfileId(options.profileId)
   const profile = profileRegistry.getProfile(profileId)
   startupDebug('main:create-managed-window:start', {
@@ -4710,9 +4713,12 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
     presentationWindow: profileSpaceHost,
     tabSessionWindowId: options.tabSessionWindowId,
     beforeLoad: (createdWindow) => {
+      retainSessionOnClose = observeWindowSessionRetention(createdWindow,
+        () => appQuitRequested || updateRestartWindowCloseGuarded)
       installBrowserShellWindowOpenRouting(createdWindow, profileId)
       installProfileSurfaceCloseHandler(createdWindow,
         () => !appQuitRequested && !updateRestartWindowCloseGuarded,
+        () => appQuitRequested || updateRestartWindowCloseGuarded,
         error => console.error('[spaces] Close failed', error))
       options.beforeLoad?.(createdWindow)
     },
@@ -4722,7 +4728,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
       const speculative = speculativeSpaceWindows.delete(windowId)
       unpersistedSpaceWindows.delete(windowId)
       const retainingForProfileChange = changingSpaceProfileIds.has(spaceIdsByWindow.get(windowId) ?? '')
-      if (!retainingForProfileChange && (!speculative || presentation?.closing) && !appQuitRequested && !updateRestartWindowCloseGuarded && details.tabSessionWindowId) {
+      if (!retainingForProfileChange && (!speculative || presentation?.closing) && !appQuitRequested && !updateRestartWindowCloseGuarded && !retainSessionOnClose() && details.tabSessionWindowId) {
         const spaceId = spaceIdsByWindow.get(windowId)
         if (spaceId) getSpaceSessionRouter().forget({ profileId: closedProfileId, spaceId, sessionId: details.tabSessionWindowId })
         const closedWindow = removeTabSessionWindow(closedProfileId, details.tabSessionWindowId)
@@ -4759,6 +4765,7 @@ function ensureBrowserPresentationSurface(window: BrowserWindow): void {
   }
   installProfileSurfaceCloseHandler(host,
     () => !appQuitRequested && !updateRestartWindowCloseGuarded,
+    () => appQuitRequested || updateRestartWindowCloseGuarded,
     error => console.error('[spaces] Presentation close failed', error))
   externalLinkWindowHistory.observe(host)
   host.on('focus', () => profileSpaces.schedulePrewarm(activeProfileSpaceWindow(host)))

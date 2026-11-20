@@ -101,7 +101,7 @@ async function run() {
   host = presentation.createPresentationWindow()
   host.setBounds(bounds)
   check('presentation host session is ephemeral', host.webContents.session.getStoragePath() == null)
-  presentation.installProfileSurfaceCloseHandler(host, () => true, error => { throw error })
+  presentation.installProfileSurfaceCloseHandler(host, () => true, () => false, error => { throw error })
   host.on('closed', () => presentation.forgetProfileSpacePresentation(host.id))
   bootstrap = makeBrowser('Original', bounds)
   bootstrap.on('closed', () => presentation.forgetProfileSpacePresentation(bootstrap.id))

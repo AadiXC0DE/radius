@@ -72,3 +72,31 @@ test('the full-session harness honors its external Radius root and validates tha
   assert.notEqual(invalid.status, 0)
   assert.match(invalid.stderr, /must pin the same release/)
 })
+
+test('quit-close process validates the selected frozen build before launching', async t => {
+  const root = await fixture(t, '44.2.0-sandbox.2.0.41')
+  const moduleUrl = new URL('./last-surface-close-radius-e2e.test.mjs', import.meta.url).href
+  const run = () => spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    const { RadiusProcess } = await import(${JSON.stringify(moduleUrl)});
+    const app = new RadiusProcess({ appRoot: ${JSON.stringify(root)} });
+    assert.equal(app.appRoot, ${JSON.stringify(root)});
+    assert.equal(await app.expectedRuntimeVersion(), '44.2.0-sandbox.2.0.41');
+    assert.equal(app.child, undefined);
+  `], { encoding: 'utf8', timeout: 10_000, env: { PATH: process.env.PATH } })
+  const valid = run()
+  assert.equal(valid.status, 0, valid.stderr)
+  await writeFile(join(root, 'package.json'), JSON.stringify({ devDependencies: {
+    '@sandbox-technologies/electron': '44.2.0-sandbox.2.0.41',
+    electron: 'npm:@sandbox-technologies/electron@44.2.0-sandbox.2.0.42',
+  } }))
+  const invalid = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    const { RadiusProcess } = await import(${JSON.stringify(moduleUrl)});
+    const app = new RadiusProcess({ appRoot: ${JSON.stringify(root)} });
+    await assert.rejects(app.start(), /must pin the same release/);
+    assert.equal(app.child, undefined);
+    assert.equal(app.ports, undefined);
+  `], { encoding: 'utf8', timeout: 10_000, env: { PATH: process.env.PATH } })
+  assert.equal(invalid.status, 0, invalid.stderr)
+})

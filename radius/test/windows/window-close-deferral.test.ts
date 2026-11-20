@@ -7,6 +7,7 @@ import ts from 'typescript'
 import type { BrowserWindow } from 'electron'
 import { AppQuitLifecycle, observeWindowQuitCancellation } from '../../src/main/windows/app-quit-lifecycle'
 import { registerWindowCloseDeferral, windowCloseDeferral } from '../../src/main/windows/window-close-deferral'
+import { observeWindowSessionRetention, retainWindowSessionsDuringClose } from '../../src/main/windows/window-close-session-retention'
 
 const tick = async () => {
   await new Promise<void>(resolve => setImmediate(resolve))
@@ -144,13 +145,14 @@ test('actual coordinator marks only the event it intercepts, retaining its boole
   const close = deferred(), errors: Error[] = []
   let intercepted = 0
   const context = vm.createContext({ registerWindowCloseDeferral,
-    presentation: { isNeutralHost: () => true, interceptClose: () => { intercepted++; return true }, close: () => close.promise },
+    retainWindowSessionsDuringClose: () => assert.fail('Ordinary close must not retain quit intent'),
+    presentation: { isNeutralHost: () => true, interceptClose: () => { intercepted++; return true }, members: () => [], close: () => close.promise },
   })
   vm.runInContext(ts.transpileModule(fn.getText(tree).replace(/^export /, ''), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, context)
   const window = new EventEmitter()
-  context.installProfileSurfaceCloseHandler(window, () => false, (error: Error) => errors.push(error))
+  context.installProfileSurfaceCloseHandler(window, () => false, () => false, (error: Error) => errors.push(error))
   const prevented = event(); prevented.preventDefault(); window.emit('close', prevented)
   assert.equal(intercepted, 0)
   assert.equal(windowCloseDeferral(prevented), undefined)
@@ -159,4 +161,29 @@ test('actual coordinator marks only the event it intercepts, retaining its boole
   assert.equal(windowCloseDeferral(owned), close.promise)
   const failure = new Error('close failed'); close.reject(failure)
   await tick(); assert.deepEqual(errors, [failure])
+})
+
+test('integrated neutral-host quit retains member sessions and registers the same event deferral', async () => {
+  const source = readFileSync(new URL('../../src/main/features/profiles/window-manager/profile-space-presentation.ts', import.meta.url), 'utf8')
+  const tree = ts.createSourceFile('presentation.ts', source, ts.ScriptTarget.Latest, true)
+  const fn = tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'installProfileSurfaceCloseHandler')
+  assert(fn)
+  const makeWindow = () => Object.assign(new EventEmitter(), { webContents: new EventEmitter() }) as unknown as BrowserWindow
+  const host = makeWindow(), member = makeWindow(), close = deferred()
+  const hostRetains = observeWindowSessionRetention(host, () => false)
+  const memberRetains = observeWindowSessionRetention(member, () => false)
+  const context = vm.createContext({ registerWindowCloseDeferral, retainWindowSessionsDuringClose,
+    presentation: { isNeutralHost: () => true, interceptClose: () => true, members: () => [member], close: () => close.promise },
+  })
+  vm.runInContext(ts.transpileModule(fn.getText(tree).replace(/^export /, ''), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText, context)
+  context.installProfileSurfaceCloseHandler(host, () => false, () => true, assert.fail)
+  const owned = event(); host.emit('close', owned)
+  assert(owned.defaultPrevented)
+  assert.equal(windowCloseDeferral(owned), close.promise)
+  assert.equal(windowCloseDeferral(event()), undefined)
+  assert(hostRetains() && memberRetains())
+  close.resolve(false); await tick()
+  assert.equal(hostRetains(), false); assert.equal(memberRetains(), false)
 })

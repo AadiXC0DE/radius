@@ -107,7 +107,7 @@ async function makeFixture(runDir, { stableHost = true } = {}) {
   return { profile, home, radiusHome, codexHome, stableHost }
 }
 
-function appEnvironment(fixture, electron, runDir, generation) {
+function appEnvironment(fixture, electron, runDir, generation, appRoot = radiusRoot) {
   // Do not inherit real credentials, other workers' debugging ports, HOME,
   // display overrides, dev-server URLs, or NODE_OPTIONS into the test app.
   const env = Object.fromEntries(['PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'TZ', 'SYSTEMROOT']
@@ -124,7 +124,7 @@ function appEnvironment(fixture, electron, runDir, generation) {
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([{ scheme: 'radius', privileges: {
       standard: true, secure: true, supportFetchAPI: true, corsEnabled: true,
     } }]),
-    NODE_PATH: join(radiusRoot, 'node_modules'), RADIUS_STARTUP_DEBUG: '1',
+    NODE_PATH: join(appRoot, 'node_modules'), RADIUS_STARTUP_DEBUG: '1',
     RADIUS_DEBUG_LOG_PATH: join(runDir, `events-${generation}.jsonl`),
     INSPECTOR_API_BASE_URL: 'http://127.0.0.1:1',
     MAIN_VITE_INSPECTOR_API_BASE_URL: 'http://127.0.0.1:1',
@@ -132,8 +132,9 @@ function appEnvironment(fixture, electron, runDir, generation) {
 }
 
 class RadiusProcess {
-  constructor({ electron, fixture, runDir, generation }) {
+  constructor({ electron, fixture, runDir, generation, appRoot = radiusRoot }) {
     Object.assign(this, { electron, fixture, runDir, generation })
+    this.appRoot = resolve(appRoot)
     this.exit = null
     this.forcedCleanup = false
     this.activeRuntimeByRoot = new Map()
@@ -142,14 +143,19 @@ class RadiusProcess {
     this.launcherReady = false
   }
 
+  async expectedRuntimeVersion() {
+    return readExpectedElectronVersion(this.appRoot)
+  }
+
   async start() {
+    const expectedRuntime = await this.expectedRuntimeVersion()
     this.ports = await allocatePorts()
-    const args = [this.fixture.bootstrap ?? radiusRoot, `--inspect=127.0.0.1:${this.ports.inspector}`,
+    const args = [this.fixture.bootstrap ?? this.appRoot, `--inspect=127.0.0.1:${this.ports.inspector}`,
       `--remote-debugging-port=${this.ports.cdp}`, '--remote-debugging-address=127.0.0.1',
       '--use-mock-keychain', '--disable-background-networking', '--force-prefers-reduced-motion']
-    const env = appEnvironment(this.fixture, this.electron, this.runDir, this.generation)
+    const env = appEnvironment(this.fixture, this.electron, this.runDir, this.generation, this.appRoot)
     this.log = createWriteStream(join(this.runDir, `app-${this.generation}.log`))
-    this.child = spawn(this.electron, args, { cwd: radiusRoot, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    this.child = spawn(this.electron, args, { cwd: this.appRoot, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     this.observeStartupOutput()
     this.child.stdout.pipe(this.log, { end: false })
     this.child.stderr.pipe(this.log, { end: false })
@@ -167,7 +173,7 @@ class RadiusProcess {
       this.child.once('close', () => this.log.end(resolveClose))
     })
     await json(join(this.runDir, `launch-${this.generation}.json`), {
-      executable: this.electron, args, cwd: radiusRoot, env, pid: this.child.pid, ports: this.ports,
+      executable: this.electron, args, cwd: this.appRoot, env, pid: this.child.pid, ports: this.ports,
     })
     console.log(`[last-surface-e2e] LAUNCH generation=${this.generation} pid=${this.child.pid} inspector=${this.ports.inspector} cdp=${this.ports.cdp} artifacts=${this.runDir}`)
     await until('full Radius shell and benchmark bridge', async () => {
@@ -177,7 +183,7 @@ class RadiusProcess {
     }, 90_000)
     await this.assertHidden()
     const identity = await this.main('return { electron: process.versions.electron, userData: e.app.getPath("userData"), home: process.env.HOME, radiusHome: process.env.RADIUS_HOME, codexHome: process.env.CODEX_HOME, stableHost: process.env.RADIUS_SPACES_STABLE_HOST }')
-    assertElectronRuntimeVersion(identity.electron, expectedElectron)
+    assertElectronRuntimeVersion(identity.electron, expectedRuntime)
     assert.equal(identity.userData, this.fixture.profile)
     assert.equal(identity.home, this.fixture.home)
     assert.equal(identity.radiusHome, this.fixture.radiusHome)
