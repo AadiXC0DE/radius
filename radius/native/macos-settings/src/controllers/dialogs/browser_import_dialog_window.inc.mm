@@ -575,6 +575,12 @@
 
   void (^clearImportDialogState)(BOOL) = ^(BOOL notifyNuxClose) {
     if (self.browserImportDialogHelper != dialogHelper) return;
+    if (!isEmbeddedNuxPresentation) {
+      // The returning chooser owns the last reference used by the later drain.
+      // Close it through the ownership-aware path before releasing that state.
+      [self closeBrowserImportDialog];
+      return;
+    }
     self.browserImportPanel = nil;
     self.browserImportDialogHelper = nil;
     if (isEmbeddedNuxPresentation) {
