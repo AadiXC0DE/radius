@@ -4575,7 +4575,7 @@ function installBrowserShellWindowOpenRouting(window: BrowserWindow, profileId: 
 }
 
 function installWindowQuitCancellationHandler(window: BrowserWindow): void {
-  observeWindowQuitCancellation(window, () => {
+  const cancelled = () => {
     const cancelledQuit = appQuitLifecycle.cancel()
     if (!cancelledQuit && !updateRestartWindowCloseGuarded) return
     if (updateRestartWindowCloseGuarded) cancelBrowserShellUpdateRestart()
@@ -4588,7 +4588,9 @@ function installWindowQuitCancellationHandler(window: BrowserWindow): void {
     if (host.isDestroyed()) return
     profileSpaces.activate(window)
     if (!host.isVisible()) showWindowRespectingActivationMode(host)
-  })
+  }
+  observeWindowQuitCancellation(window, cancelled,
+    () => appQuitLifecycle.guardCurrentAttempt(cancelled))
 }
 
 function installLastBrowserSurfaceCloseHandler(window: BrowserWindow): void {

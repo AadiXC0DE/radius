@@ -1,6 +1,7 @@
 import type { BrowserWindow } from 'electron'
 import { StableProfileSpacePresentation, type StableSpaceWindow } from './stable-profile-space-presentation'
 import { requestProfileWindowClose } from './request-profile-window-close'
+import { registerWindowCloseDeferral } from '../../../windows/window-close-deferral'
 
 // The pinned Electron release provides the validated native presentation API.
 // Keep an explicit opt-out for diagnosis; never emulate a missing engine API.
@@ -36,8 +37,10 @@ export function installProfileSurfaceCloseHandler(
     // app.quit/update restart already coordinate all windows natively.
     if ((!shouldCoordinate() && !presentation?.isNeutralHost(window as SpacePresentationWindow))
       || event.defaultPrevented || !presentation?.interceptClose(window as SpacePresentationWindow)) return
+    const completion = presentation.close(window as SpacePresentationWindow)
+    registerWindowCloseDeferral(event, completion)
     event.preventDefault()
-    void presentation.close(window as SpacePresentationWindow).catch(reportError)
+    void completion.catch(reportError)
   })
 }
 
