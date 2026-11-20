@@ -121,11 +121,13 @@ try {
     }
     assert.deepEqual(await buildFingerprint(),result.fingerprint,'Shared runtime assets cannot change during validation')
   }
+  await app.main('setTimeout(()=>e.app.quit(),100);return true')
+  await app.waitForCleanExit()
   result.passed=true
 }catch(error){result.error=String(error.stack||error)}
 finally{
   await json(join(runDir,'result.json'),result)
-  await app.cleanupFailure()
+  if(!result.passed)await app.cleanupFailure()
   result.exit=app.exit;result.forcedCleanup=app.forcedCleanup
   await json(join(runDir,'result.json'),result)
   console.log(JSON.stringify({lane,name,runDir,passed:result.passed,error:result.error,rootCount:result.rootCount,expectedRoots:result.expectedRoots,reachable:result.reachable,exit:result.exit,forcedCleanup:result.forcedCleanup,counts:result.afterRecovery?.saved.personal.windows.map(w=>({id:w.id,tabs:w.tabs.length}))}))

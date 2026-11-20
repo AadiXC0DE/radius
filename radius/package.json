@@ -142,7 +142,7 @@
     "test:rampart:loading": "RAMPART_LOADING_PROBE=1 node --test test/rampart/preview-electron.test.mjs",
     "verify:packaged-rampart": "node scripts/verify-packaged-rampart.mjs",
     "test:pip": "tsx --test test/pip/*.test.ts",
-    "test:profiles": "tsx --tsconfig tsconfig.test.json --test test/profiles/*.test.ts",
+    "test:profiles": "tsx --tsconfig tsconfig.test.json --test test/profiles/*.test.ts && node --test test/profiles/space-session-full-radius-finalization.test.mjs",
     "test:import-fixtures": "tsx --tsconfig tsconfig.test.json --test test/profiles/browser-import-corpus-*.test.ts",
     "test:import-fixtures:ardia": "tsx --tsconfig tsconfig.test.json --test test/profiles/browser-import-corpus-ardia.test.ts",
     "test:import-fixtures:yab": "tsx --tsconfig tsconfig.test.json --test test/profiles/browser-import-corpus-yab.test.ts",
