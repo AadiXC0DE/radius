@@ -1,6 +1,7 @@
 import type {
   BrowserImportRunResult,
   BrowserImportSurface,
+  BrowserImportWarningDetail,
 } from '../../../shared/profiles/contracts'
 
 export type BrowserImportCategoryOutcome = {
@@ -19,6 +20,8 @@ type BrowserImportReportedOutcome = {
   importedProfileCount: number
   failedProfileCount: number
   warningCount: number
+  /** Fixed categories only; raw diagnostics remain in the original receipt. */
+  warningReasons?: BrowserImportWarningReason[]
   categories: BrowserImportCategoryOutcome[]
   preservedProfileCount?: number
 }
@@ -39,6 +42,71 @@ function validCount(value: number | undefined): value is number {
   return value !== undefined && Number.isSafeInteger(value) && value >= 0
 }
 
+// Discovery attaches this exact compatibility note to every Dia profile even
+// when all reads/writes succeed. Preserve the original receipt, but do not turn
+// that advisory into a failed-data warning. Unknown diagnostics remain warnings;
+// never use broad matches such as "missing", "unsupported" or "duplicate".
+const DIA_COMPATIBILITY_NOTE = 'dia_compatibility: Dia support uses Chromium-compatible profile detection and may need path updates as Dia evolves.'
+function actionableWarningCount(warnings: readonly string[]): number {
+  return warnings.filter(warning => warning !== DIA_COMPATIBILITY_NOTE).length
+}
+
+type BrowserImportWarningReason = 'source-access' | 'destination-rejected' | 'skipped-records'
+  | 'unsupported-destination' | 'unconfirmed-save' | 'other'
+
+// Exact producer messages only. A new/modified diagnostic stays an unclassified
+// warning, and neither source paths nor arbitrary native reason text reach UI.
+const WARNING_REASON_BY_MESSAGE = new Map<string, BrowserImportWarningReason>([
+  ['Confirm Bring In to unlock the selected browser data.', 'source-access'],
+  ['Some sign-ins were rejected by the browser.', 'destination-rejected'],
+  ['Chromium rejected them or they were malformed', 'destination-rejected'],
+  ['Entries were duplicates, unreadable, or rejected by the destination.', 'skipped-records'],
+  ['skipped by the browser import API', 'skipped-records'],
+  ['destination autofill-card writer is unavailable', 'unsupported-destination'],
+  ['session.importPasswords is unavailable in this Electron build', 'unsupported-destination'],
+  ['The browser stopped responding while saving sign-ins. Try again.', 'unconfirmed-save'],
+  ['The browser could not finish saving sign-ins. Try again.', 'unconfirmed-save'],
+  ['Some website sign-ins could not be verified. You may need to sign in again on those sites.', 'unconfirmed-save'],
+])
+for (const surface of ['cookies', 'passwords', 'creditCards']) {
+  WARNING_REASON_BY_MESSAGE.set(`Some ${surface} could not be read from the source browser.`, 'source-access')
+  WARNING_REASON_BY_MESSAGE.set(`Couldn’t import ${surface}. Allow access to the source browser and try again.`, 'source-access')
+  WARNING_REASON_BY_MESSAGE.set(`${surface} were malformed or rejected by the browser store`, 'destination-rejected')
+}
+
+const WARNING_REASON_LINES: Record<BrowserImportWarningReason, string> = {
+  'source-access': 'Source access: Some selected data could not be read or unlocked. Check access to the source browser before retrying.',
+  'destination-rejected': 'Destination rejected data: Some entries were rejected or malformed. Compare affected data with the source before retrying.',
+  'skipped-records': 'Skipped records: Some entries were skipped; they may be duplicates, unreadable, or rejected. Compare imported data with the source before retrying.',
+  'unsupported-destination': 'Unsupported destination: This Radius build cannot import some selected data. Keep the original data and contact Radius support for supported options.',
+  'unconfirmed-save': 'Saving not confirmed: Some data could not be saved or verified. Check the imported data before retrying; keep the source data.',
+  other: 'Other warning: The importer reported an unclassified issue. Keep the source data and contact Radius support before retrying.',
+}
+
+function collectWarningReasons(warnings: readonly string[], details: readonly BrowserImportWarningDetail[]): Set<BrowserImportWarningReason> {
+  const reasons = new Set<BrowserImportWarningReason>()
+  const pairedSummaries = new Map<string, BrowserImportWarningReason>()
+  for (const detail of details) {
+    const reason = WARNING_REASON_BY_MESSAGE.get(detail.reason)
+    reasons.add(reason ?? 'other')
+    if (!reason || !validCount(detail.count) || detail.count === 0) continue
+    const label = detail.surface === 'cookies' ? 'Cookie'
+      : detail.surface === 'passwords' ? 'Password' : detail.surface === 'creditCards' ? 'Credit card' : null
+    if (label) pairedSummaries.set(`${label} import skipped ${detail.count} entries.`, reason)
+    if (detail.surface === 'cookies' && detail.reason === 'Chromium rejected them or they were malformed') {
+      pairedSummaries.set(`Cookie import skipped ${detail.count} entries because Chromium rejected them or they were malformed.`, reason)
+    }
+  }
+  for (const warning of warnings) {
+    if (warning === DIA_COMPATIBILITY_NOTE) continue
+    // The orchestrator mirrors counted details into these exact summaries.
+    // Require the matching count and known detail in this same summary; do not
+    // use a regex or suppress other unknown diagnostics alongside known ones.
+    reasons.add(WARNING_REASON_BY_MESSAGE.get(warning) ?? pairedSummaries.get(warning) ?? 'other')
+  }
+  return reasons
+}
+
 export function browserImportOutcomeFromRun(
   result: BrowserImportRunResult,
   selectedProfileCount: number,
@@ -46,13 +114,20 @@ export function browserImportOutcomeFromRun(
 ): Exclude<BrowserImportOutcome, { status: 'cancelled' | 'skipped' }> {
   const importedProfileIds: string[] = []
   const categories: BrowserImportCategoryOutcome[] = []
+  const warningReasons = new Set<BrowserImportWarningReason>()
+  const addWarnings = (warnings: readonly string[], details: readonly BrowserImportWarningDetail[]) => {
+    for (const reason of collectWarningReasons(warnings, details)) warningReasons.add(reason)
+  }
+  addWarnings(result.warnings, result.warningDetails ?? [])
+  if (additionalWarningCount > 0) warningReasons.add('other')
   let profileWarningCount = 0
   for (const entry of result.profiles) {
     const profileId = entry.summary.success ? entry.profile?.id ?? null : null
     const committed = profileId !== null
     if (profileId) importedProfileIds.push(profileId)
     const details = entry.summary.warningDetails ?? []
-    profileWarningCount += Math.max(entry.summary.warnings.length, details.length)
+    addWarnings(entry.summary.warnings, details)
+    profileWarningCount += Math.max(actionableWarningCount(entry.summary.warnings), details.length)
     const surfaces = new Set<BrowserImportSurface>([
       ...Object.keys(entry.summary.counts ?? {}) as BrowserImportSurface[],
       ...Object.keys(entry.summary.stores ?? {}).filter(
@@ -78,11 +153,12 @@ export function browserImportOutcomeFromRun(
   }
   // Top-level warnings/details repeat per-profile facts. Do not double count them.
   const warningCount = Math.max(
-    result.warnings.length, result.warningDetails?.length ?? 0, profileWarningCount,
+    actionableWarningCount(result.warnings), result.warningDetails?.length ?? 0, profileWarningCount,
   ) + additionalWarningCount
   const importedProfileCount = importedProfileIds.length
   const failedProfileCount = Math.max(selectedProfileCount, result.profiles.length) - importedProfileCount
-  const facts = { importedProfileIds, importedProfileCount, failedProfileCount, warningCount, categories }
+  const facts = { importedProfileIds, importedProfileCount, failedProfileCount, warningCount, categories,
+    ...(warningReasons.size > 0 ? { warningReasons: [...warningReasons] } : {}) }
   if (importedProfileCount === 0) {
     return { ...facts, status: 'failed', reason: 'import-failed' }
   }
@@ -148,6 +224,61 @@ function categorySummaryLines(categories: BrowserImportCategoryOutcome[]): strin
   })
 }
 
+/** Settings reports issues, not a diagnostic inventory of every enabled store.
+ * Missing imported counts are not evidence of lost data. Keep those facts on
+ * the outcome/receipt rather than presenting unavailable totals as failures. */
+function settingsImportResultMessage(outcome: Exclude<BrowserImportOutcome, { status: 'cancelled' | 'skipped' }>): { message: string; detail: string } {
+  const lines: string[] = []
+  if (outcome.importedProfileCount !== undefined) {
+    lines.push(`${outcome.importedProfileCount} ${outcome.importedProfileCount === 1 ? 'profile' : 'profiles'} imported.`)
+  }
+  if (outcome.status === 'completed') {
+    lines.push('Your imported data is ready in Radius.')
+    return { message: 'Browser import completed', detail: lines.join('\n') }
+  }
+  if (outcome.failedProfileCount) {
+    lines.push(`${outcome.failedProfileCount} ${outcome.failedProfileCount === 1 ? 'profile' : 'profiles'} could not be imported.`)
+  }
+  if (outcome.preservedProfileCount) lines.push(`${outcome.preservedProfileCount} existing profiles kept because replacement was incomplete.`)
+  const affected = new Map<BrowserImportSurface, { count: bigint; unknown: boolean }>()
+  for (const category of outcome.categories ?? []) {
+    if (category.warningCount <= 0 || !Object.hasOwn(IMPORT_SURFACE_LABELS, category.surface)) continue
+    const total = affected.get(category.surface) ?? { count: 0n, unknown: false }
+    if (validCount(category.affectedCount)) total.count += BigInt(category.affectedCount)
+    total.unknown ||= category.affectedCountIncomplete === true || !validCount(category.affectedCount)
+    affected.set(category.surface, total)
+  }
+  for (const [surface, total] of affected) {
+    const count = total.unknown && total.count > 0n ? `At least ${total.count}` : `${total.count}`
+    const detail = total.count > 0n ? `${count} reported ${total.count === 1n && !total.unknown ? 'item needs' : 'items need'} review.` : 'Some selected data needs review.'
+    lines.push(`${IMPORT_SURFACE_LABELS[surface]}: ${detail}${surface === 'cookies' ? ' You may need to sign in again on affected sites.' : ''}`)
+  }
+  if (outcome.warningCount) {
+    lines.push(`${outcome.warningCount} import ${outcome.warningCount === 1 ? 'warning requires' : 'warnings require'} review.`)
+    // At most one fixed row per reason, including a fallback for older outcomes
+    // that provide a warning count but predate classified reason facts.
+    const reasons = new Set(outcome.warningReasons?.length ? outcome.warningReasons : ['other'])
+    if (reasons.has('destination-rejected') && reasons.has('skipped-records')) {
+      // One explanation can retain both facts without presenting two reason
+      // rows as two separate failures. Counts and any other reason stay intact.
+      lines.push('Skipped or rejected records: Some entries were rejected or malformed; skipped entries may also be duplicates or unreadable. Compare imported data with the source before retrying.')
+      reasons.delete('destination-rejected')
+      reasons.delete('skipped-records')
+    }
+    for (const [reason, line] of Object.entries(WARNING_REASON_LINES)) {
+      if (reasons.has(reason)) lines.push(line)
+    }
+  }
+  if (outcome.status === 'failed' && outcome.reason === 'unexpected-error') {
+    lines.push('The import did not finish normally. Completion counts are unavailable.')
+  }
+  if (outcome.status === 'failed' && outcome.reason === 'setup-failed') {
+    lines.push('Radius could not finish preparing the imported profiles.')
+  }
+  lines.push('Review the affected data before you try another import from Settings. Imported data is kept.')
+  return { message: outcome.status === 'failed' ? 'Browser import failed' : 'Import completed with items to review', detail: lines.join('\n') }
+}
+
 export function nuxImportResultMessage(outcome: BrowserImportOutcome, context: 'onboarding' | 'settings' = 'onboarding'): { message: string; detail: string } {
   if (outcome.status === 'cancelled') {
     return { message: 'Browser import cancelled', detail: 'This attempt was cancelled before importing. Previously imported data is kept. Choose a source or continue setup with the current data.' }
@@ -155,6 +286,7 @@ export function nuxImportResultMessage(outcome: BrowserImportOutcome, context: '
   if (outcome.status === 'skipped') {
     return { message: 'Browser import skipped', detail: 'No browser data was selected for import.' }
   }
+  if (context === 'settings') return settingsImportResultMessage(outcome)
   const message = outcome.status === 'completed' ? 'Browser import completed'
     : outcome.status === 'partial' ? 'Browser import partially completed' : 'Browser import failed'
   const lines: string[] = []
@@ -169,8 +301,6 @@ export function nuxImportResultMessage(outcome: BrowserImportOutcome, context: '
   if (outcome.status === 'failed' && outcome.reason === 'setup-failed') {
     lines.push('The import returned these results, but Radius could not finish preparing the imported profiles for setup.')
   }
-  if (outcome.status !== 'completed') lines.push(context === 'settings'
-    ? 'You can try another import from Settings. Imported data is kept.'
-    : 'Choose a source to review another import, or explicitly continue setup with the current data. Imported data is kept.')
+  if (outcome.status !== 'completed') lines.push('Choose a source to review another import, or explicitly continue setup with the current data. Imported data is kept.')
   return { message, detail: lines.join('\n') }
 }

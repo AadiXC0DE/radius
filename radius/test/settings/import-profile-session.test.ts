@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runSettingsBrowserImport } from '../../src/main/features/settings/import-data/browser-session'
 import { nuxImportResultMessage, type BrowserImportOutcome } from '../../src/main/features/nux/nux-import-outcome'
+import type { BrowserShellProfileRecord } from '../../src/shared/profiles/contracts'
 const cancelled = { profiles: [], outcome: { status: 'cancelled' as const } }
 
 function setup() {
@@ -22,7 +23,7 @@ function setup() {
     assert.equal(isCurrent(), true)
     return cancelled
   }
-  return { bridge, runWizard, calls, reportOutcome: async (_outcome: BrowserImportOutcome) => { calls.push('report') }, close: () => close(), current: () => isCurrent() }
+  return { bridge, runWizard, calls, reportOutcome: async () => { calls.push('report') }, close: () => close(), current: () => isCurrent() }
 }
 
 test('cancel/empty import restores Settings and invalidates late discovery', async () => {
@@ -32,12 +33,12 @@ test('cancel/empty import restores Settings and invalidates late discovery', asy
   assert.equal(h.current(), false)
 })
 
-test('successful imports return their profiles without setting defaults or opening/closing browser windows', async () => {
+test('successful imports report completion and return profiles without setting defaults or opening/closing browser windows', async () => {
   const h = setup()
-  const profiles = [{ id: 'new-profile' }] as any
+  const profiles: BrowserShellProfileRecord[] = [{ id: 'new-profile', name: 'Synthetic', avatar: '', partition: 'persist:fixture', createdAtMs: 1 }]
   const result = await runSettingsBrowserImport({ ...h, runWizard: async options => { await h.runWizard(options); return { profiles, outcome: { status: 'completed', importedProfileIds: ['new-profile'], importedProfileCount: 1, failedProfileCount: 0, warningCount: 0, categories: [] } } } })
   assert.equal(result, profiles)
-  assert.deepEqual(h.calls, ['show:import', 'wizard:nux', 'close-dialog', 'close-host'])
+  assert.deepEqual(h.calls, ['show:import', 'wizard:nux', 'report', 'close-dialog', 'close-host'])
 })
 
 test('permission/parser/executor failures release both modal and host, allowing retry', async () => {
