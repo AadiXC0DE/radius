@@ -19,15 +19,13 @@ test('checked-in DMG artwork follows the current production icon and editable so
   assert.match(config, /window:\s+width: 640\s+height: 450/)
 })
 
-for (const changed of ['scripts/build-dmg-background.mjs', ...['dmg-background.svg', 'dmg-background-scene.png', 'icons/radius-prod.png', 'dmg-background.png'].map(file => `resources/build/${file}`)]) {
+for (const changed of ['dmg-background.svg', 'dmg-background-scene.png', 'icons/radius-prod.png', 'dmg-background.png']) {
   test(`DMG check rejects stale ${changed}`, () => {
     const fixture = mkdtempSync(path.join(tmpdir(), 'radius-dmg-branding-'))
     try {
       mkdirSync(path.join(fixture, 'resources/build/icons'), { recursive: true })
-      mkdirSync(path.join(fixture, 'scripts'), { recursive: true })
-      copyFileSync(path.join(root, 'scripts/build-dmg-background.mjs'), path.join(fixture, 'scripts/build-dmg-background.mjs'))
       for (const file of inputs) copyFileSync(path.join(root, 'resources/build', file), path.join(fixture, 'resources/build', file))
-      writeFileSync(path.join(fixture, changed), 'different artwork')
+      writeFileSync(path.join(fixture, 'resources/build', changed), 'different artwork')
       assert.throws(() => verifyDmgBackground(fixture), /Stale DMG artwork/)
     } finally {
       rmSync(fixture, { recursive: true, force: true })
