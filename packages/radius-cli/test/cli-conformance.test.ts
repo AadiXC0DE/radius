@@ -405,8 +405,9 @@ test('doctor reports CLI distribution and negotiated compatibility', async () =>
       value: { appVersion: '0.1.63', channel: 'stable', windows: [] },
     }
   }, async (env) => {
+    const machineId = `m_${'d'.repeat(32)}`
     const result = await execFileAsync(cli, ['doctor', '--json'], {
-      env: { ...env, RADIUS_CLI_DISTRIBUTION: 'app' },
+      env: { ...env, RADIUS_CLI_DISTRIBUTION: 'app', RADIUS_MACHINE_ID: machineId },
     })
     assert.equal(handshakeVersion, packageVersion)
     assert.deepEqual(JSON.parse(result.stdout), {
@@ -417,6 +418,7 @@ test('doctor reports CLI distribution and negotiated compatibility', async () =>
       distribution: 'app',
       protocol: 1,
       compatible: true,
+      machineId,
     })
   })
 })

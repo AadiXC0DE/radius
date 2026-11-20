@@ -25,6 +25,8 @@ export type RadiusAutomationErrorCode =
   | 'FOREGROUND_FOCUS_NOT_ALLOWED'
   | 'INVALID_REQUEST'
   | 'INTERNAL_ERROR'
+  | 'CHAT_NOT_FOUND'
+  | 'CHAT_TURN_FAILED'
 
 export type RadiusAutomationError = {
   code: RadiusAutomationErrorCode
@@ -33,7 +35,7 @@ export type RadiusAutomationError = {
 }
 
 export type RadiusAutomationCommand = {
-  resource: 'app' | 'window' | 'group' | 'tab'
+  resource: 'app' | 'window' | 'group' | 'tab' | 'chat'
   verb: string
   subject?: string
   values?: string[]
@@ -114,6 +116,11 @@ export type RadiusAutomationInstanceDescriptor = {
 }
 
 export const RADIUS_AUTOMATION_CAPABILITIES: Record<string, number> = {
+  'chat.cancel': 1,
+  'chat.events': 1,
+  'chat.reply': 1,
+  'chat.send': 1,
+  'chat.status': 1,
   'events.subscribe': 1,
   'groups.create': 1,
   'groups.get': 1,
@@ -134,6 +141,87 @@ export const RADIUS_AUTOMATION_CAPABILITIES: Record<string, number> = {
   'windows.focus': 1,
   'windows.get': 1,
   'windows.list': 1,
+}
+
+/** Where a reader is in a conversation: every event up to `seq` of `turnId` has been read. */
+export type RadiusChatCursor = `${string}:${number}`
+
+export function encodeChatCursor(turnId: string, seq: number): RadiusChatCursor {
+  return `${turnId}:${seq}`
+}
+
+export function decodeChatCursor(value: string): { seq: number; turnId: string } | null {
+  const separator = value.lastIndexOf(':')
+  if (separator <= 0) return null
+  const seq = Number(value.slice(separator + 1))
+  return Number.isSafeInteger(seq) ? { seq, turnId: value.slice(0, separator) } : null
+}
+
+export type RadiusChatTurn = {
+  error?: string
+  id: string
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+}
+
+export type RadiusChatPendingPermission = {
+  permissionId: string
+  toolName?: string
+  turnId: string
+}
+
+/** `chat status`, and the envelope of every `chat events` page. */
+export type RadiusChatStatus = {
+  /** The turn still running, or null when the conversation is idle. */
+  activeTurnId: string | null
+  conversationId: string
+  /** Prompts the agent is waiting on: answer with `chat approve` or `chat deny`. */
+  pendingPermissions: RadiusChatPendingPermission[]
+  turns: RadiusChatTurn[]
+}
+
+export type RadiusChatEventsPage = RadiusChatStatus & {
+  /** Pass back as `--after` to read on from here; unchanged when nothing new arrived. */
+  cursor: RadiusChatCursor | null
+  /** Canonical Radius agent events, each stamped with the cursor that follows it. */
+  events: Array<Record<string, unknown> & { cursor: RadiusChatCursor }>
+  /** More events were ready than fit in this page. */
+  truncated: boolean
+}
+
+export type RadiusChatSendResult = {
+  conversationId: string
+  projectPath: string | null
+  tabId: string
+}
+
+/** Version range of the machine-to-machine hello spoken over SSH. */
+export const RADIUS_MACHINE_PROTOCOL_MIN = 1
+export const RADIUS_MACHINE_PROTOCOL_MAX = 1
+
+export type RadiusMachineInstance = {
+  appVersion: string
+  channel: string
+  /** False when the app's automation protocol does not overlap this CLI's. */
+  compatible: boolean
+  error?: string
+  instanceId: string
+  pid: number
+}
+
+/** What `radius machine hello --json` prints about the Mac it runs on. */
+export type RadiusMachineHello = {
+  arch: string
+  cliVersion: string
+  /** True when this user owns the Mac's console (a logged-in desktop session). */
+  consoleSession: boolean
+  distribution: 'app' | 'npm'
+  hostname: string
+  instances: RadiusMachineInstance[]
+  machineId: string
+  machineProtocol: { min: number; max: number }
+  osVersion: string
+  platform: string
+  user: string
 }
 
 export function encodeTabId(tabId: number): string {
