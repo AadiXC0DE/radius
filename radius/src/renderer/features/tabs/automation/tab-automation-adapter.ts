@@ -26,7 +26,25 @@ type AutomationAdapterOptions = {
     options: { active: boolean; expectedRevision?: number; group?: number },
   ) => Promise<number | null>
   openProjectChat?: (request: AutomationProjectChatOpenRequest) => Promise<number | null>
+  /** Starts a chat turn the way the new-tab composer does. Absent where chat is unavailable. */
+  sendChat?: (request: AutomationChatSendRequest) => Promise<AutomationChatSendResult>
   workspaceModel: TabWorkspaceModel
+}
+
+export type AutomationChatSendRequest = {
+  /** Continue this conversation instead of starting one. */
+  conversationId?: string
+  /** The project or worktree a new conversation works in. */
+  projectPath?: string
+  prompt: string
+  /** Which agent and model a new conversation uses; the window's default when absent. */
+  runtime?: { model: string; provider: string }
+}
+
+export type AutomationChatSendResult = {
+  conversationId: string
+  projectPath: string | null
+  tabId: number
 }
 
 export type AutomationProjectChatOpenRequest = {
@@ -294,6 +312,7 @@ export class TabAutomationAdapter {
   private readonly navigate: AutomationAdapterOptions['navigate']
   private readonly openTab: AutomationAdapterOptions['openTab']
   private readonly openProjectChat?: AutomationAdapterOptions['openProjectChat']
+  private readonly sendChat?: AutomationAdapterOptions['sendChat']
   private readonly workspaceModel: TabWorkspaceModel
 
   constructor(options: AutomationAdapterOptions) {
@@ -301,7 +320,45 @@ export class TabAutomationAdapter {
     this.navigate = options.navigate
     this.openTab = options.openTab
     this.openProjectChat = options.openProjectChat
+    this.sendChat = options.sendChat
     this.workspaceModel = options.workspaceModel
+  }
+
+  private async executeChat(command: RadiusAutomationCommand): Promise<unknown> {
+    if (command.verb !== 'send') {
+      throw failure('CAPABILITY_UNAVAILABLE', `Unsupported chat command: ${command.verb}`)
+    }
+    if (!this.sendChat) throw failure('CAPABILITY_UNAVAILABLE', 'Chat sending is unavailable in this window')
+    const prompt = command.subject?.trim()
+    if (!prompt) throw failure('INVALID_REQUEST', 'chat send requires a prompt')
+    const conversationId = optionString(command, 'conversationId')
+    const projectPath = optionString(command, 'projectPath')
+    if (!conversationId && !projectPath) {
+      throw failure('INVALID_REQUEST', 'chat send requires --project-path <path> for a new chat, or --conversation <id>')
+    }
+    if (projectPath && !projectPath.startsWith('/')) {
+      throw failure('INVALID_REQUEST', '--project-path must be an absolute path')
+    }
+    const provider = optionString(command, 'provider')
+    const model = optionString(command, 'model')
+    if (Boolean(provider) !== Boolean(model)) {
+      throw failure('INVALID_REQUEST', '--provider and --model go together')
+    }
+    if (provider && conversationId) {
+      throw failure('INVALID_REQUEST', '--provider and --model choose the agent for a new chat; a conversation keeps its own')
+    }
+    const result = await this.sendChat({
+      prompt,
+      ...(conversationId ? { conversationId } : {}),
+      ...(projectPath ? { projectPath } : {}),
+      ...(provider && model ? { runtime: { model, provider } } : {}),
+    })
+    return {
+      conversationId: result.conversationId,
+      projectPath: result.projectPath,
+      tabId: encodeTabId(result.tabId),
+      ...revisionResult(this.workspaceModel.getLatest()),
+    }
   }
 
   serializePublishedSnapshot(snapshot = this.workspaceModel.getSnapshot()): Record<string, unknown> {
@@ -310,6 +367,7 @@ export class TabAutomationAdapter {
 
   async execute(command: RadiusAutomationCommand): Promise<unknown> {
     const snapshot = this.workspaceModel.getLatest()
+    if (command.resource === 'chat') return await this.executeChat(command)
     if (command.resource === 'group') return this.executeGroup(command, snapshot)
     if (command.resource === 'tab') return await this.executeTab(command, snapshot)
     throw failure('CAPABILITY_UNAVAILABLE', `Unsupported renderer command: ${command.resource}.${command.verb}`)

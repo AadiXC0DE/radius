@@ -42,6 +42,7 @@ import {
 } from '@main/features/files/file-preview-protocol'
 import { registerRadiusWebUiSchemeBeforeReady } from '@main/features/radius-webui-resource-bundles/register-scheme'
 import { startRadiusAutomationServer, stopRadiusAutomationServer } from '@main/features/automation/automation-server'
+import { replyToChatPermission } from '@main/lib/chat/chat-permission-reply'
 import { localElectronDisabledBlinkFeatures } from '@main/lib/local-electron-blink-workarounds'
 
 // Before app readiness or session creation: direct dev launches must not read
@@ -867,7 +868,6 @@ import {
   listAgentHarnessSettingsConfigSources,
   listRuntimeManagedAgentRuntimeCatalogs,
   onAgentHarnessRegistryChanged,
-  respondToRuntimeManagedAgentPermission,
   respondToRuntimeManagedAgentPlan,
   submitRuntimeManagedAgentSettings,
 } from '@main/lib/agent-runtime/extensions/service'
@@ -1001,7 +1001,6 @@ import {
   CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
   type ChatConversationOpenFromHistoryRequest,
 } from '@shared/chat/history-contracts'
-import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import { registerChatVisualizationHandlers } from '@main/lib/chat/chat-visualization-ipc'
 import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
@@ -8179,36 +8178,9 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     CHAT_PERMISSION_REPLY_CHANNEL,
-    async (
-      _event,
-      payload: BrowserShellPermissionReplyPayload,
-    ): Promise<BrowserShellPermissionReplyResponse> => {
-      const provider = chatTurnService.pendingPermissionProvider(
-        payload.requestId,
-        payload.permissionId,
-      )
-      if (!provider) {
-        return { ok: false, error: 'This request is no longer awaiting a response.' }
-      }
-
-      try {
-        const handledByHarness = await respondToRuntimeManagedAgentPermission(provider, payload)
-        const handledLocally = handledByHarness ? false : resolvePermissionReply(payload)
-        if (!handledByHarness && !handledLocally) {
-          return { ok: false, error: 'The agent did not accept this response. Please try again.' }
-        }
-        if (!chatTurnService.recordPermissionResolved(payload)) {
-          return { ok: false, error: 'The request closed before its response could be recorded.' }
-        }
-        return { ok: true }
-      } catch (error) {
-        console.warn('[agent-harness] failed to relay permission response', error)
-        return {
-          ok: false,
-          error: error instanceof Error ? error.message : 'Failed to send the response to the agent.',
-        }
-      }
-    },
+    (_event, payload: BrowserShellPermissionReplyPayload): Promise<BrowserShellPermissionReplyResponse> => (
+      replyToChatPermission(payload)
+    ),
   )
   ipcMain.handle(CHAT_QUESTION_RESOLVE_CHANNEL, (_event, payload: BrowserShellQuestionResolvePayload) => {
     return chatTurnService.resolveAsyncQuestion(payload)

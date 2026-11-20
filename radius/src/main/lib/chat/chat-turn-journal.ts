@@ -144,6 +144,8 @@ export interface ChatTurnJournal {
   flushTurn(turnId: string): void
   flushAll(): void
   getEventsAfter(turnId: string, afterSeq: number): CanonicalRadiusAgentEvent[]
+  /** A conversation's turns, oldest first, without loading their events. */
+  listConversationTurns(conversationId: string): ChatTurnRecord[]
   /**
    * Hydrate a conversation's turns. With `recentTurnLimit` only the most-recent
    * N turns' events are loaded (bounding renderer memory for long conversations);
@@ -986,6 +988,32 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       .prepare('SELECT COUNT(*) AS count FROM turns WHERE conversation_id = ?')
       .get(conversationId) as { count?: number } | undefined
     return typeof row?.count === 'number' ? row.count : 0
+  }
+
+  listConversationTurns(conversationId: string): ChatTurnRecord[] {
+    this.flushAll()
+    const rows = this.selectTurnsByConversation.all(conversationId) as Array<{
+      id: string
+      conversation_id: string
+      request_id: string
+      status: ChatTurnStatus
+      model: string
+      active_turn_index?: number | null
+      created_at: number
+      completed_at?: number | null
+      error?: string | null
+    }>
+    return rows.map((row) => ({
+      id: row.id,
+      conversationId: row.conversation_id,
+      requestId: row.request_id,
+      status: row.status,
+      model: row.model,
+      activeTurnIndex: typeof row.active_turn_index === 'number' ? row.active_turn_index : 0,
+      createdAt: row.created_at,
+      ...(typeof row.completed_at === 'number' ? { completedAt: row.completed_at } : {}),
+      ...(row.error ? { error: row.error } : {}),
+    }))
   }
 
   getConversationTurns(

@@ -4,7 +4,11 @@ import type {
   RadiusAutomationRendererRequest,
   RadiusAutomationRendererResponse,
 } from '@sandbox-technologies/radius-cli/protocol'
-import { TabAutomationAdapter } from '../automation/tab-automation-adapter'
+import {
+  TabAutomationAdapter,
+  type AutomationChatSendRequest,
+  type AutomationChatSendResult,
+} from '../automation/tab-automation-adapter'
 import type { TabManager, WebContentsHandle } from './tab-manager'
 import type {
   TabWorkspaceModel,
@@ -34,10 +38,27 @@ interface RendererTabAutomationAdapter {
 
 interface RendererTabAutomationServiceDependencies {
   createAdapter?: (
-    binding: RendererTabAutomationBinding,
+    binding: RendererTabAutomationAdapterBinding,
   ) => RendererTabAutomationAdapter
   getTransport?: () => RendererTabAutomationTransport | null
   now?: () => string
+  /** Starts a chat turn through the window's chat services. */
+  sendChat?: (
+    request: AutomationChatSendRequest,
+    openTab: RendererTabAutomationBinding['openTab'],
+  ) => Promise<AutomationChatSendResult>
+}
+
+type RendererTabAutomationAdapterBinding = RendererTabAutomationBinding & {
+  sendChat: (request: AutomationChatSendRequest) => Promise<AutomationChatSendResult>
+}
+
+async function sendChatThroughWindowServices(
+  request: AutomationChatSendRequest,
+  openTab: RendererTabAutomationBinding['openTab'],
+): Promise<AutomationChatSendResult> {
+  const { sendAutomationChat, windowChatAutomationServices } = await import('../automation/renderer-chat-automation')
+  return await sendAutomationChat(request, await windowChatAutomationServices(openTab))
 }
 
 function defaultTransport(): RendererTabAutomationTransport | null {
@@ -66,10 +87,11 @@ export class RendererTabAutomationService {
   private commandQueue = Promise.resolve()
 
   private readonly createAdapter: (
-    binding: RendererTabAutomationBinding,
+    binding: RendererTabAutomationAdapterBinding,
   ) => RendererTabAutomationAdapter
   private readonly getTransport: () => RendererTabAutomationTransport | null
   private readonly now: () => string
+  private readonly sendChat: NonNullable<RendererTabAutomationServiceDependencies['sendChat']>
 
   constructor(dependencies: RendererTabAutomationServiceDependencies = {}) {
     this.createAdapter = dependencies.createAdapter ?? ((binding) => (
@@ -77,6 +99,7 @@ export class RendererTabAutomationService {
     ))
     this.getTransport = dependencies.getTransport ?? defaultTransport
     this.now = dependencies.now ?? (() => new Date().toISOString())
+    this.sendChat = dependencies.sendChat ?? sendChatThroughWindowServices
   }
 
   bind(owner: object, binding: RendererTabAutomationBinding): void {
@@ -112,6 +135,10 @@ export class RendererTabAutomationService {
         this.currentBinding(owner, generation)?.openTab(url, options)
         ?? Promise.resolve(null)
       ),
+      sendChat: (request) => this.sendChat(request, (url, options) => (
+        this.currentBinding(owner, generation)?.openTab(url, options)
+        ?? Promise.resolve(null)
+      )),
     }) : null
     this.commandQueue = Promise.resolve()
 

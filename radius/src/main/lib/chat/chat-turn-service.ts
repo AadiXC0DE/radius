@@ -156,6 +156,7 @@ import type {
 import {
   openChatTurnJournal,
   type ChatTurnJournal,
+  type ChatTurnRecord,
   type ChatTurnStatus,
   type ChatTurnFileChangeRecord,
   type ChatTurnFileChangeSummary,
@@ -598,6 +599,17 @@ function abortActiveRuntimeRun(active: ActiveTurn): void {
   }
   if (active.source !== PI_RUNTIME_PROVIDER_ID) return
   abortPiRun(active.requestId)
+}
+
+export interface ChatConversationJournalPage {
+  /** The turn still running in this conversation, if any. */
+  activeTurnId: string | null
+  events: CanonicalRadiusAgentEvent[]
+  /** Permission prompts the agent is waiting on right now. */
+  pendingPermissions: Array<{ permissionId: string; requestId: string; toolName?: string; turnId: string }>
+  /** True when more events exist past `limit`: read again from the last cursor. */
+  truncated: boolean
+  turns: ChatTurnRecord[]
 }
 
 export class ChatTurnService {
@@ -2838,6 +2850,52 @@ export class ChatTurnService {
     if (active) return active.conversationId === conversationId
     const journalConversationId = this.journal.getTurnConversationId(turnId)
     return journalConversationId === null || journalConversationId === conversationId
+  }
+
+  /**
+   * A conversation as a client that is not a chat surface reads it (the Radius
+   * CLI, and through it another Mac): its turns, and the journaled events after
+   * a cursor. Reading is all it does. It takes no browser control and attaches
+   * no subscriber, so a reader that disconnects leaves the turn untouched and
+   * can pick up again from its last cursor.
+   */
+  readConversationJournal(
+    conversationId: string,
+    after: { turnId: string; seq: number } | null,
+    limit: number,
+  ): ChatConversationJournalPage | null {
+    const turns = this.journal.listConversationTurns(conversationId)
+    if (turns.length === 0) return null
+    const cursorIndex = after ? turns.findIndex((turn) => turn.id === after.turnId) : -1
+    // A cursor from a turn that was since replaced reads from the beginning.
+    const startIndex = cursorIndex >= 0 ? cursorIndex : 0
+    const events: CanonicalRadiusAgentEvent[] = []
+    let truncated = false
+    for (let index = startIndex; index < turns.length && !truncated; index += 1) {
+      const afterSeq = index === cursorIndex && after ? after.seq : -1
+      for (const event of this.journal.getEventsAfter(turns[index].id, afterSeq)) {
+        if (events.length >= limit) {
+          truncated = true
+          break
+        }
+        events.push(event)
+      }
+    }
+    const pendingPermissions: ChatConversationJournalPage['pendingPermissions'] = []
+    let activeTurnId: string | null = null
+    for (const active of this.activeByTurnId.values()) {
+      if (active.conversationId !== conversationId) continue
+      activeTurnId = active.turnId
+      for (const [permissionId, pending] of active.pendingPermissions) {
+        pendingPermissions.push({
+          permissionId,
+          requestId: active.requestId,
+          turnId: active.turnId,
+          ...(pending.toolName ? { toolName: pending.toolName } : {}),
+        })
+      }
+    }
+    return { activeTurnId, events, pendingPermissions, truncated, turns }
   }
 
   activeTurnForConversation(

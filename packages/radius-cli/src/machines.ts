@@ -1,0 +1,934 @@
+import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+import { RadiusCliError } from './client.js'
+import { machineId, radiusHome } from './machine-identity.js'
+import {
+  RADIUS_MACHINE_PROTOCOL_MAX,
+  RADIUS_MACHINE_PROTOCOL_MIN,
+  type RadiusMachineHello,
+} from './protocol.js'
+
+declare const __RADIUS_INSTALL_SCRIPT__: string | undefined
+
+export type MachineErrorKind =
+  | 'invalid_target'
+  | 'invalid_name'
+  | 'name_taken'
+  | 'already_added'
+  | 'is_this_machine'
+  | 'not_found'
+  | 'radius_missing'
+  | 'incompatible'
+  | 'needs_login'
+  | 'host_key_unknown'
+  | 'host_key_changed'
+  | 'unreachable'
+  | 'unsupported_platform'
+  | 'install_failed'
+  | 'needs_terminal'
+
+/**
+ * Why a machine could not be reached or added. `details.kind` is the stable
+ * discriminator; `details.command`, when present, is the exact line a person
+ * runs in a terminal to get past it (a password, a new host key, an install).
+ */
+export class MachineError extends RadiusCliError {
+  readonly kind: MachineErrorKind
+
+  constructor(kind: MachineErrorKind, message: string, details: Record<string, unknown> = {}) {
+    super(`MACHINE_${kind.toUpperCase()}`, message, { kind, ...details })
+    this.name = 'MachineError'
+    this.kind = kind
+  }
+}
+
+export type MachineRecord = {
+  addedAt: string
+  appVersion: string | null
+  arch: string
+  cliVersion: string
+  hostname: string
+  lastSeenAt: string
+  machineId: string
+  /** What this Mac calls it: `radius --on <name> …`. */
+  name: string
+  osVersion: string
+  /** How ssh reaches it: a config alias, `user@host`, or `ssh://user@host:port`. */
+  target: string
+  user: string
+}
+
+export type MachineState =
+  | 'connected'
+  | 'app_not_running'
+  | 'needs_login'
+  | 'needs_update'
+  | 'radius_missing'
+  | 'host_key_changed'
+  | 'identity_changed'
+  | 'unreachable'
+
+export type MachineStatus = MachineRecord & {
+  /** Whether that Mac has a logged-in desktop session Radius can launch into. */
+  consoleSession: boolean | null
+  /** Present for every state but `connected`: what to tell the person. */
+  reason: string | null
+  state: MachineState
+}
+
+/** One shell word, safe in sh, bash, zsh and fish. */
+export function shellQuote(value: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`
+}
+
+/**
+ * `user@host:2222` as people write a port, in the form ssh takes it: ssh reads
+ * a plain `host:2222` as a host name.
+ */
+const AMIKA_PREFIX = 'amika:'
+
+/**
+ * `amika:<rig>` reaches a Mac through Amika instead of a direct ssh route: a
+ * rig on a host that is behind NAT, in a cloud, or otherwise not in your ssh
+ * config. Everything above the transport is the same.
+ */
+export function amikaRigOf(target: string): string | null {
+  return target.startsWith(AMIKA_PREFIX) ? target.slice(AMIKA_PREFIX.length) : null
+}
+
+export function normalizeSshTarget(input: string): string {
+  const target = input.trim()
+  if (target.startsWith('ssh://') || amikaRigOf(target) !== null) return target
+  const host = target.includes('@') ? target.slice(target.lastIndexOf('@') + 1) : target
+  const colon = host.indexOf(':')
+  if (colon <= 0 || colon !== host.lastIndexOf(':')) return target
+  const port = host.slice(colon + 1)
+  return /^\d+$/u.test(port) ? `ssh://${target}` : target
+}
+
+/** A target reaches ssh as one argument: never an option, never two words. */
+export function assertSshTarget(target: string): void {
+  const rig = amikaRigOf(target)
+  if (rig !== null) {
+    // A rig name or id, or Amika's own name=<name> / id=<id> forms.
+    if (!/^(?:name=|id=)?[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(rig)) {
+      throw new MachineError('invalid_target', `"${rig}" is not an Amika rig name`, {
+        hint: 'Use amika:<rig>, with a name from `amika rig list`.',
+        target,
+      })
+    }
+    return
+  }
+  // eslint-disable-next-line no-control-regex
+  if (!target || target.startsWith('-') || /[\s\u0000-\u001f\u007f]/u.test(target)) {
+    throw new MachineError('invalid_target', `"${target}" is not something ssh can reach`, {
+      hint: 'Use a host from your ssh config, user@host, or user@host:port.',
+      target,
+    })
+  }
+}
+
+const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/u
+const RESERVED_NAMES = new Set(['local', 'this', 'here'])
+
+export function assertMachineName(name: string): void {
+  if (!NAME_PATTERN.test(name) || RESERVED_NAMES.has(name)) {
+    throw new MachineError('invalid_name', `"${name}" cannot be a machine name`, {
+      hint: 'Use up to 32 lowercase letters, digits, dots, dashes or underscores.',
+    })
+  }
+}
+
+/** A free name from the target's host: `me@Studio.lan` gives `studio`; IPs stay whole. */
+export function defaultMachineName(target: string, taken: (name: string) => boolean): string | null {
+  const rig = amikaRigOf(target)
+  const withoutScheme = target.startsWith('ssh://') ? target.slice('ssh://'.length) : target
+  const host = rig !== null
+    ? rig.replace(/^(?:name=|id=)/u, '').toLowerCase()
+    : withoutScheme.slice(withoutScheme.lastIndexOf('@') + 1).split(':')[0].toLowerCase()
+  if (!host) return null
+  const isIp = host.split('.').every((part) => /^\d+$/u.test(part))
+  const base = (isIp ? host : host.split('.')[0]).slice(0, 32).replace(/[._-]+$/u, '')
+  if (!NAME_PATTERN.test(base)) return null
+  let name = RESERVED_NAMES.has(base) ? `${base}-2` : base
+  for (let suffix = 2; taken(name); suffix += 1) {
+    const tail = `-${suffix}`
+    name = `${base.slice(0, 32 - tail.length).replace(/[._-]+$/u, '')}${tail}`
+  }
+  return name
+}
+
+function registryPath(): string {
+  return join(radiusHome(), 'machines.json')
+}
+
+export function readMachines(): MachineRecord[] {
+  try {
+    const parsed = JSON.parse(readFileSync(registryPath(), 'utf8')) as { machines?: unknown }
+    return Array.isArray(parsed.machines)
+      ? parsed.machines.filter((entry): entry is MachineRecord => (
+          typeof entry === 'object'
+          && entry !== null
+          && typeof (entry as MachineRecord).name === 'string'
+          && typeof (entry as MachineRecord).target === 'string'
+          && typeof (entry as MachineRecord).machineId === 'string'
+        ))
+      : []
+  } catch {
+    return []
+  }
+}
+
+function writeMachines(machines: MachineRecord[]): void {
+  const path = registryPath()
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const temporary = `${path}.${process.pid}.tmp`
+  writeFileSync(temporary, `${JSON.stringify({ version: 1, machines }, null, 2)}\n`, { mode: 0o600 })
+  renameSync(temporary, path)
+}
+
+export function findMachine(name: string): MachineRecord {
+  const machines = readMachines()
+  const found = machines.find((machine) => machine.name === name)
+  if (found) return found
+  throw new MachineError('not_found', `No machine is named "${name}"`, {
+    hint: machines.length > 0
+      ? `Machines: ${machines.map((machine) => machine.name).join(', ')}`
+      : 'Add one with: radius machine add <ssh-target>',
+  })
+}
+
+// --- ssh -------------------------------------------------------------------
+
+function sshBinary(): string {
+  return process.env.RADIUS_SSH?.trim() || 'ssh'
+}
+
+/** ssh adds a 17-character suffix while it opens a control socket; macOS caps the path at 104 bytes. */
+const MAX_CONTROL_PATH_LENGTH = 80
+const CONTROL_NAME_LENGTH = 16
+
+/**
+ * Where control sockets live: Radius's own folder, or a private folder in
+ * /tmp when the home folder's path is too long for a Unix socket.
+ */
+function controlDirectory(): string {
+  const preferred = join(radiusHome(), 'ssh')
+  if (preferred.length + 1 + CONTROL_NAME_LENGTH <= MAX_CONTROL_PATH_LENGTH) {
+    mkdirSync(preferred, { recursive: true, mode: 0o700 })
+    return preferred
+  }
+  const fallback = `/tmp/radius-ssh-${process.getuid?.() ?? 'user'}`
+  mkdirSync(fallback, { recursive: true, mode: 0o700 })
+  // /tmp is shared: use the folder only if it is ours alone.
+  const info = statSync(fallback)
+  if (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) {
+    throw new MachineError('unreachable', `${fallback} is not private to this user, so ssh logins cannot be shared through it`)
+  }
+  return fallback
+}
+
+/**
+ * One shared login per target. A person logs in once in a terminal (password,
+ * code, new host key) and background connections ride that login.
+ */
+function controlPath(target: string): string {
+  const digest = createHash('sha256').update(target).digest('hex').slice(0, CONTROL_NAME_LENGTH)
+  return join(controlDirectory(), digest)
+}
+
+/**
+ * Amika's CLI: `RADIUS_AMIKA` when set, else the newest copy Radius keeps for
+ * itself under `tools/amika/<version>/`, else the one on PATH. Radius's own
+ * copy wins over PATH because bare-metal rigs need a recent CLI, and a
+ * person's installed one is often older.
+ */
+export function amikaBinary(): string {
+  const override = process.env.RADIUS_AMIKA?.trim()
+  if (override) return override
+  const platform = `${process.platform}-${process.arch}`
+  const root = join(radiusHome(), 'tools', 'amika')
+  try {
+    const versions = readdirSync(root)
+      .filter((name) => /^\d+\.\d+\.\d+$/u.test(name) && existsSync(join(root, name, platform, 'amika')))
+      .sort((a, b) => {
+        const [x, y] = [a.split('.').map(Number), b.split('.').map(Number)]
+        return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+      })
+    const newest = versions.at(-1)
+    if (newest) return join(root, newest, platform, 'amika')
+  } catch {
+    // No tools folder: fall through to PATH.
+  }
+  return 'amika'
+}
+
+/** True when a shared connection to this target is already up. */
+function sharedConnectionAlive(target: string): boolean {
+  return spawnSync(sshBinary(), ['-S', controlPath(target), '-O', 'check', 'radius-shared'], { stdio: 'ignore' }).status === 0
+}
+
+type Connection = { args: string[]; program: string; shared: boolean }
+
+/**
+ * The program and leading arguments that run one shell line on the machine,
+ * without ever stopping to ask a question.
+ *
+ * Through Amika, opening a connection costs several seconds (it resolves the
+ * rig and opens a tunnel first) and is occasionally dropped while it is being
+ * set up. So the first command leaves a shared connection behind for ten idle
+ * minutes, and later commands ride it with plain ssh: no Amika round trip.
+ */
+function batchConnection(target: string, options: { fresh?: boolean } = {}): Connection {
+  const rig = amikaRigOf(target)
+  if (rig === null) return { args: [...batchOptions(target), target], program: sshBinary(), shared: false }
+  const control = controlPath(target)
+  if (!options.fresh && sharedConnectionAlive(target)) {
+    return {
+      // With an explicit control socket the destination is only a label.
+      args: ['-T', '-S', control, '-o', 'ControlMaster=no', '-o', 'BatchMode=yes', `amika-${rig.replace(/[^A-Za-z0-9._-]/gu, '-')}`],
+      program: sshBinary(),
+      shared: true,
+    }
+  }
+  return {
+    args: [
+      'rig', 'ssh', '-T',
+      '-S', control,
+      '-o', 'ControlMaster=auto',
+      '-o', 'ControlPersist=600',
+      '-o', 'BatchMode=yes',
+      // About six seconds when measured, so the direct-ssh limit is too tight.
+      '-o', 'ConnectTimeout=30',
+      '-o', 'ServerAliveInterval=15',
+      '-o', 'ServerAliveCountMax=4',
+      rig,
+    ],
+    program: amikaBinary(),
+    shared: false,
+  }
+}
+
+/**
+ * A connection that failed before the command could have started: safe to
+ * open again. Only ssh's own setup failures count, and only through Amika.
+ */
+function failedBeforeRunning(target: string, connection: Connection, status: number | null, stderr: string): boolean {
+  if (amikaRigOf(target) === null || status !== 255) return false
+  return connection.shared
+    || /Connection (closed|reset|timed out)|Connection to \S+ port \d+ timed out|kex_exchange_identification|Control socket/u.test(stderr)
+}
+
+const MAX_CONNECTION_ATTEMPTS = 3
+
+/** Options for connections that must never stop to ask a question. */
+function batchOptions(target: string): string[] {
+  return [
+    '-T',
+    '-S', controlPath(target),
+    '-o', 'ControlMaster=no',
+    '-o', 'BatchMode=yes',
+    '-o', 'ConnectTimeout=10',
+    '-o', 'ServerAliveInterval=15',
+    '-o', 'ServerAliveCountMax=4',
+  ]
+}
+
+const NOT_INSTALLED_MARKER = 'radius-not-installed'
+
+/**
+ * Where Radius's CLI lives on a Mac, most trustworthy first. The copy inside
+ * the app needs no Node.js and always matches the app. PATH comes last, where
+ * an unrelated `radius` might live.
+ */
+export const REMOTE_RADIUS_CANDIDATES: readonly string[] = [
+  '"/Applications/Radius.app/Contents/Resources/cli/radius"',
+  '"$HOME/Applications/Radius.app/Contents/Resources/cli/radius"',
+  '"$HOME/.local/bin/radius"',
+  '"$(command -v radius 2>/dev/null)"',
+]
+
+/** A line for the other Mac's login shell that finds Radius's CLI and runs it. */
+export function remoteRadiusCommand(
+  args: readonly string[],
+  candidates: readonly string[] = REMOTE_RADIUS_CANDIDATES,
+): string {
+  const script = [
+    `for p in ${candidates.join(' ')};`,
+    'do if [ -n "$p" ] && [ -x "$p" ]; then exec "$p" "$@"; fi; done;',
+    `echo ${NOT_INSTALLED_MARKER} >&2; exit 127`,
+  ].join(' ')
+  return ['sh', '-c', shellQuote(script), 'radius', ...args.map(shellQuote)].join(' ')
+}
+
+type SshResult = { status: number | null; stderr: string; stdout: string; timedOut: boolean }
+
+function runSshOnce(
+  connection: Connection,
+  remoteCommand: string,
+  options: { input?: string; timeoutMs: number },
+): Promise<SshResult> {
+  return new Promise((resolveRun) => {
+    const child = spawn(connection.program, [...connection.args, remoteCommand], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill('SIGKILL')
+    }, options.timeoutMs)
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      resolveRun({ status: 255, stderr: `cannot run ${connection.program}: ${error.message}`, stdout, timedOut })
+    })
+    child.on('close', (status) => {
+      clearTimeout(timer)
+      resolveRun({ status, stderr, stdout, timedOut })
+    })
+    child.stdin.on('error', () => { /* the other side closed first */ })
+    child.stdin.end(options.input ?? '')
+  })
+}
+
+async function runSsh(
+  target: string,
+  remoteCommand: string,
+  options: { input?: string; timeoutMs: number },
+): Promise<SshResult> {
+  let result!: SshResult
+  for (let attempt = 1; attempt <= MAX_CONNECTION_ATTEMPTS; attempt += 1) {
+    const connection = batchConnection(target, { fresh: attempt > 1 })
+    result = await runSshOnce(connection, remoteCommand, options)
+    if (result.timedOut || !failedBeforeRunning(target, connection, result.status, result.stderr)) break
+  }
+  return result
+}
+
+function lastLine(text: string): string {
+  return text.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean).at(-1) ?? ''
+}
+
+function addCommand(target: string, install = false): string {
+  return `radius machine add ${shellQuote(target)}${install ? ' --install' : ''}`
+}
+
+/** Turns a failed ssh run into the reason a person can act on. */
+export function classifySshFailure(target: string, result: Pick<SshResult, 'status' | 'stderr' | 'timedOut'>): MachineError {
+  const stderr = result.stderr
+  if (result.timedOut) {
+    return new MachineError('unreachable', `${target} did not answer in time`, { target })
+  }
+  const rig = amikaRigOf(target)
+  if (rig !== null) {
+    if (/cannot run .*(ENOENT|not found)/u.test(stderr)) {
+      return new MachineError('unreachable', 'The Amika CLI is not installed on this Mac', {
+        hint: 'Install it from https://docs.amika.dev, then run: amika auth login',
+        target,
+      })
+    }
+    // Only Amika's own wording: the command that ran there may fail with its
+    // own "not signed in" (a model provider, say), and that is not ours to relabel.
+    if (/amika auth login/u.test(stderr)) {
+      return new MachineError('needs_login', 'Amika needs you to sign in again on this Mac', {
+        command: 'amika auth login',
+        target,
+      })
+    }
+  }
+  if (result.status === 127 || stderr.includes(NOT_INSTALLED_MARKER)) {
+    return new MachineError('radius_missing', `Radius is not installed on ${target}`, {
+      command: addCommand(target, true),
+      hint: 'Install it from here, or install Radius on that Mac yourself.',
+      installable: true,
+      target,
+    })
+  }
+  if (stderr.includes('REMOTE HOST IDENTIFICATION HAS CHANGED')) {
+    return new MachineError('host_key_changed', `${target} answers with a different host key than before`, {
+      hint: 'This can mean the Mac was reinstalled, or that something else is answering in its place. Check, then remove the old key with ssh-keygen -R.',
+      target,
+    })
+  }
+  if (stderr.includes('Host key verification failed')) {
+    return new MachineError('host_key_unknown', `ssh has not met ${target} before and needs you to accept its host key`, {
+      command: addCommand(target),
+      target,
+    })
+  }
+  if (
+    stderr.includes('Too many authentication failures')
+    || (stderr.includes('Permission denied') && /publickey|password|keyboard-interactive/u.test(stderr))
+  ) {
+    return new MachineError('needs_login', `${target} wants a login typed by a person (a password, a passphrase or a code)`, {
+      command: addCommand(target),
+      target,
+    })
+  }
+  return new MachineError('unreachable', `Cannot reach ${target}: ${lastLine(stderr) || 'the connection closed'}`, {
+    hint: rig !== null
+      ? `Check that \`amika rig ssh ${shellQuote(rig)} true\` connects.`
+      : `Check that \`ssh ${shellQuote(target)}\` connects.`,
+    target,
+  })
+}
+
+/**
+ * Logs in from this terminal so ssh can ask its questions. The login stays up
+ * for ten idle minutes, and the batch connections reuse it.
+ */
+export function loginToMachine(target: string): void {
+  assertSshTarget(target)
+  // Amika signs in with `amika auth login`, not with a password typed to ssh.
+  if (amikaRigOf(target) !== null) return
+  const environment: NodeJS.ProcessEnv = { ...process.env, SSH_ASKPASS_REQUIRE: 'never' }
+  delete environment.SSH_ASKPASS
+  const result = spawnSync(sshBinary(), [
+    '-S', controlPath(target),
+    '-o', 'ControlMaster=auto',
+    '-o', 'ControlPersist=600',
+    '-o', 'BatchMode=no',
+    target,
+    'exit',
+  ], { env: environment, stdio: 'inherit' })
+  if (result.error) {
+    throw new MachineError('unreachable', `Cannot run ssh: ${result.error.message}`, { target })
+  }
+  if (result.status !== 0) {
+    throw new MachineError('needs_login', `Logging in to ${target} did not succeed`, {
+      hint: 'ssh said why, above.',
+      target,
+    })
+  }
+}
+
+/** Ends the shared login to a target, if one is up. */
+function logoutOfMachine(target: string): void {
+  if (amikaRigOf(target) !== null) {
+    if (sharedConnectionAlive(target)) {
+      spawnSync(sshBinary(), ['-S', controlPath(target), '-O', 'exit', 'radius-shared'], { stdio: 'ignore' })
+    }
+    return
+  }
+  spawnSync(sshBinary(), ['-S', controlPath(target), '-O', 'exit', target], { stdio: 'ignore' })
+}
+
+/** Asks the Radius CLI on the other Mac who it is. Never prompts. */
+export async function probeMachine(target: string): Promise<RadiusMachineHello> {
+  assertSshTarget(target)
+  const result = await runSsh(target, remoteRadiusCommand(['machine', 'hello', '--json']), { timeoutMs: 30_000 })
+  if (result.status !== 0) {
+    // ssh itself exits 255 and 127 is our "not installed". A Radius CLI there
+    // that refuses the command itself is one too old to know `machine`.
+    if (
+      result.status !== null && result.status !== 255 && result.status !== 127 && !result.timedOut
+      && /INVALID_REQUEST|Unknown resource/u.test(`${result.stderr}${result.stdout}`)
+    ) {
+      return failIncompatible(target, 'has a Radius too old to pair with')
+    }
+    throw classifySshFailure(target, result)
+  }
+  let hello: RadiusMachineHello
+  try {
+    // A login banner may print first: the hello is the last line.
+    hello = JSON.parse(lastLine(result.stdout)) as RadiusMachineHello
+  } catch {
+    return failIncompatible(target, 'answered with something other than a Radius hello')
+  }
+  const range = hello.machineProtocol
+  if (
+    typeof hello.machineId !== 'string'
+    || typeof range?.min !== 'number'
+    || typeof range.max !== 'number'
+    || range.min > RADIUS_MACHINE_PROTOCOL_MAX
+    || range.max < RADIUS_MACHINE_PROTOCOL_MIN
+  ) {
+    return failIncompatible(target, 'has a Radius that speaks another version of the machine protocol')
+  }
+  if (hello.platform !== 'darwin') {
+    throw new MachineError('unsupported_platform', `${target} runs ${hello.platform}; Radius needs macOS`, { target })
+  }
+  return hello
+}
+
+function failIncompatible(target: string, what: string): never {
+  throw new MachineError('incompatible', `${target} ${what}`, {
+    command: addCommand(target, true),
+    hint: 'Update Radius on that Mac, or reinstall it from here.',
+    installable: true,
+    target,
+  })
+}
+
+function installScript(): string {
+  if (typeof __RADIUS_INSTALL_SCRIPT__ === 'string') return __RADIUS_INSTALL_SCRIPT__
+  // Running from source (tests): read the file the build embeds.
+  return readFileSync(resolve(import.meta.dirname, '../install/install.sh'), 'utf8')
+}
+
+export function radiusInstallScript(): string {
+  return installScript()
+}
+
+function assertDownloadUrl(url: string | undefined): void {
+  if (url !== undefined && !/^https:\/\/\S+$/u.test(url)) {
+    throw new MachineError('install_failed', 'The download URL must be an https:// address')
+  }
+}
+
+export type InstallResult = { action: string; arch: string; path: string; version: string }
+
+/** Pipes the installer to the other Mac. It asks nothing and never uses sudo. */
+export async function installOnMachine(
+  target: string,
+  options: { downloadUrl?: string; force?: boolean } = {},
+): Promise<InstallResult> {
+  assertSshTarget(target)
+  assertDownloadUrl(options.downloadUrl)
+  const flags = options.force ? ' --force' : ''
+  // The installer checks the signature of whatever it downloads, so another
+  // URL can only ever deliver another genuine Radius build.
+  const source = options.downloadUrl ? `RADIUS_DOWNLOAD_URL=${shellQuote(options.downloadUrl)} ` : ''
+  const result = await runSsh(target, `${source}sh -s --${flags}`, { input: installScript(), timeoutMs: 20 * 60_000 })
+  if (result.status === 255 || result.timedOut) throw classifySshFailure(target, result)
+  const report = lastLine(result.stdout)
+  if (result.status !== 0 || !report.startsWith('radius-installed ')) {
+    const reason = lastLine(result.stderr).replace(/^radius-install:\s*/u, '') || `the installer exited with status ${result.status}`
+    throw new MachineError('install_failed', `Could not install Radius on ${target}: ${reason}`, {
+      installerStatus: result.status,
+      target,
+    })
+  }
+  const path = report.slice(report.indexOf(' path=') + ' path='.length)
+  const field = (name: string) => new RegExp(` ${name}=(\\S+)`, 'u').exec(report)?.[1] ?? ''
+  return { action: field('action'), arch: field('arch'), path, version: field('version') }
+}
+
+function recordFromHello(
+  hello: RadiusMachineHello,
+  base: { addedAt: string; name: string; target: string },
+): MachineRecord {
+  const running = hello.instances.find((instance) => instance.compatible) ?? hello.instances[0]
+  return {
+    addedAt: base.addedAt,
+    appVersion: running?.appVersion ?? null,
+    arch: hello.arch,
+    cliVersion: hello.cliVersion,
+    hostname: hello.hostname,
+    lastSeenAt: new Date().toISOString(),
+    machineId: hello.machineId,
+    name: base.name,
+    osVersion: hello.osVersion,
+    target: base.target,
+    user: hello.user,
+  }
+}
+
+export type AddMachineOptions = {
+  /** Asked before installing when `install` is not set and a person is present. */
+  confirmInstall?: (question: string) => Promise<boolean>
+  /** Install this build instead of the latest stable release. */
+  downloadUrl?: string
+  install?: boolean
+  /** True when a person can answer ssh's questions in this terminal. */
+  interactive: boolean
+  name?: string
+  onProgress?: (message: string) => void
+  target: string
+}
+
+export type AddMachineResult = {
+  alreadyAdded: boolean
+  hello: RadiusMachineHello
+  installed: InstallResult | null
+  machine: MachineRecord
+}
+
+export async function addMachine(options: AddMachineOptions): Promise<AddMachineResult> {
+  const target = normalizeSshTarget(options.target)
+  assertSshTarget(target)
+  if (options.name !== undefined) assertMachineName(options.name)
+  assertDownloadUrl(options.downloadUrl)
+  const nameTaken = (name: string) => readMachines().some((machine) => machine.name === name)
+  if (options.name !== undefined && nameTaken(options.name)) {
+    const holder = findMachine(options.name)
+    if (holder.target !== target) {
+      throw new MachineError('name_taken', `"${options.name}" is already a machine here`, { hint: 'Pick another with --name.' })
+    }
+  }
+
+  if (options.interactive) loginToMachine(target)
+
+  let hello: RadiusMachineHello
+  let installed: InstallResult | null = null
+  try {
+    hello = await probeMachine(target)
+  } catch (error) {
+    if (!(error instanceof MachineError) || (error.kind !== 'radius_missing' && error.kind !== 'incompatible')) throw error
+    const what = error.kind === 'radius_missing' ? 'has no Radius' : 'has a Radius too old to pair with'
+    const agreed = options.install
+      || (options.interactive && await options.confirmInstall?.(`${target} ${what}. Install the latest Radius there?`) === true)
+    if (!agreed) throw error
+    options.onProgress?.(`Installing Radius on ${target} (this downloads about 320 MB there)`)
+    installed = await installOnMachine(target, {
+      ...(options.downloadUrl ? { downloadUrl: options.downloadUrl } : {}),
+      force: error.kind === 'incompatible',
+    })
+    options.onProgress?.(`${target} now has Radius ${installed.version}`)
+    try {
+      hello = await probeMachine(target)
+    } catch (afterInstall) {
+      if (!(afterInstall instanceof MachineError) || afterInstall.kind !== 'incompatible') throw afterInstall
+      // Installing again would fetch the same release: say what is wrong instead of offering it.
+      throw new MachineError('incompatible', `Installed Radius ${installed.version} on ${target}, but that release is too old to pair with this Mac's Radius`, {
+        hint: 'Install a newer build there with --download-url <https-url>, or wait for the next release.',
+        installedVersion: installed.version,
+        target,
+      })
+    }
+  }
+
+  if (hello.machineId === machineId()) {
+    throw new MachineError('is_this_machine', `${target} is this Mac`, { hint: 'Add another machine.', target })
+  }
+
+  const machines = readMachines()
+  const existing = machines.find((machine) => machine.machineId === hello.machineId)
+  if (existing) {
+    if (existing.target !== target) {
+      throw new MachineError('already_added', `That Mac is already added as "${existing.name}" (reached as ${existing.target})`, {
+        hint: `Rename it with: radius machine rename ${existing.name} <name>`,
+        name: existing.name,
+      })
+    }
+    // Adding it again the same way is how a pending dialog learns it is done.
+    const refreshed = recordFromHello(hello, existing)
+    writeMachines(machines.map((machine) => (machine === existing ? refreshed : machine)))
+    return { alreadyAdded: true, hello, installed, machine: refreshed }
+  }
+
+  const name = options.name ?? defaultMachineName(target, (candidate) => machines.some((machine) => machine.name === candidate))
+  if (!name) {
+    throw new MachineError('invalid_name', `Cannot make a name from "${target}"`, { hint: 'Give one with --name.' })
+  }
+  const machine = recordFromHello(hello, { addedAt: new Date().toISOString(), name, target })
+  // A machine that used to answer at this target is gone: this one replaces it.
+  writeMachines([...machines.filter((entry) => entry.target !== target), machine])
+  return { alreadyAdded: false, hello, installed, machine }
+}
+
+/** What a saved machine is doing right now, not merely whether it was added. */
+export async function machineStatus(machine: MachineRecord): Promise<MachineStatus> {
+  const status = (state: MachineState, reason: string | null, consoleSession: boolean | null = null): MachineStatus => ({
+    ...machine, consoleSession, reason, state,
+  })
+  try {
+    const hello = await probeMachine(machine.target)
+    if (hello.machineId !== machine.machineId) {
+      return status('identity_changed', `A different Mac now answers at ${machine.target}. Remove it and add it again if that is expected.`, hello.consoleSession)
+    }
+    const fresh = recordFromHello(hello, machine)
+    const compatible = hello.instances.some((instance) => instance.compatible)
+    if (compatible) return { ...fresh, consoleSession: hello.consoleSession, reason: null, state: 'connected' }
+    if (hello.instances.length > 0) {
+      return { ...fresh, consoleSession: hello.consoleSession, reason: 'Radius there is too old for this CLI. Update it on that Mac.', state: 'needs_update' }
+    }
+    return {
+      ...fresh,
+      consoleSession: hello.consoleSession,
+      reason: hello.consoleSession
+        ? 'Radius is installed but not running there.'
+        : `Radius is not running there, and ${hello.user} is not logged in at that Mac's screen, so it cannot be started from here.`,
+      state: 'app_not_running',
+    }
+  } catch (error) {
+    if (!(error instanceof MachineError)) throw error
+    const state: MachineState = error.kind === 'needs_login' || error.kind === 'host_key_unknown' ? 'needs_login'
+      : error.kind === 'incompatible' ? 'needs_update'
+        : error.kind === 'radius_missing' ? 'radius_missing'
+          : error.kind === 'host_key_changed' ? 'host_key_changed'
+            : 'unreachable'
+    return status(state, error.message)
+  }
+}
+
+export async function listMachineStatuses(): Promise<MachineStatus[]> {
+  return await Promise.all(readMachines().map((machine) => machineStatus(machine)))
+}
+
+export function removeMachine(name: string): MachineRecord {
+  const machine = findMachine(name)
+  const remaining = readMachines().filter((entry) => entry.name !== name)
+  writeMachines(remaining)
+  if (!remaining.some((entry) => entry.target === machine.target)) logoutOfMachine(machine.target)
+  return machine
+}
+
+export function renameMachine(name: string, newName: string): MachineRecord {
+  const machine = findMachine(name)
+  if (newName === name) return machine
+  assertMachineName(newName)
+  const machines = readMachines()
+  if (machines.some((entry) => entry.name === newName)) {
+    throw new MachineError('name_taken', `"${newName}" is already a machine here`)
+  }
+  const renamed = { ...machine, name: newName }
+  writeMachines(machines.map((entry) => (entry.name === name ? renamed : entry)))
+  return renamed
+}
+
+/**
+ * Runs a Radius CLI command on another Mac and streams its output here. The
+ * exit status is the remote command's own; a connection problem throws.
+ */
+export async function runOnMachine(name: string, args: readonly string[]): Promise<number> {
+  const machine = findMachine(name)
+  for (let attempt = 1; ; attempt += 1) {
+    const connection = batchConnection(machine.target, { fresh: attempt > 1 })
+    const outcome = await runOnMachineOnce(machine, connection, args)
+    if (
+      attempt < MAX_CONNECTION_ATTEMPTS
+      && failedBeforeRunning(machine.target, connection, outcome.status, outcome.stderr)
+    ) continue
+    if (outcome.error) throw outcome.error
+    return outcome.status ?? 1
+  }
+}
+
+function runOnMachineOnce(
+  machine: MachineRecord,
+  connection: Connection,
+  args: readonly string[],
+): Promise<{ error?: MachineError; status: number | null; stderr: string }> {
+  return new Promise((resolveRun) => {
+    const child = spawn(connection.program, [...connection.args, remoteRadiusCommand(args)], {
+      stdio: ['ignore', 'inherit', 'pipe'],
+    })
+    let stderr = ''
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
+    const forward = (signal: NodeJS.Signals) => () => { child.kill(signal) }
+    const onInterrupt = forward('SIGINT')
+    const onTerminate = forward('SIGTERM')
+    process.once('SIGINT', onInterrupt)
+    process.once('SIGTERM', onTerminate)
+    const settle = () => {
+      process.off('SIGINT', onInterrupt)
+      process.off('SIGTERM', onTerminate)
+    }
+    child.on('error', (error) => {
+      settle()
+      const message = `cannot run ${connection.program}: ${error.message}`
+      resolveRun({
+        error: classifySshFailure(machine.target, { status: 255, stderr: message, timedOut: false }),
+        status: 254,
+        stderr: message,
+      })
+    })
+    child.on('close', (status, signal) => {
+      settle()
+      if (signal) return resolveRun({ status: 130, stderr })
+      if (status === 255 || status === 127) {
+        return resolveRun({ error: classifySshFailure(machine.target, { status, stderr, timedOut: false }), status, stderr })
+      }
+      // Amika's own CLI fails with ordinary statuses: a lapsed sign-in is not the remote command's failure.
+      if (status !== 0 && amikaRigOf(machine.target) !== null) {
+        const failure = classifySshFailure(machine.target, { status, stderr, timedOut: false })
+        if (failure.kind === 'needs_login') return resolveRun({ error: failure, status, stderr })
+      }
+      if (stderr) process.stderr.write(stderr)
+      resolveRun({ status: status ?? 1, stderr })
+    })
+  })
+}
+
+export type AmikaRig = {
+  /** `amika:<name>`: what `radius machine add` takes. */
+  target: string
+  host: string | null
+  id: string | null
+  name: string
+  runtime: string | null
+  state: string | null
+}
+
+export type AmikaRigListing =
+  | { available: true; rigs: AmikaRig[] }
+  | { available: false; command?: string; reason: string }
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+/** Rigs your Amika account can reach, for pickers. Never throws: says why not instead. */
+export function listAmikaRigs(): AmikaRigListing {
+  const result = spawnSync(amikaBinary(), ['rig', 'list', '-o', 'json'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 20_000,
+  })
+  if (result.error) {
+    return { available: false, reason: 'The Amika CLI is not installed on this Mac.' }
+  }
+  if (result.status !== 0) {
+    const failure = classifySshFailure(`${AMIKA_PREFIX}rig`, { status: 255, stderr: result.stderr ?? '', timedOut: false })
+    return failure.kind === 'needs_login'
+      ? { available: false, command: 'amika auth login', reason: failure.message }
+      : { available: false, reason: lastLine(result.stderr ?? '') || 'Amika did not answer.' }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(result.stdout)
+  } catch {
+    return { available: false, reason: 'Amika answered with something other than a rig list.' }
+  }
+  const container = parsed as { items?: unknown; rigs?: unknown; sandboxes?: unknown }
+  const entries = Array.isArray(parsed) ? parsed
+    : Array.isArray(container?.rigs) ? container.rigs
+      : Array.isArray(container?.sandboxes) ? container.sandboxes
+        : Array.isArray(container?.items) ? container.items
+          : []
+  // A rig names its host only by id; the hostname a person recognises is on the host list.
+  const hostnames = new Map<string, string>()
+  if (entries.some((entry) => text((entry as Record<string, unknown> | null)?.host_id))) {
+    const hosts = spawnSync(amikaBinary(), ['host', 'list', '-o', 'json'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 20_000,
+    })
+    try {
+      for (const host of JSON.parse(hosts.stdout) as Array<Record<string, unknown>>) {
+        const id = text(host.id)
+        const hostname = text(host.hostname)
+        if (id && hostname) hostnames.set(id, hostname)
+      }
+    } catch {
+      // The rigs are still worth listing without their hosts' names.
+    }
+  }
+  const rigs = entries.flatMap((entry): AmikaRig[] => {
+    if (typeof entry !== 'object' || entry === null) return []
+    const record = entry as Record<string, unknown>
+    const name = text(record.name)
+    if (!name) return []
+    const host = record.host
+    const hostId = text(record.host_id)
+    return [{
+      host: text(host)
+        ?? text((host as Record<string, unknown> | null)?.hostname)
+        ?? text(record.hostname)
+        ?? (hostId ? hostnames.get(hostId) ?? null : null),
+      id: text(record.id),
+      name,
+      runtime: text(record.runtime),
+      state: text(record.state) ?? text(record.status),
+      target: `${AMIKA_PREFIX}${name}`,
+    }]
+  })
+  return { available: true, rigs }
+}
