@@ -17,6 +17,21 @@ static napi_value ShowNuxInBrowserWindow(napi_env env, napi_callback_info info) 
   return BoolResult(env, shown);
 }
 
+static napi_value ShowNuxInSettingsWindow(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  if (!NSThread.isMainThread || !argc) return BoolResult(env, false);
+  RadiusNuxWindowController* controller = [RadiusNuxWindowController sharedController];
+  NSWindow* settings = [PreferencesWindowController sharedController].window;
+  // Never replace an active onboarding/import owner or manufacture a window.
+  if (controller.panel || !settings.isVisible) return BoolResult(env, false);
+  NSDictionary* data = ParseSnapshotJson(GetStringArgument(env, argv[0])) ?: @{};
+  StoreNuxCallbackReferences(env, argc, argv);
+  BOOL shown = [controller showInBrowserView:settings.contentView data:data];
+  if (!shown) ClearNuxCallbackReferences();
+  return BoolResult(env, shown);
+}
+
 static void NuxHostCleanup(void* data) {
   ClearNuxCallbackReferences();
   [[RadiusNuxWindowController sharedController] close];

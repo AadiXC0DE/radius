@@ -1182,7 +1182,9 @@ import {
   enableChromeInternalPagesForAllProfiles,
   prepareProfileBuiltIns,
 } from '@main/features/profiles/import/create-or-import-profile'
-import { runChromeBrowserImportWizard } from '@main/features/profiles/import/browser-import-dialog'
+import { runChromeBrowserImportWizard, runBrowserImportWizardWithOutcome } from '@main/features/profiles/import/browser-import-dialog'
+import { runSettingsBrowserImport } from '@main/features/settings/import-data/browser-session'
+import { nuxImportResultMessage } from '@main/features/nux/nux-import-outcome'
 import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
 import { createNuxBrowserImportDiscovery } from '@main/features/nux/nux-browser-import-discovery'
 import { createNuxImportLifecycle } from '@main/features/nux/nux-import-coordinator'
@@ -7209,7 +7211,25 @@ app.whenReady().then(async () => {
     deleteProfile: deleteProfileFromSettings,
     setDefaultProfile: setDefaultProfileFromSettings,
     setProfileColor: setProfileColorFromSettings,
-    importChromeProfile: () => importFromAnotherBrowser({ mode: 'in-app' }),
+    importChromeProfile: async () => {
+      try {
+        await runSettingsBrowserImport({
+          bridge: createMacNativeSettingsBridge(),
+          assets: nativeNuxAssets(),
+          runWizard: options => runBrowserImportWizardWithOutcome({ ...options, forceChromeAccess: devForceChromeImportAccess }),
+          reportOutcome: async outcome => {
+            await dialog.showMessageBox({ type: 'warning', ...nuxImportResultMessage(outcome, 'settings') })
+          },
+        })
+        refreshApplicationMenu()
+        broadcastProfilesUpdated()
+      } catch (error) {
+        await dialog.showMessageBox({
+          type: 'warning', message: 'Unable to import from another browser',
+          detail: error instanceof Error ? error.message : 'Please try again.',
+        })
+      }
+    },
     onPreferencesChanged: (updates) => {
       handleSettingsPreferenceSideEffects(updates as Partial<NativeSettingsPreferences>)
     },

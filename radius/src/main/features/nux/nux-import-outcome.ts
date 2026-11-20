@@ -147,7 +147,7 @@ function categorySummaryLines(categories: BrowserImportCategoryOutcome[]): strin
   })
 }
 
-export function nuxImportResultMessage(outcome: BrowserImportOutcome): { message: string; detail: string } {
+export function nuxImportResultMessage(outcome: BrowserImportOutcome, context: 'onboarding' | 'settings' = 'onboarding'): { message: string; detail: string } {
   if (outcome.status === 'cancelled') {
     return { message: 'Browser import cancelled', detail: 'This attempt was cancelled before importing. Previously imported data is kept. Choose a source or continue setup with the current data.' }
   }
@@ -168,6 +168,8 @@ export function nuxImportResultMessage(outcome: BrowserImportOutcome): { message
   if (outcome.status === 'failed' && outcome.reason === 'setup-failed') {
     lines.push('The import returned these results, but Radius could not finish preparing the imported profiles for setup.')
   }
-  if (outcome.status !== 'completed') lines.push('Choose a source to review another import, or explicitly continue setup with the current data. Imported data is kept.')
+  if (outcome.status !== 'completed') lines.push(context === 'settings'
+    ? 'You can try another import from Settings. Imported data is kept.'
+    : 'Choose a source to review another import, or explicitly continue setup with the current data. Imported data is kept.')
   return { message, detail: lines.join('\n') }
 }

@@ -57,6 +57,7 @@ async function main() {
   sections.passwords = buildSavedDataPane('passwords', dataProfiles)
   sections.autofill = buildSavedDataPane('autofill', dataProfiles)
   arrangeSettingsImports(sections, flow)
+  panes['general-section'] = sections.general
   panes['passwords-section'] = sections.passwords
   panes['autofill-section'] = sections.autofill
   panes['saved-passwords'] = buildSavedDataLibraryPane({ kind: 'passwords', busy: false, loaded: true, query: '', page: 0, errors: [], items: [

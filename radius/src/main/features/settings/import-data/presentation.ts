@@ -1,7 +1,7 @@
 import type { NativeSettingsInfoRowSnapshot as Row, NativeSettingsPaneSnapshot, SettingsSectionId } from '@shared/settings/types'
 import type { SettingsImportFlow } from './flow'
 
-/** Import entry points live beside the data they add to. */
+/** Imports remain reachable independently of unavailable management panes. */
 export function arrangeSettingsImports(
   panes: Record<SettingsSectionId, NativeSettingsPaneSnapshot>,
   flow: SettingsImportFlow,
@@ -12,7 +12,11 @@ export function arrangeSettingsImports(
   })
   panes.spaces.listRows = flow.entryRows('tabs', 'Bring in spaces and tabs')
   panes.profiles.listRows = flow.entryRows('browser', 'Bring in profiles')
-  panes.passwords.rows = [...(panes.passwords.rows ?? []), ...flow.entryRows('passwords', 'Bring in passwords')]
+  panes.general.rows = [
+    ...(panes.general.rows ?? []),
+    header('general-imports', 'Bring In'),
+    ...flow.entryRows('passwords', 'Bring in passwords'),
+  ]
   panes.autofill.rows = [...(panes.autofill.rows ?? []), ...flow.entryRows('autofill', 'Bring in cards and addresses')]
   panes.extensions.rows = [
     ...(panes.extensions.rows ?? []),

@@ -4,7 +4,8 @@ import type { NativeSettingsInfoRowSnapshot, NativeSettingsMenuOptionSnapshot, S
 export function settingsImportSection(kind: SettingsImportKind): SettingsSectionId {
   if (kind === 'tabs') return 'spaces'
   if (kind === 'extensions') return 'extensions'
-  if (kind === 'passwords' || kind === 'autofill') return kind
+  if (kind === 'passwords') return 'general'
+  if (kind === 'autofill') return kind
   return 'profiles'
 }
 
@@ -19,6 +20,9 @@ export function settingsImportSourceOptions(kind: SettingsImportKind): NativeSet
 
 /** Shared by each owning Settings section; never starts an import by itself. */
 export function settingsImportRow(kind: SettingsImportKind, label: string): NativeSettingsInfoRowSnapshot {
+  if (kind === 'browser') {
+    return { id: 'import-browser', label, buttonLabel: 'Bring In…', actionPayload: { type: 'import-chrome-profile' } }
+  }
   return {
     id: `import-${kind}`,
     label,

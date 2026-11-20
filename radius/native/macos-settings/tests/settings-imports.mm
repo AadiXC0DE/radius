@@ -20,7 +20,7 @@ int main(int argc,char**argv){@autoreleasepool{
   [NSFileManager.defaultManager createDirectoryAtPath:artifacts withIntermediateDirectories:YES attributes:nil error:nil];
   PreferencesWindowController* controller=[PreferencesWindowController new];
   NSMutableDictionary* panes=[@{@"spaces":fixtures[@"spaces-section"],@"profiles":fixtures[@"profiles-section"],@"extensions":fixtures[@"extensions-section"],@"imports":fixtures[@"home"]} mutableCopy];
-  panes[@"passwords"]=fixtures[@"passwords-section"];panes[@"autofill"]=fixtures[@"autofill-section"];panes[@"saved-data"]=fixtures[@"saved-passwords"];
+  panes[@"general"]=fixtures[@"general-section"];panes[@"autofill"]=fixtures[@"autofill-section"];panes[@"saved-data"]=fixtures[@"saved-passwords"];
   NSDictionary* snapshot=@{@"selectedPaneId":@"spaces",@"panes":panes,@"toolbarItems":@[@{@"id":@"spaces",@"paneId":@"spaces"},@{@"id":@"profiles",@"paneId":@"profiles"},@{@"id":@"extensions",@"paneId":@"extensions"}]};
   controller.snapshot=snapshot;
   controller.selectedPaneId=@"spaces";[controller rebuildToolbar];[controller rebuildPaneContent];
@@ -34,15 +34,20 @@ int main(int argc,char**argv){@autoreleasepool{
   Check([controller.settingsSidebar.selectedPaneId isEqual:@"spaces"],@"Spaces stays highlighted during import");
   [controller settingsGoBack:nil];
   Check([controller.selectedPaneId isEqual:@"spaces"],@"Back restores the owning section");
-  [controller visitSettingsRoute:@{@"paneId":@"passwords"}];
+  Check(panes[@"passwords"]==nil,@"Password import does not need the unavailable management pane");
+  [controller visitSettingsRoute:@{@"paneId":@"general"}];
   NSPopUpButton* profileImport=nil;
   for(NSView* view in Descendants(controller.paneContainer))if([view isKindOfClass:NSPopUpButton.class] && [[(NSPopUpButton*)view accessibilityLabel] isEqual:@"Bring in passwords"])profileImport=(id)view;
-  Check(profileImport!=nil,@"Passwords has its own import menu");
+  Check(profileImport!=nil,@"General retains the password-only import menu");
   [profileImport selectItemAtIndex:2];[controller settingsPopupSelectionChanged:profileImport];
   NSDictionary* profileAction=[NSJSONSerialization JSONObjectWithData:[capturedImportAction dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
   Check([profileAction[@"kind"] isEqual:@"passwords"],@"Passwords import has the right data category");
   [controller settingsGoBack:nil];
-  Check([controller.selectedPaneId isEqual:@"passwords"],@"Back restores Passwords");
+  Check([controller.selectedPaneId isEqual:@"general"],@"Back restores General");
+  // Keep the existing management-pane component check independent of its
+  // availability gate; password import no longer depends on this pane.
+  panes[@"passwords"]=fixtures[@"passwords-section"];
+  [controller visitSettingsRoute:@{@"paneId":@"passwords"}];
   NSButton* library=[NSButton new];
   objc_setAssociatedObject(library,kActionPayloadKey,@{@"type":@"saved-data",@"operation":@"open",@"kind":@"passwords"},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   [controller performNativeRowAction:library];

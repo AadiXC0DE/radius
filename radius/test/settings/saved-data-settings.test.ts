@@ -19,7 +19,7 @@ test('saved library presents accounts across Profiles without combining same-sit
   assert.equal(buildSavedDataLibraryPane({ ...state, query: 'work@' }).rows!.filter(row => row.buttonLabel === 'Manage').length, 1)
 })
 test('Autofill owns cards and addresses while Passwords and imports have independent routes', () => {
-  assert.equal(settingsImportSection('passwords'), 'passwords')
+  assert.equal(settingsImportSection('passwords'), 'general')
   assert.equal(settingsImportSection('autofill'), 'autofill')
   assert.equal(normalizeSettingsSection('passwords'), 'passwords')
   assert.equal(normalizeSettingsSection('cards'), 'autofill')

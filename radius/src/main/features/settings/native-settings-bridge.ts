@@ -59,6 +59,10 @@ type NativeBridgeModule = {
     callbacks?: { onAction?: (actionJson: string) => void; onClose?: () => void },
   ) => boolean
   updateNuxWindow?: (dataJson: string) => boolean
+  showNuxInSettingsWindow?: (
+    dataJson: string,
+    callbacks?: { onClose?: (completed: boolean) => void },
+  ) => boolean
   showNuxInBrowserWindow?: (
     handle: Buffer,
     dataJson: string,
@@ -383,6 +387,10 @@ export type MacNativeSettingsBridge = {
     callbacks?: { onAction?: (action: NativeNuxAction) => void; onClose?: () => void },
   ) => boolean
   updateNuxWindow: (data: NativeNuxWindowUpdate) => boolean
+  showNuxInSettingsWindow: (
+    data: NativeNuxWindowData,
+    callbacks?: { onClose?: (completed: boolean) => void },
+  ) => boolean
   showNuxInBrowserWindow: (
     handle: Buffer,
     data: NativeNuxWindowData,
@@ -781,6 +789,10 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
       const mod = load()
       if (!mod || typeof mod.updateNuxWindow !== 'function') return false
       return mod.updateNuxWindow(JSON.stringify(data))
+    },
+    showNuxInSettingsWindow(data, callbacks) {
+      const mod = load()
+      return mod?.showNuxInSettingsWindow?.(JSON.stringify(data), callbacks) ?? false
     },
     showNuxInBrowserWindow(handle, data, callbacks) {
       const mod = load()
