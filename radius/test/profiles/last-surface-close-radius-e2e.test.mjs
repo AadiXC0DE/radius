@@ -9,6 +9,7 @@ import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { readExpectedElectronVersion, assertElectronRuntimeVersion } from '../lib/electron-runtime-version.mjs'
 
 // Full built Radius, not a replacement BrowserWindow fixture. Adapted from the
 // Nov 19 bug-bash launch/protocol/seed/close-relaunch probes; no tmp/ dependency.
@@ -20,7 +21,7 @@ import { fileURLToPath } from 'node:url'
 const radiusRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const repoRoot = resolve(radiusRoot, '..')
 const enabled = process.env.RADIUS_LAST_SURFACE_CLOSE_E2E === '1'
-const expectedElectron = '44.2.0-sandbox.2.0.41'
+const expectedElectron = await readExpectedElectronVersion(radiusRoot)
 const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms))
 const matrix = [
   { name: 'one-space-one-tab', counts: [1] },
@@ -175,7 +176,7 @@ class RadiusProcess {
     }, 90_000)
     await this.assertHidden()
     const identity = await this.main('return { electron: process.versions.electron, userData: e.app.getPath("userData"), home: process.env.HOME, radiusHome: process.env.RADIUS_HOME, codexHome: process.env.CODEX_HOME, stableHost: process.env.RADIUS_SPACES_STABLE_HOST }')
-    assert.equal(identity.electron, expectedElectron)
+    assertElectronRuntimeVersion(identity.electron, expectedElectron)
     assert.equal(identity.userData, this.fixture.profile)
     assert.equal(identity.home, this.fixture.home)
     assert.equal(identity.radiusHome, this.fixture.radiusHome)
@@ -459,7 +460,7 @@ function compareSurfaces(before, after) {
 
 for (const scenario of matrix) {
   test(`last surface close restores full Radius state (${scenario.name})`, {
-    skip: !enabled ? 'Set RADIUS_LAST_SURFACE_CLOSE_E2E=1; requires built Radius and exact Electron .41' : process.platform !== 'darwin' ? 'macOS native Spaces integration' : false,
+    skip: !enabled ? 'Set RADIUS_LAST_SURFACE_CLOSE_E2E=1; requires built Radius and its exact pinned Electron' : process.platform !== 'darwin' ? 'macOS native Spaces integration' : false,
     timeout: 300_000,
   }, async t => {
     const base = resolve(process.env.RADIUS_LAST_SURFACE_CLOSE_E2E_DIR || join(repoRoot, 'tmp'))
@@ -477,7 +478,7 @@ for (const scenario of matrix) {
     const electronVersion = execFileSync(electron, ['-p', 'process.versions.electron'], {
       env: { ...appEnvironment(fixture, electron, runDir, 0), ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 10_000,
     }).trim()
-    assert.equal(electronVersion, expectedElectron, 'Do not substitute another runtime lane')
+    assertElectronRuntimeVersion(electronVersion, expectedElectron)
     const fingerprint = await buildFingerprint()
     await json(join(runDir, 'manifest.json'), { scenario, electron, electronVersion, fingerprint,
       gitCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim() })
