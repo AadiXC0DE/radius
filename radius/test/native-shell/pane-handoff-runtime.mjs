@@ -420,14 +420,21 @@ try {
 } catch(error){result.ok=false;result.errors.push(String(error.stack));process.exitCode=1}
 finally {
   result.cleanupDiagnostics=[];
+  result.forcedCleanup=false;
+  const childIsRunning=()=>child?.exitCode===null && child?.signalCode===null;
   if(liveClip)try{await stopClip()}catch(error){result.ok=false;result.errors.push('capture cleanup: '+String(error))}
-  if(main&&child?.exitCode===null)try{await writeFile(join(output,'final-native-trace.json'),await main.eval(`Object.values(process.getBuiltinModule('module').createRequire(process.cwd()+'/package.json')('node:module')._cache).find(m=>m.filename?.endsWith('native_browser_shell_bridge.node')).exports.getNativeBrowserShellPerformanceTraceForTest(__paneShellId)`))}catch(error){result.cleanupDiagnostics.push('trace: '+String(error))}
-  if(renderer&&child?.exitCode===null)try{await writeFile(join(output,'final-native-state.json'),JSON.stringify(await renderer.eval(native),null,2))}catch(error){result.cleanupDiagnostics.push('state: '+String(error))}
-  if(main&&child?.exitCode===null)try{await writeFile(join(output,'final-tree.json'),await main.eval('__paneClock.tree()'))}catch(error){result.cleanupDiagnostics.push('tree: '+String(error))}
+  if(main&&childIsRunning())try{await writeFile(join(output,'final-native-trace.json'),await main.eval(`Object.values(process.getBuiltinModule('module').createRequire(process.cwd()+'/package.json')('node:module')._cache).find(m=>m.filename?.endsWith('native_browser_shell_bridge.node')).exports.getNativeBrowserShellPerformanceTraceForTest(__paneShellId)`))}catch(error){result.cleanupDiagnostics.push('trace: '+String(error))}
+  if(renderer&&childIsRunning())try{await writeFile(join(output,'final-native-state.json'),JSON.stringify(await renderer.eval(native),null,2))}catch(error){result.cleanupDiagnostics.push('state: '+String(error))}
+  if(main&&childIsRunning())try{await writeFile(join(output,'final-tree.json'),await main.eval('__paneClock.tree()'))}catch(error){result.cleanupDiagnostics.push('tree: '+String(error))}
   if(recorder?.exitCode===null && recorder?.signalCode===null){recorder.kill('SIGTERM');await Promise.race([new Promise(done=>recorder.once('exit',done)),pause(5000)])}
-  if(main && child?.exitCode===null)try{await main.eval("setTimeout(()=>process.getBuiltinModule('module').createRequire(process.cwd()+'/package.json')('electron').app.quit(),100); true");renderer?.close();main?.close();await Promise.race([result._processExit,pause(15000)])}catch(error){result.cleanupDiagnostics.push('quit: '+String(error))}
+  if(main && childIsRunning())try{await main.eval("setTimeout(()=>process.getBuiltinModule('module').createRequire(process.cwd()+'/package.json')('electron').app.quit(),100); true");renderer?.close();main?.close();await Promise.race([result._processExit,pause(15000)])}catch(error){result.ok=false;result.errors.push('Natural quit request failed: '+String(error))}
   renderer?.close();main?.close()
-  if(child?.exitCode===null){result.ok=false;result.errors.push('Natural quit failed; owned process cleanup required');child.kill('SIGTERM');await Promise.race([result._processExit,pause(5000)]);if(child.exitCode===null)child.kill('SIGKILL')}
+  if(childIsRunning()){result.ok=false;result.forcedCleanup=true;result.errors.push('Natural quit failed; owned process cleanup required');child.kill('SIGTERM');await Promise.race([result._processExit,pause(5000)]);if(childIsRunning())child.kill('SIGKILL')}
+  // An observed exit is not necessarily a successful quit. Validate the event
+  // before publishing success, including crashes that happened before finally.
+  if(result.naturalExit?.code!==0 || result.naturalExit?.signal!==null){
+    result.ok=false;result.errors.push('Radius did not exit cleanly: '+JSON.stringify(result.naturalExit??null));
+  }
   delete result._processExit
   await new Promise(done=>server.close(done))
   await writeFile(join(output,'result.json'),JSON.stringify(result,null,2))

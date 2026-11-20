@@ -933,7 +933,7 @@ static void TestIntroduction(NSSize size, NSString* appearance) {
     @"The opening teaches Command-L with one instruction hierarchy and no redundant brand or bottom caption");
   [c.nuxTutorialDemo applyPlaybackFrame:RadiusNuxCommandPaletteIntroFrame(1,NO)];
   Check(![[c.nuxTutorialDemo.prototypeView valueForKey:@"nativePickerView"]isHidden],@"The command palette is actually demonstrated before the first space or split lesson");
-  Check([page.primaryButton.title isEqual:@"Skip tutorial"]&&c.nuxTutorialPlaybackTimer.valid, @"Welcome starts automatic playback and offers Skip");
+  Check([page.primaryButton.title isEqual:@"Continue to login"]&&c.nuxTutorialPlaybackTimer.valid, @"Welcome starts playback and offers account entry without a pre-login Skip");
   Check(c.navigationBackButton != nil && !c.navigationBackButton.enabled, @"Welcome keeps the leading Back control, disabled at the beginning");
   [c continueFromIntro:nil];
   NSMutableSet* titles = [NSMutableSet set];

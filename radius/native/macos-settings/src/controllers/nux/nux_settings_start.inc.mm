@@ -6,7 +6,7 @@
   FlippedView* scene = [self sceneContainerForPhase:phase animated:self.sceneView.subviews.count>0 direction:0 resetTimers:YES];
   RadiusSettingsOnboardingPage* page = [[RadiusSettingsOnboardingPage alloc] initWithFrame:scene.bounds title:title subtitle:subtitle step:step total:8];
   [scene addSubview:page];
-  if ([self.configuration[@"authenticationOnly"] boolValue]) page.progress.hidden=YES;
+  if ([self.configuration[@"authenticationOnly"] boolValue] || self.browserHost.settingsImport) page.progress.hidden = YES;
   if([scene.layer animationForKey:@"nux-scene-opacity-in"])RadiusOnboardingBlur(page,YES);
   return page;
 }
@@ -53,7 +53,7 @@
     RadiusSettingsNuxBrowserDemo* demo=[[RadiusSettingsNuxBrowserDemo alloc] initWithFrame:RadiusOnboardingCenteredBodyFrame(page,width,height)];
     self.nuxTutorialDemo=demo;demo.autoresizingMask=NSViewNotSizable;
     [page.body addSubview:demo];page.browserPreview=demo;
-    [page placePrimaryButton:RadiusOnboardingAction(@"Skip tutorial",self,@selector(skipNuxTutorial:),YES)
+    [page placePrimaryButton:RadiusOnboardingAction(@"Continue to login",self,@selector(skipNuxTutorial:),YES)
       secondaryButton:RadiusOnboardingAction(self.nuxTutorialPaused?@"Play":@"Pause",self,@selector(toggleNuxTutorialPlayback:),NO)];
     page.tutorialSpeedButton=RadiusOnboardingAction(@"1×",self,@selector(cycleNuxTutorialSpeed:),NO);
     page.tutorialSpeedButton.identifier=@"nux-tutorial-speed";

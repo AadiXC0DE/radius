@@ -1194,6 +1194,8 @@ import { nuxImportResultMessage } from '@main/features/nux/nux-import-outcome'
 import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
 import { createNuxBrowserImportDiscovery } from '@main/features/nux/nux-browser-import-discovery'
 import { createNuxImportLifecycle } from '@main/features/nux/nux-import-coordinator'
+import { createNuxSkipController } from '@main/features/nux/nux-skip'
+import { createNuxImportDrain } from '@main/features/nux/nux-import-drain'
 import { startupNativeAuthMode } from '@main/features/nux/nux-returning-auth'
 import { nuxAppearancePreview, refreshNuxAppearancePreview } from '@main/features/nux/nux-appearance-preview'
 import { NuxBootstrapStore, recoverNuxBootstrapProfile } from '@main/features/nux/nux-bootstrap-store'
@@ -2977,8 +2979,14 @@ function showNativeNuxAgentAfterAuth(
     void completeStartupNativeNuxInBrowserWindow(bridge)
     return
   }
+  if (nativeNuxSkip.requested()) {
+    // Auth handlers clear their in-flight latch in finally after this callback.
+    void Promise.resolve().then(() => nativeNuxSkip.request())
+    return
+  }
   const updated = bridge.updateNuxWindow({
     phase: 'subscription',
+    accountAuthenticated: true,
     firstName: nativeNuxFirstName(session),
     lastName: nativeNuxLastName(session),
     agentHarnesses: nativeNuxAgentHarnesses(),
@@ -3072,6 +3080,37 @@ function showNativeNuxHarnessConnectionError(
 }
 
 const nativeNuxImportLifecycle = createNuxImportLifecycle()
+const nativeNuxImportDrain = createNuxImportDrain()
+const nativeNuxSkip = createNuxSkipController({
+  authBusy: () => nativeNuxAuthInFlight,
+  getSession: () => getWorkOSAuthSession({ rejectIfUnavailable: true }),
+  showAuth: () => {
+    const pending = nativeNuxPendingEmailVerification
+    createMacNativeSettingsBridge().updateNuxWindow({
+      phase: 'auth',
+      ...(pending ? { authMode: pending.mode, email: pending.email } : {}),
+      authStep: pending ? 'verify-email' : 'credentials',
+      busy: false,
+    })
+  },
+  settleOptionalSetup: async () => {
+    nativeNuxPendingHarnessConnection?.controller?.abort()
+    nativeNuxPendingHarnessConnection = null
+    // The wizard cancels only its owned modal and drains at safe boundaries.
+    // Keep isCurrent intact so committed profiles and cleanup remain owned.
+    await nativeNuxImportDrain.skip()
+  },
+  complete: async () => {
+    await handleNativeNuxAction({ type: 'close' })
+  },
+  showError: () => {
+    createMacNativeSettingsBridge().showNuxConfirmation({
+      title: 'Couldn’t finish setup yet',
+      detail: 'Your account or optional setup could not be finished safely. Try Skip onboarding again.',
+      primaryLabel: 'OK',
+    })
+  },
+})
 const nativeNuxImportResultPage = createNuxImportResultPage()
 function nativeNuxApplePasswordsEnabled(): boolean {
   return process.env.RADIUS_NUX_APPLE_PASSWORDS === '1'
@@ -3568,7 +3607,7 @@ function trackNativeNuxInteraction(action: Exclude<
 >): void {
   // Legal documents are informational links, not onboarding funnel choices.
   if (action.type === 'open-legal-document') return
-  if (action.type === 'password-setup' || action.type === 'set-nux-color' || action.type === 'import-result') return
+  if (action.type === 'password-setup' || action.type === 'set-nux-color' || action.type === 'import-result' || action.type === 'skip-onboarding') return
   if (action.type === 'auth-password') {
     nativeNuxAnalytics.interaction('auth_submitted', {
       auth_mode: action.mode,
@@ -3624,6 +3663,13 @@ function trackNativeNuxInteraction(action: Exclude<
 
 async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
+  if (action.type === 'skip-onboarding') {
+    // Break only the owned optional native wait before async auth can yield.
+    // Neither this cancellation nor the import signal grants browser access.
+    nativeNuxImportDrain.cancel()
+    await nativeNuxSkip.request()
+    return
+  }
   if (action.type === 'open-legal-document') {
     const url = nuxLegalDocumentUrl(action.document)
     if (url) {
@@ -3743,6 +3789,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
       record: nativeNuxBootstrapStore().read() }))
     const run = await nativeNuxImportLifecycle.begin()
     if (!run) return
+    const drain = nativeNuxImportDrain.begin()
     nativeNuxImportedProfileIds = []
     nativeNuxPreparedWorkspace = undefined
     const isCurrent = run.isCurrent
@@ -3758,7 +3805,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
       // Discovery begins when the app launches, while the tutorial/account
       // screens are in use. Do not insert a separate discovery/loading page.
       const discovered = await nativeNuxBrowserImportDiscovery.consume()
-      if (!isCurrent()) return
+      if (!isCurrent() || nativeNuxSkip.requested()) return
       const { runNuxImportAttempt } = await import('./features/nux/nux-import-coordinator')
       if (!isCurrent()) return
       const { nuxImportResultMessage } = await import('./features/nux/nux-import-outcome')
@@ -3768,6 +3815,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
       let nextDiscovery = discovered
       let importOutcome: BrowserImportOutcome | undefined
       for (;;) {
+        if (nativeNuxSkip.requested()) return
         nativeNuxImportedProfileIds = []
         nativeNuxPreparedWorkspace = undefined
         const attempt = await runNuxImportAttempt({
@@ -3776,6 +3824,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
             presentationMode: 'nux',
             discovered: nextDiscovery,
             isCurrent,
+            skipSignal: drain.signal,
             forceChromeAccess: devForceChromeImportAccess,
             onPreparedWorkspace: workspace => { if (isCurrent()) nativeNuxPreparedWorkspace = workspace },
           }),
@@ -3822,6 +3871,12 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
           },
         })
         if (!isCurrent() || attempt.abandoned) return
+        if (nativeNuxSkip.requested()) {
+          // The coordinator normalizes thrown cleanup/setup errors to failed.
+          // Do not turn that failure into successful Skip/browser handoff.
+          if (attempt.outcome.status === 'failed') throw new Error('Optional browser import did not drain safely')
+          return
+        }
         importOutcome = attempt.outcome
         nuxProfileDebug('import:attempt-result', () => ({ current: isCurrent(), advance: attempt.advance,
           status: attempt.outcome?.status, importedProfileIds: nativeNuxImportedProfileIds }))
@@ -3844,8 +3899,12 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
         passwordSetup: passwordSetup.snapshot(),
         assets: nativeNuxAssets(),
       })
+    } catch (error) {
+      drain.fail(error)
+      throw error
     } finally {
       run.finish()
+      drain.finish()
     }
     return
   }
@@ -3921,6 +3980,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
 
 function replayNuxFromDevMenu(section: DevNuxReplaySection): void {
   const isCurrentImportSession = nativeNuxImportLifecycle.startSession()
+  nativeNuxSkip.reset()
   const passwordSetup = createNativeNuxPasswordSetup()
   nativeNuxPasswordSetupAvailable = ['subscription', 'default-browser', 'stamp'].includes(section)
   const bridge = createMacNativeSettingsBridge()
@@ -3955,6 +4015,7 @@ function replayNuxFromDevMenu(section: DevNuxReplaySection): void {
           if (isCurrentImportSession()) {
             nativeNuxImportLifecycle.invalidate()
             disposeNativeNuxPasswordSetup()
+            nativeNuxSkip.reset()
           }
         },
       },
@@ -4239,6 +4300,7 @@ async function playStartupNativeNux(
   mode: 'onboarding' | 'reauth' = 'onboarding',
   onBrowserCreated?: (window: BrowserWindow) => void,
 ): Promise<boolean> {
+  nativeNuxSkip.reset()
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
     console.warn('[browser-shell:nux] startup NUX skipped because the native host is unavailable')
@@ -4268,6 +4330,7 @@ async function playStartupNativeNux(
         record: nativeNuxBootstrapStore().read() }))
       if (settled) return
       settled = true
+      nativeNuxSkip.reset()
       releaseBrowserPrompts()
       nativeNuxPendingHarnessConnection?.controller?.abort()
       nativeNuxPendingHarnessConnection = null
