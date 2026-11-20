@@ -9,6 +9,7 @@ import type { TabLayoutPreference } from '../../shared/settings/contracts.ts'
 import type {
   BrowserShellPersistedNavigationHistory,
   BrowserShellTabSessionSnapshot,
+  BrowserShellTabSessionRestorePolicy,
 } from '../../shared/tabs/tab-session.ts'
 import { browserShellTabSessionSnapshotForNativeRestore } from '../../shared/tabs/tab-session.ts'
 import {
@@ -90,6 +91,7 @@ type BrowserTabSessionWindowOptions = BrowserWindowConstructorOptions & {
     webPreferences?: string
     maxTabs?: number
     partition?: string
+    deferUntilWindowActivation?: boolean
   }
 }
 
@@ -212,6 +214,17 @@ export function keepTrafficLightsVisibleInFullscreen(
   })
 }
 
+/** Never silently send an ignored defer flag to an older native runtime. */
+export function assertBrowserTabSessionRestoreSupport(
+  policy: BrowserShellTabSessionRestorePolicy,
+  browserWindowPrototype: object,
+): void {
+  if (policy === 'inactive-space'
+    && typeof (browserWindowPrototype as { activateBrowserTabSession?: unknown }).activateBrowserTabSession !== 'function') {
+    throw new Error('Inactive Space restore requires native deferUntilWindowActivation and activateBrowserTabSession support')
+  }
+}
+
 export function buildBrowserWindowOptions(
   bounds: Rectangle | undefined,
   hostPreloadPath: string,
@@ -223,7 +236,8 @@ export function buildBrowserWindowOptions(
   contentPartition?: string,
   chromeStyle: BrowserWindowChromeStyle = 'browser',
   hostPartition?: string,
-): BrowserWindowConstructorOptions {
+  restoreContentPolicy: BrowserShellTabSessionRestorePolicy = 'foreground',
+): BrowserTabSessionWindowOptions {
   const resolvedBrowserTabSessionWindow = resolveBrowserTabSessionWindowUrls(browserTabSessionWindow)
   const disableWindowEffectsForResizeDebug =
     process.env.RADIUS_DISABLE_WINDOW_EFFECTS_FOR_RESIZE_DEBUG === '1'
@@ -303,10 +317,12 @@ export function buildBrowserWindowOptions(
       ? 1
       : Math.max(resolvedBrowserTabSessionWindow?.tabs.length ?? 0, 1),
     ...(contentPartition ? { partition: contentPartition } : {}),
+    ...(restoreContentPolicy === 'inactive-space' ? { deferUntilWindowActivation: true } : {}),
   }
   if (resolvedBrowserTabSessionWindow && (resolvedBrowserTabSessionWindow.tabs.length || resolvedBrowserTabSessionWindow.groups.length)) {
     options.browserTabSessionWindow = browserShellTabSessionSnapshotForNativeRestore(
       resolvedBrowserTabSessionWindow,
+      restoreContentPolicy,
     )
   }
   return options

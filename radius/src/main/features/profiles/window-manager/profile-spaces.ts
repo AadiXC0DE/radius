@@ -92,6 +92,11 @@ export async function presentSpaceWindow(source: BrowserWindow, target: BrowserW
     // Presentation remains usable if the native animation is unavailable.
     try { prepareTransition?.(source, target) }
     catch (error) { console.warn('[spaces] Could not animate Space transition', error) }
+    // The diagnostic non-stable-host path has no native viewport-source
+    // handoff to release deferred content. Activate only on this real selection,
+    // never during collection readiness or background transfer preparation.
+    const activate = (target as BrowserWindow & { activateBrowserTabSession?: () => boolean }).activateBrowserTabSession
+    if (activate && !activate.call(target)) throw new Error('The target Space could not activate its saved tabs.')
     showWindowRespectingActivationMode(target)
     if (!testWindowsMustRemainHidden() && !target.isVisible()) throw new Error('The target Space could not be shown.')
     source.hide()
