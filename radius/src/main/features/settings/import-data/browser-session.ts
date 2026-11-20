@@ -29,7 +29,7 @@ export async function runSettingsBrowserImport({ bridge, runWizard, reportOutcom
     if (!ownsHost) throw new Error('Unable to open import. Finish any active onboarding or import, then try again.')
     const result = await runWizard({ presentationMode: 'nux', isCurrent: () => current })
     if (!current) return []
-    if (result.outcome.status === 'failed' || result.outcome.status === 'partial') {
+    if (result.outcome.status === 'completed' || result.outcome.status === 'failed' || result.outcome.status === 'partial') {
       await reportOutcome(result.outcome)
     }
     return result.profiles

@@ -7320,7 +7320,7 @@ app.whenReady().then(async () => {
           assets: nativeNuxAssets(),
           runWizard: options => runBrowserImportWizardWithOutcome({ ...options, forceChromeAccess: devForceChromeImportAccess }),
           reportOutcome: async outcome => {
-            await dialog.showMessageBox({ type: 'warning', ...nuxImportResultMessage(outcome, 'settings') })
+            await dialog.showMessageBox({ type: outcome.status === 'completed' ? 'info' : 'warning', ...nuxImportResultMessage(outcome, 'settings') })
           },
         })
         refreshApplicationMenu()
