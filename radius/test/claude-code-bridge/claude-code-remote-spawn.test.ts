@@ -8,6 +8,7 @@ import {
   claudeCodeRemoteSpawnConfigFromEnv,
   createRemoteClaudeSpawner,
   remoteClaudeArgs,
+  remotePathFor,
 } from '../../src/main/lib/claude-code/remote-spawn.ts'
 
 test('the flag is off unless a target is set, and the token goes only to the remote environment', () => {
@@ -22,17 +23,30 @@ test('the flag is off unless a target is set, and the token goes only to the rem
   )
 })
 
-test('folders under the local working directory move to the remote one; other local folders are dropped', () => {
+test('copied folders are rewritten to where they are on the other Mac; any other local folder is dropped', () => {
+  const folders = [
+    { local: '/Users/me/app', remote: '/Users/dev/app' },
+    { local: '/Users/me/Library/Radius/chat-attachments', remote: '/Users/dev/.radius/remote-claude/attachments' },
+    { local: '/Users/me/.radius/skills/plug', remote: '/Users/dev/.radius/remote-claude/plugins/plug-1a2b' },
+  ]
   const mapped = remoteClaudeArgs(
     ['--verbose', '--add-dir=/Users/me/app', '--add-dir', '/Users/me/app/packages/x', '--add-dir=/Users/me/other',
-      '--plugin-dir=/Users/me/.radius/skills', '--resume=abc'],
-    '/Users/me/app',
-    '/Users/dev/app',
+      '--add-dir=/Users/me/Library/Radius/chat-attachments', '--plugin-dir-no-mcp=/Users/me/.radius/skills/plug',
+      '--plugin-dir=/Users/me/.radius/skills/unknown', '--settings', '{"fastMode":false}', '--resume=abc'],
+    folders,
+    { autoMemoryDirectory: '/Users/dev/.radius/remote-claude/memory/x' },
   )
-  assert.deepEqual(mapped.args, ['--verbose', '--add-dir=/Users/dev/app', '--add-dir=/Users/dev/app/packages/x', '--resume=abc'])
-  assert.deepEqual(mapped.dropped, ['--add-dir=/Users/me/other', '--plugin-dir=/Users/me/.radius/skills'])
-  // With no separate remote folder, paths are taken to be the same on both Macs.
-  assert.deepEqual(remoteClaudeArgs(['--add-dir=/srv/app'], '/srv/app', undefined).args, ['--add-dir=/srv/app'])
+  assert.deepEqual(mapped.args, [
+    '--verbose', '--add-dir=/Users/dev/app', '--add-dir=/Users/dev/app/packages/x',
+    '--add-dir=/Users/dev/.radius/remote-claude/attachments',
+    '--plugin-dir-no-mcp=/Users/dev/.radius/remote-claude/plugins/plug-1a2b',
+    '--settings', '{"fastMode":false,"autoMemoryDirectory":"/Users/dev/.radius/remote-claude/memory/x"}',
+    '--resume=abc',
+  ])
+  assert.deepEqual(mapped.dropped, ['--add-dir=/Users/me/other', '--plugin-dir=/Users/me/.radius/skills/unknown'])
+  // Remote-only settings are added when the session passed none.
+  assert.deepEqual(remoteClaudeArgs(['--verbose'], [], { a: 1 }).args, ['--verbose', '--settings', '{"a":1}'])
+  assert.equal(remotePathFor('/Users/me/app-other/file', folders), null)
 })
 
 test('the ssh command carries no secret and no local environment; both travel on stdin or stay here', () => {

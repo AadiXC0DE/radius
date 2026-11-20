@@ -248,6 +248,31 @@ function resolveInstall(options: AgentRuntimeInstallerOptions): ResolvedAgentRun
   }
 }
 
+/** What it takes to install one pinned runtime somewhere else: the verified download and its executable. */
+export interface AgentRuntimeDownloadPlan {
+  version: string
+  target: string
+  url: string
+  integrity: string
+  /** The executable inside the extracted archive, e.g. `package/claude`. */
+  executablePath: string
+  executableIntegrity: string
+  teamIdentifier?: string
+}
+
+export function resolveAgentRuntimeDownloadPlan(options: AgentRuntimeInstallerOptions): AgentRuntimeDownloadPlan {
+  const install = resolveInstall(options)
+  return {
+    version: install.version,
+    target: install.target,
+    url: install.download.url,
+    integrity: install.download.integrity,
+    executablePath: install.download.executablePath,
+    executableIntegrity: install.download.fileIntegrities[install.download.executablePath],
+    ...(install.download.teamIdentifier ? { teamIdentifier: install.download.teamIdentifier } : {}),
+  }
+}
+
 export function resolveAgentRuntimeInstallMetadata(
   options: AgentRuntimeInstallerOptions,
 ): AgentRuntimeInstallMetadata {

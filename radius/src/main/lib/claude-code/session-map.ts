@@ -32,6 +32,28 @@ export class ClaudeCodeSessionStore {
       record_json TEXT NOT NULL, PRIMARY KEY(conversation_id, message_id)
     )`)
     this.db.exec('CREATE INDEX IF NOT EXISTS claude_code_prompts_uuid ON claude_code_prompts(conversation_id, uuid)')
+    // Where the conversation's Claude session runs when that is not this Mac. A
+    // missing row means this Mac. Harness bookkeeping, like the session id.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS claude_code_session_locations (
+      conversation_id TEXT PRIMARY KEY, host TEXT NOT NULL, cwd TEXT NOT NULL, updated_at INTEGER NOT NULL
+    )`)
+  }
+
+  getLocation(conversationId: string): { host: string; cwd: string } | null {
+    const row = this.db.prepare('SELECT host, cwd FROM claude_code_session_locations WHERE conversation_id = ?')
+      .get(conversationId) as { host?: unknown; cwd?: unknown } | undefined
+    return typeof row?.host === 'string' && typeof row.cwd === 'string' ? { host: row.host, cwd: row.cwd } : null
+  }
+
+  setLocation(conversationId: string, location: { host: string; cwd: string } | null, now = Date.now()): void {
+    if (location === null) {
+      this.db.prepare('DELETE FROM claude_code_session_locations WHERE conversation_id = ?').run(conversationId)
+      return
+    }
+    this.db.prepare(`INSERT INTO claude_code_session_locations (conversation_id, host, cwd, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(conversation_id) DO UPDATE SET host = excluded.host, cwd = excluded.cwd, updated_at = excluded.updated_at`)
+      .run(conversationId, location.host, location.cwd, now)
   }
 
   getClaudeSessionId(conversationId: string): string | null {

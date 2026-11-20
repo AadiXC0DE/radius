@@ -1,20 +1,18 @@
 import { spawn } from 'node:child_process'
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 
+import { shellQuote } from './remote-host.ts'
+
 /**
- * SPIKE: run the Claude Code process on another Mac over ssh while this Radius
- * keeps the chat. The Agent SDK talks to the process over stdin/stdout only, so
- * streaming, permission prompts and the in-process browser tools keep working
- * here; file and shell tools run where the process runs.
+ * Run the Claude Code process on another Mac while this Radius keeps the chat.
+ * The Agent SDK talks to the process over stdin/stdout only, so streaming,
+ * permission prompts and the in-process tools keep working here; file and
+ * shell tools run where the process runs.
  *
  * The other Mac runs the Claude Code this Radius pins, from Radius's own
  * runtime folder there (`~/.radius/agent-runtimes/claude-code/<version>/…`,
  * where Radius on that Mac installs it). The SDK here and the process there
  * must be the same release; a `claude` found on PATH is never used.
- *
- * Enabled by `RADIUS_CLAUDE_REMOTE_TARGET`. Not handled yet: moving a
- * transcript between Macs, Amika targets, skills (plugin folders are local),
- * and every Radius panel that reads the project from this Mac's disk.
  */
 export interface ClaudeCodePinnedRuntime {
   /** The version in Radius's agent runtime manifest (the Agent SDK package version). */
@@ -24,16 +22,25 @@ export interface ClaudeCodePinnedRuntime {
 }
 
 export interface ClaudeCodeRemoteSpawnConfig {
-  /** An ssh destination: a Host from ssh config, `user@host`, or `ssh://…`. */
+  /** How the other Mac is reached, for messages: an ssh destination or `amika:<rig>`. */
   target: string
+  /**
+   * The program and arguments that run one command line there (the command
+   * line is appended). Defaults to plain ssh to `target`.
+   */
+  connection?: { program: string; args: string[] }
   /** Working directory on the other Mac. Defaults to the same path as here. */
   cwd?: string
   /** The runtime this Radius pins; looked up in Radius's runtime folder on the other Mac. */
   pinned?: ClaudeCodePinnedRuntime
   /** An explicit executable on the other Mac. Overrides the pinned runtime; for experiments only. */
   executable?: string
-  /** Extra environment for the remote process only (for example its sign-in token). */
+  /** Extra environment for the remote process only (for example its sign-in). */
   env?: Record<string, string>
+  /** Folders that were copied to the other Mac, and where: arguments naming them are rewritten. */
+  folders?: ReadonlyArray<{ local: string; remote: string }>
+  /** Settings merged over the session's flag settings for the remote process. */
+  settings?: Record<string, unknown>
 }
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u
@@ -45,6 +52,7 @@ function forwardsToRemote(name: string): boolean {
     || name.startsWith('CLAUDE_CODE_SDK_')
 }
 
+/** The flag-driven form: one target for every session of this app launch. */
 export function claudeCodeRemoteSpawnConfigFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): ClaudeCodeRemoteSpawnConfig | null {
@@ -61,9 +69,7 @@ export function claudeCodeRemoteSpawnConfigFromEnv(
   }
 }
 
-export function shellQuote(value: string): string {
-  return `'${value.replace(/'/gu, `'\\''`)}'`
-}
+export { shellQuote }
 
 function assertTarget(target: string): void {
   // ssh would read a leading dash as an option; whitespace has no place in a destination.
@@ -76,26 +82,50 @@ function withinFolder(path: string, folder: string): boolean {
   return path === folder || path.startsWith(folder.endsWith('/') ? folder : `${folder}/`)
 }
 
+/** A local path as the other Mac knows it, or null when it was not copied there. */
+export function remotePathFor(
+  localPath: string,
+  folders: ReadonlyArray<{ local: string; remote: string }>,
+): string | null {
+  // The most specific folder wins, so a copied subfolder is not shadowed by its parent.
+  const match = [...folders]
+    .sort((a, b) => b.local.length - a.local.length)
+    .find((folder) => withinFolder(localPath, folder.local))
+  return match ? `${match.remote}${localPath.slice(match.local.length)}` : null
+}
+
+const FOLDER_FLAGS = ['--add-dir', '--plugin-dir-no-mcp', '--plugin-dir'] as const
+
 /**
- * Arguments as the other Mac should see them. Folders under the local working
- * directory move to the remote one; any other local folder is dropped, since
- * it does not exist there.
+ * Arguments as the other Mac should see them. Folders that exist there under
+ * another path are rewritten; any other local folder is dropped, since it does
+ * not exist there. Flag settings are merged with the remote-only ones.
  */
 export function remoteClaudeArgs(
   args: readonly string[],
-  localCwd: string | undefined,
-  remoteCwd: string | undefined,
+  folders: ReadonlyArray<{ local: string; remote: string }>,
+  settings: Record<string, unknown> = {},
 ): { args: string[]; dropped: string[] } {
   const kept: string[] = []
   const dropped: string[] = []
-  const mapFolder = (folder: string): string | null => {
-    if (!localCwd || !remoteCwd || localCwd === remoteCwd) return folder
-    if (!withinFolder(folder, localCwd)) return null
-    return `${remoteCwd}${folder.slice(localCwd.length)}`
-  }
+  let settingsSeen = false
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? ''
-    const flag = ['--add-dir', '--plugin-dir'].find((name) => arg === name || arg.startsWith(`${name}=`))
+    if (arg === '--settings' && Object.keys(settings).length > 0) {
+      const value = args[index + 1] ?? '{}'
+      index += 1
+      settingsSeen = true
+      let parsed: Record<string, unknown> | null = null
+      try {
+        const candidate: unknown = JSON.parse(value)
+        if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) parsed = candidate as Record<string, unknown>
+      } catch {
+        // Not inline JSON (a settings file path): leave it alone.
+      }
+      kept.push('--settings', parsed ? JSON.stringify({ ...parsed, ...settings }) : value)
+      continue
+    }
+    const flag = FOLDER_FLAGS.find((name) => arg === name || arg.startsWith(`${name}=`))
     if (!flag) {
       kept.push(arg)
       continue
@@ -103,10 +133,11 @@ export function remoteClaudeArgs(
     const inline = arg.startsWith(`${flag}=`)
     const folder = inline ? arg.slice(flag.length + 1) : args[index + 1] ?? ''
     if (!inline) index += 1
-    const mapped = flag === '--add-dir' ? mapFolder(folder) : null
+    const mapped = remotePathFor(folder, folders)
     if (mapped === null) dropped.push(`${flag}=${folder}`)
     else kept.push(`${flag}=${mapped}`)
   }
+  if (!settingsSeen && Object.keys(settings).length > 0) kept.push('--settings', JSON.stringify(settings))
   return { args: kept, dropped }
 }
 
@@ -153,10 +184,15 @@ export function buildRemoteClaudeCommand(
   config: ClaudeCodeRemoteSpawnConfig,
   localEnv: NodeJS.ProcessEnv = process.env,
 ): RemoteClaudeCommand {
-  assertTarget(config.target)
+  if (!config.connection) assertTarget(config.target)
   if (config.pinned) assertPinned(config.pinned)
   const remoteCwd = config.cwd ?? options.cwd ?? ''
-  const mapped = remoteClaudeArgs(options.args, options.cwd, remoteCwd || undefined)
+  const folders = [
+    ...(config.folders ?? []),
+    // The working directory is not copied: it is the folder the session works in over there.
+    ...(options.cwd && remoteCwd ? [{ local: options.cwd, remote: remoteCwd }] : []),
+  ]
+  const mapped = remoteClaudeArgs(options.args, folders, config.settings)
   const remoteCommand = [
     'sh', '-c', shellQuote(REMOTE_SCRIPT), 'radius-remote-claude',
     shellQuote(remoteCwd), shellQuote(config.executable ?? ''),
@@ -173,7 +209,7 @@ export function buildRemoteClaudeCommand(
     .filter(([name, value]) => ENV_NAME.test(name) && value !== '' && !/[\r\n]/u.test(value))
     .map(([name, value]) => `${name}=${value}`)
 
-  return {
+  const connection = config.connection ?? {
     program: localEnv.RADIUS_SSH?.trim() || 'ssh',
     args: [
       '-T',
@@ -182,8 +218,11 @@ export function buildRemoteClaudeCommand(
       '-o', 'ServerAliveInterval=15',
       '-o', 'ServerAliveCountMax=4',
       config.target,
-      remoteCommand,
     ],
+  }
+  return {
+    program: connection.program,
+    args: [...connection.args, remoteCommand],
     preamble: `${lines.map((line) => `${line}\n`).join('')}\n`,
     dropped: mapped.dropped,
   }

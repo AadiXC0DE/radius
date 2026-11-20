@@ -325,6 +325,17 @@ function withoutStartedMarker(stderr: string): string {
 }
 
 /**
+ * The program and arguments that run one command line on a target without
+ * ever stopping to ask a question: append the command line as the last
+ * argument. For the app, which starts long-lived processes on other Macs.
+ */
+export function commandConnection(target: string): { args: string[]; program: string } {
+  assertSshTarget(target)
+  const connection = batchConnection(target)
+  return { args: connection.args, program: connection.program }
+}
+
+/**
  * A connection that failed before the command could have started: safe to
  * open again. Only through Amika, only when the other Mac never reported
  * starting the command, and only for failures of the connection's own setup:

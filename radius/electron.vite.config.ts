@@ -51,6 +51,7 @@ const bundledMainDeps = [
   '@inspector/observability',
   '@inspector/profile-extractor',
   '@sandbox-technologies/radius-cli/protocol',
+  '@sandbox-technologies/radius-cli/machines',
   'yaml',
 ]
 const renderProbeAliases: RadiusViteAlias[] = RENDER_PROBE_ENABLED

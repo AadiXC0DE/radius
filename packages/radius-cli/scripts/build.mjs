@@ -34,4 +34,14 @@ await build({
   sourcemap: true,
   target: 'node20',
 })
+await build({
+  bundle: true,
+  entryPoints: [resolve(root, 'src/machines-api.ts')],
+  format: 'esm',
+  logLevel: 'info',
+  outfile: resolve(root, 'dist/machines.js'),
+  platform: 'node',
+  sourcemap: true,
+  target: 'node20',
+})
 await chmod(outfile, 0o755)

@@ -70,7 +70,15 @@ import {
   createClaudeCodeBrowserToolDefinitions,
 } from './dynamic-tools.ts'
 import { ensureClaudeCodeExecutable, pinnedClaudeCodeRuntime } from './binary.ts'
-import { claudeCodeRemoteSpawnConfigFromEnv } from './remote-spawn.ts'
+import { claudeCodeRemoteSpawnConfigFromEnv, type ClaudeCodeRemoteSpawnConfig } from './remote-spawn.ts'
+import {
+  ClaudeCodeRemoteSessions,
+  describeLocation,
+  sameLocation,
+  type RemoteSessionState,
+  type SessionLocation,
+} from './remote-sessions.ts'
+import { CLAUDE_CODE_WORKSPACE_MCP_SERVER, createClaudeCodeWorkspaceMcpServer } from './workspace-tools.ts'
 import { resolveClaudeCodeNativeConfigForRequest } from './native-config.ts'
 import {
   debugHarnessRuntime,
@@ -93,6 +101,8 @@ interface StartTurnOptions {
   sink: RuntimeAgentTurnSink
   browserHarnessControlLease?: RadiusAgentHostBrowserHarnessControlLease
   radiusProductSkillPluginPaths?: string[]
+  /** A status line for the transcript when the turn attaches (the harness's own turns). */
+  notice?: string
 }
 
 /** One Radius chat turn attached to (or queued on) a persistent SDK session. */
@@ -180,6 +190,14 @@ interface ClaudeCodeSession {
   abortWatchdog: NodeJS.Timeout | null
   holdReleaseTimer: NodeJS.Timeout | null
   closed: boolean
+  /** Claude's config folder on this Mac for this session (where its transcript lives while it runs here). */
+  claudeHome: string
+  /** Set while the process runs on another Mac. */
+  remote?: RemoteSessionState
+  /** Where the model asked to take the session; acted on when its turn ends. */
+  pendingMove?: { to: SessionLocation | null }
+  /** What the last turn started with, for the turn the harness starts itself after a move. */
+  lastTurnExtras?: Pick<StartTurnOptions, 'chatId' | 'environment' | 'secretValues' | 'radiusProductSkillPluginPaths'>
 }
 
 /**
@@ -219,7 +237,9 @@ export interface ClaudeCodeSessionManagerHooks {
   sessionStore?: () => Pick<
     ReturnType<typeof getClaudeCodeSessionStore>,
     'getClaudeSessionId' | 'setClaudeSessionId' | 'commitRefusalRetry'
-  > & Partial<Pick<ReturnType<typeof getClaudeCodeSessionStore>, 'savePrompt' | 'getPrompt'>>
+  > & Partial<Pick<ReturnType<typeof getClaudeCodeSessionStore>, 'savePrompt' | 'getPrompt' | 'getLocation' | 'setLocation'>>
+  /** Sessions on other Macs: reaching them, sign-in, and moving files and transcripts. */
+  remoteSessions?: ClaudeCodeRemoteSessions
   forkBeforePrompt?: typeof forkClaudeSessionBeforePrompt
   startAgentTurn?: (args: {
     conversationId: string
@@ -625,6 +645,25 @@ export class ClaudeCodeSessionManager {
     }
   }
 
+  private defaultRemoteSessions: ClaudeCodeRemoteSessions | null = null
+  /** Locations for stores that cannot persist them (tests); the store is the record otherwise. */
+  private readonly locations = new Map<string, SessionLocation | null>()
+
+  private remoteSessions(): ClaudeCodeRemoteSessions {
+    return this.hooks.remoteSessions ?? (this.defaultRemoteSessions ??= new ClaudeCodeRemoteSessions())
+  }
+
+  /** Where the conversation's session runs when that is not this Mac. */
+  private locationOf(conversationId: string): SessionLocation | null {
+    if (this.locations.has(conversationId)) return this.locations.get(conversationId) ?? null
+    return this.store().getLocation?.(conversationId) ?? null
+  }
+
+  private setLocation(conversationId: string, location: SessionLocation | null): void {
+    this.locations.set(conversationId, location)
+    this.store().setLocation?.(conversationId, location)
+  }
+
   private store(): ReturnType<NonNullable<ClaudeCodeSessionManagerHooks['sessionStore']>> {
     return this.hooks.sessionStore ? this.hooks.sessionStore() : getClaudeCodeSessionStore()
   }
@@ -834,7 +873,25 @@ export class ClaudeCodeSessionManager {
     session.harnessContext.current = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
     session.harnessContext.planMode = planMode
     session.lastStartRequest = request
+    session.lastTurnExtras = {
+      chatId: opts.chatId,
+      environment: opts.environment,
+      secretValues: opts.secretValues,
+      radiusProductSkillPluginPaths: opts.radiusProductSkillPluginPaths,
+    }
     this.clearIdleTimer(session)
+    if (session.remote && input.text) {
+      // Files attached to this message are on this Mac: copy them over and point the text at the copies.
+      try {
+        input.text = await this.remoteSessions().prepareTurnText(input.text, session.remote)
+      } catch (error) {
+        warnHarnessRuntime('claude-code:remote-attachments-failed', {
+          failureStage: 'remote-attachments',
+          conversationId: request.conversationId,
+          error,
+        })
+      }
+    }
 
     const done = new Promise<void>((resolve) => {
       const turn: AttachedTurn = {
@@ -871,6 +928,14 @@ export class ClaudeCodeSessionManager {
         emitCanonicalEvents(sink, [session.normalizer.systemNotice(
           restartReason,
           { __adapter: 'claude-code', reason: 'session-restart' },
+          'info',
+          'status',
+        )], modelId)
+      }
+      if (opts.notice) {
+        emitCanonicalEvents(sink, [session.normalizer.systemNotice(
+          opts.notice,
+          { __adapter: 'claude-code', reason: 'workspace-move' },
           'info',
           'status',
         )], modelId)
@@ -1030,6 +1095,127 @@ export class ClaudeCodeSessionManager {
     }
     session.client.close()
     await session.pump.catch(() => {})
+    // Memory the session wrote on the other Mac comes home before anything resumes it elsewhere.
+    if (session.remote) {
+      await this.remoteSessions().pullMemory(session.remote).catch((error: unknown) => {
+        warnHarnessRuntime('claude-code:remote-memory-pull-failed', { failureStage: 'remote-memory', conversationId, error })
+      })
+    }
+  }
+
+  private pullRemoteMemory(session: ClaudeCodeSession): void {
+    if (!session.remote) return
+    void this.remoteSessions().pullMemory(session.remote).catch((error: unknown) => {
+      warnHarnessRuntime('claude-code:remote-memory-pull-failed', {
+        failureStage: 'remote-memory',
+        conversationId: session.conversationId,
+        error,
+      })
+    })
+  }
+
+  /**
+   * The model's request to continue on another Mac (or back on this one).
+   * Nothing moves yet: the destination is checked, and the move happens when
+   * the model's turn ends, so the process is never replaced under a tool call.
+   */
+  private async requestMove(
+    session: ClaudeCodeSession | undefined,
+    sessionEnv: NodeJS.ProcessEnv | undefined,
+    to: SessionLocation | null,
+  ): Promise<{ ok: boolean; message: string }> {
+    if (!session || session.closed) return { ok: false, message: 'This session is no longer running.' }
+    const from = session.remote?.location ?? null
+    if (sameLocation(from, to)) {
+      return { ok: false, message: `This session is already on ${describeLocation(to, session.cwd)}.` }
+    }
+    if (to) {
+      const problem = await this.remoteSessions().checkDestination(to, sessionEnv ?? process.env)
+      if (problem) return { ok: false, message: problem }
+    }
+    session.pendingMove = { to }
+    return {
+      ok: true,
+      message: `The move to ${describeLocation(to, session.cwd)} is scheduled. End your reply now with one short sentence saying you are moving; the session continues there by itself.`,
+    }
+  }
+
+  /**
+   * Stop the process where it is, copy its transcript to where it goes, and
+   * start a turn there that resumes it. A failed move leaves the session where
+   * it was and tells the model so.
+   */
+  private async performMove(session: ClaudeCodeSession, to: SessionLocation | null): Promise<void> {
+    const conversationId = session.conversationId
+    const from = session.remote?.location ?? null
+    const base = session.lastStartRequest
+    const extras = session.lastTurnExtras
+    const localCwd = session.cwd
+    const destination = describeLocation(to, localCwd)
+    let note: string
+    let notice: string
+    try {
+      await this.stopSession(conversationId, 'workspace-move')
+      const sessionId = this.store().getClaudeSessionId(conversationId)
+      if (sessionId) {
+        await this.remoteSessions().moveTranscript({ sessionId, from, to, localCwd, claudeHome: session.claudeHome })
+      }
+      this.setLocation(conversationId, to)
+      notice = `Moved the Claude Code session to ${destination}.`
+      note = `[Radius] This session now runs on ${destination}. Your file and shell tools work there. Continue with what you were doing.`
+    } catch (error) {
+      const reason = redactHarnessLogText(error instanceof Error ? error.message : String(error))
+      warnHarnessRuntime('claude-code:workspace-move-failed', { failureStage: 'workspace-move', conversationId, error })
+      notice = `Could not move the Claude Code session to ${destination}.`
+      note = `[Radius] The move to ${destination} failed: ${reason} This session is still on ${describeLocation(from, localCwd)}. Tell the user.`
+    }
+
+    let handle: ClaudeCodeAgentTurnHandle | null = null
+    try {
+      if (this.hooks.startAgentTurn) {
+        handle = await this.hooks.startAgentTurn({
+          conversationId,
+          modelId: session.applied.modelId,
+          baseRequest: base,
+          reason: 'auto-continuation',
+        })
+      } else {
+        const { chatTurnService } = await import('@main/lib/chat/chat-turn-service.ts')
+        handle = chatTurnService.startAgentInitiatedTurn({
+          conversationId,
+          source: 'claude-code',
+          modelId: session.applied.modelId,
+          baseRequest: base,
+          reason: 'auto-continuation',
+        })
+      }
+    } catch (error) {
+      warnHarnessRuntime('claude-code:agent-turn-start-failed', { failureStage: 'agent-turn-start', conversationId, error })
+    }
+    // Without a turn to continue in, the person's next message resumes the session where it now is.
+    if (!handle) return
+    const request: BrowserShellChatStartRequest = {
+      ...base,
+      requestId: handle.requestId,
+      request: {
+        ...base.request,
+        messages: [{ id: `workspace-move-${randomUUID()}`, role: 'user', parts: [{ type: 'text', text: note }] }],
+        historyMessages: undefined,
+      },
+    }
+    await this.startTurn({
+      requestId: handle.requestId,
+      runId: handle.runId,
+      chatId: extras?.chatId ?? base.sessionId,
+      cwd: localCwd,
+      request,
+      sink: handle.sink,
+      browserHarnessControlLease: handle.controlLease,
+      environment: extras?.environment,
+      secretValues: extras?.secretValues,
+      radiusProductSkillPluginPaths: extras?.radiusProductSkillPluginPaths,
+      notice,
+    })
   }
 
   hasActiveProject(projectPath: string): boolean {
@@ -1083,6 +1269,7 @@ export class ClaudeCodeSessionManager {
     cwd: string,
     options: Pick<Options, 'additionalDirectories' | 'allowDangerouslySkipPermissions' | 'fallbackModel' | 'plugins' | 'skills'>,
     env: NodeJS.ProcessEnv | undefined,
+    location: SessionLocation | null = null,
   ): string {
     const roots = [...(options.additionalDirectories ?? [])].sort().join('|')
     const skills = JSON.stringify({
@@ -1099,7 +1286,8 @@ export class ClaudeCodeSessionManager {
     })
     const bypassCapability = options.allowDangerouslySkipPermissions === true ? 'enabled' : 'disabled'
     const fallbackModel = options.fallbackModel ?? ''
-    return `${cwd}\0${roots}\0${skills}\0${bypassCapability}\0${fallbackModel}\0${this.sessionEnvFingerprint(env)}`
+    const where = location ? `${location.host}:${location.cwd}` : ''
+    return `${cwd}\0${roots}\0${skills}\0${bypassCapability}\0${fallbackModel}\0${this.sessionEnvFingerprint(env)}\0${where}`
   }
 
   /**
@@ -1110,9 +1298,9 @@ export class ClaudeCodeSessionManager {
   private describeFingerprintChange(
     oldFingerprint: string,
     newFingerprint: string,
-  ): 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env' {
-    const [oldCwd, oldRoots, oldSkills, oldBypassCapability, oldFallbackModel, oldEnv] = oldFingerprint.split('\0')
-    const [newCwd, newRoots, newSkills, newBypassCapability, newFallbackModel, newEnv] = newFingerprint.split('\0')
+  ): 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env' | 'location' {
+    const [oldCwd, oldRoots, oldSkills, oldBypassCapability, oldFallbackModel, oldEnv, oldWhere] = oldFingerprint.split('\0')
+    const [newCwd, newRoots, newSkills, newBypassCapability, newFallbackModel, newEnv, newWhere] = newFingerprint.split('\0')
     debugHarnessRuntime('claude-code:session-fingerprint-changed', {
       cwdChanged: oldCwd !== newCwd,
       rootsChanged: oldRoots !== newRoots,
@@ -1123,6 +1311,7 @@ export class ClaudeCodeSessionManager {
       oldCwd,
       newCwd,
     })
+    if (oldWhere !== newWhere) return 'location'
     if (oldCwd !== newCwd) return 'cwd'
     if (oldRoots !== newRoots) return 'roots'
     if (oldSkills !== newSkills) return 'skills'
@@ -1141,10 +1330,12 @@ export class ClaudeCodeSessionManager {
    * casualty the user can observe, so it is named.
    */
   private restartNotice(
-    cause: 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env',
+    cause: 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env' | 'location',
     stoppedTaskDescriptions: string[],
   ): string | undefined {
-    const base = cause === 'cwd'
+    const base = cause === 'location'
+      ? 'Restarted the Claude Code session on a different Mac'
+      : cause === 'cwd'
       ? 'Restarted the Claude Code session for a new working directory'
       : cause === 'roots'
         ? 'Restarted the Claude Code session for updated workspace folders'
@@ -1178,7 +1369,7 @@ export class ClaudeCodeSessionManager {
     sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
   }): Promise<{ session: ClaudeCodeSession; restarted: boolean; restartReason?: string }> {
-    const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env)
+    const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env, this.locationOf(args.conversationId))
     const existing = this.sessions.get(args.conversationId)
     if (existing && !existing.closed) {
       if (existing.fingerprint === fingerprint) {
@@ -1225,7 +1416,7 @@ export class ClaudeCodeSessionManager {
       if (session.applied.sdkModel !== args.sdkModel) {
         if (!args.sdkModel) {
           await this.stopSession(args.conversationId, 'native-model-settings-selected')
-          const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env)
+          const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env, this.locationOf(args.conversationId))
           return await this.createSession(args, fingerprint)
         }
         await session.client.setModel(args.sdkModel)
@@ -1252,7 +1443,7 @@ export class ClaudeCodeSessionManager {
         error,
       })
       await this.stopSession(args.conversationId, 'knob-update-failed')
-      const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env)
+      const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env, this.locationOf(args.conversationId))
       return await this.createSession(args, fingerprint)
     }
   }
@@ -1327,17 +1518,44 @@ export class ClaudeCodeSessionManager {
     const executablePath = this.hooks.createClient
       ? undefined
       : await ensureClaudeCodeExecutable()
-    const remoteTarget = claudeCodeRemoteSpawnConfigFromEnv()
-    // The other Mac must run the release this Radius pins: the SDK here drives it.
-    const remote = remoteTarget ? { ...remoteTarget, pinned: pinnedClaudeCodeRuntime() } : null
+    const claudeHome = getUserClaudeCodeHome(args.env ?? process.env)
+    const location = this.locationOf(args.conversationId)
+    let remote: ClaudeCodeRemoteSpawnConfig | null = null
+    let remoteState: RemoteSessionState | undefined
+    if (location) {
+      // The session lives on another Mac: get that Mac ready and start the process there.
+      const preparedRemote = await this.remoteSessions().prepareSpawn({
+        location,
+        localCwd: args.cwd,
+        sessionEnv: args.env ?? process.env,
+        claudeHome,
+        options: args.options,
+      })
+      remote = preparedRemote.remote
+      remoteState = preparedRemote.state
+    } else {
+      // The flag-driven form: one target for every session of this app launch.
+      const flagged = claudeCodeRemoteSpawnConfigFromEnv()
+      // The other Mac must run the release this Radius pins: the SDK here drives it.
+      if (flagged) remote = { ...flagged, pinned: pinnedClaudeCodeRuntime() }
+    }
     if (remote) {
       debugHarnessRuntime('claude-code:remote-spawn', {
         conversationId: args.conversationId,
         target: remote.target,
         remoteCwd: remote.cwd ?? args.cwd,
-        pinnedVersion: remote.pinned.version,
+        pinnedVersion: remote.pinned?.version,
       })
     }
+    // The model can move its own session between Macs only when that is switched on.
+    const remoteHosts = process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES === '1' ? this.remoteSessions().hosts() : []
+    const workspaceMcpServer = remoteHosts.length > 0 || location
+      ? await createClaudeCodeWorkspaceMcpServer({
+          hosts: remoteHosts,
+          current: location,
+          requestMove: (to) => this.requestMove(session, args.env, to),
+        })
+      : null
     const client = createClient({
       cwd: args.cwd,
       env: args.env,
@@ -1356,7 +1574,10 @@ export class ClaudeCodeSessionManager {
         // render token-by-token instead of one completed block at a time.
         includePartialMessages: true,
         forwardSubagentText: true,
-        mcpServers: { [CLAUDE_CODE_BROWSER_MCP_SERVER]: browserMcpServer },
+        mcpServers: {
+          [CLAUDE_CODE_BROWSER_MCP_SERVER]: browserMcpServer,
+          ...(workspaceMcpServer ? { [CLAUDE_CODE_WORKSPACE_MCP_SERVER]: workspaceMcpServer } : {}),
+        },
         canUseTool: canUseTool as never,
         ...(existingSessionId ? { resume: existingSessionId } : {}),
       },
@@ -1389,6 +1610,8 @@ export class ClaudeCodeSessionManager {
       abortWatchdog: null,
       holdReleaseTimer: null,
       closed: false,
+      claudeHome,
+      ...(remoteState ? { remote: remoteState } : {}),
     }
     session = created
     this.sessions.set(args.conversationId, created)
@@ -1679,6 +1902,14 @@ export class ClaudeCodeSessionManager {
         ok: !isError,
         ...(isError ? { reason: turn.aborted ? 'aborted' : 'error' } : {}),
       })
+      const move = session.pendingMove
+      session.pendingMove = undefined
+      if (move && !isError && !turn.aborted && session.pendingTurns.length === 0) {
+        // The model asked to continue somewhere else and has finished saying so.
+        void this.performMove(session, move.to)
+        return
+      }
+      if (session.remote) this.pullRemoteMemory(session)
     }
     const next = session.pendingTurns.shift()
     if (next) {
