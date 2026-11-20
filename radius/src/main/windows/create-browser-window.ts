@@ -6,6 +6,7 @@ import {
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import {
+  assertBrowserTabSessionRestoreSupport,
   buildBrowserWindowOptions,
   type BrowserWindowChromeStyle,
   keepTrafficLightsVisibleInFullscreen,
@@ -39,6 +40,7 @@ import {
   TAB_SESSION_INITIAL_ARGUMENT,
   TAB_SESSION_INITIAL_ARGUMENT_MAX_BYTES,
   type BrowserShellTabSessionSnapshot,
+  type BrowserShellTabSessionRestorePolicy,
 } from '@shared/tabs/tab-session'
 import { WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL } from '@shared/window-controls/contracts'
 
@@ -50,6 +52,7 @@ interface CreateBrowserWindowOptions {
   profileId?: string
   chromeStyle?: BrowserWindowChromeStyle
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
+  restoreContentPolicy?: BrowserShellTabSessionRestorePolicy
   tabSessionWindowId?: string
   onClosed?: (windowId: number, details: { tabSessionWindowId: string | null }) => void
   beforeLoad?: (window: BrowserWindow) => void
@@ -152,6 +155,7 @@ export function buildWindowOptions(
   contentPartition?: string,
   chromeStyle: BrowserWindowChromeStyle = 'browser',
   hostPartition?: string,
+  restoreContentPolicy: BrowserShellTabSessionRestorePolicy = 'foreground',
 ): BrowserWindowConstructorOptions {
   // Read the persisted tab layout so the macOS traffic-light origin
   // is correct from the very first paint. The settings IPC also
@@ -169,6 +173,7 @@ export function buildWindowOptions(
     contentPartition,
     chromeStyle,
     hostPartition,
+    restoreContentPolicy,
   )
 }
 
@@ -375,9 +380,11 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     onClosed,
     partition,
     profileId,
+    restoreContentPolicy = 'foreground',
     show = true,
     tabSessionWindowId,
   } = options
+  assertBrowserTabSessionRestoreSupport(restoreContentPolicy, BrowserWindow.prototype)
   const requestedShow = show
   const hostPartition = resolveHostPartition(profileId, partition, explicitHostPartition)
   startupDebug('browser-window:create-request', {
@@ -415,6 +422,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     partition,
     chromeStyle,
     hostPartition,
+    restoreContentPolicy,
   )
   startupDebug('browser-window:options-resolved', {
     traceId,
