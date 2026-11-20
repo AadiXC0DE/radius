@@ -4521,6 +4521,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
     profileId,
     show: options.show,
     beforeShow: options.prewarmSpace ? undefined : window => profileSpaces.prepareCollection(window),
+    presentationWindow: profileSpaceHost,
     tabSessionWindowId: options.tabSessionWindowId,
     beforeLoad: (createdWindow) => {
       installBrowserShellWindowOpenRouting(createdWindow, profileId)
@@ -4568,6 +4569,27 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
   })
 }
 
+/** Ordinary and restored browser surfaces have the same independent lifetime
+ * as the NUX host. Retiring a Space must never destroy its physical window. */
+function ensureBrowserPresentationSurface(window: BrowserWindow): void {
+  if (!stableProfileWindowEnabled || getWindowContext(window).mode !== 'browser'
+    || profileSpaceHost(window) !== window) return
+  const host = createPresentationWindow(window.getNormalBounds())
+  try {
+    createProfileSpaceSurface(host, window)
+  } catch (error) {
+    host.destroy()
+    window.destroy()
+    throw error
+  }
+  installProfileSurfaceCloseHandler(host,
+    () => !appQuitRequested && !updateRestartWindowCloseGuarded,
+    error => console.error('[spaces] Presentation close failed', error))
+  externalLinkWindowHistory.observe(host)
+  host.on('focus', () => profileSpaces.schedulePrewarm(activeProfileSpaceWindow(host)))
+  host.once('closed', () => { forgetProfileSpacePresentation(host.id) })
+}
+
 function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
   const focused = BrowserWindow.getFocusedWindow()
@@ -4602,6 +4624,7 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
       options.beforeLoad?.(createdWindow)
       profileWindowManager.registerWindow(profileId, createdWindow)
       spaceIdsByWindow.set(createdWindow.id, space.id)
+      ensureBrowserPresentationSurface(createdWindow)
       if (!options.prewarmSpace) profileRegistry.markOpened(profileId)
       registered = true
       startupDebug('main:create-and-register-window:registered-before-load', {
@@ -4844,10 +4867,28 @@ function openRecentChatFromApplicationMenu(entry: ChatConversationOpenFromHistor
   const window = (profileId ? profileWindowManager.getWindowForProfile(profileId) : findHostBrowserShellWindow())
     ?? createAndRegisterManagedWindow({ profileId })
 
-  if (window.isMinimized()) window.restore()
-  showWindowRespectingActivationMode(window)
-  if (!windowActivationSuppressed()) window.focus()
-  sendOpenChatFromHistory(window, entry)
+  // Like incoming URLs, menu intents target a retained runtime but reveal its
+  // physical surface. Serialize selection and delivery on that surface so a
+  // later intent cannot cancel an earlier chat before it has been delivered.
+  void externalLinkDeliveryQueue.enqueue(profileSpaceHost(window).id, async () => {
+    await waitForSpaceWindow(window)
+    await waitForNativeBrowserShell(window.webContents)
+    await profileSpaces.prepareCollection(window)
+    const source = activeProfileSpaceWindow(profileSpaceHost(window))
+    if (source !== window) {
+      const space = spaceForWindow(window)
+      if (!space) throw new Error('The chat’s Space is no longer available.')
+      await selectBrowserSpace(source, space.id)
+    }
+    const host = profileSpaceHost(window)
+    if (window.isDestroyed() || host.isDestroyed() || profileSpaceIsClosing(window)) {
+      throw new Error('The browser window closed before the chat could open.')
+    }
+    if (host.isMinimized()) host.restore()
+    showWindowRespectingActivationMode(host)
+    if (!windowActivationSuppressed()) host.focus()
+    sendOpenChatFromHistory(window, entry)
+  }).catch(error => console.error('[browser-shell] Could not open recent chat', error))
 }
 
 const PAGE_POPUP_DEFAULT_WIDTH = 520

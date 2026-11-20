@@ -16,6 +16,7 @@ class Window implements StableSpaceWindow {
 function neutralFixture() {
   const host = new Window(100), bootstrap = new Window(1), imported = new Window(2)
   const events: string[] = []
+  const closed: Array<{ hostClosed: boolean; active: Window | null; closing: boolean } | null> = []
   let veto = 0
   const surface = new StableProfileSpacePresentation<Window>({
     present: (from, to) => { events.push(`present:${from.id}:${to.id}`); return true }, focus: () => {},
@@ -26,14 +27,14 @@ function neutralFixture() {
       events.push(`close:${window.id}`)
       if (window.id === veto) return false
       window.destroyed = true
-      surface.closed(window.id)
+      closed.push(surface.closed(window.id))
       return true
     },
     hide: () => events.push('hide'), show: () => events.push('show'),
     selected: () => {}, rehost: () => events.push('rehost'), reportError: error => { throw error },
   })
   surface.createSurface(host, bootstrap)
-  return { host, bootstrap, imported, events, surface, veto: (id: number) => { veto = id } }
+  return { host, bootstrap, imported, events, closed, surface, veto: (id: number) => { veto = id } }
 }
 
 test('presentation host has no profile membership and intercepts close even with one runtime', () => {
@@ -121,6 +122,17 @@ test('deleting active member selects a survivor and restores selection when unlo
   assert.equal(await surface.closeMember(imported), true)
   assert.equal(surface.active(host), bootstrap)
   assert.equal(surface.host(bootstrap), host)
+})
+
+test('member retirement publishes its selected survivor before collection teardown can discard warm peers', async () => {
+  const { host, bootstrap, imported, surface, closed } = neutralFixture()
+  surface.attach(bootstrap, imported)
+  assert.equal(await surface.closeMember(bootstrap), true)
+  assert.equal(closed.length, 1)
+  assert.equal(closed[0]?.active, imported)
+  assert.equal(closed[0]?.hostClosed, false)
+  assert.equal(surface.active(host), imported)
+  assert.equal(imported.destroyed, false)
 })
 
 test('failed initial native presentation releases its lease without publishing a surface', () => {
