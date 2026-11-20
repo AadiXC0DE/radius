@@ -1111,7 +1111,7 @@ import { createBrowserShellWindowOpenHandler } from '@main/windows/browser-shell
 import { createBrowserWindow } from '@main/windows/create-browser-window'
 import { createPresentationWindow } from '@main/windows/create-presentation-window'
 import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
-import { AppQuitLifecycle, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
+import { AppQuitLifecycle, quitConfirmationSkipped, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
 import {
   applyTrafficLightPositionForPagePopup,
@@ -1873,7 +1873,7 @@ let refreshNewtabOverrideSessionListeners: () => void = () => {}
 let appQuitRequested = false
 const appQuitLifecycle = new AppQuitLifecycle({
   confirm: async () => {
-    if (updateRestartWindowCloseGuarded || !getNativeSettingsPreferences().warnBeforeQuitting) return true
+    if (updateRestartWindowCloseGuarded || quitConfirmationSkipped() || !getNativeSettingsPreferences().warnBeforeQuitting) return true
     const result = await dialog.showMessageBox({ type: 'question', title: 'Quit Radius?', message: 'Quit Radius?',
       detail: 'Your windows will close and running tasks will stop. Your tabs will be restored when you reopen Radius.',
       buttons: ['Cancel', 'Quit'], defaultId: 0, cancelId: 0, noLink: true })
