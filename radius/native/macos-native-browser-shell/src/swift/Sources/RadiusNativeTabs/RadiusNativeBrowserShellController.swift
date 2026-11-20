@@ -2227,6 +2227,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   var debugSidebarPaneInputSlotId: String? { sidebarPaneGeometry?.slot.id }
   private enum PaneChromePresentation { case idle, retained, handingOff }
   private var paneChromePresentation = PaneChromePresentation.idle
+  private let paneControlVisibility = RadiusNativePaneControlVisibility()
   var onPanePreviewRequest: ((String, Int) -> Void)?
   func updatePanePreview(operation: String, dataURI: String?) -> Bool {
     return paneDragPresenter?.updatePreview(operation: operation, dataURI: dataURI) ?? false
@@ -4703,6 +4704,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     paneDragPresenter?.onPresentation = nil
     paneDragPresenter?.cancel()
     paneChromePresentation = .idle
+    paneControlVisibility.restore()
     if windowBackdropView.superview !== rootView {
       RadiusNativePaneDragGround.restore(windowBackdropView, to: rootView)
     }
@@ -5317,8 +5319,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         layoutRevision: UInt64(max(0, state.nativeLayoutRevision)))
       publishPreparedPaneInput()
       if paneChromePresentation == .retained { browserCardChromeView.isHidden = true; paneBackingView.isHidden = true }
-      for header in splitTitleHeaders.values where paneChromePresentation == .retained { header.isHidden = true }
-      for handle in splitResizeHandleViews.values where paneChromePresentation == .retained { handle.isHidden = true }
+      if paneChromePresentation == .retained { hidePaneControlsForPresentation() }
     }
     // Sidebar-first panes have title headers, never duplicate address/navigation
     // controls. Keep legacy geometry support isolated from the active UI.
@@ -7993,12 +7994,22 @@ final class RadiusNativeBrowserShellController: NSObject {
         RadiusNativePaneDragGround.place(windowBackdropView, beneathCompositorIn: container)
       }
       presentBrowserCardChrome()
-      for view in splitTitleHeaders.values { view.isHidden = true }
-      for view in splitResizeHandleViews.values { view.isHidden = true }
-    } else if isAttached {
-      RadiusNativePaneDragGround.restore(windowBackdropView, to: rootView)
-      layoutChrome(animated: false)
+      hidePaneControlsForPresentation()
+    } else {
+      // A delayed geometry/page receipt can make layoutChrome retain its old
+      // header views. Undo the drag's hiding before that pass, without forging
+      // a receipt, installing speculative geometry or waiting on the renderer.
+      paneControlVisibility.restore()
+      if isAttached {
+        RadiusNativePaneDragGround.restore(windowBackdropView, to: rootView)
+        layoutChrome(animated: false)
+      }
     }
+  }
+
+  private func hidePaneControlsForPresentation() {
+    paneControlVisibility.hide(splitTitleHeaders.values.map { $0 as NSView }
+      + splitResizeHandleViews.values.map { $0 as NSView })
   }
 
   func preparePanePresentationHandoff() {

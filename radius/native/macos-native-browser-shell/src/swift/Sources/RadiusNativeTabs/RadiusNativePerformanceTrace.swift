@@ -29,6 +29,7 @@ final class RadiusNativePerformanceTrace {
     case paneDragHaptic
     case paneDragMiniatureVisibility
     case paneDragReturnReadiness
+    case paneDragHandoffTimeout
     case spaceDismiss
     case spacePrepare
     case spaceVisibility

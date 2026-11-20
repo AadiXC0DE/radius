@@ -58,7 +58,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
   private var readiness: Timer?
   private var preparation: Timer?
   private var preparationDeadline: TimeInterval = 0
-  private var deadline: TimeInterval = 0
+  private var handoffDeadline = RadiusNativePaneHandoffDeadline()
   private var lastTarget: PaneDropTarget?
   private var sidebarContentFrames: [String: CGRect]?
   private var finalFrames: [String: CGRect]?
@@ -525,7 +525,6 @@ final class RadiusNativePaneDragPresenter: NSObject {
         _ = try surfaces.commit(source: sourceID, target: targetID, zone: drop.after ? 6 : 5)
         committedCount += 1
         interaction.committed()
-        deadline = CACurrentMediaTime() + 2
         startReadiness()
       } catch { cancel(); onFailure?("Pane could not be moved into the sidebar: \(error)") }
       return
@@ -554,7 +553,6 @@ final class RadiusNativePaneDragPresenter: NSObject {
         interaction.committed()
         configure(configuration, visibleFrames: visibleFrames, layoutRevision: visibleLayoutRevision)
         render()
-        deadline = CACurrentMediaTime() + 2
         startReadiness()
       } catch { fail(error) }
     default: cancelGesture()
@@ -626,7 +624,6 @@ final class RadiusNativePaneDragPresenter: NSObject {
       // Returning is a presentation handoff too. A metadata/geometry refresh
       // may still be awaiting its native receipt even though no layout mutated.
       // Keep retained pixels until the accepted AppKit pose can actually paint.
-      deadline = CACurrentMediaTime() + 2
       startReadiness()
       checkReadiness()
     }
@@ -669,6 +666,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
     }
   }
   private func startReadiness() {
+    handoffDeadline.begin(at: CACurrentMediaTime())
     guard readiness == nil else { return }
     // This is a bounded post-drop readiness check, not an animation/input delay.
     // No display link runs while waiting on a slow renderer.
@@ -679,8 +677,8 @@ final class RadiusNativePaneDragPresenter: NSObject {
   }
   private func checkReadiness() {
     if interaction.phase == .returning {
+      if handoffDeadline.hasExpired(at: CACurrentMediaTime()) { recoverHandoff(); return }
       guard !motion.isAnimating else { return }
-      if CACurrentMediaTime() >= deadline { fail(PaneLayoutError.staleRevision); return }
       let ready = canFinishPresentation?() == true
       trace?.recordCommand(.paneDragReturnReadiness, commandId: previewOperation ?? "",
         action: ready ? "ready" : "waiting", nativeRevision: nil, nativeLayoutRevision: nil)
@@ -693,7 +691,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
       return
     }
     guard let surfaces, surfaces.committed else { return }
-    if CACurrentMediaTime() >= deadline { fail(PaneLayoutError.staleRevision); return }
+    if handoffDeadline.hasExpired(at: CACurrentMediaTime()) { recoverHandoff(); return }
     // The compositor's page receipt does not acknowledge AppKit's chrome
     // geometry. Keep the complete drag presentation until both are ready.
     guard canFinishPresentation?() == true else { return }
@@ -714,6 +712,16 @@ final class RadiusNativePaneDragPresenter: NSObject {
     } catch { fail(error) }
   }
   private func removeMonitor() { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
+  private func recoverHandoff() {
+    // The semantic drop already committed, or Escape changed no model state.
+    // A slow renderer is not a rejected move. Retire our presentation/input
+    // leases and restore accepted chrome; the browser keeps its current layout.
+    trace?.recordCommand(.paneDragHandoffTimeout, commandId: previewOperation ?? "",
+      action: interaction.phase == .returning ? "return" : interaction.awaitingSidebar ? "sidebar" : "drop",
+      nativeRevision: surfaces.map { Int(clamping: $0.snapshot.modelRevision) },
+      nativeLayoutRevision: surfaces.map { Int(clamping: $0.snapshot.layoutRevision) })
+    cancel()
+  }
   private func fail(_ error: any Error) {
     cancel()
     onFailure?("Pane movement was interrupted: \(error)")
@@ -724,6 +732,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
     removeMonitor(); drag.cancel(); chrome.pointer = nil; chrome.dropPaneID = nil
     interaction.returnToSource(); onSidebarPreview?(nil, .zero, 0)
     singletonPreview.reset()
+    startReadiness()
     retarget(frozen.panes)
   }
   func cancel(preservingTearOut: Bool = false) {
@@ -731,6 +740,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
     let wasActive = active
     finishTearOut(.cancel)
     removeMonitor(); stopLink?(); stopLink = nil; readiness?.invalidate(); readiness = nil
+    handoffDeadline.reset()
     preparation?.invalidate(); preparation = nil
     // Returning/Escape and no-op drops release the same retained header layers
     // as successful commits. Publish accepted AppKit chrome first on these
