@@ -9,6 +9,7 @@ import '@main/lib/swallow-stdio-epipe'
 import '@main/lib/observability/fatal-signal-guard-install'
 import { spaceContextMenuItems } from '@main/features/profiles/space-context-menu'
 import { confirmSpaceDeletion } from '@main/features/profiles/space-deletion'
+import { deleteProfileAndSpaces } from '@main/features/profiles/profile-deletion'
 import { showNativeBrowserDialog } from '@main/features/dialogs/native-browser-dialog'
 import { openSpaceThemeEditor } from '@main/features/profiles/space-theme-editor'
 import { openSpaceIconEditor } from '@main/features/profiles/space-icon-editor'
@@ -4392,7 +4393,10 @@ async function restoreStartupNuxOrInitialBrowserWindows(
 
 function refreshApplicationMenu(): void {
   installApplicationMenu({
-    createWindow: (profileId) => createAndRegisterManagedWindow({ profileId }),
+    createWindow: (profileId) => {
+      if (deletingProfileId === resolveProfileId(profileId)) return
+      createAndRegisterManagedWindow({ profileId })
+    },
     createPrivateWindow: () => {
       void openPrivateBrowsingWindow()
     },
@@ -4594,6 +4598,7 @@ function ensureBrowserPresentationSurface(window: BrowserWindow): void {
 
 function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
+  if (deletingProfileId === profileId) throw new Error('This Profile is being deleted. Try again when it finishes.')
   const focused = BrowserWindow.getFocusedWindow()
   const currentSpace = focused ? spaceForWindow(activeProfileSpaceWindow(focused)) : null
   const space = options.spaceId ? spaceRegistry.get(options.spaceId)
@@ -6312,38 +6317,45 @@ async function setProfileColorFromSettings(profileId: string, color: string): Pr
   return profile.id
 }
 
+let deletingProfileId: string | null = null
 async function deleteProfileFromSettings(profileId: string): Promise<string | null> {
-  const profiles = profileRegistry.listProfiles()
-  if (profiles.length <= 1) {
-    throw new Error('At least one profile must remain.')
-  }
-
-  const existing = profileRegistry.getProfile(profileId)
-  if (!existing) {
-    throw new Error('Unable to find that profile.')
-  }
-
-  const remainingSpace = spaceRegistry.list().find(space => space.profileId !== profileId)
-  if (!remainingSpace) throw new Error('Move a Space to another Profile before deleting this Profile.')
-  const fallbackProfileId = remainingSpace.profileId
-  if (!fallbackProfileId) {
-    throw new Error('Unable to choose a remaining profile.')
-  }
-
-  const deletedWindow = profileWindowManager.getWindowForProfile(profileId)
-  const shouldFocusFallback = deletedWindow?.isFocused()
-    || !profiles.some((profile) => profile.id !== profileId && profileWindowManager.getWindowForProfile(profile.id))
-
-  const removed = profileRegistry.removeProfile(profileId)
-  if (!removed) {
-    throw new Error('Unable to delete that profile.')
-  }
-
-  if (shouldFocusFallback) {
-    openProfileWindow(fallbackProfileId)
-  }
-
-  deletedWindow?.close()
+  const savedSessions = readTabSessionProfile(profileId)?.windows ?? []
+  const fallbackProfileId = await deleteProfileAndSpaces(profileId, {
+    profiles: () => profileRegistry.listProfiles().filter(profile => !profile.offTheRecord),
+    spaces: () => spaceRegistry.list(),
+    begin: spaceIds => {
+      if (deletingProfileId || deletingSpaceIds.size) throw new Error('A Profile or Space is already being deleted. Try again when it finishes.')
+      deletingProfileId = profileId
+      for (const id of spaceIds) deletingSpaceIds.add(id)
+      return () => { deletingProfileId = null; for (const id of spaceIds) deletingSpaceIds.delete(id) }
+    },
+    createFallback: profile => spaceRegistry.create({ profileId: profile.id, name: profile.name.slice(0, 80), color: 'graphite' }),
+    prepareFallback: async (deletedProfileId, fallback) => {
+      const activeWindows = new Map(profileWindowManager.getWindowsForProfile(deletedProfileId)
+        .filter(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser')
+        .map(window => { const active = activeProfileSpaceWindow(window); return [active.id, active] as const }))
+      for (const active of activeWindows.values()) {
+        if (profileWindowManager.getWindowProfileId(active.id) !== deletedProfileId) continue
+        // This transaction already owns the deletion lock. Switch directly,
+        // retaining the physical host instead of opening/closing profile windows.
+        await profileSpaces.switchTo(active, fallback.id)
+      }
+    },
+    windows: id => profileWindowManager.getWindowsForProfile(id).filter(window => !window.isDestroyed()),
+    closeMember: window => closeProfileSpaceMember(window),
+    removeSpaces: (id, expectedIds) => spaceRegistry.removeProfileSpaces(id, expectedIds),
+    removeProfile: id => {
+      if (!profileRegistry.removeProfile(id)) throw new Error('Unable to delete that profile.')
+    },
+    cleanup: (id, spaceIds) => {
+      for (const saved of savedSessions) removeTabSessionWindow(id, saved.id)
+      for (const spaceId of spaceIds) {
+        for (const saved of savedSessions) getSpaceSessionRouter().forget({ profileId: id, spaceId, sessionId: saved.id })
+        getSpaceDownloadSettings().set(spaceId, null)
+      }
+    },
+  })
+  refreshNativeProfileSpaces()
   refreshApplicationMenu()
   refreshSettingsWindow({ profileId: fallbackProfileId, section: 'profiles' })
   broadcastProfilesUpdated()

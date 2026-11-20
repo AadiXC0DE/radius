@@ -1,5 +1,5 @@
 import { Menu, app } from 'electron'
-import type { BrowserWindow, MenuItemConstructorOptions } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
 
 import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/history-contracts'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
@@ -27,7 +27,7 @@ export type DevNuxReplaySection =
   | 'stamp'
 
 type ApplicationMenuDeps = {
-  createWindow: (profileId?: string) => BrowserWindow
+  createWindow: (profileId?: string) => void
   createPrivateWindow: () => void
   openSettings: (options?: SettingsWindowShowOptions) => void
   getUpdateState: () => BrowserShellUpdateState

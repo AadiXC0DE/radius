@@ -230,6 +230,20 @@ export class SpaceRegistry {
     this.lookPreviews.set(id, look)
   }
 
+  /** Delete the reviewed dependent Spaces in one durable catalog write. */
+  removeProfileSpaces(profileId: string, expectedIds: readonly string[]): void {
+    const visible = this.list()
+    const owned = visible.filter(space => space.profileId === profileId)
+    const expected = new Set(expectedIds)
+    if (owned.length !== expected.size || owned.some(space => !expected.has(space.id))) {
+      throw new Error('The Profile’s Spaces changed during deletion. Review them and try again.')
+    }
+    if (!visible.some(space => space.profileId !== profileId)) throw new Error('Keep at least one Space in Radius.')
+    if (!owned.length) return
+    this.commit(this.spaces.filter(space => space.profileId !== profileId))
+    for (const space of owned) this.lookPreviews.delete(space.id)
+  }
+
   effectiveLook(id: string) {
     const space = this.get(id)
     const look = space && (this.lookPreviews.get(id) ?? space.look)

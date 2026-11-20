@@ -1132,6 +1132,7 @@ function buildNativeProfilesPane(selectedProfileId?: string): {
     name: string
     isDefault?: boolean
     isSelected?: boolean
+    spaceNames?: string[]
     colorHex?: string
     colorId?: string
   }>
@@ -1152,6 +1153,7 @@ function buildNativeProfilesPane(selectedProfileId?: string): {
         name: profile.name,
         isDefault: profile.id === defaultProfileId,
         isSelected: profile.id === resolvedSelectedProfileId,
+        spaceNames: getSpaceRegistry().list().filter(space => space.profileId === profile.id).map(space => space.name),
         colorHex: color.hex,
         colorId: color.id,
       }

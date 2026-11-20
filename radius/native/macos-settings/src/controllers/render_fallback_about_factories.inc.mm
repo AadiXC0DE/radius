@@ -436,11 +436,16 @@
   title.frame = NSMakeRect(24, 222, 407, 42);
   [content addSubview:title];
 
-  NSTextField* body = [NSTextField wrappingLabelWithString:@"All data associated with this Profile will be removed. This action cannot be undone."];
+  NSArray* spaces = NativeArray(profileItem[@"spaceNames"]);
+  NSString* detail = spaces.count
+    ? [NSString stringWithFormat:@"This Profile and its %lu %@ will be removed. Their tabs will close. Radius will stay open in a remaining Profile and Space. This cannot be undone.",
+        (unsigned long)spaces.count, spaces.count == 1 ? @"Space" : @"Spaces"]
+    : @"This Profile will be removed. Radius will stay open in a remaining Profile and Space. This action cannot be undone.";
+  NSTextField* body = [NSTextField wrappingLabelWithString:detail];
   body.font = [NSFont systemFontOfSize:13.5];
   body.textColor = [NSColor secondaryLabelColor];
   body.preferredMaxLayoutWidth = 407.0;
-  body.frame = NSMakeRect(24, 174, 407, 42);
+  body.frame = NSMakeRect(24, 164, 407, 54);
   [content addSubview:body];
 
   NSTextField* prompt = [NSTextField wrappingLabelWithString:@"To continue deletion, type the name of the Profile here:"];
