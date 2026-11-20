@@ -19,6 +19,7 @@ import { getSpaceDownloadSettings } from '@main/features/settings/space-download
 import { downloadService } from '@main/features/downloads/download-service'
 import { configureSpaceSettingsTabCounts } from '@main/features/settings/space-settings-snapshot'
 import { defaultSpaceLook, parseSpaceLook, spaceLookAccent } from '@shared/profiles/space-look'
+import { nuxLegalDocumentUrl } from '@shared/nux/legal-document'
 
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -3554,6 +3555,8 @@ function trackNativeNuxInteraction(action: Exclude<
   NativeNuxAction,
   { type: 'analytics-step-viewed' | 'analytics-interaction' | 'analytics-ignored' }
 >): void {
+  // Legal documents are informational links, not onboarding funnel choices.
+  if (action.type === 'open-legal-document') return
   if (action.type === 'password-setup' || action.type === 'set-nux-color' || action.type === 'import-result') return
   if (action.type === 'auth-password') {
     nativeNuxAnalytics.interaction('auth_submitted', {
@@ -3610,6 +3613,14 @@ function trackNativeNuxInteraction(action: Exclude<
 
 async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
+  if (action.type === 'open-legal-document') {
+    const url = nuxLegalDocumentUrl(action.document)
+    if (url) {
+      try { await shell.openExternal(url) }
+      catch (error) { console.warn('[browser-shell:nux] could not open legal document', error) }
+    }
+    return
+  }
   if (action.type === 'import-result') {
     nativeNuxImportResultPage.choose(action.resultId, action.decision)
     return

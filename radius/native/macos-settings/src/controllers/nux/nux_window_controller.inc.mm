@@ -1726,6 +1726,9 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, strong) NSTextField* authDividerLabel;
 @property(nonatomic, strong) NSView* authDividerRightLine;
 @property(nonatomic, strong) NSButton* authModeButton;
+@property(nonatomic, strong) NSButton* authTermsButton;
+@property(nonatomic, strong) NSButton* authPrivacyButton;
+- (void)openAuthLegalDocument:(NSButton*)sender;
 @property(nonatomic, strong) NSTextField* authSwitchPromptLabel;
 @property(nonatomic, strong) NSButton* authGoogleButton;
 @property(nonatomic, strong) NSButton* authGithubButton;
@@ -3175,6 +3178,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if ([self advanceAuthFieldForReturnKey]) return YES;
 
   NSButton* focusedButton = RadiusNuxFocusedActionButton(self.panel);
+  if ([focusedButton isKindOfClass:RadiusNuxLegalLinkButton.class] && !self.nuxConfirmationOverlay
+      && focusedButton.enabled && RadiusNuxViewTreeIsVisibleForPrimaryReturn(focusedButton,self.panel)) {
+    return [NSApp sendAction:focusedButton.action to:focusedButton.target from:focusedButton];
+  }
   if (RadiusNuxButtonIsActionableNavigationArrowButton(focusedButton, self.panel)) {
     BOOL selectedBrowser=[focusedButton isKindOfClass:BrowserImportCardButton.class] && ((BrowserImportCardButton*)focusedButton).browserImportSelected;
     BOOL selectedChoice=[focusedButton isKindOfClass:RadiusSettingsOnboardingChoice.class] && focusedButton.state==NSControlStateValueOn;
@@ -3271,13 +3278,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (direction == 0) return NO;
   if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
 
-  NSArray<NSTextField*>* fields = [self authKeyboardNavigationFields];
+  NSMutableArray<NSView*>* fields = [[self authKeyboardNavigationFields] mutableCopy];
+  for(NSButton* link in @[self.authTermsButton?:NSNull.null,self.authPrivacyButton?:NSNull.null]) {
+    if([link isKindOfClass:NSButton.class]&&link.enabled&&RadiusNuxViewTreeIsVisibleForPrimaryReturn(link,self.panel)) [fields addObject:link];
+  }
   if (fields.count < 2) return NO;
 
   id firstResponder = self.panel.firstResponder;
   NSUInteger currentIndex = NSNotFound;
   for (NSUInteger index = 0; index < fields.count; index += 1) {
-    if ([self authField:fields[index] matchesFirstResponder:firstResponder]) {
+    if (firstResponder==fields[index] || ([fields[index] isKindOfClass:NSTextField.class]
+        && [self authField:(NSTextField*)fields[index] matchesFirstResponder:firstResponder])) {
       currentIndex = index;
       break;
     }
@@ -3290,9 +3301,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     nextIndex = ((NSInteger)currentIndex + direction + (NSInteger)fields.count) % (NSInteger)fields.count;
   }
 
-  NSTextField* nextField = fields[(NSUInteger)nextIndex];
+  NSView* nextField = fields[(NSUInteger)nextIndex];
   [self.panel makeFirstResponder:nextField];
-  [nextField selectText:self];
+  if([nextField isKindOfClass:NSTextField.class])[(NSTextField*)nextField selectText:self];
   [nextField scrollRectToVisible:nextField.bounds];
   return YES;
 }

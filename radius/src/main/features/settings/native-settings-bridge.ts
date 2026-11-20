@@ -1,4 +1,5 @@
 import { parseSpaceLook, type SpaceLook } from '@shared/profiles/space-look'
+import { nuxLegalDocumentUrl, type NuxLegalDocument } from '@shared/nux/legal-document'
 import { parseSpaceIcon } from '@shared/profiles/spaces'
 import type {
   NativeSettingsAction,
@@ -151,6 +152,7 @@ export type NativeNuxAction =
       enabled?: boolean
     }
   | { type: 'start-auth' }
+  | { type: 'open-legal-document'; document: NuxLegalDocument }
   | { type: 'startup-animation-complete' }
   | { type: 'auth-password'; mode: 'signup' | 'signin'; email: string; password: string }
   | { type: 'auth-verify-email'; code: string }
@@ -444,6 +446,11 @@ function nativeNuxAuthMode(value: unknown): NativeNuxAuthMode {
 function parseNativeNuxAction(actionJson: string): NativeNuxAction {
   try {
     const parsed = JSON.parse(actionJson) as Partial<NativeNuxAction>
+    if (parsed.type === 'open-legal-document') {
+      return nuxLegalDocumentUrl(parsed.document)
+        ? { type: 'open-legal-document', document: parsed.document as NuxLegalDocument }
+        : { type: 'analytics-ignored' }
+    }
     if (parsed.type === 'password-setup') return parseNuxPasswordSetupAction(parsed) ?? { type: 'analytics-ignored' }
     if (parsed.type === 'import-result') {
       return typeof parsed.resultId === 'string' && /^[a-z\d-]{1,80}$/i.test(parsed.resultId)
