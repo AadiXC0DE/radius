@@ -180,6 +180,68 @@ static napi_value ShowBrowserImportOverwriteConfirmation(napi_env env, napi_call
   return BoolResult(env, confirmed);
 }
 
+static napi_value ShowBrowserImportPrompt(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  NSDictionary* data = argc ? ParseSnapshotJson(GetStringArgument(env, argv[0])) : nil;
+  NSInteger cancelId = [data[@"cancelId"] integerValue];
+  __block NSInteger response = cancelId;
+  void (^show)(void) = ^{
+    BrowserImportDialogHelper* helper = PreferencesWindowController.sharedController.browserImportDialogHelper;
+    NSString* owner = NativeString(data[@"importOwnerId"], @"");
+    if (!owner.length || ![helper.importOwnerId isEqualToString:owner] || helper.cancellationRequested) return;
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = NativeString(data[@"message"], @"");
+    alert.informativeText = NativeString(data[@"detail"], @"");
+    NSArray* buttons = NativeArray(data[@"buttons"]);
+    for (NSString* title in buttons) [alert addButtonWithTitle:title];
+    if (cancelId >= 0 && cancelId < (NSInteger)alert.buttons.count) {
+      for (NSButton* button in alert.buttons) button.keyEquivalent = @"";
+      alert.buttons[cancelId].keyEquivalent = @"\r";
+    }
+    NSWindow* host = PreferencesWindowController.sharedController.browserImportPanel;
+    if (!host) return;
+    helper.importPromptPanel = alert.window;
+    [alert beginSheetModalForWindow:host completionHandler:^(NSModalResponse result) {
+      helper.importPromptPanel = nil;
+      if (helper.cancellationRequested) return;
+      if (result >= NSAlertFirstButtonReturn) response = result - NSAlertFirstButtonReturn;
+      [helper finishWithResponse:NSModalResponseOK panel:host closePanel:NO importPasswords:NO];
+    }];
+    [helper runModalForImportWindow:host];
+  };
+  if (NSThread.isMainThread) show(); else dispatch_sync(dispatch_get_main_queue(), show);
+  napi_value result, value;
+  napi_create_object(env, &result);
+  napi_create_int32(env, (int)response, &value);
+  napi_set_named_property(env, result, "response", value);
+  return result;
+}
+
+static napi_value CancelBrowserImportDialog(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  NSString* owner = argc ? GetStringArgument(env, argv[0]) : @"";
+  napi_deferred deferred;
+  napi_value promise;
+  napi_create_promise(env, &deferred, &promise);
+  void (^cancel)(void) = ^{
+    [[PreferencesWindowController sharedController] cancelBrowserImportDialogForOwner:owner completion:^(BOOL cancelled) {
+      napi_handle_scope scope;
+      if (napi_open_handle_scope(env, &scope) != napi_ok) return;
+      napi_value result;
+      napi_get_boolean(env, cancelled, &result);
+      napi_resolve_deferred(env, deferred, result);
+      napi_close_handle_scope(env, scope);
+    }];
+  };
+  if (NSThread.isMainThread) cancel();
+  else dispatch_async(dispatch_get_main_queue(), cancel);
+  return promise;
+}
+
 static napi_value CloseBrowserImportDialog(napi_env env, napi_callback_info info) {
   __block BOOL closed = NO;
   void (^closeDialog)(void) = ^{

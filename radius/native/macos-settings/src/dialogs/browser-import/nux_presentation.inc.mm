@@ -398,21 +398,21 @@
     self.nuxPasswordButton.enabled=NO;self.nuxPasswordBrowserId=nil;self.nuxPasswordSelectedProfileIds=nil;
     [self hideImportOverlay:self.profileSelectionOverlay modal:nil animated:NO completion:nil];
     [self showImportStepView:self.sourceContent direction:-1 animated:NO];
-    NSModalResponse response=resume?kBrowserImportNextResponse:[NSApp runModalForWindow:panel];resume=NO;
+    NSModalResponse response=resume?kBrowserImportNextResponse:[self runModalForImportWindow:panel];resume=NO;
     if(response==kBrowserImportRediscoverResponse)return @{@"confirmed":@NO,@"rediscover":@YES,@"importPasswords":@NO,@"selectedBrowsers":@[],@"selectedProfileIds":@[]};
     if(response!=kBrowserImportNextResponse)return cancelled;
     NSString* browserId=self.selectedBrowserIds.firstObject?:@"";
     if([browserId isEqual:kBrowserImportManualPasswordsChoiceId])return @{@"confirmed":@YES,@"importPasswords":@NO,@"selectedBrowsers":@[],@"selectedProfileIds":@[]};
     if([browserId isEqual:@"chrome"]&&self.chromeAccessRequired){
       [self showImportStepView:self.chromeAccessContent direction:1 animated:YES];
-      response=[NSApp runModalForWindow:panel];
+      response=[self runModalForImportWindow:panel];
       if(response==kBrowserImportChromeAccessGrantedResponse)
         return @{@"confirmed":@YES,@"chromeAccessGranted":@YES,@"importPasswords":@NO,@"selectedBrowsers":@[@"chrome"],@"selectedProfileIds":@[]};
       if(response==kBrowserImportSkipResponse)return @{@"confirmed":@YES,@"importPasswords":@NO,@"selectedBrowsers":@[],@"selectedProfileIds":@[]};
       return cancelled;
     }
     if([browserId isEqual:@"safari"]){
-      [self showSafariImportScreen];response=[NSApp runModalForWindow:panel];
+      [self showSafariImportScreen];response=[self runModalForImportWindow:panel];
       if(response==kBrowserImportBackResponse)continue;
       if(response!=kBrowserImportSafariArchiveResponse||!self.safariArchivePath.length)return cancelled;
     }
@@ -452,7 +452,7 @@
   self.nuxOverwriteSafeButton = RadiusOnboardingAction(@"Add New Profile", self, @selector(addNewProfileFromOverwriteConfirmation:), YES);
   [page placePrimaryButton:self.nuxOverwriteSafeButton secondaryButton:overwrite];
   [self refreshEmbeddedNuxNavigation];
-  NSModalResponse response = [NSApp runModalForWindow:panel];
+  NSModalResponse response = [self runModalForImportWindow:panel];
   BOOL accepted = response == NSModalResponseOK && self.overwriteConfirmationAccepted;
   [page removeFromSuperview]; self.overwriteConfirmationOverlay = nil; self.nuxOverwriteSafeButton = nil;
   self.overwriteConfirmationAccepted = NO; [self refreshEmbeddedNuxNavigation];

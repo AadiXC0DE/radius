@@ -119,6 +119,7 @@
 }
 
 - (void)safariChooseArchive:(id)sender {
+  if (self.cancellationRequested || self.safariArchivePanel) return;
   EmitNuxAnalyticsInteraction(@"import_safari_file_picker_opened", @{
     @"source" : @"safari",
   });
@@ -132,12 +133,17 @@
     openPanel.allowedContentTypes = @[ zipType ];
   }
   openPanel.prompt = @"Choose File";
-  if ([openPanel runModal] == NSModalResponseOK) {
+  self.safariArchivePanel = openPanel;
+  NSModalResponse response;
+  @try { response = [self runModalForImportWindow:openPanel]; }
+  @finally { self.safariArchivePanel = nil; }
+  if (!self.cancellationRequested && response == NSModalResponseOK) {
     [self finishSafariArchiveSelection:openPanel.URL.path fromWindow:panel];
   }
 }
 
 - (void)safariArchiveDropped:(NSString*)path {
+  if (self.cancellationRequested) return;
   [self finishSafariArchiveSelection:path fromWindow:self.safariContent.window];
 }
 
@@ -310,6 +316,10 @@
                      panel:(NSWindow*)panel
                 closePanel:(BOOL)closePanel
            importPasswords:(BOOL)importPasswords {
+  if (self.cancellationRequested) {
+    [self requestImportCancellation];
+    return;
+  }
   self.modalResponse = response;
   self.importPasswords = importPasswords;
   [NSApp stopModalWithCode:response];
@@ -363,7 +373,11 @@
   if (self.importFlowView) {
     [self.importFlowView stopAnimation];
   }
-  if (self.modalResponse == NSModalResponseCancel) {
+  // Final drain can close a retained standalone panel after its wait ended.
+  // Never stop a foreign or newer modal while releasing that old panel.
+  NSWindow* closingWindow = notification.object;
+  if (self.modalResponse == NSModalResponseCancel && closingWindow &&
+      self.importModalWindows.lastObject == closingWindow && NSApp.modalWindow == closingWindow) {
     [NSApp stopModalWithCode:NSModalResponseCancel];
   }
 }

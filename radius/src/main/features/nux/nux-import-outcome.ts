@@ -25,8 +25,9 @@ type BrowserImportReportedOutcome = {
 
 /** Non-secret facts only: never include source paths, names, or warning text. */
 export type BrowserImportOutcome =
-  // The current wizard only reports cancellation before invoking the executor.
-  | { status: 'cancelled' }
+  // Optional Skip can arrive while final cleanup drains after publication.
+  // Keep committed identities for the coordinator without reporting success.
+  | { status: 'cancelled'; importedProfileIds?: string[] }
   | { status: 'skipped'; reason: 'no-profiles' | 'no-selection' }
   | (BrowserImportReportedOutcome & { status: 'completed' | 'partial' })
   | (Partial<BrowserImportReportedOutcome> & {

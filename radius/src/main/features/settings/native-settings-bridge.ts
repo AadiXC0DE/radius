@@ -55,6 +55,8 @@ type NativeBridgeModule = {
   restoreChromeImportAccess?: () => boolean
   showBrowserImportOverwriteConfirmation?: (dataJson: string) => boolean
   closeBrowserImportDialog: () => boolean
+  cancelBrowserImportDialog?: (ownerId: string) => Promise<boolean>
+  showBrowserImportPrompt?: (dataJson: string) => { response: number }
   showNuxWindow?: (
     dataJson: string,
     callbacks?: { onAction?: (actionJson: string) => void; onClose?: () => void },
@@ -349,6 +351,8 @@ export type MacNativeSettingsBridge = {
   showCertificatePanel: (certificateChainDer: Buffer[]) => boolean
   showDeviceCodeDialog: (code: string, url: string) => boolean
   showBrowserImportDialog: (data: {
+    /** Opaque run identity for optional cancellation; never a profile ID. */
+    importOwnerId?: string
     profileCount?: number
     browserCount?: number
     browserCards?: BrowserImportDialogCard[]
@@ -388,6 +392,8 @@ export type MacNativeSettingsBridge = {
     targetAppName?: string
   }) => boolean
   closeBrowserImportDialog: () => boolean
+  cancelBrowserImportDialog: (ownerId: string) => Promise<boolean>
+  showBrowserImportPrompt: (data: { importOwnerId: string; message: string; detail: string; buttons: string[]; cancelId: number }) => { response: number }
   showNuxWindow: (
     data: NativeNuxWindowData,
     callbacks?: { onAction?: (action: NativeNuxAction) => void; onClose?: () => void },
@@ -785,6 +791,18 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
       const mod = load()
       if (!mod) return false
       return mod.closeBrowserImportDialog()
+    },
+    cancelBrowserImportDialog(ownerId) {
+      const mod = load()
+      if (!mod || typeof mod.cancelBrowserImportDialog !== 'function') {
+        return Promise.reject(new Error('The native browser import cancellation API is unavailable.'))
+      }
+      return mod.cancelBrowserImportDialog(ownerId)
+    },
+    showBrowserImportPrompt(data) {
+      const mod = load()
+      if (!mod || typeof mod.showBrowserImportPrompt !== 'function') return { response: data.cancelId }
+      return mod.showBrowserImportPrompt(JSON.stringify(data))
     },
     showNuxWindow(data, callbacks) {
       const mod = load()

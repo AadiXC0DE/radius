@@ -44,6 +44,14 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
 @property(nonatomic, strong) NSButton* chromeAccessContinueButton;
 @property(nonatomic, strong) NSTextField* chromeAccessErrorLabel;
 @property(nonatomic, strong) NSOpenPanel* chromeAccessPanel;
+@property(nonatomic, strong) NSOpenPanel* safariArchivePanel;
+@property(nonatomic, strong) NSWindow* importPromptPanel;
+@property(nonatomic, copy) NSString* importOwnerId;
+@property(nonatomic) BOOL cancellationRequested;
+@property(nonatomic, strong) NSMutableArray<NSWindow*>* importModalWindows;
+- (NSModalResponse)runModalForImportWindow:(NSWindow*)window;
+- (void)requestImportCancellation;
+- (BOOL)importCancellationDrained;
 @property(nonatomic, assign) NSUInteger importStepTransitionGeneration;
 @property(nonatomic, strong) FlippedView* passwordContent;
 @property(nonatomic, strong) FlippedView* importContent;
@@ -148,6 +156,7 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   self = [super init];
   if (!self) return nil;
   _modalResponse = NSModalResponseCancel;
+  _importModalWindows = [NSMutableArray array];
   _importPasswords = NO;
   _selectedBrowserIds = [NSMutableArray array];
   _selectedBrowserIdSet = [NSMutableSet set];
@@ -165,6 +174,44 @@ static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
   _arcSpaceCheckboxes = [NSMutableDictionary dictionary];
   _profileSelectionCheckboxes = [NSMutableDictionary dictionary];
   return self;
+}
+
+// Track exact nested waits. A foreign/provider modal must never be stopped.
+- (NSModalResponse)runModalForImportWindow:(NSWindow*)window {
+  if (self.cancellationRequested) return NSModalResponseCancel;
+  [self.importModalWindows addObject:window];
+  NSModalResponse response = NSModalResponseCancel;
+  @try {
+    response = [window isKindOfClass:NSOpenPanel.class]
+      ? [(NSOpenPanel*)window runModal] : [NSApp runModalForWindow:window];
+  } @finally {
+    [self.importModalWindows removeLastObject];
+    if (self.cancellationRequested) [self requestImportCancellation];
+  }
+  return self.cancellationRequested ? NSModalResponseCancel : response;
+}
+
+- (void)requestImportCancellation {
+  if (!self.cancellationRequested) {
+    self.cancellationRequested = YES;
+    self.importStepTransitionGeneration++;
+    [self.importFlowView stopAnimation];
+  }
+  self.modalResponse = NSModalResponseCancel;
+  self.importPasswords = NO;
+  NSOpenPanel* sheet = self.chromeAccessPanel;
+  if (sheet.sheetParent) [sheet.sheetParent endSheet:sheet returnCode:NSModalResponseCancel];
+  NSWindow* prompt = self.importPromptPanel;
+  if (prompt.sheetParent) [prompt.sheetParent endSheet:prompt returnCode:NSModalResponseCancel];
+  NSWindow* owned = self.importModalWindows.lastObject;
+  if (owned && NSApp.modalWindow == owned) {
+    if ([owned isKindOfClass:NSOpenPanel.class]) [(NSOpenPanel*)owned cancel:nil];
+    else [NSApp stopModalWithCode:NSModalResponseCancel];
+  }
+}
+
+- (BOOL)importCancellationDrained {
+  return self.importModalWindows.count == 0 && !self.chromeAccessPanel && !self.safariArchivePanel && !self.importPromptPanel;
 }
 
 - (void)refreshEmbeddedNuxNavigation {

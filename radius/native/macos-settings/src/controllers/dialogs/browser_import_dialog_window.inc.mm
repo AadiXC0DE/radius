@@ -27,6 +27,7 @@
   const CGFloat panelWidth = importPanelWidth;
   const CGFloat panelHeight = importPanelHeight;
   BrowserImportDialogHelper* dialogHelper = [[BrowserImportDialogHelper alloc] init];
+  dialogHelper.importOwnerId = NativeString(DictionaryValue(data, @"importOwnerId"), @"");
   NSPanel* panel = nil;
   FlippedView* panelContent = nil;
   BOOL isEmbeddedNuxPresentation = NO;
@@ -573,10 +574,12 @@
   }
 
   void (^clearImportDialogState)(BOOL) = ^(BOOL notifyNuxClose) {
+    if (self.browserImportDialogHelper != dialogHelper) return;
     self.browserImportPanel = nil;
     self.browserImportDialogHelper = nil;
     if (isEmbeddedNuxPresentation) {
-      [[RadiusNuxWindowController sharedController] dismissImportContentAnimated:YES closeWindow:notifyNuxClose];
+      [[RadiusNuxWindowController sharedController] dismissImportContentAnimated:YES
+        closeWindow:notifyNuxClose && !dialogHelper.cancellationRequested];
     }
   };
 
@@ -594,7 +597,7 @@
       dialogHelper.safariArchivePath=NativeString(DictionaryValue(data,@"safariArchivePath"),@"");
       [dialogHelper showImportStepView:sourceContent direction:1 animated:NO];
       [dialogHelper renderNuxProfileSelection:browserId];
-      NSModalResponse response=[NSApp runModalForWindow:panel];
+      NSModalResponse response=[dialogHelper runModalForImportWindow:panel];
       BOOL confirmed=response==NSModalResponseOK&&dialogHelper.nuxImportRequested;
       if(!confirmed)clearImportDialogState(NO);
       return @{@"confirmed":@(confirmed),@"importPasswords":@(confirmed),
@@ -619,7 +622,7 @@
       if (sourceKeyViews.count > 0) {
         [panel makeFirstResponder:sourceKeyViews.firstObject];
       }
-      sourceResponse = [NSApp runModalForWindow:panel];
+      sourceResponse = [dialogHelper runModalForImportWindow:panel];
     }
     resumeChromeImport = NO;
     if (sourceResponse == kBrowserImportRediscoverResponse) {
@@ -656,7 +659,7 @@
       dialogHelper.modalResponse = NSModalResponseCancel;
       [dialogHelper showImportStepView:chromeAccessContent direction:1.0 animated:YES];
       [panel makeFirstResponder:dialogHelper.chromeAccessContinueButton];
-      NSModalResponse accessResponse = [NSApp runModalForWindow:panel];
+      NSModalResponse accessResponse = [dialogHelper runModalForImportWindow:panel];
       if (accessResponse == kBrowserImportChromeAccessGrantedResponse) {
         // The folder grant is enough to advance to consent. Profile discovery
         // runs later, under the existing import progress screen.
@@ -680,7 +683,7 @@
       dialogHelper.modalResponse = NSModalResponseCancel;
       [dialogHelper showArcSpacesSelectionScreen];
       [panel makeKeyAndOrderFront:nil];
-      NSModalResponse arcResponse = [NSApp runModalForWindow:panel];
+      NSModalResponse arcResponse = [dialogHelper runModalForImportWindow:panel];
       if (arcResponse == kBrowserImportBackResponse) {
         continue;
       }
@@ -694,7 +697,7 @@
       dialogHelper.modalResponse = NSModalResponseCancel;
       [dialogHelper showSafariImportScreen];
       [panel makeKeyAndOrderFront:nil];
-      NSModalResponse safariResponse = [NSApp runModalForWindow:panel];
+      NSModalResponse safariResponse = [dialogHelper runModalForImportWindow:panel];
       if (safariResponse != kBrowserImportSafariArchiveResponse) {
         clearImportDialogState(YES);
         return @{@"confirmed" : @NO,
@@ -718,7 +721,7 @@
                          direction:1.0
                           animated:YES];
   [panel makeKeyAndOrderFront:nil];
-  NSModalResponse passwordResponse = [NSApp runModalForWindow:panel];
+  NSModalResponse passwordResponse = [dialogHelper runModalForImportWindow:panel];
   if (passwordResponse != NSModalResponseOK) {
     clearImportDialogState(YES);
     return @{@"confirmed" : @NO,
