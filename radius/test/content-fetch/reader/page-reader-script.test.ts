@@ -251,6 +251,17 @@ test('the character budget stops the walk inside one large list or table', async
   }
 })
 
+test('the character budget cuts a single oversized block of text', async () => {
+  const dom = page(`<main><pre>${'log line\n'.repeat(50_000)}</pre><p>After the log</p></main>`)
+
+  const result = await read(dom, { maxChars: 2_000 })
+
+  assert.equal(result.truncated, true)
+  assert.ok(result.markdown.length <= 2_000)
+  assert.ok(result.markdown.startsWith('```\nlog line'))
+  assert.ok(!result.markdown.includes('After the log'))
+})
+
 test('page reader can collect links as references', async () => {
   const dom = page(`<main><p>${FILLER}<a href="https://a.test/">A</a> and <a href="https://a.test/">again</a>.</p></main>`)
 

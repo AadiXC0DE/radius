@@ -208,6 +208,9 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
   // The budget is spent where text is produced, so it also stops the walk
   // inside one very large list, table or paragraph.
   function spend(text) {
+    var remaining = params.maxChars - state.used;
+    // One text node can be larger than the whole budget (a log in a <pre>).
+    if (text.length > remaining) text = text.slice(0, Math.max(remaining, 0));
     state.used += text.length;
     if (state.used >= params.maxChars) state.full = true;
     return text;
