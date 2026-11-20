@@ -3,6 +3,7 @@ import {
   captureSettingsImportFailure,
   captureSettingsImportStep,
 } from '@main/lib/observability/browser-import-sentry-adapter'
+import { settingsImportFailureError } from '@shared/observability/browser-import-flow-telemetry'
 import type { ImportJob } from './flow'
 import type { ImportStageReport } from './progress'
 
@@ -12,8 +13,15 @@ const totals = new WeakMap<ImportJob, Map<string, StepTotal>>()
 const sensitivePaths = (job: ImportJob) =>
   [job.candidate.profilePath, job.file ?? '', homedir()].filter(Boolean)
 
+/** Console output is collected as breadcrumbs, so it gets the same
+ * content-safe form as the reported error. */
+const reason = (job: ImportJob, error: unknown) => {
+  const safe = settingsImportFailureError(error, sensitivePaths(job))
+  return `${safe.name}: ${safe.message}`
+}
+
 /** The Settings result only ever says a step "couldn't finish". The reason is
- * recorded here, the moment it happens, with source paths redacted. */
+ * recorded here, the moment it happens, without paths or imported content. */
 export function recordImportStage(job: ImportJob, stage: ImportStageReport): void {
   let steps = totals.get(job)
   if (!steps) totals.set(job, steps = new Map())
@@ -27,14 +35,14 @@ export function recordImportStage(job: ImportJob, stage: ImportStageReport): voi
   steps.set(stage.step, total)
   if (!stage.failed) return
   const attributes = { kind: job.kind, step: stage.step, sourceBrowser: job.candidate.source, elapsedMs: stage.elapsedMs }
-  console.warn('[imports] step failed', attributes, stage.error instanceof Error ? stage.error.message : stage.error)
+  console.warn('[imports] step failed', attributes, reason(job, stage.error))
   captureSettingsImportFailure(attributes, stage.error, sensitivePaths(job))
 }
 
 /** A job that threw outside any step, before or between them. */
 export function recordImportJobFailure(job: ImportJob, error: unknown): void {
   const attributes = { kind: job.kind, step: 'job', sourceBrowser: job.candidate.source }
-  console.warn('[imports] job failed', attributes, error instanceof Error ? error.message : error)
+  console.warn('[imports] job failed', attributes, reason(job, error))
   captureSettingsImportFailure(attributes, error, sensitivePaths(job))
 }
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { logSettingsImportStep, settingsImportStepData } from '../../src/shared/observability/browser-import-flow-telemetry'
+import { logSettingsImportStep, settingsImportFailureError, settingsImportStepData } from '../../src/shared/observability/browser-import-flow-telemetry'
 
 test('step telemetry carries names, counts and durations, and nothing else', () => {
   const events: Array<{ method: string; event: string; data: object }> = []
@@ -23,4 +23,24 @@ test('step telemetry carries names, counts and durations, and nothing else', () 
   assert.equal(breadcrumbs.length, 1)
   assert.deepEqual(settingsImportStepData({ kind: 'browser', step: 'history', sourceBrowser: 'Dia/../x' }),
     { kind: 'browser', step: 'history', sourceBrowser: 'dia-x' })
+})
+
+test('a reported import failure never carries imported content or paths', () => {
+  const secret = 'https://private.invalid/account?token=TOP_SECRET'
+  let thrown: unknown
+  try { JSON.parse(`[{"url":"${secret}","title":"Private page title"} trailing`) } catch (error) { thrown = error }
+  const parse = settingsImportFailureError(thrown, ['/Users/someone'])
+  assert.equal(parse.name, 'SyntaxError')
+  assert.equal(parse.message, 'Imported data could not be parsed.')
+  assert.doesNotMatch(`${parse.message}\n${parse.stack}`, /private|TOP_SECRET|Private page/)
+  assert.match(parse.stack!, /\n\s+at /, 'code locations are kept')
+
+  const quoted = Object.assign(new Error(`Unexpected value "${secret}" in 'Private page title' at /Users/someone/Library/History, see ${secret}`), { code: 'ERR_SYNTHETIC' })
+  const safe = settingsImportFailureError(quoted, ['/Users/someone'])
+  assert.equal(safe.message, 'Unexpected value <text> in <text> at <path>/Library/History, see <url> [ERR_SYNTHETIC]')
+  assert.doesNotMatch(`${safe.message}\n${safe.stack}`, /private|TOP_SECRET|Private page|someone/)
+
+  assert.equal(settingsImportFailureError(new Error('Truncated "Private page tit')).message, 'Truncated <text>')
+  assert.equal(settingsImportFailureError(`ENOENT ${secret}`).message, 'ENOENT <url>')
+  assert.equal(settingsImportFailureError(Object.assign(new Error('x'), { code: 'not a code: Private' })).message, 'x')
 })

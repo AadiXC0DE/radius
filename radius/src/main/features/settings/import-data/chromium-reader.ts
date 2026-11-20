@@ -1,3 +1,4 @@
+import { contentSafeImportMessage } from '@shared/observability/browser-import-flow-telemetry'
 import { mergeChromiumBookmarkStores, parseChromiumBookmarks } from './file-parsers'
 import { readImportInBackground } from '@main/features/profiles/import/background-import-task'
 import { existsSync, readFileSync } from 'node:fs'
@@ -331,8 +332,8 @@ export class ChromiumImportReader {
             }
           } catch (error) {
             skipped++
-            // Fixed messages and OpenSSL codes only; never a value.
-            const reason = String((error as { code?: unknown }).code ?? (error as Error).message ?? 'unknown').slice(0, 80)
+            // An error code, or the message with anything it quotes removed.
+            const reason = contentSafeImportMessage(String((error as { code?: unknown }).code ?? (error as Error).message ?? 'unknown')).slice(0, 80)
             unreadable.set(reason, (unreadable.get(reason) ?? 0) + 1)
           } finally {
             clear?.fill(0)

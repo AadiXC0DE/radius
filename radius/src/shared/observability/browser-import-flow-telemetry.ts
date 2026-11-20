@@ -108,3 +108,38 @@ export function logSettingsImportStep(client: SentryTelemetryClient, attributes:
   else client.logger?.info?.(event, data)
   client.addBreadcrumb?.({ category: 'browser-import', message: event, level, data })
 }
+
+/** Removes anything an error message may be quoting. Imported files and
+ * databases are the user's data, and an engine error can repeat them: a JSON
+ * parse error quotes the text around the bad character. URLs and every quoted
+ * span are replaced; what remains is the error's own wording. */
+export function contentSafeImportMessage(message: string, sensitivePaths: readonly string[] = []): string {
+  const withoutPaths = [...new Set(sensitivePaths.filter(Boolean))]
+    .sort((left, right) => right.length - left.length)
+    .reduce((text, path) => text.replaceAll(path, '<path>'), message)
+  return withoutPaths
+    .replace(/"[^"]*"|“[^”]*”|`[^`]*`|'[^']*'/g, '<text>')
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>')
+    // An unbalanced quote: everything after it may still be quoted content.
+    .replace(/["“`].*$/s, '<text>')
+    .slice(0, 300)
+}
+
+/** The only form in which a Settings import failure leaves the process: the
+ * error's type, its code, a content-safe message and its code locations. */
+export function settingsImportFailureError(error: unknown, sensitivePaths: readonly string[] = []): Error {
+  const source = error instanceof Error ? error : undefined
+  const name = source && /^[A-Za-z]{1,40}$/.test(source.name) ? source.name : 'Error'
+  const code = (error as { code?: unknown } | null)?.code
+  const message = name === 'SyntaxError'
+    // Thrown by parsers over imported content; its wording is that content.
+    ? 'Imported data could not be parsed.'
+    : contentSafeImportMessage(source ? source.message : String(error), sensitivePaths)
+  const safe = new Error(typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? `${message} [${code}]` : message)
+  safe.name = name
+  // The first stack line repeats the original message; keep the frames only.
+  const frames = (source?.stack ?? '').split('\n').filter(line => /^\s+at /.test(line))
+    .map(line => contentSafeImportMessage(line, sensitivePaths))
+  safe.stack = [`${name}: ${safe.message}`, ...frames].join('\n')
+  return safe
+}

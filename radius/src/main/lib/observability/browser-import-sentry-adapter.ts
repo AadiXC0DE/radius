@@ -14,13 +14,13 @@ import { withSentryMain } from './sentry-runtime'
 import {
   logBrowserImportFlowEvent,
   logSettingsImportStep,
+  settingsImportFailureError,
   settingsImportStepData,
   type BrowserImportFlowStage,
   type BrowserImportFlowOutcome,
   type BrowserImportFlowAttributes,
   type SettingsImportStepAttributes,
 } from '@shared/observability/browser-import-flow-telemetry'
-import { redactBrowserImportError } from '@shared/observability/browser-import-sentry-adapter-core'
 import { captureTelemetryError } from '@shared/observability/sentry-telemetry-adapter-core'
 
 export function captureBrowserImportFlowEvent(
@@ -47,8 +47,8 @@ export function captureSettingsImportStep(attributes: SettingsImportStepAttribut
   } catch { /* Best-effort telemetry. */ }
 }
 
-/** The one place a Settings import's real error leaves the process: source
- * paths are replaced before anything is attached. */
+/** The one place a Settings import's error leaves the process, and only as
+ * `settingsImportFailureError` rebuilds it: no paths and no imported content. */
 export function captureSettingsImportFailure(
   attributes: SettingsImportStepAttributes,
   error: unknown,
@@ -64,7 +64,7 @@ export function captureSettingsImportFailure(
       'browser-import',
       'browser_import.settings.step.failed',
       settingsImportStepData({ ...attributes, outcome: 'failed' }),
-      redactBrowserImportError(error, sensitivePaths),
+      settingsImportFailureError(error, sensitivePaths),
     ))
   } catch { /* Best-effort telemetry. */ }
 }
