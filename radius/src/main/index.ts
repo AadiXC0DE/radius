@@ -173,6 +173,10 @@ function startupWindowLifecycleSnapshot(): Record<string, unknown>[] {
 }
 
 app.on('browser-window-created', (_event, window) => {
+  // Observe every native voter, including private and presentation-only windows.
+  installWindowQuitCancellationHandler(window)
+  // Attach before any per-window Space-close coordinator.
+  installLastBrowserSurfaceCloseHandler(window)
   const createdAt = Date.now()
   const windowId = window.id
   const webContentsId = window.webContents.id
@@ -4520,6 +4524,48 @@ function installBrowserShellWindowOpenRouting(window: BrowserWindow, profileId: 
   }))
 }
 
+function installWindowQuitCancellationHandler(window: BrowserWindow): void {
+  observeWindowQuitCancellation(window, () => {
+    const cancelledQuit = appQuitLifecycle.cancel()
+    if (!cancelledQuit && !updateRestartWindowCloseGuarded) return
+    if (updateRestartWindowCloseGuarded) cancelBrowserShellUpdateRestart()
+    // Private/utility windows have no Space to reactivate. Quit presentation
+    // already restores any of them that were visible before the cancelled quit.
+    if (!spaceIdsByWindow.has(window.id)) return
+    // Native app quit may have closed the physical host before a retained
+    // Space vetoes. Its leases/chrome have returned home.
+    const host = profileSpaceHost(window)
+    if (host.isDestroyed()) return
+    profileSpaces.activate(window)
+    if (!host.isVisible()) showWindowRespectingActivationMode(host)
+  })
+}
+
+function installLastBrowserSurfaceCloseHandler(window: BrowserWindow): void {
+  window.on('close', event => {
+    if (event.defaultPrevented || appQuitRequested || updateRestartWindowCloseGuarded || startupNativeNuxInProgress) return
+    const spaceId = spaceIdsByWindow.get(window.id)
+    // Retiring a Space's backing runtime is not a request to quit the app.
+    if (spaceId && (deletingSpaceIds.has(spaceId) || changingSpaceProfileIds.has(spaceId))) return
+    const host = profileSpaceHost(window)
+    if (window !== host || host.isDestroyed()) return
+    // Count every registered user surface, including PWAs and page popups.
+    // The controller owns logical collections even when native presentation
+    // is disabled; hidden Space runtimes are not independent user windows.
+    const surfaces = new Set(BrowserWindow.getAllWindows()
+      .filter(candidate => !candidate.isDestroyed() && profileWindowManager.getWindowProfileId(candidate.id))
+      .map(candidate => profileSpaceHost(profileSpaces.activeWindowFor(candidate)))
+      .filter(candidate => !candidate.isDestroyed()))
+    if (surfaces.size !== 1 || !surfaces.has(host)) return
+    // window-all-closed is too late: onClosed has already removed each Space's
+    // saved session and the renderers can no longer flush pending mutations.
+    // Reuse normal quit confirmation, session flush and native unload voting
+    // while every runtime is still alive. Other browser surfaces close normally.
+    event.preventDefault()
+    app.quit()
+  })
+}
+
 function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
   const profile = profileRegistry.getProfile(profileId)
@@ -4547,17 +4593,6 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
       installProfileSurfaceCloseHandler(createdWindow,
         () => !appQuitRequested && !updateRestartWindowCloseGuarded,
         error => console.error('[spaces] Close failed', error))
-      observeWindowQuitCancellation(createdWindow, () => {
-        const cancelledQuit = appQuitLifecycle.cancel()
-        if (!cancelledQuit && !updateRestartWindowCloseGuarded) return
-        if (updateRestartWindowCloseGuarded) cancelBrowserShellUpdateRestart()
-        // Native app quit may have already closed the physical host before a
-        // retained profile vetoes. Its leases/chrome have returned home.
-        const host = profileSpaceHost(createdWindow)
-        if (host.isDestroyed()) return
-        profileSpaces.activate(createdWindow)
-        if (!host.isVisible()) showWindowRespectingActivationMode(host)
-      })
       options.beforeLoad?.(createdWindow)
     },
     onClosed: (windowId, details) => {
