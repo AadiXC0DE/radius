@@ -60,6 +60,7 @@ final class RadiusNativeSplitTitleHeader: NSView {
   let sidewaysButton = RadiusNativeSidebarActionButton(frame: .zero)
   let downButton = RadiusNativeSidebarActionButton(frame: .zero)
   let closeButton = RadiusNativeSidebarActionButton(frame: .zero)
+  let activityView = RadiusNativeChatActivityView()
   var onAction: ((Action) -> Void)?
   var onFocus: (() -> Void)?
   var onPaneDragPress: ((NSEvent) -> Bool)? {
@@ -109,7 +110,7 @@ final class RadiusNativeSplitTitleHeader: NSView {
     moveIcon.setAccessibilityElement(false)
     moveIcon.setAccessibilityIdentifier("radius.pane-move-icon")
     moveIcon.layer?.opacity = 0
-    for view in [favicon, moveIcon, titleLabel, sidewaysButton, downButton, closeButton] { addSubview(view) }
+    for view in [favicon, moveIcon, titleLabel, sidewaysButton, downButton, closeButton, activityView] { addSubview(view) }
     for (button, name, image) in [
       (sidewaysButton, "Split Sideways", Self.sidewaysImage),
       (downButton, "Split Down", Self.downImage),
@@ -174,7 +175,10 @@ final class RadiusNativeSplitTitleHeader: NSView {
         .withSymbolConfiguration(.init(pointSize: 16, weight: .regular))
       favicon.contentTintColor = image == nil ? titleLabel.textColor : nil
     } else if favicon.image?.isTemplate == true { favicon.contentTintColor = titleLabel.textColor }
-    favicon.setActivity(tab?.faviconStatus, dark: dark)
+    let showsActivity = tab?.faviconStatus == .streaming
+    activityView.isHidden = !showsActivity
+    activityView.setActivity(showsActivity ? .streaming : nil, dark: dark)
+    closeButton.isHidden = showsActivity
     for (action, button) in [(Action.sideways, sidewaysButton), (.down, downButton), (.close, closeButton)] {
       button.setAccessibilityIdentifier("radius.split-header.\(action).\(cellId)")
       button.isEnabled = action == .close ? closeEnabled : splitEnabled
@@ -191,6 +195,7 @@ final class RadiusNativeSplitTitleHeader: NSView {
     moveIcon.frame = geometry.favicon; moveIcon.isHidden = geometry.favicon.isEmpty
     titleLabel.frame = geometry.title; titleLabel.isHidden = geometry.title.isEmpty
     sidewaysButton.frame = geometry.sideways; downButton.frame = geometry.down; closeButton.frame = geometry.close
+    activityView.frame = geometry.close
     CATransaction.begin(); CATransaction.setDisableActions(true)
     titleHoverBackground.frame = titleDragRect
     titleHoverBackground.cornerRadius = min(
