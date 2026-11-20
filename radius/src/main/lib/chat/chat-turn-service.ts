@@ -1726,7 +1726,12 @@ export class ChatTurnService {
         error: error instanceof Error ? error.message : String(error),
       })
     }
-    // Reading a page takes a moment; the turn may have been stopped meanwhile.
+    // Reading a page takes a moment, and the turn may have been stopped
+    // meanwhile. No runner has started, so none will end it: end it here.
+    if (active.phase === 'canceling') {
+      this.endTurn(active, { ok: false, reason: 'aborted' })
+      return
+    }
     if (!this.activeByTurnId.has(active.turnId) || active.phase !== 'running') return
     const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
     if (extension) {
