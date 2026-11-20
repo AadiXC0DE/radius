@@ -1598,6 +1598,8 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @interface RadiusNuxWindowController : NSObject <NSWindowDelegate>
 @property(nonatomic, strong) NSPanel* panel;
 @property(nonatomic, strong) RadiusNuxBrowserHost* browserHost;
+- (BOOL)showInSettingsView:(NSView*)view data:(NSDictionary*)data;
+- (BOOL)showInBrowserView:(NSView*)view data:(NSDictionary*)data settingsImport:(BOOL)settingsImport;
 @property(nonatomic, strong) NuxBrowserImportBackdropView* backdropView;
 @property(nonatomic, strong) NSPanel* launchScrimPanel;
 @property(nonatomic, strong) NSView* launchScrimView;
@@ -1608,6 +1610,8 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, assign) NSInteger launchOriginalPanelLevel;
 @property(nonatomic, assign) BOOL launchWindowLevelRaised;
 @property(nonatomic, strong) FlippedView* sceneView;
+@property(nonatomic, strong) NSButton* skipOnboardingButton;
+@property(nonatomic) BOOL accountAuthenticated;
 @property(nonatomic, strong) FlippedView* currentSceneContainer;
 @property(nonatomic, weak) FlippedView* embeddedImportContentView;
 @property(nonatomic, weak) NSButton* embeddedImportForwardActionButton;
@@ -1726,6 +1730,9 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, strong) NSTextField* authDividerLabel;
 @property(nonatomic, strong) NSView* authDividerRightLine;
 @property(nonatomic, strong) NSButton* authModeButton;
+@property(nonatomic, strong) NSButton* authTermsButton;
+@property(nonatomic, strong) NSButton* authPrivacyButton;
+- (void)openAuthLegalDocument:(NSButton*)sender;
 @property(nonatomic, strong) NSTextField* authSwitchPromptLabel;
 @property(nonatomic, strong) NSButton* authGoogleButton;
 @property(nonatomic, strong) NSButton* authGithubButton;
@@ -2227,9 +2234,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (BOOL)showInBrowserView:(NSView*)view data:(NSDictionary*)data {
+  return [self showInBrowserView:view data:data settingsImport:NO];
+}
+
+- (BOOL)showInSettingsView:(NSView*)view data:(NSDictionary*)data {
+  return [self showInBrowserView:view data:data settingsImport:YES];
+}
+
+- (BOOL)showInBrowserView:(NSView*)view data:(NSDictionary*)data settingsImport:(BOOL)settingsImport {
   // Refuse reuse instead of silently detaching an in-flight setup/import.
   if (self.panel || self.browserHost || !view.window) return NO;
-  RadiusNuxBrowserHost* host = [[RadiusNuxBrowserHost alloc] initWithBrowserView:view];
+  RadiusNuxBrowserHost* host = settingsImport ? [[RadiusNuxBrowserHost alloc] initWithSettingsView:view] : [[RadiusNuxBrowserHost alloc] initWithBrowserView:view];
   if (!host) return NO;
   self.browserHost = host;
   // Legacy scenes use the panel spelling, but only NSWindow APIs. No NSPanel
@@ -2273,6 +2288,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (BOOL)showWithData:(NSDictionary*)data {
   if (self.browserHost.finishing || self.browserHost.detached) return NO;
   self.configuration = data ?: @{};
+  self.accountAuthenticated = [data[@"accountAuthenticated"] boolValue];
   self.nuxAccentHex = NativeString(data[@"nuxColor"], @"");
   [self registerDisplayFontFromAssets];
   self.firstName = NativeString(DictionaryValue(data, @"firstName"), @"there");
@@ -2360,7 +2376,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   } else if ([requestedPhase isEqualToString:@"stamp"]) {
     [self renderStampRevealScene];
   } else if ([requestedPhase isEqualToString:@"auth"]) {
-    [self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO];
+    [self renderAuthFormSceneWithMode:NativeString(data[@"authMode"],@"signup") email:@"" error:@"" busy:NO];
   } else if ([requestedPhase isEqualToString:@"intro"]) {
     [self renderIntroScene];
   } else if ([requestedPhase isEqualToString:@"welcome"]) {
@@ -2387,6 +2403,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (BOOL)updateWithData:(NSDictionary*)data {
   if (!self.panel || self.browserHost.finishing || self.browserHost.detached) return NO;
+  // Only main's successful account callback grants this presentation state.
+  // A replayed welcome/optional phase is not evidence of successful login.
+  if (data[@"accountAuthenticated"] != nil)
+    self.accountAuthenticated = [data[@"accountAuthenticated"] boolValue];
   [self.browserHost keepOverlayAboveBrowser];
   [self mergeConfigurationWithData:data ?: @{}];
   NSMutableDictionary* hostConfiguration = [self.configuration mutableCopy];
@@ -2407,6 +2427,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     [self updateHarnessConnectionBusy:busy error:error];
   }
   NSString* phase = NativeString(DictionaryValue(data, @"phase"), @"");
+  if ([phase isEqualToString:@"auth"]) self.accountAuthenticated = NO;
+  [self updateSkipOnboardingForPhase:phase.length ? phase : self.phase];
   NSString* firstName = NativeString(DictionaryValue(data, @"firstName"), self.firstName ?: @"there");
   NSString* lastName = NativeString(DictionaryValue(data, @"lastName"), self.lastName ?: @"");
   self.firstName = firstName.length > 0 ? firstName : @"there";
@@ -2764,6 +2786,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   }
   id firstNameValue = DictionaryValue(data, @"firstName");
   if (firstNameValue) merged[@"firstName"] = firstNameValue;
+  if ([data[@"authHandoffReady"] isKindOfClass:NSNumber.class]) merged[@"authHandoffReady"] = data[@"authHandoffReady"];
   id lastNameValue = DictionaryValue(data, @"lastName");
   if (lastNameValue) merged[@"lastName"] = lastNameValue;
   // Replace the complete metadata snapshot, including its session identity.
@@ -2924,9 +2947,38 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   }
 }
 
-- (void)updateWindowControlsForPhase:(NSString*)phase animated:(BOOL)animated {
+- (void)updateSkipOnboardingForPhase:(NSString*)phase {
   if (!self.panel) return;
 
+  // A sibling of sceneView: optional setup can change without losing Skip.
+  // Hide synchronously at the account boundary, including native Back/reauth.
+  if ([phase isEqualToString:@"auth"]) self.accountAuthenticated = NO;
+  if (self.backdropView && (!self.skipOnboardingButton || self.skipOnboardingButton.superview != self.backdropView)) {
+    [self.skipOnboardingButton removeFromSuperview];
+    RadiusSettingsActionButton* skip=RadiusOnboardingAction(@"Skip onboarding",self,@selector(skipOnboarding:),NO);
+    skip.font=[NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
+    skip.plain=YES;
+    skip.backgroundless=YES;
+    self.skipOnboardingButton=skip;
+    self.skipOnboardingButton.identifier=@"nux-skip-onboarding";
+    self.skipOnboardingButton.accessibilityHelp=@"Skip optional setup. Signing in to your account is still required.";
+    self.skipOnboardingButton.autoresizingMask=NSViewMinXMargin|NSViewMaxYMargin;
+    [self.backdropView addSubview:self.skipOnboardingButton positioned:NSWindowAbove relativeTo:nil];
+  }
+  self.skipOnboardingButton.frame=NSMakeRect(MAX(0,NSWidth(self.backdropView.bounds)-180),16,160,32);
+  BOOL optionalPhase=[@[@"welcome",@"postcard",@"subscription",@"import",@"import-result",
+    @"appearance",@"password-setup",@"privacy",@"default-browser",@"stamp"] containsObject:phase ?: @""];
+  BOOL canSkip=self.accountAuthenticated && optionalPhase && ![self.configuration[@"authenticationOnly"] boolValue];
+  if (!canSkip && self.panel.firstResponder==self.skipOnboardingButton)
+    [self.panel makeFirstResponder:nil];
+  self.skipOnboardingButton.hidden=!canSkip;
+  self.skipOnboardingButton.enabled=canSkip;
+  self.skipOnboardingButton.accessibilityElement=canSkip;
+}
+
+- (void)updateWindowControlsForPhase:(NSString*)phase animated:(BOOL)animated {
+  if (!self.panel) return;
+  [self updateSkipOnboardingForPhase:phase];
   NSString* normalizedPhase = phase ?: @"";
   BOOL shouldShow =
     normalizedPhase.length > 0 &&
@@ -2975,6 +3027,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
       button.animator.alphaValue = 1.0;
     }
   }];
+}
+
+- (void)skipOnboarding:(id)sender {
+  if(self.nuxConfirmationOverlay || !self.accountAuthenticated ||
+     self.skipOnboardingButton.hiddenOrHasHiddenAncestor || !self.skipOnboardingButton.enabled)return;
+  [self.nuxTutorialPlaybackTimer invalidate];self.nuxTutorialPlaybackTimer=nil;
+  EmitNuxActionPayload(@{@"type":@"skip-onboarding"});
 }
 
 - (FlippedView*)sceneContainerForPhase:(NSString*)phase
@@ -3098,6 +3157,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (BOOL)shouldShowBottomNavigation {
+  if ([self.configuration[@"authenticationOnly"] boolValue]) return NO;
   NSString* phase = self.phase ?: @"";
   if ([@[@"splash", @"intro", @"auth", @"welcome", @"appearance", @"password-setup", @"import-result"] containsObject:phase]) return YES;
   return [phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"] || [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"privacy"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
@@ -3175,6 +3235,14 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if ([self advanceAuthFieldForReturnKey]) return YES;
 
   NSButton* focusedButton = RadiusNuxFocusedActionButton(self.panel);
+  if(focusedButton==self.skipOnboardingButton && !self.nuxConfirmationOverlay &&
+     RadiusNuxButtonIsActionableNavigationArrowButton(focusedButton,self.panel)) {
+    return [NSApp sendAction:focusedButton.action to:focusedButton.target from:focusedButton];
+  }
+  if ([focusedButton isKindOfClass:RadiusNuxLegalLinkButton.class] && !self.nuxConfirmationOverlay
+      && focusedButton.enabled && RadiusNuxViewTreeIsVisibleForPrimaryReturn(focusedButton,self.panel)) {
+    return [NSApp sendAction:focusedButton.action to:focusedButton.target from:focusedButton];
+  }
   if (RadiusNuxButtonIsActionableNavigationArrowButton(focusedButton, self.panel)) {
     BOOL selectedBrowser=[focusedButton isKindOfClass:BrowserImportCardButton.class] && ((BrowserImportCardButton*)focusedButton).browserImportSelected;
     BOOL selectedChoice=[focusedButton isKindOfClass:RadiusSettingsOnboardingChoice.class] && focusedButton.state==NSControlStateValueOn;
@@ -3271,13 +3339,18 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (direction == 0) return NO;
   if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
 
-  NSArray<NSTextField*>* fields = [self authKeyboardNavigationFields];
-  if (fields.count < 2) return NO;
+  if (self.nuxConfirmationOverlay) return NO;
+  NSMutableArray<NSView*>* fields = [[self authKeyboardNavigationFields] mutableCopy];
+  for(NSButton* link in @[self.authTermsButton?:NSNull.null,self.authPrivacyButton?:NSNull.null]) {
+    if([link isKindOfClass:NSButton.class]&&link.enabled&&RadiusNuxViewTreeIsVisibleForPrimaryReturn(link,self.panel)) [fields addObject:link];
+  }
+  if (fields.count == 0) return NO;
 
   id firstResponder = self.panel.firstResponder;
   NSUInteger currentIndex = NSNotFound;
   for (NSUInteger index = 0; index < fields.count; index += 1) {
-    if ([self authField:fields[index] matchesFirstResponder:firstResponder]) {
+    if (firstResponder==fields[index] || ([fields[index] isKindOfClass:NSTextField.class]
+        && [self authField:(NSTextField*)fields[index] matchesFirstResponder:firstResponder])) {
       currentIndex = index;
       break;
     }
@@ -3290,9 +3363,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     nextIndex = ((NSInteger)currentIndex + direction + (NSInteger)fields.count) % (NSInteger)fields.count;
   }
 
-  NSTextField* nextField = fields[(NSUInteger)nextIndex];
+  NSView* nextField = fields[(NSUInteger)nextIndex];
   [self.panel makeFirstResponder:nextField];
-  [nextField selectText:self];
+  if([nextField isKindOfClass:NSTextField.class])[(NSTextField*)nextField selectText:self];
   [nextField scrollRectToVisible:nextField.bounds];
   return YES;
 }
@@ -3333,6 +3406,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   }
   NSMutableArray<NSView*>* keyViews = [NSMutableArray array];
   [self appendEmbeddedImportKeyboardNavigationViewsFromView:activePage toArray:keyViews];
+  // Global Skip is a sibling of the page, but belongs in its key loop.
+  [self appendEmbeddedImportKeyboardNavigationViewsFromView:self.skipOnboardingButton toArray:keyViews];
   return keyViews;
 }
 
@@ -3385,12 +3460,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (BOOL)canNavigateBackward {
+  if ([self.configuration[@"authenticationOnly"] boolValue] && !RadiusNuxAuthIsVerificationStep(self.authStep)) return NO;
   NSString* phase = self.phase ?: @"";
   if ([phase isEqualToString:@"password-setup"]) {
     NSDictionary* snapshot = NativeDictionary(DictionaryValue(self.configuration, @"passwordSetup"));
     return ![snapshot[@"busy"] boolValue] && ![snapshot[@"view"] isEqual:@"import-summary"];
   }
-  if ([phase isEqualToString:@"auth"]) return !self.authBusy;
+  if ([phase isEqualToString:@"auth"]) return !self.authBusy && !RadiusNuxAuthHandoffReady(self.configuration);
   if ([phase isEqualToString:@"intro"] || [phase isEqualToString:@"welcome"]) return YES;
   if (![self shouldShowBottomNavigation]) return NO;
   if ([phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"]) return NO;
@@ -3423,6 +3499,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.navigationBackButton = nil;
   self.navigationForwardButton = nil;
   if (!scene || ![self shouldShowBottomNavigation]) return;
+  // Embedded import pages own their Back/Skip controls. A disabled host Back
+  // at the same coordinates still wins hit-testing and traps Safari users
+  // who cancel the export picker or do not have an archive to continue with.
+  if ([self.phase isEqualToString:@"import"] && self.embeddedImportContentView) return;
   RadiusSettingsNavigationButton* back = [RadiusSettingsNavigationButton buttonWithTitle:@"" target:self action:@selector(navigateBackward:)];
   back.identifier = @"nux-navigation-back";
   back.accessibilityLabel = @"Back";
@@ -3689,6 +3769,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)setAuthControlsEnabled:(BOOL)enabled {
+  BOOL primaryEnabled = enabled;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) enabled = NO;
   self.authEmailField.enabled = enabled;
   self.authPasswordField.enabled = enabled;
   self.authConfirmField.enabled = enabled && self.authSignupMode;
@@ -3705,7 +3787,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if ([self.authVerificationCodeField.superview isKindOfClass:RadiusNuxAuthFieldHost.class]) {
     [(RadiusNuxAuthFieldHost*)self.authVerificationCodeField.superview setEnabled:enabled];
   }
-  self.authSubmitButton.enabled = enabled;
+  self.authSubmitButton.enabled = primaryEnabled;
   self.authModeButton.enabled = enabled;
   self.authVerificationBackButton.enabled = enabled;
   self.authGoogleButton.enabled = enabled;
@@ -3718,6 +3800,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   self.authSubmitButton.title = RadiusNuxAuthIsVerificationStep(self.authStep)
     ? RadiusNuxAuthVerificationSubmitText(busy)
     : RadiusNuxAuthSubmitText(self.authSignupMode, busy);
+  if (RadiusNuxAuthHandoffReady(self.configuration)) self.authSubmitButton.title = busy ? @"Opening..." : @"Open Radius";
+  if (!busy && RadiusNuxAuthHandoffReady(self.configuration)) [self.panel makeFirstResponder:self.authSubmitButton];
   if(RadiusNuxAuthIsVerificationStep(self.authStep))[self layoutSettingsAuthForm];
   if (!busy) {
     self.authGoogleButton.title = @"Google";
@@ -4367,6 +4451,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (void)toggleAuthMode:(id)sender {
   (void)sender;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) return;
   if(self.authBusy||![self.phase isEqual:@"auth"]||RadiusNuxAuthIsVerificationStep(self.authStep))return;
   NSString* email = self.authEmailField.stringValue ?: @"";
   NSString* nextMode = self.authSignupMode ? @"signin" : @"signup";
@@ -4379,6 +4464,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)submitAuthForm:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) {
+    [self setAuthBusy:YES]; EmitNuxActionPayload(@{@"type":@"close"}); return;
+  }
 
   EmitNuxAnalyticsInteraction(@"auth_submit_selected", @{
     @"authMode" : self.authSignupMode ? @"signup" : @"signin",
@@ -4410,6 +4498,9 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)submitAuthVerificationCode:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) {
+    [self setAuthBusy:YES]; EmitNuxActionPayload(@{@"type":@"close"}); return;
+  }
 
   EmitNuxAnalyticsInteraction(@"auth_verification_submit_selected", @{
     @"authMethod" : @"email_verification",
@@ -4432,6 +4523,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)goBackFromAuthVerification:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) return;
   [self showAuthError:@""];
   EmitNuxActionPayload(@{ @"type" : @"auth-verification-back" });
 }
@@ -4439,6 +4531,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)startGoogleAuth:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) return;
   EmitNuxAnalyticsInteraction(@"auth_oauth_selected", @{
     @"authMode" : self.authSignupMode ? @"signup" : @"signin",
     @"authMethod" : @"oauth",
@@ -4459,6 +4552,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)startGitHubAuth:(id)sender {
   (void)sender;
   if (self.authBusy) return;
+  if (RadiusNuxAuthHandoffReady(self.configuration)) return;
   EmitNuxAnalyticsInteraction(@"auth_oauth_selected", @{
     @"authMode" : self.authSignupMode ? @"signup" : @"signin",
     @"authMethod" : @"oauth",

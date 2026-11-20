@@ -1,6 +1,6 @@
 import { getSettingsImportFlow, setSettingsImportRefresh } from './import-data/runtime'
 import { handleSavedDataAction, leaveSavedDataLibrary } from './saved-data-runtime'
-import { openNativeLibrarySessionEntry, type NativeLibrarySessionEntryApi } from '../passwords/native-library-session-entry'
+import { isSettingsActionAvailable } from '@shared/settings/availability'
 import { settingsImportSection } from '@shared/settings/import-presentation'
 import { setGeneralDownloadSettings } from './general-download-settings'
 import { getSpaceDownloadSettings } from './space-download-settings'
@@ -776,6 +776,7 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
 }
 
 async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void | { preserveSettingsFocus: false }> {
+  if (!isSettingsActionAvailable(action)) return
   if (latestMacOptions?.section === 'saved-data' && (
     (action.type === 'select-section' && action.section !== 'saved-data') ||
     (action.type === 'open-electron-section' && action.section !== 'saved-data') ||
@@ -783,14 +784,6 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
   )) leaveSavedDataLibrary()
   switch (action.type) {
     case 'saved-data':
-      if (action.kind === 'passwords' && action.operation === 'open') {
-        const nativeEntry = openNativeLibrarySessionEntry(app as typeof app & NativeLibrarySessionEntryApi)
-        if (nativeEntry.handled) {
-          if (!nativeEntry.opened) throw new Error('The native Passwords window could not be opened. Please try again.')
-          // Keep the newly opened engine window in front of Settings.
-          return { preserveSettingsFocus: false }
-        }
-      }
       latestMacOptions = { ...latestMacOptions, section: 'saved-data' }
       await handleSavedDataAction(action, () => scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' }))
       return
@@ -815,7 +808,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     case 'set-ask-download-location':
       setGeneralDownloadSettings({ promptForDownload: action.value })
-      scheduleMacPresenterRefresh()
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'open-radius-config': {
       const config = getRadiusConfig()
@@ -904,7 +897,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     case 'update-content-blocking-preference':
       setContentBlockingPreference(action.key, action.value)
       reloadActiveTabsForContentBlockingProfile()
-      scheduleMacPresenterRefresh()
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'set-default-chat-model':
       // Writes ~/.radius/settings.toml [chat] default_model. The file watcher
@@ -953,7 +946,9 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       }
       profileSettingsHandlers?.onPreferencesChanged?.({ [action.key]: action.value })
       broadcastSettingsPreferences()
-      scheduleMacPresenterRefresh()
+      // The preference is already committed. A fresh harness auth probe is
+      // unrelated to this click and must not hold its acknowledgement.
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'connect-agent': {
       void connectNativeSettingsAgent(action.agent)
@@ -1330,7 +1325,11 @@ export function refreshSettingsWindow(options?: SettingsWindowShowOptions): unkn
     return undefined
   }
 
-  latestMacOptions = options ? { ...latestMacOptions, ...options } : latestMacOptions
+  // Background config refreshes can have no focused BrowserWindow while the
+  // native Settings panel is key. Do not discard its profile-scoped target.
+  latestMacOptions = options
+    ? { ...latestMacOptions, ...options, profileId: options.profileId ?? latestMacOptions?.profileId }
+    : latestMacOptions
 
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {

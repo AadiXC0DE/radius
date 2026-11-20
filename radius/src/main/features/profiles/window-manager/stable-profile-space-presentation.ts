@@ -247,7 +247,15 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
     for (const member of surface.members) if (member.id === windowId) surface.members.delete(member)
     const hostClosed = surface.host.id === windowId
     if (surface.neutral && !hostClosed) {
-      if (surface.active.id !== windowId) return { hostClosed: false, active: null, closing }
+      if (surface.active.id !== windowId) {
+        // closeMember selects the survivor before native unload. Publish that
+        // selection with the synchronous teardown notification as well: the
+        // collection controller still names the retiring runtime until its
+        // finally callback runs, and would otherwise discard its warm peers.
+        const active = this.removingMembers.has(windowId) && !surface.active.isDestroyed()
+          ? surface.active : null
+        return { hostClosed: false, active, closing }
+      }
       const next = [...surface.members].find(member => !member.isDestroyed())
       if (!next || surface.host.isDestroyed()) {
         if (!next && !closing && !surface.host.isDestroyed()) {

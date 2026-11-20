@@ -342,10 +342,93 @@ static void TestColorEditorResizing(NSString* artifacts) {
   }
 }
 
+static BOOL SettingsTestReducedMotion = NO;
+static BOOL SettingsTestReduceMotion(id, SEL) { return SettingsTestReducedMotion; }
+
+static void TestSwitchAcknowledgements() {
+  PreferencesWindowController* controller = [[PreferencesWindowController alloc] init];
+  controller.selectedPaneId = @"general";
+  NSMutableDictionary* row = [@{@"id":@"keep-awake", @"label":@"Keep Mac Awake", @"kind":@"checkbox",
+    @"checkboxValue":@NO, @"actionPayload":@{@"type":@"update-preference", @"key":@"keepMacAwake", @"value":@YES}} mutableCopy];
+  NSMutableDictionary* pane = [@{@"id":@"general", @"kind":@"rows", @"rows":@[row]} mutableCopy];
+  NSDictionary* snapshot = @{@"selectedPaneId":@"general", @"panes":@{@"general":pane},
+    @"toolbarItems":@[@{@"id":@"general", @"label":@"General", @"paneId":@"general", @"icon":@"gearshape"}]};
+  controller.snapshot = ParseSnapshotJson(JsonString(snapshot));
+  [controller rebuildToolbar];
+  [controller rebuildPaneContent];
+  NSSwitch* control = nil;
+  for (NSView* view in Descendants(controller.paneContainer)) if ([view isKindOfClass:NSSwitch.class]) control = (NSSwitch*)view;
+  Check(control != nil, @"Toggle fixture renders the real NSSwitch");
+  for (NSNumber* value in @[@YES, @NO, @YES, @NO]) {
+    control.state = value.boolValue ? NSControlStateValueOn : NSControlStateValueOff;
+    [controller performNativeCheckboxAction:control];
+    Check([ParseSnapshotJson(capturedSettingsAction)[@"value"] isEqual:value], @"Each rapid toggle emits its live value without waiting for a snapshot");
+  }
+  control.state = NSControlStateValueOn;
+  row[@"checkboxValue"] = @YES;
+  row[@"actionPayload"] = @{@"type":@"update-preference", @"key":@"keepMacAwake", @"value":@NO};
+  Check([controller updateWithSnapshotJson:JsonString(snapshot)], @"Preference acknowledgement succeeds");
+  Check([Descendants(controller.paneContainer) containsObject:control], @"Value acknowledgement retains the actual switch and native interaction state");
+  Check(control.state == NSControlStateValueOn, @"Acknowledgement retains the committed value");
+  Check([objc_getAssociatedObject(control, kActionPayloadKey) isEqual:row[@"actionPayload"]], @"Retained control receives the new action contract");
+  row[@"enabled"] = @NO;
+  [controller updateWithSnapshotJson:JsonString(snapshot)];
+  Check(![Descendants(controller.paneContainer) containsObject:control], @"Availability changes still rebuild the row");
+  for (NSDictionary* action in @[@{@"type":@"set-update-channel", @"channel":@"nightly"},
+    @{@"type":@"browser-sync", @"operation":@"category", @"category":@"tabs", @"enabled":@YES}]) {
+    objc_setAssociatedObject(control, kActionPayloadKey, action, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (NSNumber* value in @[@YES, @NO]) {
+      control.state = value.boolValue ? NSControlStateValueOn : NSControlStateValueOff;
+      [controller performNativeCheckboxAction:control];
+      NSDictionary* emitted = ParseSnapshotJson(capturedSettingsAction);
+      if (action[@"channel"]) Check([emitted[@"channel"] isEqual:value.boolValue ? @"nightly" : @"stable"], @"Channel switches use the live state");
+      else Check([emitted[@"enabled"] isEqual:value], @"Sync switches use the live state");
+    }
+  }
+  [controller.window close];
+}
+
+static void TestPrivacySwitchAvailability() {
+  PreferencesWindowController* controller = [[PreferencesWindowController alloc] init];
+  controller.selectedPaneId = @"privacy";
+  NSMutableDictionary* master = [@{@"id":@"enable-content-blocking",@"label":@"Content blocking",@"kind":@"checkbox",@"checkboxValue":@NO,
+    @"actionPayload":@{@"type":@"update-content-blocking-preference",@"key":@"enabled",@"value":@YES}} mutableCopy];
+  NSMutableArray* rows = [NSMutableArray arrayWithObject:master];
+  for (NSString* id in @[@"block-ads",@"block-trackers",@"block-cookie-banners"]) [rows addObject:@{
+    @"id":id,@"label":id,@"kind":@"checkbox",@"checkboxValue":@YES,@"actionPayload":@{@"type":@"noop"}}];
+  NSDictionary* pane=@{@"id":@"privacy",@"kind":@"rows",@"rows":rows};
+  NSDictionary* snapshot=@{@"selectedPaneId":@"privacy",@"panes":@{@"privacy":pane},
+    @"toolbarItems":@[@{@"id":@"privacy",@"label":@"Privacy",@"paneId":@"privacy",@"icon":@"hand.raised"}]};
+  controller.snapshot=ParseSnapshotJson(JsonString(snapshot));
+  [controller rebuildToolbar]; [controller rebuildPaneContent];
+  for (NSNumber* enabled in @[@NO,@YES,@NO]) {
+    master[@"checkboxValue"]=enabled;
+    [controller updateWithSnapshotJson:JsonString(snapshot)];
+    NSUInteger childCount=0;
+    for (NSView* view in Descendants(controller.paneContainer)) if ([view isKindOfClass:NSSwitch.class] &&
+      ![view.identifier isEqual:@"privacy:enable-content-blocking"]) {
+      childCount++;
+      Check(((NSSwitch*)view).enabled==enabled.boolValue,@"Privacy child availability follows Content blocking in both directions");
+    }
+    Check(childCount==3,@"Privacy regression checks all three child switches");
+  }
+  [controller.window close];
+}
+
 int main(int argc, char** argv) {
   @autoreleasepool {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    // Process-local accessibility fixture only; never change the user's setting.
+    Method reduceMotion = class_getInstanceMethod(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion));
+    IMP originalReduceMotion = method_setImplementation(reduceMotion, (IMP)SettingsTestReduceMotion);
+    for (NSNumber* reduced in @[@NO, @YES]) {
+      SettingsTestReducedMotion = reduced.boolValue;
+      TestSwitchAcknowledgements();
+      TestPrivacySwitchAvailability();
+    }
+    method_setImplementation(reduceMotion, originalReduceMotion);
+    if (argc > 1 && strcmp(argv[1], "--switches-only") == 0) { NSLog(@"PASS: Settings switch dispatch and acknowledgements"); return 0; }
     TestColorButtonHoverCleanup();
     TestColorButtonRetainedPixels();
     TestTextureSliderInteraction();

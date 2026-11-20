@@ -178,6 +178,17 @@ export class SettingsImportFlow {
   snapshot(): NativeSettingsPaneSnapshot {
     const rows: Row[] = []
     const discovering = this.busy && this.stage === 'review'
+    // Annotate the existing choices, including unchecked ones, instead of
+    // repeating the selected candidates in a second read-only list.
+    const candidatePreviews = new Map(
+      this.kind === 'tabs' && this.stage === 'review' && !discovering && !this.accessRequired && !this.error
+        ? previewSpaceImport(buildImportPlan({
+          kind: this.kind, candidates: this.candidates,
+          selected: new Set(this.candidates.map(candidate => candidate.id)),
+          destination: this.destination, includeOpenTabs: this.includeOpenTabs,
+        })).spaces.map(space => [space.id, space])
+        : [],
+    )
     if (discovering) rows.push({
       id: 'import-discovering',
       label: this.kind === 'tabs' ? 'Finding spaces and tabs…' : this.kind === 'extensions' ? 'Finding extensions…' : 'Finding profiles…',
@@ -269,16 +280,25 @@ export class SettingsImportFlow {
             act('access'),
           ),
         )
-      for (const candidate of this.candidates)
+      for (const candidate of this.candidates) {
+        const preview = candidatePreviews.get(candidate.id)
+        const description = preview ? [
+          candidate.detail,
+          preview.profileName !== candidate.name ? preview.profileName : undefined,
+          preview.counts
+            ? `${preview.counts.pinned} pinned · ${preview.counts.other} other · ${preview.counts.groups} ${preview.counts.groups === 1 ? 'group' : 'groups'}`
+            : preview.deferred ? 'Preview after unlock' : 'Preview unavailable',
+        ].filter(Boolean).join(' · ') : candidate.detail
         rows.push({
           id: `import-select-${candidate.id}`,
           label: candidate.name,
-          description: candidate.detail,
+          description,
           kind: 'selection',
           selected: this.selected.has(candidate.id),
           enabled: !this.busy,
           actionPayload: act('select', { id: candidate.id }),
         })
+      }
       if (!this.busy && this.error)
         rows.push(
           button(
@@ -338,14 +358,20 @@ export class SettingsImportFlow {
           description: 'Spaces keep their source Profile’s website sign-ins. Different Profiles stay separate; importing tabs does not connect a password manager.',
           kind: 'note',
         })
-        for (const space of preview.spaces) rows.push({
-          id: `import-space-preview-${space.id}`,
-          label: space.name,
-          description: space.counts
-            ? `${space.profileName} · Preview: ${space.counts.pinned} pinned tabs, ${space.counts.other} other tabs, ${space.counts.groups} groups. Source changes may affect the final result.`
-            : space.deferred
-              ? `${space.profileName} · Final Spaces and tab counts are read after you approve import and unlock the source.`
-              : `${space.profileName} · Tab counts are unavailable in this preview. This does not mean the source is empty.`,
+        // The native note renderer displays its label, not its description.
+        // Explain preview limits once, without repeating profile/space names.
+        const previews = [...candidatePreviews.values()]
+        rows.push({
+          id: 'import-space-preview-note',
+          label: [
+            'Spaces keep their source Profile’s website sign-ins. Different Profiles stay separate; importing tabs does not connect a password manager.',
+            previews.some(space => space.deferred)
+              ? 'Final Spaces and tab counts are read after you approve import and unlock the source.' : undefined,
+            previews.some(space => !space.deferred && !space.counts)
+              ? 'Some tab counts are unavailable in this preview. This does not mean the source is empty.' : undefined,
+            previews.some(space => space.counts)
+              ? 'Tab counts are previews; source changes may affect the final result.' : undefined,
+          ].filter(Boolean).join(' '),
           kind: 'note',
         })
       }

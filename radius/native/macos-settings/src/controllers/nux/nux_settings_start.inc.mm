@@ -6,6 +6,7 @@
   FlippedView* scene = [self sceneContainerForPhase:phase animated:self.sceneView.subviews.count>0 direction:0 resetTimers:YES];
   RadiusSettingsOnboardingPage* page = [[RadiusSettingsOnboardingPage alloc] initWithFrame:scene.bounds title:title subtitle:subtitle step:step total:8];
   [scene addSubview:page];
+  if ([self.configuration[@"authenticationOnly"] boolValue] || self.browserHost.settingsImport) page.progress.hidden = YES;
   if([scene.layer animationForKey:@"nux-scene-opacity-in"])RadiusOnboardingBlur(page,YES);
   return page;
 }
@@ -52,7 +53,7 @@
     RadiusSettingsNuxBrowserDemo* demo=[[RadiusSettingsNuxBrowserDemo alloc] initWithFrame:RadiusOnboardingCenteredBodyFrame(page,width,height)];
     self.nuxTutorialDemo=demo;demo.autoresizingMask=NSViewNotSizable;
     [page.body addSubview:demo];page.browserPreview=demo;
-    [page placePrimaryButton:RadiusOnboardingAction(@"Skip tutorial",self,@selector(skipNuxTutorial:),YES)
+    [page placePrimaryButton:RadiusOnboardingAction(@"Continue to login",self,@selector(skipNuxTutorial:),YES)
       secondaryButton:RadiusOnboardingAction(self.nuxTutorialPaused?@"Play":@"Pause",self,@selector(toggleNuxTutorialPlayback:),NO)];
     page.tutorialSpeedButton=RadiusOnboardingAction(@"1×",self,@selector(cycleNuxTutorialSpeed:),NO);
     page.tutorialSpeedButton.identifier=@"nux-tutorial-speed";
@@ -174,7 +175,7 @@
   CGFloat width=MIN(400,MAX(0,NSWidth(page.body.bounds)-48)),x=0,fieldWidth=width;
   BOOL verification=RadiusNuxAuthIsVerificationStep(self.authStep);
   CGFloat errorHeight=self.authErrorLabel.hidden?0:60;
-  CGFloat height=(verification?112:self.authSignupMode?392:324)+errorHeight;
+  CGFloat height=(verification?112:self.authSignupMode?428:360)+errorHeight;
   CGFloat anchorHeight=verification?height:392;
   CGFloat top=MAX(8,floor((NSHeight(page.bodyScroll.contentView.bounds)-anchorHeight)/2));
   [page setDocumentHeight:MAX(height+24,top+height+12)];
@@ -211,6 +212,16 @@
   CGFloat left=(width-promptWidth-actionWidth)/2;
   self.authSwitchPromptLabel.frame=NSMakeRect(left,y+8,promptWidth,20);
   self.authModeButton.frame=NSMakeRect(left+promptWidth,y,actionWidth,32);
+  CGFloat termsWidth=ceil([self.authTermsButton.attributedTitle size].width)+12;
+  CGFloat privacyWidth=ceil([self.authPrivacyButton.attributedTitle size].width)+12;
+  CGFloat legalLeft=(width-termsWidth-privacyWidth-8)/2;
+  self.authTermsButton.frame=NSMakeRect(legalLeft,y+36,termsWidth,28);
+  self.authPrivacyButton.frame=NSMakeRect(legalLeft+termsWidth+8,y+36,privacyWidth,28);
+}
+
+- (void)openAuthLegalDocument:(NSButton*)sender {
+  if(![self.phase isEqual:@"auth"] || (sender!=self.authTermsButton&&sender!=self.authPrivacyButton))return;
+  EmitNuxActionPayload(@{@"type":@"open-legal-document",@"document":sender==self.authTermsButton?@"terms":@"privacy"});
 }
 
 - (void)renderSettingsAuthSceneWithMode:(NSString*)mode email:(NSString*)email error:(NSString*)error busy:(BOOL)busy authStep:(NSString*)authStep {
@@ -226,8 +237,9 @@
   self.authEmailField=nil;self.authPasswordField=nil;self.authConfirmField=nil;self.authVerificationCodeField=nil;
   self.authEmailHost=nil;self.authPasswordHost=nil;self.authConfirmHost=nil;self.authVerificationCodeHost=nil;
   self.authVerificationHintLabel=nil;self.authVerificationBackButton=nil;self.authModeButton=nil;self.authSwitchPromptLabel=nil;
+  self.authTermsButton=nil;self.authPrivacyButton=nil;
   self.authGoogleButton=nil;self.authGithubButton=nil;self.authDividerLabel=nil;self.authDividerLeftLine=nil;self.authDividerRightLine=nil;
-  CGFloat height=verification?112:signup?392:324;
+  CGFloat height=verification?112:signup?428:360;
   [page setDocumentHeight:height+24];
   NSRect frame=RadiusOnboardingCenteredBodyFrame(page,400,height);
   FlippedView* form=[[FlippedView alloc] initWithFrame:frame];
@@ -273,6 +285,9 @@
     ((RadiusSettingsActionButton*)self.authModeButton).plain=YES;
     ((RadiusSettingsActionButton*)self.authModeButton).compactInlineBackground=YES;
     [form addSubview:self.authModeButton];
+    self.authTermsButton=RadiusNuxLegalLink(@"Terms of Service",self,@selector(openAuthLegalDocument:),0);
+    self.authPrivacyButton=RadiusNuxLegalLink(@"Privacy Policy",self,@selector(openAuthLegalDocument:),1);
+    [form addSubview:self.authTermsButton];[form addSubview:self.authPrivacyButton];
     self.authSubmitButton=RadiusOnboardingAction(RadiusNuxAuthSubmitText(signup,busy),self,@selector(submitAuthForm:),YES);
     [self connectAuthFieldKeyViewLoop];
   }

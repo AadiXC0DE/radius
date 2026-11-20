@@ -9,6 +9,7 @@ import '@main/lib/swallow-stdio-epipe'
 import '@main/lib/observability/fatal-signal-guard-install'
 import { spaceContextMenuItems } from '@main/features/profiles/space-context-menu'
 import { confirmSpaceDeletion } from '@main/features/profiles/space-deletion'
+import { deleteProfileAndSpaces } from '@main/features/profiles/profile-deletion'
 import { showNativeBrowserDialog } from '@main/features/dialogs/native-browser-dialog'
 import { openSpaceThemeEditor } from '@main/features/profiles/space-theme-editor'
 import { openSpaceIconEditor } from '@main/features/profiles/space-icon-editor'
@@ -18,6 +19,7 @@ import { getSpaceDownloadSettings } from '@main/features/settings/space-download
 import { downloadService } from '@main/features/downloads/download-service'
 import { configureSpaceSettingsTabCounts } from '@main/features/settings/space-settings-snapshot'
 import { defaultSpaceLook, parseSpaceLook, spaceLookAccent } from '@shared/profiles/space-look'
+import { nuxLegalDocumentUrl } from '@shared/nux/legal-document'
 
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -171,6 +173,10 @@ function startupWindowLifecycleSnapshot(): Record<string, unknown>[] {
 }
 
 app.on('browser-window-created', (_event, window) => {
+  // Observe every native voter, including private and presentation-only windows.
+  installWindowQuitCancellationHandler(window)
+  // Attach before any per-window Space-close coordinator.
+  installLastBrowserSurfaceCloseHandler(window)
   const createdAt = Date.now()
   const windowId = window.id
   const webContentsId = window.webContents.id
@@ -875,6 +881,7 @@ import {
 } from '@shared/agent-runtime/harness-settings-catalog.ts'
 import {
   handleWorkOSAuthCallbackUrl,
+  getWorkOSAuthSession,
   isWorkOSAuthCallbackUrl,
   passwordSignInToWorkOSAuth,
   passwordSignUpToWorkOSAuth,
@@ -1104,7 +1111,7 @@ import { createBrowserShellWindowOpenHandler } from '@main/windows/browser-shell
 import { createBrowserWindow } from '@main/windows/create-browser-window'
 import { createPresentationWindow } from '@main/windows/create-presentation-window'
 import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
-import { AppQuitLifecycle, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
+import { AppQuitLifecycle, quitConfirmationSkipped, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
 import {
   applyTrafficLightPositionForPagePopup,
@@ -1181,10 +1188,15 @@ import {
   enableChromeInternalPagesForAllProfiles,
   prepareProfileBuiltIns,
 } from '@main/features/profiles/import/create-or-import-profile'
-import { runChromeBrowserImportWizard } from '@main/features/profiles/import/browser-import-dialog'
+import { runChromeBrowserImportWizard, runBrowserImportWizardWithOutcome } from '@main/features/profiles/import/browser-import-dialog'
+import { runSettingsBrowserImport } from '@main/features/settings/import-data/browser-session'
+import { nuxImportResultMessage } from '@main/features/nux/nux-import-outcome'
 import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
 import { createNuxBrowserImportDiscovery } from '@main/features/nux/nux-browser-import-discovery'
 import { createNuxImportLifecycle } from '@main/features/nux/nux-import-coordinator'
+import { createNuxSkipController } from '@main/features/nux/nux-skip'
+import { createNuxImportDrain } from '@main/features/nux/nux-import-drain'
+import { startupNativeAuthMode } from '@main/features/nux/nux-returning-auth'
 import { nuxAppearancePreview, refreshNuxAppearancePreview } from '@main/features/nux/nux-appearance-preview'
 import { NuxBootstrapStore, recoverNuxBootstrapProfile } from '@main/features/nux/nux-bootstrap-store'
 import { nuxInitialBrowserSession } from '@main/features/nux/nux-bootstrap-profile'
@@ -1663,7 +1675,9 @@ function getSpaceSessionRouter() {
   return spaceSessionRouter ??= createSpaceSessionRouter({
     spaces: () => spaceRegistry.list(),
     spaceForSession: (profileId, id) => spaceRegistry.spaceForSession(profileId, id),
-    readProfile: readTabSessionProfile,
+    // An unreadable snapshot is not an empty Space. Otherwise a placeholder
+    // can claim its durable session ID and overwrite the saved tabs on flush.
+    readProfile: profileId => readTabSessionProfile(profileId, true),
     newSessionId: id => spaceRegistry.newWindowSessionId(id),
   })
 }
@@ -1861,7 +1875,7 @@ let refreshNewtabOverrideSessionListeners: () => void = () => {}
 let appQuitRequested = false
 const appQuitLifecycle = new AppQuitLifecycle({
   confirm: async () => {
-    if (updateRestartWindowCloseGuarded || !getNativeSettingsPreferences().warnBeforeQuitting) return true
+    if (updateRestartWindowCloseGuarded || quitConfirmationSkipped() || !getNativeSettingsPreferences().warnBeforeQuitting) return true
     const result = await dialog.showMessageBox({ type: 'question', title: 'Quit Radius?', message: 'Quit Radius?',
       detail: 'Your windows will close and running tasks will stop. Your tabs will be restored when you reopen Radius.',
       buttons: ['Cancel', 'Quit'], defaultId: 0, cancelId: 0, noLink: true })
@@ -1882,6 +1896,7 @@ const appQuitLifecycle = new AppQuitLifecycle({
 })
 let updateRestartWindowCloseGuarded = false
 let startupNativeNuxInProgress = false
+let startupNativeNuxAuthOnly = false
 let startupNativeNuxCloseRequestedAsCompletion = false
 let startupNativeNuxBrowserWindow: BrowserWindow | null = null
 let startupNativeNuxCompletionPending = false
@@ -2960,8 +2975,18 @@ function showNativeNuxAgentAfterAuth(
   session: BrowserShellWorkOSAuthSession,
 ): void {
   if (session.authenticated !== true) return
+  if (startupNativeNuxAuthOnly) {
+    void completeStartupNativeNuxInBrowserWindow(bridge)
+    return
+  }
+  if (nativeNuxSkip.requested()) {
+    // Auth handlers clear their in-flight latch in finally after this callback.
+    void Promise.resolve().then(() => nativeNuxSkip.request())
+    return
+  }
   const updated = bridge.updateNuxWindow({
     phase: 'subscription',
+    accountAuthenticated: true,
     firstName: nativeNuxFirstName(session),
     lastName: nativeNuxLastName(session),
     agentHarnesses: nativeNuxAgentHarnesses(),
@@ -3055,6 +3080,37 @@ function showNativeNuxHarnessConnectionError(
 }
 
 const nativeNuxImportLifecycle = createNuxImportLifecycle()
+const nativeNuxImportDrain = createNuxImportDrain()
+const nativeNuxSkip = createNuxSkipController({
+  authBusy: () => nativeNuxAuthInFlight,
+  getSession: () => getWorkOSAuthSession({ rejectIfUnavailable: true }),
+  showAuth: () => {
+    const pending = nativeNuxPendingEmailVerification
+    createMacNativeSettingsBridge().updateNuxWindow({
+      phase: 'auth',
+      ...(pending ? { authMode: pending.mode, email: pending.email } : {}),
+      authStep: pending ? 'verify-email' : 'credentials',
+      busy: false,
+    })
+  },
+  settleOptionalSetup: async () => {
+    nativeNuxPendingHarnessConnection?.controller?.abort()
+    nativeNuxPendingHarnessConnection = null
+    // The wizard cancels only its owned modal and drains at safe boundaries.
+    // Keep isCurrent intact so committed profiles and cleanup remain owned.
+    await nativeNuxImportDrain.skip()
+  },
+  complete: async () => {
+    await handleNativeNuxAction({ type: 'close' })
+  },
+  showError: () => {
+    createMacNativeSettingsBridge().showNuxConfirmation({
+      title: 'Couldn’t finish setup yet',
+      detail: 'Your account or optional setup could not be finished safely. Try Skip onboarding again.',
+      primaryLabel: 'OK',
+    })
+  },
+})
 const nativeNuxImportResultPage = createNuxImportResultPage()
 function nativeNuxApplePasswordsEnabled(): boolean {
   return process.env.RADIUS_NUX_APPLE_PASSWORDS === '1'
@@ -3549,7 +3605,9 @@ function trackNativeNuxInteraction(action: Exclude<
   NativeNuxAction,
   { type: 'analytics-step-viewed' | 'analytics-interaction' | 'analytics-ignored' }
 >): void {
-  if (action.type === 'password-setup' || action.type === 'set-nux-color' || action.type === 'import-result') return
+  // Legal documents are informational links, not onboarding funnel choices.
+  if (action.type === 'open-legal-document') return
+  if (action.type === 'password-setup' || action.type === 'set-nux-color' || action.type === 'import-result' || action.type === 'skip-onboarding') return
   if (action.type === 'auth-password') {
     nativeNuxAnalytics.interaction('auth_submitted', {
       auth_mode: action.mode,
@@ -3605,6 +3663,21 @@ function trackNativeNuxInteraction(action: Exclude<
 
 async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
+  if (action.type === 'skip-onboarding') {
+    // Break only the owned optional native wait before async auth can yield.
+    // Neither this cancellation nor the import signal grants browser access.
+    nativeNuxImportDrain.cancel()
+    await nativeNuxSkip.request()
+    return
+  }
+  if (action.type === 'open-legal-document') {
+    const url = nuxLegalDocumentUrl(action.document)
+    if (url) {
+      try { await shell.openExternal(url) }
+      catch (error) { console.warn('[browser-shell:nux] could not open legal document', error) }
+    }
+    return
+  }
   if (action.type === 'import-result') {
     nativeNuxImportResultPage.choose(action.resultId, action.decision)
     return
@@ -3716,6 +3789,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
       record: nativeNuxBootstrapStore().read() }))
     const run = await nativeNuxImportLifecycle.begin()
     if (!run) return
+    const drain = nativeNuxImportDrain.begin()
     nativeNuxImportedProfileIds = []
     nativeNuxPreparedWorkspace = undefined
     const isCurrent = run.isCurrent
@@ -3731,7 +3805,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
       // Discovery begins when the app launches, while the tutorial/account
       // screens are in use. Do not insert a separate discovery/loading page.
       const discovered = await nativeNuxBrowserImportDiscovery.consume()
-      if (!isCurrent()) return
+      if (!isCurrent() || nativeNuxSkip.requested()) return
       const { runNuxImportAttempt } = await import('./features/nux/nux-import-coordinator')
       if (!isCurrent()) return
       const { nuxImportResultMessage } = await import('./features/nux/nux-import-outcome')
@@ -3741,6 +3815,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
       let nextDiscovery = discovered
       let importOutcome: BrowserImportOutcome | undefined
       for (;;) {
+        if (nativeNuxSkip.requested()) return
         nativeNuxImportedProfileIds = []
         nativeNuxPreparedWorkspace = undefined
         const attempt = await runNuxImportAttempt({
@@ -3749,6 +3824,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
             presentationMode: 'nux',
             discovered: nextDiscovery,
             isCurrent,
+            skipSignal: drain.signal,
             forceChromeAccess: devForceChromeImportAccess,
             onPreparedWorkspace: workspace => { if (isCurrent()) nativeNuxPreparedWorkspace = workspace },
           }),
@@ -3795,6 +3871,12 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
           },
         })
         if (!isCurrent() || attempt.abandoned) return
+        if (nativeNuxSkip.requested()) {
+          // The coordinator normalizes thrown cleanup/setup errors to failed.
+          // Do not turn that failure into successful Skip/browser handoff.
+          if (attempt.outcome.status === 'failed') throw new Error('Optional browser import did not drain safely')
+          return
+        }
         importOutcome = attempt.outcome
         nuxProfileDebug('import:attempt-result', () => ({ current: isCurrent(), advance: attempt.advance,
           status: attempt.outcome?.status, importedProfileIds: nativeNuxImportedProfileIds }))
@@ -3817,8 +3899,12 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
         passwordSetup: passwordSetup.snapshot(),
         assets: nativeNuxAssets(),
       })
+    } catch (error) {
+      drain.fail(error)
+      throw error
     } finally {
       run.finish()
+      drain.finish()
     }
     return
   }
@@ -3894,6 +3980,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
 
 function replayNuxFromDevMenu(section: DevNuxReplaySection): void {
   const isCurrentImportSession = nativeNuxImportLifecycle.startSession()
+  nativeNuxSkip.reset()
   const passwordSetup = createNativeNuxPasswordSetup()
   nativeNuxPasswordSetupAvailable = ['subscription', 'default-browser', 'stamp'].includes(section)
   const bridge = createMacNativeSettingsBridge()
@@ -3928,6 +4015,7 @@ function replayNuxFromDevMenu(section: DevNuxReplaySection): void {
           if (isCurrentImportSession()) {
             nativeNuxImportLifecycle.invalidate()
             disposeNativeNuxPasswordSetup()
+            nativeNuxSkip.reset()
           }
         },
       },
@@ -4114,7 +4202,9 @@ function nativeNuxInitialColor(): string {
 function prepareStartupNativeNuxBrowser(): Promise<BrowserWindow | null> {
   const host = startupNativeNuxBrowserWindow
   if (!host || host.isDestroyed() || !startupNativeNuxInProgress) return Promise.resolve(null)
-  const selectedSpace = nativeNuxAppearanceSpace() ?? spaceForWindow(activeProfileSpaceWindow(host))
+  const selectedSpace = startupNativeNuxAuthOnly
+    ? spaceForWindow(activeProfileSpaceWindow(host))
+    : nativeNuxAppearanceSpace() ?? spaceForWindow(activeProfileSpaceWindow(host))
   const key = JSON.stringify([selectedSpace?.id, selectedSpace?.look, selectedSpace?.color])
   const previous = startupNativeNuxPreparation
   if (previous?.host === host && previous.key === key) return previous.promise
@@ -4163,13 +4253,14 @@ async function completeStartupNativeNuxInBrowserWindow(bridge: MacNativeSettings
   const host = startupNativeNuxBrowserWindow
   if (!host || host.isDestroyed() || startupNativeNuxCompletionPending) return
   startupNativeNuxCompletionPending = true
+  if (startupNativeNuxAuthOnly) bridge.updateNuxWindow({ phase: 'auth', authHandoffReady: true, busy: true })
   const isCurrent = () => startupNativeNuxInProgress && startupNativeNuxBrowserWindow === host && !host.isDestroyed()
   try {
     const target = await prepareStartupNativeNuxBrowser()
     if (!isCurrent()) return
     if (!target || target.isDestroyed() || profileSpaceHost(target) !== host)
       throw new Error('The prepared browser is no longer available.')
-    if (!startupNativeNuxGettingStartedSeeded) {
+    if (!startupNativeNuxAuthOnly && !startupNativeNuxGettingStartedSeeded) {
       startupNativeNuxGettingStartedSeeded = populateNativeGettingStartedTabGroup(target)
     }
     // Native close callback is delivered after the overlay has detached. Only
@@ -4191,9 +4282,13 @@ async function completeStartupNativeNuxInBrowserWindow(bridge: MacNativeSettings
     startupNativeNuxCloseRequestedAsCompletion = false
     console.warn('[browser-shell:nux] browser preparation failed; leaving NUX available to retry', error)
     nativeNuxAnalytics.stepFailed('nux_window_open', 'browser_handoff_failed')
+    if (startupNativeNuxAuthOnly) {
+      bridge.updateNuxWindow({ phase: 'auth', authHandoffReady: true, busy: false,
+        error: 'You’re signed in. Try Open Radius again.' })
+    }
     bridge.showNuxConfirmation({
       title: 'Couldn’t open your browser yet',
-      detail: 'Your setup is saved. Try Open Radius again.', primaryLabel: 'OK',
+      detail: startupNativeNuxAuthOnly ? 'You’re signed in. Try Open Radius again.' : 'Your setup is saved. Try Open Radius again.', primaryLabel: 'OK',
     })
     if (isCurrent()) bridge.focusNuxWindow()
   } finally {
@@ -4201,7 +4296,11 @@ async function completeStartupNativeNuxInBrowserWindow(bridge: MacNativeSettings
   }
 }
 
-async function playStartupNativeNux(): Promise<boolean> {
+async function playStartupNativeNux(
+  mode: 'onboarding' | 'reauth' = 'onboarding',
+  onBrowserCreated?: (window: BrowserWindow) => void,
+): Promise<boolean> {
+  nativeNuxSkip.reset()
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
     console.warn('[browser-shell:nux] startup NUX skipped because the native host is unavailable')
@@ -4210,7 +4309,9 @@ async function playStartupNativeNux(): Promise<boolean> {
 
   const isCurrentImportSession = nativeNuxImportLifecycle.startSession()
   const passwordSetup = createNativeNuxPasswordSetup()
-  markNativeNuxStartupStarted()
+  const authOnly = mode === 'reauth'
+  startupNativeNuxAuthOnly = authOnly
+  if (!authOnly) markNativeNuxStartupStarted()
   startupNativeNuxInProgress = true
   startupNativeNuxCloseRequestedAsCompletion = false
   startupNativeNuxCompletionPending = false
@@ -4218,7 +4319,7 @@ async function playStartupNativeNux(): Promise<boolean> {
   startupNativeNuxPreparation = null
   nativeNuxAnalytics.start()
   // Retain the metadata-only discovery started at app readiness.
-  nativeNuxBrowserImportDiscovery.prewarm()
+  if (!authOnly) nativeNuxBrowserImportDiscovery.prewarm()
   return new Promise<boolean>((resolve) => {
     let settled = false
     let browserWindow: BrowserWindow | null = null
@@ -4229,6 +4330,7 @@ async function playStartupNativeNux(): Promise<boolean> {
         record: nativeNuxBootstrapStore().read() }))
       if (settled) return
       settled = true
+      nativeNuxSkip.reset()
       releaseBrowserPrompts()
       nativeNuxPendingHarnessConnection?.controller?.abort()
       nativeNuxPendingHarnessConnection = null
@@ -4238,6 +4340,7 @@ async function playStartupNativeNux(): Promise<boolean> {
         disposeNativeNuxPasswordSetup()
       }
       startupNativeNuxInProgress = false
+      startupNativeNuxAuthOnly = false
       startupNativeNuxBrowserWindow = null
       startupNativeNuxCompletionPending = false
       startupNativeNuxPreparation = null
@@ -4249,22 +4352,26 @@ async function playStartupNativeNux(): Promise<boolean> {
           try { focusActiveProfileSpace(browserWindow) }
           catch (error) { console.warn('[browser-shell:nux] Could not restore browser focus', error) }
         }
-        markNativeNuxStartupCompleted()
-        try { nativeNuxBootstrapStore().complete() }
-        catch (error) { console.warn('[browser-shell:nux] temporary Profile cleanup record retained', error) }
-        if (startupNativeNuxGettingStartedSeeded) markNativeNuxGettingStartedTabsSeeded()
-        // Only the inactive bootstrap runtime is retired. The presentation
-        // window has no Profile and outlives every individual Space runtime.
-        if (browserWindow) void retireCompletedNuxBootstrapProfile(browserWindow).catch(error => {
-          console.warn('[browser-shell:nux] temporary Profile retained after cleanup failure', error)
-        })
+        if (!authOnly) {
+          markNativeNuxStartupCompleted()
+          try { nativeNuxBootstrapStore().complete() }
+          catch (error) { console.warn('[browser-shell:nux] temporary Profile cleanup record retained', error) }
+          if (startupNativeNuxGettingStartedSeeded) markNativeNuxGettingStartedTabsSeeded()
+          // Only the inactive bootstrap runtime is retired. The presentation
+          // window has no Profile and outlives every individual Space runtime.
+          if (browserWindow) void retireCompletedNuxBootstrapProfile(browserWindow).catch(error => {
+            console.warn('[browser-shell:nux] temporary Profile retained after cleanup failure', error)
+          })
+        }
       }
       resolve(completed)
     }
 
     const data: NativeNuxWindowData =
       {
-        phase: 'splash',
+        phase: authOnly ? 'auth' : 'splash',
+        authenticationOnly: authOnly,
+        ...(authOnly ? { authMode: 'signin' as const } : {}),
         nuxColor: nativeNuxInitialColor(),
         nuxLook: nativeNuxInitialLook(),
         nuxWorkspace: nativeNuxWorkspace(),
@@ -4307,7 +4414,7 @@ async function playStartupNativeNux(): Promise<boolean> {
         forgetProfileSpacePresentation(host.id)
         if (!settled) { nativeNuxAnalytics.finish(false); finish(false) }
       })
-      createAndRegisterManagedWindow({
+      const initialBrowser = createAndRegisterManagedWindow({
         profileId: selectedSpace.profileId, spaceId: selectedSpace.id, show: false,
         ...(saved ? { tabSessionWindowId: saved.id } : {}),
         browserTabSessionWindow: nuxInitialBrowserSession(saved ? {
@@ -4322,6 +4429,7 @@ async function playStartupNativeNux(): Promise<boolean> {
           opened = bridge.showNuxInBrowserWindow(host.getNativeWindowHandle(), data, callbacks)
         },
       })
+      onBrowserCreated?.(initialBrowser)
     } catch (error) {
       console.warn('[browser-shell:nux] same-window startup could not attach', error)
       opened = false
@@ -4364,19 +4472,44 @@ async function restoreStartupNuxOrInitialBrowserWindows(
       hasStoredProfilesBeforeBootstrap,
     })
   }
-  if (shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap)) {
+  let mode: 'onboarding' | 'reauth' | null = null
+  try {
+    mode = await startupNativeAuthMode({
+      skip: process.env[SKIP_STARTUP_NUX_ENV] === '1',
+      onboarding: shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap),
+      session: getWorkOSAuthSession,
+    })
+  } catch (error) {
+    // Do not mistake a temporarily unavailable Keychain for confirmed sign-out.
+    // The renderer remains auth-gated and can retry its existing session read.
+    console.warn('[browser-shell:nux] account state unavailable at startup', error)
+  }
+  if (mode) {
     startupDebug('main:startup-nux:start', {
       hasStoredProfilesBeforeBootstrap,
     })
-    const completed = await playStartupNativeNux()
+    const reauthBrowser: { current?: BrowserWindow } = {}
+    const completed = await playStartupNativeNux(mode, window => { reauthBrowser.current = window })
     startupDebug('main:startup-nux:end', {
       completed,
       windowCount: BrowserWindow.getAllWindows().length,
     })
+    if (appQuitRequested) return
+    if (mode === 'reauth') {
+      // Reauthentication owns one existing session root, not the complete
+      // saved-window catalog. Continue the ordinary restart/restore path and
+      // exclude only that exact live root to avoid duplicating its auth host.
+      const window = reauthBrowser.current
+      const profileId = window && !window.isDestroyed() ? profileWindowManager.getWindowProfileId(window.id) : null
+      const sessionId = window && !window.isDestroyed() ? getTabSessionWindowId(window.id) : null
+      await restoreInitialBrowserWindows({ seedGettingStartedTabs: false,
+        ...(profileId && sessionId ? { alreadyRestored: { profileId, sessionId } } : {}),
+      })
+      return
+    }
     // The NUX already owns an actual browser, including retained Space runtimes.
     // Do not restore a second visible window after fading out its native view.
     if (BrowserWindow.getAllWindows().some(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser')) return
-    if (appQuitRequested) return
   }
 
   const shouldSeedGettingStartedTabs = shouldSeedNativeNuxGettingStartedTabs()
@@ -4390,7 +4523,10 @@ async function restoreStartupNuxOrInitialBrowserWindows(
 
 function refreshApplicationMenu(): void {
   installApplicationMenu({
-    createWindow: (profileId) => createAndRegisterManagedWindow({ profileId }),
+    createWindow: (profileId) => {
+      if (deletingProfileId === resolveProfileId(profileId)) return
+      createAndRegisterManagedWindow({ profileId })
+    },
     createPrivateWindow: () => {
       void openPrivateBrowsingWindow()
     },
@@ -4501,6 +4637,48 @@ function installBrowserShellWindowOpenRouting(window: BrowserWindow, profileId: 
   }))
 }
 
+function installWindowQuitCancellationHandler(window: BrowserWindow): void {
+  observeWindowQuitCancellation(window, () => {
+    const cancelledQuit = appQuitLifecycle.cancel()
+    if (!cancelledQuit && !updateRestartWindowCloseGuarded) return
+    if (updateRestartWindowCloseGuarded) cancelBrowserShellUpdateRestart()
+    // Private/utility windows have no Space to reactivate. Quit presentation
+    // already restores any of them that were visible before the cancelled quit.
+    if (!spaceIdsByWindow.has(window.id)) return
+    // Native app quit may have closed the physical host before a retained
+    // Space vetoes. Its leases/chrome have returned home.
+    const host = profileSpaceHost(window)
+    if (host.isDestroyed()) return
+    profileSpaces.activate(window)
+    if (!host.isVisible()) showWindowRespectingActivationMode(host)
+  })
+}
+
+function installLastBrowserSurfaceCloseHandler(window: BrowserWindow): void {
+  window.on('close', event => {
+    if (event.defaultPrevented || appQuitRequested || updateRestartWindowCloseGuarded || startupNativeNuxInProgress) return
+    const spaceId = spaceIdsByWindow.get(window.id)
+    // Retiring a Space's backing runtime is not a request to quit the app.
+    if (spaceId && (deletingSpaceIds.has(spaceId) || changingSpaceProfileIds.has(spaceId))) return
+    const host = profileSpaceHost(window)
+    if (window !== host || host.isDestroyed()) return
+    // Count every registered user surface, including PWAs and page popups.
+    // The controller owns logical collections even when native presentation
+    // is disabled; hidden Space runtimes are not independent user windows.
+    const surfaces = new Set(BrowserWindow.getAllWindows()
+      .filter(candidate => !candidate.isDestroyed() && profileWindowManager.getWindowProfileId(candidate.id))
+      .map(candidate => profileSpaceHost(profileSpaces.activeWindowFor(candidate)))
+      .filter(candidate => !candidate.isDestroyed()))
+    if (surfaces.size !== 1 || !surfaces.has(host)) return
+    // window-all-closed is too late: onClosed has already removed each Space's
+    // saved session and the renderers can no longer flush pending mutations.
+    // Reuse normal quit confirmation, session flush and native unload voting
+    // while every runtime is still alive. Other browser surfaces close normally.
+    event.preventDefault()
+    app.quit()
+  })
+}
+
 function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
   const profile = profileRegistry.getProfile(profileId)
@@ -4521,23 +4699,13 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
     profileId,
     show: options.show,
     beforeShow: options.prewarmSpace ? undefined : window => profileSpaces.prepareCollection(window),
+    presentationWindow: profileSpaceHost,
     tabSessionWindowId: options.tabSessionWindowId,
     beforeLoad: (createdWindow) => {
       installBrowserShellWindowOpenRouting(createdWindow, profileId)
       installProfileSurfaceCloseHandler(createdWindow,
         () => !appQuitRequested && !updateRestartWindowCloseGuarded,
         error => console.error('[spaces] Close failed', error))
-      observeWindowQuitCancellation(createdWindow, () => {
-        const cancelledQuit = appQuitLifecycle.cancel()
-        if (!cancelledQuit && !updateRestartWindowCloseGuarded) return
-        if (updateRestartWindowCloseGuarded) cancelBrowserShellUpdateRestart()
-        // Native app quit may have already closed the physical host before a
-        // retained profile vetoes. Its leases/chrome have returned home.
-        const host = profileSpaceHost(createdWindow)
-        if (host.isDestroyed()) return
-        profileSpaces.activate(createdWindow)
-        if (!host.isVisible()) showWindowRespectingActivationMode(host)
-      })
       options.beforeLoad?.(createdWindow)
     },
     onClosed: (windowId, details) => {
@@ -4568,8 +4736,30 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
   })
 }
 
+/** Ordinary and restored browser surfaces have the same independent lifetime
+ * as the NUX host. Retiring a Space must never destroy its physical window. */
+function ensureBrowserPresentationSurface(window: BrowserWindow): void {
+  if (!stableProfileWindowEnabled || getWindowContext(window).mode !== 'browser'
+    || profileSpaceHost(window) !== window) return
+  const host = createPresentationWindow(window.getNormalBounds())
+  try {
+    createProfileSpaceSurface(host, window)
+  } catch (error) {
+    host.destroy()
+    window.destroy()
+    throw error
+  }
+  installProfileSurfaceCloseHandler(host,
+    () => !appQuitRequested && !updateRestartWindowCloseGuarded,
+    error => console.error('[spaces] Presentation close failed', error))
+  externalLinkWindowHistory.observe(host)
+  host.on('focus', () => profileSpaces.schedulePrewarm(activeProfileSpaceWindow(host)))
+  host.once('closed', () => { forgetProfileSpacePresentation(host.id) })
+}
+
 function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}): BrowserWindow {
   const profileId = resolveProfileId(options.profileId)
+  if (deletingProfileId === profileId) throw new Error('This Profile is being deleted. Try again when it finishes.')
   const focused = BrowserWindow.getFocusedWindow()
   const currentSpace = focused ? spaceForWindow(activeProfileSpaceWindow(focused)) : null
   const space = options.spaceId ? spaceRegistry.get(options.spaceId)
@@ -4602,6 +4792,7 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
       options.beforeLoad?.(createdWindow)
       profileWindowManager.registerWindow(profileId, createdWindow)
       spaceIdsByWindow.set(createdWindow.id, space.id)
+      ensureBrowserPresentationSurface(createdWindow)
       if (!options.prewarmSpace) profileRegistry.markOpened(profileId)
       registered = true
       startupDebug('main:create-and-register-window:registered-before-load', {
@@ -4844,10 +5035,28 @@ function openRecentChatFromApplicationMenu(entry: ChatConversationOpenFromHistor
   const window = (profileId ? profileWindowManager.getWindowForProfile(profileId) : findHostBrowserShellWindow())
     ?? createAndRegisterManagedWindow({ profileId })
 
-  if (window.isMinimized()) window.restore()
-  showWindowRespectingActivationMode(window)
-  if (!windowActivationSuppressed()) window.focus()
-  sendOpenChatFromHistory(window, entry)
+  // Like incoming URLs, menu intents target a retained runtime but reveal its
+  // physical surface. Serialize selection and delivery on that surface so a
+  // later intent cannot cancel an earlier chat before it has been delivered.
+  void externalLinkDeliveryQueue.enqueue(profileSpaceHost(window).id, async () => {
+    await waitForSpaceWindow(window)
+    await waitForNativeBrowserShell(window.webContents)
+    await profileSpaces.prepareCollection(window)
+    const source = activeProfileSpaceWindow(profileSpaceHost(window))
+    if (source !== window) {
+      const space = spaceForWindow(window)
+      if (!space) throw new Error('The chat’s Space is no longer available.')
+      await selectBrowserSpace(source, space.id)
+    }
+    const host = profileSpaceHost(window)
+    if (window.isDestroyed() || host.isDestroyed() || profileSpaceIsClosing(window)) {
+      throw new Error('The browser window closed before the chat could open.')
+    }
+    if (host.isMinimized()) host.restore()
+    showWindowRespectingActivationMode(host)
+    if (!windowActivationSuppressed()) host.focus()
+    sendOpenChatFromHistory(window, entry)
+  }).catch(error => console.error('[browser-shell] Could not open recent chat', error))
 }
 
 const PAGE_POPUP_DEFAULT_WIDTH = 520
@@ -5871,9 +6080,12 @@ function reserveBrowserSessionRestore(roots: Array<{ profileId: string; sessionI
   }))
 }
 
+type StartupRestoredWindow = { profileId: string; sessionId: string }
+
 async function restoreProfileBrowserWindows(
   profileId: string,
   restoredWindows: BrowserShellProfileWindowSession[],
+  alreadyRestored?: StartupRestoredWindow,
 ): Promise<number> {
   startupDebug('main:restore-profile-windows:start', {
     profileId,
@@ -5882,6 +6094,7 @@ async function restoreProfileBrowserWindows(
   })
   await waitForRestoredBrowserWindowExtensions(profileId, restoredWindows)
   for (const [index, restoredWindow] of restoredWindows.entries()) {
+    if (alreadyRestored?.profileId === profileId && alreadyRestored.sessionId === restoredWindow.id) continue
     startupDebug('main:restore-profile-windows:create-window', {
       profileId,
       index,
@@ -5910,7 +6123,7 @@ async function restoreProfileBrowserWindows(
   return restoredWindows.length
 }
 
-async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
+async function restoreUpdateRestartBrowserWindows(alreadyRestored?: StartupRestoredWindow): Promise<boolean> {
   startupDebug('main:restore-update-restart:start')
   const intent = consumeUpdateRestartRestoreIntent(readLastActiveSpace())
   if (!intent) {
@@ -5942,10 +6155,29 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
     ])
   }
 
+  const roots = [...windowsByProfileId].flatMap(([profileId, windows]) => windows.flatMap(window => {
+    const space = spaceRegistry.spaceForSession(profileId, window.id)
+    return space ? [{ profileId, spaceId: space.id, sessionId: window.id }] : []
+  }))
+  const lastRoot = roots.at(-1)
+  const recoverySpace = lastRoot && spaceRegistry.get(lastRoot.spaceId)
+  if (recoverySpace) {
+    const additional = getSpaceSessionRouter().additionalStartupRoots(recoverySpace, roots)
+    if (additional.length) {
+      // An update intent can omit a saved selected-Space session. Restore its
+      // actual snapshot; only a never-visited Space needs an empty placeholder.
+      const saved = readTabSessionProfile(recoverySpace.profileId, true)
+      windowsByProfileId.set(recoverySpace.profileId, [
+        ...additional.map(root => saved?.windows.find(window => window.id === root.sessionId)
+          ?? { id: root.sessionId, updatedAt: 0, tabs: [], groups: [], activeTabId: null }),
+        ...(windowsByProfileId.get(recoverySpace.profileId) ?? []),
+      ])
+    }
+  }
   reserveBrowserSessionRestore([...windowsByProfileId].flatMap(([profileId, windows]) =>
     windows.map(window => ({ profileId, sessionId: window.id }))))
   for (const [profileId, restoredWindows] of windowsByProfileId) {
-    restoredCount += await restoreProfileBrowserWindows(profileId, restoredWindows)
+    restoredCount += await restoreProfileBrowserWindows(profileId, restoredWindows, alreadyRestored)
   }
   startupDebug('main:restore-update-restart:end', {
     restoredCount,
@@ -5955,10 +6187,10 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
 }
 
 async function restoreInitialBrowserWindows(
-  options: { seedGettingStartedTabs?: boolean } = {},
+  options: { seedGettingStartedTabs?: boolean; alreadyRestored?: StartupRestoredWindow } = {},
 ): Promise<boolean> {
   startupDebug('main:restore-initial-windows:start')
-  if (await restoreUpdateRestartBrowserWindows()) {
+  if (await restoreUpdateRestartBrowserWindows(options.alreadyRestored)) {
     startupDebug('main:restore-initial-windows:used-update-restart')
     return false
   }
@@ -5971,9 +6203,11 @@ async function restoreInitialBrowserWindows(
     .filter(window => spaceRegistry.spaceForSession(profileId, window.id)?.id === selectedSpace.id)
   const roots = restoredWindows.map(window => ({ profileId, spaceId: selectedSpace.id, sessionId: window.id }))
   const additionalRoots = getSpaceSessionRouter().additionalStartupRoots(selectedSpace, roots)
-  restoredWindows.unshift(...additionalRoots.map(root => ({
-    id: root.sessionId, updatedAt: 0, tabs: [], groups: [], activeTabId: null,
-  })))
+  if (additionalRoots.length) {
+    const saved = readTabSessionProfile(profileId, true)
+    restoredWindows.unshift(...additionalRoots.map(root => saved?.windows.find(window => window.id === root.sessionId)
+      ?? { id: root.sessionId, updatedAt: 0, tabs: [], groups: [], activeTabId: null }))
+  }
   reserveBrowserSessionRestore(restoredWindows.map(window => ({ profileId, sessionId: window.id })))
   startupDebug('main:restore-initial-windows:profile-state', {
     profileId,
@@ -5981,6 +6215,7 @@ async function restoreInitialBrowserWindows(
     restoredWindowIds: restoredWindows.map((window) => window.id),
   })
   if (restoredWindows.length === 0) {
+    if (options.alreadyRestored?.profileId === profileId) return false
     startupDebug('main:restore-initial-windows:create-default-window', {
       profileId,
       seedGettingStartedTabs: options.seedGettingStartedTabs === true,
@@ -6024,6 +6259,7 @@ async function restoreInitialBrowserWindows(
         ...(snapshot.layout ? { layout: snapshot.layout } : {}),
       }
     }),
+    options.alreadyRestored,
   )
   startupDebug('main:restore-initial-windows:end-restored-windows', {
     profileId,
@@ -6248,38 +6484,45 @@ async function setProfileColorFromSettings(profileId: string, color: string): Pr
   return profile.id
 }
 
+let deletingProfileId: string | null = null
 async function deleteProfileFromSettings(profileId: string): Promise<string | null> {
-  const profiles = profileRegistry.listProfiles()
-  if (profiles.length <= 1) {
-    throw new Error('At least one profile must remain.')
-  }
-
-  const existing = profileRegistry.getProfile(profileId)
-  if (!existing) {
-    throw new Error('Unable to find that profile.')
-  }
-
-  const remainingSpace = spaceRegistry.list().find(space => space.profileId !== profileId)
-  if (!remainingSpace) throw new Error('Move a Space to another Profile before deleting this Profile.')
-  const fallbackProfileId = remainingSpace.profileId
-  if (!fallbackProfileId) {
-    throw new Error('Unable to choose a remaining profile.')
-  }
-
-  const deletedWindow = profileWindowManager.getWindowForProfile(profileId)
-  const shouldFocusFallback = deletedWindow?.isFocused()
-    || !profiles.some((profile) => profile.id !== profileId && profileWindowManager.getWindowForProfile(profile.id))
-
-  const removed = profileRegistry.removeProfile(profileId)
-  if (!removed) {
-    throw new Error('Unable to delete that profile.')
-  }
-
-  if (shouldFocusFallback) {
-    openProfileWindow(fallbackProfileId)
-  }
-
-  deletedWindow?.close()
+  const savedSessions = readTabSessionProfile(profileId)?.windows ?? []
+  const fallbackProfileId = await deleteProfileAndSpaces(profileId, {
+    profiles: () => profileRegistry.listProfiles().filter(profile => !profile.offTheRecord),
+    spaces: () => spaceRegistry.list(),
+    begin: spaceIds => {
+      if (deletingProfileId || deletingSpaceIds.size) throw new Error('A Profile or Space is already being deleted. Try again when it finishes.')
+      deletingProfileId = profileId
+      for (const id of spaceIds) deletingSpaceIds.add(id)
+      return () => { deletingProfileId = null; for (const id of spaceIds) deletingSpaceIds.delete(id) }
+    },
+    createFallback: profile => spaceRegistry.create({ profileId: profile.id, name: profile.name.slice(0, 80), color: 'graphite' }),
+    prepareFallback: async (deletedProfileId, fallback) => {
+      const activeWindows = new Map(profileWindowManager.getWindowsForProfile(deletedProfileId)
+        .filter(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser')
+        .map(window => { const active = activeProfileSpaceWindow(window); return [active.id, active] as const }))
+      for (const active of activeWindows.values()) {
+        if (profileWindowManager.getWindowProfileId(active.id) !== deletedProfileId) continue
+        // This transaction already owns the deletion lock. Switch directly,
+        // retaining the physical host instead of opening/closing profile windows.
+        await profileSpaces.switchTo(active, fallback.id)
+      }
+    },
+    windows: id => profileWindowManager.getWindowsForProfile(id).filter(window => !window.isDestroyed()),
+    closeMember: window => closeProfileSpaceMember(window),
+    removeSpaces: (id, expectedIds) => spaceRegistry.removeProfileSpaces(id, expectedIds),
+    removeProfile: id => {
+      if (!profileRegistry.removeProfile(id)) throw new Error('Unable to delete that profile.')
+    },
+    cleanup: (id, spaceIds) => {
+      for (const saved of savedSessions) removeTabSessionWindow(id, saved.id)
+      for (const spaceId of spaceIds) {
+        for (const saved of savedSessions) getSpaceSessionRouter().forget({ profileId: id, spaceId, sessionId: saved.id })
+        getSpaceDownloadSettings().set(spaceId, null)
+      }
+    },
+  })
+  refreshNativeProfileSpaces()
   refreshApplicationMenu()
   refreshSettingsWindow({ profileId: fallbackProfileId, section: 'profiles' })
   broadcastProfilesUpdated()
@@ -7133,7 +7376,25 @@ app.whenReady().then(async () => {
     deleteProfile: deleteProfileFromSettings,
     setDefaultProfile: setDefaultProfileFromSettings,
     setProfileColor: setProfileColorFromSettings,
-    importChromeProfile: () => importFromAnotherBrowser({ mode: 'in-app' }),
+    importChromeProfile: async () => {
+      try {
+        await runSettingsBrowserImport({
+          bridge: createMacNativeSettingsBridge(),
+          assets: nativeNuxAssets(),
+          runWizard: options => runBrowserImportWizardWithOutcome({ ...options, forceChromeAccess: devForceChromeImportAccess }),
+          reportOutcome: async outcome => {
+            await dialog.showMessageBox({ type: 'warning', ...nuxImportResultMessage(outcome, 'settings') })
+          },
+        })
+        refreshApplicationMenu()
+        broadcastProfilesUpdated()
+      } catch (error) {
+        await dialog.showMessageBox({
+          type: 'warning', message: 'Unable to import from another browser',
+          detail: error instanceof Error ? error.message : 'Please try again.',
+        })
+      }
+    },
     onPreferencesChanged: (updates) => {
       handleSettingsPreferenceSideEffects(updates as Partial<NativeSettingsPreferences>)
     },

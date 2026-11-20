@@ -34,6 +34,29 @@
                                              targetAppName:targetAppName];
 }
 
+- (void)cancelBrowserImportDialogForOwner:(NSString*)owner completion:(void (^)(BOOL))completion {
+  BrowserImportDialogHelper* helper = self.browserImportDialogHelper;
+  if (!owner.length || ![helper.importOwnerId isEqualToString:owner]) {
+    completion(NO);
+    return;
+  }
+  [helper requestImportCancellation];
+  [self drainCancelledBrowserImport:helper completion:completion];
+}
+
+- (void)drainCancelledBrowserImport:(BrowserImportDialogHelper*)helper completion:(void (^)(BOOL))completion {
+  // Poll only the captured helper. A newer wizard or foreign modal is untouched.
+  [helper requestImportCancellation];
+  if (![helper importCancellationDrained]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      [self drainCancelledBrowserImport:helper completion:completion];
+    });
+    return;
+  }
+  if (self.browserImportDialogHelper == helper) [self closeBrowserImportDialog];
+  completion(YES);
+}
+
 - (BOOL)closeBrowserImportDialog {
   NSPanel* panel = self.browserImportPanel;
   BrowserImportDialogHelper* helper = self.browserImportDialogHelper;

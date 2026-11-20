@@ -1,4 +1,4 @@
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, type Rectangle } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { buildBrowserWindowOptions, keepTrafficLightsVisibleInFullscreen } from './browser-window-options'
 import { initialWindowBoundsOverride } from './agent-window-mode'
@@ -10,8 +10,8 @@ import { WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL } from '@shared/window
  * Profile, load shell code, restore tabs, or persist its ephemeral session.
  * The pinned fork currently requires a BrowserWindow presentation host; its
  * empty WebContents is deliberately not a profile runtime. */
-export function createPresentationWindow(): BrowserWindow {
-  const options = buildBrowserWindowOptions(initialWindowBoundsOverride() ?? undefined,
+export function createPresentationWindow(bounds?: Rectangle): BrowserWindow {
+  const options = buildBrowserWindowOptions(initialWindowBoundsOverride() ?? bounds,
     '', '', false, getNativeSettingsPreferences().tabLayout)
   delete options.browserTabSessionOptions
   delete options.browserTabSessionWindow

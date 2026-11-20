@@ -30,6 +30,7 @@ import { createPreparedBrowserImport } from './prepared-browser-import'
 import { readImportInBackground } from './background-import-task'
 import { attachDiaTabFavicons } from './lib/dia-tab-favicons'
 import { ImportContext } from '@main/features/settings/import-data/context'
+import { BrowserImportSkipped, createBrowserImportSkip, type BrowserImportSkip } from './browser-import-skip'
 import { readDiaEncryptedTabTree } from './dia-sqlcipher-tabs'
 import { expandDiaImportSpaces } from './dia-import-spaces'
 import { addImportAppearance, diaSpaceLook } from '@main/features/settings/import-data/appearance'
@@ -79,6 +80,8 @@ export type BrowserImportWizardOptions = {
   forceChromeAccess?: boolean
   /** NUX ownership only; never cancels an already-running executor mid-commit. */
   isCurrent?: () => boolean
+  /** Cancel optional interaction, then drain staging/executors at safe boundaries. */
+  skipSignal?: AbortSignal
   /** Prepared during transfer; published only after the user keeps these Spaces. */
   onPreparedWorkspace?: (workspace: ReturnType<typeof import('@main/features/nux/nux-appearance-preview').nuxAppearancePreview>) => void
 }
@@ -486,27 +489,43 @@ export async function runBrowserImportWizardWithOutcome(
   const startedAt = Date.now()
   const presentationMode = options.presentationMode ?? 'standalone'
   captureBrowserImportFlowEvent('wizard', 'started', { presentationMode })
-  const context = new ImportContext()
+  const skip = createBrowserImportSkip(options.skipSignal, ownerId => createMacNativeSettingsBridge().cancelBrowserImportDialog(ownerId))
+  const context = new ImportContext(undefined, () => skip.checkpoint())
   let outcome: BrowserImportOutcome = { status: 'failed', reason: 'unexpected-error' }
+  let profiles: BrowserShellProfileRecord[] = []
   try {
-    const profiles = await runBrowserImportWizardFlow(options, context, (reported) => { outcome = reported })
-    return { profiles, outcome }
+    skip.checkpoint()
+    profiles = await runBrowserImportWizardFlow(options, context, (reported) => { outcome = reported }, skip)
   } catch (error) {
-    if (options.isCurrent?.() !== false) {
-      captureBrowserImportFlowEvent('wizard', 'failed', { presentationMode, elapsedMs: Date.now() - startedAt }, error)
+    if (error instanceof BrowserImportSkipped) {
+      outcome = { status: 'cancelled' }
+    } else {
+      if (options.isCurrent?.() !== false) {
+        captureBrowserImportFlowEvent('wizard', 'failed', { presentationMode, elapsedMs: Date.now() - startedAt }, error)
+      }
+      throw error
     }
-    throw error
-  } finally { await context.dispose() }
+  } finally {
+    try { await context.dispose() } finally { await skip.finish() }
+  }
+  // A request during final cleanup is still cancellation, never stale success.
+  const published = skip.published()
+  return skip.requested()
+    ? { profiles: published, outcome: { status: 'cancelled',
+      ...(published.length ? { importedProfileIds: published.map(profile => profile.id) } : {}) } }
+    : { profiles, outcome }
 }
 
 async function runBrowserImportWizardFlow(
   options: BrowserImportWizardOptions,
   context: ImportContext,
   reportOutcome: (outcome: BrowserImportOutcome) => void,
+  skip: BrowserImportSkip,
 ): Promise<BrowserShellProfileRecord[]> {
   const isCurrent = options.isCurrent ?? (() => true)
   const ensureCurrent = () => {
     if (!isCurrent()) throw new Error('This browser import is no longer active.')
+    skip.checkpoint()
   }
   ensureCurrent()
   let discovered = options.discovered ?? await discoverBrowserImportsInBackground()
@@ -514,6 +533,14 @@ async function runBrowserImportWizardFlow(
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {
     throw new Error('The macOS native browser import dialog is unavailable.')
+  }
+  const askImportQuestion = async (question: { message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number }) => {
+    ensureCurrent()
+    // Parentless macOS message boxes cannot be aborted. Signal-enabled NUX
+    // keeps these import questions in the same owner-scoped native modal stack.
+    return skip.ownerId
+      ? bridge.showBrowserImportPrompt({ ...question, importOwnerId: skip.ownerId })
+      : dialog.showMessageBox({ type: 'question', ...question })
   }
 
   const presentationMode = options.presentationMode ?? 'standalone'
@@ -548,6 +575,7 @@ async function runBrowserImportWizardFlow(
     const browserCards = buildBrowserCards(discovered.profiles, chromeAccessWarning(), presentationMode === 'nux')
     const forcedAccess = forceChromeAccess
     result = bridge.showBrowserImportDialog({
+      importOwnerId: skip.ownerId,
       profileCount: discovered.profiles.length,
       browserCount: browserCards.length,
       browserCards,
@@ -667,7 +695,7 @@ async function runBrowserImportWizardFlow(
       await context.key('chrome')
     } catch {
       ensureCurrent()
-      const choice = await dialog.showMessageBox({ type: 'question',
+      const choice = await askImportQuestion({
         message: 'Continue without Chrome’s encrypted data?',
         detail: 'Chrome’s Keychain access was not granted. Saved passwords, sign-ins, payment cards and encrypted tabs will be skipped. Other available browser data can still be imported.',
         buttons: ['Continue without encrypted data', 'Cancel import'], defaultId: 1, cancelId: 1 })
@@ -740,15 +768,19 @@ async function runBrowserImportWizardFlow(
     && !(presentationMode === 'nux' && profile.browser === 'chrome')
     && profile.warnings.some(warning => warning.includes('chromium-session-locked')))
   if (locked.length) {
-    const unlock = await dialog.showMessageBox({ type: 'question', message: 'Unlock encrypted saved tabs?',
+    ensureCurrent()
+    const unlock = await askImportQuestion({ message: 'Unlock encrypted saved tabs?',
       detail: 'Reading these saved tabs requires the source browser’s Safe Storage key. macOS may ask for permission. Skipping leaves the encrypted tabs unimported.',
       buttons: ['Skip encrypted tabs', 'Unlock saved tabs'], defaultId: 0, cancelId: 0 })
     if (unlock.response === 1) {
       for (const profile of locked) {
+        ensureCurrent()
         try {
           const unlocked = await unlockChromiumImportTabs(profile)
+          ensureCurrent()
           selectedProfiles = selectedProfiles.map(candidate => candidate.id === profile.id ? unlocked : candidate)
         } catch {
+          ensureCurrent()
           profile.warnings.push('Encrypted saved tabs could not be unlocked. Other selected data can still be imported.')
         }
       }
@@ -875,6 +907,7 @@ async function runBrowserImportWizardFlow(
     if (!recovery) { reportOutcome({ status: 'cancelled' }); return [] }
     ensureCurrent()
     importResult = await runBrowserImport({ profiles: preparedInputs, ...recovery }, context, prepared)
+    if (!prepared) skip.markPublished(importResult.profiles.flatMap(entry => entry.summary.success && entry.profile ? [entry.profile] : []))
     ensureCurrent()
     if (prepared) {
       // A private account without a destination Space cannot be offered as a
@@ -933,6 +966,7 @@ async function runBrowserImportWizardFlow(
           icon: preview.icon, previewItems: preview.previewItems, folderNames: preview.folderNames })
       }
       const review = bridge.showBrowserImportDialog({
+        importOwnerId: skip.ownerId,
         presentationMode: 'nux', reviewPreparedImport: true,
         profileCount: ready.length, browserCount: browserCards.length, browserCards,
         passwordPromptCount: 0, passwordPromptImagePath: '', targetAppName: 'Radius',
@@ -956,17 +990,19 @@ async function runBrowserImportWizardFlow(
       selectedProfiles = selectedProfiles.filter((_, index) => keepIndexes.has(index) || failedIndexes.has(index))
       importResult = { ...importResult, profiles: importResult.profiles.filter((_, index) => keepIndexes.has(index) || failedIndexes.has(index)) }
       prepared.publish(importResult.profiles.flatMap(entry => entry.profile && entry.spaceId ? [entry.spaceId] : []))
+      skip.markPublished(importResult.profiles.flatMap(entry => entry.profile && entry.spaceId ? [entry.profile] : []))
       const keptSpaces = new Set(importResult.profiles.map(entry => entry.spaceId))
       const spaces = workspace.spaces.filter(space => keptSpaces.has(space.id))
       options.onPreparedWorkspace?.({ selectedSpaceID: spaces[0]?.id ?? '', spaces })
     }
   } finally {
-    if (isCurrent()) bridge.closeBrowserImportDialog()
-    // Cleanup is native/asynchronous and cannot delay Continue or cancellation.
-    // Unselected sessions are unregistered and cannot be opened/restored.
-    void prepared?.dispose().catch(() => {
+    if (isCurrent() && !skip.requested()) bridge.closeBrowserImportDialog()
+    // Signal-enabled NUX waits for private cleanup before handing off. Legacy
+    // callers keep their existing asynchronous cleanup behavior.
+    const cleanup = prepared?.dispose().catch(() => {
       console.warn('[browser-import] Private import cleanup could not finish.')
     })
+    if (options.skipSignal) await cleanup
   }
   ensureCurrent()
 

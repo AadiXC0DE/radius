@@ -95,6 +95,7 @@
 }
 
 - (void)requestChromeAccessAtURL:(NSURL*)directoryURL {
+  if (self.cancellationRequested) return;
   NSWindow* window = self.chromeAccessContent.window;
   if (!window || self.chromeAccessPanel || !self.chromeAccessContinueButton.enabled || self.currentImportStepContent != self.chromeAccessContent) return;
   EmitNuxAnalyticsInteraction(@"import_chrome_access_requested", nil);
@@ -108,6 +109,7 @@
   [picker beginSheetModalForWindow:window
                  completionHandler:^(NSModalResponse response) {
                    self.chromeAccessPanel = nil;
+                   if (self.cancellationRequested) return;
                    self.chromeAccessContinueButton.enabled = YES;
                    [self refreshEmbeddedNuxNavigation];
                    [window makeFirstResponder:self.chromeAccessContinueButton];

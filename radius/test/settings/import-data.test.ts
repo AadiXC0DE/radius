@@ -150,7 +150,8 @@ test('Space review displays isolation and unknown counts without reading secrets
   await flow.handle(action('source', { kind: 'tabs', source: 'arc' }))
   const rows = flow.snapshot().rows!
   assert.equal(rows.find(row => row.id === 'import-space-isolation')?.label, '2 source Profiles')
-  assert.match(rows.find(row => row.id === 'import-space-preview-p1')!.description!, /unavailable.*does not mean/i)
+  assert.match(rows.find(row => row.id === 'import-select-p1')!.description!, /Preview unavailable/)
+  assert.match(rows.find(row => row.id === 'import-space-preview-note')!.label!, /unavailable.*does not mean/i)
   assert.equal(calls.length, 0)
 })
 
@@ -177,12 +178,11 @@ test('import entries are scoped to their Settings section and preserve every sou
   const { flow } = setup()
   const panes = Object.fromEntries(['general', 'spaces', 'profiles', 'extensions', 'passwords', 'autofill'].map((id) => [id, { id, rows: [] }])) as Record<SettingsSectionId, NativeSettingsPaneSnapshot>
   arrangeSettingsImports(panes, flow)
-  assert.deepEqual(panes.general.rows, [])
+  assert.ok(panes.general.rows!.some(row => row.id === 'import-passwords'))
   for (const [kind, rows] of [
     ['tabs', panes.spaces.listRows],
-    ['browser', panes.profiles.listRows],
     ['extensions', panes.extensions.rows],
-    ['passwords', panes.passwords.rows],
+    ['passwords', panes.general.rows],
     ['autofill', panes.autofill.rows],
     ...(['bookmarks', 'history'] as const).map((kind) => [kind, panes.profiles.rows] as const),
   ] as const) {
@@ -190,13 +190,14 @@ test('import entries are scoped to their Settings section and preserve every sou
     assert.deepEqual(menu.slice(1).map((option) => (option.actionPayload as SettingsImportAction).source), importSources(kind))
     assert.ok(menu[0].selected && menu[0].disabled)
   }
+  assert.deepEqual(panes.profiles.listRows![0].actionPayload, { type: 'import-chrome-profile' })
   assert.ok(panes.profiles.rows!.some((row) => row.id === 'import-bookmark-export'))
 })
 
 test('profile entry selects its destination and each flow highlights its owning section', async () => {
   const { flow, calls } = setup()
   for (const [kind, source, parent] of [
-    ['tabs', 'arc', 'spaces'], ['extensions', 'chrome', 'extensions'], ['passwords', 'chrome', 'passwords'],
+    ['tabs', 'arc', 'spaces'], ['extensions', 'chrome', 'extensions'], ['passwords', 'chrome', 'general'],
   ] as const) {
     await flow.handle(action('source', { kind, source, profileId: 'work' }))
     assert.equal(flow.snapshot().parentPaneId, parent)

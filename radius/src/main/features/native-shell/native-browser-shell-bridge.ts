@@ -115,9 +115,10 @@ interface NativeBrowserShellModule {
   updateNativeBrowserShellPanePreview?: (shellId: string, operationId: string, dataURI: string) => boolean
   copyNativeBrowserShellTearOutSource: (shellId: string, operationId: string, tabId: number,
     action: 'capture' | 'claim' | 'release' | 'position', returnFromRectJson?: string) => string | null
-  showNativeBrowserShell: (
+  showNativeBrowserShellWithModelOwner: (
     shellId: string,
     sourceWindowHandle: Buffer,
+    modelWindowHandle: Buffer,
     payloadJson: string,
     onIntent: (intentJson: string) => void,
     onGeometry: (geometryJson: string) => void,
@@ -282,6 +283,7 @@ export interface NativeBrowserShellBridge {
     onIntent: (intent: NativeBrowserShellIntent) => void,
     onGeometry: (geometry: NativeBrowserShellGeometry) => void,
     onPanePreview?: (operationId: string, tabId: number) => void,
+    modelWindowHandle?: Buffer,
   ) => boolean
   update: (shellId: string, state: NativeBrowserShellState) => boolean
   updatePanePreview?: (shellId: string, operationId: string, dataURI: string | null) => boolean
@@ -642,12 +644,13 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
         returnFromRect ? JSON.stringify(returnFromRect) : undefined)
       return json ? JSON.parse(json) as NativeTabTearOutSource : null
     },
-    isAvailable: () => moduleRef !== null,
-    show: (shellId, sourceWindowHandle, state, onIntent, onGeometry, onPanePreview) => {
-      if (!moduleRef) return false
-      return moduleRef.showNativeBrowserShell(
+    isAvailable: () => typeof moduleRef?.showNativeBrowserShellWithModelOwner === 'function',
+    show: (shellId, sourceWindowHandle, state, onIntent, onGeometry, onPanePreview, modelWindowHandle = sourceWindowHandle) => {
+      if (typeof moduleRef?.showNativeBrowserShellWithModelOwner !== 'function') return false
+      return moduleRef.showNativeBrowserShellWithModelOwner(
         shellId,
         sourceWindowHandle,
+        modelWindowHandle,
         JSON.stringify(state),
         (intentJson) => {
           // Private read-only preview request, never forwarded as a tab command.

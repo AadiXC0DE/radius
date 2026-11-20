@@ -53,6 +53,9 @@
     return segmentWidth;
   };
   CGFloat (^textWidthForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    if ([row[@"kind"] isEqual:@"selection"]) {
+      return [RadiusSettingsImportChoiceRow textWidthForRowWidth:contentWidth];
+    }
     CGFloat iconInset = NativeString(row[@"leadingIcon"], @"").length ? 38 : 0;
     if ([row[@"checkboxValue"] isKindOfClass:NSNumber.class] || [row[@"toggleValue"] isKindOfClass:NSNumber.class]) {
       CGFloat accessories = MenuOptionsForRow(row).count ? 140 : 0;
@@ -76,6 +79,9 @@
     return MAX(1.0, available);
   };
   CGFloat (^captionHeightForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    if ([row[@"kind"] isEqual:@"selection"]) {
+      return [RadiusSettingsImportChoiceRow detailHeightForText:RadiusSettingsCaption(row) rowWidth:contentWidth];
+    }
     NSTextField* measurement = [NSTextField wrappingLabelWithString:RadiusSettingsCaption(row)];
     measurement.font = [NSFont systemFontOfSize:12];
     return MAX(15.0, ceil([measurement.cell cellSizeForBounds:NSMakeRect(0, 0, textWidthForRow(row), CGFLOAT_MAX)].height));
@@ -221,6 +227,7 @@
       } else if ([kind isEqual:@"radio"] || [kind isEqual:@"selection"]) {
         RadiusSettingsChoiceRow* choice = [([kind isEqual:@"selection"] ? RadiusSettingsImportChoiceRow.class : RadiusSettingsChoiceRow.class) buttonWithTitle:label target:self action:@selector(performNativeRowAction:)];
         choice.detail = caption; choice.frame = rowView.bounds;
+        if ([kind isEqual:@"selection"]) ((RadiusSettingsImportChoiceRow*)choice).wrapsDetail = YES;
         choice.state = [row[@"selected"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
         choice.accessibilityRole = [kind isEqual:@"selection"] ? NSAccessibilityCheckBoxRole : NSAccessibilityRadioButtonRole; choice.accessibilityValue = @([row[@"selected"] boolValue]);
         choice.accessibilityLabel = label; choice.accessibilityHelp = caption;
@@ -288,6 +295,7 @@
         [checkbox sizeToFit];
         checkbox.target = self;
         checkbox.action = @selector(performNativeCheckboxAction:);
+        checkbox.identifier = [NSString stringWithFormat:@"%@:%@", self.selectedPaneId ?: @"rows", row[@"id"] ?: row[@"label"]];
         checkbox.accessibilityLabel = label;
         checkbox.accessibilityHelp = caption;
         checkbox.enabled = actionPayload != nil && (!row[@"enabled"] || [row[@"enabled"] boolValue]);

@@ -104,6 +104,8 @@
 - (BOOL)showBrowserImportProgressWithData:(NSDictionary*)data;
 - (BOOL)showBrowserImportOverwriteConfirmationWithData:(NSDictionary*)data;
 - (BOOL)closeBrowserImportDialog;
+- (void)cancelBrowserImportDialogForOwner:(NSString*)owner completion:(void (^)(BOOL))completion;
+- (void)drainCancelledBrowserImport:(BrowserImportDialogHelper*)helper completion:(void (^)(BOOL))completion;
 - (void)renderAccountPane:(NSDictionary*)pane;
 - (void)renderTabsPane:(NSDictionary*)pane;
 - (void)renderChatPane:(NSDictionary*)pane;

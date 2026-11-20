@@ -672,10 +672,17 @@
   EmitActionPayload(@{@"type" : @"noop", @"reason" : @"missing-segment-payload"});
 }
 
-- (void)performNativeCheckboxAction:(NSButton*)sender {
+- (void)performNativeCheckboxAction:(NSSwitch*)sender {
   id associated = objc_getAssociatedObject(sender, kActionPayloadKey);
   if ([associated isKindOfClass:[NSDictionary class]]) {
-    EmitActionPayload((NSDictionary*)associated);
+    // AppKit has already applied this click. Snapshot payloads describe the
+    // next value at render time and become stale during rapid toggles.
+    NSMutableDictionary* action = [associated mutableCopy];
+    BOOL checked = sender.state == NSControlStateValueOn;
+    if (action[@"value"]) action[@"value"] = @(checked);
+    else if ([action[@"type"] isEqual:@"set-update-channel"]) action[@"channel"] = checked ? @"nightly" : @"stable";
+    else if ([action[@"type"] isEqual:@"browser-sync"]) action[@"enabled"] = @(checked);
+    EmitActionPayload(action);
     return;
   }
   EmitActionPayload(@{@"type" : @"noop", @"reason" : @"missing-checkbox-payload"});

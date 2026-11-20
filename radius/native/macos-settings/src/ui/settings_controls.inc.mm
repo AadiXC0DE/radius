@@ -37,6 +37,8 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
 @property(nonatomic) BOOL prominent;
 @property(nonatomic) BOOL menuIndicator;
 @property(nonatomic) BOOL plain;
+// Opt-in text-only actions retain focus rings without a filled hover/press bezel.
+@property(nonatomic) BOOL backgroundless;
 @property(nonatomic) BOOL compactInlineBackground;
 @property(nonatomic) BOOL hovered;
 @property(nonatomic, strong) RadiusSettingsHoverTracker* hoverTracker;
@@ -332,7 +334,7 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
   CGFloat alpha = pressed ? 0.14 : hovered ? 0.10 : 0.06;
   BOOL prominent = self.prominent && self.enabled && !self.onboardingStyle;
   NSColor* fill = prominent ? (dark ? NSColor.whiteColor : HexColor(0x171717)) : [NSColor.labelColor colorWithAlphaComponent:alpha];
-  if (!self.plain || pressed || hovered || self.state == NSControlStateValueOn) {
+  if (!self.backgroundless && (!self.plain || pressed || hovered || self.state == NSControlStateValueOn)) {
     [fill setFill];
     CGFloat radius=self.compactInlineBackground?5:8;
     [[NSBezierPath bezierPathWithRoundedRect:[self actionBackgroundRect] xRadius:radius yRadius:radius] fill];
@@ -1160,10 +1162,38 @@ static void RadiusSettingsPresentMenu(NSMenu* menu, NSView* anchor) {
 @end
 
 // Full-row import selection uses the same quiet, trailing checkmark as the wizard.
+static const CGFloat RadiusImportChoiceTextInset = 10;
+// Reserve the checkmark plus its trailing inset and text gap in both layouts.
+static const CGFloat RadiusImportChoiceTextTrailingReserve = 38;
 @interface RadiusSettingsImportChoiceRow : RadiusSettingsChoiceRow
 @property(nonatomic) BOOL edgeToEdgeHighlight;
+@property(nonatomic) BOOL wrapsDetail;
++ (CGFloat)textWidthForRowWidth:(CGFloat)width;
++ (NSDictionary*)detailDrawingAttributes;
++ (CGFloat)detailHeightForText:(NSString*)text rowWidth:(CGFloat)width;
+- (NSRect)detailDrawingRect;
 @end
 @implementation RadiusSettingsImportChoiceRow
++ (CGFloat)textWidthForRowWidth:(CGFloat)width {
+  return MAX(0, width - RadiusImportChoiceTextInset - RadiusImportChoiceTextTrailingReserve);
+}
++ (NSDictionary*)detailDrawingAttributes {
+  NSMutableParagraphStyle* paragraph = [NSMutableParagraphStyle new];
+  paragraph.lineBreakMode = NSLineBreakByWordWrapping;
+  return @{NSFontAttributeName:[NSFont systemFontOfSize:12],
+    NSForegroundColorAttributeName:NSColor.secondaryLabelColor, NSParagraphStyleAttributeName:paragraph};
+}
++ (CGFloat)detailHeightForText:(NSString*)text rowWidth:(CGFloat)width {
+  return MAX(15, ceil([text boundingRectWithSize:NSMakeSize([self textWidthForRowWidth:width], CGFLOAT_MAX)
+    options:NSStringDrawingUsesLineFragmentOrigin attributes:[self detailDrawingAttributes] context:nil].size.height));
+}
+- (NSRect)detailDrawingRect {
+  // Settings has already measured the caption and grown the row. Use that
+  // height so a long source name cannot clip the preview counts that follow it.
+  CGFloat width = [self.class textWidthForRowWidth:NSWidth(self.bounds)];
+  if (!self.wrapsDetail) return NSMakeRect(RadiusImportChoiceTextInset, (self.bounds.size.height-34)/2+18, width, 16);
+  return NSMakeRect(RadiusImportChoiceTextInset, 28, width, MAX(16, self.bounds.size.height-38));
+}
 - (BOOL)hasInteractionFeedback {
   if(!self.enabled)return NO;
   if(self.hovered||self.highlighted)return YES;
@@ -1180,10 +1210,13 @@ static void RadiusSettingsPresentMenu(NSMenu* menu, NSView* anchor) {
     if(self.edgeToEdgeHighlight)NSRectFill(self.bounds);
     else [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill];
   }
-  CGFloat y = (self.bounds.size.height-(self.detail.length ? 34 : 17))/2;
+  CGFloat y = self.detail.length && self.wrapsDetail ? 10 : (self.bounds.size.height-(self.detail.length ? 34 : 17))/2;
   NSColor* color = self.enabled ? NSColor.labelColor : NSColor.disabledControlTextColor;
-  [self.title drawInRect:NSMakeRect(10,y,self.bounds.size.width-48,17) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:color}];
-  if (self.detail.length) [self.detail drawInRect:NSMakeRect(10,y+18,self.bounds.size.width-48,16) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],NSForegroundColorAttributeName:NSColor.secondaryLabelColor}];
+  [self.title drawInRect:NSMakeRect(RadiusImportChoiceTextInset,y,[self.class textWidthForRowWidth:NSWidth(self.bounds)],17) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:color}];
+  if (self.detail.length) {
+    [self.detail drawWithRect:[self detailDrawingRect] options:NSStringDrawingUsesLineFragmentOrigin
+      attributes:[self.class detailDrawingAttributes] context:nil];
+  }
   if (self.state == NSControlStateValueOn) {
     // Use resolved ink so AppKit's cached symbol does not retain the other theme's palette.
     NSColor* ink = [NSColor colorWithWhite:SettingsViewUsesDarkAppearance(self) ? 0.68 : 0.40 alpha:1];

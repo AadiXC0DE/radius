@@ -330,6 +330,7 @@ import type {
   BrowserShellWorkOSAuthSignInRequest,
   BrowserShellWorkOSAuthVerifyEmailRequest,
 } from '@shared/workos-auth/contracts'
+import type { AuthLegalDocument } from '@shared/workos-auth/legal-documents'
 import type {
   ProjectGitBranchDiffEnumerateRequest,
   ProjectGitBranchDiffEnumerateResponse,
@@ -2692,6 +2693,7 @@ declare global {
 
       profiles: BrowserShellProfilesApi
       auth: {
+        openLegalDocument: (document: AuthLegalDocument) => Promise<boolean>
         getSession: () => Promise<BrowserShellWorkOSAuthSession>
         signIn: (request?: BrowserShellWorkOSAuthSignInRequest) => Promise<BrowserShellWorkOSAuthActionResult>
         passwordSignIn: (request: BrowserShellWorkOSAuthPasswordRequest) => Promise<BrowserShellWorkOSAuthPasswordResult>

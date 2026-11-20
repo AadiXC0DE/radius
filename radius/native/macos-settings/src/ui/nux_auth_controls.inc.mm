@@ -4,6 +4,11 @@ typedef NS_ENUM(NSInteger, RadiusNuxAuthProviderIcon) {
   RadiusNuxAuthProviderIconGitHub,
 };
 
+static BOOL RadiusNuxAuthHandoffReady(NSDictionary* configuration) {
+  return [configuration[@"authenticationOnly"] isEqual:@YES] &&
+    [configuration[@"authHandoffReady"] isEqual:@YES];
+}
+
 static NSString* RadiusNuxAuthProviderIconSvg(RadiusNuxAuthProviderIcon providerIcon) {
   if (providerIcon == RadiusNuxAuthProviderIconGoogle) {
     return @"<svg viewBox=\"0 0 18 18\" xmlns=\"http://www.w3.org/2000/svg\">"
@@ -659,6 +664,28 @@ static NSImage* RadiusNuxGithubBrandImage(NSColor* color) {
 - (void)viewDidMoveToWindow { [super viewDidMoveToWindow];[self refreshProviderImage]; }
 - (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance];[self refreshProviderImage]; }
 @end
+
+// Real link controls, not text painted into the form. Keep the entire row
+// clickable and expose keyboard/VoiceOver activation without submitting auth.
+@interface RadiusNuxLegalLinkButton : NSButton
+@end
+@implementation RadiusNuxLegalLinkButton
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (void)resetCursorRects { [super resetCursorRects]; [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor]; }
+@end
+
+static NSButton* RadiusNuxLegalLink(NSString* title,id target,SEL action,NSInteger tag) {
+  RadiusNuxLegalLinkButton* button=[RadiusNuxLegalLinkButton buttonWithTitle:title target:target action:action];
+  button.bordered=NO;button.tag=tag;button.font=[NSFont systemFontOfSize:12];
+  button.attributedTitle=[[NSAttributedString alloc]initWithString:title attributes:@{
+    NSFontAttributeName:button.font,NSForegroundColorAttributeName:NSColor.linkColor,
+    NSUnderlineStyleAttributeName:@(NSUnderlineStyleSingle)}];
+  button.accessibilityRole=NSAccessibilityLinkRole;button.accessibilityLabel=title;
+  button.accessibilityHelp=@"Opens the Radius website in your browser.";
+  return button;
+}
 
 @interface RadiusNuxAuthButton : NSButton
 @property(nonatomic, assign) BOOL nuxPrimary;

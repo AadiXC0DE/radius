@@ -83,6 +83,7 @@ import {
   getPiProviderCredentialAuthStatus,
   type PiProviderAuthStatus,
 } from '@main/lib/pi/pi-auth'
+import { removeUnavailableSettingsPanes } from '@shared/settings/availability'
 import type {
   BrowserShellAgentCredentialSource,
   BrowserShellAgentCredentialType,
@@ -1132,6 +1133,7 @@ function buildNativeProfilesPane(selectedProfileId?: string): {
     name: string
     isDefault?: boolean
     isSelected?: boolean
+    spaceNames?: string[]
     colorHex?: string
     colorId?: string
   }>
@@ -1152,6 +1154,7 @@ function buildNativeProfilesPane(selectedProfileId?: string): {
         name: profile.name,
         isDefault: profile.id === defaultProfileId,
         isSelected: profile.id === resolvedSelectedProfileId,
+        spaceNames: getSpaceRegistry().list().filter(space => space.profileId === profile.id).map(space => space.name),
         colorHex: color.hex,
         colorId: color.id,
       }
@@ -1193,7 +1196,7 @@ export async function buildNativeSettingsSnapshot(
   options?: SettingsWindowShowOptions,
   buildOptions: { harnessAuthMode?: HarnessAuthSnapshotMode } = {},
 ): Promise<NativeSettingsSnapshot> {
-  const selectedPaneId = normalizeSettingsSection(options?.section)
+  let selectedPaneId = normalizeSettingsSection(options?.section)
   const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '0.0.0'
   const preferences = getNativeSettingsPreferences()
   const appearanceSnapshot = getAppearanceSnapshot()
@@ -1639,12 +1642,15 @@ export async function buildNativeSettingsSnapshot(
   }
   arrangeNativeSettingsPanes(panes)
   const savedDataProfiles = getProfileRegistry().listProfiles().filter(profile => !profile.offTheRecord)
+  // Compose the existing import presentation before pruning unavailable panes.
+  // It still expects the internal Passwords pane, which must never reach AppKit.
   for (const section of ['passwords', 'autofill'] as const) {
     panes[section] = buildSavedDataPane(section, savedDataProfiles)
   }
   panes['saved-data'] = getSavedDataLibrarySnapshot()
   arrangeSettingsImports(panes, getSettingsImportFlow())
   panes.imports = buildSettingsImportPane()
+  selectedPaneId = removeUnavailableSettingsPanes(panes, selectedPaneId)
 
   const toolbarPaneId = panes[selectedPaneId]?.parentPaneId ?? selectedPaneId
   const selectedToolbarItemId = toolbarItems.some((item) => item.paneId === toolbarPaneId) ? toolbarPaneId : 'general'

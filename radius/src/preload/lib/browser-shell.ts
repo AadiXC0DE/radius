@@ -512,6 +512,7 @@ import {
 import {
   WORKOS_AUTH_CHANGED_EVENT,
   WORKOS_AUTH_GET_SESSION_CHANNEL,
+  WORKOS_AUTH_OPEN_LEGAL_DOCUMENT_CHANNEL,
   WORKOS_AUTH_PASSWORD_SIGN_IN_CHANNEL,
   WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL,
   WORKOS_AUTH_SIGN_IN_CHANNEL,
@@ -524,6 +525,7 @@ import {
   type BrowserShellWorkOSAuthSignInRequest,
   type BrowserShellWorkOSAuthVerifyEmailRequest,
 } from '@shared/workos-auth/contracts'
+import type { AuthLegalDocument } from '@shared/workos-auth/legal-documents'
 import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_CHANNEL,
@@ -2950,6 +2952,9 @@ export const browserShell = {
   } satisfies SentryDiagnosticBridge,
 
   auth: {
+    openLegalDocument: (document: AuthLegalDocument) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_OPEN_LEGAL_DOCUMENT_CHANNEL, document) as Promise<boolean>
+    },
     getSession: () => {
       return ipcRenderer.invoke(WORKOS_AUTH_GET_SESSION_CHANNEL) as Promise<BrowserShellWorkOSAuthSession>
     },

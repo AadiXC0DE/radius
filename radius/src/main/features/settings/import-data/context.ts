@@ -23,6 +23,7 @@ export class ImportContext {
         stdout.at(-1) === 10 ? stdout.length - 1 : stdout.length,
       )
     },
+    private beforeNewKey?: () => void,
   ) {}
   key(source: ChromiumImportSource): Promise<Buffer> {
     if (this.disposed)
@@ -30,6 +31,7 @@ export class ImportContext {
     const service = CHROMIUM_IMPORT_SOURCES[source].service
     let key = this.keys.get(service)
     if (!key) {
+      this.beforeNewKey?.()
       key = this.load(service)
         .then((secret) => {
           try {

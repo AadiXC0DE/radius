@@ -50,6 +50,57 @@ test('five eager collections give the foreground surface the 99-tab last-active 
   assert(f.decisions.some(d => d.reason === 'unassigned'))
 })
 
+test('six legacy sessions remain reachable from five startup roots and an additional durable surface', () => {
+  const f = fixture(), selectedSpace = f.registry.get('work')!, inactiveSpace = f.registry.get('default')!
+  const roots = Array.from({ length: 5 }, () => f.ref('work'))
+  const windows = Array.from({ length: 6 }, (_, i) => saved(`legacy-${i}`, i + 1, i))
+  f.profiles.set('work', { version: 3, windows: roots.map(root => saved(root.sessionId, 1)), lastActiveWindowId: roots[4].sessionId })
+  f.profiles.set('default', { version: 3, windows, lastActiveWindowId: windows[0].id })
+  const originalData = JSON.stringify([...f.profiles])
+  const additional = f.router.additionalStartupRoots(selectedSpace, roots)
+  assert.equal(additional.length, 1, 'The sixth inactive session must have a reachable startup surface')
+  assert(!f.decisions.some(decision => decision.reason === 'unassigned'), 'Recovered leftovers are not unresolved anomalies')
+  f.router.reserveRestore([...additional, ...roots])
+  const restored = [...additional, ...roots].map(root => f.router.select(root, inactiveSpace).reference.sessionId)
+  assert.deepEqual(new Set(restored), new Set(windows.map(window => window.id)))
+  assert.equal(restored.at(-1), windows[0].id, 'Foreground keeps last-active priority')
+  assert.equal(JSON.stringify([...f.profiles]), originalData, 'Routing cannot rewrite tab snapshots')
+  const restarted = new SpaceSessionRouter(f.host)
+  const nextAdditional = restarted.additionalStartupRoots(selectedSpace, roots)
+  assert.deepEqual(nextAdditional, additional, 'Unsaved selected-Space placeholder has a stable durable owner')
+  restarted.reserveRestore([...nextAdditional, ...roots])
+  assert.deepEqual([...nextAdditional, ...roots].map(root => restarted.select(root, inactiveSpace).reference.sessionId), restored)
+})
+
+test('legacy recovery aligns leftovers across Spaces without stealing existing associations', () => {
+  const f = fixture(), root = f.ref('work'), protectedRoot = f.ref('default')
+  const own = f.ref(f.research.id)
+  f.router.remember(protectedRoot, { durable: true })
+  f.router.remember(own, { source: protectedRoot, durable: true })
+  const researchIds = [own.sessionId, ...Array.from({ length: 3 }, () => f.ref(f.research.id).sessionId)]
+  f.profiles.set('work', { version: 3, lastActiveWindowId: root.sessionId,
+    windows: [saved(root.sessionId, 1), ...researchIds.map(id => saved(id, 2))] })
+  f.profiles.set('default', { version: 3, lastActiveWindowId: protectedRoot.sessionId,
+    windows: [saved(protectedRoot.sessionId, 1), saved('legacy-default-1', 3), saved('legacy-default-2', 4)] })
+  const additional = f.router.additionalStartupRoots(f.registry.get('work')!, [root])
+  const allRoots = [...additional, root]
+  f.router.reserveRestore(allRoots)
+  assert.equal(allRoots.length, 4, 'Use the maximum per-Space session count, not one window per leftover')
+  assert.deepEqual(new Set(allRoots.map(source => f.router.select(source, f.research).reference.sessionId)), new Set(researchIds))
+  assert.equal(f.router.select(protectedRoot, f.research).reference.sessionId, own.sessionId)
+  const associations = f.state()!.surfaces.flat().map(ref => `${ref.profileId}:${ref.sessionId}`)
+  assert.equal(new Set(associations).size, associations.length)
+})
+
+test('no selected-Space snapshot still recovers every inactive legacy session', () => {
+  const f = fixture()
+  f.profiles.set('default', { version: 3, windows: [saved('legacy-1', 2), saved('legacy-2', 3)], lastActiveWindowId: 'legacy-2' })
+  const additional = f.router.additionalStartupRoots(f.research, [])
+  assert.equal(additional.length, 2)
+  f.router.reserveRestore(additional)
+  assert.deepEqual(new Set(additional.map(root => f.router.select(root, f.registry.get('default')!).reference.sessionId)), new Set(['legacy-1', 'legacy-2']))
+})
+
 test('newest fallback stays within its Space even when several Spaces share a Profile', () => {
   const f = fixture(), root = f.ref('default')
   const own = saved(f.registry.newWindowSessionId(f.research.id), 4, 5)

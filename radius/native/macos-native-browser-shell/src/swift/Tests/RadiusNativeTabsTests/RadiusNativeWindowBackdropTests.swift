@@ -301,6 +301,79 @@ final class RadiusNativeWindowBackdropTests: XCTestCase {
     }
   }
 
+  func testInterruptedPanePresentationRestoresDragHeadersBeforeDelayedGeometryReceipt() throws {
+    try withShell(native: true) { controller, _, _, geometries in
+      controller.update(state: splitState(axis: .horizontal, revision: 1), animated: false)
+      controller.acknowledgeBrowserCardGeometry(try XCTUnwrap(geometries().last), succeeded: true)
+      let left = try XCTUnwrap(controller.debugSplitTitleHeader(tabId: 1))
+      let right = try XCTUnwrap(controller.debugSplitTitleHeader(tabId: 2))
+      let original = [left.frame, right.frame]
+      XCTAssertFalse(left.isHidden); XCTAssertFalse(right.isHidden)
+      controller.setPanePresentationActive(true)
+      XCTAssertTrue(left.isHidden); XCTAssertTrue(right.isHidden)
+      controller.update(state: splitState(axis: .horizontal, revision: 2, sizes: [0.7, 0.3]), animated: false)
+      let pending = try XCTUnwrap(geometries().last)
+      XCTAssertFalse(controller.panePresentationReadyForHandoff)
+      // The same exit path is used by a timeout, cancellation and invalidation.
+      controller.setPanePresentationActive(false)
+      XCTAssertFalse(left.isHidden, "A missing receipt must not permanently disable the next drag")
+      XCTAssertFalse(right.isHidden)
+      XCTAssertEqual([left.frame, right.frame], original, "Restore only the last accepted hit geometry")
+      XCTAssertFalse(controller.panePresentationReadyForHandoff, "Recovery must not forge a geometry receipt")
+      controller.acknowledgeBrowserCardGeometry(pending, succeeded: true)
+      XCTAssertTrue(controller.panePresentationReadyForHandoff)
+      XCTAssertNotEqual([left.frame, right.frame], original)
+      for _ in 0..<3 {
+        controller.setPanePresentationActive(true)
+        controller.setPanePresentationActive(false)
+        XCTAssertFalse(left.isHidden); XCTAssertFalse(right.isHidden)
+      }
+    }
+  }
+
+  func testInterruptedPanePresentationRestoresAcceptedHeadersWhilePageReceiptIsMissing() throws {
+    for native in [false, true] {
+      try withShell(native: native) { controller, _, _, geometries in
+        XCTAssertTrue(controller.setViewportPresentationEnabled(true))
+        controller.update(state: splitState(axis: .horizontal), animated: false)
+        let initial = try XCTUnwrap(geometries().last)
+        controller.acknowledgeBrowserCardGeometry(initial, succeeded: true)
+        for id in [1, 2] {
+          XCTAssertTrue(controller.acknowledgeViewportPresentation(sequence: initial.sequence, tabID: id))
+        }
+        let left = try XCTUnwrap(controller.debugSplitTitleHeader(tabId: 1))
+        let right = try XCTUnwrap(controller.debugSplitTitleHeader(tabId: 2))
+        let acceptedFrames = [left.frame, right.frame]
+        controller.setPanePresentationActive(true)
+        let incoming = RadiusNativeBrowserShellState(nativeLayoutRevision: 2, shellId: "glass", activeTabId: 3,
+          singlePaneLayout: .init(layoutRevision: 2), splitPaneToolbars: [
+            .init(cellId: "a", tabId: 1, addressBarPresentation: .init(tabId: 1)),
+            .init(cellId: "b", tabId: 3, addressBarPresentation: .init(tabId: 3))],
+          tabs: [.init(tabId: 1, title: "First"), .init(tabId: 3, title: "Incoming", active: true)],
+          splitLayout: .init(slots: [.init(id: "slot", root: .split(id: "split", axis: .horizontal,
+            children: [.leaf(id: "a", tabId: 1), .leaf(id: "b", tabId: 3)], sizes: [0.7, 0.3]))],
+            activeSlotId: "slot", focusedCellId: "b"))
+        controller.update(state: incoming, animated: false)
+        let pending = try XCTUnwrap(geometries().last)
+        controller.acknowledgeBrowserCardGeometry(pending, succeeded: true)
+        XCTAssertFalse(controller.panePresentationReadyForHandoff)
+        for _ in 0..<3 {
+          controller.setPanePresentationActive(false)
+          XCTAssertFalse(left.isHidden, "Page readiness must not own the next drag's input")
+          XCTAssertFalse(right.isHidden)
+          XCTAssertEqual([left.frame, right.frame], acceptedFrames)
+          XCTAssertFalse(controller.panePresentationReadyForHandoff)
+          controller.setPanePresentationActive(true)
+        }
+        controller.setPanePresentationActive(false)
+        XCTAssertTrue(controller.acknowledgeViewportPresentation(sequence: pending.sequence, tabID: 3))
+        XCTAssertTrue(controller.panePresentationReadyForHandoff)
+        XCTAssertFalse(try XCTUnwrap(controller.debugSplitTitleHeader(tabId: 3)).isHidden)
+        XCTAssertNotEqual(left.frame, acceptedFrames[0])
+      }
+    }
+  }
+
   func testPaneHandoffRestoresChromeBeforeNativeReleaseOnlyAfterBothReceipts() throws {
     try withShell(native: true) { controller, backdrop, _, geometries in
       let root = try XCTUnwrap(backdrop.superview)

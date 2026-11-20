@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm'
 import * as coordinator from '../../src/main/features/nux/nux-import-coordinator'
 import * as outcomes from '../../src/main/features/nux/nux-import-outcome'
 import { createNuxImportResultPage } from '../../src/main/features/nux/nux-import-result-page'
+import { createNuxImportDrain } from '../../src/main/features/nux/nux-import-drain'
 import { defaultSpaceLook } from '../../src/shared/profiles/space-look'
 import { runBrowserImportLaunch } from '../../src/main/features/profiles/import/browser-import-launch'
 
@@ -60,6 +61,8 @@ const main = readFileSync(new URL('../../src/main/index.ts', import.meta.url), '
 const start = main.indexOf("  if (action.type === 'start-import') {")
 const end = main.indexOf("  if (action.type === 'connect-harness') {", start)
 const code = ts.transpileModule(`export async function startImport() {
+  const nativeNuxImportDrain = createNuxImportDrain();
+  const nativeNuxSkip = { requested: () => false };
   let startupNativeNuxPreparation = null;
   const prewarmStartupNativeNuxBrowser = () => {};
   const nuxProfileDebug = () => {};
@@ -80,7 +83,7 @@ for (const condition of ['missing-profile', 'missing-space', 'default-rejected',
     const phases: string[] = [], failures: string[] = []
     const exports = {} as { startImport: () => Promise<void> }
     runInNewContext(code, {
-      exports, console, nativeNuxImportLifecycle: lifecycle,
+      exports, console, createNuxImportDrain, nativeNuxImportLifecycle: lifecycle,
       nativeNuxBrowserImportDiscovery: { consume: async () => ({ profiles: [], warnings: [] }) },
       nativeNuxAnalytics: { interaction() {}, stepFailed: (_: string, reason: string) => failures.push(reason) },
       profileRegistry: {
@@ -135,7 +138,7 @@ for (const stage of ['discovery', 'wizard', 'cancelled-wizard', 'failed-wizard']
     }
     const exports = {} as { startImport: () => Promise<void> }
     runInNewContext(code, {
-      exports, console,
+      exports, console, createNuxImportDrain,
       nativeNuxImportLifecycle: lifecycle,
       nativeNuxImportResultPage: resultPage,
       nativeNuxBrowserImportDiscovery: {
@@ -223,7 +226,7 @@ test('a missing native host is rejected before any update or discovery, even wit
   lifecycle.startSession()
   const exports = {} as { startImport: () => Promise<void> }
   runInNewContext(code, {
-    exports,
+    exports, createNuxImportDrain,
     nativeNuxImportLifecycle: lifecycle,
     nativeNuxBrowserImportDiscovery: { consume: () => assert.fail('discovery checked after absent host') },
     bridge: { focusNuxWindow: () => false, updateNuxWindow: () => assert.fail('absent host updated') },
@@ -259,7 +262,7 @@ for (const status of ['completed', 'partial', 'failed', 'cancelled', 'skipped'] 
       : { status, importedProfileIds: [], importedProfileCount: 0, failedProfileCount: 0, warningCount: 0, categories: [] }
     const exports = {} as { startImport: () => Promise<void> }
     runInNewContext(code, {
-      exports, console,
+      exports, console, createNuxImportDrain,
       nativeNuxImportLifecycle: lifecycle,
       nativeNuxImportResultPage: { ...resultPage, show: () => assert.fail('Settled import must not create a pending result page') },
       nativeNuxBrowserImportDiscovery: { consume: async () => {

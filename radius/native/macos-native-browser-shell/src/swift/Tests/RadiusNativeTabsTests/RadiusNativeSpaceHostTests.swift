@@ -4,6 +4,83 @@ import XCTest
 
 @MainActor
 final class RadiusNativeSpaceHostTests: XCTestCase {
+  private func paneState(_ base: RadiusNativeBrowserShellState, count: Int,
+                         revision: Int, fullscreen: Bool = false) -> RadiusNativeBrowserShellState {
+    let tabs = (1...count).map { RadiusNativeTab(tabId: $0, title: "Pane \($0)",
+      url: "https://example.test/\($0)", active: $0 == 1) }
+    let children = tabs.map { RadiusNativeTabSlotNode.leaf(id: "cell-\($0.tabId)", tabId: $0.tabId) }
+    let root = count == 1 ? children[0]
+      : RadiusNativeTabSlotNode.split(id: "split", axis: .horizontal, children: children, sizes: nil)
+    let slot = RadiusNativeTabSlot(id: "slot-\(base.shellId)", root: root)
+    return .init(revision: revision, nativeRevision: revision, nativeLayoutRevision: revision,
+      shellId: base.shellId, spaces: base.spaces, activeTabId: 1, sidebarWidth: 260,
+      contentFullscreen: fullscreen,
+      singlePaneLayout: .init(enabled: count == 1, targetWebContentsId: count == 1 ? 1 : nil),
+      splitPaneToolbars: count == 1 ? [] : tabs.map {
+        .init(cellId: "cell-\($0.tabId)", tabId: $0.tabId,
+          addressBarPresentation: .init(tabId: $0.tabId, url: $0.url))
+      }, tabs: tabs, tabGroups: [.init(id: "group", name: "Owned group", tabIds: tabs.map(\.tabId))],
+      splitLayout: .init(slots: [slot], activeSlotId: slot.id, focusedCellId: "cell-1"))
+  }
+
+  func testWarmSpacePublishesPreparedPaneInputWithoutAnotherLayout() throws {
+    for count in [1, 2, 4, 8] {
+      let f = try Fixture(); defer { f.close() }
+      for index in f.shells.indices {
+        f.states[index] = paneState(f.states[index], count: count, revision: 10 + index)
+        f.shells[index].update(state: f.states[index], animated: false)
+        XCTAssertEqual(f.shells[index].paneInputConfigurationRevision, index == 0 ? 10 : nil)
+        if index != 0 { XCTAssertNil(f.shells[index].debugSidebarPaneInputSlotId) }
+      }
+      let frames = f.roots.map(\.frame)
+      var previous = 0
+      for selected in [1, 2, 0, 2, 1, 0] {
+        let target = f.shells[selected], reuse = target.spaceLayoutReuseCount
+        XCTAssertTrue(target.presentSpace(from: f.shells[previous], direction: 1))
+        XCTAssertEqual(target.paneInputConfigurationRevision, UInt64(10 + selected))
+        XCTAssertEqual(target.debugSidebarPaneInputSlotId, "slot-\(target.state.shellId)")
+        XCTAssertNil(f.shells[previous].paneInputConfigurationRevision)
+        XCTAssertNil(f.shells[previous].debugSidebarPaneInputSlotId)
+        XCTAssertEqual(target.spaceLayoutReuseCount, reuse + 1, "Input rebinding must keep the warm-layout fast path")
+        XCTAssertEqual(f.roots.map(\.frame), frames)
+        XCTAssertEqual(target.state, f.states[selected], "Presentation must not mutate the native model or focus")
+        previous = selected
+      }
+    }
+  }
+
+  func testHiddenModelUpdatesPrimeLatestInputButFullscreenStaysIneligible() throws {
+    let f = try Fixture(); defer { f.close() }
+    let target = f.shells[1]
+    target.update(state: paneState(f.states[1], count: 2, revision: 20), animated: false)
+    target.update(state: paneState(f.states[1], count: 8, revision: 21), animated: false)
+    XCTAssertNil(target.paneInputConfigurationRevision)
+    XCTAssertTrue(target.presentSpace(from: f.shells[0], direction: 1))
+    XCTAssertEqual(target.paneInputConfigurationRevision, 21)
+    XCTAssertEqual(target.spaceLayoutReuseCount, 1)
+    XCTAssertTrue(f.shells[0].presentSpace(from: target, direction: -1))
+    target.update(state: paneState(f.states[1], count: 4, revision: 22, fullscreen: true), animated: false)
+    XCTAssertTrue(target.presentSpace(from: f.shells[0], direction: 1))
+    XCTAssertNil(target.paneInputConfigurationRevision)
+    XCTAssertNil(target.debugSidebarPaneInputSlotId)
+    target.update(state: paneState(f.states[1], count: 4, revision: 23), animated: false)
+    XCTAssertEqual(target.paneInputConfigurationRevision, 23)
+  }
+
+  func testExplicitPresentationRestoresInputFromTheLatestHiddenModel() throws {
+    let f = try Fixture(); defer { f.close() }
+    let target = f.shells[0]
+    target.update(state: paneState(f.states[0], count: 2, revision: 30), animated: false)
+    XCTAssertEqual(target.paneInputConfigurationRevision, 30)
+    XCTAssertTrue(target.setSpacePresented(false))
+    XCTAssertNil(target.paneInputConfigurationRevision)
+    target.update(state: paneState(f.states[0], count: 4, revision: 31), animated: false)
+    XCTAssertNil(target.paneInputConfigurationRevision)
+    XCTAssertTrue(target.setSpacePresented(true))
+    XCTAssertEqual(target.paneInputConfigurationRevision, 31)
+    XCTAssertEqual(target.debugSidebarPaneInputSlotId, "slot-\(target.state.shellId)")
+  }
+
   func testRepeatedRehostNeverLeavesDuplicateSidebarRowsOrChrome() throws {
     let f = try Fixture(sharedPinned: true, sharedPinnedCount: 4, grouped: true)
     defer { f.close() }

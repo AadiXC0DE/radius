@@ -43,6 +43,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const viewports: Array<readonly geometry.NativeBrowserShellBrowserTabViewport[]> = []
   const hidden: string[] = []
   const handles: Buffer[] = []
+  const modelHandles: Array<Buffer | undefined> = []
   const presented: boolean[] = []
   const rehosted: Buffer[] = []
   let resumeCount = 0
@@ -85,8 +86,9 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const bridge = {
     updatePanePreview: (...args: unknown[]) => { panePreviewUpdates.push(args); return true },
     isAvailable: () => true,
-    show: (_id: string, _handle: Buffer, state: contracts.NativeBrowserShellState, onIntent: typeof intentListener) => {
-      handles.push(_handle); published.push(state); intentListener = onIntent; return showSucceeds
+    show: (_id: string, _handle: Buffer, state: contracts.NativeBrowserShellState, onIntent: typeof intentListener,
+      _geometry: unknown, _preview: unknown, modelHandle?: Buffer) => {
+      handles.push(_handle); modelHandles.push(modelHandle); published.push(state); intentListener = onIntent; return showSucceeds
     },
     update: (_id: string, state: contracts.NativeBrowserShellState) => { published.push(state); return true },
     updateAppUpdate: (_id: string, presentation: updatePresentation.NativeSidebarUpdatePresentation) => { updatePresentations.push(presentation); return true },
@@ -175,7 +177,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
       return exports.presentNativeBrowserShellSpace(sender as unknown as Electron.WebContents,
         sender as unknown as Electron.WebContents, 1)
     },
-    diagnostics, sender, bounds, viewports, hidden, timers, published, refreshSpaces, handles, presented, hostHandle, rehosted,
+    diagnostics, sender, bounds, viewports, hidden, timers, published, refreshSpaces, handles, modelHandles, presented, hostHandle, rehosted,
     rehost: () => { retained = false; return exports.rehostNativeBrowserShell(sender as unknown as Electron.WebContents) },
     updatePresentations, updateActions, acknowledged, forwarded,
     panePreviewUpdates,
@@ -222,6 +224,7 @@ test('a retained shell attaches to the physical host while its logical owner rem
   const runtime = setup(true, undefined, false, true)
   assert.equal(runtime.show(), true)
   assert.deepEqual(runtime.handles, [runtime.hostHandle])
+  assert.deepEqual(runtime.modelHandles, [Buffer.alloc(8)], 'Native model access must use the logical runtime, not the empty host')
   assert.deepEqual(runtime.presented, [false])
   assert.equal(runtime.owner(), 'lifecycle-test')
   assert.deepEqual(runtime.diagnostics, ['native-shell:attach-request', 'native-shell:attached'])

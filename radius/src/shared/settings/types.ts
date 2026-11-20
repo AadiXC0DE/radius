@@ -313,6 +313,8 @@ export type NativeSettingsProfileItemSnapshot = {
   name: string
   isDefault?: boolean
   isSelected?: boolean
+  /** Names of the dependent Spaces removed together with this Profile. */
+  spaceNames?: string[]
   /** Resolved hex color (e.g. "#1F1F23") for the profile dot. */
   colorHex?: string
   /** Palette identifier (e.g. "graphite"). Used as the source of truth. */

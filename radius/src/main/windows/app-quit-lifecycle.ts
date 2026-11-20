@@ -5,6 +5,15 @@ import { setImmediate } from 'node:timers'
 type QuitEvent = { preventDefault(): void }
 type QuitPhase = 'idle' | 'preparing' | 'voting' | 'cleaning' | 'ready'
 
+/** Set by launches nobody attends (eval and replay harnesses). The quit warning
+ * waits for an answer, so there a quit request never finished: the harness had
+ * to kill the app with the dialog still open. */
+export const SKIP_QUIT_CONFIRMATION_ENV = 'BROWSER_SHELL_SKIP_QUIT_CONFIRMATION'
+
+export function quitConfirmationSkipped(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[SKIP_QUIT_CONFIRMATION_ENV] === '1'
+}
+
 /** Save while renderers exist; tear down services only after native unload
  * decisions have accepted every window. A veto must leave the app usable. */
 export class AppQuitLifecycle {
