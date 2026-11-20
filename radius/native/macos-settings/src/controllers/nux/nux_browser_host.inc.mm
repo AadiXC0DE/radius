@@ -55,6 +55,35 @@ static void RadiusNuxTracePointer(NSEvent* event,NSView* root,NSString* route) {
     hit==root||[hit isDescendantOf:root]);
 }
 
+// Pure frame contracts keep screen bounds independent of WindowServer state.
+// The host remains responsible for reading its current screen and restoring
+// the original AppKit constraints when the Settings import lease ends.
+static NSRect RadiusNuxSettingsImportFrame(NSRect original, NSSize preferred, NSRect available) {
+  if (NSIsEmptyRect(available)) return original;
+  NSRect frame = original;
+  frame.size.width = MIN(NSWidth(available), MAX(NSWidth(frame), preferred.width));
+  frame.size.height = MIN(NSHeight(available), MAX(NSHeight(frame), preferred.height));
+  frame.origin.x = MIN(MAX(NSMidX(original) - frame.size.width / 2, NSMinX(available)), NSMaxX(available) - frame.size.width);
+  frame.origin.y = MIN(MAX(NSMaxY(original) - frame.size.height, NSMinY(available)), NSMaxY(available) - frame.size.height);
+  return frame;
+}
+
+static NSRect RadiusNuxSettingsRestoredFrame(NSRect original, NSRect imported, NSRect current, NSRect available) {
+  NSRect frame = original;
+  if (!NSEqualRects(current, imported)) {
+    // Keep the user's new location, but release the temporary import size.
+    frame.origin.x = NSMidX(current) - NSWidth(frame) / 2;
+    frame.origin.y = NSMaxY(current) - NSHeight(frame);
+  }
+  if (!NSIsEmptyRect(available)) {
+    frame.size.width = MIN(NSWidth(frame), NSWidth(available));
+    frame.size.height = MIN(NSHeight(frame), NSHeight(available));
+    frame.origin.x = MIN(MAX(NSMinX(frame), NSMinX(available)), NSMaxX(available) - NSWidth(frame));
+    frame.origin.y = MIN(MAX(NSMinY(frame), NSMinY(available)), NSMaxY(available) - NSHeight(frame));
+  }
+  return frame;
+}
+
 // A view lease on an existing Electron NSWindow, never a replacement window.
 // Keep Chromium's delegate and content view alive for the entire NUX.
 @interface RadiusNuxBrowserHost : NSObject
@@ -76,7 +105,16 @@ static void RadiusNuxTracePointer(NSEvent* event,NSView* root,NSString* route) {
 @property(nonatomic) BOOL finishing;
 @property(nonatomic) BOOL completed;
 @property(nonatomic) BOOL detached;
+@property(nonatomic, readonly) BOOL settingsImport;
+@property(nonatomic) NSRect settingsFrame;
+@property(nonatomic) NSRect importFrame;
+@property(nonatomic) NSSize settingsMinSize;
+@property(nonatomic) NSSize settingsMaxSize;
+@property(nonatomic, strong) NSView* settingsContent;
+@property(nonatomic) BOOL settingsAutoresizesSubviews;
+@property(nonatomic) NSSize settingsContentSize;
 - (instancetype)initWithBrowserView:(NSView*)view;
+- (instancetype)initWithSettingsView:(NSView*)view;
 - (void)keepOverlayAboveBrowser;
 - (void)detach;
 - (BOOL)complete:(void (^)(void))completion;
@@ -84,6 +122,38 @@ static void RadiusNuxTracePointer(NSEvent* event,NSView* root,NSString* route) {
 @end
 
 @implementation RadiusNuxBrowserHost
+- (instancetype)initWithSettingsView:(NSView*)view {
+  self = [self initWithBrowserView:view];
+  if (!self) return nil;
+  _settingsImport = YES;
+  NSWindow* window = self.window;
+  self.settingsFrame = window.frame;
+  self.settingsMinSize = window.minSize;
+  self.settingsMaxSize = window.maxSize;
+  // The import overlay is a sibling of Settings, not a new Settings viewport.
+  // Keep the underlying sidebar/page at their real size while the window is
+  // leased: snapshot updates may rebuild manually laid-out pane children, and
+  // building them at the temporary import width leaves them clipped on return.
+  // Preserving the existing hierarchy also preserves drafts, scroll and focus;
+  // detaching must not rebuild or navigate the Settings page to repair layout.
+  self.settingsContent = window.contentView;
+  self.settingsAutoresizesSubviews = self.settingsContent.autoresizesSubviews;
+  self.settingsContentSize = self.settingsContent.bounds.size;
+  self.settingsContent.autoresizesSubviews = NO;
+  // Settings normally has a compact fixed size. Lease enough room for the
+  // shared import pages without changing the browser/onboarding window policy.
+  NSRect available = window.screen.visibleFrame;
+  if (!NSIsEmptyRect(available)) {
+    NSSize desired = [window frameRectForContentRect:NSMakeRect(0, 0, 1180, 720)].size;
+    NSRect frame = RadiusNuxSettingsImportFrame(self.settingsFrame, desired, available);
+    window.minSize = frame.size;
+    window.maxSize = frame.size;
+    [window setFrame:frame display:NO];
+  }
+  self.importFrame = window.frame;
+  [self keepOverlayAboveBrowser];
+  return self;
+}
 - (instancetype)initWithBrowserView:(NSView*)view {
   NSWindow* window = view.window;
   NSView* content = window.contentView;
@@ -220,6 +290,21 @@ static void RadiusNuxTracePointer(NSEvent* event,NSView* root,NSString* route) {
   self.closeObserver = nil; self.resizeObserver = nil;
   [self.overlay.layer removeAllAnimations];
   [self.overlay removeFromSuperview];
+  if (self.settingsImport) {
+    NSRect frame = RadiusNuxSettingsRestoredFrame(self.settingsFrame, self.importFrame, window.frame, window.screen.visibleFrame);
+    window.minSize = self.settingsMinSize;
+    window.maxSize = self.settingsMaxSize;
+    [window setFrame:frame display:NO];
+    self.settingsContent.autoresizesSubviews = self.settingsAutoresizesSubviews;
+    // The window may have moved to a smaller screen during import. AppKit did
+    // not resize these children while leased; apply only the net change from
+    // their ORIGINAL viewport, never the temporary import size. A replacement
+    // content view belongs to its new owner and must not be laid out by us.
+    if (window.contentView == self.settingsContent && self.settingsAutoresizesSubviews &&
+        !NSEqualSizes(self.settingsContent.bounds.size, self.settingsContentSize))
+      [self.settingsContent resizeSubviewsWithOldSize:self.settingsContentSize];
+    self.settingsContent = nil;
+  }
   window.autorecalculatesKeyViewLoop = self.previousAutoKeyLoop;
   window.defaultButtonCell = self.previousDefaultButton;
   for (NSDictionary* state in self.windowButtonState) {
