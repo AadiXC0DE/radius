@@ -336,7 +336,6 @@ function syncNativeBrowserTabRestore(
   snapshot: BrowserShellTabSessionSnapshot | null,
 ): void {
   if (!snapshot?.tabs.length) return
-  const candidate = window as BrowserWindowWithBrowserTabs
   const diagnostics = readNativeBrowserTabRestoreDiagnostics(window)
   if (
     diagnostics &&
@@ -356,18 +355,10 @@ function syncNativeBrowserTabRestore(
     })
     return
   }
-  if (typeof candidate.setBrowserTabPinned !== 'function') return
-  for (const [index, nativeTab] of nativeTabs.entries()) {
-    const expectedPinned = Boolean(snapshot.tabs[index]?.pinned)
-    if (nativeTab.pinned === expectedPinned) continue
-    const updated = candidate.setBrowserTabPinned(nativeTab.id, expectedPinned)
-    if (!updated || updated.pinned !== expectedPinned) {
-      console.warn('[browser-shell] failed to sync native browser tab pinned state', {
-        tabId: nativeTab.id,
-        expectedPinned,
-      })
-    }
-  }
+  // The constructor has already restored pins and groups in Chromium's
+  // canonical pin-band order. Saved array positions need not match that order:
+  // replaying their pin flags can pin (and ungroup) an unrelated restored tab.
+  // Keep this boundary observational; native restore owns the committed model.
 }
 
 export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): BrowserWindow {
