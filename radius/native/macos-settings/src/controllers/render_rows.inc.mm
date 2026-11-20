@@ -289,6 +289,7 @@
         [checkbox sizeToFit];
         checkbox.target = self;
         checkbox.action = @selector(performNativeCheckboxAction:);
+        checkbox.identifier = [NSString stringWithFormat:@"%@:%@", self.selectedPaneId ?: @"rows", row[@"id"] ?: row[@"label"]];
         checkbox.accessibilityLabel = label;
         checkbox.accessibilityHelp = caption;
         checkbox.enabled = actionPayload != nil && (!row[@"enabled"] || [row[@"enabled"] boolValue]);
