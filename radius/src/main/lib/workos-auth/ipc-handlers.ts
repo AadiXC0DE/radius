@@ -1,7 +1,9 @@
-import { ipcMain } from 'electron'
+import { ipcMain, shell } from 'electron'
+import { authLegalDocumentUrl } from '@shared/workos-auth/legal-documents'
 
 import {
   WORKOS_AUTH_GET_SESSION_CHANNEL,
+  WORKOS_AUTH_OPEN_LEGAL_DOCUMENT_CHANNEL,
   WORKOS_AUTH_PASSWORD_SIGN_IN_CHANNEL,
   WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL,
   WORKOS_AUTH_SIGN_IN_CHANNEL,
@@ -48,4 +50,16 @@ export function registerWorkOSAuthIpcHandlers(handlers: WorkOSAuthIpcHandlers): 
     (_event, request: BrowserShellWorkOSAuthVerifyEmailRequest) => handlers.verifyEmail(request),
   )
   ipcMain.handle(WORKOS_AUTH_SIGN_OUT_CHANNEL, () => handlers.signOut())
+  // Legal documents must remain available before authentication. Accept a
+  // document identity, never an arbitrary renderer-supplied external URL.
+  ipcMain.handle(WORKOS_AUTH_OPEN_LEGAL_DOCUMENT_CHANNEL, async (_event, document: unknown) => {
+    const url = authLegalDocumentUrl(document)
+    if (!url) return false
+    try {
+      await shell.openExternal(url)
+      return true
+    } catch {
+      return false
+    }
+  })
 }

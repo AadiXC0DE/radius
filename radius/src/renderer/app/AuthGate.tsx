@@ -7,6 +7,7 @@ import {
   type BrowserShellWorkOSAuthSession,
   type BrowserShellWorkOSAuthPendingEmailVerification,
 } from '@shared/workos-auth/contracts'
+import { AUTH_LEGAL_DOCUMENTS, type AuthLegalDocument } from '@shared/workos-auth/legal-documents'
 import { rendererAuthSessionStore } from '@renderer/features/auth/renderer-auth-session-store'
 import '@renderer/shared/styles/auth-gate-assets.css'
 
@@ -262,10 +263,21 @@ export function AuthForm({
   const [emailVerification, setEmailVerification] = React.useState<EmailVerificationState | null>(null)
   const [verificationCode, setVerificationCode] = React.useState('')
   const [error, setError] = React.useState<string | null>(null)
+  const [legalError, setLegalError] = React.useState<string | null>(null)
   const busy = externalBusy || pending !== null
   const isSignup = mode === 'signup'
   const isVerifyingEmail = emailVerification !== null
   const visibleError = error ?? externalError
+
+  const openLegalDocument = async (document: AuthLegalDocument) => {
+    setLegalError(null)
+    try {
+      if (await window.browserShell.auth.openLegalDocument(document)) return
+    } catch {
+      // Preserve the current credential/verification step when opening fails.
+    }
+    setLegalError('Radius could not open this document. You can copy its link and open it in your browser.')
+  }
 
   React.useEffect(() => {
     setMode(initialMode)
@@ -718,6 +730,28 @@ export function AuthForm({
           </p>
         </div>
       ) : null}
+
+      <nav className="radius-auth-gate__legal" aria-label="Legal documents">
+        {(['terms', 'privacy'] as const).map((document) => (
+          <a
+            key={document}
+            data-legal-document={document}
+            href={AUTH_LEGAL_DOCUMENTS[document].url}
+            onClick={(event) => {
+              event.preventDefault()
+              void openLegalDocument(document)
+            }}
+            onAuxClick={(event) => {
+              if (event.button !== 1) return
+              event.preventDefault()
+              void openLegalDocument(document)
+            }}
+          >
+            {AUTH_LEGAL_DOCUMENTS[document].label}
+          </a>
+        ))}
+      </nav>
+      {legalError ? <p className="radius-auth-gate__legal-error" role="alert">{legalError}</p> : null}
 
       {visibleError ? (
         <p className="radius-auth-gate__error" role="alert">
