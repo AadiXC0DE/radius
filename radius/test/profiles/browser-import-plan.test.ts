@@ -10,6 +10,8 @@ import * as startup from '../../src/shared/profiles/imported-tabs-startup.ts'
 import type { BrowserImportSource, BrowserShellProfileRecord, ImportBrowserProfileInput } from '../../src/shared/profiles/contracts.ts'
 import type { findMatchingBrowserImport, runBrowserImport } from '../../src/main/features/profiles/import/browser-import-orchestrator.ts'
 import { BrowserImportReceiptStore, importPlanFingerprint, reuseImportResult, storeImportResult } from '../../src/main/features/profiles/import/browser-import-receipts.ts'
+import { browserImportOutcomeFromRun, nuxImportResultMessage } from '../../src/main/features/nux/nux-import-outcome'
+import { diaOutcomeFixture, DIA_COMPATIBILITY_NOTE } from './fixtures/dia-import-outcomes'
 
 const temporaryDirectories: string[] = []
 test.after(() => temporaryDirectories.forEach(directory => rmSync(directory, { recursive: true, force: true })))
@@ -89,7 +91,7 @@ function harness(options: { failSpace?: string; failProfile?: string; failOrder?
       cookies.push(request.profile.id)
       if (options.partialCookies) return { imported: ['cookies'], counts: { cookies: 879 },
         skipped: { cookies: 1 }, warnings: ['Some sign-ins were rejected by the browser.'],
-        warningDetails: [{ surface: 'cookies', count: 1, reason: 'Rejected entry' }] }
+        warningDetails: [{ surface: 'cookies', count: 1, reason: 'Entries were duplicates, unreadable, or rejected by the destination.' }] }
       return { imported: ['cookies'], counts: { cookies: 3 }, warnings: [], skipped: {} }
     } },
     './browser-extension-import': {}, './safari-archive-import': {},
@@ -137,6 +139,21 @@ test('orchestrator imports account data once and preserves interleaved source-sp
   ])
   assert.equal(result.profiles[2].summary.counts?.cookies, undefined, 'Account totals must not be double-counted')
   assert.deepEqual(h.order(), [`${first}:space-a`, `${second}:space-a`, `${first}:b`])
+})
+
+test('actual single-account orchestrator produces the filmed cookie diagnostics without a false unknown reason', async () => {
+  const h = harness({ partialCookies: true })
+  const result = await h.run({ profiles: [input({ sourceBrowser: 'dia' })] })
+  const fixture = diaOutcomeFixture('cookie-warning')
+  assert.deepEqual(Array.from(result.profiles[0].summary.warnings), fixture.profiles[0].summary.warnings.filter(w => w !== DIA_COMPATIBILITY_NOTE))
+  const outcome = browserImportOutcomeFromRun(result, 1)
+  assert.equal(outcome.status, 'partial')
+  assert.equal(outcome.warningCount, 3, 'three diagnostic messages about one affected cookie')
+  const message = nuxImportResultMessage(outcome, 'settings')
+  assert.match(message.detail, /Cookies: 1 reported item needs review/)
+  assert.match(message.detail, /Skipped or rejected records:/)
+  assert.match(message.detail, /Saving not confirmed:/)
+  assert.doesNotMatch(message.detail, /Other warning:/)
 })
 
 test('17 Arc Spaces survive one skipped cookie out of 880 in their shared account', async () => {

@@ -1,11 +1,52 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { discoverBrowserProfiles } from '../../../packages/profile-extractor/src/profile-extractor'
 import { browserImportOutcomeFromRun, nuxImportResultMessage } from '../../src/main/features/nux/nux-import-outcome'
 import { diaOutcomeFixture, DIA_COMPATIBILITY_NOTE } from './fixtures/dia-import-outcomes'
+
+test('cookie fixture diagnostics come from the actual writer and Chromium secret-import adapter', async () => {
+  const app = new EventEmitter()
+  const session = { cookies: { async set() { throw new Error('Synthetic destination rejection') }, async flushStore() {} } }
+  function load<T>(path: string, dependencies: Record<string, unknown>): T {
+    const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText
+    const exports = {}
+    runInNewContext(code, { exports, setTimeout, clearTimeout, Buffer,
+      require: (id: string) => dependencies[id] ?? {},
+    })
+    return exports as T
+  }
+  const writer = load<typeof import('../../src/main/features/settings/import-data/writer')>(
+    '../../src/main/features/settings/import-data/writer.ts', { electron: { app } })
+  let contextDisposed = false
+  const adapter = load<typeof import('../../src/main/features/profiles/import/browser-secret-import')>(
+    '../../src/main/features/profiles/import/browser-secret-import.ts', {
+      electron: { app, session: { fromPartition: () => session } },
+      '@shared/profiles/import-sources': { isChromiumImportSource: (source: string) => source === 'dia' },
+      '@main/features/settings/import-data/context': { ImportContext: class { async dispose() { contextDisposed = true } } },
+      '@main/features/settings/import-data/writer': writer,
+      '@main/features/settings/import-data/chromium-reader': { ChromiumImportReader: class {
+        async read() { return { skipped: 0, batch: { kind: 'cookies', entries: [{ url: 'https://fixture.invalid', name: 'test', value: 'synthetic' }] } } }
+      } },
+    })
+  const fixture = diaOutcomeFixture('cookie-warning')
+  const profile = fixture.profiles[0].profile
+  assert.ok(profile)
+  const result = await adapter.importBrowserSecretsToProfile({ sourceBrowser: 'dia', sourceProfilePath: '/synthetic/dia',
+    profile, stores: { cookies: true, passwords: false, creditCards: false }, allowKeychainPrompt: true })
+  assert.equal(result.skipped.cookies, 1)
+  assert.deepEqual(Array.from(result.warnings), [fixture.profiles[0].summary.warnings[1]])
+  assert.deepEqual(JSON.parse(JSON.stringify(result.warningDetails)), fixture.profiles[0].summary.warningDetails)
+  assert.equal(app.listenerCount('child-process-gone'), 0)
+  assert.equal(contextDisposed, true)
+})
 
 test('the ignored compatibility note is produced by real Dia discovery against a synthetic profile', () => {
   const home = mkdtempSync(join(tmpdir(), 'dia-outcome-discovery-'))
@@ -39,16 +80,65 @@ test('Settings success is compact and does not imply unknown totals or zero fail
   assert.ok(message.detail.length < 250)
 })
 
-test('one real cookie warning survives compatibility-note classification with an actionable Settings result', () => {
+test('one rejected cookie keeps production diagnostics without inventing another unclassified issue', () => {
   const outcome = browserImportOutcomeFromRun(diaOutcomeFixture('cookie-warning'), 5)
   assert.equal(outcome.status, 'partial')
-  assert.equal(outcome.warningCount, 1)
+  assert.equal(outcome.warningCount, 3, 'rejection, skipped summary, and verification warning; not three affected cookies')
   const message = nuxImportResultMessage(outcome, 'settings')
   assert.match(message.detail, /Cookies: 1 .*review/)
   assert.match(message.detail, /sign in again/i)
-  assert.match(message.detail, /Destination rejected data:/)
+  assert.match(message.detail, /Skipped or rejected records:/)
+  assert.doesNotMatch(message.detail, /Other warning:|Destination rejected data:|Skipped records:/)
   assert.doesNotMatch(message.detail, /0 profiles could not|total unavailable|6 import warnings/)
   assert.doesNotMatch(message.detail, /Synthetic|fixture-|\/synthetic/)
+})
+
+test('counted summaries classify only with their exact known structured reason and matching count', () => {
+  for (const [surface, label] of [['cookies', 'Cookie'], ['passwords', 'Password'], ['creditCards', 'Credit card']] as const) {
+    const run = diaOutcomeFixture()
+    run.profiles[0].summary.warnings.push(`${label} import skipped 2 entries.`)
+    run.profiles[0].summary.warningDetails = [{ surface, count: 2, reason: 'skipped by the browser import API' }]
+    run.warnings = run.profiles.flatMap(p => p.summary.warnings)
+    run.warningDetails = run.profiles[0].summary.warningDetails
+    let message = nuxImportResultMessage(browserImportOutcomeFromRun(run, 5), 'settings')
+    assert.doesNotMatch(message.detail, /Other warning:/)
+    run.profiles[0].summary.warningDetails[0].count = 3
+    message = nuxImportResultMessage(browserImportOutcomeFromRun(run, 5), 'settings')
+    assert.match(message.detail, /Other warning:/, 'mismatched counts are not paired')
+    run.profiles[0].summary.warningDetails[0].count = 2
+    run.profiles[0].summary.warningDetails[0].reason = 'New unknown reason'
+    message = nuxImportResultMessage(browserImportOutcomeFromRun(run, 5), 'settings')
+    assert.match(message.detail, /Other warning:/, 'unknown structured reasons remain visible')
+  }
+})
+
+test('an independent unknown is never swallowed by a known rejected-cookie pair', () => {
+  for (const level of ['same-profile', 'another-profile', 'top-level', 'structured-detail'] as const) {
+    const run = diaOutcomeFixture('cookie-warning')
+    if (level === 'structured-detail') run.profiles[0].summary.warningDetails!.push({ surface: 'cookies', reason: 'Unknown independent diagnostic' })
+    else if (level === 'same-profile') run.profiles[0].summary.warnings.push('Unknown independent diagnostic')
+    else if (level === 'another-profile') run.profiles[1].summary.warnings.push('Unknown independent diagnostic')
+    else run.warnings.push('Unknown independent diagnostic')
+    const outcome = browserImportOutcomeFromRun(run, 5)
+    assert.equal(outcome.status, 'partial')
+    const message = nuxImportResultMessage(outcome, 'settings')
+    assert.match(message.detail, /Other warning:/, level)
+    assert.match(message.detail, /Skipped or rejected records:/, level)
+  }
+})
+
+test('counted-summary near matches and cross-profile borrowed details stay unclassified', () => {
+  for (const text of ['Cookie import skipped 01 entries.', 'Cookie import skipped 1 entries. /private/extra', 'Cookie import skipped 1 entries.\n']) {
+    const run = diaOutcomeFixture('cookie-warning')
+    run.profiles[0].summary.warnings[2] = text
+    run.warnings = run.profiles.flatMap(p => p.summary.warnings)
+    assert.match(nuxImportResultMessage(browserImportOutcomeFromRun(run, 5), 'settings').detail, /Other warning:/)
+  }
+  const run = diaOutcomeFixture('cookie-warning')
+  run.profiles[0].summary.warningDetails = []
+  run.profiles[1].summary.warningDetails = [{ surface: 'cookies', count: 1, reason: 'skipped by the browser import API' }]
+  run.warningDetails = run.profiles[1].summary.warningDetails
+  assert.match(nuxImportResultMessage(browserImportOutcomeFromRun(run, 5), 'settings').detail, /Other warning:/)
 })
 
 test('unsupported, unknown, invalid, and no-op diagnostics are never broadly discarded', () => {

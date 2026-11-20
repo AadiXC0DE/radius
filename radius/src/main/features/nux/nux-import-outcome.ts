@@ -1,6 +1,7 @@
 import type {
   BrowserImportRunResult,
   BrowserImportSurface,
+  BrowserImportWarningDetail,
 } from '../../../shared/profiles/contracts'
 
 export type BrowserImportCategoryOutcome = {
@@ -82,6 +83,30 @@ const WARNING_REASON_LINES: Record<BrowserImportWarningReason, string> = {
   other: 'Other warning: The importer reported an unclassified issue. Keep the source data and contact Radius support before retrying.',
 }
 
+function collectWarningReasons(warnings: readonly string[], details: readonly BrowserImportWarningDetail[]): Set<BrowserImportWarningReason> {
+  const reasons = new Set<BrowserImportWarningReason>()
+  const pairedSummaries = new Map<string, BrowserImportWarningReason>()
+  for (const detail of details) {
+    const reason = WARNING_REASON_BY_MESSAGE.get(detail.reason)
+    reasons.add(reason ?? 'other')
+    if (!reason || !validCount(detail.count) || detail.count === 0) continue
+    const label = detail.surface === 'cookies' ? 'Cookie'
+      : detail.surface === 'passwords' ? 'Password' : detail.surface === 'creditCards' ? 'Credit card' : null
+    if (label) pairedSummaries.set(`${label} import skipped ${detail.count} entries.`, reason)
+    if (detail.surface === 'cookies' && detail.reason === 'Chromium rejected them or they were malformed') {
+      pairedSummaries.set(`Cookie import skipped ${detail.count} entries because Chromium rejected them or they were malformed.`, reason)
+    }
+  }
+  for (const warning of warnings) {
+    if (warning === DIA_COMPATIBILITY_NOTE) continue
+    // The orchestrator mirrors counted details into these exact summaries.
+    // Require the matching count and known detail in this same summary; do not
+    // use a regex or suppress other unknown diagnostics alongside known ones.
+    reasons.add(WARNING_REASON_BY_MESSAGE.get(warning) ?? pairedSummaries.get(warning) ?? 'other')
+  }
+  return reasons
+}
+
 export function browserImportOutcomeFromRun(
   result: BrowserImportRunResult,
   selectedProfileCount: number,
@@ -90,14 +115,10 @@ export function browserImportOutcomeFromRun(
   const importedProfileIds: string[] = []
   const categories: BrowserImportCategoryOutcome[] = []
   const warningReasons = new Set<BrowserImportWarningReason>()
-  const addWarnings = (warnings: readonly string[]) => {
-    for (const warning of warnings) {
-      if (warning !== DIA_COMPATIBILITY_NOTE) warningReasons.add(WARNING_REASON_BY_MESSAGE.get(warning) ?? 'other')
-    }
+  const addWarnings = (warnings: readonly string[], details: readonly BrowserImportWarningDetail[]) => {
+    for (const reason of collectWarningReasons(warnings, details)) warningReasons.add(reason)
   }
-  const addDetail = (reason: string) => warningReasons.add(WARNING_REASON_BY_MESSAGE.get(reason) ?? 'other')
-  addWarnings(result.warnings)
-  for (const detail of result.warningDetails ?? []) addDetail(detail.reason)
+  addWarnings(result.warnings, result.warningDetails ?? [])
   if (additionalWarningCount > 0) warningReasons.add('other')
   let profileWarningCount = 0
   for (const entry of result.profiles) {
@@ -105,8 +126,7 @@ export function browserImportOutcomeFromRun(
     const committed = profileId !== null
     if (profileId) importedProfileIds.push(profileId)
     const details = entry.summary.warningDetails ?? []
-    addWarnings(entry.summary.warnings)
-    for (const detail of details) addDetail(detail.reason)
+    addWarnings(entry.summary.warnings, details)
     profileWarningCount += Math.max(actionableWarningCount(entry.summary.warnings), details.length)
     const surfaces = new Set<BrowserImportSurface>([
       ...Object.keys(entry.summary.counts ?? {}) as BrowserImportSurface[],
@@ -238,6 +258,13 @@ function settingsImportResultMessage(outcome: Exclude<BrowserImportOutcome, { st
     // At most one fixed row per reason, including a fallback for older outcomes
     // that provide a warning count but predate classified reason facts.
     const reasons = new Set(outcome.warningReasons?.length ? outcome.warningReasons : ['other'])
+    if (reasons.has('destination-rejected') && reasons.has('skipped-records')) {
+      // One explanation can retain both facts without presenting two reason
+      // rows as two separate failures. Counts and any other reason stay intact.
+      lines.push('Skipped or rejected records: Some entries were rejected or malformed; skipped entries may also be duplicates or unreadable. Compare imported data with the source before retrying.')
+      reasons.delete('destination-rejected')
+      reasons.delete('skipped-records')
+    }
     for (const [reason, line] of Object.entries(WARNING_REASON_LINES)) {
       if (reasons.has(reason)) lines.push(line)
     }

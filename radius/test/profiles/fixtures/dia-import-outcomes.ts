@@ -17,8 +17,11 @@ export function diaOutcomeFixture(mode: 'success' | 'cookie-warning' | 'unknown-
     },
   }))
   if (mode === 'cookie-warning') {
-    profiles[0].summary.warnings.push('Some sign-ins were rejected by the browser.')
-    profiles[0].summary.warningDetails = [{ surface: 'cookies', count: 1, reason: 'Rejected by the destination.' }]
+    // Exact ChromiumDestinationWriter + importBrowserSecretsToProfile +
+    // orchestrator messages: three diagnostic strings describe one affected item.
+    profiles[0].summary.warnings.push('Some sign-ins were rejected by the browser.', 'Cookie import skipped 1 entries.',
+      'Some website sign-ins could not be verified. You may need to sign in again on those sites.')
+    profiles[0].summary.warningDetails = [{ surface: 'cookies', count: 1, reason: 'Entries were duplicates, unreadable, or rejected by the destination.' }]
   }
   if (mode === 'unknown-warning') profiles[0].summary.warnings.push('Synthetic unclassified import diagnostic')
   if (mode === 'failed-profile') {
