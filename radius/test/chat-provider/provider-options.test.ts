@@ -80,14 +80,14 @@ test('initial runtime selection seeds from the enabled catalog default when noth
 test('Claude promotes three developer-configured models before More Models', () => {
   assert.deepEqual(
     primaryNewtabModelOptions(CLAUDE_CODE_PROVIDER_ID).map((model) => model.label),
-    ['Fable 5.1', 'Opus 5', 'Sonnet 5'],
+    ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5'],
   )
 })
 
 test('Codex promotes the current fallback models and preserves explicit legacy selections', () => {
   assert.deepEqual(
     primaryNewtabModelOptions(CODEX_BRIDGE_PROVIDER_ID).map((model) => model.label),
-    ['GPT-6 Astra', 'GPT-6.1 Sol', 'GPT-6.1 Terra'],
+    ['GPT-6.2 Sol', 'GPT-6.2 Astra', 'GPT-6.1 Terra'],
   )
   const terra = resolveInitialRuntimeSelection({
     model: 'codex-bridge/gpt-6.1-terra', intelligenceLevel: 'ultra', speed: 'fast',
@@ -95,7 +95,7 @@ test('Codex promotes the current fallback models and preserves explicit legacy s
   assert.equal(terra.model, 'codex-bridge/gpt-6.1-terra')
   assert.equal(terra.intelligenceLevel, 'ultra')
   assert.equal(terra.speed, 'fast')
-  for (const model of ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6-luna']) {
+  for (const model of ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6-luna']) {
     const selection = resolveInitialRuntimeSelection({ model: `codex-bridge/${model}` })
     assert.equal(selection.model, `codex-bridge/${model}`)
   }
@@ -131,15 +131,15 @@ test('Claude model selection follows the same canonical model when the auth lane
       {
         id: opusModel,
         runtimeModelId: opusModel.slice('claude-code/'.length),
-        canonicalModelId: 'claude-opus-5',
-        label: 'Opus 5',
+        canonicalModelId: 'claude-opus-5-5',
+        label: 'Opus 5.5',
         credentialSource,
       },
       {
         id: 'claude-code/sonnet',
         runtimeModelId: 'sonnet',
-        canonicalModelId: 'claude-sonnet-5',
-        label: 'Sonnet 5',
+        canonicalModelId: 'claude-sonnet-5-5',
+        label: 'Sonnet 5.5',
         credentialSource,
       },
     ],

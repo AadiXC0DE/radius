@@ -241,6 +241,9 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'thread/project/updated',
   'thread/queue/changed',
   'thread/readState/changed',
+  // Native search results and sidebar sections do not affect the transcript.
+  'thread/search/partial',
+  'thread/section/changed',
   'thread/realtime/closed',
   'thread/realtime/error',
   'thread/realtime/item/completed',

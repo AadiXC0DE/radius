@@ -318,10 +318,12 @@ test('model catalog exposes concrete fallback models for the CLI lane', () => {
     'Opus 5.5',
     'Opus 5',
     'Opus 4.8',
+    'Fable 5.2',
     'Fable 5.1',
     'Fable 5',
     'Sonnet 5.5',
     'Sonnet 5',
+    'Haiku 5.5',
     'Haiku 4.5',
   ])
   assert.equal(catalog.models.some((model) => model.label === 'Use Claude CLI model'), false)
@@ -337,7 +339,7 @@ test('API-key fallback catalog retains runtime metadata without claiming provide
   assert.equal(catalog.defaultModel, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
   assert.equal(catalog.models.every((model) => model.available === false), true)
   const labels = catalog.models.map((model) => model.label)
-  assert.deepEqual(labels, ['Opus 5.5', 'Opus 5', 'Opus 4.8', 'Fable 5.1', 'Fable 5', 'Sonnet 5.5', 'Sonnet 5', 'Haiku 4.5'])
+  assert.deepEqual(labels, ['Opus 5.5', 'Opus 5', 'Opus 4.8', 'Fable 5.2', 'Fable 5.1', 'Fable 5', 'Sonnet 5.5', 'Sonnet 5', 'Haiku 5.5', 'Haiku 4.5'])
   assert.equal(catalog.models.every((model) => model.thinking === true), true)
   const byLabel = new Map(catalog.models.map((model) => [model.label, model]))
   assert.equal(byLabel.get('Opus 5.5')?.rank, 'Default')
@@ -510,6 +512,8 @@ test('API-key discovery intersects Anthropic account models with pinned runtime 
       return {
         models: {
           list: async function* () {
+            yield { id: 'claude-fable-5-2', display_name: 'Claude Fable 5.2' }
+            yield { id: 'claude-haiku-5-5', display_name: 'Claude Haiku 5.5' }
             yield { id: 'claude-fable-5-1', display_name: 'Claude Fable 5.1' }
             yield { id: 'claude-opus-5-20260815', display_name: 'Claude Opus 5' }
             yield { id: 'claude-haiku-4-5-20251001', display_name: 'Claude Haiku 4.5' }
@@ -526,7 +530,9 @@ test('API-key discovery intersects Anthropic account models with pinned runtime 
   assert.equal(catalog.models.filter((model) => model.providerDefault).length, 1)
   assert.deepEqual(catalog.models.map((model) => model.label), [
     'Opus 5',
+    'Fable 5.2',
     'Fable 5.1',
+    'Haiku 5.5',
     'Haiku 4.5',
   ])
   const fable = catalog.models.find((model) => model.canonicalModelId === 'claude-fable-5-1')

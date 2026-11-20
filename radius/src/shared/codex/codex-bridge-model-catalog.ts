@@ -7,6 +7,8 @@ import { AGENT_HARNESS_MODEL_CATALOG_SCHEMA_VERSION } from '../agent-runtime/har
 import {
   CODEX_BRIDGE_API_KEY_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_ASTRA_MODEL_ID,
+  CODEX_BRIDGE_ASTRA_6_2_MODEL_ID,
+  CODEX_BRIDGE_SOL_6_2_MODEL_ID,
   CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
@@ -49,6 +51,41 @@ function codexModelIdentity(modelId: string) {
 
 export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOption[] = [
   {
+    ...codexModelIdentity(CODEX_BRIDGE_SOL_6_2_MODEL_ID),
+    label: 'GPT-6.2 Sol',
+    description: 'Use GPT-6.2 Sol through the Codex app-server.',
+    thinking: true,
+    supportedThinkingLevels: [...supportedIntelligenceLevelsForCodexBridgeRuntimeModel(
+      codexBridgeRuntimeModelId(CODEX_BRIDGE_SOL_6_2_MODEL_ID),
+    )],
+    supportsPrioritySpeed: true,
+    rank: 'Default',
+    providerDefault: true,
+    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  },
+  {
+    ...codexModelIdentity(CODEX_BRIDGE_ASTRA_6_2_MODEL_ID),
+    label: 'GPT-6.2 Astra',
+    description: 'Use GPT-6.2 Astra through the Codex app-server.',
+    thinking: true,
+    supportedThinkingLevels: [...supportedIntelligenceLevelsForCodexBridgeRuntimeModel(
+      codexBridgeRuntimeModelId(CODEX_BRIDGE_ASTRA_6_2_MODEL_ID),
+    )],
+    supportsPrioritySpeed: true,
+    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  },
+  {
+    ...codexModelIdentity(CODEX_BRIDGE_TERRA_MODEL_ID),
+    label: 'GPT-6.1 Terra',
+    description: 'Use GPT-6.1 Terra through the Codex app-server.',
+    thinking: true,
+    supportedThinkingLevels: [...supportedIntelligenceLevelsForCodexBridgeRuntimeModel(
+      codexBridgeRuntimeModelId(CODEX_BRIDGE_TERRA_MODEL_ID),
+    )],
+    supportsPrioritySpeed: true,
+    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
+  },
+  {
     ...codexModelIdentity(CODEX_BRIDGE_ASTRA_MODEL_ID),
     label: 'GPT-6 Astra',
     description: 'Use GPT-6 Astra through the Codex app-server.',
@@ -64,19 +101,6 @@ export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOptio
     thinking: true,
     supportedThinkingLevels: [...supportedIntelligenceLevelsForCodexBridgeRuntimeModel(
       codexBridgeRuntimeModelId(CODEX_BRIDGE_SOL_MODEL_ID),
-    )],
-    supportsPrioritySpeed: true,
-    rank: 'Default',
-    providerDefault: true,
-    credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,
-  },
-  {
-    ...codexModelIdentity(CODEX_BRIDGE_TERRA_MODEL_ID),
-    label: 'GPT-6.1 Terra',
-    description: 'Use GPT-6.1 Terra through the Codex app-server.',
-    thinking: true,
-    supportedThinkingLevels: [...supportedIntelligenceLevelsForCodexBridgeRuntimeModel(
-      codexBridgeRuntimeModelId(CODEX_BRIDGE_TERRA_MODEL_ID),
     )],
     supportsPrioritySpeed: true,
     credentialSource: CODEX_BRIDGE_CHATGPT_CREDENTIAL_SOURCE,

@@ -3,7 +3,7 @@ import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 type MessageKey<M extends SDKMessage = SDKMessage> = M extends { type: 'system'; subtype: infer S extends string }
   ? `system/${S}` : M['type']
 
-/** Audit of SDK 0.3.286. Partial means some payload semantics need separate work. */
+/** Audit of SDK 0.3.329. Partial means some payload semantics need separate work. */
 export const CLAUDE_CODE_MESSAGE_COVERAGE = {
   assistant: 'partial: text, reasoning, tools, superseded-message retraction; usage_report is not rendered',
   user: 'partial: tool results; replay acknowledgements are not user rows',
@@ -32,6 +32,7 @@ export const CLAUDE_CODE_MESSAGE_COVERAGE = {
   'system/background_tasks_changed': 'normalized: active membership reconciliation, ambient filtering, neutral row settlement and hold recovery',
   'system/thinking_tokens': 'not-rendered: token-count heartbeat',
   'system/session_state_changed': 'unsupported: remote session attention state',
+  'system/session_writes_lost': 'not-rendered: native persistence warning emitted at process exit after the last result; retained in CLI stderr',
   'system/worker_shutting_down': 'unsupported: remote worker lifecycle',
   'system/commands_changed': 'unsupported: live slash-command catalog refresh',
   'system/notification': 'normalized: runtime notice',
