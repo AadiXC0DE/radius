@@ -27,7 +27,7 @@ static napi_value ShowNuxInSettingsWindow(napi_env env, napi_callback_info info)
   if (controller.panel || !settings.isVisible) return BoolResult(env, false);
   NSDictionary* data = ParseSnapshotJson(GetStringArgument(env, argv[0])) ?: @{};
   StoreNuxCallbackReferences(env, argc, argv);
-  BOOL shown = [controller showInBrowserView:settings.contentView data:data];
+  BOOL shown = [controller showInSettingsView:settings.contentView data:data];
   if (!shown) ClearNuxCallbackReferences();
   return BoolResult(env, shown);
 }

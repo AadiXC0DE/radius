@@ -7,6 +7,7 @@ import { NuxPasswordSetup } from '../../src/main/features/nux/nux-password-setup
 import * as importCoordinator from '../../src/main/features/nux/nux-import-coordinator'
 import * as importOutcomes from '../../src/main/features/nux/nux-import-outcome'
 import { createNuxImportResultPage } from '../../src/main/features/nux/nux-import-result-page'
+import { createNuxImportDrain } from '../../src/main/features/nux/nux-import-drain'
 import { parseNuxPasswordSetupAction, type NuxPasswordSetupAction } from '../../src/shared/nux/password-setup'
 import { deferred } from '../passwords/provider-test-fixtures'
 
@@ -217,10 +218,10 @@ test('retired Adblock callbacks cannot change preferences or navigate', async ()
   await exports.handle({ type: 'set-content-blocking', enabled: false })
 })
 
-test('every acknowledged browser-import outcome enters color with a retained password session, without interstitials', async () => {
+test('browser-import outcomes enter color only after completion, cancellation or explicit retry exit', async () => {
   const begin = main.indexOf("  if (action.type === 'start-import') {")
   const end = main.indexOf("  if (action.type === 'connect-harness') {", begin)
-  const code = ts.transpileModule(`async function startImport() { const action = { type: 'start-import' }; ${main.slice(begin,end)} } exports.startImport = startImport`,
+  const code = ts.transpileModule(`const nativeNuxSkip = { requested: () => false }; async function startImport() { const action = { type: 'start-import' }; ${main.slice(begin,end)} } exports.startImport = startImport`,
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
   const facts = { importedProfileCount: 1, importedProfileIds: ['synthetic'], failedProfileCount: 0, warningCount: 0, categories: [] }
   const results: importOutcomes.BrowserImportOutcome[] = [
@@ -232,11 +233,14 @@ test('every acknowledged browser-import outcome enters color with a retained pas
     const lifecycle = importCoordinator.createNuxImportLifecycle()
     lifecycle.startSession()
     const resultPage = createNuxImportResultPage()
+    const drain = createNuxImportDrain()
+    let wizardCalls = 0
     const phases: string[] = []
     const snapshots: Array<{ phase: string; nuxColor: string; passwordSetup: ReturnType<NuxPasswordSetup['snapshot']> }> = []
     const exports = {} as { startImport: () => Promise<void> }
     runInNewContext(code, {
-      exports, nativeNuxImportLifecycle: lifecycle, nativeNuxPasswordSetupAvailable: false, nativeNuxImportResultPage: resultPage,
+      exports, nativeNuxImportLifecycle: lifecycle, nativeNuxImportDrain: drain,
+      nativeNuxPasswordSetupAvailable: false, nativeNuxImportResultPage: resultPage,
       startupNativeNuxPreparation: null, prewarmStartupNativeNuxBrowser: () => {}, nuxProfileDebug: () => {},
       nativeNuxImportedProfileIds: [], nativeNuxPreparedWorkspace: undefined,
       nativeNuxBootstrapStore: () => ({ imported: () => {} }), nativeNuxWorkspace: () => ({}),
@@ -259,9 +263,27 @@ test('every acknowledged browser-import outcome enters color with a retained pas
       },
       require: (name: string) => name.endsWith('nux-import-coordinator') ? importCoordinator
         : name.endsWith('nux-import-outcome') ? importOutcomes
-          : { runBrowserImportWizardWithOutcome: async () => ({ profiles: [], outcome }) },
+          : { runBrowserImportWizardWithOutcome: async (options: { skipSignal: AbortSignal }) => {
+            wizardCalls++
+            // Production normalizes thrown wizard errors to retryable failures.
+            // Invalidate first so a failed fixture assertion cannot spin forever.
+            if (wizardCalls > 2) {
+              lifecycle.invalidate()
+              assert.fail('Unexpected repeated import attempt')
+            }
+            assert.ok(options.skipSignal instanceof AbortSignal)
+            assert.equal(options.skipSignal.aborted, false)
+            if (wizardCalls > 1) {
+              assert.equal(outcome.status, 'failed', 'Only failed import returns to source selection')
+              assert.equal(wizardCalls, 2, 'The fixture must not spin on repeated failed imports')
+              assert.deepEqual(phases, [], 'Failure must not advance to appearance before another source decision')
+              return { profiles: [], outcome: { status: 'skipped', reason: 'no-selection' } }
+            }
+            return { profiles: [], outcome }
+          } },
     })
     await exports.startImport()
+    assert.equal(wizardCalls, outcome.status === 'failed' ? 2 : 1)
     assert.deepEqual(phases, ['appearance'])
     assert.equal(snapshots.length, 1)
     assert.equal(snapshots[0].phase, 'appearance')
@@ -269,13 +291,19 @@ test('every acknowledged browser-import outcome enters color with a retained pas
     assert.ok(snapshots[0].passwordSetup.sessionId)
     assert.equal(snapshots[0].passwordSetup.view, 'apple-import')
     assert.equal(snapshots[0].passwordSetup.appleImport.state, 'unavailable')
+    // The real handler must finish its drain so a later import can own it.
+    const nextDrain = drain.begin()
+    nextDrain.finish()
   }
 })
 
 test('native scene/action wiring keeps Back read-only and includes bounded native controls', () => {
   const native = readFileSync(new URL('../../native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm', import.meta.url), 'utf8')
   const scene = readFileSync(new URL('../../native/macos-settings/src/controllers/nux/nux_password_setup.inc.mm', import.meta.url), 'utf8')
-  assert.match(native, /CFTimeInterval duration = RadiusInteractionDuration/)
+  // Page changes use the documented narrative exception; short controls
+  // retain the shared interaction token and Reduced Motion stays immediate.
+  assert.match(native, /CFTimeInterval duration = RadiusNuxNarrativeDuration/)
+  assert.match(native, /context.duration = RadiusInteractionDuration/)
   assert.match(native, /if \(NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion\) animated = NO/)
   assert.match(native, /\[self emitPasswordSetupOperation:@"back"\]/)
   assert.match(native, /\[self emitPasswordSetupOperation:@"show"\]/)

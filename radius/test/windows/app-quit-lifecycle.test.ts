@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow } from 'electron'
-import { AppQuitLifecycle, observeWindowQuitCancellation } from '../../src/main/windows/app-quit-lifecycle'
+import { AppQuitLifecycle, SKIP_QUIT_CONFIRMATION_ENV, observeWindowQuitCancellation, quitConfirmationSkipped } from '../../src/main/windows/app-quit-lifecycle'
 
 const tick = async () => {
   await new Promise<void>(resolve => setImmediate(resolve))
@@ -160,4 +160,12 @@ test('declined quit warning and failed saves never hide windows', async () => {
     await tick()
     assert.equal(lifecycle.phase, 'idle')
   }
+})
+
+test('the quit warning is skipped only when a launch asks for that', () => {
+  assert.equal(SKIP_QUIT_CONFIRMATION_ENV, 'BROWSER_SHELL_SKIP_QUIT_CONFIRMATION')
+  assert.equal(quitConfirmationSkipped({ [SKIP_QUIT_CONFIRMATION_ENV]: '1' }), true)
+  assert.equal(quitConfirmationSkipped({ [SKIP_QUIT_CONFIRMATION_ENV]: '0' }), false)
+  assert.equal(quitConfirmationSkipped({ [SKIP_QUIT_CONFIRMATION_ENV]: 'true' }), false)
+  assert.equal(quitConfirmationSkipped({}), false)
 })
