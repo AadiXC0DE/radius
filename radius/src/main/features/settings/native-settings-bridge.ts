@@ -154,6 +154,7 @@ export type NativeNuxAction =
       enabled?: boolean
     }
   | { type: 'start-auth' }
+  | { type: 'skip-onboarding' }
   | { type: 'open-legal-document'; document: NuxLegalDocument }
   | { type: 'startup-animation-complete' }
   | { type: 'auth-password'; mode: 'signup' | 'signin'; email: string; password: string }
@@ -196,6 +197,8 @@ export type NativeNuxHarness = {
 }
 
 export type NativeNuxWindowData = {
+  /** Presentation only; set by successful account auth, never inferred from phase. */
+  accountAuthenticated?: boolean
   authenticationOnly?: boolean
   authMode?: NativeNuxAuthMode
   nuxWorkspace?: ReturnType<typeof import('@main/features/nux/nux-appearance-preview').nuxAppearancePreview>
@@ -238,6 +241,7 @@ export type NativeNuxWindowData = {
 }
 
 export type NativeNuxWindowUpdate = {
+  accountAuthenticated?: boolean
   /** Account auth succeeded; the primary control retries only browser handoff. */
   authHandoffReady?: boolean
   nuxWorkspace?: NativeNuxWindowData['nuxWorkspace']
@@ -485,6 +489,7 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
     }
     if (
       parsed.type === 'start-auth'
+      || parsed.type === 'skip-onboarding'
       || parsed.type === 'startup-animation-complete'
       || parsed.type === 'auth-verification-back'
       || parsed.type === 'start-import'

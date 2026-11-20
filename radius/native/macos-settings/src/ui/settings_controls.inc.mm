@@ -37,6 +37,8 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
 @property(nonatomic) BOOL prominent;
 @property(nonatomic) BOOL menuIndicator;
 @property(nonatomic) BOOL plain;
+// Opt-in text-only actions retain focus rings without a filled hover/press bezel.
+@property(nonatomic) BOOL backgroundless;
 @property(nonatomic) BOOL compactInlineBackground;
 @property(nonatomic) BOOL hovered;
 @property(nonatomic, strong) RadiusSettingsHoverTracker* hoverTracker;
@@ -332,7 +334,7 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
   CGFloat alpha = pressed ? 0.14 : hovered ? 0.10 : 0.06;
   BOOL prominent = self.prominent && self.enabled && !self.onboardingStyle;
   NSColor* fill = prominent ? (dark ? NSColor.whiteColor : HexColor(0x171717)) : [NSColor.labelColor colorWithAlphaComponent:alpha];
-  if (!self.plain || pressed || hovered || self.state == NSControlStateValueOn) {
+  if (!self.backgroundless && (!self.plain || pressed || hovered || self.state == NSControlStateValueOn)) {
     [fill setFill];
     CGFloat radius=self.compactInlineBackground?5:8;
     [[NSBezierPath bezierPathWithRoundedRect:[self actionBackgroundRect] xRadius:radius yRadius:radius] fill];
