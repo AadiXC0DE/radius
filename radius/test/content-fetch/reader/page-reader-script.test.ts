@@ -76,6 +76,15 @@ test('page reader turns the main content into markdown and leaves the rest of th
   }
 })
 
+test('page reader keeps a sentence whole across comments and dropped elements', async () => {
+  const dom = page(`<main><p>${FILLER}</p><p>As of 2026<style>.note{}</style><!-- citation --><span hidden>[update]</span>, the most <abbr title="widely">used</abbr> browser.</p><div>Loose text <script>track()</script>continues here.</div></main>`)
+
+  const { markdown } = await read(dom)
+
+  assert.ok(markdown.includes('As of 2026, the most used browser.'))
+  assert.ok(markdown.includes('Loose text continues here.'))
+})
+
 test('page reader keeps line breaks inside code blocks', async () => {
   const dom = page(`<main><p>${FILLER}</p><pre><code class="language-ts">const a = 1
   if (a) {

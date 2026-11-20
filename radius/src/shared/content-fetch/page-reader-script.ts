@@ -84,7 +84,7 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
   var MIN_SELECTOR_CHARS = 100;
   var MIN_LANDMARK_SHARE = 0.25;
   var DROP = { script: 1, style: 1, noscript: 1, svg: 1, canvas: 1, template: 1, iframe: 1, object: 1, video: 1, audio: 1, head: 1 };
-  var INLINE = { a: 1, b: 1, strong: 1, i: 1, em: 1, code: 1, span: 1, small: 1, sub: 1, sup: 1, mark: 1, br: 1, wbr: 1, time: 1, cite: 1, q: 1, kbd: 1, samp: 1, 'var': 1, ins: 1, del: 1, s: 1, u: 1, img: 1 };
+  var INLINE = { a: 1, b: 1, strong: 1, i: 1, em: 1, code: 1, span: 1, small: 1, sub: 1, sup: 1, mark: 1, br: 1, wbr: 1, time: 1, cite: 1, q: 1, kbd: 1, samp: 1, 'var': 1, ins: 1, del: 1, s: 1, u: 1, img: 1, abbr: 1, dfn: 1, bdi: 1, bdo: 1, data: 1, big: 1, tt: 1, strike: 1, font: 1, nobr: 1, label: 1 };
   var HEADING = { h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6 };
   var CHROME_TAG = { nav: 1, aside: 1 };
   var CHROME_ROLE = { navigation: 1, banner: 1, contentinfo: 1, complementary: 1, search: 1 };
@@ -396,7 +396,7 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
     var children = childrenOf(node);
     var allInline = true;
     for (var k = 0; k < children.length; k += 1) {
-      if (!isInlineNode(children[k])) { allInline = false; break; }
+      if (!isInlineNode(children[k]) && !skipped(children[k])) { allInline = false; break; }
     }
     if (allInline) {
       var inline = inlineChildren(node).trim();
@@ -411,6 +411,8 @@ const PAGE_READ_FUNCTION = String.raw`async function (params) {
     for (var c = 0; c < children.length; c += 1) {
       if (state.full) break;
       var child = children[c];
+      // A comment or a dropped element inside a sentence does not end it.
+      if (skipped(child)) continue;
       if (isInlineNode(child)) {
         buffer += inlineString(child);
       } else {
