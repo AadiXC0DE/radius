@@ -17,6 +17,7 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
   private latestOptions: SettingsWindowShowOptions | undefined
   private snapshotGeneration = 0
   private latestSnapshot: NativeSettingsSnapshot | undefined
+  private pendingCachedRefreshGeneration: number | undefined
 
   constructor(
     private readonly deps: {
@@ -41,7 +42,13 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
   }
 
   close(): void {
+    this.invalidatePendingSnapshots()
     this.deps.bridge.closeWindow()
+  }
+
+  private invalidatePendingSnapshots(): void {
+    ++this.snapshotGeneration
+    this.pendingCachedRefreshGeneration = undefined
     this.latestSnapshot = undefined
   }
 
@@ -52,9 +59,7 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
   }
 
   refresh(options?: SettingsWindowShowOptions, behavior?: SettingsWindowRefreshBehavior): null {
-    void this.refreshAsync(options, behavior).catch(() => {
-      this.deps.onBridgeUnavailable?.()
-    })
+    void this.refreshAsync(options, behavior)
     return null
   }
 
@@ -64,7 +69,10 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
     const snapshot = await this.buildSnapshot(this.latestOptions, { harnessAuthMode: 'cached' })
     const opened = this.deps.bridge.showWindow(snapshot, {
       onAction: this.deps.onAction,
-      onClose: this.deps.onClose,
+      onClose: () => {
+        this.invalidatePendingSnapshots()
+        this.deps.onClose?.()
+      },
     })
     this.latestSnapshot = snapshot
     if (!opened) {
@@ -80,23 +88,36 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
   ): Promise<void> {
     this.latestOptions = options ? { ...this.latestOptions, ...options } : this.latestOptions
     const generation = ++this.snapshotGeneration
-    const snapshot = await this.buildSnapshot(
-      this.latestOptions,
-      behavior?.harnessAuthMode ? { harnessAuthMode: behavior.harnessAuthMode } : undefined,
-    )
-    if (generation !== this.snapshotGeneration) return
-    this.latestSnapshot = snapshot
-    const didUpdateWindow = this.deps.bridge.updateWindow(snapshot)
-    if (!didUpdateWindow) {
-      this.deps.onBridgeUnavailable?.()
-      throw new Error('Native settings bridge was unable to refresh the macOS settings window')
-    }
-    if (behavior?.preserveFocus && !this.deps.bridge.focusWindow()) {
-      this.deps.onBridgeUnavailable?.()
-      throw new Error('Native settings bridge was unable to refocus the macOS settings window')
-    }
-    if (behavior?.harnessAuthMode === 'cached') {
-      void this.refreshHarnessAuthAfterUpdate(this.latestOptions, generation)
+    // Direct full refreshes bypass the router's coalescing timer. Until a local
+    // snapshot is delivered, keep the NEWEST request cached-first too; never
+    // publish an obsolete generation to work around a slow auth probe.
+    const harnessAuthMode = behavior?.harnessAuthMode === 'cached' || this.pendingCachedRefreshGeneration !== undefined
+      ? 'cached' : behavior?.harnessAuthMode
+    if (harnessAuthMode === 'cached') this.pendingCachedRefreshGeneration = generation
+    try {
+      const snapshot = await this.buildSnapshot(
+        this.latestOptions,
+        harnessAuthMode ? { harnessAuthMode } : undefined,
+      )
+      if (generation !== this.snapshotGeneration) return
+      this.latestSnapshot = snapshot
+      if (!this.deps.bridge.updateWindow(snapshot)) {
+        throw new Error('Native settings bridge was unable to refresh the macOS settings window')
+      }
+      if (generation !== this.snapshotGeneration) return
+      if (this.pendingCachedRefreshGeneration === generation) this.pendingCachedRefreshGeneration = undefined
+      if (behavior?.preserveFocus && !this.deps.bridge.focusWindow()) {
+        throw new Error('Native settings bridge was unable to refocus the macOS settings window')
+      }
+      if (harnessAuthMode === 'cached') {
+        void this.refreshHarnessAuthAfterUpdate(this.latestOptions, generation)
+      }
+    } catch {
+      // An obsolete/closed request failing must not tear down the newer presenter.
+      if (this.pendingCachedRefreshGeneration === generation) this.pendingCachedRefreshGeneration = undefined
+      if (generation === this.snapshotGeneration) this.deps.onBridgeUnavailable?.()
+    } finally {
+      if (this.pendingCachedRefreshGeneration === generation) this.pendingCachedRefreshGeneration = undefined
     }
   }
 

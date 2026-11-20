@@ -405,7 +405,7 @@ test('native settings opens before slow harness auth probes finish', () => {
   )
   assert.match(
     SETTINGS_PRESENTER_SOURCE,
-    /const generation = \+\+this\.snapshotGeneration[\s\S]*behavior\?\.harnessAuthMode[\s\S]*generation !== this\.snapshotGeneration[\s\S]*behavior\?\.harnessAuthMode === 'cached'[\s\S]*refreshHarnessAuthAfterUpdate/,
+    /const generation = \+\+this\.snapshotGeneration[\s\S]*behavior\?\.harnessAuthMode[\s\S]*generation !== this\.snapshotGeneration[\s\S]*harnessAuthMode === 'cached'[\s\S]*refreshHarnessAuthAfterUpdate/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,

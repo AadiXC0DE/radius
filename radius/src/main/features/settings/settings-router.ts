@@ -1275,7 +1275,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         profileId: profileSettingsHandlers?.getFocusedProfileId() ?? latestMacOptions?.profileId,
         section: 'profiles',
       }
-      scheduleMacPresenterRefresh()
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'noop':
     default:
