@@ -1663,7 +1663,9 @@ function getSpaceSessionRouter() {
   return spaceSessionRouter ??= createSpaceSessionRouter({
     spaces: () => spaceRegistry.list(),
     spaceForSession: (profileId, id) => spaceRegistry.spaceForSession(profileId, id),
-    readProfile: readTabSessionProfile,
+    // An unreadable snapshot is not an empty Space. Otherwise a placeholder
+    // can claim its durable session ID and overwrite the saved tabs on flush.
+    readProfile: profileId => readTabSessionProfile(profileId, true),
     newSessionId: id => spaceRegistry.newWindowSessionId(id),
   })
 }
