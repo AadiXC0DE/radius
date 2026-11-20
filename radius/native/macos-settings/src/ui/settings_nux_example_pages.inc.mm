@@ -13,6 +13,25 @@
   [text drawInRect:rect withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:size weight:bold?NSFontWeightSemibold:NSFontWeightRegular],
     NSForegroundColorAttributeName:color,NSParagraphStyleAttributeName:style}];
 }
+- (void)badgeText:(NSString*)text inRect:(NSRect)rect {
+  NSAttributedString* label=[[NSAttributedString alloc]initWithString:text attributes:@{
+    NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
+    NSForegroundColorAttributeName:[NSColor colorWithWhite:0.12 alpha:1]}];
+  CTLineRef line=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)label);
+  // Center the visible glyphs, not a line box with unused ascender/descender
+  // space. In particular, "enhancement" and "bug" have different ink bounds.
+  CGRect ink=CTLineGetBoundsWithOptions(line,kCTLineBoundsUseGlyphPathBounds);
+  CGContextRef context=NSGraphicsContext.currentContext.CGContext;
+  CGContextSaveGState(context);
+  CGContextClipToRect(context,rect);
+  CGContextTranslateCTM(context,NSMinX(rect)+8,NSMidY(rect)+CGRectGetMidY(ink));
+  CGContextScaleCTM(context,1,-1); // This tutorial view uses top-left coordinates.
+  CGContextSetTextMatrix(context,CGAffineTransformIdentity);
+  CGContextSetTextPosition(context,0,0);
+  CTLineDraw(line,context);
+  CGContextRestoreGState(context);
+  CFRelease(line);
+}
 - (void)box:(NSRect)rect fill:(NSColor*)fill stroke:(NSColor*)stroke radius:(CGFloat)radius {
   NSBezierPath* path=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect,0.5,0.5) xRadius:radius yRadius:radius];
   [fill setFill];[path fill];if(stroke){[stroke setStroke];path.lineWidth=1;[path stroke];}
@@ -184,8 +203,9 @@
     CGFloat badgeY=y+12+titleHeight;
     NSColor* badgeColor=i==2?[NSColor colorWithSRGBRed:1 green:0.82 blue:0.82 alpha:1]:[NSColor colorWithSRGBRed:0.73 green:0.88 blue:0.91 alpha:1];
     CGFloat badgeWidth=i==2?34:102;
-    [self box:NSMakeRect(56,badgeY,badgeWidth,20) fill:badgeColor stroke:nil radius:10];
-    [self text:badges[i] rect:NSMakeRect(64,badgeY+1,badgeWidth-8,20) size:12 bold:YES color:[NSColor colorWithWhite:0.12 alpha:1]];
+    NSRect badge=NSMakeRect(56,badgeY,badgeWidth,20);
+    [self box:badge fill:badgeColor stroke:nil radius:10];
+    [self badgeText:badges[i] inRect:badge];
     NSString* metadata=[NSString stringWithFormat:@"#%lu · %@ opened 1 hour ago",(unsigned long)(128-i),authors[i]];
     [self text:metadata rect:NSMakeRect(56,y+rowHeight-24,w-96,20) size:12 bold:NO color:secondary];
     [self symbol:@"bubble.right" rect:NSMakeRect(w-45,y+16,14,14) color:secondary];
