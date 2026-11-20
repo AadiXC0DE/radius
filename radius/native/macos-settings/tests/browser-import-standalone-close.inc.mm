@@ -206,4 +206,87 @@ static void TestStandaloneImportClose(void (^check)(BOOL, NSString*)) {
   host.delegate = nil;
   [host close];
   check(NSApp.modalWindow == nil, @"All test-owned modal sessions have ended");
+
+  // Exercise the actual chooser's returning call stack, not just a retained
+  // progress panel. Its local cleanup runs before the asynchronous drain.
+  for (NSString* closeMode in @[ @"signal", @"signal-replacement", @"titlebar" ]) {
+    BOOL titlebarClose = [closeMode isEqualToString:@"titlebar"];
+    CGRect quartz = CGDisplayBounds(displayID);
+    NSString* placement = [NSString stringWithFormat:@"%d,%d,%d,%d",
+      (int)quartz.origin.x, (int)quartz.origin.y, (int)quartz.size.width, (int)quartz.size.height];
+    setenv("BROWSER_SHELL_SUPPRESS_WINDOW_ACTIVATION", "1", 1);
+    setenv("BROWSER_SHELL_INITIAL_WINDOW_BOUNDS", placement.UTF8String, 1);
+    __block NSPanel* chooser = nil;
+    __block BrowserImportDialogHelper* chooserHelper = nil;
+    __block NSUInteger chooserCloses = 0;
+    __block NSUInteger cancelCompletions = 0;
+    __block id closeObserver = nil;
+    later(^{
+      chooser = controller.browserImportPanel;
+      chooserHelper = controller.browserImportDialogHelper;
+      verify(chooser);
+      check(chooser.visible && NSApp.modalWindow == chooser,
+        @"The real source chooser is visible in its owned modal wait");
+      closeObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
+                                                                      object:chooser
+                                                                       queue:nil
+                                                                  usingBlock:^(NSNotification*) { chooserCloses++; }];
+      if (titlebarClose) {
+        [chooser performClose:nil];
+        return;
+      }
+      [controller cancelBrowserImportDialogForOwner:@"source-chooser"
+                                         completion:^(BOOL cancelled) {
+                                           check(cancelled, @"Source chooser cancellation reports success");
+                                           cancelCompletions++;
+                                         }];
+    });
+    __block BOOL chooserTimedOut = NO;
+    NSTimer* chooserWatchdog = [NSTimer timerWithTimeInterval:2
+                                                      repeats:NO
+                                                        block:^(NSTimer*) {
+                                                          chooserTimedOut = YES;
+                                                          NSPanel* ownedPanel = controller.browserImportPanel;
+                                                          if ([controller.browserImportDialogHelper.importOwnerId isEqualToString:@"source-chooser"] && NSApp.modalWindow == ownedPanel)
+                                                            [NSApp stopModalWithCode:NSModalResponseAbort];
+                                                        }];
+    [NSRunLoop.mainRunLoop addTimer:chooserWatchdog forMode:NSModalPanelRunLoopMode];
+    NSDictionary* result = [controller showBrowserImportDialogWithData:@{
+      @"presentationMode" : @"standalone",
+      @"importOwnerId" : @"source-chooser",
+      @"browserCards" : @[ @{@"browser" : @"dia",
+        @"browserName" : @"Dia",
+        @"profileCount" : @1,
+        @"profiles" : @[ @{@"id" : @"synthetic", @"name" : @"Synthetic Space"} ],
+        @"importItems" : @[]} ]
+    }];
+    [chooserWatchdog invalidate];
+    check(!chooserTimedOut, @"Actual source chooser exits without watchdog assistance");
+    check(![result[@"confirmed"] boolValue], @"Cancelled source selection returns unconfirmed");
+    check(chooserCloses == 1 && !chooser.visible,
+      @"Returning source cancellation closes its captured standalone panel exactly once");
+    check(controller.browserImportPanel == nil && controller.browserImportDialogHelper == nil,
+      @"Returning source cancellation clears its controller owner");
+    BrowserImportDialogHelper* nextOwner = nil;
+    if ([closeMode isEqualToString:@"signal-replacement"]) {
+      nextOwner = [BrowserImportDialogHelper new];
+      nextOwner.importOwnerId = @"next-source-chooser";
+      controller.browserImportDialogHelper = nextOwner;
+    }
+    NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:2];
+    while (!titlebarClose && cancelCompletions == 0 && deadline.timeIntervalSinceNow > 0) {
+      [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    check(cancelCompletions == (titlebarClose ? 0u : 1u) && [chooserHelper importCancellationDrained],
+      @"Source cancellation drains and completes exactly once");
+    check(controller.browserImportDialogHelper == nextOwner && !nextOwner.cancellationRequested,
+      @"The delayed source drain preserves a replacement owner");
+    check(chooserCloses == 1 && !chooser.visible,
+      @"The asynchronous drain does not reclose or orphan the cancelled chooser");
+    [NSNotificationCenter.defaultCenter removeObserver:closeObserver];
+    // Retain a failing baseline's orphan only until assertions finish.
+    if (chooser.visible) [chooser close];
+    controller.browserImportDialogHelper = nil;
+    check(NSApp.modalWindow == nil, @"Source chooser leaves no modal wait behind");
+  }
 }
