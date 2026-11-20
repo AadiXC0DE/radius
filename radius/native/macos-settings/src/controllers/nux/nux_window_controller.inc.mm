@@ -1598,6 +1598,8 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @interface RadiusNuxWindowController : NSObject <NSWindowDelegate>
 @property(nonatomic, strong) NSPanel* panel;
 @property(nonatomic, strong) RadiusNuxBrowserHost* browserHost;
+- (BOOL)showInSettingsView:(NSView*)view data:(NSDictionary*)data;
+- (BOOL)showInBrowserView:(NSView*)view data:(NSDictionary*)data settingsImport:(BOOL)settingsImport;
 @property(nonatomic, strong) NuxBrowserImportBackdropView* backdropView;
 @property(nonatomic, strong) NSPanel* launchScrimPanel;
 @property(nonatomic, strong) NSView* launchScrimView;
@@ -2230,9 +2232,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (BOOL)showInBrowserView:(NSView*)view data:(NSDictionary*)data {
+  return [self showInBrowserView:view data:data settingsImport:NO];
+}
+
+- (BOOL)showInSettingsView:(NSView*)view data:(NSDictionary*)data {
+  return [self showInBrowserView:view data:data settingsImport:YES];
+}
+
+- (BOOL)showInBrowserView:(NSView*)view data:(NSDictionary*)data settingsImport:(BOOL)settingsImport {
   // Refuse reuse instead of silently detaching an in-flight setup/import.
   if (self.panel || self.browserHost || !view.window) return NO;
-  RadiusNuxBrowserHost* host = [[RadiusNuxBrowserHost alloc] initWithBrowserView:view];
+  RadiusNuxBrowserHost* host = settingsImport ? [[RadiusNuxBrowserHost alloc] initWithSettingsView:view] : [[RadiusNuxBrowserHost alloc] initWithBrowserView:view];
   if (!host) return NO;
   self.browserHost = host;
   // Legacy scenes use the panel spelling, but only NSWindow APIs. No NSPanel

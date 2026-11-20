@@ -6,7 +6,7 @@
   FlippedView* scene = [self sceneContainerForPhase:phase animated:self.sceneView.subviews.count>0 direction:0 resetTimers:YES];
   RadiusSettingsOnboardingPage* page = [[RadiusSettingsOnboardingPage alloc] initWithFrame:scene.bounds title:title subtitle:subtitle step:step total:8];
   [scene addSubview:page];
-  if ([self.configuration[@"authenticationOnly"] boolValue]) page.progress.hidden=YES;
+  if ([self.configuration[@"authenticationOnly"] boolValue] || self.browserHost.settingsImport) page.progress.hidden = YES;
   if([scene.layer animationForKey:@"nux-scene-opacity-in"])RadiusOnboardingBlur(page,YES);
   return page;
 }
