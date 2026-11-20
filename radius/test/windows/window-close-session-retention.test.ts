@@ -75,6 +75,38 @@ test('an old prevented close cannot clear a new close in the same turn', async (
   assert.equal(f.retains(), true)
 })
 
+test('preventing a duplicate preserves the original native close after another window cancels quit', async () => {
+  const f = fixture()
+  f.quit(); f.window.emit('close', event()); f.cancelQuit()
+  const duplicate = event()
+  f.window.emit('close', duplicate); duplicate.preventDefault()
+  await tick()
+  assert.equal(f.retains(), true)
+  f.window.emit('closed')
+  assert.equal(f.retains(), true)
+})
+
+test('preventing every duplicate leaves no pending retention', async () => {
+  const f = fixture()
+  f.quit()
+  for (let i = 0; i < 3; i++) {
+    const close = event(); f.window.emit('close', close); close.preventDefault()
+  }
+  f.cancelQuit(); await tick()
+  assert.equal(f.retains(), false)
+  f.window.emit('close', event()); f.window.emit('closed')
+  assert.equal(f.retains(), false)
+})
+
+for (const kind of ['native', 'shell'] as const) test(`${kind} veto clears all current duplicate-close tokens`, async () => {
+  const f = fixture()
+  f.quit(); f.window.emit('close', event()); f.window.emit('close', event())
+  if (kind === 'native') f.window.emit('browser-window-close-cancelled')
+  else f.window.webContents.emit('will-prevent-unload', event())
+  f.cancelQuit(); await tick()
+  assert.equal(f.retains(), false)
+})
+
 test('an old shell-veto microtask cannot clear a new quit close', async () => {
   const f = fixture()
   f.quit(); f.window.emit('close', event())
@@ -155,6 +187,50 @@ const executable = ts.transpileModule(handler.getText(tree).replace(/^export /, 
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText
 
+const mainSource = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
+const mainTree = ts.createSourceFile('main.ts', mainSource, ts.ScriptTarget.Latest, true)
+const installerCalls: ts.CallExpression[] = []
+function collectInstallerCalls(node: ts.Node) {
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+    && node.expression.text === 'installProfileSurfaceCloseHandler') installerCalls.push(node)
+  ts.forEachChild(node, collectInstallerCalls)
+}
+collectInstallerCalls(mainTree)
+assert.equal(installerCalls.length, 3, 'Cover onboarding, managed-window and ordinary-host callers')
+
+for (const [index, call] of installerCalls.entries()) {
+  for (const intent of ['ordinary', 'quit', 'update'] as const) {
+    test(`actual close-handler caller ${index + 1} independently captures ${intent} intent`, async () => {
+      const host = fixture(), first = fixture(), later = fixture(), operation = deferred()
+      const context = vm.createContext({
+        host: host.window, createdWindow: host.window, console: { error: assert.fail },
+        appQuitRequested: intent === 'quit', updateRestartWindowCloseGuarded: intent === 'update',
+        presentation: { isNeutralHost: () => true, interceptClose: () => true,
+          members: () => [first.window, later.window], close: () => operation.promise },
+        retainWindowSessionsDuringClose,
+        registerWindowCloseDeferral() {},
+      })
+      vm.runInContext(executable, context)
+      vm.runInContext(ts.transpileModule(call.getText(mainTree), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022 },
+      }).outputText, context)
+      host.window.emit('close', event())
+      const expected = intent !== 'ordinary'
+      assert.equal(first.retains(), expected)
+      // Another window cancels quit before the coordinator reaches this member.
+      context.appQuitRequested = false
+      context.updateRestartWindowCloseGuarded = false
+      later.window.emit('close', event()); later.window.emit('closed')
+      assert.equal(later.retains(), expected)
+      operation.resolve(false)
+      await tick()
+      assert.equal(first.retains(), false, 'Unclosed survivors lose only this operation scope')
+      first.window.emit('close', event()); first.window.emit('closed')
+      assert.equal(first.retains(), false, 'Later ordinary close must remove its session')
+    })
+  }
+}
+
 for (const quitting of [false, true]) {
   test(`production neutral-host coordinator captures ${quitting ? 'quit' : 'ordinary'} intent before asynchronous member closes`, async () => {
     const host = fixture(), first = fixture(), later = fixture(), operation = deferred()
@@ -167,7 +243,7 @@ for (const quitting of [false, true]) {
       registerWindowCloseDeferral() {},
     })
     vm.runInContext(executable, context)
-    context.installProfileSurfaceCloseHandler(host.window, () => !quitting, assert.fail)
+    context.installProfileSurfaceCloseHandler(host.window, () => !quitting, () => quitting, assert.fail)
     host.window.emit('close', event())
     assert.equal(requests, 1)
     assert.equal(first.retains(), quitting)
@@ -189,7 +265,7 @@ test('a pre-prevented host close acquires no coordinator retention', () => {
     interceptClose: () => assert.fail(), members: () => [member.window], close: () => assert.fail() },
   retainWindowSessionsDuringClose })
   vm.runInContext(executable, context)
-  context.installProfileSurfaceCloseHandler(host.window, () => false, assert.fail)
+  context.installProfileSurfaceCloseHandler(host.window, () => false, () => true, assert.fail)
   const close = event(); close.preventDefault(); host.window.emit('close', close)
   assert.equal(member.retains(), false)
 })

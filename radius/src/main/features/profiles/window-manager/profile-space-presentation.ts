@@ -30,13 +30,15 @@ export function presentProfileSpaceClosePrompt(window: BrowserWindow): ((accepte
 export function installProfileSurfaceCloseHandler(
   window: BrowserWindow,
   shouldCoordinate: () => boolean,
+  isQuitting: () => boolean,
   reportError: (error: unknown) => void,
 ): void {
   if (!presentation) return
   window.on('close', event => {
-    // app.quit/update restart already coordinate all windows natively.
-    const quitting = !shouldCoordinate()
-    if ((quitting && !presentation?.isNeutralHost(window as SpacePresentationWindow))
+    // Native quit handles ordinary windows; neutral hosts still need their
+    // coordinator. Coordination policy (including NUX) is not quit intent.
+    const quitting = isQuitting()
+    if ((!shouldCoordinate() && !presentation?.isNeutralHost(window as SpacePresentationWindow))
       || event.defaultPrevented || !presentation?.interceptClose(window as SpacePresentationWindow)) return
     const members = [window, ...presentation.members(window as SpacePresentationWindow)]
     const completion = presentation.close(window as SpacePresentationWindow)

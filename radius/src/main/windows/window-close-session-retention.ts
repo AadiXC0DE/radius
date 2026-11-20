@@ -2,7 +2,7 @@ import type { BrowserWindow } from 'electron'
 import type { EventEmitter } from 'node:events'
 
 // Close-operation intent only. The saved tabs and their ownership stay native.
-const pending = new WeakMap<BrowserWindow, object>()
+const pending = new WeakMap<BrowserWindow, Set<object>>()
 const coordinated = new WeakMap<BrowserWindow, Set<object>>()
 const observers = new WeakMap<BrowserWindow, () => boolean>()
 
@@ -15,21 +15,27 @@ export function observeWindowSessionRetention(window: BrowserWindow, quitting: (
   const nativeEvents: EventEmitter = window
   let retainedWhenClosed = false
   const retains = () => retainedWhenClosed || pending.has(window) || Boolean(coordinated.get(window)?.size)
-  const cancel = (token: object | undefined) => {
-    if (token && pending.get(window) === token) pending.delete(window)
+  const cancel = (tokens: object[]) => {
+    const requests = pending.get(window)
+    for (const token of tokens) requests?.delete(token)
+    if (requests?.size === 0) pending.delete(window)
   }
   const close = (event: { defaultPrevented: boolean }) => {
     if (!quitting() && !pending.has(window)) return
     const token = {}
-    pending.set(window, token)
+    const requests = pending.get(window) ?? new Set<object>()
+    requests.add(token)
+    pending.set(window, requests)
     // Inspect the actual event after dispatch. An older prevented event must
     // not clear a newer close, including reentrant requests in the same turn.
-    queueMicrotask(() => { if (event.defaultPrevented) cancel(token) })
+    // Native close A can remain pending when duplicate B is prevented. Keep
+    // both requests until their own decision; B must not erase A's intent.
+    queueMicrotask(() => { if (event.defaultPrevented) cancel([token]) })
   }
   const cancelled = () => { pending.delete(window) }
   const prevented = (event: { defaultPrevented: boolean }) => {
-    const token = pending.get(window)
-    queueMicrotask(() => { if (!event.defaultPrevented) cancel(token) })
+    const tokens = [...(pending.get(window) ?? [])]
+    queueMicrotask(() => { if (!event.defaultPrevented) cancel(tokens) })
   }
   window.on('close', close)
   nativeEvents.on('browser-window-close-cancelled', cancelled)

@@ -57,7 +57,7 @@ test('app quit/update restart bypass custom surface close coordination', async (
   })
   exports.attachProfileSpacePresentation(host, member)
   let quitting = true
-  exports.installProfileSurfaceCloseHandler(host, () => !quitting, assert.fail)
+  exports.installProfileSurfaceCloseHandler(host, () => !quitting, () => quitting, assert.fail)
   const event = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
   host.emit('close', event)
   await new Promise(resolve => setImmediate(resolve))

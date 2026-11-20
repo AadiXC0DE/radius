@@ -4346,6 +4346,7 @@ async function playStartupNativeNux(
       browserWindow = host
       startupNativeNuxBrowserWindow = host
       installProfileSurfaceCloseHandler(host, () => true,
+        () => appQuitRequested || updateRestartWindowCloseGuarded,
         error => console.error('[nux] Presentation close failed', error))
       externalLinkWindowHistory.observe(host)
       host.once('closed', () => {
@@ -4646,6 +4647,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
       installBrowserShellWindowOpenRouting(createdWindow, profileId)
       installProfileSurfaceCloseHandler(createdWindow,
         () => !appQuitRequested && !updateRestartWindowCloseGuarded,
+        () => appQuitRequested || updateRestartWindowCloseGuarded,
         error => console.error('[spaces] Close failed', error))
       options.beforeLoad?.(createdWindow)
     },
@@ -4692,6 +4694,7 @@ function ensureBrowserPresentationSurface(window: BrowserWindow): void {
   }
   installProfileSurfaceCloseHandler(host,
     () => !appQuitRequested && !updateRestartWindowCloseGuarded,
+    () => appQuitRequested || updateRestartWindowCloseGuarded,
     error => console.error('[spaces] Presentation close failed', error))
   externalLinkWindowHistory.observe(host)
   host.on('focus', () => profileSpaces.schedulePrewarm(activeProfileSpaceWindow(host)))
