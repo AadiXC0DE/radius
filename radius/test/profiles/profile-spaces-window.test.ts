@@ -104,6 +104,33 @@ test('warm Space handoff does not resize a window already at the destination bou
   assert.equal(source.visible, false)
 })
 
+test('legacy presentation releases deferred native tabs only at the visibility handoff', async () => {
+  const source = new Window(), target = new Window()
+  source.visible = true
+  let activations = 0
+  Object.assign(target, { activateBrowserTabSession() {
+    assert.equal(this, target)
+    assert.equal(source.visible, true)
+    assert.equal(target.visible, false)
+    activations++
+    return true
+  } })
+  await adapter().waitForSpaceWindow(target)
+  assert.equal(activations, 0, 'Readiness must not load an inactive Space')
+  await adapter().presentSpaceWindow(source, target)
+  assert.equal(activations, 1)
+  assert(target.visible && !source.visible)
+})
+
+test('native activation failure retains the visible source instead of showing a blank target', async () => {
+  const source = new Window(), target = new Window()
+  source.visible = true
+  Object.assign(target, { activateBrowserTabSession: () => false })
+  await assert.rejects(adapter().presentSpaceWindow(source, target), /could not activate/)
+  assert(source.visible && !target.visible)
+  assert(!source.closed && !target.closed)
+})
+
 test('an unavailable animation never blocks the Space switch', async () => {
   const source = new Window(), target = new Window()
   source.visible = true
