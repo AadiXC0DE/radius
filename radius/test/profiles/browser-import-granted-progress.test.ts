@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as importSources from '../../src/shared/profiles/import-sources'
 import * as outcomeHelpers from '../../src/main/features/nux/nux-import-outcome'
+import * as importSkip from '../../src/main/features/profiles/import/browser-import-skip'
 
 import type { runBrowserImportWizard } from '../../src/main/features/profiles/import/browser-import-dialog.ts'
 import type { MacNativeSettingsBridge } from '../../src/main/features/settings/native-settings-bridge.ts'
@@ -52,6 +53,7 @@ function harness(results: DialogResult[], scans: Array<() => Promise<DiscoverBro
     closeBrowserImportDialog: () => { events.push('close'); return true },
   }
   const dependencies: Record<string, unknown> = {
+    './browser-import-skip': importSkip,
     './prepared-browser-import': { createPreparedBrowserImport: () => ({ dispose: async () => {} }) },
     './background-import-task': {},
     './dia-import-spaces': { expandDiaImportSpaces: (profiles: unknown[]) => profiles },

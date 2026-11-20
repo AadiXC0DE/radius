@@ -808,7 +808,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     case 'set-ask-download-location':
       setGeneralDownloadSettings({ promptForDownload: action.value })
-      scheduleMacPresenterRefresh()
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'open-radius-config': {
       const config = getRadiusConfig()
@@ -897,7 +897,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     case 'update-content-blocking-preference':
       setContentBlockingPreference(action.key, action.value)
       reloadActiveTabsForContentBlockingProfile()
-      scheduleMacPresenterRefresh()
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'set-default-chat-model':
       // Writes ~/.radius/settings.toml [chat] default_model. The file watcher
@@ -946,7 +946,9 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       }
       profileSettingsHandlers?.onPreferencesChanged?.({ [action.key]: action.value })
       broadcastSettingsPreferences()
-      scheduleMacPresenterRefresh()
+      // The preference is already committed. A fresh harness auth probe is
+      // unrelated to this click and must not hold its acknowledgement.
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'connect-agent': {
       void connectNativeSettingsAgent(action.agent)

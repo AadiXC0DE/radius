@@ -6,6 +6,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 
 import * as outcomeHelpers from '../../src/main/features/nux/nux-import-outcome'
+import * as importSkip from '../../src/main/features/profiles/import/browser-import-skip'
 import * as importSources from '../../src/shared/profiles/import-sources'
 import * as spaceLooks from '../../src/shared/profiles/space-look'
 import { nuxAppearancePreview } from '../../src/main/features/nux/nux-appearance-preview'
@@ -37,6 +38,7 @@ function harness(options: { keyDenied?: boolean; cancelAfterDenial?: boolean; ke
   const invalidateAt = (stage: typeof options.invalidateAt) => { if (stage === options.invalidateAt) current = false }
   const discovered = { profiles: options.empty ? [] : [{ id: 'source', browser: 'chrome', browserName: 'Chrome', profileName: 'Synthetic', profilePath: '/synthetic/Default', supportedSurfaces: options.passwordSupport ? ['tabs','passwords'] : ['tabs'], availability: [], warnings: options.lockedTabs ? ['chromium-session-locked'] : [] }], warnings: [] }
   const dependencies: Record<string, unknown> = {
+    './browser-import-skip': importSkip,
     './browser-import-recovery': { chooseBrowserImportRecovery: async () => ({}) },
     './chromium-session-unlock': {},
     './lib/dia-tab-favicons': { attachDiaTabFavicons: async (profiles: unknown) => profiles },

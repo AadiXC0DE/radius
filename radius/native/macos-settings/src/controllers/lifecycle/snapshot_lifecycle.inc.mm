@@ -104,12 +104,30 @@
   return YES;
 }
 
-// Compare the pane contract while ignoring only segmented-control selections.
+// Compare the pane contract while ignoring interactive-control selections.
 // Structural changes still rebuild; preference acknowledgements keep live glass.
 - (NSDictionary*)segmentedStructureForPane:(NSDictionary*)pane {
   if (!pane) return nil;
   NSMutableDictionary* result=[pane mutableCopy];NSMutableArray* rows=[NSMutableArray array];
   for (NSDictionary* row in NativeArray(pane[@"rows"]) ?: @[]) {
+    // Privacy derives the child switches' availability from this value while
+    // rendering. It is structural, not a value-only acknowledgement.
+    if ([pane[@"id"] isEqual:@"privacy"] && [row[@"id"] isEqual:@"enable-content-blocking"]) {
+      [rows addObject:row];
+      continue;
+    }
+    if ([row[@"checkboxValue"] isKindOfClass:NSNumber.class] || [row[@"toggleValue"] isKindOfClass:NSNumber.class]) {
+      NSMutableDictionary* checkbox = [row mutableCopy];
+      [checkbox removeObjectForKey:@"checkboxValue"];
+      [checkbox removeObjectForKey:@"toggleValue"];
+      NSMutableDictionary* action = [NativeDictionary(row[@"actionPayload"]) mutableCopy];
+      [action removeObjectForKey:@"value"];
+      if ([action[@"type"] isEqual:@"set-update-channel"]) [action removeObjectForKey:@"channel"];
+      if ([action[@"type"] isEqual:@"browser-sync"]) [action removeObjectForKey:@"enabled"];
+      if (action) checkbox[@"actionPayload"] = action;
+      [rows addObject:checkbox];
+      continue;
+    }
     if (!NativeArray(row[@"segmentOptions"]).count) { [rows addObject:row]; continue; }
     NSMutableDictionary* theme=[row mutableCopy];[theme removeObjectForKey:@"value"];
     NSMutableArray* options=[NSMutableArray array];
@@ -149,6 +167,34 @@
   return YES;
 }
 
+- (BOOL)updateCheckboxRowsInPlace:(NSDictionary*)pane {
+  NSMutableDictionary<NSString*, NSSwitch*>* controls = [NSMutableDictionary dictionary];
+  NSMutableArray<NSView*>* pending = [NSMutableArray arrayWithObject:self.paneContainer];
+  while (pending.count) {
+    NSView* view = pending.lastObject;
+    [pending removeLastObject];
+    if ([view isKindOfClass:NSSwitch.class] && view.identifier.length) controls[view.identifier] = (NSSwitch*)view;
+    [pending addObjectsFromArray:view.subviews];
+  }
+  NSMutableDictionary* rows = [NSMutableDictionary dictionary];
+  for (NSDictionary* row in NativeArray(pane[@"rows"]) ?: @[]) {
+    if (![row[@"checkboxValue"] isKindOfClass:NSNumber.class] && ![row[@"toggleValue"] isKindOfClass:NSNumber.class]) continue;
+    NSString* identifier = [NSString stringWithFormat:@"%@:%@", self.selectedPaneId ?: @"rows", row[@"id"] ?: row[@"label"]];
+    if (!controls[identifier]) return NO;
+    rows[identifier] = row;
+  }
+  for (NSString* identifier in rows) {
+    NSSwitch* control = controls[identifier];
+    NSDictionary* row = rows[identifier];
+    NSControlStateValue state = [row[@"checkboxValue"] ?: row[@"toggleValue"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+    // Do not restart an in-flight native switch animation for an identical ack.
+    // NSSwitch continues to own keyboard/VoiceOver and Reduced Motion behavior.
+    if (control.state != state) control.state = state;
+    objc_setAssociatedObject(control, kActionPayloadKey, row[@"actionPayload"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  return rows.count > 0;
+}
+
 - (BOOL)updateWithSnapshotJson:(NSString*)snapshotJson {
   @try {
     NSDictionary* snapshot = ParseSnapshotJson(snapshotJson);
@@ -173,8 +219,13 @@
       self.appIconPicker.options=nextIcons;
     } else if (retainAppearance) {
       [self selectAppearancePreference:NativeString(snapshot[@"appearance"],@"system")];
-    } else if (retainSegments && [self updateSegmentedRowsInPlace:pane]) {
-      // Keep the control, material surfaces, and running Core Animation timeline.
+      [self updateCheckboxRowsInPlace:pane];
+    } else if (retainSegments) {
+      BOOL segmentsUpdated = [self updateSegmentedRowsInPlace:pane];
+      BOOL checkboxesUpdated = [self updateCheckboxRowsInPlace:pane];
+      // Keep the controls and their in-flight native animations on value-only
+      // acknowledgements. Structural or disabled-state changes still rebuild.
+      if (!segmentsUpdated && !checkboxesUpdated && ![self applyChatPaneSnapshotIfPossible:pane]) [self rebuildPaneContent];
     } else if (![self applyChatPaneSnapshotIfPossible:pane]) {
       [self rebuildPaneContent];
     }

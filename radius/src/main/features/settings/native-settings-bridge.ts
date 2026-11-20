@@ -55,6 +55,8 @@ type NativeBridgeModule = {
   restoreChromeImportAccess?: () => boolean
   showBrowserImportOverwriteConfirmation?: (dataJson: string) => boolean
   closeBrowserImportDialog: () => boolean
+  cancelBrowserImportDialog?: (ownerId: string) => Promise<boolean>
+  showBrowserImportPrompt?: (dataJson: string) => { response: number }
   showNuxWindow?: (
     dataJson: string,
     callbacks?: { onAction?: (actionJson: string) => void; onClose?: () => void },
@@ -152,6 +154,7 @@ export type NativeNuxAction =
       enabled?: boolean
     }
   | { type: 'start-auth' }
+  | { type: 'skip-onboarding' }
   | { type: 'open-legal-document'; document: NuxLegalDocument }
   | { type: 'startup-animation-complete' }
   | { type: 'auth-password'; mode: 'signup' | 'signin'; email: string; password: string }
@@ -194,6 +197,10 @@ export type NativeNuxHarness = {
 }
 
 export type NativeNuxWindowData = {
+  /** Presentation only; set by successful account auth, never inferred from phase. */
+  accountAuthenticated?: boolean
+  authenticationOnly?: boolean
+  authMode?: NativeNuxAuthMode
   nuxWorkspace?: ReturnType<typeof import('@main/features/nux/nux-appearance-preview').nuxAppearancePreview>
   nuxLook?: SpaceLook
   importResult?: { id: string; title: string; detail: string; status: string }
@@ -234,6 +241,9 @@ export type NativeNuxWindowData = {
 }
 
 export type NativeNuxWindowUpdate = {
+  accountAuthenticated?: boolean
+  /** Account auth succeeded; the primary control retries only browser handoff. */
+  authHandoffReady?: boolean
   nuxWorkspace?: NativeNuxWindowData['nuxWorkspace']
   nuxLook?: SpaceLook
   importResult?: NativeNuxWindowData['importResult']
@@ -345,6 +355,8 @@ export type MacNativeSettingsBridge = {
   showCertificatePanel: (certificateChainDer: Buffer[]) => boolean
   showDeviceCodeDialog: (code: string, url: string) => boolean
   showBrowserImportDialog: (data: {
+    /** Opaque run identity for optional cancellation; never a profile ID. */
+    importOwnerId?: string
     profileCount?: number
     browserCount?: number
     browserCards?: BrowserImportDialogCard[]
@@ -384,6 +396,8 @@ export type MacNativeSettingsBridge = {
     targetAppName?: string
   }) => boolean
   closeBrowserImportDialog: () => boolean
+  cancelBrowserImportDialog: (ownerId: string) => Promise<boolean>
+  showBrowserImportPrompt: (data: { importOwnerId: string; message: string; detail: string; buttons: string[]; cancelId: number }) => { response: number }
   showNuxWindow: (
     data: NativeNuxWindowData,
     callbacks?: { onAction?: (action: NativeNuxAction) => void; onClose?: () => void },
@@ -475,6 +489,7 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
     }
     if (
       parsed.type === 'start-auth'
+      || parsed.type === 'skip-onboarding'
       || parsed.type === 'startup-animation-complete'
       || parsed.type === 'auth-verification-back'
       || parsed.type === 'start-import'
@@ -781,6 +796,18 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
       const mod = load()
       if (!mod) return false
       return mod.closeBrowserImportDialog()
+    },
+    cancelBrowserImportDialog(ownerId) {
+      const mod = load()
+      if (!mod || typeof mod.cancelBrowserImportDialog !== 'function') {
+        return Promise.reject(new Error('The native browser import cancellation API is unavailable.'))
+      }
+      return mod.cancelBrowserImportDialog(ownerId)
+    },
+    showBrowserImportPrompt(data) {
+      const mod = load()
+      if (!mod || typeof mod.showBrowserImportPrompt !== 'function') return { response: data.cancelId }
+      return mod.showBrowserImportPrompt(JSON.stringify(data))
     },
     showNuxWindow(data, callbacks) {
       const mod = load()

@@ -22,6 +22,8 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"showBrowserImportProgress", nullptr, ShowBrowserImportProgress, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showBrowserImportOverwriteConfirmation", nullptr, ShowBrowserImportOverwriteConfirmation, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"closeBrowserImportDialog", nullptr, CloseBrowserImportDialog, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"cancelBrowserImportDialog", nullptr, CancelBrowserImportDialog, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"showBrowserImportPrompt", nullptr, ShowBrowserImportPrompt, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showNuxWindow", nullptr, ShowNuxWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showNuxInBrowserWindow", nullptr, ShowNuxInBrowserWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showNuxInSettingsWindow", nullptr, ShowNuxInSettingsWindow, nullptr, nullptr, nullptr, napi_default, nullptr},

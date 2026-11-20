@@ -338,7 +338,7 @@
 
   [self showImportOverlay:overlay modal:modal animated:YES];
   [panel makeKeyAndOrderFront:nil];
-  NSModalResponse response = [NSApp runModalForWindow:panel];
+  NSModalResponse response = [self runModalForImportWindow:panel];
   BOOL accepted = response == NSModalResponseOK && self.overwriteConfirmationAccepted;
   [overlay removeFromSuperview];
   if (self.overwriteConfirmationOverlay == overlay) {

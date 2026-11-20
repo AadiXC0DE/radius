@@ -62,7 +62,7 @@ export async function runNuxImportAttempt(deps: {
     const result = await deps.runWizard()
     outcome = result.outcome
     if (!isCurrent()) return abandoned()
-    const committedIds = new Set('importedProfileIds' in outcome ? outcome.importedProfileIds : [])
+    const committedIds = new Set('importedProfileIds' in outcome ? outcome.importedProfileIds ?? [] : [])
     const committedProfiles = result.profiles.filter((profile) => committedIds.has(profile.id))
     if (committedProfiles.length > 0) {
       try {
