@@ -209,7 +209,7 @@ static void TestStandaloneImportClose(void (^check)(BOOL, NSString*)) {
 
   // Exercise the actual chooser's returning call stack, not just a retained
   // progress panel. Its local cleanup runs before the asynchronous drain.
-  for (NSString* closeMode in @[@"signal", @"signal-replacement", @"titlebar"]) {
+  for (NSString* closeMode in @[ @"signal", @"signal-replacement", @"titlebar" ]) {
     BOOL titlebarClose = [closeMode isEqualToString:@"titlebar"];
     CGRect quartz = CGDisplayBounds(displayID);
     NSString* placement = [NSString stringWithFormat:@"%d,%d,%d,%d",
@@ -228,30 +228,38 @@ static void TestStandaloneImportClose(void (^check)(BOOL, NSString*)) {
       check(chooser.visible && NSApp.modalWindow == chooser,
         @"The real source chooser is visible in its owned modal wait");
       closeObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
-        object:chooser queue:nil usingBlock:^(NSNotification*) { chooserCloses++; }];
+                                                                      object:chooser
+                                                                       queue:nil
+                                                                  usingBlock:^(NSNotification*) { chooserCloses++; }];
       if (titlebarClose) {
         [chooser performClose:nil];
         return;
       }
       [controller cancelBrowserImportDialogForOwner:@"source-chooser"
-        completion:^(BOOL cancelled) {
-          check(cancelled, @"Source chooser cancellation reports success");
-          cancelCompletions++;
-        }];
+                                         completion:^(BOOL cancelled) {
+                                           check(cancelled, @"Source chooser cancellation reports success");
+                                           cancelCompletions++;
+                                         }];
     });
     __block BOOL chooserTimedOut = NO;
-    NSTimer* chooserWatchdog = [NSTimer timerWithTimeInterval:2 repeats:NO block:^(NSTimer*) {
-      chooserTimedOut = YES;
-      NSPanel* ownedPanel = controller.browserImportPanel;
-      if ([controller.browserImportDialogHelper.importOwnerId isEqualToString:@"source-chooser"] && NSApp.modalWindow == ownedPanel)
-        [NSApp stopModalWithCode:NSModalResponseAbort];
-    }];
+    NSTimer* chooserWatchdog = [NSTimer timerWithTimeInterval:2
+                                                      repeats:NO
+                                                        block:^(NSTimer*) {
+                                                          chooserTimedOut = YES;
+                                                          NSPanel* ownedPanel = controller.browserImportPanel;
+                                                          if ([controller.browserImportDialogHelper.importOwnerId isEqualToString:@"source-chooser"] && NSApp.modalWindow == ownedPanel)
+                                                            [NSApp stopModalWithCode:NSModalResponseAbort];
+                                                        }];
     [NSRunLoop.mainRunLoop addTimer:chooserWatchdog forMode:NSModalPanelRunLoopMode];
     NSDictionary* result = [controller showBrowserImportDialogWithData:@{
-      @"presentationMode": @"standalone", @"importOwnerId": @"source-chooser",
-      @"browserCards": @[@{@"browser": @"dia", @"browserName": @"Dia",
-        @"profileCount": @1, @"profiles": @[@{@"id": @"synthetic", @"name": @"Synthetic Space"}],
-        @"importItems": @[]}]}];
+      @"presentationMode" : @"standalone",
+      @"importOwnerId" : @"source-chooser",
+      @"browserCards" : @[ @{@"browser" : @"dia",
+        @"browserName" : @"Dia",
+        @"profileCount" : @1,
+        @"profiles" : @[ @{@"id" : @"synthetic", @"name" : @"Synthetic Space"} ],
+        @"importItems" : @[]} ]
+    }];
     [chooserWatchdog invalidate];
     check(!chooserTimedOut, @"Actual source chooser exits without watchdog assistance");
     check(![result[@"confirmed"] boolValue], @"Cancelled source selection returns unconfirmed");
