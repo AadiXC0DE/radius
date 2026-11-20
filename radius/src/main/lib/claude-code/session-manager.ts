@@ -658,6 +658,12 @@ export class ClaudeCodeSessionManager {
   private readonly moves = new Map<string, Promise<void>>()
   /** What to tell the model at its next turn about a move that did not take. */
   private readonly moveNotes = new Map<string, string>()
+  /**
+   * How many of a conversation's processes have said anything. It outlives the
+   * session objects, which are dropped as soon as a process ends: "did it ever
+   * start there" must still be answerable afterwards.
+   */
+  private readonly processStarts = new Map<string, number>()
   private closing = false
 
   private remoteSessions(): ClaudeCodeRemoteSessions {
@@ -735,6 +741,10 @@ export class ClaudeCodeSessionManager {
       await this.remoteSessions().moveSession({
         sessionId: fork.sessionId, from: null, to: location, localCwd: prompt.cwd, claudeHome: prompt.homePath,
       })
+      // Copying takes time, and a new message can arrive during it: that newer work is not replaced by this retry.
+      if (this.conversationActivityVersions.get(request.conversationId) !== activityVersion) {
+        throw new Error('The Claude session changed while preparing the retry. Please try again.')
+      }
     }
     // The host will now replace the visible turn. Make its native history
     // durable first: config/MCP/client startup can fail, and a later request
@@ -1293,6 +1303,7 @@ export class ClaudeCodeSessionManager {
     // The continuation's own ending is watched: a process that never starts at
     // the destination must not leave the conversation pointing there.
     let ended: BrowserShellChatEndPayload | null = null
+    const startsBefore = this.processStarts.get(conversationId) ?? 0
     const sink: RuntimeAgentTurnSink = Object.create(handle.sink) as RuntimeAgentTurnSink
     sink.end = (payload) => {
       ended = payload
@@ -1323,9 +1334,11 @@ export class ClaudeCodeSessionManager {
       onSessionReady: release,
     })
 
-    const arrived = this.sessions.get(conversationId)
+    // A process that said anything ran at the destination, even if it has since
+    // died and its session is gone: the conversation's newest history is there.
+    const startedThere = (this.processStarts.get(conversationId) ?? 0) > startsBefore
     const endedBadly = (ended as BrowserShellChatEndPayload | null)?.ok === false
-    if (endedBadly && !arrived?.started && sameLocation(movedTo, to) && !sameLocation(from, to)) {
+    if (endedBadly && !startedThere && sameLocation(movedTo, to) && !sameLocation(from, to)) {
       // Nothing ran at the destination, so the copy left where the session came from is still the whole conversation.
       warnHarnessRuntime('claude-code:workspace-move-reverted', { failureStage: 'workspace-move-start', conversationId })
       await this.stopSession(conversationId, 'workspace-move-reverted')
@@ -1829,7 +1842,10 @@ export class ClaudeCodeSessionManager {
     const debugPump = Boolean(process.env.RADIUS_CLAUDE_CODE_DEBUG)
     try {
       for await (const message of session.client.start()) {
-        session.started = true
+        if (!session.started) {
+          session.started = true
+          this.processStarts.set(session.conversationId, (this.processStarts.get(session.conversationId) ?? 0) + 1)
+        }
         if (message.type === 'system' && message.subtype === 'init') session.runtimeVersion = message.claude_code_version
         emitTurnDiagnostic(session.currentTurn?.sink.reportDiagnostic, claudeMessageDiagnostic(message))
         if (message.type === 'result' && message.is_error) {

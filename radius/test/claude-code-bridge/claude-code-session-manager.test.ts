@@ -2367,3 +2367,92 @@ test('a destination that never starts gives the session back to where it was, an
   })
 })
 
+test('a destination that started and then lost its connection keeps the session: its newer history is there', async () => {
+  await withWorkspaces(async () => {
+    const sessionId = '11111111-2222-4333-8444-555555555555'
+    const { manager, clients, clientOptions } = managerWithFakes({
+      remoteSessions: movingRemote(),
+      startAgentTurn: () => ({ requestId: `agent-req-${Math.random()}`, runId: 'agent-run', sink: recordingSink().sink }),
+    })
+    const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
+    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-then-drop' }), recordingSink().sink))
+    await waitUntil(() => clients.length === 1)
+    clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
+    await options(0).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
+    clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await first
+    await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+    // The process at the destination starts, does some work, and then the connection drops mid-turn.
+    clients[1].push({ type: 'system', subtype: 'init', session_id: sessionId })
+    clients[1].push({ type: 'assistant', session_id: sessionId, message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'working there' }] } })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    clients[1].close()
+    await new Promise((resolve) => setTimeout(resolve, 120))
+
+    // The next message goes back to the destination, where that work is, not to the stale copy here.
+    const next = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-then-drop', text: 'Carry on' }), recordingSink().sink))
+    await waitUntil(() => clients.length === 3)
+    assert.equal(options(2).remote?.cwd, '/Users/dev/app')
+    await waitUntil(() => clients[2].sent.length === 1)
+    assert.doesNotMatch(clients[2].sent[0].text, /The move to .* failed/)
+    await manager.closeAll()
+    await Promise.allSettled([next])
+  })
+})
+
+test('a refusal retry for a session on another Mac rewinds it here and puts the rewound history back there, unless newer work arrived', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-remote-retry-'))
+  const db = openAgentChatDatabase({ dbPath: join(root, 'test.sqlite') })
+  const store = new ClaudeCodeSessionStore(db)
+  const conversationId = 'remote-retry'
+  const moves: string[] = []
+  let duringReturnCopy: (() => void) | null = null
+  const { manager, clients } = managerWithFakes({
+    sessionStore: () => store,
+    forkBeforePrompt: async () => ({ sessionId: '99999999-2222-4333-8444-555555555555' }),
+    remoteSessions: movingRemote({
+      copyTranscript: async (id, from, to) => {
+        moves.push(`${id.slice(0, 8)} ${from.place?.name ?? 'here'} -> ${to.place?.name ?? 'here'}`)
+        if (!from.place) duringReturnCopy?.()
+      },
+    }),
+  })
+  t.after(async () => {
+    await manager.closeAll()
+    await rm(root, { recursive: true, force: true })
+  })
+  store.setLocation(conversationId, { host: 'mini', cwd: '/Users/dev/app' })
+  const original = startRequest({ conversationId })
+  original.request.messages[0].id = 'refused-user'
+  const done = manager.startTurn(turnOpts(original, recordingSink().sink))
+  await waitUntil(() => clients[0]?.sent.length === 1)
+  clients[0].push({ type: 'system', subtype: 'init', session_id: '11111111-2222-4333-8444-555555555555' })
+  clients[0].push({ type: 'system', subtype: 'model_refusal_no_fallback', content: 'Cannot answer.', refused_user_message_uuid: clients[0].sent[0].uuid })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: '', num_turns: 1 })
+  await done
+
+  const retry = startRequest({ conversationId, text: 'Revised question' })
+  retry.request.restartPolicy = 'replace-active'
+  retry.request.replacesMessageId = 'refused-user'
+  await manager.prepareRefusalRetry(retry)
+  // The current transcript came home for the rewind, and the rewound one went back before its id was recorded.
+  assert.deepEqual(moves, ['11111111 mini -> here', '99999999 here -> mini'])
+  assert.equal(store.getClaudeSessionId(conversationId), '99999999-2222-4333-8444-555555555555')
+
+  // Again, but a new message starts while the rewound history is being sent back: the retry gives way to it.
+  store.setClaudeSessionId(conversationId, '11111111-2222-4333-8444-555555555555')
+  store.savePrompt({ ...store.getPrompt(conversationId, 'refused-user')!, refused: true })
+  let newer: Promise<void> | null = null
+  duringReturnCopy = () => {
+    duringReturnCopy = null
+    newer = manager.startTurn(turnOpts(startRequest({ conversationId, text: 'Something newer' }), recordingSink().sink))
+  }
+  await assert.rejects(() => manager.prepareRefusalRetry(retry), /changed while preparing the retry/)
+  assert.equal(store.getClaudeSessionId(conversationId), '11111111-2222-4333-8444-555555555555', 'the newer work keeps its session')
+  // The newer message runs, resuming the history the retry did not replace.
+  await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+  assert.match(clients[1].sent[0].text, /Something newer/)
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false, result: 'ok', num_turns: 1 })
+  await newer
+})
+
