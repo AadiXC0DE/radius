@@ -447,8 +447,13 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
             : $0.frame.minY < $1.frame.minY
         }
       let nearest = pinnedRows.min {
-        hypot($0.frame.midX - point.x, $0.frame.midY - point.y)
-          < hypot($1.frame.midX - point.x, $1.frame.midY - point.y)
+        // Row widths differ when the last row is partial. Choose the row
+        // vertically first: a pointer inside a wide last-row tile must not
+        // target a narrow tile above it just because that center is closer.
+        let firstRowDistance = abs($0.frame.midY - point.y)
+        let secondRowDistance = abs($1.frame.midY - point.y)
+        if firstRowDistance != secondRowDistance { return firstRowDistance < secondRowDistance }
+        return abs($0.frame.midX - point.x) < abs($1.frame.midX - point.x)
       }
       let baseIndex =
         nearest.flatMap { target in pinnedRows.firstIndex(where: { $0.id == target.id }) }
