@@ -144,6 +144,17 @@ export interface ChatTurnJournal {
   flushTurn(turnId: string): void
   flushAll(): void
   getEventsAfter(turnId: string, afterSeq: number): CanonicalRadiusAgentEvent[]
+  /**
+   * At most `limit` events after a cursor, stopping early once `maxBytes` of
+   * stored payload has been read (the first event is always returned). Only
+   * the rows returned are read and parsed, however long the turn is. `more`
+   * says whether the turn has events past the page.
+   */
+  readEventsAfter(
+    turnId: string,
+    afterSeq: number,
+    bounds: { limit: number; maxBytes: number },
+  ): { events: CanonicalRadiusAgentEvent[]; bytes: number; more: boolean }
   /** A conversation's turns, oldest first, without loading their events. */
   listConversationTurns(conversationId: string): ChatTurnRecord[]
   /**
@@ -629,6 +640,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly deleteLegacyToolFileChange: StatementLike
   private readonly deleteNonTurnFileChangesForCompleteSnapshot: StatementLike
   private readonly selectEventsAfter: StatementLike
+  private readonly selectEventsAfterBounded: StatementLike
   private readonly selectTurnsByConversation: StatementLike
   private readonly selectTurnByConversationAndIndex: StatementLike
   private readonly selectMaxTurnIndexByConversation: StatementLike
@@ -743,6 +755,12 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       SELECT payload_json FROM events
       WHERE turn_id = ? AND seq > ?
       ORDER BY seq ASC
+    `)
+    this.selectEventsAfterBounded = this.db.prepare(`
+      SELECT payload_json FROM events
+      WHERE turn_id = ? AND seq > ?
+      ORDER BY seq ASC
+      LIMIT ?
     `)
     this.selectTurnsByConversation = this.db.prepare(`
       SELECT id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error
@@ -959,6 +977,43 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     }
     return [...merged.values()]
   }
+  readEventsAfter(
+    turnId: string,
+    afterSeq: number,
+    bounds: { limit: number; maxBytes: number },
+  ): { events: CanonicalRadiusAgentEvent[]; bytes: number; more: boolean } {
+    const limit = Math.max(0, Math.floor(bounds.limit))
+    if (limit === 0) return { events: [], bytes: 0, more: false }
+    // One row past the page answers "is there more" without reading the rest of the turn.
+    const rows = this.selectEventsAfterBounded.all(turnId, afterSeq, limit + 1) as Array<{ payload_json: string }>
+    const candidates: Array<{ event: CanonicalRadiusAgentEvent; bytes: number }> = []
+    const persistedIds = new Set<string>()
+    for (const row of rows) {
+      const payload = String(row.payload_json)
+      const event = JSON.parse(payload) as CanonicalRadiusAgentEvent
+      persistedIds.add(event.eventId)
+      candidates.push({ event, bytes: Buffer.byteLength(payload) })
+    }
+    // Events not written yet are newer than every stored row of the turn; they
+    // only belong on this page when the stored rows did not fill it.
+    if (rows.length <= limit) {
+      for (const event of this.pendingEvents) {
+        if (event.turnId !== turnId || event.seq <= afterSeq || persistedIds.has(event.eventId)) continue
+        candidates.push({ event, bytes: Buffer.byteLength(JSON.stringify(event)) })
+      }
+      candidates.sort((a, b) => a.event.seq - b.event.seq)
+    }
+    const events: CanonicalRadiusAgentEvent[] = []
+    let bytes = 0
+    for (const candidate of candidates) {
+      if (events.length >= limit) break
+      if (events.length > 0 && bytes + candidate.bytes > bounds.maxBytes) break
+      events.push(candidate.event)
+      bytes += candidate.bytes
+    }
+    return { events, bytes, more: events.length < candidates.length }
+  }
+
   /** Highest active_turn_index issued in a conversation (user or agent turns), or null. */
   maxActiveTurnIndex(conversationId: string): number | null {
     this.flushAll()

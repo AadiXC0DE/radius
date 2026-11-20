@@ -119,6 +119,42 @@ test('chat send --watch into an existing conversation: skips its history and doe
   })
 })
 
+test('chat send --watch into a busy conversation: time queued behind the running turn is not a failed start', async () => {
+  const previous = process.env.RADIUS_CHAT_TURN_START_GRACE_MS
+  process.env.RADIUS_CHAT_TURN_START_GRACE_MS = '500'
+  try {
+    let sentAt = 0
+    const running = [{ id: 'turn-a', status: 'running' }]
+    await withRadius((command) => {
+      if (command.verb === 'send') { sentAt = Date.now(); return { value: { conversationId: 'conv-1', projectPath: null, tabId: 'tab_9' } } }
+      if (!sentAt) return { value: { ...status('turn-a', running), cursor: 'turn-a:5', events: [event('turn-a', 5)], truncated: false } }
+      // The earlier turn runs for three times the grace period before the queued message gets its turn.
+      if (Date.now() - sentAt < 1_500) return { value: { ...status('turn-a', running), cursor: 'turn-a:5', events: [], truncated: false } }
+      const turns = [{ id: 'turn-a', status: 'completed' }, { id: 'turn-b', status: 'completed' }]
+      return { value: { ...status(null, turns), cursor: 'turn-b:0', events: command.options?.after === 'turn-b:0' ? [] : [event('turn-b', 0)], truncated: false } }
+    }, async (invoke) => {
+      const result = await invoke(['chat', 'send', 'And lint', '--conversation', 'conv-1', '--watch'])
+      assert.equal(result.code, 0, result.stderr)
+      assert.deepEqual(lines(result.stdout).at(-1)?.cursor, 'turn-b:0')
+    })
+
+    // With nothing running, a message whose turn never appears still fails after the grace period.
+    let idleSent = false
+    await withRadius((command) => {
+      if (command.verb === 'send') { idleSent = true; return { value: { conversationId: 'conv-1', projectPath: null, tabId: 'tab_9' } } }
+      void idleSent
+      return { value: { ...status(null, [{ id: 'turn-a', status: 'completed' }]), cursor: 'turn-a:5', events: [], truncated: false } }
+    }, async (invoke) => {
+      const result = await invoke(['chat', 'send', 'x', '--conversation', 'conv-1', '--watch', '--json'])
+      assert.equal(result.code, 1)
+      assert.equal((JSON.parse(result.stderr) as { error: { code: string } }).error.code, 'CHAT_TURN_FAILED')
+    })
+  } finally {
+    if (previous === undefined) delete process.env.RADIUS_CHAT_TURN_START_GRACE_MS
+    else process.env.RADIUS_CHAT_TURN_START_GRACE_MS = previous
+  }
+})
+
 test('chat send --watch: a failed turn is a failed command, with the reason', async () => {
   await withRadius((command) => {
     if (command.verb === 'send') return { value: { conversationId: 'conv-1', projectPath: '/p', tabId: 'tab_9' } }

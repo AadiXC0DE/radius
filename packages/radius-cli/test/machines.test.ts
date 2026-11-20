@@ -240,8 +240,26 @@ if (scenario === 'remote-unauthorized') {
   process.exit(1)
 }
 if (scenario === 'drops') { console.error('ssh: connect to host studio port 22: Connection refused'); process.exit(255) }
+if (remote.includes('IOPlatformUUID')) {
+  // The identity derived without Radius, when the CLI there cannot answer.
+  console.log(process.env.FAKE_REMOTE_MACHINE_ID || 'm_' + 'b'.repeat(32))
+  process.exit(0)
+}
+if (scenario === 'drops-after-start') {
+  // The other Mac started the command, then the connection went away.
+  fs.appendFileSync(dir + '/started.jsonl', JSON.stringify(remote) + '\\n')
+  process.stderr.write('radius-remote-started\\n')
+  console.error('Shared connection to demo-mac closed.')
+  process.exit(255)
+}
+if (scenario === 'dead-shared-login' && args.includes('ControlMaster=no') && !fs.existsSync(dir + '/dead-seen')) {
+  // A shared login that died: ssh fails at the control socket, before any command is sent.
+  fs.writeFileSync(dir + '/dead-seen', '1')
+  console.error('mux_client_request_session: read from master failed: Broken pipe')
+  process.exit(255)
+}
 process.stdout.write('ROUTED ' + remote + '\\n')
-process.stderr.write('remote stderr\\n')
+process.stderr.write('radius-remote-started\\nremote stderr\\n')
 process.exit(3)
 `
 
@@ -454,11 +472,13 @@ test('--on: runs the command on that Mac with its arguments intact and returns i
     await run(['machine', 'add', 'studio', '--json'])
     const routed = await run(['--on', 'studio', 'tab', 'open', 'https://example.com/?a=1&b=2', '--project-path', '/Users/me/my app', '--json'])
     assert.equal(routed.code, 3)
-    assert.match(routed.stderr, /remote stderr/u)
+    // What the remote command printed comes back; the start marker is ours and does not.
+    assert.equal(routed.stderr.trim(), 'remote stderr')
     const remote = routed.stdout.replace(/^ROUTED /u, '').trim()
     // What the other Mac's shell runs hands the CLI there exactly these words.
     const words = spawnSync('sh', ['-c', `set -- ${remote.slice(remote.indexOf("' radius ") + "' radius ".length)}; for a in "$@"; do printf '[%s]' "$a"; done`], { encoding: 'utf8' })
-    assert.equal(words.stdout, '[tab][open][https://example.com/?a=1&b=2][--project-path][/Users/me/my app][--json]')
+    // The command is prefixed with the id of the Mac that was added: the CLI there refuses to run as any other.
+    assert.equal(words.stdout, `[--expect-machine][m_${'b'.repeat(32)}][tab][open][https://example.com/?a=1&b=2][--project-path][/Users/me/my app][--json]`)
     assert.ok(calls().at(-1)?.includes('BatchMode=yes'))
 
     const unknown = await run(['--on', 'nowhere', 'tab', 'list', '--json'])
@@ -706,3 +726,81 @@ test('installer: plans without touching anything, and refuses bad input before d
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('--on: a command that started on the other Mac is never sent twice, however the connection then fails', async () => {
+  await withFakeSsh(async ({ calls, dir, run, scenario }) => {
+    await run(['machine', 'add', 'amika:demo-mac', '--json'])
+    // Over a shared login, where any failure used to be retried.
+    writeFileSync(join(dir, 'master'), '1')
+    const before = calls().length
+    scenario('drops-after-start')
+    const dropped = await run(['--on', 'demo-mac', 'chat', 'send', 'Run the tests', '--project-path', '/p', '--watch', '--json'])
+    assert.equal(dropped.code, 6)
+    assert.equal(errorDetails(dropped.stderr).details.kind, 'unreachable')
+    assert.ok(!dropped.stderr.includes('radius-remote-started'))
+    assert.equal(readFileSync(join(dir, 'started.jsonl'), 'utf8').trim().split('\n').length, 1, 'the remote command ran once')
+    assert.equal(calls().length - before, 1)
+  })
+})
+
+test('--on through Amika: a shared login that turned out to be dead is opened again, since nothing was sent', async () => {
+  await withFakeSsh(async ({ calls, dir, run, scenario }) => {
+    await run(['machine', 'add', 'amika:demo-mac', '--json'])
+    // ssh reports a shared login as up, but its master process is gone.
+    writeFileSync(join(dir, 'master'), '1')
+    const before = calls().filter((args) => !args.includes('-O')).length
+    scenario('dead-shared-login')
+    const routed = await run(['--on', 'demo-mac', 'tab', 'list', '--json'])
+    assert.equal(routed.code, 3, routed.stderr)
+    assert.match(routed.stdout, /^ROUTED /u)
+    const sent = calls().filter((args) => !args.includes('-O')).slice(before)
+    assert.equal(sent.length, 2)
+    assert.ok(sent[0].includes('ControlMaster=no'), 'first over the shared login')
+    assert.equal(sent[1][0], 'rig', 'then a fresh connection through Amika')
+  })
+})
+
+test('--expect-machine: the CLI runs nothing unless it is the Mac that was added', async () => {
+  await withFakeSsh(async ({ env, run }) => {
+    const other = await run(['--expect-machine', `m_${'c'.repeat(32)}`, 'app', 'install-script', '--json'])
+    assert.equal(other.code, 6)
+    assert.equal(errorDetails(other.stderr).details.kind, 'identity_changed')
+    assert.equal(other.stdout, '')
+    const same = await run(['--expect-machine', String(env.RADIUS_MACHINE_ID), 'app', 'install-script'])
+    assert.equal(same.code, 0, same.stderr)
+    assert.match(same.stdout, /radius-install/u)
+    assert.equal((await run(['--expect-machine'])).code, 2)
+  })
+})
+
+test('machine update: replaces Radius only on the Mac that was added, including when Radius there cannot answer', async () => {
+  await withFakeSsh(async ({ calls, dir, env, run, scenario }) => {
+    await run(['machine', 'add', 'studio', '--json'])
+    const installs = () => calls().filter((args) => String(args.at(-1)).includes('sh -s')).length
+    const elsewhere = { ...env, FAKE_REMOTE_MACHINE_ID: `m_${'c'.repeat(32)}` }
+    const update = async (environment: NodeJS.ProcessEnv) => {
+      try {
+        const result = await execFileAsync(cli, ['machine', 'update', 'studio', '--json'], { env: environment })
+        return { code: 0, stderr: result.stderr }
+      } catch (error) {
+        const failure = error as { code?: number; stderr?: string }
+        return { code: failure.code ?? -1, stderr: failure.stderr ?? '' }
+      }
+    }
+    // The alias now reaches a different Mac whose Radius answers.
+    const changed = await update(elsewhere)
+    assert.equal(changed.code, 6)
+    assert.equal(errorDetails(changed.stderr).details.kind, 'identity_changed')
+    // The same, with no Radius there to ask: the id is derived over ssh.
+    scenario('missing')
+    const changedWithoutRadius = await update(elsewhere)
+    assert.equal(errorDetails(changedWithoutRadius.stderr).details.kind, 'identity_changed')
+    assert.equal(installs(), 0, 'nothing was installed on the other Mac')
+    // The Mac that was added, with Radius missing: this is the repair `update` is for.
+    const repaired = await update(env)
+    assert.equal(repaired.code, 0, repaired.stderr)
+    assert.equal(installs(), 1)
+    void dir
+  })
+})
+

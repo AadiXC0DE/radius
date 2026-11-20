@@ -8,6 +8,7 @@ import { machineId } from './machine-identity.js'
 import {
   addMachine,
   findMachine,
+  assertSavedMachine,
   installOnMachine,
   listAmikaRigs,
   listMachineStatuses,
@@ -273,6 +274,8 @@ export async function runMachineCommand(args: readonly string[], cliVersion: str
     }
     case 'update': {
       const machine = findMachine(requireValue(flags, 0, 'a machine name'))
+      // Replacing Radius is only for the Mac that was added, whatever now answers at its address.
+      await assertSavedMachine(machine)
       const installed = await installOnMachine(machine.target, {
         ...(flags.downloadUrl ? { downloadUrl: flags.downloadUrl } : {}),
         force: true,

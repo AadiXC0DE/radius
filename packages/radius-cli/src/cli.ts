@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { discoverInstances, requestInstance, selectInstance, RadiusCliError, subscribeInstance } from './client.js'
 import { describeInstances, printInstallScript, runMachineCommand } from './machine-cli.js'
 import { machineId } from './machine-identity.js'
-import { runOnMachine } from './machines.js'
+import { MachineError, runOnMachine } from './machines.js'
 import {
   RADIUS_AUTOMATION_PROTOCOL_MAX,
   RADIUS_AUTOMATION_PROTOCOL_MIN,
@@ -227,8 +227,15 @@ function isRadiusChatUrl(value: string | undefined): boolean {
 
 const sleep = (milliseconds: number) => new Promise<void>((resolveSleep) => setTimeout(resolveSleep, milliseconds))
 
-/** How long a sent message may wait in the queue before its turn shows up in the journal. */
-const TURN_START_GRACE_MS = 120_000
+/**
+ * How long a sent message may wait before its turn shows up in the journal,
+ * not counting time spent queued behind a turn that is running.
+ * `RADIUS_CHAT_TURN_START_GRACE_MS` shortens it for tests.
+ */
+const TURN_START_GRACE_MS = (() => {
+  const override = Number(process.env.RADIUS_CHAT_TURN_START_GRACE_MS)
+  return Number.isFinite(override) && override > 0 ? override : 120_000
+})()
 
 /** Reads to the end of a conversation without printing: its turns and the cursor after its last event. */
 async function readChatEnd(
@@ -271,7 +278,7 @@ async function followChat(
 ): Promise<void> {
   let cursor = options.after
   let newTurnSeen = options.turnsBefore === undefined
-  const startedAt = Date.now()
+  let waitingSince = Date.now()
   for (;;) {
     let page: RadiusChatEventsPage | null
     try {
@@ -302,7 +309,10 @@ async function followChat(
         return
       }
     }
-    if (!newTurnSeen && Date.now() - startedAt > TURN_START_GRACE_MS) {
+    // A message sent into a busy conversation waits its turn behind the one that is
+    // running: that is queued, not failed, however long the running turn takes.
+    if (!newTurnSeen && page && page.activeTurnId !== null) waitingSince = Date.now()
+    if (!newTurnSeen && Date.now() - waitingSince > TURN_START_GRACE_MS) {
       throw new RadiusCliError('CHAT_TURN_FAILED', 'The message was accepted, but its turn did not start', { conversationId })
     }
     await sleep(page && page.events.length > 0 ? 100 : 300)
@@ -439,8 +449,22 @@ async function selectReachableInstance(selector?: string) {
   }
 }
 
+/**
+ * `--expect-machine <id>` as the first words: what `--on` puts in front of a
+ * command it sends to another Mac. This CLI runs nothing unless it is that Mac.
+ */
+function takeExpectedMachine(argv: string[]): string[] {
+  if (argv[0] !== '--expect-machine') return argv
+  const expected = argv[1]
+  if (!expected) throw new RadiusCliError('INVALID_REQUEST', '--expect-machine requires a machine id')
+  if (expected !== machineId()) {
+    throw new MachineError('identity_changed', 'This is not the Mac that was added under that name. Remove it and add it again if that is expected.')
+  }
+  return argv.slice(2)
+}
+
 async function main(): Promise<void> {
-  const argv = process.argv.slice(2)
+  const argv = takeExpectedMachine(process.argv.slice(2))
   const route = splitMachineRoute(argv)
   if (route) {
     if (route.rest[0] === 'machine') {

@@ -6,16 +6,22 @@ import test from 'node:test'
 const repoRoot = join(import.meta.dirname, '../../..')
 
 test('permission replies are acknowledged and routed by the active turn provider', async () => {
-  const [mainSource, serviceSource, preloadSource] = await Promise.all([
+  const [mainSource, replySource, automationSource, serviceSource, preloadSource] = await Promise.all([
     readFile(join(repoRoot, 'radius/src/main/index.ts'), 'utf8'),
+    readFile(join(repoRoot, 'radius/src/main/lib/chat/chat-permission-reply.ts'), 'utf8'),
+    readFile(join(repoRoot, 'radius/src/main/features/automation/automation-server.ts'), 'utf8'),
     readFile(join(repoRoot, 'radius/src/main/lib/agent-runtime/extensions/service.ts'), 'utf8'),
     readFile(join(repoRoot, 'radius/src/preload/lib/browser-shell.ts'), 'utf8'),
   ])
 
   assert.match(preloadSource, /ipcRenderer\.invoke\(\s*CHAT_PERMISSION_REPLY_CHANNEL/)
-  assert.match(mainSource, /const provider = chatTurnService\.pendingPermissionProvider\(/)
+  // Every way of answering a prompt (the chat surface over IPC, the CLI over the
+  // automation socket) goes through the one function that delivers and journals it.
+  assert.match(mainSource, /CHAT_PERMISSION_REPLY_CHANNEL,[\s\S]{0,240}replyToChatPermission\(payload\)/)
+  assert.match(automationSource, /replyToPermission: replyToChatPermission|replyToChatPermission/)
+  assert.match(replySource, /const provider = chatTurnService\.pendingPermissionProvider\(/)
   assert.match(
-    mainSource,
+    replySource,
     /respondToRuntimeManagedAgentPermission\(provider, payload\)/,
   )
   assert.match(serviceSource, /provider: BrowserShellRuntimeProvider,\s*input: BrowserShellPermissionReplyPayload/)
@@ -23,8 +29,8 @@ test('permission replies are acknowledged and routed by the active turn provider
   const relayFunctionEnd = serviceSource.indexOf('\nexport async function ', relayFunctionStart + 1)
   assert.doesNotMatch(serviceSource.slice(relayFunctionStart, relayFunctionEnd), /input\.provider/)
 
-  const relayIndex = mainSource.indexOf('await respondToRuntimeManagedAgentPermission(provider, payload)')
-  const recordIndex = mainSource.indexOf('chatTurnService.recordPermissionResolved(payload)', relayIndex)
+  const relayIndex = replySource.indexOf('await respondToRuntimeManagedAgentPermission(provider, payload)')
+  const recordIndex = replySource.indexOf('chatTurnService.recordPermissionResolved(payload)', relayIndex)
   assert.ok(relayIndex > 0)
   assert.ok(recordIndex > relayIndex, 'resolution is journaled only after the harness acknowledges delivery')
 })

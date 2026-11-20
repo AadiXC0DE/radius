@@ -161,6 +161,7 @@ import {
   type ChatTurnFileChangeRecord,
   type ChatTurnFileChangeSummary,
 } from './chat-turn-journal'
+import { readConversationJournalPage } from './chat-conversation-journal-read.ts'
 import { eventForRenderers } from './live-event-payload'
 import { interceptTurn, stopReplayedTurn } from '@main/lib/agent-runtime/extensions/turn-recording'
 import { replayNormalizerFactory } from '@main/lib/agent-runtime/extensions/turn-replay-normalizers'
@@ -2864,23 +2865,15 @@ export class ChatTurnService {
     after: { turnId: string; seq: number } | null,
     limit: number,
   ): ChatConversationJournalPage | null {
-    const turns = this.journal.listConversationTurns(conversationId)
-    if (turns.length === 0) return null
-    const cursorIndex = after ? turns.findIndex((turn) => turn.id === after.turnId) : -1
-    // A cursor from a turn that was since replaced reads from the beginning.
-    const startIndex = cursorIndex >= 0 ? cursorIndex : 0
-    const events: CanonicalRadiusAgentEvent[] = []
-    let truncated = false
-    for (let index = startIndex; index < turns.length && !truncated; index += 1) {
-      const afterSeq = index === cursorIndex && after ? after.seq : -1
-      for (const event of this.journal.getEventsAfter(turns[index].id, afterSeq)) {
-        if (events.length >= limit) {
-          truncated = true
-          break
-        }
-        events.push(event)
-      }
-    }
+    const read = readConversationJournalPage(
+      this.journal,
+      (turnId) => this.activeByTurnId.has(turnId),
+      conversationId,
+      after,
+      limit,
+    )
+    if (!read) return null
+    const { events, truncated, turns } = read
     const pendingPermissions: ChatConversationJournalPage['pendingPermissions'] = []
     let activeTurnId: string | null = null
     for (const active of this.activeByTurnId.values()) {

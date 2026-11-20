@@ -25,6 +25,7 @@ export type MachineErrorKind =
   | 'needs_login'
   | 'host_key_unknown'
   | 'host_key_changed'
+  | 'identity_changed'
   | 'unreachable'
   | 'unsupported_platform'
   | 'install_failed'
@@ -313,13 +314,29 @@ function batchConnection(target: string, options: { fresh?: boolean } = {}): Con
 }
 
 /**
+ * What the other Mac's shell prints on stderr the moment it starts our command
+ * line. Once this has arrived the command may have done work, so a connection
+ * that fails afterwards is never opened again to send it a second time.
+ */
+export const REMOTE_STARTED_MARKER = 'radius-remote-started'
+
+function withoutStartedMarker(stderr: string): string {
+  return stderr.split('\n').filter((line) => line.trim() !== REMOTE_STARTED_MARKER).join('\n')
+}
+
+/**
  * A connection that failed before the command could have started: safe to
- * open again. Only ssh's own setup failures count, and only through Amika.
+ * open again. Only through Amika, only when the other Mac never reported
+ * starting the command, and only for failures of the connection's own setup:
+ * a shared login that turned out to be dead, or a tunnel dropped while it was
+ * being opened. A command that started is never sent twice.
  */
 function failedBeforeRunning(target: string, connection: Connection, status: number | null, stderr: string): boolean {
   if (amikaRigOf(target) === null || status !== 255) return false
+  if (stderr.includes(REMOTE_STARTED_MARKER)) return false
   return connection.shared
-    || /Connection (closed|reset|timed out)|Connection to \S+ port \d+ timed out|kex_exchange_identification|Control socket/u.test(stderr)
+    ? /Control socket|mux_client|master (is )?(dead|gone)|ControlPath|read from master failed/u.test(stderr)
+    : /Connection (closed|reset|timed out)|Connection to \S+ port \d+ timed out|kex_exchange_identification|Control socket/u.test(stderr)
 }
 
 const MAX_CONNECTION_ATTEMPTS = 3
@@ -357,6 +374,7 @@ export function remoteRadiusCommand(
   candidates: readonly string[] = REMOTE_RADIUS_CANDIDATES,
 ): string {
   const script = [
+    `echo ${REMOTE_STARTED_MARKER} >&2;`,
     `for p in ${candidates.join(' ')};`,
     'do if [ -n "$p" ] && [ -x "$p" ]; then exec "$p" "$@"; fi; done;',
     `echo ${NOT_INSTALLED_MARKER} >&2; exit 127`,
@@ -408,7 +426,8 @@ async function runSsh(
     result = await runSshOnce(connection, remoteCommand, options)
     if (result.timedOut || !failedBeforeRunning(target, connection, result.status, result.stderr)) break
   }
-  return result
+  // The marker is how a retry is ruled out; it is not part of what the command said.
+  return { ...result, stderr: withoutStartedMarker(result.stderr) }
 }
 
 function lastLine(text: string): string {
@@ -723,6 +742,38 @@ export async function addMachine(options: AddMachineOptions): Promise<AddMachine
   return { alreadyAdded: false, hello, installed, machine }
 }
 
+/** The id a Mac's Radius CLI would report, derived without it: the same recipe as `machineId()`. */
+const MACHINE_ID_SCRIPT = [
+  'u=$(/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | sed -n \'s/.*"IOPlatformUUID" = "\\(.*\\)".*/\\1/p\');',
+  '[ -n "$u" ] || exit 3;',
+  'printf "m_%s\\n" "$(printf "radius-machine:%s:%s" "$u" "$(id -u)" | /usr/bin/shasum -a 256 | cut -c1-32)"',
+].join(' ')
+
+/**
+ * Refuses to go on unless the Mac that answers at a saved machine's target is
+ * the Mac that was added. Asks the Radius CLI there; where Radius is missing
+ * or too old to answer (the cases `machine update` exists to repair), derives
+ * the same id over ssh instead. A Mac whose identity cannot be established is
+ * not treated as the saved one.
+ */
+export async function assertSavedMachine(machine: MachineRecord): Promise<void> {
+  const changed = (): MachineError => new MachineError(
+    'identity_changed',
+    `A different Mac now answers at ${machine.target}. Remove ${machine.name} and add it again if that is expected.`,
+    { target: machine.target },
+  )
+  let answered: string | null = null
+  try {
+    answered = (await probeMachine(machine.target)).machineId
+  } catch (error) {
+    if (!(error instanceof MachineError) || (error.kind !== 'radius_missing' && error.kind !== 'incompatible')) throw error
+    const result = await runSsh(machine.target, `sh -c ${shellQuote(MACHINE_ID_SCRIPT)}`, { timeoutMs: 30_000 })
+    if (result.status === 255) throw classifySshFailure(machine.target, result)
+    answered = lastLine(result.stdout) || null
+  }
+  if (answered !== machine.machineId) throw changed()
+}
+
 /** What a saved machine is doing right now, not merely whether it was added. */
 export async function machineStatus(machine: MachineRecord): Promise<MachineStatus> {
   const status = (state: MachineState, reason: string | null, consoleSession: boolean | null = null): MachineStatus => ({
@@ -789,9 +840,12 @@ export function renameMachine(name: string, newName: string): MachineRecord {
  */
 export async function runOnMachine(name: string, args: readonly string[]): Promise<number> {
   const machine = findMachine(name)
+  // The CLI there refuses to run anything unless it is the Mac that was added:
+  // an ssh alias or rig name can come to point at a different one.
+  const guarded = ['--expect-machine', machine.machineId, ...args]
   for (let attempt = 1; ; attempt += 1) {
     const connection = batchConnection(machine.target, { fresh: attempt > 1 })
-    const outcome = await runOnMachineOnce(machine, connection, args)
+    const outcome = await runOnMachineOnce(machine, connection, guarded)
     if (
       attempt < MAX_CONNECTION_ATTEMPTS
       && failedBeforeRunning(machine.target, connection, outcome.status, outcome.stderr)
@@ -833,8 +887,11 @@ function runOnMachineOnce(
     child.on('close', (status, signal) => {
       settle()
       if (signal) return resolveRun({ status: 130, stderr })
+      // Kept in `raw` for the retry decision only: the marker is not something the command said.
+      const raw = stderr
+      stderr = withoutStartedMarker(raw)
       if (status === 255 || status === 127) {
-        return resolveRun({ error: classifySshFailure(machine.target, { status, stderr, timedOut: false }), status, stderr })
+        return resolveRun({ error: classifySshFailure(machine.target, { status, stderr, timedOut: false }), status, stderr: raw })
       }
       // Amika's own CLI fails with ordinary statuses: a lapsed sign-in is not the remote command's failure.
       if (status !== 0 && amikaRigOf(machine.target) !== null) {
