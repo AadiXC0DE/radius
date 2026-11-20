@@ -17,6 +17,8 @@ import XCTest
     override var isFlipped: Bool { true }
   }
 
+  private enum SetupError: Error, Equatable { case headerImage }
+
   @MainActor private final class Fixture {
     let clock = Clock()
     let fake = FakeBrowser()
@@ -32,9 +34,13 @@ import XCTest
     var preparations = 0
     var configuration: RadiusNativePaneDragPresenter.Configuration
 
-    init(reducedMotion: Bool = false) throws {
+    init(reducedMotion: Bool = false, makeHeaderImage: (() throws -> CGImage)? = nil) throws {
       guard #available(macOS 14, *) else { throw XCTSkip("Native pane dragging requires macOS 14") }
-      NSApplication.shared.setActivationPolicy(.prohibited)
+      // Hidden sidebar fixtures do not need to change process-wide activation
+      // policy. Finish throwing setup before allocating any window resources.
+      _ = NSApplication.shared
+      let initialConfiguration = try Self.configuration(revision: fake.state.layout_revision)
+      let image = try (makeHeaderImage ?? Self.headerImage)()
       window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 600),
         styleMask: .borderless, backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
@@ -44,7 +50,7 @@ import XCTest
       root.addSubview(source)
       root.addSubview(modelSource)
       fake.state.tab_count = 2
-      configuration = try Self.configuration(revision: fake.state.layout_revision)
+      configuration = initialConfiguration
       let fake = self.fake, clock = self.clock, modelSource = self.modelSource
       var api = FakeBrowser.paneAPI
       api.capabilities |= UInt64(ELECTRON_NATIVE_BROWSER_CAP_PANE_PREVIEWS | ELECTRON_NATIVE_BROWSER_CAP_PANE_SIDEBAR)
@@ -54,9 +60,6 @@ import XCTest
           XCTAssertTrue(view === modelSource, "Read the logical model owner, not the physical presentation view")
           return try NativeBrowserClient(nativeContentView: fake.nativeView, api: api)
         }))
-      let image = try XCTUnwrap(CGContext(data: nil, width: 1, height: 36, bitsPerComponent: 8,
-        bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
       presenter.captureHeader = { _, _, _, _ in image }
       presenter.onFailure = { [weak self] in self?.failures.append($0) }
       presenter.onPresentation = { [weak self] in self?.presentations.append($0) }
@@ -71,6 +74,12 @@ import XCTest
       }
       presenter.configure(configuration)
       XCTAssertFalse(window.isVisible)
+    }
+
+    static func headerImage() throws -> CGImage {
+      try XCTUnwrap(CGContext(data: nil, width: 1, height: 36, bitsPerComponent: 8,
+        bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
     }
 
     static func configuration(revision: UInt64, extracted: Bool = false) throws -> RadiusNativePaneDragPresenter.Configuration {
@@ -158,6 +167,33 @@ import XCTest
       presenter.cancel()
       window.close()
     }
+  }
+
+  func testFixturePreservesApplicationPolicyOnClose() throws {
+    let application = NSApplication.shared, previousPolicy = application.activationPolicy()
+    defer { application.setActivationPolicy(previousPolicy) }
+    XCTAssertTrue(application.setActivationPolicy(.accessory))
+    let f = try Fixture()
+    defer { f.close() }
+    XCTAssertEqual(application.activationPolicy(), .accessory)
+    try f.beginPreview()
+    f.close()
+    XCTAssertFalse(f.window.isVisible)
+    XCTAssertFalse(f.presenter.active)
+    XCTAssertEqual(application.activationPolicy(), .accessory)
+  }
+
+  func testFixturePreservesApplicationPolicyWhenSetupThrows() throws {
+    guard #available(macOS 14, *) else { throw XCTSkip("Native pane dragging requires macOS 14") }
+    let application = NSApplication.shared, previousPolicy = application.activationPolicy()
+    defer { application.setActivationPolicy(previousPolicy) }
+    XCTAssertTrue(application.setActivationPolicy(.accessory))
+    let windows = Set(application.windows.map(\.windowNumber))
+    XCTAssertThrowsError(try Fixture(makeHeaderImage: { throw SetupError.headerImage })) { error in
+      XCTAssertEqual(error as? SetupError, .headerImage)
+    }
+    XCTAssertEqual(application.activationPolicy(), .accessory)
+    XCTAssertEqual(Set(application.windows.map(\.windowNumber)), windows)
   }
 
   func testStalledReturnRecoversAtDeadlineEvenWithoutAnotherAnimationFrameAndCanRearm() throws {
