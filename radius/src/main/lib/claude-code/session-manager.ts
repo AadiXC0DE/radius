@@ -1530,6 +1530,10 @@ export class ClaudeCodeSessionManager {
         sessionEnv: args.env ?? process.env,
         claudeHome,
         options: args.options,
+      }).catch((error: unknown) => {
+        // The conversation's latest state is on that Mac, so it is not quietly restarted here.
+        const reason = error instanceof Error ? error.message : String(error)
+        throw new Error(`${reason} This chat's Claude Code session is on ${location.host} (${location.cwd}) and continues there once that Mac can be used.`)
       })
       remote = preparedRemote.remote
       remoteState = preparedRemote.state
@@ -1903,9 +1907,12 @@ export class ClaudeCodeSessionManager {
         ...(isError ? { reason: turn.aborted ? 'aborted' : 'error' } : {}),
       })
       const move = session.pendingMove
-      session.pendingMove = undefined
-      if (move && !isError && !turn.aborted && session.pendingTurns.length === 0) {
+      // A failed or stopped turn takes its request to move with it.
+      if (isError || turn.aborted) session.pendingMove = undefined
+      else if (move && session.pendingTurns.length === 0) {
         // The model asked to continue somewhere else and has finished saying so.
+        // With a message from the person already waiting, the move waits for that turn to end.
+        session.pendingMove = undefined
         void this.performMove(session, move.to)
         return
       }
