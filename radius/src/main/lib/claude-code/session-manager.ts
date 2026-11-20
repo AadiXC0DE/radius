@@ -69,7 +69,8 @@ import {
   createClaudeCodeBrowserMcpServer,
   createClaudeCodeBrowserToolDefinitions,
 } from './dynamic-tools.ts'
-import { ensureClaudeCodeExecutable } from './binary.ts'
+import { ensureClaudeCodeExecutable, pinnedClaudeCodeRuntime } from './binary.ts'
+import { claudeCodeRemoteSpawnConfigFromEnv } from './remote-spawn.ts'
 import { resolveClaudeCodeNativeConfigForRequest } from './native-config.ts'
 import {
   debugHarnessRuntime,
@@ -1326,14 +1327,30 @@ export class ClaudeCodeSessionManager {
     const executablePath = this.hooks.createClient
       ? undefined
       : await ensureClaudeCodeExecutable()
+    const remoteTarget = claudeCodeRemoteSpawnConfigFromEnv()
+    // The other Mac must run the release this Radius pins: the SDK here drives it.
+    const remote = remoteTarget ? { ...remoteTarget, pinned: pinnedClaudeCodeRuntime() } : null
+    if (remote) {
+      debugHarnessRuntime('claude-code:remote-spawn', {
+        conversationId: args.conversationId,
+        target: remote.target,
+        remoteCwd: remote.cwd ?? args.cwd,
+        pinnedVersion: remote.pinned.version,
+      })
+    }
     const client = createClient({
       cwd: args.cwd,
       env: args.env,
       executablePath,
+      ...(remote ? { remote } : {}),
       reportDiagnostic: (signal) => emitTurnDiagnostic(session?.currentTurn?.sink.reportDiagnostic, signal),
       sdkOptions: {
         ...args.options,
         ...(args.sdkModel ? { model: args.sdkModel } : {}),
+        // "Use my Claude settings" names no model, so the process picks its own
+        // default. On another Mac that is someone else's settings and can be a
+        // model the pinned runtime does not know: use Radius's default there.
+        ...(!args.sdkModel && remote ? { model: claudeCodeSdkModelFromRuntimeModel(null) } : {}),
         permissionMode: args.sdkPermissionMode,
         // Emit fine-grained stream_event messages so assistant text and reasoning
         // render token-by-token instead of one completed block at a time.

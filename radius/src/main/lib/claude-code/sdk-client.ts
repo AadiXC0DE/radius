@@ -10,6 +10,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk'
 
 import { resolveBundledClaudeCodePath } from './binary.ts'
+import { createRemoteClaudeSpawner, type ClaudeCodeRemoteSpawnConfig } from './remote-spawn.ts'
 import { redactHarnessLogText } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import type { TurnRuntimeDiagnostic } from '../observability/agent-turn-diagnostics'
 import { withClaudeTurnDiagnostics } from './turn-diagnostics'
@@ -104,6 +105,8 @@ export interface ClaudeCodeSdkClientOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
   executablePath?: string
+  /** SPIKE: run the Claude Code process on another Mac over ssh (see remote-spawn.ts). */
+  remote?: ClaudeCodeRemoteSpawnConfig
   /** Options mapped from Radius runtime state (model, permissionMode, mcpServers, canUseTool, ...). */
   sdkOptions: Options
   reportDiagnostic?: (signal: TurnRuntimeDiagnostic) => void
@@ -129,6 +132,14 @@ export class ClaudeCodeSdkClient {
       ...(this.options.cwd ? { cwd: this.options.cwd } : {}),
       ...(this.options.env ? { env: this.options.env } : {}),
       ...(executablePath ? { pathToClaudeCodeExecutable: executablePath } : {}),
+      ...(this.options.remote
+        ? {
+            spawnClaudeCodeProcess: createRemoteClaudeSpawner(this.options.remote, {
+              onStderr: (line) => console.warn('[claude-code:remote]', redactHarnessLogText(line)),
+              onDropped: (folders) => console.warn('[claude-code:remote] local folders not passed on:', folders.join(', ')),
+            }),
+          }
+        : {}),
       // RADIUS_CLAUDE_CODE_DEBUG=1 surfaces the CLI's --debug stream in the main
       // process log — the only visibility into background-task internals
       // (subagent scheduling, API retries) the SDK offers.

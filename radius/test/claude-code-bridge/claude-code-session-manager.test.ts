@@ -2075,3 +2075,47 @@ test('a Claude session with nothing to resume is given the page itself', async (
   clients[0].push({ type: 'result', subtype: 'success', is_error: false, result: 'done', num_turns: 1 })
   await turn
 })
+
+test('remote spawn names the pinned runtime and never leaves the model to the other Mac\'s settings', async () => {
+  const previous = process.env.RADIUS_CLAUDE_REMOTE_TARGET
+  process.env.RADIUS_CLAUDE_REMOTE_TARGET = 'mini'
+  try {
+    const { manager, clients, clientOptions } = managerWithFakes()
+    const configured = manager.startTurn(turnOpts(
+      startRequest({ conversationId: 'remote-configured', model: CLAUDE_CODE_CONFIGURED_RUNTIME_MODEL_ID }),
+      recordingSink().sink,
+    ))
+    await waitUntil(() => clients.length === 1)
+    const picked = manager.startTurn(turnOpts(
+      startRequest({ conversationId: 'remote-picked', model: 'claude-code/sonnet-5-5' }),
+      recordingSink().sink,
+    ))
+    await waitUntil(() => clients.length === 2)
+    const [first, second] = clientOptions as Array<{ remote?: { target: string; pinned?: { version: string; executable: string } }; sdkOptions: { model?: string } }>
+    assert.equal(first.remote?.target, 'mini')
+    assert.match(first.remote?.pinned?.version ?? '', /^\d+\.\d+\.\d+$/)
+    assert.equal(first.remote?.pinned?.executable, 'package/claude')
+    assert.equal(first.sdkOptions.model, 'claude-opus-5-5')
+    assert.equal(second.sdkOptions.model, 'claude-sonnet-5-5')
+    await manager.closeAll()
+    await Promise.allSettled([configured, picked])
+  } finally {
+    if (previous === undefined) delete process.env.RADIUS_CLAUDE_REMOTE_TARGET
+    else process.env.RADIUS_CLAUDE_REMOTE_TARGET = previous
+  }
+})
+
+test('without remote spawn, "use my Claude settings" still passes no model', async () => {
+  const { manager, clients, clientOptions } = managerWithFakes()
+  const done = manager.startTurn(turnOpts(
+    startRequest({ conversationId: 'local-configured', model: CLAUDE_CODE_CONFIGURED_RUNTIME_MODEL_ID }),
+    recordingSink().sink,
+  ))
+  await waitUntil(() => clients.length === 1)
+  const options = clientOptions[0] as { remote?: unknown; sdkOptions: { model?: string } }
+  assert.equal(options.remote, undefined)
+  assert.equal(options.sdkOptions.model, undefined)
+  await manager.closeAll()
+  await Promise.allSettled([done])
+})
+
