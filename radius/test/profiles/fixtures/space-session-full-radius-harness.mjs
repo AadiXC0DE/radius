@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { fileURLToPath } from 'node:url'
+import { readExpectedElectronVersion, assertElectronRuntimeVersion } from '../../lib/electron-runtime-version.mjs'
 
 const { AbortSignal, fetch, WebSocket } = globalThis
 
@@ -20,7 +21,7 @@ const { AbortSignal, fetch, WebSocket } = globalThis
 const radiusRoot = process.env.RADIUS_FULL_SESSION_ROOT || resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const repoRoot = resolve(radiusRoot, '..')
 const relativeMainPath = process.env.RADIUS_FULL_SESSION_BUILD ? join(process.env.RADIUS_FULL_SESSION_BUILD, 'main.js') : 'out/main/main.js'
-const expectedElectron = '44.2.0-sandbox.2.0.41'
+const expectedElectron = await readExpectedElectronVersion(radiusRoot)
 const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms))
 
 async function json(path, value) {
@@ -177,7 +178,7 @@ class RadiusProcess {
     }, 90_000)
     await this.assertHidden()
     const identity = await this.main('return { electron: process.versions.electron, userData: e.app.getPath("userData"), home: process.env.HOME, radiusHome: process.env.RADIUS_HOME, codexHome: process.env.CODEX_HOME, stableHost: process.env.RADIUS_SPACES_STABLE_HOST }')
-    assert.equal(identity.electron, expectedElectron)
+    assertElectronRuntimeVersion(identity.electron, expectedElectron)
     assert.equal(identity.userData, this.fixture.profile)
     assert.equal(identity.home, this.fixture.home)
     assert.equal(identity.radiusHome, this.fixture.radiusHome)
