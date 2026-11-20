@@ -6,12 +6,13 @@ import { mkdir, readFile, readdir, writeFile, appendFile } from 'node:fs/promise
 import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readExpectedElectronVersion, assertElectronRuntimeVersion } from './electron-runtime-version.mjs'
 
 // Isolated full-app process harness; adapted from the W01 bug-bash E2E.
 // No build/install, credentials, user profile, or desktop activation is used.
 const radiusRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const repoRoot = resolve(radiusRoot, '..')
-const expectedElectron = '44.2.0-sandbox.2.0.41'
+const expectedElectron = await readExpectedElectronVersion(radiusRoot)
 const sleep = ms => new Promise(resolveSleep => setTimeout(resolveSleep, ms))
 
 async function json(path, value) {
@@ -157,7 +158,7 @@ class RadiusProcess {
     }, 90_000)
     await this.assertHidden()
     const identity = await this.main('return { electron: process.versions.electron, userData: e.app.getPath("userData"), home: process.env.HOME, radiusHome: process.env.RADIUS_HOME, codexHome: process.env.CODEX_HOME, stableHost: process.env.RADIUS_SPACES_STABLE_HOST }')
-    assert.equal(identity.electron, expectedElectron)
+    assertElectronRuntimeVersion(identity.electron, expectedElectron)
     assert.equal(identity.userData, this.fixture.profile)
     assert.equal(identity.home, this.fixture.home)
     assert.equal(identity.radiusHome, this.fixture.radiusHome)
