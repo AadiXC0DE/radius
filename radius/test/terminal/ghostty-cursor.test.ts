@@ -90,6 +90,7 @@ for (const useFontBounds of [true, false]) test(`bar cursor follows the text bas
       const canvas = dom.window.document.querySelector('canvas')!
       const renderer = new CanvasRenderer(canvas, { fontSize, cursorStyle: 'bar', cursorBlink: false, theme: { cursor: '#123abc' } })
       try {
+        renderer.setFocused(true)
         rectangles.length = 0
         renderer.render(buffer, true)
         const caret = rectangles.find(rect => rect.color === '#123abc')!
@@ -118,5 +119,79 @@ for (const useFontBounds of [true, false]) test(`bar cursor follows the text bas
   } finally {
     dom.window.close()
     for (const [name, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else Reflect.deleteProperty(globalThis, name) }
+  }
+})
+
+test('inactive cursors are pixel-aligned outlines and focus changes erase the previous shape on clean rows', () => {
+  const dom = new JSDOM('<canvas></canvas>')
+  const saved = ['window', 'document'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: dom.window })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: dom.window.document })
+  const fills: string[] = [], ink: string[] = []
+  const outlines: Array<{ color: string; thickness: number; x: number; y: number; width: number; height: number }> = []
+  let requests = 0, visible = true, cellWidth = 8
+  const ctx = new Proxy({
+    fillStyle: '', strokeStyle: '', lineWidth: 1,
+    measureText: () => ({ width: cellWidth, actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3 }),
+    fillRect() { fills.push(this.fillStyle) },
+    fillText() { ink.push(this.fillStyle) },
+    strokeRect(x: number, y: number, width: number, height: number) {
+      outlines.push({ color: this.strokeStyle, thickness: this.lineWidth, x, y, width, height })
+    },
+  }, { get: (target, name) => Reflect.get(target, name) ?? (() => {}) })
+  dom.window.HTMLCanvasElement.prototype.getContext = (() => ctx) as typeof dom.window.HTMLCanvasElement.prototype.getContext
+  const line: GhosttyCell[] = Array.from({ length: 4 }, () => ({ codepoint: 65, width: 1,
+    fg_r: 10, fg_g: 20, fg_b: 30, bg_r: 255, bg_g: 255, bg_b: 255, flags: 0, hyperlink_id: 0, grapheme_len: 0 }))
+  const buffer: IRenderable = { getLine: () => line,
+    getCursor: () => ({ x: 3, y: 1, visible }), getDimensions: () => ({ cols: 4, rows: 2 }),
+    isRowDirty: () => false, clearDirty() {} }
+  const reset = () => { fills.length = 0; ink.length = 0; outlines.length = 0 }
+  try {
+    for (const width of [8, 9]) for (const scale of [1, 1.1, 1.25, 1.5, 2, 3]) for (const cursorStyle of ['block', 'bar', 'underline'] as const) {
+      cellWidth = width
+      Object.defineProperty(dom.window, 'devicePixelRatio', { configurable: true, value: scale })
+      const canvas = dom.window.document.querySelector('canvas')!
+      const renderer = new CanvasRenderer(canvas, {
+        cursorStyle, cursorBlink: false, theme: { cursor: '#123abc', cursorAccent: '#abcdef' },
+        requestRender: () => { requests++ },
+      })
+      try {
+        reset(); renderer.render(buffer, true)
+        assert.equal(outlines.length, 1, 'A newly opened, unfocused terminal starts outlined')
+        assert(!fills.includes('#123abc'))
+        for (let cycle = 0; cycle < 2; cycle++) {
+          for (const focused of [true, false]) {
+            reset()
+            const before = requests
+            renderer.setFocused(focused)
+            assert.equal(requests, before + 1, 'Focus changes request an immediate paint even with blinking disabled')
+            renderer.render(buffer)
+            assert(ink.length >= line.length, 'The clean cursor row must repaint to erase the old shape and restore text')
+            assert.equal(outlines.length, focused ? 0 : 1)
+            assert.equal(fills.includes('#123abc'), focused)
+            assert.equal(ink.includes('#abcdef'), focused && cursorStyle === 'block', 'An outline must not invert the underlying glyph')
+            if (!focused) {
+              const outline = outlines[0], metrics = renderer.getMetrics()
+              assert.equal(outline.color, '#123abc')
+              const half = outline.thickness / 2
+              const edges = [outline.x - half, outline.y - half, outline.x + outline.width + half, outline.y + outline.height + half]
+              const expected = [Math.round(3 * metrics.width * scale), Math.round(metrics.height * scale), canvas.width, canvas.height]
+              edges.forEach((edge, i) => assert(Math.abs(edge * scale - expected[i]) < 1e-9,
+                `Outline edge ${i} stays within the canvas at ${width}px / ${scale}x, including the final row/column`))
+            }
+          }
+        }
+        reset(); visible = false; renderer.render(buffer, true)
+        assert.equal(outlines.length, 0, 'Respect the terminal application hiding its cursor')
+        visible = true; reset(); renderer.render(buffer, true, 1)
+        assert.equal(outlines.length, 0, 'Do not draw the live cursor in scrollback')
+      } finally { visible = true; renderer.dispose() }
+    }
+  } finally {
+    dom.window.close()
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
   }
 })

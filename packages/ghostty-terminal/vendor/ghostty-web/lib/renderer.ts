@@ -113,6 +113,7 @@ export class CanvasRenderer {
   private readonly requestRender: () => void;
   private renderingVisible = true;
   private focused = false;
+  private lastCursorFocused = false;
   private lastCursorVisible = true;
   private lastScrollbarOpacity = 0;
   private lastCursorPosition: { x: number; y: number } = { x: 0, y: 0 };
@@ -318,7 +319,8 @@ export class CanvasRenderer {
     // Check if cursor position changed or if blinking (need to redraw cursor line)
     const cursorMoved =
       cursor.x !== this.lastCursorPosition.x || cursor.y !== this.lastCursorPosition.y;
-    if (viewportY === 0 && (cursorMoved || this.cursorVisible !== this.lastCursorVisible)) {
+    if (viewportY === 0 && (cursorMoved || this.cursorVisible !== this.lastCursorVisible
+      || this.focused !== this.lastCursorFocused)) {
       // Mark cursor lines as needing redraw
       if (!forceAll && !buffer.isRowDirty(cursor.y)) {
         // Need to redraw cursor line
@@ -338,6 +340,7 @@ export class CanvasRenderer {
       }
     }
     this.lastCursorVisible = this.cursorVisible;
+    this.lastCursorFocused = this.focused;
 
     // Check if we need to redraw selection-related lines
     const hasSelection = this.selectionManager && this.selectionManager.hasSelection();
@@ -739,6 +742,25 @@ export class CanvasRenderer {
     const cursorX = x * this.metrics.width;
     const cursorY = y * this.metrics.height;
 
+    if (!this.focused) {
+      // Inactive panes/windows retain the insertion point without looking like
+      // the keyboard target. Inset the stroke so it stays inside the cell and
+      // snap its outer edges to backing pixels (including fractional DPI).
+      const scale = this.devicePixelRatio;
+      const left = Math.round(cursorX * scale);
+      const top = Math.round(cursorY * scale);
+      // resize() floors the backing dimensions. Rounded final-cell edges can
+      // exceed them by one pixel at fractional DPI, clipping an entire stroke.
+      const right = Math.min(this.canvas.width, Math.round((cursorX + this.metrics.width) * scale));
+      const bottom = Math.min(this.canvas.height, Math.round((cursorY + this.metrics.height) * scale));
+      const thickness = Math.max(1, Math.round(scale));
+      this.ctx.strokeStyle = this.theme.cursor;
+      this.ctx.lineWidth = thickness / scale;
+      this.ctx.strokeRect((left + thickness / 2) / scale, (top + thickness / 2) / scale,
+        (right - left - thickness) / scale, (bottom - top - thickness) / scale);
+      return;
+    }
+
     this.ctx.fillStyle = this.theme.cursor;
 
     switch (this.cursorStyle) {
@@ -868,7 +890,8 @@ export class CanvasRenderer {
     this.focused = focused;
     this.stopCursorBlink();
     if (focused && this.cursorBlink) this.startCursorBlink();
-    // If focus left during the off phase, repaint a steady cursor immediately.
+    // Repaint the focused shape / inactive outline immediately, including
+    // when focus leaves during the blink off phase or blinking is disabled.
     this.requestRender();
   }
 
