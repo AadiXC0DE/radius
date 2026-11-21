@@ -981,6 +981,15 @@ final class RadiusNativeTabHoverCardContentView: NSView {
 }
 
 @MainActor
+private final class RadiusNativeTabHoverCardScrollView: NSScrollView {
+  override func scrollWheel(with event: NSEvent) {
+    // Hover previews are stationary, including during trackpad momentum. Consume
+    // the gesture here so it cannot scroll the card or reach the page beneath it.
+    // Programmatic reveal remains available for accessibility in short windows.
+  }
+}
+
+@MainActor
 final class RadiusNativeTabHoverCardSession {
   let promptId: String
 
@@ -1057,11 +1066,13 @@ final class RadiusNativeTabHoverCardSession {
     panel.isReleasedWhenClosed = false
     panel.level = .popUpMenu
     panel.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
-    let scroll = NSScrollView(frame: contentView.frame)
+    let scroll = RadiusNativeTabHoverCardScrollView(frame: contentView.frame)
     scroll.drawsBackground = false
     scroll.borderType = .noBorder
-    // Keep scrolling for cards taller than the available window without
-    // flashing scrollbar chrome when preview content changes.
+    // Retain clipping and programmatic reveal for oversized cards, but never
+    // allow user scrolling or rubber-banding on either axis.
+    scroll.verticalScrollElasticity = .none
+    scroll.horizontalScrollElasticity = .none
     scroll.hasVerticalScroller = false
     scroll.autohidesScrollers = false
     scroll.hasHorizontalScroller = false

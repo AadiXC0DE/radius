@@ -86,7 +86,84 @@ final class RadiusNativeTabHoverScrollbarTests: XCTestCase {
     }
   }
 
-  func testOversizedCardStillScrollsToFooterWithoutScrollbarChrome() throws {
+  func testTrackpadAndWheelCannotMoveHoverCards() throws {
+    try assertTrackpadAndWheelCannotMoveHoverCards()
+  }
+
+  func testLiveTrackpadAndWheelCannotMoveHoverCards() throws {
+    guard let id = ProcessInfo.processInfo.environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init),
+      let screen = NSScreen.screens.first(where: {
+        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
+      }) else { throw XCTSkip("Requires an owned virtual display") }
+    try assertTrackpadAndWheelCannotMoveHoverCards(screen: screen)
+  }
+
+  private func assertTrackpadAndWheelCannotMoveHoverCards(screen: NSScreen? = nil) throws {
+    let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    for height: CGFloat in [700, 240] {
+      let origin = screen.map { CGPoint(x: $0.frame.minX + 40, y: $0.frame.minY + 40) }
+        ?? CGPoint(x: -12000, y: -12000)
+      let host = NSPanel(contentRect: .init(origin: origin, size: .init(width: 900, height: height)),
+        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+      host.isReleasedWhenClosed = false
+      defer { host.close() }
+      if let screen {
+        XCTAssertTrue(screen.frame.contains(host.frame))
+        host.orderFront(nil)
+      }
+      let session = RadiusNativeTabHoverCardSession(promptId: "no-scroll", request: try request(),
+        sourceView: try XCTUnwrap(host.contentView), onEvent: { _ in })
+      defer { session.dismiss() }
+      XCTAssertTrue(session.present())
+      let panel = try XCTUnwrap(host.childWindows?.first)
+      let scroll = try XCTUnwrap(panel.contentView as? NSScrollView)
+      let card = try XCTUnwrap(scroll.documentView as? RadiusNativeTabHoverCardContentView)
+
+      func assertStationary() throws {
+        XCTAssertEqual(scroll.verticalScrollElasticity, .none)
+        XCTAssertEqual(scroll.horizontalScrollElasticity, .none)
+        let origin = scroll.contentView.bounds.origin
+        let frame = panel.frame
+        let phases: [(NSEvent.Phase, NSEvent.Phase)] = [
+          (.began, []), (.changed, []), (.ended, []),
+          ([], .began), ([], .changed), ([], .ended), ([], []),
+        ]
+        for (x, y): (Int32, Int32) in [(0, -80), (0, 80), (-80, 0), (80, 0), (-40, -80)] {
+          for (phase, momentum) in phases {
+            let event = try sidebarTrackpadEvent(x: x, y: y, phase: phase, momentum: momentum, window: panel)
+            // Exercise the responder chain from the card and its image, labels,
+            // and action buttons, not just a direct call on the scroll view.
+            for target in [scroll, card] + card.subviews {
+              target.scrollWheel(with: event)
+              RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001))
+              XCTAssertEqual(scroll.contentView.bounds.origin, origin)
+              XCTAssertEqual(panel.frame, frame)
+            }
+          }
+        }
+        let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line,
+          wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0))
+        card.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel)))
+        XCTAssertEqual(scroll.contentView.bounds.origin, origin)
+        assertNoScrollbars(scroll)
+      }
+
+      try assertStationary()
+      XCTAssertTrue(session.update(try previewUpdate()))
+      if height == 240 { XCTAssertGreaterThan(card.bounds.height, scroll.contentSize.height) }
+      try assertStationary()
+      XCTAssertTrue(session.replace(with: try request(count: 1)))
+      try assertStationary()
+      if let screen {
+        XCTAssertTrue(screen.frame.contains(panel.frame))
+      } else {
+        XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(host.frame) || $0.frame.intersects(panel.frame) })
+      }
+    }
+    XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, frontmost)
+  }
+
+  func testOversizedCardStillProgrammaticallyRevealsFooterWithoutScrollbarChrome() throws {
     let host = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 900, height: 240),
       styleMask: [.borderless], backing: .buffered, defer: false)
     host.isReleasedWhenClosed = false
