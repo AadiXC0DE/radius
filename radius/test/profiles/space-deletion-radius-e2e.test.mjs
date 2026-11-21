@@ -80,7 +80,7 @@ async function buildFingerprint() {
   return hashes
 }
 
-async function makeFixture(runDir, { stableHost = true } = {}) {
+export async function makeFixture(runDir, { stableHost = true } = {}) {
   const profile = join(runDir, 'profile')
   const home = join(runDir, 'home')
   const radiusHome = join(runDir, 'radius-home')
