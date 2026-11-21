@@ -1,3 +1,4 @@
+import { CORONA_ERROR_CODES, CoronaApiError, type CoronaErrorCode } from '../radius-core-surfaces/corona-api'
 import type { SentryTelemetryClient } from './sentry-telemetry-adapter-core'
 
 const issueLevels = {
@@ -78,6 +79,20 @@ const workspaceReasons = [
   'native-create-failed', 'conversation-bind-failed',
 ]
 
+/** Why a stream request failed: a bridge error code, or one of two generic outcomes. */
+export type ChatStreamFailureReason = CoronaErrorCode | 'rejected' | 'exception'
+
+const streamFailureStages: ReadonlySet<string> = new Set(['stream.hydrate_failed', 'stream.backfill_failed'])
+const streamFailureReasons: readonly string[] = [...CORONA_ERROR_CODES, 'rejected', 'exception']
+
+/**
+ * Classify a thrown stream request failure without reading its message. A
+ * bridge error contributes only its code; every other value is 'exception'.
+ */
+export function chatStreamFailureReason(error: unknown): ChatStreamFailureReason {
+  return CoronaApiError.is(error) && CORONA_ERROR_CODES.includes(error.code) ? error.code : 'exception'
+}
+
 const workspaceDimensions: Record<string, readonly string[]> = {
   entryPoint: ['page-chat-split', 'new-split', 'chat-current', 'chat-new-tab', 'chat-split', 'tab-metadata-sync'],
   workspaceSource: ['group', 'tab', 'scratch', 'native'],
@@ -123,17 +138,22 @@ export function createChatDeliveryReporter(client: Client, now = Date.now): Repo
       const value = context[key]
       if (workspaceDimensions[key] && !workspaceDimensions[key].includes(String(value))) continue
       if (workspaceStage && key === 'reason' && !workspaceReasons.includes(String(value))) continue
+      if (key === 'reason' && streamFailureStages.has(stage) && !streamFailureReasons.includes(String(value))) continue
       if (workspaceStage && key !== 'reason' && !workspaceDimensions[key] && typeof value !== 'boolean') continue
       if (typeof value === 'string') data[key] = value.slice(0, 160)
       else if (typeof value === 'boolean' || value === null) data[key] = value
       else if (typeof value === 'number' && Number.isFinite(value)) data[key] = value
     }
     const level = issueLevels[stage as keyof typeof issueLevels]
+    // Nobody is watching a hidden document, so a late flush there stays a
+    // breadcrumb and a count instead of becoming an issue.
+    const localOnly = stage === 'stream.flush_delayed' && context.documentVisible === false
     const workspaceTags = Object.fromEntries(Object.keys(workspaceDimensions)
       .flatMap(key => typeof data[key] === 'string' ? [[key, data[key] as string]] : []))
     client.metrics?.count?.('chat.delivery', 1, { attributes: { stage, ...workspaceTags } })
     if (level) {
-      const key = `${stage}:${context.channel ?? ''}:${context.clientMessageId ?? context.turnId ?? context.operationId ?? context.webContentsId ?? context.browserTabId ?? ''}`
+      // Hidden reports are limited separately so they cannot use up a visible report's slot.
+      const key = `${stage}${localOnly ? ':hidden' : ''}:${context.channel ?? ''}:${context.clientMessageId ?? context.turnId ?? context.operationId ?? context.webContentsId ?? context.browserTabId ?? ''}`
       const at = now()
       const previous = reportedAt.get(key)
       if (previous !== undefined && at - previous < 60_000) return
@@ -151,6 +171,7 @@ export function createChatDeliveryReporter(client: Client, now = Date.now): Repo
       client.logger?.info?.(message, data)
       return
     }
+    if (localOnly) return
     if (level === 'error') client.logger?.error?.(message, data)
     else client.logger?.warn?.(message, data)
     client.captureMessage?.(message, {

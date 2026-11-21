@@ -23,7 +23,7 @@ import {
 } from '@shared/chat/contracts'
 import { scheduleCoalesced, type CoalescedSchedule } from '@renderer/features/chat/lib/coalesced-schedule'
 import { createExternalStore, type ExternalStore } from '@renderer/shared/state/create-external-store'
-import { recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
+import { chatStreamFailureReason, recordChatDeliveryDiagnostic } from '@shared/observability/chat-delivery-diagnostics'
 
 import {
   isSurfaceStreaming,
@@ -724,9 +724,9 @@ export class SurfaceChatTurnRuntime {
       } else if (latestEnd) {
         this.setEnd(latestEnd)
       }
-    } catch {
+    } catch (error) {
       if (!this.isStale(token)) recordChatDeliveryDiagnostic('stream.hydrate_failed', {
-        conversationId: chatId, reason: 'exception',
+        conversationId: chatId, reason: chatStreamFailureReason(error),
       })
       // Hydration is best-effort; live subscription still recovers state.
     }
@@ -1503,9 +1503,9 @@ export class SurfaceChatTurnRuntime {
             flushPendingEvents(false)
             this.markEnded(turnId, response.end)
           }
-        } catch {
+        } catch (error) {
           if (live()) recordChatDeliveryDiagnostic('stream.backfill_failed', {
-            conversationId, turnId, afterSeq: sequenceCursor.afterSeq(), reason: 'exception',
+            conversationId, turnId, afterSeq: sequenceCursor.afterSeq(), reason: chatStreamFailureReason(error),
           })
           // Live subscription remains the primary path.
         } finally {
