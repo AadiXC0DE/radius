@@ -483,7 +483,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
     move(to: point); release(at: point)
     return surfaces?.committed == true || interaction.pendingRelease != nil
   }
-  /// Same 8pt branch lanes and leaf-only 3pt inset as native committed geometry.
+  /// Match native committed insets, including the unchanged sidebar-facing gap.
   static func previewFrames(_ snapshot: PaneSnapshot, in bounds: CGRect) throws -> [String: CGRect] {
     let frames = try PaneGeometry.resolve(snapshot, in: bounds,
       gap: RadiusNativeSplitPaneGeometryEngine.resizeLaneLength, minimumSize: .zero).frames
@@ -491,7 +491,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
     guard frames.values.allSatisfy({ $0.width >= 86 && $0.height >= 96 }) else { throw PaneLayoutError.insufficientSpace }
     if case .pane = snapshot.root { return frames }
     return frames.mapValues {
-        $0.insetBy(dx: RadiusNativeSplitPaneGeometryEngine.childInset, dy: RadiusNativeSplitPaneGeometryEngine.childInset)
+        RadiusNativeSplitPaneGeometryEngine.paneFrame($0, outerBounds: bounds)
       }
   }
   func release(at point: CGPoint) {
