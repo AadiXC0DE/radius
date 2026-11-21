@@ -172,6 +172,14 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
 
   func testOrdinaryPinnedGroupedAndSplitRowsKeepFaviconsAndUseTrailingActivity() async throws {
     try await MainActor.run {
+      let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 360, height: 184),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let host = try XCTUnwrap(window.contentView)
+      let hover = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 1, trackingNumber: 1, userData: nil))
       for pinned in [false, true] {
         for grouped in [false, true] {
           let item = RadiusTabPresentationItem(id: "tab:1", kind: pinned ? .pinnedTab : .tab,
@@ -179,6 +187,8 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
             active: true, pinned: pinned, collapsed: false,
             frame: CGRect(x: 0, y: 0, width: pinned ? 72 : 240, height: 34))
           let row = RadiusNativeTabRowView(item: item)
+          host.addSubview(row)
+          defer { row.removeFromSuperview() }
           row.applyPresentation(item: item,
             tab: .init(tabId: 1, title: "Working", faviconStatus: .streaming), group: nil,
             accentColor: .systemBlue, dark: false, metrics: .radiusDefaults,
@@ -190,7 +200,7 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
           XCTAssertTrue(spinner.isStreaming)
           XCTAssertFalse(favicon.isHidden)
           XCTAssertNotNil(favicon.image)
-          XCTAssertTrue(close.isHidden)
+          XCTAssertEqual(close.isHidden, pinned)
           row.shortcutNumber = 1
           XCTAssertTrue(spinner.isHidden, "the nightly shortcut badge takes the trailing slot while Command is held")
           row.shortcutNumber = nil
@@ -199,8 +209,26 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
           if !pinned {
             XCTAssertEqual(spinner.frame, close.frame)
             row.reconcilePointerHover(at: CGPoint(x: 20, y: 20))
-            XCTAssertTrue(close.isHidden, "hover must not replace the active spinner with an x")
-            XCTAssertTrue(row.hitTest(CGPoint(x: spinner.frame.midX, y: spinner.frame.midY)) === row)
+            XCTAssertFalse(close.isHidden)
+            XCTAssertTrue(row.hitTest(CGPoint(x: spinner.frame.midX, y: spinner.frame.midY)) === close)
+            let closeFrame = close.frame
+            let closeGlyph = try XCTUnwrap(close.layer?.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
+            XCTAssertTrue(closeGlyph.isHidden)
+            close.mouseEntered(with: hover)
+            XCTAssertTrue(spinner.isHidden, "hovering the running indicator exposes close")
+            XCTAssertFalse(closeGlyph.isHidden)
+            XCTAssertTrue(close.isEnabled)
+            XCTAssertEqual(close.frame, closeFrame, "hover preserves the click target")
+            var closedTab: Int?
+            row.onClose = { closedTab = $0.tabIds.first }
+            close.performClick(nil)
+            XCTAssertEqual(closedTab, 1)
+            close.mouseExited(with: hover)
+            XCTAssertFalse(spinner.isHidden)
+            window.makeFirstResponder(close)
+            XCTAssertTrue(spinner.isHidden, "keyboard focus exposes close too")
+            window.makeFirstResponder(nil)
+            XCTAssertFalse(spinner.isHidden)
           }
           row.applyPresentation(item: item,
             tab: .init(tabId: 1, title: "Working", faviconStatus: .done), group: nil,
@@ -221,14 +249,42 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
         groupId: nil, title: "Working", active: true, pinned: false, collapsed: false,
         segments: segments, frame: CGRect(x: 0, y: 0, width: 280, height: 34))
       let row = RadiusNativeTabRowView(item: item)
+      host.addSubview(row)
+      row.layoutSubtreeIfNeeded()
       XCTAssertEqual(activityViews(in: row).filter(\.isStreaming).count, 1)
+      let segment = try XCTUnwrap(row.subviews.first {
+        activityViews(in: $0).contains(where: \.isStreaming)
+      })
+      let segmentClose = try XCTUnwrap(segment.subviews.compactMap { $0 as? RadiusNativeTabChromeButton }.first)
+      let segmentActivity = try XCTUnwrap(activityViews(in: segment).first)
+      segmentClose.mouseEntered(with: hover)
+      XCTAssertTrue(segmentActivity.isHidden)
+      var closedSegment: Int?
+      row.onCloseSplitSegment = { closedSegment = $0.tabId }
+      segmentClose.performClick(nil)
+      XCTAssertEqual(closedSegment, 1)
+      segmentClose.mouseExited(with: hover)
+      XCTAssertFalse(segmentActivity.isHidden)
+      row.removeFromSuperview()
       let header = RadiusNativeSplitTitleHeader(frame: item.frame)
+      host.addSubview(header)
       header.update(tab: .init(tabId: 1, title: "Working", faviconStatus: .streaming),
         cellId: "cell:1", dark: false, splitEnabled: true, closeEnabled: true)
       header.layoutSubtreeIfNeeded()
       XCTAssertTrue(header.activityView.isStreaming)
       XCTAssertEqual(header.activityView.frame, header.closeButton.frame)
-      XCTAssertTrue(header.closeButton.isHidden)
+      XCTAssertFalse(header.closeButton.isHidden)
+      XCTAssertNil(header.closeButton.image)
+      header.closeButton.mouseEntered(with: hover)
+      XCTAssertTrue(header.activityView.isHidden)
+      XCTAssertNotNil(header.closeButton.image)
+      var headerAction: RadiusNativeSplitTitleHeader.Action?
+      header.onAction = { headerAction = $0 }
+      header.closeButton.performClick(nil)
+      XCTAssertEqual(headerAction, .close)
+      header.closeButton.mouseExited(with: hover)
+      XCTAssertFalse(header.activityView.isHidden)
+      XCTAssertNil(header.closeButton.image)
       XCTAssertFalse(header.favicon.isHidden)
       header.update(tab: .init(tabId: 1, title: "Finished", faviconStatus: .done),
         cellId: "cell:1", dark: false, splitEnabled: true, closeEnabled: true)

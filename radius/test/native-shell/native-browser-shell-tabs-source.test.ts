@@ -81,7 +81,7 @@ test('native tabs source forwards the focused split close command through its st
   const source = new NativeBrowserShellTabsSource(contextValue({
     closeSplitCell: async (cellId) => {
       calls.push(`initial:${cellId}`)
-      return false
+      return { closed: false }
     },
   }))
   const closeSplitCell = source.getSnapshot().closeSplitCell
@@ -90,16 +90,16 @@ test('native tabs source forwards the focused split close command through its st
   source.bind(owner, contextValue({
     closeSplitCell: async (cellId) => {
       calls.push(`bound:${cellId}`)
-      return true
+      return { closed: true }
     },
   }))
 
   assert.equal(source.getSnapshot().closeSplitCell, closeSplitCell)
-  assert.equal(await closeSplitCell('cell-42'), true)
+  assert.deepEqual(await closeSplitCell('cell-42'), { closed: true })
   assert.deepEqual(calls, ['bound:cell-42'])
 
   source.release(owner)
-  assert.equal(await closeSplitCell('cell-43'), false)
+  assert.deepEqual(await closeSplitCell('cell-43'), { closed: false, reason: 'runtime-unbound' })
   assert.deepEqual(calls, ['bound:cell-42'])
 })
 

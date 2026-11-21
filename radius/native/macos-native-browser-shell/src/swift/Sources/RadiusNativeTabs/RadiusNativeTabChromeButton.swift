@@ -27,6 +27,7 @@ class RadiusNativeTabChromeButton: NSButton, RadiusNativeSidebarPointerTarget {
   var onFocusChanged: (() -> Void)?
   var onHoverChanged: ((Bool) -> Void)?
   var isPointerHovered: Bool { hovered }
+  private(set) var isKeyboardFocused = false
   var onInput: ((NSEvent) -> Void)?
 
   init(glyph: RadiusNativeTabChromeGlyph = .sidebarClose, iconSize: CGFloat = 14,
@@ -45,12 +46,18 @@ class RadiusNativeTabChromeButton: NSButton, RadiusNativeSidebarPointerTarget {
   override var isFlipped: Bool { true }
   override func becomeFirstResponder() -> Bool {
     let accepted = super.becomeFirstResponder()
-    if accepted { onFocusChanged?() }
+    if accepted {
+      isKeyboardFocused = true
+      onFocusChanged?()
+    }
     return accepted
   }
   override func resignFirstResponder() -> Bool {
     let accepted = super.resignFirstResponder()
-    if accepted { onFocusChanged?() }
+    if accepted {
+      isKeyboardFocused = false
+      onFocusChanged?()
+    }
     return accepted
   }
   override func keyDown(with event: NSEvent) { onInput?(event); super.keyDown(with: event) }
@@ -141,7 +148,7 @@ class RadiusNativeTabChromeButton: NSButton, RadiusNativeSidebarPointerTarget {
   }
   override func viewWillMove(toWindow newWindow:NSWindow?) {
     for observer in keyObservers { NotificationCenter.default.removeObserver(observer) }
-    keyObservers.removeAll(); hovered = false; updatePaint(animated:false)
+    keyObservers.removeAll(); hovered = false; isKeyboardFocused = false; updatePaint(animated:false)
     super.viewWillMove(toWindow:newWindow)
   }
   override func viewDidMoveToWindow() {

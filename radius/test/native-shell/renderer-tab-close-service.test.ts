@@ -912,3 +912,22 @@ for (const transientWindow of [false, true]) {
     assert.equal(await service.closeTab(2, transientWindow ? {} : { recordRecentlyClosed: false }), true)
   })
 }
+
+
+for (const tabIds of [[1, 2], [2]]) {
+  test(`native close retains cancellation with ${tabIds.length} open tabs`, async () => {
+    const service = new RendererTabCloseService()
+    const runtime = binding()
+    const before = workspaceSnapshot(tabIds)
+    const outcome = closeOutcome(before, before, [])
+    outcome.closeResult.blockedTabIds = [2]
+    outcome.closeResult.results = { 2: { closed: false, reason: 'beforeunload-cancelled' } }
+    runtime.workspaceModel.getLatest = () => before
+    runtime.workspaceModel.closeTabs = async () => outcome
+    runtime.workspaceModel.closeActiveTab = async () => outcome
+    service.bind({}, runtime)
+    assert.deepEqual(await service.requestCloseTab(2), { closed: false, reason: 'beforeunload-cancelled' })
+    assert.equal(await service.closeTab(2), false)
+    assert.equal(service.isClosing(2), false)
+  })
+}
