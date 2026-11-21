@@ -329,9 +329,6 @@ function displayToolName(toolName: string): string {
   return toolName.startsWith(BROWSER_MCP_PREFIX) ? toolName.slice(BROWSER_MCP_PREFIX.length) : toolName
 }
 
-/** Hook events that run before any work and say nothing about why the loop paused or resumed. */
-const QUIET_HOOK_EVENTS = new Set(['SessionStart', 'Setup'])
-
 /** Claude Code names a hook `<event>:<matcher>` when it has no name of its own; the row already says the event. */
 function hookDisplayName(name: string, eventName: string): string {
   const prefix = `${eventName}:`
@@ -1704,8 +1701,6 @@ export class ClaudeCodeCanonicalEventNormalizer {
 
     if (evt.subtype === 'hook_started') {
       this.hookInfoById.set(hookId, { name, event: eventName })
-      // A hook that only prepares the session is not part of the work: it gets a row if it goes wrong.
-      if (QUIET_HOOK_EVENTS.has(eventName)) return []
       return [this.buildToolUpdate({
         toolName: 'Hook',
         toolId,
@@ -1724,7 +1719,6 @@ export class ClaudeCodeCanonicalEventNormalizer {
     const outcome = evt.outcome === 'error' ? 'failed' as const
       : evt.outcome === 'cancelled' ? 'cancelled' as const
         : 'completed' as const
-    if (outcome === 'completed' && QUIET_HOOK_EVENTS.has(displayEvent)) return []
     const output = (evt.output ?? evt.stdout ?? '').trim()
     const errorText = (evt.stderr ?? evt.output ?? '').trim()
     const label = outcome === 'failed'

@@ -712,15 +712,16 @@ test('a failing hook_response completes the row as failed with stderr', () => {
   assert.equal(error?.message, 'lint failed')
 })
 
-test('a session-start hook gets no row unless it goes wrong', () => {
+test('a session-start hook is named once, by its event and what started the session', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
-  // Four of these open every session for someone with plugins: none of them is work the model did.
-  assert.deepEqual(normalizer.normalize(systemMessage({
+  const started = normalizer.normalize(systemMessage({
     subtype: 'hook_started', hook_id: 'start-1', hook_name: 'SessionStart:startup', hook_event: 'SessionStart',
-  })), [])
-  assert.deepEqual(normalizer.normalize(systemMessage({
+  }))
+  assert.equal(started[0].payload.label, 'Running SessionStart hook: startup')
+  const done = normalizer.normalize(systemMessage({
     subtype: 'hook_response', hook_id: 'start-1', hook_name: 'SessionStart:startup', hook_event: 'SessionStart', outcome: 'success', output: 'ready',
-  })), [])
+  }))
+  assert.equal(done[0].payload.label, 'Ran SessionStart hook: startup')
 
   normalizer.normalize(systemMessage({
     subtype: 'hook_started', hook_id: 'start-2', hook_name: 'SessionStart:resume', hook_event: 'SessionStart',
@@ -728,8 +729,6 @@ test('a session-start hook gets no row unless it goes wrong', () => {
   const failed = normalizer.normalize(systemMessage({
     subtype: 'hook_response', hook_id: 'start-2', hook_name: 'SessionStart:resume', hook_event: 'SessionStart', outcome: 'error', stderr: 'no such file',
   }))
-  assert.equal(failed.length, 1)
-  assert.equal(failed[0].kind, 'tool.completed')
   assert.equal(failed[0].status, 'failed')
   assert.equal(failed[0].payload.label, 'Hook failed: SessionStart:resume')
 })

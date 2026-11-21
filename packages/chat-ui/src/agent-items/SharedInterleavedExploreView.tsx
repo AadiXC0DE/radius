@@ -326,7 +326,10 @@ function hookTitle(item: ToolItem): string {
   const label = (item.label || '').trim()
   const stopped = /^Hook (failed|cancelled): (.+)$/u.exec(label)
   if (stopped) return `hook: ${stopped[2]} (${stopped[1]})`
-  return label.replace(/^(?:Running|Ran)\s+/u, '') || 'hook'
+  return label
+    .replace(/^(?:Running|Ran)\s+/u, '')
+    // Rows saved before hooks were named once: "SessionStart hook: SessionStart:startup".
+    .replace(/^(\S+) hook: \1:(?=.)/u, '$1 hook: ') || 'hook'
 }
 
 /** A session move reads as what happened to it, not as a tool call: the tool only schedules the move. */
@@ -457,6 +460,12 @@ function classifyTool(item: ToolItem): WorkDetail {
 
   if (isSkillItem(metadata, item.toolName)) {
     return { key: item.key, verb: 'used', label, tool: item }
+  }
+
+  // A tool with no command and no label of its own is a tool call, named after the tool: not "Ran command".
+  const unnamed = !command && (!meaningfulToolLabel(label) || /^ran tool$/iu.test(label.trim()))
+  if (unnamed && item.toolName && metadata?.kind !== 'terminal') {
+    return { key: item.key, verb: 'called', label: item.toolName, tool: item }
   }
 
   return { key: item.key, verb: 'ran', label: command || meaningfulToolLabel(label) || 'command', tool: item }
@@ -1216,8 +1225,32 @@ function AskedQuestionIcon({ className }: { className?: string; strokeWidth?: nu
   return <Claude size={14} className={className} />
 }
 
+/** A hook, drawn like the lucide activity icons beside it (the lucide release Radius bundles has none). */
+function HookIcon({ className, strokeWidth = 2 }: { className?: string; strokeWidth?: number }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+      data-activity-icon="hook"
+    >
+      <circle cx="16" cy="4" r="2" />
+      <path d="M16 6v9a5 5 0 0 1-10 0v-3l3 3" />
+    </svg>
+  )
+}
+
 function activityIconForDetail(detail: WorkDetail) {
   if (detail.isMemoryRead) return BookOpenText
+  if (detail.isHook) return HookIcon
   if (isBrowserHarnessDetail(detail)) return Globe
   if (detail.verb === 'asked') return AskedQuestionIcon
   if (detail.tool?.tool?.protocol === 'mcp' || isMcpTool(detail.tool?.toolName)) return Layers
@@ -1250,6 +1283,11 @@ function activityIconForWorkModel(model: WorkModel, latestDetail: WorkDetail | u
 
   const hasLists = model.counts.lists + model.counts.runningLists > 0
   if (hasLists) return ListTree
+
+  // Hooks lead the summary ("Ran 4 hooks, called 1 tool") unless the model also ran commands of its own.
+  const hasHooks = model.counts.hooks + model.counts.runningHooks > 0
+  const hasCommands = model.counts.commands + model.counts.runningCommands > 0
+  if (hasHooks && !hasCommands) return HookIcon
 
   const hasMcpCalls = model.counts.mcp + model.counts.runningMcp > 0
   if (hasMcpCalls) return Layers
