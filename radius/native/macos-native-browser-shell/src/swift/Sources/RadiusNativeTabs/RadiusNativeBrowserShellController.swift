@@ -7507,7 +7507,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       self?.passwordSavePromptSession = nil
       resolveHandler(decision)
     }
-    guard session.present() else { return false }
+    guard session.present(beforePresent: {
+      omniboxEditorView.dismissActiveSession(restorePageFocus: false)
+    }) else { return false }
     passwordSavePromptSession = session
     return true
   }
@@ -7539,7 +7541,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
       resolveHandler(response)
     }
-    guard session.present() else { return false }
+    guard session.present(beforePresent: {
+      omniboxEditorView.dismissActiveSession(restorePageFocus: false)
+    }) else { return false }
     chooserDialogSession = session
     return true
   }

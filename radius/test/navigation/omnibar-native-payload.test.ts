@@ -14,6 +14,14 @@ test('native palette response preserves the exact Command modifier without coerc
   }
 })
 
+test('native dialog handoff preserves only an explicit page-focus opt-out', () => {
+  for (const value of [false, true, 'false', 0, null, undefined]) {
+    assert.equal(parseNativeOmnibarResponse(JSON.stringify({
+      action: 'dismiss', value: null, restorePageFocus: value,
+    })).restorePageFocus, value === false ? false : undefined)
+  }
+})
+
 test('native omnibar responses preserve valid native suggestion identity', () => {
   assert.deepEqual(parseNativeOmnibarResponse(JSON.stringify({
     action: 'submit',
