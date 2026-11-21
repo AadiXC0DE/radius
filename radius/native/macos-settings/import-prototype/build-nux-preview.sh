@@ -69,6 +69,7 @@ xcrun swiftc -swift-version 5 -parse-as-library -emit-library -module-name Radiu
   "$browser_sources/RadiusNativeGroupFaviconRasterizer.swift" "$browser_sources/RadiusNativeTabChromeButton.swift" \
   "$browser_sources/RadiusNativeProjectFolderIcon.swift" "$browser_sources/RadiusNativeProjectFolderArtwork.generated.swift" \
   "$browser_sources/RadiusNativeSpaceLook.swift" "$build_root/BrowserPickerHost.generated.swift" \
+  "$browser_sources/RadiusNativePaneHeaderAppearance.swift" \
   "$build_root/BrowserBackdropTheme.generated.swift" "$browser_sources/RadiusNativeSpaceBackdropPresentation.swift" \
   "$browser_sources/RadiusNativeInlineTabTitle.swift" "$browser_sources/RadiusNativeTabAudioButton.swift" \
   "$browser_sources/RadiusNativeTabFaviconView.swift" \
