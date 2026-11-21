@@ -219,6 +219,23 @@ export class BrowserImportReceiptStore {
     return receipt
   }
 
+  /** A receipt records where an import went. When every Profile it names has
+   * been deleted it records nothing, and would otherwise keep reporting the
+   * source as "imported before". Unreadable receipts are left for inspection. */
+  forgetDestinations(deleted: (profileId: string) => boolean): number {
+    if (!existsSync(this.directory)) return 0
+    let removed = 0
+    for (const file of readdirSync(this.directory).filter(file => file.endsWith('.json'))) {
+      try {
+        const receipt = this.load(file.slice(0, -5))
+        if (!receipt.accounts.every(account => deleted(account.destinationProfileId))) continue
+        unlinkSync(this.path(receipt.id))
+        removed++
+      } catch { /* Retained. */ }
+    }
+    return removed
+  }
+
   /** A corrupt receipt is an error, not proof that no previous import exists. */
   private list(): BrowserImportReceipt[] {
     if (!existsSync(this.directory)) return []

@@ -119,4 +119,13 @@ export class SpaceImportJournal {
     if (Buffer.byteLength(JSON.stringify(value)) > 8 * 1024 * 1024) throw new Error('Space import journal is full; existing receipts were preserved.')
     writeImportJournalAtomic(this.path, value)
   }
+  /** Receipts describe destinations. Once a destination Profile is deleted its
+   * receipts describe nothing, and keeping them would block the source from
+   * ever being imported again. Returns how many were dropped. */
+  remove(drop: (entry: SpaceImportJournalEntry) => boolean): number {
+    const entries = this.entries()
+    const kept = entries.filter(entry => !drop(entry))
+    if (kept.length !== entries.length) writeImportJournalAtomic(this.path, { version: 1, entries: kept })
+    return entries.length - kept.length
+  }
 }

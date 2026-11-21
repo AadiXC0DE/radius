@@ -1,6 +1,6 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, basename, join } from 'node:path'
-import { session, type ImportedFavicon } from 'electron'
+import { app, BrowserWindow, session, type ImportedFavicon } from 'electron'
 import { isChromiumImportSource } from '@shared/profiles/import-sources'
 import { createSourceFaviconLookup, faviconForImportedTab } from '@main/features/profiles/import/lib/source-favicon-maps'
 import { ChromiumImportReader } from './chromium-reader'
@@ -13,7 +13,7 @@ import { runBrowserImport } from '@main/features/profiles/import/browser-import-
 import { createProfile } from '@main/features/profiles/import/create-or-import-profile'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { readChromiumLastTabsSnapshot } from '@main/features/profiles/import/chromium-session-import'
-import { readTabSessionProfile, writeTabSessionProfileSnapshot } from '@main/features/tabs/tab-session-store'
+import { getTabSessionWindowId, readTabSessionProfile, writeTabSessionProfileSnapshot } from '@main/features/tabs/tab-session-store'
 import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
 import type {
   BrowserShellProfileRecord,
@@ -25,10 +25,11 @@ import { tabsForImport } from './plan'
 import { diaSpaceLook } from './appearance'
 import { assertSingleSpaceImportProfile, commitImportedSpaceCatalog, type PreparedSpaceImport } from './space-catalog-transaction'
 import { recordedSpaceImportProfile, settingsSpaceImportJournal, syncSettingsSpaceCatalog } from './space-import-recovery'
+import { addTabsToLiveSpace } from './space-live-tabs'
+import { importedProfileForSource } from './import-identity'
 
 const profiles = new WeakMap<ImportJob, BrowserShellProfileRecord>()
 const spaces = new WeakMap<ImportJob, Map<string, string>>()
-const signInsAttempted = new WeakSet<ImportJob>()
 
 /** A space keeps its source profile's website sessions. This stage runs before
  * the tabs are published so their first request can carry cookies.
@@ -39,13 +40,8 @@ export async function importSpaceProfileSession(job: ImportJob, context: ImportC
     label: 'Sign-ins', count: 0, warnings: [],
     notes: ['This source’s website sessions are not imported with its tabs.'],
   }
-  // Only a destination imported by an earlier run is left alone. Within this
-  // run the tabs may already be published while a sign-in retry is still owed.
-  if (!signInsAttempted.has(job) && recordedSpaceImportProfile(job.candidate)) return {
-    label: 'Sign-ins', count: 0, warnings: [],
-    notes: ['This destination was already imported. Its current website sign-ins were preserved.'],
-  }
-  signInsAttempted.add(job)
+  // A destination that was imported before is topped up, not skipped: the
+  // writer only adds sign-ins this profile does not have yet.
   const reader = new ChromiumImportReader(job.candidate.source, job.candidate.profilePath, context)
   const { batch, skipped } = await reader.read('cookies')
   const writer = new ChromiumDestinationWriter(session.fromPartition(profile.partition))
@@ -74,10 +70,11 @@ export async function ensureImportedProfile(job: ImportJob): Promise<BrowserShel
   assertSingleSpaceImportProfile(job.candidate, job.spaces ?? [job.candidate])
   let profile = recordedSpaceImportProfile(job.candidate) ?? profiles.get(job)
   if (!profile) {
-    const matching = getProfileRegistry().listProfiles().filter(candidate =>
-      !candidate.offTheRecord && candidate.importedFromBrowser === job.candidate.source && candidate.importedFrom === job.candidate.profilePath)
-    // Reuse a profile brought in earlier, without guessing between older duplicates.
-    if (matching.length === 1) { profile = matching[0]; profiles.set(job, profile) }
+    // One source profile has one destination. Creating another whenever the
+    // match is ambiguous is how duplicates multiply: each extra copy makes
+    // the next import ambiguous too.
+    profile = importedProfileForSource(getProfileRegistry().listProfiles(), job.candidate.source, job.candidate.profilePath)
+    if (profile) profiles.set(job, profile)
   }
   if (!profile) {
     const original = job.candidate.data as
@@ -119,7 +116,7 @@ export async function ensureImportedProfile(job: ImportJob): Promise<BrowserShel
 export async function writeImportedSpaces(
   job: ImportJob,
   context: ImportContext,
-): Promise<{ profile: BrowserShellProfileRecord; count: number; warnings: string[] }> {
+): Promise<{ profile: BrowserShellProfileRecord; count: number; warnings: string[]; notes: string[] }> {
   let candidates = job.spaces ?? [job.candidate]
   assertSingleSpaceImportProfile(job.candidate, candidates)
   // Reconcile interrupted publication before hydration can read source data.
@@ -231,6 +228,32 @@ export async function writeImportedSpaces(
     writeSession: writeTabSessionProfileSnapshot,
     journal: settingsSpaceImportJournal(),
     syncCatalog: syncSettingsSpaceCatalog,
+    isSessionLive: sessionId => BrowserWindow.getAllWindows()
+      .some(window => !window.isDestroyed() && getTabSessionWindowId(window.id) === sessionId),
+    hasSessionAssociation: spaceHasVisitedSession,
+    addToLiveSpace: addTabsToLiveSpace,
   })
-  return { profile, count: committed.count, warnings: [...warnings] }
+  const notes: string[] = []
+  if (committed.added) notes.push(committed.added === 1
+    ? '1 new tab was added to a Space that was already here.'
+    : `${committed.added} new tabs were added to Spaces that were already here.`)
+  if (committed.inUse.length) {
+    notes.push(`New tabs for ${committed.inUse.map(name => `“${name}”`).join(', ')} were not added because ${
+      committed.inUse.length === 1 ? 'that Space is' : 'those Spaces are'} open in a window. Current tabs were kept.`)
+  }
+  if (committed.topUpFailed) warnings.add('Couldn’t add new tabs to a Space that was already here. Its current tabs were kept.')
+  return { profile, count: committed.count, warnings: [...warnings], notes }
+}
+
+/** Reads the persisted Space/session associations. Unknown means visited: a
+ * surface that already chose a session for the Space would not adopt a seed. */
+function spaceHasVisitedSession(spaceId: string): boolean {
+  try {
+    const path = join(app.getPath('userData'), 'browser-shell-space-sessions.json')
+    if (!existsSync(path)) return false
+    const state = JSON.parse(readFileSync(path, 'utf8')) as { surfaces?: Array<Array<{ spaceId?: string }>> }
+    return (state.surfaces ?? []).some(surface => surface.some(reference => reference.spaceId === spaceId))
+  } catch {
+    return true
+  }
 }

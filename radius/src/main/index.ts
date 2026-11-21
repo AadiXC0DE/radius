@@ -10,6 +10,9 @@ import '@main/lib/observability/fatal-signal-guard-install'
 import { spaceContextMenuItems } from '@main/features/profiles/space-context-menu'
 import { confirmSpaceDeletion } from '@main/features/profiles/space-deletion'
 import { deleteProfileAndSpaces } from '@main/features/profiles/profile-deletion'
+import { removeQueuedProfileStorage } from '@main/features/profiles/profile-storage-removal'
+import { forgetDeletedProfileImports } from '@main/features/settings/import-data/profile-import-cleanup'
+import { addMissingTabsToLiveWindow, setLiveSpaceTabAdder } from '@main/features/settings/import-data/space-live-tabs'
 import { showNativeBrowserDialog } from '@main/features/dialogs/native-browser-dialog'
 import { openSpaceThemeEditor } from '@main/features/profiles/space-theme-editor'
 import { openSpaceIconEditor } from '@main/features/profiles/space-icon-editor'
@@ -2470,6 +2473,45 @@ function populateNativeGettingStartedTabGroup(window: BrowserWindow): boolean {
     webPreferences: radiusContentWebPreferencesForNewTab(window),
   }))
 }
+
+// Bringing a browser in again adds a Space's new source tabs through the
+// window that has the Space open: that window saves over anything written to
+// the Space's stored tabs underneath it.
+setLiveSpaceTabAdder((sessionIdPrefix, tabs) => {
+  const windows = BrowserWindow.getAllWindows().filter(window => !window.isDestroyed() &&
+    getTabSessionWindowId(window.id)?.startsWith(sessionIdPrefix)) as BrowserWindowWithNativeTabs[]
+  const target = windows[0]
+  const profile = resolveBrowserShellProfileForWindow(target ?? null)
+  if (!target || !profile || typeof target.createBrowserTab !== 'function' ||
+    windows.some(window => typeof window.getBrowserTabs !== 'function')) return null
+  const createTab = target.createBrowserTab.bind(target)
+  const cause = newTabShortcutCause('main.import.add-missing-tabs', tabs.length)
+  return addMissingTabsToLiveWindow(
+    windows.flatMap(window => window.getBrowserTabs?.().map(tab => tab.url) ?? []),
+    tabs,
+    (tab) => {
+      const created = createTab({
+        active: false,
+        allowChromeHistory: profile.allowChromeHistory !== false,
+        allowChromeSettings: profile.allowChromeSettings !== false,
+        allowChromeWebUI: profile.allowChromeWebUI !== false,
+        allowPopups: true,
+        autoDiscardable: true,
+        cause,
+        currentWindowCauseJson: newTabShortcutCauseJson(cause),
+        highlighted: false,
+        partition: profile.partition,
+        ...(tab.pinned ? { pinned: true } : {}),
+        preloadPath: getContentViewKeybindingsPreloadPath(),
+        resultMode: 'details',
+        ...(tab.title ? { title: tab.title } : {}),
+        url: tab.url,
+        webPreferences: radiusContentWebPreferencesForNewTab(target),
+      })
+      return Number.isInteger(created?.id) && Number(created?.id) > 0
+    },
+  )
+})
 
 let nativeNewTabShortcutFallbackLogged = false
 
@@ -6501,6 +6543,7 @@ async function setProfileColorFromSettings(profileId: string, color: string): Pr
 let deletingProfileId: string | null = null
 async function deleteProfileFromSettings(profileId: string): Promise<string | null> {
   const savedSessions = readTabSessionProfile(profileId)?.windows ?? []
+  const deleted = profileRegistry.getProfile(profileId)
   const fallbackProfileId = await deleteProfileAndSpaces(profileId, {
     profiles: () => profileRegistry.listProfiles().filter(profile => !profile.offTheRecord),
     spaces: () => spaceRegistry.list(),
@@ -6536,6 +6579,8 @@ async function deleteProfileFromSettings(profileId: string): Promise<string | nu
       }
     },
   })
+  // A vetoed window close returns the same Profile, still present.
+  if (deleted && !profileRegistry.getProfile(profileId)) forgetDeletedProfileImports(deleted)
   refreshNativeProfileSpaces()
   refreshApplicationMenu()
   refreshSettingsWindow({ profileId: fallbackProfileId, section: 'profiles' })
@@ -7168,6 +7213,10 @@ app.whenReady().then(async () => {
     broadcastProfilesUpdated()
   })
   startHistoryImports()
+  // Browser data of Profiles deleted in an earlier run; their sessions were
+  // still open then. Nothing in the current registry is ever touched.
+  void removeQueuedProfileStorage(app.getPath('userData'), profileRegistry.listProfiles())
+    .catch(() => { console.warn('[profiles] Could not remove a deleted profile’s browser data.') })
   const initialAppearance = initializeAppearanceController()
   onAppearanceSnapshotChanged((snapshot) => {
     updateNativeSettingsAppearance(snapshot)

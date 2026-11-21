@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
 import { imported, openFixture, profile } from './fixtures/space-import-journal-fixture'
 import { SpaceImportJournal, writeImportJournalAtomic } from '../../src/main/features/settings/import-data/space-import-journal'
+import { browserShellProfileTabSessionSnapshotForNativeRestore, normalizeBrowserShellProfileTabSessionSnapshot, type BrowserShellProfileTabSessionSnapshot } from '../../src/shared/tabs/tab-session'
+import { commitImportedSpaceCatalog } from '../../src/main/features/settings/import-data/space-catalog-transaction'
 
 function temporary(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'radius-space-journal-'))
@@ -38,7 +40,7 @@ for (const point of ['prepared', 'catalog-published', 'writing-native', 'native-
     assert.equal(fresh.catalog().spaces.length, published ? 2 : 1)
     assert.equal(fresh.writes(), 0, 'recovery never writes native state')
     const result = fresh.run()
-    assert.equal(result.count, 1)
+    assert.equal(result.count, published ? 0 : 1, 'a Space recovered from disk is not reported as added again')
     assert.equal(fresh.writes(), published ? 0 : 1)
     assert.equal(fresh.readSession()?.windows.length, 1)
     assert.equal(fresh.catalog().spaces.length, 2)
@@ -124,7 +126,9 @@ test('native changes during interruption or an unreadable native store are never
   assert.equal(fresh.writes(), 0)
 })
 
-test('committed receipts preserve user modifications and source re-reads cannot inflate counts', t => {
+const unchanged = { added: 0, inUse: [], topUpFailed: false }
+
+test('bringing a Space in again keeps the user’s changes and adds only tabs it does not have', t => {
   const root = temporary(t), f = openFixture(root)
   f.run()
   const spaceId = f.journal.entries()[0].receipts[0].spaceId
@@ -132,14 +136,185 @@ test('committed receipts preserve user modifications and source re-reads cannot 
   const native = f.readSession()!
   native.windows[0].tabs.push({ id: 'new-user-tab', url: 'https://user.invalid/' })
   f.writeNative(native)
+  // Nothing new in the source: nothing is written and nothing is reported as added.
+  const same = openFixture(root)
+  assert.deepEqual(same.run(), { count: 0, reused: 1, ...unchanged })
+  assert.equal(same.writes(), 0)
+  assert.deepEqual(same.readSession(), native)
+  // The source gained a tab, and still lists one the Space already has.
   const items = imported(); items[0].native!.tabs.push({ id: 'later-source-tab', url: 'https://later-source.invalid' })
   const fresh = openFixture(root)
-  assert.deepEqual(fresh.run(undefined, items), { count: 1, reused: 1 })
-  assert.equal(fresh.writes(), 0)
+  assert.deepEqual(fresh.run(undefined, items), { count: 1, reused: 1, added: 1, inUse: [], topUpFailed: false })
+  assert.equal(fresh.writes(), 1)
   assert.equal(fresh.registry.snapshotForImport().find(space => space.id === spaceId)?.name, 'User choice')
-  assert.deepEqual(fresh.readSession(), native)
-  fresh.registry.remove(spaceId)
-  assert.throws(() => openFixture(root).run(), /removed or moved/)
+  const urls = fresh.readSession()!.windows[0].tabs.map(tab => tab.url)
+  assert.deepEqual(urls, ['https://private.invalid/?token=TOP_SECRET', 'https://user.invalid/', 'https://later-source.invalid'])
+  assert.equal(fresh.journal.entries().length, 1, 'a top-up creates no new Space and so no new receipt')
+  // Repeating it adds nothing: the same URL is never added twice.
+  const again = openFixture(root)
+  assert.deepEqual(again.run(undefined, items), { count: 0, reused: 1, ...unchanged })
+  assert.equal(again.writes(), 0)
+})
+
+test('a Space that is open in a window is never edited underneath it', t => {
+  const root = temporary(t), f = openFixture(root)
+  f.run()
+  const before = f.readSession()
+  const items = imported(); items[0].native!.tabs.push({ id: 'later-source-tab', url: 'https://later-source.invalid' })
+  const fresh = openFixture(root)
+  const result = commitImportedSpaceCatalog(profile.id, items, new Map(), { ...fresh.deps, isSessionLive: () => true })
+  assert.deepEqual(result, { count: 0, reused: 1, added: 0, inUse: ['Private Space name'], topUpFailed: false })
+  assert.equal(fresh.writes(), 0)
+  assert.deepEqual(fresh.readSession(), before)
+})
+
+test('a Space that is open in a window gains its new tabs through that window', t => {
+  const root = temporary(t), f = openFixture(root)
+  f.run()
+  const before = f.readSession()
+  const spaceId = f.journal.entries()[0].receipts[0].spaceId
+  const items = imported(); items[0].native!.tabs.push({ id: 'later-source-tab', url: 'https://later-source.invalid' })
+  const fresh = openFixture(root)
+  const asked: Array<[string, string[]]> = []
+  const result = commitImportedSpaceCatalog(profile.id, items, new Map(), { ...fresh.deps, isSessionLive: () => true,
+    // The window already shows the first tab, so it opens only the other one.
+    addToLiveSpace: (id, tabs) => { asked.push([id, tabs.map(tab => tab.url)]); return 1 } })
+  assert.deepEqual(result, { count: 1, reused: 1, added: 1, inUse: [], topUpFailed: false })
+  assert.deepEqual(asked, [[spaceId, ['https://private.invalid/?token=TOP_SECRET', 'https://later-source.invalid']]],
+    'the window is offered every source tab: its saved copy may be behind what is open')
+  assert.equal(fresh.writes(), 0, 'nothing is written underneath the window')
+  assert.deepEqual(fresh.readSession(), before)
+  // Nothing new for the window to open: nothing added, and nothing to report.
+  const same = openFixture(root)
+  assert.deepEqual(commitImportedSpaceCatalog(profile.id, items, new Map(), { ...same.deps, isSessionLive: () => true, addToLiveSpace: () => 0 }),
+    { count: 0, reused: 1, ...unchanged })
+  // A window that cannot take the tabs leaves the Space alone and is reported.
+  const stuck = openFixture(root)
+  assert.deepEqual(commitImportedSpaceCatalog(profile.id, items, new Map(), { ...stuck.deps, isSessionLive: () => true, addToLiveSpace: () => null }),
+    { count: 0, reused: 1, added: 0, inUse: ['Private Space name'], topUpFailed: false })
+  assert.equal(stuck.writes(), 0)
+})
+
+test('a refused top-up leaves the Space as it was and says so', t => {
+  const root = temporary(t), f = openFixture(root)
+  f.run()
+  const before = f.readSession()
+  const items = imported(); items[0].native!.tabs.push({ id: 'later-source-tab', url: 'https://later-source.invalid' })
+  const fresh = openFixture(root)
+  fresh.mode('false-clean')
+  assert.deepEqual(fresh.run(undefined, items), { count: 0, reused: 1, added: 0, inUse: [], topUpFailed: true })
+  assert.deepEqual(fresh.readSession(), before)
+})
+
+test('a Space imported with no tabs receives them later, unless a surface already visited it', t => {
+  const root = temporary(t), f = openFixture(root)
+  const empty = imported(); empty[0].native = null
+  f.run(undefined, empty)
+  const spaceId = f.journal.entries()[0].receipts[0].spaceId
+  const visited = openFixture(root)
+  assert.deepEqual(commitImportedSpaceCatalog(profile.id, imported(), new Map(), { ...visited.deps, hasSessionAssociation: () => true }),
+    { count: 0, reused: 1, added: 0, inUse: ['Private Space name'], topUpFailed: false })
+  assert.equal(visited.writes(), 0)
+  const fresh = openFixture(root)
+  assert.deepEqual(fresh.run(), { count: 1, reused: 1, added: 1, inUse: [], topUpFailed: false })
+  assert.deepEqual(fresh.readSession()!.windows.map(window => window.id), [`space:${encodeURIComponent(spaceId)}:import`])
+})
+
+test('a Space moved to another Profile stays the destination, and gains new tabs where it lives now', t => {
+  const root = temporary(t), f = openFixture(root)
+  f.run()
+  const spaceId = f.journal.entries()[0].receipts[0].spaceId
+  const other = { ...profile, id: 'another-profile', partition: 'persist:another' }
+  f.addProfile(other)
+  f.registry.setProfile(spaceId, other.id)
+  // Moving a Space takes its saved tabs to the new Profile.
+  const sessions = new Map<string, BrowserShellProfileTabSessionSnapshot | null>([[other.id, f.readSession()], [profile.id, null]])
+  const written: string[] = []
+  const deps = (fixture: ReturnType<typeof openFixture>) => { fixture.addProfile(other); return { ...fixture.deps,
+    readSession: (id: string) => sessions.get(id) ?? null,
+    writeSession: (id: string, value: BrowserShellProfileTabSessionSnapshot) => { written.push(id); sessions.set(id, value); return true },
+  } }
+  // Nothing new in the source: no error, no second Space, nothing written.
+  assert.deepEqual(commitImportedSpaceCatalog(profile.id, imported(), new Map(), deps(openFixture(root))), { count: 0, reused: 1, ...unchanged })
+  assert.deepEqual(written, [])
+  // A new source tab is added to the Space in the Profile it belongs to now.
+  const items = imported(); items[0].native!.tabs.push({ id: 'later-source-tab', url: 'https://later-source.invalid' })
+  const fresh = openFixture(root)
+  assert.deepEqual(commitImportedSpaceCatalog(profile.id, items, new Map(), deps(fresh)),
+    { count: 1, reused: 1, added: 1, inUse: [], topUpFailed: false })
+  assert.deepEqual(written, [other.id])
+  assert.deepEqual(sessions.get(other.id)!.windows[0].tabs.map(tab => tab.url),
+    ['https://private.invalid/?token=TOP_SECRET', 'https://later-source.invalid'])
+  assert.equal(sessions.get(profile.id), null, 'the import Profile gains no stray window')
+  assert.equal(fresh.catalog().spaces.filter(space => space.name === 'Private Space name').length, 1)
+  assert.equal(fresh.journal.entries().length, 1)
+  // The other Profile's tabs being unreadable is reported, not fatal.
+  const more = imported(); more[0].native!.tabs.push({ id: 'third', url: 'https://third.invalid' })
+  const broken = openFixture(root)
+  assert.deepEqual(commitImportedSpaceCatalog(profile.id, more, new Map(), { ...deps(broken),
+    readSession: (id: string) => { if (id === other.id) throw new Error('Synthetic native read failure'); return null } }),
+    { count: 0, reused: 1, added: 0, inUse: [], topUpFailed: true })
+})
+
+test('a deleted imported Space is created again instead of blocking the source', t => {
+  const root = temporary(t), f = openFixture(root)
+  f.run()
+  const first = f.journal.entries()[0].receipts[0].spaceId
+  f.registry.remove(first)
+  const fresh = openFixture(root)
+  assert.deepEqual(fresh.run(), { count: 1, reused: 0, ...unchanged })
+  const entries = fresh.journal.entries()
+  assert.equal(entries.length, 2)
+  const second = entries[1].receipts[0].spaceId
+  assert.notEqual(second, first)
+  assert.ok(fresh.registry.snapshotForImport().some(space => space.id === second))
+  // The stale receipt no longer matters: a third import reuses the new Space.
+  assert.deepEqual(openFixture(root).run(), { count: 0, reused: 1, ...unchanged })
+  assert.equal(openFixture(root).catalog().spaces.length, 2)
+})
+
+test('receipts of a deleted Profile can be dropped without touching the others', t => {
+  const root = temporary(t), f = openFixture(root)
+  f.run()
+  const [entry] = f.journal.entries()
+  assert.equal(f.journal.remove(item => item.profileKey !== entry.profileKey), 0)
+  assert.equal(f.journal.entries().length, 1)
+  assert.equal(f.journal.remove(item => item.profileKey === entry.profileKey), 1)
+  assert.deepEqual(f.journal.entries(), [])
+})
+
+test('deleting the Profile a source was brought into ends the link, even for a Space moved out of it', t => {
+  const root = temporary(t), f = openFixture(root)
+  f.run()
+  const [entry] = f.journal.entries()
+  const kept = entry.receipts[0].spaceId
+  const other = { ...profile, id: 'another-profile', partition: 'persist:another' }
+  f.addProfile(other)
+  f.registry.setProfile(kept, other.id)
+  const keptTabs = f.readSession()
+  // Deleting the Profile drops its receipts (forgetSpaceImportDestination). The
+  // moved Space now belongs to the other Profile and its sign-ins; it is the
+  // user's own Space from here on, not somewhere this source's data is sent.
+  assert.equal(f.journal.remove(item => item.profileKey === entry.profileKey), 1)
+  const again = { ...profile, id: 'created-again', partition: 'persist:again' }
+  const fresh = openFixture(root)
+  fresh.addProfile(other); fresh.addProfile(again)
+  const sessions = new Map<string, BrowserShellProfileTabSessionSnapshot | null>([[other.id, keptTabs]])
+  const result = commitImportedSpaceCatalog(again.id, imported(), new Map(), { ...fresh.deps,
+    readSession: (id: string) => sessions.get(id) ?? null,
+    writeSession: (id: string, value: BrowserShellProfileTabSessionSnapshot) => {
+      sessions.set(id, browserShellProfileTabSessionSnapshotForNativeRestore(normalizeBrowserShellProfileTabSessionSnapshot(value)!))
+      return true
+    },
+  })
+  // The source comes in as new: its tabs arrive together with its sign-ins,
+  // in the Profile made for it, instead of in a Profile signed in as someone else.
+  assert.deepEqual(result, { count: 1, reused: 0, ...unchanged })
+  const created = fresh.journal.entries()[0].receipts[0].spaceId
+  assert.notEqual(created, kept)
+  assert.equal(fresh.registry.snapshotForImport().find(space => space.id === created)?.profileId, again.id)
+  assert.equal(fresh.registry.snapshotForImport().find(space => space.id === kept)?.profileId, other.id)
+  assert.deepEqual(sessions.get(other.id), keptTabs, 'the Space the user kept is not touched')
 })
 
 test('a committed receipt write failure is reconciled from exact native state on restart', t => {
@@ -201,10 +376,10 @@ test('only a strict Boolean true may record native confirmation', t => {
 test('a native-less Space commits a durable receipt without any native writes', t => {
   const root = temporary(t), f = openFixture(root)
   const empty = imported(); empty[0].native = null
-  assert.deepEqual(f.run(undefined, empty), { count: 0, reused: 0 })
+  assert.deepEqual(f.run(undefined, empty), { count: 0, reused: 0, ...unchanged })
   assert.equal(f.writes(), 0)
   const fresh = openFixture(root)
-  assert.deepEqual(fresh.run(undefined, empty), { count: 0, reused: 1 })
+  assert.deepEqual(fresh.run(undefined, empty), { count: 0, reused: 1, ...unchanged })
   assert.equal(fresh.catalog().spaces.length, 2)
   assert.equal(fresh.writes(), 0)
 })

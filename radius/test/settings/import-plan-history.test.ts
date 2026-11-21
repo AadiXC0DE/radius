@@ -263,3 +263,114 @@ test('profile-only plans deduplicate source profiles without adding a space impo
   assert.equal(jobs.length,1)
   assert.equal(jobs[0].spaces,undefined)
 })
+
+test('ongoing updates and manual imports share one position per source and destination', async () => {
+  const shared = new Map<string, number>([['chrome|/fixture|personal', 100]])
+  const reads: number[] = []
+  let saved: HistorySource[] = []
+  const service = new HistoryImportService({
+    load: () => [{ ...source, cursor: 40 }],
+    save: (items) => { saved = structuredClone(items) },
+    changed: () => {},
+    read: async (item) => {
+      reads.push(item.cursor)
+      return { entries: [{ url: 'https://fixture.invalid', visitTime: 1700000000000 }], cursor: Math.min(item.cursor + 50, 200) }
+    },
+    write: async () => {},
+    progress: (item, cursor) => {
+      const key = `${item.source}|${item.profilePath}|${item.destination}`
+      shared.set(key, Math.max(shared.get(key) ?? 0, cursor))
+      return shared.get(key)!
+    },
+  })
+  await service.refresh()
+  assert.deepEqual(reads, [100, 150, 200], 'starts after the manual import’s last visit, not its own older position')
+  assert.equal(saved[0].cursor, 200)
+  assert.equal(shared.get('chrome|/fixture|personal'), 200, 'the next manual import starts after the visits added here')
+  shared.set('chrome|/fixture|personal', 0)
+  service.rewind({ source: 'chrome', profilePath: '/fixture', destination: 'other' })
+  assert.equal(service.list()[0].cursor, 200)
+  service.rewind({ source: 'chrome', profilePath: '/fixture', destination: 'personal' })
+  assert.equal(saved[0].cursor, 0, 'a source whose visit ids restarted is read from the start again')
+  service.stop()
+})
+
+test('a manual import and a background update of one source never add the same page twice', async () => {
+  const { withHistoryImportTurn } = await import('../../src/main/features/settings/import-data/history-cursors')
+  const key = { source: 'chrome', profilePath: '/fixture', destination: 'personal' }
+  // The source has visits 1..150 in pages of 50. The engine appends whatever
+  // it is given, so every page written is recorded here by its first visit.
+  let position = 0
+  const written: Array<[string, number]> = []
+  const page = (cursor: number) => ({
+    entries: cursor < 150 ? [{ url: 'https://fixture.invalid', visitTime: 1700000000000 }] : [],
+    cursor: Math.min(cursor + 50, 150),
+  })
+  const pause = () => new Promise<void>(resolve => setTimeout(resolve, 2))
+  const service = new HistoryImportService({
+    load: () => [{ ...source, cursor: 0 }],
+    save: () => {}, changed: () => {},
+    read: async (item) => { await pause(); return page(item.cursor) },
+    write: async () => { await pause(); written.push(['background', position]) },
+    progress: (_item, cursor) => { position = Math.max(position, cursor); return position },
+    turn: (item, run) => withHistoryImportTurn(
+      { source: item.source, profilePath: item.profilePath, destination: item.destination }, run),
+  })
+  // The manual route, as runtime.ts runs it: each page is one turn that starts
+  // from the shared position and records the new one before the turn ends.
+  const manual = async () => {
+    let cursor = 0
+    for (;;) {
+      const next = await withHistoryImportTurn(key, async () => {
+        cursor = Math.max(cursor, position)
+        await pause()
+        const read = page(cursor)
+        if (read.cursor <= cursor) return cursor
+        await pause()
+        written.push(['manual', cursor])
+        position = Math.max(position, read.cursor)
+        return read.cursor
+      })
+      if (next <= cursor) return
+      cursor = next
+    }
+  }
+  await Promise.all([service.refresh(), manual(), manual()])
+  service.stop()
+  assert.deepEqual(written.map(([, start]) => start).sort((a, b) => a - b), [0, 50, 100],
+    `each page reaches the destination once, whichever route got there first: ${JSON.stringify(written)}`)
+  assert.equal(position, 150)
+  // A turn that fails does not hold up the next one, and other sources never wait.
+  await assert.rejects(withHistoryImportTurn(key, async () => { throw new Error('read failed') }), /read failed/)
+  assert.equal(await withHistoryImportTurn(key, async () => 'next'), 'next')
+  const order: string[] = []
+  const slow = withHistoryImportTurn(key, async () => { await new Promise<void>(resolve => setTimeout(resolve, 20)); order.push('same source') })
+  await withHistoryImportTurn({ ...key, destination: 'work' }, async () => { order.push('other destination') })
+  await slow
+  assert.deepEqual(order, ['other destination', 'same source'])
+})
+
+test('an update that was waiting its turn reads nothing once updates are turned off', async () => {
+  const { withHistoryImportTurn } = await import('../../src/main/features/settings/import-data/history-cursors')
+  const key = { source: 'chrome', profilePath: '/fixture', destination: 'personal' }
+  let reads = 0, positions = 0
+  const service = new HistoryImportService({
+    load: () => [{ ...source, cursor: 0 }],
+    save: () => {}, changed: () => {},
+    read: async (item) => { reads++; return { entries: [], cursor: item.cursor } },
+    write: async () => {},
+    progress: (_item, cursor) => { positions++; return cursor },
+    turn: (item, run) => withHistoryImportTurn(
+      { source: item.source, profilePath: item.profilePath, destination: item.destination }, run),
+  })
+  let release = () => {}
+  const manual = withHistoryImportTurn(key, () => new Promise<void>(resolve => { release = resolve }))
+  const waiting = service.refresh()
+  await new Promise<void>(resolve => setTimeout(resolve, 5))
+  service.setEnabled(source.id, false)
+  release()
+  await Promise.all([manual, waiting])
+  service.stop()
+  assert.equal(reads, 0, 'the source browser’s history is not opened')
+  assert.equal(positions, 0)
+})

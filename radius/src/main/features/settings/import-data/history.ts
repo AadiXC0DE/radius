@@ -83,6 +83,14 @@ export class HistoryImportService {
         entries: ImportedHistoryEntry[],
       ) => Promise<void>
       changed: () => void
+      /** Records that `cursor` has reached the destination and returns how
+       * far this source's history has been brought into it by any route. A
+       * manual import of the same source shares this progress, so neither
+       * replays visits the other already added. */
+      progress?: (source: HistorySource, cursor: number) => number
+      /** Runs one page with no other import of the same source into the same
+       * destination in between. */
+      turn?: <T>(source: HistorySource, run: () => Promise<T>) => Promise<T>
     },
   ) {
     this.sources = deps.load()
@@ -102,6 +110,24 @@ export class HistoryImportService {
     this.deps.save(this.sources)
     this.deps.changed()
     this.start()
+  }
+  /** A deleted destination has nowhere to keep history updated. */
+  forgetDestination(destination: string): void {
+    const kept = this.sources.filter((item) => item.destination !== destination)
+    if (kept.length === this.sources.length) return
+    this.sources = kept
+    this.generation++
+    this.deps.save(this.sources)
+    this.deps.changed()
+  }
+  /** The source's visit ids restarted, so its saved position means nothing. */
+  rewind(source: Pick<HistorySource, 'source' | 'profilePath' | 'destination'>): void {
+    const stale = this.sources.filter((item) => item.cursor > 0 && item.source === source.source
+      && item.profilePath === source.profilePath && item.destination === source.destination)
+    if (!stale.length) return
+    for (const item of stale) item.cursor = 0
+    this.generation++
+    this.deps.save(this.sources)
   }
   setEnabled(id: string, enabled: boolean): void {
     const source = this.sources.find((item) => item.id === id)
@@ -136,26 +162,34 @@ export class HistoryImportService {
     try {
       for (const source of this.sources.filter((item) => item.enabled)) {
         try {
+          const halted = () => this.stopped || generation !== this.generation || !source.enabled
+          const turn = this.deps.turn ?? ((_source: HistorySource, run: () => Promise<'more' | 'done' | 'halt'>) => run())
           // Yield between pages; bound each cycle for large source histories.
           for (let page = 0; page < 20; page++) {
-            if (
-              this.stopped ||
-              generation !== this.generation ||
-              !source.enabled
-            )
-              return
-            const next = await this.deps.read({ ...source })
-            if (
-              this.stopped ||
-              generation !== this.generation ||
-              !source.enabled
-            )
-              return
-            if (next.cursor <= source.cursor) break
-            await this.deps.write(source.destination, next.entries)
-            source.cursor = next.cursor
-            source.error = undefined
-            this.deps.save(this.sources)
+            if (halted()) return
+            // A page is read from wherever any route has brought this source
+            // to, and that position is only looked up once no other import of
+            // it can be between its own read and its own save.
+            const outcome = await turn(source, async () => {
+              // Updates may have been turned off while this waited its turn.
+              if (halted()) return 'halt'
+              const reached = this.deps.progress?.(source, source.cursor) ?? source.cursor
+              if (reached > source.cursor) {
+                source.cursor = reached
+                this.deps.save(this.sources)
+              }
+              const next = await this.deps.read({ ...source })
+              if (halted()) return 'halt'
+              if (next.cursor <= source.cursor) return 'done'
+              await this.deps.write(source.destination, next.entries)
+              source.cursor = next.cursor
+              source.error = undefined
+              this.deps.save(this.sources)
+              this.deps.progress?.(source, next.cursor)
+              return 'more'
+            })
+            if (outcome === 'halt') return
+            if (outcome === 'done') break
           }
         } catch {
           source.error =

@@ -1,8 +1,10 @@
 import {
   getHistoryImportService,
   onHistoryImportsChanged,
+  settingsHistoryImportCursors,
 } from './history-runtime'
 import { readHistoryPage } from './history'
+import { withHistoryImportTurn } from './history-cursors'
 import {
   CHROMIUM_IMPORT_SOURCES,
   isChromiumImportSource,
@@ -46,6 +48,7 @@ import {
 } from '@inspector/profile-extractor'
 import {
   querySqliteSnapshot,
+  querySqliteRows,
   copySqliteSnapshot,
 } from '@main/features/profiles/import/browser-sqlite'
 import { flushImportDiagnostics, recordImportJobFailure, recordImportStage } from './import-diagnostics'
@@ -245,36 +248,65 @@ async function importHistory(
   job: ImportJob,
   writer: ChromiumDestinationWriter,
   progress: ImportProgress,
+  destinationId: string,
 ): Promise<void> {
-  let cursor = historyCursors.get(job) ?? 0
+  // Resume where the last import of this source into this profile stopped:
+  // only visits made since then are new to the destination.
+  const cursors = settingsHistoryImportCursors()
+  const key = { source: job.candidate.source, profilePath: job.candidate.profilePath, destination: destinationId }
+  const chromium = isChromiumImportSource(job.candidate.source)
+  let cursor = historyCursors.get(job) ?? cursors.get(key)
+  let verified = historyCursors.has(job) || cursor === 0
   let snapshot: ReturnType<typeof copySqliteSnapshot> | undefined
   try {
     for (;;) {
       await new Promise<void>((resolve) => setImmediate(resolve))
       let nextCursor = cursor
-      const saved = await progress.stage(`history:${cursor}`, async () => {
+      const saved = await progress.stage(`history:${cursor}`, () => withHistoryImportTurn(key, async () => {
+        // Background updates of this source may have added visits since the
+        // last page; whatever any route has reached is where this one starts.
+        cursor = Math.max(cursor, cursors.get(key))
+        nextCursor = cursor
         snapshot ??= copySqliteSnapshot(
           join(
             job.candidate.profilePath,
-            isChromiumImportSource(job.candidate.source)
+            chromium
               ? 'History'
               : 'places.sqlite',
           ),
         )
+        if (!verified) {
+          verified = true
+          // A saved cursor beyond the source's newest visit means its ids
+          // restarted, so the cursor no longer describes this history.
+          const newest = Number(querySqliteRows(snapshot.path,
+            `SELECT MAX(id) AS id FROM ${chromium ? 'visits' : 'moz_historyvisits'}`)[0]?.id ?? 0)
+          if (Number.isFinite(newest) && newest < cursor) {
+            cursors.reset(key)
+            getHistoryImportService().rewind(key)
+            cursor = 0
+            nextCursor = 0
+          }
+        }
         const page = readHistoryPage(
           { ...job.candidate, cursor },
           snapshot.path,
         )
         nextCursor = page.cursor
-        return {
+        const result = {
           label: 'History',
           ...(await writer.write({ kind: 'history', entries: page.entries })),
         }
-      })
+        // Recorded before the turn ends, so the next import of this source
+        // starts after these visits whichever route it takes.
+        if (nextCursor > cursor && !result.warnings.length) cursors.advance(key, nextCursor)
+        return result
+      }))
       if (!saved) return
       if (nextCursor <= cursor) break
       cursor = nextCursor
       historyCursors.set(job, cursor)
+      cursors.advance(key, cursor)
     }
     if (job.keepHistoryUpdated) {
       const candidate = job.candidate
@@ -331,7 +363,7 @@ async function runImportJob(job: ImportJob): Promise<ImportOutcome> {
       spaces: async () => {
         const result = await writeImportedSpaces(job, context)
         createdProfiles.set(job, result.profile)
-        return { label: candidate.name, count: result.count, warnings: result.warnings, retryable: false }
+        return { label: candidate.name, count: result.count, warnings: result.warnings, notes: result.notes, retryable: false }
       },
     })
   }
@@ -406,7 +438,7 @@ async function runImportJob(job: ImportJob): Promise<ImportOutcome> {
         await progress.stage('bookmarks', () =>
           importFirefoxBookmarks(job, writer),
         )
-      await importHistory(job, writer, progress)
+      await importHistory(job, writer, progress, target.id)
       return progress.result(candidate.name)
     }
     if (!isChromiumImportSource(source))
@@ -448,7 +480,7 @@ async function runImportJob(job: ImportJob): Promise<ImportOutcome> {
     if (job.kind === 'extensions') return extensions()
     if (job.kind === 'browser') {
       await progress.stage('bookmarks', () => readWrite('bookmarks'))
-      await importHistory(job, writer, progress)
+      await importHistory(job, writer, progress, target.id)
       for (const kind of [
         'passwords',
         'cookies',
@@ -465,7 +497,7 @@ async function runImportJob(job: ImportJob): Promise<ImportOutcome> {
       return progress.result(candidate.name)
     }
     if (job.kind === 'history') {
-      await importHistory(job, writer, progress)
+      await importHistory(job, writer, progress, target.id)
       return progress.result(candidate.name)
     }
     await progress.stage(job.kind, () => readWrite(job.kind as ImportStore))

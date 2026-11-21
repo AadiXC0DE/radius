@@ -4,12 +4,16 @@ import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { isChromiumImportSource } from '@shared/profiles/import-sources'
 import { ChromiumDestinationWriter } from './writer'
+import { HistoryImportCursors, withHistoryImportTurn } from './history-cursors'
 import {
   HistoryImportService,
   readHistoryPage,
   type HistorySource,
 } from './history'
 
+export function settingsHistoryImportCursors(): HistoryImportCursors {
+  return new HistoryImportCursors(join(app.getPath('userData'), 'history-import-cursors.json'))
+}
 let service: HistoryImportService | undefined
 let changed = () => {}
 export function onHistoryImportsChanged(callback: () => void): void {
@@ -63,6 +67,19 @@ export function getHistoryImportService(): HistoryImportService {
       }
     },
     changed: () => changed(),
+    turn: (source, run) => withHistoryImportTurn(
+      { source: source.source, profilePath: source.profilePath, destination: source.destination }, run),
+    progress: (source, cursor) => {
+      try {
+        const cursors = settingsHistoryImportCursors()
+        const key = { source: source.source, profilePath: source.profilePath, destination: source.destination }
+        cursors.advance(key, cursor)
+        return cursors.get(key)
+      } catch {
+        // Shared progress only prevents repeats; updates continue without it.
+        return cursor
+      }
+    },
   })
   return service
 }

@@ -20,6 +20,7 @@ test('profile deletion never invokes surface-wide close on the profile window', 
 test('baseline regression: all dependent Spaces are removed before publishing profile deletion', async () => {
   let profiles = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]
   let spaces = [{ id: 'a1', profileId: 'a' }, { id: 'a2', profileId: 'a' }, { id: 'b1', profileId: 'b' }]
+  const forgotten: string[] = []
   const context = {
     deleteProfileAndSpaces, deletingProfileId: null, deletingSpaceIds: new Set(),
     readTabSessionProfile: () => null, refreshNativeProfileSpaces() {},
@@ -29,11 +30,13 @@ test('baseline regression: all dependent Spaces are removed before publishing pr
     spaceRegistry: { list: () => spaces, removeProfileSpaces: (id: string) => { spaces = spaces.filter(space => space.profileId !== id) } },
     profileWindowManager: { getWindowForProfile: () => null, getWindowsForProfile: () => [] },
     openProfileWindow() {}, refreshApplicationMenu() {}, refreshSettingsWindow() {}, broadcastProfilesUpdated() {},
+    forgetDeletedProfileImports(profile: { id: string }) { forgotten.push(profile.id) },
   }
   vm.createContext(context)
   vm.runInContext(ts.transpileModule(deletion.getText(file), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context)
   await (context as typeof context & { deleteProfileFromSettings(id: string): Promise<unknown> }).deleteProfileFromSettings('a')
   assert.deepEqual(spaces.map(space => space.id), ['b1'])
+  assert.deepEqual(forgotten, ['a'], 'the importer forgets a deleted Profile, once it is really gone')
 })
 
 function fixture(count: number, spacesPerProfile = 2, active = 'p0', surfaces = 1) {
