@@ -48,7 +48,7 @@ import {
 } from './lib/source-favicon-maps.ts'
 import { captureBrowserImportFlowEvent } from '@main/lib/observability/browser-import-sentry-adapter'
 import { duringNativeModal } from '@main/lib/observability/native-modal-interval'
-import { browserImportOutcomeFromRun, type BrowserImportOutcome } from '@main/features/nux/nux-import-outcome'
+import { browserImportOutcomeFromRun, browserImportTelemetryOutcome, countBrowserImportWarnings, type BrowserImportOutcome } from '@main/features/nux/nux-import-outcome'
 import type { BrowserImportWizardOutcome } from '@main/features/nux/nux-import-coordinator'
 
 const BROWSER_CARD_COLORS: Record<BrowserImportSource, number> = {
@@ -886,6 +886,7 @@ async function runBrowserImportWizardFlow(
     sourceUserDataPath: profile.userDataPath,
     sourceProfileName: profile.sourceProfileName ?? profile.profileName,
     sourceWarnings: profile.warnings,
+    ...(profile.expectedWarnings?.length ? { sourceExpectedWarnings: profile.expectedWarnings } : {}),
     sourcePresentation: profile.sourcePresentation,
     sourceWorkspaceId: profile.workspaceId,
     sourceWorkspaceName: profile.workspaceName,
@@ -1016,10 +1017,16 @@ async function runBrowserImportWizardFlow(
     .filter((profile): profile is BrowserShellProfileRecord => profile !== null)
   const outcome = browserImportOutcomeFromRun(importResult, selectedProfiles.length, diaTabsRefresh.warnings.length)
   reportOutcome(outcome)
-  captureBrowserImportFlowEvent('wizard', outcome.status, {
+  // Sentry is told what kind of warnings there were; the user-facing outcome above is not changed by it.
+  const warningCounts = countBrowserImportWarnings(importResult, diaTabsRefresh)
+  captureBrowserImportFlowEvent('wizard', browserImportTelemetryOutcome(outcome, warningCounts), {
     presentationMode, profileCount: importedProfiles.length,
     failedProfileCount: selectedProfiles.length - importedProfiles.length,
-    warningCount: importResult.warnings.length,
+    warningCount: warningCounts.total,
+    expectedWarningCount: warningCounts.expected,
+    lossWarningCount: warningCounts.loss,
+    uniqueWarningCount: warningCounts.unique,
+    uniqueLossWarningCount: warningCounts.uniqueLoss,
   })
   // NUX acknowledges the typed result before advancing. Settings keeps its
   // existing failure dialog and array-returning API.

@@ -996,6 +996,8 @@ function diaPinnedTabsSnapshotForProfile(
 export type DiaPinnedTabsRefreshResult = {
   profiles: DiscoveredBrowserImportProfile[]
   warnings: string[]
+  /** Entries of `warnings` that are by design, not a failed read. */
+  expectedWarnings: string[]
 }
 
 export type DiaPinnedTabsRefreshDependencies = {
@@ -1037,6 +1039,7 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
   }
 
   const warnings: string[] = []
+  const expectedWarnings: string[] = []
   const refreshedProfiles: DiscoveredBrowserImportProfile[] = []
 
   for (const profile of profiles) {
@@ -1063,7 +1066,9 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
       }
     }
     if (encryptedDiaSnapshot) {
+      // The decrypted tab tree only reports panes that hold no webpage to bring in.
       warnings.push(...encryptedDiaSnapshot.warnings ?? [])
+      expectedWarnings.push(...encryptedDiaSnapshot.warnings ?? [])
       refreshedProfiles.push({
         ...profile,
         pendingImportedTabsSnapshot: mergePinnedTabsByUrl(sessionSnapshot, encryptedDiaSnapshot),
@@ -1080,6 +1085,7 @@ export async function refreshDiaPinnedTabsForSelectedProfiles(
   return {
     profiles: refreshedProfiles,
     warnings,
+    expectedWarnings,
   }
 }
 
@@ -1281,6 +1287,7 @@ function discoverSafariProfile(): DiscoveredBrowserImportProfile[] {
     supportedSurfaces: supportedSurfaces(availability),
     availability,
     warnings: ["Safari password import uses Safari's exported data archive."],
+    expectedWarnings: ["Safari password import uses Safari's exported data archive."],
   }]
 }
 

@@ -19,6 +19,13 @@ export type BrowserImportFlowAttributes = {
   exitCode?: number
   profileCount?: number
   warningCount?: number
+  /** By-design notes: nothing the user selected was lost. */
+  expectedWarningCount?: number
+  /** Warnings that may mean lost data, including unclassified ones. */
+  lossWarningCount?: number
+  /** Distinct warnings, since each Space of an account repeats the account's. */
+  uniqueWarningCount?: number
+  uniqueLossWarningCount?: number
   failedProfileCount?: number
   unavailableSourceCount?: number
   attempt?: number
@@ -42,7 +49,8 @@ export function logBrowserImportFlowEvent(
   if (attributes.accessMode === 'initial' || attributes.accessMode === 'granted') data.accessMode = attributes.accessMode
   if (attributes.presentationMode === 'nux' || attributes.presentationMode === 'standalone') data.presentationMode = attributes.presentationMode
   if (attributes.sourceBrowser && ['chrome', 'arc', 'dia', 'brave', 'safari', 'firefox'].includes(attributes.sourceBrowser)) data.sourceBrowser = attributes.sourceBrowser
-  for (const key of ['elapsedMs', 'exitCode', 'profileCount', 'warningCount', 'failedProfileCount', 'unavailableSourceCount', 'attempt'] as const) {
+  for (const key of ['elapsedMs', 'exitCode', 'profileCount', 'warningCount', 'expectedWarningCount', 'lossWarningCount',
+    'uniqueWarningCount', 'uniqueLossWarningCount', 'failedProfileCount', 'unavailableSourceCount', 'attempt'] as const) {
     const value = attributes[key]
     if (typeof value === 'number' && Number.isFinite(value)) data[key] = Math.round(value)
   }

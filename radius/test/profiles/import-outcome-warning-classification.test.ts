@@ -9,20 +9,24 @@ import { join } from 'node:path'
 import { discoverBrowserProfiles } from '../../../packages/profile-extractor/src/profile-extractor'
 import { browserImportOutcomeFromRun, nuxImportResultMessage } from '../../src/main/features/nux/nux-import-outcome'
 import { diaOutcomeFixture, DIA_COMPATIBILITY_NOTE } from './fixtures/dia-import-outcomes'
+import { toRadiusDiscoveredBrowserImportProfile, toRadiusImportBrowserProfileInput } from '../../src/main/features/profiles/import/lib/profile-extractor-radius-adapter'
+import { classifyBrowserImportFidelityWarnings, prepareBrowserImportSource } from '../../src/main/features/profiles/import/browser-import-source-read'
+import { importChromiumBookmarksToProfile } from '../../src/main/features/profiles/import/chromium-bookmark-import'
+
+function load<T>(path: string, dependencies: Record<string, unknown>): T {
+  const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const exports = {}
+  runInNewContext(code, { exports, setTimeout, clearTimeout, Buffer,
+    require: (id: string) => dependencies[id] ?? {},
+  })
+  return exports as T
+}
 
 test('cookie fixture diagnostics come from the actual writer and Chromium secret-import adapter', async () => {
   const app = new EventEmitter()
   const session = { cookies: { async get() { return [] }, async set() { throw new Error('Synthetic destination rejection') }, async flushStore() {} } }
-  function load<T>(path: string, dependencies: Record<string, unknown>): T {
-    const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    }).outputText
-    const exports = {}
-    runInNewContext(code, { exports, setTimeout, clearTimeout, Buffer,
-      require: (id: string) => dependencies[id] ?? {},
-    })
-    return exports as T
-  }
   const writer = load<typeof import('../../src/main/features/settings/import-data/writer')>(
     '../../src/main/features/settings/import-data/writer.ts', { electron: { app } })
   let contextDisposed = false
@@ -42,6 +46,8 @@ test('cookie fixture diagnostics come from the actual writer and Chromium secret
   const result = await adapter.importBrowserSecretsToProfile({ sourceBrowser: 'dia', sourceProfilePath: '/synthetic/dia',
     profile, stores: { cookies: true, passwords: false, creditCards: false }, allowKeychainPrompt: true })
   assert.equal(result.skipped.cookies, 1)
+  assert.equal(result.expectedWarnings, undefined, 'a refused cookie is a loss')
+  assert.equal(result.skippedByDesign, undefined)
   assert.deepEqual(Array.from(result.warnings), [fixture.profiles[0].summary.warnings[1]])
   assert.deepEqual(JSON.parse(JSON.stringify(result.warningDetails)), fixture.profiles[0].summary.warningDetails)
   assert.equal(app.listenerCount('child-process-gone'), 0)
@@ -262,4 +268,92 @@ test('near-match diagnostics and structured compatibility text are not assigned 
     assert.match(message.detail, /Other warning:/)
     assert.doesNotMatch(message.detail, /Destination rejected data:|\/private/)
   }
+})
+
+test('an extractor warning gets its kind from its code where discovery and source reads turn it into text', () => {
+  const home = mkdtempSync(join(tmpdir(), 'import-warning-kinds-'))
+  try {
+    const root = join(home, 'Library/Application Support/Dia/User Data')
+    mkdirSync(join(root, 'Default'), { recursive: true })
+    writeFileSync(join(root, 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Synthetic' } } } }))
+    writeFileSync(join(root, 'Default/Preferences'), '{}')
+    const candidate = discoverBrowserProfiles({ homeDir: home, browsers: ['dia'], skipSurfaceProbes: true }).profiles[0]
+    assert.deepEqual(toRadiusDiscoveredBrowserImportProfile(candidate).expectedWarnings, [DIA_COMPATIBILITY_NOTE])
+    const mixed = { ...candidate, warnings: [
+      { code: 'chromium-session-command-unsupported', message: 'Session command 14 is not supported; associated metadata may be absent.' },
+      { code: 'chromium-session-truncated', message: 'Session ends inside a record length.' },
+      { code: 'a-code-added-later', message: 'Unknown.' },
+    ] }
+    const expected = ['chromium-session-command-unsupported: Session command 14 is not supported; associated metadata may be absent.']
+    assert.deepEqual(toRadiusDiscoveredBrowserImportProfile(mixed).expectedWarnings, expected)
+    assert.deepEqual(toRadiusImportBrowserProfileInput(mixed).sourceExpectedWarnings, expected)
+    assert.equal(toRadiusDiscoveredBrowserImportProfile({ ...candidate, warnings: [mixed.warnings[1]] }).expectedWarnings, undefined)
+
+    // A saved session with one tab that has no page, and Chrome's window-bounds command 14.
+    const profile = join(home, 'Chrome/Default')
+    mkdirSync(join(profile, 'Sessions'), { recursive: true })
+    const record = (command: number, payload: Buffer) => { const length = Buffer.alloc(2); length.writeUInt16LE(payload.length + 1); return Buffer.concat([length, Buffer.from([command]), payload]) }
+    const ids = Buffer.alloc(8); ids.writeInt32LE(1, 0); ids.writeInt32LE(1, 4)
+    const header = Buffer.alloc(8); header.write('SNSS', 'ascii'); header.writeUInt32LE(1, 4)
+    writeFileSync(join(profile, 'Sessions/Session_1'), Buffer.concat([header, record(0, ids), record(14, Buffer.alloc(4))]))
+    const prepared = prepareBrowserImportSource({ sourceBrowser: 'chrome', sourceProfilePath: profile })
+    assert.deepEqual(prepared.sourceExpectedWarnings, ['Session command 14 is not supported; associated metadata may be absent.'])
+    assert.ok(prepared.sourceWarnings?.some(warning => /no recoverable navigation/.test(warning)), 'a tab that could not be brought in stays a loss')
+    const empty = join(home, 'Chrome/Empty')
+    mkdirSync(empty, { recursive: true })
+    const missing = prepareBrowserImportSource({ sourceBrowser: 'chrome', sourceProfilePath: empty })
+    assert.deepEqual(missing.sourceExpectedWarnings, missing.sourceWarnings, 'a profile with no saved session lost nothing')
+    assert.equal(missing.sourceWarnings?.length, 1)
+
+    const windows = classifyBrowserImportFidelityWarnings({ ...prepared, pendingImportedTabsSnapshot: { version: 1, groups: [], activeTabIndex: 0,
+      tabs: [{ url: 'https://one.invalid', windowId: 'w1' }, { url: 'https://two.invalid', windowId: 'w2' }] } })
+    assert.deepEqual(windows.warnings.filter(warning => !windows.expected.includes(warning)), prepared.sourceWarnings?.filter(warning => /no recoverable navigation/.test(warning)))
+    assert.ok(windows.expected.some(warning => /2 source windows will share one destination Space window/.test(warning)))
+  } finally { rmSync(home, { recursive: true, force: true }) }
+})
+
+test('password skips are by design only when every one was a duplicate or a sign-in Radius never stores', async () => {
+  for (const unreadable of [0, 1]) {
+    const adapter = load<typeof import('../../src/main/features/profiles/import/browser-secret-import')>(
+      '../../src/main/features/profiles/import/browser-secret-import.ts', {
+        electron: { app: new EventEmitter(), session: { fromPartition: () => ({}) } },
+        '@shared/profiles/import-sources': { isChromiumImportSource: () => true },
+        '@main/features/settings/import-data/context': { ImportContext: class { async dispose() {} } },
+        '@main/features/settings/import-data/writer': { ChromiumDestinationWriter: class {
+          async write() { return { count: 4, skipped: 3, duplicates: 3, warnings: [] } }
+          async close() {}
+        } },
+        '@main/features/settings/import-data/chromium-reader': { ChromiumImportReader: class {
+          async read() { return { skipped: 2 + unreadable, unsupported: 2, batch: { kind: 'passwords', entries: [{}] } } }
+        } },
+      })
+    const profile = diaOutcomeFixture().profiles[0].profile
+    assert.ok(profile)
+    const result = await adapter.importBrowserSecretsToProfile({ sourceBrowser: 'chrome', sourceProfilePath: '/synthetic/chrome',
+      profile, stores: { cookies: false, passwords: true, creditCards: false }, allowKeychainPrompt: true })
+    assert.deepEqual(Array.from(result.warnings), ['Some passwords could not be read from the source browser.'], 'the user-facing warning is unchanged')
+    assert.equal(result.skipped.passwords, 5 + unreadable)
+    assert.equal(result.skippedByDesign?.passwords, 5)
+    assert.deepEqual(Array.from(result.expectedWarnings ?? []), unreadable ? [] : Array.from(result.warnings))
+  }
+})
+
+test('the writer reports how many skipped passwords were already here', async () => {
+  const writer = load<typeof import('../../src/main/features/settings/import-data/writer')>(
+    '../../src/main/features/settings/import-data/writer.ts', { electron: { app: new EventEmitter() } })
+  const session = { importPasswords: async () => ({ success: true, counts: { passwords: 1 },
+    skipped: [{ count: 3, reason: 'Duplicate credential' }, { count: 1, reason: 'Malformed origin' }] }) }
+  const result = await new writer.ChromiumDestinationWriter(session as never).write({ kind: 'passwords', entries: [{}] } as never)
+  assert.equal(result.skipped, 4)
+  assert.equal(result.duplicates, 3)
+  assert.deepEqual(Array.from(result.warnings), ['Malformed origin'])
+})
+
+test('a profile without a bookmark file reports an expected note', async () => {
+  const empty = mkdtempSync(join(tmpdir(), 'import-no-bookmarks-'))
+  try {
+    const result = await importChromiumBookmarksToProfile(empty, {})
+    assert.deepEqual(result, { count: 0, warnings: ['No bookmark stores were found in the selected source profile.'],
+      expectedWarnings: ['No bookmark stores were found in the selected source profile.'] })
+  } finally { rmSync(empty, { recursive: true, force: true }) }
 })

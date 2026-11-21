@@ -36,7 +36,7 @@ import { importBrowserExtensionsToProfile } from './browser-extension-import'
 import { importSafariArchiveToProfile, importSafariDirectToProfile } from './safari-archive-import'
 import { importChromiumBookmarksToProfile } from './chromium-bookmark-import'
 import { importFirefoxProfileToProfile } from './firefox-profile-import'
-import { prepareBrowserImportSource, browserImportFidelityWarnings } from './browser-import-source-read'
+import { prepareBrowserImportSource, classifyBrowserImportFidelityWarnings } from './browser-import-source-read'
 import { planBrowserImport } from './browser-import-plan'
 import { attachImportedSpace, orderImportedSpaces } from './browser-import-spaces'
 import { reuseImportResult, storeImportResult, type BrowserImportReceiptStore } from './browser-import-receipts'
@@ -115,7 +115,7 @@ function buildInitialSummary(
   input: ImportBrowserProfileInput,
   options: BrowserShellProfileImportStores,
 ): BrowserShellProfileImportSummary {
-  const warnings = browserImportFidelityWarnings({ ...input, importOptions: options })
+  const fidelity = classifyBrowserImportFidelityWarnings({ ...input, importOptions: options })
   return {
     success: false,
     status: 'failed',
@@ -125,11 +125,24 @@ function buildInitialSummary(
     sourcePath: input.sourceProfilePath,
     importedAtMs: Date.now(),
     imported: [],
-    warnings,
+    warnings: fidelity.warnings,
+    expectedWarnings: fidelity.expected,
     warningDetails: [],
     stores: options,
     counts: {},
   }
+}
+
+/** Declares entries already in `summary.warnings` as expected, by-design notes. */
+function markExpectedWarnings(summary: BrowserShellProfileImportSummary, messages: readonly string[] | undefined): void {
+  if (messages?.length) summary.expectedWarnings = [...new Set([...(summary.expectedWarnings ?? []), ...messages])]
+}
+
+/** One entry per occurrence, so the run totals can be split by kind without re-reading text. */
+function expectedWarningOccurrences(summary: BrowserShellProfileImportSummary): string[] {
+  // A summary reused from a saved receipt is not trusted to be well formed.
+  const expected = new Set(Array.isArray(summary.expectedWarnings) ? summary.expectedWarnings : [])
+  return summary.warnings.filter(warning => expected.has(warning))
 }
 
 function sourceWarningFields(
@@ -279,7 +292,12 @@ async function importBrowserSecrets(
   summary.imported = [...new Set([...summary.imported, ...result.imported])]
   summary.counts = { ...summary.counts, ...result.counts }
   summary.warnings.push(...result.warnings)
+  markExpectedWarnings(summary, result.expectedWarnings)
   mergeSecretWarningDetails(summary, result.warningDetails)
+  // Duplicates and entries Radius never stores are skipped by design. Refused
+  // cookies are always a loss, so cookies have no by-design count.
+  const skippedByDesign = (surface: 'passwords' | 'creditCards'): boolean =>
+    (result.skippedByDesign?.[surface] ?? 0) >= (result.skipped[surface] ?? 0)
   const hasCookieWarningDetail = result.warningDetails?.some((detail) => detail.surface === 'cookies') ?? false
   const hasPasswordWarningDetail = result.warningDetails?.some((detail) => detail.surface === 'passwords') ?? false
   const hasCreditCardWarningDetail = result.warningDetails?.some((detail) => detail.surface === 'creditCards') ?? false
@@ -312,6 +330,7 @@ async function importBrowserSecrets(
         `Password import skipped ${result.skipped.passwords} entries.`,
       )
     }
+    if (skippedByDesign('passwords')) markExpectedWarnings(summary, [`Password import skipped ${result.skipped.passwords} entries.`])
   }
   if ((result.skipped.creditCards ?? 0) > 0) {
     if (hasCreditCardWarningDetail) {
@@ -327,6 +346,7 @@ async function importBrowserSecrets(
         `Credit card import skipped ${result.skipped.creditCards} entries.`,
       )
     }
+    if (skippedByDesign('creditCards')) markExpectedWarnings(summary, [`Credit card import skipped ${result.skipped.creditCards} entries.`])
   }
   const cookieCount = result.counts.cookies
   return !stores.cookies || (Number.isSafeInteger(cookieCount) && (cookieCount ?? -1) >= 0 &&
@@ -388,7 +408,9 @@ async function importBrowserExtensions(
   summary.counts = { ...summary.counts, extensions: result.importedCount }
   if (result.importedCount > 0) summary.imported.push('extensions')
   summary.warnings.push(...result.warnings)
+  markExpectedWarnings(summary, result.expectedWarnings)
   if (result.skippedCount > 0) {
+    const skipSummary = `Extension import skipped ${result.skippedCount} extension${result.skippedCount === 1 ? '' : 's'}.`
     addImportWarningDetail(
       summary,
       {
@@ -396,8 +418,10 @@ async function importBrowserExtensions(
         count: result.skippedCount,
         reason: 'extension load failed',
       },
-      `Extension import skipped ${result.skippedCount} extension${result.skippedCount === 1 ? '' : 's'}.`,
+      skipSummary,
     )
+    // Every skip was an extension this profile already has.
+    if (result.alreadyInstalledCount === result.skippedCount) markExpectedWarnings(summary, [skipSummary])
   }
 }
 
@@ -454,6 +478,7 @@ async function runSingleBrowserImportImpl(input: ImportBrowserProfileInput, cont
         session.fromPartition(profile.partition))
       mergedSummary.counts = { ...mergedSummary.counts, bookmarks: imported.count }
       mergedSummary.warnings.push(...imported.warnings)
+      markExpectedWarnings(mergedSummary, imported.expectedWarnings)
     }
 
     if (input.sourceBrowser === 'safari') {
@@ -672,13 +697,15 @@ async function runJournaledBrowserImport(input: BrowserImportRunInput, store: Br
         if (spaceId) spaceIds.set(member.index, spaceId)
         const selected = selectedImportedTabsSnapshot(spaceInput.pendingImportedTabsSnapshot, spaceInput.importOptions)
         const restored = planImportedTabsForStartup(selected).startupSnapshot
-        const memberWarnings = [...new Set([...result.summary.warnings, ...browserImportFidelityWarnings(member.input)])]
+        const fidelity = classifyBrowserImportFidelityWarnings(member.input)
+        const memberWarnings = [...new Set([...result.summary.warnings, ...fidelity.warnings])]
         profiles[member.index] = offset === 0 ? result : {
           ...result,
           summary: {
             ...result.summary,
             sourceWorkspaceName: member.input.sourceWorkspaceName,
             warnings: memberWarnings,
+            expectedWarnings: [...new Set([...(result.summary.expectedWarnings ?? []), ...fidelity.expected])],
             status: memberWarnings.length ? 'partial' : result.summary.status,
             // Account-level data was imported once, not once per Space.
             counts: { tabs: restored?.tabs.length ?? 0, tabGroups: restored?.groups.length ?? 0 },
@@ -726,6 +753,7 @@ async function runJournaledBrowserImport(input: BrowserImportRunInput, store: Br
     recoveryRequired,
     profiles,
     warnings: profiles.flatMap((profile) => profile.summary.warnings),
+    expectedWarnings: profiles.flatMap((profile) => expectedWarningOccurrences(profile.summary)),
     warningDetails: profiles.flatMap((profile) => profile.summary.warningDetails ?? []),
   }
 }

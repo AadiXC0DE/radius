@@ -33,7 +33,11 @@ type ExtensionSession = Session & {
 export type BrowserExtensionImportResult = {
   importedCount: number
   skippedCount: number
+  /** The part of `skippedCount` this profile already had installed. */
+  alreadyInstalledCount?: number
   warnings: string[]
+  /** Entries of `warnings` for extensions that were imported. */
+  expectedWarnings?: string[]
   copiedCount?: number
   storeCount?: number
 }
@@ -127,17 +131,20 @@ export async function importBrowserExtensionsToProfile(options: {
   let copiedCount = 0
   let storeCount = 0
   let skippedCount = 0
+  let alreadyInstalledCount = 0
   const warnings: string[] = []
+  const expectedWarnings: string[] = []
 
   for (const installation of installations) {
     try {
       if (options.skipExisting && ses.extensions.getExtension(installation.id)) {
         skippedCount += 1
+        alreadyInstalledCount += 1
         continue
       }
       let destination: string | undefined
       let extension = ses.extensions.getExtension(installation.id)
-      if (extension) { skippedCount++; continue }
+      if (extension) { skippedCount++; alreadyInstalledCount++; continue }
       try {
         destination = await downloadStoreExtension(installation, resolve(app.getPath('userData'), 'extensions', 'imported', options.profile.id))
         extension = await loadExtensionIntoSession(options.profile.id, ses, { path: destination, allowFileAccess: installation.allowFileAccessInSource === true })
@@ -155,9 +162,9 @@ export async function importBrowserExtensionsToProfile(options: {
       // (Radius has no unpinned-extensions overflow menu).
       pinImportedExtensionAction(ses.extensions, extension, installation.pinnedInSource ?? true)
       if (extension.id !== installation.id) {
-        warnings.push(
-          `Imported ${serializeExtensionLabel(installation)} with generated extension id ${extension.id}.`,
-        )
+        const generated = `Imported ${serializeExtensionLabel(installation)} with generated extension id ${extension.id}.`
+        warnings.push(generated)
+        expectedWarnings.push(generated)
       }
       importedCount += 1
     } catch (error) {
@@ -170,5 +177,7 @@ export async function importBrowserExtensionsToProfile(options: {
     }
   }
 
-  return { importedCount, skippedCount, warnings, copiedCount, storeCount }
+  return { importedCount, skippedCount, warnings, copiedCount, storeCount,
+    ...(alreadyInstalledCount ? { alreadyInstalledCount } : {}),
+    ...(expectedWarnings.length ? { expectedWarnings } : {}) }
 }

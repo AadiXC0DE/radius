@@ -75,6 +75,40 @@ export function formatProfileExtractorWarning(warning: ProfileExtractorWarning):
   return warning.code ? `${warning.code}: ${warning.message}` : warning.message
 }
 
+/**
+ * Extractor codes for by-design limits: source data Radius never imports, or
+ * layout a Space cannot represent. The readable tabs and items are kept. Every
+ * other code, including one added later, counts as possible data loss.
+ */
+const EXPECTED_PROFILE_EXTRACTOR_WARNING_CODES: ReadonlySet<string> = new Set([
+  'chromium-session-command-unsupported',
+  'chromium-session-navigation-metadata-unsupported',
+  'chromium-session-split-orientation-unsupported',
+  'chromium-session-split-metadata-unsupported',
+  'chromium-session-split-sizes-unsupported',
+  'chromium_destination_url_unsupported',
+  'arc_folder_flattened',
+  'arc_live_folder_static',
+  'arc_pinned_row_presentation_unsupported',
+  'arc_empty_group_presentation_unsupported',
+  'arc_split_flattened',
+  'arc_split_orientation',
+  'arc_split_sizes_unavailable',
+  'arc_split_focus_unavailable',
+  'arc_tab_with_children',
+  'arc_unsupported_item',
+  'arc_unsupported_icon',
+  'arc_unsupported_theme',
+  'arc_theme_bounded',
+  'dia_compatibility',
+  'dia_panes_flattened',
+  'dia_tab_kind_unsupported',
+])
+
+export function isExpectedProfileExtractorWarning(warning: { code?: string }): boolean {
+  return warning.code !== undefined && EXPECTED_PROFILE_EXTRACTOR_WARNING_CODES.has(warning.code)
+}
+
 function toRadiusSupportedSurfaces(surfaces: readonly ProfileExtractorSurface[]): BrowserImportSurface[] {
   const mappedSurfaces: BrowserImportSurface[] = []
   const seen = new Set<BrowserImportSurface>()
@@ -164,6 +198,7 @@ export function toRadiusDiscoveredBrowserImportProfile(
     profilePath: profile.profilePath,
     userDataPath: profile.userDataPath,
   })
+  const expectedWarnings = profile.warnings.filter(isExpectedProfileExtractorWarning).map(formatProfileExtractorWarning)
 
   return {
     id: profile.id,
@@ -180,6 +215,7 @@ export function toRadiusDiscoveredBrowserImportProfile(
     supportedSurfaces: toRadiusSupportedSurfaces(profile.supportedSurfaces),
     availability: toRadiusAvailability(profile.availability),
     warnings: profile.warnings.map(formatProfileExtractorWarning),
+    ...(expectedWarnings.length ? { expectedWarnings } : {}),
     ...(profile.sourcePresentation ? { sourcePresentation: structuredClone(profile.sourcePresentation) } : {}),
   }
 }
@@ -211,6 +247,7 @@ export function toRadiusImportBrowserProfileInput(
     profilePath: profile.profilePath,
     userDataPath: profile.userDataPath,
   })
+  const sourceExpectedWarnings = profile.warnings.filter(isExpectedProfileExtractorWarning).map(formatProfileExtractorWarning)
 
   return {
     sourceBrowser,
@@ -222,6 +259,7 @@ export function toRadiusImportBrowserProfileInput(
         : {}),
     sourceProfileName: profile.profileName,
     ...(profile.warnings.length ? { sourceWarnings: profile.warnings.map(formatProfileExtractorWarning) } : {}),
+    ...(sourceExpectedWarnings.length ? { sourceExpectedWarnings } : {}),
     ...(profile.sourcePresentation ? { sourcePresentation: structuredClone(profile.sourcePresentation) } : {}),
     ...(profile.workspaceId ? { sourceWorkspaceId: profile.workspaceId } : {}),
     ...(profile.workspaceName ? { sourceWorkspaceName: profile.workspaceName } : {}),

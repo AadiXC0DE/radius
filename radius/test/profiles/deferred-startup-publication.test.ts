@@ -121,7 +121,7 @@ function fixture() {
       '@main/features/profiles/registry/space-store': {},
       './chromium-bookmark-import': { importChromiumBookmarksToProfile: async () => ({ count: 0, warnings: [] }) },
       './firefox-profile-import': { importFirefoxProfileToProfile: async () => ({ imported: [], counts: {}, warnings: [] }) },
-      './browser-import-source-read': { browserImportFidelityWarnings: () => [] },
+      './browser-import-source-read': { classifyBrowserImportFidelityWarnings: () => ({ warnings: [], expected: [] }) },
       './browser-import-plan': {}, './browser-import-spaces': {}, './browser-import-receipts': {},
       './browser-import-receipts-runtime': {},
       '@shared/profiles/imported-tabs-startup': startup,

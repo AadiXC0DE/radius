@@ -120,7 +120,7 @@ export class ChromiumImportReader {
   ) {}
   async read(
     kind: ImportStore,
-  ): Promise<{ batch: ImportBatch; skipped: number }> {
+  ): Promise<{ batch: ImportBatch; skipped: number; unsupported?: number }> {
     if (this.background) return readImportInBackground({ kind: 'chromium', source: this.source,
       profilePath: this.profilePath, store: kind }, this.context)
     if (kind === 'bookmarks') {
@@ -149,6 +149,8 @@ export class ChromiumImportReader {
             : ['Web Data']
     const entries: ImportBatch['entries'][number][] = []
     let skipped = 0
+    // The part of `skipped` that is by design: readable records Radius never stores.
+    let unsupported = 0
     const unreadable = new Map<string, number>()
     for (const name of files) {
       const path = join(this.profilePath, name)
@@ -239,6 +241,7 @@ export class ChromiumImportReader {
             if (kind === 'passwords') {
               if (!/^https?:\/\//.test(text(row.origin_url))) {
                 skipped++
+                unsupported++
                 continue
               }
               entries.push({
@@ -349,6 +352,6 @@ export class ChromiumImportReader {
     if (unreadable.size) {
       console.warn('[imports] unreadable source records', { kind, sourceBrowser: this.source, ...Object.fromEntries(unreadable) })
     }
-    return { batch: { kind, entries } as ImportBatch, skipped }
+    return { batch: { kind, entries } as ImportBatch, skipped, ...(unsupported ? { unsupported } : {}) }
   }
 }

@@ -168,6 +168,64 @@ export function browserImportOutcomeFromRun(
   }
 }
 
+/** Counts only: never warning text, which can name sites, accounts or paths. */
+export type BrowserImportWarningCounts = {
+  total: number
+  /** By-design notes, as declared by their producer in `expectedWarnings`. */
+  expected: number
+  /** Everything else, including warnings nobody classified. */
+  loss: number
+  /** Distinct warnings. Each Space of an account repeats the account's warnings. */
+  unique: number
+  uniqueLoss: number
+}
+
+type ClassifiedWarnings = { warnings: readonly string[]; expectedWarnings?: readonly string[] }
+
+/**
+ * Splits a run's warnings by the kind their producers declared. `additional`
+ * holds warnings raised outside the run, such as the Dia tab refresh.
+ * Telemetry uses this. The user-facing status above does not: it still treats
+ * every warning alike.
+ */
+export function countBrowserImportWarnings(result: ClassifiedWarnings, additional?: ClassifiedWarnings): BrowserImportWarningCounts {
+  const all: string[] = []
+  const loss: string[] = []
+  for (const source of additional ? [result, additional] : [result]) {
+    // An expected entry accounts for one occurrence, so a stale or malformed
+    // list can never hide more warnings than it names.
+    const expected = new Map<string, number>()
+    for (const warning of Array.isArray(source.expectedWarnings) ? source.expectedWarnings : []) {
+      expected.set(warning, (expected.get(warning) ?? 0) + 1)
+    }
+    for (const warning of source.warnings) {
+      all.push(warning)
+      const left = expected.get(warning) ?? 0
+      if (left > 0) expected.set(warning, left - 1)
+      else loss.push(warning)
+    }
+  }
+  return {
+    total: all.length,
+    expected: all.length - loss.length,
+    loss: loss.length,
+    unique: new Set(all).size,
+    uniqueLoss: new Set(loss).size,
+  }
+}
+
+/**
+ * What Sentry records. A run whose only warnings are expected notes is a
+ * completion there, while `outcome.status` (what the user is shown) is unchanged.
+ */
+export function browserImportTelemetryOutcome(
+  outcome: Exclude<BrowserImportOutcome, { status: 'cancelled' | 'skipped' }>,
+  warnings: BrowserImportWarningCounts,
+): 'completed' | 'partial' | 'failed' {
+  if (outcome.status !== 'partial') return outcome.status
+  return outcome.failedProfileCount > 0 || warnings.loss > 0 ? 'partial' : 'completed'
+}
+
 export type NuxImportDecision = 'continue' | 'choose-source'
 
 export function canAdvanceNuxImport(outcome: BrowserImportOutcome, decision?: NuxImportDecision): boolean {

@@ -16,15 +16,17 @@ export type ChromiumBookmarkDestination = {
 export async function importChromiumBookmarksToProfile(
   sourceProfilePath: string,
   destination: unknown,
-): Promise<{ count: number; warnings: string[] }> {
+): Promise<{ count: number; warnings: string[]; expectedWarnings?: string[] }> {
   if (!destination || typeof destination !== 'object') throw new Error('Native bookmark session is unavailable.')
   // Electron forks expose this extension outside the upstream Session type.
   // Validate the boundary instead of asserting an upstream Session implements it.
   const writer = destination as Partial<ChromiumBookmarkDestination>
   const read = readChromiumBookmarks(sourceProfilePath)
   const warnings = read.warnings.map(entry => `${entry.code}: ${entry.message}`)
-  if (read.status === 'missing') warnings.push('No bookmark stores were found in the selected source profile.')
-  if (!read.value.length) return { count: 0, warnings }
+  // A profile with no bookmark file has no bookmarks to bring in.
+  const empty = read.status === 'missing' ? ['No bookmark stores were found in the selected source profile.'] : []
+  warnings.push(...empty)
+  if (!read.value.length) return { count: 0, warnings, ...(empty.length ? { expectedWarnings: empty } : {}) }
   if (typeof writer.importBookmarks !== 'function') throw new Error('Native bookmark import is unavailable.')
   let count = 0
   for (const batch of importedBookmarkBatches<ExtractedBookmarkNode>(read.value)) {

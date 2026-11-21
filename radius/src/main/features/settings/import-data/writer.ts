@@ -103,15 +103,21 @@ export class ChromiumDestinationWriter implements ImportDestinationWriter {
       (sum, item) => sum + (item.count ?? 0),
       0,
     )
+    // The engine reports why it skipped a record only as text.
+    const duplicate = (item: { reason: string }): boolean => /duplicat|already|conflict/i.test(item.reason)
+    const duplicates = (result.skipped ?? []).filter(duplicate).reduce(
+      (sum, item) => sum + (item.count ?? 0),
+      0,
+    )
     const warnings = [
       ...(result.warnings ?? []),
       ...(result.skipped ?? [])
-        .filter((item) => !/duplicat|already|conflict/i.test(item.reason))
+        .filter((item) => !duplicate(item))
         .map((item) => item.reason),
     ]
     if (!result.success && !warnings.length)
       warnings.push(`Couldn’t save ${batch.kind}.`)
-    return { count: result.counts?.[batch.kind] ?? 0, skipped, warnings }
+    return { count: result.counts?.[batch.kind] ?? 0, skipped, ...(duplicates ? { duplicates } : {}), warnings }
   }
   private async writeBookmarks(
     entries: Extract<ImportBatch, { kind: 'bookmarks' }>['entries'],
@@ -313,11 +319,11 @@ export const AUTOFILL_WRITER_SCRIPT = String.raw`async function (batch) {
     : JSON.stringify((item.fields ?? []).map((f) => [f.type, String(f.value).trim().toLocaleLowerCase()]).filter((f) => f[1]).sort((a, b) => a[0].localeCompare(b[0])))
   const existing = await get()
   const seen = new Set(existing.map(key))
-  let count = 0, skipped = 0
+  let count = 0, skipped = 0, duplicates = 0
   const warnings = []
   for (const entry of batch.entries) {
     const identity = key(entry)
-    if (seen.has(identity)) { skipped++; continue }
+    if (seen.has(identity)) { skipped++; duplicates++; continue }
     if (card && (!/^\d{12,19}$/.test(identity) || !/^\d{4}$/.test(entry.expirationYear) || Number(entry.expirationMonth) < 1 || Number(entry.expirationMonth) > 12)) {
       skipped++; warnings.push('Some cards have invalid numbers or expiration dates.'); continue
     }
@@ -334,5 +340,5 @@ export const AUTOFILL_WRITER_SCRIPT = String.raw`async function (batch) {
       seen.add(identity); count++
     } catch { skipped++; warnings.push('Couldn’t save some ' + (card ? 'cards' : 'addresses') + '. Try again.') }
   }
-  return { count, skipped, warnings: [...new Set(warnings)] }
+  return { count, skipped, ...(duplicates ? { duplicates } : {}), warnings: [...new Set(warnings)] }
 }`

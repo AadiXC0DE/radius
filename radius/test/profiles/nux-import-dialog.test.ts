@@ -25,6 +25,7 @@ function harness(options: { keyDenied?: boolean; cancelAfterDenial?: boolean; ke
   const events: string[] = []
   const flowEvents: string[] = []
   const telemetry: string[] = []
+  const wizardEvents: Array<Record<string, unknown>> = []
   const messages: Array<{ message: string; detail: string }> = []
   const importInputs: unknown[] = []
   const published: string[] = []
@@ -112,7 +113,10 @@ function harness(options: { keyDenied?: boolean; cancelAfterDenial?: boolean; ke
     '@shared/profiles/space-look': spaceLooks,
     '@main/features/profiles/registry/profile-registry': { getProfileRegistry: () => ({ listProfiles: () => options.duplicate ? [{ ...imported, id: 'existing' }] : [], removeProfile: (id: string) => events.push(`remove:${id}`) }) },
     '@main/features/profiles/window-manager/profile-window-manager': { getProfileWindowManager: () => ({ getWindowsForProfile: () => [{ close: () => events.push('close-existing') }] }) },
-    '@main/lib/observability/browser-import-sentry-adapter': { captureBrowserImportFlowEvent: (_stage: string, outcome: string) => telemetry.push(outcome) },
+    '@main/lib/observability/browser-import-sentry-adapter': { captureBrowserImportFlowEvent: (stage: string, outcome: string, attributes?: object) => {
+      telemetry.push(outcome)
+      if (stage === 'wizard') wizardEvents.push({ outcome, ...attributes })
+    } },
     '@main/features/nux/nux-import-outcome': outcomeHelpers,
     '@shared/profiles/import-sources': importSources,
   }
@@ -123,7 +127,7 @@ function harness(options: { keyDenied?: boolean; cancelAfterDenial?: boolean; ke
     require: (name: string) => { assert.ok(name in dependencies, `Unmocked dependency ${name}`); return dependencies[name] },
     setTimeout: (callback: () => void) => setImmediate(() => { invalidateAt('paint'); callback() }),
   })
-  return { events, flowEvents, telemetry, messages, importInputs, published, dialogData, workspaces, sourceLook,
+  return { events, flowEvents, telemetry, wizardEvents, messages, importInputs, published, dialogData, workspaces, sourceLook,
     previewCards: (profiles: DiscoveredBrowserImportProfile[]) => exports.buildCards(profiles, false, true),
     typed: () => exports.runBrowserImportWizardWithOutcome({ presentationMode: 'nux', discovered, isCurrent: () => current,
       onPreparedWorkspace: workspace => workspaces.push(workspace) }),
@@ -406,6 +410,44 @@ test('optional-store and pre-import warnings survive the wizard array boundary',
   assert.equal((await h.typed()).outcome.status, 'partial')
   assert.equal(h.telemetry.at(-1), 'partial')
   assert.equal((await harness({ diaWarning: true }).typed()).outcome.status, 'partial')
+})
+
+test('Sentry learns what kind of warnings an import had, while the outcome the user sees stays partial', async () => {
+  const note = 'chromium-session-command-unsupported: Session command 14 is not supported; associated metadata may be absent.'
+  const loss = 'Some sign-ins were rejected by the browser.'
+  const entry = successful.profiles[0]
+  // Two Spaces of one account: the second repeats the account's warnings.
+  const run = (warnings: string[], expectedWarnings: string[], secondFails = false): BrowserImportRunResult => {
+    const summary = { ...entry.summary, warnings, expectedWarnings }
+    const profiles = [{ ...entry, spaceId: 'a', profile: { ...imported, id: 'a' }, summary }, secondFails
+      ? { ...entry, spaceId: undefined, profile: null, summary: { success: false, imported: [], warnings: [] } }
+      : { ...entry, spaceId: 'b', profile: { ...imported, id: 'b' }, summary }]
+    return { profiles, warnings: profiles.flatMap(profile => profile.summary.warnings),
+      expectedWarnings: secondFails ? expectedWarnings : [...expectedWarnings, ...expectedWarnings] }
+  }
+  const cases = [
+    { name: 'notes only', result: run([note, 'windows merged'], [note, 'windows merged']), sentry: 'completed', failed: 0,
+      counts: { warningCount: 4, expectedWarningCount: 4, lossWarningCount: 0, uniqueWarningCount: 2, uniqueLossWarningCount: 0 } },
+    { name: 'one real loss', result: run([note, loss], [note]), sentry: 'partial', failed: 0,
+      counts: { warningCount: 4, expectedWarningCount: 2, lossWarningCount: 2, uniqueWarningCount: 2, uniqueLossWarningCount: 1 } },
+    { name: 'a failed profile', result: run([note], [note], true), sentry: 'partial', failed: 1,
+      counts: { warningCount: 1, expectedWarningCount: 1, lossWarningCount: 0, uniqueWarningCount: 1, uniqueLossWarningCount: 0 } },
+  ]
+  for (const { name, result, sentry, counts, failed } of cases) {
+    const h = harness({ result, preparedIds: ['a', 'b'] })
+    const response = await h.typed()
+    assert.equal(response.outcome.status, 'partial', `${name}: the user-facing outcome is unchanged`)
+    if (response.outcome.status !== 'partial') return assert.fail('expected partial')
+    assert.equal(response.outcome.failedProfileCount, failed, name)
+    assert.equal(response.outcome.warningCount, counts.warningCount, `${name}: every warning still counts for the user`)
+    assert.match(outcomeHelpers.nuxImportResultMessage(response.outcome).message, /partially/, name)
+    assert.deepEqual(h.wizardEvents.at(-1), { outcome: sentry, presentationMode: 'nux', profileCount: 2 - failed, failedProfileCount: failed, ...counts }, name)
+    assert.doesNotMatch(JSON.stringify(h.wizardEvents), /Session command|sign-ins|windows merged|synthetic/i, `${name}: counts only`)
+    const settings = harness({ result, preparedIds: ['a', 'b'] })
+    await settings.legacy()
+    assert.equal(settings.messages.length, 1, `${name}: Settings still lists the warnings`)
+    assert.equal(settings.wizardEvents.at(-1)?.outcome, sentry, name)
+  }
 })
 
 test('thrown imports are not swallowed as cancellation; context is disposed', async () => {

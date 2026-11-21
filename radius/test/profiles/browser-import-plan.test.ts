@@ -10,7 +10,7 @@ import * as startup from '../../src/shared/profiles/imported-tabs-startup.ts'
 import type { BrowserImportSource, BrowserShellProfileRecord, ImportBrowserProfileInput } from '../../src/shared/profiles/contracts.ts'
 import type { findMatchingBrowserImport, runBrowserImport } from '../../src/main/features/profiles/import/browser-import-orchestrator.ts'
 import { BrowserImportReceiptStore, importPlanFingerprint, reuseImportResult, storeImportResult } from '../../src/main/features/profiles/import/browser-import-receipts.ts'
-import { browserImportOutcomeFromRun, nuxImportResultMessage } from '../../src/main/features/nux/nux-import-outcome'
+import { browserImportOutcomeFromRun, countBrowserImportWarnings, nuxImportResultMessage } from '../../src/main/features/nux/nux-import-outcome'
 import { diaOutcomeFixture, DIA_COMPATIBILITY_NOTE } from './fixtures/dia-import-outcomes'
 
 const temporaryDirectories: string[] = []
@@ -46,7 +46,8 @@ test('duplicate selections and conflicting same-account selections fail before m
   assert.throws(() => planBrowserImport({ profiles: Array.from({ length: 51 }, (_, i) => input({ sourceWorkspaceId: String(i) })) }), /50-space/)
 })
 
-function harness(options: { failSpace?: string; failProfile?: string; failOrder?: boolean; partialCookies?: boolean; failTabs?: boolean } = {}) {
+function harness(options: { failSpace?: string; failProfile?: string; failOrder?: boolean; partialCookies?: boolean; failTabs?: boolean
+  passwordSkips?: { skipped: number; byDesign: number }; extensionSkips?: { skipped: number; alreadyInstalled: number } } = {}) {
   const creates: ImportBrowserProfileInput[] = []
   const cookies: string[] = []
   const spaces: Array<{ profile: string; workspace?: string; first: boolean }> = []
@@ -87,19 +88,25 @@ function harness(options: { failSpace?: string; failProfile?: string; failOrder?
     }) },
     '@main/features/profiles/registry/space-store': { getSpaceRegistry: () => ({ get: (id: string) => ({ profileId: spaceOwners.get(id) }) }) },
     '@main/features/downloads/session': { registerDownloadsForSession() {} },
-    './browser-secret-import': { importBrowserSecretsToProfile: async (request: { profile: BrowserShellProfileRecord }) => {
+    './browser-secret-import': { importBrowserSecretsToProfile: async (request: { profile: BrowserShellProfileRecord; stores: { passwords?: boolean } }) => {
+      if (request.stores.passwords && options.passwordSkips) return { imported: ['passwords'], counts: { passwords: 4 }, warnings: [],
+        skipped: { passwords: options.passwordSkips.skipped }, skippedByDesign: { passwords: options.passwordSkips.byDesign },
+        warningDetails: [{ surface: 'passwords', count: options.passwordSkips.skipped, reason: 'Entries were duplicates, unreadable, or rejected by the destination.' }] }
       cookies.push(request.profile.id)
       if (options.partialCookies) return { imported: ['cookies'], counts: { cookies: 879 },
         skipped: { cookies: 1 }, warnings: ['Some sign-ins were rejected by the browser.'],
         warningDetails: [{ surface: 'cookies', count: 1, reason: 'Entries were duplicates, unreadable, or rejected by the destination.' }] }
       return { imported: ['cookies'], counts: { cookies: 3 }, warnings: [], skipped: {} }
     } },
-    './browser-extension-import': {}, './safari-archive-import': {},
+    './browser-extension-import': { importBrowserExtensionsToProfile: async () => ({ importedCount: 0, warnings: [],
+      skippedCount: options.extensionSkips?.skipped ?? 0, alreadyInstalledCount: options.extensionSkips?.alreadyInstalled }) },
+    './safari-archive-import': {},
     './chromium-bookmark-import': { importChromiumBookmarksToProfile: async () => ({ count: 0, warnings: [] }) },
     './firefox-profile-import': { importFirefoxProfileToProfile: async () => ({ imported: [], counts: {}, warnings: [] }) },
     './arc-import-presentation': { mapArcImportPresentation: () => ({ warnings: [] }) },
     './browser-import-source-read': { prepareBrowserImportSource: (input: ImportBrowserProfileInput) => input,
-      browserImportFidelityWarnings: (input: ImportBrowserProfileInput) => input.sourceWarnings ?? [] },
+      classifyBrowserImportFidelityWarnings: (input: ImportBrowserProfileInput) => ({
+        warnings: input.sourceWarnings ?? [], expected: input.sourceExpectedWarnings ?? [] }) },
     './browser-import-plan': { planBrowserImport },
     './browser-import-receipts': { reuseImportResult, storeImportResult },
     './browser-import-receipts-runtime': { getBrowserImportReceiptStore: () => store, fingerprintBrowserImport: importPlanFingerprint,
@@ -201,6 +208,36 @@ test('later Spaces retain their own diagnostics and preserve supported empty nat
   assert.ok(result.profiles[1].summary.warnings.includes(later.sourceWarnings![0]))
   assert.equal(result.profiles[1].summary.counts?.tabGroups, 1)
   assert.ok(result.profiles[1].summary.imported.includes('tabGroups'))
+})
+
+test('each Space keeps the kind its warnings were given; a refused cookie is never an expected note', async () => {
+  const note = 'arc_folder_flattened: Folder f flattened into favorite tiles; descendant tab order retained.'
+  const missing = 'arc_missing_item: Referenced item x is missing.'
+  const first = input({ sourceWarnings: [note], sourceExpectedWarnings: [note] })
+  const request = { profiles: [first, input({ sourceWorkspaceId: 'b', sourceWarnings: [note, missing], sourceExpectedWarnings: [note] })] }
+  const h = harness()
+  const clean = await h.run(request)
+  assert.deepEqual(Array.from(clean.warnings), [note, note, missing])
+  assert.deepEqual(Array.from(clean.expectedWarnings ?? []), [note, note])
+  assert.deepEqual(countBrowserImportWarnings(clean), { total: 3, expected: 2, loss: 1, unique: 2, uniqueLoss: 1 })
+  const retried = await h.run({ ...request, operationId: clean.operationId })
+  assert.ok(retried.profiles.every(result => result.reused))
+  assert.deepEqual(countBrowserImportWarnings(retried), countBrowserImportWarnings(clean), 'a saved result keeps its kinds')
+  const refused = await harness({ partialCookies: true }).run({ profiles: [first, input({ sourceWorkspaceId: 'b', sourceWarnings: [note], sourceExpectedWarnings: [note] })] })
+  assert.deepEqual(Array.from(refused.expectedWarnings ?? []), [note, note])
+  assert.deepEqual(countBrowserImportWarnings(refused), { total: 8, expected: 2, loss: 6, unique: 4, uniqueLoss: 3 },
+    'the account-level cookie warnings repeat for both Spaces')
+})
+
+test('skip summaries are expected notes only when every skip was by design', async () => {
+  const selection = { profiles: [input({ importOptions: { cookies: false, passwords: true, extensions: true } })] }
+  const byDesign = await harness({ passwordSkips: { skipped: 5, byDesign: 5 }, extensionSkips: { skipped: 2, alreadyInstalled: 2 } }).run(selection)
+  assert.deepEqual(Array.from(byDesign.warnings), ['Password import skipped 5 entries.', 'Extension import skipped 2 extensions.'])
+  assert.deepEqual(Array.from(byDesign.expectedWarnings ?? []), Array.from(byDesign.warnings), 'duplicates, app sign-ins and installed extensions')
+  assert.equal(browserImportOutcomeFromRun(byDesign, 1).status, 'partial', 'the user-facing status is unchanged')
+  const lossy = await harness({ passwordSkips: { skipped: 5, byDesign: 4 }, extensionSkips: { skipped: 2, alreadyInstalled: 1 } }).run(selection)
+  assert.deepEqual(Array.from(lossy.warnings), Array.from(byDesign.warnings))
+  assert.deepEqual(Array.from(lossy.expectedWarnings ?? []), [], 'one unread password or one failed extension is a loss')
 })
 
 test('an account-copy failure retains each Space identity and does not prevent an independent account import', async () => {

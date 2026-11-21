@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { BrowserImportProfileResult, BrowserImportRunResult } from '../../src/shared/profiles/contracts'
-import { browserImportOutcomeFromRun, canAdvanceNuxImport, nuxImportResultMessage, type BrowserImportOutcome } from '../../src/main/features/nux/nux-import-outcome'
+import { browserImportOutcomeFromRun, browserImportTelemetryOutcome, canAdvanceNuxImport, countBrowserImportWarnings, nuxImportResultMessage, type BrowserImportOutcome } from '../../src/main/features/nux/nux-import-outcome'
 import { runNuxImportAttempt } from '../../src/main/features/nux/nux-import-coordinator'
 
 function entry(id: string, success = true): BrowserImportProfileResult {
@@ -274,4 +274,83 @@ test('already stale attempts cannot execute, prepare, acknowledge or emit teleme
   })
   assert.equal(result.advance, false)
   assert.equal(result.abandoned, true)
+})
+
+// Mirrors the orchestrator: a run lists, once per occurrence, the warnings each summary declared expected.
+function classifiedRun(...profiles: BrowserImportProfileResult[]): BrowserImportRunResult {
+  return { ...run(...profiles), expectedWarnings: profiles.flatMap((profile) => {
+    const expected = new Set(profile.summary.expectedWarnings ?? [])
+    return profile.summary.warnings.filter(warning => expected.has(warning))
+  }) }
+}
+
+function space(id: string, warnings: string[], expectedWarnings: string[], success = true): BrowserImportProfileResult {
+  const profile = entry(id, success)
+  profile.summary.warnings = warnings
+  profile.summary.expectedWarnings = expectedWarnings
+  return profile
+}
+
+const NOTES = ['Session command 14 is not supported; associated metadata may be absent.', '2 source windows will share one destination Space window.']
+const LOSS = 'Some sign-ins were rejected by the browser.'
+
+test('expected notes alone are a completion for Sentry and still partial for the user', () => {
+  const result = classifiedRun(space('one', NOTES, NOTES), space('two', NOTES, NOTES), space('three', NOTES, NOTES))
+  const outcome = browserImportOutcomeFromRun(result, 3)
+  const counts = countBrowserImportWarnings(result)
+  assert.deepEqual(counts, { total: 6, expected: 6, loss: 0, unique: 2, uniqueLoss: 0 })
+  assert.equal(browserImportTelemetryOutcome(outcome, counts), 'completed')
+  assert.equal(outcome.status, 'partial', 'the user-facing status does not use warning kinds')
+  if (outcome.status !== 'partial') return assert.fail('expected partial')
+  assert.equal(outcome.warningCount, 6)
+  assert.equal(canAdvanceNuxImport(outcome), false, 'onboarding still asks before continuing')
+  assert.match(nuxImportResultMessage(outcome).message, /partially/)
+  assert.match(nuxImportResultMessage(outcome).detail, /6 import warnings reported/)
+  assert.match(nuxImportResultMessage(outcome, 'settings').message, /items to review/)
+})
+
+test('one real loss among expected notes stays a partial import for Sentry and for the user', () => {
+  const account = [...NOTES, LOSS]
+  const result = classifiedRun(space('one', account, NOTES), space('two', account, NOTES))
+  const outcome = browserImportOutcomeFromRun(result, 2)
+  const counts = countBrowserImportWarnings(result)
+  assert.deepEqual(counts, { total: 6, expected: 4, loss: 2, unique: 3, uniqueLoss: 1 }, 'one loss repeated by two Spaces')
+  assert.equal(browserImportTelemetryOutcome(outcome, counts), 'partial')
+  assert.equal(outcome.status, 'partial')
+  assert.match(nuxImportResultMessage(outcome).message, /partially/)
+})
+
+test('a failed profile is a partial import for Sentry even when every warning is an expected note', () => {
+  const result = classifiedRun(space('one', NOTES, NOTES), space('two', [], [], false))
+  const outcome = browserImportOutcomeFromRun(result, 2)
+  const counts = countBrowserImportWarnings(result)
+  assert.equal(counts.loss, 0)
+  assert.equal(browserImportTelemetryOutcome(outcome, counts), 'partial')
+  assert.equal(outcome.status, 'partial')
+  if (outcome.status !== 'partial') return assert.fail('expected partial')
+  assert.equal(outcome.failedProfileCount, 1)
+})
+
+test('completed and failed outcomes reach Sentry unchanged, and unclassified warnings count as loss', () => {
+  const clean = classifiedRun(space('one', [], []))
+  assert.equal(browserImportTelemetryOutcome(browserImportOutcomeFromRun(clean, 1), countBrowserImportWarnings(clean)), 'completed')
+  const failed = classifiedRun(space('one', NOTES, NOTES, false))
+  assert.equal(browserImportTelemetryOutcome(browserImportOutcomeFromRun(failed, 1), countBrowserImportWarnings(failed)), 'failed')
+  const legacy = run(space('one', NOTES, NOTES))
+  assert.deepEqual(countBrowserImportWarnings(legacy), { total: 2, expected: 0, loss: 2, unique: 2, uniqueLoss: 2 },
+    'a run that does not say which warnings are expected hides none')
+  assert.equal(browserImportTelemetryOutcome(browserImportOutcomeFromRun(legacy, 1), countBrowserImportWarnings(legacy)), 'partial')
+})
+
+test('an expected entry accounts for one occurrence, and warnings raised outside the run are included', () => {
+  const stale = { warnings: [LOSS, LOSS, NOTES[0]], expectedWarnings: [LOSS, 'not a warning of this run'] }
+  assert.deepEqual(countBrowserImportWarnings(stale), { total: 3, expected: 1, loss: 2, unique: 2, uniqueLoss: 2 })
+  const malformed = { warnings: [LOSS], expectedWarnings: LOSS as unknown as string[] }
+  assert.equal(countBrowserImportWarnings(malformed).loss, 1)
+  const result = classifiedRun(space('one', NOTES, NOTES))
+  const panes = '3 Dia panes have no transferable webpage.'
+  assert.deepEqual(countBrowserImportWarnings(result, { warnings: [panes], expectedWarnings: [panes] }),
+    { total: 3, expected: 3, loss: 0, unique: 3, uniqueLoss: 0 })
+  assert.deepEqual(countBrowserImportWarnings(result, { warnings: ['Dia tabs could not be decrypted.'] }),
+    { total: 3, expected: 2, loss: 1, unique: 3, uniqueLoss: 1 })
 })

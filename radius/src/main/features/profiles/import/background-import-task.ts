@@ -14,7 +14,7 @@ export type ImportReadTask =
   | { kind: 'chromium-session'; profile: DiscoveredBrowserImportProfile }
 
 export type ImportReadResult<T extends ImportReadTask> = T extends { kind: 'chromium' }
-  ? { batch: ImportBatch; skipped: number }
+  ? { batch: ImportBatch; skipped: number; unsupported?: number }
   : T extends { kind: 'chromium-session' } ? DiscoveredBrowserImportProfile
   : T extends { kind: 'dia-favicons' } ? Array<string | null>
   : { maps: SourceFaviconMaps; arc: Map<string, string> }

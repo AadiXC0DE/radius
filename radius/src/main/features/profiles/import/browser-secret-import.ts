@@ -120,7 +120,11 @@ export type BrowserSecretImportResult = {
   imported: BrowserImportSurface[]
   counts: Partial<Record<BrowserImportSurface, number>>
   skipped: Partial<Record<BrowserImportSurface, number>>
+  /** The part of `skipped` that is by design: already here, or a kind Radius never stores. */
+  skippedByDesign?: Partial<Record<BrowserImportSurface, number>>
   warnings: string[]
+  /** Entries of `warnings` that report only by-design skips. */
+  expectedWarnings?: string[]
   warningDetails?: BrowserImportWarningDetail[]
 }
 
@@ -406,7 +410,14 @@ export async function importBrowserSecretsToProfile(options: {
           result.skipped[surface] = source.skipped + saved.skipped
           if (saved.count) result.imported.push(surface)
           result.warnings.push(...saved.warnings)
-          if (source.skipped) result.warnings.push(`Some ${surface} could not be read from the source browser.`)
+          const byDesign = (source.unsupported ?? 0) + (saved.duplicates ?? 0)
+          if (byDesign) (result.skippedByDesign ??= {})[surface] = byDesign
+          if (source.skipped) {
+            const unread = `Some ${surface} could not be read from the source browser.`
+            result.warnings.push(unread)
+            // Every unread record was one Radius never stores, such as an app sign-in.
+            if (source.unsupported === source.skipped) (result.expectedWarnings ??= []).push(unread)
+          }
           const skipped = result.skipped[surface]
           if (skipped) (result.warningDetails ??= []).push({ surface, count: skipped, reason: 'Entries were duplicates, unreadable, or rejected by the destination.' })
         } catch {

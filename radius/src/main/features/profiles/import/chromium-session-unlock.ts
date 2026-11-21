@@ -3,7 +3,7 @@ import { readChromiumSession, chromiumSessionForImport } from '@inspector/profil
 import type { DiscoveredBrowserImportProfile } from '@shared/profiles/contracts'
 import { deriveChromiumMacSecret } from './chromium-secret-codec'
 import { getChromiumSafeStoragePassword } from './chromium-safe-storage'
-import { toRadiusImportedTabsSnapshot } from './lib/profile-extractor-radius-adapter'
+import { isExpectedProfileExtractorWarning, toRadiusImportedTabsSnapshot } from './lib/profile-extractor-radius-adapter'
 
 /** macOS v10 CBC is not authenticated; the reader additionally checks record
  * framing and the initial-state marker. Other cipher formats are never guessed. */
@@ -25,7 +25,9 @@ export async function unlockChromiumImportTabs(profile: DiscoveredBrowserImportP
     const read = readChromiumSession(profile.profilePath, { decryptRecord: record => decryptChromiumSessionRecord(record, secret) })
     if (!read.value) return { ...profile, warnings: [...profile.warnings, ...read.warnings.map(entry => entry.message)] }
     const mapped = chromiumSessionForImport(read.value)
+    const unlocked = [...read.warnings, ...mapped.warnings]
     return { ...profile, pendingImportedTabsSnapshot: toRadiusImportedTabsSnapshot(mapped.snapshot),
-      warnings: [...profile.warnings.filter(message => !/chromium-session-(locked|older-fallback)/.test(message)), ...read.warnings.map(entry => entry.message), ...mapped.warnings.map(entry => entry.message)] }
+      warnings: [...profile.warnings.filter(message => !/chromium-session-(locked|older-fallback)/.test(message)), ...unlocked.map(entry => entry.message)],
+      expectedWarnings: [...(profile.expectedWarnings ?? []), ...unlocked.filter(isExpectedProfileExtractorWarning).map(entry => entry.message)] }
   } finally { secret.fill(0) }
 }

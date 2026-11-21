@@ -42,6 +42,8 @@ export type ImportStore = ImportBatch['kind']
 export type ImportWriteResult = {
   count: number
   skipped: number
+  /** The part of `skipped` that was already in the destination. */
+  duplicates?: number
   warnings: string[]
   notes?: string[]
   retryable?: boolean

@@ -25,7 +25,11 @@ export function fingerprintBrowserImport(profiles: readonly ImportBrowserProfile
     const sourcePath = realpathSync(profile.sourceProfilePath)
     const stat = statSync(sourcePath)
     const snapshot = selectedImportedTabsSnapshot(profile.pendingImportedTabsSnapshot, profile.importOptions)
-    return { ...profile, sourceProfilePath: resolve(profile.sourceProfilePath),
+    // Which warnings are expected notes is telemetry only. It is not part of
+    // what was selected, so it must not stop an unchanged selection from
+    // matching the receipt saved before the field existed.
+    const { sourceExpectedWarnings: _sourceExpectedWarnings, ...selected } = profile
+    return { ...selected, sourceProfilePath: resolve(profile.sourceProfilePath),
       sourceUserDataPath: profile.sourceUserDataPath ? realpathSync(profile.sourceUserDataPath) : undefined,
       // A browser reinstall / replaced directory / retargeted symlink is not
       // the old source account just because its displayed path is unchanged.

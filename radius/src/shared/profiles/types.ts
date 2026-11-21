@@ -108,6 +108,13 @@ export type BrowserShellProfileImportSummary = {
   importedAtMs?: number
   imported: string[]
   warnings: string[]
+  /**
+   * The kind of each warning. Warnings are plain strings, so a producer that
+   * knows one is an expected, by-design note (nothing the user selected was
+   * lost) repeats that exact entry here when it creates it. A warning not
+   * listed here may mean lost data.
+   */
+  expectedWarnings?: string[]
   warningDetails?: BrowserImportWarningDetail[]
   counts?: Partial<Record<BrowserImportSurface, number>>
   stores?: BrowserShellProfileImportStores
@@ -197,6 +204,8 @@ export type ImportBrowserProfileInput = {
   importOptions?: BrowserShellProfileImportStores
   pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
   sourceWarnings?: string[]
+  /** Entries of `sourceWarnings` that are expected notes; see BrowserShellProfileImportSummary.expectedWarnings. */
+  sourceExpectedWarnings?: string[]
   sourcePresentation?: Record<string, unknown>
 }
 
@@ -223,6 +232,8 @@ export type DiscoveredBrowserImportProfile = {
   supportedSurfaces: BrowserImportSurface[]
   availability: BrowserImportAvailability[]
   warnings: string[]
+  /** Entries of `warnings` that are expected notes; see BrowserShellProfileImportSummary.expectedWarnings. */
+  expectedWarnings?: string[]
   sourcePresentation?: Record<string, unknown>
 }
 
@@ -254,6 +265,8 @@ export type BrowserImportRunResult = {
   recoveryRequired?: boolean
   profiles: BrowserImportProfileResult[]
   warnings: string[]
+  /** The entries of `warnings` their profile's summary lists as expected notes, one per occurrence. */
+  expectedWarnings?: string[]
   warningDetails?: BrowserImportWarningDetail[]
 }
 

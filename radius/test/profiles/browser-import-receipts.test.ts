@@ -199,6 +199,17 @@ function loadFingerprint() {
   return exports.fingerprintBrowserImport
 }
 
+test('declaring which warnings are expected notes does not change what an import matches', () => {
+  const f = fixture()
+  const fingerprint = loadFingerprint()
+  const selected = { ...f.profiles[0], sourceWarnings: ['Session command 42 is not supported.', 'Some cookies were refused.'] }
+  const saved = fingerprint([selected])
+  // A receipt saved before the field existed must still match the same selection.
+  assert.equal(fingerprint([{ ...selected, sourceExpectedWarnings: ['Session command 42 is not supported.'] }]), saved)
+  // The warnings themselves are still part of the selection's identity.
+  assert.notEqual(fingerprint([{ ...selected, sourceWarnings: ['Some cookies were refused.'] }]), saved)
+})
+
 test('source fingerprint detects retargeted source paths, but ignores synthetic group timestamps and deselected tabs', () => {
   const f = fixture()
   const fingerprint = loadFingerprint()

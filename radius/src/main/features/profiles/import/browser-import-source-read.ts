@@ -2,21 +2,29 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { readChromiumSession, readDiaSession, chromiumSessionForImport, readFirefoxSession, firefoxTabsForRadius, parseArcPresentation, selectArcPresentationSnapshot, extractProfile } from '@inspector/profile-extractor'
 import type { ImportBrowserProfileInput } from '@shared/profiles/contracts'
-import { toRadiusImportedTabsSnapshot } from './lib/profile-extractor-radius-adapter'
+import { isExpectedProfileExtractorWarning, toRadiusImportedTabsSnapshot } from './lib/profile-extractor-radius-adapter'
 import { readSafariDirectProfile } from './safari-reader'
 import { readSafariExport } from './safari-import-export'
 import { mapArcImportPresentation } from './arc-import-presentation'
 
-export function browserImportFidelityWarnings(input: ImportBrowserProfileInput): string[] {
+/** `warnings` is the list shown to the user; `expected` names its by-design entries. */
+export function classifyBrowserImportFidelityWarnings(input: ImportBrowserProfileInput): { warnings: string[]; expected: string[] } {
   const warnings = [...(input.sourceWarnings ?? [])]
+  const expected = [...(input.sourceExpectedWarnings ?? [])]
+  // Appearance a Space cannot represent, and windows merged into one Space, are by design.
+  const addExpected = (messages: readonly string[]): void => { warnings.push(...messages); expected.push(...messages) }
   if (input.sourceBrowser === 'arc' && input.sourcePresentation && input.importOptions?.preferences !== false) {
-    warnings.push(...mapArcImportPresentation(input.sourcePresentation).warnings.map(entry => entry.message))
+    addExpected(mapArcImportPresentation(input.sourcePresentation).warnings.map(entry => entry.message))
   }
   if (input.importOptions?.tabs !== false) {
     const windows = new Set(input.pendingImportedTabsSnapshot?.tabs.map(tab => tab.windowId).filter(Boolean))
-    if (windows.size > 1) warnings.push(`${windows.size} source windows will share one destination Space window; original window identities remain in recovery metadata.`)
+    if (windows.size > 1) addExpected([`${windows.size} source windows will share one destination Space window; original window identities remain in recovery metadata.`])
   }
-  return [...new Set(warnings)]
+  return { warnings: [...new Set(warnings)], expected: [...new Set(expected)] }
+}
+
+export function browserImportFidelityWarnings(input: ImportBrowserProfileInput): string[] {
+  return classifyBrowserImportFidelityWarnings(input).warnings
 }
 
 /** Read selected, explicit sources before receipt fingerprinting and before any
@@ -24,18 +32,27 @@ export function browserImportFidelityWarnings(input: ImportBrowserProfileInput):
 export function prepareBrowserImportSource(input: ImportBrowserProfileInput): ImportBrowserProfileInput {
   if (input.importOptions?.tabs === false || input.pendingImportedTabsSnapshot !== undefined) return input
   const warnings = [...(input.sourceWarnings ?? [])]
+  const expected = [...(input.sourceExpectedWarnings ?? [])]
+  const add = (entries: readonly { message: string; code?: string }[]): void => {
+    for (const entry of entries) {
+      warnings.push(entry.message)
+      if (isExpectedProfileExtractorWarning(entry)) expected.push(entry.message)
+    }
+  }
   const withWarnings = (snapshot?: ImportBrowserProfileInput['pendingImportedTabsSnapshot']): ImportBrowserProfileInput => ({
-    ...input, sourceWarnings: [...new Set(warnings)], ...(snapshot ? { pendingImportedTabsSnapshot: snapshot } : {}),
+    ...input, sourceWarnings: [...new Set(warnings)],
+    ...(expected.length ? { sourceExpectedWarnings: [...new Set(expected)] } : {}),
+    ...(snapshot ? { pendingImportedTabsSnapshot: snapshot } : {}),
   })
   if (input.sourceBrowser === 'firefox') {
     const read = readFirefoxSession(input.sourceProfilePath)
     const mapped = firefoxTabsForRadius(read.data)
-    warnings.push(...read.warnings.map(entry => entry.message), ...mapped.warnings.map(entry => entry.message))
+    add(read.warnings); add(mapped.warnings)
     return withWarnings(toRadiusImportedTabsSnapshot(mapped.snapshot))
   }
   if (input.sourceBrowser === 'dia') {
     const read = readDiaSession(input.sourceProfilePath, input.sourceUserDataPath)
-    warnings.push(...read.warnings.map(entry => entry.message))
+    add(read.warnings)
     return withWarnings(toRadiusImportedTabsSnapshot(read.value))
   }
   if (input.sourceBrowser === 'safari') {
@@ -44,7 +61,7 @@ export function prepareBrowserImportSource(input: ImportBrowserProfileInput): Im
     const data = direct
       ? readSafariDirectProfile({ sourceProfilePath: input.sourceProfilePath, stores })
       : readSafariExport({ sourcePath: input.sourceProfilePath, stores })
-    warnings.push(...data.warnings.map(entry => entry.message))
+    add(data.warnings)
     if (data.profiles.length > 1) throw new Error('This Safari archive contains multiple profiles. Export one Safari profile at a time; profiles were not merged and no destination was created.')
     const tabs = data.profiles[0]?.tabs ?? []
     // Keep Radius's existing BrowserState/CloudTabs support. The Ardia direct
@@ -55,7 +72,7 @@ export function prepareBrowserImportSource(input: ImportBrowserProfileInput): Im
         supportedSurfaces: ['tabs', 'tabGroups'], availability: [], warnings: [],
       }, { includeBookmarks: false, includeHistory: false, includePreferences: false, includeDownloadHistory: false,
         includeAutofill: false, includeFavicons: false, includeSiteStorage: false })
-      warnings.push(...extracted.warnings.map(entry => entry.message))
+      add(extracted.warnings)
       if (extracted.tabs) return withWarnings(toRadiusImportedTabsSnapshot(extracted.tabs))
     }
     return withWarnings({ version: 1, tabs: tabs.map(tab => ({ url: tab.url, title: tab.title, sourceId: tab.sourceId,
@@ -69,7 +86,7 @@ export function prepareBrowserImportSource(input: ImportBrowserProfileInput): Im
         const selected = selectArcPresentationSnapshot(parseArcPresentation(readFileSync(file, 'utf8')), {
           spaceId: input.sourceWorkspaceId, profileDirectoryName: basename(input.sourceProfilePath), includeFavorites: true,
         })
-        warnings.push(...selected.warnings.map(entry => entry.message))
+        add(selected.warnings)
         if (selected.snapshot) return { ...withWarnings(toRadiusImportedTabsSnapshot(selected.snapshot)), sourcePresentation: selected.presentation }
       } catch { /* Try the second documented location, never another profile. */ }
     }
@@ -77,7 +94,11 @@ export function prepareBrowserImportSource(input: ImportBrowserProfileInput): Im
   }
   const read = readChromiumSession(input.sourceProfilePath)
   const mapped = chromiumSessionForImport(read.value)
-  warnings.push(...read.warnings.map(entry => entry.message), ...mapped.warnings.map(entry => entry.message))
-  if (read.status === 'missing') warnings.push('No supported saved session was found in the selected source profile.')
+  add(read.warnings); add(mapped.warnings)
+  if (read.status === 'missing') {
+    // A profile that was never used, or closed with no windows, has nothing to bring in.
+    const missing = 'No supported saved session was found in the selected source profile.'
+    warnings.push(missing); expected.push(missing)
+  }
   return withWarnings(toRadiusImportedTabsSnapshot(mapped.snapshot))
 }
