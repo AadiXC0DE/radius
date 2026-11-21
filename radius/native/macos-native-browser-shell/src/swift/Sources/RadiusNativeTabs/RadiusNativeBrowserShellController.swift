@@ -178,6 +178,90 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
   var onResizeEnded: (() -> Void)?
   private var dragStartX: CGFloat = 0
   private var dragStartWidth: CGFloat = 220
+  private let indicator = CALayer()
+  private var trackingAreaRef: NSTrackingArea?
+  private var hovered = false
+  private var dragging = false
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    indicator.cornerRadius = 1.5
+    indicator.opacity = 0
+    layer?.addSublayer(indicator)
+    setAccessibilityRole(.splitter)
+    setAccessibilityLabel("Resize tabs sidebar")
+    setAccessibilityOrientation(.vertical)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func layout() {
+    super.layout()
+    // Only opacity animates: the grip must follow live resize geometry exactly.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let width = min(3, bounds.width)
+    let verticalInset = RadiusNativeBrowserGeometryEngine.outerInset + 10
+    indicator.frame = CGRect(x: bounds.midX - width / 2, y: bounds.minY + verticalInset,
+      width: width, height: max(0, bounds.height - verticalInset * 2))
+    CATransaction.commit()
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
+    let tracking = NSTrackingArea(rect: bounds,
+      options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect, .enabledDuringMouseDrag],
+      owner: self, userInfo: nil)
+    addTrackingArea(tracking)
+    trackingAreaRef = tracking
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    hovered = true
+    updateIndicator()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    hovered = false
+    updateIndicator()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      hovered = false
+      dragging = false
+      updateIndicator(animated: false)
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updateIndicator(animated: false)
+  }
+
+  private func updateIndicator(animated: Bool = true) {
+    let opacity: Float = dragging ? 1 : hovered ? 0.55 : 0
+    let previous = indicator.presentation()?.opacity ?? indicator.opacity
+    indicator.removeAnimation(forKey: "sidebar-resize-opacity")
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      indicator.backgroundColor = NSColor.labelColor.cgColor
+    }
+    indicator.opacity = opacity
+    CATransaction.commit()
+    if animated, previous != opacity, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = previous
+      fade.toValue = opacity
+      fade.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+      indicator.add(fade, forKey: "sidebar-resize-opacity")
+    }
+  }
 
   override func resetCursorRects() {
     addCursorRect(bounds, cursor: .resizeLeftRight)
@@ -186,6 +270,8 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
   override func mouseDown(with event: NSEvent) {
     dragStartX = event.locationInWindow.x
     dragStartWidth = sidebarWidth
+    dragging = true
+    updateIndicator()
   }
 
   override func mouseDragged(with event: NSEvent) {
@@ -195,6 +281,9 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
   }
 
   override func mouseUp(with event: NSEvent) {
+    dragging = false
+    hovered = bounds.contains(convert(event.locationInWindow, from: nil))
+    updateIndicator()
     if sidebarWidth != dragStartWidth { onResizeEnded?() }
   }
 }
