@@ -19,6 +19,11 @@ export function createPresentationWindow(bounds?: Rectangle): BrowserWindow {
   options.webPreferences = {
     partition: `radius-presentation-${randomUUID()}`,
     sandbox: true, contextIsolation: true, nodeIntegration: false,
+    // This WebContents never loads a document, so nothing answers DevTools
+    // commands sent to it. The fork then reports it as an "other" target, not
+    // a "page": Playwright sets up every page target before connectOverCDP
+    // returns and timed out on this one (every eval launch on 2026-11-19).
+    presentationHostOnly: true,
   }
   const host = new BrowserWindow(options)
   host.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
