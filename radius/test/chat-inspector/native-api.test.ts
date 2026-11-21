@@ -39,5 +39,10 @@ test('real pinned Codex binary persists and removes thread attachments without r
     await client.request('thread/attachment/remove', { threadId, attachmentType: attachment.attachmentType, identityKey: attachment.identityKey })
     const empty = await client.request<{ data: unknown[] }>('thread/attachment/list', { threadId, cursor: null, limit: 100 })
     assert.deepEqual(empty.data, [])
-  } finally { client.close(); reader.close(); await rm(home, { recursive: true, force: true }) }
+  } finally {
+    client.close()
+    reader.close()
+    // Child shutdown can briefly flush files after close() signals termination.
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
 })
