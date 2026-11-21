@@ -38,9 +38,34 @@ export function recoverSettingsSpaceImports(): SpaceImportRecoveryResult[] {
   })
 }
 
+/** A receipt whose destination Profile no longer exists cannot be recovered,
+ * reused or contradicted: the user deleted what it describes. Dropping it lets
+ * the source be brought in again as if for the first time. */
+export function forgetMissingSpaceImportDestinations(): number {
+  const profiles = getProfileRegistry().listProfiles().filter(profile => !profile.offTheRecord)
+  // An empty registry is a load problem, not evidence that everything was deleted.
+  if (!profiles.length) return 0
+  const live = new Set(profiles.map(profile => importFingerprint(profile.id)))
+  return settingsSpaceImportJournal().remove(entry => !live.has(entry.profileKey))
+}
+
+/** Forget one deleted Profile's receipts. Called by Profile deletion.
+ * This includes the receipt of a Space the user had moved to another Profile.
+ * A source's data is only ever sent to the Profile made for that source, and
+ * with that Profile gone the next import makes a new one and brings the
+ * Space in with its sign-ins. Keeping the receipt would instead split the
+ * source: its tabs into a Space signed in as a different person, its
+ * sign-ins into a new Profile with no tabs. The moved Space stays as it is. */
+export function forgetSpaceImportDestination(profileId: string): number {
+  const key = importFingerprint(profileId)
+  return settingsSpaceImportJournal().remove(entry => entry.profileKey === key)
+}
+
 /** Durable destination identity takes precedence over heuristic profile reuse.
- * A deleted/moved destination is not permission to create another import. */
+ * Older builds could record several destinations for one source; the one in
+ * use wins, so imports converge on it instead of adding yet another. */
 export function recordedSpaceImportProfile(candidate: ImportCandidate): BrowserShellProfileRecord | undefined {
+  forgetMissingSpaceImportDestinations()
   recoverSettingsSpaceImports()
   const entries = settingsSpaceImportJournal().entries().filter(entry =>
     entry.sourceProfileKey === spaceImportSourceProfileKey(candidate) && entry.phase !== 'rolled-back')
@@ -49,7 +74,7 @@ export function recordedSpaceImportProfile(candidate: ImportCandidate): BrowserS
   }
   const keys = new Set(entries.map(entry => entry.profileKey))
   if (!keys.size) return undefined
-  const matches = getProfileRegistry().listProfiles().filter(profile => !profile.offTheRecord && keys.has(importFingerprint(profile.id)))
-  if (keys.size !== 1 || matches.length !== 1) throw new Error('The recorded import destination is missing or ambiguous. It will not be recreated automatically.')
-  return matches[0]
+  return getProfileRegistry().listProfiles()
+    .filter(profile => !profile.offTheRecord && keys.has(importFingerprint(profile.id)))
+    .sort((a, b) => (b.lastOpenedAtMs ?? 0) - (a.lastOpenedAtMs ?? 0) || a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id))[0]
 }

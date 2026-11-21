@@ -12,7 +12,7 @@ import { diaOutcomeFixture, DIA_COMPATIBILITY_NOTE } from './fixtures/dia-import
 
 test('cookie fixture diagnostics come from the actual writer and Chromium secret-import adapter', async () => {
   const app = new EventEmitter()
-  const session = { cookies: { async set() { throw new Error('Synthetic destination rejection') }, async flushStore() {} } }
+  const session = { cookies: { async get() { return [] }, async set() { throw new Error('Synthetic destination rejection') }, async flushStore() {} } }
   function load<T>(path: string, dependencies: Record<string, unknown>): T {
     const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },

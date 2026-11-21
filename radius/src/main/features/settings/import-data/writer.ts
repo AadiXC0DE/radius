@@ -1,4 +1,7 @@
-import { app, BrowserWindow, type Session } from 'electron'
+import { app, BrowserWindow, type Cookie, type Session } from 'electron'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { existingOtherBookmarks, liveOtherBookmarks, planBookmarkMerge, savedBookmarkIds, type LiveBookmark } from './bookmark-merge'
 import type {
   ImportBatch,
   ImportCookie,
@@ -7,6 +10,9 @@ import type {
 } from './models'
 
 class CookieStoreInterrupted extends Error {}
+class BookmarksNotSaved extends Error {}
+/** The engine saves its bookmark file a few seconds after a change. */
+export const bookmarkSaveWait = { totalMs: 6000, pollMs: 200 }
 const COOKIE_WRITE_SLICE = 250
 async function cookieStoreOperation(
   operation: () => Promise<void>,
@@ -38,6 +44,29 @@ async function cookieStoreOperation(
   } finally {
     cleanup()
   }
+}
+
+/** A cookie is the same cookie when its name, scope, path and partition match.
+ * A host-only cookie and a domain cookie of the same name are distinct, and so
+ * are the two partitions of one top-level site (with and without a cross-site
+ * ancestor; the engine assumes one when the value is absent). */
+export function cookieIdentity(cookie: Pick<Cookie, 'name' | 'domain' | 'hostOnly' | 'path' | 'partitionKey'>): string {
+  return JSON.stringify([
+    cookie.name,
+    (cookie.domain ?? '').replace(/^\./, '').toLowerCase(),
+    cookie.hostOnly ? 'host' : 'domain',
+    cookie.path || '/',
+    cookie.partitionKey?.topLevelSite ?? '',
+    cookie.partitionKey ? cookie.partitionKey.hasCrossSiteAncestor ?? true : '',
+  ])
+}
+function importCookieIdentity(entry: ImportCookie): string | undefined {
+  let host = entry.domain
+  if (!host) {
+    try { host = new URL(entry.url).hostname } catch { return undefined }
+  }
+  const partitionKey = typeof entry.partitionKey === 'object' ? entry.partitionKey : undefined
+  return cookieIdentity({ name: entry.name, domain: host, hostOnly: !entry.domain, path: entry.path, partitionKey })
 }
 
 /** Uses Chromium's own autofill service through the privileged Settings API.
@@ -90,23 +119,48 @@ export class ChromiumDestinationWriter implements ImportDestinationWriter {
     if (typeof this.session.importBookmarks !== 'function')
       throw new Error('This Radius engine cannot import bookmarks.')
     // Native bookmark insertion is not an upsert, even with conflictPolicy:
-    // 'skip'. Once called it may have created folders/URLs before failing.
+    // 'skip'. Bringing the same browser in again would double every folder,
+    // so what the destination already holds is left out here. An unreadable
+    // destination is treated as empty, exactly as a first import.
+    let existing: Awaited<ReturnType<ChromiumDestinationWriter['existingBookmarks']>>
+    try {
+      existing = await this.existingBookmarks()
+    } catch (error) {
+      if (!(error instanceof BookmarksNotSaved)) throw error
+      // Nothing was written, so unlike a failed insertion this can be repeated.
+      return { count: 0, skipped: 0, warnings: ['Bookmarks here are still being saved. Try again in a moment.'] }
+    }
+    const plan = planBookmarkMerge(entries, existing)
+    const untouched = plan.batches.length === 1 && !plan.batches[0].parentId
+      && plan.batches[0].nodes.length === entries.length
+    const notes = plan.alreadyPresent
+      ? [`${plan.alreadyPresent} bookmarks were already here and were left as they are.`]
+      : []
+    // Once called it may have created folders/URLs before failing.
     // Never replay this stage on a retry of another store in the same job.
     try {
-      const result = await this.session.importBookmarks(entries)
-      const skipped = (result.skipped ?? []).reduce((sum, item) => sum + (item.count ?? 0), 0)
-      const empty = (result.skipped ?? []).filter(item => item.reason === 'empty-node')
-        .reduce((sum, item) => sum + (item.count ?? 0), 0)
-      const warnings = [
-        ...(result.warnings ?? []),
-        ...(result.skipped ?? []).filter(item => item.reason !== 'empty-node').map(item => item.reason),
-      ]
-      if (!result.success && !warnings.length) warnings.push('Couldn’t finish saving bookmarks.')
+      let count = 0, skipped = 0, empty = 0, failed = false
+      const warnings: string[] = []
+      for (const batch of plan.batches) {
+        const result = untouched
+          ? await this.session.importBookmarks(entries)
+          : await this.session.importBookmarks(batch.nodes, batch.parentId ? { parentId: batch.parentId } : undefined)
+        count += result.counts?.bookmarkUrls ?? result.counts?.bookmarks ?? 0
+        skipped += (result.skipped ?? []).reduce((sum, item) => sum + (item.count ?? 0), 0)
+        empty += (result.skipped ?? []).filter(item => item.reason === 'empty-node')
+          .reduce((sum, item) => sum + (item.count ?? 0), 0)
+        warnings.push(
+          ...(result.warnings ?? []),
+          ...(result.skipped ?? []).filter(item => item.reason !== 'empty-node').map(item => item.reason),
+        )
+        if (!result.success) failed = true
+      }
+      if (failed && !warnings.length) warnings.push('Couldn’t finish saving bookmarks.')
       return {
-        count: result.counts?.bookmarkUrls ?? result.counts?.bookmarks ?? 0,
+        count,
         skipped,
-        warnings,
-        notes: empty ? [`${empty} empty bookmark folders were skipped.`] : [],
+        warnings: [...new Set(warnings)],
+        notes: [...notes, ...(empty ? [`${empty} empty bookmark folders were skipped.`] : [])],
         retryable: false,
       }
     } catch {
@@ -116,32 +170,84 @@ export class ChromiumDestinationWriter implements ImportDestinationWriter {
       }
     }
   }
+  /** What Other Bookmarks holds right now, read from the live bookmark model.
+   * The profile's saved bookmark file is the only place the numeric folder
+   * ids are readable, and the engine writes it a few seconds after a change,
+   * so this waits until the file knows every bookmark the model holds. Its
+   * names, links and nesting are never used: they may be a moment old. */
+  private async existingBookmarks() {
+    const path = typeof this.session.getStoragePath === 'function' ? this.session.getStoragePath() : null
+    const saved = () => {
+      try { return path ? readFileSync(join(path, 'Bookmarks'), 'utf8') : undefined } catch { return undefined }
+    }
+    let live: LiveBookmark[] | undefined
+    try {
+      if (typeof this.session.syncBookmarks === 'function') live = await this.session.syncBookmarks()
+    } catch { /* The model cannot be read here; the file is used as it is. */ }
+    if (!live) {
+      const text = saved()
+      return text ? existingOtherBookmarks(text) : undefined
+    }
+    // No bookmarks at all: a plain first import, whatever the file says.
+    if (!live.length) return undefined
+    // What is here is read from the live model. The file is needed only for
+    // the numeric id of each folder, so it has to have caught up as far as
+    // knowing every bookmark the model holds; its names and links are not used.
+    const deadline = Date.now() + bookmarkSaveWait.totalMs
+    for (;;) {
+      const text = saved()
+      const ids = text ? savedBookmarkIds(text) : undefined
+      if (ids && live.every(node => ids.has(node.id.toLowerCase()))) {
+        const existing = liveOtherBookmarks(live, ids)
+        if (existing) return existing
+      }
+      if (Date.now() >= deadline) throw new BookmarksNotSaved()
+      await new Promise<void>((resolve) => setTimeout(resolve, bookmarkSaveWait.pollMs))
+    }
+  }
   private async writeCookies(
     entries: ImportCookie[],
   ): Promise<ImportWriteResult> {
     let count = 0,
-      skipped = 0
+      skipped = 0,
+      kept = 0
     const warnings: string[] = []
+    const interrupted = (): ImportWriteResult => ({
+      count,
+      skipped: entries.length - count - kept,
+      warnings: ['The browser stopped responding while saving sign-ins. Try again.'],
+    })
+    // Fill in what is missing; never replace. A cookie already in this profile
+    // may be a newer session than the source browser's copy, and overwriting
+    // it would sign the user out of a site they are using here. Expired
+    // cookies are not returned, so a stale sign-in is still refreshed.
+    let present = new Set<string>()
+    try {
+      await cookieStoreOperation(async () => {
+        present = new Set((await this.session.cookies.get({})).map(cookieIdentity))
+      })
+    } catch (error) {
+      if (error instanceof CookieStoreInterrupted) return interrupted()
+      throw error
+    }
     for (const entry of entries) {
+      const identity = importCookieIdentity(entry)
+      if (identity && present.has(identity)) {
+        kept++
+        continue
+      }
       // cookies.set retains partition identity and native creation/access times.
-      // A source session replaces an older destination session with the same key.
       try {
         await cookieStoreOperation(() => this.session.cookies.set(entry))
         count++
+        if (identity) present.add(identity)
         // Thousands of back-to-back store calls keep the main thread from
         // ever going idle, and AppKit only draws when it does: progress would
         // not appear until the last cookie. A real pause every so often lets
         // Settings repaint and stay responsive.
         if (count % COOKIE_WRITE_SLICE === 0) await new Promise<void>((resolve) => setTimeout(resolve, 4))
       } catch (error) {
-        if (error instanceof CookieStoreInterrupted)
-          return {
-            count,
-            skipped: entries.length - count,
-            warnings: [
-              'The browser stopped responding while saving sign-ins. Try again.',
-            ],
-          }
+        if (error instanceof CookieStoreInterrupted) return interrupted()
         skipped++
         warnings.push('Some sign-ins were rejected by the browser.')
       }
@@ -157,6 +263,7 @@ export class ChromiumDestinationWriter implements ImportDestinationWriter {
       count,
       skipped,
       warnings: [...new Set(warnings)],
+      ...(kept ? { notes: [`${kept} sign-ins were already here and were left as they are.`] } : {}),
       // A refused cookie is refused again on retry; only an unfinished save is worth repeating.
       ...(skipped && flushed ? { retryable: false } : {}),
     }
