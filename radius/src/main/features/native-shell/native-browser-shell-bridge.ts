@@ -112,6 +112,7 @@ export type NativeBrowserShellContextMenuRequest = {
 }
 
 interface NativeBrowserShellModule {
+  setNativeBrowserShellPaneColorCaptureAllowed?: (shellId: string, allowed: boolean) => boolean
   updateNativeBrowserShellPanePreview?: (shellId: string, operationId: string, dataURI: string) => boolean
   copyNativeBrowserShellTearOutSource: (shellId: string, operationId: string, tabId: number,
     action: 'capture' | 'claim' | 'release' | 'position', returnFromRectJson?: string) => string | null
@@ -273,6 +274,7 @@ export interface NativeBrowserShellTabHoverCardHandlers {
 }
 
 export interface NativeBrowserShellBridge {
+  setPaneColorCaptureAllowed?: (shellId: string, allowed: boolean) => boolean
   tearOutSource: (shellId: string, operationId: string, tabId: number,
     action: 'capture' | 'claim' | 'release' | 'position', returnFromRect?: NativeTabTearOutSource['tabRect']) => NativeTabTearOutSource | null
   isAvailable: () => boolean
@@ -682,6 +684,8 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
     },
     updatePanePreview: (shellId, operationId, dataURI) =>
       moduleRef?.updateNativeBrowserShellPanePreview?.(shellId, operationId, dataURI ?? '') ?? false,
+    setPaneColorCaptureAllowed: (shellId, allowed) =>
+      moduleRef?.setNativeBrowserShellPaneColorCaptureAllowed?.(shellId, allowed) ?? false,
     updateAppUpdate: (shellId, presentation) => {
       return moduleRef?.updateNativeBrowserShellAppUpdate?.(shellId, JSON.stringify(presentation)) ?? false
     },

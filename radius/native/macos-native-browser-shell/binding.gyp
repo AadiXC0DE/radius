@@ -43,6 +43,7 @@
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeSidebarPageActions.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativePaneDragPresenter.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativePaneHeaderAppearance.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativePanePresentationRecovery.swift",
             "src/swift/Sources/RadiusBrowserBridge/NativeBrowserPaneDrag.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeChromeLayer.swift",

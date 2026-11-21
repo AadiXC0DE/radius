@@ -6,6 +6,7 @@ import QuartzCore
 final class RadiusNativeBrowserCardChromeView: NSView {
   private var current: RadiusNativeBrowserCardChromePlan?
   private var cards: [String: RadiusNativeBrowserCardLayerGroup] = [:]
+  private var headerAppearances: [String: RadiusNativePaneHeaderAppearance] = [:]
   private let contentExclusionMask = CAShapeLayer()
   private let focusContainer = CALayer()
   private let focusOuter = CAShapeLayer()
@@ -45,6 +46,7 @@ final class RadiusNativeBrowserCardChromeView: NSView {
       if cards[card.key] == nil { cards[card.key] = group; layer?.addSublayer(group.layer) }
       group.layer.zPosition = CGFloat(index)
       group.update(card, bounds: bounds, outerFrame: plan.frame, scale: scale)
+      group.updateHeaderAppearance(headerAppearances[card.key], animated: false)
     }
     focusContainer.frame = bounds; focusContainer.zPosition = CGFloat(plan.cards.count)
     focusContainer.isHidden = plan.focusRing == nil
@@ -61,6 +63,21 @@ final class RadiusNativeBrowserCardChromeView: NSView {
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties(); refreshBacking()
   }
+
+  /// No path/mask rebuild and no viewport, layout or focus mutation.
+  func setHeaderAppearance(_ appearance: RadiusNativePaneHeaderAppearance?, key: String, animated: Bool) {
+    guard headerAppearances[key] != appearance else { return }
+    headerAppearances[key] = appearance
+    cards[key]?.updateHeaderAppearance(appearance, animated: animated && window != nil)
+  }
+
+  func retainHeaderAppearances(keys: Set<String>) {
+    for key in Array(headerAppearances.keys) where !keys.contains(key) {
+      setHeaderAppearance(nil, key: key, animated: false)
+    }
+  }
+
+  func debugHeaderColor(key: String) -> CGColor? { cards[key]?.debugHeaderColor }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow(); refreshBacking()
   }
@@ -93,6 +110,17 @@ private final class RadiusNativeBrowserCardLayerGroup {
   private var currentBounds: CGRect?
   private var currentOuter: CGRect?
   private var currentScale: CGFloat?
+  var debugHeaderColor: CGColor? { headerFill.fillColor }
+
+  func updateHeaderAppearance(_ appearance: RadiusNativePaneHeaderAppearance?, animated: Bool) {
+    guard let current else { return }
+    RadiusNativePaneHeaderMotion.fill(headerFill,
+      color: appearance?.background.cgColor ?? current.headerFill.chromeCGColor, animated: animated)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    topEdge.isHidden = appearance != nil
+    bottomEdge.isHidden = appearance != nil
+    CATransaction.commit()
+  }
 
   init() {
     for mask in [outerClip, bodyClip, headerClip] { mask.fillColor = NSColor.black.cgColor }
