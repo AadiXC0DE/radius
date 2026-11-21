@@ -87,7 +87,7 @@ test('signing in stores the token with its end date and reports each state', asy
 
   const running = signIn.signIn()
   assert.deepEqual(await signIn.status(), { state: 'signing-in' })
-  assert.deepEqual(await signIn.signIn(), { ok: false, message: 'A sign-in is already open in your browser.' })
+  assert.deepEqual(await signIn.signIn(), { ok: false, message: 'A sign-in is already under way.' })
   release({ token: 'sk-year', expiresAt: 500_000 })
   assert.deepEqual(await running, { ok: true })
 
@@ -139,4 +139,71 @@ test('a canceled or failed sign-in stores nothing', async () => {
   const lost = new RemoteClaudeSignIn({ ...keychain, writeKeychain: async () => {}, requestToken: async () => ({ token: 'sk-year', expiresAt: 9 }) })
   assert.deepEqual(await lost.signIn(), { ok: false, message: 'The sign-in could not be read back from the keychain.' })
   assert.equal(keychain.items.size, 0)
+})
+
+function gate(): { wait: Promise<void>; open: () => void } {
+  let open!: () => void
+  const wait = new Promise<void>((resolve) => { open = resolve })
+  return { wait, open }
+}
+
+test('once the browser hands the token over, Cancel no longer applies and the save finishes', async () => {
+  const keychain = fakeKeychain()
+  const writing = gate()
+  const signIn = new RemoteClaudeSignIn({
+    ...keychain,
+    writeKeychain: async (service, value) => { await writing.wait; await keychain.writeKeychain(service, value) },
+    requestToken: async () => ({ token: 'sk-year', expiresAt: 9_999_999_999_999 }),
+  })
+  const running = signIn.signIn()
+  await new Promise((resolve) => setImmediate(resolve))
+  // Settings shows no Cancel here; closing Settings calls cancel() all the same.
+  assert.deepEqual(await signIn.status(), { state: 'saving' })
+  assert.deepEqual(await signIn.signIn(), { ok: false, message: 'A sign-in is already under way.' })
+  signIn.cancel()
+  writing.open()
+  assert.deepEqual(await running, { ok: true })
+  assert.equal((await signIn.status()).state, 'signed-in')
+  assert.equal(JSON.parse(keychain.items.get(SERVICE) ?? '{}').token, 'sk-year')
+})
+
+test('signing out while a save is under way leaves nothing stored', async () => {
+  const keychain = fakeKeychain()
+  const writing = gate()
+  const signIn = new RemoteClaudeSignIn({
+    ...keychain,
+    writeKeychain: async (service, value) => { await writing.wait; await keychain.writeKeychain(service, value) },
+    requestToken: async () => ({ token: 'sk-year', expiresAt: 9_999_999_999_999 }),
+  })
+  const running = signIn.signIn()
+  await new Promise((resolve) => setImmediate(resolve))
+  const signedOut = signIn.signOut()
+  writing.open()
+  await Promise.all([running, signedOut])
+  // The delete was asked for after the write, so it ran after it.
+  assert.deepEqual(keychain.log.filter(entry => !entry.startsWith('read')), [`write ${SERVICE}`, `delete ${SERVICE}`])
+  assert.equal(keychain.items.has(SERVICE), false)
+  assert.deepEqual(await signIn.status(), { state: 'signed-out' })
+})
+
+test('a keychain read that started before Sign Out does not bring the sign-in back', async () => {
+  const keychain = fakeKeychain({ [SERVICE]: 'sk-by-hand' })
+  const reading = gate()
+  let slowReads = 1
+  const signIn = new RemoteClaudeSignIn({
+    ...keychain,
+    readKeychain: async (service) => {
+      const value = await keychain.readKeychain(service)
+      if (slowReads-- > 0) await reading.wait
+      return value
+    },
+    requestToken: async () => ({ token: 't', expiresAt: 1 }),
+  })
+  // This read sees the token, then stalls until after the item is deleted.
+  const early = signIn.status()
+  await new Promise((resolve) => setImmediate(resolve))
+  await signIn.signOut()
+  reading.open()
+  assert.deepEqual(await early, { state: 'signed-out' })
+  assert.deepEqual(await signIn.status(), { state: 'signed-out' })
 })

@@ -70,7 +70,8 @@ import {
   createClaudeCodeBrowserToolDefinitions,
 } from './dynamic-tools.ts'
 import { ensureClaudeCodeExecutable, pinnedClaudeCodeRuntime } from './binary.ts'
-import { remoteClaudePreferences } from './remote-preferences.ts'
+import type { RemoteHost } from './remote-host.ts'
+import { remoteClaudePreferences, type RemoteClaudePreferences } from './remote-preferences.ts'
 import { claudeCodeRemoteSpawnConfigFromEnv, type ClaudeCodeRemoteSpawnConfig } from './remote-spawn.ts'
 import {
   ClaudeCodeRemoteSessions,
@@ -247,6 +248,8 @@ export interface ClaudeCodeSessionManagerHooks {
   > & Partial<Pick<ReturnType<typeof getClaudeCodeSessionStore>, 'savePrompt' | 'getPrompt' | 'getLocation' | 'setLocation'>>
   /** Sessions on other Macs: reaching them, sign-in, and moving files and transcripts. */
   remoteSessions?: ClaudeCodeRemoteSessions
+  /** The Other Macs switches; Settings and the environment when omitted. */
+  remotePreferences?: () => Promise<RemoteClaudePreferences>
   forkBeforePrompt?: typeof forkClaudeSessionBeforePrompt
   startAgentTurn?: (args: {
     conversationId: string
@@ -671,6 +674,19 @@ export class ClaudeCodeSessionManager {
 
   private remoteSessions(): ClaudeCodeRemoteSessions {
     return this.hooks.remoteSessions ?? (this.defaultRemoteSessions ??= new ClaudeCodeRemoteSessions())
+  }
+
+  /**
+   * The Macs a session may move to: none while the setting is off. Read as
+   * each turn starts and again when a move is asked for, so a chat that is
+   * already open follows the switch.
+   */
+  private offeredHosts: RemoteHost[] = []
+
+  private async refreshOfferedHosts(): Promise<RemoteHost[]> {
+    const preferences = await (this.hooks.remotePreferences ?? remoteClaudePreferences)()
+    this.offeredHosts = preferences.otherMacs ? this.remoteSessions().hosts() : []
+    return this.offeredHosts
   }
 
   /** Where the conversation's session runs when that is not this Mac. */
@@ -1215,6 +1231,11 @@ export class ClaudeCodeSessionManager {
       return { ok: false, message: `This session is already on ${describeLocation(to, session.cwd)}.` }
     }
     if (to) {
+      // The switch may have been turned off since this session got the tool. Coming home stays possible.
+      const preferences = await (this.hooks.remotePreferences ?? remoteClaudePreferences)()
+      if (!preferences.otherMacs) {
+        return { ok: false, message: 'Working on other Macs is turned off. Tell the person they can turn it on in Radius Settings, AI, Other Macs.' }
+      }
       const problem = await this.remoteSessions().checkDestination(to, sessionEnv ?? process.env)
       if (problem) return { ok: false, message: problem }
     }
@@ -1461,20 +1482,22 @@ export class ClaudeCodeSessionManager {
     const bypassCapability = options.allowDangerouslySkipPermissions === true ? 'enabled' : 'disabled'
     const fallbackModel = options.fallbackModel ?? ''
     const where = location ? `${location.host}:${location.cwd}` : ''
-    return `${cwd}\0${roots}\0${skills}\0${bypassCapability}\0${fallbackModel}\0${this.sessionEnvFingerprint(env)}\0${where}`
+    // The move tool is built with the Macs on offer, so a session follows that list.
+    const otherMacs = this.offeredHosts.map((host) => host.name).sort().join('|')
+    return `${cwd}\0${roots}\0${skills}\0${bypassCapability}\0${fallbackModel}\0${this.sessionEnvFingerprint(env)}\0${where}\0${otherMacs}`
   }
 
   /**
    * Name WHICH spawn-time property forced the restart. Fingerprints are
-   * NUL-joined `cwd\0roots\0skills\0bypassCapability\0fallbackModel\0envJson`
+   * NUL-joined `cwd\0roots\0skills\0bypassCapability\0fallbackModel\0envJson\0location\0otherMacs`
    * (see sessionFingerprint).
    */
   private describeFingerprintChange(
     oldFingerprint: string,
     newFingerprint: string,
-  ): 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env' | 'location' {
-    const [oldCwd, oldRoots, oldSkills, oldBypassCapability, oldFallbackModel, oldEnv, oldWhere] = oldFingerprint.split('\0')
-    const [newCwd, newRoots, newSkills, newBypassCapability, newFallbackModel, newEnv, newWhere] = newFingerprint.split('\0')
+  ): 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env' | 'location' | 'other-macs' {
+    const [oldCwd, oldRoots, oldSkills, oldBypassCapability, oldFallbackModel, oldEnv, oldWhere, oldOtherMacs] = oldFingerprint.split('\0')
+    const [newCwd, newRoots, newSkills, newBypassCapability, newFallbackModel, newEnv, newWhere, newOtherMacs] = newFingerprint.split('\0')
     debugHarnessRuntime('claude-code:session-fingerprint-changed', {
       cwdChanged: oldCwd !== newCwd,
       rootsChanged: oldRoots !== newRoots,
@@ -1491,6 +1514,7 @@ export class ClaudeCodeSessionManager {
     if (oldSkills !== newSkills) return 'skills'
     if (oldBypassCapability !== newBypassCapability) return 'permissions'
     if (oldFallbackModel !== newFallbackModel) return 'fallback'
+    if (oldEnv === newEnv && oldOtherMacs !== newOtherMacs) return 'other-macs'
     return 'env'
   }
 
@@ -1504,7 +1528,7 @@ export class ClaudeCodeSessionManager {
    * casualty the user can observe, so it is named.
    */
   private restartNotice(
-    cause: 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env' | 'location',
+    cause: 'cwd' | 'roots' | 'skills' | 'permissions' | 'fallback' | 'env' | 'location' | 'other-macs',
     stoppedTaskDescriptions: string[],
   ): string | undefined {
     const base = cause === 'location'
@@ -1520,6 +1544,10 @@ export class ClaudeCodeSessionManager {
             : cause === 'fallback'
               ? stoppedTaskDescriptions.length > 0
                 ? 'Restarted the Claude Code session to apply the selected model fallback'
+                : undefined
+            : cause === 'other-macs'
+              ? stoppedTaskDescriptions.length > 0
+                ? 'Restarted the Claude Code session to apply the Other Macs setting'
                 : undefined
             : stoppedTaskDescriptions.length > 0
               ? 'Restarted the Claude Code session to apply updated environment settings'
@@ -1543,6 +1571,7 @@ export class ClaudeCodeSessionManager {
     sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
   }): Promise<{ session: ClaudeCodeSession; restarted: boolean; restartReason?: string }> {
+    await this.refreshOfferedHosts()
     const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env, this.locationOf(args.conversationId))
     const existing = this.sessions.get(args.conversationId)
     if (existing && !existing.closed) {
@@ -1727,7 +1756,7 @@ export class ClaudeCodeSessionManager {
       })
     }
     // The model can move its own session between Macs only when that is switched on.
-    const remoteHosts = (await remoteClaudePreferences()).otherMacs ? this.remoteSessions().hosts() : []
+    const remoteHosts = this.offeredHosts
     const workspaceMcpServer = remoteHosts.length > 0 || location
       ? await createClaudeCodeWorkspaceMcpServer({
           hosts: remoteHosts,

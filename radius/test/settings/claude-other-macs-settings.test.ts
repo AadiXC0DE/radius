@@ -35,6 +35,12 @@ test('with the switch on the sign-in row offers the one action that fits its sta
   assert.equal(running.statusAccessory, 'loading')
   assert.deepEqual(running.actionPayload, { type: 'claude-other-macs-sign-in', operation: 'cancel' })
 
+  // While the token is being written there is nothing left to cancel.
+  const saving = signInRow({ state: 'saving' })
+  assert.equal(saving.buttonLabel, undefined)
+  assert.equal(saving.actionPayload, undefined)
+  assert.equal(saving.statusAccessory, 'loading')
+
   const signedIn = signInRow({ state: 'signed-in', expiresAt: 7 })
   assert.equal(signedIn.description, 'Signed in until day 7.')
   assert.deepEqual(signedIn.actionPayload, { type: 'claude-other-macs-sign-in', operation: 'sign-out' })

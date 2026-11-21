@@ -15,6 +15,9 @@ function signInRow(status: RemoteSignInStatus, formatDate: (time: number) => str
     case 'signing-in':
       return { ...row, description: 'Finish signing in in your browser.', statusAccessory: 'loading',
         buttonLabel: 'Cancel', actionPayload: action('cancel') }
+    case 'saving':
+      // The token is on its way into the keychain: nothing to cancel any more.
+      return { ...row, description: 'Saving the sign-in.', statusAccessory: 'loading' }
     case 'signed-in':
       return { ...row, description: status.expiresAt === undefined ? 'Signed in.' : `Signed in until ${formatDate(status.expiresAt)}.`,
         buttonLabel: 'Sign Out', actionPayload: action('sign-out') }

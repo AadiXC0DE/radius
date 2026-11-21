@@ -2120,6 +2120,58 @@ test('without remote spawn, "use my Claude settings" still passes no model', asy
   await Promise.allSettled([done])
 })
 
+test('an open chat follows the Other Macs switch: the tool appears when it is turned on and moves are refused once it is off', async () => {
+  const sessionId = '77777777-2222-4333-8444-555555555555'
+  let otherMacs = false
+  const remoteSessions = new ClaudeCodeRemoteSessions({
+    listHosts: () => [{ name: 'mini', target: 'dev@mini.local' }],
+    prepareHost: async () => ({ home: '/Users/dev', arch: 'arm64', installed: false }),
+    resolveAuth: async () => ({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'tok' }, source: 'stored-token' }),
+    folderExists: async () => true,
+    pinnedPlan: () => ({ version: '0.3.312', executable: 'package/claude', downloads: {} }),
+    connectionFor: () => ({ program: 'ssh', args: ['-T', 'dev@mini.local'] }),
+  })
+  const { manager, clients, clientOptions } = managerWithFakes({
+    remoteSessions,
+    remotePreferences: async () => ({ otherMacs, lendSignIn: false }),
+  })
+  type Options = {
+    sdkOptions: { resume?: string; mcpServers?: Record<string, { instance: { _registeredTools: Record<string, { handler: (input: Record<string, unknown>, extra: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }> } }> }
+  }
+  const workspace = (index: number) => (clientOptions[index] as unknown as Options).sdkOptions.mcpServers?.radius_workspace
+  const turn = async (index: number, text: string): Promise<void> => {
+    const done = manager.startTurn(turnOpts(startRequest({ conversationId: 'switch-me', text }), recordingSink().sink))
+    await waitUntil(() => clients.length === index + 1 && clients[index].sent.length > 0)
+    clients[index].push({ type: 'system', subtype: 'init', session_id: sessionId })
+    clients[index].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await done
+  }
+
+  // Off: no move tool at all.
+  await turn(0, 'hello')
+  assert.equal(workspace(0), undefined)
+
+  // Turned on in Settings: the next turn of the same chat resumes with the tool.
+  otherMacs = true
+  await turn(1, 'now move')
+  assert.equal(clients[0].closed, true)
+  assert.equal((clientOptions[1] as unknown as Options).sdkOptions.resume, sessionId)
+  const tool = workspace(1)?.instance._registeredTools.switch_workspace
+  assert.ok(tool, 'the chat that was already open can now move')
+
+  // Turned off while that session still holds the tool: asking to leave is refused, coming home is not.
+  otherMacs = false
+  const refused = await tool.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
+  assert.equal(refused.isError, true)
+  assert.match(refused.content[0].text, /Working on other Macs is turned off/)
+  assert.match((await tool.handler({ machine: 'local' }, {})).content[0].text, /already on this Mac/)
+
+  // And the turn after that runs without the tool again.
+  await turn(2, 'still here')
+  assert.equal(workspace(2), undefined)
+  await manager.closeAll()
+})
+
 test('the model moves its own session to another Mac and back: checked first, moved when its turn ends, resumed there', async () => {
   const previous = process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES
   process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES = '1'

@@ -20,7 +20,10 @@ const execFileAsync = promisify(execFile)
  */
 export type RemoteSignInStatus =
   | { state: 'signed-out' }
+  /** Waiting for the person in the browser; this part can be canceled. */
   | { state: 'signing-in' }
+  /** The browser handed the token over and it is being written to the keychain. */
+  | { state: 'saving' }
   | { state: 'expired'; expiresAt: number }
   | { state: 'signed-in'; expiresAt?: number }
 
@@ -79,8 +82,13 @@ async function deleteKeychainPassword(service: string): Promise<void> {
 }
 
 export class RemoteClaudeSignIn {
+  /** The browser part of a sign-in; aborting it is what Cancel does. */
   private pending: AbortController | null = null
+  private saving = false
   private cached: { stored: StoredRemoteToken | null; readAt: number } | null = null
+  /** Bumped by every write and delete, so a read that started before one never fills the cache after it. */
+  private keychainVersion = 0
+  private keychainWork: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly deps: RemoteSignInDependencies) {}
 
@@ -88,15 +96,33 @@ export class RemoteClaudeSignIn {
     return (this.deps.now ?? Date.now)()
   }
 
+  /** Writes and deletes run one at a time, in the order they were asked for. */
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.keychainWork.then(work, work)
+    this.keychainWork = run.catch(() => {})
+    return run
+  }
+
+  private changed(): void {
+    this.keychainVersion += 1
+    this.cached = null
+  }
+
   /** Settings redraws often; the keychain is read at most every few seconds. */
   private async stored(): Promise<StoredRemoteToken | null> {
-    if (this.cached && this.now() - this.cached.readAt < 5_000) return this.cached.stored
-    const stored = parseStoredRemoteToken(await (this.deps.readKeychain ?? readKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE))
-    this.cached = { stored, readAt: this.now() }
-    return stored
+    for (;;) {
+      if (this.cached && this.now() - this.cached.readAt < 5_000) return this.cached.stored
+      const version = this.keychainVersion
+      const stored = parseStoredRemoteToken(await (this.deps.readKeychain ?? readKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE))
+      // The item changed while it was being read: what came back may be the old one.
+      if (version !== this.keychainVersion) continue
+      this.cached = { stored, readAt: this.now() }
+      return stored
+    }
   }
 
   async status(): Promise<RemoteSignInStatus> {
+    if (this.saving) return { state: 'saving' }
     if (this.pending) return { state: 'signing-in' }
     const stored = await this.stored()
     if (!stored) return { state: 'signed-out' }
@@ -104,37 +130,48 @@ export class RemoteClaudeSignIn {
     return stored.expiresAt !== undefined ? { state: 'signed-in', expiresAt: stored.expiresAt } : { state: 'signed-in' }
   }
 
-  /** One sign-in at a time; a second request joins nothing and reports that one is open. */
+  /** One sign-in at a time; a second request starts nothing and says one is under way. */
   async signIn(): Promise<RemoteSignInResult> {
-    if (this.pending) return { ok: false, message: 'A sign-in is already open in your browser.' }
+    if (this.pending || this.saving) return { ok: false, message: 'A sign-in is already under way.' }
     const controller = new AbortController()
     this.pending = controller
     try {
       const minted = await this.deps.requestToken(controller.signal)
       if (controller.signal.aborted) return { ok: false, canceled: true }
-      const value = serializeStoredRemoteToken({ token: minted.token, expiresAt: minted.expiresAt })
-      await (this.deps.writeKeychain ?? writeKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE, value)
-      this.cached = null
-      // What was written must be what the next session reads.
-      if ((await this.stored())?.token !== minted.token) {
-        return { ok: false, message: 'The sign-in could not be read back from the keychain.' }
-      }
-      return { ok: true }
+      // The browser part is over. From here Cancel no longer applies: the save
+      // runs to its end, so a sign-in is never half canceled and half stored.
+      this.pending = null
+      this.saving = true
+      return await this.exclusive(async () => {
+        const value = serializeStoredRemoteToken({ token: minted.token, expiresAt: minted.expiresAt })
+        await (this.deps.writeKeychain ?? writeKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE, value)
+        this.changed()
+        // What was written must be what the next session reads.
+        if ((await this.stored())?.token !== minted.token) {
+          return { ok: false, message: 'The sign-in could not be read back from the keychain.' }
+        }
+        return { ok: true }
+      })
     } catch (error) {
       if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return { ok: false, canceled: true }
       return { ok: false, message: error instanceof Error ? error.message : String(error) }
     } finally {
       if (this.pending === controller) this.pending = null
+      this.saving = false
     }
   }
 
+  /** Stops a sign-in that is still waiting in the browser. One that is being saved finishes. */
   cancel(): void {
     this.pending?.abort()
   }
 
+  /** Runs after a save that is under way, so signing out always wins over it. */
   async signOut(): Promise<void> {
     this.cancel()
-    await (this.deps.deleteKeychain ?? deleteKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE)
-    this.cached = null
+    await this.exclusive(async () => {
+      await (this.deps.deleteKeychain ?? deleteKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE)
+      this.changed()
+    })
   }
 }
