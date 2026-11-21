@@ -77,6 +77,7 @@ import {
   ClaudeCodeRemoteSessions,
   describeLocation,
   sameLocation,
+  type MoveDestination,
   type RemoteSessionState,
   type SessionLocation,
 } from './remote-sessions.ts'
@@ -1222,23 +1223,28 @@ export class ClaudeCodeSessionManager {
   private async requestMove(
     session: ClaudeCodeSession | undefined,
     sessionEnv: NodeJS.ProcessEnv | undefined,
-    to: SessionLocation | null,
+    asked: MoveDestination | null,
   ): Promise<{ ok: boolean; message: string }> {
     if (!session || session.closed) return { ok: false, message: 'This session is no longer running.' }
     if (this.moves.has(session.conversationId)) return { ok: false, message: 'This session is already moving.' }
     const from = session.remote?.location ?? null
-    if (sameLocation(from, to)) {
-      return { ok: false, message: `This session is already on ${describeLocation(to, session.cwd)}.` }
-    }
-    if (to) {
+    const alreadyThere = (to: SessionLocation | null): { ok: boolean; message: string } => (
+      { ok: false, message: `This session is already on ${describeLocation(to, session.cwd)}.` }
+    )
+    let to: SessionLocation | null = null
+    if (asked) {
       // The switch may have been turned off since this session got the tool. Coming home stays possible.
       const preferences = await (this.hooks.remotePreferences ?? remoteClaudePreferences)()
       if (!preferences.otherMacs) {
         return { ok: false, message: 'Working on other Macs is turned off. Tell the person they can turn it on in Radius Settings, AI, Other Macs.' }
       }
-      const problem = await this.remoteSessions().checkDestination(to, sessionEnv ?? process.env)
-      if (problem) return { ok: false, message: problem }
+      // Asked for no folder while already on that Mac: there is nowhere to go.
+      if (!asked.cwd && from?.host === asked.host) return alreadyThere(from)
+      const resolved = await this.remoteSessions().resolveDestination(asked, sessionEnv ?? process.env)
+      if (!resolved.ok) return { ok: false, message: resolved.message }
+      to = resolved.location
     }
+    if (sameLocation(from, to)) return alreadyThere(to)
     session.pendingMove = { to }
     return {
       ok: true,

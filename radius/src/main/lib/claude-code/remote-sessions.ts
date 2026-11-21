@@ -19,6 +19,7 @@ import {
   copyTranscript,
   findRemoteHost,
   folderExists,
+  foldersNear,
   hostCommand,
   isAttachmentFolderName,
   listRemoteHosts,
@@ -44,6 +45,16 @@ export interface SessionLocation {
   /** The working directory on that Mac. */
   cwd: string
 }
+
+/** Where the model asked to go: a Mac, and a folder there when it named one (absolute, or `~/…`). */
+export interface MoveDestination {
+  host: string
+  cwd: string | null
+}
+
+export type ResolvedDestination =
+  | { ok: true; location: SessionLocation }
+  | { ok: false; message: string }
 
 export function sameLocation(a: SessionLocation | null, b: SessionLocation | null): boolean {
   return (a === null && b === null) || (a !== null && b !== null && a.host === b.host && a.cwd === b.cwd)
@@ -74,6 +85,7 @@ export interface RemoteSessionDependencies {
   mirrorFolder?: typeof mirrorFolder
   copyTranscript?: typeof copyTranscript
   folderExists?: typeof folderExists
+  foldersNear?: typeof foldersNear
   pinnedPlan?: () => PinnedRuntimePlan
   connectionFor?: (host: RemoteHost) => { program: string; args: string[] }
   attachmentRoot?: () => string
@@ -161,23 +173,44 @@ export class ClaudeCodeRemoteSessions {
   }
 
   /**
-   * Whether a session could run at `to`, as a sentence for the model when it
-   * could not. Checks reachability, the folder, the pinned runtime (installing
-   * it when missing) and sign-in, so a move fails before anything is stopped.
+   * Where a session asked to go to `to` would run, or a sentence for the model
+   * when it could not. No folder means that Mac's home folder, and `~/…` is a
+   * folder in it. Checks reachability, the folder, the pinned runtime
+   * (installing it when missing) and sign-in, so a move fails before anything
+   * is stopped.
    */
-  async checkDestination(to: SessionLocation, sessionEnv: NodeJS.ProcessEnv): Promise<string | null> {
+  async resolveDestination(to: MoveDestination, sessionEnv: NodeJS.ProcessEnv): Promise<ResolvedDestination> {
+    const refused = (message: string): ResolvedDestination => ({ ok: false, message })
     try {
-      if (!to.cwd.startsWith('/')) return `"${to.cwd}" is not an absolute path.`
+      const asked = to.cwd?.trim() ?? ''
+      const inHome = asked === '' || asked === '~' || asked.startsWith('~/')
+      if (!inHome && !asked.startsWith('/')) {
+        return refused(`"${asked}" is not an absolute path. Give one, or leave the path out to start in the home folder on ${to.host}.`)
+      }
       const host = this.host(to.host)
-      await this.prepare(host)
-      if (!await (this.deps.folderExists ?? folderExists)(host, to.cwd)) {
-        return `There is no folder ${to.cwd} on ${to.host}.`
+      const { prepared } = await this.prepare(host)
+      const home = prepared.home.replace(/\/+$/u, '') || '/'
+      const joined = inHome ? `${home}/${asked.slice(2)}` : asked
+      const cwd = joined.replace(/\/+$/u, '') || '/'
+      if (!await (this.deps.folderExists ?? folderExists)(host, cwd)) {
+        return refused(`There is no folder ${cwd} on ${to.host}. ${await this.describeSurroundings(host, cwd, home)}`)
       }
       await this.auth(sessionEnv)
-      return null
+      return { ok: true, location: { host: to.host, cwd } }
     } catch (error) {
-      return error instanceof Error ? error.message : String(error)
+      return refused(error instanceof Error ? error.message : String(error))
     }
+  }
+
+  /** What the model needs after naming a folder that is not there: what does exist, and the way in without a path. */
+  private async describeSurroundings(host: RemoteHost, cwd: string, home: string): Promise<string> {
+    const startInHome = 'Leave the path out to start in the home folder.'
+    const near = await (this.deps.foldersNear ?? foldersNear)(host, cwd, home).catch(() => null)
+    if (!near) return `The home folder there is ${home}. ${startInHome}`
+    const contents = near.names.length > 0 ? `it has these folders: ${near.names.join(', ')}` : 'it has no folders in it'
+    return near.folder === home
+      ? `The home folder there is ${home}; ${contents}. ${startInHome}`
+      : `The closest folder that exists is ${near.folder}; ${contents}. The home folder there is ${home}. ${startInHome}`
   }
 
   /** Get the other Mac ready and describe how to start the session's process there. */

@@ -66,6 +66,7 @@ const EMPTY_COUNTS = {
     mcp: 0,
     skills: 0,
     questions: 0,
+    hooks: 0,
     other: 0,
     runningCreated: 0,
     runningEdited: 0,
@@ -79,6 +80,7 @@ const EMPTY_COUNTS = {
     runningMcp: 0,
     runningSkills: 0,
     runningQuestions: 0,
+    runningHooks: 0,
     runningOther: 0,
 };
 function plural(count, singular, pluralValue = `${singular}s`) {
@@ -190,6 +192,43 @@ function fileChangeSummaryDetail(detail) {
         ? detail
         : { ...detail, ...fileChangeDetail(summaryTool), verb: detail.verb };
 }
+/** The tool a Claude Code session moves itself between Macs with, and how the model names this Mac. */
+const WORKSPACE_MOVE_TOOL = 'mcp__radius_workspace__switch_workspace';
+const WORKSPACE_MOVE_LOCAL = 'local';
+function isHookItem(item) {
+    return item.toolName === 'Hook';
+}
+/**
+ * A hook's label without its leading verb, since the row supplies one:
+ * "Ran Stop hook: notify" is shown as "Ran" + "Stop hook: notify".
+ */
+function hookTitle(item) {
+    const label = (item.label || '').trim();
+    const stopped = /^Hook (failed|cancelled): (.+)$/u.exec(label);
+    if (stopped)
+        return `hook: ${stopped[2]} (${stopped[1]})`;
+    return label.replace(/^(?:Running|Ran)\s+/u, '') || 'hook';
+}
+/** A session move reads as what happened to it, not as a tool call: the tool only schedules the move. */
+function workspaceMoveDetail(item) {
+    if (item.toolName !== WORKSPACE_MOVE_TOOL)
+        return null;
+    const { args, success, error } = extractPayload(item);
+    const machine = typeof args.machine === 'string' ? args.machine.trim() : '';
+    // Only the tool's own answer says a move was scheduled or refused. A call that
+    // ended without one (the turn was stopped while the other Mac was being
+    // checked) scheduled nothing, whatever status the call was left with.
+    const outcome = Object.keys(error).length > 0
+        ? 'Could not move'
+        : Object.keys(success).length > 0 ? 'Started move' : null;
+    return {
+        key: item.key,
+        verb: 'called',
+        prefix: outcome ? { active: outcome, settled: outcome } : { active: 'Moving', settled: 'Did not move' },
+        label: !machine ? 'to another Mac' : machine === WORKSPACE_MOVE_LOCAL ? 'to this Mac' : `to ${machine}`,
+        tool: item,
+    };
+}
 function classifyTool(item) {
     const browserToolName = getBrowserHarnessPresentationToolName(item);
     const label = item.label || item.toolName || 'tool';
@@ -211,6 +250,12 @@ function classifyTool(item) {
             label: getBrowserHarnessDetailLabel(browserToolName, meaningfulToolLabel(label) || 'browser harness'),
             tool: item,
         };
+    }
+    const workspaceMove = workspaceMoveDetail(item);
+    if (workspaceMove)
+        return workspaceMove;
+    if (isHookItem(item)) {
+        return { key: item.key, verb: 'ran', label: hookTitle(item), isHook: true, tool: item };
     }
     if (metadata?.kind === 'edit' || metadata?.kind === 'write' || /(?:edit|write|patch|applypatch)/.test(toolName)) {
         return fileChangeDetail(item);
@@ -346,6 +391,8 @@ function buildWorkModel(items) {
         const isRunning = detail.isRunning === true;
         if (isBrowserHarnessDetail(detail))
             isRunning ? counts.runningBrowser += 1 : counts.browser += 1;
+        else if (detail.isHook)
+            isRunning ? counts.runningHooks += 1 : counts.hooks += 1;
         else if (detail.verb === 'created')
             isRunning ? counts.runningCreated += 1 : counts.created += 1;
         else if (detail.verb === 'edited')
@@ -458,6 +505,8 @@ function generateWorkSummary(model) {
     }
     pushSummaryPart(parts, 'ran', counts.commands, 'command');
     pushSummaryPart(parts, 'ran', counts.runningCommands, 'command', undefined, true);
+    pushSummaryPart(parts, 'ran', counts.hooks, 'hook');
+    pushSummaryPart(parts, 'ran', counts.runningHooks, 'hook', undefined, true);
     pushSummaryPart(parts, 'asked', counts.questions, 'question');
     pushSummaryPart(parts, 'asked', counts.runningQuestions, 'question', undefined, true);
     pushSummaryPart(parts, 'fetched', counts.fetched, 'page');
@@ -473,10 +522,12 @@ function generateWorkSummary(model) {
     pushSummaryPart(parts, 'used', counts.runningOther, 'action', undefined, true);
     return parts.join(', ');
 }
-function detailPrefix(verb, active) {
-    if (verb === 'explored')
+function detailPrefix(detail, active) {
+    if (detail.prefix)
+        return active ? detail.prefix.active : detail.prefix.settled;
+    if (detail.verb === 'explored')
         return active ? 'Reading' : 'Read';
-    return sentenceVerb(verb, active);
+    return sentenceVerb(detail.verb, active);
 }
 function detailTitle(detail, active) {
     const browserToolName = detail.tool ? getBrowserHarnessPresentationToolName(detail.tool) : undefined;
@@ -488,7 +539,7 @@ function detailTitle(detail, active) {
         typeof detail.plus === 'number' ? `+${detail.plus}` : null,
         typeof detail.minus === 'number' ? `-${detail.minus}` : null,
     ].filter(Boolean);
-    return [detailPrefix(detail.verb, active), label, ...deltas].filter(Boolean).join(' ');
+    return [detailPrefix(detail, active), label, ...deltas].filter(Boolean).join(' ');
 }
 function expandedFileChangeTitle(detail, active = false) {
     return detailTitle(detail, active);
@@ -578,7 +629,7 @@ function filePathFromEventTarget(target) {
     return link?.dataset.filePath?.trim() || null;
 }
 function WorkDetailContent({ detail, active, fileNameMode = 'button', }) {
-    const prefix = detailPrefix(detail.verb, active);
+    const prefix = detailPrefix(detail, active);
     if (detail.fileName) {
         return (<>
         <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
@@ -861,7 +912,9 @@ function activityIconForWorkModel(model, latestDetail, isActive) {
 }
 function commandOutputFromTool(item) {
     const { args, success, error, streamingOutput } = extractPayload(item);
-    const command = commandFromTool(item) || meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')) || 'command';
+    const command = commandFromTool(item)
+        || (isHookItem(item) ? hookTitle(item) : meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')))
+        || 'command';
     const stdout = commandOutputToString(success.stdout ?? error.stdout);
     const stderr = commandOutputToString(success.stderr ?? error.stderr);
     const content = commandOutputToString(success.content ?? error.content ?? success.text ?? error.message);
@@ -881,7 +934,7 @@ function CommandShellDisclosure({ detail, active }) {
     const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext);
     const tool = detail.tool;
     const commandInfo = React.useMemo(() => tool ? commandOutputFromTool(tool) : { command: detail.label, output: '', exitCode: undefined, hasError: false }, [detail.label, tool]);
-    const verb = detailPrefix(detail.verb, active);
+    const verb = detailPrefix(detail, active);
     const title = detail.verb === 'ran'
         ? `${verb} ${commandInfo.command || detail.label}`.trim()
         : detailTitle(detail, active);
@@ -1081,7 +1134,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
         : false;
     const displayedTitlePrefix = titlePrefix;
     const summaryTitleContent = isFileChangeDetail(fileChangeTitleDetail) ? (<>
-      <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail.verb, fileChangeTitleIsRunning)}</span>
+      <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail, fileChangeTitleIsRunning)}</span>
       <FileNameLink detail={fileChangeTitleDetail} mode="target"/>
       {typeof fileChangeTitleDetail.plus === 'number' || typeof fileChangeTitleDetail.minus === 'number' ? (<RollingDiffStats linesAdded={fileChangeTitleDetail.plus ?? 0} linesRemoved={fileChangeTitleDetail.minus ?? 0}/>) : null}
     </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>);

@@ -11,6 +11,7 @@ import {
   MACHINE_ID_SCRIPT,
   findRemoteHost,
   folderExists,
+  foldersNear,
   listRemoteHosts,
   mirrorFolder,
   prepareHost,
@@ -63,6 +64,19 @@ test('a script runs on the other Mac with its own home folder, and arguments sur
   assert.equal(result.stdout, `${home}|it's|two words`)
   assert.equal(await folderExists(host, home), true)
   assert.equal(await folderExists(host, join(home, 'missing')), false)
+})
+
+test('around a folder that is not there: the closest one that exists and the folders in it', async (t) => {
+  const { host, home } = otherMac(t)
+  mkdirSync(join(home, 'code', 'app one'), { recursive: true })
+  mkdirSync(join(home, 'code', 'app-2'))
+  mkdirSync(join(home, 'code', '.hidden'))
+  writeFileSync(join(home, 'code', 'notes.txt'), 'a file, not a folder')
+  assert.deepEqual(await foldersNear(host, join(home, 'code', 'nope', 'deeper'), home), { folder: join(home, 'code'), names: ['app one', 'app-2'] })
+  // Another Mac's home folder says nothing useful above it: the answer is this account's home.
+  const elsewhere = await foldersNear(host, '/Users/someone-else-entirely/project', home)
+  assert.equal(elsewhere?.folder, home)
+  assert.ok(elsewhere?.names.includes('code'))
 })
 
 test('a host with the pinned runtime is ready without installing anything', async (t) => {

@@ -401,6 +401,69 @@ describe('SharedInterleavedExploreView', () => {
     expect(row?.textContent).toContain(`+${added}-${removed}`)
   })
 
+  it('names a session move and a hook for what happened, not as "Running tool" or a doubled verb', async () => {
+    const moveTool = (key: string, machine: string, result?: Record<string, unknown>, status: ToolItem['status'] = 'completed'): ToolItem => ({
+      kind: 'tool',
+      key,
+      runId: 'run-1',
+      callId: key,
+      label: 'switch_workspace',
+      status,
+      toolName: 'mcp__radius_workspace__switch_workspace',
+      tool: { kind: 'unknown', protocol: 'mcp', isExploreLike: false, mcp: { serverId: 'radius_workspace', toolName: 'switch_workspace' } },
+      payload: { args: { machine }, ...(result ? { result } : {}) },
+    })
+    const hookTool = (key: string, label: string): ToolItem => ({
+      kind: 'tool',
+      key,
+      runId: 'run-1',
+      callId: key,
+      label,
+      status: 'completed',
+      toolName: 'Hook',
+      tool: { kind: 'unknown', protocol: 'native', isExploreLike: false },
+      payload: { result: { success: { text: 'done' } } },
+    })
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={completedExploreItem([
+            hookTool('hook-1', 'Ran Stop hook: notify-team'),
+            hookTool('hook-2', 'Hook failed: lint-gate'),
+            moveTool('move-1', 'mini', { error: { message: 'There is no folder /Users/me on mini.' } }),
+            moveTool('move-2', 'mini', { success: { text: 'The move to mini:/Users/dev is scheduled.' } }),
+            moveTool('move-3', 'local', { success: { text: 'The move to this Mac:/Users/me/app is scheduled.' } }),
+            // Stopped while the other Mac was being checked: no answer came back, so nothing was scheduled.
+            moveTool('move-4', 'studio', undefined, 'completed'),
+            moveTool('move-5', 'desk', undefined, 'cancelled'),
+            moveTool('move-6', 'attic', undefined, 'started'),
+          ])}
+          isStreaming={false}
+        />,
+      )
+    })
+    const header = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    // Hooks are not commands the model ran.
+    expect(header?.textContent).toContain('Ran 2 hooks, called 5 tools, calling 1 tool')
+    await act(async () => { header?.click() })
+    const text = container.textContent ?? ''
+    expect(text).toContain('Ran Stop hook: notify-team')
+    expect(text).toContain('Ran hook: lint-gate (failed)')
+    expect(text).not.toContain('Ran Ran')
+    // The opening words and the destination are separate spans, spaced by the row's layout.
+    expect(text).toContain('Could not moveto mini')
+    expect(text).toContain('Started moveto mini')
+    expect(text).toContain('Started moveto this Mac')
+    expect(text).toContain('Did not moveto studio')
+    expect(text).toContain('Did not moveto desk')
+    // A call that is still running has not been answered yet.
+    expect(text).toContain('Movingto attic')
+    expect(text).not.toContain('Started moveto studio')
+    expect(text).not.toContain('Called')
+    expect(text).not.toContain('Running tool')
+    expect(text).not.toContain('switch_workspace')
+  })
+
   it('keeps active shell command panels collapsed until the user expands them', async () => {
     await act(async () => {
       root.render(

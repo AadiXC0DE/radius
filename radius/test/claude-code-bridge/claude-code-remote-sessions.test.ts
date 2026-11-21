@@ -177,20 +177,69 @@ test('a move takes the transcript and the files attached earlier, and says where
 })
 
 test('a destination is checked before anything is stopped, and each problem is a sentence the model can repeat', async () => {
-  const { sessions } = fakeRemote()
-  assert.equal(await sessions.checkDestination({ host: 'mini', cwd: '/Users/dev/app' }, {}), null)
-  assert.equal(await sessions.checkDestination({ host: 'mini', cwd: 'app' }, {}), '"app" is not an absolute path.')
-  assert.equal(await sessions.checkDestination({ host: 'mini', cwd: '/Users/dev/nope' }, {}), 'There is no folder /Users/dev/nope on mini.')
-  assert.match(await sessions.checkDestination({ host: 'studio', cwd: '/x' }, {}) ?? '', /"studio" is not one of this Mac's other Macs \(mini\)/)
+  const { sessions } = fakeRemote({ foldersNear: async () => null })
+  const message = async (remote: typeof sessions, cwd: string | null, host = 'mini'): Promise<string> => {
+    const resolved = await remote.resolveDestination({ host, cwd }, {})
+    return resolved.ok ? '' : resolved.message
+  }
+  assert.deepEqual(await sessions.resolveDestination({ host: 'mini', cwd: '/Users/dev/app' }, {}), { ok: true, location: { host: 'mini', cwd: '/Users/dev/app' } })
+  assert.match(await message(sessions, 'app'), /^"app" is not an absolute path\. Give one, or leave the path out to start in the home folder on mini\.$/)
+  assert.equal(await message(sessions, '/Users/dev/nope'), 'There is no folder /Users/dev/nope on mini. The home folder there is /Users/dev. Leave the path out to start in the home folder.')
+  assert.match(await message(sessions, '/x', 'studio'), /"studio" is not one of this Mac's other Macs \(mini\)/)
   const signedOut = fakeRemote({ resolveAuth: async () => null }).sessions
-  assert.match(await signedOut.checkDestination({ host: 'mini', cwd: '/Users/dev/app' }, {}) ?? '', /has no sign-in to use on another Mac/)
+  assert.match(await message(signedOut, '/Users/dev/app'), /has no sign-in to use on another Mac/)
   const unreachable = fakeRemote({ prepareHost: async () => { throw new Error('Could not get mini ready for Claude Code 0.3.312: Connection refused') } }).sessions
-  assert.match(await unreachable.checkDestination({ host: 'mini', cwd: '/Users/dev/app' }, {}) ?? '', /Connection refused/)
+  assert.match(await message(unreachable, '/Users/dev/app'), /Connection refused/)
 })
 
-test('the tool tells the model which machines exist and where the session is now', () => {
-  const description = switchWorkspaceDescription([{ name: 'mini', target: 't' }, { name: 'studio', target: 't2' }], { host: 'mini', cwd: '/x' })
-  assert.match(description, /Machines: local, mini, studio/)
-  assert.match(description, /This session is now on: mini\./)
+test('no folder means the home folder on that Mac, and ~ is a folder in it', async () => {
+  const asked: string[] = []
+  const { sessions } = fakeRemote({ folderExists: async (_place, folder) => { asked.push(folder); return true } })
+  const at = async (cwd: string | null): Promise<string> => {
+    const resolved = await sessions.resolveDestination({ host: 'mini', cwd }, {})
+    return resolved.ok ? resolved.location.cwd : resolved.message
+  }
+  // The laptop's own paths are not guessed at: the other Mac says where its home is.
+  assert.equal(await at(null), '/Users/dev')
+  assert.equal(await at('  '), '/Users/dev')
+  assert.equal(await at('~'), '/Users/dev')
+  assert.equal(await at('~/code/app/'), '/Users/dev/code/app')
+  assert.equal(await at('/Users/dev/app/'), '/Users/dev/app')
+  assert.deepEqual(asked, ['/Users/dev', '/Users/dev', '/Users/dev', '/Users/dev/code/app', '/Users/dev/app'])
+})
+
+test('a folder that is not there is answered with what is, so the next try is not a guess', async () => {
+  const looked: Array<{ folder: string; home: string }> = []
+  const inHome = fakeRemote({
+    foldersNear: async (_place, folder, home) => { looked.push({ folder, home }); return { folder: '/Users/dev', names: ['Desktop', 'code'] } },
+  }).sessions
+  const refusal = async (remote: typeof inHome, cwd: string): Promise<string> => {
+    const resolved = await remote.resolveDestination({ host: 'mini', cwd }, {})
+    return resolved.ok ? '' : resolved.message
+  }
+  // The laptop's home folder, tried on a Mac where the account has another name.
+  assert.equal(
+    await refusal(inHome, '/Users/me'),
+    'There is no folder /Users/me on mini. The home folder there is /Users/dev; it has these folders: Desktop, code. Leave the path out to start in the home folder.',
+  )
+  assert.deepEqual(looked, [{ folder: '/Users/me', home: '/Users/dev' }])
+
+  const deeper = fakeRemote({ foldersNear: async () => ({ folder: '/Users/dev/code', names: ['app-2'] }) }).sessions
+  assert.equal(
+    await refusal(deeper, '/Users/dev/code/nope'),
+    'There is no folder /Users/dev/code/nope on mini. The closest folder that exists is /Users/dev/code; it has these folders: app-2. The home folder there is /Users/dev. Leave the path out to start in the home folder.',
+  )
+  const empty = fakeRemote({ foldersNear: async () => ({ folder: '/Users/dev', names: [] }) }).sessions
+  assert.match(await refusal(empty, '/Users/dev/nope'), /The home folder there is \/Users\/m6; it has no folders in it\./)
+  // Looking around is a courtesy: when it fails, the refusal still names the home folder.
+  const blind = fakeRemote({ foldersNear: async () => { throw new Error('ssh: timed out') } }).sessions
+  assert.equal(await refusal(blind, '/Users/dev/nope'), 'There is no folder /Users/dev/nope on mini. The home folder there is /Users/dev. Leave the path out to start in the home folder.')
+})
+
+test('the tool tells the model which machines exist, whose account each has, and where the session is now', () => {
+  const description = switchWorkspaceDescription([{ name: 'mini', target: 't', user: 'devrunner' }, { name: 'studio', target: 't2' }], { host: 'mini', cwd: '/x' })
+  assert.match(description, /Machines: "local" \(the Mac Radius runs on\), "mini" \(account devrunner\), "studio"\./)
+  assert.match(description, /This session is now on: mini, in \/x\./)
+  assert.match(description, /leave `path` out: the session starts in that Mac's home folder/)
   assert.match(switchWorkspaceDescription([], null), /This session is now on: local\./)
 })

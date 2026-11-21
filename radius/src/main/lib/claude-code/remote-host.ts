@@ -19,6 +19,8 @@ export interface RemoteHost {
    * ssh alias or rig name can come to point at a different one.
    */
   machineId?: string
+  /** The account sessions run under there, when the Mac was added with `radius machine add`. */
+  user?: string
 }
 
 const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/u
@@ -41,7 +43,12 @@ export function listRemoteHosts(env: NodeJS.ProcessEnv = process.env): RemoteHos
   const hosts = new Map<string, RemoteHost>()
   try {
     for (const machine of listRemoteMachines()) {
-      hosts.set(machine.name, { name: machine.name, target: machine.target, machineId: machine.machineId })
+      hosts.set(machine.name, {
+        name: machine.name,
+        target: machine.target,
+        machineId: machine.machineId,
+        ...(machine.user ? { user: machine.user } : {}),
+      })
     }
   } catch {
     // An unreadable registry means no added Macs, not a failed turn.
@@ -454,6 +461,34 @@ export async function mirrorFolder(
 export async function folderExists(place: Place, folder: string): Promise<boolean> {
   const result = await runScript(place, '[ -d "$1" ]', [folder], { timeoutMs: 20_000 })
   return result.status === 0
+}
+
+/**
+ * `$1` a path, `$2` the home folder: prints the closest folder at or above the
+ * path that exists (the home folder when that would be `/` or `/Users`), then
+ * the folders inside it, one per line.
+ */
+const FOLDERS_NEAR_SCRIPT = [
+  'dir=$1;',
+  'while [ "$dir" != / ] && [ ! -d "$dir" ]; do dir=$(dirname "$dir"); done;',
+  'case "$dir" in /|/Users) dir=$2 ;; esac;',
+  'printf "%s\\n" "$dir";',
+  'cd "$dir" 2>/dev/null || exit 0;',
+  'ls -1p 2>/dev/null | sed -n \'s,/$,,p\' | head -n "$3"',
+].join(' ')
+
+const FOLDERS_NEAR_LIMIT = 40
+
+/**
+ * What is around a path that is not a folder: the closest folder that does
+ * exist, and the names of the folders in it (hidden ones left out, at most
+ * 40). Null when the place could not be asked.
+ */
+export async function foldersNear(place: Place, folder: string, home: string): Promise<{ folder: string; names: string[] } | null> {
+  const result = await runScript(place, FOLDERS_NEAR_SCRIPT, [folder, home, String(FOLDERS_NEAR_LIMIT)], { timeoutMs: 20_000 })
+  if (result.status !== 0) return null
+  const [nearest, ...names] = result.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+  return nearest ? { folder: nearest, names } : null
 }
 
 /** `$1` Claude's config folder ('' = ~/.claude), `$2` session id, then folders: prints every `<folder>/<name>` the transcript mentions. */

@@ -2186,7 +2186,8 @@ test('the model moves its own session to another Mac and back: checked first, mo
       resolveAuth: async () => ({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'tok' }, source: 'stored-token' }),
       mirrorFolder: async (from, to) => { if (from.place) pulls.push(`${from.place.name}:${from.folder} -> ${to.folder}`) },
       copyTranscript: async (id, from, to) => { moved.push({ id, from: where(from), to: where(to) }) },
-      folderExists: async (_place, folder) => folder === '/Users/dev/app',
+      folderExists: async (_place, folder) => folder === '/Users/dev/app' || folder === '/Users/dev',
+      foldersNear: async (_place, _folder, home) => ({ folder: home, names: ['app'] }),
       pinnedPlan: () => ({ version: '0.3.312', executable: 'package/claude', downloads: {} }),
       connectionFor: () => ({ program: 'ssh', args: ['-T', 'dev@mini.local'] }),
       attachmentRoot: () => '/nowhere/chat-attachments',
@@ -2214,14 +2215,22 @@ test('the model moves its own session to another Mac and back: checked first, mo
     await waitUntil(() => clients.length === 1)
     clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
     assert.equal(options(0).remote, undefined)
-    assert.match(tool(0).description, /Machines: local, mini/)
+    assert.match(tool(0).description, /Machines: "local" \(the Mac Radius runs on\), "mini"\./)
 
     // A destination that cannot work is refused while the session keeps running here.
     const refused = await tool(0).handler({ machine: 'mini', path: '/Users/dev/nope' }, {})
     assert.equal(refused.isError, true)
-    assert.equal(refused.content[0].text, 'There is no folder /Users/dev/nope on mini.')
+    assert.equal(
+      refused.content[0].text,
+      'There is no folder /Users/dev/nope on mini. The home folder there is /Users/dev; it has these folders: app. Leave the path out to start in the home folder.',
+    )
     const here = await tool(0).handler({ machine: 'local' }, {})
     assert.match(here.content[0].text, /already on this Mac/)
+
+    // No folder named: the session would start in that Mac's home folder, and the reply says where that is.
+    const home = await tool(0).handler({ machine: 'mini' }, {})
+    assert.equal(home.isError, false)
+    assert.match(home.content[0].text, /The move to mini:\/Users\/m6 is scheduled/)
 
     const scheduled = await tool(0).handler({ machine: 'mini', path: '/Users/dev/app' }, {})
     assert.equal(scheduled.isError, false)
@@ -2243,7 +2252,11 @@ test('the model moves its own session to another Mac and back: checked first, mo
     assert.equal(agentTurns[0]?.reason, 'auto-continuation')
     await waitUntil(() => clients[1].sent.length === 1)
     assert.match(clients[1].sent[0].text, /This session now runs on mini:\/Users\/m6\/app/)
-    assert.match(tool(1).description, /This session is now on: mini\./)
+    assert.match(tool(1).description, /This session is now on: mini, in \/Users\/m6\/app\./)
+    // Asked for the Mac it is already on, with no folder: there is nowhere to go.
+    const same = await tool(1).handler({ machine: 'mini' }, {})
+    assert.equal(same.isError, true)
+    assert.match(same.content[0].text, /already on mini:\/Users\/m6\/app/)
     const notice = agentTurns[0]?.recorder.events.find((event) => JSON.stringify(event).includes('Moved the Claude Code session to mini:/Users/dev/app.'))
     assert.ok(notice, 'the transcript says where the session went')
 
