@@ -27,6 +27,7 @@ test('bar cursor rasterizes at full font height and aligns with the text baselin
           const canvas=document.createElement('canvas');document.body.append(canvas);
           const renderer=new CanvasRenderer(canvas,{fontSize:12,fontFamily:'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',cursorStyle:'bar',cursorBlink:false,
             theme:{background:'#ffffff',foreground:'#24292f',cursor:'#111827'}});
+          renderer.setFocused(true);
           if(before){
             // Reproduce the previous M-ink measurement while retaining the
             // production text/cursor drawing code for the baseline comparison.

@@ -10,6 +10,7 @@ test('only the focused terminal blinks; visible split peers and inactive documen
   })
   const { window } = dom
   const frames = new Map<number, FrameRequestCallback>(), intervals = new Map<number, () => void>()
+  const outlines = new Map<HTMLCanvasElement, number>()
   let nextId = 0, documentFocused = true, hidden = false, paints = 0
   const saved = new Map<string, PropertyDescriptor | undefined>()
   const globals: Record<string, unknown> = {
@@ -34,24 +35,30 @@ test('only the focused terminal blinks; visible split peers and inactive documen
   Object.defineProperty(window.document, 'hidden', { get: () => hidden })
   window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
   window.HTMLElement.prototype.checkVisibility = function () { return this.isConnected && !this.hidden }
-  window.HTMLCanvasElement.prototype.getContext = (() => new Proxy({
-    measureText: () => ({ width: 8, actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3 }),
-  }, { get: (target, name) => Reflect.get(target, name) ?? (() => {}) })) as unknown as typeof window.HTMLCanvasElement.prototype.getContext
+  window.HTMLCanvasElement.prototype.getContext = (function (this: HTMLCanvasElement) {
+    return new Proxy({
+      measureText: () => ({ width: 8, actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3 }),
+      strokeRect: () => outlines.set(this, (outlines.get(this) ?? 0) + 1),
+    }, { get: (target, name) => Reflect.get(target, name) ?? (() => {}) })
+  }) as unknown as typeof window.HTMLCanvasElement.prototype.getContext
   const { ghostty } = await instantiateGhostty(await readFile(new URL('../../../packages/ghostty-terminal/assets/ghostty-vt.wasm', import.meta.url)))
   const terminals = [new Terminal({ ghostty, cols: 20, rows: 4, cursorBlink: true }),
     new Terminal({ ghostty, cols: 20, rows: 4, cursorBlink: true })]
   const tick = () => {
+    outlines.clear()
     const callbacks = [...frames.values()]; frames.clear()
     callbacks.forEach(callback => callback(performance.now()))
   }
   const caretVisible = (terminal: Terminal) =>
     (terminal as unknown as { renderer: { cursorVisible: boolean } }).renderer.cursorVisible
+  const isOutlined = (terminal: Terminal) => outlines.has(terminal.element!.querySelector('canvas')!)
   try {
     terminals.forEach((terminal, index) => {
       terminal.open(window.document.getElementById(index ? 'two' : 'one')!)
       terminal.onRender(() => { paints++ })
     })
     tick()
+    terminals.forEach(terminal => assert(isOutlined(terminal), 'Initially unfocused terminals paint outlines'))
     assert.equal(intervals.size, 0, 'Opening a visible, unfocused terminal must not start blinking')
     const [first, second] = terminals
     for (let cycle = 0; cycle < 4; cycle++) {
@@ -67,6 +74,8 @@ test('only the focused terminal blinks; visible split peers and inactive documen
       assert.equal(caretVisible(first), true, 'Blur restores a steady visible cursor, including its off phase')
       assert.equal(intervals.size, 1, 'Only one split peer may own a timer')
       tick()
+      assert(isOutlined(first), 'An inactive split peer paints a hollow cursor, including after the blink off phase')
+      assert(!isOutlined(second))
       window.document.getElementById('composer')!.focus()
       assert.equal(intervals.size, 0, 'Composer/search focus stops terminal blinking immediately')
       assert.equal(caretVisible(second), true)
@@ -101,6 +110,8 @@ test('only the focused terminal blinks; visible split peers and inactive documen
     assert.equal(caretVisible(first), false, 'Blinking resumes once input is idle')
     documentFocused = false
     window.dispatchEvent(new window.Event('blur'))
+    tick()
+    assert(isOutlined(first), 'Window blur paints an outline even while the textarea remains activeElement')
     assert.equal(window.document.activeElement, first.textarea, 'A guest/window blur may retain its DOM activeElement')
     assert.equal(intervals.size, 0)
     first.options.cursorBlink = false
@@ -109,6 +120,8 @@ test('only the focused terminal blinks; visible split peers and inactive documen
     assert.equal(intervals.size, 0, 'Visibility and settings must not override document focus')
     documentFocused = true
     window.dispatchEvent(new window.Event('focus'))
+    tick()
+    assert(!isOutlined(first), 'Window focus restores the configured cursor shape')
     assert.equal(intervals.size, 1)
     hidden = true; window.document.dispatchEvent(new window.Event('visibilitychange'))
     assert.equal(intervals.size, 0)
