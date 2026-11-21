@@ -127,6 +127,22 @@ test('restored pinned tabs use Chromium page-cache pixels before favicon URLs ar
   assert.deepEqual(project('https://other.example/', []), [], 'do not carry an old icon across navigation')
 })
 
+test('native tab snapshots show link destinations before page titles arrive', () => {
+  const { input } = nativeShellTestState()
+  const loadingTab = nativeShellTestTab(1, {
+    url: 'https://www.example.com/article', title: '', loading: true,
+  })
+  const project = (tab: typeof loadingTab) => sanitizeNativeBrowserShellState(
+    selectNativeBrowserShellState({ ...input, tabs: [tab] }),
+  ).tabs[0]
+
+  assert.equal(project(loadingTab)?.title, 'example.com/article')
+  assert.equal(project({ ...loadingTab, url: 'https://example.org/redirected' })?.title, 'example.org/redirected')
+  assert.equal(project({ ...loadingTab, title: 'Article', loading: false })?.title, 'Article')
+  assert.equal(project({ ...loadingTab, loading: false })?.title, 'example.com/article', 'untitled pages keep their destination after loading')
+  assert.equal(project({ ...loadingTab, displayTitle: 'My link', displayTitleSource: 'user' })?.title, 'My link')
+})
+
 test('native browser shell state rejects invalid tab identities and caps untrusted strings', () => {
   const state = sanitizeNativeBrowserShellState({
     shellId: 's'.repeat(300),
