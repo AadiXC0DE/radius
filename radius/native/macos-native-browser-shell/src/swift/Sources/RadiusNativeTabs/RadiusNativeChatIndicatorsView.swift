@@ -23,7 +23,7 @@ final class RadiusNativeChatIndicatorsView: NSButton {
     needsDisplay = true
   }
   /// Reserves space before close/audio controls, including when they are hidden.
-  func layoutBadge(title: CGRect, pinnedIcon: CGRect? = nil) -> CGRect {
+  func layoutBadge(title: CGRect, pinnedIcon: CGRect? = nil, trailingLimit: CGFloat? = nil) -> CGRect {
     guard !isHidden, let state = annotation else { return title }
     compact = pinnedIcon != nil
     if let icon = pinnedIcon {
@@ -31,7 +31,8 @@ final class RadiusNativeChatIndicatorsView: NSButton {
       return title
     }
     let width: CGFloat = CGFloat((state.worktree ? 1 : 0) + (state.pullRequest != nil ? 1 : 0)) * 18
-    frame = CGRect(x: max(title.minX, title.maxX - width), y: title.midY - 10, width: width, height: 20)
+    let trailing = min(title.maxX, trailingLimit ?? title.maxX)
+    frame = CGRect(x: max(title.minX, trailing - width), y: title.midY - 10, width: width, height: 20)
     return CGRect(x: title.minX, y: title.minY, width: max(0, frame.minX - title.minX - 4), height: title.height)
   }
   override func draw(_ dirtyRect: NSRect) {

@@ -1107,7 +1107,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
     activityView.frame = geometry.closeFrame
     shortcutHintView.layoutBadge(anchor: geometry.closeFrame)
     titleLabel.frame = shortcutHintView.titleFrameAvoidingBadge(geometry.titleFrame)
-    titleLabel.frame = chatIndicatorsView.layoutBadge(title: titleLabel.frame)
+    titleLabel.frame = chatIndicatorsView.layoutBadge(title: titleLabel.frame, trailingLimit: geometry.closeFrame.minX - 4)
   }
 
   @objc private func closePressed() {
@@ -1616,7 +1616,8 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     statusView.frame = geometry.statusFrame
     titleLabel.frame = isPinnedTile ? geometry.titleFrame
       : shortcutHintView.titleFrameAvoidingBadge(geometry.titleFrame)
-    titleLabel.frame = chatIndicatorsView.layoutBadge(title: titleLabel.frame, pinnedIcon: isPinnedTile ? geometry.iconFrame : nil)
+    titleLabel.frame = chatIndicatorsView.layoutBadge(title: titleLabel.frame, pinnedIcon: isPinnedTile ? geometry.iconFrame : nil,
+      trailingLimit: geometry.closeFrame.minX - 4)
     if isPinnedTile && titleLabel.isEditing { titleLabel.frame = bounds.insetBy(dx: 5, dy: 0) }
     titleLabel.isHidden = (isPinnedTile && !titleLabel.isEditing) || isSpacer || isSplit || (isHeader && groupHeaderView?.isHidden == false)
     if isSplit {
