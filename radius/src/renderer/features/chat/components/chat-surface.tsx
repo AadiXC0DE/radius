@@ -1608,7 +1608,7 @@ function ShellChatComposerControllerHost({
     restoreAttachments,
   } = attachments
   const isStreaming = session.isStreaming
-  const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(session.agentRuns)
+  const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(session.agentRuns, session.activeTurnId)
   const staleResumeGateRef = React.useRef<StaleResumeGate<PreparedChatSend> | null>(null)
   const agentConnectGateRef = React.useRef<AgentConnectGate<PreparedChatSend> | null>(null)
   // The composer's draft changed: text edited, attachment added or removed,

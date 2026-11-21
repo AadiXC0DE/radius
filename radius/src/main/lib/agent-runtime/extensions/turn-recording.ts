@@ -193,6 +193,7 @@ export class ConversationRecorder {
   turnSink(sink: RuntimeAgentTurnSink, turn: { extensionId: string; provider: string; modelId: string | null; userText: string }): RuntimeAgentTurnSink {
     this.write({ call: 'turn.start', ...turn })
     return {
+      ...(sink.readyForSteer ? { readyForSteer: () => sink.readyForSteer?.() } : {}),
       ...(sink.reportDiagnostic ? { reportDiagnostic: (signal) => sink.reportDiagnostic?.(signal) } : {}),
       emitEvent: (event, modelId) => {
         this.write({ call: 'emitEvent', event, modelId })

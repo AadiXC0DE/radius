@@ -3,6 +3,8 @@ import type { PageReferenceLike } from '@inspector/chat-ui'
 
 export type PendingUserMessage = {
   clientMessageId: string
+  /** Queue chip replaced by this optimistic steer. */
+  queuedMessageId?: string
   displayText: string
   htmlContent?: string
   createdAt: number

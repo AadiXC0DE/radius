@@ -52,6 +52,8 @@ export interface RuntimeAgentConversationTitleUpdate {
 }
 
 export interface RuntimeAgentTurnSink {
+  /** The provider has an active native turn that can accept steering. */
+  readyForSteer?(): void
   reportDiagnostic?(signal: TurnRuntimeDiagnostic): void
   emitEvent(event: AgentEvent, modelId: string): void
   emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
