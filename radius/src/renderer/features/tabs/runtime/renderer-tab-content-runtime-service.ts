@@ -1076,7 +1076,7 @@ export class RendererTabContentRuntimeService {
     })
     this.tabSplit.bind(owner, {
       ...binding.splitLifecycle,
-      closeTab: (tabId, expectedLayoutRevision) => this.tabClose.closeTab(tabId, {
+      closeTab: (tabId, expectedLayoutRevision) => this.tabClose.requestCloseTab(tabId, {
         causeLabel: 'runtime.close-split-cell',
         expectedLayoutRevision,
       }),
@@ -1360,14 +1360,14 @@ export class RendererTabContentRuntimeService {
       deleteTabGroup: (groupId) => {
         void this.deleteTabGroup(owner, groupId)
       },
-      removeTab: (tabId) => this.closeTab(owner, tabId),
+      removeTab: (tabId) => this.requestCloseTab(owner, tabId),
       getWebContentsById: (tabId) => this.getWebContentsById(owner, tabId),
       focusSplitCell: (cellId) => this.currentBinding(owner)
         ? this.tabSplit.focusSplitCell(cellId)
         : Promise.resolve(),
       closeSplitCell: (cellId) => this.currentBinding(owner)
-        ? this.tabSplit.closeSplitCell(cellId)
-        : Promise.resolve(false),
+        ? this.tabSplit.requestCloseSplitCell(cellId)
+        : Promise.resolve({ closed: false, reason: 'runtime-unbound' }),
       setSplitSizes: (splitId, sizes) => this.currentBinding(owner)
         ? this.tabSplit.setSplitSizes(splitId, sizes)
         : null,
@@ -1447,10 +1447,14 @@ export class RendererTabContentRuntimeService {
     })
   }
 
-  private closeTab(owner: object, tabId: number): Promise<boolean> {
+  private async closeTab(owner: object, tabId: number): Promise<boolean> {
+    return (await this.requestCloseTab(owner, tabId)).closed
+  }
+
+  private requestCloseTab(owner: object, tabId: number): Promise<ElectronWebContentsCloseResult> {
     const binding = this.currentBinding(owner)
-    if (!binding) return Promise.resolve(false)
-    return this.tabClose.closeTab(tabId, {
+    if (!binding) return Promise.resolve({ closed: false, reason: 'runtime-unbound' })
+    return this.tabClose.requestCloseTab(tabId, {
       expectedRevision: binding.source.getSnapshot().nativeRevision,
     })
   }

@@ -1,4 +1,5 @@
 import { readChatCreationSeed } from '@shared/chat/chat-creation-seed'
+import { isChatPageUrl } from '@shared/chat/chat-url'
 import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surfaces/contracts.ts'
 import { readHandleTabIdentity } from './tab-identity'
 import type {
@@ -65,7 +66,7 @@ export type WebContentsHandle = ElectronWebContents
 
 export function shouldBypassBeforeUnloadForRadiusOwnedTabClose(wc: WebContentsHandle): boolean {
   const url = toUserFacingInternalPageUrl(wc.url).trim()
-  if (parseFileViewerPageUrl(url)) return false
+  if (parseFileViewerPageUrl(url) || isChatPageUrl(url)) return false
   return (
     url === '' ||
     url === 'about:blank' ||

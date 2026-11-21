@@ -51,7 +51,7 @@ function sourceSnapshot(overrides: Partial<NativeBrowserShellTabsSourceSnapshot>
     beginTabTearOutPreview: async () => null,
     commitTabTearOut: async () => {},
     duplicateTab: async () => null,
-    removeTab: async () => false,
+    removeTab: async () => ({ closed: false }),
     closeTabs: async () => null,
     closeOtherTabs: async () => {},
     closeTabsOutsideGroup: async () => {},
@@ -607,9 +607,9 @@ test('runtime service routes native close commands through the close lifecycle s
       calls.push(['release', owner])
       return true
     },
-    closeTab: async (tabId: number, options?: unknown) => {
+    requestCloseTab: async (tabId: number, options?: unknown) => {
       calls.push(['close-tab', tabId, options])
-      return true
+      return { closed: true }
     },
     closeTabs: async (tabIds: readonly number[], options?: unknown) => {
       calls.push(['close-tabs', tabIds, options])
@@ -667,7 +667,7 @@ test('runtime service routes native close commands through the close lifecycle s
   assert.equal(await source.getSnapshot().closeTabs([41, 42], {
     causeLabel: 'native.context-menu.close',
   }), closeResult)
-  assert.equal(await source.getSnapshot().removeTab(41), true)
+  assert.deepEqual(await source.getSnapshot().removeTab(41), { closed: true })
   await source.getSnapshot().closeOtherTabs(41)
   await source.getSnapshot().closeTabsOutsideGroup([41, 42])
   await source.getSnapshot().closeTabsToRight(41)
@@ -719,9 +719,9 @@ test('runtime service routes native split commands through the split lifecycle s
     focusSplitCell: async (...args: unknown[]) => {
       calls.push(['focus-split-cell', ...args])
     },
-    closeSplitCell: async (...args: unknown[]) => {
+    requestCloseSplitCell: async (...args: unknown[]) => {
       calls.push(['close-split-cell', ...args])
-      return true
+      return { closed: true }
     },
     setSplitSizes: (...args: unknown[]) => {
       calls.push(['set-split-sizes', ...args])
@@ -785,7 +785,7 @@ test('runtime service routes native split commands through the split lifecycle s
   await source.getSnapshot().separateTabFromSplit(41)
   await source.getSnapshot().moveSplitTab(41, 'right')
   await source.getSnapshot().focusSplitCell('cell-41')
-  assert.equal(await source.getSnapshot().closeSplitCell('cell-41'), true)
+  assert.deepEqual(await source.getSnapshot().closeSplitCell('cell-41'), { closed: true })
   const resize = source.getSnapshot().setSplitSizes
   assert.equal(resize('split-41', [0.4, 0.6]), resizeResult)
 

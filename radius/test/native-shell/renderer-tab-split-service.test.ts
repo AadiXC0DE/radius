@@ -172,7 +172,7 @@ function binding(
       splitWithNewTab: () => null,
       unsplitTab: () => null,
     },
-    closeTab: async () => false,
+    closeTab: async () => ({ closed: false }),
     readNativeSnapshot: () => nativeSnapshot(snapshot),
     getTargetCellIdAtClientPoint: () => null,
     prepareFocus: () => ({
@@ -840,7 +840,7 @@ test('close-cell and resize resolve committed layout semantics outside React', a
   service.bind(owner, binding(before, {
     closeTab: async (tabId, expectedRevision) => {
       calls.push(['close', tabId, expectedRevision])
-      return true
+      return { closed: true }
     },
     workspaceModel: {
       ...binding(before).workspaceModel,
@@ -880,7 +880,7 @@ test('close-cell fences on the fresh native layout revision after identity valid
   service.bind(owner, binding(before, {
     closeTab: async (tabId, expectedLayoutRevision) => {
       calls.push(['close', tabId, expectedLayoutRevision])
-      return true
+      return { closed: true }
     },
     readNativeSnapshot: () => {
       calls.push(['read'])
@@ -922,7 +922,7 @@ test('close-cell refuses to close when the native cell identity changed before d
   service.bind(owner, binding(before, {
     closeTab: async (tabId, expectedLayoutRevision) => {
       calls.push(['close', tabId, expectedLayoutRevision])
-      return false
+      return { closed: false }
     },
     readNativeSnapshot: () => {
       calls.push(['read'])
@@ -1039,4 +1039,19 @@ test('both split commands capture the anchor runtime in native metadata before a
     assert.equal(await (method === 'new-tab' ? service.splitTabWithNewTab('right')
       : service.splitTabWithUrl('radius://chat/', 'down')), 9)
   }
+})
+
+
+test('split close preserves a beforeunload cancellation without removing the pane', async () => {
+  const service = new RendererTabSplitService()
+  const snapshot = splitLayoutSnapshot()
+  const cancelled = { closed: false, reason: 'beforeunload-cancelled' }
+  const commits: RendererTabSplitCommit[] = []
+  service.bind({}, binding(snapshot, {
+    closeTab: async () => cancelled,
+    onCommitted: (commit) => commits.push(commit),
+  }))
+  assert.deepEqual(await service.requestCloseSplitCell('cell-2'), cancelled)
+  assert.equal(await service.closeSplitCell('cell-2'), false)
+  assert.deepEqual(commits, [])
 })

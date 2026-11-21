@@ -1647,7 +1647,7 @@ test('native navigation chrome routes active-tab commands through renderer servi
     focusSplitCell: async (cellId: string) => calls.push(`focus-cell:${cellId}`),
     closeSplitCell: async (cellId: string) => {
       calls.push(`close-split:${cellId}`)
-      return true
+      return { closed: true }
     },
   } as unknown as NativeBrowserShellCommandActions
   const effects = {

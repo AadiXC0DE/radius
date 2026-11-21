@@ -186,7 +186,7 @@ test('both sidebar close routes report every acknowledged rejection in one Sentr
     getState: () => state,
     onIntent: (intent) => dispatchNativeBrowserShellIntent({
       intent, state,
-      actions: { tabs: [{ tabId: 2 }], removeTab: async () => false } as unknown as NativeBrowserShellCommandActions,
+      actions: { tabs: [{ tabId: 2 }], removeTab: async () => ({ closed: false }) } as unknown as NativeBrowserShellCommandActions,
       effects: {} as NativeBrowserShellIntentEffects,
     }),
     onUnavailable: () => assert.fail('unexpected unavailable'),
@@ -731,4 +731,42 @@ test('renderer-window controller replaces the session only when shell identity c
   assert.equal(transport.unsubscribeCount, 1)
 
   controller.stop()
+})
+
+
+test('cancelled beforeunload closes resolve sidebar commands without a red failure or mutation', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  const state = makeState({
+    splitPaneToolbars: [{ tabId: 2, cellId: 'cell-2', closeSplitVisible: true, closeSplitEnabled: true } as NativeBrowserShellState['splitPaneToolbars'][number]],
+  })
+  const cancelled = { closed: false, reason: 'beforeunload-cancelled' }
+  const actions = {
+    tabs: [{ tabId: 2 }],
+    removeTab: async () => cancelled,
+    closeSplitCell: async () => cancelled,
+  } as unknown as NativeBrowserShellCommandActions
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId,
+    getState: () => state,
+    onIntent: (intent) => dispatchNativeBrowserShellIntent({
+      intent, state, actions, effects: {} as NativeBrowserShellIntentEffects,
+    }),
+    onUnavailable: () => assert.fail('unexpected unavailable'),
+  })
+  session.start()
+  for (const intent of [
+    { ...makeIntent('cancel-tab'), action: 'close-tab', tabId: 2 },
+    { ...makeIntent('cancel-sidebar-tab'), action: 'tab-command', command: 'close', tabId: 2, value: null },
+    { ...makeIntent('cancel-pane'), action: 'close-split-cell', tabId: 2, cellId: 'cell-2' },
+  ] as NativeBrowserShellIntent[]) {
+    transport.emit(intent)
+    await flushPromises()
+  }
+  assert.deepEqual(transport.acknowledgements.map(({ status, message, acceptedRevision }) => (
+    { status, message, acceptedRevision }
+  )), Array.from({ length: 3 }, () => ({ status: 'accepted', message: null, acceptedRevision: null })))
+  assert.deepEqual(transport.closeFailures, [])
+  assert.equal(state.nativeRevision, 2)
+  assert.equal(state.nativeLayoutRevision, 3)
+  session.stop()
 })

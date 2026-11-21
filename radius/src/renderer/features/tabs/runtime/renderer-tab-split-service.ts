@@ -105,7 +105,7 @@ export interface RendererTabSplitRuntimeBinding {
     | 'setSplitSizes'
     | 'unsplitTab'
   >
-  closeTab: (tabId: number, expectedLayoutRevision: number) => Promise<boolean>
+  closeTab: (tabId: number, expectedLayoutRevision: number) => Promise<ElectronWebContentsCloseResult>
   readNativeSnapshot: () => BrowserShellElectronWebContentsCurrentWindowSnapshot
   prepareFocus: (context: {
     cellId: string
@@ -540,20 +540,26 @@ export class RendererTabSplitService {
     })
   }
 
-  readonly closeSplitCell = async (cellId: string): Promise<boolean> => {
+  readonly closeSplitCell = async (cellId: string): Promise<boolean> => (
+    await this.requestCloseSplitCell(cellId)
+  ).closed
+
+  readonly requestCloseSplitCell = async (cellId: string): Promise<ElectronWebContentsCloseResult> => {
     const binding = this.binding
-    if (!binding) return false
+    if (!binding) return { closed: false, reason: 'runtime-unbound' }
     const before = binding.workspaceModel.getLatest()
     const slot = findSlotContainingCell(before.splits, cellId)
     const tabId = slot ? findLeaf(slot.root, cellId)?.tabId ?? null : null
-    if (tabId === null) return false
+    if (tabId === null) return { closed: false, reason: 'split-cell-not-found' }
 
     const nativeSnapshot = binding.readNativeSnapshot()
     const nativeSlot = findSlotContainingCell(nativeSnapshot.layout, cellId)
     const nativeTabId = nativeSlot
       ? findLeaf(nativeSlot.root, cellId)?.tabId ?? null
       : null
-    if (nativeTabId !== tabId || !nativeSnapshot.ids.includes(tabId)) return false
+    if (nativeTabId !== tabId || !nativeSnapshot.ids.includes(tabId)) {
+      return { closed: false, reason: 'split-cell-identity-changed' }
+    }
     return await binding.closeTab(tabId, nativeSnapshot.layoutRevision)
   }
 
