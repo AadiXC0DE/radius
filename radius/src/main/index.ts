@@ -1220,9 +1220,9 @@ import { browserImportWindowRestore } from '@main/features/profiles/import/brows
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { createSpaceSessionRouter } from '@main/features/profiles/window-manager/space-session-store'
 import { preparedSpaceHasContent } from '@main/features/profiles/window-manager/prepared-space-session'
-import { reportTabSessionFailure } from '@main/features/tabs/tab-session-monitor'
+import { reportTabSessionFailure, reportTabSessionFlushResult, type TabSessionFlushResult } from '@main/features/tabs/tab-session-monitor'
 import type { SpaceSessionReference } from '@main/features/profiles/window-manager/space-session-router'
-import { ProfileSpaceSwitchCancelledError } from '@main/features/profiles/window-manager/profile-spaces-controller'
+import { ProfileSpaceReadinessDeferredError, ProfileSpaceSwitchCancelledError } from '@main/features/profiles/window-manager/profile-spaces-controller'
 import { createProfileSpaces, readLastActiveSpace, waitForSpaceWindow } from '@main/features/profiles/window-manager/profile-spaces'
 import {
   activeProfileSpaceWindow, attachProfileSpacePresentation, configureProfileSpacePresentation,
@@ -1230,7 +1230,7 @@ import {
   installProfileSurfaceCloseHandler, profileSpaceIsClosing, closeProfileSpaceMember,
   createProfileSpaceSurface, isProfileSpacePresentationHost, focusActiveProfileSpace,
 } from '@main/features/profiles/window-manager/profile-space-presentation'
-import { presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/features/native-shell/native-browser-shell'
+import { hasNativeBrowserShellMounted, presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/features/native-shell/native-browser-shell'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { getProfileColorDefinition } from '@shared/profiles/palette'
 import type { BrowserShellSpace, CreateSpaceInput } from '@shared/profiles/spaces'
@@ -4888,6 +4888,9 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
   })
   if (!options.prewarmSpace) {
     void profileSpaces.prepareCollection(window).catch(error => {
+      // A page still on the sign-in or first-run screen has no browser shell
+      // to prepare yet. pageReadinessChanged prepares it when it attaches.
+      if (error instanceof ProfileSpaceReadinessDeferredError) return
       reportTabSessionFailure('startup', 'failed')
       console.error('[spaces] Could not initialize the complete Space collection', error)
     })
@@ -6325,35 +6328,49 @@ async function restoreInitialBrowserWindows(
   return options.seedGettingStartedTabs === true
 }
 
-async function flushTabSessionForWindow(window: BrowserWindow): Promise<boolean> {
-  if (window.isDestroyed() || window.webContents.isDestroyed()) return false
+function requestTabSessionFlush(window: BrowserWindow): Promise<TabSessionFlushResult> {
+  if (window.isDestroyed() || window.webContents.isDestroyed()) return Promise.resolve('closed')
   const contents = window.webContents
   const requestId = `update-restart-${window.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
   return new Promise((resolve) => {
     let settled = false
-    const finish = (ok: boolean): void => {
+    const finish = (result: TabSessionFlushResult): void => {
       if (settled) return
       settled = true
       clearTimeout(timeout)
       ipcMain.removeListener(TAB_SESSION_FLUSH_COMPLETE_CHANNEL, onFlushComplete)
-      resolve(ok)
+      resolve(result)
     }
     const onFlushComplete = (event: IpcMainEvent, payload: unknown): void => {
       if (event.sender !== contents) return
       if (!payload || typeof payload !== 'object') return
       const record = payload as { requestId?: unknown; ok?: unknown }
       if (record.requestId !== requestId) return
-      finish(record.ok === true)
+      finish(record.ok === true ? 'flushed' : 'declined')
     }
-    const timeout = setTimeout(() => finish(false), 1_000)
+    const timeout = setTimeout(() => finish('timeout'), 1_000)
     ipcMain.on(TAB_SESSION_FLUSH_COMPLETE_CHANNEL, onFlushComplete)
     try {
       contents.send(TAB_SESSION_FLUSH_REQUEST_EVENT, requestId)
     } catch {
-      finish(false)
+      finish('send-failed')
     }
   })
+}
+
+/** `trigger` names the final flushes whose misses are reported. */
+async function flushTabSessionForWindow(window: BrowserWindow, trigger?: 'quit' | 'update-restart'): Promise<boolean> {
+  const startedAt = performance.now()
+  const shellMounted = window.isDestroyed() || window.webContents.isDestroyed()
+    || hasNativeBrowserShellMounted(window.webContents)
+  const result = await requestTabSessionFlush(window)
+  if (trigger) {
+    reportTabSessionFlushResult(result, {
+      trigger, shellMounted, elapsedMs: performance.now() - startedAt, uptimeSeconds: process.uptime(),
+    })
+  }
+  return result === 'flushed'
 }
 
 async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promise<void> {
@@ -6370,9 +6387,8 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
 
   if (windows.length === 0) return
 
-  const flushed = await Promise.all(windows.map(({ window }) => flushTabSessionForWindow(window)))
+  const flushed = await Promise.all(windows.map(({ window }) => flushTabSessionForWindow(window, 'update-restart')))
   recordUpdateRestartReadiness('flushed', { windowCount: windows.length, success: flushed.every(Boolean) })
-  if (flushed.some(ok => !ok)) reportTabSessionFailure('flush', 'failed')
 
   const restoreWindows = windows
     // Their native sessions were flushed above and remain available for lazy
@@ -8445,9 +8461,10 @@ async function prepareAppQuit(): Promise<void> {
       const profileId = profileWindowManager.getWindowProfileId(window.id)
       return Boolean(profileId && profileIdShouldPersistBrowserState(profileId))
     },
-    flush: flushTabSessionForWindow,
+    flush: window => flushTabSessionForWindow(window, 'quit'),
     failed: (window, error) => {
-      reportTabSessionFailure('flush', 'failed')
+      // A flush that answered, declined or timed out has reported itself.
+      if (error !== undefined) reportTabSessionFailure('flush', 'failed', { error, phase: 'quit:exception' })
       console.warn('[browser-shell] final native tab session flush failed', {
         windowId: window.id,
         error,

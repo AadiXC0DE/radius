@@ -461,6 +461,14 @@ export function getNativeBrowserShellIdForWebContents(
   return null
 }
 
+/** Whether this page has ever mounted its browser shell. A reload releases the
+ * shell until the next document attaches, so this is history, not the current
+ * attachment. True where there is no native shell to attach, so an unsupported
+ * platform never reads as a page that has not mounted its shell. */
+export function hasNativeBrowserShellMounted(sender: WebContents): boolean {
+  return !getNativeBrowserShellBridge().isAvailable() || shellReadiness.hasEverAttached(sender)
+}
+
 export function waitForNativeBrowserShell(sender: WebContents): Promise<void> {
   return getNativeBrowserShellBridge().isAvailable() ? shellReadiness.wait(sender) : Promise.resolve()
 }
@@ -643,6 +651,7 @@ export function registerNativeBrowserShellHandlers(options: {
         windowId: sourceWindow?.id, webContentsId: event.sender.id,
       })
       diagnostic('native-shell:attach-request')
+      shellReadiness.markRequested(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) { diagnostic('native-shell:source-unavailable'); return false }
       const state = projectSpaces(sanitizeNativeBrowserShellState(rawState), event.sender)
       if (!state.shellId) { diagnostic('native-shell:missing-shell-id'); return false }

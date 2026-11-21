@@ -10,6 +10,13 @@ export class ProfileSpaceSwitchCancelledError extends Error {
   constructor(options?: ErrorOptions) { super('The Space switch was cancelled.', options); this.name = 'ProfileSpaceSwitchCancelledError' }
 }
 
+/** A Space page that has not started its browser shell (sign-in or first-run
+ * screens come first) is not a failed Space. The host prepares the collection
+ * again when the page reports readiness. */
+export class ProfileSpaceReadinessDeferredError extends Error {
+  constructor(options?: ErrorOptions) { super('The Space sidebar did not finish opening. Try again.', options); this.name = 'ProfileSpaceReadinessDeferredError' }
+}
+
 export interface ProfileSpacesHost<W extends ProfileSpaceWindow> {
   beginOperation?: BeginSpaceOperation
   spaceId(window: W): string | null
@@ -68,7 +75,8 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
       diagnostic?.finish('succeeded', attributes)
       return result
     } catch (error) {
-      diagnostic?.finish(signal?.aborted || error instanceof ProfileSpaceSwitchCancelledError ? 'cancelled' : 'failed', attributes)
+      diagnostic?.finish(signal?.aborted || error instanceof ProfileSpaceSwitchCancelledError ? 'cancelled'
+        : error instanceof ProfileSpaceReadinessDeferredError ? 'deferred' : 'failed', attributes)
       throw error
     }
   }

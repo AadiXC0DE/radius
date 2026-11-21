@@ -6,7 +6,7 @@ import ts from 'typescript'
 import { EventEmitter } from 'node:events'
 import { spaceForInitialBrowserWindow } from '../../src/main/features/profiles/window-manager/profile-space-selection'
 import { SpaceRegistry } from '../../src/main/features/profiles/registry/space-registry'
-import { ProfileSpacesController, ProfileSpaceSwitchCancelledError } from '../../src/main/features/profiles/window-manager/profile-spaces-controller'
+import { ProfileSpacesController, ProfileSpaceSwitchCancelledError, ProfileSpaceReadinessDeferredError } from '../../src/main/features/profiles/window-manager/profile-spaces-controller'
 import { SpaceSessionRouter } from '../../src/main/features/profiles/window-manager/space-session-router'
 import { isNewtabUrl } from '../../src/shared/internal-pages/urls'
 import { preparedSpaceHasContent } from '../../src/main/features/profiles/window-manager/prepared-space-session'
@@ -237,6 +237,8 @@ function mainRestoreFixture(update: boolean) {
     stableProfileWindowEnabled: true, getWindowContext: () => ({ mode: 'browser' }), isNewtabUrl, preparedSpaceHasContent,
     withProfileNewtabOverride: () => null,
     flushTabSessionForWindow: async () => true,
+    deletingProfileId: null, ProfileSpaceReadinessDeferredError,
+    ensureBrowserPresentationSurface() {},
   }
   const api = loadSpaceSessionRouting(context)
   const controller = new ProfileSpacesController<TestWindow>({
@@ -322,6 +324,19 @@ test('quit and update flush prepared Spaces so a pending background mutation can
   await f.api.prepareAppQuit()
   assert(flushed.includes(prepared.id), 'Ordinary quit must flush the same pending mutation')
   assert.equal(failures.length, 0)
+})
+
+test('a Space page still on the sign-in screen is not a startup persistence failure', async () => {
+  const f = mainRestoreFixture(false), failures: string[] = [], logged: unknown[] = []
+  Object.assign(f.context, {
+    profileSpaces: { prepareCollection: async () => { throw new ProfileSpaceReadinessDeferredError() } },
+    reportTabSessionFailure: (operation: string) => failures.push(operation),
+    console: { error: (...args: unknown[]) => logged.push(args) },
+  })
+  f.api.createAndRegisterManagedWindow({ profileId: 'work' })
+  await Promise.resolve()
+  assert.deepEqual(failures, [])
+  assert.deepEqual(logged, [])
 })
 
 test('asynchronous Space collection startup failure reaches Sentry instead of only the console', async () => {

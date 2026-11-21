@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import { showWindowRespectingActivationMode, testWindowsMustRemainHidden } from '@main/windows/agent-window-mode'
-import { ProfileSpacesController, type ProfileSpacesHost } from './profile-spaces-controller'
+import { NativeShellNotRequestedError } from '@main/features/native-shell/native-shell-readiness'
+import { ProfileSpaceReadinessDeferredError, ProfileSpacesController, type ProfileSpacesHost } from './profile-spaces-controller'
 
 const statePath = () => join(app.getPath('userData'), 'browser-shell-spaces.json')
 
@@ -146,8 +147,13 @@ export function createProfileSpaces(deps: {
         deps.diagnostic?.(`${phase}:ready`, window)
         operation?.finish('succeeded', { stage })
       } catch (error) {
-        deps.diagnostic?.(`${phase}:failed`, window)
-        operation?.finish(window.isDestroyed() ? 'cancelled' : 'failed', { stage })
+        // A page still on the sign-in or first-run screen has not mounted its
+        // browser shell, so it never asks for the sidebar. That is not a
+        // failed Space: the collection is prepared again when it attaches.
+        const deferred = error instanceof NativeShellNotRequestedError && !window.isDestroyed()
+        deps.diagnostic?.(`${phase}:${deferred ? 'deferred' : 'failed'}`, window)
+        operation?.finish(window.isDestroyed() ? 'cancelled' : deferred ? 'deferred' : 'failed', { stage })
+        if (deferred) throw new ProfileSpaceReadinessDeferredError({ cause: error })
         throw error
       }
     },

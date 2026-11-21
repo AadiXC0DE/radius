@@ -31,6 +31,17 @@ test('getRadiusBrowserSentryEnvironment prefers build metadata and falls back by
   assert.equal(getRadiusBrowserSentryEnvironment({ releaseChannel: 'stable', version: '0.1.100-nightly.3' }, true), 'nightly')
 })
 
+test('a build packaged without release metadata reports as local, whatever its version says', () => {
+  // The development lane is the default when no release pipeline stamped the build.
+  const local = { releaseLane: 'development', releaseChannel: 'stable', version: '0.1.101-nightly.11' }
+  assert.equal(getRadiusBrowserSentryEnvironment(local, true), 'local')
+  assert.equal(getRadiusBrowserSentryEnvironment({ ...local, version: '0.1.100' }, true), 'local')
+  for (const releaseLane of ['nightly', 'production', 'preview']) {
+    assert.equal(getRadiusBrowserSentryEnvironment({ ...local, releaseLane }, true), 'nightly')
+  }
+  assert.equal(getRadiusBrowserSentryEnvironment({ releaseLane: 'preview', releaseChannel: 'internal', version: '0.1.61-preview.1' }, true), 'internal')
+})
+
 test('buildRadiusBrowserSentryTags emits stable string tags', () => {
   assert.deepEqual(
     buildRadiusBrowserSentryTags({

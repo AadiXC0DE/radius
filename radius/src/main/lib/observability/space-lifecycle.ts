@@ -3,7 +3,8 @@ import { performance } from 'node:perf_hooks'
 import { withSentryMain } from './sentry-runtime'
 
 export type SpaceOperation = 'restore-runtime' | 'runtime-ready' | 'prepare-collection' | 'switch' | 'create' | 'prepare-transfer'
-export type SpaceOperationOutcome = 'succeeded' | 'failed' | 'cancelled'
+/** `deferred`: the page had not started its browser shell, so nothing failed. */
+export type SpaceOperationOutcome = 'succeeded' | 'failed' | 'cancelled' | 'deferred'
 export type SpaceOperationAttributes = {
   windowId?: number
   sourceWindowId?: number

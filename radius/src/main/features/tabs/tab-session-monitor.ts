@@ -3,7 +3,7 @@ import { safeErrorAttributes } from '@inspector/observability'
 
 const reported = new Set<string>()
 const failedOperations = new Set<string>()
-type Details = { error?: unknown; phase?: string; elapsedMs?: number; windowCount?: number; tabCount?: number; groupCount?: number }
+type Details = { error?: unknown; phase?: string; elapsedMs?: number; uptimeSeconds?: number; windowCount?: number; tabCount?: number; groupCount?: number }
 /** One issue per failure class per process; never include paths, URLs, titles,
  * snapshots or native exception messages in persistence diagnostics. */
 export function reportTabSessionFailure(operation: 'read' | 'write' | 'clear' | 'startup' | 'flush',
@@ -31,4 +31,32 @@ export function reportTabSessionSuccess(operation: string, elapsedMs: number): v
     Sentry.metrics.distribution('persistence.duration_ms', elapsedMs, { unit: 'millisecond', attributes: { operation } })
     if (failedOperations.delete(operation)) Sentry.logger.info('persistence.recovered', { operation, elapsedMs })
   }) } catch { /* Telemetry cannot change persistence outcomes. */ }
+}
+
+export type TabSessionFlushResult = 'flushed' | 'declined' | 'timeout' | 'send-failed' | 'closed'
+export type TabSessionFlushContext = {
+  trigger: 'quit' | 'update-restart'
+  /** False when the page's browser shell never mounted. */
+  shellMounted: boolean
+  elapsedMs: number
+  uptimeSeconds: number
+}
+
+/** A final flush asks the page to save its tab and layout state. A page whose
+ * browser shell never mounted (the sign-in or first-run screen, or a quit
+ * seconds after launch) has none, so an unanswered request there loses
+ * nothing and is not a persistence failure. Every other miss is reported with
+ * how it failed and what asked for it. */
+export function reportTabSessionFlushResult(result: TabSessionFlushResult, context: TabSessionFlushContext): void {
+  if (result === 'flushed') return
+  const phase = `${context.trigger}:${result}`
+  const elapsedMs = Math.max(0, Math.round(context.elapsedMs))
+  const uptimeSeconds = Math.max(0, Math.round(context.uptimeSeconds))
+  if (!context.shellMounted) {
+    try { withSentryMain(Sentry => {
+      Sentry.logger.info('persistence.flush_without_shell', { phase, elapsedMs, uptimeSeconds })
+    }) } catch { /* Telemetry cannot change persistence outcomes. */ }
+    return
+  }
+  reportTabSessionFailure('flush', 'failed', { phase, elapsedMs, uptimeSeconds })
 }
