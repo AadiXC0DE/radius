@@ -11,7 +11,7 @@
 import * as React from 'react';
 import clsx from 'clsx';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react';
+import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight, Redo2 } from 'lucide-react';
 import { withTurnFilePatchSnapshot } from '@inspector/chat-core';
 import { useAgentItemAnimationState } from '../hooks/useAgentItemAnimationState';
 import { TranscriptLayoutAnimationContext } from '../contexts/TranscriptLayoutAnimationContext';
@@ -1621,7 +1621,11 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
       </div>);
         lastRenderedContentKind = 'agent';
     };
-    const renderIntraTurnUserEntry = (entry) => (<div key={`user-${entry.key}`} data-message-key={`user-${entry.key}`} className={clsx(visualStyle === 'inline-start' ? 'pl-2 pr-0.5 pb-2 pt-1' : 'px-1 pb-2', dimmedClasses)} style={dimmedStyle}>
+    const renderIntraTurnUserEntry = (entry, showSteerIntent = false) => (<div key={`user-${entry.key}`} data-message-key={`user-${entry.key}`} className={clsx(visualStyle === 'inline-start' ? 'pl-2 pr-0.5 pb-2 pt-1' : 'px-1 pb-2', dimmedClasses)} style={dimmedStyle}>
+      {showSteerIntent && entry.delivery === 'steer' && !isQuestionAnswerSteering(undefined, entry) ? (<div data-chat-steer-intent className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Redo2 size={12} aria-hidden="true"/>
+          <span>Steer</span>
+        </div>) : null}
       {renderUserMessage(entry, {
             index: userMessageIndex,
             isDimmed: userMessageDimmed,
@@ -1634,7 +1638,7 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
         if (!entry)
             return;
         nextIntraTurnUserEntryIndex += 1;
-        renderedItems.push(renderIntraTurnUserEntry(entry));
+        renderedItems.push(renderIntraTurnUserEntry(entry, true));
         lastRenderedContentKind = 'intra-turn-user';
     };
     const takeNextIntraTurnUserEntry = () => {
@@ -1749,7 +1753,7 @@ function AgentMessageContent({ item, fileChangeSummaryRevision, dimmedClasses, d
         appendSkeletonThrough(contentHeight);
         intraTurnUserEntries.forEach((entry, steerOrdinal) => {
             if (!usedSteerOrdinals.has(steerOrdinal))
-                pendingItems.push(renderIntraTurnUserEntry(entry));
+                pendingItems.push(renderIntraTurnUserEntry(entry, true));
         });
         // Contain the absolute sr-only label in its row so it cannot add overflow
         // to the outer transcript wrapper and create a second scrollbar.

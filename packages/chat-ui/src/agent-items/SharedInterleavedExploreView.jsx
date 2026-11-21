@@ -207,7 +207,10 @@ function hookTitle(item) {
     const stopped = /^Hook (failed|cancelled): (.+)$/u.exec(label);
     if (stopped)
         return `hook: ${stopped[2]} (${stopped[1]})`;
-    return label.replace(/^(?:Running|Ran)\s+/u, '') || 'hook';
+    return label
+        .replace(/^(?:Running|Ran)\s+/u, '')
+        // Rows saved before hooks were named once: "SessionStart hook: SessionStart:startup".
+        .replace(/^(\S+) hook: \1:(?=.)/u, '$1 hook: ') || 'hook';
 }
 /** A session move reads as what happened to it, not as a tool call: the tool only schedules the move. */
 function workspaceMoveDetail(item) {
@@ -326,6 +329,14 @@ function classifyTool(item) {
     }
     if (isSkillItem(metadata, item.toolName)) {
         return { key: item.key, verb: 'used', label, tool: item };
+    }
+    // A tool with no command and no label of its own is a tool call, named after the tool: not "Ran command".
+    // A call that arrived with no label is given its tool name as one, which says no more than the name does.
+    const unnamed = !command && (!meaningfulToolLabel(label)
+        || /^ran tool$/iu.test(label.trim())
+        || label.trim() === item.toolName);
+    if (unnamed && item.toolName && metadata?.kind !== 'terminal') {
+        return { key: item.key, verb: 'called', label: item.toolName, opensOutput: true, tool: item };
     }
     return { key: item.key, verb: 'ran', label: command || meaningfulToolLabel(label) || 'command', tool: item };
 }
@@ -683,7 +694,7 @@ function memoryReadContentFromTool(item) {
 function shouldRenderCommandShellDisclosure(detail) {
     if (!detail.tool || detail.isMemoryRead)
         return false;
-    if (detail.verb === 'ran')
+    if (detail.verb === 'ran' || detail.opensOutput)
         return true;
     if (detail.verb === 'explored' || detail.verb === 'listed' || detail.verb === 'searched') {
         return Boolean(commandFromTool(detail.tool));
@@ -862,9 +873,18 @@ function MemoryReadDisclosure({ detail, active }) {
 function AskedQuestionIcon({ className }) {
     return <Claude size={14} className={className}/>;
 }
+/** A hook, drawn like the lucide activity icons beside it (the lucide release Radius bundles has none). */
+function HookIcon({ className, strokeWidth = 2 }) {
+    return (<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" data-activity-icon="hook">
+      <circle cx="16" cy="4" r="2"/>
+      <path d="M16 6v9a5 5 0 0 1-10 0v-3l3 3"/>
+    </svg>);
+}
 function activityIconForDetail(detail) {
     if (detail.isMemoryRead)
         return BookOpenText;
+    if (detail.isHook)
+        return HookIcon;
     if (isBrowserHarnessDetail(detail))
         return Globe;
     if (detail.verb === 'asked')
@@ -902,6 +922,11 @@ function activityIconForWorkModel(model, latestDetail, isActive) {
     const hasLists = model.counts.lists + model.counts.runningLists > 0;
     if (hasLists)
         return ListTree;
+    // Hooks lead the summary ("Ran 4 hooks, called 1 tool") unless the model also ran commands of its own.
+    const hasHooks = model.counts.hooks + model.counts.runningHooks > 0;
+    const hasCommands = model.counts.commands + model.counts.runningCommands > 0;
+    if (hasHooks && !hasCommands)
+        return HookIcon;
     const hasMcpCalls = model.counts.mcp + model.counts.runningMcp > 0;
     if (hasMcpCalls)
         return Layers;
@@ -914,6 +939,8 @@ function commandOutputFromTool(item) {
     const { args, success, error, streamingOutput } = extractPayload(item);
     const command = commandFromTool(item)
         || (isHookItem(item) ? hookTitle(item) : meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')))
+        // A tool that is not a shell has no command to show: its panel is headed by its name.
+        || (item.tool?.kind !== 'terminal' ? item.toolName : '')
         || 'command';
     const stdout = commandOutputToString(success.stdout ?? error.stdout);
     const stderr = commandOutputToString(success.stderr ?? error.stderr);

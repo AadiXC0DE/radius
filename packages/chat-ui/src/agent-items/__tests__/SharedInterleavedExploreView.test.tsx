@@ -462,6 +462,76 @@ describe('SharedInterleavedExploreView', () => {
     expect(text).not.toContain('Called')
     expect(text).not.toContain('Running tool')
     expect(text).not.toContain('switch_workspace')
+    // Hooks lead the summary, so the group wears the hook icon.
+    expect(header?.querySelector('[data-activity-icon="hook"]')).not.toBeNull()
+
+    // Session-start hooks alone: named once each, counted as hooks, under the hook icon.
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={completedExploreItem([
+            hookTool('start-1', 'Ran SessionStart hook: startup'),
+            hookTool('start-2', 'Ran SessionStart hook: SessionStart:startup'),
+          ])}
+          isStreaming={false}
+        />,
+      )
+    })
+    const startHeader = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    expect(startHeader?.textContent).toContain('Ran 2 hooks')
+    expect(startHeader?.querySelector('[data-activity-icon="hook"]')).not.toBeNull()
+    await act(async () => { startHeader?.click() })
+    expect(container.textContent).not.toContain('Ran Ran')
+    // A row saved with the event named twice reads the same as a new one.
+    expect(container.textContent).not.toContain('SessionStart:startup')
+    expect(container.textContent?.match(/Ran SessionStart hook: startup/gu)).toHaveLength(2)
+
+    // A built-in tool with no label of its own is a tool call by name, not a command.
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={completedExploreItem([
+            hookTool('start-3', 'Ran SessionStart hook: startup'),
+            { ...hookTool('agents-1', 'Running tool'), toolName: 'ListAgents', payload: { args: {}, result: { success: { text: '[]' } } } },
+            // A call that arrived with no label carries its tool name as the label.
+            { ...hookTool('agents-2', 'SendMessage'), toolName: 'SendMessage', payload: { args: {}, result: { success: { text: 'sent' } } } },
+          ])}
+          isStreaming={false}
+        />,
+      )
+    })
+    const unnamedHeader = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    expect(unnamedHeader?.textContent).toContain('Ran 1 hook, called 2 tools')
+    expect(unnamedHeader?.querySelector('[data-activity-icon="hook"]')).not.toBeNull()
+    await act(async () => { unnamedHeader?.click() })
+    expect(container.textContent).toContain('Called ListAgents')
+    expect(container.textContent).toContain('Called SendMessage')
+    expect(container.textContent).not.toContain('Ran SendMessage')
+    // Named after its tool, the row still opens to what the tool answered.
+    const agentsRow = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-streaming-style-part="interleaved-command-row"] button'))
+      .find((button) => button.textContent?.includes('ListAgents'))
+    expect(agentsRow).toBeDefined()
+    await act(async () => { agentsRow?.click() })
+    const agentsPanel = container.querySelector<HTMLElement>('[data-streaming-style-part="interleaved-command-shell"]')
+    expect(agentsPanel?.textContent).toContain('$ ListAgents')
+    expect(agentsPanel?.textContent).toContain('[]')
+    expect(container.textContent).not.toContain('Ran command')
+
+    // Beside commands the model ran itself, the terminal icon stays.
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={completedExploreItem([
+            hookTool('hook-9', 'Ran PostToolUse hook: Edit'),
+            commandTool({ status: 'completed', payload: { args: { command: 'printf hello' }, result: { success: { stdout: 'hello', exitCode: 0 } } } }),
+          ])}
+          isStreaming={false}
+        />,
+      )
+    })
+    const mixedHeader = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    expect(mixedHeader?.textContent).toContain('Ran 1 command, ran 1 hook')
+    expect(mixedHeader?.querySelector('[data-activity-icon="hook"]')).toBeNull()
   })
 
   it('keeps active shell command panels collapsed until the user expands them', async () => {
