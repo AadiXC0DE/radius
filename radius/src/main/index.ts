@@ -1792,7 +1792,10 @@ const profileSpaces = createProfileSpaces({
   },
   create: createSpaceRuntime,
   collection: {
-    canPrepare: window => !hasPendingTabTearOut(window.id),
+    // Standalone popups/PWAs use React chrome and never attach a native Space
+    // sidebar. They must not create sibling runtimes or wait for that sidebar
+    // in the managed-window beforeShow gate (including deferred retries).
+    canPrepare: window => getWindowContext(window).mode === 'browser' && !hasPendingTabTearOut(window.id),
     ids: () => spaceRegistry.list().filter(space => !deletingSpaceIds.has(space.id)).map(space => space.id),
     create: (id, source) => createSpaceRuntime(id, source, true),
     claimed: claimSpaceSession,
