@@ -994,7 +994,8 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         await signIn.signOut()
       } else {
         // The browser round trip can take minutes; Settings shows it as running meanwhile.
-        void signIn.signIn().then((result) => {
+        const redraw = () => scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+        void signIn.signIn({ onSaving: redraw }).then((result) => {
           scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
           if (result.ok || result.canceled) return
           const failure = {

@@ -20,7 +20,7 @@ const execFileAsync = promisify(execFile)
  */
 export type RemoteSignInStatus =
   | { state: 'signed-out' }
-  /** Waiting for the person in the browser; this part can be canceled. */
+  /** Waiting for the person in the browser. */
   | { state: 'signing-in' }
   /** The browser handed the token over and it is being written to the keychain. */
   | { state: 'saving' }
@@ -82,8 +82,9 @@ async function deleteKeychainPassword(service: string): Promise<void> {
 }
 
 export class RemoteClaudeSignIn {
-  /** The browser part of a sign-in; aborting it is what Cancel does. */
+  /** The sign-in under way, from the browser to the end of the save; aborting it is what Cancel does. */
   private pending: AbortController | null = null
+  /** The browser part is over and the token is being written. */
   private saving = false
   private cached: { stored: StoredRemoteToken | null; readAt: number } | null = null
   /** Bumped by every write and delete, so a read that started before one never fills the cache after it. */
@@ -130,22 +131,35 @@ export class RemoteClaudeSignIn {
     return stored.expiresAt !== undefined ? { state: 'signed-in', expiresAt: stored.expiresAt } : { state: 'signed-in' }
   }
 
-  /** One sign-in at a time; a second request starts nothing and says one is under way. */
-  async signIn(): Promise<RemoteSignInResult> {
-    if (this.pending || this.saving) return { ok: false, message: 'A sign-in is already under way.' }
+  /**
+   * One sign-in at a time; a second request starts nothing and says one is
+   * under way. `onSaving` fires when the browser part is over, so whoever
+   * shows the state can redraw.
+   */
+  async signIn(options: { onSaving?: () => void } = {}): Promise<RemoteSignInResult> {
+    if (this.pending) return { ok: false, message: 'A sign-in is already under way.' }
     const controller = new AbortController()
+    const canceled: RemoteSignInResult = { ok: false, canceled: true }
     this.pending = controller
     try {
       const minted = await this.deps.requestToken(controller.signal)
-      if (controller.signal.aborted) return { ok: false, canceled: true }
-      // The browser part is over. From here Cancel no longer applies: the save
-      // runs to its end, so a sign-in is never half canceled and half stored.
-      this.pending = null
+      if (controller.signal.aborted) return canceled
       this.saving = true
+      options.onSaving?.()
       return await this.exclusive(async () => {
-        const value = serializeStoredRemoteToken({ token: minted.token, expiresAt: minted.expiresAt })
-        await (this.deps.writeKeychain ?? writeKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE, value)
+        if (controller.signal.aborted) return canceled
+        const read = this.deps.readKeychain ?? readKeychainPassword
+        const write = this.deps.writeKeychain ?? writeKeychainPassword
+        const previous = await read(REMOTE_TOKEN_KEYCHAIN_SERVICE)
+        await write(REMOTE_TOKEN_KEYCHAIN_SERVICE, serializeStoredRemoteToken({ token: minted.token, expiresAt: minted.expiresAt }))
         this.changed()
+        if (controller.signal.aborted) {
+          // Canceled while the token was being written: put back what was there before.
+          if (previous === null) await (this.deps.deleteKeychain ?? deleteKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE)
+          else await write(REMOTE_TOKEN_KEYCHAIN_SERVICE, previous)
+          this.changed()
+          return canceled
+        }
         // What was written must be what the next session reads.
         if ((await this.stored())?.token !== minted.token) {
           return { ok: false, message: 'The sign-in could not be read back from the keychain.' }
@@ -153,7 +167,7 @@ export class RemoteClaudeSignIn {
         return { ok: true }
       })
     } catch (error) {
-      if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return { ok: false, canceled: true }
+      if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return canceled
       return { ok: false, message: error instanceof Error ? error.message : String(error) }
     } finally {
       if (this.pending === controller) this.pending = null
@@ -161,12 +175,15 @@ export class RemoteClaudeSignIn {
     }
   }
 
-  /** Stops a sign-in that is still waiting in the browser. One that is being saved finishes. */
+  /**
+   * Stops the sign-in that is under way, at any point before it is finished:
+   * waiting in the browser, or already writing the token (the write is undone).
+   */
   cancel(): void {
     this.pending?.abort()
   }
 
-  /** Runs after a save that is under way, so signing out always wins over it. */
+  /** Cancels a sign-in that is under way and runs after its keychain work, so signing out always wins. */
   async signOut(): Promise<void> {
     this.cancel()
     await this.exclusive(async () => {

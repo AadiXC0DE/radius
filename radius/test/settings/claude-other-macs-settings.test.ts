@@ -35,7 +35,7 @@ test('with the switch on the sign-in row offers the one action that fits its sta
   assert.equal(running.statusAccessory, 'loading')
   assert.deepEqual(running.actionPayload, { type: 'claude-other-macs-sign-in', operation: 'cancel' })
 
-  // While the token is being written there is nothing left to cancel.
+  // The moment the token is being written is shown without a button.
   const saving = signInRow({ state: 'saving' })
   assert.equal(saving.buttonLabel, undefined)
   assert.equal(saving.actionPayload, undefined)
@@ -80,4 +80,9 @@ test('the rows sit under their own header at the end of the AI page', () => {
 test('closing Settings cancels a sign-in left open in the browser, like the other sign-ins there', () => {
   const router = readFileSync(new URL('../../src/main/features/settings/settings-router.ts', import.meta.url), 'utf8')
   assert.match(router, /function cancelSettingsOAuthSignInFlows\(\)[\s\S]*?claudeOtherMacsSignIn\(\)\.cancel\(\)\n\}/)
+})
+
+test('Settings redraws when the browser part of a sign-in ends, so a stale Cancel is not left on screen', () => {
+  const router = readFileSync(new URL('../../src/main/features/settings/settings-router.ts', import.meta.url), 'utf8')
+  assert.match(router, /const redraw = \(\) => scheduleMacPresenterRefresh\(\{ harnessAuthMode: 'cached' \}\)\n\s+void signIn\.signIn\(\{ onSaving: redraw \}\)/)
 })
