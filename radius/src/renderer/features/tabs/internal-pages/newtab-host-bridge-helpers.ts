@@ -6,6 +6,8 @@
 
 import type { WebContentsHandle } from '../runtime/tab-manager'
 import { recordChatDeliveryDiagnostic } from '../../../../shared/observability/chat-delivery-diagnostics'
+import { isHostChannelForOtherSurfacesOnly } from '../../../../shared/radius-core-surfaces/capabilities'
+import { parseRadiusCoreSurfaceUrl } from '../../../../shared/radius-core-surfaces/urls'
 
 export type NewtabHostWebContents = Omit<WebContentsHandle, 'internalPages'> & {
   executeJavaScript?: <T = unknown>(code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }) => Promise<T>
@@ -100,6 +102,12 @@ function dispatchContentViewPageMessageInWebContents(
   )
 }
 
+function isChannelForOtherSurfacesOnly(info: unknown, channel: string): boolean {
+  const url = (info as { url?: unknown } | null)?.url
+  const surface = typeof url === 'string' ? parseRadiusCoreSurfaceUrl(url) : null
+  return Boolean(surface && isHostChannelForOtherSurfacesOnly(surface.surfaceName, channel))
+}
+
 /**
  * Prefer one native delivery. Legacy wrappers without postMessage retain
  * their fallback paths. A native enqueue is not a page acknowledgment.
@@ -129,7 +137,12 @@ export function fanOutInternalPageMessage(
         && typeof (payload as { clientMessageId?: unknown }).clientMessageId === 'string'
         ? { clientMessageId: (payload as { clientMessageId: string }).clientMessageId } : {}),
     })
-    if (Array.isArray(allowed) && !allowed.includes(channel)) {
+    // Focus intent and project branches go to whichever tab is active, so a
+    // terminal, diffs or file page is offered channels only chat and new tab
+    // take. Report a missing channel only where the page's surface should
+    // have it, or where no surface declares it at all.
+    if (Array.isArray(allowed) && !allowed.includes(channel)
+      && !isChannelForOtherSurfacesOnly(info, channel)) {
       recordChatDeliveryDiagnostic('bridge.channel_not_allowed', {
         ...context(), reason: 'absent_from_ready_manifest',
       })

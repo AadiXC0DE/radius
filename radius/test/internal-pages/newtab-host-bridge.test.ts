@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createChatDeliveryReporter, setChatDeliveryReporter } from '../../src/shared/observability/chat-delivery-diagnostics'
+import { getRadiusCoreSurfaceAllowedHostChannels } from '../../src/shared/radius-core-surfaces/capabilities'
+import type { RadiusCoreSurfaceName } from '../../src/shared/radius-core-surfaces/manifest'
+import { buildRadiusCoreSurfaceUrl } from '../../src/shared/radius-core-surfaces/urls'
 
 import {
   dispatchDomEventInWebContents,
@@ -36,6 +39,38 @@ test('missing ready-manifest channels report immediately without payloads or fal
     assert.equal(fake.executed.length, 0)
     assert.equal(fake.sendCalls.length, 0)
   } finally { restore() }
+})
+
+test('a channel only other surfaces take is not a rejection on the surface it was offered to', () => {
+  const stagesFor = (surface: RadiusCoreSurfaceName, channel: string, allowed: readonly string[]) => {
+    const fake = makeFakeWebContents()
+    fake.wc.internalPages!.getInfo = () => ({
+      url: buildRadiusCoreSurfaceUrl(surface, { query: { path: '/tmp/a.ts' } }),
+      allowedEmbedderChannels: [...allowed],
+    })
+    const stages: string[] = []
+    const restore = setChatDeliveryReporter(stage => stages.push(stage))
+    try { fanOutInternalPageMessage(fake.wc, channel, {}) } finally { restore() }
+    assert.equal(fake.postMessages.length, 1, 'native delivery is still attempted')
+    return stages
+  }
+  // The host offers these two to whichever tab is active or focused.
+  for (const surface of ['terminal', 'diffs', 'files'] as const) {
+    const allowed = getRadiusCoreSurfaceAllowedHostChannels(surface)
+    for (const channel of ['newtab:focus-intent', 'project-branches:updated']) {
+      assert.ok(!allowed.includes(channel))
+      assert.deepEqual(stagesFor(surface, channel, allowed), [], `${surface} ${channel}`)
+    }
+    assert.deepEqual(stagesFor(surface, 'fixture:forbidden', allowed), ['bridge.channel_not_allowed'],
+      'a channel no surface declares is still reported')
+  }
+  // A chat or new tab page whose ready manifest lost one of its own channels
+  // is the drift this diagnostic exists for.
+  for (const surface of ['chat', 'newtab'] as const) {
+    const channel = 'project-branches:updated'
+    const allowed = getRadiusCoreSurfaceAllowedHostChannels(surface).filter(entry => entry !== channel)
+    assert.deepEqual(stagesFor(surface, channel, allowed), ['bridge.channel_not_allowed'], surface)
+  }
 })
 
 test('unready metadata does not misdiagnose the native readiness queue as rejection', () => {

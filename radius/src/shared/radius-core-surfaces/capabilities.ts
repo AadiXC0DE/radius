@@ -91,6 +91,29 @@ export function getRadiusCoreSurfaceAllowedHostChannels(
   )
 }
 
+let hostChannelsBySurface: Map<string, ReadonlySet<string>> | null = null
+
+/**
+ * True when `channel` is a host channel that other surfaces accept but
+ * `surfaceName` does not. The host sends some messages to whichever tab is
+ * active or focused (focus intent, project branches), so a terminal, diffs or
+ * file page is offered channels that only chat and new tab subscribe to. That
+ * is not a rejected delivery. A channel no surface declares, or one this
+ * surface declares, returns false.
+ */
+export function isHostChannelForOtherSurfacesOnly(surfaceName: string, channel: string): boolean {
+  hostChannelsBySurface ??= new Map(Object.entries(surfaceCapabilities).map(([name, capabilities]) => [
+    name,
+    new Set(resolveGroups(channelGroups, capabilities.hostChannelGroups, `${name} host channels`)),
+  ]))
+  const own = hostChannelsBySurface.get(surfaceName)
+  if (!own || own.has(channel)) return false
+  for (const channels of hostChannelsBySurface.values()) {
+    if (channels.has(channel)) return true
+  }
+  return false
+}
+
 /**
  * Compile-time union of every radius-core host-API path. `capabilities.json` is the
  * runtime allow-list, but its JSON import widens arrays to `string[]`, so these
