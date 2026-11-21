@@ -1,4 +1,4 @@
-import type { NativeBrowserShellTabsSource } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
+import type { NativeBrowserShellTabsSource, NativeBrowserShellTabsSourceSnapshot } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
 import {
   rendererProfilesStore,
   type RendererProfilesStore,
@@ -70,14 +70,23 @@ function profilePayloadSignature(payload: InternalPageProfileStatePayload): stri
   ].join(':')
 }
 
-/** Publishes active internal-page profile state without a React lifecycle. */
+function visibleProfileTabIds(snapshot: NativeBrowserShellTabsSourceSnapshot): number[] {
+  const ids = new Set<number>()
+  if (snapshot.activeTabId !== null) ids.add(snapshot.activeTabId)
+  for (const slot of snapshot.tabSlots) {
+    if (slot.active) for (const leaf of slot.leaves) ids.add(leaf.tabId)
+  }
+  return [...ids].sort((a, b) => a - b)
+}
+
+/** Publishes visible internal-page profile state without a React lifecycle. */
 export class RendererInternalPageProfileService {
   private owner: object | null = null
   private source: ProfileTabSource | null = null
   private unsubscribeSource: (() => void) | null = null
   private unsubscribeProfiles: (() => void) | null = null
   private unsubscribeReady: (() => void) | null = null
-  private activeSignature = ''
+  private visibleSignature = ''
   private readonly retryTimers = new Set<ReturnType<typeof setTimeout>>()
 
   constructor(
@@ -104,7 +113,7 @@ export class RendererInternalPageProfileService {
     if (!this.unsubscribeReady) {
       this.unsubscribeReady = this.events.subscribeReady(({ browserTabId }) => {
         const snapshot = this.source?.getSnapshot()
-        if (!snapshot || snapshot.activeTabId !== browserTabId) return
+        if (!snapshot || !visibleProfileTabIds(snapshot).includes(browserTabId)) return
         this.publish(true)
       })
     }
@@ -123,30 +132,33 @@ export class RendererInternalPageProfileService {
 
   private publish(force = false): void {
     const snapshot = this.source?.getSnapshot()
-    const activeTabId = snapshot?.activeTabId ?? null
-    const webContents = activeTabId === null
-      ? null
-      : snapshot?.getWebContentsById(activeTabId) as ProfileStateWebContents | null
-    if (!webContents) {
-      this.activeSignature = ''
+    const targets = snapshot ? visibleProfileTabIds(snapshot).flatMap(tabId => {
+      const webContents = snapshot.getWebContentsById(tabId) as ProfileStateWebContents | null
+      return webContents ? [{ tabId, webContents }] : []
+    }) : []
+    if (!targets.length) {
+      this.visibleSignature = ''
       this.cancelRetries()
       return
     }
     const payload = internalPageProfilePayload(this.profiles.getSnapshot().currentProfile)
-    const signature = `${webContents.id}:${profilePayloadSignature(payload)}`
-    if (!force && this.activeSignature === signature) return
-    this.activeSignature = signature
+    const signature = `${targets.map(({ webContents }) => webContents.id).join(',')}:${profilePayloadSignature(payload)}`
+    if (!force && this.visibleSignature === signature) return
+    this.visibleSignature = signature
     this.cancelRetries()
-    postProfileStateToInternalPage(webContents, payload)
+    for (const { webContents } of targets) postProfileStateToInternalPage(webContents, payload)
     for (const delayMs of PROFILE_STATE_RETRY_DELAYS_MS) {
       let timer: ReturnType<typeof setTimeout>
       timer = this.scheduler.schedule(() => {
         this.retryTimers.delete(timer)
         const latest = this.source?.getSnapshot()
-        if (latest?.activeTabId !== activeTabId) return
-        const current = latest.getWebContentsById(activeTabId) as ProfileStateWebContents | null
-        if (current?.id !== webContents.id) return
-        postProfileStateToInternalPage(current, payload)
+        if (!latest || this.visibleSignature !== signature) return
+        const visibleIds = new Set(visibleProfileTabIds(latest))
+        for (const { tabId, webContents } of targets) {
+          if (!visibleIds.has(tabId)) continue
+          const current = latest.getWebContentsById(tabId) as ProfileStateWebContents | null
+          if (current?.id === webContents.id) postProfileStateToInternalPage(current, payload)
+        }
       }, delayMs)
       this.retryTimers.add(timer)
     }
@@ -166,7 +178,7 @@ export class RendererInternalPageProfileService {
     this.unsubscribeReady = null
     this.owner = null
     this.source = null
-    this.activeSignature = ''
+    this.visibleSignature = ''
     this.cancelRetries()
   }
 }

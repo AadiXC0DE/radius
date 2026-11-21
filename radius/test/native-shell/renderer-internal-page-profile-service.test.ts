@@ -32,6 +32,7 @@ test('internal-page profile state follows the active native WebContents outside 
   }
   const snapshot = () => ({
     activeTabId,
+    tabSlots: [],
     getWebContentsById: (tabId: number) => tabId === 7 ? webContents : null,
   } as unknown as NativeBrowserShellTabsSourceSnapshot)
   const service = new RendererInternalPageProfileService(
@@ -100,4 +101,58 @@ test('internal-page profile state follows the active native WebContents outside 
   assert.equal(profileReleases, 1)
   assert.equal(readyReleases, 1)
   assert.ok(cancelled.length > 0)
+})
+
+test('a new unfocused split terminal receives profile state on creation and after late readiness', () => {
+  const sent: Array<{ id: number; colorHex: string }> = []
+  const scheduled = new Map<ReturnType<typeof setTimeout>, () => void>()
+  let sourceChanged = () => {}, profileChanged = () => {}
+  let ready: (request: { browserTabId: number }) => void = () => {}
+  let visibleIds = [1]
+  let currentProfile = { id: 'work', color: 'blue', offTheRecord: false }
+  const contents = [1, 2, 3].map(id => ({ id, internalPages: {
+    send: (_channel: string, payload: { colorHex: string }) => sent.push({ id, colorHex: payload.colorHex }),
+  } }))
+  const service = new RendererInternalPageProfileService(
+    { getSnapshot: () => ({ currentProfile }), subscribe: listener => { profileChanged = listener; return () => {} } },
+    { available: () => true, subscribeReady: listener => { ready = listener; return () => {} } },
+    { cancel: timer => { scheduled.delete(timer) }, schedule: callback => {
+      const timer = callback as unknown as ReturnType<typeof setTimeout>
+      scheduled.set(timer, () => { scheduled.delete(timer); callback() })
+      return timer
+    } },
+  )
+  const owner = {}
+  service.bind(owner, {
+    getSnapshot: () => ({ activeTabId: 1,
+      tabSlots: [{ active: true, leaves: visibleIds.map(tabId => ({ tabId })) }],
+      getWebContentsById: (id: number) => contents.find(wc => wc.id === id) ?? null,
+    } as unknown as NativeBrowserShellTabsSourceSnapshot),
+    subscribe: listener => { sourceChanged = listener; return () => {} },
+  })
+  try {
+    sent.length = 0
+    visibleIds = [1, 2]
+    sourceChanged()
+    assert.ok(sent.some(message => message.id === 2 && message.colorHex === '#7DAFEF'),
+      'creating a split must initialize its unfocused terminal without a tab switch')
+    for (const callback of [...scheduled.values()]) callback()
+    sent.length = 0
+    ready({ browserTabId: 2 })
+    assert.ok(sent.some(message => message.id === 2 && message.colorHex === '#7DAFEF'),
+      'page readiness must recover initial messages missed while its bundle loaded')
+    sent.length = 0
+    currentProfile = { ...currentProfile, color: 'purple' }
+    profileChanged()
+    assert.deepEqual(sent.map(message => message.id), [1, 2], 'every visible pane follows profile changes')
+    assert.equal(sent[0].colorHex, sent[1].colorHex)
+    assert.notEqual(sent[1].colorHex, '#7DAFEF')
+    visibleIds = [1]
+    sourceChanged()
+    sent.length = 0
+    ready({ browserTabId: 2 })
+    for (const callback of [...scheduled.values()]) callback()
+    assert.ok(sent.every(message => message.id === 1), 'hidden or removed panes do not receive stale retries')
+  } finally { service.release(owner) }
+  assert.equal(scheduled.size, 0)
 })

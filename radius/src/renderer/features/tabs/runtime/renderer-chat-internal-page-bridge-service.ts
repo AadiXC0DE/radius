@@ -1,4 +1,5 @@
 import { isChatPageUrl } from '@shared/chat/chat-url'
+import { parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import type {
   ChatBridgeWebContents,
   ChatCommandBridgeDeps,
@@ -144,7 +145,8 @@ export class RendererChatInternalPageBridgeService {
       const webContents = input.getWebContentsById(tab.tabId)
       if (!webContents || seenWebContentsIds.has(webContents.id)) continue
       const webContentsUrl = (webContents as { url?: string }).url ?? null
-      if (!isChatPageUrl(webContentsUrl) && !isChatPageUrl(tab.url)) continue
+      if (!isChatPageUrl(webContentsUrl) && !isChatPageUrl(tab.url)
+        && !parseTerminalPopoutPageUrl(webContentsUrl) && !parseTerminalPopoutPageUrl(tab.url)) continue
       seenWebContentsIds.add(webContents.id)
       desired.push({
         webContents: webContents as ChatBridgeWebContents,
@@ -231,7 +233,7 @@ export class RendererChatInternalPageBridgeService {
       entry.release()
     }
     // A split child stays visible while its parent owns focus. Keep every
-    // chat bridge subscribed, including ready events after an unfocused reload.
+    // chat/terminal bridge subscribed, including ready events after an unfocused reload.
     for (const [id, surface] of surfaces) {
       if (this.owner !== owner || this.input !== input) return
       if (this.appearanceSurfaces.has(id)) continue

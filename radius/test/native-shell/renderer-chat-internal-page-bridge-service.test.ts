@@ -163,12 +163,15 @@ test('chat bridge service re-sends snapshots when the open-tab list title, url o
   }
 })
 
-test('theme changes and ready events reach unfocused child panes without a reload', () => {
+for (const childUrl of [
+  'radius://chat/?id=parent&subagent=claude:native:child',
+  'radius://terminal/?scopeId=split&conversationId=parent&terminalInstanceId=child',
+]) test(`theme changes and ready events reach an unfocused ${childUrl} without a reload`, () => {
   const harness = createHarness()
   const owner = {}
   const messages: Array<{ id: number; theme: string }> = []
   const surfaces = [11, 12].map(id => ({
-    ...fakeWebContents(id, `radius://chat/?id=parent${id === 12 ? '&subagent=claude:native:child' : ''}`),
+    ...fakeWebContents(id, id === 12 ? childUrl : 'radius://chat/?id=parent'),
     internalPages: { postMessage: (_channel: string, payload: unknown) => {
       messages.push({ id, theme: (payload as { resolvedTheme: string }).resolvedTheme })
     } },
@@ -179,7 +182,10 @@ test('theme changes and ready events reach unfocused child panes without a reloa
   const input = { ...bridgeInput(), activeTab: tabs[0], activeWebContents: surfaces[0], tabs,
     getWebContentsById: (id: number | null | undefined) => surfaces.find(surface => surface.id === id) ?? null }
   try {
+    commitAppearanceToRegisteredInternalPages({ preference: 'dark', resolvedTheme: 'dark', revision: 1 })
     harness.service.update(owner, input)
+    assert.deepEqual(messages, [{ id: 11, theme: 'dark' }, { id: 12, theme: 'dark' }],
+      'a new split receives the current appearance before either tab changes focus')
     messages.length = 0
     commitAppearanceToRegisteredInternalPages({ preference: 'dark', resolvedTheme: 'dark', revision: 1 })
     assert.deepEqual(messages, [{ id: 11, theme: 'dark' }, { id: 12, theme: 'dark' }])

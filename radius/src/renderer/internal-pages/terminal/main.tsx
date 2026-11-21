@@ -192,6 +192,12 @@ function TerminalPage() {
   }
 
   React.useEffect(() => {
+    // Listeners are installed by useContentViewPage before this effect. A split
+    // pane can finish loading after the host's initial appearance publication.
+    post('terminal:ready', {})
+  }, [post])
+
+  React.useEffect(() => {
     postTerminalDisplayRef.current()
   }, [activeInstanceId])
 
