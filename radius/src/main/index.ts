@@ -1115,6 +1115,7 @@ import { createBrowserWindow } from '@main/windows/create-browser-window'
 import { createPresentationWindow } from '@main/windows/create-presentation-window'
 import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
 import { AppQuitLifecycle, quitConfirmationSkipped, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
+import { UpdateRestartWindowClose } from '@main/windows/update-restart-window-close'
 import { observeWindowSessionRetention } from '@main/windows/window-close-session-retention'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
 import {
@@ -6414,10 +6415,14 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
   }
 }
 
+const updateRestartWindowClose = new UpdateRestartWindowClose(() => BrowserWindow.getAllWindows())
+
 function armUpdateRestartWindowCloseGuard(): () => void {
   updateRestartWindowCloseGuarded = true
   return () => {
     updateRestartWindowCloseGuarded = false
+    // Disarming with windows still open means one of them stayed open.
+    updateRestartWindowClose.cancelled()
   }
 }
 
@@ -7335,6 +7340,7 @@ app.whenReady().then(async () => {
       clearUpdateRestartRestoreIntent()
     },
     armRestartWindowCloseGuard: armUpdateRestartWindowCloseGuard,
+    closeWindowsBeforeInstall: () => updateRestartWindowClose.closeAll(),
   })
   onAgentAuthChanged(() => {
     scheduleHarnessModelCatalogRefresh()
@@ -8435,6 +8441,13 @@ app.on('window-all-closed', () => {
     workOSAuthRoutingReady,
     windows: startupWindowLifecycleSnapshot(),
   })
+  // An update restart empties the windows itself and then asks the updater to
+  // quit and relaunch. Quitting here would install without relaunching, and
+  // onboarding must not hold a restart the user accepted from its update prompt.
+  if (updateRestartWindowClose.allClosed()) {
+    startupDebug('main:window-all-closed:update-restart')
+    return
+  }
   if (startupNativeNuxInProgress && !appQuitRequested) {
     const nativeNuxFocused = createMacNativeSettingsBridge().focusNuxWindow()
     startupDebug('main:window-all-closed:native-nux-guard', {

@@ -59,6 +59,7 @@ let updateRestartPrepared = false
 let updateInstallInFlight: Promise<BrowserShellUpdateActionResult> | null = null
 let armUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardArm | null = null
 let disarmUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardDisarm | null = null
+let closeWindowsBeforeBrowserShellUpdateInstall: (() => Promise<boolean>) | null = null
 
 function logRadiusUpdateDebug(message: string, metadata?: unknown): void {
   if (!updateDebugLoggingEnabled) return
@@ -151,6 +152,8 @@ const releaseKitUpdates = createReleaseKitElectronProductUpdates(radiusReleaseKi
   checkIntervalMs: 60 * 60 * 1000,
   app,
   autoUpdater,
+  // Without a registered closer the updater closes the windows itself.
+  closeWindowsBeforeInstall: () => closeWindowsBeforeBrowserShellUpdateInstall?.() ?? true,
   state: {
     buildMetadata,
     currentVersion: () => app.getVersion(),
@@ -659,11 +662,15 @@ export function setupBrowserShellAutoUpdater(options: {
   beforeInstall?: (targetVersion?: string) => Promise<void> | void
   cancelInstall?: () => void
   armRestartWindowCloseGuard?: UpdateRestartWindowCloseGuardArm
+  /** Close every window through its ordinary close path. Resolve true once
+   * none remain, false when the restart was cancelled. */
+  closeWindowsBeforeInstall?: () => Promise<boolean>
 } = {}): void {
   canInstallAutomatically = options.canInstallAutomatically ?? (() => false)
   beforeInstallBrowserShellUpdate = options.beforeInstall ?? null
   cancelInstallBrowserShellUpdate = options.cancelInstall ?? null
   armUpdateRestartWindowCloseGuard = options.armRestartWindowCloseGuard ?? null
+  closeWindowsBeforeBrowserShellUpdateInstall = options.closeWindowsBeforeInstall ?? null
   if (registered) return
   registered = true
   registerUpdateIpc()

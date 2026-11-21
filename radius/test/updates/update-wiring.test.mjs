@@ -616,8 +616,23 @@ test('user-initiated updates install and relaunch after the download finishes', 
   assert.match(mainSource, /const snapshot = readTabSessionSnapshot\(profileId, tabSessionWindowId\)/)
   assert.match(mainSource, /return \{ profileId, tabSessionWindowId, snapshot \}/)
   assert.match(mainSource, /let updateRestartWindowCloseGuarded = false/)
-  assert.match(mainSource, /!appQuitRequested && !updateRestartWindowCloseGuarded && details\.tabSessionWindowId/)
+  assert.match(mainSource, /!appQuitRequested && !updateRestartWindowCloseGuarded && !retainSessionOnClose\(\) && details\.tabSessionWindowId/)
   assert.match(mainSource, /armRestartWindowCloseGuard: armUpdateRestartWindowCloseGuard/)
+  // Radius empties its windows itself before the updater is asked to quit: a
+  // Space host defers its close, which Electron's own close pass reads as a veto
+  // and answers by dropping the relaunch.
+  assert.match(mainSource, /closeWindowsBeforeInstall: \(\) => updateRestartWindowClose\.closeAll\(\)/)
+  assert.match(source, /closeWindowsBeforeInstall: \(\) => closeWindowsBeforeBrowserShellUpdateInstall\?\.\(\) \?\? true/)
+  assert.match(electronSdkSource, /options\.closeWindowsBeforeInstall\?\.\(\)/)
+  assert.ok(electronSdkSource.indexOf('options.closeWindowsBeforeInstall?.()')
+    < electronSdkSource.indexOf('await runtime.installDownloadedUpdate()'), 'windows close before the updater is asked')
+  const allClosed = mainSource.slice(mainSource.indexOf("app.on('window-all-closed'"))
+  assert.ok(allClosed.indexOf('updateRestartWindowClose.allClosed()') > 0
+    && allClosed.indexOf('updateRestartWindowClose.allClosed()') < allClosed.indexOf('app.quit()'),
+  'the last window of an update restart must not start an ordinary quit')
+  assert.ok(allClosed.indexOf('updateRestartWindowClose.allClosed()') < allClosed.indexOf('startupNativeNuxInProgress && !appQuitRequested'),
+    'onboarding must not hold an accepted update restart with no windows')
+  assert.match(mainSource, /updateRestartWindowCloseGuarded = false\n\s+\/\/[^\n]*\n\s+updateRestartWindowClose\.cancelled\(\)/)
   assert.match(electronSdkSource, /installAfterDownload = true/)
   assert.match(electronSdkSource, /runtime\.installDownloadedUpdate\(\)/)
   assert.match(electronSdkSource, /options\.autoUpdater\.autoRunAppAfterInstall = true/)
