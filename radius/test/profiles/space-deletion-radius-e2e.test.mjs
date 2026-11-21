@@ -80,7 +80,7 @@ async function buildFingerprint() {
   return hashes
 }
 
-async function makeFixture(runDir, { stableHost = true } = {}) {
+export async function makeFixture(runDir, { stableHost = true } = {}) {
   const profile = join(runDir, 'profile')
   const home = join(runDir, 'home')
   const radiusHome = join(runDir, 'radius-home')
@@ -148,8 +148,8 @@ function appEnvironment(fixture, electron, runDir, generation) {
 }
 
 export class RadiusProcess {
-  constructor({ electron, fixture, runDir, generation }) {
-    Object.assign(this, { electron, fixture, runDir, generation })
+  constructor({ electron, fixture, runDir, generation, environment }) {
+    Object.assign(this, { electron, fixture, runDir, generation, environment })
     this.exit = null
     this.forcedCleanup = false
     this.activeRuntimeByRoot = new Map()
@@ -163,7 +163,7 @@ export class RadiusProcess {
     const args = [this.fixture.bootstrap, `--inspect=127.0.0.1:${this.ports.inspector}`,
       `--remote-debugging-port=${this.ports.cdp}`, '--remote-debugging-address=127.0.0.1',
       '--use-mock-keychain', '--disable-background-networking']
-    const env = appEnvironment(this.fixture, this.electron, this.runDir, this.generation)
+    const env = this.environment ?? appEnvironment(this.fixture, this.electron, this.runDir, this.generation)
     this.log = createWriteStream(join(this.runDir, `app-${this.generation}.log`))
     this.child = spawn(this.electron, args, { cwd: radiusRoot, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     this.observeStartupOutput()
@@ -203,7 +203,7 @@ export class RadiusProcess {
     return this
   }
 
-  async evaluate(expression) {
+  async evaluate(expression, timeoutMs = 20_000) {
     assert.equal(this.exit, null, 'Cannot evaluate a stopped Radius process')
     await appendFile(join(this.runDir, `protocol-${this.generation}.jsonl`), `${JSON.stringify({ time: Date.now(), expression })}\n`)
     const response = await fetch(`http://127.0.0.1:${this.ports.inspector}/json/list`, { signal: AbortSignal.timeout(2_000) })
@@ -221,7 +221,7 @@ export class RadiusProcess {
         if (error) reject(error)
         else accept(value)
       }
-      const timer = setTimeout(() => finish(new Error('Main inspector evaluation timed out')), 20_000)
+      const timer = setTimeout(() => finish(new Error('Main inspector evaluation timed out')), timeoutMs)
       ws.addEventListener('error', () => finish(new Error('Main inspector socket failed')))
       ws.addEventListener('close', () => finish(new Error('Main inspector closed before its reply')))
       ws.addEventListener('open', () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: {
@@ -269,7 +269,7 @@ export class RadiusProcess {
     } catch { /* Incomplete or unrelated output is not a readiness signal. */ }
   }
 
-  main(body) {
+  main(body, timeoutMs) {
     if (!this.launcherReady || this.startupPid !== this.child?.pid) {
       return Promise.reject(new Error('Radius main bootstrap pending: owned imported-main/app-ready signals absent'))
     }
@@ -289,7 +289,7 @@ export class RadiusProcess {
       const e = require('electron');
       if (!e.app.isReady()) throw Error('Electron app readiness pending');
       ${body}
-    })()`)
+    })()`, timeoutMs)
   }
 
   renderer(windowId, expression) {
@@ -382,7 +382,7 @@ export class RadiusProcess {
   }
 }
 
-function canonicalSnapshot(snapshot) {
+export function canonicalSnapshot(snapshot) {
   assert.equal(snapshot.membershipComplete, true)
   assert.equal(snapshot.validation?.valid, true, JSON.stringify(snapshot.validation))
   assert.equal(snapshot.projectedCount, snapshot.ids.length, 'Full renderer projection must contain every native tab')
@@ -422,7 +422,7 @@ function canonicalSnapshot(snapshot) {
   }
 }
 
-async function seedSpace(app, windowId, count, label) {
+export async function seedSpace(app, windowId, count, label) {
   const activeUrl = `about:blank#last-surface-${label}-active`
   await app.renderer(windowId, `window.__browserShellBenchmark.openTabSet(${JSON.stringify({ activeUrl, forceNewActive: false, timeoutMs: 10_000 })})`)
   if (count > 1) {
