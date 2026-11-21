@@ -17,6 +17,7 @@ import {
 } from '@renderer/features/terminal/terminal-display-tracker'
 import { buildTerminalPageTabsKey } from '@renderer/features/terminal/terminal-session-keys'
 import { TerminalViewport } from '@renderer/features/terminal/terminal-viewport'
+import { applyTerminalProfileColor } from '@renderer/features/terminal/terminal-theme'
 import type { TerminalTab } from '@renderer/features/terminal/terminal-types'
 import {
   useConsumeTerminalFocusIntent,
@@ -32,6 +33,15 @@ import '@renderer/shared/styles/browser-shell.css'
 initSentryRenderer()
 registerInternalPageThemeBootstrap()
 installRadiusCoreSurfaceBrowserShellShim()
+
+function applyTerminalProfileState({ colorHex, offTheRecord }: { colorHex?: unknown; offTheRecord?: unknown }) {
+  applyTerminalProfileColor(document, colorHex)
+  applyInternalPagePrivateState(offTheRecord === true)
+}
+
+window.contentViewPage?.onMessage('profiles:updated', (payload) => {
+  if (payload && typeof payload === 'object') applyTerminalProfileState(payload)
+})
 
 function TerminalPage() {
   const payload = React.useMemo(() => parseTerminalPopoutPageUrl(window.location.href), [])
@@ -154,9 +164,7 @@ function TerminalPage() {
     'theme:changed': (appearance) => {
       applyInternalPageAppearance(appearance)
     },
-    'profiles:updated': ({ offTheRecord }) => {
-      applyInternalPagePrivateState(offTheRecord === true)
-    },
+    'profiles:updated': applyTerminalProfileState,
     'terminal:new-tab': () => {
       handleNewTerminal()
     },

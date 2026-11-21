@@ -1,6 +1,12 @@
 import type { Terminal } from '@inspector/ghostty-terminal'
 import { getGhosttyTheme, type TerminalDocumentTheme } from './terminal-presentation'
 
+/** Profile events also reach pages through the preload bridge in development. */
+export function applyTerminalProfileColor(document: Document, colorHex: unknown): void {
+  if (typeof colorHex !== 'string' || !/^#[\da-f]{6}$/i.test(colorHex)) return
+  document.documentElement.style.setProperty('--terminal-profile-accent', colorHex)
+}
+
 export function getDocumentTerminalTheme(document: Document): TerminalDocumentTheme {
   const root = document.documentElement
   return root.dataset.theme === 'dark' || root.classList.contains('dark') ? 'dark' : 'light'

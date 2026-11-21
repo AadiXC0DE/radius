@@ -2,6 +2,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { type Terminal } from '@inspector/ghostty-terminal'
 import { loadTerminalEngine } from '../../../src/renderer/features/terminal/terminal-engine'
+import { getGhosttyTheme } from '../../../src/renderer/features/terminal/terminal-presentation'
 import {
   acquireRetainedTerminalView, disposeRetainedTerminalView, setRetainedTerminalTheme, openRetainedTerminalView,
 } from '../../../src/renderer/features/terminal/terminal-view-retention'
@@ -55,8 +56,12 @@ function TerminalPageProbe() {
       const selectionSurvived = view.getSelection() === selection && selection === 'SELECT_ME'
       const core = view.wasmTerm
       setRetainedTerminalTheme('dark')
+      const expectedBackground = getGhosttyTheme('dark').background
+      view.wasmTerm!.update()
+      const background = view.wasmTerm!.getColors().background
       const themePreservedState = view.wasmTerm === core && view.getSelection() === selection
-        && view.wasmTerm!.getColors().background.r === 10
+        && [background.r, background.g, background.b].every((channel, index) =>
+          channel === Number.parseInt(expectedBackground.slice(1 + index * 2, 3 + index * 2), 16))
       view.write(Array.from({ length: 150 }, (_, i) => `\r\nline ${i}`).join(''))
       view.scrollToTop()
       const beforeScroll = view.buffer.active.viewportY

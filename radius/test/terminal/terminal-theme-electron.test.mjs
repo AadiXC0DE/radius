@@ -4,6 +4,9 @@ import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import process from 'node:process'
+import { setTimeout, clearTimeout } from 'node:timers'
+import { log } from 'node:console'
 import test from 'node:test'
 
 const require = createRequire(import.meta.url)
@@ -25,7 +28,7 @@ test('terminal follows live Radius colors without losing output, selection or sc
     tsconfig: 'tsconfig.web.json', stdin: { resolveDir: root, contents: `
     import { Terminal, instantiateGhostty, readTerminalTextRow } from '../packages/ghostty-terminal/src/index';
     import { createTerminalPresentationOptions } from './src/renderer/features/terminal/terminal-presentation';
-    import { subscribeTerminalTheme } from './src/renderer/features/terminal/terminal-theme';
+    import { applyTerminalProfileColor, subscribeTerminalTheme } from './src/renderer/features/terminal/terminal-theme';
     import { PROFILE_COLOR_PALETTE } from './src/shared/profiles/palette';
     const check = (condition, message) => { if (!condition) throw Error(message) };
     const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -80,11 +83,20 @@ test('terminal follows live Radius colors without losing output, selection or sc
       const blue = terminal.options.theme.cursor;
       document.documentElement.style.setProperty('--newtab-halo-rgb','236, 154, 124'); await paint();
       check(terminal.options.theme.cursor !== blue, 'standalone profile update missed');
+      // A preload profile event must supersede a stale mint boot token as well.
+      document.documentElement.style.setProperty('--newtab-halo-rgb','123, 211, 160');
+      applyTerminalProfileColor(document, '#7DAFEF'); await paint();
+      const profileBlue = terminal.options.theme.cursor;
+      applyTerminalProfileColor(document, '#EC9A7C'); await paint();
+      check(terminal.options.theme.cursor !== profileBlue, 'live profile messages must retint the cursor');
+      check(terminal.options.theme.cursor === '#ec9a7c', 'mint bootstrap must not override the live profile');
       document.documentElement.dataset.privateBrowsing = 'true'; await paint();
       const privateTheme = JSON.stringify(terminal.options.theme);
+      applyTerminalProfileColor(document, '#7BD3A0');
       document.documentElement.style.setProperty('--newtab-halo-rgb','123, 211, 160'); await paint();
       check(JSON.stringify(terminal.options.theme) === privateTheme, 'private theme should keep its own accent');
       delete document.documentElement.dataset.privateBrowsing;
+      document.documentElement.style.removeProperty('--terminal-profile-accent');
       stop(); host.remove(); document.documentElement.classList.remove('dark');
       surface.classList.remove('terminal-page'); frame.style.setProperty('--profile-color','#AC97E8');
       document.documentElement.dataset.theme = 'light'; surface.append(host);
@@ -134,5 +146,5 @@ test('terminal follows live Radius colors without losing output, selection or sc
   assert.equal(code, 0, `${dir}\n${output.slice(-5000)}`)
   const report = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'))
   assert.equal(report.cases.length, 16)
-  console.log(`Terminal appearance evidence: ${dir}`)
+  log(`Terminal appearance evidence: ${dir}`)
 })

@@ -488,6 +488,7 @@ export class Terminal implements ITerminalCore {
           if (this.options.disableStdin) {
             return;
           }
+          this.renderer?.resetCursorBlink();
           // Clear selection when user types
           this.selectionManager?.clearSelection();
           this.awaitingEcho = true;
@@ -696,6 +697,7 @@ export class Terminal implements ITerminalCore {
     }
 
     if (wasUserInput) {
+      this.renderer?.resetCursorBlink();
       this.awaitingEcho = true;
       // Trigger onData event as if user typed it
       this.dataEmitter.fire(data);

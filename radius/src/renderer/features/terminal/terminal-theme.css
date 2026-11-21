@@ -9,9 +9,8 @@
 }
 
 .terminal-page {
-  /* The core-surface bridge updates this existing token before React mounts
-     and whenever the owning profile/space color changes. */
-  --terminal-profile-accent: rgb(var(--newtab-halo-rgb, 125, 175, 239));
+  /* Live profile messages take precedence over the boot-time halo fallback. */
+  --terminal-accent: var(--terminal-profile-accent, rgb(var(--newtab-halo-rgb, 125, 175, 239)));
 }
 
 :root[data-private-browsing='true'] .terminal-surface {
