@@ -773,6 +773,10 @@ export class RendererTabContentRuntimeService {
     this.tabSplit.closeSplitCell(...args)
   )
 
+  readonly requestCloseSplitCell = (...args: Parameters<RendererTabSplitService['requestCloseSplitCell']>) => (
+    this.tabSplit.requestCloseSplitCell(...args)
+  )
+
   readonly focusSplitCell = (...args: Parameters<RendererTabSplitService['focusSplitCell']>) => (
     this.tabSplit.focusSplitCell(...args)
   )
@@ -848,6 +852,7 @@ export class RendererTabContentRuntimeService {
       RendererTabCloseService,
       | 'bind'
       | 'closeTab'
+      | 'requestCloseTab'
       | 'closeOtherTabs'
       | 'closeTabs'
       | 'closeTabsOutsideGroup'
@@ -866,6 +871,7 @@ export class RendererTabContentRuntimeService {
       RendererTabSplitService,
       | 'bind'
       | 'closeSplitCell'
+      | 'requestCloseSplitCell'
       | 'focusSplitCell'
       | 'moveSplitTab'
       | 'release'
