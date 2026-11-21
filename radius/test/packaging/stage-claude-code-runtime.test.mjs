@@ -11,7 +11,7 @@ const testDir = path.dirname(fileURLToPath(import.meta.url))
 const radiusRoot = path.resolve(testDir, '../..')
 const scriptPath = path.join(radiusRoot, 'scripts', 'stage-claude-code-runtime.mjs')
 const manifestPath = path.join(radiusRoot, 'resources', 'agent-binaries.yaml')
-const claudeCodeVersion = '0.3.329'
+const claudeCodeVersion = '0.3.330'
 
 /**
  * The staging script resolves the SDK from radius's node_modules (unlike the
@@ -80,5 +80,5 @@ test('stages the pinned native Claude Code binary for the host architecture', {
   }
 
   const versionOutput = execFileSync(stagedBinary, ['--version'], { encoding: 'utf8' })
-  assert.match(versionOutput, /2\.1\.329/)
+  assert.match(versionOutput, /2\.1\.330/)
 })

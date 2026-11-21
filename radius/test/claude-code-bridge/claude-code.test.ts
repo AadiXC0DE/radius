@@ -775,7 +775,7 @@ test('bundled config.toml exposes CLI and API-key setup lanes', () => {
     'claude-api-key',
   ])
   assert.equal(config.advancedSetup?.actionId, 'claude.openActiveSettings')
-  assert.deepEqual(config.models, ['Opus 4.8', 'Fable 5.1', 'Fable 5', 'Sonnet 5', 'Haiku 4.5'])
+  assert.deepEqual(config.models, ['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5'])
 })
 
 test('extension owns settings status, API key submit, and native actions', async () => {

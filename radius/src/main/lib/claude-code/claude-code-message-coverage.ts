@@ -3,7 +3,7 @@ import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 type MessageKey<M extends SDKMessage = SDKMessage> = M extends { type: 'system'; subtype: infer S extends string }
   ? `system/${S}` : M['type']
 
-/** Audit of SDK 0.3.329. Partial means some payload semantics need separate work. */
+/** Audit of SDK 0.3.330. Partial means some payload semantics need separate work. */
 export const CLAUDE_CODE_MESSAGE_COVERAGE = {
   assistant: 'partial: text, reasoning, tools, superseded-message retraction; usage_report is not rendered',
   user: 'partial: tool results; replay acknowledgements are not user rows',
