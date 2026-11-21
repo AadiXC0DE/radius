@@ -336,7 +336,7 @@ function classifyTool(item) {
         || /^ran tool$/iu.test(label.trim())
         || label.trim() === item.toolName);
     if (unnamed && item.toolName && metadata?.kind !== 'terminal') {
-        return { key: item.key, verb: 'called', label: item.toolName, tool: item };
+        return { key: item.key, verb: 'called', label: item.toolName, opensOutput: true, tool: item };
     }
     return { key: item.key, verb: 'ran', label: command || meaningfulToolLabel(label) || 'command', tool: item };
 }
@@ -694,7 +694,7 @@ function memoryReadContentFromTool(item) {
 function shouldRenderCommandShellDisclosure(detail) {
     if (!detail.tool || detail.isMemoryRead)
         return false;
-    if (detail.verb === 'ran')
+    if (detail.verb === 'ran' || detail.opensOutput)
         return true;
     if (detail.verb === 'explored' || detail.verb === 'listed' || detail.verb === 'searched') {
         return Boolean(commandFromTool(detail.tool));
@@ -939,6 +939,8 @@ function commandOutputFromTool(item) {
     const { args, success, error, streamingOutput } = extractPayload(item);
     const command = commandFromTool(item)
         || (isHookItem(item) ? hookTitle(item) : meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')))
+        // A tool that is not a shell has no command to show: its panel is headed by its name.
+        || (item.tool?.kind !== 'terminal' ? item.toolName : '')
         || 'command';
     const stdout = commandOutputToString(success.stdout ?? error.stdout);
     const stderr = commandOutputToString(success.stderr ?? error.stderr);

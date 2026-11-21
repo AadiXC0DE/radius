@@ -504,9 +504,17 @@ describe('SharedInterleavedExploreView', () => {
     expect(unnamedHeader?.textContent).toContain('Ran 1 hook, called 2 tools')
     expect(unnamedHeader?.querySelector('[data-activity-icon="hook"]')).not.toBeNull()
     await act(async () => { unnamedHeader?.click() })
-    expect(container.textContent).toContain('CalledListAgents')
-    expect(container.textContent).toContain('CalledSendMessage')
-    expect(container.textContent).not.toContain('RanSendMessage')
+    expect(container.textContent).toContain('Called ListAgents')
+    expect(container.textContent).toContain('Called SendMessage')
+    expect(container.textContent).not.toContain('Ran SendMessage')
+    // Named after its tool, the row still opens to what the tool answered.
+    const agentsRow = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-streaming-style-part="interleaved-command-row"] button'))
+      .find((button) => button.textContent?.includes('ListAgents'))
+    expect(agentsRow).toBeDefined()
+    await act(async () => { agentsRow?.click() })
+    const agentsPanel = container.querySelector<HTMLElement>('[data-streaming-style-part="interleaved-command-shell"]')
+    expect(agentsPanel?.textContent).toContain('$ ListAgents')
+    expect(agentsPanel?.textContent).toContain('[]')
     expect(container.textContent).not.toContain('Ran command')
 
     // Beside commands the model ran itself, the terminal icon stays.

@@ -126,6 +126,8 @@ type WorkDetail = {
   isMemoryRead?: boolean
   /** A Claude Code hook: counted as a hook, not as a command. */
   isHook?: boolean
+  /** A tool call named after its tool: its row still opens to what the tool answered. */
+  opensOutput?: boolean
   /**
    * Words that open the row in place of the verb's own: while the call is live,
    * and once it is not ("Moving" and "Could not move" for a refused move).
@@ -470,7 +472,7 @@ function classifyTool(item: ToolItem): WorkDetail {
     || label.trim() === item.toolName
   )
   if (unnamed && item.toolName && metadata?.kind !== 'terminal') {
-    return { key: item.key, verb: 'called', label: item.toolName, tool: item }
+    return { key: item.key, verb: 'called', label: item.toolName, opensOutput: true, tool: item }
   }
 
   return { key: item.key, verb: 'ran', label: command || meaningfulToolLabel(label) || 'command', tool: item }
@@ -920,7 +922,7 @@ function memoryReadContentFromTool(item: ToolItem): string {
 
 function shouldRenderCommandShellDisclosure(detail: WorkDetail): boolean {
   if (!detail.tool || detail.isMemoryRead) return false
-  if (detail.verb === 'ran') return true
+  if (detail.verb === 'ran' || detail.opensOutput) return true
   if (detail.verb === 'explored' || detail.verb === 'listed' || detail.verb === 'searched') {
     return Boolean(commandFromTool(detail.tool))
   }
@@ -1312,6 +1314,8 @@ function commandOutputFromTool(item: ToolItem): {
   const { args, success, error, streamingOutput } = extractPayload(item)
   const command = commandFromTool(item)
     || (isHookItem(item) ? hookTitle(item) : meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')))
+    // A tool that is not a shell has no command to show: its panel is headed by its name.
+    || (item.tool?.kind !== 'terminal' ? item.toolName : '')
     || 'command'
   const stdout = commandOutputToString(success.stdout ?? error.stdout)
   const stderr = commandOutputToString(success.stderr ?? error.stderr)
