@@ -147,24 +147,34 @@ export class RemoteClaudeSignIn {
       this.saving = true
       options.onSaving?.()
       return await this.exclusive(async () => {
-        if (controller.signal.aborted) return canceled
         const read = this.deps.readKeychain ?? readKeychainPassword
         const write = this.deps.writeKeychain ?? writeKeychainPassword
         const previous = await read(REMOTE_TOKEN_KEYCHAIN_SERVICE)
-        await write(REMOTE_TOKEN_KEYCHAIN_SERVICE, serializeStoredRemoteToken({ token: minted.token, expiresAt: minted.expiresAt }))
-        this.changed()
-        if (controller.signal.aborted) {
-          // Canceled while the token was being written: put back what was there before.
+        if (controller.signal.aborted) return canceled
+        let failure: RemoteSignInResult | null = null
+        try {
+          await write(REMOTE_TOKEN_KEYCHAIN_SERVICE, serializeStoredRemoteToken({ token: minted.token, expiresAt: minted.expiresAt }))
+          this.changed()
+          // What was written must be what the next session reads.
+          if ((await this.stored())?.token !== minted.token) {
+            failure = { ok: false, message: 'The sign-in could not be read back from the keychain.' }
+          }
+        } catch (error) {
+          failure = { ok: false, message: error instanceof Error ? error.message : String(error) }
+        }
+        // Nothing below this line waits, so a sign-in ends one of two ways:
+        // finished and stored, or not finished with the keychain as it was.
+        if (!failure && !controller.signal.aborted) return { ok: true }
+        try {
           if (previous === null) await (this.deps.deleteKeychain ?? deleteKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE)
           else await write(REMOTE_TOKEN_KEYCHAIN_SERVICE, previous)
+        } catch {
+          // Saying "canceled" here would hide a token that is still in the keychain.
+          return { ok: false, message: 'The new sign-in could not be removed from the keychain. Choose Sign Out to remove it.' }
+        } finally {
           this.changed()
-          return canceled
         }
-        // What was written must be what the next session reads.
-        if ((await this.stored())?.token !== minted.token) {
-          return { ok: false, message: 'The sign-in could not be read back from the keychain.' }
-        }
-        return { ok: true }
+        return controller.signal.aborted ? canceled : failure ?? canceled
       })
     } catch (error) {
       if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return canceled

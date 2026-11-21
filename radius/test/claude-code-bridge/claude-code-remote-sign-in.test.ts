@@ -141,6 +141,11 @@ test('a canceled or failed sign-in stores nothing', async () => {
   assert.equal(keychain.items.size, 0)
 })
 
+async function waitFor(condition: () => boolean): Promise<void> {
+  for (let tries = 0; tries < 200 && !condition(); tries += 1) await new Promise((resolve) => setImmediate(resolve))
+  assert.ok(condition(), 'the awaited state was reached')
+}
+
 function gate(): { wait: Promise<void>; open: () => void } {
   let open!: () => void
   const wait = new Promise<void>((resolve) => { open = resolve })
@@ -171,6 +176,43 @@ test('Cancel while the token is being written undoes the write and puts back wha
     assert.equal(keychain.items.get(SERVICE) ?? null, before)
     assert.equal((await signIn.status()).state, before === null ? 'signed-out' : 'expired')
   }
+})
+
+test('Cancel during the read-back check also undoes the save', async () => {
+  const keychain = fakeKeychain()
+  const reading = gate()
+  let reads = 0
+  const signIn = new RemoteClaudeSignIn({
+    ...keychain,
+    // Read 1 is "what was there before"; read 2 is the check after the write.
+    readKeychain: async (service) => { if (++reads === 2) await reading.wait; return keychain.readKeychain(service) },
+    requestToken: async () => ({ token: 'sk-year', expiresAt: 9_999_999_999_999 }),
+  })
+  const running = signIn.signIn()
+  await waitFor(() => keychain.items.has(SERVICE))
+  signIn.cancel()
+  reading.open()
+  assert.deepEqual(await running, { ok: false, canceled: true })
+  assert.equal(keychain.items.has(SERVICE), false)
+  assert.deepEqual(await signIn.status(), { state: 'signed-out' })
+})
+
+test('a cancel that cannot be undone says the token is still there instead of "canceled"', async () => {
+  const keychain = fakeKeychain()
+  const writing = gate()
+  const signIn = new RemoteClaudeSignIn({
+    ...keychain,
+    writeKeychain: async (service, value) => { await writing.wait; await keychain.writeKeychain(service, value) },
+    deleteKeychain: async () => { throw new Error('keychain locked') },
+    requestToken: async () => ({ token: 'sk-year', expiresAt: 9_999_999_999_999 }),
+  })
+  const running = signIn.signIn()
+  await new Promise((resolve) => setImmediate(resolve))
+  signIn.cancel()
+  writing.open()
+  assert.deepEqual(await running, { ok: false, message: 'The new sign-in could not be removed from the keychain. Choose Sign Out to remove it.' })
+  // Settings shows what is really in the keychain, with Sign Out.
+  assert.equal((await signIn.status()).state, 'signed-in')
 })
 
 test('without a Cancel the save finishes and the sign-in is stored', async () => {
