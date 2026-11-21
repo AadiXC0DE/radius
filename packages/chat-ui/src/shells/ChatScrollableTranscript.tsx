@@ -12,7 +12,7 @@ import * as React from 'react'
 
 import clsx from 'clsx'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react'
+import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight, Redo2 } from 'lucide-react'
 
 import type {
   AgentEventItem,
@@ -2573,7 +2573,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     lastRenderedContentKind = 'agent'
   }
 
-  const renderIntraTurnUserEntry = (entry: TUser): React.ReactNode => (
+  const renderIntraTurnUserEntry = (entry: TUser, showSteerIntent = false): React.ReactNode => (
     <div
       key={`user-${entry.key}`}
       data-message-key={`user-${entry.key}`}
@@ -2583,6 +2583,12 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
       )}
       style={dimmedStyle}
     >
+      {showSteerIntent && entry.delivery === 'steer' && !isQuestionAnswerSteering(undefined, entry) ? (
+        <div data-chat-steer-intent className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Redo2 size={12} aria-hidden="true" />
+          <span>Steer</span>
+        </div>
+      ) : null}
       {renderUserMessage(entry, {
         index: userMessageIndex,
         isDimmed: userMessageDimmed,
@@ -2596,7 +2602,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     const entry = intraTurnUserEntries[nextIntraTurnUserEntryIndex]
     if (!entry) return
     nextIntraTurnUserEntryIndex += 1
-    renderedItems.push(renderIntraTurnUserEntry(entry))
+    renderedItems.push(renderIntraTurnUserEntry(entry, true))
     lastRenderedContentKind = 'intra-turn-user'
   }
 
@@ -2712,7 +2718,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     })
     appendSkeletonThrough(contentHeight)
     intraTurnUserEntries.forEach((entry, steerOrdinal) => {
-      if (!usedSteerOrdinals.has(steerOrdinal)) pendingItems.push(renderIntraTurnUserEntry(entry))
+      if (!usedSteerOrdinals.has(steerOrdinal)) pendingItems.push(renderIntraTurnUserEntry(entry, true))
     })
     // Contain the absolute sr-only label in its row so it cannot add overflow
     // to the outer transcript wrapper and create a second scrollbar.

@@ -417,6 +417,7 @@ interface ActiveTurn {
   cwd: string
   request: BrowserShellChatTurnStartRequest
   phase: ActiveTurnPhase
+  steerReadiness?: ReturnType<typeof createSteerReadiness>
   controlLease: RadiusAgentHostBrowserHarnessControlLease
   controlLeaseExpiry: NodeJS.Timeout | null
   /**
@@ -494,6 +495,12 @@ function turnStatusFromEnd(payload: BrowserShellChatEndPayload): Exclude<ChatTur
 
 type ActiveTurnPhase = 'starting' | 'launching' | 'running' | 'canceling' | 'ended'
 type ActiveTurnTerminalEventKind = Extract<RadiusAgentEventKind, 'turn.completed' | 'turn.error'>
+
+function createSteerReadiness() {
+  let resolve!: () => void
+  const promise = new Promise<void>((accept) => { resolve = accept })
+  return { promise, resolve }
+}
 
 function isTurnSteerable(active: { phase: ActiveTurnPhase }): boolean {
   return active.phase === 'running'
@@ -792,6 +799,7 @@ export class ChatTurnService {
       cwd,
       request,
       phase: 'starting',
+      ...(source === 'codex-bridge' ? { steerReadiness: createSteerReadiness() } : {}),
       controlLease,
       controlLeaseExpiry: null,
       controlDetachedHold: null,
@@ -1441,6 +1449,7 @@ export class ChatTurnService {
     if (active.phase === 'canceling' || active.phase === 'ended') return
     const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
     active.phase = 'canceling'
+    active.steerReadiness?.resolve()
     this.cancelPendingPermissions(active)
     hideBrowserHarnessCursorForLease(active.controlLease)
     cancelPermissionsForRequest(active.requestId)
@@ -1487,10 +1496,16 @@ export class ChatTurnService {
   }
 
   private async deliverSteer(active: ActiveTurn, request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> {
+    // A visible running turn can still be preparing context or starting its
+    // app-server. Retain this exact request until native turn/start succeeds;
+    // cancellation and failure also release the wait, then fail the guard.
+    if (active.steerReadiness && active.phase !== 'canceling' && active.phase !== 'ended') {
+      await active.steerReadiness.promise
+    }
     if (blockedWorkspaceActivity(active.cwd)) {
       return { ok: false, error: 'This workspace is being deleted and cannot accept new activity.' }
     }
-    if (!isTurnSteerable(active)) {
+    if (this.activeByTurnId.get(active.turnId) !== active || !isTurnSteerable(active)) {
       warnChatSendDebug('chat-turn-service:steer-turn-not-steerable', {
         turnId: request.turnId,
         requestId: request.requestId,
@@ -2141,6 +2156,7 @@ export class ChatTurnService {
   /** The sink a runtime-extension harness drives for one turn's lifetime. */
   private buildRuntimeExtensionSink(active: ActiveTurn, extensionId: string): RuntimeAgentTurnSink {
     return {
+      readyForSteer: () => active.steerReadiness?.resolve(),
       reportDiagnostic: (signal) => {
         if (this.activeByTurnId.get(active.turnId) === active) noteTurnDiagnostic(active.stall, signal)
       },
@@ -2264,6 +2280,7 @@ export class ChatTurnService {
       return
     }
     active.phase = 'ended'
+    active.steerReadiness?.resolve()
     active.tabContext?.end(payload.ok)
     // Report before asynchronous snapshot/history work, even with no renderer attached.
     reportHarnessFailureToSentry(payload, {

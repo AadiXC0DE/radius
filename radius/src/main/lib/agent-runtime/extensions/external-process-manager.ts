@@ -569,6 +569,10 @@ export class ExternalAgentHarnessProcessManager {
 
   private handleNotification(message: AgentHarnessProcessNotification): void {
     switch (message.method) {
+      case 'turn/steer-ready': {
+        this.pendingTurns.get(message.params.requestId)?.sink.readyForSteer?.()
+        return
+      }
       case 'events/legacy': {
         const pending = this.pendingTurns.get(message.params.requestId)
         pending?.sink.emitEvent(message.params.event as AgentEvent, message.params.modelId)

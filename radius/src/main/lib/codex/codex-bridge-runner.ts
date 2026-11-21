@@ -93,6 +93,7 @@ const CODEX_SSE_EVENT_MARKER = 'SSE event: '
 const CODEX_SSE_RAW_LOG = process.env.INSPECTOR_CODEX_SSE_RAW_LOG === '1'
 
 export interface CodexBridgeChatSink {
+  readyForSteer?(): void
   emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
   updateConversationTitle?(update: RuntimeAgentConversationTitleUpdate): void
   end(payload: BrowserShellChatEndPayload): void
@@ -1085,6 +1086,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       }
       if (method === 'turn/started' && turnId) {
         active.turnId = turnId
+        if (active.threadId && !active.aborted) sink.readyForSteer?.()
       }
       if (method === 'turn/completed') {
         // The current app-server protocol has no turn/failed notification:
@@ -1312,6 +1314,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       ...codexConfiguration.turn,
     })
     active.turnId = turnIdFromResponse(response) ?? active.turnId
+    if (active.turnId && !active.aborted) sink.readyForSteer?.()
     failureStage = 'streaming'
     mark('turn-start-acked', { hasTurnId: Boolean(active.turnId) })
     await done

@@ -212,6 +212,11 @@ export type AgentHarnessProcessNotification =
     }
   | {
       jsonrpc: '2.0'
+      method: 'turn/steer-ready'
+      params: { requestId: string }
+    }
+  | {
+      jsonrpc: '2.0'
       method: 'turn/end'
       params: {
         requestId: string

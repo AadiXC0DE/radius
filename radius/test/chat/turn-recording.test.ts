@@ -53,8 +53,11 @@ test('a replay feeds the recorded provider messages to the current normalizer, a
     // its output to the sink.
     let liveNow = 1_000
     const live = collectingSink(() => liveNow)
+    let ready = false
     const recorder = new ConversationRecorder({ file, now: () => liveNow })
-    const sink = recorder.turnSink(live.sink, turn)
+    const sink = recorder.turnSink({ ...live.sink, readyForSteer: () => { ready = true } }, turn)
+    sink.readyForSteer?.()
+    assert.equal(ready, true)
     const normalizer = recorder.normalizer('codex', ['run-1', 'request-1'], new CodexCanonicalEventNormalizer('run-1', 'request-1'))
     const diff = (lines: number) => `diff --git a/a.json b/a.json\nnew file mode 100644\n--- /dev/null\n+++ b/a.json\n@@ -0,0 +1,${lines} @@\n${'+row\n'.repeat(lines)}`
     const messages = [

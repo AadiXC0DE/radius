@@ -1974,7 +1974,7 @@ function ChatInternalPage({
     () => buildModelChangeEvents(userMessageEntries),
     [userMessageEntries],
   )
-  const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(surfaceAgentRuns)
+  const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(surfaceAgentRuns, snapshot?.session?.activeTurnId ?? null)
   const pendingPermissionSurface = React.useMemo(
     () => isInternalChatPageVisible
       ? buildPendingPermissionSurface(surfaceAgentRuns)
@@ -3460,10 +3460,6 @@ function ChatInternalPage({
     // by which time Pi's post-steer "Thinking" shimmer is already on screen
     // above where the bubble belongs (the reported initial flash). Reconciled
     // away by clientMessageId once the injected message arrives.
-    const activeRun = surfaceAgentRuns.reduce<AgentRunEntry | undefined>(
-      (latest, run) => (!latest || run.turnIndex > latest.turnIndex ? run : latest),
-      undefined,
-    )
     setPendingUserMessages((current) => [
       ...current,
       {
@@ -3477,8 +3473,8 @@ function ChatInternalPage({
         providerId: sendRuntime.provider,
         modelId: sendRuntime.model,
         delivery: 'steer',
-        ...(activeRun?.turnId ? { turnId: activeRun.turnId } : {}),
-        ...(activeRun ? { turnIndex: activeRun.turnIndex } : {}),
+        turnId: snapshot?.session?.activeTurnId ?? undefined,
+        turnIndex: snapshot?.session?.activeTurnIndex ?? undefined,
       },
     ])
     postChatCommand({
@@ -3508,7 +3504,8 @@ function ChatInternalPage({
     quoteAttachments,
     resolvedChatId,
     runtimeForModelSelection,
-    surfaceAgentRuns,
+    snapshot?.session?.activeTurnId,
+    snapshot?.session?.activeTurnIndex,
     updateDraft,
   ])
 
@@ -3968,12 +3965,14 @@ function ChatInternalPage({
       // this surface's local draft and attachment state. The full prepared
       // send remains host-side for queue draining and steering.
       return {
-        messages: (hostQueuedMessages ?? []).map((message) => ({
-          id: message.id,
-          text: message.text,
-          steerBlockedReason: message.steerBlockedReason,
-          steerError: message.steerError,
-        })),
+        messages: (hostQueuedMessages ?? [])
+          .filter(message => !pendingUserMessages.some(pending => pending.queuedMessageId === message.id))
+          .map((message) => ({
+            id: message.id,
+            text: message.text,
+            steerBlockedReason: message.steerBlockedReason,
+            steerError: message.steerError,
+          })),
         onDelete: (id: string) => {
           if (!resolvedChatId) return
           postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
@@ -4023,6 +4022,23 @@ function ChatInternalPage({
             // Turn is settling — leave it queued to drain as the next turn.
             return
           }
+          const clientMessageId = `queue-steer-${id}`
+          if (isStreaming) setPendingUserMessages(current => current.some(message => message.clientMessageId === clientMessageId)
+            ? current
+            : [...current, {
+                clientMessageId,
+                queuedMessageId: id,
+                displayText: queued.text,
+                htmlContent: queued.html,
+                createdAt: Date.now(),
+                imageAttachments: queued.imageAttachments,
+                quoteAttachments: queued.quoteAttachments,
+                providerId: queued.runtime?.provider,
+                modelId: queued.runtime?.model,
+                delivery: 'steer',
+                turnId: snapshot?.session?.activeTurnId ?? undefined,
+                turnIndex: snapshot?.session?.activeTurnIndex ?? undefined,
+              }])
           postChatCommand({
             type: 'queue-steer',
             chatId: resolvedChatId,
@@ -4131,6 +4147,9 @@ function ChatInternalPage({
     isStreaming,
     postChatCommand,
     queuedMessages,
+    pendingUserMessages,
+    snapshot?.session?.activeTurnId,
+    snapshot?.session?.activeTurnIndex,
     resolvedChatId,
     runtimeForModelSelection,
     submitContent,
