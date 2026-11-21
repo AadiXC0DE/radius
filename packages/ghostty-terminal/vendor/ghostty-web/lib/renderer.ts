@@ -749,8 +749,10 @@ export class CanvasRenderer {
       const scale = this.devicePixelRatio;
       const left = Math.round(cursorX * scale);
       const top = Math.round(cursorY * scale);
-      const right = Math.round((cursorX + this.metrics.width) * scale);
-      const bottom = Math.round((cursorY + this.metrics.height) * scale);
+      // resize() floors the backing dimensions. Rounded final-cell edges can
+      // exceed them by one pixel at fractional DPI, clipping an entire stroke.
+      const right = Math.min(this.canvas.width, Math.round((cursorX + this.metrics.width) * scale));
+      const bottom = Math.min(this.canvas.height, Math.round((cursorY + this.metrics.height) * scale));
       const thickness = Math.max(1, Math.round(scale));
       this.ctx.strokeStyle = this.theme.cursor;
       this.ctx.lineWidth = thickness / scale;

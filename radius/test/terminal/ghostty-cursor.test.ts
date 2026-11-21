@@ -129,10 +129,10 @@ test('inactive cursors are pixel-aligned outlines and focus changes erase the pr
   Object.defineProperty(globalThis, 'document', { configurable: true, value: dom.window.document })
   const fills: string[] = [], ink: string[] = []
   const outlines: Array<{ color: string; thickness: number; x: number; y: number; width: number; height: number }> = []
-  let requests = 0, visible = true
+  let requests = 0, visible = true, cellWidth = 8
   const ctx = new Proxy({
     fillStyle: '', strokeStyle: '', lineWidth: 1,
-    measureText: () => ({ width: 8, actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3 }),
+    measureText: () => ({ width: cellWidth, actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3 }),
     fillRect() { fills.push(this.fillStyle) },
     fillText() { ink.push(this.fillStyle) },
     strokeRect(x: number, y: number, width: number, height: number) {
@@ -147,9 +147,11 @@ test('inactive cursors are pixel-aligned outlines and focus changes erase the pr
     isRowDirty: () => false, clearDirty() {} }
   const reset = () => { fills.length = 0; ink.length = 0; outlines.length = 0 }
   try {
-    for (const scale of [1, 1.25, 1.5, 2, 3]) for (const cursorStyle of ['block', 'bar', 'underline'] as const) {
+    for (const width of [8, 9]) for (const scale of [1, 1.1, 1.25, 1.5, 2, 3]) for (const cursorStyle of ['block', 'bar', 'underline'] as const) {
+      cellWidth = width
       Object.defineProperty(dom.window, 'devicePixelRatio', { configurable: true, value: scale })
-      const renderer = new CanvasRenderer(dom.window.document.querySelector('canvas')!, {
+      const canvas = dom.window.document.querySelector('canvas')!
+      const renderer = new CanvasRenderer(canvas, {
         cursorStyle, cursorBlink: false, theme: { cursor: '#123abc', cursorAccent: '#abcdef' },
         requestRender: () => { requests++ },
       })
@@ -173,9 +175,9 @@ test('inactive cursors are pixel-aligned outlines and focus changes erase the pr
               assert.equal(outline.color, '#123abc')
               const half = outline.thickness / 2
               const edges = [outline.x - half, outline.y - half, outline.x + outline.width + half, outline.y + outline.height + half]
-              const expected = [3 * metrics.width, metrics.height, 4 * metrics.width, 2 * metrics.height]
-              edges.forEach((edge, i) => assert(Math.abs(edge * scale - Math.round(expected[i] * scale)) < 1e-9,
-                'All outline edges stay within the cell and align to physical pixels, including the final row/column'))
+              const expected = [Math.round(3 * metrics.width * scale), Math.round(metrics.height * scale), canvas.width, canvas.height]
+              edges.forEach((edge, i) => assert(Math.abs(edge * scale - expected[i]) < 1e-9,
+                `Outline edge ${i} stays within the canvas at ${width}px / ${scale}x, including the final row/column`))
             }
           }
         }
