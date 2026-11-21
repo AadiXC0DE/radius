@@ -171,6 +171,13 @@ private final class RadiusNativeGroupDragOverlayView: RadiusNativeDecorativeView
 }
 
 final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
+  static let hitExpansion: CGFloat = 1
+
+  static func hitFrame(sidebarWidth: CGFloat, height: CGFloat) -> CGRect {
+    CGRect(x: sidebarWidth - 3, y: 0, width: 6, height: height)
+      .insetBy(dx: -hitExpansion, dy: 0)
+  }
+
   var sidebarWidth: CGFloat = 220
   var minimumWidth: CGFloat = 180
   var maximumWidth: CGFloat = 360
@@ -202,10 +209,11 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
     // Only opacity animates: the grip must follow live resize geometry exactly.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    let width = min(3, bounds.width)
+    let paintBounds = bounds.insetBy(dx: Self.hitExpansion, dy: 0)
+    let width = min(3, max(0, paintBounds.width))
     let verticalInset = RadiusNativeBrowserGeometryEngine.outerInset + 10
-    // Shift only the paint toward the page; keep the existing hit target and gap.
-    indicator.frame = CGRect(x: bounds.maxX - width, y: bounds.minY + verticalInset,
+    // Exclude hit padding from paint so the bar never moves or grows with its target.
+    indicator.frame = CGRect(x: paintBounds.maxX - width, y: bounds.minY + verticalInset,
       width: width, height: max(0, bounds.height - verticalInset * 2))
     CATransaction.commit()
   }
@@ -5281,10 +5289,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarResizeHandle.minimumWidth = CGFloat(state.sidebarMinimumWidth)
     sidebarResizeHandle.maximumWidth = CGFloat(metrics.sidebarMaximumWidth)
     sidebarResizeHandle.isHidden = sidebarCollapsed
-    sidebarResizeHandle.frame = CGRect(
-      x: sidebarWidth - 3,
-      y: 0,
-      width: 6,
+    sidebarResizeHandle.frame = RadiusNativeSidebarResizeHandle.hitFrame(
+      sidebarWidth: sidebarWidth,
       height: rootView.bounds.height
     )
     let activeSlot = state.splitLayout.slots.first(where: {
