@@ -1373,6 +1373,15 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     finish(with: session?.dismissResponse() ?? .init(action: "dismiss", value: nil))
   }
 
+  func control(_ control: NSControl, textShouldEndEditing fieldEditor: NSText) -> Bool {
+    // A previous navigation can attach/focus a render widget after Cmd+T has
+    // reopened the palette. Keep the native field editor's responder ownership
+    // for this session, instead of trying to recover it after a delayed blur.
+    // Submit, Escape, outside click and teardown mark the session finished
+    // before cleanup, so their intentional focus handoff remains immediate.
+    control !== textField || passivePreview || !isSessionActive
+  }
+
   func controlTextDidChange(_ notification: Notification) {
     guard !suppressTextChanges, var session else { return }
     takeKeyboardSelectionOwnership()
