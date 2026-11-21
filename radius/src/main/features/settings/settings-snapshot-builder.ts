@@ -41,6 +41,9 @@ import { getProfileRegistry } from '@main/features/profiles/registry/profile-reg
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
 import { defaultDownloadDirectory, generalDownloadSession } from './general-download-settings'
 import { buildGeneralSettingsRows } from './general-settings-snapshot'
+import { buildClaudeOtherMacsRows } from './claude-other-macs-snapshot'
+import { claudeOtherMacsSignIn } from './claude-other-macs-sign-in'
+import { listRemoteHosts } from '@main/lib/claude-code/remote-host'
 import { getSpaceDownloadSettings } from './space-download-settings'
 import { buildSpaceSettingsSnapshot, spaceSettingsTabCounts } from './space-settings-snapshot'
 import { PROFILE_COLOR_PALETTE, resolveProfileColor } from '@shared/profiles/palette'
@@ -1231,6 +1234,10 @@ export async function buildNativeSettingsSnapshot(
     listAgentHarnessSettingsConfigSources(),
   )
   const harnessCredentialAuth = await getHarnessSetupLaneCredentialSnapshots(agentHarnessSettingsConfigs)
+  // The keychain is only read while the switch is on; the row is hidden otherwise.
+  const claudeOtherMacsSignInStatus = preferences.claudeCodeOtherMacs
+    ? await claudeOtherMacsSignIn().status().catch(() => ({ state: 'signed-out' as const }))
+    : { state: 'signed-out' as const }
   const harnessExtensionAuth = await getHarnessExtensionAuthSnapshots(
     agentHarnessSettingsConfigs,
     buildOptions.harnessAuthMode,
@@ -1603,6 +1610,11 @@ export async function buildNativeSettingsSnapshot(
                 key: 'agentCompletionSound',
                 value: !preferences.agentCompletionSound,
               },
+            }),
+            ...buildClaudeOtherMacsRows({
+              preferences,
+              signIn: claudeOtherMacsSignInStatus,
+              macNames: listRemoteHosts().map(host => host.name),
             }),
           ],
         }

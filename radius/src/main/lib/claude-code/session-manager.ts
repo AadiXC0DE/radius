@@ -70,6 +70,7 @@ import {
   createClaudeCodeBrowserToolDefinitions,
 } from './dynamic-tools.ts'
 import { ensureClaudeCodeExecutable, pinnedClaudeCodeRuntime } from './binary.ts'
+import { remoteClaudePreferences } from './remote-preferences.ts'
 import { claudeCodeRemoteSpawnConfigFromEnv, type ClaudeCodeRemoteSpawnConfig } from './remote-spawn.ts'
 import {
   ClaudeCodeRemoteSessions,
@@ -1726,7 +1727,7 @@ export class ClaudeCodeSessionManager {
       })
     }
     // The model can move its own session between Macs only when that is switched on.
-    const remoteHosts = process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES === '1' ? this.remoteSessions().hosts() : []
+    const remoteHosts = (await remoteClaudePreferences()).otherMacs ? this.remoteSessions().hosts() : []
     const workspaceMcpServer = remoteHosts.length > 0 || location
       ? await createClaudeCodeWorkspaceMcpServer({
           hosts: remoteHosts,

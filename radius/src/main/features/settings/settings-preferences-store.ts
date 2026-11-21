@@ -56,6 +56,10 @@ export type NativeSettingsPreferences = {
   agentHarnessActiveSetupLanes: Record<string, string>
   /** Omit experimental Anthropic API beta features from Claude Code requests. */
   claudeCodeDisableExperimentalBetas: boolean
+  /** Claude Code chats may move to a Mac added with `radius machine add`, and back. */
+  claudeCodeOtherMacs: boolean
+  /** Without a sign-in for other Macs, hand over this Mac's current Claude login. */
+  claudeCodeLendSignIn: boolean
   /** Providers whose stale-resume warning the user dismissed with "Don't ask again". */
   staleResumeWarningDismissedProviders: string[]
   hideReasoningEvents: boolean
@@ -151,6 +155,8 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   agentHarnessModelCatalogActiveCacheKeys: {},
   agentHarnessActiveSetupLanes: {},
   claudeCodeDisableExperimentalBetas: false,
+  claudeCodeOtherMacs: false,
+  claudeCodeLendSignIn: false,
   staleResumeWarningDismissedProviders: [],
   hideReasoningEvents: true,
   enterDuringTurn: 'queue',
@@ -207,6 +213,8 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     agentHarnessModelCatalogActiveCacheKeys: parseStringRecord(next.agentHarnessModelCatalogActiveCacheKeys),
     agentHarnessActiveSetupLanes: parseStringRecord(next.agentHarnessActiveSetupLanes),
     claudeCodeDisableExperimentalBetas: Boolean(next.claudeCodeDisableExperimentalBetas),
+    claudeCodeOtherMacs: next.claudeCodeOtherMacs === true,
+    claudeCodeLendSignIn: next.claudeCodeLendSignIn === true,
     staleResumeWarningDismissedProviders: Array.isArray(next.staleResumeWarningDismissedProviders)
       ? [...new Set(next.staleResumeWarningDismissedProviders.filter(
           (value): value is string => typeof value === 'string' && value.length > 0,

@@ -452,7 +452,14 @@ export type NativeSettingsAction =
         | 'arrowKeysMoveElement'
         | 'tabLayout'
         | 'shareContentData'
+        | 'claudeCodeOtherMacs'
+        | 'claudeCodeLendSignIn'
       value: string | number | boolean | null | string[]
+    }
+  | {
+      // The one-year Claude sign-in handed to Claude Code on other Macs.
+      type: 'claude-other-macs-sign-in'
+      operation: 'sign-in' | 'cancel' | 'sign-out'
     }
   | {
       type: 'update-content-blocking-preference'

@@ -30,9 +30,11 @@ export function arrangeNativeSettingsPanes(panes: Record<SettingsSectionId, Nati
 
   const aiIds = ['default-chat-effort', 'enter-during-turn', 'hide-reasoning-events', 'add-co-author-trailer', 'completion-sound']
   const aiRows = take('advanced', aiIds)
+  // Claude Code on other Macs keeps its own header and follows the conversation controls.
+  const otherMacRows = take('advanced', ['claude-other-macs-header', 'claude-other-macs', 'claude-other-macs-sign-in', 'claude-other-macs-lend-sign-in'])
   panes.chat = {
     ...panes.chat, label: 'AI', title: 'AI', toolbarLabel: 'AI',
-    rows: [...rows('chat'), ...(aiRows.length ? [{ id: 'ai-preferences-header', label: 'Conversations', kind: 'section-header' as const }, ...aiRows] : [])],
+    rows: [...rows('chat'), ...(aiRows.length ? [{ id: 'ai-preferences-header', label: 'Conversations', kind: 'section-header' as const }, ...aiRows] : []), ...otherMacRows],
   }
   take('advanced', ['files-header', 'advanced-extensions-header', 'advanced-chat-header'])
   panes.advanced = {

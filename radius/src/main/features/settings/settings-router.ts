@@ -5,6 +5,7 @@ import { settingsImportSection } from '@shared/settings/import-presentation'
 import { setGeneralDownloadSettings } from './general-download-settings'
 import { getSpaceDownloadSettings } from './space-download-settings'
 import { applySpaceSettingsAction } from './space-settings-actions'
+import { claudeOtherMacsSignIn } from './claude-other-macs-sign-in'
 import { handleSyncSettingsAction } from '@main/features/sync/sync-settings'
 import { existsSync } from 'node:fs'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
@@ -247,6 +248,7 @@ function cancelSettingsOAuthSignInFlows(): void {
     nextSettingsAgentAuthFlowVersion(providerId)
     setNativeChatAgentConnectState(providerId, 'idle')
   }
+  claudeOtherMacsSignIn().cancel()
 }
 
 function getRadiusDialogIcon(): NativeImage | undefined {
@@ -550,6 +552,8 @@ function focusMacPresenter(): void {
 
 function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): boolean {
   if (action.type === 'import-data' && action.operation === 'open-safari') return false
+  // Signing in continues in the browser; canceling and signing out stay in Settings.
+  if (action.type === 'claude-other-macs-sign-in') return action.operation !== 'sign-in'
   switch (action.type) {
     case 'open-url':
     case 'connect-workos-auth':
@@ -980,6 +984,30 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     case 'connect-agent': {
       void connectNativeSettingsAgent(action.agent)
+      return
+    }
+    case 'claude-other-macs-sign-in': {
+      const signIn = claudeOtherMacsSignIn()
+      if (action.operation === 'cancel') {
+        signIn.cancel()
+      } else if (action.operation === 'sign-out') {
+        await signIn.signOut()
+      } else {
+        // The browser round trip can take minutes; Settings shows it as running meanwhile.
+        void signIn.signIn().then((result) => {
+          scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+          if (result.ok || result.canceled) return
+          const failure = {
+            type: 'error' as const,
+            icon: getRadiusDialogIcon(),
+            message: 'Could not sign in for other Macs',
+            detail: result.message ?? 'Please try again.',
+          }
+          const focusedWindow = BrowserWindow.getFocusedWindow()
+          void (focusedWindow ? dialog.showMessageBox(focusedWindow, failure) : dialog.showMessageBox(failure)).catch(() => {})
+        })
+      }
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     }
     case 'cancel-agent': {
