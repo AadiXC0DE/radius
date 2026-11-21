@@ -11,7 +11,7 @@ import { Brain, Check, Search, Star } from 'lucide-react'
 import { resolveModelPicker } from '@inspector/chat-core/model-picker'
 import { defaultComposerKeybindings, type ComposerKeybindings, type ComposerShortcutAction } from '@inspector/chat-core/composer-keybindings'
 import type { ChatInputIntelligenceFeature, ChatInputModelGroup, ChatInputModelOption, ChatInputModelSelection, ChatInputModelsFeature } from '../composerTypes'
-import { ComposerControl, ControlChevron, PickerMenu, PickerPopover } from './primitives'
+import { ComposerControl, ComposerControlTooltip, ControlChevron, PickerMenu, PickerPopover } from './primitives'
 import { setLocalModelFavorite, useLocalModelFavorites } from './local-model-favorites'
 import { type ModelPickerEntry as Entry, modelPickerEntryKey as entryKey, modelPickerSelectionFor as selectionFor } from './model-picker-entry'
 
@@ -289,13 +289,15 @@ export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindin
 
   return <>
     <Popover.Root open={!disabled && open === 'model'} onOpenChange={next => next ? openModel() : setOpen(current => current === 'model' ? null : current)}>
-      <Popover.Trigger ref={modelTriggerRef} render={<ComposerControl className="t3-model-trigger" />} disabled={disabled}
-        aria-label="Select model" title={['Select model', keybindings.label('model-picker')].filter(Boolean).join(' · ')}
-        onPointerEnter={warmModelPickerPopoverContent} onFocus={() => { warmModelPickerPopoverContent(); onActivate?.() }}>
-        {selected?.group.icon ? <span className="t3-control-icon">{selected.group.icon}</span> : null}
-        <span className="t3-control-label">{modelLabel(selected?.option.label ?? value)}</span>
-        <ControlChevron />
-      </Popover.Trigger>
+      <ComposerControlTooltip title="Select model" shortcut={keybindings.label('model-picker')} disabled={disabled || open !== null} side={side}>
+        <Popover.Trigger ref={modelTriggerRef} render={<ComposerControl className="t3-model-trigger" />} disabled={disabled}
+          aria-label="Select model"
+          onPointerEnter={warmModelPickerPopoverContent} onFocus={() => { warmModelPickerPopoverContent(); onActivate?.() }}>
+          {selected?.group.icon ? <span className="t3-control-icon">{selected.group.icon}</span> : null}
+          <span className="t3-control-label">{modelLabel(selected?.option.label ?? value)}</span>
+          <ControlChevron />
+        </Popover.Trigger>
+      </ComposerControlTooltip>
       <PickerPopover ref={modelPopupRef} side={side} initialFocus={needsConnection ? connectRef : searchRef} finalFocus={restoreComposerFocus} data-t3-floating="" aria-label="Select model" id="model-selector-dropdown">
         {ModelPickerPopoverContent
           ? <ModelPickerPopoverContent groups={groups} entries={entries} visibleEntries={visibleEntries} visibleKeys={visibleKeys} jumpEntries={jumpEntries}
@@ -311,9 +313,11 @@ export function T3RuntimePicker({ value, groups, effort, defaultModel, keybindin
       </PickerPopover>
     </Popover.Root>
     {showEffort && <Menu.Root open={!disabled && open === 'effort'} onOpenChange={next => setOpen(current => next ? 'effort' : current === 'effort' ? null : current)}>
-      <Menu.Trigger ref={effortTriggerRef} render={<ComposerControl className="t3-effort-trigger" />} disabled={disabled} aria-label="Reasoning effort" title={[`Reasoning effort: ${selectedEffort?.label ?? effort.value}`, keybindings.label('effort-picker')].filter(Boolean).join(' · ')}>
-        <Brain aria-hidden="true" className="t3-control-icon" /><span className="t3-control-label">{selectedEffort?.label ?? effort.value}</span><ControlChevron />
-      </Menu.Trigger>
+      <ComposerControlTooltip title={`Reasoning effort: ${selectedEffort?.label ?? effort.value}`} shortcut={keybindings.label('effort-picker')} disabled={disabled || open !== null} side={side}>
+        <Menu.Trigger ref={effortTriggerRef} render={<ComposerControl className="t3-effort-trigger" />} disabled={disabled} aria-label="Reasoning effort">
+          <Brain aria-hidden="true" className="t3-control-icon" /><span className="t3-control-label">{selectedEffort?.label ?? effort.value}</span><ControlChevron />
+        </Menu.Trigger>
+      </ComposerControlTooltip>
       <PickerMenu ref={effortPopupRef} side={side} finalFocus={restoreComposerFocus} data-t3-floating="" aria-label="Reasoning effort">
         <Menu.Group><Menu.GroupLabel className="t3-menu-label">Reasoning effort</Menu.GroupLabel>
           <Menu.RadioGroup value={effort.value} onValueChange={next => { if (!disabled) effort.onChange?.(next) }}>
