@@ -47,6 +47,7 @@ import {
   type SourceFaviconMaps,
 } from './lib/source-favicon-maps.ts'
 import { captureBrowserImportFlowEvent } from '@main/lib/observability/browser-import-sentry-adapter'
+import { duringNativeModal } from '@main/lib/observability/native-modal-interval'
 import { browserImportOutcomeFromRun, type BrowserImportOutcome } from '@main/features/nux/nux-import-outcome'
 import type { BrowserImportWizardOutcome } from '@main/features/nux/nux-import-coordinator'
 
@@ -281,7 +282,7 @@ async function showBrowserImportFailureIfNeeded(result: BrowserImportRunResult):
 
   const succeededCount = result.profiles.length - failedCount
   const allFailed = succeededCount === 0
-  await dialog.showMessageBox({
+  await duringNativeModal(() => dialog.showMessageBox({
     type: allFailed ? 'error' : 'warning',
     message: allFailed ? 'Browser import failed' : failedCount > 0
       ? 'Some browser profiles could not be imported'
@@ -294,7 +295,7 @@ async function showBrowserImportFailureIfNeeded(result: BrowserImportRunResult):
       ...[...new Set(result.warnings)].slice(0, 6),
       ...(result.operationId ? [`Import reference: ${result.operationId}`] : []),
     ].join('\n\n'),
-  })
+  }))
 }
 
 function prioritizeImportedProfiles(
@@ -538,9 +539,11 @@ async function runBrowserImportWizardFlow(
     ensureCurrent()
     // Parentless macOS message boxes cannot be aborted. Signal-enabled NUX
     // keeps these import questions in the same owner-scoped native modal stack.
-    return skip.ownerId
-      ? bridge.showBrowserImportPrompt({ ...question, importOwnerId: skip.ownerId })
-      : dialog.showMessageBox({ type: 'question', ...question })
+    // Either branch waits on the user inside a nested AppKit modal loop.
+    const ownerId = skip.ownerId
+    return duringNativeModal(() => ownerId
+      ? bridge.showBrowserImportPrompt({ ...question, importOwnerId: ownerId })
+      : dialog.showMessageBox({ type: 'question', ...question }))
   }
 
   const presentationMode = options.presentationMode ?? 'standalone'
@@ -562,11 +565,11 @@ async function runBrowserImportWizardFlow(
     ensureCurrent()
     if (presentationMode !== 'nux' && discovered.profiles.length === 0 && discovered.warnings.length === 0 && !chromeAccessWarning()) {
       captureBrowserImportFlowEvent('wizard', 'empty', { presentationMode })
-      await dialog.showMessageBox({
+      await duringNativeModal(() => dialog.showMessageBox({
         type: 'info',
         message: 'No browser profiles found',
         detail: 'Radius did not find any local Chrome, Safari, Arc, Dia, Firefox, or Brave profiles available to import on this Mac.',
-      })
+      }))
       ensureCurrent()
       reportOutcome({ status: 'skipped', reason: 'no-profiles' })
       return []
@@ -574,7 +577,9 @@ async function runBrowserImportWizardFlow(
 
     const browserCards = buildBrowserCards(discovered.profiles, chromeAccessWarning(), presentationMode === 'nux')
     const forcedAccess = forceChromeAccess
-    result = bridge.showBrowserImportDialog({
+    // Synchronous: returns when the user leaves the native picker. The dwell
+    // time is not a main-thread block.
+    result = duringNativeModal(() => bridge.showBrowserImportDialog({
       importOwnerId: skip.ownerId,
       profileCount: discovered.profiles.length,
       browserCount: browserCards.length,
@@ -598,7 +603,7 @@ async function runBrowserImportWizardFlow(
       captureBrowserImportFlowEvent('chrome-access', outcome, {
         presentationMode, elapsedMs, attempt: accessAttempt, forcedAccess,
       })
-    })
+    }))
     ensureCurrent()
     if (result.chromeAccessGranted) {
       // The override applies to the next wizard again, not to this grant's retry loop.
@@ -898,9 +903,9 @@ async function runBrowserImportWizardFlow(
     const preparedInputs = importInputProfiles.map(prepareBrowserImportSource)
     const fidelityWarnings = [...new Set(preparedInputs.flatMap(browserImportFidelityWarnings))]
     if (fidelityWarnings.length && presentationMode !== 'nux') {
-      const choice = await dialog.showMessageBox({ type: 'warning', message: 'Some source data cannot be preserved exactly',
+      const choice = await duringNativeModal(() => dialog.showMessageBox({ type: 'warning', message: 'Some source data cannot be preserved exactly',
         detail: `${fidelityWarnings.slice(0, 8).join('\n\n')}${fidelityWarnings.length > 8 ? `\n\n${fidelityWarnings.length - 8} additional diagnostics will be included in the import result.` : ''}`,
-        buttons: ['Cancel import', 'Continue with reported limitations'], defaultId: 0, cancelId: 0 })
+        buttons: ['Cancel import', 'Continue with reported limitations'], defaultId: 0, cancelId: 0 }))
       if (choice.response !== 1) { reportOutcome({ status: 'cancelled' }); return [] }
     }
     const recovery = prepared ? {} : await chooseBrowserImportRecovery({ profiles: preparedInputs })
@@ -965,13 +970,13 @@ async function runBrowserImportWizardFlow(
         if (preview) Object.assign(profile, { look: preview.look, colorHex: preview.colorHex,
           icon: preview.icon, previewItems: preview.previewItems, folderNames: preview.folderNames })
       }
-      const review = bridge.showBrowserImportDialog({
+      const review = duringNativeModal(() => bridge.showBrowserImportDialog({
         importOwnerId: skip.ownerId,
         presentationMode: 'nux', reviewPreparedImport: true,
         profileCount: ready.length, browserCount: browserCards.length, browserCards,
         passwordPromptCount: 0, passwordPromptImagePath: '', targetAppName: 'Radius',
         safariArchivePath: result.safariArchivePath,
-      })
+      }))
       ensureCurrent()
       if (!review.confirmed) {
         reportOutcome({ status: 'cancelled' })
