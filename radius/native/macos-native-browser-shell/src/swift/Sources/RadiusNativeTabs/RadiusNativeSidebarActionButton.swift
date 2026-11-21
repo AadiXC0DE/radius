@@ -6,7 +6,10 @@ import QuartzCore
 class RadiusNativeSidebarActionButton: NSButton, RadiusNativeSidebarPointerTarget {
   enum Surface { case plain, raised, tile, toolbar, siteControl, urlBar, text, placeholder, accent }
   private var tracking: NSTrackingArea?
-  private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
+  private var hovered = false { didSet {
+    RadiusNativeSidebarPointer.record(self, hovered: hovered)
+    if hovered != oldValue { onHoverChanged?(hovered) }
+  } }
   private var pressed = false
   private var keyboardFocused = false
   private var dark = false
@@ -14,6 +17,9 @@ class RadiusNativeSidebarActionButton: NSButton, RadiusNativeSidebarPointerTarge
   private var surface: Surface = .plain
   var retainsDisabledHover: Bool { surface == .siteControl }
   var onFocusChanged: ((Bool) -> Void)?
+  var onHoverChanged: ((Bool) -> Void)?
+  var isPointerHovered: Bool { hovered }
+  var isKeyboardFocused: Bool { keyboardFocused }
   var pointerHoverEnabled = true {
     didSet {
       guard pointerHoverEnabled != oldValue else { return }

@@ -831,6 +831,8 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
 
     closeButton.target = self
     closeButton.action = #selector(closePressed)
+    closeButton.onHoverChanged = { [weak self] _ in self?.updateCloseActivity() }
+    closeButton.onFocusChanged = { [weak self] in self?.updateCloseActivity() }
     addSubview(closeButton)
     addSubview(activityView)
     addSubview(shortcutHintView)
@@ -1054,16 +1056,24 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
     shortcutHintView.dark = dark
     shortcutHintView.textColor = visualStyle.secondaryText(dark: dark).nsColor
     let showsActivity = shortcutHintView.isHidden && !titleLabel.isEditing && segment.faviconStatus == .streaming
-    activityView.isHidden = !showsActivity
+    let revealsClose = closeButton.isPointerHovered || closeButton.isKeyboardFocused
     activityView.setActivity(showsActivity ? .streaming : nil, dark: dark, reducedMotion: reducedMotion)
-    let closeVisible = shortcutHintView.isHidden && !titleLabel.isEditing && !showsActivity && (hovered || rowHovered || window?.firstResponder === self)
+    let closeVisible = shortcutHintView.isHidden && !titleLabel.isEditing
+      && (showsActivity || hovered || rowHovered || revealsClose || window?.firstResponder === self)
     closeButton.isHidden = false
     closeButton.isEnabled = closeVisible
     closeButton.alphaValue = closeVisible ? 1 : 0
     closeButton.configure(kind:.closeSplit,active:segment.active,dark:dark,profileTint:.clear,
       reducedMotion:reducedMotion,appearance:visualStyle)
+    updateCloseActivity()
     layer?.backgroundColor = NSColor.clear.cgColor
     needsLayout = true
+  }
+
+  private func updateCloseActivity() {
+    let revealsClose = closeButton.isPointerHovered || closeButton.isKeyboardFocused
+    closeButton.setGlyphHidden(activityView.isStreaming && !revealsClose)
+    activityView.isHidden = !activityView.isStreaming || revealsClose
   }
 
   func setDragSourceHidden(_ hidden: Bool) {
@@ -1323,6 +1333,8 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     RadiusNativeTooltip.install(on: closeButton, title: "Close Tab")
     closeButton.target = self
     closeButton.action = #selector(closePressed)
+    closeButton.onHoverChanged = { [weak self] _ in self?.updateCloseActivity() }
+    closeButton.onFocusChanged = { [weak self] in self?.updateCloseActivity() }
     addSubview(closeButton)
     addSubview(activityView)
     addSubview(shortcutHintView)
@@ -1870,13 +1882,15 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     shortcutHintView.textColor = visualStyle.secondaryText(dark: dark).nsColor
     let showsActivity = shortcutHintView.isHidden && !titleLabel.isEditing && !isHeader && !isSpacer && !isEmpty
       && !isSplit && !item.isPinnedSplit && tab?.faviconStatus == .streaming
-    closeButton.isHidden = !visualState.closeVisible || titleLabel.isEditing || !shortcutHintView.isHidden || showsActivity
+    let revealsClose = closeButton.isPointerHovered || closeButton.isKeyboardFocused
+    closeButton.isHidden = !(visualState.closeVisible || (supportsClose && (showsActivity || revealsClose)))
+      || titleLabel.isEditing || !shortcutHintView.isHidden
     closeButton.configure(kind:.closeTab,active:item.active,dark:dark,profileTint:radiusChromeTint(accentColor),
       reducedMotion:motionConfiguration.reducedMotion,appearance:visualStyle)
     iconView.isHidden = isHeader || isSpacer || isEmpty || isSplit || (isPinnedTile && (titleLabel.isEditing || !shortcutHintView.isHidden))
-    activityView.isHidden = !showsActivity
     activityView.setActivity(showsActivity ? .streaming : nil,
       dark: dark, reducedMotion: motionConfiguration.reducedMotion)
+    updateCloseActivity()
     titleLabel.isHidden = (isPinnedTile && !titleLabel.isEditing) || isSpacer || isSplit || (isHeader && groupHeaderView?.isHidden == false)
     statusView.configure(kind: .closeTab, active: item.active, dark: dark,
       profileTint: radiusChromeTint(accentColor), reducedMotion: motionConfiguration.reducedMotion,
@@ -1886,6 +1900,13 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       animated: supportsAudio)
 
     updateBackground(animated: animated)
+  }
+
+  private func updateCloseActivity() {
+    let revealsClose = !closeButton.isHidden
+      && (closeButton.isPointerHovered || closeButton.isKeyboardFocused)
+    closeButton.setGlyphHidden(activityView.isStreaming && !revealsClose)
+    activityView.isHidden = !activityView.isStreaming || revealsClose
   }
 
   private func updateBackground(animated: Bool) {

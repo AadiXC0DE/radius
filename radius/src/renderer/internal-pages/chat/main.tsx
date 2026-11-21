@@ -1797,6 +1797,15 @@ function ChatInternalPage({
   const liveAgentRuns = surfaceTurns.agentRuns
   const isStreaming = isStartingChat || surfaceTurns.isStreaming || snapshot?.session?.isStreaming === true
   React.useEffect(() => {
+    if (!isStreaming) return
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [isStreaming])
+  React.useEffect(() => {
     // An accepted first message can precede the surface's live subscription.
     // Idle snapshots in that interval must not turn off the busy indicator.
     if (surfaceTurns.isStreaming || surfaceTurns.end || snapshot?.session?.lastTurnEnd

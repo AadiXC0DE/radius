@@ -121,6 +121,8 @@ final class RadiusNativeSplitTitleHeader: NSView {
       button.focusRingType = .exterior; button.target = self; button.action = #selector(activate(_:))
       button.toolTip = name; button.setAccessibilityLabel(name)
     }
+    closeButton.onHoverChanged = { [weak self] _ in self?.updateCloseActivity() }
+    closeButton.onFocusChanged = { [weak self] _ in self?.updateCloseActivity() }
     setAccessibilityRole(.group)
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -176,16 +178,22 @@ final class RadiusNativeSplitTitleHeader: NSView {
       favicon.contentTintColor = image == nil ? titleLabel.textColor : nil
     } else if favicon.image?.isTemplate == true { favicon.contentTintColor = titleLabel.textColor }
     let showsActivity = tab?.faviconStatus == .streaming
-    activityView.isHidden = !showsActivity
     activityView.setActivity(showsActivity ? .streaming : nil, dark: dark)
-    closeButton.isHidden = showsActivity
     for (action, button) in [(Action.sideways, sidewaysButton), (.down, downButton), (.close, closeButton)] {
       button.setAccessibilityIdentifier("radius.split-header.\(action).\(cellId)")
       button.isEnabled = action == .close ? closeEnabled : splitEnabled
       button.update(dark: dark, surface: .toolbar)
       button.contentTintColor = button.isEnabled ? titleLabel.textColor : .disabledControlTextColor
     }
+    updateCloseActivity()
     needsLayout = true
+  }
+
+  private func updateCloseActivity() {
+    let revealsClose = closeButton.isPointerHovered || closeButton.isKeyboardFocused
+    let showsActivity = activityView.isStreaming && !revealsClose
+    activityView.isHidden = !showsActivity
+    closeButton.image = showsActivity ? nil : Self.closeImage
   }
 
   override func layout() {
