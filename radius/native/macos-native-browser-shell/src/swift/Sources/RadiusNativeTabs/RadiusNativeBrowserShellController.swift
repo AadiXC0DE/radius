@@ -171,7 +171,7 @@ private final class RadiusNativeGroupDragOverlayView: RadiusNativeDecorativeView
 }
 
 final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
-  static let hitExpansion: CGFloat = 1
+  static let hitExpansion: CGFloat = 2
 
   static func hitFrame(sidebarWidth: CGFloat, height: CGFloat) -> CGRect {
     CGRect(x: sidebarWidth - 3, y: 0, width: 6, height: height)
