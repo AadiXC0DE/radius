@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import type { WebContents } from 'electron'
-import { NativeShellNotRequestedError, NativeShellReadiness } from '../../src/main/features/native-shell/native-shell-readiness'
+import { NativeShellAttachTimeoutError, NativeShellNotRequestedError, NativeShellReadiness } from '../../src/main/features/native-shell/native-shell-readiness'
 
 function sender() {
   return Object.assign(new EventEmitter(), { isDestroyed: () => false }) as unknown as WebContents
@@ -60,4 +60,28 @@ test('a page that mounted its shell keeps that history across a reload', () => {
   assert.equal(ready.hasEverAttached(view), true)
   ready.markRequested(gated)
   assert.equal(ready.hasEverAttached(gated), false, 'asking is not mounting')
+})
+
+test('an attach that was asked for and never completed says how often and why it was turned away', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const ready = new NativeShellReadiness()
+  const refused = sender(), silent = sender(), recovered = sender()
+  // Two requests, each turned away; the last reason is the one reported.
+  ready.markRequested(refused); ready.markRefused(refused, 'geometry-unavailable')
+  ready.markRequested(refused); ready.markRefused(refused, 'initial-geometry-pending')
+  // Asked once, neither refused nor attached: there is no reason to report.
+  ready.markRefused(silent, 'threw')
+  ready.markRequested(silent)
+  // An attach that succeeded starts the count again.
+  ready.markRequested(recovered); ready.markRefused(recovered, 'bridge-show-failed')
+  ready.markAttached(recovered); ready.markDetached(recovered)
+  ready.markRequested(recovered)
+  const expectTimeout = (view: ReturnType<typeof sender>, requests: number, refusal: string | undefined) =>
+    assert.rejects(ready.wait(view), (error: Error) => error instanceof NativeShellAttachTimeoutError
+      && error.attachRequests === requests && error.lastRefusal === refusal
+      && /did not finish opening/.test(error.message))
+  const waits = [expectTimeout(refused, 2, 'initial-geometry-pending'), expectTimeout(silent, 1, undefined),
+    expectTimeout(recovered, 1, undefined)]
+  t.mock.timers.tick(30_000)
+  await Promise.all(waits)
 })

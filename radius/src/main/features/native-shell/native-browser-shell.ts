@@ -16,6 +16,7 @@ import {
   nativeTheme,
   ipcMain,
   webContents as electronWebContents,
+  type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron'
 
@@ -23,7 +24,7 @@ import { getNativeBrowserShellBridge } from './native-browser-shell-bridge'
 import { captureTearOutContentSnapshot } from '../tabs/tab-tearout-snapshot'
 import { onRampartPreviewPolicyChanged, rampartPreviewPolicy } from '../rampart/preview-policy-state'
 import { NativeAgentControlFocusController } from './agent-control-focus'
-import { NativeShellReadiness } from './native-shell-readiness'
+import { NativeShellReadiness, type NativeShellAttachRefusal } from './native-shell-readiness'
 import { NativeSpaceCommandRouter } from './native-space-command-router'
 import { NativeUpdateCommandRouter } from './native-update-command-router'
 import { getNativeSidebarUpdatePresentation, type NativeSidebarUpdatePresentation } from '@shared/updates/native-update-presentation'
@@ -643,25 +644,29 @@ export function registerNativeBrowserShellHandlers(options: {
     return hide ? bridge.hide(shellId) : owner !== undefined
   }
 
-  ipcMain.handle(
-    NATIVE_BROWSER_SHELL_SHOW_CHANNEL,
-    (event, rawState: NativeBrowserShellState): boolean => {
+  const attachNativeBrowserShell = (event: IpcMainInvokeEvent, rawState: NativeBrowserShellState): boolean => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       const diagnostic = (phase: string) => recordStartupReadiness(phase, {
         windowId: sourceWindow?.id, webContentsId: event.sender.id,
       })
+      // Startup diagnostics stop after launch; readiness keeps the reason so a
+      // later attach that never completes can still say why.
+      const refuse = (reason: NativeShellAttachRefusal): false => {
+        diagnostic(`native-shell:${reason}`)
+        shellReadiness.markRefused(event.sender, reason)
+        return false
+      }
       diagnostic('native-shell:attach-request')
       shellReadiness.markRequested(event.sender)
-      if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) { diagnostic('native-shell:source-unavailable'); return false }
+      if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) return refuse('source-unavailable')
       const state = projectSpaces(sanitizeNativeBrowserShellState(rawState), event.sender)
-      if (!state.shellId) { diagnostic('native-shell:missing-shell-id'); return false }
+      if (!state.shellId) return refuse('missing-shell-id')
       const nativeSourceWindow = sourceWindow as NativeShellBrowserWindow
       if (typeof nativeSourceWindow.getBrowserTabs !== 'function'
         || typeof nativeSourceWindow.setBrowserTabHighlighted !== 'function'
         || typeof nativeSourceWindow.setBrowserTabViewports !== 'function') {
-        diagnostic('native-shell:viewport-api-unavailable')
         console.error('[native-shell] Required native viewport focus APIs are unavailable.')
-        return false
+        return refuse('viewport-api-unavailable')
       }
       const viewportFocus = new NativeBrowserShellViewportFocusController(
         nativeSourceWindow as NativeViewportFocusTarget,
@@ -682,7 +687,7 @@ export function registerNativeBrowserShellHandlers(options: {
           || event.sender.isDestroyed()) return
         bridge.acknowledgeViewportPresentation(state.shellId, sequence, id)
       })
-      if (!mainRendererGeometry || !viewportGeometry) { diagnostic('native-shell:geometry-unavailable'); return false }
+      if (!mainRendererGeometry || !viewportGeometry) return refuse('geometry-unavailable')
       const sender = event.sender
       // A host document mints its own shellId. When the renderer reloads (HMR,
       // crash recovery) the old document never hides its shell, so without
@@ -695,12 +700,12 @@ export function registerNativeBrowserShellHandlers(options: {
         }
       }
       const existingOwner = owners.get(state.shellId)
-      if (existingOwner && existingOwner.sender.id !== sender.id) return false
+      if (existingOwner && existingOwner.sender.id !== sender.id) return refuse('shell-owned-by-another-page')
       if (existingOwner) releaseOwner(state.shellId, true)
       traceNativeShell('show', { replacedOwner: Boolean(existingOwner), state: traceStateSummary(state) })
       if (
         mainRendererGeometry.applyState(state, windowContentBounds(sourceWindow)) !== 'applied'
-      ) { diagnostic('native-shell:initial-geometry-pending'); return false }
+      ) return refuse('initial-geometry-pending')
       const onDestroyed = () => {
         if (owners.get(state.shellId)?.sender !== sender) return
         releaseOwner(state.shellId, true)
@@ -806,9 +811,8 @@ export function registerNativeBrowserShellHandlers(options: {
         nativeSourceWindow.getNativeWindowHandle(),
       )
       if (!shown) {
-        diagnostic('native-shell:bridge-show-failed')
         releaseOwner(state.shellId, false)
-        return false
+        return refuse('bridge-show-failed')
       }
       owner.panePreviewPolicyCleanup = onRampartPreviewPolicyChanged(() => {
         if (rampartPreviewPolicy().enabled) bridge.updatePanePreview?.(state.shellId, '', null)
@@ -818,9 +822,8 @@ export function registerNativeBrowserShellHandlers(options: {
       }
       if (stableProfileWindowEnabled && !bridge.setSpacePresented(state.shellId,
         activeProfileSpaceWindow(sourceWindow) === sourceWindow)) {
-        diagnostic('native-shell:space-presentation-failed')
         releaseOwner(state.shellId, true)
-        return false
+        return refuse('space-presentation-failed')
       }
       if (options.updates) {
         bridge.updateAppUpdate(state.shellId, getNativeSidebarUpdatePresentation(options.updates.getState()))
@@ -830,8 +833,15 @@ export function registerNativeBrowserShellHandlers(options: {
       shellReadiness.markAttached(sender)
       options.pageReadinessChanged?.(sourceWindow, true)
       return true
-    },
-  )
+  }
+  ipcMain.handle(NATIVE_BROWSER_SHELL_SHOW_CHANNEL, (event, rawState: NativeBrowserShellState): boolean => {
+    try {
+      return attachNativeBrowserShell(event, rawState)
+    } catch (error) {
+      shellReadiness.markRefused(event.sender, 'threw')
+      throw error
+    }
+  })
 
   ipcMain.handle(
     NATIVE_BROWSER_SHELL_UPDATE_CHANNEL,

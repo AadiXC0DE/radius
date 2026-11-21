@@ -76,3 +76,20 @@ test('disabled and throwing Sentry do not break lifecycle work', () => {
   broken.fail()
   assert.doesNotThrow(() => broken.begin('create', {}).finish('failed'))
 })
+
+test('a failed sidebar attach carries its request count and refusal as a fixed identifier only', () => {
+  const m = monitor()
+  m.begin('runtime-ready', { windowId: 7 }).finish('failed',
+    { stage: 'native-shell', attachRequests: 3, attachRefusal: 'initial-geometry-pending' })
+  const issue = m.issues[0] as { tags: Record<string, string>; extra: Record<string, unknown> }
+  assert.equal(issue.extra.attachRequests, 3)
+  assert.equal(issue.extra.attachRefusal, 'initial-geometry-pending')
+  assert.equal(issue.tags.attachRefusal, 'initial-geometry-pending')
+  // Anything that is not a short identifier is dropped, so no message can pass.
+  const other = monitor()
+  other.begin('runtime-ready', { windowId: 8 }).finish('failed',
+    { stage: 'native-shell', attachRefusal: 'Error: /Users/private/path failed' })
+  const dropped = other.issues[0] as { tags: Record<string, string>; extra: Record<string, unknown> }
+  assert.equal('attachRefusal' in dropped.extra, false)
+  assert.equal('attachRefusal' in dropped.tags, false)
+})

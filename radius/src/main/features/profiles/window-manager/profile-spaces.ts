@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import { showWindowRespectingActivationMode, testWindowsMustRemainHidden } from '@main/windows/agent-window-mode'
-import { NativeShellNotRequestedError } from '@main/features/native-shell/native-shell-readiness'
+import { NativeShellAttachTimeoutError, NativeShellNotRequestedError } from '@main/features/native-shell/native-shell-readiness'
 import { ProfileSpaceReadinessDeferredError, ProfileSpacesController, type ProfileSpacesHost } from './profile-spaces-controller'
 
 const statePath = () => join(app.getPath('userData'), 'browser-shell-spaces.json')
@@ -152,7 +152,11 @@ export function createProfileSpaces(deps: {
         // failed Space: the collection is prepared again when it attaches.
         const deferred = error instanceof NativeShellNotRequestedError && !window.isDestroyed()
         deps.diagnostic?.(`${phase}:${deferred ? 'deferred' : 'failed'}`, window)
-        operation?.finish(window.isDestroyed() ? 'cancelled' : deferred ? 'deferred' : 'failed', { stage })
+        // An attach that was asked for and never completed says how often it
+        // was asked and why the last request was turned away.
+        const attach = error instanceof NativeShellAttachTimeoutError
+          ? { attachRequests: error.attachRequests, attachRefusal: error.lastRefusal ?? 'none' } : {}
+        operation?.finish(window.isDestroyed() ? 'cancelled' : deferred ? 'deferred' : 'failed', { stage, ...attach })
         if (deferred) throw new ProfileSpaceReadinessDeferredError({ cause: error })
         throw error
       }
