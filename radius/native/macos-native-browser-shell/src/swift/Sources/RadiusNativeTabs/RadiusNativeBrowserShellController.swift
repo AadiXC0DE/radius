@@ -2859,6 +2859,10 @@ final class RadiusNativeBrowserShellController: NSObject {
       overlay.identifier = .init("radius.space.overlays.\(state.shellId)")
       container.addSubview(overlay, positioned: .above, relativeTo: nil)
       window.setAccessibilityChildren((window.accessibilityChildren() ?? []) + [overlay])
+      // Retained pages sit above rootView for AppKit hit testing. Keep the
+      // resize target above their scroll/background drag receivers as well;
+      // tracking-area hover alone does not guarantee ownership of mouseDown.
+      overlay.addSubview(sidebarResizeHandle)
       overlay.addSubview(omniboxEditorView)
       overlay.addSubview(commandStatusView)
       spaceOverlayRoot = overlay
@@ -4861,6 +4865,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     spacePageHost?.unregister(sidebarPageView); spacePageHost = nil
     if let overlay = spaceOverlayRoot {
       parentWindow?.setAccessibilityChildren(parentWindow?.accessibilityChildren()?.filter { ($0 as AnyObject) !== overlay })
+      rootView.addSubview(sidebarResizeHandle)
       rootView.addSubview(omniboxEditorView); rootView.addSubview(commandStatusView)
       overlay.removeFromSuperview(); spaceOverlayRoot = nil
     }
