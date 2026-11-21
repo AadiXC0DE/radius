@@ -969,8 +969,8 @@ public struct RadiusNativeSplitGeometryLayout: Equatable, Sendable {
 ///
 /// These constants intentionally encode the current visual axioms rather than
 /// reading DOM coordinates: the browser card already supplies the outer margin,
-/// so splits add no second frame inset. Each branch child retains a three-point
-/// inset, and adjacent children are separated by an eight-point resize lane.
+/// so splits add no second inset at the sidebar-facing edge. Other pane edges
+/// retain a three-point inset; adjacent children have an eight-point resize lane.
 /// The Electron-owned split tree and sizes remain authoritative; AppKit owns
 /// the resulting presentation geometry.
 public enum RadiusNativeSplitPaneGeometryEngine {
@@ -1006,9 +1006,11 @@ public enum RadiusNativeSplitPaneGeometryEngine {
       return RadiusNativeSplitGeometryLayout(panes: [], dividers: [])
     }
 
+    let outerBounds = inset(browserCardFrame, by: browserFrameInset)
     return layoutNode(
       node: activeSlot.root,
-      in: inset(browserCardFrame, by: browserFrameInset),
+      in: outerBounds,
+      outerBounds: outerBounds,
       activeTabId: activeTabId,
       sizeOverrides: sizeOverrides
     )
@@ -1031,6 +1033,7 @@ public enum RadiusNativeSplitPaneGeometryEngine {
   private static func layoutNode(
     node: RadiusNativeTabSlotNode,
     in frame: CGRect,
+    outerBounds: CGRect,
     activeTabId: Int?,
     sizeOverrides: [String: [Double]]
   ) -> RadiusNativeSplitGeometryLayout {
@@ -1043,7 +1046,7 @@ public enum RadiusNativeSplitPaneGeometryEngine {
           // Inset each visible pane once, not each level of the split tree.
           // Branch padding would shift a nested stack away from its neighbor
           // and make the divider gaps grow with nesting depth.
-          frame: inset(frame, by: childInset),
+          frame: paneFrame(frame, outerBounds: outerBounds),
           focused: tabId == activeTabId
         )],
         dividers: []
@@ -1076,6 +1079,7 @@ public enum RadiusNativeSplitPaneGeometryEngine {
         let childLayout = layoutNode(
           node: children[index],
           in: childFrame,
+          outerBounds: outerBounds,
           activeTabId: activeTabId,
           sizeOverrides: sizeOverrides
         )
@@ -1110,6 +1114,17 @@ public enum RadiusNativeSplitPaneGeometryEngine {
       }
       return RadiusNativeSplitGeometryLayout(panes: panes, dividers: dividers)
     }
+  }
+
+  /// Share the sidebar-facing edge with single-pane chrome. Hit padding belongs
+  /// to the resize control, never to page layout. Internal divider gaps stay put.
+  static func paneFrame(_ frame: CGRect, outerBounds: CGRect) -> CGRect {
+    var result = inset(frame, by: childInset)
+    if frame.minX == outerBounds.minX {
+      result.size.width += result.minX - frame.minX
+      result.origin.x = frame.minX
+    }
+    return result
   }
 
   private static func resolvedSizes(_ sizes: [Double]?, count: Int) -> [Double] {

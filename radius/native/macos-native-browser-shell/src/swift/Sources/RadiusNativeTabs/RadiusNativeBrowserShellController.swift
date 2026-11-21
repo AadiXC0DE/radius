@@ -171,6 +171,13 @@ private final class RadiusNativeGroupDragOverlayView: RadiusNativeDecorativeView
 }
 
 final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
+  static let hitExpansion: CGFloat = 2
+
+  static func hitFrame(sidebarWidth: CGFloat, height: CGFloat) -> CGRect {
+    CGRect(x: sidebarWidth - 3, y: 0, width: 6, height: height)
+      .insetBy(dx: -hitExpansion, dy: 0)
+  }
+
   var sidebarWidth: CGFloat = 220
   var minimumWidth: CGFloat = 180
   var maximumWidth: CGFloat = 360
@@ -178,6 +185,92 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
   var onResizeEnded: (() -> Void)?
   private var dragStartX: CGFloat = 0
   private var dragStartWidth: CGFloat = 220
+  private let indicator = CALayer()
+  private var trackingAreaRef: NSTrackingArea?
+  private var hovered = false
+  private var dragging = false
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    indicator.cornerRadius = 1.5
+    indicator.opacity = 0
+    layer?.addSublayer(indicator)
+    setAccessibilityRole(.splitter)
+    setAccessibilityLabel("Resize tabs sidebar")
+    setAccessibilityOrientation(.vertical)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func layout() {
+    super.layout()
+    // Only opacity animates: the grip must follow live resize geometry exactly.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let paintBounds = bounds.insetBy(dx: Self.hitExpansion, dy: 0)
+    let width = min(3, max(0, paintBounds.width))
+    let verticalInset = RadiusNativeBrowserGeometryEngine.outerInset + 10
+    // Exclude hit padding from paint so the bar never moves or grows with its target.
+    indicator.frame = CGRect(x: paintBounds.maxX - width, y: bounds.minY + verticalInset,
+      width: width, height: max(0, bounds.height - verticalInset * 2))
+    CATransaction.commit()
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
+    let tracking = NSTrackingArea(rect: bounds,
+      options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect, .enabledDuringMouseDrag],
+      owner: self, userInfo: nil)
+    addTrackingArea(tracking)
+    trackingAreaRef = tracking
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    hovered = true
+    updateIndicator()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    hovered = false
+    updateIndicator()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      hovered = false
+      dragging = false
+      updateIndicator(animated: false)
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updateIndicator(animated: false)
+  }
+
+  private func updateIndicator(animated: Bool = true) {
+    let opacity: Float = dragging ? 1 : hovered ? 0.55 : 0
+    let previous = indicator.presentation()?.opacity ?? indicator.opacity
+    indicator.removeAnimation(forKey: "sidebar-resize-opacity")
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      indicator.backgroundColor = NSColor.labelColor.cgColor
+    }
+    indicator.opacity = opacity
+    CATransaction.commit()
+    if animated, previous != opacity, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = previous
+      fade.toValue = opacity
+      fade.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+      indicator.add(fade, forKey: "sidebar-resize-opacity")
+    }
+  }
 
   override func resetCursorRects() {
     addCursorRect(bounds, cursor: .resizeLeftRight)
@@ -186,6 +279,8 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
   override func mouseDown(with event: NSEvent) {
     dragStartX = event.locationInWindow.x
     dragStartWidth = sidebarWidth
+    dragging = true
+    updateIndicator()
   }
 
   override func mouseDragged(with event: NSEvent) {
@@ -195,6 +290,9 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
   }
 
   override func mouseUp(with event: NSEvent) {
+    dragging = false
+    hovered = bounds.contains(convert(event.locationInWindow, from: nil))
+    updateIndicator()
     if sidebarWidth != dragStartWidth { onResizeEnded?() }
   }
 }
@@ -2769,6 +2867,10 @@ final class RadiusNativeBrowserShellController: NSObject {
       overlay.identifier = .init("radius.space.overlays.\(state.shellId)")
       container.addSubview(overlay, positioned: .above, relativeTo: nil)
       window.setAccessibilityChildren((window.accessibilityChildren() ?? []) + [overlay])
+      // Retained pages sit above rootView for AppKit hit testing. Keep the
+      // resize target above their scroll/background drag receivers as well;
+      // tracking-area hover alone does not guarantee ownership of mouseDown.
+      overlay.addSubview(sidebarResizeHandle)
       overlay.addSubview(omniboxEditorView)
       overlay.addSubview(commandStatusView)
       spaceOverlayRoot = overlay
@@ -4783,6 +4885,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     spacePageHost?.unregister(sidebarPageView); spacePageHost = nil
     if let overlay = spaceOverlayRoot {
       parentWindow?.setAccessibilityChildren(parentWindow?.accessibilityChildren()?.filter { ($0 as AnyObject) !== overlay })
+      rootView.addSubview(sidebarResizeHandle)
       rootView.addSubview(omniboxEditorView); rootView.addSubview(commandStatusView)
       overlay.removeFromSuperview(); spaceOverlayRoot = nil
     }
@@ -5211,10 +5314,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarResizeHandle.minimumWidth = CGFloat(state.sidebarMinimumWidth)
     sidebarResizeHandle.maximumWidth = CGFloat(metrics.sidebarMaximumWidth)
     sidebarResizeHandle.isHidden = sidebarCollapsed
-    sidebarResizeHandle.frame = CGRect(
-      x: sidebarWidth - 3,
-      y: 0,
-      width: 6,
+    sidebarResizeHandle.frame = RadiusNativeSidebarResizeHandle.hitFrame(
+      sidebarWidth: sidebarWidth,
       height: rootView.bounds.height
     )
     let activeSlot = state.splitLayout.slots.first(where: {

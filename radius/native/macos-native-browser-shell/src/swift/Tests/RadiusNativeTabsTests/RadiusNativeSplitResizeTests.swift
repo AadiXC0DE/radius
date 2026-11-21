@@ -71,7 +71,7 @@ final class RadiusNativeSplitResizeTests: XCTestCase {
       activeTabId: 12,
       sizeOverrides: ["split-1": [0.6, 0.4]]
     )
-    XCTAssertEqual(preview.panes[0].frame.width, 556.8, accuracy: 0.000_001)
+    XCTAssertEqual(preview.panes[0].frame.width, 559.8, accuracy: 0.000_001)
     XCTAssertEqual(preview.dividers[0].frame.minX, 816.8, accuracy: 0.000_001)
     XCTAssertEqual(preview.panes[1].frame.minX, 827.8, accuracy: 0.000_001)
   }

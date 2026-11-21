@@ -107,7 +107,7 @@ final class RadiusNativeBrowserGeometryTests: XCTestCase {
     XCTAssertNil(layout.splitControlFrame)
   }
 
-  func testSplitOuterPaddingIsNinePointsWithoutShrinkingTheResizeLane() throws {
+  func testSplitPreservesSinglePaneSidebarGapWithoutShrinkingTheResizeLane() throws {
     for axis in [RadiusNativeSplitAxis.horizontal, .vertical] {
       for collapsed in [false, true] {
         for size in [CGSize(width: 900, height: 600), CGSize(width: 1206, height: 800)] {
@@ -129,13 +129,15 @@ final class RadiusNativeBrowserGeometryTests: XCTestCase {
             let first = try XCTUnwrap(split.panes.first)
             let last = try XCTUnwrap(split.panes.last)
             let perimeter = first.frame.union(last.frame)
-            XCTAssertEqual(perimeter.minX - (geometry.sidebarFrame?.maxX ?? 0), 9)
+            XCTAssertEqual(perimeter.minX - (geometry.sidebarFrame?.maxX ?? 0), 6)
+            XCTAssertEqual(perimeter.minX, card.minX)
             XCTAssertEqual(perimeter.minY, 9)
             XCTAssertEqual(bounds.maxX - perimeter.maxX, 9)
             XCTAssertEqual(bounds.maxY - perimeter.maxY, 9)
             XCTAssertEqual(split.panes.map(\.focused), [false, true])
-            XCTAssertTrue(card.contains(last.frame.insetBy(dx: -3, dy: -3)),
-              "Keep three points of glass clearance around the pane inside the card bounds")
+            XCTAssertTrue(card.contains(CGRect(x: last.frame.minX, y: last.frame.minY - 3,
+              width: last.frame.width + 3, height: last.frame.height + 6)),
+              "Keep existing top, bottom, and trailing glass clearance")
             let divider = try XCTUnwrap(split.dividers.first)
             if axis == .horizontal {
               XCTAssertEqual(divider.frame.width, 8)
@@ -178,7 +180,7 @@ final class RadiusNativeBrowserGeometryTests: XCTestCase {
       RadiusNativeSplitPaneGeometry(
         cellId: "cell-1",
         tabId: 11,
-        frame: CGRect(x: 257, y: 9, width: 463, height: 782),
+        frame: CGRect(x: 254, y: 9, width: 466, height: 782),
         focused: false
       ),
       RadiusNativeSplitPaneGeometry(
@@ -222,7 +224,7 @@ final class RadiusNativeBrowserGeometryTests: XCTestCase {
       activeTabId: 13
     )
 
-    XCTAssertEqual(panes[0].frame, CGRect(x: 3, y: 3, width: 300, height: 414))
+    XCTAssertEqual(panes[0].frame, CGRect(x: 0, y: 3, width: 303, height: 414))
     XCTAssertEqual(panes[1].frame, CGRect(x: 317, y: 3, width: 300, height: 97))
     XCTAssertEqual(panes[2].frame, CGRect(x: 317, y: 114, width: 300, height: 303))
     XCTAssertEqual(panes.map(\.focused), [false, false, true])
