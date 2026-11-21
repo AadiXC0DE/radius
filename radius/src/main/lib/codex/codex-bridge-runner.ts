@@ -1256,6 +1256,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       nativeConfig,
       extraWorkspaceRoots: turnInput.extraWorkspaceRoots,
     })
+    getCodexBridgeThreadStore().setCodexHome(thread.threadId, nativeConfig.homePath)
     active.threadId = thread.threadId
     modelId = thread.modelId
     if (thread.sessionState !== 'resume') {

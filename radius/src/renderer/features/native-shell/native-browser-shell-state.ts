@@ -183,6 +183,7 @@ export function selectNativeBrowserShellState(
       audible: tab.audible,
       muted: tab.muted,
       ...(tab.faviconStatus ? { faviconStatus: tab.faviconStatus } : {}),
+      ...(tab.chatIndicators ? { chatIndicators: tab.chatIndicators } : {}),
       favicons: (() => {
         // Restored, unloaded pages can have a saved Chromium favicon without
         // an announced icon URL yet. The restore warmer caches those pixels

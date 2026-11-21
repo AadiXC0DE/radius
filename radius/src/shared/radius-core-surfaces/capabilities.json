@@ -223,6 +223,7 @@
         "agent.dismissResumeWarning",
         "agent.connectAuth",
         "agent.getSubagents",
+        "agent.inspector",
         "agent.getBackgroundTasks",
         "agent.stopBackgroundTask",
         "agent.replyToPermission",
@@ -333,6 +334,7 @@
         "agent.turnEnd",
         "agent.turnStarted",
         "agent.backgroundTasksChanged",
+        "agent.inspectorOpen",
         "agent.onChanged"
       ],
       "projectGit": [

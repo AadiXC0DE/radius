@@ -346,6 +346,7 @@ test('native tabs source follows semantic display metadata without a React proje
       faviconStatus: 'streaming' as const,
       faviconTheme: 'dark' as const,
       hoverPreviewText: 'Latest answer',
+      chatIndicators: { worktree: true, pullRequest: 'pending' as const, pullRequestCount: 1, tooltip: 'Checks running' },
     },
   }
   const displayMetadataListeners = new Set<() => void>()
@@ -369,6 +370,8 @@ test('native tabs source follows semantic display metadata without a React proje
   assert.equal(source.getSnapshot().tabs[0]?.displayTitleSource, 'user')
   assert.equal(source.getSnapshot().tabs[0]?.faviconStatus, 'streaming')
   assert.equal(source.getSnapshot().tabs[0]?.hoverPreviewText, 'Latest answer')
+  assert.equal(source.getSnapshot().tabs[0]?.chatIndicators?.worktree, true)
+  assert.equal(source.getSnapshot().tabs[0]?.chatIndicators?.pullRequest, 'pending')
   assert.match(source.getSnapshot().tabs[0]?.favicons[0] ?? '', /^data:image\/svg\+xml/)
 
   const notificationsBeforeMetadataChange = notifications
@@ -379,6 +382,7 @@ test('native tabs source follows semantic display metadata without a React proje
       faviconStatus: 'done' as const,
       faviconTheme: 'dark' as const,
       hoverPreviewText: 'Completed answer',
+      chatIndicators: { worktree: true, pullRequest: 'merged' as const, pullRequestCount: 1, tooltip: 'Merged' },
     },
   }
   for (const listener of displayMetadataListeners) listener()
@@ -387,6 +391,7 @@ test('native tabs source follows semantic display metadata without a React proje
   assert.equal(source.getSnapshot().tabs[0]?.displayTitle, 'User title')
   assert.equal(source.getSnapshot().tabs[0]?.faviconStatus, 'done')
   assert.equal(source.getSnapshot().tabs[0]?.hoverPreviewText, 'Completed answer')
+  assert.equal(source.getSnapshot().tabs[0]?.chatIndicators?.pullRequest, 'merged')
 })
 
 test('native tabs source preserves every changing presentation field and metadata', () => {
