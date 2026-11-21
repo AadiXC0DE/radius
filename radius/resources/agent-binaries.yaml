@@ -4,7 +4,7 @@ agents:
   codex:
     source: npm
     package: "@openai/codex"
-    version: "0.164.0"
+    version: "0.171.0"
     outputResource: codex
     platforms:
       darwin-arm64:
@@ -12,14 +12,41 @@ agents:
         vendorTriple: aarch64-apple-darwin
         binaryPath: bin/codex
         download:
-          url: https://registry.npmjs.org/@openai/codex/-/codex-0.164.0-darwin-arm64.tgz
-          integrity: sha512-pDizgOUAtq3/k3AbUFHbaU19WpYKCja+oFpNSTLKrDQj4lTUNSDuTPJip4uQVn2/1EipQdpQrGMOQBVuI1znAA==
+          url: https://registry.npmjs.org/@openai/codex/-/codex-0.171.0-darwin-arm64.tgz
+          integrity: sha512-hIYTkRUpuYpkVfTq4cpby0PXqhAVcIgE7f6FoyY1lt2RyARj3GXS1Can/dIYUBItVhXzhb98HYHZNzCX74QRlQ==
           executablePath: package/vendor/aarch64-apple-darwin/bin/codex
           teamIdentifier: 2DC432GLL2
           fileIntegrities:
-            package/vendor/aarch64-apple-darwin/bin/codex: sha512-0VQTGUgQTS1r+RgzD/Os0ykZAlNJys0R1P8zFq8j7TGkmWOcJ6KGFi2bL3KpzmA7m7mjCR+GgCR01XnhT2QsAg==
-            package/vendor/aarch64-apple-darwin/bin/codex-code-mode-host: sha512-40hxBF+6+pvYghljIlHjywrFybQWjn5VnxFpoFcvO/IQYFi7Cg5mOYo9V5KEOeKJOov61hfDMfvc9x3RSGFaOA==
-            package/vendor/aarch64-apple-darwin/codex-path/rg: sha512-JzgRA/LoriFYZsKr4U0w6T7VlDJsRTWQhaYvKy5uya8naNWCNU18X5ofLhe42qllSnE8O6gxu9jvDi1m17TOOQ==
+            package/vendor/aarch64-apple-darwin/bin/codex: sha512-nmWYt/xdw+Fz2fsb0AJAu9lstJoKIkzbQq7/RrcXnMxnKc5+W7H25Lmi9mbIDK/r6hPjhsGA8q9Qdfiz2srteA==
+            package/vendor/aarch64-apple-darwin/bin/codex-code-mode-host: sha512-amRSsmjRcDaQ3PneaC4NGRWUdnG90MbZ1RMSCgiF1sL6s1KBuDC1cOn+2famcgcE/ldN7e7xP0ssLKqRntzzBA==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/bin/codex-voice-host: sha512-bZcLuqikRGQa1uGHWPPdO2lh6McrVVcsvZbTF2QHqYDbygDrGA1MdA3jlfheqsgR8XwKcHowVPsyPwwhQOOZVQ==
+            package/vendor/aarch64-apple-darwin/codex-path/rg: sha512-mVBPe+CrDdZ4Vnw57vMkqwGaGQyIdsXIsEeB5hIg2rXfUdBrhXd4Xol9U7O8gTT+1Yn0Q/TZZiPOUAvgil3n4Q==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libffi.8.dylib: sha512-STZ8pTl+44IgUWmQBJdteeQH+20PpDuYiov/ych1a89xA327uG0OLGBSqtTEjVVpwNSzYRpNCxvm8qxn7b7NUg==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgio-2.0.0.dylib: sha512-Bpc+egm4MnI1rjZT0XByDNHISWlNqaSfrNxOwKyguoPV5L0Y7Otp8WWRKO3d1WRSwYZYuKop3681lvgb3BcMTA==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libglib-2.0.0.dylib: sha512-brOa+N+l1owzerPbb+V7q50VgkBV7yt1nyerMzMJ3UEKhuIwtV6y94mIJH0eAGSac/4gb5vhE+3zSsNXnnt2IQ==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgmodule-2.0.0.dylib: sha512-plwljWsq6vb1JYymmtrHnBo+hiDagG84xyJgujfo7OX+uFVbWw41ZhddOmQy0WPvytY+OPMWxDyueYWs8eOOww==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgobject-2.0.0.dylib: sha512-3DIgewgwxaH9NyCanXq1CHayvSsdMo6nle54Hg4031G/5MBPQknmnUJKRAN6WGSO57s/TYKQOZlIFfjuuIx1Lg==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstapp-1.0.0.dylib: sha512-lMCB4Go2+FJKcQAOa0nUC+V4ZwI8dJzZ50DQZTAMJAs+J62M6eozBwaXQJePT4FuccPAV+dpvnWRQZ+Q0Inw0w==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstapp.dylib: sha512-Q4/Ne7//rIOwMB9Gbes1gnnzi21xZzaOjiGQR/bun/QmqvhXaUbAlI0rdokUuZVW4pDNfoSpUnvu2csa+JHGNg==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstaudio-1.0.0.dylib: sha512-ujIPe4r5qiZ2d4+3iTwl69NPZS/2Huap4F6mWSdd0uEwSP4fq5CIRh8S49D14EysV3U9sogOeZUa8yu1infgmQ==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstaudioconvert.dylib: sha512-TnWoQHlLCBKotCaX88ABQgHFUVxjwVJ4fDj9ygunigmyDJ8jvsbbUcnpoL9tDSnC+5dL3VZb3Qpv8ewjhTt/cA==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstaudioresample.dylib: sha512-1rKFIw2OlHWoZ0or9VuHUKkq0R1dpByYen1NkI6CCoBmTmrf6aQCwYE1os2ZSYAv4vBs5RrhRa5O/yO3B534+A==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstbase-1.0.0.dylib: sha512-K8/a7HRoffw+t/pWR9M1K0LsaSc6DEXC9ay2g21SvRLMxZbo4XZTSOIP4IQcFVqq59PSaptCJTGKADCgFQu0RQ==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstcoreelements.dylib: sha512-Q8DGfwgRFDQ/NrLZHXjvuHPBTYyedBeBe8nlllJqWLrRw7hSXiQf5Q7KREVg4KEiu7d/Rn4iUN9Y93aQDRIX7w==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstnet-1.0.0.dylib: sha512-Y3QW70xwVEftOHjtKNbFDg0aTv6nwP2EOzQMJ7uh8ayxQ1hTXv1xENTNkUI9JqikBUyIx7xe5tGlfue1EP8+nw==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstopus.dylib: sha512-Xiwgt7GXh0hIyNGBrD9B3it3KBOFYaolXV78HdI9dnaPt9Vt5W3B9DA2vnsKpJTxSjxMGiM0lauDcrHF48NsfQ==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstpbutils-1.0.0.dylib: sha512-IUXkV5nCTQSTKdQhA05Fvlz8gFwdhRsfFToV1pCRk/gjf2p0K0OVGGtSXeW08gOE2kKIQw5e/6WsOd4SduCyeQ==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstreamer-1.0.0.dylib: sha512-eGM7U9JKKBmah3vL0yfpkSoE79VWN5wnAz6HJfjefotf5k/vH/YZqQxaZtRlltJQo3OeSJv+XBpzLchNmCM5/Q==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstrtp-1.0.0.dylib: sha512-sR7kox6OkU3X5RFTmWfCUktc6gfjUOG8UwCkuhlnLJAs11PaVC1zp1CFVqlZV+ECxDfinXWEJ1A0U5svqECQhw==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstrtp.dylib: sha512-89O1qUE2Lz3yAIDaUiABJ0BopSPNnG7zVes18QbJD9TEddtcVgCSw2GNbBfHmDpYMW33a21BVCgcMnD7aDzjWQ==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/plugins/libgstrtpmanager.dylib: sha512-NLlG3oCfYUqtmCmE7s/92n8W/mLxWwzzIiMPnpCVp+qyr3bhG4oR2blVtGPuVEvPTpM4zsVwnfxbTLCExLnkHg==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgsttag-1.0.0.dylib: sha512-YTqN62SUgq9WTtoagApkliOOrvOnW1IJqxqclPQgCIBCTJQlT4zBAyxJja1hZwYyInt9ydCg3rMHHl5n2VweVg==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libgstvideo-1.0.0.dylib: sha512-f8QfB0+POBe/EnzMSvKaPosCSWu8oUWqhxehOVKVJEBAWNg97DUbeVT6kWcC6YyU25jEM+HI1g1s+A9EqBmMfQ==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libintl.8.dylib: sha512-teAi3FjpwMEqOkV/JvJZRX8/gTAmlxi/RXpv9gFxQDF0XuDSdjfGMHptbp7CX/BTWivnB3MxiS7xK0nYcyplIA==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libopus.0.dylib: sha512-epw/9X5iDMGPSyAStnNFbosAPTwOuMrRzQ0eNpueZg3OuUGT7emiystSWJX+LZSPNJGneoxU9iOgEWLZPMvnmw==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libpcre2-8.0.dylib: sha512-G8U7ahmxHDnatfofepyuEbtJ/rJfuWadRWLtT4sPKpLkGj65shyuB7Ff2uMnZ54/3PdAPrsmH5PtlQWGow1z2g==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/lib/libz.1.dylib: sha512-0CGMrd9GyP9ioRTpabXbgSWKerzg5OyjSizygo61OsN4eFyzD7/XbYsi+2hjG2nQZm0TMvlQeE6a7MMNoDTnNw==
+            package/vendor/aarch64-apple-darwin/codex-resources/voice/runtime.json: sha512-bDlRL2GzMZGkEMbNo0yy1dvNdwlSXqvJgNup5IF/zi88e/YoqIcVAVLXwyKhwB4mqavqWm/YzrwDjTjfkJWHPQ==
         chmod:
           - bin/codex
           - codex-path/rg
@@ -28,14 +55,41 @@ agents:
         vendorTriple: x86_64-apple-darwin
         binaryPath: bin/codex
         download:
-          url: https://registry.npmjs.org/@openai/codex/-/codex-0.164.0-darwin-x64.tgz
-          integrity: sha512-lIe+udnguPGzBezkgbkj2Eaz0YqOhNXT7jja136Fj0sXfI+UKNS2icmaK14GcoRAgeVEpDTtC1ftamWBPmD1zg==
+          url: https://registry.npmjs.org/@openai/codex/-/codex-0.171.0-darwin-x64.tgz
+          integrity: sha512-pwN5uNEKx/mZjwBEf/6CKq6SJMfJS5kruV3sJQAk7ebIPvC58Ote3CicIxETDZtjLj35rNv3PLPd7mHCg6hGPw==
           executablePath: package/vendor/x86_64-apple-darwin/bin/codex
           teamIdentifier: 2DC432GLL2
           fileIntegrities:
-            package/vendor/x86_64-apple-darwin/bin/codex: sha512-ildtdccjn2MyapZz7z6Na92SvigNpDoZazoGEPv7+ti47lJJK7SD5eL0UefY6xxkd8HCGb6C3xHHjIeIm1+flA==
-            package/vendor/x86_64-apple-darwin/bin/codex-code-mode-host: sha512-P0ZfdZiWuaRaDI5TGReaUSV4W42+uhFBxqGhi6hhpnXmnG5uUUpd1MDqNiC0B9EoF9UYtNCAjOy3RQky7qbGvQ==
-            package/vendor/x86_64-apple-darwin/codex-path/rg: sha512-rQpozs+K5S8SBVCIMZbmzCfR+mhuwjs66tQUkOdm2N+2T3Ib9N6ql67Mjt1rc8n27OVLBOoNIiFCutFw52bzKQ==
+            package/vendor/x86_64-apple-darwin/bin/codex: sha512-ASqC4yUrM+OFXVUThwLG1HbiiAPnjlDg/vLbY5rbI8Mz+DujCmpZdMhVafr9istFwhyPb64rRrTiqSWK9sSKaA==
+            package/vendor/x86_64-apple-darwin/bin/codex-code-mode-host: sha512-v2ZDa6pYm9fAbIoW43nqGKceE4dLcamAEl+9nucuV3D2lE7McLxJCV+xVQLX9qFviF9h3+zx3rKN6iehXbIECg==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/bin/codex-voice-host: sha512-l0Wv+q9t8eg358wjBOlO16LsO2qI0lYFCROPl9NDBftSGZ06nPze0dGq7nfldR0wLFUxcwjStJTbypM6dM0GZg==
+            package/vendor/x86_64-apple-darwin/codex-path/rg: sha512-z8SfA59rVEBaDYWZIhzRkw/nbd1SVpto0XXMxLQdDCbHI7D7oeh6Z5E5KcWVLbAmiVKJ7GbPoCIimkjMdGjXVA==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libffi.8.dylib: sha512-gfycfOtvOlwle+Avuo8w65n1EledE+Yht0R3OdknZaOzJwmuge8XpvGzo9raa1GLMg303b2v3gjxA1so+xxerA==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgio-2.0.0.dylib: sha512-wxvKUeAGIIeLnxAvleXdUBvU5eYNdjZ6Ap9prxRartlSd+UWV1Mx3YhFb31RRP0jOMO9D4+vGEqg2L24LPSfWA==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libglib-2.0.0.dylib: sha512-FpiJV6RDhOTYdD28GoLOOQcJHif+Q53I3R1E6f4tn2IiS9XzH1CfA0yKXCIMHKRKV2LMxFU9SjJysdhshjyuyw==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgmodule-2.0.0.dylib: sha512-zTHBLFrWACIgOmrQfClrVxh3x/TnWcuBtVEERfDYB98L4dyCf/g4zuWE5Q89wPuxULlzb5Qc6RdRQ5mz+2cNjw==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgobject-2.0.0.dylib: sha512-AZ2I7DRCOB7z2OFHY+ke/Wm/Sp/dEbGMkzPEd39qk7wqXNbTnIFMfT2cHRXng5EYULzD/WiNWh0WxoiuI2rrfQ==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgstapp-1.0.0.dylib: sha512-+YlzGMyhAIO1iCzMOBgvcCMYNzGamJWfJzexK4Nv3MPfDMkpVVEZekfwWCEVuwzZnwmsO55YK3mRkFYL2o4VqQ==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/plugins/libgstapp.dylib: sha512-xf7VTckeYCyddYihHxd2MjifVES9ubQJK7KkuE62fCk/4SiT35RUMLp88NNoVCNtVOQ1EygzsIJIiY1ej6BDRA==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgstaudio-1.0.0.dylib: sha512-qZfoz/u8fUfMZ25ACOTHYSjr66WOseZST3HoLh8zqP+x4GhqAHS/m3WM+U6njKQnTm+/77RB+BeciAde5F1mJw==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/plugins/libgstaudioconvert.dylib: sha512-/IF/KhOieKMkToUcy+oEbDk5HzIm+eAZCnDTazwyVMMNODPeGlH7rhjHSw0ZYYrh3erENnxWBZawudC8i/4QAA==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/plugins/libgstaudioresample.dylib: sha512-VNczhR0RhfX45A4vUNFf6rBe7AXLzFDNQE8LOfb+NjABTyZo/qsRzEjtp1BFQ0AsXGo+K1qBNpRJK5u56jQbuw==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgstbase-1.0.0.dylib: sha512-naWgNZsQJNvXXAw5sYpCEOqdf9IXcay20qjTwPUbCqc1lbak0WzTuLFxu6PqjI6Dg1diO5lQ6vdzatmNqC35kg==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/plugins/libgstcoreelements.dylib: sha512-tyMxXpERdrbJBTIHgXRXq1ZBmT5rhhXuRQ6pmQFOp/CkvrJCLkdY0QeftOs8q8PfXXi+hsulWr7nFkNMDZYDZA==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgstnet-1.0.0.dylib: sha512-zMZc8E97iPUVvvBeVx4SpkGsRzzzB4OMiYA1a0qhNOQWzqK4WFNO5pz5uzJFMy2tUed52b4JltK/fTJ5cdeJsg==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/plugins/libgstopus.dylib: sha512-MWqJvppX6r6zBykgvB4i1VOAHqg1psMbbDadP6djE/39f9TFY/nqDdj9EvpG0unT4vLfZYS1hA4maScssje/Fg==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgstpbutils-1.0.0.dylib: sha512-FBoSJTFR0OBRfp6HKvNVszrhHKIkiI5QImyIz4Hmcn5b9Utc3YAlCoDX3eTlpzFOHk47I6wzzpDEoRHKWuFQIg==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgstreamer-1.0.0.dylib: sha512-CewBNyJjjNIuFN/eeqsZfDjQ/5YJn9LJR8Qsd6atjKGs0oQu/RsKPyLQKjk+RRjthVnvyjqsOBW4gl8tNZfzmQ==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgstrtp-1.0.0.dylib: sha512-5gIfeF+uuZ6MS0IaTUWI1qob+3oioEo2PysnL5TZ7g4YqKnxT/ZVOyCPgtGkkEXFdwlJFR1crDO3SnqFbFMq3A==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/plugins/libgstrtp.dylib: sha512-jw6egl8HgD7Vu4nnLhr2jXxI2NX+rtG1nNP0WB+oHe7pNlp4vY528QsQYE+krio6HOFeO4TWAM22H0NJfFrWtg==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/plugins/libgstrtpmanager.dylib: sha512-r2KfAKw26ZNSPsm1oULh/GxQdqF7Aoo/Rsc9NEkqMDd4RFXR6QPqerwDBaR2JyOlV6SLElKILwFQlEedhdfKUQ==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgsttag-1.0.0.dylib: sha512-KBMQv2f9Kpsly9de2j6Ywzo3EeOSVitj4/RQ8KScnChZv8NP/B5bx4NEYig7zcBcmxWXYIo3ovXrMr3mv1ayQA==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libgstvideo-1.0.0.dylib: sha512-UTJtpssR2elpjVotEclOc/zo4FgdxmSQtPKO0LpDZwMok3wBiUfu+7N7YRZAG3IYPrjTRJvgo2+51csLQLkrBQ==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libintl.8.dylib: sha512-TZ75ony3trvX71KdEzqxCdW8pBAKdNw2WDz6X6Mqq5o+vIrsslY4u2Rk6uVcdqoI0L3mFLEIKzBy2LCNsA4Suw==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libopus.0.dylib: sha512-+Z1nkgIN4/c5JvbjPK87hXKssys8uYgtOw0xXekeJM51BnkvAD7onBPtMywmNmxQxvIN3of3gZAL/bQyPPWYqQ==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libpcre2-8.0.dylib: sha512-+8DiCNZDsR8dvyEiahiAuhYCPOAFCIBo22amzqe380tuNc3iFCalTZ+A+4mN1ysOhnRdz5bYtWi0xq+QEH6B4A==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/lib/libz.1.dylib: sha512-7gSQle+rWeSa/jEcIRGfejW0NAfu9RDVSfRa9htB1lWOinMghEcSTcGMzpvn56g/NbbtIK7FtNK3oSSqbIIBiA==
+            package/vendor/x86_64-apple-darwin/codex-resources/voice/runtime.json: sha512-F+IqUr9uBdYxEhvZS5HB1yTf8bHpNlqgppZIsN5Gr14XdsYJOT1erT7CmZtl/ZijNFdpHTJTS9AVQ0r7+U1AHA==
         chmod:
           - bin/codex
           - codex-path/rg
@@ -66,7 +120,7 @@ agents:
   claude-code:
     source: npm
     package: "@anthropic-ai/claude-agent-sdk"
-    version: "0.3.312"
+    version: "0.3.330"
     outputResource: claude-code
     platforms:
       darwin-arm64:
@@ -74,12 +128,12 @@ agents:
         slug: darwin-arm64
         binaryPath: claude
         download:
-          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.312.tgz
-          integrity: sha512-AVmdMOuoeE3Y9f4wAIPcEAAS0OFaZw1L6l11YuyqfS0B/+DYxkWxS/ZYZ1NbUy57eaIW/vdEgz9Q5M99Pl6ZJw==
+          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.330.tgz
+          integrity: sha512-J9nqvcfD2V90O5uoR8At66R51VYtSMKnxSmPc0S4A4F5oX1VbokcpJLXU1yVCOuTtzr/OIHjRr9nn2vKi/S6rQ==
           executablePath: package/claude
           teamIdentifier: Q6L2SF6YDW
           fileIntegrities:
-            package/claude: sha512-flwLpl7jsSrevO1GygqNokOhUjR4WgKN6OuEbONWrFPCb1fPRM/vU7fAo/MqyhUj4zDSrazlBP2sadikCiTkFg==
+            package/claude: sha512-4M1nfaOz9iRZ8ldepDWd1JLo+iKlERVLWHK3Tm7NooDMHptDIn6d1M+UMrNhsj/vDcBK8yI11t8Mb3wqqTSjWQ==
         chmod:
           - claude
       darwin-x64:
@@ -87,12 +141,12 @@ agents:
         slug: darwin-x64
         binaryPath: claude
         download:
-          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.312.tgz
-          integrity: sha512-Dmxyil+GPzF1WENoFOi1Cx0roSdJA6HewGAfAFvsH5vYrzb6G0REGuoQQ0n3u8i8qFgtl1m/WSl4u5t+MdiHWA==
+          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.330.tgz
+          integrity: sha512-woe+f9qeZYWML5fACibNyth0xMDf22riNRNDryIYuhdteh7IoWrK6zC31cC2MrZRoqDZcPVtfOLND79+iZbrLA==
           executablePath: package/claude
           teamIdentifier: Q6L2SF6YDW
           fileIntegrities:
-            package/claude: sha512-HpGcy3e6yOvah2khlq/K18qgZgybzbi99F3kLnjDqDJvOADb6kLxV2F04f67/0pJl9VvGPUYnhgyZOlXKkoQHg==
+            package/claude: sha512-ovzH0GFn51vZrTTh1+Gul22h4FEDXY8yIVQCFyhr4z2lwiAdNTvU42N3WpbdOXlMbcPdhgluTYImSv6A0O8HFw==
         chmod:
           - claude
       linux-arm64:

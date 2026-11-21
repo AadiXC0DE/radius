@@ -60,6 +60,70 @@ test('older child history is read only after a parent receipt proves ownership',
   assert.match(JSON.stringify(detail?.runs), /OLD_CHILD_OUTPUT/)
 })
 
+const suppressedAnswerDisplays = [
+  { version: 1, mode: 'hide', replacement: { kind: 'wellbeingPromptHelpline' } },
+  { version: 1, mode: 'block', reason: { kind: 'cyber', trustedAccess: false } },
+]
+
+for (const display of suppressedAnswerDisplays) {
+  for (const paginated of [false, true]) test(`${display.mode} answers stay out of ${paginated ? 'paginated' : 'inline'} saved child history`, async () => {
+    const items = [
+      { id: 'restricted', type: 'agentMessage', text: 'RESTRICTED_ANSWER', phase: 'final_answer',
+        delivery: 'async', questions: [{ title: 'RESTRICTED_QUESTION' }], moderation: { moderated: true, display } },
+      { id: 'legacy', type: 'agentMessage', text: 'LEGACY_ANSWER' },
+      { id: 'null-moderation', type: 'agentMessage', text: 'NULL_MODERATION_ANSWER', moderation: null },
+      { id: 'null-display', type: 'agentMessage', text: 'NULL_DISPLAY_ANSWER', moderation: { moderated: false, display: null } },
+      { id: 'show', type: 'agentMessage', text: 'SHOWN_ANSWER',
+        moderation: { moderated: true, display: { version: 1, mode: 'show', trustedContacts: 'skip' } } },
+    ]
+    const turn = { id: 't', status: 'completed', items }
+    const client = { request: async <T>(method: string, params: unknown) => {
+      const { threadId } = params as { threadId: string }
+      if (threadId === 'parent') return { thread: { id: 'parent', turns: [{ ...turn, items: [
+        { id: 'receipt', type: 'subAgentActivity', agentThreadId: 'child', kind: 'completed' },
+      ] }] } } as T
+      if (method === 'thread/turns/list') return { data: [{ ...turn, itemsView: 'summary', items: [] }] } as T
+      if (method === 'thread/items/list') return { data: items.map(item => ({ item })) } as T
+      return { thread: { id: 'child', parentThreadId: 'parent',
+        ...(paginated ? { historyMode: 'paginated', turns: [] } : { turns: [turn] }) } } as T
+    } }
+    const detail = await readExistingSubagent(client, 'parent', 'child')
+    assert.ok(detail)
+    const serialized = JSON.stringify(detail.runs)
+    assert.doesNotMatch(serialized, /RESTRICTED_ANSWER|RESTRICTED_QUESTION/)
+    for (const visible of ['LEGACY_ANSWER', 'NULL_MODERATION_ANSWER', 'NULL_DISPLAY_ANSWER', 'SHOWN_ANSWER']) {
+      assert.ok(serialized.includes(visible), `${visible} remains visible`)
+    }
+  })
+
+  test(`history repair honors ${display.mode} even when it retains longer live answer text`, async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'codex-child-moderation-'))
+    const store = new CodexSubagentStore(root)
+    const answer = { id: 'answer', type: 'agentMessage', text: 'RESTRICTED_LIVE_ANSWER', phase: 'final_answer' }
+    let completed = false
+    const client = { request: async <T>() => ({ thread: { id: 'child', parentThreadId: 'parent', turns: [
+      { id: 't', status: completed ? 'completed' : 'inProgress', items: completed
+        ? [{ ...answer, text: '', moderation: { moderated: true, display } }] : [] },
+    ] } }) as T }
+    const tracker = new CodexSubagentTracker(client, 'chat', 'request', () => 'parent', store)
+    try {
+      tracker.observe({ method: 'item/completed', params: { threadId: 'parent', item: {
+        type: 'subAgentActivity', agentThreadId: 'child', kind: 'started',
+      } } })
+      await new Promise(resolve => setImmediate(resolve))
+      tracker.observe({ method: 'item/completed', params: { threadId: 'child', turnId: 't', item: answer } })
+      assert.match(JSON.stringify(store.read('chat', 'child').detail?.runs), /RESTRICTED_LIVE_ANSWER/)
+      tracker.observe({ method: 'turn/completed', params: { threadId: 'child', turn: { id: 't', status: 'completed' } } })
+      completed = true
+      await tracker.finish()
+      const detail = new CodexSubagentStore(root).read('chat', 'child').detail
+      assert.ok(detail)
+      assert.equal(detail.status, 'completed')
+      assert.doesNotMatch(JSON.stringify(detail.runs), /RESTRICTED_LIVE_ANSWER/)
+    } finally { await tracker.finish(); rmSync(root, { recursive: true, force: true }) }
+  })
+}
+
 test('paginated child history loads every turn and item page', async () => {
   const calls: Array<{ method: string; params: unknown }> = []
   const client = { request: async <T>(method: string, params: unknown) => {

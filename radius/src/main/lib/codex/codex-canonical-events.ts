@@ -34,6 +34,7 @@ type CodexItem = {
   phase?: string | null
   delivery?: string | null
   questions?: unknown
+  moderation?: { display?: { mode?: string } | null } | null
   status?: string
   command?: string
   commandActions?: unknown[]
@@ -241,6 +242,9 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'thread/project/updated',
   'thread/queue/changed',
   'thread/readState/changed',
+  // Native search results and sidebar sections do not affect the transcript.
+  'thread/search/partial',
+  'thread/section/changed',
   'thread/realtime/closed',
   'thread/realtime/error',
   'thread/realtime/item/completed',
@@ -1328,10 +1332,20 @@ export class CodexCanonicalEventNormalizer {
         // reducers ignore later deltas for that item.
         if (method !== 'item/completed') return []
         if (item.id) this.messageMetadataByItemId.delete(item.id)
-        const asyncQuestions = asyncQuestionsForItem(item)
-        const text = stripCodexCitationBlocks(item.text ?? asyncQuestions?.map((question) => question.question).join('\n\n') ?? '')
         if (item.id) this.citationStateByItemId.delete(item.id)
         else this.citationStateByItemId.clear()
+        const displayMode = item.moderation?.display?.mode
+        if (displayMode === 'hide' || displayMode === 'block') {
+          // Recovered answers can carry text that Codex says must not be shown.
+          // Retract any prior deltas too, without persisting the restricted raw item.
+          return item.id ? [{
+            kind: 'transcript.retracted',
+            source: CODEX_BRIDGE_EVENT_SOURCE,
+            payload: { targets: [{ kind: 'message', id: item.id }] },
+          }] : []
+        }
+        const asyncQuestions = asyncQuestionsForItem(item)
+        const text = stripCodexCitationBlocks(item.text ?? asyncQuestions?.map((question) => question.question).join('\n\n') ?? '')
         if (text.trim().toLowerCase() === 'none') return []
         return [{
           kind: 'message.completed',
