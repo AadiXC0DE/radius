@@ -45,6 +45,37 @@ for (const phase of ['canceling', 'ended', 'replaced']) {
   })
 }
 
+for (const teardown of ['replace', 'dispose'] as const) {
+  test(`startup ${teardown} rejects waiting steers before the worktree baseline completes`, async () => {
+    const baseline = gate<null>()
+    const f = steerServiceFixture({ starting: true, worktreeBaseline: baseline.promise })
+    f.active.phase = 'running'
+    const run = f.run()
+    let settled = false
+    const pending = f.steer({ clientMessageId: 'immediate' }).then(result => { settled = true; return result })
+    const duplicate = f.steer({ clientMessageId: 'immediate' })
+    await setImmediate()
+    assert.equal(settled, false)
+
+    f[teardown]()
+    // A late end callback cannot rescue the wait after disposal removed the turn.
+    f.fail()
+    await setImmediate()
+    assert.equal(settled, true, 'teardown must release steering without a native ready signal')
+    assert.equal((await pending).ok, false)
+    assert.equal((await duplicate).ok, false)
+    assert.equal(f.activeByTurnId.size, 0)
+    assert.equal(f.activeByRequestId.size, 0)
+
+    baseline.resolve(null)
+    await run
+    f.ready() // A late native notification must not revive or redirect the steer.
+    await setImmediate()
+    assert.equal(f.deliveries.length, 0)
+    assert.equal(f.notices.length, 0)
+  })
+}
+
 test('service delivers mixed files and images once, preserving paths and text previews', async t => {
   const root = await mkdtemp(join(tmpdir(), 'radius-steer-service-'))
   t.after(() => rm(root, { recursive: true, force: true }))

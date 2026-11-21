@@ -3166,6 +3166,11 @@ export class ChatTurnService {
   }
 
   private disposeActiveTurn(active: ActiveTurn): void {
+    // Replacement can dispose a turn before its harness ever starts. Release
+    // pending steers here too, so they reject instead of waiting for readiness
+    // from a runtime that will never exist.
+    active.phase = 'ended'
+    active.steerReadiness?.resolve()
     endTurnStall(active.stall, turnStallContext(active), reportTurnStallToSentry, 'disposed')
     logChatSendDebug('chat-turn-service:dispose-active-turn', {
       requestId: active.requestId,
