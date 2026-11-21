@@ -146,7 +146,7 @@ test('actual coordinator marks only the event it intercepts, retaining its boole
   let intercepted = 0
   const context = vm.createContext({ registerWindowCloseDeferral,
     retainWindowSessionsDuringClose: () => assert.fail('Ordinary close must not retain quit intent'),
-    presentation: { isNeutralHost: () => true, interceptClose: () => { intercepted++; return true }, members: () => [], close: () => close.promise },
+    presentation: { isUncoordinatedBackingClose: () => false, isNeutralHost: () => true, interceptClose: () => { intercepted++; return true }, members: () => [], close: () => close.promise },
   })
   vm.runInContext(ts.transpileModule(fn.getText(tree).replace(/^export /, ''), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
@@ -173,7 +173,7 @@ test('integrated neutral-host quit retains member sessions and registers the sam
   const hostRetains = observeWindowSessionRetention(host, () => false)
   const memberRetains = observeWindowSessionRetention(member, () => false)
   const context = vm.createContext({ registerWindowCloseDeferral, retainWindowSessionsDuringClose,
-    presentation: { isNeutralHost: () => true, interceptClose: () => true, members: () => [member], close: () => close.promise },
+    presentation: { isUncoordinatedBackingClose: () => false, isNeutralHost: () => true, interceptClose: () => true, members: () => [member], close: () => close.promise },
   })
   vm.runInContext(ts.transpileModule(fn.getText(tree).replace(/^export /, ''), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },

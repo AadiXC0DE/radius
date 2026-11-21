@@ -79,6 +79,20 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
     }
   }
   isClosing(window: W): boolean { return Boolean(this.surfaces.get(window.id)?.closing) }
+  isUncoordinatedBackingClose(window: W): boolean {
+    const surface = this.surfaces.get(window.id)
+    return Boolean(surface && surface.host !== window && !this.allowedCloses.has(window.id))
+  }
+
+  /** A backing NSWindow has no user-facing content while its lease is held.
+   * Dismiss an accidental reveal without retiring its tabs or changing Space. */
+  dismissBackingWindow(window: W): void {
+    const surface = this.surfaces.get(window.id)
+    if (!surface || surface.host === window || !this.lifecycle) return
+    this.lifecycle.hide(window)
+    if (!surface.host.isDestroyed()) this.lifecycle.show(surface.host)
+  }
+
   focusActive(window: W): void {
     const surface = this.surfaces.get(window.id)
     if (!surface || surface.closing || surface.host.isDestroyed() || surface.active.isDestroyed()) return

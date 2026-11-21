@@ -205,7 +205,7 @@ for (const [index, call] of installerCalls.entries()) {
       const context = vm.createContext({
         host: host.window, createdWindow: host.window, console: { error: assert.fail },
         appQuitRequested: intent === 'quit', updateRestartWindowCloseGuarded: intent === 'update',
-        presentation: { isNeutralHost: () => true, interceptClose: () => true,
+        presentation: { isUncoordinatedBackingClose: () => false, isNeutralHost: () => true, interceptClose: () => true,
           members: () => [first.window, later.window], close: () => operation.promise },
         retainWindowSessionsDuringClose,
         registerWindowCloseDeferral() {},
@@ -236,7 +236,7 @@ for (const quitting of [false, true]) {
     const host = fixture(), first = fixture(), later = fixture(), operation = deferred()
     let requests = 0
     const context = vm.createContext({
-      presentation: { isNeutralHost: () => true, interceptClose: () => true,
+      presentation: { isUncoordinatedBackingClose: () => false, isNeutralHost: () => true, interceptClose: () => true,
         members: () => [first.window, later.window], close: () => { requests++; return operation.promise } },
       retainWindowSessionsDuringClose,
       // Available when this test is integrated with the separate deferral fix.
@@ -261,7 +261,7 @@ for (const quitting of [false, true]) {
 
 test('a pre-prevented host close acquires no coordinator retention', () => {
   const host = fixture(), member = fixture()
-  const context = vm.createContext({ presentation: { isNeutralHost: () => true,
+  const context = vm.createContext({ presentation: { isUncoordinatedBackingClose: () => false, isNeutralHost: () => true,
     interceptClose: () => assert.fail(), members: () => [member.window], close: () => assert.fail() },
   retainWindowSessionsDuringClose })
   vm.runInContext(executable, context)

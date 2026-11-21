@@ -39,8 +39,18 @@ export function installProfileSurfaceCloseHandler(
     // Native quit handles ordinary windows; neutral hosts still need their
     // coordinator. Coordination policy (including NUX) is not quit intent.
     const quitting = isQuitting()
+    if (event.defaultPrevented) return
+    if (!quitting && presentation?.isUncoordinatedBackingClose(window as SpacePresentationWindow)
+      && window.isVisible()) {
+      // An exposed backing window's X is not Delete Space. Hidden internal
+      // closes (e.g. an emptied tear-out source) keep their existing semantics.
+      event.preventDefault()
+      try { presentation.dismissBackingWindow(window as SpacePresentationWindow) }
+      catch (error) { reportError(error) }
+      return
+    }
     if ((!shouldCoordinate() && !presentation?.isNeutralHost(window as SpacePresentationWindow))
-      || event.defaultPrevented || !presentation?.interceptClose(window as SpacePresentationWindow)) return
+      || !presentation?.interceptClose(window as SpacePresentationWindow)) return
     const members = [window, ...presentation.members(window as SpacePresentationWindow)]
     const completion = presentation.close(window as SpacePresentationWindow)
     if (quitting) retainWindowSessionsDuringClose(members, completion)
