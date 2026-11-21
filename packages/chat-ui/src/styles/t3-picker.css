@@ -39,6 +39,16 @@
 .t3-control-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 16px; width: 16px; height: 16px; color: var(--t3-muted); }
 .t3-control-icon svg { width: 16px; height: 16px; }
 .t3-control-chevron { width: 14px; height: 14px; flex-shrink: 0; color: var(--t3-muted); }
+.t3-tooltip-positioner { z-index: 140; max-width: var(--available-width); }
+.t3-control-tooltip {
+  display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px;
+  border: 1px solid #ffffff1a; background: #000000e6; color: #fff;
+  font: 500 11px/14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  box-shadow: 0 8px 24px #00000038; pointer-events: none;
+  transition: opacity var(--interaction-duration, 80ms);
+}
+.t3-control-tooltip kbd { flex-shrink: 0; font: inherit; color: #ffffff99; }
+.t3-control-tooltip:is([data-starting-style], [data-ending-style]) { opacity: 0; }
 .t3-model-trigger { max-width: 190px; }
 .t3-effort-trigger { flex-shrink: 0; font-weight: 400; }
 .t3-speed-trigger { flex-shrink: 0; min-width: 28px; overflow: hidden; }
@@ -125,6 +135,6 @@
   .t3-model-trigger { max-width: 140px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .t3-composer-control, .t3-picker-popup, .t3-picker-positioner, .t3-picker-viewport * { transition: none; }
+  .t3-composer-control, .t3-control-tooltip, .t3-picker-popup, .t3-picker-positioner, .t3-picker-viewport * { transition: none; }
   .t3-picker-popup:is([data-starting-style], [data-ending-style]) { scale: 1; }
 }
