@@ -1368,9 +1368,12 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     render(selectInitialText: false, preserveEditorValue: true, commandHeld: held)
   }
 
-  func dismissActiveSession() {
+  func dismissActiveSession(restorePageFocus: Bool = true) {
     guard !finished else { return }
-    finish(with: session?.dismissResponse() ?? .init(action: "dismiss", value: nil))
+    // Native dialogs take focus synchronously. Their dismissal response must
+    // also prevent the renderer from restoring page focus after the IPC reply.
+    finish(with: .init(action: "dismiss", value: nil,
+      restorePageFocus: restorePageFocus ? nil : false))
   }
 
   func control(_ control: NSControl, textShouldEndEditing fieldEditor: NSText) -> Bool {

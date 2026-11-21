@@ -71,6 +71,7 @@ export function parseNativeOmnibarResponse(json: string): OmnibarOverlayShowResp
       value: typeof parsed.value === 'string' ? parsed.value : null,
       selectedSuggestion: parseSelectedSuggestion(parsed.selectedSuggestion),
       ...(parsed.commandHeld === true ? { commandHeld: true } : {}),
+      ...(parsed.restorePageFocus === false ? { restorePageFocus: false } : {}),
     }
   } catch {
     return {

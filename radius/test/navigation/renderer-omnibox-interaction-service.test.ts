@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { parseNativeOmnibarResponse } from '@main/features/navigation/omnibar-native-payload'
 
 import {
   RendererOmniboxInteractionService,
@@ -84,6 +85,22 @@ test('creation actions hand focus to the new tab instead of restoring the openin
       action: 'submit', value: '',
       selectedSuggestion: { id: 'new-chat', index: 1, type: 'radius-action' },
     }),
+    startInitialWork: () => {}, onInput: () => {}, onResponse: () => {},
+    finishPrompt: (_promptId, restorePageFocus) => { restored = restorePageFocus },
+  })
+  assert.equal(restored, false)
+})
+
+test('native dialog handoff finishes without restoring focus to the page', async () => {
+  const { service } = createHarness()
+  let restored: boolean | undefined
+  await service.run({
+    startedAtMs: 0, promptId: 'prompt-1', webContentsId: 42,
+    canUseStreamingSession: true, showRequest, isPromptCurrent: () => true,
+    subscribeInput: () => () => {}, bindInputSubscription: () => true,
+    showOverlay: async () => parseNativeOmnibarResponse(JSON.stringify({
+      action: 'dismiss', value: null, restorePageFocus: false,
+    })),
     startInitialWork: () => {}, onInput: () => {}, onResponse: () => {},
     finishPrompt: (_promptId, restorePageFocus) => { restored = restorePageFocus },
   })

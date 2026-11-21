@@ -364,12 +364,13 @@ final class RadiusNativePasswordSavePromptSession {
     overlay.flatMap { RadiusNativePasswordSavePromptLayout.cardFrame(in: $0.bounds) }
   }
 
-  func present() -> Bool {
+  func present(beforePresent: () -> Void = {}) -> Bool {
     guard let rootView, let overlay,
       overlay.frame.width > 0,
       overlay.frame.height > 0,
       RadiusNativePasswordSavePromptLayout.cardFrame(in: overlay.bounds) != nil
     else { return false }
+    beforePresent()
     previousFirstResponder = rootView.window?.firstResponder
     rootView.addSubview(overlay, positioned: .above, relativeTo: nil)
     overlay.needsLayout = true
