@@ -56,6 +56,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const updateActions: string[] = []
   const acknowledged: contracts.NativeBrowserShellCommandResult[] = []
   const panePreviewUpdates: unknown[][] = []
+  const paneColorPolicies: unknown[][] = []
   let previewPolicyListener: (() => void) | undefined
   let previewsBlocked = false
   let updateListener: ((state: BrowserShellUpdateState) => void) | undefined
@@ -84,6 +85,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     },
   }
   const bridge = {
+    setPaneColorCaptureAllowed: (...args: unknown[]) => { paneColorPolicies.push(args); return true },
     updatePanePreview: (...args: unknown[]) => { panePreviewUpdates.push(args); return true },
     isAvailable: () => true,
     show: (_id: string, _handle: Buffer, state: contracts.NativeBrowserShellState, onIntent: typeof intentListener,
@@ -181,6 +183,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     rehost: () => { retained = false; return exports.rehostNativeBrowserShell(sender as unknown as Electron.WebContents) },
     updatePresentations, updateActions, acknowledged, forwarded,
     panePreviewUpdates,
+    paneColorPolicies,
     blockPreviews: () => { previewsBlocked = true; previewPolicyListener?.() },
     hasPreviewPolicyListener: () => previewPolicyListener !== undefined,
     emitUpdate: (patch: Partial<BrowserShellUpdateState>) => { updateState = { ...updateState, ...patch }; updateListener?.(updateState) },
@@ -200,7 +203,9 @@ test('pane miniature privacy invalidation clears displayed pixels and releases i
   const fixture = setup()
   assert.equal(fixture.show(), true)
   assert.equal(fixture.hasPreviewPolicyListener(), true)
+  assert.deepEqual(fixture.paneColorPolicies, [['lifecycle-test', true]])
   fixture.blockPreviews()
+  assert.deepEqual(fixture.paneColorPolicies, [['lifecycle-test', true], ['lifecycle-test', false]])
   assert.deepEqual(fixture.panePreviewUpdates, [['lifecycle-test', '', null]])
   fixture.hide()
   assert.equal(fixture.hasPreviewPolicyListener(), false)

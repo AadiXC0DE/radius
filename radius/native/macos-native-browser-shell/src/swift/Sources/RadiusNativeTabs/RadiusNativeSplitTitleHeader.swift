@@ -79,6 +79,8 @@ final class RadiusNativeSplitTitleHeader: NSView {
   private var titleTracking: NSTrackingArea?
   private(set) var titleHovered = false
   private var titleTextWidth: CGFloat = 0
+  private var pageAppearance: RadiusNativePaneHeaderAppearance?
+  private var fallbackDark = false
   var titleDragRect: CGRect {
     let geometry = RadiusNativeSplitTitleHeaderGeometry.layout(in: bounds)
     guard !geometry.favicon.isEmpty else { return .zero }
@@ -149,6 +151,8 @@ final class RadiusNativeSplitTitleHeader: NSView {
   }
 
   func update(tab: RadiusNativeTab?, cellId: String, dark: Bool, splitEnabled: Bool, closeEnabled: Bool) {
+    fallbackDark = dark
+    let dark = pageAppearance?.dark ?? dark
     appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     CATransaction.begin(); CATransaction.setDisableActions(true)
     titleHoverBackground.backgroundColor = NSColor(white: dark ? 1 : 0, alpha: dark ? 0.12 : 0.08).cgColor
@@ -187,6 +191,34 @@ final class RadiusNativeSplitTitleHeader: NSView {
     }
     updateCloseActivity()
     needsLayout = true
+    applyPageForeground()
+  }
+
+  func setPageAppearance(_ next: RadiusNativePaneHeaderAppearance?) {
+    guard pageAppearance != next else { return }
+    pageAppearance = next
+    let dark = next?.dark ?? fallbackDark
+    appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    titleHoverBackground.backgroundColor = NSColor(white: dark ? 1 : 0,
+      alpha: dark ? 0.12 : 0.08).cgColor
+    CATransaction.commit()
+    for button in [sidewaysButton, downButton, closeButton] {
+      button.update(dark: dark, surface: .toolbar)
+    }
+    activityView.setActivity(activityView.isStreaming ? .streaming : nil, dark: dark)
+    applyPageForeground()
+  }
+
+  private func applyPageForeground() {
+    let dark = pageAppearance?.dark ?? fallbackDark
+    let foreground = pageAppearance?.foreground ?? NSColor(white: dark ? 0.82 : 0.24, alpha: 1)
+    titleLabel.textColor = foreground
+    moveIcon.contentTintColor = foreground
+    if favicon.image?.isTemplate == true { favicon.contentTintColor = foreground }
+    for button in [sidewaysButton, downButton, closeButton] {
+      button.contentTintColor = button.isEnabled ? foreground : foreground.withAlphaComponent(0.4)
+    }
   }
 
   private func updateCloseActivity() {

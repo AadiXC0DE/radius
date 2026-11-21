@@ -27,6 +27,7 @@ void* RadiusNativeTabsCreateWithModelOwner(void* source_view,
   void* geometry_callback_context);
 bool RadiusNativeTabsUpdate(void* controller, const char* state_json);
 bool RadiusNativeTabsUpdatePanePreview(void* controller, const char* operation, const char* data_uri);
+bool RadiusNativeTabsSetPaneColorCaptureAllowed(void* controller, bool allowed);
 bool RadiusNativeTabsUpdateAppUpdate(void* controller, const char* presentation_json);
 bool RadiusNativeTabsUpdateTearOutTarget(
   void* controller, const char* event_json);
@@ -725,6 +726,17 @@ napi_value CopyNativeBrowserShellTearOutSource(napi_env env, napi_callback_info 
     return OwnedStringOrNullValue(env, nullptr);
   return OwnedStringOrNullValue(env, RadiusNativeTabsCopyTearOutSource(
     found->second->swift_controller, operation_id.c_str(), tab_id, action.c_str(), return_rect.c_str()));
+}
+
+napi_value SetNativeBrowserShellPaneColorCaptureAllowed(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  bool allowed = false;
+  if (argc != 2 || napi_get_value_bool(env, args[1], &allowed) != napi_ok) return BooleanValue(env, false);
+  auto found = Shells().find(StringArgument(env, args[0]));
+  if (found == Shells().end() || !found->second->swift_controller) return BooleanValue(env, false);
+  return BooleanValue(env, RadiusNativeTabsSetPaneColorCaptureAllowed(found->second->swift_controller, allowed));
 }
 
 napi_value UpdateNativeBrowserShellPanePreview(napi_env env, napi_callback_info info) {
@@ -1904,6 +1916,8 @@ napi_value HideNativeBrowserShellTabHoverCard(
 
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descriptors[] = {
+    {"setNativeBrowserShellPaneColorCaptureAllowed", nullptr, SetNativeBrowserShellPaneColorCaptureAllowed,
+      nullptr, nullptr, nullptr, napi_default, nullptr},
     {"updateNativeBrowserShellPanePreview", nullptr, UpdateNativeBrowserShellPanePreview,
       nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showNativeBrowserShell", nullptr, ShowNativeBrowserShell, nullptr,

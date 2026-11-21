@@ -69,7 +69,8 @@ enum {
   ELECTRON_NATIVE_BROWSER_CAP_PANE_DRAG_CHROME = 1 << 22,
   ELECTRON_NATIVE_BROWSER_CAP_PANE_SIDEBAR = 1 << 23,
   ELECTRON_NATIVE_BROWSER_CAP_PANE_INSERTION = 1 << 24,
-  ELECTRON_NATIVE_BROWSER_CAP_PANE_PREVIEWS = 1 << 25
+  ELECTRON_NATIVE_BROWSER_CAP_PANE_PREVIEWS = 1 << 25,
+  ELECTRON_NATIVE_BROWSER_CAP_PANE_COLORS = 1 << 26
 };
 
 typedef struct ElectronNativeBrowserStateV1 {
@@ -680,6 +681,20 @@ typedef struct ElectronNativeBrowserPaneDragV1 {
   const ElectronNativeBrowserPaneFrameV1* frames;
 } ElectronNativeBrowserPaneDragV1;
 
+// Paint-only observation; never advances model/layout revisions. Values are
+// borrowed during this UI-thread callback. valid=0 clears an old document.
+typedef struct ElectronNativeBrowserPaneColorV1 {
+  int32_t web_contents_id;
+  uint32_t argb;
+  uint64_t generation, sequence;
+  uint32_t valid, reserved;
+} ElectronNativeBrowserPaneColorV1;
+typedef void (*ElectronNativeBrowserPaneColorObserverV1)(
+    void* context, const ElectronNativeBrowserPaneColorV1* color);
+typedef struct ElectronNativeBrowserPaneColorStatsV1 {
+  uint64_t requested, completed, published, readback_bytes;
+} ElectronNativeBrowserPaneColorStatsV1;
+
 typedef struct ElectronNativeBrowserAPIv1 {
   uint32_t struct_size;
   uint32_t abi_version;
@@ -877,6 +892,14 @@ typedef struct ElectronNativeBrowserAPIv1 {
       ElectronNativeBrowserCommandResultV1*);
   ElectronNativeBrowserStatus (*present_pane_drag)(
       ElectronNativeBrowserHost*, const ElectronNativeBrowserPaneDragV1*);
+  // Exact visible-page subscription, independent of the catalog observer.
+  // count=0 stops work; NULL callback releases and cancels all queued delivery.
+  // No page is materialized, shown, activated or kept awake by this API.
+  ElectronNativeBrowserStatus (*observe_pane_colors)(
+      ElectronNativeBrowserHost*, const int32_t* web_contents_ids, uint32_t count,
+      ElectronNativeBrowserPaneColorObserverV1, void* context);
+  ElectronNativeBrowserStatus (*read_pane_color_stats)(
+      ElectronNativeBrowserHost*, ElectronNativeBrowserPaneColorStatsV1*);
 } ElectronNativeBrowserAPIv1;
 
 typedef const ElectronNativeBrowserAPIv1* (*ElectronNativeBrowserGetAPIFn)(

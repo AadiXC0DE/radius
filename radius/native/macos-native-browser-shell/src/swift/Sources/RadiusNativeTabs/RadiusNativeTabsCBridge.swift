@@ -277,6 +277,15 @@ public func radiusNativeTabsUpdatePanePreview(_ pointer: UnsafeMutableRawPointer
   }
 }
 
+@_cdecl("RadiusNativeTabsSetPaneColorCaptureAllowed")
+public func radiusNativeTabsSetPaneColorCaptureAllowed(_ pointer: UnsafeMutableRawPointer?, _ allowed: Bool) -> Bool {
+  guard let pointer else { return false }
+  return onMain {
+    Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
+      .setPaneColorCaptureAllowed(allowed)
+  }
+}
+
 @_cdecl("RadiusNativeTabsUpdate")
 public func radiusNativeTabsUpdate(
   _ controllerPointer: UnsafeMutableRawPointer?,

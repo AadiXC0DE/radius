@@ -53,6 +53,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
   var onTearOut: ((RadiusNativeTabTearOutPhase, RadiusNativeDragSession, Int, CGPoint, CGRect) -> Void)?
   private var tearOutStarted = false
   var captureHeader: ((String, Int, CGRect, CGFloat) -> CGImage?)?
+  var headerBackground: ((String, Int) -> NSColor?)?
   var captureHeaderActions: ((String, Int) -> RadiusNativePaneDragActions?)?
   private var headerActions: [String: RadiusNativePaneDragActions] = [:]
   var captureCardPaint: ((String, Int) -> RadiusNativeBrowserCardPaint?)?
@@ -93,6 +94,7 @@ final class RadiusNativePaneDragPresenter: NSObject {
   var active: Bool { frozen != nil }
   var presenting: Bool { (active && interaction.presenting) || sidebarSingletonSurface?.presenting == true }
   var animating: Bool { stopLink != nil }
+  var debugHeaderColors: [String: UInt32] { nativeChrome.mapValues(\.backgroundARGB) }
   static var enabled: Bool {
     if #available(macOS 14, *) {
       return ProcessInfo.processInfo.environment["RADIUS_PANE_DRAG"] != "0" && NativeBrowserClient.supportsPaneDrag
@@ -274,8 +276,8 @@ final class RadiusNativePaneDragPresenter: NSObject {
         else { throw PaneLayoutError.invalidMove }
       nativeChrome[id] = .init(titleImage: image, imageScale: scale, headerHeight: height,
         cornerRadius: RadiusNativePageCorners.radius, borderWidth: 0,
-        backgroundARGB: RadiusNativePaneDragChrome.argb(frozen.dark
-          ? NSColor(srgbRed: 0.13, green: 0.13, blue: 0.14, alpha: 1) : .windowBackgroundColor),
+        backgroundARGB: RadiusNativePaneDragChrome.argb(headerBackground?(id, tabID) ??
+          (frozen.dark ? NSColor(srgbRed: 0.13, green: 0.13, blue: 0.14, alpha: 1) : .windowBackgroundColor)),
         borderARGB: 0)
       if let base = nativeChrome[id] { singletonChrome[id] = try Self.headerlessChrome(base) }
       if height > 0, let actions = captureHeaderActions?(id, tabID) {

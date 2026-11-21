@@ -88,6 +88,27 @@ final class RadiusNativeBrowserCardChromeTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testPerPaneColorOnlyChangesHeaderPaintAndSurvivesGeometryUpdates() throws {
+    let plan = try XCTUnwrap(split(splitInput()))
+    let view = RadiusNativeBrowserCardChromeView(frame: plan.bounds)
+    view.update(plan)
+    let key = plan.cards[0].key, other = plan.cards[1].key
+    let otherColor = view.debugHeaderColor(key: other)
+    let mask = view.layer?.mask
+    let sublayers = view.layer?.sublayers
+    let red = RadiusNativePaneHeaderAppearance(argb: 0xffef3030)
+    view.setHeaderAppearance(red, key: key, animated: false)
+    XCTAssertEqual(view.debugHeaderColor(key: key), red.background.cgColor)
+    XCTAssertEqual(view.debugHeaderColor(key: other), otherColor)
+    XCTAssertTrue(view.layer?.mask === mask)
+    XCTAssertEqual(view.layer?.sublayers, sublayers)
+    view.update(plan, force: true)
+    XCTAssertEqual(view.debugHeaderColor(key: key), red.background.cgColor)
+    view.retainHeaderAppearances(keys: [])
+    XCTAssertEqual(view.debugHeaderColor(key: key), plan.cards[0].headerFill.chromeCGColor)
+  }
+
   func testPrivateColorsComeFromExplicitPaneInput() {
     let light = RadiusNativeBrowserCardTheme(dark: false, privateBrowsing: true)
     let dark = RadiusNativeBrowserCardTheme(dark: true, privateBrowsing: true)

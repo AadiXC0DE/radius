@@ -815,8 +815,10 @@ export function registerNativeBrowserShellHandlers(options: {
         return refuse('bridge-show-failed')
       }
       owner.panePreviewPolicyCleanup = onRampartPreviewPolicyChanged(() => {
+        bridge.setPaneColorCaptureAllowed?.(state.shellId, !rampartPreviewPolicy().enabled)
         if (rampartPreviewPolicy().enabled) bridge.updatePanePreview?.(state.shellId, '', null)
       })
+      bridge.setPaneColorCaptureAllowed?.(state.shellId, !rampartPreviewPolicy().enabled)
       if (typeof nativeSourceWindow.waitForBrowserTabViewportPresentation === 'function') {
         bridge.enableViewportPresentation(state.shellId, true)
       }

@@ -80,6 +80,21 @@ private let receiveCloseEvent: ElectronNativeBrowserCloseObserverV1 = { context,
   MainActor.assumeIsolated { box.client?.receiveClose(value) }
 }
 
+public struct NativeBrowserPaneColor: Equatable, Sendable {
+  public let tabID: Int32
+  public let argb: UInt32?
+  public let generation: UInt64
+  public let sequence: UInt64
+}
+
+private let receivePaneColor: ElectronNativeBrowserPaneColorObserverV1 = { context, event in
+  guard let context, let value = event?.pointee else { return }
+  let box = Unmanaged<ObservationContext>.fromOpaque(context).takeUnretainedValue()
+  let color = NativeBrowserPaneColor(tabID: value.web_contents_id,
+    argb: value.valid == 0 ? nil : value.argb, generation: value.generation, sequence: value.sequence)
+  MainActor.assumeIsolated { box.client?.onPaneColor?(color) }
+}
+
 private let receiveNavigationDispatchEvent: ElectronNativeBrowserNavigationCommandObserverV1 = { context, id, result in
   guard let context, let result = result?.pointee else { return }
   let box = Unmanaged<ObservationContext>.fromOpaque(context).takeUnretainedValue()
@@ -133,6 +148,7 @@ private let receiveNavigationDecisionEvent: ElectronNativeBrowserDecisionObserve
 public final class NativeBrowserClient {
   public typealias Observation = Result<NativeBrowserSnapshot, NativeBrowserFailure>
   public var onObservation: ((Observation) -> Void)?
+  public var onPaneColor: ((NativeBrowserPaneColor) -> Void)?
   private let api: ElectronNativeBrowserAPIv1
   private let lifetime: NativeBrowserLifetime
   private nonisolated let finishLifetime: @MainActor @Sendable () -> Void
@@ -235,6 +251,28 @@ public final class NativeBrowserClient {
   public func close() throws {
     try lifetime.close()
     onObservation = nil
+    onPaneColor = nil
+  }
+
+  /// Paint-only subscription; an empty list stops pixel work without changing
+  /// selection, viewport ownership or the independent catalog observer.
+  public func observePaneColors(tabIDs: [Int32]) throws {
+    guard let host else { throw NativeBrowserClientError.closed }
+    guard api.capabilities & UInt64(ELECTRON_NATIVE_BROWSER_CAP_PANE_COLORS) != 0,
+      let observe = api.observe_pane_colors else { throw NativeBrowserClientError.missingCapability }
+    let status = tabIDs.withUnsafeBufferPointer {
+      observe(host, $0.baseAddress, UInt32($0.count), receivePaneColor, observationContext)
+    }
+    guard status == UInt32(ELECTRON_NATIVE_BROWSER_OK) else { throw NativeBrowserFailure(status) }
+  }
+
+  public func paneColorStats() throws -> ElectronNativeBrowserPaneColorStatsV1 {
+    guard let host else { throw NativeBrowserClientError.closed }
+    guard let read = api.read_pane_color_stats else { throw NativeBrowserClientError.missingCapability }
+    var stats = ElectronNativeBrowserPaneColorStatsV1()
+    let status = read(host, &stats)
+    guard status == UInt32(ELECTRON_NATIVE_BROWSER_OK) else { throw NativeBrowserFailure(status) }
+    return stats
   }
 
   /// Explicit window handoff. No default handler, renderer fallback, or automatic
@@ -662,7 +700,7 @@ public final class NativeBrowserClient {
     return try body(api, host)
   }
   static func hasPaneAPI(_ api: ElectronNativeBrowserAPIv1) -> Bool {
-    api.struct_size >= MemoryLayout<ElectronNativeBrowserAPIv1>.size &&
+    api.struct_size >= MemoryLayout<ElectronNativeBrowserAPIv1>.offset(of: \.observe_pane_colors)! &&
       api.capabilities & UInt64(ELECTRON_NATIVE_BROWSER_CAP_PANE_DRAG_CHROME) != 0 &&
       api.move_pane != nil && api.present_pane_drag != nil
   }

@@ -36,6 +36,9 @@ final class FakeBrowser {
     layout_revision: 28, window_session_id: 77, active_web_contents_id: 100, tab_count: 200, reserved: 0)
   var observer: ElectronNativeBrowserObserverV1?
   var catalogObserver: ElectronNativeBrowserCatalogObserverV1?
+  var paneColorObserver: ElectronNativeBrowserPaneColorObserverV1?
+  var paneColorContext: UnsafeMutableRawPointer?
+  var paneColorIDs: [Int32] = []
   var presentationRevision: UInt64 = 300
   var catalogStatus = UInt32(ELECTRON_NATIVE_BROWSER_OK)
   var catalogCopies = 0
@@ -84,6 +87,8 @@ final class FakeBrowser {
         fake.closed += 1
         fake.observer = nil
         fake.catalogObserver = nil
+        fake.paneColorObserver = nil
+        fake.paneColorContext = nil
         fake.context = nil
         fake.onClose?()
         return UInt32(ELECTRON_NATIVE_BROWSER_OK)
@@ -183,7 +188,8 @@ final class FakeBrowser {
       create_tab_after: nil, duplicate_tab: nil, prepare_restore: nil, release_restore_plan: nil,
       restore_window: nil, restore_result_view: nil, release_restore_result: nil,
       copy_session: nil, session_view: nil, release_session: nil,
-      read_viewport_v2: nil, present_viewports_v2: nil, move_pane: nil, present_pane_drag: nil)
+      read_viewport_v2: nil, present_viewports_v2: nil, move_pane: nil, present_pane_drag: nil,
+      observe_pane_colors: nil, read_pane_color_stats: nil)
   }
 }
 
