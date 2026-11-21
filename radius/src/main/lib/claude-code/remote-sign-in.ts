@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 
 import {
   parseStoredRemoteToken,
-  readKeychainPassword,
+  readKeychainItem,
   REMOTE_TOKEN_KEYCHAIN_SERVICE,
   serializeStoredRemoteToken,
   type StoredRemoteToken,
@@ -36,6 +36,7 @@ export interface RemoteSignInResult {
 export interface RemoteSignInDependencies {
   /** Runs the browser sign-in and returns the token; rejects with an `AbortError` when canceled. */
   requestToken: (signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
+  /** Null when there is no item; throws when the keychain could not be read. */
   readKeychain?: (service: string) => Promise<string | null>
   writeKeychain?: (service: string, value: string) => Promise<void>
   deleteKeychain?: (service: string) => Promise<void>
@@ -114,7 +115,14 @@ export class RemoteClaudeSignIn {
     for (;;) {
       if (this.cached && this.now() - this.cached.readAt < 5_000) return this.cached.stored
       const version = this.keychainVersion
-      const stored = parseStoredRemoteToken(await (this.deps.readKeychain ?? readKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE))
+      let raw: string | null
+      try {
+        raw = await (this.deps.readKeychain ?? readKeychainItem)(REMOTE_TOKEN_KEYCHAIN_SERVICE)
+      } catch {
+        // Unreadable right now: nothing to show, and nothing worth remembering.
+        return null
+      }
+      const stored = parseStoredRemoteToken(raw)
       // The item changed while it was being read: what came back may be the old one.
       if (version !== this.keychainVersion) continue
       this.cached = { stored, readAt: this.now() }
@@ -147,9 +155,15 @@ export class RemoteClaudeSignIn {
       this.saving = true
       options.onSaving?.()
       return await this.exclusive(async () => {
-        const read = this.deps.readKeychain ?? readKeychainPassword
         const write = this.deps.writeKeychain ?? writeKeychainPassword
-        const previous = await read(REMOTE_TOKEN_KEYCHAIN_SERVICE)
+        // What is there now is what a failed or canceled save puts back. If it
+        // cannot be read, "nothing" would be a guess, so nothing is written.
+        let previous: string | null
+        try {
+          previous = await (this.deps.readKeychain ?? readKeychainItem)(REMOTE_TOKEN_KEYCHAIN_SERVICE)
+        } catch {
+          return { ok: false, message: 'The keychain could not be read, so the sign-in was not saved. Unlock it and try again.' }
+        }
         if (controller.signal.aborted) return canceled
         let failure: RemoteSignInResult | null = null
         try {

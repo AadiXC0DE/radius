@@ -215,6 +215,44 @@ test('a cancel that cannot be undone says the token is still there instead of "c
   assert.equal((await signIn.status()).state, 'signed-in')
 })
 
+test('a keychain that cannot be read stops the save before anything is written or removed', async () => {
+  const earlier = JSON.stringify({ token: 'sk-last-year', expiresAt: 5 })
+  const keychain = fakeKeychain({ [SERVICE]: earlier })
+  const signIn = new RemoteClaudeSignIn({
+    ...keychain,
+    // Not "there is no item": the keychain did not answer.
+    readKeychain: async () => { throw new Error('User interaction is not allowed.') },
+    writeKeychain: async () => { throw new Error('the write must not be tried') },
+    requestToken: async () => ({ token: 'sk-year', expiresAt: 9_999_999_999_999 }),
+  })
+  assert.deepEqual(await signIn.signIn(), {
+    ok: false,
+    message: 'The keychain could not be read, so the sign-in was not saved. Unlock it and try again.',
+  })
+  assert.equal(keychain.items.get(SERVICE), earlier)
+  assert.deepEqual(keychain.log, [])
+  // Settings shows no sign-in while the keychain is unreadable, without an error.
+  assert.deepEqual(await signIn.status(), { state: 'signed-out' })
+})
+
+test('a write that fails puts the earlier sign-in back', async () => {
+  const earlier = JSON.stringify({ token: 'sk-last-year', expiresAt: 9_999_999_999_998 })
+  const keychain = fakeKeychain({ [SERVICE]: earlier })
+  let writes = 0
+  const signIn = new RemoteClaudeSignIn({
+    ...keychain,
+    writeKeychain: async (service, value) => {
+      if (++writes === 1) throw new Error('The keychain did not accept the sign-in.')
+      await keychain.writeKeychain(service, value)
+    },
+    requestToken: async () => ({ token: 'sk-year', expiresAt: 9_999_999_999_999 }),
+  })
+  assert.deepEqual(await signIn.signIn(), { ok: false, message: 'The keychain did not accept the sign-in.' })
+  assert.equal(keychain.items.get(SERVICE), earlier)
+  assert.deepEqual(keychain.log.filter(entry => entry.startsWith('delete')), [])
+  assert.deepEqual(await signIn.status(), { state: 'signed-in', expiresAt: 9_999_999_999_998 })
+})
+
 test('without a Cancel the save finishes and the sign-in is stored', async () => {
   const keychain = fakeKeychain()
   const signIn = new RemoteClaudeSignIn({ ...keychain, requestToken: async () => ({ token: 'sk-year', expiresAt: 9_999_999_999_999 }) })

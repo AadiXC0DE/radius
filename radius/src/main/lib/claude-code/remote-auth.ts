@@ -75,21 +75,30 @@ export function serializeStoredRemoteToken(stored: StoredRemoteToken): string {
  * Items are looked up by service and account, as Claude Code stores its login:
  * a service can hold entries for other accounts, and the first match by
  * service alone need not be this user's.
+ *
+ * Null means there is no such item. A keychain that could not be read throws,
+ * so a caller about to replace or remove the item can tell the two apart.
  */
-export async function readKeychainPassword(service: string): Promise<string | null> {
+export async function readKeychainItem(service: string): Promise<string | null> {
   if (process.platform !== 'darwin') return null
-  let account: string
-  try {
-    account = userInfo().username
-  } catch {
-    return null
-  }
+  const account = userInfo().username
   try {
     const { stdout } = await execFileAsync('/usr/bin/security', ['find-generic-password', '-s', service, '-a', account, '-w'], {
       timeout: 10_000,
       maxBuffer: 1024 * 1024,
     })
     return stdout.trim() || null
+  } catch (error) {
+    // 44 is errSecItemNotFound; anything else (locked, timed out, denied) is not an answer.
+    if ((error as { code?: unknown }).code === 44) return null
+    throw error
+  }
+}
+
+/** For choosing a sign-in: an item that cannot be read is the same as none. */
+export async function readKeychainPassword(service: string): Promise<string | null> {
+  try {
+    return await readKeychainItem(service)
   } catch {
     return null
   }
