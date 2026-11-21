@@ -493,16 +493,20 @@ describe('SharedInterleavedExploreView', () => {
           item={completedExploreItem([
             hookTool('start-3', 'Ran SessionStart hook: startup'),
             { ...hookTool('agents-1', 'Running tool'), toolName: 'ListAgents', payload: { args: {}, result: { success: { text: '[]' } } } },
+            // A call that arrived with no label carries its tool name as the label.
+            { ...hookTool('agents-2', 'SendMessage'), toolName: 'SendMessage', payload: { args: {}, result: { success: { text: 'sent' } } } },
           ])}
           isStreaming={false}
         />,
       )
     })
     const unnamedHeader = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
-    expect(unnamedHeader?.textContent).toContain('Ran 1 hook, called 1 tool')
+    expect(unnamedHeader?.textContent).toContain('Ran 1 hook, called 2 tools')
     expect(unnamedHeader?.querySelector('[data-activity-icon="hook"]')).not.toBeNull()
     await act(async () => { unnamedHeader?.click() })
     expect(container.textContent).toContain('CalledListAgents')
+    expect(container.textContent).toContain('CalledSendMessage')
+    expect(container.textContent).not.toContain('RanSendMessage')
     expect(container.textContent).not.toContain('Ran command')
 
     // Beside commands the model ran itself, the terminal icon stays.

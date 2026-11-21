@@ -463,7 +463,12 @@ function classifyTool(item: ToolItem): WorkDetail {
   }
 
   // A tool with no command and no label of its own is a tool call, named after the tool: not "Ran command".
-  const unnamed = !command && (!meaningfulToolLabel(label) || /^ran tool$/iu.test(label.trim()))
+  // A call that arrived with no label is given its tool name as one, which says no more than the name does.
+  const unnamed = !command && (
+    !meaningfulToolLabel(label)
+    || /^ran tool$/iu.test(label.trim())
+    || label.trim() === item.toolName
+  )
   if (unnamed && item.toolName && metadata?.kind !== 'terminal') {
     return { key: item.key, verb: 'called', label: item.toolName, tool: item }
   }
