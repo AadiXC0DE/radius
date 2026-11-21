@@ -19,14 +19,14 @@ export function attachTerminalExperience(terminal: Terminal, host: HTMLElement, 
     .terminal-experience{font:11px system-ui,sans-serif;flex:none;color:inherit;position:relative}
     .terminal-experience [hidden]{display:none!important}
     .terminal-experience .terminal-accessibility{position:absolute;bottom:0;left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-    .terminal-experience .terminal-accessibility:focus-within{width:auto;height:auto;overflow:visible;clip-path:none;display:flex;gap:4px;padding:4px;background:Canvas;color:CanvasText;z-index:3}
-    .terminal-experience [data-action="bottom"]{position:absolute;bottom:4px;right:4px;background:Canvas;color:CanvasText;z-index:1}
-    .terminal-experience button,.terminal-experience input{font:inherit;color:inherit;background:transparent;border:1px solid #8885;border-radius:4px;padding:3px 7px}
-    .terminal-experience button:focus-visible,.terminal-experience input:focus-visible{outline:2px solid #3b82f6;outline-offset:1px}
-    .terminal-experience button:hover{background:#8882}
+    .terminal-experience .terminal-accessibility:focus-within{width:auto;height:auto;overflow:visible;clip-path:none;display:flex;gap:4px;padding:4px;background:var(--terminal-background,Canvas);color:var(--terminal-foreground,CanvasText);z-index:3}
+    .terminal-experience [data-action="bottom"]{position:absolute;bottom:4px;right:4px;background:var(--terminal-background,Canvas);color:var(--terminal-foreground,CanvasText);z-index:1}
+    .terminal-experience button,.terminal-experience input{font:inherit;color:inherit;background:transparent;border:1px solid var(--theme-border-default,#8885);border-radius:4px;padding:3px 7px}
+    .terminal-experience button:focus-visible,.terminal-experience input:focus-visible{outline:2px solid var(--terminal-accent,#3b82f6);outline-offset:1px}
+    .terminal-experience button:hover{background:var(--terminal-control-surface,#8882)}
     .terminal-experience .terminal-find{display:flex;align-items:center;gap:4px;padding:3px 0;flex-wrap:wrap}
     .terminal-experience .terminal-find input{width:150px;min-width:60px;flex:1}
-    .terminal-experience .terminal-reader{position:absolute;bottom:100%;left:0;right:0;max-height:240px;overflow:auto;white-space:pre-wrap;background:Canvas;color:CanvasText;padding:12px;border:1px solid #8885;z-index:2;font:12px monospace;user-select:text}
+    .terminal-experience .terminal-reader{position:absolute;bottom:100%;left:0;right:0;max-height:240px;overflow:auto;white-space:pre-wrap;background:var(--terminal-background,Canvas);color:var(--terminal-foreground,CanvasText);padding:12px;border:1px solid var(--theme-border-default,#8885);z-index:2;font:12px monospace;user-select:text}
     .terminal-experience .terminal-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   </style>
   <div class="terminal-find" hidden role="search" aria-label="Find in terminal">

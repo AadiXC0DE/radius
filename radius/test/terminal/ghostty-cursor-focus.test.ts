@@ -79,6 +79,26 @@ test('only the focused terminal blinks; visible split peers and inactive documen
     assert.match(readTerminalTextRow(first.wasmTerm!, 0).text, /BACKGROUND_OUTPUT/)
     assert.equal(intervals.size, 0, 'Background output must not restart blinking')
     first.focus(); tick()
+    const idleTimer = [...intervals.keys()][0]
+    intervals.get(idleTimer)!(); tick()
+    assert.equal(caretVisible(first), false)
+    first.textarea!.dispatchEvent(new window.KeyboardEvent('keydown', {
+      key: 'a', code: 'KeyA', bubbles: true, cancelable: true,
+    }))
+    assert.equal(caretVisible(first), true, 'Typing immediately restores the cursor from its off phase')
+    assert.equal(intervals.has(idleTimer), false, 'Typing cancels the previous blink deadline')
+    for (let keystroke = 0; keystroke < 4; keystroke++) {
+      const previousTimer = [...intervals.keys()][0]
+      first.input('a', true)
+      assert.equal(intervals.has(previousTimer), false, 'Continued typing postpones blinking')
+      assert.equal(intervals.size, 1, 'Typing must not accumulate blink timers')
+      assert.equal(caretVisible(first), true)
+    }
+    const resumedTimer = [...intervals.keys()][0]
+    first.write('echo'); tick()
+    assert.equal([...intervals.keys()][0], resumedTimer, 'PTY output does not count as typing')
+    intervals.get(resumedTimer)!(); tick()
+    assert.equal(caretVisible(first), false, 'Blinking resumes once input is idle')
     documentFocused = false
     window.dispatchEvent(new window.Event('blur'))
     assert.equal(window.document.activeElement, first.textarea, 'A guest/window blur may retain its DOM activeElement')

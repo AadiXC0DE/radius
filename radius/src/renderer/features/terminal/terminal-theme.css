@@ -1,0 +1,59 @@
+.terminal-surface {
+  --terminal-accent: var(--terminal-profile-accent, var(--profile-loader-color, var(--profile-color, var(--chat-input-send-bg, var(--theme-accent, #4365f5)))));
+  --terminal-background: color-mix(in srgb, var(--pane-bg-solid, #fcfcfb) 96%, var(--terminal-accent));
+  --terminal-foreground: color-mix(in srgb, var(--theme-fg-primary, #171717) 88%, var(--terminal-background));
+  --terminal-control-surface: color-mix(in srgb, var(--terminal-background) 92%, var(--terminal-foreground));
+  background: var(--terminal-background);
+  color: var(--terminal-foreground);
+  border-color: var(--theme-border-subtle);
+}
+
+.terminal-page {
+  /* Live profile messages take precedence over the boot-time halo fallback. */
+  --terminal-accent: var(--terminal-profile-accent, rgb(var(--newtab-halo-rgb, 125, 175, 239)));
+}
+
+:root[data-private-browsing='true'] .terminal-surface {
+  --terminal-accent: var(--theme-accent);
+}
+
+.terminal-viewport {
+  background: var(--terminal-background);
+}
+
+.terminal-viewport__container {
+  padding: 6px 10px;
+}
+
+.terminal-toolbar {
+  background: var(--terminal-background);
+}
+
+.terminal-toolbar button,
+.terminal-toolbar select {
+  color: var(--theme-fg-muted);
+  transition: color var(--interaction-duration) ease, background-color var(--interaction-duration) ease;
+}
+
+.terminal-toolbar button:hover,
+.terminal-toolbar select:hover {
+  background: var(--terminal-control-surface);
+  color: var(--terminal-foreground);
+}
+
+.terminal-toolbar select {
+  background: var(--terminal-background);
+  border-color: var(--theme-border-subtle);
+}
+
+.terminal-toolbar :focus-visible {
+  outline: 2px solid var(--terminal-accent);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .terminal-toolbar button,
+  .terminal-toolbar select {
+    transition: none;
+  }
+}

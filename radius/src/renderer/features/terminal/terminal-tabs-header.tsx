@@ -97,7 +97,7 @@ export function TerminalTabsHeader({
   const hasProjectScripts = Boolean(projectScripts?.runScripts.length)
 
   return (
-    <header className="flex h-10 shrink-0 items-center gap-1.5 bg-white px-1.5 dark:bg-neutral-950">
+    <header className="terminal-toolbar flex h-10 shrink-0 items-center gap-1.5 px-1.5">
       <div className="flex min-w-0 items-center gap-1.5" role="tablist" aria-label="Project terminals">
         <LayoutGroup id={layoutGroupId}>
           {tabs.map((tab) => (
@@ -122,7 +122,7 @@ export function TerminalTabsHeader({
       <Tooltip title="New terminal">
         <button
           type="button"
-          className="flex size-7 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-40 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+          className="flex size-7 shrink-0 items-center justify-center rounded-full disabled:opacity-40"
           aria-label="New terminal"
           onClick={onNewTerminal}
           disabled={!canStartTerminal}
@@ -133,7 +133,7 @@ export function TerminalTabsHeader({
       {hasProjectScripts ? (
         <select
           aria-label="Run project script"
-          className="h-7 max-w-32 shrink-0 rounded-md border border-neutral-200 bg-white px-2 text-xs text-neutral-600 outline-none hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-900"
+          className="h-7 max-w-32 shrink-0 rounded-md border px-2 text-xs"
           value=""
           onChange={(event) => {
             const value = event.currentTarget.value
@@ -152,7 +152,7 @@ export function TerminalTabsHeader({
             <Tooltip title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
               <button
                 type="button"
-                className="flex size-7 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+                className="flex size-7 shrink-0 items-center justify-center rounded-lg "
                 aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
                 onClick={() => onFullscreenTerminal(activeInstanceId)}
               >
@@ -164,7 +164,7 @@ export function TerminalTabsHeader({
             <Tooltip title="Open in split tab">
               <button
                 type="button"
-                className="flex size-7 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+                className="flex size-7 shrink-0 items-center justify-center rounded-lg "
                 aria-label="Open in split tab"
                 onClick={() => onOpenTerminalInSplit(activeInstanceId)}
               >
@@ -176,7 +176,7 @@ export function TerminalTabsHeader({
             <Tooltip title="Minimize terminal">
               <button
                 type="button"
-                className="flex size-7 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+                className="flex size-7 shrink-0 items-center justify-center rounded-lg "
                 aria-label="Minimize terminal"
                 onClick={onMinimizeTerminal}
               >

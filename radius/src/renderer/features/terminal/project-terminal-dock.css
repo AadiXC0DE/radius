@@ -4,18 +4,15 @@
 
 .project-terminal-tab {
   --project-terminal-tab-close-surface: transparent;
+  color: var(--theme-fg-muted);
 }
 
 .project-terminal-tab[data-active='true'],
 .project-terminal-tab:hover,
 .project-terminal-tab:focus-within {
-  --project-terminal-tab-close-surface: rgb(245 245 245);
-}
-
-.dark .project-terminal-tab[data-active='true'],
-.dark .project-terminal-tab:hover,
-.dark .project-terminal-tab:focus-within {
-  --project-terminal-tab-close-surface: rgb(38 38 38);
+  --project-terminal-tab-close-surface: var(--terminal-control-surface);
+  background: var(--terminal-control-surface);
+  color: var(--terminal-foreground);
 }
 
 .project-terminal-tab::after {
@@ -34,7 +31,7 @@
     var(--project-terminal-tab-close-surface) 1rem,
     var(--project-terminal-tab-close-surface) 100%
   );
-  transition: opacity 120ms ease;
+  transition: opacity var(--interaction-duration) ease;
 }
 
 .project-terminal-tab:hover::after,
@@ -53,7 +50,7 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 120ms ease;
+  transition: opacity var(--interaction-duration) ease;
 }
 
 .project-terminal-tab:hover .project-terminal-tab__close-anchor,
@@ -66,7 +63,7 @@
 .project-terminal-tab__close {
   background-color: transparent;
   line-height: 0;
-  transition: color 120ms ease;
+  transition: color var(--interaction-duration) ease;
 }
 
 .project-terminal-resize-affordance {
@@ -78,10 +75,19 @@
   border-radius: 999px;
   background-color: rgba(115, 115, 115, 0.42);
   opacity: 0;
-  transition: background-color 120ms ease, transform 120ms ease, opacity 120ms ease;
+  transition: background-color var(--interaction-duration) ease, transform var(--interaction-duration) ease, opacity var(--interaction-duration) ease;
 }
 
 .project-terminal-resize-handle:hover .project-terminal-resize-affordance,
 .project-terminal-resize-handle[data-dragging='true'] .project-terminal-resize-affordance {
   opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-terminal-tab::after,
+  .project-terminal-tab__close-anchor,
+  .project-terminal-tab__close,
+  .project-terminal-resize-affordance {
+    transition: none;
+  }
 }

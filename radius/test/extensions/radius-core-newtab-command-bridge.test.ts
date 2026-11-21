@@ -127,6 +127,45 @@ function createFakeCommandHost(options: {
   }
 }
 
+for (const transport of ['webui', 'extension']) {
+  test(`terminal document readiness crosses the ${transport} bridge and replays after reload`, async () => {
+    const url = transport === 'webui' ? 'radius://terminal/' : buildRadiusCoreExtensionSurfaceUrl('terminal')!
+    const dom = new JSDOM('<meta name="electron-contentview-page-config">', { url, runScripts: 'outside-only' })
+    const ready: number[] = []
+    const { handlers } = createFakeCommandHost({
+      activeWebContents: { id: 52, url, loadURL: () => {} },
+      onReady: ({ browserTabId }) => ready.push(browserTabId),
+    })
+    const receive = (channel: string, args: unknown) => {
+      handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{ kind: 'message', channel, args }])
+    }
+    try {
+      dom.window.document.querySelector('meta')!.setAttribute('content', JSON.stringify({
+        allowedPageChannels: getRadiusCoreSurfaceAllowedPageChannels('terminal'),
+        allowedEmbedderChannels: getRadiusCoreSurfaceAllowedHostChannels('terminal'),
+      }))
+      if (transport === 'webui') Object.assign(dom.window, { __electronContentViewPagePostMessage: receive })
+      else {
+        Object.assign(dom.window, { hostBridge: {
+          send: (_channel: string, envelope: { kind: string; channel: string; args: unknown }) => {
+            if (envelope.kind === 'message') receive(envelope.channel, envelope.args)
+          },
+        } })
+        const preload = readFileSync(new URL('../../src/shared/radius-core-surfaces/bridge/contentview-preload.js', import.meta.url), 'utf8')
+        dom.window.eval(preload.replace('__RADIUS_CORE_EXTENSION_ID__', new URL(url).hostname))
+      }
+      dom.window.eval(readFileSync(new URL('../../src/shared/radius-core-surfaces/bridge/contentview-bridge.js', import.meta.url), 'utf8'))
+      dom.window.eval("window.contentViewPage.postMessage('terminal:ready', {})")
+      assert.deepEqual(ready, [52])
+      dom.window.eval("window.contentViewPage.postMessage('terminal:ready', {})")
+      assert.deepEqual(ready, [52, 52], 'another document on the same native handle must receive appearance again')
+    } finally {
+      await Promise.resolve()
+      dom.window.close()
+    }
+  })
+}
+
 // Exercise the actual page allowlist and bridge, not just an already-delivered
 // IPC envelope: a missing capability silently drops both automatic presentation
 // and the page's View error button before the host handler can run.

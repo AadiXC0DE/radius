@@ -855,6 +855,13 @@ export class CanvasRenderer {
     }
   }
 
+  /** Keep input visible, then resume the idle cadence after the last keystroke. */
+  public resetCursorBlink(): void {
+    this.stopCursorBlink();
+    if (this.cursorBlink) this.startCursorBlink();
+    this.requestRender();
+  }
+
   /** Visibility alone does not imply keyboard focus (for example split panes). */
   public setFocused(focused: boolean): void {
     if (this.focused === focused) return;
