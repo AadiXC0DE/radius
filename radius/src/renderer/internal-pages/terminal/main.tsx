@@ -199,7 +199,7 @@ function TerminalPage() {
 
   if (!payload) {
     return (
-      <section className="flex h-full items-center justify-center bg-white text-sm text-neutral-500 dark:bg-neutral-950 dark:text-neutral-400">
+      <section className="terminal-surface terminal-page flex h-full items-center justify-center text-sm">
         Terminal session unavailable.
       </section>
     )
@@ -209,7 +209,7 @@ function TerminalPage() {
   return (
     <section
       aria-label="Terminal"
-      className="flex h-full min-h-0 flex-col overflow-hidden bg-white dark:bg-neutral-950"
+      className="terminal-surface terminal-page flex h-full min-h-0 flex-col overflow-hidden"
       onPointerDownCapture={handleFocusTerminal}
       onFocusCapture={handleFocusTerminal}
     >

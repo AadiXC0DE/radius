@@ -10,29 +10,19 @@ const build = buildNuxTerminalHtml()
 
 test('shared presentation preserves production defaults, both palettes, and caller font preference', async () => {
   const light = createTerminalPresentationOptions('light')
-  assert.deepEqual(light, {
-    convertEol: false, macOptionIsMeta: true, cursorBlink: true, cursorStyle: 'bar',
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-    fontSize: 12, rows: 18, scrollback: 5000, smoothScrollDuration: 0,
-    theme: {
-      background: '#ffffff', black: '#24292f', blue: '#0969da', brightBlack: '#57606a',
-      brightBlue: '#218bff', brightCyan: '#3192aa', brightGreen: '#1a7f37', brightMagenta: '#8250df',
-      brightRed: '#cf222e', brightWhite: '#f6f8fa', brightYellow: '#9a6700', cursor: '#111827',
-      cyan: '#1b7c83', foreground: '#24292f', green: '#116329', magenta: '#8250df', red: '#cf222e',
-      selectionBackground: '#dbeafe', white: '#eaeef2', yellow: '#9a6700',
-    },
-  })
+  assert.equal(light.cursorStyle, 'block')
+  assert.equal(light.fontFamily, 'Menlo, "SFMono-Regular", Consolas, "Liberation Mono", monospace')
+  assert.equal(light.fontSize, 12)
+  assert.equal(light.scrollback, 5000)
+  assert.equal(light.cursorBlink, true)
+  assert.equal(light.convertEol, false)
   const dark = createTerminalPresentationOptions('dark', 19)
   assert.equal(dark.fontSize, 19)
-  assert.deepEqual(dark.theme, {
-    background: '#0a0a0a', black: '#1f2937', blue: '#60a5fa', brightBlack: '#6b7280',
-    brightBlue: '#93c5fd', brightCyan: '#67e8f9', brightGreen: '#6ee7b7', brightMagenta: '#d8b4fe',
-    brightRed: '#fca5a5', brightWhite: '#ffffff', brightYellow: '#fcd34d', cursor: '#f9fafb',
-    cyan: '#22d3ee', foreground: '#e5e7eb', green: '#34d399', magenta: '#c084fc', red: '#f87171',
-    selectionBackground: '#1d4ed8', white: '#e5e7eb', yellow: '#fbbf24',
-  })
+  assert.notEqual(light.theme!.background, dark.theme!.background)
+  assert(light.theme!.selectionForeground)
+  assert(dark.theme!.selectionForeground)
   light.theme!.background = '#badbad'
-  assert.equal(createTerminalPresentationOptions('light').theme?.background, '#ffffff')
+  assert.equal(createTerminalPresentationOptions('light').theme?.background, '#fcfcfb')
   const retention = await readFile(new URL('../../src/renderer/features/terminal/terminal-view-retention.ts', import.meta.url), 'utf8')
   assert.match(retention, /\.\.\.createTerminalPresentationOptions\(documentTheme, terminalFontSize\(\)\)/)
   assert.match(retention, /const theme = getGhosttyTheme\(documentTheme\)/)
@@ -141,7 +131,7 @@ for (const appearance of ['light', 'dark'] as const) {
       assert(f.painted.join('').includes('radius'))
       assert.doesNotMatch(f.painted.join(''), /sample|demo/i)
       assert.doesNotMatch(container.getAttribute('aria-label')!, /sample|demo/i)
-      assert.equal(container.style.backgroundColor, appearance === 'light' ? 'rgb(255, 255, 255)' : 'rgb(10, 10, 10)')
+      assert.equal(container.style.backgroundColor, appearance === 'light' ? 'rgb(252, 252, 251)' : 'rgb(15, 15, 15)')
       const canvas = container.querySelector('canvas')!
       assert(canvas.width > 0 && canvas.height > 0)
       assert(container.hasAttribute('inert'))

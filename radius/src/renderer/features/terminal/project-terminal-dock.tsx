@@ -406,7 +406,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   return (
     <motion.section
       aria-label="Project terminal"
-      className={`absolute inset-x-0 bottom-0 flex flex-col overflow-hidden border-t border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950 ${
+      className={`terminal-surface absolute inset-x-0 bottom-0 flex flex-col overflow-hidden border-t ${
         isFullscreen ? 'top-0 z-[60]' : 'z-30'
       } ${
         isOpen ? 'pointer-events-auto' : 'pointer-events-none'

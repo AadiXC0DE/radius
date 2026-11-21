@@ -2,6 +2,7 @@ import { FitAddon, Terminal, type IDisposable } from '@inspector/ghostty-termina
 import { requireTerminalEngine } from './terminal-engine'
 import { attachTerminalExperience, terminalFontSize } from './terminal-experience'
 import { createTerminalRuntimeId } from './terminal-runtime-id'
+import { subscribeTerminalTheme } from './terminal-theme'
 
 import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
 
@@ -35,6 +36,7 @@ export interface RetainedTerminalView {
   host: HTMLDivElement
   screen: HTMLDivElement
   disposeExperience: (() => void) | null
+  disposeTheme: (() => void) | null
   requestLayout: (() => void) | null
   /** Whether `terminal.open(host)` ran (deferred to the first connected mount). */
   opened: boolean
@@ -175,6 +177,7 @@ export function acquireRetainedTerminalView(
     host,
     screen,
     disposeExperience: null,
+    disposeTheme: null,
     requestLayout: null,
     opened: false,
     inputDisposable: terminal.onData((data) => {
@@ -211,6 +214,8 @@ export function acquireRetainedTerminalView(
 }
 
 export function openRetainedTerminalView(view: RetainedTerminalView, onLayout: () => void): void {
+  view.disposeTheme?.()
+  view.disposeTheme = subscribeTerminalTheme(view.terminal, view.host)
   if (!view.opened) { view.terminal.open(view.screen); view.opened = true }
   view.requestLayout = onLayout
   view.disposeExperience ??= attachTerminalExperience(view.terminal, view.host, () => view.requestLayout?.())
@@ -228,6 +233,7 @@ export function disposeRetainedTerminalView(retainKey: string): void {
   view.offData?.()
   view.offState?.()
   view.disposeExperience?.()
+  view.disposeTheme?.()
   view.terminal.dispose()
   view.pressureDisposable.dispose()
   view.host.remove()

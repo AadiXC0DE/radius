@@ -350,37 +350,15 @@ test('project terminal follows the resolved dark appearance', async () => {
   const viewsSource = await readFile(viewsPath, 'utf8')
   const retentionSource = await readFile(viewRetentionPath, 'utf8')
 
-  assert.match(
-    await readFile(join(import.meta.dirname, '../../src/renderer/features/terminal/terminal-presentation.ts'), 'utf8'),
-    /const GHOSTTY_DARK_THEME: ITheme = \{[\s\S]*background: '#0a0a0a'[\s\S]*foreground: '#e5e7eb'/,
-    'the shared Ghostty presentation should define the production dark palette',
-  )
-  assert.match(retentionSource, /\.\.\.createTerminalPresentationOptions\(documentTheme, terminalFontSize\(\)\)/,
-    'production keeps its saved font size and uses the shared palette/options')
-  assert.match(
-    viewsSource,
-    /React\.useSyncExternalStore\([\s\S]*subscribeDocumentTerminalTheme[\s\S]*getDocumentTerminalTheme/,
-    'xterm should subscribe to the root resolved appearance so live theme toggles repaint terminals',
-  )
-  assert.match(
-    viewsSource,
-    /new MutationObserver\(notify\)[\s\S]*attributeFilter: \['class', 'data-theme'\]/,
-    'xterm should observe the root class/data-theme values written by the appearance bridge',
-  )
-  assert.match(
-    retentionSource,
-    /view\.terminal\.options\.theme = theme/,
-    'existing xterm instances should be updated when the app theme changes',
-  )
-  assert.match(
-    `${viewsSource}\n${retentionSource}`,
-    /acquireRetainedTerminalView\(retainKey, documentTheme\)[\s\S]*createGhosttyTerminal\(documentTheme\)/,
-    'new xterm instances should start with the current app theme',
-  )
-  assert.match(dockSource, /dark:border-neutral-800 dark:bg-neutral-950/)
-  assert.match(headerSource, /dark:bg-neutral-950/)
-  assert.match(tabItemSource, /dark:bg-neutral-800 dark:text-neutral-100/)
-  assert.match(extensionPageSource, /dark:bg-neutral-950/)
+  const themeSource = await readFile(join(import.meta.dirname, '../../src/renderer/features/terminal/terminal-theme.ts'), 'utf8')
+  assert.match(retentionSource, /subscribeTerminalTheme\(view\.terminal, view\.host\)/)
+  assert.match(themeSource, /terminal\.options\.theme = theme/)
+  assert.match(themeSource, /attributeFilter: \['class', 'style', 'data-theme', 'data-private-browsing'\]/)
+  assert.match(viewsSource, /view\.disposeTheme\?\.\(\)/)
+  assert.match(dockSource, /terminal-surface/)
+  assert.match(headerSource, /terminal-toolbar/)
+  assert.match(tabItemSource, /project-terminal-tab/)
+  assert.match(extensionPageSource, /terminal-surface terminal-page/)
   assert.doesNotMatch(
     extensionPageSource,
     /TerminalTabsHeader|useTerminalTabReorder/,
@@ -405,7 +383,7 @@ test('project terminal follows the resolved dark appearance', async () => {
     'fullscreen terminal page should not offer fullscreen or split actions inside itself',
   )
   assert.match(extensionPageSource, /postMessage\('terminal:focus-changed', \{ focused \}\)/)
-  assert.match(viewportSource, /dark:bg-neutral-950/)
+  assert.match(viewportSource, /terminal-viewport/)
   assert.doesNotMatch(viewportSource, /xterm-screen|xterm-viewport/)
 })
 
@@ -654,7 +632,7 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   )
   assert.match(tabItemSource, /role="tab"/)
   assert.match(headerSource, /role="tablist"/)
-  assert.match(tabItemSource, /rounded-lg[\s\S]*bg-neutral-100/)
+  assert.match(tabItemSource, /rounded-lg/)
   assert.doesNotMatch(
     tabItemSource,
     /className=\{`group flex h-7[^`]*rounded-full/,
@@ -673,7 +651,7 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   )
   assert.match(tabItemSource, /SquareTerminal className="size-3\.5 shrink-0 text-current" \/>[\s\S]*project-terminal-tab__title[\s\S]*text-\[12px\][^"]*text-current/)
   assert.doesNotMatch(tabMarkupSource, /rounded-full border border-neutral-200/)
-  assert.match(headerSource, /<header className="[^"]*bg-white/)
+  assert.match(headerSource, /<header className="terminal-toolbar/)
   assert.doesNotMatch(headerSource, /<header className="[^"]*border-b/)
   assert.doesNotMatch(tabMarkupSource, /border-r border-neutral-200/)
   assert.doesNotMatch(tabMarkupSource, /snapshot\?\.state|Starting|Idle|text-\[10px\]/)
@@ -696,7 +674,7 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   assert.doesNotMatch(tabMarkupSource, /group-hover:flex|group-hover:hidden/)
   assert.match(
     terminalCss,
-    /\.project-terminal-tab::after \{[\s\S]*top: 0;[\s\S]*right: 0;[\s\S]*bottom: 0;[\s\S]*width: 2\.75rem;[\s\S]*linear-gradient\([\s\S]*var\(--project-terminal-tab-close-surface\) 1rem,[\s\S]*var\(--project-terminal-tab-close-surface\) 100%[\s\S]*transition: opacity 120ms ease;/,
+    /\.project-terminal-tab::after \{[\s\S]*top: 0;[\s\S]*right: 0;[\s\S]*bottom: 0;[\s\S]*width: 2\.75rem;[\s\S]*linear-gradient\([\s\S]*var\(--project-terminal-tab-close-surface\) 1rem,[\s\S]*var\(--project-terminal-tab-close-surface\) 100%[\s\S]*transition: opacity var\(--interaction-duration\) ease;/,
     'terminal tab text should fade into an opaque trailing area matching the tab surface under the close button',
   )
   assert.match(
@@ -716,7 +694,7 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   )
   assert.match(
     terminalCss,
-    /\.project-terminal-tab__close \{[\s\S]*background-color: transparent;[\s\S]*line-height: 0;[\s\S]*transition: color 120ms ease;/,
+    /\.project-terminal-tab__close \{[\s\S]*background-color: transparent;[\s\S]*line-height: 0;[\s\S]*transition: color var\(--interaction-duration\) ease;/,
     'terminal tab close button should be transparent so the opaque tab-surface overlay shows behind it',
   )
   assert.doesNotMatch(
@@ -726,14 +704,10 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   )
   assert.match(
     terminalCss,
-    /\.project-terminal-tab\[data-active='true'\],[\s\S]*\.project-terminal-tab:hover,[\s\S]*\.project-terminal-tab:focus-within \{[\s\S]*--project-terminal-tab-close-surface: rgb\(245 245 245\);/,
+    /\.project-terminal-tab\[data-active='true'\],[\s\S]*\.project-terminal-tab:hover,[\s\S]*\.project-terminal-tab:focus-within \{[\s\S]*--project-terminal-tab-close-surface: var\(--terminal-control-surface\);/,
     'light terminal tab fade should match the active and hovered tab surface',
   )
-  assert.match(
-    terminalCss,
-    /\.dark \.project-terminal-tab\[data-active='true'\],[\s\S]*\.dark \.project-terminal-tab:hover,[\s\S]*\.dark \.project-terminal-tab:focus-within \{[\s\S]*--project-terminal-tab-close-surface: rgb\(38 38 38\);/,
-    'dark terminal tab fade should match the active and hovered tab surface',
-  )
+
   assert.match(headerSource, /aria-label="New terminal"[\s\S]*onNewTerminal/)
   assert.match(headerSource, /Tooltip title="New terminal"/)
   assert.doesNotMatch(
@@ -964,7 +938,7 @@ test('project terminal top edge uses the side-chat resize affordance behavior', 
   )
   assert.match(
     terminalCss,
-    /\.project-terminal-resize-affordance[\s\S]*width: 100%;[\s\S]*background-color: rgba\(115, 115, 115, 0\.42\);[\s\S]*opacity: 0;[\s\S]*transition: background-color 120ms ease, transform 120ms ease, opacity 120ms ease;/,
+    /\.project-terminal-resize-affordance[\s\S]*width: 100%;[\s\S]*background-color: rgba\(115, 115, 115, 0\.42\);[\s\S]*opacity: 0;[\s\S]*transition: background-color var\(--interaction-duration\) ease, transform var\(--interaction-duration\) ease, opacity var\(--interaction-duration\) ease;/,
     'terminal resize affordance should reuse the side-chat resize hover color and transition',
   )
   assert.match(

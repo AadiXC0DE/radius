@@ -43,7 +43,7 @@ export async function buildNuxTerminalHtml() {
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RadiusTerminalLoading</title>
-<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#fff}[data-radius-theme="dark"],html[data-radius-theme="dark"] body,body.dark{background:#0a0a0a}#terminal{position:absolute;inset:8px 12px;overflow:hidden;outline:none;pointer-events:none;user-select:none;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#737373}</style>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#fcfcfb}[data-radius-theme="dark"],html[data-radius-theme="dark"] body,body.dark{background:#0f0f0f}#terminal{position:absolute;inset:6px 10px;overflow:hidden;outline:none;pointer-events:none;user-select:none;font:12px Menlo,SFMono-Regular,monospace;color:#737373}</style>
 </head><body class=""><div id="terminal" inert></div><script>${script}</script></body></html>`
   return { html, metafile: result.metafile }
 }
