@@ -1130,7 +1130,8 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
     setAccessibilityValue(segment.active ? "Selected" : nil)
     setAccessibilityIdentifier("radius.native-shell.tab.\(segment.tabId)")
 
-    if let favicon = faviconImages.image(fromDataURI: segment.favicons.first) {
+    let favicon = faviconImages.image(fromDataURI: segment.favicons.first)
+    if let favicon {
       iconView.image = favicon
       iconView.contentTintColor = nil
     } else {
@@ -1143,6 +1144,9 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
         ))
       iconView.contentTintColor = nil
     }
+
+    iconView.setLoading(segment.loading, hasFavicon: favicon != nil,
+      dark: dark, reducedMotion: reducedMotion)
 
     statusView.update(muted: segment.muted, tabId: segment.tabId)
     statusView.configure(kind: .closeSplit, active: segment.active, dark: dark, profileTint: .clear,
@@ -1972,6 +1976,10 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
         ))
       iconView.contentTintColor = nil
     }
+
+    iconView.setLoading(!isHeader && !isSpacer && !isEmpty && !isSplit && !item.isPinnedSplit
+      && tab?.loading == true, hasFavicon: debugHasFaviconImage,
+      dark: dark, reducedMotion: motionConfiguration.reducedMotion)
 
     if let tab { statusView.update(muted: tab.muted, tabId: tab.tabId) }
     shortcutHintView.number = (isPinnedTile || supportsClose) && !titleLabel.isEditing ? shortcutNumber : nil

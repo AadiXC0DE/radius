@@ -19,9 +19,18 @@ enum RadiusNativeChatActivityMotion {
   }
 }
 
-/// Favicons retain their identity while activity is presented separately.
+/// Browser navigation is contained in the favicon slot. Chat activity remains
+/// a separate trailing affordance in RadiusNativeChatActivityView.
 final class RadiusNativeTabFaviconView: NSView {
   private let imageView = NSImageView()
+  private let imageMask = CAShapeLayer()
+  private let ringContainer = CALayer()
+  private let ring = CAShapeLayer()
+  private(set) var isLoading = false
+  private var reducedMotion = false
+  private var epoch: CFTimeInterval = 0
+  private var laidOutSize: CGSize?
+  var isAnimating: Bool { ring.animation(forKey: RadiusNativeFaviconLoadingMotion.sweepKey) != nil }
 
   var image: NSImage? {
     get { imageView.image }
@@ -42,8 +51,20 @@ final class RadiusNativeTabFaviconView: NSView {
     addSubview(imageView)
     imageView.wantsLayer = true
     imageView.layer?.masksToBounds = true
+    imageMask.fillColor = NSColor.black.cgColor
+    imageView.layer?.mask = imageMask
+    ringContainer.isHidden = true
+    ring.fillColor = nil
+    ring.lineCap = .round
+    ring.strokeEnd = 0.75
+    ring.name = "radius.favicon.loading-ring"
+    ringContainer.addSublayer(ring)
+    layer?.addSublayer(ringContainer)
     imageView.setAccessibilityElement(false)
     setAccessibilityElement(false)
+    NSWorkspace.shared.notificationCenter.addObserver(self,
+      selector: #selector(refreshAnimation),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   override var isFlipped: Bool { true }
@@ -51,13 +72,113 @@ final class RadiusNativeTabFaviconView: NSView {
 
   override func layout() {
     super.layout()
-    imageView.frame = bounds
+    guard laidOutSize != bounds.size else { return }
+    laidOutSize = bounds.size
+    removeReveal()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    imageView.layer?.transform = CATransform3DIdentity
+    imageView.frame = bounds
     // Preserve the native favicon silhouette, including imported icons.
     imageView.layer?.cornerRadius = RadiusNativeFaviconFallbackResolver.resolve(
       active: false, dark: false, containerSize: min(bounds.width, bounds.height)).cornerRadius
+    ringContainer.frame = bounds
+    ring.frame = ringContainer.bounds
+    let side = min(bounds.width, bounds.height)
+    let stroke = side * 2/16
+    ring.lineWidth = stroke
+    let circle = CGRect(x: (bounds.width-side)/2+stroke/2,
+      y: (bounds.height-side)/2+stroke/2, width: side-stroke, height: side-stroke)
+    let path = CGMutablePath()
+    path.addArc(center: CGPoint(x: circle.midX, y: circle.midY), radius: max(0,circle.width/2),
+      startAngle: 0, endAngle: .pi*2, clockwise: false)
+    ring.path = path
+    ring.contentsScale = window?.backingScaleFactor ?? 2
+    applyImageGeometry()
     CATransaction.commit()
+    refreshAnimation()
+  }
+
+  func setLoading(_ loading: Bool, hasFavicon: Bool, dark: Bool, reducedMotion: Bool = false) {
+    let changed = loading != isLoading
+    if loading && changed { epoch = CACurrentMediaTime() }
+    isLoading = loading
+    self.reducedMotion = reducedMotion
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    ringContainer.isHidden = !loading
+    let color = dark ? NSColor.white : NSColor(srgbRed: 34/255, green: 32/255, blue: 26/255, alpha: 1)
+    ring.strokeColor = color.withAlphaComponent(0.65).cgColor
+    imageView.isHidden = loading && !hasFavicon
+    if changed {
+      removeReveal()
+      applyImageGeometry()
+      if !loading && !shouldReduceMotion && isPresented {
+        let reveal = RadiusNativeFaviconLoadingMotion.reveal(side: min(bounds.width,bounds.height),
+          from: RadiusNativeFaviconLoadingMotion.loadingScale,
+          anchor: imageView.layer?.anchorPoint ?? .zero)
+        imageView.layer?.add(reveal.transform, forKey: RadiusNativeFaviconLoadingMotion.revealKey)
+        imageMask.add(reveal.mask, forKey: RadiusNativeFaviconLoadingMotion.revealKey)
+      }
+    }
+    CATransaction.commit()
+    refreshAnimation()
+  }
+
+  private var shouldReduceMotion: Bool {
+    reducedMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+  }
+  private var isPresented: Bool {
+    window?.isVisible == true && window?.occlusionState.contains(.visible) == true
+      && !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
+  }
+  private func applyImageGeometry() {
+    let diameter = isLoading ? RadiusNativeFaviconLoadingMotion.loadingScale
+      : RadiusNativeFaviconLoadingMotion.revealedDiameter
+    imageView.layer?.transform = RadiusNativeFaviconLoadingMotion.imageTransform(
+      side: min(bounds.width,bounds.height), scale: min(diameter,1),
+      anchor: imageView.layer?.anchorPoint ?? .zero)
+    imageMask.path = RadiusNativeFaviconLoadingMotion.maskPath(
+      side: min(bounds.width,bounds.height), diameter: diameter)
+  }
+  private func removeReveal() {
+    imageView.layer?.removeAnimation(forKey: RadiusNativeFaviconLoadingMotion.revealKey)
+    imageMask.removeAnimation(forKey: RadiusNativeFaviconLoadingMotion.revealKey)
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    NotificationCenter.default.removeObserver(self)
+    if let window {
+      NotificationCenter.default.addObserver(self, selector: #selector(refreshAnimation),
+        name: NSWindow.didChangeOcclusionStateNotification, object: window)
+    }
+    if let clip = enclosingScrollView?.contentView {
+      NotificationCenter.default.addObserver(self, selector: #selector(refreshAnimation),
+        name: NSView.boundsDidChangeNotification, object: clip)
+    }
+    refreshAnimation()
+  }
+  override func viewDidHide() { super.viewDidHide(); synchronizeAnimation(presented: false) }
+  override func viewDidUnhide() { super.viewDidUnhide(); refreshAnimation() }
+  @objc private func refreshAnimation() { synchronizeAnimation(presented: isPresented) }
+
+  func synchronizeAnimation(presented: Bool) {
+    if isLoading && presented && !shouldReduceMotion {
+      if !isAnimating {
+        ringContainer.add(RadiusNativeFaviconLoadingMotion.rotation(
+          epoch: ringContainer.convertTime(epoch, from: nil)), forKey: RadiusNativeFaviconLoadingMotion.rotationKey)
+        ring.add(RadiusNativeFaviconLoadingMotion.sweep(
+          epoch: ring.convertTime(epoch, from: nil)), forKey: RadiusNativeFaviconLoadingMotion.sweepKey)
+      }
+    } else {
+      ringContainer.removeAnimation(forKey: RadiusNativeFaviconLoadingMotion.rotationKey)
+      ring.removeAnimation(forKey: RadiusNativeFaviconLoadingMotion.sweepKey)
+    }
+    if !presented || shouldReduceMotion { removeReveal() }
+  }
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+    NSWorkspace.shared.notificationCenter.removeObserver(self)
   }
 }
 

@@ -54,6 +54,7 @@ struct RadiusNativeSplitTitleHeaderGeometry: Equatable {
 final class RadiusNativeSplitTitleHeader: NSView {
   enum Action: CaseIterable { case sideways, down, close }
   let favicon = RadiusNativeTabFaviconView()
+  private var hasFavicon = false
   let titleLabel = RadiusNativeSplitTitleLabel(labelWithString: "")
   let moveIcon = NSImageView()
   let titleHoverBackground = CALayer()
@@ -177,10 +178,12 @@ final class RadiusNativeSplitTitleHeader: NSView {
     if !faviconInitialized || faviconData != data {
       faviconInitialized = true; faviconData = data
       let image = data.flatMap(Self.decodeFavicon)
+      hasFavicon = image != nil
       favicon.image = image ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 16, weight: .regular))
       favicon.contentTintColor = image == nil ? titleLabel.textColor : nil
     } else if favicon.image?.isTemplate == true { favicon.contentTintColor = titleLabel.textColor }
+    favicon.setLoading(tab?.loading == true, hasFavicon: hasFavicon, dark: dark)
     let showsActivity = tab?.faviconStatus == .streaming
     activityView.setActivity(showsActivity ? .streaming : nil, dark: dark)
     for (action, button) in [(Action.sideways, sidewaysButton), (.down, downButton), (.close, closeButton)] {
