@@ -204,7 +204,8 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
     CATransaction.setDisableActions(true)
     let width = min(3, bounds.width)
     let verticalInset = RadiusNativeBrowserGeometryEngine.outerInset + 10
-    indicator.frame = CGRect(x: bounds.midX - width / 2, y: bounds.minY + verticalInset,
+    // Shift only the paint toward the page; keep the existing hit target and gap.
+    indicator.frame = CGRect(x: bounds.maxX - width, y: bounds.minY + verticalInset,
       width: width, height: max(0, bounds.height - verticalInset * 2))
     CATransaction.commit()
   }

@@ -47,14 +47,16 @@ final class RadiusNativeSidebarResizeHandleTests: XCTestCase {
     XCTAssertEqual(indicator.opacity, 0)
   }
 
-  @MainActor func testBarIsCenteredAndTracksBoundsWithoutGeometryAnimation() throws {
+  @MainActor func testBarIsRightAlignedAndTracksBoundsWithoutGeometryAnimation() throws {
     let handle = RadiusNativeSidebarResizeHandle(frame: .init(x: 0, y: 0, width: 6, height: 800))
     let indicator = try XCTUnwrap(handle.layer?.sublayers?.first)
     handle.layout()
-    XCTAssertEqual(indicator.frame, CGRect(x: 1.5, y: 16, width: 3, height: 768))
+    XCTAssertEqual(indicator.frame, CGRect(x: 3, y: 16, width: 3, height: 768))
+    XCTAssertEqual(indicator.frame.maxX, handle.bounds.maxX)
     handle.setFrameSize(.init(width: 8, height: 600))
     handle.layout()
-    XCTAssertEqual(indicator.frame, CGRect(x: 2.5, y: 16, width: 3, height: 568))
+    XCTAssertEqual(indicator.frame, CGRect(x: 5, y: 16, width: 3, height: 568))
+    XCTAssertTrue(handle.bounds.contains(indicator.frame))
     XCTAssertNil(indicator.animation(forKey: "bounds"))
     XCTAssertNil(indicator.animation(forKey: "position"))
     XCTAssertTrue(handle.hitTest(.init(x: 4, y: 100)) === handle)
