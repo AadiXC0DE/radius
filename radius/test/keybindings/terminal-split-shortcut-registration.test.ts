@@ -16,8 +16,8 @@ for (const [shortcutId, defaultKey, remappedKey] of [
   ['terminal.split-down', 'Command+J', 'Command+Alt+J'],
   ['tabs.split-right', 'Command+D', 'Command+Alt+D'],
   ['tabs.split-down', 'Command+Shift+D', 'Command+Alt+Shift+D'],
-  ['tabs.focus-previous-pane', 'Alt+Left', 'Control+Alt+Left'],
-  ['tabs.focus-next-pane', 'Alt+Right', 'Control+Alt+Right'],
+  ['tabs.focus-previous-pane', 'Control+Alt+Left', 'Control+Alt+Shift+Left'],
+  ['tabs.focus-next-pane', 'Control+Alt+Right', 'Control+Alt+Shift+Right'],
 ] as const) {
 test(`main ${defaultKey} registration targets ${shortcutId} and respects focus, remapping and disable`, () => {
   const registered = new Map<string, () => void>()
@@ -115,7 +115,7 @@ test(`main ${defaultKey} registration targets ${shortcutId} and respects focus, 
   if (contracts.getShortcut(shortcutId)?.scope === 'split-pane') {
     split = false
     scopeChanged!()
-    assert.equal(registered.has(defaultKey), false, 'Single tabs retain Option+Arrow word navigation')
+    assert.equal(registered.has(defaultKey), false, 'Pane shortcuts remain scoped to split tabs')
     split = true
     scopeChanged!()
     assert.equal(registered.has(defaultKey), true, 'Entering a split registers keys without a window-focus change')

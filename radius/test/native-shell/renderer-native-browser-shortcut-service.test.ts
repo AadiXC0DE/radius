@@ -146,8 +146,8 @@ function splitRightFixture() {
 }
 
 for (const [id, direction, accelerator] of [
-  ['tabs.focus-previous-pane', 'previous', 'Alt+Left'],
-  ['tabs.focus-next-pane', 'next', 'Alt+Right'],
+  ['tabs.focus-previous-pane', 'previous', 'Control+Alt+Left'],
+  ['tabs.focus-next-pane', 'next', 'Control+Alt+Right'],
 ] as const) {
   test(`${accelerator} reaches native pane focus once even when the page also forwards the key`, async () => {
     const fixture = splitRightFixture()

@@ -182,7 +182,7 @@ function shortcutMenuItems(menuId: BrowserShortcutMenuId, snapshot: ReturnType<t
     label: shortcut.label,
     // Cocoa handles menu key equivalents independently of globalShortcut.
     // Keep scoped keys in the registry (and Settings), or the menu would still
-    // swallow Option+Arrow word navigation after leaving a split.
+    // swallow remapped editing shortcuts after leaving a split.
     accelerator: shortcut.scope === 'split-pane' ? undefined : shortcut.accelerator ?? undefined,
     click: () => runBrowserShortcut(shortcut.id),
   }))

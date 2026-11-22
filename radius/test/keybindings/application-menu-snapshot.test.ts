@@ -20,7 +20,7 @@ test('all application submenus use one coherent shortcut snapshot per rebuild', 
       reads++
       return [...['app', 'file', 'view', 'history', 'developer'].map(menuId => ({
         id: menuId, label: `${menuId}-${reads}`, accelerator: null, menu: { menuId, order: 1 },
-      })), { id: 'pane', label: 'Focus Next Split Pane', accelerator: 'Alt+Right',
+      })), { id: 'pane', label: 'Focus Next Split Pane', accelerator: 'Control+Alt+Right',
         scope: 'split-pane', menu: { menuId: 'view', order: 34 } }]
     } }
     if (name.endsWith('/native-update-presentation')) return { getNativeUpdatePresentation }

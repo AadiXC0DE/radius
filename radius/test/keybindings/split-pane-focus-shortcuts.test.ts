@@ -11,8 +11,8 @@ import {
 } from '../../src/shared/shortcuts/contracts.ts'
 
 for (const [id, direction, accelerator, display] of [
-  ['tabs.focus-previous-pane', 'previous', 'Alt+Left', '⌥←'],
-  ['tabs.focus-next-pane', 'next', 'Alt+Right', '⌥→'],
+  ['tabs.focus-previous-pane', 'previous', 'Control+Alt+Left', '⌃⌥←'],
+  ['tabs.focus-next-pane', 'next', 'Control+Alt+Right', '⌃⌥→'],
 ] as const) {
   test(`${id} exposes a remappable Mac shortcut in settings and View`, () => {
     const shortcut = getShortcut(id)!
@@ -26,6 +26,8 @@ for (const [id, direction, accelerator, display] of [
     assert.equal(shortcut.category, 'tabs')
     assert.equal(isShortcutRemappable(shortcut), true)
     assert.equal(getDefaultConflictPolicy(shortcut), 'radius-first')
+    assert.equal(shortcut.alternateAccelerators?.some(key => key === 'Alt+Left' || key === 'Alt+Right') ?? false, false,
+      'Option alone must not remain bound as an alternate')
     assert.equal(BROWSER_SHORTCUTS.filter(entry =>
       getDefaultShortcutAccelerator(entry.id, 'darwin') === accelerator).length, 1)
   })
