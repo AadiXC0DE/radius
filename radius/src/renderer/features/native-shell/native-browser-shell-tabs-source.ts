@@ -138,6 +138,7 @@ export interface NativeBrowserShellTabsSourceSnapshot {
   ) => Promise<MoveTabToSidebarSlotResult | null>
   setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => Promise<void>
   focusSplitCell: (cellId: string) => Promise<void>
+  focusAdjacentSplitPane: (direction: 'previous' | 'next') => Promise<void>
   closeSplitCell: (cellId: string) => Promise<ElectronWebContentsCloseResult>
   setSplitSizes: (splitId: string, sizes: readonly number[]) => ReturnType<
     TabWorkspaceModel['setSplitSizes']
@@ -235,6 +236,7 @@ const NATIVE_BROWSER_SHELL_TAB_COMMAND_KEYS = [
   'moveTabToSidebarSlot',
   'setActiveTab',
   'focusSplitCell',
+  'focusAdjacentSplitPane',
   'closeSplitCell',
   'setSplitSizes',
   'splitTabWithTab',
@@ -617,6 +619,9 @@ export class NativeBrowserShellTabsSource {
     ),
     focusSplitCell: (cellId) => (
       this.commandBinding?.focusSplitCell(cellId) ?? Promise.resolve()
+    ),
+    focusAdjacentSplitPane: (direction) => (
+      this.commandBinding?.focusAdjacentSplitPane(direction) ?? Promise.resolve()
     ),
     closeSplitCell: (cellId) => (
       this.commandBinding?.closeSplitCell(cellId) ?? Promise.resolve({ closed: false, reason: 'runtime-unbound' })

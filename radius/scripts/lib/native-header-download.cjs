@@ -1,4 +1,4 @@
-/* global fetch, AbortSignal */
+/* global AbortSignal */
 const { createWriteStream } = require('node:fs')
 const { mkdtemp, readFile, rename, rm } = require('node:fs/promises')
 const { createHash } = require('node:crypto')

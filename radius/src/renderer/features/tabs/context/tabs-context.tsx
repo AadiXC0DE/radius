@@ -903,6 +903,14 @@ export function TabsContextProvider({
     void runtime.splitTabWithNewTab('down', { anchorTabId: activeTab.tabId })
       .catch(error => console.error('[browser-shortcuts] tabs.split-down failed', error))
   })
+  useBrowserShortcut('tabs.focus-previous-pane', () => {
+    void rendererTabContentRuntimeService.focusAdjacentSplitPane('previous')
+      .catch(error => console.error('[browser-shortcuts] tabs.focus-previous-pane failed', error))
+  })
+  useBrowserShortcut('tabs.focus-next-pane', () => {
+    void rendererTabContentRuntimeService.focusAdjacentSplitPane('next')
+      .catch(error => console.error('[browser-shortcuts] tabs.focus-next-pane failed', error))
+  })
   useBrowserShortcut('terminal.split-down', () => {
     void openTerminalSplitDown({
       activeTabId: activeTab?.tabId ?? null,

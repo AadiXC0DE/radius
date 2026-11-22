@@ -5,6 +5,7 @@ packages:
   - "release-kit/packages/*"
   - "radius"
   - "tools/agent-harness"
+  - "tools/agent-harness/local-review"
   - "tools/artifacts"
   - "tools/templates/*"
   - "tools/project-tests/*"

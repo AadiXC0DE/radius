@@ -3,7 +3,7 @@ import { homedir, userInfo } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { remoteClaudePreferences } from './remote-preferences.ts'
+import { remoteClaudePreferences } from '@main/lib/remote-macs/preferences.ts'
 
 const execFileAsync = promisify(execFile)
 

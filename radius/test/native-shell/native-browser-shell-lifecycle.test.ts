@@ -33,6 +33,8 @@ const executable = ts.transpileModule(source, {
 function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrowserShellSpace[], withUpdates = false, stableHost = false, spaceSwipeHaptics?: () => boolean) {
   let destroyed = false
   const diagnostics: string[] = []
+  let shortcutScopeRefreshes = 0
+  const shortcutScopes: Array<contracts.NativeBrowserShellState | null> = []
   const forwarded: unknown[] = []
   const sender = Object.assign(new EventEmitter(), {
     id: 1,
@@ -124,6 +126,13 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
       ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },
     },
     './native-browser-shell-bridge': { getNativeBrowserShellBridge: () => bridge },
+    '@main/lib/keybindings/split-pane-shortcut-scope': {
+      updateSplitPaneShortcutScope: (hostId: number, state: contracts.NativeBrowserShellState | null) => {
+        assert.equal(hostId, sender.id)
+        shortcutScopes.push(state)
+      },
+      refreshSplitPaneShortcutScope: () => { shortcutScopeRefreshes++ },
+    },
     '../tabs/tab-tearout-snapshot': { captureTearOutContentSnapshot: async () => undefined },
     '../rampart/preview-policy-state': {
       onRampartPreviewPolicyChanged: (listener: () => void) => {
@@ -180,6 +189,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
         sender as unknown as Electron.WebContents, 1)
     },
     diagnostics, sender, bounds, viewports, hidden, timers, published, refreshSpaces, handles, modelHandles, presented, hostHandle, rehosted,
+    shortcutScopes, shortcutScopeRefreshes: () => shortcutScopeRefreshes,
     rehost: () => { retained = false; return exports.rehostNativeBrowserShell(sender as unknown as Electron.WebContents) },
     updatePresentations, updateActions, acknowledged, forwarded,
     panePreviewUpdates,
@@ -215,11 +225,13 @@ test('only accepted Space presentation renews the destination viewport receipt',
   const fixture = setup()
   assert.equal(fixture.show(), true)
   assert.equal(fixture.presentSpace(false), false)
+  assert.equal(fixture.shortcutScopeRefreshes(), 0)
   assert.equal(fixture.resumeCount(), 0)
   assert.equal(fixture.presentSpace(true), true)
   assert.equal(fixture.resumeCount(), 1)
   assert.equal(fixture.presentSpace(true), true)
   assert.equal(fixture.resumeCount(), 2, 'A later activation with unchanged geometry renews again')
+  assert.equal(fixture.shortcutScopeRefreshes(), 0, 'Chrome presentation must not refresh shortcuts before the active Space commits')
   fixture.destroy()
   assert.equal(fixture.presentSpace(true), false)
   assert.equal(fixture.resumeCount(), 2)
@@ -269,6 +281,7 @@ test('native sidebar receives updater state and runs updates without a renderer 
 })
 
 function assertReleased(runtime: ReturnType<typeof setup>) {
+  assert.equal(runtime.shortcutScopes.at(-1), null, 'Teardown clears the host shortcut scope')
   assert.equal(runtime.owner(), null)
   assert.equal(runtime.sender.listenerCount('destroyed'), 0)
   assert.equal(runtime.timers.size, 0, 'pending geometry retries must be cancelled')

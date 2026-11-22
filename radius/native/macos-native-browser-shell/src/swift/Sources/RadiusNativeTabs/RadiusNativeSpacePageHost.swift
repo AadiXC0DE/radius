@@ -529,9 +529,6 @@ final class RadiusNativeSpacePageHost {
 
   private func updateSpaceIndicators() {
     let weights = spaceIndicatorWeights
-    // Each retained shell has a fixed footer. Give the incoming footer the
-    // same live sample so presentation handoff cannot jump ahead of the page.
-    for entry in entries.values { entry.spacesView?.setSelectionPresentation(weights) }
     // The window and floating sidebar paint the same sample in every retained
     // shell, including the destination before the root-view handoff on release.
     let samples = weights.map { weights in
@@ -548,6 +545,9 @@ final class RadiusNativeSpacePageHost {
     for entry in entries.values {
       entry.backdrop?.setSpacePresentation(samples)
       entry.floatingBackdrop?.setSpacePresentation(samples)
+      // Resolve the dot fill against this frame's backdrop, not the previous
+      // swipe sample. Retained footers share the same selection presentation.
+      entry.spacesView?.setSelectionPresentation(weights)
     }
   }
 

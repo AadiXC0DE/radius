@@ -777,6 +777,10 @@ export class RendererTabContentRuntimeService {
     this.tabSplit.requestCloseSplitCell(...args)
   )
 
+  readonly focusAdjacentSplitPane = (...args: Parameters<RendererTabSplitService['focusAdjacentSplitPane']>) => (
+    this.tabSplit.focusAdjacentSplitPane(...args)
+  )
+
   readonly focusSplitCell = (...args: Parameters<RendererTabSplitService['focusSplitCell']>) => (
     this.tabSplit.focusSplitCell(...args)
   )
@@ -872,6 +876,7 @@ export class RendererTabContentRuntimeService {
       | 'bind'
       | 'closeSplitCell'
       | 'requestCloseSplitCell'
+      | 'focusAdjacentSplitPane'
       | 'focusSplitCell'
       | 'moveSplitTab'
       | 'release'
@@ -1164,7 +1169,13 @@ export class RendererTabContentRuntimeService {
       this.agentTabsBridge.release(owner)
     }
     if (binding.automation) {
-      this.automation.bind(owner, binding.automation)
+      this.automation.bind(owner, {
+        ...binding.automation,
+        moveToSpace: (target, spaceId, expectedRevision) => this.tabTearOut.moveToSpace(
+          target, spaceId, { x: 0, y: 0 }, { x: 0, y: 0, width: 1, height: 1 },
+          expectedRevision,
+        ),
+      })
     } else {
       this.automation.release(owner)
     }
@@ -1368,6 +1379,9 @@ export class RendererTabContentRuntimeService {
       },
       removeTab: (tabId) => this.requestCloseTab(owner, tabId),
       getWebContentsById: (tabId) => this.getWebContentsById(owner, tabId),
+      focusAdjacentSplitPane: (direction) => this.currentBinding(owner)
+        ? this.tabSplit.focusAdjacentSplitPane(direction)
+        : Promise.resolve(),
       focusSplitCell: (cellId) => this.currentBinding(owner)
         ? this.tabSplit.focusSplitCell(cellId)
         : Promise.resolve(),

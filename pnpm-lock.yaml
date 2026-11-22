@@ -39,7 +39,11 @@ importers:
         specifier: ^2.8.10
         version: 2.8.10
 
-  packages/brand: {}
+  packages/brand:
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/brand-icons:
     dependencies:
@@ -69,6 +73,9 @@ importers:
       '@types/diff':
         specifier: ^6.0.0
         version: 6.0.0
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/chat-core:
     dependencies:
@@ -78,6 +85,10 @@ importers:
       '@inspector/logger':
         specifier: workspace:*
         version: link:../logger
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/chat-ui:
     dependencies:
@@ -160,8 +171,15 @@ importers:
       '@types/react-syntax-highlighter':
         specifier: ^15.5.13
         version: 15.5.13
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
-  packages/contracts: {}
+  packages/contracts:
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/ghostty-terminal:
     dependencies:
@@ -178,12 +196,21 @@ importers:
       '@types/node':
         specifier: ^22.15.0
         version: 22.19.13
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/profile-extractor:
     devDependencies:
       '@types/node':
         specifier: ^22.15.0
         version: 22.19.13
+      tsx:
+        specifier: ^4.21.0
+        version: 4.21.0
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/radius-cli:
     devDependencies:
@@ -215,6 +242,9 @@ importers:
       '@types/react-dom':
         specifier: ^19
         version: 19.2.3(@types/react@19.2.15)
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/ui:
     dependencies:
@@ -285,6 +315,9 @@ importers:
       '@types/react-dom':
         specifier: ^19
         version: 19.2.3(@types/react@19.2.15)
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/visual-editor-integrations/design-tool:
     dependencies:
@@ -683,6 +716,18 @@ importers:
       '@inspector/brand':
         specifier: workspace:*
         version: link:../packages/brand
+      '@inspector/brand-icons':
+        specifier: workspace:*
+        version: link:../packages/brand-icons
+      '@inspector/chat-agents':
+        specifier: workspace:*
+        version: link:../packages/chat-agents
+      '@inspector/chat-ui':
+        specifier: workspace:*
+        version: link:../packages/chat-ui
+      '@inspector/ui':
+        specifier: workspace:*
+        version: link:../packages/ui
       '@openai/codex':
         specifier: 0.171.0
         version: 0.171.0
@@ -923,6 +968,34 @@ importers:
         version: 19.2.5
       typescript:
         specifier: 5.9.3
+        version: 5.9.3
+
+  tools/agent-harness/local-review:
+    dependencies:
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
+      react:
+        specifier: 19.2.5
+        version: 19.2.5
+      react-dom:
+        specifier: 19.2.5
+        version: 19.2.5(react@19.2.5)
+    devDependencies:
+      '@inspector/agent-harness':
+        specifier: workspace:*
+        version: link:..
+      '@types/react':
+        specifier: ^19
+        version: 19.2.15
+      '@types/react-dom':
+        specifier: ^19
+        version: 19.2.3(@types/react@19.2.15)
+      jsdom:
+        specifier: ^29.1.1
+        version: 29.1.1
+      typescript:
+        specifier: ^5.9.3
         version: 5.9.3
 
   website:

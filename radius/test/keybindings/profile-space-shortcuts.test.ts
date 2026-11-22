@@ -94,6 +94,10 @@ function fixture(commandIds: readonly contracts.BrowserShortcutId[] = ids) {
     },
     '@shared/shortcuts/contracts': contracts,
     '@main/lib/browser-shell-windows': { getFocusedBrowserShellWindow: () => focused, findHostBrowserShellWindow: () => focused },
+    './keybindings/split-pane-shortcut-scope': {
+      hasSplitPaneShortcutScope: () => false,
+      onSplitPaneShortcutScopeChanged: () => () => {},
+    },
     '@main/features/browser-surfaces/native-surface-coordinator': {
       getActiveNativeBrowserSurfaceForWindow: (id: number) => nativeOwner?.id === id ? { kind: 'omnibar', windowId: id } : null,
       getActiveNativeBrowserSurfaceOwnerWindow: () => nativeOwner,

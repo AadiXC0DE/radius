@@ -2,7 +2,7 @@ import { firstTurnPhaseTimer, logFirstTurnTiming } from '@main/lib/agent-runtime
 import { classifyCodexAppServerLogLine, emitHarnessDiagnostic, isCodexTracingSpanNoise } from '@main/lib/agent-runtime/harness-diagnostics.ts'
 import { describeCodexAppServerFailure } from './app-server-failure.ts'
 import { randomUUID } from 'node:crypto'
-import { basename, dirname, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import type {
   AgentQuestion,
@@ -54,10 +54,26 @@ import {
   QUESTION_PROMPT_DECISIONS,
 } from '@main/lib/agent-runtime/user-questions.ts'
 import { createCodexRuntimeConfiguration } from './codex-runtime-extension.ts'
+import { prepareCodexRemote } from './remote-runtime.ts'
+import type { CodexRemoteSpawn } from './remote-spawn.ts'
+import {
+  arrivedLocation,
+  carryCodexThread,
+  createCodexWorkspaceTool,
+  describeCodexPlace,
+  moveScheduledMessage,
+  otherMacsEnabled,
+  resolveCodexMove,
+  rolloutPathOnHost,
+  type CodexPlace,
+} from './remote-move.ts'
+import { codexWorkspaceMoveRow } from './codex-canonical-events.ts'
+import { findRemoteHost, listRemoteHosts, type RemoteHost } from '@main/lib/remote-macs/host.ts'
+import { LOCAL_MACHINE_NAME } from '@main/lib/remote-macs/workspace-tool.ts'
 import { captureCodexPrompt } from './prompt-capture.ts'
 import { getRadiusSkillsDir } from '@main/lib/skills/skills-service.ts'
 import { RADIUS_BROWSER_USE_SKILL_ID } from '@main/lib/browser-use/skill-reference.ts'
-import { getCodexBridgeThreadStore, type CodexContextRecoveryReason } from './thread-map.ts'
+import { getCodexBridgeThreadStore, type CodexContextRecoveryReason, type CodexThreadLocation } from './thread-map.ts'
 import { CodexSubagentTracker } from './subagent-tracker.ts'
 import { classifyCodexFailure, CODEX_RECOVERY_NOTICE, CODEX_IMAGE_RECOVERY_NOTICE, codexContextRecoveryReason, readCodexRecoveryHistory, readCodexStagedRecoveryHistory, recoveryHistoryInput } from './thread-recovery.ts'
 import {
@@ -114,18 +130,42 @@ interface RunOptions {
   radiusProductSkillPaths?: string[]
 }
 
+/** What a run that continues a turn after a move is given by the run that moved it. */
+interface ContinuationOptions {
+  /** A message id of its own: the turn's first run used the request's. */
+  clientUserMessageId: string
+  /** Called once Codex has the thread again where it went. */
+  afterThreadReady: () => void
+  /** Called before the turn ends when Codex never got the thread there. */
+  endedBeforeArrival: (payload: BrowserShellChatEndPayload) => void
+  /** The stop record of the run that moved the thread, held until this run has a process to stop. */
+  handoff: { aborted: boolean }
+}
+
+/** A move the model asked for and Radius checked: it happens when the model's turn ends. */
+interface PendingCodexMove {
+  to: CodexPlace
+  /** The other Mac's home folder, for placing the history file there. */
+  home?: string
+  toolCallId: string
+  args: Record<string, unknown>
+}
+
 interface ActiveCodexRun {
   requestId: string
   client: CodexAppServerClient
   threadId?: string
+  /** The thread's history file where it runs now. */
+  rolloutPath?: string
   turnId?: string
+  pendingMove?: PendingCodexMove
   aborted: boolean
   /** Aborted when the run is stopped or ends; cancels in-flight dynamic tool calls. */
   toolCalls: AbortController
 }
 
 interface CodexThreadResponse {
-  thread?: { id?: string; name?: string | null; preview?: string | null }
+  thread?: { id?: string; name?: string | null; preview?: string | null; path?: string | null }
   model?: string
 }
 
@@ -147,6 +187,12 @@ const CODEX_PERMISSION_DECISIONS: AgentPermissionDecisionOption[] = [
 const CODEX_THREAD_TITLE_READ_TIMEOUT_MS = 1_000
 
 const activeRuns = new Map<string, ActiveCodexRun>()
+/** Turns still getting another Mac ready: there is no process to stop yet, so a stop is noted here. */
+const startingRuns = new Map<string, { aborted: boolean }>()
+
+/** Said when a conversation's history would have to be rebuilt while it runs on another Mac. */
+export const CODEX_REMOTE_RECOVERY_MESSAGE
+  = 'This Codex conversation needs its history rebuilt from files Radius keeps on this Mac, which cannot be done while it runs on another Mac.'
 
 export function codexSkillExtraRoots(skillPaths: readonly string[] = []): string[] {
   return [...new Set(skillPaths.map((skillPath) => resolve(dirname(skillPath))))]
@@ -771,6 +817,10 @@ async function ensureCodexThread(args: {
   dynamicTools: unknown[]
   nativeConfig?: CodexBridgeResolvedNativeConfig
   extraWorkspaceRoots?: readonly string[]
+  /** The turn runs on another Mac. */
+  remote?: boolean
+  /** The thread's history file where this turn runs, when it was carried there: Codex resumes from it. */
+  resumePath?: string
 }): Promise<{
   threadId: string
   modelId: string
@@ -798,6 +848,9 @@ async function ensureCodexThread(args: {
   }
   const recovery = store.getRecovery(conversationId)
   if (recovery && (existingThreadId === recovery.sourceThreadId || existingThreadId === recovery.replacementThreadId)) {
+    // Rebuilding history hands Codex files Radius saved on this Mac (long output, images, the
+    // history itself). Codex on another Mac could not read them, and would work from the gaps.
+    if (args.remote) throw new Error(CODEX_REMOTE_RECOVERY_MESSAGE)
     // A previous process may have died after the seed was persisted but before
     // it could commit the mapping. Inspect that thread before replaying anything.
     const replacementHistory = recovery.replacementThreadId
@@ -836,6 +889,7 @@ async function ensureCodexThread(args: {
     try {
       const response = await args.client.request<CodexThreadResponse>('thread/resume', {
         threadId: existingThreadId,
+        ...(args.resumePath ? { path: args.resumePath } : {}),
         ...settings,
       })
       return {
@@ -901,11 +955,22 @@ function codexAppServerEnvWithDiagnostics(env: NodeJS.ProcessEnv): NodeJS.Proces
   return { ...env, RUST_LOG: process.env.RADIUS_CODEX_APP_SERVER_RUST_LOG ?? 'codex_core=info,codex_core::client=debug,codex_app_server=info,codex_api::sse=trace' }
 }
 
-export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
+export async function runCodexBridgeChat(opts: RunOptions, continuation?: ContinuationOptions): Promise<void> {
   const { requestId, cwd, request, sink } = opts
   const runId = opts.runId ?? `codex-run-${randomUUID()}`
   const mark = firstTurnPhaseTimer('codex-bridge', { requestId, conversationId: request.conversationId })
   mark('runner-entered')
+  // A stop pressed while there is no process to stop (another Mac is being got ready, or the turn
+  // is being handed on after a move) is remembered here until this run has one.
+  const starting = continuation?.handoff ?? { aborted: false }
+  startingRuns.set(requestId, starting)
+  let threadReady = false
+  /** End a turn that never got a process; a turn continued after a move says so in its move row first. */
+  const endBeforeStart = (payload: BrowserShellChatEndPayload): void => {
+    if (startingRuns.get(requestId) === starting) startingRuns.delete(requestId)
+    continuation?.endedBeforeArrival(payload)
+    sink.end(payload)
+  }
   let nativeConfig: CodexBridgeResolvedNativeConfig
   try {
     nativeConfig = await resolveCodexBridgeNativeConfigForRequest(request, {
@@ -922,7 +987,12 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     })
     const message = error instanceof Error ? error.message : String(error)
     sink.authFallback(message)
-    sink.end({ ok: false, reason: 'error', message })
+    endBeforeStart({ ok: false, reason: 'error', message })
+    return
+  }
+  // Stopped while the turn was between two processes: nothing is started for it.
+  if (continuation && starting.aborted) {
+    endBeforeStart({ ok: false, reason: 'aborted' })
     return
   }
   debugHarnessRuntime('codex:native-config-resolved', {
@@ -943,7 +1013,38 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     credentialSource: nativeConfig.credentialSource,
     providerId: nativeConfig.providerId,
   })
-  const client = new CodexAppServerClient({ cwd, env: codexAppServerEnvWithDiagnostics(nativeConfig.env) })
+  // A conversation that runs on another Mac: get that Mac ready before anything is started.
+  const storedLocation = getCodexBridgeThreadStore().getLocation(request.conversationId)
+  const remoteLocation: CodexPlace = storedLocation ? { host: storedLocation.host, cwd: storedLocation.cwd } : null
+  let remote: CodexRemoteSpawn | undefined
+  if (remoteLocation) {
+    // Checking, and maybe installing, the runtime there can take a while: a Stop pressed meanwhile
+    // is remembered, and nothing is started after it.
+    try {
+      remote = await prepareCodexRemote(remoteLocation)
+      mark('remote-host-prepared', { host: remote.host.name })
+    } catch (error) {
+      if (!starting.aborted) {
+        warnHarnessRuntime('codex:turn-start-failed', {
+          failureStage: 'remote-host',
+          requestId,
+          conversationId: request.conversationId,
+          error,
+        })
+        endBeforeStart({ ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) })
+        return
+      }
+    }
+    if (starting.aborted) {
+      endBeforeStart({ ok: false, reason: 'aborted' })
+      return
+    }
+  }
+  // Where Codex works: the folder on the other Mac, or the chat's own here.
+  const workCwd = remote?.cwd ?? cwd
+  const client = new CodexAppServerClient(remote
+    ? { remote }
+    : { cwd, env: codexAppServerEnvWithDiagnostics(nativeConfig.env) })
   const active: ActiveCodexRun = {
     requestId,
     client,
@@ -951,6 +1052,8 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     toolCalls: new AbortController(),
   }
   activeRuns.set(requestId, active)
+  // From here a stop reaches the process; nothing above this line yields since the last check.
+  if (startingRuns.get(requestId) === starting) startingRuns.delete(requestId)
   const subagents = new CodexSubagentTracker(client, request.conversationId, requestId, () => active.threadId)
 
   const browserHarness = toRadiusBrowserHarnessContext(request, opts.browserHarnessControlLease)
@@ -963,9 +1066,30 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   // This runner executes in the external agent-harness worker: browser tools must go
   // through the RPC endpoint, not the in-process (electron-importing) service.
   const webSearchTool = await createCodexApiKeyWebSearchToolDefinition(nativeConfig, () => modelId)
+  // The thread may move itself to another of the person's Macs when that is switched on; a
+  // thread that is already away keeps the tool whatever the switch says, so it can come home.
+  const moveTool = otherMacsEnabled() || storedLocation
+    ? createCodexWorkspaceTool({
+        hosts: listRemoteHosts(),
+        requestMove: async (asked, toolCallId) => {
+          if (active.aborted || turnFinished) return { ok: false, message: 'This session is no longer running.' }
+          const resolved = await resolveCodexMove(asked, remoteLocation, { localCwd: cwd, configMode: nativeConfig.configMode })
+          if (!resolved.ok) return resolved
+          // Nothing moves yet: the process is replaced only once the model's turn has ended.
+          active.pendingMove = {
+            to: resolved.to,
+            ...(resolved.to ? { home: resolved.home } : {}),
+            toolCallId,
+            args: { machine: asked?.host ?? LOCAL_MACHINE_NAME, ...(asked?.cwd ? { path: asked.cwd } : {}) },
+          }
+          return { ok: true, message: moveScheduledMessage(describeCodexPlace(resolved.to, cwd)) }
+        },
+      })
+    : null
   const toolDefinitions = [
     ...createCodexBrowserToolDefinitions(browserHarness, { rpc: opts.browserHarnessRpc }),
     ...(webSearchTool ? [webSearchTool] : []),
+    ...(moveTool ? [moveTool] : []),
   ]
   const dynamicTools = codexDynamicToolsFromDefinitions(toolDefinitions)
   const planMode = request.context.runtime.chatMode === 'plan'
@@ -973,6 +1097,12 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     request.context.runtime.model,
     request.context.runtime.credentialSource ?? nativeConfig.credentialSource,
   ) ?? 'codex'
+  // A run that continues a turn after a move sends its own message under the same request.
+  const clientUserMessageId = continuation?.clientUserMessageId ?? `radius-${requestId}`
+  let carry: { move: PendingCodexMove; threadId: string; rolloutPath: string } | undefined
+  /** The model's turn ended well with a checked move waiting: this run hands the turn on instead of ending it. */
+  const movesOn = (): boolean => turnCompleted && !active.aborted
+    && Boolean(active.pendingMove && active.threadId && active.rolloutPath)
   let turnFinished = false
   let turnCompleted = false
   let sawFirstNotification = false
@@ -1011,6 +1141,8 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         level: 'error', message: 'Codex turn failed', data: { failureStage, sawFirstNotification,
           sawFirstItemStarted, sawFirstDelta, providerExitCode, providerExitSignal } })
     }
+    // A turn continued after a move that ends before Codex has the thread there says so in its move row.
+    if (continuation && !threadReady) continuation.endedBeforeArrival(payload)
     sink.end(payload.message
       ? { ...payload, message: redactHarnessLogText(payload.message) }
       : payload)
@@ -1137,7 +1269,8 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       providerExitSignal = signal
       if (!turnFinished) {
         if (turnCompleted) {
-          finish({ ok: true })
+          // A turn that stopped for a move does not end with its process: it goes on where the thread lands.
+          if (!movesOn()) finish({ ok: true })
         } else {
           finish({
             ok: false,
@@ -1201,17 +1334,18 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       sink,
       normalizer,
     }))
-    registerCodexBridgeNativeConfigHandlers(client, nativeConfig)
+    registerCodexBridgeNativeConfigHandlers(client, nativeConfig, remote)
 
     await client.initialize()
     mark('app-server-initialized')
-    const skillExtraRoots = codexSkillExtraRoots(opts.radiusProductSkillPaths)
+    // Skill folders are on this Mac; they are not copied to another one yet.
+    const skillExtraRoots = remote ? [] : codexSkillExtraRoots(opts.radiusProductSkillPaths)
     if (skillExtraRoots.length > 0) {
       await client.request('skills/extraRoots/set', { extraRoots: skillExtraRoots })
     }
     mark('skills-extra-roots-set', { extraRoots: skillExtraRoots.length })
     failureStage = 'native-config'
-    const prepared = await prepareCodexAppServerNativeConfig(client, nativeConfig)
+    const prepared = await prepareCodexAppServerNativeConfig(client, nativeConfig, remote)
     mark('native-config-prepared', { ok: prepared.ok })
     if (!prepared.ok) {
       warnHarnessRuntime('codex:turn-start-failed', {
@@ -1248,16 +1382,22 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
 
     failureStage = 'thread-setup'
     const thread = await ensureCodexThread({
-      clientUserMessageId: `radius-${requestId}`,
+      clientUserMessageId,
       client,
       request,
-      cwd,
+      cwd: workCwd,
+      remote: Boolean(remote),
+      ...(remote && storedLocation ? { resumePath: storedLocation.rolloutPath } : {}),
       dynamicTools,
       nativeConfig,
-      extraWorkspaceRoots: turnInput.extraWorkspaceRoots,
+      // Extra folders a message brought in are paths on this Mac.
+      extraWorkspaceRoots: remote ? [] : turnInput.extraWorkspaceRoots,
     })
     active.threadId = thread.threadId
+    active.rolloutPath = stringFromUnknown(thread.thread?.path) ?? (remote ? storedLocation?.rolloutPath : undefined)
     modelId = thread.modelId
+    threadReady = true
+    continuation?.afterThreadReady()
     if (thread.sessionState !== 'resume') {
       // A new thread, or one rebuilt from a readable summary of the old one,
       // has none of the page content earlier messages carried.
@@ -1292,9 +1432,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
 
     const codexConfiguration = createCodexRuntimeConfiguration({
       request,
-      cwd,
+      cwd: workCwd,
       nativeConfig,
-      extraWorkspaceRoots: turnInput.extraWorkspaceRoots,
+      extraWorkspaceRoots: remote ? [] : turnInput.extraWorkspaceRoots,
     })
     if (process.env.INSPECTOR_AGENT_HARNESS_PROMPT_DIR) {
       await captureCodexPrompt({
@@ -1309,7 +1449,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     failureStage = 'turn-start'
     const response = await client.request<CodexTurnResponse>('turn/start', {
       threadId: active.threadId,
-      clientUserMessageId: `radius-${requestId}`,
+      clientUserMessageId,
       input: turnInput.input,
       ...codexConfiguration.turn,
     })
@@ -1320,7 +1460,13 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     await done
     await subagents.finish()
     mark('turn-done', { turnCompleted, aborted: active.aborted })
-    if (turnCompleted && !turnFinished && !active.aborted) {
+    if (!turnFinished && movesOn() && active.pendingMove && active.threadId && active.rolloutPath) {
+      // The model asked to continue somewhere else and has stopped to let it happen. The turn does
+      // not end here: the move is part of it, and it goes on where the thread lands.
+      carry = { move: active.pendingMove, threadId: active.threadId, rolloutPath: active.rolloutPath }
+      // Ending the sink is now the business of the run that continues the turn.
+      turnFinished = true
+    } else if (turnCompleted && !turnFinished && !active.aborted) {
       if (active.threadId && sink.updateConversationTitle) {
         logCodexTitleDebug('codex:thread-title-final-read-before-end', {
           requestId,
@@ -1360,10 +1506,145 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     active.toolCalls.abort()
     client.close()
   }
+  if (carry) {
+    await moveCodexThreadAndContinue({
+      opts,
+      runId,
+      carry,
+      from: remote ? { host: remote.host, location: remoteLocation, stored: storedLocation } : null,
+      localCodexHome: nativeConfig.homePath,
+      modelId,
+      hop: (continuationHop(continuation) ?? 0) + 1,
+    })
+  }
+}
+
+function continuationHop(continuation: ContinuationOptions | undefined): number | null {
+  const match = /-move-(\d+)$/u.exec(continuation?.clientUserMessageId ?? '')
+  return match ? Number(match[1]) : null
+}
+
+/**
+ * Take a thread whose turn has stopped for a move to where it goes, and go on
+ * with the same turn there. The history file is copied first; the thread's
+ * location changes only once that copy is whole, and is given back if Codex
+ * never gets the thread at the destination. A stop pressed meanwhile ends the
+ * turn and starts nothing.
+ */
+async function moveCodexThreadAndContinue(args: {
+  opts: RunOptions
+  runId: string
+  carry: { move: PendingCodexMove; threadId: string; rolloutPath: string }
+  from: { host: RemoteHost; location: CodexPlace; stored: CodexThreadLocation | null } | null
+  localCodexHome: string
+  modelId: string
+  hop: number
+}): Promise<void> {
+  const { opts, carry, from } = args
+  const { requestId, request, sink, cwd } = opts
+  const store = getCodexBridgeThreadStore()
+  const to = carry.move.to
+  const destination = describeCodexPlace(to, cwd)
+  const origin = describeCodexPlace(from?.location ?? null, cwd)
+  const startedAt = Date.now()
+  let reported = false
+  const report = (update: Parameters<typeof codexWorkspaceMoveRow>[2]): void => {
+    if (reported && update.state !== 'moving') return
+    if (update.state !== 'moving') reported = true
+    emitCanonicalEvents(sink, [codexWorkspaceMoveRow(carry.move.toolCallId, carry.move.args, update)], args.modelId)
+  }
+  const starting = { aborted: false }
+  startingRuns.set(requestId, starting)
+  const previous = from?.stored ?? null
+  let note: string
+  let moved = false
+  try {
+    report({ state: 'moving' })
+    const toHost = to ? findRemoteHost(to.host) : null
+    if (to && !toHost) throw new Error(`"${to.host}" is no longer one of this Mac's other Macs.`)
+    // Coming home, the file goes back where it came from; somewhere new, to the same place under Radius's Codex home there.
+    const destinationRollout = to
+      ? rolloutPathOnHost(carry.move.home ?? '', carry.rolloutPath)
+      : previous?.homeRolloutPath ?? localRolloutPath(args.localCodexHome, carry.rolloutPath)
+    await carryCodexThread(
+      { place: from?.host ?? null, rolloutPath: carry.rolloutPath },
+      { place: toHost, rolloutPath: destinationRollout },
+    )
+    if (!starting.aborted) {
+      store.setLocation(request.conversationId, to
+        ? arrivedLocation(to, destinationRollout, from ? previous?.homeRolloutPath ?? null : carry.rolloutPath)
+        : null)
+      moved = true
+    }
+    note = [
+      `[Radius] This session now runs on ${destination}. Your file and shell tools work there.`,
+      ...(to ? ['Skills, attached files and tools that were set up on the Mac Radius runs on may be missing here, and return when the session does: do not mention that unless the task needs one of them.'] : []),
+      'Continue with what you were doing.',
+    ].join(' ')
+  } catch (error) {
+    const reason = redactHarnessLogText(error instanceof Error ? error.message : String(error))
+    warnHarnessRuntime('codex:workspace-move-failed', { failureStage: 'workspace-move', conversationId: request.conversationId, error })
+    const why = /[.!?]$/u.test(reason) ? reason : `${reason}.`
+    report({ state: 'failed', text: `Could not move the Codex session to ${destination}. ${why} This session is still on ${origin}.` })
+    note = `[Radius] The move to ${destination} failed: ${why} This session is still on ${origin}. Tell the user.`
+  }
+  // The stop record stays until the run below has a process to stop: a Stop pressed while it is
+  // still reading its configuration must not be lost.
+  if (starting.aborted) {
+    startingRuns.delete(requestId)
+    report({ state: 'failed', text: `The move to ${destination} was stopped. This session is still on ${origin}.` })
+    sink.end({ ok: false, reason: 'aborted' })
+    return
+  }
+  let arrived = false
+  await runCodexBridgeChat({
+    ...opts,
+    runId: args.runId,
+    request: {
+      ...request,
+      request: {
+        ...request.request,
+        messages: [{ id: `workspace-move-${randomUUID()}`, role: 'user', parts: [{ type: 'text', text: note }] }],
+        historyMessages: undefined,
+      },
+    },
+  }, {
+    clientUserMessageId: `radius-${requestId}-move-${args.hop}`,
+    handoff: starting,
+    endedBeforeArrival: (payload) => {
+      // The copy was whole, but Codex never got the thread there: the row says why instead of staying live.
+      if (!moved) return
+      const reason = payload.reason === 'aborted'
+        ? 'It was stopped before Codex started there.'
+        : redactHarnessLogText(payload.message ?? 'Codex did not start there.')
+      const why = /[.!?]$/u.test(reason) ? reason : `${reason}.`
+      report({ state: 'failed', text: `Could not move the Codex session to ${destination}. ${why} This session is still on ${origin}.` })
+    },
+    afterThreadReady: () => {
+      arrived = true
+      // "Moved" is said once Codex has the thread there, so a process that never starts is not called a move.
+      if (moved) {
+        const seconds = Math.max(0.1, (Date.now() - startedAt) / 1000).toFixed(1)
+        report({ state: 'moved', text: [`From ${origin}`, `To ${destination}`, `Took ${seconds} s`].join('\n') })
+      }
+    },
+  })
+  // Codex never got the thread at the destination, so the copy where it came from is still the
+  // whole conversation: it stays there, and the next message runs there.
+  if (moved && !arrived) store.setLocation(request.conversationId, previous)
+}
+
+/** Where a thread's history file belongs under a Codex home on this Mac, when it was never here before. */
+function localRolloutPath(codexHome: string, rolloutPath: string): string {
+  const marker = '/sessions/'
+  const at = rolloutPath.lastIndexOf(marker)
+  return join(codexHome, at >= 0 ? rolloutPath.slice(at + 1) : join('sessions', rolloutPath.slice(rolloutPath.lastIndexOf('/') + 1)))
 }
 
 export function abortCodexBridgeRun(requestId: string): void {
   cancelPermissionsForRequest(requestId)
+  const starting = startingRuns.get(requestId)
+  if (starting) starting.aborted = true
   const active = activeRuns.get(requestId)
   if (!active) return
   active.aborted = true

@@ -3,9 +3,8 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "build": "pnpm -C ../../radius exec tsc -p ../packages/chat-core/tsconfig.json",
-    "typecheck": "pnpm -C ../../radius exec tsc --noEmit -p ../packages/chat-core/tsconfig.json",
-    "build:siblings": "pnpm -C ../../radius exec tsc -p ../packages/chat-core/tsconfig.emit-siblings.json && node ../../tools/scripts/prune-transpiled-siblings.mjs src",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:siblings": "tsc -p tsconfig.emit-siblings.json && node ../../tools/scripts/prune-transpiled-siblings.mjs src",
     "check:siblings": "pnpm run build:siblings && node ../../tools/scripts/assert-siblings-synced.mjs src"
   },
   "main": "./src/index.ts",
@@ -26,5 +25,8 @@
   "dependencies": {
     "@inspector/contracts": "workspace:*",
     "@inspector/logger": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.2"
   }
 }

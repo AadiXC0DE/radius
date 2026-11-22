@@ -3,8 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "build": "pnpm -C ../../radius exec tsc -p ../packages/logger/tsconfig.json",
-    "typecheck": "pnpm -C ../../radius exec tsc --noEmit -p ../packages/logger/tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -15,6 +14,7 @@
     "consola": "^3.4.2"
   },
   "devDependencies": {
-    "@types/node": "^22.15.0"
+    "@types/node": "^22.15.0",
+    "typescript": "^6.0.2"
   }
 }

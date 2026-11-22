@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import * as nodeCrypto from 'node:crypto'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
@@ -9,6 +10,7 @@ import type { WorktreeDeleteDialogPayload, WorktreeDeleteDialogShowResult } from
 import * as contracts from '../../src/shared/dialogs/contracts.ts'
 import { FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE } from '../../src/shared/files/contracts.ts'
 import { trackNativeJavaScriptDialogPresentation } from '../../src/main/features/dialogs/native-javascript-dialog-presentation.ts'
+import * as javaScriptDialogRegistry from '../../src/main/features/dialogs/javascript-dialog-registry.ts'
 
 function createHarness() {
   const nativePayloads: WorktreeDeleteDialogPayload[] = []
@@ -57,6 +59,14 @@ function createHarness() {
       subscribeNativeBrowserShellPresentation: () => () => {},
     },
     './native-javascript-dialog-presentation': { trackNativeJavaScriptDialogPresentation },
+    './javascript-dialog-registry.ts': javaScriptDialogRegistry,
+    'node:crypto': nodeCrypto,
+    // No quit and no Space presentation in progress: the idle behaviour of both.
+    '@main/windows/app-quit-presentation': { appQuitPresentation: { presentPrompt: () => null } },
+    '../profiles/window-manager/profile-space-presentation': {
+      presentProfileSpaceClosePrompt: () => null,
+      profileSpaceHost: <W,>(window: W) => window,
+    },
   }
   const source = readFileSync(resolve(import.meta.dirname, '../../src/main/features/dialogs/javascript-dialogs.ts'), 'utf8')
   const code = ts.transpileModule(source, {

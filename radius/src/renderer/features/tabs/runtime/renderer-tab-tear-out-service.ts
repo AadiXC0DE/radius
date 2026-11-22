@@ -222,17 +222,29 @@ export class RendererTabTearOutService {
     spaceId: string,
     pointer: ScreenPoint,
     rect: ScreenRect,
+    expectedRevision?: number,
   ): Promise<void> => {
+    const binding = this.binding
+    const owner = this.owner
     const options: BeginPreviewOptions = { alphaOverride: 0, initialPhase: 'lifting' }
     const preview = 'tabId' in target
       ? await this.beginTabTearOutPreview(target.tabId, pointer, rect, options)
       : await this.beginTabGroupTearOutPreview(target.groupId, pointer, rect, options)
-    if (!preview) return
+    if (!preview) throw new Error('The tab or group is no longer available for a Space transfer')
     try {
+      if (!binding || this.binding?.workspaceModel !== binding.workspaceModel
+        || this.binding?.tabManager !== binding.tabManager || this.owner !== owner
+        || (expectedRevision !== undefined && binding.workspaceModel.getLatest().nativeRevision !== expectedRevision)) {
+        throw Object.assign(new Error('The workspace changed before the Space transfer could run'), { code: 'REVISION_CONFLICT' })
+      }
+      const sourceAvailable = 'tabId' in target
+        ? binding.tabManager.list().some(tab => tab.id === target.tabId) && this.buildTabSnapshot(binding, target.tabId)
+        : this.buildGroupSnapshot(binding, target.groupId)
+      if (!sourceAvailable) throw new Error('The tab or group disappeared before the Space transfer')
       if ('tabId' in target) await this.commitTabTearOut(preview.previewSessionId, target.tabId, spaceId)
       else await this.commitTabGroupTearOut(preview.previewSessionId, target.groupId, spaceId)
     } catch (error) {
-      await this.cancelTabTearOutPreview(preview.previewSessionId)
+      await binding?.browserShell.cancelTabTearOutPreview({ previewSessionId: preview.previewSessionId })
       throw error
     }
   }

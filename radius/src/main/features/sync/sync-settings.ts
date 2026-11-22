@@ -36,8 +36,8 @@ export function syncSettingsRows(): NativeSettingsInfoRowSnapshot[] {
     { id: 'sync-now', label: 'Last successful sync', value: state.engine.lastSuccess ? new Date(state.engine.lastSuccess).toLocaleString() : 'Not yet synced', buttonLabel: 'Sync Now', buttonEnabled: status.enabled && !status.busy, actionPayload: action('now') })
   for (const [category, label] of [['preferences', 'Profile preferences'], ['bookmarks', 'Bookmarks and folders'], ['tabs', 'Tabs from other devices']] as const) rows.push({
     id: `sync-category-${category}`, label, kind: 'checkbox', checkboxValue: state.categories[category],
-    enabled: category !== 'bookmarks' || state.categories.bookmarks || typeof (session.defaultSession as unknown as { syncBookmarks?: unknown })?.syncBookmarks === 'function',
-    description: category === 'bookmarks' && typeof (session.defaultSession as unknown as { syncBookmarks?: unknown })?.syncBookmarks !== 'function' ? 'Bookmark sync requires a newer Radius browser engine.' : undefined,
+    enabled: category !== 'bookmarks' || state.categories.bookmarks || typeof (session.defaultSession as { syncBookmarks?: unknown })?.syncBookmarks === 'function',
+    description: category === 'bookmarks' && typeof (session.defaultSession as { syncBookmarks?: unknown })?.syncBookmarks !== 'function' ? 'Bookmark sync requires a newer Radius browser engine.' : undefined,
     actionPayload: action('category', { category, enabled: !state.categories[category] }),
   })
   rows.push({ id: 'sync-profiles', label: 'Profiles on This Device', kind: 'section-header' })

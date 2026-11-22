@@ -3,6 +3,7 @@ import { StableProfileSpacePresentation, type StableSpaceWindow } from './stable
 import { requestProfileWindowClose } from './request-profile-window-close'
 import { retainWindowSessionsDuringClose } from '../../../windows/window-close-session-retention'
 import { registerWindowCloseDeferral } from '../../../windows/window-close-deferral'
+import { refreshSplitPaneShortcutScope } from '../../../lib/keybindings/split-pane-shortcut-scope'
 
 // The pinned Electron release provides the validated native presentation API.
 // Keep an explicit opt-out for diagnosis; never emulate a missing engine API.
@@ -16,8 +17,16 @@ export function configureProfileSpacePresentation(
   chrome: ConstructorParameters<typeof StableProfileSpacePresentation<SpacePresentationWindow>>[0],
   lifecycle: Omit<NonNullable<ConstructorParameters<typeof StableProfileSpacePresentation<SpacePresentationWindow>>[1]>, 'requestClose'>,
 ): void {
-  if (stableProfileWindowEnabled) presentation = new StableProfileSpacePresentation<SpacePresentationWindow>(chrome,
-    { ...lifecycle, requestClose: requestProfileWindowClose })
+  if (stableProfileWindowEnabled) presentation = new StableProfileSpacePresentation<SpacePresentationWindow>({
+    ...chrome,
+    focus: target => {
+      // The focus callback runs after surface.active commits. chrome.present
+      // still sees the source, and native viewport focus preserves activation,
+      // so no browser-window-focus event will repair stale registrations.
+      refreshSplitPaneShortcutScope()
+      chrome.focus(target)
+    },
+  }, { ...lifecycle, requestClose: requestProfileWindowClose })
 }
 
 export function profileSpaceIsClosing(window: BrowserWindow): boolean {

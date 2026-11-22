@@ -22,3 +22,29 @@ test('NUX preview compiles the shared pane-header appearance and motion dependen
   assert.ok(build.includes('"$browser_sources/RadiusNativePaneHeaderAppearance.swift"'),
     'Compile the shared pane-header source alongside BrowserPickerHost.generated.swift')
 })
+
+test('NUX preview compiles the shared pane favicon contrast dependency', () => {
+  const build = read('macos-settings/import-prototype/build-nux-preview.sh')
+  const sources = 'macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/'
+  const header = read(`${sources}RadiusNativeSplitTitleHeader.swift`)
+  const favicon = read(`${sources}RadiusNativePaneFavicon.swift`)
+
+  assert.match(header, /RadiusNativePaneFavicon/)
+  assert.match(favicon, /struct RadiusNativePaneFavicon\b/)
+  assert.ok(build.includes('"$browser_sources/RadiusNativePaneFavicon.swift"'),
+    'Compile the shared favicon helper alongside RadiusNativeSplitTitleHeader.swift')
+})
+
+test('NUX preview passes each Swift source to swiftc once', () => {
+  const build = read('macos-settings/import-prototype/build-nux-preview.sh')
+  // Join backslash-continued lines so each swiftc invocation is one string.
+  const commands = build.replace(/\\\n/g, ' ').split('\n').filter((line) => /^\s*xcrun swiftc\b/.test(line))
+  assert.ok(commands.length > 0, 'Found the swiftc invocations')
+  for (const command of commands) {
+    const seen = new Set()
+    for (const [source] of command.matchAll(/"[^"\s]+\.swift"/g)) {
+      assert.ok(!seen.has(source), `${source} is passed to swiftc more than once; swiftc rejects duplicate inputs`)
+      seen.add(source)
+    }
+  }
+})

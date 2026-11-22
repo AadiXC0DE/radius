@@ -32,6 +32,7 @@ test('app quit/update restart bypass custom surface close coordination', async (
   }).outputText
   const closed: number[] = []
   const dependencies = {
+    '../../../lib/keybindings/split-pane-shortcut-scope': { refreshSplitPaneShortcutScope: () => {} },
     '../../../windows/window-close-session-retention': { retainWindowSessionsDuringClose },
     '../../../windows/window-close-deferral': { registerWindowCloseDeferral },
     './stable-profile-space-presentation': { StableProfileSpacePresentation },
@@ -119,6 +120,7 @@ for (const active of [false, true]) {
     const hidden: number[] = [], shown: number[] = [], closed: number[] = []
     const closeEvent = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true } })
     const dependencies = {
+      '../../../lib/keybindings/split-pane-shortcut-scope': { refreshSplitPaneShortcutScope: () => {} },
       '../../../windows/window-close-session-retention': { retainWindowSessionsDuringClose },
       '../../../windows/window-close-deferral': { registerWindowCloseDeferral },
       './stable-profile-space-presentation': { StableProfileSpacePresentation },

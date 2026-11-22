@@ -81,6 +81,14 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     }
   }
 
+  /** Read-only surface identity, including hidden transfer targets on non-stable hosts. */
+  sharesSurface(source: W, target: W): boolean {
+    if (source.isDestroyed() || target.isDestroyed()) return false
+    if (source.id === target.id) return true
+    const surface = this.surfaces.get(source.id)
+    return Boolean(surface && this.surfaces.get(target.id) === surface)
+  }
+
   private surfaceFor(source: W, sourceSpace: string): Surface<W> {
     let surface = this.surfaces.get(source.id)
     if (!surface) {
