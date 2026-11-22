@@ -215,6 +215,7 @@ final class RadiusNativeSplitTitleHeader: NSView {
 
   private func applyPageForeground() {
     let dark = pageAppearance?.dark ?? fallbackDark
+    favicon.updateAppearance(dark: dark)
     let foreground = pageAppearance?.foreground ?? NSColor(white: dark ? 0.82 : 0.24, alpha: 1)
     titleLabel.textColor = foreground
     moveIcon.contentTintColor = foreground

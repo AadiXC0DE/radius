@@ -137,6 +137,47 @@ final class RadiusNativeFaviconLoadingTests: XCTestCase {
     }
   }
 
+  func testSplitHeaderPageColorsRefreshLoadingRingWithoutChangingActivity() async throws {
+    try await MainActor.run {
+      let header = RadiusNativeSplitTitleHeader(frame: CGRect(x: 0,y: 0,width: 280,height: 34))
+      let tab = RadiusNativeTab(tabId: 1,title: "Loading",loading: true)
+      header.update(tab: tab,cellId: "cell:1",dark: false,splitEnabled: true,closeEnabled: true)
+      header.layoutSubtreeIfNeeded()
+      let icon = header.favicon
+      let ring = try loadingRing(in: icon)
+      let image = try XCTUnwrap(icon.subviews.first as? NSImageView)
+      let lightStroke = NSColor(srgbRed: 34/255,green: 32/255,blue: 26/255,alpha: 0.65).cgColor
+      let darkStroke = NSColor.white.withAlphaComponent(0.65).cgColor
+      XCTAssertEqual(ring.strokeColor, lightStroke)
+      icon.synchronizeAnimation(presented: true)
+      let epoch = ring.animation(forKey: RadiusNativeFaviconLoadingMotion.sweepKey)?.beginTime
+      for (appearance, expected) in [
+        (RadiusNativePaneHeaderAppearance(argb: 0xff000000), darkStroke),
+        (RadiusNativePaneHeaderAppearance(argb: 0xffffffff), lightStroke),
+        (RadiusNativePaneHeaderAppearance(argb: 0xff000000), darkStroke),
+      ] {
+        header.setPageAppearance(appearance)
+        XCTAssertEqual(ring.strokeColor, expected)
+        XCTAssertTrue(icon.isLoading)
+        XCTAssertFalse(ring.superlayer!.isHidden)
+        XCTAssertTrue(image.isHidden, "appearance must not reveal a missing favicon")
+        XCTAssertEqual(image.layer!.transform.m11, 0.625)
+        XCTAssertEqual(ring.animation(forKey: RadiusNativeFaviconLoadingMotion.sweepKey)?.beginTime, epoch)
+      }
+      // A later metadata refresh must retain page-derived contrast, not reset
+      // the ring to the application's light appearance.
+      header.update(tab: tab,cellId: "cell:1",dark: false,splitEnabled: true,closeEnabled: true)
+      XCTAssertEqual(ring.strokeColor, darkStroke)
+      header.setPageAppearance(nil)
+      XCTAssertEqual(ring.strokeColor, lightStroke)
+      header.update(tab: .init(tabId: 1,title: "Complete"),cellId: "cell:1",
+        dark: false,splitEnabled: true,closeEnabled: true)
+      header.setPageAppearance(.init(argb: 0xff000000))
+      XCTAssertFalse(icon.isLoading)
+      XCTAssertTrue(ring.superlayer!.isHidden, "appearance must not restart finished activity")
+    }
+  }
+
   /// Optional live Core Animation check; windows are created on the leased
   /// display while hidden, never on the user's physical display.
   func testCompositorLoadingAndRevealOnIsolatedDisplay() async throws {

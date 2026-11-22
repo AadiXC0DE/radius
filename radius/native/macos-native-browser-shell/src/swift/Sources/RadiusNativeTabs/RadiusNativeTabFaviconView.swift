@@ -104,11 +104,10 @@ final class RadiusNativeTabFaviconView: NSView {
     if loading && changed { epoch = CACurrentMediaTime() }
     isLoading = loading
     self.reducedMotion = reducedMotion
+    updateAppearance(dark: dark)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     ringContainer.isHidden = !loading
-    let color = dark ? NSColor.white : NSColor(srgbRed: 34/255, green: 32/255, blue: 26/255, alpha: 1)
-    ring.strokeColor = color.withAlphaComponent(0.65).cgColor
     imageView.isHidden = loading && !hasFavicon
     if changed {
       removeReveal()
@@ -123,6 +122,16 @@ final class RadiusNativeTabFaviconView: NSView {
     }
     CATransaction.commit()
     refreshAnimation()
+  }
+
+  /// Page-color changes can arrive without a navigation/metadata update. Keep
+  /// appearance independent of loading, clipping, Reduced Motion and phase.
+  func updateAppearance(dark: Bool) {
+    let color = dark ? NSColor.white : NSColor(srgbRed: 34/255, green: 32/255, blue: 26/255, alpha: 1)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    ring.strokeColor = color.withAlphaComponent(0.65).cgColor
+    CATransaction.commit()
   }
 
   private var shouldReduceMotion: Bool {
