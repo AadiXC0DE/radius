@@ -62,7 +62,8 @@
     width:clamp(calc(100% - var(--chat-inspector-clearance)),calc(200% - var(--container-3xl,48rem) - var(--chat-inspector-clearance) - var(--chat-inspector-clearance)),100%);
     padding-top:0;
   }
-  .chat-inspector{top:8px;right:16px}
+  /* Match the first inline user-message row's pt-1.5 inset. */
+  .chat-inspector{top:calc(var(--spacing,.25rem) * 1.5);right:16px}
   .chat-inspector .chat-inspector-toggle,.chat-inspector .chat-inspector-close{display:none}
   .chat-inspector-body{display:block;min-height:0;max-height:none}
 }

@@ -71,7 +71,7 @@ try {
     })()`)
     const expected = Math.min(width, Math.max(width - 280, 2 * width - 768 - 560))
     assert.ok(Math.abs(layout.contentWidth - expected) < 1, 'Chat uses the closest non-overlapping center')
-    assert.equal(layout.top, 8)
+    assert.equal(layout.top, 6)
     assert.equal(layout.right, 16)
     assert.notEqual(layout.shadow, 'none')
   }
