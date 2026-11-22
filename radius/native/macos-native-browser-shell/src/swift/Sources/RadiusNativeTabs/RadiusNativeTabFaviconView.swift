@@ -130,7 +130,7 @@ final class RadiusNativeTabFaviconView: NSView {
     let color = dark ? NSColor.white : NSColor(srgbRed: 34/255, green: 32/255, blue: 26/255, alpha: 1)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    ring.strokeColor = color.withAlphaComponent(0.65).cgColor
+    ring.strokeColor = color.withAlphaComponent(0.5).cgColor
     CATransaction.commit()
   }
 

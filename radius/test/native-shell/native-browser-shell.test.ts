@@ -112,19 +112,23 @@ test('chat activity survives the native snapshot and sanitization independently 
   }).tabs[0]?.faviconStatus, undefined)
 })
 
-test('restored pinned tabs use Chromium page-cache pixels before favicon URLs are announced', () => {
+test('restored and navigating tabs use Chromium page-cache pixels before favicon URLs are announced', () => {
   const { input } = nativeShellTestState()
   const pageUrl = 'https://pinned.example/page'
   const savedIcon = 'data:image/png;base64,saved'
   const freshIcon = 'data:image/png;base64,fresh'
-  const project = (url: string, favicons: string[]) => selectNativeBrowserShellState({
-    ...input,
-    tabs: [nativeShellTestTab(1, { url, pinned: true, favicons })],
-    resolveFavicon: key => key === pageUrl ? savedIcon : key === 'fresh-icon' ? freshIcon : undefined,
-  }).tabs[0]?.favicons
-  assert.deepEqual(project(pageUrl, []), [savedIcon])
-  assert.deepEqual(project(pageUrl, ['fresh-icon']), [freshIcon], 'fresh page favicon wins')
-  assert.deepEqual(project('https://other.example/', []), [], 'do not carry an old icon across navigation')
+  for (const loading of [false, true]) {
+    for (const pinned of [false, true]) {
+      const project = (url: string, favicons: string[]) => selectNativeBrowserShellState({
+        ...input,
+        tabs: [nativeShellTestTab(1, { url, pinned, loading, favicons })],
+        resolveFavicon: key => key === pageUrl ? savedIcon : key === 'fresh-icon' ? freshIcon : undefined,
+      }).tabs[0]?.favicons
+      assert.deepEqual(project(pageUrl, []), [savedIcon])
+      assert.deepEqual(project(pageUrl, ['fresh-icon']), [freshIcon], 'fresh page favicon wins')
+      assert.deepEqual(project('https://other.example/', []), [], 'do not carry an old icon across navigation')
+    }
+  }
 })
 
 test('native tab snapshots show link destinations before page titles arrive', () => {

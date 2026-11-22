@@ -88,7 +88,7 @@ final class RadiusNativeFaviconLoadingTests: XCTestCase {
       icon.synchronizeAnimation(presented: true)
       XCTAssertFalse(icon.isAnimating)
       XCTAssertFalse(ring.superlayer!.isHidden, "Reduced Motion retains a static ring")
-      XCTAssertEqual(ring.strokeColor, NSColor.white.withAlphaComponent(0.65).cgColor)
+      XCTAssertEqual(ring.strokeColor, NSColor.white.withAlphaComponent(0.5).cgColor)
       icon.setLoading(false, hasFavicon: true, dark: true)
       XCTAssertFalse(icon.isLoading)
       XCTAssertTrue(ring.superlayer!.isHidden)
@@ -146,8 +146,8 @@ final class RadiusNativeFaviconLoadingTests: XCTestCase {
       let icon = header.favicon
       let ring = try loadingRing(in: icon)
       let image = try XCTUnwrap(icon.subviews.first as? NSImageView)
-      let lightStroke = NSColor(srgbRed: 34/255,green: 32/255,blue: 26/255,alpha: 0.65).cgColor
-      let darkStroke = NSColor.white.withAlphaComponent(0.65).cgColor
+      let lightStroke = NSColor(srgbRed: 34/255,green: 32/255,blue: 26/255,alpha: 0.5).cgColor
+      let darkStroke = NSColor.white.withAlphaComponent(0.5).cgColor
       XCTAssertEqual(ring.strokeColor, lightStroke)
       icon.synchronizeAnimation(presented: true)
       let epoch = ring.animation(forKey: RadiusNativeFaviconLoadingMotion.sweepKey)?.beginTime
