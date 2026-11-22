@@ -40,6 +40,14 @@ test('the Codex runner reads the Other Macs switch where Radius keeps it, and th
   assert.equal(otherMacsEnabled(env({ RADIUS_CLAUDE_REMOTE_WORKSPACES: '1' })), true)
   writeFileSync(join(home, 'config.toml'), 'this is = not [toml')
   assert.equal(otherMacsEnabled(env()), false)
+
+  // `~` in RADIUS_HOME means the same folder here as it does where Settings writes the switch.
+  const previousHome = process.env.HOME
+  process.env.HOME = home
+  t.after(() => { process.env.HOME = previousHome })
+  mkdirSync(join(home, 'radius-dev'))
+  writeFileSync(join(home, 'radius-dev', 'config.toml'), '[preferences]\nclaude_code_other_macs = true\n')
+  assert.equal(otherMacsEnabled({ RADIUS_HOME: '~/radius-dev' }), true)
 })
 
 const mini: RemoteHost = { name: 'mini', target: 'mini', user: 'm6' }
@@ -225,7 +233,7 @@ import { createHash } from 'node:crypto'
 import { chmodSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-import { runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
+import { abortCodexBridgeRun, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import { codexVendorTriple } from '../../src/main/lib/codex/binary.ts'
 import { getCodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
 
@@ -268,6 +276,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (method === 'thread/resume') {
     rollout = params.path || rolloutFor(params.threadId)
     if (!fs.existsSync(rollout)) return send({ id, error: { code: -32000, message: 'no rollout found at ' + rollout } })
+    if (fs.existsSync(path.join(process.env.HOME, 'refuse-resume'))) return send({ id, error: { code: -32000, message: 'the thread cannot be opened here' } })
     return send({ id, result: { thread: { id: params.threadId, path: rollout }, model: 'gpt-test' } })
   }
   if (method === 'turn/start') {
@@ -294,7 +303,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 `
 }
 
-test('a Codex chat asked to move goes to the other Mac and carries on in the same turn, then comes home the same way', { skip: process.platform !== 'darwin' }, async (t) => {
+type Sent = { ends: Array<{ ok: boolean; reason?: string; message?: string }>; events: Array<{ kind: string; status?: string; payload?: Record<string, any> }> }
+
+/**
+ * This Mac with a stand-in Codex, and another Mac behind a stand-in ssh with
+ * the same Codex pinned in Radius's runtime folder. `sshPrelude` is shell run
+ * by the stand-in ssh before each remote command line (in `$last`).
+ */
+function twoMacs(t: test.TestContext, options: { sshPrelude?: string } = {}) {
   const root = scratch(t)
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
   const triple = codexVendorTriple('darwin', arch) ?? ''
@@ -314,8 +330,10 @@ test('a Codex chat asked to move goes to the other Mac and carries on in the sam
   writeFileSync(join(resources, 'agent-runtimes', 'manifest.yaml'), [
     'schemaVersion: 1', '', 'agents:', '  codex:', '    source: npm', '    package: "@openai/codex"', '    version: "9.9.9"', '    outputResource: codex', '    platforms:',
     `      darwin-${arch}:`, `        package: "@openai/codex-darwin-${arch}"`, `        vendorTriple: ${triple}`, '        binaryPath: bin/codex',
-    '        download:', // Never fetched: the runtime is already on the stand-in Mac. The manifest only accepts the npm registry.
-    `          url: https://registry.npmjs.org/@openai/codex/-/codex-9.9.9-darwin-${arch}.tgz`, '          integrity: sha512-AAAA',
+    '        download:',
+    // Never fetched: the runtime is already on the stand-in Mac. The manifest only accepts the npm registry.
+    `          url: https://registry.npmjs.org/@openai/codex/-/codex-9.9.9-darwin-${arch}.tgz`,
+    '          integrity: sha512-AAAA',
     `          executablePath: ${executablePath}`, '          fileIntegrities:', `            ${executablePath}: ${integrity}`, '',
   ].join('\n'))
 
@@ -325,14 +343,13 @@ test('a Codex chat asked to move goes to the other Mac and carries on in the sam
   mkdirSync(dirname(remoteRuntime), { recursive: true })
   writeFileSync(remoteRuntime, source, { mode: 0o755 })
   const ssh = join(root, 'fake-ssh')
-  writeFileSync(ssh, `#!/bin/sh\nfor last; do :; done\nHOME=${JSON.stringify(remoteHome)} exec /bin/sh -c "$last"\n`)
+  writeFileSync(ssh, `#!/bin/sh\nfor last; do :; done\n${options.sshPrelude ?? ''}\nHOME=${JSON.stringify(remoteHome)} exec /bin/sh -c "$last"\n`)
   chmodSync(ssh, 0o755)
 
   const radiusHome = join(root, 'radius-home')
-  const names = ['RADIUS_SSH', 'RADIUS_HOME', 'RADIUS_CLAUDE_REMOTE_HOSTS', 'RADIUS_CLAUDE_REMOTE_WORKSPACES', 'RADIUS_CODEX_REMOTE_LOCATION', 'BROWSER_SHELL_RADIUS_CODEX_HOME'] as const
+  const names = ['RADIUS_SSH', 'RADIUS_HOME', 'RADIUS_CLAUDE_REMOTE_HOSTS', 'RADIUS_CLAUDE_REMOTE_WORKSPACES', 'BROWSER_SHELL_RADIUS_CODEX_HOME'] as const
   const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]))
   Object.assign(process.env, { RADIUS_SSH: ssh, RADIUS_HOME: radiusHome, RADIUS_CLAUDE_REMOTE_HOSTS: 'mini=mini', RADIUS_CLAUDE_REMOTE_WORKSPACES: '1' })
-  delete process.env.RADIUS_CODEX_REMOTE_LOCATION
   delete process.env.BROWSER_SHELL_RADIUS_CODEX_HOME
   const resourcesDescriptor = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
   Object.defineProperty(process, 'resourcesPath', { configurable: true, value: resources })
@@ -347,11 +364,13 @@ test('a Codex chat asked to move goes to the other Mac and carries on in the sam
 
   const project = join(root, 'project')
   mkdirSync(project)
-  const conversationId = `conversation-move-${Date.now()}`
-  const send = async (text: string): Promise<{ ends: Array<{ ok: boolean; reason?: string; message?: string }>; events: Array<{ kind: string; status?: string; payload?: Record<string, any> }> }> => {
+  const conversationId = `conversation-move-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  let lastRequestId = ''
+  const send = async (text: string): Promise<Sent> => {
     const requestId = `request-${Math.random().toString(36).slice(2)}`
-    const ends: Array<{ ok: boolean; reason?: string; message?: string }> = []
-    const events: Array<{ kind: string; status?: string; payload?: Record<string, any> }> = []
+    lastRequestId = requestId
+    const ends: Sent['ends'] = []
+    const events: Sent['events'] = []
     await runCodexBridgeChat({
       requestId, chatId: 'chat-move', cwd: project,
       request: {
@@ -364,15 +383,26 @@ test('a Codex chat asked to move goes to the other Mac and carries on in the sam
         request: { scopeId: 'scope-move', messages: [{ id: `user-${requestId}`, role: 'user', parts: [{ type: 'text', text }] }] },
       },
       sink: {
-        emitCanonicalEvents: (batch: Array<{ kind: string; status?: string; payload?: Record<string, any> }>) => { events.push(...batch) },
+        emitCanonicalEvents: (batch: Sent['events']) => { events.push(...batch) },
         authFallback: () => {},
         end: (payload: { ok: boolean; reason?: string; message?: string }) => { ends.push({ ok: payload.ok, reason: payload.reason, message: payload.message }) },
       },
     } as unknown as RunOptions)
     return { ends, events }
   }
-  const requests = (): Array<{ home: string; cwd: string; method: string; params: any }> => readFileSync(logPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
-  const moveRows = (events: Array<{ kind: string; status?: string; payload?: Record<string, any> }>) => events
+  const requests = (): Array<{ home: string; cwd: string; method: string; params: any }> => (existsSync(logPath) ? readFileSync(logPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [])
+  const moveRows = (events: Sent['events']) => events.filter((event) => event.payload?.toolName === 'switch_workspace')
+  return {
+    root, project, remoteHome, radiusHome, conversationId, lentToken, send, requests, moveRows,
+    lastRequestId: () => lastRequestId,
+    remoteCodexHome: join(remoteHome, '.radius/remote-codex/home'),
+    localCodexHome: join(radiusHome, 'agents/codex/chatgpt'),
+  }
+}
+
+test('a Codex chat asked to move goes to the other Mac and carries on in the same turn, then comes home the same way', { skip: process.platform !== 'darwin' }, async (t) => {
+  const { project, remoteHome, radiusHome, conversationId, lentToken, send, requests, remoteCodexHome, localCodexHome } = twoMacs(t)
+  const moveRows = (events: Sent['events']) => events
     .filter((event) => event.payload?.toolName === 'switch_workspace')
     .map((event) => [event.kind, event.status])
 
@@ -389,8 +419,6 @@ test('a Codex chat asked to move goes to the other Mac and carries on in the sam
   // It went on in that Mac's home folder, in the same turn.
   assert.ok(there.events.some((event) => event.kind === 'message.completed' && event.payload?.text === `arrived: ${remoteHome}`))
 
-  const remoteCodexHome = join(remoteHome, '.radius/remote-codex/home')
-  const localCodexHome = join(radiusHome, 'agents/codex/chatgpt')
   const remoteRollout = join(remoteCodexHome, 'sessions/2026/11/21/rollout-thread-1.jsonl')
   const localRollout = join(localCodexHome, 'sessions/2026/11/21/rollout-thread-1.jsonl')
   const log = requests()
@@ -425,4 +453,41 @@ test('a Codex chat asked to move goes to the other Mac and carries on in the sam
     [remoteCodexHome, remoteRollout],
     [localCodexHome, null],
   ])
+})
+
+test('a thread that Codex never gets at the destination stays where it was, and its move row says why', { skip: process.platform !== 'darwin' }, async (t) => {
+  const macs = twoMacs(t)
+  // The other Mac is reachable and takes the copy, but its Codex cannot open the thread.
+  writeFileSync(join(macs.remoteHome, 'refuse-resume'), '')
+  const sent = await macs.send('please move to the mac mini')
+  assert.equal(sent.ends.length, 1)
+  assert.equal(sent.ends[0].ok, false)
+  assert.equal(sent.ends[0].reason, 'error')
+  // The row does not stay on "Moving": it ends as a move that did not happen, with the reason.
+  const rows = macs.moveRows(sent.events)
+  assert.deepEqual(rows.map((event) => [event.kind, event.status]), [['tool.started', 'running'], ['tool.completed', 'completed'], ['tool.started', 'running'], ['tool.completed', 'failed']])
+  assert.match(rows[3].payload?.result?.error?.message ?? '', /^Could not move the Codex session to mini:.*remote-home\. .*the thread cannot be opened here.* This session is still on this Mac:/s)
+  // The copy where it came from is still the whole conversation: the next message runs here.
+  assert.equal(getCodexBridgeThreadStore().getLocation(macs.conversationId), null)
+  const after = await macs.send('come home')
+  assert.equal(macs.requests().filter((entry) => entry.method === 'thread/resume').at(-1)?.home, macs.localCodexHome)
+  assert.match(after.ends[0].message ?? '', /already on this Mac|^$/)
+})
+
+test('Stop pressed while the conversation is being copied ends the turn there, and Codex is not started on the other Mac', { skip: process.platform !== 'darwin' }, async (t) => {
+  // The copy to the other Mac takes a while.
+  const macs = twoMacs(t, { sshPrelude: 'case "$last" in *radius-copy-*) sleep 1 ;; esac' })
+  const sending = macs.send('please move to the mac mini')
+  // Wait until the model's own step has ended and the copy is under way, then stop.
+  for (let waited = 0; waited < 6_000 && !macs.requests().some((entry) => entry.method === 'turn/start'); waited += 25) await new Promise((resolve) => setTimeout(resolve, 25))
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  abortCodexBridgeRun(macs.lastRequestId())
+  const sent = await sending
+  assert.deepEqual(sent.ends, [{ ok: false, reason: 'aborted', message: undefined }])
+  const rows = macs.moveRows(sent.events)
+  assert.deepEqual([rows.at(-1)?.kind, rows.at(-1)?.status], ['tool.completed', 'failed'])
+  assert.match(rows.at(-1)?.payload?.result?.error?.message ?? '', /^The move to mini:.* was stopped\. This session is still on this Mac:/)
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(macs.requests().some((entry) => entry.home === macs.remoteCodexHome), false, 'no Codex ran on the other Mac')
+  assert.equal(getCodexBridgeThreadStore().getLocation(macs.conversationId), null)
 })

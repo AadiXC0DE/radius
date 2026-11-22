@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { parse } from 'smol-toml'
 
 import type { ToolDefinition } from '@main/lib/browser-use/types.ts'
+import { expandRadiusBrowserHomePath } from '@main/lib/persistence/radius-browser-state.ts'
 import { askedFolderProblem, resolveFolderOnHost, type FolderLookups, type MoveDestination } from '@main/lib/remote-macs/destination.ts'
 import { copyFile, findRemoteHost, prepareHost, type RemoteHost } from '@main/lib/remote-macs/host.ts'
 import {
@@ -40,7 +41,9 @@ export function otherMacsEnabled(env: NodeJS.ProcessEnv = process.env): boolean 
   if (override === '1') return true
   if (override === '0') return false
   try {
-    const radiusHome = env.RADIUS_HOME?.trim() || join(homedir(), '.radius')
+    // The same folder Settings writes to, `~` and all.
+    const configured = env.RADIUS_HOME?.trim()
+    const radiusHome = configured ? expandRadiusBrowserHomePath(configured) : join(homedir(), '.radius')
     const config = parse(readFileSync(join(radiusHome, 'config.toml'), 'utf8')) as { preferences?: Record<string, unknown> }
     return config.preferences?.claude_code_other_macs === true
   } catch {
