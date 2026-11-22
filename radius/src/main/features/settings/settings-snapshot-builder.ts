@@ -43,7 +43,7 @@ import { defaultDownloadDirectory, generalDownloadSession } from './general-down
 import { buildGeneralSettingsRows } from './general-settings-snapshot'
 import { buildClaudeOtherMacsRows } from './claude-other-macs-snapshot'
 import { claudeOtherMacsSignIn } from './claude-other-macs-sign-in'
-import { listRemoteHosts } from '@main/lib/claude-code/remote-host'
+import { listRemoteHosts } from '@main/lib/remote-macs/host'
 import { getSpaceDownloadSettings } from './space-download-settings'
 import { buildSpaceSettingsSnapshot, spaceSettingsTabCounts } from './space-settings-snapshot'
 import { PROFILE_COLOR_PALETTE, resolveProfileColor } from '@shared/profiles/palette'

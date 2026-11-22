@@ -70,8 +70,8 @@ import {
   createClaudeCodeBrowserToolDefinitions,
 } from './dynamic-tools.ts'
 import { ensureClaudeCodeExecutable, pinnedClaudeCodeRuntime } from './binary.ts'
-import type { RemoteHost } from './remote-host.ts'
-import { remoteClaudePreferences, type RemoteClaudePreferences } from './remote-preferences.ts'
+import type { RemoteHost } from '@main/lib/remote-macs/host.ts'
+import { remoteClaudePreferences, type RemoteClaudePreferences } from '@main/lib/remote-macs/preferences.ts'
 import { claudeCodeRemoteSpawnConfigFromEnv, type ClaudeCodeRemoteSpawnConfig } from './remote-spawn.ts'
 import {
   ClaudeCodeRemoteSessions,

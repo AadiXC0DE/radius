@@ -18,7 +18,7 @@ import {
   resetPreparedHosts,
   runScript,
   type RemoteHost,
-} from '../../src/main/lib/claude-code/remote-host.ts'
+} from '../../src/main/lib/remote-macs/host.ts'
 
 /**
  * A stand-in "other Mac": ssh is replaced by a script that runs the remote
@@ -86,13 +86,13 @@ test('a host with the pinned runtime is ready without installing anything', asyn
   mkdirSync(runtime, { recursive: true })
   writeFileSync(join(runtime, 'claude'), '#!/bin/sh\n')
   chmodSync(join(runtime, 'claude'), 0o755)
-  const ready = await prepareHost(host, { version: '0.3.312', executable: 'package/claude', downloads: {} })
+  const ready = await prepareHost(host, { agentId: 'claude-code', label: 'Claude Code', version: '0.3.312', executable: 'package/claude', downloads: {} })
   assert.deepEqual(ready, { home, arch, installed: false })
 })
 
 test('a host without the runtime and without a download for it fails with a reason, and is tried again next time', async (t) => {
   const { host, home } = otherMac(t)
-  const plan = { version: '0.3.312', executable: 'package/claude', downloads: {} }
+  const plan = { agentId: 'claude-code', label: 'Claude Code', version: '0.3.312', executable: 'package/claude', downloads: {} }
   await assert.rejects(() => prepareHost(host, plan), /Could not get mini ready for Claude Code 0\.3\.312: Radius has no Claude Code 0\.3\.312 download for this Mac/)
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
   const runtime = join(home, '.radius', 'agent-runtimes', 'claude-code', '0.3.312', `darwin-${arch}`, 'package')
@@ -190,7 +190,7 @@ test('a saved Mac is checked on every script: a different Mac at the same addres
   )
   assert.equal(existsSync(join(home, 'copied')), false)
   await assert.rejects(
-    () => prepareHost(changed, { version: '0.3.312', executable: 'package/claude', downloads: {} }),
+    () => prepareHost(changed, { agentId: 'claude-code', label: 'Claude Code', version: '0.3.312', executable: 'package/claude', downloads: {} }),
     /A different Mac now answers at mini/,
   )
   // An id is embedded in the script, so anything that is not an id never gets that far.
@@ -207,7 +207,7 @@ test('a runtime that is already there is held to the pinned checksum, not just t
   chmodSync(join(runtime, 'claude'), 0o755)
   const integrity = `sha512-${createHash('sha512').update(genuine).digest('base64')}`
   const download = { version: '0.3.312', target: `darwin-${arch}`, url: 'https://registry.npmjs.org/x.tgz', integrity: 'sha512-AAAA', executablePath: 'package/claude', executableIntegrity: integrity }
-  const plan = { version: '0.3.312', executable: 'package/claude', downloads: { [arch]: download } }
+  const plan = { agentId: 'claude-code', label: 'Claude Code', version: '0.3.312', executable: 'package/claude', downloads: { [arch]: download } }
   assert.equal((await prepareHost(host, plan)).installed, false)
 
   // Replaced by something else with the same name: refused, and nothing is deleted or reinstalled over it.

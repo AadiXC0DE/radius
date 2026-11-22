@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk'
 
-import type { RemoteHost } from './remote-host.ts'
+import type { RemoteHost } from '@main/lib/remote-macs/host.ts'
 import type { MoveDestination, SessionLocation } from './remote-sessions.ts'
 
 /** MCP server name; the tool is exposed as `mcp__radius_workspace__switch_workspace`. */
