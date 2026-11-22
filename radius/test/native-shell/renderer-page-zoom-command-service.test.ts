@@ -65,6 +65,19 @@ test('page zoom command service reports a missing target without publishing', ()
   assert.equal(fixture.logs.at(-1)?.detail.error, 'missing-active-web-contents')
 })
 
+test('reset clears visual magnification even when layout zoom is already 100%', () => {
+  const fixture = createFixture()
+  let magnification = 2
+  const target = {
+    id: 7,
+    getZoomLevel: () => 0,
+    resetZoom: () => { magnification = 1 },
+  }
+  assert.equal(fixture.service.execute(target, 'reset'), true)
+  assert.equal(magnification, 1)
+  assert.equal(fixture.published[0]?.zoomPercent, 100)
+})
+
 test('page zoom command service supports level-only Electron targets', () => {
   const fixture = createFixture()
   let level = 0

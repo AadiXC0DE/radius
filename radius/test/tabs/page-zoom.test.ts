@@ -40,6 +40,17 @@ test('page zoom formats factors as percentages', () => {
   assert.equal(zoomFactorToPercent(Number.NaN), 100)
 })
 
+test('reset prefers the native operation that also clears pinch magnification', () => {
+  let resets = 0
+  const target = {
+    resetZoom: () => { resets++ },
+    setZoomFactor: () => { assert.fail('layout-only reset leaves pinch zoom behind') },
+    setZoomLevel: () => { assert.fail('layout-only reset leaves pinch zoom behind') },
+  }
+  assert.equal(applyPageZoom(target, 'reset'), true)
+  assert.equal(resets, 1)
+})
+
 test('page zoom falls back to zoom levels when factor APIs are unavailable', () => {
   let level = 0
   const target = {
