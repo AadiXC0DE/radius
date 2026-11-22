@@ -1084,7 +1084,8 @@ test('extractBrowserProfiles reads Safari History.db entries and visits when ava
   assert.equal(profile?.history?.entries?.[0]?.visits?.[0]?.visitTime, 1700000000000)
 })
 
-test('extractBrowserProfiles reads Safari Bookmarks.plist through XML fallback when data blobs block JSON', () => {
+// Runs the real /usr/bin/plutil, which only exists on macOS.
+test('extractBrowserProfiles reads Safari Bookmarks.plist through XML fallback when data blobs block JSON', { skip: process.platform !== 'darwin' }, () => {
   const home = mkdtempSync(join(tmpdir(), 'profile-extractor-safari-bookmarks-home-'))
   const safariPath = join(home, 'Library', 'Safari')
   mkdirSync(safariPath, { recursive: true })
