@@ -6,7 +6,9 @@ export interface StableSpaceWindow {
   presentBrowserViewportSource(source: StableSpaceWindow): boolean
 }
 
-type Surface<W> = { host: W; active: W; members: Set<W>; closing: Promise<boolean> | null; neutral?: boolean }
+type Surface<W> = { host: W; active: W; members: Set<W>; closing: Promise<boolean> | null; neutral?: boolean
+  /** When the visible Space last changed, for diagnostics only. */
+  presentedAt?: number }
 
 export interface StableSpaceLifecycle<W> {
   cancelSwitches(window: W): void
@@ -23,6 +25,7 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
   private readonly surfaces = new Map<number, Surface<W>>()
   private readonly removingMembers = new Set<number>()
   private readonly allowedCloses = new Set<number>()
+  private readonly closeCancellations = new Map<Surface<W>, () => void>()
   private readonly deactivationListeners = new Map<W, Set<() => void>>()
 
   constructor(private readonly chrome: {
@@ -82,6 +85,15 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
   isUncoordinatedBackingClose(window: W): boolean {
     const surface = this.surfaces.get(window.id)
     return Boolean(surface && surface.host !== window && !this.allowedCloses.has(window.id))
+  }
+
+  /** What a window is while its contents are leased to another window, or
+   * null for a physical surface (a host, or a window with no surface). */
+  backing(window: W): { host: W; active: boolean; closing: boolean; msSincePresented: number | null } | null {
+    const surface = this.surfaces.get(window.id)
+    if (!surface || surface.host === window) return null
+    return { host: surface.host, active: surface.active === window, closing: Boolean(surface.closing),
+      msSincePresented: surface.presentedAt === undefined ? null : Math.max(0, Date.now() - surface.presentedAt) }
   }
 
   /** A backing NSWindow has no user-facing content while its lease is held.
@@ -146,6 +158,7 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
       throw error
     }
     surface.active = target
+    surface.presentedAt = Date.now()
     // Both engine and chrome committed. Failed/rolled-back switches above must
     // not cancel source-owned prompts.
     this.notifyDeactivated(source)
@@ -158,10 +171,15 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
   presentClosePrompt(window: W): ((accepted: boolean) => void) | null {
     const surface = this.surfaces.get(window.id)
     if (!surface?.closing || !this.allowedCloses.has(window.id) || !this.lifecycle) return null
+    const closing = surface.closing
     this.lifecycle.show(surface.host)
     return accepted => {
-      if (accepted && surface.closing && !surface.host.isDestroyed()) this.lifecycle?.hide(surface.host)
+      if (accepted && surface.closing === closing && !surface.host.isDestroyed()) this.lifecycle?.hide(surface.host)
     }
+  }
+
+  cancelClosePasses(): void {
+    for (const cancel of [...this.closeCancellations.values()]) cancel()
   }
 
   /** Close ordinary runtimes first, host last. Never bypass native unload
@@ -171,34 +189,57 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
     if (!surface || !this.lifecycle) return Promise.reject(new Error('No retained browser surface.'))
     if (surface.closing) return surface.closing
     const lifecycle = this.lifecycle
-    const pending = Promise.resolve().then(async () => {
+    let settleCancellation: (accepted: boolean) => void = () => {}
+    const cancellation = new Promise<boolean>(resolve => { settleCancellation = resolve })
+    const restore = () => {
+      if (!surface.host.isDestroyed() && !surface.active.isDestroyed()) {
+        lifecycle.selected(surface.active, true)
+        lifecycle.show(surface.host)
+      }
+    }
+    const cancel = () => {
+      if (surface.closing !== pending) return
+      surface.closing = null
+      for (const member of surface.members) this.allowedCloses.delete(member.id)
+      this.allowedCloses.delete(surface.host.id)
+      settleCancellation(false)
+      try { restore() }
+      catch (error) { console.warn('[spaces] Unable to restore cancelled close presentation', error) }
+    }
+    const current = () => surface.closing === pending
+    const work = Promise.resolve().then(async () => {
+      if (!current()) return false
       for (const member of surface.neutral ? surface.members : [surface.host]) lifecycle.cancelSwitches(member)
       lifecycle.hide(surface.host)
       const order = [...surface.members].filter(member => member !== surface.host && member !== surface.active)
       if (surface.active !== surface.host) order.push(surface.active)
       order.push(surface.host)
       for (const member of order) {
+        if (!current()) return false
         if (member.isDestroyed()) continue
         if (surface.host.isDestroyed()) return false
         if (!surface.neutral || member !== surface.host) await lifecycle.ready(member)
+        if (!current()) return false
         if (member.isDestroyed()) continue
         if (surface.host.isDestroyed()) return false
         this.allowedCloses.add(member.id)
         try {
           if (!await lifecycle.requestClose(member)) return false
-        } finally { this.allowedCloses.delete(member.id) }
+          if (!current()) return false
+        } finally { if (current()) this.allowedCloses.delete(member.id) }
       }
       return true
-    }).finally(() => {
-      if (surface.closing === pending) surface.closing = null
+    })
+    const pending = Promise.race([work, cancellation]).finally(() => {
+      if (this.closeCancellations.get(surface) === cancel) this.closeCancellations.delete(surface)
+      if (!current()) return
+      surface.closing = null
       // Successful teardown never changes the restore choice. A veto or
       // failure must leave the surviving window visible and usable.
-      if (!surface.host.isDestroyed() && !surface.active.isDestroyed()) {
-        lifecycle.selected(surface.active, true)
-        lifecycle.show(surface.host)
-      }
+      restore()
     })
     surface.closing = pending
+    this.closeCancellations.set(surface, cancel)
     return pending
   }
 

@@ -202,6 +202,7 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
         cancelBrowserShellUpdateRestart: controller.cancelBrowserShellUpdateRestart,
         createdWindow: window, window, spaceIdsByWindow: new Map([[window.id, 'personal']]),
         profileSpaceHost: () => ({ isDestroyed: () => false, isVisible: () => true }),
+        activeProfileSpaceWindow: () => window,
         profileSpaces: { activate() {} }, showWindowRespectingActivationMode() {},
       })
     },

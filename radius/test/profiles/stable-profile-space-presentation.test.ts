@@ -338,6 +338,27 @@ test('unexpected host teardown dissolves all leases and rehosts surviving native
   assert.equal(f.surface.closed(f.a.id), null, 'cleanup is idempotent')
 })
 
+test('global cancellation settles a held readiness pass and fences its late continuation from a retry', async () => {
+  const f = lifecycleFixture()
+  let release!: () => void
+  f.ready(() => new Promise<void>(resolve => { release = resolve }))
+  const old = f.surface.close(f.a)
+  await Promise.resolve()
+  f.surface.cancelClosePasses()
+  assert.equal(await old, false, 'cancellation must not wait for the missing readiness reply')
+  assert.equal(f.surface.isClosing(f.a), false)
+  assert.equal(f.visible(), true)
+  f.ready(async () => {})
+  f.veto(2)
+  assert.equal(await f.surface.close(f.a), false)
+  release()
+  await Promise.resolve(); await Promise.resolve()
+  assert.deepEqual(f.closed, [], 'the old pass must not issue another native close')
+  f.veto(0)
+  assert.equal(await f.surface.close(f.a), true)
+  assert.deepEqual(f.closed, [2, 3, 1])
+})
+
 test('host destruction during cold readiness settles close without touching surviving runtimes', async () => {
   const f = lifecycleFixture()
   let release!: () => void
@@ -503,4 +524,19 @@ test('failed replacement lease clears every stale host mapping before recovering
   assert.equal(errors.length, 1)
   assert.deepEqual(recovered, [2, 3])
   assert.equal(b.destroyed || c.destroyed, false)
+})
+
+test('a leased Space window is told apart from the surface that shows it', () => {
+  const { host, bootstrap, imported, surface } = neutralFixture()
+  surface.attach(bootstrap, imported)
+  assert.equal(surface.backing(host), null, 'the host is what the user sees')
+  assert.equal(surface.backing(new Window(999)), null, 'a window with no surface is its own surface')
+  const selected = surface.backing(bootstrap), background = surface.backing(imported)
+  assert.deepEqual([selected?.host, selected?.active, selected?.closing, selected?.msSincePresented], [host, true, false, null])
+  assert.deepEqual([background?.host, background?.active], [host, false])
+  surface.present(bootstrap, imported)
+  const afterSwitch = surface.backing(imported)
+  assert.equal(afterSwitch?.active, true)
+  assert.equal(typeof afterSwitch?.msSincePresented, 'number', 'how long since the visible Space changed')
+  assert.equal(surface.backing(bootstrap)?.active, false)
 })

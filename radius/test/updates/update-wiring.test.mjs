@@ -632,7 +632,10 @@ test('user-initiated updates install and relaunch after the download finishes', 
   'the last window of an update restart must not start an ordinary quit')
   assert.ok(allClosed.indexOf('updateRestartWindowClose.allClosed()') < allClosed.indexOf('startupNativeNuxInProgress && !appQuitRequested'),
     'onboarding must not hold an accepted update restart with no windows')
-  assert.match(mainSource, /updateRestartWindowCloseGuarded = false\n\s+\/\/[^\n]*\n\s+updateRestartWindowClose\.cancelled\(\)/)
+  const disarm = mainSource.slice(mainSource.indexOf('function armUpdateRestartWindowCloseGuard()'),
+    mainSource.indexOf('function restoreRecentlyClosedWindowEntry('))
+  assert.match(disarm, /if \(generation !== updateRestartCloseGeneration\) return/)
+  assert.match(disarm, /updateRestartWindowCloseGuarded = false[\s\S]*appQuitPresentation\.cancel\(\)[\s\S]*updateRestartWindowClose\.cancelled\(\)/)
   assert.match(electronSdkSource, /installAfterDownload = true/)
   assert.match(electronSdkSource, /runtime\.installDownloadedUpdate\(\)/)
   assert.match(electronSdkSource, /options\.autoUpdater\.autoRunAppAfterInstall = true/)

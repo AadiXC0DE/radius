@@ -13,11 +13,34 @@ export const stableProfileWindowEnabled = process.platform === 'darwin'
 export type SpacePresentationWindow = BrowserWindow & StableSpaceWindow
 let presentation: StableProfileSpacePresentation<SpacePresentationWindow> | null = null
 
+/** A Space window accepted its close and then neither closed nor refused. */
+export type SpaceWindowCloseStall = {
+  windowId: number
+  hostWindowId: number
+  activeSource: boolean
+  elapsedMs: number
+  tabPrompts: number
+}
+
+/** A Space window whose contents are shown by its host became visible itself. */
+export type BackingWindowExposure = {
+  windowId: number
+  hostWindowId: number
+  activeSource: boolean
+  focused: boolean
+  hostVisible: boolean
+  hostFocused: boolean
+  closing: boolean
+  msSincePresented: number | null
+}
+
 export function configureProfileSpacePresentation(
   chrome: ConstructorParameters<typeof StableProfileSpacePresentation<SpacePresentationWindow>>[0],
   lifecycle: Omit<NonNullable<ConstructorParameters<typeof StableProfileSpacePresentation<SpacePresentationWindow>>[1]>, 'requestClose'>,
+  observers: { closeStalled?(stall: SpaceWindowCloseStall): void } = {},
 ): void {
-  if (stableProfileWindowEnabled) presentation = new StableProfileSpacePresentation<SpacePresentationWindow>({
+  if (!stableProfileWindowEnabled) return
+  const surfaces = new StableProfileSpacePresentation<SpacePresentationWindow>({
     ...chrome,
     focus: target => {
       // The focus callback runs after surface.active commits. chrome.present
@@ -26,11 +49,20 @@ export function configureProfileSpacePresentation(
       refreshSplitPaneShortcutScope()
       chrome.focus(target)
     },
-  }, { ...lifecycle, requestClose: requestProfileWindowClose })
+  }, { ...lifecycle,
+    requestClose: window => requestProfileWindowClose(window, { onStalled: stall => {
+      observers.closeStalled?.({ windowId: window.id, hostWindowId: surfaces.host(window).id,
+        activeSource: surfaces.active(window) === window, ...stall })
+    } }) })
+  presentation = surfaces
 }
 
 export function profileSpaceIsClosing(window: BrowserWindow): boolean {
   return presentation?.isClosing(window as SpacePresentationWindow) ?? false
+}
+
+export function cancelProfileSurfaceClosePasses(): void {
+  presentation?.cancelClosePasses()
 }
 
 export function presentProfileSpaceClosePrompt(window: BrowserWindow): ((accepted: boolean) => void) | null {
@@ -66,6 +98,33 @@ export function installProfileSurfaceCloseHandler(
     registerWindowCloseDeferral(event, completion)
     event.preventDefault()
     void completion.catch(reportError)
+  })
+}
+
+/** Nothing should show a Space window while its host shows its contents: the
+ * window is empty, and it looks like a second, blank browser window. Several
+ * native and app paths still name a tab's own window when they mean the window
+ * the user sees. Put such a window straight back, leave the selected Space
+ * alone, and say which window it was so the path that showed it can be found. */
+export function installBackingWindowExposureGuard(
+  window: BrowserWindow,
+  exposed: (exposure: BackingWindowExposure) => void,
+  reportError: (error: unknown) => void,
+): void {
+  if (!presentation) return
+  window.on('show', () => {
+    const backing = presentation?.backing(window as SpacePresentationWindow)
+    if (!backing || backing.host.isDestroyed()) return
+    const exposure: BackingWindowExposure = { windowId: window.id, hostWindowId: backing.host.id,
+      activeSource: backing.active, focused: window.isFocused(), hostVisible: backing.host.isVisible(),
+      hostFocused: backing.host.isFocused(), closing: backing.closing, msSincePresented: backing.msSincePresented }
+    try {
+      window.hide()
+      // The empty window took the keyboard from the surface the user is using.
+      if (exposure.focused && exposure.hostVisible) backing.host.focus()
+    } catch (error) { reportError(error) }
+    try { exposed(exposure) }
+    catch (error) { reportError(error) }
   })
 }
 
