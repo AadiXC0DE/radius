@@ -1,5 +1,9 @@
 {
   "$schema": "https://turborepo.com/schema.json",
+  "globalDependencies": [
+    "tsconfig.base.json",
+    "tsconfig.json"
+  ],
   "globalPassThroughEnv": [
     "CI"
   ],
@@ -41,19 +45,22 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         ".env*"
-      ]
+      ],
+      "cache": false
     },
     "test:pack": {
       "dependsOn": [
         "^build",
         "transit"
-      ]
+      ],
+      "cache": false
     },
     "typecheck": {
       "dependsOn": [
         "^typecheck",
         "transit"
-      ]
+      ],
+      "cache": false
     }
   }
 }

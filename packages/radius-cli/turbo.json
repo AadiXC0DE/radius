@@ -1,9 +1,18 @@
 {
   "$schema": "https://turborepo.com/schema.json",
-  "extends": ["//"],
+  "extends": [
+    "//"
+  ],
   "tasks": {
     "test": {
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/website/public/install.sh"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/website/public/install.sh"
+      ],
+      "cache": true
+    },
+    "typecheck": {
+      "cache": true
     }
   }
 }
