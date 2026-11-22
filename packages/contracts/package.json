@@ -4,12 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "pnpm -C ../../radius exec tsc -p ../packages/contracts/tsconfig.json",
-    "typecheck": "pnpm -C ../../radius exec tsc --noEmit -p ../packages/contracts/tsconfig.json && pnpm -C ../../radius exec tsc --noEmit -p ../packages/contracts/tsconfig.type-tests.json"
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.type-tests.json"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.2"
   }
 }

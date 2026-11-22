@@ -7,9 +7,9 @@
     "profile-extractor": "./dist/cli.js"
   },
   "scripts": {
-    "build": "pnpm -C ../../radius exec tsc -p ../packages/profile-extractor/tsconfig.json",
-    "typecheck": "pnpm -C ../../radius exec tsc --noEmit -p ../packages/profile-extractor/tsconfig.json",
-    "test": "pnpm -C ../../radius exec tsx --test ../packages/profile-extractor/test/*.test.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "tsx --test test/*.test.ts",
     "extract": "pnpm run build && node ./dist/cli.js extract",
     "discover": "pnpm run build && node ./dist/cli.js discover"
   },
@@ -26,6 +26,8 @@
     "docs"
   ],
   "devDependencies": {
-    "@types/node": "^22.15.0"
+    "@types/node": "^22.15.0",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.2"
   }
 }
