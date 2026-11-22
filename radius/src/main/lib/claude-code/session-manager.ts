@@ -1290,9 +1290,10 @@ export class ClaudeCodeSessionManager {
     const localCwd = session.cwd
     const destination = describeLocation(to, localCwd)
     const origin = describeLocation(from, localCwd)
-    const failed = (reason: string): { note: string; notice: string } => ({
+    const failed = (reason: string): { note: string; notice: string; reason: string } => ({
       notice: `Could not move the Claude Code session to ${destination}.`,
       note: `[Radius] The move to ${destination} failed: ${reason} This session is still on ${origin}. Tell the user.`,
+      reason,
     })
 
     // Held until the session exists at its new place (or the move has failed):
@@ -1305,7 +1306,7 @@ export class ClaudeCodeSessionManager {
     }
     this.moves.set(conversationId, lock)
 
-    let outcome: { note: string; notice: string } | undefined
+    let outcome: { note: string; notice: string; reason?: string } | undefined
     const moving = (async (): Promise<void> => {
       try {
         await this.stopSession(conversationId, 'workspace-move')
@@ -1349,7 +1350,11 @@ export class ClaudeCodeSessionManager {
         )], carried.modelId)
       }
       const arrived = sameLocation(this.locationOf(conversationId), to)
-      if (!arrived) report({ state: 'failed', text: `${result.notice} This session is still on ${origin}.` })
+      // The row opens to why, in the words the model is given: what to fix is the person's to see too.
+      if (!arrived) {
+        const why = result.reason ? ` ${/[.!?]$/u.test(result.reason) ? result.reason : `${result.reason}.`}` : ''
+        report({ state: 'failed', text: `${result.notice}${why} This session is still on ${origin}.` })
+      }
       await this.continueAfterMove({
         session, from, to, base, extras, localCwd, outcome: result, failed, release, carried,
         onSessionReady: () => {
@@ -1359,7 +1364,10 @@ export class ClaudeCodeSessionManager {
         },
       })
     } finally {
-      this.cancelledMoves.delete(conversationId)
+      // A turn that moved once can ask to move again, and this call only returns when that turn ends:
+      // a stop meant for the later move, still in flight, is not this one's to clear.
+      const inFlight = this.moves.get(conversationId)
+      if (inFlight === undefined || inFlight === lock) this.cancelledMoves.delete(conversationId)
       // Whatever stopped the move before the turn found a session to go on in, the turn does not stay open.
       if (carried) this.endCarriedTurn(conversationId, carried, { ok: false, reason: 'aborted' })
       release()
@@ -1416,7 +1424,12 @@ export class ClaudeCodeSessionManager {
     const { session, from, to, base, extras, localCwd, outcome, failed, release } = args
     const conversationId = session.conversationId
     const movedTo = this.locationOf(conversationId)
-    const carried = args.carried && !args.carried.finished ? args.carried : undefined
+    // The turn that asked was stopped while its session was on the way: nothing is started in its place.
+    if (args.carried?.finished) {
+      if (!sameLocation(movedTo, to)) this.moveNotes.set(conversationId, outcome.note)
+      return
+    }
+    const carried = args.carried
 
     let handle: Pick<ClaudeCodeAgentTurnHandle, 'requestId' | 'runId' | 'sink' | 'controlLease'> | null = carried
       ? { requestId: carried.requestId, runId: carried.runId, sink: carried.sink, controlLease: extras?.browserHarnessControlLease }

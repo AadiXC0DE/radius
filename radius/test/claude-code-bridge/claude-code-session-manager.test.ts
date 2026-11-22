@@ -2328,7 +2328,11 @@ test('a move that fails leaves the session where it was and tells the model why'
     assert.deepEqual(human.ends, [])
     const moveRows = human.events.filter((event) => event.payload?.toolName === 'mcp__radius_workspace__switch_workspace')
     assert.deepEqual(moveRows.map((event) => [event.kind, event.status]), [['tool.started', 'running'], ['tool.completed', 'failed']])
-    assert.match((moveRows[1].payload?.result as { error?: { message?: string } }).error?.message ?? '', /^Could not move the Claude Code session to mini:\/Users\/m6\/app\. This session is still on this Mac:\/tmp\.$/)
+    // It opens to why, so the person can see what to fix.
+    assert.equal(
+      (moveRows[1].payload?.result as { error?: { message?: string } }).error?.message,
+      'Could not move the Claude Code session to mini:/Users/dev/app. Could not write the conversation where it will run: disk full. This session is still on this Mac:/tmp.',
+    )
     clients[1].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
     await first
     assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
@@ -2677,6 +2681,49 @@ test('Stop pressed while the session is moving ends the turn and nothing starts 
     assert.equal(options(1).remote, undefined)
     await manager.closeAll()
     await Promise.allSettled([again])
+  })
+})
+
+test('Stop pressed during a second move in the same turn stays stopped: the first move does not clear it', async () => {
+  await withWorkspaces(async () => {
+    const sessionId = '11111111-2222-4333-8444-555555555555'
+    let releaseReturn: () => void = () => {}
+    const returning = new Promise<void>((resolve) => { releaseReturn = resolve })
+    let agentTurns = 0
+    const { manager, clients, clientOptions } = managerWithFakes({
+      // Going to the mini is quick; coming back is still copying when Stop is pressed.
+      remoteSessions: movingRemote({ copyTranscript: async (_id, from) => { if (from.place) await returning } }),
+      startAgentTurn: () => { agentTurns += 1; return { requestId: 'agent-req', runId: 'agent-run', sink: recordingSink().sink } },
+    })
+    const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
+    const moveTool = (index: number) => options(index).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace
+    const human = recordingSink()
+    const request = startRequest({ conversationId: 'move-twice-stopped', text: 'Go to the mini, look, and come back' })
+    const first = manager.startTurn(turnOpts(request, human.sink))
+    await waitUntil(() => clients.length === 1)
+    clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
+    await moveTool(0).handler({ machine: 'mini', path: '/Users/dev/app' }, {})
+    clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+    clients[1].push({ type: 'system', subtype: 'init', session_id: sessionId })
+
+    // Same turn, now on the mini: it asks to come home, and the copy back takes a while.
+    assert.equal((await moveTool(1).handler({ machine: 'local' }, {})).isError, false)
+    clients[1].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await waitUntil(() => clients[1].closed)
+    assert.deepEqual(human.ends, [])
+
+    manager.interruptTurn(request.requestId)
+    await first
+    assert.deepEqual(human.ends, [{ ok: false, reason: 'aborted' }])
+    // The first move's own bookkeeping finishes now that its turn has ended; the stop still holds.
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    releaseReturn()
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    assert.equal(clients.length, 2, 'no process is started for the stopped turn')
+    assert.equal(agentTurns, 0, 'and no turn is started in its place')
+    assert.deepEqual(human.ends, [{ ok: false, reason: 'aborted' }])
+    await manager.closeAll()
   })
 })
 
