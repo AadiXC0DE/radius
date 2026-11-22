@@ -127,6 +127,7 @@ function splitRightFixture() {
       { tabId: 7, url: 'radius://terminal/', highlighted: true },
     ],
     splitTabWithNewTab: async (...args: unknown[]) => { calls.push(args); return 21 },
+    focusAdjacentSplitPane: async (...args: unknown[]) => { calls.push(args) },
   } as NativeBrowserShellTabsSourceSnapshot
   const service = new RendererNativeBrowserShortcutService(
     registry,
@@ -142,6 +143,45 @@ function splitRightFixture() {
     registry, service, calls, failures,
     update: (patch: Partial<NativeBrowserShellTabsSourceSnapshot>) => { current = { ...current, ...patch } },
   }
+}
+
+for (const [id, direction, accelerator] of [
+  ['tabs.focus-previous-pane', 'previous', 'Control+Alt+Left'],
+  ['tabs.focus-next-pane', 'next', 'Control+Alt+Right'],
+] as const) {
+  test(`${accelerator} reaches native pane focus once even when the page also forwards the key`, async () => {
+    const fixture = splitRightFixture()
+    let main!: (event: BrowserShortcutTriggerEvent) => void
+    let page!: (event: WebsiteKeybindingEventDetail) => void
+    const scheduled: Array<() => void> = []
+    fixture.registry.register(id, {}, () => assert.fail('native mode must not use the React fallback'), 'feature')
+    const transport = new RendererBrowserShortcutTransport(fixture.registry, {
+      addWebsiteKeybindingListener: listener => { page = listener; return () => {} },
+      onBrowserShortcut: listener => { main = listener; return () => {} },
+      dispatchUnhandled: () => assert.fail('unhandled pane focus'), now: () => 100,
+      schedule: callback => { scheduled.push(callback) }, confirmWebsiteConflict: () => false,
+      setKeybindingConflictPolicy: async () => {}, runBrowserShortcut: async () => assert.fail('loop'),
+    }, { ensureSubscription: () => {}, findWebsiteEntry: () => ({
+      ...getShortcut(id)!, conflictPolicy: 'radius-first',
+    } as BrowserShortcutSnapshotEntry) })
+    transport.start()
+    page({ accelerator, defaultPrevented: true })
+    main({ id })
+    scheduled.splice(0).forEach(callback => callback())
+    await Promise.resolve()
+    assert.deepEqual(fixture.calls, [[direction]])
+
+    const error = new Error('native pane activation failed')
+    fixture.update({ focusAdjacentSplitPane: async () => { throw error } })
+    main({ id })
+    await Promise.resolve()
+    assert.deepEqual(fixture.failures, [[id, error]])
+    const run = fixture.registry.get(id)!
+    fixture.service.stop()
+    run()
+    assert.deepEqual(fixture.calls, [[direction]], 'Released native owners do not keep acting')
+    transport.dispose()
+  })
 }
 
 for (const [shortcutId, direction, accelerator] of [

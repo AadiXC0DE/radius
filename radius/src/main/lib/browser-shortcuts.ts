@@ -1,4 +1,5 @@
 import { app, BrowserWindow, globalShortcut } from 'electron'
+import { hasSplitPaneShortcutScope, onSplitPaneShortcutScopeChanged } from './keybindings/split-pane-shortcut-scope'
 import {
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   getShortcut,
@@ -84,6 +85,7 @@ let installed = false
 let mainHandlersRef: BrowserShortcutMainHandlers = {}
 let extensionCommandShortcutProvider: ExtensionCommandShortcutProvider | null = null
 let unsubscribeKeybindingsChanged: (() => void) | null = null
+let unsubscribeSplitPaneScope: (() => void) | null = null
 const registeredAccelerators = new Map<string, BrowserShortcutId>()
 const registeredExtensionAccelerators = new Set<string>()
 const SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR = 'CommandOrControl+A'
@@ -218,6 +220,8 @@ export function runBrowserShortcut(
 }
 
 function unregisterAll(): void {
+  unsubscribeSplitPaneScope?.()
+  unsubscribeSplitPaneScope = null
   unsubscribeKeybindingsChanged?.()
   unsubscribeKeybindingsChanged = null
   unregisterSidebarDragDebugMarkerShortcut()
@@ -319,6 +323,13 @@ function updateRegistration(): void {
   const effectiveEntries = getEffectiveShortcutEntries()
   const desired = new Map<string, BrowserShortcutId>()
   for (const entry of effectiveEntries) {
+    if (entry.scope === 'split-pane') {
+      const host = getBrowserShortcutKeyboardScopeWindow()
+      if (!host || !hasSplitPaneShortcutScope(host.webContents.id)) {
+        setShortcutRegistrationStatus(entry.id, { registered: false })
+        continue
+      }
+    }
     const accelerators = getRegistrationAccelerators(entry)
     if (accelerators.length === 0) {
       setShortcutRegistrationStatus(entry.id, { registered: false })
@@ -468,6 +479,7 @@ export function registerBrowserShortcuts(
   app.on('browser-window-blur', updateRegistration)
   app.on('will-quit', unregisterAll)
   unsubscribeKeybindingsChanged = onKeybindingsChanged(updateRegistration)
+  unsubscribeSplitPaneScope = onSplitPaneShortcutScopeChanged(updateRegistration)
 
   // Run once in case a window is already focused (e.g. tests /
   // auto-launch).

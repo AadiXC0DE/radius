@@ -6278,6 +6278,7 @@ export function useContentViewRuntime(options: {
     reorderTabGroup,
     moveTabToSidebarSlot,
     setActiveTab: switchTab,
+    focusAdjacentSplitPane: rendererTabContentRuntimeService.focusAdjacentSplitPane,
     focusSplitCell,
     closeSplitCell: rendererTabContentRuntimeService.requestCloseSplitCell,
     splitTabWithTab,
