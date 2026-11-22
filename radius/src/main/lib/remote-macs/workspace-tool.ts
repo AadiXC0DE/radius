@@ -5,14 +5,14 @@ export const SWITCH_WORKSPACE_TOOL = 'switch_workspace'
 /** The name for the Mac Radius runs on, as the model writes it. */
 export const LOCAL_MACHINE_NAME = 'local'
 
-/** Where a session runs now, for the tool's description: null is the Mac Radius runs on. */
+/** Where a session runs now, for the tool's description: null is the Mac Radius runs on; undefined leaves it unsaid. */
 export interface WorkspaceLocation {
   host: string
   cwd: string
 }
 
 /** What the model is told the tool does, which Macs there are, and where the session is now. */
-export function switchWorkspaceDescription(hosts: readonly RemoteHost[], current: WorkspaceLocation | null): string {
+export function switchWorkspaceDescription(hosts: readonly RemoteHost[], current?: WorkspaceLocation | null): string {
   const machines = [
     `"${LOCAL_MACHINE_NAME}" (the Mac Radius runs on)`,
     ...hosts.map((host) => (host.user ? `"${host.name}" (account ${host.user})` : `"${host.name}"`)),
@@ -24,7 +24,8 @@ export function switchWorkspaceDescription(hosts: readonly RemoteHost[], current
     'Each Mac has its own account and folders, so a path from one Mac is usually wrong on another.',
     'When the person names no folder, leave `path` out: the session starts in that Mac\'s home folder, and you can look for the project from there.',
     `Machines: ${machines.join(', ')}.`,
-    `This session is now on: ${current ? `${current.host}, in ${current.cwd}` : LOCAL_MACHINE_NAME}.`,
+    // Left out where the description cannot follow the session (a harness that fixes a thread's tools when it is made).
+    ...(current === undefined ? [] : [`This session is now on: ${current ? `${current.host}, in ${current.cwd}` : LOCAL_MACHINE_NAME}.`]),
     'After the tool reports that the move is scheduled, end your reply without calling more tools: the session restarts there with the whole conversation and continues by itself.',
   ].join(' ')
 }

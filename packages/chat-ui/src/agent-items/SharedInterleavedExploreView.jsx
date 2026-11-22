@@ -192,8 +192,8 @@ function fileChangeSummaryDetail(detail) {
         ? detail
         : { ...detail, ...fileChangeDetail(summaryTool), verb: detail.verb };
 }
-/** The tool a Claude Code session moves itself between Macs with, and how the model names this Mac. */
-const WORKSPACE_MOVE_TOOL = 'mcp__radius_workspace__switch_workspace';
+/** The tool a session moves itself between Macs with, as Claude Code and as Codex name it, and how the model names this Mac. */
+const WORKSPACE_MOVE_TOOLS = new Set(['mcp__radius_workspace__switch_workspace', 'switch_workspace']);
 const WORKSPACE_MOVE_LOCAL = 'local';
 function isHookItem(item) {
     return item.toolName === 'Hook';
@@ -219,14 +219,17 @@ function hookTitle(item) {
  * and the row opens to where it went from and to.
  */
 function workspaceMoveDetail(item) {
-    if (item.toolName !== WORKSPACE_MOVE_TOOL)
+    if (!item.toolName || !WORKSPACE_MOVE_TOOLS.has(item.toolName))
         return null;
     const { args, success, error } = extractPayload(item);
+    // Codex reports a refused call's answer as the error itself, not as an object holding it.
+    const payload = item.payload && typeof item.payload === 'object' ? item.payload : {};
+    const errorText = typeof payload.result?.error === 'string' ? payload.result.error.trim() : '';
     const machine = typeof args.machine === 'string' ? args.machine.trim() : '';
     const running = item.status === 'started' || item.status === 'streaming';
     const text = (value) => (typeof value === 'string' ? value.trim() : '');
     const move = success.move && typeof success.move === 'object' ? success.move : {};
-    const refusal = text(error.message);
+    const refusal = text(error.message) || errorText;
     const base = {
         key: item.key,
         verb: 'called',
@@ -236,7 +239,7 @@ function workspaceMoveDetail(item) {
     // Live again after its own answer: the move itself is happening now.
     if (running)
         return { ...base, prefix: { active: 'Moving', settled: 'Did not move' } };
-    if (Object.keys(error).length > 0) {
+    if (Object.keys(error).length > 0 || errorText) {
         return {
             ...base,
             prefix: { active: 'Could not move', settled: 'Could not move' },
