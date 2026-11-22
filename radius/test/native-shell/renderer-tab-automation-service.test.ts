@@ -55,6 +55,7 @@ test('automation service owns requests and authoritative workspace publication o
   const responses: Array<Record<string, unknown>> = []
   const executed: string[] = []
   const opens: string[] = []
+  const moves: unknown[][] = []
   let currentSnapshot = snapshot(1)
   let adapterBinding: RendererTabAutomationBinding | null = null
 
@@ -132,6 +133,7 @@ test('automation service owns requests and authoritative workspace publication o
 
   service.bind(owner, {
     ...initialBinding,
+    moveToSpace: async (...args) => { moves.push(args) },
     openTab: async (url) => {
       opens.push(`new:${url}`)
       return 2
@@ -141,6 +143,8 @@ test('automation service owns requests and authoritative workspace publication o
   assert.equal(workspaceSubscriptions, 1)
   assert.equal(await adapterBinding?.openTab('https://example.test/', { active: true }), 2)
   assert.deepEqual(opens, ['new:https://example.test/'])
+  await (adapterBinding as RendererTabAutomationBinding | null)?.moveToSpace?.({ tabId: 12 }, 'work', 7)
+  assert.deepEqual(moves, [[{ tabId: 12 }, 'work', 7]])
 
   requestListener?.(request('request-1', 'list'))
   requestListener?.(request('request-2', 'close'))
