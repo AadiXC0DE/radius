@@ -54,6 +54,8 @@ import {
   QUESTION_PROMPT_DECISIONS,
 } from '@main/lib/agent-runtime/user-questions.ts'
 import { createCodexRuntimeConfiguration } from './codex-runtime-extension.ts'
+import { codexRemoteLocationFromEnv, prepareCodexRemote } from './remote-runtime.ts'
+import type { CodexRemoteSpawn } from './remote-spawn.ts'
 import { captureCodexPrompt } from './prompt-capture.ts'
 import { getRadiusSkillsDir } from '@main/lib/skills/skills-service.ts'
 import { RADIUS_BROWSER_USE_SKILL_ID } from '@main/lib/browser-use/skill-reference.ts'
@@ -943,7 +945,29 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     credentialSource: nativeConfig.credentialSource,
     providerId: nativeConfig.providerId,
   })
-  const client = new CodexAppServerClient({ cwd, env: codexAppServerEnvWithDiagnostics(nativeConfig.env) })
+  // A conversation that runs on another Mac: get that Mac ready before anything is started.
+  const remoteLocation = codexRemoteLocationFromEnv()
+  let remote: CodexRemoteSpawn | undefined
+  if (remoteLocation) {
+    try {
+      remote = await prepareCodexRemote(remoteLocation)
+      mark('remote-host-prepared', { host: remote.host.name })
+    } catch (error) {
+      warnHarnessRuntime('codex:turn-start-failed', {
+        failureStage: 'remote-host',
+        requestId,
+        conversationId: request.conversationId,
+        error,
+      })
+      sink.end({ ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) })
+      return
+    }
+  }
+  // Where Codex works: the folder on the other Mac, or the chat's own here.
+  const workCwd = remote?.cwd ?? cwd
+  const client = new CodexAppServerClient(remote
+    ? { remote }
+    : { cwd, env: codexAppServerEnvWithDiagnostics(nativeConfig.env) })
   const active: ActiveCodexRun = {
     requestId,
     client,
@@ -1201,17 +1225,18 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       sink,
       normalizer,
     }))
-    registerCodexBridgeNativeConfigHandlers(client, nativeConfig)
+    registerCodexBridgeNativeConfigHandlers(client, nativeConfig, remote)
 
     await client.initialize()
     mark('app-server-initialized')
-    const skillExtraRoots = codexSkillExtraRoots(opts.radiusProductSkillPaths)
+    // Skill folders are on this Mac; they are not copied to another one yet.
+    const skillExtraRoots = remote ? [] : codexSkillExtraRoots(opts.radiusProductSkillPaths)
     if (skillExtraRoots.length > 0) {
       await client.request('skills/extraRoots/set', { extraRoots: skillExtraRoots })
     }
     mark('skills-extra-roots-set', { extraRoots: skillExtraRoots.length })
     failureStage = 'native-config'
-    const prepared = await prepareCodexAppServerNativeConfig(client, nativeConfig)
+    const prepared = await prepareCodexAppServerNativeConfig(client, nativeConfig, remote)
     mark('native-config-prepared', { ok: prepared.ok })
     if (!prepared.ok) {
       warnHarnessRuntime('codex:turn-start-failed', {
@@ -1251,10 +1276,11 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       clientUserMessageId: `radius-${requestId}`,
       client,
       request,
-      cwd,
+      cwd: workCwd,
       dynamicTools,
       nativeConfig,
-      extraWorkspaceRoots: turnInput.extraWorkspaceRoots,
+      // Extra folders a message brought in are paths on this Mac.
+      extraWorkspaceRoots: remote ? [] : turnInput.extraWorkspaceRoots,
     })
     active.threadId = thread.threadId
     modelId = thread.modelId
@@ -1292,9 +1318,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
 
     const codexConfiguration = createCodexRuntimeConfiguration({
       request,
-      cwd,
+      cwd: workCwd,
       nativeConfig,
-      extraWorkspaceRoots: turnInput.extraWorkspaceRoots,
+      extraWorkspaceRoots: remote ? [] : turnInput.extraWorkspaceRoots,
     })
     if (process.env.INSPECTOR_AGENT_HARNESS_PROMPT_DIR) {
       await captureCodexPrompt({
