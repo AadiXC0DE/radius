@@ -5,6 +5,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
 const { pathToFileURL } = require('node:url')
+const { randomUUID } = require('node:crypto')
+const { retryDeferredSpaceCreation } = require('./packaged-update-lab-retry.cjs')
 const config = JSON.parse(fs.readFileSync(path.join(process.resourcesPath, 'update-lab-config.json'), 'utf8'))
 Object.assign(process.env, config.env)
 const { app, BrowserWindow } = require('electron')
@@ -91,7 +93,11 @@ async function run() {
   if(version===config.oldVersion) {
     const spaces=await renderer(w,'window.browserShell.profiles.listSpaces()')
     await renderer(w,`window.__browserShellBenchmark.openTabSet(${JSON.stringify({activeUrl:config.pageUrl+'retained',forceNewActive:false,timeoutMs:30000})})`)
-    spaces.push(await renderer(w,`window.browserShell.profiles.createSpace({profileId:'default',name:'Update terminal split',color:'purple'},crypto.randomUUID())`))
+    const draftId = randomUUID()
+    spaces.push(await retryDeferredSpaceCreation(
+      () => renderer(w,`window.browserShell.profiles.createSpace({profileId:'default',name:'Update terminal split',color:'purple'},${JSON.stringify(draftId)})`),
+      () => record('space-readiness-deferred-retry'),
+    ))
     const second=await ready()
     const terminal=await renderer(second,`window.__browserShellBenchmark.openTabSet(${JSON.stringify({activeUrl:'radius://terminal/?scopeId=packaged-quit&conversationId=packaged-quit&terminalInstanceId=packaged-quit&allowHomeDirectory=1',forceNewActive:false,timeoutMs:30000})})`)
     await until('real packaged PTY',async()=>{

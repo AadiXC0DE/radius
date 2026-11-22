@@ -34,8 +34,9 @@ test('signed packaged Radius installs through ShipIt, relaunches a new version a
   assert(dir.startsWith(join(repo,'tmp/packaged-close-update-')),'only this test owns reusable artifacts')
   const savedConfig=reuse ? JSON.parse(await readFile(join(dir,'update-lab-config.json'),'utf8')) : null
   if(reuse) {
-    assert.equal(await readFile(join(dir,'workspace/radius/out/main/update-lab-bootstrap.cjs'),'utf8'),
-      await readFile(join(import.meta.dirname,'fixtures/packaged-update-lab-bootstrap.cjs'),'utf8'),'rebuild packages when the test entrypoint changes')
+    for(const [source,target] of [['packaged-update-lab-bootstrap.cjs','update-lab-bootstrap.cjs'],['packaged-update-lab-retry.cjs','packaged-update-lab-retry.cjs']])
+      assert.equal(await readFile(join(dir,'workspace/radius/out/main',target),'utf8'),
+        await readFile(join(import.meta.dirname,'fixtures',source),'utf8'),'rebuild packages when a test entrypoint dependency changes')
     const suffix=`.previous-${Date.now()}`
     for(const name of ['profile','home','radius-home','codex-home','installed','packaged-events.jsonl','failure.json','result.json','expected.json','restored.json','initial-app.log'])
       await rename(join(dir,name),join(dir,name+suffix)).catch(e=>{if(e.code!=='ENOENT')throw e})
@@ -65,6 +66,7 @@ test('signed packaged Radius installs through ShipIt, relaunches a new version a
   await writeFile(mainPath,original.replace('bundleId: "com.inspector.radiusbrowser"',`bundleId: ${JSON.stringify(appId)}`)+
     '\nglobalThis.__closeUpdateLab={autoUpdater,install:installBrowserShellUpdate,state:getBrowserShellUpdateState};\n')
   execFileSync('cp',[join(import.meta.dirname,'fixtures/packaged-update-lab-bootstrap.cjs'),join(appDir,'out/main/update-lab-bootstrap.cjs')])
+  execFileSync('cp',[join(import.meta.dirname,'fixtures/packaged-update-lab-retry.cjs'),join(appDir,'out/main/packaged-update-lab-retry.cjs')])
   }
   let archive,archiveSize,sha512
   const server=createServer((req,res)=>{
@@ -175,6 +177,10 @@ test('signed packaged Radius installs through ShipIt, relaunches a new version a
       const events=(await readFile(join(dir,'packaged-events.jsonl'),'utf8')).trim().split('\n').map(JSON.parse)
       return events.some(e=>e.pid===result.pid && e.event==='quit' && e.code===0)
     },15000)
+    // Electron's quit event precedes process teardown. Require actual natural
+    // exit before verification/cleanup; allow bounded native teardown time.
+    await until('relaunched process natural exit',()=>
+      spawnSync('ps',['-p',String(result.pid),'-o','comm='],{encoding:'utf8'}).stdout.trim()!==executable,15000)
     await until('original main process exit',()=>exit,10000);assert.deepEqual(exit,{code:0,signal:null})
     const plist=execFileSync('/usr/libexec/PlistBuddy',['-c','Print :CFBundleShortVersionString',join(installed,'Contents/Info.plist')],{encoding:'utf8'}).trim()
     assert.equal(plist,newVersion,'installation must replace the on-disk app')
