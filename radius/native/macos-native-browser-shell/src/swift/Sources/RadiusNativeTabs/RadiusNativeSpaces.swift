@@ -161,6 +161,8 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
   var onStep: ((Int) -> Void)?
   var onManage: (() -> Void)?
   let dot = CALayer()
+  let dotOuterKeyline = CAShapeLayer()
+  let dotInnerKeyline = CAShapeLayer()
   private var tracking: NSTrackingArea?
   private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
   private var pressed = false
@@ -183,6 +185,10 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     (cell as? NSButtonCell)?.showsStateBy = []
     setAccessibilityRole(.radioButton)
     layer?.addSublayer(dot)
+    for keyline in [dotOuterKeyline, dotInnerKeyline] {
+      keyline.fillColor = nil
+      dot.addSublayer(keyline)
+    }
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   override var isFlipped: Bool { true }
@@ -307,6 +313,13 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     dot.backgroundColor = showPending ? NSColor.clear.cgColor : next
     dot.borderWidth = showPending ? 1.5 : 0
     dot.borderColor = accent.cgColor
+    // Chrome can be any tint, gradient or translucent material, including the
+    // exact dot color. A two-tone keyline keeps an edge visible without changing
+    // the Space's color or sampling the backdrop on every swipe frame.
+    let ink = dark ? NSColor.white : NSColor.black
+    let halo = dark ? NSColor.black : NSColor.white
+    dotInnerKeyline.strokeColor = ink.withAlphaComponent(isEnabled ? 1 : 0.4).cgColor
+    dotOuterKeyline.strokeColor = halo.withAlphaComponent(isEnabled ? 1 : 0.4).cgColor
     CATransaction.commit()
     if !animated || showPending || selectionWeight != nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { dot.removeAnimation(forKey: "fill") }
     else if changed {
@@ -324,15 +337,28 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     layoutDot()
   }
 
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
   private func layoutDot() {
     let diameter = restingDotDiameter + presentedSelectionWeight
       * (RadiusNativeSpacesLayout.selectedDotDiameter - restingDotDiameter)
     let scale = window?.backingScaleFactor ?? 2
+    // Keep each tone at least one device pixel wide on non-Retina displays.
+    let keylineWidth = max(1 / scale, highContrast ? 1 : 0.5)
     let centerX = (bounds.midX * scale).rounded() / scale
     let centerY = (bounds.midY * scale).rounded() / scale
     CATransaction.begin(); CATransaction.setDisableActions(true)
     dot.frame = CGRect(x: centerX - diameter / 2, y: centerY - diameter / 2, width: diameter, height: diameter)
     dot.cornerRadius = diameter / 2
+    dotInnerKeyline.lineWidth = keylineWidth
+    dotOuterKeyline.lineWidth = keylineWidth * 3
+    for keyline in [dotOuterKeyline, dotInnerKeyline] {
+      keyline.frame = dot.bounds
+      keyline.path = CGPath(ellipseIn: dot.bounds, transform: nil)
+    }
     CATransaction.commit()
   }
 
