@@ -3,7 +3,6 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:siblings": "tsc -p tsconfig.emit-siblings.json && node ../../tools/scripts/prune-transpiled-siblings.mjs src",
     "check:siblings": "pnpm run build:siblings && node ../../tools/scripts/assert-siblings-synced.mjs src",

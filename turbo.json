@@ -34,7 +34,7 @@
     },
     "lint": {
       "dependsOn": [
-        "^build"
+        "transit"
       ]
     },
     "test": {
