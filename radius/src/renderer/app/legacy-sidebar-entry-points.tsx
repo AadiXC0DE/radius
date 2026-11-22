@@ -555,7 +555,6 @@ function SidebarOverlayEntryPointsInner() {
         overlayDragPendingEndRef.current = null
         if (previewSessionId) {
           void cancelTabTearOutPreview(previewSessionId)
-        } else {
         }
         return
       }
