@@ -9,6 +9,7 @@ import { CodexSqliteStartupDiagnostics } from './sqlite-startup-diagnostics.ts'
 import {
   ensureCodexAppServerCommand,
 } from './binary.ts'
+import { buildRemoteCodexCommand, CODEX_REMOTE_READY_MARKER, type CodexRemoteSpawn } from './remote-spawn.ts'
 
 export type JsonRpcId = string | number
 
@@ -29,6 +30,12 @@ export interface CodexAppServerClientOptions {
   env?: NodeJS.ProcessEnv
   command?: string
   startupRequestTimeoutMs?: number
+  /**
+   * Start the app-server on another Mac instead of this one. `cwd`, `env` and
+   * `command` then do not apply: the process runs in the folder, with the
+   * environment and from the pinned runtime of that Mac.
+   */
+  remote?: CodexRemoteSpawn
 }
 
 export interface CodexAppServerRequestOptions {
@@ -87,6 +94,13 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
   private pendingExit: Promise<void> | null = null
   private sqliteDiagnostics: CodexSqliteStartupDiagnostics | undefined
   private closeRequested = false
+  /**
+   * Settles when the process may be written to. At once on this Mac; on
+   * another Mac only when the launcher there has said it is the Mac that was
+   * added, and with an error if it ends without saying so.
+   */
+  private ready: Promise<void> = Promise.resolve()
+  private failReady: ((error: Error) => void) | null = null
 
   constructor(options: CodexAppServerClientOptions = {}) {
     super()
@@ -95,13 +109,14 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
 
   async start(): Promise<void> {
     if (this.closed) throw new Error('Codex app-server is closed.')
-    if (this.child) return
+    if (this.child) return await this.ready
+    const remote = this.options.remote
     const env = this.options.env ?? process.env
     const commandResolveStartedAt = Date.now()
-    const command = this.options.command ?? await ensureCodexAppServerCommand()
+    const command = remote ? null : this.options.command ?? await ensureCodexAppServerCommand()
     // Binary resolution can overlap cancellation or another request's startup.
     if (this.closed) throw new Error('Codex app-server is closed.')
-    if (this.child) return
+    if (this.child) return await this.ready
     logFirstTurnTiming('codex-app-server', 'command-resolved', {
       ms: Date.now() - commandResolveStartedAt,
       explicitCommand: Boolean(this.options.command),
@@ -110,25 +125,43 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     // stable-by-default tool enabled also makes Azure OpenAI reject every turn
     // unless an image deployment is supplied through its provider-specific
     // header, even for ordinary coding prompts.
-    const child = spawn(command, [
+    const appServerArgs = [
       'app-server',
       '--stdio',
       '--disable',
       'image_generation',
       '--enable',
       'apply_patch_streaming_events',
-    ], {
-      cwd: this.options.cwd,
-      env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
+    ]
+    const remoteCommand = remote ? buildRemoteCodexCommand(remote, appServerArgs) : null
+    const child = remoteCommand
+      ? spawn(remoteCommand.program, remoteCommand.args, { stdio: ['pipe', 'pipe', 'pipe'] })
+      : spawn(command ?? '', appServerArgs, {
+          cwd: this.options.cwd,
+          env,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        })
+    // What the other Mac said before it was ready is the reason when it never becomes ready.
+    const remoteStartup: string[] = []
+    let remoteReady = !remote
+    let becomeReady: () => void = () => {}
+    this.failReady = null
+    this.ready = remote
+      ? new Promise<void>((resolve, reject) => {
+          becomeReady = resolve
+          this.failReady = reject
+        })
+      : Promise.resolve()
+    // Whoever is waiting to write hears a failure through its own await.
+    this.ready.catch(() => {})
     this.child = child
     this.closed = false
     let stdoutCloseTimeout: NodeJS.Timeout | undefined
     this.initialized = false
     this.pendingExit = null
     this.closeRequested = false
-    this.sqliteDiagnostics = child.pid ? new CodexSqliteStartupDiagnostics(child.pid, env, this.options.cwd) : undefined
+    // The diagnostics read this Mac's process table and Codex home: they say nothing about a process elsewhere.
+    this.sqliteDiagnostics = child.pid && !remote ? new CodexSqliteStartupDiagnostics(child.pid, env, this.options.cwd) : undefined
     const spawnedAt = Date.now()
     let exitedAt: number | undefined
     let resolveExitDrain!: () => void
@@ -158,7 +191,14 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
         ...(sqliteInitializationFailed ? { sqliteCause: 'unknown' as const } : {}),
         ...(sqliteDiagnostics ? { sqliteDiagnostics } : {}),
       }
-      this.failAll(new Error(`Codex app-server exited${code === null ? '' : ` with code ${code}`}${signal ? ` (${signal})` : ''}.`))
+      const exited = new Error(`Codex app-server exited${code === null ? '' : ` with code ${code}`}${signal ? ` (${signal})` : ''}.`)
+      if (remote && !remoteReady) {
+        const said = remoteStartup.at(-1)
+        this.failReady?.(new Error(said
+          ? `Codex could not start on ${remote.host.name}: ${said}`
+          : `Codex could not start on ${remote.host.name}: the connection ended${code === null ? '' : ` (${code})`}.`))
+      }
+      this.failAll(exited)
       this.emit('exit', code, signal, failure)
       resolveExitDrain()
     }
@@ -166,6 +206,7 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
 
     child.once('error', (error) => {
       this.sqliteDiagnostics?.stop()
+      this.failReady?.(error)
       this.failTransport(error)
     })
     // Keep parsing final replies and stderr until close, with a bounded drain.
@@ -213,9 +254,18 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     child.stdout.once('error', (error) => this.failTransport(error))
     child.stdin.once('error', (error) => this.failTransport(error))
     readHarnessStderrLines(child.stderr, (line) => {
+      if (remote && !remoteReady) {
+        if (line.trim() === CODEX_REMOTE_READY_MARKER) {
+          remoteReady = true
+          becomeReady()
+          return
+        }
+        if (line.trim()) remoteStartup.push(line.trim())
+      }
       if (isCodexSqliteInitializationFailure(line)) sqliteInitializationFailed = true
       this.emit('stderr', line)
     }, () => this.emit('stderr', 'Discarded oversized Codex app-server stderr line.'))
+    await this.ready
   }
 
   async initialize(version = '0.1.0'): Promise<unknown> {
@@ -308,6 +358,8 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     this.closeRequested = true
     this.sqliteDiagnostics?.stop()
     this.closed = true
+    // A caller still waiting for another Mac to answer stops waiting.
+    this.failReady?.(error)
     this.failAll(error)
     const child = this.child
     this.child = null
