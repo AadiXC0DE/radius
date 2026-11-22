@@ -716,6 +716,9 @@ test('runtime service routes native split commands through the split lifecycle s
       calls.push(['split-tab-with-url', ...args])
       return 44
     },
+    focusAdjacentSplitPane: async (...args: unknown[]) => {
+      calls.push(['focus-adjacent-split-pane', ...args])
+    },
     focusSplitCell: async (...args: unknown[]) => {
       calls.push(['focus-split-cell', ...args])
     },
@@ -785,6 +788,7 @@ test('runtime service routes native split commands through the split lifecycle s
   await source.getSnapshot().separateTabFromSplit(41)
   await source.getSnapshot().moveSplitTab(41, 'right')
   await source.getSnapshot().focusSplitCell('cell-41')
+  await source.getSnapshot().focusAdjacentSplitPane('next')
   assert.deepEqual(await source.getSnapshot().closeSplitCell('cell-41'), { closed: true })
   const resize = source.getSnapshot().setSplitSizes
   assert.equal(resize('split-41', [0.4, 0.6]), resizeResult)
@@ -796,6 +800,7 @@ test('runtime service routes native split commands through the split lifecycle s
     ['separate-tab-from-split', 41],
     ['move-split-tab', 41, 'right'],
     ['focus-split-cell', 'cell-41'],
+    ['focus-adjacent-split-pane', 'next'],
     ['close-split-cell', 'cell-41'],
     ['set-split-sizes', 'split-41', [0.4, 0.6]],
   ])

@@ -32,6 +32,7 @@ test('app quit/update restart bypass custom surface close coordination', async (
   }).outputText
   const closed: number[] = []
   const dependencies = {
+    '../../../lib/keybindings/split-pane-shortcut-scope': { refreshSplitPaneShortcutScope: () => {} },
     '../../../windows/window-close-session-retention': { retainWindowSessionsDuringClose },
     '../../../windows/window-close-deferral': { registerWindowCloseDeferral },
     './stable-profile-space-presentation': { StableProfileSpacePresentation },
@@ -119,6 +120,7 @@ for (const active of [false, true]) {
     const hidden: number[] = [], shown: number[] = [], closed: number[] = []
     const closeEvent = () => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true } })
     const dependencies = {
+      '../../../lib/keybindings/split-pane-shortcut-scope': { refreshSplitPaneShortcutScope: () => {} },
       '../../../windows/window-close-session-retention': { retainWindowSessionsDuringClose },
       '../../../windows/window-close-deferral': { registerWindowCloseDeferral },
       './stable-profile-space-presentation': { StableProfileSpacePresentation },
@@ -184,6 +186,7 @@ test('a Space window shown while its host presents it is hidden again and report
     '../../../windows/window-close-deferral': { registerWindowCloseDeferral },
     './stable-profile-space-presentation': { StableProfileSpacePresentation },
     './request-profile-window-close': { requestProfileWindowClose: async () => true },
+    '../../../lib/keybindings/split-pane-shortcut-scope': { refreshSplitPaneShortcutScope: () => {} },
   }
   vm.runInNewContext(executable, { exports, process: { platform: 'darwin', env: {} },
     require: (name: keyof typeof dependencies) => { assert(name in dependencies); return dependencies[name] },
@@ -251,7 +254,8 @@ test('a failing reporter or hide does not escape the show event', () => {
   const exports = {} as typeof import('../../src/main/features/profiles/window-manager/profile-space-presentation')
   vm.runInNewContext(executable, { exports, process: { platform: 'darwin', env: {} },
     require: (name: string) => name === './stable-profile-space-presentation' ? { StableProfileSpacePresentation }
-      : { requestProfileWindowClose: async () => true, retainWindowSessionsDuringClose, registerWindowCloseDeferral },
+      : { requestProfileWindowClose: async () => true, retainWindowSessionsDuringClose, registerWindowCloseDeferral,
+        refreshSplitPaneShortcutScope: () => {} },
   })
   const make = (id: number, hide: () => void) => Object.assign(new EventEmitter(), {
     id, isDestroyed: () => false, setBrowserWindowPresentationHost: () => true, presentBrowserViewportSource: () => true,

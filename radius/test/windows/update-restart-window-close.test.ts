@@ -150,6 +150,7 @@ function spaceSurface(options: { askEveryWindow?: boolean; stallMs?: number } = 
     '../../../windows/window-close-session-retention': { retainWindowSessionsDuringClose },
     '../../../windows/window-close-deferral': { registerWindowCloseDeferral },
     './stable-profile-space-presentation': { StableProfileSpacePresentation },
+    '../../../lib/keybindings/split-pane-shortcut-scope': { refreshSplitPaneShortcutScope: () => {} },
     './request-profile-window-close': { requestProfileWindowClose: (
       window: BrowserWindow, closeOptions: Parameters<typeof requestProfileWindowClose>[1],
     ) => requestProfileWindowClose(window, { ...closeOptions, stallMs: options.stallMs ?? 10_000 }) },
