@@ -35,6 +35,14 @@ test('NUX preview compiles the shared pane favicon contrast dependency', () => {
     'Compile the shared favicon helper alongside RadiusNativeSplitTitleHeader.swift')
 })
 
+test('NUX preview compiles the shared Space-dot contrast dependency', () => {
+  const build = read('macos-settings/import-prototype/build-nux-preview.sh')
+  const sources = 'macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/'
+  assert.match(read(`${sources}RadiusNativeSpaces.swift`), /RadiusNativeSpaceDotColor/)
+  assert.ok(build.includes('"$browser_sources/RadiusNativeSpaceDotColor.swift"'),
+    'Compile the shared Space-dot helper alongside RadiusNativeSpaces.swift')
+})
+
 test('NUX preview passes each Swift source to swiftc once', () => {
   const build = read('macos-settings/import-prototype/build-nux-preview.sh')
   // Join backslash-continued lines so each swiftc invocation is one string.
