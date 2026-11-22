@@ -2003,17 +2003,20 @@ export class TabWorkspaceModel {
    */
   ungroupTab(
     tabId: number,
+    options: { expectedRevision?: number } = {},
   ): { groups: readonly TabGroup[]; clearedEditingGroupId: string | null } | null {
     const groups = this.pending.groups
     const sourceGroup = groups.find((candidate) => candidate.tabIds.includes(tabId)) ?? null
     if (!sourceGroup) return null
     const orderedTabIdsBeforeRemoval = [...this.pending.orderedTabIds]
+    const tabIds = expandTabIdsToContainingSplitSlots(this.pending.splits, [tabId], orderedTabIdsBeforeRemoval)
     let committedSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot | null = null
     if (this.native) {
       try {
         const result = this.native.applyTransaction({
           label: 'workspace.ungroup-tab',
-          operations: [{ type: 'ungroupTabs', tabs: [tabId] }],
+          ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
+          operations: [{ type: 'ungroupTabs', tabs: tabIds }],
         })
         committedSnapshot = result.snapshot
       } catch (error) {
@@ -2023,12 +2026,12 @@ export class TabWorkspaceModel {
     } else {
       return null
     }
-    const removed = ungroupTabModel(groups, tabId)
+    const removed = tabIds.reduce((current, id) => ungroupTabModel(current, id), [...groups])
     const preserved = preserveEmptyProjectFolderOrderAfterRemovingTabs(
       groups,
       removed,
       orderedTabIdsBeforeRemoval,
-      [tabId],
+      tabIds,
     )
     const nextGroups = committedSnapshot
       ? projectGroupsFromCommittedSnapshot(committedSnapshot, preserved)
@@ -2039,7 +2042,7 @@ export class TabWorkspaceModel {
     )
     return {
       groups: nextGroups,
-      clearedEditingGroupId: sourceGroup?.tabIds.length === 1 ? sourceGroup.id : null,
+      clearedEditingGroupId: sourceGroup.tabIds.every(id => tabIds.includes(id)) ? sourceGroup.id : null,
     }
   }
 

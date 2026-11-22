@@ -1169,7 +1169,13 @@ export class RendererTabContentRuntimeService {
       this.agentTabsBridge.release(owner)
     }
     if (binding.automation) {
-      this.automation.bind(owner, binding.automation)
+      this.automation.bind(owner, {
+        ...binding.automation,
+        moveToSpace: (target, spaceId, expectedRevision) => this.tabTearOut.moveToSpace(
+          target, spaceId, { x: 0, y: 0 }, { x: 0, y: 0, width: 1, height: 1 },
+          expectedRevision,
+        ),
+      })
     } else {
       this.automation.release(owner)
     }

@@ -7607,7 +7607,11 @@ app.whenReady().then(async () => {
   registerPagePopupHandlers()
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
   try {
-    await startRadiusAutomationServer()
+    await startRadiusAutomationServer({
+      listSpaces: () => spaceRegistry.list(),
+      spaceForWindow,
+      sharesSurface: (source, target) => profileSpaces.sharesSurface(source, target),
+    })
   } catch (error) {
     // The CLI/automation socket is optional for the browser itself: log and
     // keep starting so a bad TMPDIR or stale socket never costs the window.

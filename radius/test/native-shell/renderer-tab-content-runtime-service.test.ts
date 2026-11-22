@@ -136,6 +136,8 @@ function workspaceModel(
     restoreCommittedSnapshot: () => false,
     publishCoherent: () => {},
     foldNativeCommit: () => true,
+    foldWorkspaceChange: () => {},
+    subscribe: () => () => {},
     getLatest: () => ({
       workspaceRevision: 0,
       nativeRevision: 0,
