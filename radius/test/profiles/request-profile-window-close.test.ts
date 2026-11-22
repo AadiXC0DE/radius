@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import type { BrowserWindow } from 'electron'
 import { requestProfileWindowClose } from '../../src/main/features/profiles/window-manager/request-profile-window-close'
-import { noteWindowUnloadPrompt } from '../../src/main/windows/window-close-stall'
+import { noteWindowUnloadPrompt, windowUnloadPrompts } from '../../src/main/windows/window-close-stall'
 
 let nextWindowId = 1
 class Window extends EventEmitter {
@@ -82,14 +82,14 @@ test('a close that settles in time never starts a stall report', async () => {
 
 test('however long the user takes to answer a question they can see is not a stall', async () => {
   const window = new Window(); window.mode = 'stall'
-  let asking = true, stalled = 0, result: boolean | undefined
+  let open = true, stalled = 0, result: boolean | undefined
   void requestProfileWindowClose(window as unknown as BrowserWindow,
-    { stallMs: 10, awaitsUser: () => asking, onStalled: () => { stalled++ } }).then(value => { result = value })
+    { stallMs: 10, userQuestion: () => ({ open, answeredAt: null }), onStalled: () => { stalled++ } }).then(value => { result = value })
   await wait(60)
   assert.equal(result, undefined, 'still waiting on the user after several limits')
   assert.equal(stalled, 0)
   // They chose to leave: the close completes and that is the answer.
-  asking = false
+  open = false
   window.destroyed = true
   window.emit('closed')
   await wait(5)
@@ -98,30 +98,40 @@ test('however long the user takes to answer a question they can see is not a sta
   assert.equal(listeners(window), 0)
 })
 
-test('an answered question gets a full limit to take effect before the close counts as stalled', async () => {
+test('an answer gets the full limit to take effect, even one given just before the limit was checked', async () => {
   const window = new Window(); window.mode = 'stall'
-  let asking = true, stalled = 0, result: boolean | undefined
+  let open = true, answeredAt: number | null = null, result: boolean | undefined
+  const stalls: Array<{ elapsedMs: number }> = []
+  const started = Date.now()
   void requestProfileWindowClose(window as unknown as BrowserWindow,
-    { stallMs: 40, awaitsUser: () => asking, onStalled: () => { stalled++ } }).then(value => { result = value })
+    { stallMs: 80, userQuestion: () => ({ open, answeredAt }), onStalled: stall => stalls.push(stall) })
+    .then(value => { result = value })
+  // Answered 10 ms before the first check at 80 ms. Electron is only now
+  // asking the window's remaining pages; that is not a stall yet.
+  await wait(70)
+  open = false
+  answeredAt = Date.now()
   await wait(50)
-  asking = false
-  await wait(15)
-  assert.equal(result, undefined, 'the limit restarted when the question was still open')
-  await wait(60)
-  assert.equal(result, false)
-  assert.equal(stalled, 1)
+  assert.equal(result, undefined, `no stall ${Date.now() - answeredAt} ms after the answer`)
+  await wait(80)
+  assert.equal(result, false, 'and a full limit of silence after the answer is one')
+  assert.equal(stalls.length, 1)
+  assert.ok(stalls[0].elapsedMs >= answeredAt - started + 70, `counted from the answer (${stalls[0].elapsedMs} ms)`)
 })
 
 test('by default only a question put over the window counts as waiting on the user', async () => {
-  // Over the window: the user can answer, so the close keeps waiting.
+  // Over the window: the user can answer, so the close keeps waiting, and the
+  // limit is counted from their answer.
   const shown = new Window(); shown.mode = 'stall'
   const answered = noteWindowUnloadPrompt(shown.id, 'window')
   let shownResult: boolean | undefined
-  void requestProfileWindowClose(shown as unknown as BrowserWindow, { stallMs: 10 }).then(value => { shownResult = value })
-  await wait(40)
+  void requestProfileWindowClose(shown as unknown as BrowserWindow, { stallMs: 60 }).then(value => { shownResult = value })
+  await wait(90)
   assert.equal(shownResult, undefined)
   answered()
-  await wait(40)
+  await wait(20)
+  assert.equal(shownResult, undefined, 'the answer has not had the limit yet')
+  await wait(80)
   assert.equal(shownResult, false, 'once it is gone the limit applies again')
 
   // Left on a tab while the window closes: nobody may be able to see it. The
@@ -133,6 +143,14 @@ test('by default only a question put over the window counts as waiting on the us
     { stallMs: 10, onStalled: stall => stalls.push(stall) }), false)
   assert.deepEqual(stalls.map(stall => stall.tabPrompts), [1])
   release()
+})
+
+test('what was asked of a window is forgotten once it has closed', async () => {
+  const window = new Window()
+  noteWindowUnloadPrompt(window.id, 'window')()
+  assert.notEqual(windowUnloadPrompts(window.id).answeredAt, null)
+  assert.equal(await requestProfileWindowClose(window as unknown as BrowserWindow), true)
+  assert.deepEqual(windowUnloadPrompts(window.id), { window: 0, tab: 0, answeredAt: null })
 })
 
 test('a reporter that throws does not change the outcome of a stalled close', async () => {

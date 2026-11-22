@@ -8,13 +8,16 @@ export const WINDOW_CLOSE_STALL_MS = 10_000
  * window, revealed for a close, so the user can answer it. `tab`: on its own
  * tab, which shows only while that tab is the visible one. */
 export type UnloadPromptPlacement = 'window' | 'tab'
-type Prompts = Record<UnloadPromptPlacement, number>
+type Prompts = Record<UnloadPromptPlacement, number> & {
+  /** When the last question over the window was answered, if one ever was. */
+  answeredAt: number | null
+}
 const prompts = new Map<number, Prompts>()
 
 /** A page of this window is asking whether it may unload. Call the returned
  * function once the question is settled. */
 export function noteWindowUnloadPrompt(windowId: number, placement: UnloadPromptPlacement): () => void {
-  const entry = prompts.get(windowId) ?? { window: 0, tab: 0 }
+  const entry = prompts.get(windowId) ?? { window: 0, tab: 0, answeredAt: null }
   entry[placement]++
   prompts.set(windowId, entry)
   let released = false
@@ -22,10 +25,16 @@ export function noteWindowUnloadPrompt(windowId: number, placement: UnloadPrompt
     if (released) return
     released = true
     entry[placement]--
-    if (!entry.window && !entry.tab && prompts.get(windowId) === entry) prompts.delete(windowId)
+    // The close continues from this answer, so its limit is counted from here.
+    if (placement === 'window') entry.answeredAt = Date.now()
   }
 }
 
 export function windowUnloadPrompts(windowId: number): Readonly<Prompts> {
-  return prompts.get(windowId) ?? { window: 0, tab: 0 }
+  return prompts.get(windowId) ?? { window: 0, tab: 0, answeredAt: null }
+}
+
+/** The window is gone; so is everything asked of it. */
+export function forgetWindowUnloadPrompts(windowId: number): void {
+  prompts.delete(windowId)
 }

@@ -1,6 +1,6 @@
 import type { BrowserWindow } from 'electron'
 import type { EventEmitter } from 'node:events'
-import { WINDOW_CLOSE_STALL_MS, windowUnloadPrompts } from '../../../windows/window-close-stall'
+import { WINDOW_CLOSE_STALL_MS, forgetWindowUnloadPrompts, windowUnloadPrompts } from '../../../windows/window-close-stall'
 
 export type ProfileWindowCloseStall = {
   elapsedMs: number
@@ -11,8 +11,9 @@ export type ProfileWindowCloseStall = {
 
 export type ProfileWindowCloseOptions = {
   stallMs?: number
-  /** A question the user can see is open, so the close is waiting on them. */
-  awaitsUser?: () => boolean
+  /** Whether a question the user can see is open, so the close is waiting on
+   * them, and when the last such question was answered. */
+  userQuestion?: () => { open: boolean; answeredAt: number | null }
   onStalled?: (stall: ProfileWindowCloseStall) => void
 }
 
@@ -36,7 +37,10 @@ export function requestProfileWindowClose(window: BrowserWindow, options: Profil
   // contract, not a fallback close implementation.
   const nativeCloseEvents: EventEmitter = window
   const stallMs = options.stallMs ?? WINDOW_CLOSE_STALL_MS
-  const awaitsUser = options.awaitsUser ?? (() => windowUnloadPrompts(windowId).window > 0)
+  const userQuestion = options.userQuestion ?? (() => {
+    const prompts = windowUnloadPrompts(windowId)
+    return { open: prompts.window > 0, answeredAt: prompts.answeredAt }
+  })
   return new Promise((resolve, reject) => {
     let settled = false
     let stallTimer: ReturnType<typeof setTimeout> | undefined
@@ -51,7 +55,7 @@ export function requestProfileWindowClose(window: BrowserWindow, options: Profil
       contents.removeListener('will-prevent-unload', prevented)
       if (error) reject(error); else resolve(accepted)
     }
-    const closed = () => finish(true)
+    const closed = () => { forgetWindowUnloadPrompts(windowId); finish(true) }
     const cancelled = () => finish(false)
     const close = (event: { defaultPrevented: boolean }) => {
       queueMicrotask(() => { if (event.defaultPrevented) finish(false) })
@@ -60,17 +64,22 @@ export function requestProfileWindowClose(window: BrowserWindow, options: Profil
     const prevented = (event: { defaultPrevented: boolean }) => {
       queueMicrotask(() => { if (!event.defaultPrevented) finish(false) })
     }
-    const watchForStall = () => {
+    const watchForStall = (delayMs = stallMs) => {
       stallTimer = setTimeout(() => {
         if (settled) return
+        const question = userQuestion()
         // The user is looking at a question. However long they take is not a
-        // stall; their answer gets the full limit to take effect.
-        if (awaitsUser()) { watchForStall(); return }
+        // stall.
+        if (question.open) { watchForStall(); return }
+        // Their answer gets the full limit to take effect, whenever it came:
+        // Electron goes on to ask the window's remaining pages after each one.
+        const quietMs = Date.now() - Math.max(started, question.answeredAt ?? started)
+        if (quietMs < stallMs) { watchForStall(stallMs - quietMs); return }
         const stall = { elapsedMs: Date.now() - started, tabPrompts: windowUnloadPrompts(windowId).tab }
         finish(false)
         try { options.onStalled?.(stall) }
         catch (error) { console.warn('[spaces] Could not report a stalled window close', error) }
-      }, stallMs)
+      }, delayMs)
     }
     window.once('closed', closed)
     window.on('close', close)
