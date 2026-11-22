@@ -1,4 +1,5 @@
 import { prepareChatCreationDocument } from './chat-creation-presentation'
+import { refreshSplitPaneShortcutScope, updateSplitPaneShortcutScope } from '@main/lib/keybindings/split-pane-shortcut-scope'
 import { readChatCreationSeed } from '@shared/chat/chat-creation-seed'
 import { LatestPresentation } from '@shared/native-shell/latest-presentation'
 import { withSentryMain } from '@main/lib/observability/sentry-runtime'
@@ -116,6 +117,7 @@ export function subscribeNativeBrowserShellPresentation(sender: WebContents, lis
 }
 
 function notifyPresentation(owner: NativeBrowserShellOwner): void {
+  updateSplitPaneShortcutScope(owner.sender.id, owners.has(owner.state.shellId) ? owner.state : null)
   syncPdfSplitView(owner.state.shellId, owners.has(owner.state.shellId) ? owner.state.splitLayout.slots : null)
   // A small window-scoped push keeps previews live without reloading Profiles
   // or broadcasting a different Space's theme to other browser windows.
@@ -492,6 +494,7 @@ export function presentNativeBrowserShellSpace(source: WebContents, target: WebC
     const result = owner.viewportGeometry.resumePresentation(owner.state)
     if (result === 'pending') scheduleGeometryRetry(owner)
   }
+  refreshSplitPaneShortcutScope()
   return true
 }
 

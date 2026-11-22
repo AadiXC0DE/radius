@@ -180,7 +180,10 @@ function shortcutMenuItems(menuId: BrowserShortcutMenuId, snapshot: ReturnType<t
   entries.sort((a, b) => (a.menu?.order ?? 0) - (b.menu?.order ?? 0))
   return entries.map((shortcut) => ({
     label: shortcut.label,
-    accelerator: shortcut.accelerator ?? undefined,
+    // Cocoa handles menu key equivalents independently of globalShortcut.
+    // Keep scoped keys in the registry (and Settings), or the menu would still
+    // swallow Option+Arrow word navigation after leaving a split.
+    accelerator: shortcut.scope === 'split-pane' ? undefined : shortcut.accelerator ?? undefined,
     click: () => runBrowserShortcut(shortcut.id),
   }))
 }

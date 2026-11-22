@@ -240,6 +240,7 @@ export function getEffectiveShortcutEntries(
       conflictPolicy: getPlatformStore(store, platform).conflictPolicies?.[shortcut.id] ?? getDefaultConflictPolicy(shortcut),
       defaultConflictPolicy: getDefaultConflictPolicy(shortcut),
       register: shortcut.register,
+      scope: shortcut.scope,
       target: shortcut.target,
       menu: shortcut.menu,
       conflicts: buildConflictList(shortcut.id, accelerator, effectiveAccelerators, platform),

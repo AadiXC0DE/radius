@@ -934,6 +934,88 @@ test('close-cell refuses to close when the native cell identity changed before d
   assert.deepEqual(calls, [['read']])
 })
 
+test('adjacent pane focus follows native layout order and reads each synchronous activation', async () => {
+  const service = new RendererTabSplitService()
+  let current = splitLayoutSnapshot({ activeTabId: 1, orderedTabIds: [3, 2, 1, 9] })
+  const first = current.splits.slots[0]!
+  assert.equal(first.root.kind, 'split')
+  if (first.root.kind !== 'split') return
+  current = { ...current, splits: { ...current.splits, focusedCellId: 'cell-1', slots: [
+    { ...first, root: { ...first.root, children: [first.root.children[0]!, {
+      kind: 'split', id: 'vertical', axis: 'vertical', children: [
+        first.root.children[1]!, { kind: 'leaf', id: 'cell-3', tabId: 3 },
+      ],
+    }] } },
+    { id: 'unrelated', root: { kind: 'leaf', id: 'cell-9', tabId: 9 } },
+  ] } }
+  const activated: number[] = []
+  const committed: number[] = []
+  service.bind({}, binding(current, {
+    workspaceModel: { ...binding(current).workspaceModel,
+      getLatest: () => current,
+      activateTab: (tabId, options) => {
+        assert.equal(options?.expectedRevision, current.nativeRevision)
+        assert.equal(options?.focusedCellId, `cell-${tabId}`)
+        activated.push(tabId)
+        current = { ...current, activeTabId: tabId, nativeRevision: current.nativeRevision + 1,
+          splits: { ...current.splits, focusedCellId: `cell-${tabId}` } }
+        return { snapshot: current, nativeResult: { success: true, activeTabId: tabId,
+          acceptedRevision: current.nativeRevision } as BrowserShellElectronWebContentsActivateTabResult }
+      },
+    },
+    onFocusCommitted: commit => committed.push(commit.tabId),
+  }))
+  // No React render and no await between key presses.
+  await Promise.all(['previous', 'next', 'next', 'next', 'previous', 'previous', 'previous']
+    .map(direction => service.focusAdjacentSplitPane(direction as 'previous' | 'next')))
+  assert.deepEqual(activated, [2, 3, 2, 1])
+  assert.deepEqual(committed, activated)
+  assert.equal(current.splits.activeSlotId, 'slot-split')
+})
+
+test('adjacent pane focus safely ignores single tabs, stale slots, missing handles and released owners', async () => {
+  for (const state of [workspaceSnapshot(), splitLayoutSnapshot({ activeTabId: null }),
+    splitLayoutSnapshot({ activeTabId: 99 }),
+    { ...splitLayoutSnapshot(), splits: { ...splitLayoutSnapshot().splits, activeSlotId: 'gone' } },
+  ]) {
+    const service = new RendererTabSplitService()
+    service.bind({}, binding(state, {
+      prepareFocus: () => assert.fail('no focus outside an active split'),
+      onFocusCommitted: () => assert.fail('no commit'),
+    }))
+    await service.focusAdjacentSplitPane('previous')
+    await service.focusAdjacentSplitPane('next')
+  }
+  const service = new RendererTabSplitService()
+  const state = splitLayoutSnapshot()
+  const release = service.bind({}, binding(state, {
+    tabManager: { list: () => [handle(2)] },
+    workspaceModel: { ...binding(state).workspaceModel,
+      activateTab: () => assert.fail('missing handle must not activate') },
+    onFocusCommitted: () => assert.fail('missing handle must not commit'),
+  }))
+  await service.focusAdjacentSplitPane('previous')
+  release()
+  await service.focusAdjacentSplitPane('previous')
+})
+
+test('adjacent pane focus does not publish focus when native activation rejects the command', async () => {
+  const service = new RendererTabSplitService()
+  const state = splitLayoutSnapshot()
+  let attempts = 0
+  service.bind({}, binding(state, {
+    workspaceModel: { ...binding(state).workspaceModel, activateTab: tabId => {
+      assert.equal(tabId, 1)
+      attempts++
+      return null
+    } },
+    onFocusCommitted: () => assert.fail('rejected activation must not publish'),
+  }))
+  await service.focusAdjacentSplitPane('previous')
+  assert.equal(attempts, 1)
+  assert.equal(state.activeTabId, 2)
+})
+
 test('focus prepares the guest before one revision-fenced native activation', async () => {
   const service = new RendererTabSplitService()
   const owner = {}

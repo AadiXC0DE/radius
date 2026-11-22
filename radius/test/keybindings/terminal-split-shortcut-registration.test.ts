@@ -16,11 +16,15 @@ for (const [shortcutId, defaultKey, remappedKey] of [
   ['terminal.split-down', 'Command+J', 'Command+Alt+J'],
   ['tabs.split-right', 'Command+D', 'Command+Alt+D'],
   ['tabs.split-down', 'Command+Shift+D', 'Command+Alt+Shift+D'],
+  ['tabs.focus-previous-pane', 'Alt+Left', 'Control+Alt+Left'],
+  ['tabs.focus-next-pane', 'Alt+Right', 'Control+Alt+Right'],
 ] as const) {
 test(`main ${defaultKey} registration targets ${shortcutId} and respects focus, remapping and disable`, () => {
   const registered = new Map<string, () => void>()
   const sent: Array<{ channel: string; payload: { id: string } }> = []
   let focused = true
+  let split = true
+  let scopeChanged: (() => void) | undefined
   let surfaceAllowed = true
   let accelerator: string | null = defaultKey
   let alternateOverrides: string[] | undefined
@@ -34,6 +38,10 @@ test(`main ${defaultKey} registration targets ${shortcutId} and respects focus, 
     conflictPolicy: 'radius-first',
   }))
   const modules: Record<string, unknown> = {
+    './keybindings/split-pane-shortcut-scope': {
+      hasSplitPaneShortcutScope: (id: number) => id === owner.webContents.id && split,
+      onSplitPaneShortcutScopeChanged: (listener: () => void) => { scopeChanged = listener; return () => {} },
+    },
     electron: { app: { isPackaged: true, on: () => {} },
       BrowserWindow: { getFocusedWindow: () => focused ? owner : null },
       globalShortcut: {
@@ -104,5 +112,13 @@ test(`main ${defaultKey} registration targets ${shortcutId} and respects focus, 
   focused = true
   exports.refreshBrowserShortcuts()
   assert.equal(registered.has(defaultKey), true)
+  if (contracts.getShortcut(shortcutId)?.scope === 'split-pane') {
+    split = false
+    scopeChanged!()
+    assert.equal(registered.has(defaultKey), false, 'Single tabs retain Option+Arrow word navigation')
+    split = true
+    scopeChanged!()
+    assert.equal(registered.has(defaultKey), true, 'Entering a split registers keys without a window-focus change')
+  }
 })
 }
