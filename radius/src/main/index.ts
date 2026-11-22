@@ -177,6 +177,14 @@ function startupWindowLifecycleSnapshot(): Record<string, unknown>[] {
 }
 
 app.on('browser-window-created', (_event, window) => {
+  if (process.env.RADIUS_CLOSE_TRACE === '1') {
+    observeWindowCloseDiagnostics(window, startupDebug, () => ({
+      quitPhase: appQuitLifecycle.phase,
+      appQuitRequested,
+      updateRestartWindowCloseGuarded,
+      presentationHostId: window.isDestroyed() ? null : profileSpaceHost(window).id,
+    }))
+  }
   // Observe every native voter, including private and presentation-only windows.
   installWindowQuitCancellationHandler(window)
   // Attach before any per-window Space-close coordinator.
@@ -1115,6 +1123,8 @@ import { createBrowserWindow } from '@main/windows/create-browser-window'
 import { createPresentationWindow } from '@main/windows/create-presentation-window'
 import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
 import { AppQuitLifecycle, quitConfirmationSkipped, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
+import { observeWindowCloseDiagnostics } from '@main/windows/window-close-diagnostics'
+import { beginWindowCloseTransaction } from '@main/windows/window-close-transaction'
 import { UpdateRestartWindowClose } from '@main/windows/update-restart-window-close'
 import { observeWindowSessionRetention } from '@main/windows/window-close-session-retention'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
@@ -1229,7 +1239,7 @@ import {
   activeProfileSpaceWindow, attachProfileSpacePresentation, configureProfileSpacePresentation,
   forgetProfileSpacePresentation, presentProfileSpace, profileSpaceHost, stableProfileWindowEnabled,
   installProfileSurfaceCloseHandler, profileSpaceIsClosing, closeProfileSpaceMember,
-  createProfileSpaceSurface, isProfileSpacePresentationHost, focusActiveProfileSpace,
+  createProfileSpaceSurface, isProfileSpacePresentationHost, focusActiveProfileSpace, cancelProfileSurfaceClosePasses,
 } from '@main/features/profiles/window-manager/profile-space-presentation'
 import { hasNativeBrowserShellMounted, presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/features/native-shell/native-browser-shell'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
@@ -1885,6 +1895,11 @@ let applicationMenuChatConversationIndex: SqliteChatConversationIndexStore | nul
 let refreshExtensionActionSessionListeners: RefreshExtensionActionSessionListeners = () => {}
 let refreshNewtabOverrideSessionListeners: () => void = () => {}
 let appQuitRequested = false
+let cancelAppQuitWindowCloseTransaction: (() => void) | null = null
+function beginAppWindowCloseTransaction(): () => void {
+  return beginWindowCloseTransaction(BrowserWindow.getAllWindows()
+    .filter(window => !window.isDestroyed() && !isProfileSpacePresentationHost(window)))
+}
 const appQuitLifecycle = new AppQuitLifecycle({
   confirm: async () => {
     if (updateRestartWindowCloseGuarded || quitConfirmationSkipped() || !getNativeSettingsPreferences().warnBeforeQuitting) return true
@@ -1894,12 +1909,22 @@ const appQuitLifecycle = new AppQuitLifecycle({
     return result.response === 1
   },
   prepare: prepareAppQuit,
-  closingWindows: () => appQuitPresentation.begin(BrowserWindow.getAllWindows()
-    .filter(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser')),
+  closingWindows: () => {
+    cancelAppQuitWindowCloseTransaction = beginAppWindowCloseTransaction()
+    appQuitPresentation.begin(BrowserWindow.getAllWindows()
+      .filter(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser'))
+  },
   cleanup: runAppQuitCleanup,
   requestQuit: () => app.quit(),
   requested: () => { appQuitRequested = true },
-  cancelled: () => { appQuitRequested = false; appQuitPresentation.cancel() },
+  cancelled: () => {
+    appQuitRequested = false
+    cancelProfileSurfaceClosePasses()
+    const cancel = cancelAppQuitWindowCloseTransaction
+    cancelAppQuitWindowCloseTransaction = null
+    cancel?.()
+    appQuitPresentation.cancel()
+  },
   failed: (error, phase) => {
     console.error(`[browser-shell] quit ${phase} failed`, error)
     // Only final cleanup runs after all native unload decisions accepted.
@@ -1907,6 +1932,7 @@ const appQuitLifecycle = new AppQuitLifecycle({
   },
 })
 let updateRestartWindowCloseGuarded = false
+let updateRestartCloseGeneration = 0
 let startupNativeNuxInProgress = false
 let startupNativeNuxAuthOnly = false
 let startupNativeNuxCloseRequestedAsCompletion = false
@@ -4701,11 +4727,19 @@ function installWindowQuitCancellationHandler(window: BrowserWindow): void {
     // Space vetoes. Its leases/chrome have returned home.
     const host = profileSpaceHost(window)
     if (host.isDestroyed()) return
-    profileSpaces.activate(window)
+    // A transaction broadcasts cancellation to earlier yes voters too. Their
+    // retained, inactive Spaces must not steal presentation from the active
+    // Space merely because their cancellation notification arrived first.
+    const active = activeProfileSpaceWindow(window)
+    if (active.isDestroyed()) return
+    profileSpaces.activate(active)
     if (!host.isVisible()) showWindowRespectingActivationMode(host)
   }
-  observeWindowQuitCancellation(window, cancelled,
-    () => appQuitLifecycle.guardCurrentAttempt(cancelled))
+  observeWindowQuitCancellation(window, cancelled, () => {
+    const generation = updateRestartCloseGeneration
+    const cancel = appQuitLifecycle.guardCurrentAttempt(cancelled)
+    return () => { if (generation === updateRestartCloseGeneration) cancel() }
+  })
 }
 
 function installLastBrowserSurfaceCloseHandler(window: BrowserWindow): void {
@@ -6421,9 +6455,14 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
 const updateRestartWindowClose = new UpdateRestartWindowClose(() => BrowserWindow.getAllWindows())
 
 function armUpdateRestartWindowCloseGuard(): () => void {
+  const cancelCloseTransaction = beginAppWindowCloseTransaction()
+  ++updateRestartCloseGeneration
   updateRestartWindowCloseGuarded = true
   return () => {
     updateRestartWindowCloseGuarded = false
+    ++updateRestartCloseGeneration
+    cancelProfileSurfaceClosePasses()
+    cancelCloseTransaction()
     // Disarming with windows still open means one of them stayed open.
     updateRestartWindowClose.cancelled()
   }

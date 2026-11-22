@@ -24,6 +24,10 @@ export function profileSpaceIsClosing(window: BrowserWindow): boolean {
   return presentation?.isClosing(window as SpacePresentationWindow) ?? false
 }
 
+export function cancelProfileSurfaceClosePasses(): void {
+  presentation?.cancelClosePasses()
+}
+
 export function presentProfileSpaceClosePrompt(window: BrowserWindow): ((accepted: boolean) => void) | null {
   return presentation?.presentClosePrompt(window as SpacePresentationWindow) ?? null
 }

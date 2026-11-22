@@ -7,6 +7,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as contracts from '../../src/shared/dialogs/contracts.ts'
+import * as failureResponse from '../../src/shared/dialogs/failure-response.ts'
 import { JavaScriptDialogRegistry } from '../../src/main/features/dialogs/javascript-dialog-registry.ts'
 
 function harness(closing = false) {
@@ -52,6 +53,7 @@ function harness(closing = false) {
     },
     '@main/features/worktrees/native-worktree-delete-dialog-bridge': { getNativeWorktreeDeleteDialogBridge: () => bridge },
     '@shared/dialogs/contracts': contracts,
+    '@shared/dialogs/failure-response': failureResponse,
     '@shared/files/contracts': { FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE: 'discard' },
     '@main/features/native-shell/native-browser-shell': {
       getNativeBrowserShellDialogPresentation: () => ({ visible: false, keyboardActive: false }),
@@ -123,6 +125,16 @@ test('native user response wins before a late agent response', async () => {
   assert.equal((await response).action, 'cancel')
   assert.equal(h.registry.finish(73, id, { action: 'accept' }), false)
   assert.equal(h.hides, 1)
+})
+
+test('failed beforeunload presentation cancels the real close prompt and releases ownership', async () => {
+  const h = harness(true)
+  const response = h.open('beforeunload')
+  h.decide('show-failed')
+  assert.equal((await response).action, 'cancel')
+  assert.deepEqual(h.closeDecisions, [false])
+  assert.equal(h.registry.list(73).length, 0)
+  assert.equal(h.tracked, 0)
 })
 
 test('navigation, renderer loss and Chromium dialog closure cancel native panels without a second page response', async () => {

@@ -6,6 +6,7 @@ import {
   type WebContents,
 } from 'electron'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
+import { javaScriptDialogFailureResponse } from '@shared/dialogs/failure-response'
 import { presentProfileSpaceClosePrompt, profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
 
 import {
@@ -113,11 +114,7 @@ function cancelLabel(request: BrowserShellJavaScriptDialogRequest): string {
 function fallbackResponseForDialogFailure(
   request: BrowserShellJavaScriptDialogRequest,
 ): BrowserShellJavaScriptDialogResponse {
-  return {
-    action: request.kind === 'alert' || request.kind === 'beforeunload'
-      ? 'accept'
-      : 'cancel',
-  }
+  return javaScriptDialogFailureResponse(request.kind)
 }
 
 function canUseMessageBoxFallback(
@@ -374,7 +371,7 @@ export function registerJavaScriptDialogHandlers(): void {
     ): Promise<BrowserShellJavaScriptDialogResponse> => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) {
-        return { action: request.kind === 'beforeunload' ? 'accept' : 'cancel' }
+        return javaScriptDialogFailureResponse(request.kind)
       }
       const finishClosePrompt = request.kind === 'beforeunload'
         ? (presentProfileSpaceClosePrompt(sourceWindow)

@@ -8,6 +8,7 @@ import { AppQuitLifecycle, observeWindowQuitCancellation } from '../../src/main/
 import { AppQuitPresentation } from '../../src/main/windows/app-quit-presentation'
 import { flushBrowserSessionsBeforeQuit } from '../../src/main/windows/browser-session-quit'
 import { observeWindowSessionRetention } from '../../src/main/windows/window-close-session-retention'
+import { registerWindowCloseDeferral } from '../../src/main/windows/window-close-deferral'
 
 const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true)
@@ -48,11 +49,13 @@ function fixture() {
   }
   const presentation = new AppQuitPresentation<TestWindow>()
   const context = vm.createContext({
+    process: { env: {} },
     app, queueMicrotask, observeWindowQuitCancellation, observeWindowSessionRetention,
-    appQuitRequested: false, updateRestartWindowCloseGuarded: false, startupNativeNuxInProgress: false,
+    appQuitRequested: false, updateRestartWindowCloseGuarded: false, updateRestartCloseGeneration: 0, startupNativeNuxInProgress: false,
     deletingSpaceIds: new Set(), changingSpaceProfileIds: new Set(), spaceIdsByWindow: spaces,
     BrowserWindow: { getAllWindows: () => windows.filter(window => !window.destroyed) },
     profileSpaceHost: (window: TestWindow) => window,
+    activeProfileSpaceWindow: (window: TestWindow) => window,
     profileSpaces: { activeWindowFor: (window: TestWindow) => window,
       activate: (window: TestWindow) => { activated.push(window.id); return [] } },
     profileWindowManager: { getWindowProfileId: (id: number) => profiles.get(id),
@@ -110,6 +113,38 @@ function fixture() {
     utilityWindow: () => new TestWindow(),
   }
 }
+
+test('a late coordinated close reply cannot cancel a newer update restart generation', async () => {
+  const f = fixture(), window = f.ordinaryWindow()
+  f.context.updateRestartWindowCloseGuarded = true
+  f.context.updateRestartCloseGeneration = 1
+  let finish!: (accepted: boolean) => void
+  const event = closeEvent()
+  event.preventDefault()
+  window.emit('close', event)
+  registerWindowCloseDeferral(event, new Promise<boolean>(resolve => { finish = resolve }))
+  await tick()
+  f.context.updateRestartCloseGeneration = 2
+  finish(false)
+  await tick()
+  assert.equal(f.counts.updateCancelled, 0)
+  assert.equal(f.context.updateRestartWindowCloseGuarded, true)
+})
+
+test('transaction cancellation from an earlier yes voter does not activate its inactive Space', async () => {
+  const f = fixture()
+  const inactive = f.ordinaryWindow(), active = f.ordinaryWindow(), host = f.utilityWindow()
+  host.visible = true
+  f.context.profileSpaceHost = () => host
+  f.context.activeProfileSpaceWindow = () => active
+  f.app.quit()
+  await tick()
+  inactive.emit('browser-window-close-cancelled')
+  await tick()
+  assert.equal(f.lifecycle.phase, 'idle')
+  assert.deepEqual(f.activated, [active.id])
+  assert.equal(host.visible, true)
+})
 
 for (const veto of ['browser-window-close-cancelled', 'will-prevent-unload'] as const) {
   test(`a ${veto} in another window must not erase an already-closing quit session`, async () => {

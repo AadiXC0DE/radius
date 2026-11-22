@@ -338,6 +338,27 @@ test('unexpected host teardown dissolves all leases and rehosts surviving native
   assert.equal(f.surface.closed(f.a.id), null, 'cleanup is idempotent')
 })
 
+test('global cancellation settles a held readiness pass and fences its late continuation from a retry', async () => {
+  const f = lifecycleFixture()
+  let release!: () => void
+  f.ready(() => new Promise<void>(resolve => { release = resolve }))
+  const old = f.surface.close(f.a)
+  await Promise.resolve()
+  f.surface.cancelClosePasses()
+  assert.equal(await old, false, 'cancellation must not wait for the missing readiness reply')
+  assert.equal(f.surface.isClosing(f.a), false)
+  assert.equal(f.visible(), true)
+  f.ready(async () => {})
+  f.veto(2)
+  assert.equal(await f.surface.close(f.a), false)
+  release()
+  await Promise.resolve(); await Promise.resolve()
+  assert.deepEqual(f.closed, [], 'the old pass must not issue another native close')
+  f.veto(0)
+  assert.equal(await f.surface.close(f.a), true)
+  assert.deepEqual(f.closed, [2, 3, 1])
+})
+
 test('host destruction during cold readiness settles close without touching surviving runtimes', async () => {
   const f = lifecycleFixture()
   let release!: () => void
