@@ -2241,15 +2241,15 @@ test('the model moves its own session to another Mac and back: checked first, mo
     assert.equal(moved.length, 0)
 
     clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
-    await first
     await waitUntil(() => clients.length === 2)
     assert.equal(clients[0].closed, true)
-    assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+    // The move is part of the turn that asked for it: that turn is still open, and no second one is started.
+    assert.deepEqual(human.ends, [])
+    assert.equal(agentTurns.length, 0)
     assert.deepEqual(moved, [{ id: sessionId, from: 'here:/tmp', to: 'mini:/Users/dev/app' }])
     assert.equal(options(1).remote?.cwd, '/Users/dev/app')
     assert.equal(options(1).remote?.target, 'dev@mini.local')
     assert.equal(options(1).sdkOptions.resume, sessionId)
-    assert.equal(agentTurns[0]?.reason, 'auto-continuation')
     await waitUntil(() => clients[1].sent.length === 1)
     assert.match(clients[1].sent[0].text, /This session now runs on mini:\/Users\/m6\/app/)
     assert.match(tool(1).description, /This session is now on: mini, in \/Users\/m6\/app\./)
@@ -2257,8 +2257,14 @@ test('the model moves its own session to another Mac and back: checked first, mo
     const same = await tool(1).handler({ machine: 'mini' }, {})
     assert.equal(same.isError, true)
     assert.match(same.content[0].text, /already on mini:\/Users\/m6\/app/)
-    const notice = agentTurns[0]?.recorder.events.find((event) => JSON.stringify(event).includes('Moved the Claude Code session to mini:/Users/dev/app.'))
-    assert.ok(notice, 'the transcript says where the session went')
+    // The transcript shows the move as one row of that turn: live while it happens, then where it went.
+    const moveRows = human.events.filter((event) => event.payload?.toolName === 'mcp__radius_workspace__switch_workspace')
+    assert.deepEqual(moveRows.map((event) => [event.kind, event.status]), [['tool.started', 'running'], ['tool.completed', 'completed']])
+    assert.equal(moveRows[0].payload?.toolId, moveRows[1].payload?.toolId)
+    const landed = moveRows[1].payload?.result as { success?: { text?: string; move?: { state?: string } } }
+    assert.equal(landed.success?.move?.state, 'moved')
+    assert.match(landed.success?.text ?? '', /^From this Mac:\/tmp\nTo mini:\/Users\/m6\/app\nTook \d+\.\d s$/)
+    assert.equal(human.events.some((event) => event.kind === 'system.notice' && JSON.stringify(event).includes('Moved the Claude Code session')), false)
 
     // Coming back: memory written there is pulled home, and the transcript returns to this Mac.
     const back = await tool(1).handler({ machine: 'local' }, {})
@@ -2271,6 +2277,12 @@ test('the model moves its own session to another Mac and back: checked first, mo
     assert.equal(options(2).sdkOptions.resume, sessionId)
     await waitUntil(() => clients[2].sent.length === 1)
     assert.match(clients[2].sent[0].text, /This session now runs on this Mac:\/tmp/)
+    // Two moves later it is still the person's one turn, and it ends when the model is done at home.
+    assert.deepEqual(human.ends, [])
+    clients[2].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await first
+    assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+    assert.equal(agentTurns.length, 0)
     await manager.closeAll()
   } finally {
     if (previous === undefined) delete process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES
@@ -2300,18 +2312,30 @@ test('a move that fails leaves the session where it was and tells the model why'
       remoteSessions,
       startAgentTurn: () => ({ requestId: 'agent-req', runId: 'agent-run', sink: recordingSink().sink }),
     })
-    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-fails' }), recordingSink().sink))
+    const human = recordingSink()
+    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-fails' }), human.sink))
     await waitUntil(() => clients.length === 1)
     clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
     const server = (clientOptions[0] as unknown as { sdkOptions: { mcpServers: Record<string, { instance: { _registeredTools: Record<string, { handler: (input: Record<string, unknown>, extra: unknown) => Promise<unknown> }> } }> } }).sdkOptions.mcpServers.radius_workspace
     await server.instance._registeredTools.switch_workspace.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
     clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
-    await first
     await waitUntil(() => clients.length === 2)
     assert.equal((clientOptions[1] as { remote?: unknown }).remote, undefined)
     await waitUntil(() => clients[1].sent.length === 1)
     assert.match(clients[1].sent[0].text, /The move to mini:\/Users\/m6\/app failed: Could not write the conversation where it will run: disk full/)
     assert.match(clients[1].sent[0].text, /still on this Mac:\/tmp/)
+    // Same turn, still open; its move row says the move did not happen.
+    assert.deepEqual(human.ends, [])
+    const moveRows = human.events.filter((event) => event.payload?.toolName === 'mcp__radius_workspace__switch_workspace')
+    assert.deepEqual(moveRows.map((event) => [event.kind, event.status]), [['tool.started', 'running'], ['tool.completed', 'failed']])
+    // It opens to why, so the person can see what to fix.
+    assert.equal(
+      (moveRows[1].payload?.result as { error?: { message?: string } }).error?.message,
+      'Could not move the Claude Code session to mini:/Users/dev/app. Could not write the conversation where it will run: disk full. This session is still on this Mac:/tmp.',
+    )
+    clients[1].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await first
+    assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
     await manager.closeAll()
   } finally {
     if (previous === undefined) delete process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES
@@ -2368,7 +2392,6 @@ test('a message sent while the session is moving waits for the move and runs at 
     const tool = options(0).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace
     await tool.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
     clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
-    await first
     await waitUntil(() => clients[0].closed)
 
     // The transcript is still being copied when the person sends another message.
@@ -2383,10 +2406,11 @@ test('a message sent while the session is moving waits for the move and runs at 
     await waitUntil(() => clients.length >= 2)
     assert.equal(options(1).remote?.cwd, '/Users/dev/app')
     assert.equal(options(1).sdkOptions.resume, sessionId)
-    // The harness's own turn tells the model it has arrived; the person's message follows it in the same session.
+    // The turn that moved tells the model it has arrived; the person's message follows it in the same session.
     await waitUntil(() => clients[1].sent.length === 1)
     assert.match(clients[1].sent[0].text, /This session now runs on mini/)
     clients[1].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await first
     await waitUntil(() => clients[1].sent.some((sent) => sent.text.includes('Are you there yet?')))
     assert.equal(clients.length, 2, 'one process at the destination, shared by both turns')
     await manager.closeAll()
@@ -2406,16 +2430,20 @@ test('a destination that never starts gives the session back to where it was, an
       startAgentTurn: () => ({ requestId: `agent-req-${Math.random()}`, runId: 'agent-run', sink: recordingSink().sink }),
     })
     const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
-    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-reverts' }), recordingSink().sink))
+    const human = recordingSink()
+    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-reverts' }), human.sink))
     await waitUntil(() => clients.length === 1)
     clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
     await options(0).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
     failSpawn = true
     clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
-    await first
     await waitUntil(() => clients[0].closed)
-    await new Promise((resolve) => setTimeout(resolve, 80))
+    // The turn that asked for the move ends with the failure, and its row never says "moved".
+    await first
     assert.equal(clients.length, 1, 'no process started at the destination')
+    assert.equal(human.ends.length, 1)
+    assert.equal(human.ends[0].ok, false)
+    assert.equal(human.events.some((event) => event.kind === 'tool.completed' && event.payload?.toolName === 'mcp__radius_workspace__switch_workspace'), false)
 
     // The next message runs where the session was, and begins with what happened.
     failSpawn = false
@@ -2440,19 +2468,22 @@ test('a destination that started and then lost its connection keeps the session:
       startAgentTurn: () => ({ requestId: `agent-req-${Math.random()}`, runId: 'agent-run', sink: recordingSink().sink }),
     })
     const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
-    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-then-drop' }), recordingSink().sink))
+    const human = recordingSink()
+    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-then-drop' }), human.sink))
     await waitUntil(() => clients.length === 1)
     clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
     await options(0).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
     clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
-    await first
     await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
     // The process at the destination starts, does some work, and then the connection drops mid-turn.
     clients[1].push({ type: 'system', subtype: 'init', session_id: sessionId })
     clients[1].push({ type: 'assistant', session_id: sessionId, message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'working there' }] } })
     await new Promise((resolve) => setTimeout(resolve, 30))
     clients[1].close()
-    await new Promise((resolve) => setTimeout(resolve, 120))
+    // The one turn that moved and then lost its process ends once, having said it moved.
+    await first
+    assert.equal(human.ends.length, 1)
+    assert.ok(human.events.some((event) => event.kind === 'tool.completed' && event.status === 'completed' && event.payload?.toolName === 'mcp__radius_workspace__switch_workspace'))
 
     // The next message goes back to the destination, where that work is, not to the stale copy here.
     const next = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-then-drop', text: 'Carry on' }), recordingSink().sink))
@@ -2589,20 +2620,24 @@ test('a conversation stopped from outside while its session is moving stays stop
       startAgentTurn: () => { agentTurns += 1; return { requestId: 'agent-req', runId: 'agent-run', sink: recordingSink().sink } },
     })
     const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
-    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-deleted' }), recordingSink().sink))
+    const human = recordingSink()
+    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-deleted' }), human.sink))
     await waitUntil(() => clients.length === 1)
     clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
     await options(0).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
     clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
-    await first
     await waitUntil(() => clients[0].closed)
+    assert.deepEqual(human.ends, [], 'the turn is open while its session is on the way')
 
-    // The chat is deleted while its transcript is still being copied.
+    // The chat is deleted while its transcript is still being copied: the turn that was moving ends there.
     await manager.stopSession('move-deleted', 'conversation-deleted')
+    await first
+    assert.deepEqual(human.ends, [{ ok: false, reason: 'aborted' }])
     releaseCopy()
     await new Promise((resolve) => setTimeout(resolve, 100))
     assert.equal(agentTurns, 0, 'no turn is started for a conversation that was stopped')
     assert.equal(clients.length, 1, 'no process is started for it either')
+    assert.deepEqual(human.ends, [{ ok: false, reason: 'aborted' }], 'and the turn is not ended twice')
 
     // Were it used again, it would run where it was: the move never took effect.
     const again = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-deleted', text: 'hello again' }), recordingSink().sink))
@@ -2610,6 +2645,85 @@ test('a conversation stopped from outside while its session is moving stays stop
     assert.equal(options(1).remote, undefined)
     await manager.closeAll()
     await Promise.allSettled([again])
+  })
+})
+
+test('Stop pressed while the session is moving ends the turn and nothing starts at the destination', async () => {
+  await withWorkspaces(async () => {
+    const sessionId = '11111111-2222-4333-8444-555555555555'
+    let releaseCopy: () => void = () => {}
+    const copying = new Promise<void>((resolve) => { releaseCopy = resolve })
+    const { manager, clients, clientOptions } = managerWithFakes({
+      remoteSessions: movingRemote({ copyTranscript: async () => { await copying } }),
+    })
+    const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
+    const human = recordingSink()
+    const request = startRequest({ conversationId: 'move-stop-pressed' })
+    const first = manager.startTurn(turnOpts(request, human.sink))
+    await waitUntil(() => clients.length === 1)
+    clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
+    await options(0).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
+    clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await waitUntil(() => clients[0].closed)
+
+    // No process holds the turn while the conversation is copied, and Stop still has to end it.
+    manager.interruptTurn(request.requestId)
+    await first
+    assert.deepEqual(human.ends, [{ ok: false, reason: 'aborted' }])
+    releaseCopy()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(clients.length, 1, 'nothing is started for a turn that was stopped')
+    assert.deepEqual(human.ends, [{ ok: false, reason: 'aborted' }])
+
+    // The move never took effect: the next message runs where the session was.
+    const again = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-stop-pressed', text: 'still here?' }), recordingSink().sink))
+    await waitUntil(() => clients.length === 2)
+    assert.equal(options(1).remote, undefined)
+    await manager.closeAll()
+    await Promise.allSettled([again])
+  })
+})
+
+test('Stop pressed during a second move in the same turn stays stopped: the first move does not clear it', async () => {
+  await withWorkspaces(async () => {
+    const sessionId = '11111111-2222-4333-8444-555555555555'
+    let releaseReturn: () => void = () => {}
+    const returning = new Promise<void>((resolve) => { releaseReturn = resolve })
+    let agentTurns = 0
+    const { manager, clients, clientOptions } = managerWithFakes({
+      // Going to the mini is quick; coming back is still copying when Stop is pressed.
+      remoteSessions: movingRemote({ copyTranscript: async (_id, from) => { if (from.place) await returning } }),
+      startAgentTurn: () => { agentTurns += 1; return { requestId: 'agent-req', runId: 'agent-run', sink: recordingSink().sink } },
+    })
+    const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
+    const moveTool = (index: number) => options(index).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace
+    const human = recordingSink()
+    const request = startRequest({ conversationId: 'move-twice-stopped', text: 'Go to the mini, look, and come back' })
+    const first = manager.startTurn(turnOpts(request, human.sink))
+    await waitUntil(() => clients.length === 1)
+    clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
+    await moveTool(0).handler({ machine: 'mini', path: '/Users/dev/app' }, {})
+    clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+    clients[1].push({ type: 'system', subtype: 'init', session_id: sessionId })
+
+    // Same turn, now on the mini: it asks to come home, and the copy back takes a while.
+    assert.equal((await moveTool(1).handler({ machine: 'local' }, {})).isError, false)
+    clients[1].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await waitUntil(() => clients[1].closed)
+    assert.deepEqual(human.ends, [])
+
+    manager.interruptTurn(request.requestId)
+    await first
+    assert.deepEqual(human.ends, [{ ok: false, reason: 'aborted' }])
+    // The first move's own bookkeeping finishes now that its turn has ended; the stop still holds.
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    releaseReturn()
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    assert.equal(clients.length, 2, 'no process is started for the stopped turn')
+    assert.equal(agentTurns, 0, 'and no turn is started in its place')
+    assert.deepEqual(human.ends, [{ ok: false, reason: 'aborted' }])
+    await manager.closeAll()
   })
 })
 
@@ -2626,22 +2740,23 @@ test('a conversation stopped while its session is starting at the destination do
       startAgentTurn: () => ({ requestId: 'agent-req', runId: 'agent-run', sink: agentSink.sink }),
     })
     const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
-    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-stopped-late' }), recordingSink().sink))
+    const human = recordingSink()
+    const first = manager.startTurn(turnOpts(startRequest({ conversationId: 'move-stopped-late' }), human.sink))
     await waitUntil(() => clients.length === 1)
     clients[0].push({ type: 'system', subtype: 'init', session_id: sessionId })
     await options(0).sdkOptions.mcpServers.radius_workspace.instance._registeredTools.switch_workspace.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
     holdStart = true
     clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
-    await first
     await waitUntil(() => clients[0].closed)
     await new Promise((resolve) => setTimeout(resolve, 60))
 
     // Deleted while the destination is still being prepared for the process.
     await manager.stopSession('move-stopped-late', 'conversation-deleted')
     releaseStart()
-    await waitUntil(() => agentSink.ends.length === 1)
-    assert.deepEqual(agentSink.ends, [{ ok: false, reason: 'aborted' }])
+    await first
     await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.deepEqual(human.ends, [{ ok: false, reason: 'aborted' }])
+    assert.deepEqual(agentSink.ends, [], 'no second turn was started for the move')
     assert.ok(clients.slice(1).every((client) => client.closed && client.sent.length === 0), 'nothing was sent to a process there')
     await manager.closeAll()
   })
