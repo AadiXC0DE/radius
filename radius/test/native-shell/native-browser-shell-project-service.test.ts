@@ -68,6 +68,10 @@ function harness(
   } as NativeBrowserShellProjectActions
   const host: NativeBrowserShellProjectHost = {
     pickProjectDirectory: async () => Promise.resolve(pickResult),
+    holdSidebar: () => {
+      calls.push('hold')
+      return () => calls.push('release')
+    },
   }
   return {
     actions,
@@ -86,9 +90,12 @@ test('project service opens chat directly without the tab selector, then attache
     status: 'completed',
     value: { groupId: 'group-1', tabId: 7 },
   })
+  // The sidebar never sees the ungrouped tab: it is held across both steps.
   assert.deepEqual(result.calls, [
+    'hold',
     'add-tab',
     'attach:7:/Users/dev/Radius/:Radius:project',
+    'release',
   ])
 })
 
@@ -108,7 +115,7 @@ test('project service reports when the Electron-backed tab cannot be created', a
     status: 'rejected',
     message: 'A project tab could not be created.',
   })
-  assert.deepEqual(result.calls, ['add-tab'])
+  assert.deepEqual(result.calls, ['hold', 'add-tab', 'release'])
 })
 
 test('project service forwards worktree commands without owning project state', async () => {
@@ -172,7 +179,7 @@ test('project service reports partial success when attachment fails after tab cr
     value: { groupId: 'group-1', tabId: 7 },
     warning: 'attach failed',
   })
-  assert.deepEqual(result.calls, ['add-tab'])
+  assert.deepEqual(result.calls, ['hold', 'add-tab', 'release'])
 })
 
 test('project service rejects overlapping native project commands', async () => {
@@ -187,10 +194,20 @@ test('project service rejects overlapping native project commands', async () => 
   await Promise.resolve()
   assert.deepEqual(await result.service.createWorktreeFromGroup('group-1'), {
     status: 'rejected',
-    message: 'Another project operation is already in progress.',
+    message: 'Adding a project is still in progress.',
   })
 
   resolvePick({ success: false, path: null })
   assert.deepEqual(await firstCommand, { status: 'cancelled' })
   assert.deepEqual(result.calls, [])
+})
+
+test('project service releases the sidebar hold when attachment throws', async () => {
+  const result = harness({ success: true, path: '/Users/dev/Radius' })
+  result.actions.attachProjectToBrowserTabAndGroup = async () => { throw new Error('native rejected') }
+
+  assert.deepEqual(await result.service.addProject(), { status: 'rejected', message: 'native rejected' })
+  assert.deepEqual(result.calls, ['hold', 'add-tab', 'release'])
+  // The guard is free again afterwards.
+  assert.equal((await result.service.createWorktreeFromGroup('group-1')).status, 'completed')
 })
