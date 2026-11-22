@@ -2,7 +2,7 @@ import { firstTurnPhaseTimer, logFirstTurnTiming } from '@main/lib/agent-runtime
 import { classifyCodexAppServerLogLine, emitHarnessDiagnostic, isCodexTracingSpanNoise } from '@main/lib/agent-runtime/harness-diagnostics.ts'
 import { describeCodexAppServerFailure } from './app-server-failure.ts'
 import { randomUUID } from 'node:crypto'
-import { basename, dirname, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import type {
   AgentQuestion,

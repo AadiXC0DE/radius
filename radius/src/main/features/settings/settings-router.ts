@@ -583,7 +583,7 @@ function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeS
   return {
     ...action,
     ...(action.apiKey ? { apiKey: '[redacted]' } : {}),
-    ...(action.values ? { values: Object.fromEntries(Object.keys(action.values).map((key) => [key, '[redacted]'])) } : {}),
+    ...('values' in action && action.values ? { values: Object.fromEntries(Object.keys(action.values).map((key) => [key, '[redacted]'])) } : {}),
   }
 }
 

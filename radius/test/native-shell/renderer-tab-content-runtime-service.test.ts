@@ -324,6 +324,13 @@ function tabManager(
       })
     },
     removeWithoutDestroy: (handle) => handle,
+    size: () => handles.length,
+    has: (handle) => handles.includes(handle),
+    foldNativeSnapshotStates: () => false,
+    getSnapshot: () => ({ tabs: handles, observedStates }),
+    subscribe: () => () => {},
+    onTabAdded: () => () => {},
+    onTabRemoved: () => () => {},
     ...overrides,
   }
 }
