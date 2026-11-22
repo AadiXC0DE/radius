@@ -1084,6 +1084,9 @@ export async function runCodexBridgeChat(opts: RunOptions, continuation?: Contin
   // A run that continues a turn after a move sends its own message under the same request.
   const clientUserMessageId = continuation?.clientUserMessageId ?? `radius-${requestId}`
   let carry: { move: PendingCodexMove; threadId: string; rolloutPath: string } | undefined
+  /** The model's turn ended well with a checked move waiting: this run hands the turn on instead of ending it. */
+  const movesOn = (): boolean => turnCompleted && !active.aborted
+    && Boolean(active.pendingMove && active.threadId && active.rolloutPath)
   let turnFinished = false
   let turnCompleted = false
   let sawFirstNotification = false
@@ -1248,7 +1251,8 @@ export async function runCodexBridgeChat(opts: RunOptions, continuation?: Contin
       providerExitSignal = signal
       if (!turnFinished) {
         if (turnCompleted) {
-          finish({ ok: true })
+          // A turn that stopped for a move does not end with its process: it goes on where the thread lands.
+          if (!movesOn()) finish({ ok: true })
         } else {
           finish({
             ok: false,
@@ -1437,10 +1441,12 @@ export async function runCodexBridgeChat(opts: RunOptions, continuation?: Contin
     await done
     await subagents.finish()
     mark('turn-done', { turnCompleted, aborted: active.aborted })
-    if (turnCompleted && !turnFinished && !active.aborted && active.pendingMove && active.threadId && active.rolloutPath) {
+    if (!turnFinished && movesOn() && active.pendingMove && active.threadId && active.rolloutPath) {
       // The model asked to continue somewhere else and has stopped to let it happen. The turn does
       // not end here: the move is part of it, and it goes on where the thread lands.
       carry = { move: active.pendingMove, threadId: active.threadId, rolloutPath: active.rolloutPath }
+      // Ending the sink is now the business of the run that continues the turn.
+      turnFinished = true
     } else if (turnCompleted && !turnFinished && !active.aborted) {
       if (active.threadId && sink.updateConversationTitle) {
         logCodexTitleDebug('codex:thread-title-final-read-before-end', {
