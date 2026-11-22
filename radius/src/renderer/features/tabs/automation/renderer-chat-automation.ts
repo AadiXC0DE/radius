@@ -2,9 +2,13 @@ import type { RadiusAutomationErrorCode } from '@sandbox-technologies/radius-cli
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
 import type { NewtabStartChatResult } from '@shared/internal-pages/newtab-commands'
 
+import { normalizeProjectRootPath, projectIdForRootPath } from '@renderer/features/chat/lib/chat-project-domain'
+import { isProjectFolderTabGroup, type TabGroup } from '@renderer/features/tabs/groups/tab-groups'
+
 import type {
   AutomationChatSendRequest,
   AutomationChatSendResult,
+  AutomationProjectChatOpenRequest,
 } from './tab-automation-adapter'
 
 type ProjectAttachResult = { status: 'completed' | 'rejected' | 'cancelled'; message?: string }
@@ -90,6 +94,87 @@ export async function sendAutomationChat(
   })
   if (!started.ok) throw failure('COMMAND_CONFLICT', started.error)
   return { conversationId: started.chatId, projectPath, tabId: started.browserTabId }
+}
+
+/**
+ * The services `radius tab open radius://chat/ --project-path` goes through:
+ * the project attachment `chat send` uses, plus the workspace model's group
+ * placement, split and activation, so the chat is created in its project
+ * group (or split beside an anchor there) and shown only once attached.
+ */
+export interface ProjectChatOpenServices {
+  activateTab: (tabId: number) => void
+  attachProject: ChatAutomationServices['attachProject']
+  groups: () => readonly TabGroup[]
+  /** The live native group id of a workspace group, or null when it has none yet. */
+  nativeGroupId: (groupId: string) => number | null
+  openTab: (url: string, options: { active: false; expectedRevision?: number; group?: number }) => Promise<number | null>
+  splitWithNewTab: (anchorTabId: number, url: string, options: {
+    activeTab: 'anchor' | 'created'
+    direction?: AutomationProjectChatOpenRequest['direction']
+    expectedRevision: number
+    size?: number
+  }) => number | null
+}
+
+/** Opens a new chat tab in a project's group; null when the tab could not be created. */
+export async function openAutomationProjectChat(
+  request: AutomationProjectChatOpenRequest,
+  services: ProjectChatOpenServices,
+): Promise<number | null> {
+  const projectPath = normalizeProjectRootPath(request.projectPath)
+  if (!projectPath) throw failure('INVALID_REQUEST', 'A project chat needs a project path')
+  const projectId = projectIdForRootPath(projectPath)
+  const groups = services.groups()
+  const inProject = (group: TabGroup | null | undefined): boolean => (
+    group != null && isProjectFolderTabGroup(group) && group.projectId === projectId
+  )
+
+  const requestedGroup = request.requestedGroupId
+    ? groups.find((group) => group.id === request.requestedGroupId) ?? null
+    : null
+  if (request.requestedGroupId && !requestedGroup) {
+    throw failure('GROUP_NOT_FOUND', `Group ${request.requestedGroupId} was not found`)
+  }
+  if (requestedGroup && !inProject(requestedGroup)) {
+    throw failure('INVALID_REQUEST', 'A project-aware chat can only be opened in the matching project group.')
+  }
+
+  let tabId: number | null
+  const anchorTabId = request.anchorTabId
+  if (anchorTabId !== undefined) {
+    const anchorGroup = groups.find((group) => group.tabIds.includes(anchorTabId)) ?? null
+    if (!inProject(anchorGroup) || (requestedGroup && requestedGroup.id !== anchorGroup?.id)) {
+      throw failure('INVALID_SPLIT', 'A project-aware chat split requires an anchor in the matching project group.')
+    }
+    tabId = services.splitWithNewTab(anchorTabId, NEWTAB_URL, {
+      activeTab: request.active && !request.keepAnchorActive ? 'created' : 'anchor',
+      expectedRevision: request.expectedRevision,
+      ...(request.direction ? { direction: request.direction } : {}),
+      ...(request.size !== undefined ? { size: request.size } : {}),
+    })
+  } else {
+    // Born in the project's existing group when it has one, so it never shows
+    // up loose in the sidebar; otherwise attaching creates the group.
+    const targetGroup = requestedGroup ?? groups.find((group) => inProject(group)) ?? null
+    const group = targetGroup ? services.nativeGroupId(targetGroup.id) : null
+    tabId = await services.openTab(NEWTAB_URL, {
+      active: false,
+      expectedRevision: request.expectedRevision,
+      ...(group !== null ? { group } : {}),
+    })
+  }
+  if (tabId === null) return null
+
+  const attachment = await services.attachProject(tabId, projectPath, projectLabel(projectPath), {
+    workspaceKind: 'project',
+  })
+  if (attachment.status !== 'completed') {
+    throw failure('COMMAND_CONFLICT', attachment.message ?? `The project at ${projectPath} could not be attached`)
+  }
+  // Activate only once the tab is in its project group, so it never shows as a scratch chat.
+  if (anchorTabId === undefined && request.active) services.activateTab(tabId)
+  return tabId
 }
 
 /** Binds the window's own services. Imported lazily so automation stays cheap to load. */

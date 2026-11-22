@@ -657,7 +657,6 @@ startupDebug('main:module-loaded', {
 
 import type {
   BrowserShellProfileRecord,
-  DiscoverBrowserImportsResult,
   OpenProfileWindowResult,
 } from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
@@ -1193,7 +1192,7 @@ import {
   enableChromeInternalPagesForAllProfiles,
   prepareProfileBuiltIns,
 } from '@main/features/profiles/import/create-or-import-profile'
-import { runChromeBrowserImportWizard, runBrowserImportWizardWithOutcome } from '@main/features/profiles/import/browser-import-dialog'
+import { runBrowserImportWizardWithOutcome } from '@main/features/profiles/import/browser-import-dialog'
 import { runSettingsBrowserImport } from '@main/features/settings/import-data/browser-session'
 import { nuxImportResultMessage } from '@main/features/nux/nux-import-outcome'
 import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
@@ -1211,12 +1210,7 @@ import { loadFaviconMaps, faviconForUrl } from '@main/features/profiles/import/l
 import { createNuxImportResultPage } from '@main/features/nux/nux-import-result-page'
 import { NuxPasswordSetup, type NuxPasswordCapabilities } from '@main/features/nux/nux-password-setup'
 import type { BrowserImportOutcome } from '@main/features/nux/nux-import-outcome'
-import {
-  type BrowserImportLaunchResult,
-  runBrowserImportLaunch,
-  type BrowserImportLaunchMode,
-} from '@main/features/profiles/import/browser-import-launch'
-import { closeBrowserImportSourceWindow } from '@main/features/profiles/import/browser-import-source-window'
+import { runBrowserImportLaunch } from '@main/features/profiles/import/browser-import-launch'
 import { browserImportWindowRestore } from '@main/features/profiles/import/browser-import-window-restore'
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { createSpaceSessionRouter } from '@main/features/profiles/window-manager/space-session-store'
@@ -6473,50 +6467,6 @@ async function confirmInstallExtension(
   return showExtensionInstallDialog(sourceWindow, request, appName)
 }
 
-async function importFromAnotherBrowser(options: {
-  mode: BrowserImportLaunchMode
-  discovered?: DiscoverBrowserImportsResult
-}): Promise<BrowserImportLaunchResult | null> {
-  const focusedWindow = BrowserWindow.getFocusedWindow()
-  try {
-    return await runBrowserImportLaunch(options, {
-      runBrowserImportWizard: () =>
-        runChromeBrowserImportWizard({
-          presentationMode: options.mode === 'nux' ? 'nux' : 'standalone',
-          forceChromeAccess: devForceChromeImportAccess,
-          ...(options.discovered ? { discovered: options.discovered } : {}),
-        }),
-      setDefaultProfile: (profileId) => {
-        profileRegistry.setDefaultProfile(profileId)
-      },
-      openProfileWindow: profileId => {
-        if (spaceRegistry.list().some(space => space.profileId === profileId)) return openProfileWindow(profileId)
-        // Importing sign-ins need not create a browser Space. Keep the source
-        // window and let the user choose where to use the imported Profile.
-        openSettingsWindow({ profileId, section: 'spaces' })
-        return undefined
-      },
-      closeSourceWindow: ({ importedWindowId }) => {
-        if (importedWindowId === null) return
-        closeBrowserImportSourceWindow({
-          sourceWindow: focusedWindow,
-          importedWindowId,
-          getWindowProfileId: (windowId) => profileWindowManager.getWindowProfileId(windowId),
-        })
-      },
-      refreshApplicationMenu,
-      refreshSettingsWindow,
-    })
-  } catch (error) {
-    await dialog.showMessageBox(focusedWindow ?? undefined, {
-      type: 'warning',
-      message: 'Unable to import from another browser',
-      detail: error instanceof Error ? error.message : 'Please try again.',
-    })
-    return null
-  }
-}
-
 async function createProfileFromPrompt(name: string): Promise<string> {
   const profile = createProfile({ name })
   broadcastProfilesUpdated()
@@ -7390,6 +7340,10 @@ app.whenReady().then(async () => {
       let saved: NonNullable<ReturnType<typeof readTabSessionProfile>>['windows'] = []
       let moved: ReturnType<typeof commitSpaceProfileChange> = []
       let committed = false
+      // Restoring windows must not throw from `finally`: that would hide an
+      // earlier error and skip the remaining windows. The first restore
+      // failure is rethrown once every window has been handled.
+      let restoreError: unknown
       changingSpaceProfileIds.add(spaceId)
       deletingSpaceIds.add(spaceId) // Suspend switches/prewarming until the session transfer commits.
       try {
@@ -7419,29 +7373,35 @@ app.whenReady().then(async () => {
         changingSpaceProfileIds.delete(spaceId)
         for (const entry of entries) {
           if (!entry.window.isDestroyed()) continue
-          if (entry.sessionId) getSpaceSessionRouter().forget({ profileId: space.profileId, spaceId, sessionId: entry.sessionId })
-          const restored = committed ? moved.find(item => item.previousId === entry.sessionId)?.window
-            : saved.find(window => window.id === entry.sessionId)
-          const currentProfileId = committed ? profileId : space.profileId
-          const peer = entry.peers.find(window => !window.isDestroyed())
-          if (peer) {
-            const source = activeProfileSpaceWindow(peer)
-            const reference = spaceSessionReference(source)
-            if (!reference) throw new Error('The browser window closed while changing sign-ins. Reopen the Space to restore its saved tabs.')
-            if (restored) getSpaceSessionRouter().remember({ profileId: currentProfileId, spaceId, sessionId: restored.id }, { source: reference, durable: true })
-            if (entry.active) await profileSpaces.switchTo(source, spaceId)
-            else await profileSpaces.prepareCollection(source)
-          } else {
-            createAndRegisterManagedWindow({ profileId: currentProfileId, spaceId, bounds: entry.bounds,
-              ...(restored ? { tabSessionWindowId: restored.id, browserTabSessionWindow: {
-                version: 3, tabs: restored.tabs, groups: restored.groups, activeTabId: restored.activeTabId,
-                ...(restored.layout ? { layout: restored.layout } : {}),
-              } } : {}),
-            })
+          try {
+            if (entry.sessionId) getSpaceSessionRouter().forget({ profileId: space.profileId, spaceId, sessionId: entry.sessionId })
+            const restored = committed ? moved.find(item => item.previousId === entry.sessionId)?.window
+              : saved.find(window => window.id === entry.sessionId)
+            const currentProfileId = committed ? profileId : space.profileId
+            const peer = entry.peers.find(window => !window.isDestroyed())
+            const source = peer ? activeProfileSpaceWindow(peer) : null
+            const reference = source ? spaceSessionReference(source) : null
+            if (source && reference) {
+              if (restored) getSpaceSessionRouter().remember({ profileId: currentProfileId, spaceId, sessionId: restored.id }, { source: reference, durable: true })
+              if (entry.active) await profileSpaces.switchTo(source, spaceId)
+              else await profileSpaces.prepareCollection(source)
+            } else {
+              // No peer, or a peer without a tab session yet (a window that was
+              // just created): open a window of its own with the saved tabs.
+              createAndRegisterManagedWindow({ profileId: currentProfileId, spaceId, bounds: entry.bounds,
+                ...(restored ? { tabSessionWindowId: restored.id, browserTabSessionWindow: {
+                  version: 3, tabs: restored.tabs, groups: restored.groups, activeTabId: restored.activeTabId,
+                  ...(restored.layout ? { layout: restored.layout } : {}),
+                } } : {}),
+              })
+            }
+          } catch (error) {
+            restoreError ??= error
           }
         }
         refreshNativeProfileSpaces()
       }
+      if (restoreError) throw restoreError
     },
     deleteSpace: deleteBrowserSpace,
     onSpacesChanged: () => { refreshNativeProfileSpaces(); refreshApplicationMenu() },
