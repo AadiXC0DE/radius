@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parseStoredRemoteToken, resolveRemoteClaudeAuth } from '../../src/main/lib/claude-code/remote-auth.ts'
-import { remoteClaudePreferences } from '../../src/main/lib/claude-code/remote-preferences.ts'
+import { remoteClaudePreferences } from '../../src/main/lib/remote-macs/preferences.ts'
 import { RemoteClaudeSignIn } from '../../src/main/lib/claude-code/remote-sign-in.ts'
 
 const SERVICE = 'Radius Remote Claude Code'

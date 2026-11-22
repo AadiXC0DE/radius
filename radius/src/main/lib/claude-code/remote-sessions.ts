@@ -29,7 +29,7 @@ import {
   type PinnedRuntimePlan,
   type PreparedHost,
   type RemoteHost,
-} from './remote-host.ts'
+} from '@main/lib/remote-macs/host.ts'
 import { remotePathFor, type ClaudeCodeRemoteSpawnConfig } from './remote-spawn.ts'
 
 const execFileAsync = promisify(execFile)
@@ -119,7 +119,7 @@ function defaultPinnedPlan(): PinnedRuntimePlan {
       // No pinned download for that architecture: a Mac of that kind needs Radius installed.
     }
   }
-  return { version: pinned.version, executable: pinned.executable, downloads }
+  return { agentId: 'claude-code', label: 'Claude Code', version: pinned.version, executable: pinned.executable, downloads }
 }
 
 /**
