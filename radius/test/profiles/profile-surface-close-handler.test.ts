@@ -208,14 +208,15 @@ test('a Space window shown while its host presents it is hidden again and report
   exports.attachProfileSpacePresentation(a, b)
   const exposures: Array<Record<string, unknown>> = []
   for (const window of [host, a, b, loose]) {
-    exports.installBackingWindowExposureGuard(window, exposure => { exposures.push({ ...exposure }) }, assert.fail)
+    exports.installBackingWindowExposureGuard(window, exposure => { exposures.push({ ...exposure }) },
+      error => assert.fail(String(error)))
   }
 
   // The host and a window with no surface are what the user is meant to see.
   host.emit('show')
   loose.emit('show')
   assert.deepEqual(calls, [])
-  assert.deepEqual(exposures, [])
+  assert.equal(exposures.length, 0)
 
   // A background Space's empty window appears without taking the keyboard.
   b.emit('show')
