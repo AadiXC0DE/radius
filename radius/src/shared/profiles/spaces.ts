@@ -19,6 +19,7 @@ export interface CreateSpaceInput { profileId: string; name: string; color: Prof
 export function parseSpaceIcon(value: unknown): string | null {
   // An empty icon explicitly restores the Space's colored dot.
   if (value === '') return ''
+  // eslint-disable-next-line no-control-regex -- rejects control characters in icon values
   if (typeof value !== 'string' || !value || value.length > 64 || /[\x00-\x1f\x7f]/.test(value)) return null
   if (/^symbol:[a-z][a-z0-9.]{0,55}$/.test(value)) return value
   return [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(value)].length === 1 ? value : null

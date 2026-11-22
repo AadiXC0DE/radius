@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { PassThrough } from 'node:stream'
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 
-import { identityGuard, IDENTITY_CHANGED_STATUS, shellQuote } from './remote-host.ts'
+import { identityGuard, IDENTITY_CHANGED_STATUS, shellQuote } from '@main/lib/remote-macs/host.ts'
 
 /**
  * Run the Claude Code process on another Mac while this Radius keeps the chat.

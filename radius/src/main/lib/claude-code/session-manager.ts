@@ -70,8 +70,8 @@ import {
   createClaudeCodeBrowserToolDefinitions,
 } from './dynamic-tools.ts'
 import { ensureClaudeCodeExecutable, pinnedClaudeCodeRuntime } from './binary.ts'
-import type { RemoteHost } from './remote-host.ts'
-import { remoteClaudePreferences, type RemoteClaudePreferences } from './remote-preferences.ts'
+import type { RemoteHost } from '@main/lib/remote-macs/host.ts'
+import { remoteClaudePreferences, type RemoteClaudePreferences } from '@main/lib/remote-macs/preferences.ts'
 import { claudeCodeRemoteSpawnConfigFromEnv, type ClaudeCodeRemoteSpawnConfig } from './remote-spawn.ts'
 import {
   ClaudeCodeRemoteSessions,
@@ -82,6 +82,7 @@ import {
   type SessionLocation,
 } from './remote-sessions.ts'
 import { CLAUDE_CODE_WORKSPACE_MCP_SERVER, LOCAL_MACHINE_NAME, createClaudeCodeWorkspaceMcpServer } from './workspace-tools.ts'
+import { moveScheduledMessage, OTHER_MACS_OFF_MESSAGE } from '@main/lib/remote-macs/workspace-tool.ts'
 import { resolveClaudeCodeNativeConfigForRequest } from './native-config.ts'
 import {
   debugHarnessRuntime,
@@ -1258,7 +1259,7 @@ export class ClaudeCodeSessionManager {
       // The switch may have been turned off since this session got the tool. Coming home stays possible.
       const preferences = await (this.hooks.remotePreferences ?? remoteClaudePreferences)()
       if (!preferences.otherMacs) {
-        return { ok: false, message: 'Working on other Macs is turned off. Tell the person they can turn it on in Radius Settings, AI, Other Macs.' }
+        return { ok: false, message: OTHER_MACS_OFF_MESSAGE }
       }
       // Asked for no folder while already on that Mac: there is nowhere to go.
       if (!asked.cwd && from?.host === asked.host) return alreadyThere(from)
@@ -1270,7 +1271,7 @@ export class ClaudeCodeSessionManager {
     session.pendingMove = { to }
     return {
       ok: true,
-      message: `The move to ${describeLocation(to, session.cwd)} is scheduled. End your reply now with one short sentence saying you are moving, and call no more tools first: they still run where you are until the reply ends. The session continues there by itself.`,
+      message: moveScheduledMessage(describeLocation(to, session.cwd)),
     }
   }
 

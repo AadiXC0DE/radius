@@ -5,7 +5,12 @@ import { join } from 'node:path'
 import { getShellEnhancedProcessEnv } from '@main/lib/process-env'
 
 export type CodexUserConfigOpenTarget = 'config-file' | 'auth-file' | 'home'
-export type CodexHomeMode = 'radius-chatgpt' | 'radius-api-key' | 'user'
+/**
+ * Whose Codex home a process uses: the person's own (`user`), or one of
+ * Radius's. `radius-other-macs` holds the ChatGPT sign-in that is lent to
+ * Codex on the person's other Macs; no chat runs in it.
+ */
+export type CodexHomeMode = 'radius-chatgpt' | 'radius-api-key' | 'radius-other-macs' | 'user'
 
 export type CodexUserApiKeyProviderConfig = {
   configPath: string
@@ -84,7 +89,8 @@ export function getRadiusCodexHome(
   mode: Exclude<CodexHomeMode, 'user'>,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  return join(radiusCodexHomeRoot(env), mode === 'radius-api-key' ? 'api-key' : 'chatgpt')
+  const folder = mode === 'radius-api-key' ? 'api-key' : mode === 'radius-other-macs' ? 'other-macs' : 'chatgpt'
+  return join(radiusCodexHomeRoot(env), folder)
 }
 
 export function scopeCodexEnvToHome(

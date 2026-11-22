@@ -1,0 +1,62 @@
+import { folderExists, foldersNear, type RemoteHost } from './host.ts'
+
+/**
+ * Where an agent asked to continue: a Mac, and a folder there when it named
+ * one (absolute, or `~/…` for a folder in that Mac's home).
+ */
+export interface MoveDestination {
+  host: string
+  cwd: string | null
+}
+
+export type ResolvedFolder =
+  | { ok: true; cwd: string }
+  | { ok: false; message: string }
+
+export interface FolderLookups {
+  folderExists?: typeof folderExists
+  foldersNear?: typeof foldersNear
+}
+
+/** A folder that can be told to be wrong without asking the other Mac, as a sentence for the model. */
+export function askedFolderProblem(to: MoveDestination): string | null {
+  const asked = to.cwd?.trim() ?? ''
+  const inHome = asked === '' || asked === '~' || asked.startsWith('~/')
+  if (inHome || asked.startsWith('/')) return null
+  return `"${asked}" is not an absolute path. Give one, or leave the path out to start in the home folder on ${to.host}.`
+}
+
+/** What the model needs after naming a folder that is not there: what does exist, and the way in without a path. */
+async function describeSurroundings(host: RemoteHost, cwd: string, home: string, lookups: FolderLookups): Promise<string> {
+  const startInHome = 'Leave the path out to start in the home folder.'
+  const near = await (lookups.foldersNear ?? foldersNear)(host, cwd, home).catch(() => null)
+  if (!near) return `The home folder there is ${home}. ${startInHome}`
+  const contents = near.names.length > 0 ? `it has these folders: ${near.names.join(', ')}` : 'it has no folders in it'
+  return near.folder === home
+    ? `The home folder there is ${home}; ${contents}. ${startInHome}`
+    : `The closest folder that exists is ${near.folder}; ${contents}. The home folder there is ${home}. ${startInHome}`
+}
+
+/**
+ * The folder a session would work in on a Mac whose home folder is known. No
+ * folder means that home folder, and `~/…` is a folder in it. A folder that
+ * is not there is answered with what is, so the next try is not a guess.
+ */
+export async function resolveFolderOnHost(
+  host: RemoteHost,
+  to: MoveDestination,
+  hostHome: string,
+  lookups: FolderLookups = {},
+): Promise<ResolvedFolder> {
+  const problem = askedFolderProblem(to)
+  if (problem) return { ok: false, message: problem }
+  const asked = to.cwd?.trim() ?? ''
+  const inHome = !asked.startsWith('/')
+  const home = hostHome.replace(/\/+$/u, '') || '/'
+  const joined = inHome ? `${home}/${asked.slice(2)}` : asked
+  const cwd = joined.replace(/\/+$/u, '') || '/'
+  if (!await (lookups.folderExists ?? folderExists)(host, cwd)) {
+    return { ok: false, message: `There is no folder ${cwd} on ${to.host}. ${await describeSurroundings(host, cwd, home, lookups)}` }
+  }
+  return { ok: true, cwd }
+}
