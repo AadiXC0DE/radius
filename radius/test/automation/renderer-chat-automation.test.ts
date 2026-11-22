@@ -149,6 +149,7 @@ function projectChatServices(overrides: Partial<ProjectChatOpenServices> = {}) {
     nativeGroupId: (groupId) => (groupId === 'g-app' ? 501 : null),
     openTab: async (...args) => { calls.push(['openTab', ...args]); return 40 },
     splitWithNewTab: (...args) => { calls.push(['splitWithNewTab', ...args]); return 41 },
+    tabMetadata: (projectPath, groupId) => ({ projectPath, groupId }),
     ...overrides,
   }
   return { calls, value }
@@ -189,7 +190,12 @@ test('a project chat split needs an anchor in the same project group', async () 
     ...projectChatRequest, anchorTabId: 7, direction: 'right', keepAnchorActive: true, size: 0.4,
   }, value), 41)
   assert.deepEqual(calls, [
-    ['splitWithNewTab', 7, NEWTAB_URL, { activeTab: 'anchor', expectedRevision: 3, direction: 'right', size: 0.4 }],
+    // The pane carries its project and group from the first frame.
+    ['splitWithNewTab', 7, NEWTAB_URL, {
+      activeTab: 'anchor', expectedRevision: 3,
+      metadata: { projectPath: '/Users/me/code/app', groupId: 'g-app' },
+      direction: 'right', size: 0.4,
+    }],
     ['attachProject', 41, '/Users/me/code/app', 'app', { workspaceKind: 'project' }],
   ])
 

@@ -64,9 +64,16 @@ async function openProjectChatThroughWindowServices(
   request: AutomationProjectChatOpenRequest,
   binding: RendererTabAutomationBinding,
 ): Promise<number | null> {
-  const [{ openAutomationProjectChat }, { rendererProjectCommandService }] = await Promise.all([
+  const [
+    { openAutomationProjectChat },
+    { rendererProjectCommandService },
+    { workspaceTabDescriptorForProjectPath, workspaceTabExtras },
+    { browserShellMetadataWithTabExtras },
+  ] = await Promise.all([
     import('../automation/renderer-chat-automation'),
     import('./renderer-project-command-service'),
+    import('../lib/workspace-tab-descriptor'),
+    import('../state/tab-extras-store'),
   ])
   const { workspaceModel } = binding
   return await openAutomationProjectChat(request, {
@@ -86,6 +93,12 @@ async function openProjectChatThroughWindowServices(
       ...options,
       cause: { source: 'radius', label: 'automation.tab.open-project-chat-split' },
     })?.tabId ?? null,
+    tabMetadata: (projectPath, groupId) => browserShellMetadataWithTabExtras(
+      undefined,
+      workspaceTabExtras(workspaceTabDescriptorForProjectPath(projectPath)),
+      false,
+      groupId,
+    ),
   })
 }
 

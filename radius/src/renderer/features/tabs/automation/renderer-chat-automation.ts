@@ -113,8 +113,11 @@ export interface ProjectChatOpenServices {
     activeTab: 'anchor' | 'created'
     direction?: AutomationProjectChatOpenRequest['direction']
     expectedRevision: number
+    metadata: unknown
     size?: number
   }) => number | null
+  /** Tab metadata that carries the project and its group from the first frame. */
+  tabMetadata: (projectPath: string, groupId: string) => unknown
 }
 
 /** Opens a new chat tab in a project's group; null when the tab could not be created. */
@@ -144,12 +147,15 @@ export async function openAutomationProjectChat(
   const anchorTabId = request.anchorTabId
   if (anchorTabId !== undefined) {
     const anchorGroup = groups.find((group) => group.tabIds.includes(anchorTabId)) ?? null
-    if (!inProject(anchorGroup) || (requestedGroup && requestedGroup.id !== anchorGroup?.id)) {
+    if (!anchorGroup || !inProject(anchorGroup) || (requestedGroup && requestedGroup.id !== anchorGroup.id)) {
       throw failure('INVALID_SPLIT', 'A project-aware chat split requires an anchor in the matching project group.')
     }
     tabId = services.splitWithNewTab(anchorTabId, NEWTAB_URL, {
       activeTab: request.active && !request.keepAnchorActive ? 'created' : 'anchor',
       expectedRevision: request.expectedRevision,
+      // The pane can be shown as it is created, so it must already carry its
+      // project rather than start as a scratch chat until attached.
+      metadata: services.tabMetadata(projectPath, anchorGroup.id),
       ...(request.direction ? { direction: request.direction } : {}),
       ...(request.size !== undefined ? { size: request.size } : {}),
     })
