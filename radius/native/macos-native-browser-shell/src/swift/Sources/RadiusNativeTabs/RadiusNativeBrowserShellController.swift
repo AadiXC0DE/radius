@@ -4135,7 +4135,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       name: NSWindow.didBecomeKeyNotification, object: window)
     NotificationCenter.default.addObserver(self, selector: #selector(synchronizeTabShortcutHints),
       name: NSApplication.didBecomeActiveNotification, object: NSApplication.shared)
-    NotificationCenter.default.addObserver(
+    NSWorkspace.shared.notificationCenter.addObserver(
       self,
       selector: #selector(accessibilityDisplayOptionsDidChange),
       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
@@ -4920,6 +4920,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     dragAutoscroll?.stop()
     dragAutoscroll = nil
     NotificationCenter.default.removeObserver(self)
+    NSWorkspace.shared.notificationCenter.removeObserver(self)
     rowTransitions.cancelAll()
     chromeTransitions.cancelAll()
     selectionRow = nil
@@ -10832,11 +10833,14 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   @objc private func accessibilityDisplayOptionsDidChange() {
     let next = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    guard reducedMotion != next else { return }
-    reducedMotion = next
-    if next { selectedTabRevealScroll.finish() }
-    if next { finishDragLanding() }
-    if next { sidebarPageView.transitionOwner?.cancel(); spaceTransition.cancel(); spacePageHost?.settle() }
+    if reducedMotion != next {
+      reducedMotion = next
+      if next { selectedTabRevealScroll.finish() }
+      if next { finishDragLanding() }
+      if next { sidebarPageView.transitionOwner?.cancel(); spaceTransition.cancel(); spacePageHost?.settle() }
+    }
+    // Increase Contrast also changes dot ink and the theme beneath it. Refresh
+    // chrome even when Reduce Motion is unchanged; do not cancel a live swipe.
     layoutChrome(animated: false)
   }
 

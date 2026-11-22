@@ -118,6 +118,58 @@ struct RadiusNativeSpaceDotColorTests {
     #expect(button.dot.backgroundColor != swipe, "Newly-ready backdrop artwork refreshes even with the same selection weights")
   }
 
+  @Test @MainActor func contrastChangesRefreshExistingButtonsWithoutNewSpaceMetadata() throws {
+    let view = RadiusNativeSpacesView(frame: .init(x: 0, y: 0, width: 120, height: 32))
+    let chrome = NSColor.radiusHex("#7788AA", fallback: .black)
+    view.backgroundColorAtPoint = { _ in chrome }
+    let spaces = [RadiusNativeSpace(id: "a", name: "Space", color: "#7788AA", active: true)]
+    var original: RadiusNativeSpaceButton?
+    for contrast in [false, true, false] {
+      view.update(spaces: spaces, dark: false, increasedContrast: contrast)
+      view.layoutSubtreeIfNeeded()
+      let button = try #require((view.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }.first)
+      if let original { #expect(button === original) } else { original = button }
+      let expected = RadiusNativeSpaceDotColor.resolve(chrome, on: chrome, increasedContrast: contrast)
+      #expect(button.dot.backgroundColor == expected.cgColor)
+      #expect(button.dot.borderWidth == 0)
+    }
+  }
+
+  @Test @MainActor func workspaceAccessibilityNotificationRefreshesContrastWithUnchangedReduceMotion() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: -12000, y: -12000, width: 1000, height: 780),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let content = try #require(window.contentView)
+    let suite = "SpaceContrastNotification.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let state = RadiusNativeBrowserShellState(shellId: suite,
+      spaces: [.init(id: "a", name: "Space", color: "#7788AA", active: true)], dark: false)
+    let controller = RadiusNativeBrowserShellController(sourceView: content, state: state,
+      intentHandler: { _ in }, sidebarPreferenceStore: .init(defaults: defaults))
+    #expect(controller.attach())
+    defer { controller.detach() }
+    content.layoutSubtreeIfNeeded()
+    func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    let spaces = try #require(descendants(content).compactMap { $0 as? RadiusNativeSpacesView }.first)
+    let chrome = NSColor.radiusHex("#7788AA", fallback: .black)
+    spaces.backgroundColorAtPoint = { _ in chrome }
+    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    // Simulate the previously cached value without mutating global preferences.
+    spaces.update(spaces: state.spaces, dark: false, increasedContrast: !contrast)
+    spaces.layoutSubtreeIfNeeded()
+    let button = try #require((spaces.accessibilityChildren() ?? []).compactMap { $0 as? RadiusNativeSpaceButton }.first)
+    let stale = button.dot.backgroundColor
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    spaces.layoutSubtreeIfNeeded()
+    let expected = RadiusNativeSpaceDotColor.resolve(chrome, on: chrome, increasedContrast: contrast)
+    #expect(button.dot.backgroundColor != stale)
+    #expect(button.dot.backgroundColor == expected.cgColor)
+    #expect(!window.isVisible)
+  }
+
   @Test @MainActor func renderMatchingBackgroundExamples() throws {
     guard let directory = ProcessInfo.processInfo.environment["RADIUS_SPACE_CONTRAST_IMAGES"] else { return }
     let image = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 480, pixelsHigh: 512,

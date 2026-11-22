@@ -250,8 +250,8 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     }
   }
 
-  func configure(_ space: RadiusNativeSpace, dark: Bool, pending: Bool = false) {
-    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+  func configure(_ space: RadiusNativeSpace, dark: Bool, pending: Bool = false, increasedContrast: Bool? = nil) {
+    let contrast = increasedContrast ?? NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     guard self.space != space || self.dark != dark || self.pending != pending || highContrast != contrast else {
       // The theme/gradient may change without changing any Space metadata.
       refreshBackgroundColor()
@@ -537,9 +537,9 @@ final class RadiusNativeSpacesView: NSView {
     for (id, button) in buttons { button.setSelectionWeight(weights.map { $0[id] ?? 0 }) }
   }
 
-  func update(spaces: [RadiusNativeSpace], dark: Bool) {
+  func update(spaces: [RadiusNativeSpace], dark: Bool, increasedContrast: Bool? = nil) {
     let normalized = RadiusNativeSpace.normalized(spaces)
-    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    let contrast = increasedContrast ?? NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     guard !configured || self.spaces != normalized || self.dark != dark || lastContrast != contrast else {
       for button in buttons.values { button.refreshBackgroundColor() }
       return
@@ -564,7 +564,9 @@ final class RadiusNativeSpacesView: NSView {
     if let drag = reorderDrag {
       if bounds.width != drag.availableWidth { finishReorder(cancelled: true) }
       else {
-        for space in spaces { buttons[space.id]?.configure(space, dark: dark, pending: pendingSpaceID == space.id) }
+        for space in spaces {
+          buttons[space.id]?.configure(space, dark: dark, pending: pendingSpaceID == space.id, increasedContrast: lastContrast)
+        }
         updateReorder(at: drag.pointer, animated: false)
         return
       }
@@ -600,7 +602,7 @@ final class RadiusNativeSpacesView: NSView {
       button.compactIcon = density.targetWidth < RadiusNativeSpacesLayout.minimumIconTargetWidth
       button.setRestingDotDiameter(density.dotDiameter)
       button.setSelectionWeight(selectionPresentation.map { $0[space.id] ?? 0 })
-      button.configure(space, dark: dark, pending: pendingSpaceID == space.id)
+      button.configure(space, dark: dark, pending: pendingSpaceID == space.id, increasedContrast: lastContrast)
       button.target = self; button.action = #selector(selectSpace(_:))
       button.onDragStart = { [weak self] point in self?.beginReorder(spaceId: space.id, at: point) ?? false }
       button.onDragMove = { [weak self] point in self?.updateReorder(at: point) }
