@@ -1,6 +1,6 @@
 .codex-subagent-parent[data-custom-summary=true]{container:chat-summary / inline-size;--chat-inspector-clearance:280px}
 .codex-subagent-parent[data-custom-summary=true]>.codex-subagent-parent-content{padding-top:40px}
-.chat-inspector{position:absolute;top:8px;right:16px;z-index:12;max-width:calc(100% - 32px);max-height:calc(100% - 24px);display:flex;flex-direction:column;font-size:12px;line-height:1.5;color:var(--theme-fg-primary);border:1px solid var(--theme-border-default);border-radius:12px;background:var(--chat-surface-elevated,var(--pane-bg-solid,Canvas));box-shadow:0 2px 4px #00000006,0 6px 18px #0000000a;overflow:hidden}
+.chat-inspector{position:absolute;top:8px;right:16px;z-index:12;max-width:calc(100% - 32px);max-height:calc(100% - 24px);display:flex;flex-direction:column;font-size:12px;line-height:1.5;color:var(--theme-fg-primary);border:1px solid color-mix(in srgb,var(--theme-border-default) 75%,transparent);border-radius:12px;background:var(--chat-surface-elevated,var(--pane-bg-solid,Canvas));box-shadow:0 2px 4px #00000006,0 6px 18px #0000000a;overflow:hidden}
 .chat-inspector svg{flex:none}
 .chat-inspector button,.chat-inspector summary{border-radius:5px;cursor:pointer;transition:background-color var(--interaction-duration);text-align:left}
 .chat-inspector button:hover,.chat-inspector summary:hover{background:var(--theme-surface-hover)}
