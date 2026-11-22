@@ -74,7 +74,6 @@ xcrun swiftc -swift-version 5 -parse-as-library -emit-library -module-name Radiu
   "$browser_sources/RadiusNativeInlineTabTitle.swift" "$browser_sources/RadiusNativeTabAudioButton.swift" \
   "$browser_sources/RadiusNativeTabFaviconView.swift" \
   "$browser_sources/RadiusNativeFaviconLoadingMotion.swift" \
-  "$browser_sources/RadiusNativePaneHeaderAppearance.swift" \
   "$browser_sources/RadiusNativeSplitTitleHeader.swift" "$browser_sources/RadiusNativeSplitTitleLabel.swift" \
   "$browser_sources/RadiusRowAnimationClock.swift" \
   "$browser_sources/RadiusNativeOmniboxEditor.swift" "$browser_sources/RadiusNativeOmniboxSession.swift" \

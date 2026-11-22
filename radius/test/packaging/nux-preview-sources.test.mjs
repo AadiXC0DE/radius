@@ -22,3 +22,14 @@ test('NUX preview compiles the shared pane-header appearance and motion dependen
   assert.ok(build.includes('"$browser_sources/RadiusNativePaneHeaderAppearance.swift"'),
     'Compile the shared pane-header source alongside BrowserPickerHost.generated.swift')
 })
+
+test('NUX preview lists each Swift source once', () => {
+  const build = read('macos-settings/import-prototype/build-nux-preview.sh')
+  const seen = new Set()
+  for (const [source] of build.matchAll(/"\$[a-z_]+\/[A-Za-z0-9_.]+\.swift"/g)) {
+    // The generated picker host is written once by prepare-nux-picker.py and compiled once.
+    if (source.includes('BrowserPickerHost.generated.swift')) continue
+    assert.ok(!seen.has(source), `${source} is listed more than once; swiftc rejects duplicate inputs`)
+    seen.add(source)
+  }
+})
