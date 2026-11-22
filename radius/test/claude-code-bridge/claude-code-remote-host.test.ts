@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import {
   attachmentNamesInTranscript,
   claudeProjectFolder,
+  copyFile,
   copyTranscript,
   MACHINE_ID_SCRIPT,
   findRemoteHost,
@@ -64,6 +65,29 @@ test('a script runs on the other Mac with its own home folder, and arguments sur
   assert.equal(result.stdout, `${home}|it's|two words`)
   assert.equal(await folderExists(host, home), true)
   assert.equal(await folderExists(host, join(home, 'missing')), false)
+})
+
+test('one file is copied whole between this Mac and the other, replacing what was there', async (t) => {
+  const { host, home, root } = otherMac(t)
+  const here = join(root, 'history.jsonl')
+  writeFileSync(here, '{"turn":1}\n{"turn":2}\n')
+  const there = join(home, 'codex', 'sessions', '2026', '11', '21', 'history.jsonl')
+  await copyFile({ place: null, path: here }, { place: host, path: there })
+  assert.equal(readFileSync(there, 'utf8'), '{"turn":1}\n{"turn":2}\n')
+
+  // And back, over an older copy: the newer one wins, and no temporary file is left beside it.
+  writeFileSync(there, '{"turn":1}\n{"turn":2}\n{"turn":3}\n')
+  await copyFile({ place: host, path: there }, { place: null, path: here })
+  assert.equal(readFileSync(here, 'utf8'), '{"turn":1}\n{"turn":2}\n{"turn":3}\n')
+  assert.deepEqual(readdirSync(root).filter((name) => name.startsWith('.radius-copy-')), [])
+
+  // A file that is not there is said, and nothing is written.
+  const nowhere = join(home, 'elsewhere', 'history.jsonl')
+  await assert.rejects(
+    () => copyFile({ place: null, path: join(root, 'missing.jsonl') }, { place: host, path: nowhere }, 'the conversation'),
+    /Could not read the conversation where it was/,
+  )
+  assert.equal(existsSync(nowhere), false)
 })
 
 test('around a folder that is not there: the closest one that exists and the folders in it', async (t) => {

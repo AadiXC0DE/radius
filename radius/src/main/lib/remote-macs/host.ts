@@ -444,6 +444,43 @@ export async function copyTranscript(sessionId: string, from: ClaudePlace, to: C
   if (result.to.status !== 0) throw failureAt(to.place, 'Could not write the conversation where it will run', result.to)
 }
 
+/** `$1` file: its size in bytes. */
+const FILE_SIZE = '[ -f "$1" ] && wc -c < "$1"'
+
+/** `$1` file: its bytes. */
+const EXPORT_FILE = 'exec cat -- "$1"'
+
+/**
+ * `$1` file, `$2` its size: written beside its final place first and moved
+ * there only when all of it arrived, so a copy cut short leaves what was there.
+ */
+const IMPORT_FILE = [
+  'dir=$(dirname "$1"); mkdir -p "$dir" || exit 1;',
+  'tmp=$(mktemp "$dir/.radius-copy-XXXXXX") || exit 1;',
+  'cat > "$tmp" && [ "$(wc -c < "$tmp" | tr -d " ")" = "$2" ] && mv -f "$tmp" "$1" && exit 0;',
+  'rm -f "$tmp"; echo "the copy was cut short" >&2; exit 1',
+].join(' ')
+
+/**
+ * Copy one file from a place to a place, whole or not at all. The file at the
+ * destination is replaced; the source is left as it is.
+ */
+export async function copyFile(
+  from: { place: Place; path: string },
+  to: { place: Place; path: string },
+  what = 'the file',
+): Promise<void> {
+  const sized = await runScript(from.place, FILE_SIZE, [from.path])
+  const size = sized.stdout.trim()
+  if (sized.status !== 0 || !/^\d+$/u.test(size)) throw failureAt(from.place, `Could not read ${what} where it was`, sized)
+  const result = await pipeScripts(
+    { place: from.place, script: EXPORT_FILE, args: [from.path] },
+    { place: to.place, script: IMPORT_FILE, args: [to.path, size] },
+  )
+  if (result.from.status !== 0) throw failureAt(from.place, `Could not read ${what} where it was`, result.from)
+  if (result.to.status !== 0) throw failureAt(to.place, `Could not write ${what} where it goes`, result.to)
+}
+
 /** `$1` folder: writes its contents as tar, or an empty archive when it does not exist. */
 const EXPORT_FOLDER = 'if [ -d "$1" ]; then cd "$1" && exec tar -cf - .; else exec tar -cf - -T /dev/null; fi'
 
