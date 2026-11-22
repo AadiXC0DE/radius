@@ -74,6 +74,7 @@ function fixture() {
     },
     registerPrivateBrowsingWindow() {}, unregisterPrivateBrowsingWindow() {},
     installBrowserShellWindowOpenRouting() {}, installProfileSurfaceCloseHandler() {},
+    installBackingWindowExposureGuard() {},
     forgetProfileSpacePresentation: () => null,
     speculativeSpaceWindows: new Set(), unpersistedSpaceWindows: new Set(), createdSpaceDrafts: new Map(),
     getSpaceSessionRouter: () => ({ forget() {} }),

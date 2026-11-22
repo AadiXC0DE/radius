@@ -1240,6 +1240,7 @@ import {
   forgetProfileSpacePresentation, presentProfileSpace, profileSpaceHost, stableProfileWindowEnabled,
   installProfileSurfaceCloseHandler, profileSpaceIsClosing, closeProfileSpaceMember,
   createProfileSpaceSurface, isProfileSpacePresentationHost, focusActiveProfileSpace, cancelProfileSurfaceClosePasses,
+  installBackingWindowExposureGuard,
 } from '@main/features/profiles/window-manager/profile-space-presentation'
 import { hasNativeBrowserShellMounted, presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/features/native-shell/native-browser-shell'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
@@ -1263,6 +1264,7 @@ import {
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
 import { beginSpaceOperation } from '@main/lib/observability/space-lifecycle'
+import { reportSpaceWindowAnomaly } from '@main/lib/observability/space-window-anomalies'
 import { startStartupReadinessDiagnostics, recordStartupReadiness, recordUpdateRestartReadiness } from '@main/lib/observability/startup-readiness'
 import {
   captureNuxProductAnalyticsEvent,
@@ -1783,6 +1785,14 @@ configureProfileSpacePresentation({
     if (!rehostNativeBrowserShell(window.webContents)) throw new Error('Could not reattach retained Space chrome.')
   },
   reportError: error => console.error('[spaces] Surface lifecycle failed', error),
+}, {
+  // The close settles as not closed, which cancels a quit or update restart
+  // through the ordinary veto path and puts the window back on screen.
+  closeStalled: stall => {
+    console.error('[spaces] A Space window accepted its close and never finished it', stall)
+    reportSpaceWindowAnomaly('close-stalled', { ...stall,
+      quitting: appQuitRequested, updateRestart: updateRestartWindowCloseGuarded })
+  },
 })
 const profileSpaces = createProfileSpaces({
   beginOperation: beginSpaceOperation,
@@ -4799,6 +4809,12 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
         () => !appQuitRequested && !updateRestartWindowCloseGuarded,
         () => appQuitRequested || updateRestartWindowCloseGuarded,
         error => console.error('[spaces] Close failed', error))
+      installBackingWindowExposureGuard(createdWindow,
+        exposure => {
+          console.warn('[spaces] Hid a Space window that was shown while its host presents it', exposure)
+          reportSpaceWindowAnomaly('backing-window-exposed', exposure)
+        },
+        error => console.error('[spaces] Could not hide an exposed Space window', error))
       options.beforeLoad?.(createdWindow)
     },
     onClosed: (windowId, details) => {
@@ -6452,17 +6468,26 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
   }
 }
 
+// Every backing window must receive a close request: an earlier yes voter
+// remains alive until the native transaction receives the complete quorum.
+// Asking only hosts would wait for that voter before asking the next member.
 const updateRestartWindowClose = new UpdateRestartWindowClose(() => BrowserWindow.getAllWindows())
 
 function armUpdateRestartWindowCloseGuard(): () => void {
   const cancelCloseTransaction = beginAppWindowCloseTransaction()
-  ++updateRestartCloseGeneration
+  const generation = ++updateRestartCloseGeneration
   updateRestartWindowCloseGuarded = true
+  // Backing windows can vote before their host's sequential close pass. Give
+  // their unload prompts the same visible-host fallback as ordinary Quit.
+  appQuitPresentation.begin(BrowserWindow.getAllWindows()
+    .filter(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser'))
   return () => {
+    cancelCloseTransaction()
+    if (generation !== updateRestartCloseGeneration) return
     updateRestartWindowCloseGuarded = false
     ++updateRestartCloseGeneration
     cancelProfileSurfaceClosePasses()
-    cancelCloseTransaction()
+    appQuitPresentation.cancel()
     // Disarming with windows still open means one of them stayed open.
     updateRestartWindowClose.cancelled()
   }

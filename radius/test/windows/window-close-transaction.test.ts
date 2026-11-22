@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { beginWindowCloseTransaction } from '../../src/main/windows/window-close-transaction'
+import { forgetWindowUnloadPrompts, noteWindowUnloadPrompt, windowHasCloseTransaction } from '../../src/main/windows/window-close-stall'
 
 test('captures the complete live quorum and cancels once using its native generation', () => {
   const calls: unknown[] = []
@@ -50,4 +51,23 @@ test('explicit cancellation removes the deadline', async () => {
   cancel()
   await delay(30)
   assert.deepEqual(calls, [24])
+})
+
+test('a visible prompt on any participant pauses the whole quorum deadline and its answer resets it', async () => {
+  const calls: number[] = []
+  const windows = [101, 102].map(id => ({ id, isDestroyed: () => false,
+    beginWindowCloseTransaction: () => 25, cancelWindowCloseTransaction: (generation: number) => calls.push(generation) }))
+  const answer = noteWindowUnloadPrompt(102, 'window')
+  const cancel = beginWindowCloseTransaction(windows, 40)
+  try {
+    await delay(100)
+    assert.deepEqual(calls, [], 'waiting for the user is not a missing reply')
+    assert.equal(windowHasCloseTransaction(101), true, 'earlier yes voter remains in the quorum')
+    answer()
+    await delay(10)
+    assert.deepEqual(calls, [], 'answer receives a fresh quiet interval')
+    await delay(90)
+    assert.deepEqual(calls, [25], 'a subsequently missing reply still cancels safely')
+    assert.equal(windowHasCloseTransaction(101), false)
+  } finally { answer(); cancel(); forgetWindowUnloadPrompts(102) }
 })

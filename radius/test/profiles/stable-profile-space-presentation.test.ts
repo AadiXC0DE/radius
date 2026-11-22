@@ -525,3 +525,18 @@ test('failed replacement lease clears every stale host mapping before recovering
   assert.deepEqual(recovered, [2, 3])
   assert.equal(b.destroyed || c.destroyed, false)
 })
+
+test('a leased Space window is told apart from the surface that shows it', () => {
+  const { host, bootstrap, imported, surface } = neutralFixture()
+  surface.attach(bootstrap, imported)
+  assert.equal(surface.backing(host), null, 'the host is what the user sees')
+  assert.equal(surface.backing(new Window(999)), null, 'a window with no surface is its own surface')
+  const selected = surface.backing(bootstrap), background = surface.backing(imported)
+  assert.deepEqual([selected?.host, selected?.active, selected?.closing, selected?.msSincePresented], [host, true, false, null])
+  assert.deepEqual([background?.host, background?.active], [host, false])
+  surface.present(bootstrap, imported)
+  const afterSwitch = surface.backing(imported)
+  assert.equal(afterSwitch?.active, true)
+  assert.equal(typeof afterSwitch?.msSincePresented, 'number', 'how long since the visible Space changed')
+  assert.equal(surface.backing(bootstrap)?.active, false)
+})

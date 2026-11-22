@@ -7,6 +7,7 @@ import {
 } from 'electron'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
 import { javaScriptDialogFailureResponse } from '@shared/dialogs/failure-response'
+import { forgetWindowUnloadPrompts, noteWindowUnloadPrompt } from '@main/windows/window-close-stall'
 import { presentProfileSpaceClosePrompt, profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
 
 import {
@@ -41,6 +42,17 @@ async function untilDialogClosed<T>(pending: Promise<T>, signal?: AbortSignal): 
 }
 
 const activeJavaScriptDialogOwners = new Map<string, number>()
+const windowsAskedBeforeUnload = new WeakSet<BrowserWindow>()
+
+/** However the window ends up closing, what was asked of it goes with it. */
+function noteUnloadPrompt(window: BrowserWindow, placement: 'window' | 'tab'): () => void {
+  if (!windowsAskedBeforeUnload.has(window)) {
+    windowsAskedBeforeUnload.add(window)
+    const windowId = window.id
+    window.once('closed', () => forgetWindowUnloadPrompts(windowId))
+  }
+  return noteWindowUnloadPrompt(window.id, placement)
+}
 const nativePresentationDialogIds = new Set<string>()
 
 function isFileDiscardConfirmation(request: BrowserShellJavaScriptDialogRequest): boolean {
@@ -376,11 +388,17 @@ export function registerJavaScriptDialogHandlers(): void {
       const finishClosePrompt = request.kind === 'beforeunload'
         ? (presentProfileSpaceClosePrompt(sourceWindow)
           ?? appQuitPresentation.presentPrompt(profileSpaceHost(sourceWindow))) : null
-      const response = await showTrackedJavaScriptDialog(sourceWindow, finishClosePrompt ? {
-        ...request, presentationScope: 'window', pageViewportBounds: undefined, keyboardActive: true,
-      } : request)
-      finishClosePrompt?.(response.action === 'accept')
-      return response
+      // A window close may be waiting for this answer. Only a question put
+      // over the window counts as waiting on the user (window-close-stall.ts).
+      const settled = request.kind === 'beforeunload'
+        ? noteUnloadPrompt(sourceWindow, finishClosePrompt ? 'window' : 'tab') : null
+      try {
+        const response = await showTrackedJavaScriptDialog(sourceWindow, finishClosePrompt ? {
+          ...request, presentationScope: 'window', pageViewportBounds: undefined, keyboardActive: true,
+        } : request)
+        finishClosePrompt?.(response.action === 'accept')
+        return response
+      } finally { settled?.() }
     },
   )
 }
