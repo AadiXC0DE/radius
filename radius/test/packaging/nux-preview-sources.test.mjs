@@ -23,13 +23,16 @@ test('NUX preview compiles the shared pane-header appearance and motion dependen
     'Compile the shared pane-header source alongside BrowserPickerHost.generated.swift')
 })
 
-test('NUX preview lists each Swift source once', () => {
+test('NUX preview passes each Swift source to swiftc once', () => {
   const build = read('macos-settings/import-prototype/build-nux-preview.sh')
-  const seen = new Set()
-  for (const [source] of build.matchAll(/"\$[a-z_]+\/[A-Za-z0-9_.]+\.swift"/g)) {
-    // The generated picker host is written once by prepare-nux-picker.py and compiled once.
-    if (source.includes('BrowserPickerHost.generated.swift')) continue
-    assert.ok(!seen.has(source), `${source} is listed more than once; swiftc rejects duplicate inputs`)
-    seen.add(source)
+  // Join backslash-continued lines so each swiftc invocation is one string.
+  const commands = build.replace(/\\\n/g, ' ').split('\n').filter((line) => /^\s*xcrun swiftc\b/.test(line))
+  assert.ok(commands.length > 0, 'Found the swiftc invocations')
+  for (const command of commands) {
+    const seen = new Set()
+    for (const [source] of command.matchAll(/"[^"\s]+\.swift"/g)) {
+      assert.ok(!seen.has(source), `${source} is passed to swiftc more than once; swiftc rejects duplicate inputs`)
+      seen.add(source)
+    }
   }
 })
