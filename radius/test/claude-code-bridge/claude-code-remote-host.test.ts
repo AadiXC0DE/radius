@@ -197,6 +197,34 @@ test('a saved Mac is checked on every script: a different Mac at the same addres
   await assert.rejects(() => runScript({ ...host, machineId: "m_'; rm -rf ~; '" }, 'true'), /not a machine id/)
 })
 
+test('each agent has its own runtime folder, and an executable path that may differ by kind of Mac', async (t) => {
+  const { host, home } = otherMac(t)
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
+  const triple = arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'
+  const download = (path: string) => ({ version: '0.171.0', target: `darwin-${arch}`, url: '', integrity: '', executablePath: path, executableIntegrity: '' })
+  const plan = {
+    agentId: 'codex', label: 'Codex', version: '0.171.0',
+    // What a Mac with no download would be given; this one has a download that names its own.
+    executable: 'package/vendor/other/bin/codex',
+    downloads: { [arch]: download(`package/vendor/${triple}/bin/codex`) },
+  }
+  // Nothing there yet, and nothing to download it from: said with the agent's own name.
+  await assert.rejects(() => prepareHost(host, plan), /Could not get mini ready for Codex 0\.171\.0.*Radius has no Codex 0\.171\.0 download for this Mac/s)
+
+  const executable = join(home, '.radius/agent-runtimes/codex/0.171.0', `darwin-${arch}`, 'package/vendor', triple, 'bin/codex')
+  mkdirSync(join(executable, '..'), { recursive: true })
+  writeFileSync(executable, '#!/bin/sh\n')
+  chmodSync(executable, 0o755)
+  resetPreparedHosts()
+  assert.deepEqual(await prepareHost(host, plan), { home, arch, installed: false })
+  // Claude Code's runtime is looked for in its own folder, not this one.
+  await assert.rejects(
+    () => prepareHost(host, { agentId: 'claude-code', label: 'Claude Code', version: '0.171.0', executable: `package/vendor/${triple}/bin/codex`, downloads: {} }),
+    /Could not get mini ready for Claude Code 0\.171\.0/,
+  )
+  await assert.rejects(() => prepareHost(host, { ...plan, agentId: '../codex' }), /not a runtime name/)
+})
+
 test('a runtime that is already there is held to the pinned checksum, not just to being executable', async (t) => {
   const { host, home } = otherMac(t)
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64'

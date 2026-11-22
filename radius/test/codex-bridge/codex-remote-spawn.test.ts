@@ -7,6 +7,14 @@ import test from 'node:test'
 import { CodexAppServerClient } from '../../src/main/lib/codex/app-server-client.ts'
 import { buildRemoteCodexCommand, CODEX_REMOTE_HOME, type CodexRemoteSpawn } from '../../src/main/lib/codex/remote-spawn.ts'
 import { lendCodexSignIn, chatgptAccountOfToken } from '../../src/main/lib/codex/remote-auth.ts'
+import {
+  CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE,
+  prepareCodexAppServerNativeConfig,
+  registerCodexBridgeNativeConfigHandlers,
+  type CodexBridgeResolvedNativeConfig,
+} from '../../src/main/lib/codex/native-config.ts'
+import { CODEX_REMOTE_AUTH_MISSING_MESSAGE } from '../../src/main/lib/codex/remote-auth.ts'
+import { codexRemoteLocationFromEnv, prepareCodexRemote } from '../../src/main/lib/codex/remote-runtime.ts'
 import type { RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
 
 const skip = process.platform !== 'darwin'
@@ -141,4 +149,78 @@ test('the sign-in lent to another Mac is the current access token of the one kep
   assert.equal(await lendCodexSignIn({ env, clientFactory: clientFor({ authMethod: 'apikey', authToken: 'sk-x' }) }), null)
   assert.equal(await lendCodexSignIn({ env, clientFactory: clientFor({ authMethod: 'chatgpt', authToken: token({}) }) }), null)
   assert.equal(chatgptAccountOfToken('not-a-token'), null)
+})
+
+test('a turn on another Mac signs Codex in there with the lent token, and renews it when asked', async () => {
+  const host: RemoteHost = { name: 'mini', target: 'mini' }
+  const remote: CodexRemoteSpawn = { host, cwd: '/Users/dev', pinned }
+  const lent = { accessToken: 'token-1', chatgptAccountId: 'acct-1', chatgptPlanType: 'pro' }
+  const fakeClient = () => {
+    const requests: Array<{ method: string; params: unknown }> = []
+    const handlers = new Map<string, (params: unknown) => unknown>()
+    const client = {
+      request: async (method: string, params: unknown) => { requests.push({ method, params }); return {} },
+      onServerRequest: (method: string, handler: (params: unknown) => unknown) => { handlers.set(method, handler) },
+    } as unknown as CodexAppServerClient
+    return { client, requests, handlers }
+  }
+  const chatgpt = { configMode: 'radius-chatgpt' } as CodexBridgeResolvedNativeConfig
+
+  const there = fakeClient()
+  registerCodexBridgeNativeConfigHandlers(there.client, chatgpt, remote, { lend: async () => ({ ...lent, accessToken: 'token-2' }) })
+  assert.deepEqual(await prepareCodexAppServerNativeConfig(there.client, chatgpt, remote, { lend: async () => lent }), { ok: true })
+  assert.deepEqual(there.requests, [{ method: 'account/login/start', params: { type: 'chatgptAuthTokens', ...lent } }])
+  // Codex there found its token refused: it gets the current one from here.
+  assert.deepEqual(
+    await there.handlers.get('account/chatgptAuthTokens/refresh')?.({ reason: 'unauthorized' }),
+    { ...lent, accessToken: 'token-2' },
+  )
+
+  // Nobody signed in for other Macs: the turn is told how to fix that, and nothing is sent.
+  const signedOut = fakeClient()
+  assert.deepEqual(
+    await prepareCodexAppServerNativeConfig(signedOut.client, chatgpt, remote, { lend: async () => null }),
+    { ok: false, message: CODEX_REMOTE_AUTH_MISSING_MESSAGE },
+  )
+  assert.deepEqual(signedOut.requests, [])
+
+  // A chat on an API key or the person's own Codex configuration has no sign-in that can be lent.
+  for (const configMode of ['radius-api-key', 'user'] as const) {
+    const other = fakeClient()
+    assert.deepEqual(
+      await prepareCodexAppServerNativeConfig(other.client, { configMode } as CodexBridgeResolvedNativeConfig, remote, { lend: async () => lent }),
+      { ok: false, message: CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE },
+    )
+    assert.deepEqual(other.requests, [])
+  }
+
+  // On this Mac nothing changes: no sign-in is sent and no handler is added.
+  const here = fakeClient()
+  registerCodexBridgeNativeConfigHandlers(here.client, chatgpt)
+  assert.deepEqual(await prepareCodexAppServerNativeConfig(here.client, chatgpt), { ok: true })
+  assert.deepEqual(here.requests, [])
+  assert.equal(here.handlers.size, 0)
+})
+
+test('where a Codex turn runs is a Mac that was added and a folder there', async () => {
+  assert.deepEqual(codexRemoteLocationFromEnv({ RADIUS_CODEX_REMOTE_LOCATION: ' mini:/Users/dev/app ' }), { host: 'mini', cwd: '/Users/dev/app' })
+  for (const value of [undefined, '', 'mini', 'mini:app', ':/Users/dev']) {
+    assert.equal(codexRemoteLocationFromEnv({ RADIUS_CODEX_REMOTE_LOCATION: value }), null)
+  }
+  const host: RemoteHost = { name: 'mini', target: 'mini', machineId: `m_${'a'.repeat(32)}` }
+  const prepared: Array<{ host: string; agentId: string; label: string; version: string }> = []
+  const dependencies = {
+    findHost: (name: string) => (name === 'mini' ? host : null),
+    prepareHost: async (at: RemoteHost, plan: { agentId: string; label: string; version: string }) => {
+      prepared.push({ host: at.name, agentId: plan.agentId, label: plan.label, version: plan.version })
+      return { home: '/Users/dev', arch: 'arm64', installed: false }
+    },
+    pinnedPlan: () => ({ plan: { agentId: 'codex', label: 'Codex', version: pinned.version, executable: pinned.executable.arm64, downloads: {} }, pinned }),
+  }
+  assert.deepEqual(await prepareCodexRemote({ host: 'mini', cwd: '/Users/dev/app' }, dependencies), { host, cwd: '/Users/dev/app', pinned })
+  assert.deepEqual(prepared, [{ host: 'mini', agentId: 'codex', label: 'Codex', version: '0.171.0' }])
+  await assert.rejects(
+    () => prepareCodexRemote({ host: 'studio', cwd: '/x' }, dependencies),
+    /"studio" is not one of this Mac's other Macs\. Add it with: radius machine add <ssh-target>/,
+  )
 })
