@@ -43,6 +43,7 @@ import { defaultDownloadDirectory, generalDownloadSession } from './general-down
 import { buildGeneralSettingsRows } from './general-settings-snapshot'
 import { buildClaudeOtherMacsRows } from './claude-other-macs-snapshot'
 import { claudeOtherMacsSignIn } from './claude-other-macs-sign-in'
+import { codexOtherMacsSignIn } from './codex-other-macs-sign-in'
 import { listRemoteHosts } from '@main/lib/remote-macs/host'
 import { getSpaceDownloadSettings } from './space-download-settings'
 import { buildSpaceSettingsSnapshot, spaceSettingsTabCounts } from './space-settings-snapshot'
@@ -1238,6 +1239,9 @@ export async function buildNativeSettingsSnapshot(
   const claudeOtherMacsSignInStatus = preferences.claudeCodeOtherMacs
     ? await claudeOtherMacsSignIn().status().catch(() => ({ state: 'signed-out' as const }))
     : { state: 'signed-out' as const }
+  const codexOtherMacsSignInStatus = preferences.claudeCodeOtherMacs
+    ? await codexOtherMacsSignIn().status().catch(() => ({ state: 'signed-out' as const }))
+    : { state: 'signed-out' as const }
   const harnessExtensionAuth = await getHarnessExtensionAuthSnapshots(
     agentHarnessSettingsConfigs,
     buildOptions.harnessAuthMode,
@@ -1614,6 +1618,7 @@ export async function buildNativeSettingsSnapshot(
             ...buildClaudeOtherMacsRows({
               preferences,
               signIn: claudeOtherMacsSignInStatus,
+              codexSignIn: codexOtherMacsSignInStatus,
               macNames: listRemoteHosts().map(host => host.name),
             }),
           ],

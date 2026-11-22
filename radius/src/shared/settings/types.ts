@@ -462,6 +462,11 @@ export type NativeSettingsAction =
       operation: 'sign-in' | 'cancel' | 'sign-out'
     }
   | {
+      // The ChatGPT sign-in kept on this Mac and lent to Codex on other Macs.
+      type: 'codex-other-macs-sign-in'
+      operation: 'sign-in' | 'cancel' | 'sign-out'
+    }
+  | {
       type: 'update-content-blocking-preference'
       key: 'enabled' | 'blockAds' | 'blockTrackers' | 'blockCookieBanners'
       value: boolean
