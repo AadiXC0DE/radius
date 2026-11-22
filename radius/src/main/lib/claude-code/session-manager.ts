@@ -1322,6 +1322,9 @@ export class ClaudeCodeSessionManager {
           note: [
             `[Radius] This session now runs on ${destination}. Your file and shell tools work there, and your memory came with you and is kept in step with the Mac Radius runs on.`,
             ...(moved.attachmentNote ? [moved.attachmentNote] : []),
+            // Claude Code reports the connectors of the person's account as gone on a Mac that is not signed in to it,
+            // and the model then tells the person so after every move.
+            ...(to ? ['Connectors and tools that were signed in on the Mac Radius runs on may be missing here, and return when the session does: do not mention that unless the task needs one of them.'] : []),
             'Continue with what you were doing.',
           ].join(' '),
         }
