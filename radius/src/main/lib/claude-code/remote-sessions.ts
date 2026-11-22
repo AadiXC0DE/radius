@@ -18,8 +18,8 @@ import {
   claudeProjectFolder,
   copyTranscript,
   findRemoteHost,
-  folderExists,
-  foldersNear,
+  type folderExists,
+  type foldersNear,
   hostCommand,
   isAttachmentFolderName,
   listRemoteHosts,
@@ -30,6 +30,7 @@ import {
   type PreparedHost,
   type RemoteHost,
 } from '@main/lib/remote-macs/host.ts'
+import { askedFolderProblem, resolveFolderOnHost, type MoveDestination } from '@main/lib/remote-macs/destination.ts'
 import { remotePathFor, type ClaudeCodeRemoteSpawnConfig } from './remote-spawn.ts'
 
 const execFileAsync = promisify(execFile)
@@ -46,11 +47,7 @@ export interface SessionLocation {
   cwd: string
 }
 
-/** Where the model asked to go: a Mac, and a folder there when it named one (absolute, or `~/…`). */
-export interface MoveDestination {
-  host: string
-  cwd: string | null
-}
+export type { MoveDestination }
 
 export type ResolvedDestination =
   | { ok: true; location: SessionLocation }
@@ -182,35 +179,18 @@ export class ClaudeCodeRemoteSessions {
   async resolveDestination(to: MoveDestination, sessionEnv: NodeJS.ProcessEnv): Promise<ResolvedDestination> {
     const refused = (message: string): ResolvedDestination => ({ ok: false, message })
     try {
-      const asked = to.cwd?.trim() ?? ''
-      const inHome = asked === '' || asked === '~' || asked.startsWith('~/')
-      if (!inHome && !asked.startsWith('/')) {
-        return refused(`"${asked}" is not an absolute path. Give one, or leave the path out to start in the home folder on ${to.host}.`)
-      }
+      // Said without reaching the other Mac: a relative path is wrong wherever it is.
+      const problem = askedFolderProblem(to)
+      if (problem) return refused(problem)
       const host = this.host(to.host)
       const { prepared } = await this.prepare(host)
-      const home = prepared.home.replace(/\/+$/u, '') || '/'
-      const joined = inHome ? `${home}/${asked.slice(2)}` : asked
-      const cwd = joined.replace(/\/+$/u, '') || '/'
-      if (!await (this.deps.folderExists ?? folderExists)(host, cwd)) {
-        return refused(`There is no folder ${cwd} on ${to.host}. ${await this.describeSurroundings(host, cwd, home)}`)
-      }
+      const folder = await resolveFolderOnHost(host, to, prepared.home, { folderExists: this.deps.folderExists, foldersNear: this.deps.foldersNear })
+      if (!folder.ok) return refused(folder.message)
       await this.auth(sessionEnv)
-      return { ok: true, location: { host: to.host, cwd } }
+      return { ok: true, location: { host: to.host, cwd: folder.cwd } }
     } catch (error) {
       return refused(error instanceof Error ? error.message : String(error))
     }
-  }
-
-  /** What the model needs after naming a folder that is not there: what does exist, and the way in without a path. */
-  private async describeSurroundings(host: RemoteHost, cwd: string, home: string): Promise<string> {
-    const startInHome = 'Leave the path out to start in the home folder.'
-    const near = await (this.deps.foldersNear ?? foldersNear)(host, cwd, home).catch(() => null)
-    if (!near) return `The home folder there is ${home}. ${startInHome}`
-    const contents = near.names.length > 0 ? `it has these folders: ${near.names.join(', ')}` : 'it has no folders in it'
-    return near.folder === home
-      ? `The home folder there is ${home}; ${contents}. ${startInHome}`
-      : `The closest folder that exists is ${near.folder}; ${contents}. The home folder there is ${home}. ${startInHome}`
   }
 
   /** Get the other Mac ready and describe how to start the session's process there. */

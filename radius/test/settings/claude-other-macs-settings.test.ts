@@ -9,6 +9,7 @@ const formatDate = (time: number) => `day ${time}`
 const rowsFor = (options: Partial<Parameters<typeof buildClaudeOtherMacsRows>[0]> & { on?: boolean; lend?: boolean } = {}) => buildClaudeOtherMacsRows({
   preferences: { claudeCodeOtherMacs: options.on ?? true, claudeCodeLendSignIn: options.lend ?? false },
   signIn: options.signIn ?? { state: 'signed-out' },
+  codexSignIn: options.codexSignIn ?? { state: 'signed-out' },
   macNames: options.macNames ?? ['mini'],
   formatDate,
 })
@@ -55,6 +56,30 @@ test('with the switch on the sign-in row offers the one action that fits its sta
   assert.deepEqual(lend.actionPayload, { type: 'update-preference', key: 'claudeCodeLendSignIn', value: false })
 })
 
+test('Codex has its own sign-in row for other Macs, and the switch names both agents', () => {
+  assert.equal(rowsFor()[1].label, 'Let Claude Code and Codex work on my other Macs')
+  const codexRow = (codexSignIn: Parameters<typeof buildClaudeOtherMacsRows>[0]['codexSignIn']) => rowsFor({ codexSignIn })[4]
+
+  const signedOut = codexRow({ state: 'signed-out' })
+  assert.equal(signedOut.id, 'codex-other-macs-sign-in')
+  assert.equal(signedOut.label, 'Codex sign-in for other Macs')
+  assert.equal(signedOut.buttonLabel, 'Sign In…')
+  assert.match(signedOut.description ?? '', /with your ChatGPT account\. The sign-in stays on this Mac/)
+  assert.deepEqual(signedOut.actionPayload, { type: 'codex-other-macs-sign-in', operation: 'sign-in' })
+
+  const running = codexRow({ state: 'signing-in' })
+  assert.equal(running.buttonLabel, 'Cancel')
+  assert.equal(running.statusAccessory, 'loading')
+  assert.deepEqual(running.actionPayload, { type: 'codex-other-macs-sign-in', operation: 'cancel' })
+
+  const signedIn = codexRow({ state: 'signed-in' })
+  assert.equal(signedIn.buttonLabel, 'Sign Out')
+  assert.deepEqual(signedIn.actionPayload, { type: 'codex-other-macs-sign-in', operation: 'sign-out' })
+
+  // Hidden with the switch off, like the Claude sign-in.
+  assert.equal(rowsFor({ on: false }).some(row => row.id === 'codex-other-macs-sign-in'), false)
+})
+
 test('the rows sit under their own header at the end of the AI page', () => {
   const pane = (id: SettingsSectionId, rows: NativeSettingsPaneSnapshot['rows']): NativeSettingsPaneSnapshot => ({
     id, label: id, title: id, toolbarLabel: id, toolbarIcon: 'gearshape', kind: 'rows', rows,
@@ -79,7 +104,7 @@ test('the rows sit under their own header at the end of the AI page', () => {
 
 test('closing Settings cancels a sign-in left open in the browser, like the other sign-ins there', () => {
   const router = readFileSync(new URL('../../src/main/features/settings/settings-router.ts', import.meta.url), 'utf8')
-  assert.match(router, /function cancelSettingsOAuthSignInFlows\(\)[\s\S]*?claudeOtherMacsSignIn\(\)\.cancel\(\)\n\}/)
+  assert.match(router, /function cancelSettingsOAuthSignInFlows\(\)[\s\S]*?claudeOtherMacsSignIn\(\)\.cancel\(\)\n  codexOtherMacsSignIn\(\)\.cancel\(\)\n\}/)
 })
 
 test('Settings redraws when the browser part of a sign-in ends, so a stale Cancel is not left on screen', () => {

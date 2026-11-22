@@ -11,6 +11,7 @@ import * as browserHarnessModule from '@inspector/chat-core/agent/browser-harnes
 import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { CodexJsonRpcMessage } from './app-server-client.ts'
+import { SWITCH_WORKSPACE_TOOL } from '@main/lib/remote-macs/workspace-tool.ts'
 
 type BrowserHarnessModule = typeof import('@inspector/chat-core/agent/browser-harness')
 
@@ -775,6 +776,35 @@ function toolEvent(args: {
     },
     raw: args.raw,
   }
+}
+
+/**
+ * The row of the call that asked for a move, kept in step with the move
+ * itself: live while the thread is on its way, then where it went or why it
+ * did not go. The call's own answer only says the move was scheduled.
+ */
+export function codexWorkspaceMoveRow(
+  toolCallId: string,
+  args: Record<string, unknown>,
+  update: { state: 'moving' } | { state: 'moved' | 'failed'; text: string },
+): RuntimeAgentCanonicalEventInput {
+  const common = {
+    toolId: toolCallId,
+    toolName: SWITCH_WORKSPACE_TOOL,
+    label: SWITCH_WORKSPACE_TOOL,
+    args,
+    tool: genericCodexToolMetadata(SWITCH_WORKSPACE_TOOL),
+    raw: { method: 'radius/workspaceMove', params: { state: update.state } } as CodexNotification,
+  }
+  if (update.state === 'moving') return toolEvent({ ...common, kind: 'tool.started', status: 'running' })
+  return toolEvent({
+    ...common,
+    kind: 'tool.completed',
+    status: update.state === 'moved' ? 'completed' : 'failed',
+    result: update.state === 'moved'
+      ? { success: { text: update.text, move: { state: 'moved' } } }
+      : { error: { message: update.text } },
+  })
 }
 
 function errorMessageFromNotification(message: CodexNotification, fallback = 'Codex encountered an error'): string {

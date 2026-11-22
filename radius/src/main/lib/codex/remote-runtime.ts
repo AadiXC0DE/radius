@@ -17,20 +17,6 @@ export interface CodexRemoteLocation {
   cwd: string
 }
 
-/**
- * `name:/absolute/folder` in `RADIUS_CODEX_REMOTE_LOCATION` runs every Codex
- * turn of this app launch there. It is how the remote path is exercised until
- * a conversation can move itself.
- */
-export function codexRemoteLocationFromEnv(env: NodeJS.ProcessEnv = process.env): CodexRemoteLocation | null {
-  const value = env.RADIUS_CODEX_REMOTE_LOCATION?.trim()
-  if (!value) return null
-  const separator = value.indexOf(':')
-  const host = separator > 0 ? value.slice(0, separator).trim() : ''
-  const cwd = separator > 0 ? value.slice(separator + 1).trim() : ''
-  return host && cwd.startsWith('/') ? { host, cwd } : null
-}
-
 /** Where the executable sits inside an installed Codex runtime for a kind of Mac. */
 function executableInRuntime(arch: 'arm64' | 'x64'): string {
   return `package/vendor/${codexVendorTriple('darwin', arch)}/bin/${codexExecutableName('darwin')}`

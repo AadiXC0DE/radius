@@ -14,7 +14,8 @@ import {
   type CodexBridgeResolvedNativeConfig,
 } from '../../src/main/lib/codex/native-config.ts'
 import { CODEX_REMOTE_AUTH_MISSING_MESSAGE } from '../../src/main/lib/codex/remote-auth.ts'
-import { codexRemoteLocationFromEnv, prepareCodexRemote } from '../../src/main/lib/codex/remote-runtime.ts'
+import { prepareCodexRemote } from '../../src/main/lib/codex/remote-runtime.ts'
+import { getCodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
 import { abortCodexBridgeRun, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import type { RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
 
@@ -204,10 +205,6 @@ test('a turn on another Mac signs Codex in there with the lent token, and renews
 })
 
 test('where a Codex turn runs is a Mac that was added and a folder there', async () => {
-  assert.deepEqual(codexRemoteLocationFromEnv({ RADIUS_CODEX_REMOTE_LOCATION: ' mini:/Users/dev/app ' }), { host: 'mini', cwd: '/Users/dev/app' })
-  for (const value of [undefined, '', 'mini', 'mini:app', ':/Users/dev']) {
-    assert.equal(codexRemoteLocationFromEnv({ RADIUS_CODEX_REMOTE_LOCATION: value }), null)
-  }
   const host: RemoteHost = { name: 'mini', target: 'mini', machineId: `m_${'a'.repeat(32)}` }
   const prepared: Array<{ host: string; agentId: string; label: string; version: string }> = []
   const dependencies = {
@@ -248,19 +245,20 @@ function remoteTurn(t: test.TestContext, id: string, sshScript: string): { run: 
   const ssh = join(root, 'fake-ssh')
   writeFileSync(ssh, sshScript)
   chmodSync(ssh, 0o755)
-  const previous = { ssh: process.env.RADIUS_SSH, hosts: process.env.RADIUS_CLAUDE_REMOTE_HOSTS, location: process.env.RADIUS_CODEX_REMOTE_LOCATION, home: process.env.RADIUS_HOME }
+  const previous = { ssh: process.env.RADIUS_SSH, hosts: process.env.RADIUS_CLAUDE_REMOTE_HOSTS, home: process.env.RADIUS_HOME }
   process.env.RADIUS_SSH = ssh
   process.env.RADIUS_HOME = join(root, 'radius-home')
   process.env.RADIUS_CLAUDE_REMOTE_HOSTS = 'slowmac=slowmac'
-  process.env.RADIUS_CODEX_REMOTE_LOCATION = 'slowmac:/Users/dev/app'
   t.after(() => {
-    for (const [name, value] of [['RADIUS_SSH', previous.ssh], ['RADIUS_CLAUDE_REMOTE_HOSTS', previous.hosts], ['RADIUS_CODEX_REMOTE_LOCATION', previous.location], ['RADIUS_HOME', previous.home]] as const) {
+    for (const [name, value] of [['RADIUS_SSH', previous.ssh], ['RADIUS_CLAUDE_REMOTE_HOSTS', previous.hosts], ['RADIUS_HOME', previous.home]] as const) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
     }
     rmSync(root, { recursive: true, force: true })
   })
   const request = chatRequest(root, id)
+  // The conversation moved to that Mac in an earlier turn.
+  getCodexBridgeThreadStore().setLocation(request.conversationId, { host: 'slowmac', cwd: '/Users/dev/app', rolloutPath: '/Users/dev/.radius/remote-codex/home/sessions/r.jsonl', homeRolloutPath: null })
   const ends: Array<{ ok: boolean; reason?: string; message?: string }> = []
   const run = (): Promise<void> => runCodexBridgeChat({
     requestId: request.requestId,

@@ -697,8 +697,8 @@ test('native auth result dialogs use Radius app icon', () => {
   )
   assert.equal(
     SETTINGS_ROUTER_SOURCE.match(/icon: getRadiusDialogIcon\(\)/g)?.length,
-    // Three earlier dialogs, plus the failed sign-in for other Macs.
-    4,
+    // Three earlier dialogs, plus the failed sign-ins for other Macs (Claude Code, Codex).
+    5,
   )
   assert.match(
     AGENT_AUTH_SOURCE,
