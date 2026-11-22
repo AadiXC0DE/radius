@@ -112,6 +112,35 @@ test('chat activity survives the native snapshot and sanitization independently 
   }).tabs[0]?.faviconStatus, undefined)
 })
 
+test('chat indicators survive renderer projection, IPC sanitization and native JSON serialization', () => {
+  const { input } = nativeShellTestState()
+  for (const pullRequest of ['open', 'draft', 'merged', 'closed', 'pending', 'failed', 'blocked', 'ready', 'queued', 'unknown', null] as const) {
+    const chatIndicators = { worktree: true, pullRequest, pullRequestCount: pullRequest ? 1 : 0, tooltip: 'Worktree · feature\nPR #1302' }
+    const projected = selectNativeBrowserShellState({
+      ...input,
+      tabs: input.tabs.map((tab, index) => index === 1 ? { ...tab, chatIndicators } : tab),
+    })
+    const state = JSON.parse(JSON.stringify(sanitizeNativeBrowserShellState(projected)))
+    assert.deepEqual(state.tabs[1].chatIndicators, chatIndicators)
+    assert.equal(state.tabs[0].chatIndicators, undefined, 'unrelated tabs stay unannotated')
+    assert.deepEqual(state.tabs.map((tab: { tabId: number }) => tab.tabId), input.tabs.map(tab => tab.tabId))
+  }
+})
+
+test('chat indicator validation rejects malformed containers and bounds native fields', () => {
+  const sanitize = (chatIndicators: unknown) => sanitizeNativeBrowserShellState({
+    tabs: [{ tabId: 1, chatIndicators }],
+  }).tabs[0]?.chatIndicators
+  for (const value of [undefined, null, false, 'ready', 1, []]) assert.equal(sanitize(value), undefined)
+  assert.deepEqual(sanitize({ worktree: 'true', pullRequest: 'future-state', pullRequestCount: -1, tooltip: 12, extra: 'drop me' }), {
+    worktree: false, pullRequest: 'unknown', pullRequestCount: 0, tooltip: '',
+  })
+  assert.deepEqual(sanitize({ worktree: true }), { worktree: true, pullRequest: null, pullRequestCount: 0, tooltip: '' })
+  for (const count of [NaN, Infinity, 1.5, '2']) assert.equal(sanitize({ pullRequestCount: count })?.pullRequestCount, 0)
+  assert.equal(sanitize({ pullRequestCount: Number.MAX_SAFE_INTEGER })?.pullRequestCount, 1_000)
+  assert.equal(sanitize({ tooltip: 'a'.repeat(4_000) })?.tooltip.length, 2_000)
+})
+
 test('restored pinned tabs use Chromium page-cache pixels before favicon URLs are announced', () => {
   const { input } = nativeShellTestState()
   const pageUrl = 'https://pinned.example/page'
