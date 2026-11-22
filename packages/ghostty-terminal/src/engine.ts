@@ -1,4 +1,5 @@
 import { Ghostty } from '../vendor/ghostty-web/lib/ghostty'
+import { instantiateTerminalModule } from '../vendor/ghostty-web/lib/wasm-imports'
 import provenance from '../provenance.json'
 import receipt from '../assets/ghostty-vt.build.json'
 
@@ -30,10 +31,10 @@ export async function instantiateGhostty(bytes: Uint8Array): Promise<{
   if (sha256 !== receipt.sha256) throw new Error('libghostty artifact integrity check failed')
   const module = await WebAssembly.compile(buffer)
   const names = new Set(WebAssembly.Module.exports(module).map(entry => entry.name))
-  for (const name of ['ghostty_terminal_new', 'ghostty_terminal_write', 'ghostty_render_state_update', 'ghostty_render_state_get_viewport', 'ghostty_key_encoder_encode', 'radius_ghostty_key_encoder_sync']) {
+  for (const name of ['ghostty_terminal_new', 'ghostty_terminal_write', 'ghostty_render_state_update', 'ghostty_render_state_get_viewport', 'ghostty_key_encoder_encode', 'radius_ghostty_key_encoder_sync', 'radius_ghostty_set_cell_size', 'radius_ghostty_graphics_placements']) {
     if (!names.has(name)) throw new Error(`libghostty export missing: ${name}`)
   }
-  const instance = await WebAssembly.instantiate(module, { env: { log() {} } })
+  const instance = await instantiateTerminalModule(module)
   const ghostty = new Ghostty(instance)
   // Exercise parsing, cursor addressing, render-state reads, and a PTY response.
   // This runs through WASM, not a diagnostic string or a mock.

@@ -1,0 +1,396 @@
+diff --git a/pkg/wuffs/src/main.zig b/pkg/wuffs/src/main.zig
+index 207d83f9a..bedaa4183 100644
+--- a/pkg/wuffs/src/main.zig
++++ b/pkg/wuffs/src/main.zig
+@@ -7,7 +7,7 @@ pub const Error = @import("error.zig").Error;
+ 
+ /// The maximum image size, based on the 4G limit of Ghostty's
+ /// `image-storage-limit` config.
+-pub const maximum_image_size = 4 * 1024 * 1024 * 1024;
++pub const maximum_image_size = if (@import("builtin").cpu.arch.isWasm()) 32 * 1024 * 1024 else 4 * 1024 * 1024 * 1024;
+ 
+ pub const ImageData = struct {
+     width: u32,
+diff --git a/src/build/GhosttyLibVt.zig b/src/build/GhosttyLibVt.zig
+index aae8ace19..7c8172cdf 100644
+--- a/src/build/GhosttyLibVt.zig
++++ b/src/build/GhosttyLibVt.zig
+@@ -34,6 +34,10 @@ pub fn initWasm(
+ 
+     // There is no entrypoint for this wasm module.
+     exe.entry = .disabled;
++    if (target.result.os.tag == .wasi) exe.wasi_exec_model = .reactor;
++    // The WASI command default reserves 16 MiB; this reactor has no argv/env
++    // stack, and image decoder work buffers are allocated on the heap.
++    exe.stack_size = 1024 * 1024;
+ 
+     return .{
+         .step = &exe.step,
+diff --git a/src/build/GhosttyZig.zig b/src/build/GhosttyZig.zig
+index a8d2726bc..b1b3c0402 100644
+--- a/src/build/GhosttyZig.zig
++++ b/src/build/GhosttyZig.zig
+@@ -23,6 +23,7 @@ pub fn init(
+     // We should expose this as a build option in the future so we can
+     // conditionally do this.
+     vt_options.oniguruma = false;
++    vt_options.kitty_graphics = cfg.target.result.cpu.arch.isWasm();
+ 
+     return .{
+         .vt = try initVt(
+@@ -69,6 +70,11 @@ fn initVt(
+     });
+     vt.addOptions("build_options", general_options);
+     vt_options.add(b, vt);
++    if (cfg.target.result.cpu.arch.isWasm()) {
++        if (b.lazyDependency("wuffs", .{ .target = cfg.target, .optimize = cfg.optimize })) |dep| {
++            vt.addImport("wuffs", dep.module("wuffs"));
++        }
++    }
+ 
+     // We always need unicode tables
+     deps.unicode_tables.addModuleImport(vt);
+diff --git a/src/terminal/apc.zig b/src/terminal/apc.zig
+index 3ebacbbff..98ab1105f 100644
+--- a/src/terminal/apc.zig
++++ b/src/terminal/apc.zig
+@@ -46,6 +46,7 @@ pub const Handler = struct {
+             .kitty => |*p| if (comptime build_options.kitty_graphics) {
+                 p.feed(byte) catch |err| {
+                     log.warn("kitty graphics protocol error: {}", .{err});
++                    p.deinit();
+                     self.state = .{ .ignore = {} };
+                 };
+             } else unreachable,
+diff --git a/src/terminal/build_options.zig b/src/terminal/build_options.zig
+index e209a56fa..0d5e1c86e 100644
+--- a/src/terminal/build_options.zig
++++ b/src/terminal/build_options.zig
+@@ -13,6 +13,7 @@ pub const Options = struct {
+     /// - Tmux control mode
+     ///
+     oniguruma: bool,
++    kitty_graphics: bool = false,
+ 
+     /// Whether to build SIMD-accelerated code paths. This pulls in more
+     /// build-time dependencies and adds libc as a runtime dependency,
+@@ -42,7 +43,7 @@ pub const Options = struct {
+         opts.addOption(bool, "slow_runtime_safety", self.slow_runtime_safety);
+ 
+         // These are synthesized based on other options.
+-        opts.addOption(bool, "kitty_graphics", self.oniguruma);
++        opts.addOption(bool, "kitty_graphics", self.oniguruma or self.kitty_graphics);
+         opts.addOption(bool, "tmux_control_mode", self.oniguruma);
+ 
+         m.addOptions("terminal_options", opts);
+diff --git a/src/terminal/c/terminal.zig b/src/terminal/c/terminal.zig
+index 8513218a3..529428c3c 100644
+--- a/src/terminal/c/terminal.zig
++++ b/src/terminal/c/terminal.zig
+@@ -80,6 +80,8 @@ export fn radius_ghostty_key_encoder_sync(ptr: ?*anyopaque, encoder: @import("ke
+ /// Response handler that processes VT sequences and queues responses.
+ /// This extends the readonly stream handler to also handle queries.
+ const ResponseHandler = struct {
++    last_size_report: ?[4]u32 = null,
++    apc: @import("../apc.zig").Handler = .{},
+     alloc: Allocator,
+     terminal: *Terminal,
+     response_buffer: *std.ArrayList(u8),
+@@ -93,7 +95,7 @@ const ResponseHandler = struct {
+     }
+ 
+     pub fn deinit(self: *ResponseHandler) void {
+-        _ = self;
++        self.apc.deinit();
+     }
+ 
+     pub fn vt(
+@@ -231,19 +233,45 @@ const ResponseHandler = struct {
+             .mouse_shape => self.terminal.mouse_shape = value,
+             .color_operation => try self.colorOperation(value.op, &value.requests),
+             .kitty_color_report => try self.kittyColorOperation(value),
++            .size_report => {
++                var buf: [64]u8 = undefined;
++                const response = switch (value) {
++                    .csi_14_t => try std.fmt.bufPrint(&buf, "\x1b[4;{};{}t", .{ self.terminal.height_px, self.terminal.width_px }),
++                    .csi_16_t => try std.fmt.bufPrint(&buf, "\x1b[6;{};{}t", .{ self.terminal.height_px / self.terminal.rows, self.terminal.width_px / self.terminal.cols }),
++                    .csi_18_t => try std.fmt.bufPrint(&buf, "\x1b[8;{};{}t", .{ self.terminal.rows, self.terminal.cols }),
++                    .csi_21_t => return,
++                };
++                try self.response_buffer.appendSlice(self.alloc, response);
++            },
++            .request_mode => {
++                const tag: modespkg.ModeTag = @bitCast(@intFromEnum(value.mode));
++                // Advertise only mouse/keyboard modes implemented by this host,
++                // not every mode the parser knows (e.g. synchronized output).
++                const supported = !tag.ansi and switch (tag.value) {
++                    1, 9, 1000, 1002, 1003, 1004, 1006, 1007, 1016, 2004, 2048 => true,
++                    else => false,
++                };
++                var buf: [32]u8 = undefined;
++                const response = try std.fmt.bufPrint(&buf, "\x1b[{s}{};{}$y", .{
++                    if (tag.ansi) @as([]const u8, "") else "?", tag.value,
++                    @as(u8, if (!supported) 0 else if (self.terminal.modes.get(value.mode)) 1 else 2),
++                });
++                try self.response_buffer.appendSlice(self.alloc, response);
++            },
++            .request_mode_unknown => {
++                var buf: [32]u8 = undefined;
++                const response = try std.fmt.bufPrint(&buf, "\x1b[{s}{};0$y", .{
++                    if (value.ansi) @as([]const u8, "") else "?", value.mode,
++                });
++                try self.response_buffer.appendSlice(self.alloc, response);
++            },
+ 
+             // Actions that require no response and have no terminal effect
+             .dcs_hook,
+             .dcs_put,
+             .dcs_unhook,
+-            .apc_start,
+-            .apc_end,
+-            .apc_put,
+             .bell,
+             .enquiry,
+-            .request_mode,
+-            .request_mode_unknown,
+-            .size_report,
+             .xtversion,
+             .window_title,
+             .report_pwd,
+@@ -253,6 +281,18 @@ const ResponseHandler = struct {
+             .title_push,
+             .title_pop,
+             => {},
++            .apc_start => self.apc.start(),
++            .apc_put => self.apc.feed(self.alloc, value),
++            .apc_end => {
++                var cmd = self.apc.end() orelse return;
++                defer cmd.deinit(self.alloc);
++                if (self.terminal.kittyGraphics(self.alloc, &cmd.kitty)) |resp| {
++                    var buf: [1024]u8 = undefined;
++                    var writer: std.Io.Writer = .fixed(&buf);
++                    try resp.encode(&writer);
++                    try self.response_buffer.appendSlice(self.alloc, writer.buffered());
++                }
++            },
+         }
+     }
+ 
+@@ -322,9 +362,22 @@ const ResponseHandler = struct {
+         }
+     }
+ 
++    fn reportSize(self: *ResponseHandler, force: bool) !void {
++        if (!self.terminal.modes.get(.in_band_size_reports)) return;
++        const size = [4]u32{ self.terminal.rows, self.terminal.cols, self.terminal.height_px, self.terminal.width_px };
++        if (!force) if (self.last_size_report) |last| {
++            if (std.mem.eql(u32, &last, &size)) return;
++        };
++        var buf: [80]u8 = undefined;
++        const response = try std.fmt.bufPrint(&buf, "\x1b[48;{};{};{};{}t", .{ size[0], size[1], size[2], size[3] });
++        try self.response_buffer.appendSlice(self.alloc, response);
++        self.last_size_report = size;
++    }
++
+     fn setMode(self: *ResponseHandler, mode: modespkg.Mode, enabled: bool) !void {
+         self.terminal.modes.set(mode, enabled);
+         switch (mode) {
++            .in_band_size_reports => if (enabled) try self.reportSize(true),
+             .autorepeat, .reverse_colors => {},
+             .origin => self.terminal.setCursorPos(1, 1),
+             .enable_left_and_right_margin => if (!enabled) {
+@@ -378,6 +431,56 @@ const TerminalWrapper = struct {
+     last_screen_is_alternate: bool = false,
+ };
+ 
++// Pixel dimensions must be set before parsing graphics placement commands.
++export fn radius_ghostty_set_cell_size(ptr: ?*anyopaque, width: u32, height: u32) void {
++    const w: *TerminalWrapper = @ptrCast(@alignCast(ptr orelse return));
++    w.terminal.width_px = w.terminal.cols * @min(4096, @max(1, width));
++    w.terminal.height_px = w.terminal.rows * @min(4096, @max(1, height));
++    w.stream.handler.reportSize(false) catch {};
++}
++
++// Synchronous borrowed-memory snapshot. JS must consume it before any write,
++// resize, or allocation; rows are relative to the active screen (negative in history).
++const GraphicsPlacement = extern struct {
++    id: u32, revision: u32, data: u32, length: u32,
++    width: u32, height: u32, bpp: u32,
++    col: i32, row: i32, offset_x: u32, offset_y: u32,
++    source_x: u32, source_y: u32, source_width: u32, source_height: u32,
++    dest_width: u32, dest_height: u32, z: i32,
++};
++
++export fn radius_ghostty_graphics_placements(ptr: ?*anyopaque, out: [*]GraphicsPlacement, capacity: u32) u32 {
++    const w: *TerminalWrapper = @ptrCast(@alignCast(ptr orelse return 0));
++    const screen = w.terminal.screens.active;
++    const storage = &screen.kitty_images;
++    if (capacity == 0) return storage.placements.count();
++    const history = getScrollbackLength(ptr);
++    var it = storage.placements.iterator();
++    var count: u32 = 0;
++    while (it.next()) |entry| {
++        if (count == capacity) break;
++        const p = entry.value_ptr;
++        const pin = switch (p.location) { .pin => |pin| pin, .virtual => continue };
++        const location = screen.pages.pointFromPin(.screen, pin.*) orelse continue;
++        const img = storage.images.get(entry.key_ptr.image_id) orelse continue;
++        if (p.source_x >= img.width or p.source_y >= img.height) continue;
++        const size = p.calculatedSize(img, &w.terminal);
++        out[count] = .{
++            .id = img.id, .revision = @truncate(img.transmit_time.timestamp),
++            .data = @intCast(@intFromPtr(img.data.ptr)), .length = @intCast(img.data.len),
++            .width = img.width, .height = img.height, .bpp = img.format.bpp(),
++            .col = @intCast(location.screen.x), .row = @as(i32, @intCast(location.screen.y)) - history,
++            .offset_x = p.x_offset, .offset_y = p.y_offset,
++            .source_x = p.source_x, .source_y = p.source_y,
++            .source_width = @min(if (p.source_width > 0) p.source_width else img.width, img.width - p.source_x),
++            .source_height = @min(if (p.source_height > 0) p.source_height else img.height, img.height - p.source_y),
++            .dest_width = size.width, .dest_height = size.height, .z = p.z,
++        };
++        count += 1;
++    }
++    return count;
++}
++
+ /// C-compatible cell structure (16 bytes)
+ pub const GhosttyCell = extern struct {
+     codepoint: u32,
+@@ -391,7 +494,7 @@ pub const GhosttyCell = extern struct {
+     width: u8,
+     hyperlink_id: u16,
+     grapheme_len: u8 = 0, // Number of extra codepoints beyond first
+-    _pad: u8 = 0,
++    bg_default: u8 = 1,
+ };
+ 
+ /// Dirty state
+@@ -746,6 +849,7 @@ pub fn renderStateGetViewport(
+                 },
+                 .hyperlink_id = if (cell.hyperlink) 1 else 0,
+                 .grapheme_len = grapheme_len,
++                .bg_default = @intFromBool(sty.bg(cell, &rs.colors.palette) == null),
+             };
+             idx += 1;
+         }
+@@ -938,6 +1042,7 @@ pub fn getScrollbackLine(
+             },
+             .hyperlink_id = if (cell.hyperlink) 1 else 0,
+             .grapheme_len = grapheme_len,
++            .bg_default = @intFromBool(sty.bg(cell, &rs.colors.palette) == null),
+         };
+     }
+     return @intCast(cols);
+diff --git a/src/terminal/kitty/graphics_command.zig b/src/terminal/kitty/graphics_command.zig
+index dfce56e35..8bbb9c176 100644
+--- a/src/terminal/kitty/graphics_command.zig
++++ b/src/terminal/kitty/graphics_command.zig
+@@ -95,6 +95,8 @@ pub const Parser = struct {
+     /// the "G" in the APC sequence, i.e. "\x1b_G123" the first byte should
+     /// be "1".
+     pub fn feed(self: *Parser, c: u8) !void {
++        if (@import("builtin").cpu.arch.isWasm() and self.data.items.len >= 4 * 1024 * 1024)
++            return error.OutOfMemory;
+         switch (self.state) {
+             .control_key => switch (c) {
+                 // '=' means the key is complete and we're moving to the value.
+diff --git a/src/terminal/kitty/graphics_exec.zig b/src/terminal/kitty/graphics_exec.zig
+index 5b3ab915d..4dbdd320a 100644
+--- a/src/terminal/kitty/graphics_exec.zig
++++ b/src/terminal/kitty/graphics_exec.zig
+@@ -204,6 +204,26 @@ fn display(
+         return result;
+     };
+ 
++    const previous_placement = if (d.placement_id > 0) storage.placements.get(.{
++        .image_id = img.id,
++        .placement_id = .{ .tag = .external, .id = d.placement_id },
++    }) else null;
++
++    // Canvas does not implement Unicode placeholders or relative placements yet.
++    // Never acknowledge a display request that cannot be presented.
++    if (comptime @import("builtin").cpu.arch.isWasm()) {
++        if (d.virtual_placement or d.parent_id != 0) {
++            result.message = "ENOTSUP: virtual and relative placements are unsupported";
++            return result;
++        }
++        if ((storage.placements.count() >= 1024 and previous_placement == null) or d.columns > 10000 or d.rows > 10000 or
++            d.x_offset > 4096 or d.y_offset > 4096 or d.width > 10000 or d.height > 10000)
++        {
++            result.message = "EINVAL: placement limit exceeded";
++            return result;
++        }
++    }
++
+     // Make sure our response has the image id in case we looked up by number
+     result.id = img.id;
+ 
+@@ -255,6 +275,9 @@ fn display(
+         return result;
+     };
+ 
++    // addPlacement replaces the map entry but cannot release its old screen pin.
++    if (previous_placement) |previous| previous.deinit(terminal.screens.active);
++
+     // Apply cursor movement setting. This only applies to pin placements.
+     switch (p.location) {
+         .virtual => {},
+diff --git a/src/terminal/kitty/graphics_image.zig b/src/terminal/kitty/graphics_image.zig
+index d2877cfc2..2965fedff 100644
+--- a/src/terminal/kitty/graphics_image.zig
++++ b/src/terminal/kitty/graphics_image.zig
+@@ -22,7 +22,10 @@ const log = std.log.scoped(.kitty_gfx);
+ const max_dimension = 10000;
+ 
+ /// Maximum size in bytes, taken from Kitty.
+-const max_size = 400 * 1024 * 1024; // 400MB
++const max_size = if (builtin.cpu.arch.isWasm()) 32 * 1024 * 1024 else 400 * 1024 * 1024;
++
++// Ordering is all the image store needs. No host clock or filesystem access.
++var wasm_transmit_sequence: u64 = 0;
+ 
+ /// An image that is still being loaded. The image should be initialized
+ /// using init on the first chunk and then addData for each subsequent
+@@ -72,6 +75,8 @@ pub const LoadingImage = struct {
+             return result;
+         }
+ 
++        if (comptime builtin.cpu.arch.isWasm()) return error.UnsupportedMedium;
++
+         // Otherwise, the payload data is guaranteed to be a path.
+ 
+         if (comptime builtin.os.tag != .windows) {
+@@ -354,7 +359,10 @@ pub const LoadingImage = struct {
+         }
+ 
+         // Set our time
+-        self.image.transmit_time = std.time.Instant.now() catch |err| {
++        self.image.transmit_time = if (comptime builtin.cpu.arch.isWasm()) blk: {
++            wasm_transmit_sequence +%= 1;
++            break :blk .{ .timestamp = wasm_transmit_sequence };
++        } else std.time.Instant.now() catch |err| {
+             log.warn("failed to get time: {}", .{err});
+             return error.InternalError;
+         };
+diff --git a/src/terminal/kitty/graphics_storage.zig b/src/terminal/kitty/graphics_storage.zig
+index 8ff68e3fa..dcde3e0a3 100644
+--- a/src/terminal/kitty/graphics_storage.zig
++++ b/src/terminal/kitty/graphics_storage.zig
+@@ -55,7 +55,7 @@ pub const ImageStorage = struct {
+     /// If the limit is reached, the oldest images will be evicted to make
+     /// space. Unused images take priority.
+     total_bytes: usize = 0,
+-    total_limit: usize = 320 * 1000 * 1000, // 320MB
++    total_limit: usize = if (@import("builtin").cpu.arch.isWasm()) 64 * 1024 * 1024 else 320 * 1000 * 1000,
+ 
+     pub fn deinit(
+         self: *ImageStorage,
+@@ -108,6 +108,8 @@ pub const ImageStorage = struct {
+     /// Add an already-loaded image to the storage. This will automatically
+     /// free any existing image with the same ID.
+     pub fn addImage(self: *ImageStorage, alloc: Allocator, img: Image) Allocator.Error!void {
++        if (@import("builtin").cpu.arch.isWasm() and self.images.count() >= 4096 and !self.images.contains(img.id))
++            return error.OutOfMemory;
+         // If the image itself is over the limit, then error immediately
+         if (img.data.len > self.total_limit) return error.OutOfMemory;
+ 
