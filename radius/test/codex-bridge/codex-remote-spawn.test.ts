@@ -15,6 +15,7 @@ import {
 } from '../../src/main/lib/codex/native-config.ts'
 import { CODEX_REMOTE_AUTH_MISSING_MESSAGE } from '../../src/main/lib/codex/remote-auth.ts'
 import { codexRemoteLocationFromEnv, prepareCodexRemote } from '../../src/main/lib/codex/remote-runtime.ts'
+import { abortCodexBridgeRun, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import type { RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
 
 const skip = process.platform !== 'darwin'
@@ -223,4 +224,106 @@ test('where a Codex turn runs is a Mac that was added and a folder there', async
     () => prepareCodexRemote({ host: 'studio', cwd: '/x' }, dependencies),
     /"studio" is not one of this Mac's other Macs\. Add it with: radius machine add <ssh-target>/,
   )
+})
+
+type RunOptions = Parameters<typeof runCodexBridgeChat>[0]
+
+function chatRequest(root: string, id: string): RunOptions['request'] {
+  return {
+    requestId: `request-${id}`,
+    conversationId: `conversation-${id}-${Date.now()}`,
+    sessionId: `chat-${id}`,
+    context: {
+      identity: { browserTabId: 1, conversationId: `conversation-${id}`, sessionId: `chat-${id}`, scopeId: `scope-${id}`, projectPath: root, persistenceRootPath: join(root, 'persist') },
+      runtime: { provider: 'codex-bridge', model: 'codex-bridge/gpt-5.5', intelligenceLevel: 'medium', speed: 'standard', agentExecutionMode: 'project', chatMode: 'agent', permissionMode: 'ask' },
+      openBrowserTabs: [],
+    },
+    request: { scopeId: `scope-${id}`, messages: [{ id: `user-${id}`, role: 'user', parts: [{ type: 'text', text: 'hello' }] }] },
+  } as unknown as RunOptions['request']
+}
+
+/** A turn that is to run on a Mac reached through `ssh` (a script here), and what its sink was told. */
+function remoteTurn(t: test.TestContext, id: string, sshScript: string): { run: () => Promise<void>; ends: Array<{ ok: boolean; reason?: string; message?: string }>; requestId: string } {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'radius-remote-codex-turn-')))
+  const ssh = join(root, 'fake-ssh')
+  writeFileSync(ssh, sshScript)
+  chmodSync(ssh, 0o755)
+  const previous = { ssh: process.env.RADIUS_SSH, hosts: process.env.RADIUS_CLAUDE_REMOTE_HOSTS, location: process.env.RADIUS_CODEX_REMOTE_LOCATION, home: process.env.RADIUS_HOME }
+  process.env.RADIUS_SSH = ssh
+  process.env.RADIUS_HOME = join(root, 'radius-home')
+  process.env.RADIUS_CLAUDE_REMOTE_HOSTS = 'slowmac=slowmac'
+  process.env.RADIUS_CODEX_REMOTE_LOCATION = 'slowmac:/Users/dev/app'
+  t.after(() => {
+    for (const [name, value] of [['RADIUS_SSH', previous.ssh], ['RADIUS_CLAUDE_REMOTE_HOSTS', previous.hosts], ['RADIUS_CODEX_REMOTE_LOCATION', previous.location], ['RADIUS_HOME', previous.home]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    rmSync(root, { recursive: true, force: true })
+  })
+  const request = chatRequest(root, id)
+  const ends: Array<{ ok: boolean; reason?: string; message?: string }> = []
+  const run = (): Promise<void> => runCodexBridgeChat({
+    requestId: request.requestId,
+    chatId: request.sessionId,
+    cwd: root,
+    request,
+    sink: {
+      emitCanonicalEvents: () => {},
+      authFallback: () => {},
+      end: (payload: { ok: boolean; reason?: string; message?: string }) => { ends.push({ ok: payload.ok, reason: payload.reason, message: payload.message }) },
+    },
+  } as unknown as RunOptions)
+  return { run, ends, requestId: request.requestId }
+}
+
+test('a Mac that cannot be got ready ends the turn with the reason, before anything is started', { skip }, async (t) => {
+  const turn = remoteTurn(t, 'unreachable', '#!/bin/sh\necho "ssh: connect to host slowmac port 22: Connection refused" >&2\nexit 255\n')
+  await turn.run()
+  assert.equal(turn.ends.length, 1)
+  assert.equal(turn.ends[0].ok, false)
+  assert.equal(turn.ends[0].reason, 'error')
+  assert.match(turn.ends[0].message ?? '', /Could not get slowmac ready for Codex .*Connection refused/s)
+})
+
+test('Stop pressed while the other Mac is being got ready ends the turn as stopped, and Codex is not started', { skip }, async (t) => {
+  // The check of the Mac takes a while and then succeeds without the runtime being there: were the
+  // turn to go on, it would start Codex. It must not.
+  const started = join(tmpdir(), `radius-remote-codex-started-${process.pid}-${Date.now()}`)
+  t.after(() => rmSync(started, { force: true }))
+  const turn = remoteTurn(t, 'stopped', [
+    '#!/bin/sh',
+    'for last; do :; done',
+    `case "$last" in *radius-remote-codex*) : > ${JSON.stringify(started)}; exit 1 ;; esac`,
+    'sleep 1',
+    'echo "home=/Users/dev"; echo "arch=arm64"; echo "runtime=present"',
+    '',
+  ].join('\n'))
+  const running = turn.run()
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  abortCodexBridgeRun(turn.requestId)
+  await running
+  assert.deepEqual(turn.ends, [{ ok: false, reason: 'aborted', message: undefined }])
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(existsSync(started), false, 'nothing was started on the other Mac after the stop')
+})
+
+test('a launcher that never says it is ready is given up on, with what it did say', { skip }, async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'radius-remote-codex-stall-')))
+  const ssh = join(root, 'fake-ssh')
+  // Connects, says something, then hangs before the launcher reports that it may be written to.
+  writeFileSync(ssh, '#!/bin/sh\necho "loading a very slow profile" >&2\nexec sleep 30\n')
+  chmodSync(ssh, 0o755)
+  const previous = process.env.RADIUS_SSH
+  process.env.RADIUS_SSH = ssh
+  t.after(() => {
+    if (previous === undefined) delete process.env.RADIUS_SSH
+    else process.env.RADIUS_SSH = previous
+    rmSync(root, { recursive: true, force: true })
+  })
+  const client = new CodexAppServerClient({ remote: { host: { name: 'mini', target: 'mini' }, cwd: '/Users/dev', pinned }, remoteReadyTimeoutMs: 300 })
+  client.on('error', () => {})
+  t.after(() => client.close())
+  const startedAt = Date.now()
+  await assert.rejects(() => client.initialize(), /Codex could not start on mini: it did not answer in time \(loading a very slow profile\)\./)
+  assert.ok(Date.now() - startedAt < 5_000, 'the wait has its own deadline')
 })

@@ -149,6 +149,12 @@ const CODEX_PERMISSION_DECISIONS: AgentPermissionDecisionOption[] = [
 const CODEX_THREAD_TITLE_READ_TIMEOUT_MS = 1_000
 
 const activeRuns = new Map<string, ActiveCodexRun>()
+/** Turns still getting another Mac ready: there is no process to stop yet, so a stop is noted here. */
+const startingRuns = new Map<string, { aborted: boolean }>()
+
+/** Said when a conversation's history would have to be rebuilt while it runs on another Mac. */
+export const CODEX_REMOTE_RECOVERY_MESSAGE
+  = 'This Codex conversation needs its history rebuilt from files Radius keeps on this Mac, which cannot be done while it runs on another Mac.'
 
 export function codexSkillExtraRoots(skillPaths: readonly string[] = []): string[] {
   return [...new Set(skillPaths.map((skillPath) => resolve(dirname(skillPath))))]
@@ -773,6 +779,8 @@ async function ensureCodexThread(args: {
   dynamicTools: unknown[]
   nativeConfig?: CodexBridgeResolvedNativeConfig
   extraWorkspaceRoots?: readonly string[]
+  /** The turn runs on another Mac. */
+  remote?: boolean
 }): Promise<{
   threadId: string
   modelId: string
@@ -800,6 +808,9 @@ async function ensureCodexThread(args: {
   }
   const recovery = store.getRecovery(conversationId)
   if (recovery && (existingThreadId === recovery.sourceThreadId || existingThreadId === recovery.replacementThreadId)) {
+    // Rebuilding history hands Codex files Radius saved on this Mac (long output, images, the
+    // history itself). Codex on another Mac could not read them, and would work from the gaps.
+    if (args.remote) throw new Error(CODEX_REMOTE_RECOVERY_MESSAGE)
     // A previous process may have died after the seed was persisted but before
     // it could commit the mapping. Inspect that thread before replaying anything.
     const replacementHistory = recovery.replacementThreadId
@@ -949,10 +960,22 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   const remoteLocation = codexRemoteLocationFromEnv()
   let remote: CodexRemoteSpawn | undefined
   if (remoteLocation) {
+    // Checking, and maybe installing, the runtime there can take a while, and no process exists
+    // yet to stop: a Stop pressed meanwhile is remembered, and nothing is started after it.
+    const starting = { aborted: false }
+    startingRuns.set(requestId, starting)
     try {
       remote = await prepareCodexRemote(remoteLocation)
       mark('remote-host-prepared', { host: remote.host.name })
+      if (starting.aborted) {
+        sink.end({ ok: false, reason: 'aborted' })
+        return
+      }
     } catch (error) {
+      if (starting.aborted) {
+        sink.end({ ok: false, reason: 'aborted' })
+        return
+      }
       warnHarnessRuntime('codex:turn-start-failed', {
         failureStage: 'remote-host',
         requestId,
@@ -961,6 +984,8 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       })
       sink.end({ ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) })
       return
+    } finally {
+      startingRuns.delete(requestId)
     }
   }
   // Where Codex works: the folder on the other Mac, or the chat's own here.
@@ -1277,6 +1302,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       client,
       request,
       cwd: workCwd,
+      remote: Boolean(remote),
       dynamicTools,
       nativeConfig,
       // Extra folders a message brought in are paths on this Mac.
@@ -1390,6 +1416,8 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
 
 export function abortCodexBridgeRun(requestId: string): void {
   cancelPermissionsForRequest(requestId)
+  const starting = startingRuns.get(requestId)
+  if (starting) starting.aborted = true
   const active = activeRuns.get(requestId)
   if (!active) return
   active.aborted = true

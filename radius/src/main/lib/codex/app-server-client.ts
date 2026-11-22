@@ -36,6 +36,8 @@ export interface CodexAppServerClientOptions {
    * environment and from the pinned runtime of that Mac.
    */
   remote?: CodexRemoteSpawn
+  /** How long another Mac has to say it is ready before the start is given up. */
+  remoteReadyTimeoutMs?: number
 }
 
 export interface CodexAppServerRequestOptions {
@@ -66,6 +68,9 @@ const STARTUP_REQUEST_TIMEOUT_MS = 120_000
 // EOF often precedes the child's exit event. Preserve the exit code when it
 // follows promptly, but do not hang if the child closes stdout and stays alive.
 const STDOUT_CLOSE_GRACE_MS = 100
+// The Mac was reached and checked moments before; a launcher that has not said
+// it is ready by now is stuck (a stalled shell start-up file, a dead mount).
+const REMOTE_READY_TIMEOUT_MS = 60_000
 
 function errorFromRpc(message: string, error?: CodexJsonRpcMessage['error']): Error {
   const suffix = error?.message ? `: ${error.message}` : ''
@@ -155,6 +160,16 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     // Whoever is waiting to write hears a failure through its own await.
     this.ready.catch(() => {})
     this.child = child
+    if (remote) {
+      // No request deadline covers this wait: requests are only written once it is over.
+      const readyTimer = setTimeout(() => {
+        if (remoteReady) return
+        const said = remoteStartup.at(-1)
+        this.failTransport(new Error(`Codex could not start on ${remote.host.name}: it did not answer in time${said ? ` (${said})` : ''}.`))
+      }, this.options.remoteReadyTimeoutMs ?? REMOTE_READY_TIMEOUT_MS)
+      readyTimer.unref()
+      void this.ready.then(() => clearTimeout(readyTimer), () => clearTimeout(readyTimer))
+    }
     this.closed = false
     let stdoutCloseTimeout: NodeJS.Timeout | undefined
     this.initialized = false
