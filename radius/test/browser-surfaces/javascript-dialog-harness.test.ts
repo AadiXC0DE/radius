@@ -8,13 +8,17 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as contracts from '../../src/shared/dialogs/contracts.ts'
 import { JavaScriptDialogRegistry } from '../../src/main/features/dialogs/javascript-dialog-registry.ts'
+import * as windowCloseStall from '../../src/main/windows/window-close-stall.ts'
+
+let nextParentId = 500
 
 function harness(closing = false) {
   const registry = new JavaScriptDialogRegistry()
   const owner = Object.assign(new EventEmitter(), { id: 31 })
   const target = Object.assign(new EventEmitter(), { id: 73, debugger: new EventEmitter(), isDestroyed: () => false })
-  const parent = { webContents: owner, isDestroyed: () => false, getNativeWindowHandle: () => Buffer.alloc(8),
-    getBrowserTab: (id: number) => id === 9001 ? { webContents: target } : null }
+  const parent = Object.assign(new EventEmitter(), { id: nextParentId++, webContents: owner, isDestroyed: () => false,
+    getNativeWindowHandle: () => Buffer.alloc(8),
+    getBrowserTab: (id: number) => id === 9001 ? { webContents: target } : null })
   let handler!: (_event: unknown, request: contracts.BrowserShellJavaScriptDialogRequest) => Promise<contracts.BrowserShellJavaScriptDialogResponse>
   let nativeResolve!: (result: unknown) => void
   let hides = 0, tracked = 0
@@ -43,6 +47,7 @@ function harness(closing = false) {
     },
     'node:crypto': { randomUUID },
     '@main/windows/app-quit-presentation': { appQuitPresentation: { presentPrompt: () => null } },
+    '@main/windows/window-close-stall': windowCloseStall,
     '../profiles/window-manager/profile-space-presentation': { profileSpaceHost: () => parent,
       presentProfileSpaceClosePrompt: () => {
         if (!closing) return null
@@ -84,6 +89,8 @@ for (const decision of ['accept', 'cancel']) test(`window close confirmation ${d
   const h = harness(true)
   const response = h.open('beforeunload')
   assert.equal(h.closePromptShown, true)
+  // A window close waits on this question, however long the user takes.
+  assert.equal(windowCloseStall.windowUnloadPrompts(h.parent.id).window, 1)
   assert.equal(h.payload.presentationScope, 'window')
   assert.equal(h.payload.keyboardActive, true)
   assert.equal(h.payload.pageViewportBounds, undefined)
@@ -93,6 +100,33 @@ for (const decision of ['accept', 'cancel']) test(`window close confirmation ${d
   h.decide(decision)
   assert.equal((await response).action, decision)
   assert.deepEqual(h.closeDecisions, [decision === 'accept'])
+  const answered = windowCloseStall.windowUnloadPrompts(h.parent.id)
+  assert.equal(answered.window, 0)
+  assert.notEqual(answered.answeredAt, null, 'the close gets its limit from this answer')
+  // Whichever way the window closes, nothing about it is kept.
+  h.parent.emit('closed')
+  assert.deepEqual(windowCloseStall.windowUnloadPrompts(h.parent.id), { window: 0, tab: 0, answeredAt: null })
+})
+
+test('a leave question left on its tab is not one a window close can wait on', async () => {
+  const h = harness()
+  const response = h.open('beforeunload')
+  const open = windowCloseStall.windowUnloadPrompts(h.parent.id)
+  assert.deepEqual([open.window, open.tab], [0, 1])
+  assert.equal(h.parent.listenerCount('closed'), 1)
+  h.decide('accept')
+  assert.equal((await response).action, 'accept')
+  assert.deepEqual(windowCloseStall.windowUnloadPrompts(h.parent.id), { window: 0, tab: 0, answeredAt: null })
+  // Asked again: still one close hook for the window, not one per question.
+  const again = h.open('beforeunload')
+  assert.equal(h.parent.listenerCount('closed'), 1)
+  h.decide('cancel')
+  await again
+  // Other kinds of dialog are not unload questions at all.
+  const alert = h.open('alert')
+  assert.deepEqual(windowCloseStall.windowUnloadPrompts(h.parent.id), { window: 0, tab: 0, answeredAt: null })
+  h.decide('accept')
+  await alert
 })
 
 test('agent answers each real dialog handler before debugger attach and cleans up even without native callback', async () => {

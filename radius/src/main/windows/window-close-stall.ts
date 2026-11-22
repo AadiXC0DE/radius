@@ -27,6 +27,10 @@ export function noteWindowUnloadPrompt(windowId: number, placement: UnloadPrompt
     entry[placement]--
     // The close continues from this answer, so its limit is counted from here.
     if (placement === 'window') entry.answeredAt = Date.now()
+    // Nothing left to remember about a window that was only ever asked on a tab.
+    else if (!entry.window && !entry.tab && entry.answeredAt === null && prompts.get(windowId) === entry) {
+      prompts.delete(windowId)
+    }
   }
 }
 

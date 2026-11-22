@@ -40,6 +40,17 @@ test('only an answer to a question over the window is timed, and a closed window
   assert.deepEqual(windowUnloadPrompts(4), { window: 0, tab: 0, answeredAt: null })
 })
 
+test('a window only ever asked on a tab leaves no record once its questions settle', () => {
+  const first = noteWindowUnloadPrompt(5, 'tab'), second = noteWindowUnloadPrompt(5, 'tab')
+  first()
+  second()
+  // A fresh record, not the settled one: a later question starts from nothing.
+  const later = noteWindowUnloadPrompt(5, 'tab')
+  assert.deepEqual(counts(5), { window: 0, tab: 1 })
+  later()
+  assert.deepEqual(windowUnloadPrompts(5), { window: 0, tab: 0, answeredAt: null })
+})
+
 test('the stall limit is a failure bound, far above an ordinary close', () => {
   assert.ok(WINDOW_CLOSE_STALL_MS >= 5_000)
 })
