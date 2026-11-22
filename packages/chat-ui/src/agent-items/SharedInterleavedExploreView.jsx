@@ -212,25 +212,51 @@ function hookTitle(item) {
         // Rows saved before hooks were named once: "SessionStart hook: SessionStart:startup".
         .replace(/^(\S+) hook: \1:(?=.)/u, '$1 hook: ') || 'hook';
 }
-/** A session move reads as what happened to it, not as a tool call: the tool only schedules the move. */
+/**
+ * A session move reads as what happened to it, not as a tool call. The call
+ * itself only schedules the move; the harness then reports into the same row
+ * while the session is on its way ("Moving") and once it has landed ("Moved"),
+ * and the row opens to where it went from and to.
+ */
 function workspaceMoveDetail(item) {
     if (item.toolName !== WORKSPACE_MOVE_TOOL)
         return null;
     const { args, success, error } = extractPayload(item);
     const machine = typeof args.machine === 'string' ? args.machine.trim() : '';
-    // Only the tool's own answer says a move was scheduled or refused. A call that
-    // ended without one (the turn was stopped while the other Mac was being
-    // checked) scheduled nothing, whatever status the call was left with.
-    const outcome = Object.keys(error).length > 0
-        ? 'Could not move'
-        : Object.keys(success).length > 0 ? 'Started move' : null;
-    return {
+    const running = item.status === 'started' || item.status === 'streaming';
+    const text = (value) => (typeof value === 'string' ? value.trim() : '');
+    const move = success.move && typeof success.move === 'object' ? success.move : {};
+    const refusal = text(error.message);
+    const base = {
         key: item.key,
         verb: 'called',
-        prefix: outcome ? { active: outcome, settled: outcome } : { active: 'Moving', settled: 'Did not move' },
         label: !machine ? 'to another Mac' : machine === WORKSPACE_MOVE_LOCAL ? 'to this Mac' : `to ${machine}`,
         tool: item,
     };
+    // Live again after its own answer: the move itself is happening now.
+    if (running)
+        return { ...base, prefix: { active: 'Moving', settled: 'Did not move' } };
+    if (Object.keys(error).length > 0) {
+        return {
+            ...base,
+            prefix: { active: 'Could not move', settled: 'Could not move' },
+            ...(refusal ? { opensOutput: true, panel: { title: 'Move', text: refusal, status: 'Failed' } } : {}),
+        };
+    }
+    if (move.state === 'moved') {
+        const details = text(success.text);
+        return {
+            ...base,
+            prefix: { active: 'Moved', settled: 'Moved' },
+            ...(details ? { opensOutput: true, panel: { title: 'Move', text: details, status: 'Done' } } : {}),
+        };
+    }
+    // Only the tool's own answer says a move was scheduled. A call that ended
+    // without one (the turn was stopped while the other Mac was being checked)
+    // scheduled nothing, whatever status the call was left with.
+    return Object.keys(success).length > 0
+        ? { ...base, prefix: { active: 'Moving', settled: 'Started move' } }
+        : { ...base, prefix: { active: 'Moving', settled: 'Did not move' } };
 }
 function classifyTool(item) {
     const browserToolName = getBrowserHarnessPresentationToolName(item);
@@ -983,14 +1009,17 @@ function CommandShellPanel({ detail, active, commandInfo: providedCommandInfo, f
     const [copied, setCopied] = React.useState(false);
     const tool = detail.tool;
     const commandInfo = React.useMemo(() => providedCommandInfo ?? (tool ? commandOutputFromTool(tool) : { command: detail.label, output: '', exitCode: undefined, hasError: false }), [detail.label, providedCommandInfo, tool]);
+    const panel = detail.panel;
     const shellOutput = commandInfo.output.trim() ? commandInfo.output : 'No output';
-    const shellText = `$ ${commandInfo.command || detail.label}\n\n${shellOutput}`;
-    const copyText = [`$ ${commandInfo.command || detail.label}`, commandInfo.output].filter(Boolean).join('\n');
-    const statusText = active
-        ? 'Running'
-        : typeof commandInfo.exitCode === 'number'
-            ? commandInfo.exitCode === 0 ? 'Success' : `Exit code ${commandInfo.exitCode}`
-            : commandInfo.hasError ? 'Failed' : 'Success';
+    const shellText = panel ? panel.text : `$ ${commandInfo.command || detail.label}\n\n${shellOutput}`;
+    const copyText = panel ? panel.text : [`$ ${commandInfo.command || detail.label}`, commandInfo.output].filter(Boolean).join('\n');
+    const statusText = panel
+        ? panel.status
+        : active
+            ? 'Running'
+            : typeof commandInfo.exitCode === 'number'
+                ? commandInfo.exitCode === 0 ? 'Success' : `Exit code ${commandInfo.exitCode}`
+                : commandInfo.hasError ? 'Failed' : 'Success';
     const copyCommandOutput = React.useCallback((event) => {
         event.stopPropagation();
         void navigator.clipboard?.writeText(copyText).then(() => {
@@ -1000,7 +1029,7 @@ function CommandShellPanel({ detail, active, commandInfo: providedCommandInfo, f
     }, [copyText]);
     return (<div data-streaming-style-part="interleaved-command-shell" className={clsx('relative overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300', !flush && 'mt-1')}>
       <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
-        <span>Shell</span>
+        <span>{panel ? panel.title : 'Shell'}</span>
         <button type="button" aria-label="Copy command output" className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100" onClick={copyCommandOutput}>
           {copied ? <Check className="size-3.5" strokeWidth={1.8}/> : <Copy className="size-3.5" strokeWidth={1.8}/>}
         </button>

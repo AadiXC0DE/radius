@@ -437,6 +437,10 @@ describe('SharedInterleavedExploreView', () => {
             moveTool('move-4', 'studio', undefined, 'completed'),
             moveTool('move-5', 'desk', undefined, 'cancelled'),
             moveTool('move-6', 'attic', undefined, 'started'),
+            // The harness reports the finished move into the row of the call that asked for it.
+            moveTool('move-7', 'den', { success: { text: 'From this Mac:/Users/me/app\nTo den:/Users/m6\nTook 2.4 s', move: { state: 'moved' } } }),
+            // Live again after its own answer: the session is on its way.
+            moveTool('move-8', 'loft', { success: { text: 'The move to loft:/Users/dev is scheduled.' } }, 'started'),
           ])}
           isStreaming={false}
         />,
@@ -444,14 +448,17 @@ describe('SharedInterleavedExploreView', () => {
     })
     const header = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
     // Hooks are not commands the model ran.
-    expect(header?.textContent).toContain('Ran 2 hooks, called 5 tools, calling 1 tool')
+    expect(header?.textContent).toContain('Ran 2 hooks, called 6 tools, calling 2 tools')
     await act(async () => { header?.click() })
     const text = container.textContent ?? ''
     expect(text).toContain('Ran Stop hook: notify-team')
     expect(text).toContain('Ran hook: lint-gate (failed)')
     expect(text).not.toContain('Ran Ran')
     // The opening words and the destination are separate spans, spaced by the row's layout.
-    expect(text).toContain('Could not moveto mini')
+    // A refusal and a finished move open to their details, so each is one row title.
+    expect(text).toContain('Could not move to mini')
+    expect(text).toContain('Moved to den')
+    expect(text).toContain('Movingto loft')
     expect(text).toContain('Started moveto mini')
     expect(text).toContain('Started moveto this Mac')
     expect(text).toContain('Did not moveto studio')
@@ -459,6 +466,22 @@ describe('SharedInterleavedExploreView', () => {
     // A call that is still running has not been answered yet.
     expect(text).toContain('Movingto attic')
     expect(text).not.toContain('Started moveto studio')
+    const moveRow = (title: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[data-streaming-style-part="interleaved-command-row"] button'))
+      .find((button) => button.textContent?.includes(title))
+    await act(async () => { moveRow('Moved to den')?.click() })
+    const movePanel = container.querySelector<HTMLElement>('[data-streaming-style-part="interleaved-command-shell"]')
+    expect(movePanel?.textContent).toContain('Move')
+    expect(movePanel?.textContent).toContain('From this Mac:/Users/me/app')
+    expect(movePanel?.textContent).toContain('To den:/Users/dev')
+    expect(movePanel?.textContent).not.toContain('$')
+    expect(movePanel?.querySelector('[data-streaming-style-part="interleaved-command-status"]')?.textContent).toBe('Done')
+    await act(async () => { moveRow('Moved to den')?.click() })
+    await act(async () => { moveRow('Could not move to mini')?.click() })
+    await vi.waitFor(() => {
+      const refusal = Array.from(container.querySelectorAll<HTMLElement>('[data-streaming-style-part="interleaved-command-shell"]'))
+        .find((panel) => panel.textContent?.includes('There is no folder /Users/me on mini.'))
+      expect(refusal?.querySelector('[data-streaming-style-part="interleaved-command-status"]')?.textContent).toBe('Failed')
+    })
     expect(text).not.toContain('Called')
     expect(text).not.toContain('Running tool')
     expect(text).not.toContain('switch_workspace')

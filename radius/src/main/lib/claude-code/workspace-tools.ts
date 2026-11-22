@@ -23,7 +23,7 @@ export function switchWorkspaceDescription(hosts: readonly RemoteHost[], current
     'When the person names no folder, leave `path` out: the session starts in that Mac\'s home folder, and you can look for the project from there.',
     `Machines: ${machines.join(', ')}.`,
     `This session is now on: ${current ? `${current.host}, in ${current.cwd}` : LOCAL_MACHINE_NAME}.`,
-    'After the tool reports that the move is scheduled, end your reply: the session restarts there with the whole conversation and continues by itself.',
+    'After the tool reports that the move is scheduled, end your reply without calling more tools: the session restarts there with the whole conversation and continues by itself.',
   ].join(' ')
 }
 
