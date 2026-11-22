@@ -8,6 +8,7 @@ import ts from 'typescript'
 import * as contracts from '../../src/shared/tab-hover-card/contracts'
 import * as previewItems from '../../src/main/features/tabs/tab-hover-card-preview-items'
 import type * as Coordinator from '../../src/main/features/browser-surfaces/native-surface-coordinator'
+import * as rampartPreviewPolicyState from '../../src/main/features/rampart/preview-policy-state'
 
 function load<T>(file: string, dependencies: Record<string, unknown>): T {
   const source = readFileSync(resolve(import.meta.dirname, '../..', file), 'utf8')
@@ -40,7 +41,14 @@ function harness(route: 'swift' | 'legacy' | 'fallback') {
       handlers.set(channel, handler)
     } },
   }
-  const coordinator = load<typeof Coordinator>('src/main/features/browser-surfaces/native-surface-coordinator.ts', { electron })
+  const coordinator = load<typeof Coordinator>('src/main/features/browser-surfaces/native-surface-coordinator.ts', {
+    electron,
+    // No Space presentation installed: both helpers return the window itself.
+    '../profiles/window-manager/profile-space-presentation': {
+      profileSpaceHost: <W,>(window: W) => window,
+      activeProfileSpaceWindow: <W,>(window: W) => window,
+    },
+  })
   const bridge = (name: string) => ({
     isAvailable: () => true,
     isTabHoverCardAvailable: () => route !== 'legacy',
@@ -64,6 +72,7 @@ function harness(route: 'swift' | 'legacy' | 'fallback') {
     '@main/features/tabs/native-tab-hover-card-bridge': { getNativeTabHoverCardBridge: () => bridge('legacy') },
     '@main/features/tabs/tab-hover-card-preview-items': previewItems,
     '@shared/tab-hover-card/contracts': contracts,
+    '../rampart/preview-policy-state': rampartPreviewPolicyState,
   }).registerTabHoverCardHandlers()
   const request: contracts.TabHoverCardShowRequest = {
     promptId: 'hover', anchorRect: { x: 0, y: 0, width: 200, height: 32 },

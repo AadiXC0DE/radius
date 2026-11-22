@@ -54,17 +54,22 @@ const nodeGlobals = {
   Buffer: 'readonly',
   URL: 'readonly',
   __dirname: 'readonly',
+  __filename: 'readonly',
   console: 'readonly',
   clearInterval: 'readonly',
   clearTimeout: 'readonly',
   exports: 'readonly',
+  fetch: 'readonly',
   global: 'readonly',
   module: 'readonly',
+  performance: 'readonly',
   process: 'readonly',
+  queueMicrotask: 'readonly',
   require: 'readonly',
   setImmediate: 'readonly',
   setInterval: 'readonly',
   setTimeout: 'readonly',
+  structuredClone: 'readonly',
 }
 
 export default tseslint.config(
@@ -189,6 +194,10 @@ export default tseslint.config(
       '@typescript-eslint/no-var-requires': 'off',
       '@typescript-eslint/no-require-imports': 'off',
       'no-console': 'off',
+      // Probe and smoke scripts swallow best-effort cleanup and polling errors.
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      // `const { body, ...rest } = x` is how these scripts drop a field.
+      '@typescript-eslint/no-unused-vars': ['error', { ignoreRestSiblings: true }],
     },
   },
 )
