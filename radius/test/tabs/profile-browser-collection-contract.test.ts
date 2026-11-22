@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
-import test from 'node:test'
+import { electronSourceTest as test } from '../helpers/electron-source'
 import { assertCodeIncludes, sourceBlock, sourceDeclaration } from '../helpers/source-contract'
 
 const repoRoot = resolve(import.meta.dirname, '../..')

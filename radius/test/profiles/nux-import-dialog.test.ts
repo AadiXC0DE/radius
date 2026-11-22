@@ -118,6 +118,7 @@ function harness(options: { keyDenied?: boolean; cancelAfterDenial?: boolean; ke
       if (stage === 'wizard') wizardEvents.push({ outcome, ...attributes })
     } },
     '@main/features/nux/nux-import-outcome': outcomeHelpers,
+    '@main/lib/observability/native-modal-interval': { duringNativeModal: <T,>(run: () => T) => run() },
     '@shared/profiles/import-sources': importSources,
   }
   const exports = {} as { runBrowserImportWizard: typeof runBrowserImportWizard; runBrowserImportWizardWithOutcome: typeof runBrowserImportWizardWithOutcome;

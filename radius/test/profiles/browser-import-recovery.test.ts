@@ -11,6 +11,7 @@ function harness(previous: { operationId: string; state: string; recoveryRequire
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const exports = {} as { chooseBrowserImportRecovery: typeof chooseBrowserImportRecovery }
   const dependencies: Record<string, unknown> = { electron: { dialog: { showMessageBox: async (options: typeof dialogs[number]) => { dialogs.push(options); return { response } } } },
+    '@main/lib/observability/native-modal-interval': { duringNativeModal: <T,>(run: () => T) => run() },
     './browser-import-orchestrator': { findMatchingBrowserImport: () => previous ? { matchesPlan: true, ...previous } : null },
   }
   runInNewContext(code, { exports, require: (name: string) => dependencies[name] })
