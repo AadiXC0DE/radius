@@ -269,6 +269,9 @@ export class Terminal implements ITerminalCore {
 
     // Resize canvas to match new font metrics
     this.renderer.resize(this.cols, this.rows);
+    const metrics = this.renderer.getMetrics();
+    this.wasmTerm.setCellSize(metrics.width, metrics.height);
+    this.processTerminalResponses();
     this.requestRender(true);
     this.resizeEmitter.fire({cols:this.cols, rows:this.rows});
   }
@@ -469,6 +472,7 @@ export class Terminal implements ITerminalCore {
       const mouseConfig: MouseTrackingConfig = {
         hasMouseTracking: () => this.wasmTerm?.hasMouseTracking() ?? false,
         hasSgrMouseMode: () => this.wasmTerm?.getMode(1006, false) ?? true, // SGR extended mode
+        hasPixelMouseMode: () => this.wasmTerm?.getMode(1016, false) ?? false,
         getCellDimensions: () => ({
           width: renderer.charWidth,
           height: renderer.charHeight,
@@ -477,6 +481,12 @@ export class Terminal implements ITerminalCore {
           const rect = canvas.getBoundingClientRect();
           return { left: rect.left, top: rect.top };
         },
+        getCanvasScale: () => {
+          const rect = canvas.getBoundingClientRect();
+          return { x: rect.width / (this.cols * renderer.charWidth) || 1,
+            y: rect.height / (this.rows * renderer.charHeight) || 1 };
+        },
+        getDimensions: () => ({ cols: this.cols, rows: this.rows }),
       };
 
       // Create input handler
@@ -598,6 +608,12 @@ export class Terminal implements ITerminalCore {
     // like clicking or typing, not by incoming data.
 
     const previousHistory = this.wasmTerm!.getScrollbackLength();
+    // Graphics dimensions/cursor advancement use CSS-pixel cell metrics, even
+    // while this view is hidden and parsing without painting.
+    if (this.renderer) {
+      const metrics = this.renderer.getMetrics();
+      this.wasmTerm!.setCellSize(metrics.width, metrics.height);
+    }
     // Write directly to WASM terminal (handles VT parsing internally)
     this.wasmTerm!.write(data);
 
@@ -728,11 +744,12 @@ export class Terminal implements ITerminalCore {
       this.cols = cols;
       this.rows = rows;
 
-      // Resize WASM terminal (may reallocate buffers, invalidating TypedArray views)
-      this.wasmTerm!.resize(cols, rows);
-
       // Resize renderer
       this.renderer!.resize(cols, rows);
+      const metrics = this.renderer!.getMetrics();
+      // Publish one coherent grid/cell size before notifying the PTY owner.
+      this.wasmTerm!.resize(cols, rows, metrics.width, metrics.height);
+      this.processTerminalResponses();
 
       // CanvasRenderer owns backing-pixel dimensions and device scaling.
 
@@ -1630,12 +1647,18 @@ export class Terminal implements ITerminalCore {
   private handleWheel = (e: WheelEvent): void => {
     // Always prevent default browser scrolling
     e.preventDefault();
-    e.stopPropagation();
 
     // Allow custom handler to override
     if (this.customWheelEventHandler && this.customWheelEventHandler(e)) {
+      e.stopPropagation();
       return;
     }
+
+    // Let the input encoder report mouse wheels to mouse-aware applications.
+    // This capture listener must not turn them into arrow keys or suppress the
+    // bubbling input listener (terminal-browser, vim and other TUIs use it).
+    if (this.wasmTerm?.hasMouseTracking()) return;
+    e.stopPropagation();
 
     // Check if in alternate screen mode (vim, less, htop, etc.)
     const isAltScreen = this.wasmTerm?.isAlternateScreen() ?? false;

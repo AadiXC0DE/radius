@@ -1,6 +1,6 @@
 {
-  "sourceFingerprint": "705b40492126238b359ea62f6e063635c4f838f2fa2e1dd31f07bc83b015c4e3",
-  "sha256": "7490b8c8ccf24917c060f3337c51584fb839f7a8e30a640c68b7f2274763bd1f",
+  "sourceFingerprint": "f7e6306c5e4ae45b3cf6c728ccc48ad524e892e72ccf66d7739eed5858d2ede8",
+  "sha256": "63c0213e8613e2e4a6143e9bd3fa1220ff472d539a11e08d1533ee31b1924940",
   "patchSha256": [
     {
       "path": "vendor/ghostty-web/ghostty-wasm-api.patch",
@@ -13,6 +13,10 @@
     {
       "path": "patches/keyboard-protocol.patch",
       "sha256": "beef9bf8fb708bef7f4f73e7aae1a437a8d3b4fcab878abf3f51549279112108"
+    },
+    {
+      "path": "patches/kitty-graphics.patch",
+      "sha256": "c18f3146c775ef5aea923a870d10900a4af638758e3f3114492fce4a4b43f8e7"
     }
   ]
 }
