@@ -716,6 +716,18 @@ importers:
       '@inspector/brand':
         specifier: workspace:*
         version: link:../packages/brand
+      '@inspector/brand-icons':
+        specifier: workspace:*
+        version: link:../packages/brand-icons
+      '@inspector/chat-agents':
+        specifier: workspace:*
+        version: link:../packages/chat-agents
+      '@inspector/chat-ui':
+        specifier: workspace:*
+        version: link:../packages/chat-ui
+      '@inspector/ui':
+        specifier: workspace:*
+        version: link:../packages/ui
       '@openai/codex':
         specifier: 0.171.0
         version: 0.171.0
@@ -970,6 +982,9 @@ importers:
         specifier: 19.2.5
         version: 19.2.5(react@19.2.5)
     devDependencies:
+      '@inspector/agent-harness':
+        specifier: workspace:*
+        version: link:..
       '@types/react':
         specifier: ^19
         version: 19.2.15
