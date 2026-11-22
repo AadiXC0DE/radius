@@ -434,13 +434,7 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
   var item: RadiusSidebarChromeItem {
     didSet {
       if item.id != oldValue.id || item.kind != oldValue.kind {
-        hovered = false; keyboardFocused = false; secondaryFocused = false; menuFocused = false
-        if oldValue.kind == .sectionHeader {
-          projectHover.reset()
-          CATransaction.begin(); CATransaction.setDisableActions(true)
-          iconView.layer?.opacity = 1
-          CATransaction.commit()
-        }
+        hovered = false
       }
       if item != oldValue { updatePresentation() }
     }
@@ -454,23 +448,16 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
   }
   var onPrimary: ((RadiusSidebarChromeItem) -> Void)?
   var onSecondary: ((RadiusSidebarChromeItem) -> Void)?
-  var onMenu: ((RadiusSidebarChromeItem, NSView) -> Void)?
 
   private let backgroundView = RadiusNativeDecorativeView()
   private var paletteSelectionSurface: RadiusNativeTabSelectionSurface?
   private let iconView = NSImageView()
   private let titleLabel = RadiusNativeTabLabel()
   private let actionButton: RadiusNativeSidebarActionButton
-  let menuButton = RadiusNativeSidebarActionButton()
   private var projectButton: RadiusNativeAddProjectButton?
   private let boundaryView = RadiusNativeDecorativeView()
   private var trackingAreaRef: NSTrackingArea?
   private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
-  private var keyboardFocused = false
-  private var pointerFocused = false
-  private var secondaryFocused = false
-  private var menuFocused = false
-  private lazy var projectHover = RadiusNativeProjectHeaderHover(title: titleLabel, icon: iconView, background: backgroundView)
   private var spaceInputEnabled = true
 
 
@@ -491,11 +478,11 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
     guard spaceInputEnabled != enabled else { return }
     spaceInputEnabled = enabled
     actionButton.pointerHoverEnabled = enabled
-    menuButton.pointerHoverEnabled = enabled
     projectButton?.pointerHoverEnabled = enabled
     // Retained pages do not leave their window while swiping. Clear at the
-    // ownership boundary, then restore only the actual settled pointer/focus.
-    projectHoverEnvironmentChanged()
+    // ownership boundary, then restore only the actual settled pointer.
+    hovered = window.map { pointerHoverRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+    updatePresentation()
     updateTrackingAreas()
   }
 
@@ -503,7 +490,6 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
     self.item = item
     switch item.kind {
     case .tabsHeader: actionButton = RadiusNativePaddedSidebarActionButton()
-    case .sectionHeader: actionButton = RadiusNativeCenteredSidebarActionButton()
     default: actionButton = RadiusNativeSidebarActionButton()
     }
     super.init(frame: item.frame)
@@ -519,21 +505,7 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
     actionButton.isBordered = false
     actionButton.target = self
     actionButton.action = #selector(secondaryPressed)
-    actionButton.onFocusChanged = { [weak self] focused in
-      guard let self, self.item.kind == .sectionHeader else { return }
-      self.secondaryFocused = focused; self.updatePresentation(animated: true)
-    }
     addSubview(actionButton)
-    menuButton.title = ""
-    menuButton.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
-    menuButton.imagePosition = .imageOnly
-    menuButton.target = self
-    menuButton.action = #selector(menuPressed)
-    menuButton.onFocusChanged = { [weak self] focused in
-      guard let self else { return }
-      self.menuFocused = focused; self.updatePresentation(animated: true)
-    }
-    addSubview(menuButton)
     if item.kind == .projectsEmpty {
       let button = RadiusNativeAddProjectButton()
       button.target = self
@@ -548,36 +520,9 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
     fatalError("init(coder:) has not been implemented")
   }
 
-  deinit {
-    NotificationCenter.default.removeObserver(self)
-    NSWorkspace.shared.notificationCenter.removeObserver(self)
-  }
-
   override var isFlipped: Bool { true }
-  override var acceptsFirstResponder: Bool { item.kind == .sectionHeader }
-  override func becomeFirstResponder() -> Bool {
-    let accepted = super.becomeFirstResponder()
-    if accepted { pointerFocused = false; keyboardFocused = true; updatePresentation(animated: true) }
-    return accepted
-  }
-  override func resignFirstResponder() -> Bool {
-    let accepted = super.resignFirstResponder()
-    if accepted { pointerFocused = false; keyboardFocused = false; updatePresentation(animated: true) }
-    return accepted
-  }
-  override func keyDown(with event: NSEvent) {
-    if item.kind == .sectionHeader && RadiusNativeTabKeyboardInteraction.activates(
-      keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers) {
-      pointerFocused = false; keyboardFocused = true
-      updatePresentation(animated: true)
-      onPrimary?(item)
-    } else { super.keyDown(with: event) }
-  }
-  override func accessibilityValue() -> Any? {
-    item.kind == .sectionHeader ? (item.collapsed ? "Collapsed" : "Expanded") : nil
-  }
   override func accessibilityPerformPress() -> Bool {
-    guard item.kind == .sectionHeader || item.kind == .newTab else { return false }
+    guard item.kind == .newTab else { return false }
     onPrimary?(item)
     return true
   }
@@ -612,63 +557,19 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
   }
 
   override func viewWillMove(toWindow newWindow: NSWindow?) {
-    NotificationCenter.default.removeObserver(self)
-    NSWorkspace.shared.notificationCenter.removeObserver(self)
-    hovered = false; keyboardFocused = false; secondaryFocused = false; menuFocused = false
-    if item.kind == .sectionHeader { projectHover.reset() }
+    hovered = false
     updatePresentation()
     super.viewWillMove(toWindow: newWindow)
   }
 
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    guard item.kind == .sectionHeader else { return }
-    if let window {
-      for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-        NotificationCenter.default.addObserver(self, selector: #selector(projectHoverEnvironmentChanged), name: name, object: window)
-      }
-      NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(projectHoverEnvironmentChanged),
-        name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-    }
-    projectHoverEnvironmentChanged()
-  }
-
   override func viewDidHide() {
     super.viewDidHide()
-    hovered = false; keyboardFocused = false; secondaryFocused = false; menuFocused = false
-    if item.kind == .sectionHeader { projectHover.reset() }
+    hovered = false
     updatePresentation()
-  }
-
-  override func viewDidUnhide() {
-    super.viewDidUnhide()
-    if item.kind == .sectionHeader { projectHoverEnvironmentChanged() }
-  }
-
-  @objc private func projectHoverEnvironmentChanged() {
-    hovered =
-      (window.map { pointerHoverRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
-    let enabled = spaceInputEnabled && !isHiddenOrHasHiddenAncestor && window?.isKeyWindow == true
-    keyboardFocused = enabled && !pointerFocused && window?.firstResponder === self
-    secondaryFocused = enabled && window?.firstResponder === actionButton
-    menuFocused = enabled && window?.firstResponder === menuButton
-    if item.kind == .sectionHeader { projectHover.reset() }
-    updatePresentation()
-  }
-
-  override func mouseDown(with event: NSEvent) {
-    guard item.kind == .sectionHeader else { super.mouseDown(with: event); return }
-    // NSWindow assigns first responder before mouseDown. Keep that responder
-    // for keyboard activation, but a pointer click must not latch keyboard
-    // emphasis after the pointer leaves (or after a window/Space refresh).
-    pointerFocused = true
-    keyboardFocused = false
-    hovered = pointerHoverRect.contains(convert(event.locationInWindow, from: nil))
-    updatePresentation(animated: true)
   }
 
   override func mouseUp(with event: NSEvent) {
-    guard item.kind == .sectionHeader || item.kind == .newTab else { return }
+    guard item.kind == .newTab else { return }
     onPrimary?(item)
   }
 
@@ -679,15 +580,11 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
     let localPoint = superview.map { convert(point, from: $0) } ?? point
     guard bounds.contains(localPoint), !isHidden else { return nil }
     if let projectButton, !projectButton.isHidden { return projectButton }
-    if !menuButton.isHidden {
-      let menuPoint = menuButton.convert(localPoint, from: self)
-      if menuButton.bounds.contains(menuPoint) { return menuButton }
-    }
     if !actionButton.isHidden {
       let actionPoint = actionButton.convert(localPoint, from: self)
       if actionButton.bounds.contains(actionPoint) { return actionButton }
     }
-    if item.kind == .sectionHeader || item.kind == .newTab { return self }
+    if item.kind == .newTab { return self }
     return nil
   }
 
@@ -707,10 +604,6 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
       let clearWidth = 57 + actionButton.leadingContentInset
       actionButton.frame = CGRect(x: max(0, bounds.width - 11 - clearWidth), y: 4,
         width: clearWidth + actionButton.trailingContentInset, height: 22)
-    case .sectionHeader:
-      updateProjectHover(animated: false)
-      actionButton.frame = RadiusNativeProjectSectionControls.actionFrame(in: bounds)
-      menuButton.frame = RadiusNativeProjectSectionControls.menuFrame(in: bounds)
     case .newTab:
       let geometry = RadiusTabChromeLayoutEngine.layout(
         bounds: bounds,
@@ -732,22 +625,6 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
     onPrimary?(item)
   }
 
-  @objc private func menuPressed() {
-    guard item.kind == .sectionHeader else { return }
-    onMenu?(item, menuButton)
-  }
-
-  private var projectHoverActive: Bool {
-    spaceInputEnabled && (hovered || keyboardFocused || secondaryFocused || menuFocused)
-  }
-
-  private func updateProjectHover(animated: Bool) {
-    guard item.kind == .sectionHeader else { return }
-    projectHover.update(bounds: bounds, active: projectHoverActive,
-      hoverColor: (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.10 : 0.06),
-      animated: animated, reducedMotion: reducedMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-  }
-
   private func updatePresentation(animated: Bool = false) {
     let cornerRadius = CGFloat(RadiusNativeTabMetrics.radiusDefaults.rowCornerRadius)
     backgroundView.layer?.cornerRadius = cornerRadius
@@ -760,38 +637,22 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
     }
     paletteSelectionSurface?.configure(selected: item.kind == .newTab && paletteActive,
       dark: dark, cornerRadius: cornerRadius, appearance: visualStyle, style: .selectedTab)
-    let hoverColor: NSColor
-    if item.kind == .newTab {
-      hoverColor = visualStyle.hoverSurface(dark: dark).nsColor
-    } else {
-      hoverColor = NSColor.labelColor.withAlphaComponent(dark ? 0.10 : 0.06)
-    }
-    if item.kind != .sectionHeader {
-      // The palette owns the glass surface; pointer hover stays transient.
-      // This is button presentation, never a change to the selected browser tab.
-      let surface: NSColor = item.kind != .newTab ? .clear
-        : paletteActive ? .clear
-        : hovered ? hoverColor : .clear
-      backgroundView.layer?.backgroundColor = surface.cgColor
-    }
+    // The palette owns the glass surface; pointer hover stays transient.
+    // This is button presentation, never a change to the selected browser tab.
+    let surface: NSColor = item.kind != .newTab || paletteActive ? .clear
+      : hovered ? visualStyle.hoverSurface(dark: dark).nsColor : .clear
+    backgroundView.layer?.backgroundColor = surface.cgColor
     boundaryView.isHidden = item.kind != .projectsBoundary
     boundaryView.layer?.backgroundColor =
       NSColor.labelColor.withAlphaComponent(dark ? 0.16 : 0.10).cgColor
-    iconView.isHidden = item.kind != .sectionHeader && item.kind != .newTab
+    iconView.isHidden = item.kind != .newTab
     titleLabel.isHidden = item.kind == .projectsBoundary || item.kind == .projectsEmpty
     projectButton?.isEnabled = item.enabled && !addingProject
     projectButton?.interactionReducedMotion = reducedMotion
     projectButton?.update(dark: dark, surface: .placeholder)
-    actionButton.isHidden = item.kind != .tabsHeader && item.kind != .sectionHeader
+    actionButton.isHidden = item.kind != .tabsHeader
     actionButton.isEnabled = item.enabled
     actionButton.update(dark: dark)
-    menuButton.isHidden = item.kind != .sectionHeader
-    menuButton.update(dark: dark)
-    menuButton.contentTintColor = visualStyle.secondaryText(dark: dark).nsColor
-      .withAlphaComponent(projectHoverActive ? 0.88 : 0.70)
-    menuButton.setAccessibilityLabel("Project settings for \(item.title)")
-    menuButton.setAccessibilityIdentifier("radius.native-shell.section.\(item.id).settings")
-    RadiusNativeTooltip.install(on: menuButton, title: "Project settings")
     titleLabel.stringValue = item.title
     switch item.kind {
     case .projectsEmpty:
@@ -816,33 +677,6 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
       actionButton.setAccessibilityLabel("Clear tabs")
       actionButton.setAccessibilityIdentifier("radius.native-shell.clear-tabs")
       setAccessibilityElement(false)
-    case .sectionHeader:
-      titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-      // The sidebar theme can differ from AppKit's current drawing appearance.
-      // Resolve the title and controls from the same palette as the tab labels.
-      titleLabel.textColor = projectHoverActive
-        ? visualStyle.activeText(dark: dark).nsColor.withAlphaComponent(0.92)
-        : visualStyle.secondaryText(dark: dark).nsColor
-      iconView.image =
-        NSImage(
-          systemSymbolName: item.collapsed ? "chevron.right" : "chevron.down",
-          accessibilityDescription: nil)
-      iconView.contentTintColor = menuButton.contentTintColor
-      actionButton.title = ""
-      actionButton.leadingContentInset = 0
-      actionButton.trailingContentInset = 0
-      actionButton.imagePosition = .imageOnly
-      actionButton.image = NSImage(
-        systemSymbolName: "plus", accessibilityDescription: "New worktree")
-      actionButton.contentTintColor = menuButton.contentTintColor
-      actionButton.setAccessibilityLabel("New worktree in \(item.title)")
-      actionButton.setAccessibilityIdentifier(
-        "radius.native-shell.section.\(item.id).new-worktree"
-      )
-      setAccessibilityElement(true)
-      setAccessibilityRole(.disclosureTriangle)
-      setAccessibilityLabel(item.title)
-      setAccessibilityIdentifier("radius.native-shell.section.\(item.id)")
     case .newTab:
       titleLabel.font = .systemFont(ofSize: CGFloat(visualStyle.tabTitleFontSize), weight: .regular)
       titleLabel.textColor =
@@ -859,7 +693,6 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
       setAccessibilityLabel("New tab")
       setAccessibilityIdentifier("radius.native-shell.new-tab")
     }
-    updateProjectHover(animated: animated)
     needsLayout = true
   }
 }
@@ -1307,6 +1140,15 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   }
   var group: RadiusNativeTabGroup? {
     didSet { if group != oldValue { invalidatePresentation() } }
+  }
+  /// The project whose `…` menu this folder row carries, if any.
+  var projectMenuSectionID: String? {
+    didSet { if projectMenuSectionID != oldValue { invalidatePresentation() } }
+  }
+  var onProjectMenu: ((String, NSView) -> Void)?
+  var projectMenuButton: RadiusNativeSidebarActionButton? {
+    guard let groupHeaderView, !groupHeaderView.isHidden, projectMenuSectionID != nil else { return nil }
+    return groupHeaderView.projectMenu
   }
   var accentColor = NSColor.controlAccentColor {
     didSet { if !accentColor.isEqual(oldValue) { invalidatePresentation() } }
@@ -1943,10 +1785,12 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
         guard let self else { return }
         self.onCommand?(self.item, command.rawValue)
       }
+      header.onProjectMenu = { [weak self] sectionID, button in self?.onProjectMenu?(sectionID, button) }
     }
     header.isHidden = false
     header.frame = bounds
-    header.apply(.init(group: group, collapsed: item.collapsed, preview: item.groupFaviconPreview),
+    header.apply(.init(group: group, collapsed: item.collapsed, preview: item.groupFaviconPreview,
+        projectMenuSectionID: projectMenuSectionID),
       dark: dark, rowFocused: window?.firstResponder === self,
       dragging: tabDragInProgress || draggingPresentation,
       draggingFromThisGroup: tabDragInProgress && tabDragSourceGroupID == item.groupId,
@@ -7756,9 +7600,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     case .section:
       guard let sectionId = request.sectionId,
         state.tabSections.contains(where: { $0.id == sectionId }) else { return nil }
-      source = chromeViews.values.first(where: {
-        $0.item.kind == .sectionHeader && $0.item.sectionId == sectionId
-      })?.menuButton
+      source = rowViews.values.lazy.filter { $0.projectMenuSectionID == sectionId }
+        .compactMap(\.projectMenuButton).first
     }
     guard let source, source.window != nil, !source.isHidden else { return nil }
     let sectionMenuButton = request.presentationTarget == .section
@@ -7779,16 +7622,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     // This also suppresses product-owned actions from a menu invalidated while
     // tracking. Native commands retain the same fence across the queue hop.
     guard isAttached, invocation.envelope.isCurrent(in: state) else { return .dismissed }
-    if request.presentationTarget == .section, let sectionId = request.sectionId {
-      if response.action == "toggle-section-collapsed" {
-        toggleSidebarSection(sectionId)
-        return response.markingHandledInNative()
-      }
-      if response.action == "open-project-settings",
-        sidebarPresentationState.collapsedSectionIDs.contains(sectionId) {
-        toggleSidebarSection(sectionId)
-      }
-    }
     if response.action == "rename-tab", let tabId = request.tabId,
       parentWindow != nil,
       state.tabs.contains(where: { $0.tabId == tabId })
@@ -8793,6 +8626,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       result, group in
       if result[group.id] == nil { result[group.id] = group }
     }
+    let projectMenuSectionIDs = RadiusNativeGroupHeaderChrome.projectMenuSectionIDs(state: renderState)
     let accent = NSColor.radiusHex(renderState.accentColor, fallback: .controlAccentColor)
     let previewOwnsSelection = dragCoordinator.ownsSidebarSelection || sidebarPreviewSession.isCommittingPane
     let sharedSelection = !previewOwnsSelection && draggedItemID == nil && dragLanding == nil && finishingTearOutSources.isEmpty
@@ -8891,6 +8725,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         row.onActivateOnPress = { [weak self] in self?.activateOnPress($0) }
         row.onClose = { [weak self] in self?.close($0) }
         row.onCommand = { [weak self] item, command in self?.runCommand(item, command: command) }
+        row.onProjectMenu = { [weak self] sectionId, button in self?.openProjectMenu(sectionId: sectionId, button: button) }
         row.onContextMenu = { [weak self] item, view, point in
           self?.showContextMenu(item: item, view: view, point: point)
         }
@@ -8937,6 +8772,8 @@ final class RadiusNativeBrowserShellController: NSObject {
         row.frame = presentedFrame
       }
       row.dragPreviewOwnsSelection = previewOwnsSelection && !rowKeepsSelectionDuringDrag(item)
+      row.projectMenuSectionID = item.kind == .groupHeader
+        ? item.groupId.flatMap { projectMenuSectionIDs[$0] } : nil
       row.applyPresentation(
         item: item,
         tab: item.tabIds.lazy.compactMap { tabsById[$0] }.first,
@@ -8971,12 +8808,6 @@ final class RadiusNativeBrowserShellController: NSObject {
         tabDocumentView.addSubview(view)
         view.onPrimary = { [weak self] in self?.activateChrome($0) }
         view.onSecondary = { [weak self] in self?.runChromeSecondary($0) }
-        view.onMenu = { [weak self] item, button in
-          guard let self, let sectionId = item.sectionId else { return }
-          let anchor = button.convert(button.bounds, to: self.rootView)
-          self.emit(.openSectionContextMenu(sectionId: sectionId, collapsed: item.collapsed,
-            anchorRect: anchor, point: CGPoint(x: anchor.minX, y: anchor.maxY)))
-        }
       }
       view.item = item
       view.setSpaceInputEnabled(sidebarPageView.acceptsSpaceInput)
@@ -9470,12 +9301,14 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
   }
 
+  private func openProjectMenu(sectionId: String, button: NSView) {
+    let anchor = button.convert(button.bounds, to: rootView)
+    emit(.openSectionContextMenu(sectionId: sectionId, collapsed: false,
+      anchorRect: anchor, point: CGPoint(x: anchor.minX, y: anchor.maxY)))
+  }
+
   private func activateChrome(_ item: RadiusSidebarChromeItem) {
     switch item.kind {
-    case .sectionHeader:
-      if let sectionId = item.sectionId {
-        toggleSidebarSection(sectionId)
-      }
     case .newTab:
       emit(.newTab)
     case .projectsEmpty:
@@ -9489,10 +9322,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     switch item.kind {
     case .tabsHeader:
       emit(.clearTabs)
-    case .sectionHeader:
-      if let sectionId = item.sectionId {
-        emit(.newWorktreeInSection(sectionId: sectionId))
-      }
     case .projectsEmpty, .projectsBoundary, .newTab:
       break
     }
