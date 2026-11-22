@@ -1,4 +1,5 @@
 import { rendererChatRuntimeService } from '@renderer/features/chat/host/renderer-chat-runtime-service'
+import { rendererContentFullscreenStore } from '@renderer/features/native-shell/renderer-content-fullscreen-store'
 import { isChatCreationUrl } from '@shared/chat/chat-creation-seed'
 import { seedChatCreation } from './chat-creation-seed'
 import {
@@ -567,6 +568,10 @@ export class RendererTabSplitService {
   readonly focusAdjacentSplitPane = async (direction: 'previous' | 'next'): Promise<void> => {
     const binding = this.binding
     if (!binding || !this.owner) return
+    // Main registration is not the only entry point: pages can forward keys
+    // (including delayed fallbacks), and menus/legacy handlers call us too.
+    // Check live semantic fullscreen before preparing or activating a guest.
+    if (rendererContentFullscreenStore.getSnapshot()) return
     // Resolve on every key press, not from a React render closure: repeated
     // commands can arrive before the previous activation has rendered.
     const snapshot = binding.workspaceModel.getLatest()

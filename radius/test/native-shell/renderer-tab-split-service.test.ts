@@ -19,6 +19,11 @@ import { parseTerminalPopoutPageUrl } from '../../src/shared/internal-pages/urls
 import { splitInputFocusRequest } from '../../src/renderer/features/tabs/lib/terminal-activation-focus.ts'
 import { browserShellTabExtrasFromMetadata } from '../../src/renderer/features/tabs/state/tab-extras-store.ts'
 import { nativeMetadataForGroup } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
+import { rendererContentFullscreenStore } from '../../src/renderer/features/native-shell/renderer-content-fullscreen-store.ts'
+import { RendererBrowserShortcutRegistry } from '../../src/renderer/lib/shortcuts/renderer-browser-shortcut-registry.ts'
+import { RendererBrowserShortcutTransport } from '../../src/renderer/lib/shortcuts/renderer-browser-shortcut-transport.ts'
+import { getShortcut, type BrowserShortcutSnapshotEntry } from '../../src/shared/shortcuts/contracts.ts'
+import type { WebsiteKeybindingEventDetail } from '../../src/renderer/lib/shortcuts/keybindings-state.ts'
 
 function handle(id: number): WebContentsHandle {
   return { id, isDestroyed: false } as unknown as WebContentsHandle
@@ -932,6 +937,50 @@ test('close-cell refuses to close when the native cell identity changed before d
 
   assert.equal(await service.closeSplitCell('cell-2'), false)
   assert.deepEqual(calls, [['read']])
+})
+
+test('page-forwarded pane shortcuts recheck fullscreen at execution time and resume after exit', async () => {
+  const service = new RendererTabSplitService()
+  const before = splitLayoutSnapshot()
+  const fullscreenOwner = {}
+  const activated: number[] = []
+  const prepared: number[] = []
+  service.bind({}, binding(before, {
+    prepareFocus: context => { prepared.push(context.tabId); return binding(before).prepareFocus(context) },
+    workspaceModel: { ...binding(before).workspaceModel,
+      activateTab: tabId => { activated.push(tabId); return null } },
+  }))
+  const registry = new RendererBrowserShortcutRegistry()
+  registry.register('tabs.focus-previous-pane', {}, () => { void service.focusAdjacentSplitPane('previous') })
+  let page!: (event: WebsiteKeybindingEventDetail) => void
+  const queued: Array<() => void> = []
+  const transport = new RendererBrowserShortcutTransport(registry, {
+    addWebsiteKeybindingListener: callback => { page = callback; return () => {} },
+    onBrowserShortcut: () => () => {}, dispatchUnhandled: () => assert.fail('unhandled'),
+    now: () => 100, schedule: callback => { queued.push(callback) },
+    confirmWebsiteConflict: () => false, runBrowserShortcut: async () => {}, setKeybindingConflictPolicy: async () => {},
+  }, { ensureSubscription: () => {}, findWebsiteEntry: () => ({
+    ...getShortcut('tabs.focus-previous-pane')!, conflictPolicy: 'radius-first',
+  } as BrowserShortcutSnapshotEntry) })
+  transport.start()
+  try {
+    page({ accelerator: 'Control+Alt+Left', defaultPrevented: false })
+    rendererContentFullscreenStore.update(fullscreenOwner, true)
+    queued.splice(0).forEach(callback => callback())
+    page({ accelerator: 'Control+Alt+Left', defaultPrevented: true })
+    queued.splice(0).forEach(callback => callback())
+    await service.focusAdjacentSplitPane('previous') // Menu/legacy paths share the same guard.
+    assert.deepEqual(prepared, [], 'Do not even focus a guest hidden by fullscreen')
+    assert.deepEqual(activated, [], 'Neither already-fullscreen nor queued-before-fullscreen keys may switch panes')
+    rendererContentFullscreenStore.update(fullscreenOwner, false)
+    page({ accelerator: 'Control+Alt+Left', defaultPrevented: false })
+    queued.splice(0).forEach(callback => callback())
+    assert.deepEqual(prepared, [1])
+    assert.deepEqual(activated, [1])
+  } finally {
+    transport.dispose()
+    rendererContentFullscreenStore.release(fullscreenOwner)
+  }
 })
 
 test('adjacent pane focus follows native layout order and reads each synchronous activation', async () => {

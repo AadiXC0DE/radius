@@ -231,7 +231,7 @@ test('only accepted Space presentation renews the destination viewport receipt',
   assert.equal(fixture.resumeCount(), 1)
   assert.equal(fixture.presentSpace(true), true)
   assert.equal(fixture.resumeCount(), 2, 'A later activation with unchanged geometry renews again')
-  assert.equal(fixture.shortcutScopeRefreshes(), 2, 'Warm Space changes refresh split-only keys even without layout changes')
+  assert.equal(fixture.shortcutScopeRefreshes(), 0, 'Chrome presentation must not refresh shortcuts before the active Space commits')
   fixture.destroy()
   assert.equal(fixture.presentSpace(true), false)
   assert.equal(fixture.resumeCount(), 2)

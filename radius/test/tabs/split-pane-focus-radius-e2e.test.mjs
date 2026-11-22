@@ -70,7 +70,27 @@ test('split pane commands keep native active tab, layout focus and renderer proj
       for (const index of [1, 2, 2]) { await menu('Next'); await check(ids[index]) }
     }
     assert.equal(new Set(samples.map(s => s.slotId)).size, 1, 'Focus never restructures the split')
-    await json(join(runDir, 'result.json'), { passed: true, samples })
+    // Exercise the renderer's authoritative fullscreen-event boundary without
+    // entering a macOS fullscreen Space or synthesizing input on the desktop.
+    // Let the last menu-key dedup window expire so it cannot hide a bad guard.
+    await app.renderer(windowId, 'new Promise(resolve => setTimeout(resolve, 300))')
+    const fullscreen = async enabled => app.renderer(windowId, `(() => {
+      window.dispatchEvent(new CustomEvent('browser-shell:contentview-html-fullscreen-change', {
+        detail: { webContentsId: ${ids[2]}, fullscreen: ${enabled}, source: 'split-pane-e2e' },
+      }));
+      return document.documentElement.dataset.contentviewHtmlFullscreen === 'true';
+    })()`)
+    const pageShortcut = () => app.renderer(windowId, `window.dispatchEvent(new CustomEvent('browser-shell:website-keybinding', {
+      detail: { accelerator: 'Control+Alt+Left', defaultPrevented: false },
+    }))`)
+    assert.equal(await fullscreen(true), true, 'Fullscreen controller must accept the visible owner')
+    await pageShortcut()
+    await app.renderer(windowId, 'new Promise(resolve => setTimeout(resolve, 100))')
+    await check(ids[2])
+    assert.equal(await fullscreen(false), false)
+    await pageShortcut()
+    await check(ids[1])
+    await json(join(runDir, 'result.json'), { passed: true, fullscreenPageForwarding: true, samples })
     await app.main('setTimeout(()=>e.app.quit(),100);return true')
     await app.waitForCleanExit()
   } finally {

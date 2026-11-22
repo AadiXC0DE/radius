@@ -1,5 +1,5 @@
 import { prepareChatCreationDocument } from './chat-creation-presentation'
-import { refreshSplitPaneShortcutScope, updateSplitPaneShortcutScope } from '@main/lib/keybindings/split-pane-shortcut-scope'
+import { updateSplitPaneShortcutScope } from '@main/lib/keybindings/split-pane-shortcut-scope'
 import { readChatCreationSeed } from '@shared/chat/chat-creation-seed'
 import { LatestPresentation } from '@shared/native-shell/latest-presentation'
 import { withSentryMain } from '@main/lib/observability/sentry-runtime'
@@ -494,7 +494,6 @@ export function presentNativeBrowserShellSpace(source: WebContents, target: WebC
     const result = owner.viewportGeometry.resumePresentation(owner.state)
     if (result === 'pending') scheduleGeometryRetry(owner)
   }
-  refreshSplitPaneShortcutScope()
   return true
 }
 
