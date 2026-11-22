@@ -6,7 +6,9 @@ export interface StableSpaceWindow {
   presentBrowserViewportSource(source: StableSpaceWindow): boolean
 }
 
-type Surface<W> = { host: W; active: W; members: Set<W>; closing: Promise<boolean> | null; neutral?: boolean }
+type Surface<W> = { host: W; active: W; members: Set<W>; closing: Promise<boolean> | null; neutral?: boolean
+  /** When the visible Space last changed, for diagnostics only. */
+  presentedAt?: number }
 
 export interface StableSpaceLifecycle<W> {
   cancelSwitches(window: W): void
@@ -84,6 +86,15 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
     return Boolean(surface && surface.host !== window && !this.allowedCloses.has(window.id))
   }
 
+  /** What a window is while its contents are leased to another window, or
+   * null for a physical surface (a host, or a window with no surface). */
+  backing(window: W): { host: W; active: boolean; closing: boolean; msSincePresented: number | null } | null {
+    const surface = this.surfaces.get(window.id)
+    if (!surface || surface.host === window) return null
+    return { host: surface.host, active: surface.active === window, closing: Boolean(surface.closing),
+      msSincePresented: surface.presentedAt === undefined ? null : Math.max(0, Date.now() - surface.presentedAt) }
+  }
+
   /** A backing NSWindow has no user-facing content while its lease is held.
    * Dismiss an accidental reveal without retiring its tabs or changing Space. */
   dismissBackingWindow(window: W): void {
@@ -146,6 +157,7 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
       throw error
     }
     surface.active = target
+    surface.presentedAt = Date.now()
     // Both engine and chrome committed. Failed/rolled-back switches above must
     // not cancel source-owned prompts.
     this.notifyDeactivated(source)

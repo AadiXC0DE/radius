@@ -1115,7 +1115,7 @@ import { createBrowserWindow } from '@main/windows/create-browser-window'
 import { createPresentationWindow } from '@main/windows/create-presentation-window'
 import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
 import { AppQuitLifecycle, quitConfirmationSkipped, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
-import { UpdateRestartWindowClose } from '@main/windows/update-restart-window-close'
+import { UpdateRestartWindowClose, updateRestartCloseTargets } from '@main/windows/update-restart-window-close'
 import { observeWindowSessionRetention } from '@main/windows/window-close-session-retention'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
 import {
@@ -1230,6 +1230,7 @@ import {
   forgetProfileSpacePresentation, presentProfileSpace, profileSpaceHost, stableProfileWindowEnabled,
   installProfileSurfaceCloseHandler, profileSpaceIsClosing, closeProfileSpaceMember,
   createProfileSpaceSurface, isProfileSpacePresentationHost, focusActiveProfileSpace,
+  installBackingWindowExposureGuard,
 } from '@main/features/profiles/window-manager/profile-space-presentation'
 import { hasNativeBrowserShellMounted, presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/features/native-shell/native-browser-shell'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
@@ -1253,6 +1254,7 @@ import {
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
 import { beginSpaceOperation } from '@main/lib/observability/space-lifecycle'
+import { reportSpaceWindowAnomaly } from '@main/lib/observability/space-window-anomalies'
 import { startStartupReadinessDiagnostics, recordStartupReadiness, recordUpdateRestartReadiness } from '@main/lib/observability/startup-readiness'
 import {
   captureNuxProductAnalyticsEvent,
@@ -1773,6 +1775,14 @@ configureProfileSpacePresentation({
     if (!rehostNativeBrowserShell(window.webContents)) throw new Error('Could not reattach retained Space chrome.')
   },
   reportError: error => console.error('[spaces] Surface lifecycle failed', error),
+}, {
+  // The close settles as not closed, which cancels a quit or update restart
+  // through the ordinary veto path and puts the window back on screen.
+  closeStalled: stall => {
+    console.error('[spaces] A Space window accepted its close and never finished it', stall)
+    reportSpaceWindowAnomaly('close-stalled', { ...stall,
+      quitting: appQuitRequested, updateRestart: updateRestartWindowCloseGuarded })
+  },
 })
 const profileSpaces = createProfileSpaces({
   beginOperation: beginSpaceOperation,
@@ -4765,6 +4775,12 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
         () => !appQuitRequested && !updateRestartWindowCloseGuarded,
         () => appQuitRequested || updateRestartWindowCloseGuarded,
         error => console.error('[spaces] Close failed', error))
+      installBackingWindowExposureGuard(createdWindow,
+        exposure => {
+          console.warn('[spaces] Hid a Space window that was shown while its host presents it', exposure)
+          reportSpaceWindowAnomaly('backing-window-exposed', exposure)
+        },
+        error => console.error('[spaces] Could not hide an exposed Space window', error))
       options.beforeLoad?.(createdWindow)
     },
     onClosed: (windowId, details) => {
@@ -6418,7 +6434,9 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
   }
 }
 
-const updateRestartWindowClose = new UpdateRestartWindowClose(() => BrowserWindow.getAllWindows())
+// Only what is on screen: each Space host closes its own Space windows.
+const updateRestartWindowClose = new UpdateRestartWindowClose(
+  () => updateRestartCloseTargets(BrowserWindow.getAllWindows(), profileSpaceHost))
 
 function armUpdateRestartWindowCloseGuard(): () => void {
   updateRestartWindowCloseGuarded = true

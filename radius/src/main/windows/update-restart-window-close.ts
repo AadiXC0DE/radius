@@ -1,5 +1,14 @@
 type ClosableWindow = { isDestroyed(): boolean; close(): void }
 
+/** The windows an update restart asks to close: the ones on screen. A Space
+ * window whose contents are shown by a host is closed by that host, in order
+ * and with any "leave this page?" question put in front of the user. Asked
+ * directly, its pages are questioned while the host is hidden and the host has
+ * not reached them yet, so nobody can answer and the restart never finishes. */
+export function updateRestartCloseTargets<W>(windows: readonly W[], surfaceOf: (window: W) => W): W[] {
+  return windows.filter(window => surfaceOf(window) === window)
+}
+
 /** Empties the app of windows for an update restart, before the updater is
  * asked to quit and relaunch.
  *

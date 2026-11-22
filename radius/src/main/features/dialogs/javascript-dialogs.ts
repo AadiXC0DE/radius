@@ -6,6 +6,7 @@ import {
   type WebContents,
 } from 'electron'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
+import { noteWindowUnloadPrompt } from '@main/windows/window-close-stall'
 import { presentProfileSpaceClosePrompt, profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
 
 import {
@@ -379,11 +380,17 @@ export function registerJavaScriptDialogHandlers(): void {
       const finishClosePrompt = request.kind === 'beforeunload'
         ? (presentProfileSpaceClosePrompt(sourceWindow)
           ?? appQuitPresentation.presentPrompt(profileSpaceHost(sourceWindow))) : null
-      const response = await showTrackedJavaScriptDialog(sourceWindow, finishClosePrompt ? {
-        ...request, presentationScope: 'window', pageViewportBounds: undefined, keyboardActive: true,
-      } : request)
-      finishClosePrompt?.(response.action === 'accept')
-      return response
+      // A window close may be waiting for this answer. Only a question put
+      // over the window counts as waiting on the user (window-close-stall.ts).
+      const settled = request.kind === 'beforeunload'
+        ? noteWindowUnloadPrompt(sourceWindow.id, finishClosePrompt ? 'window' : 'tab') : null
+      try {
+        const response = await showTrackedJavaScriptDialog(sourceWindow, finishClosePrompt ? {
+          ...request, presentationScope: 'window', pageViewportBounds: undefined, keyboardActive: true,
+        } : request)
+        finishClosePrompt?.(response.action === 'accept')
+        return response
+      } finally { settled?.() }
     },
   )
 }

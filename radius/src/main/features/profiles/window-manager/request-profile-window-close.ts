@@ -1,22 +1,50 @@
 import type { BrowserWindow } from 'electron'
 import type { EventEmitter } from 'node:events'
+import { WINDOW_CLOSE_STALL_MS, windowUnloadPrompts } from '../../../windows/window-close-stall'
+
+export type ProfileWindowCloseStall = {
+  elapsedMs: number
+  /** Unload questions still open on a tab of this window, where the user may
+   * not be able to see them while the window closes. */
+  tabPrompts: number
+}
+
+export type ProfileWindowCloseOptions = {
+  stallMs?: number
+  /** A question the user can see is open, so the close is waiting on them. */
+  awaitsUser?: () => boolean
+  onStalled?: (stall: ProfileWindowCloseStall) => void
+}
 
 /** Await Electron's real close decision. A cancelled close is not a timeout
- * and must never be retried with destroy() or forcefully bypass beforeunload. */
-export function requestProfileWindowClose(window: BrowserWindow): Promise<boolean> {
+ * and must never be retried with destroy() or forcefully bypass beforeunload.
+ *
+ * Electron can also report nothing at all: the window accepts the close and
+ * then neither closes nor cancels (a page's unload answer that never arrives).
+ * Every later close of that window is then ignored, so waiting forever leaves
+ * its whole surface closing for the rest of the session. Such a close settles
+ * as not closed once the stall limit passes with nothing for the user to
+ * answer. The window is left exactly as it is. */
+export function requestProfileWindowClose(window: BrowserWindow, options: ProfileWindowCloseOptions = {}): Promise<boolean> {
   if (window.isDestroyed()) return Promise.resolve(true)
   // BrowserWindow.webContents throws once the native window has been destroyed.
   // Retain the event emitter while it is alive so closed-event cleanup is safe.
   const contents = window.webContents
+  const windowId = window.id
   // The fork documents this event in the incoming release; the currently
   // pinned Electron types do not include it yet. EventEmitter is the runtime
   // contract, not a fallback close implementation.
   const nativeCloseEvents: EventEmitter = window
+  const stallMs = options.stallMs ?? WINDOW_CLOSE_STALL_MS
+  const awaitsUser = options.awaitsUser ?? (() => windowUnloadPrompts(windowId).window > 0)
   return new Promise((resolve, reject) => {
     let settled = false
+    let stallTimer: ReturnType<typeof setTimeout> | undefined
+    const started = Date.now()
     const finish = (accepted: boolean, error?: unknown) => {
       if (settled) return
       settled = true
+      clearTimeout(stallTimer)
       window.removeListener('closed', closed)
       window.removeListener('close', close)
       nativeCloseEvents.removeListener('browser-window-close-cancelled', cancelled)
@@ -32,11 +60,24 @@ export function requestProfileWindowClose(window: BrowserWindow): Promise<boolea
     const prevented = (event: { defaultPrevented: boolean }) => {
       queueMicrotask(() => { if (!event.defaultPrevented) finish(false) })
     }
+    const watchForStall = () => {
+      stallTimer = setTimeout(() => {
+        if (settled) return
+        // The user is looking at a question. However long they take is not a
+        // stall; their answer gets the full limit to take effect.
+        if (awaitsUser()) { watchForStall(); return }
+        const stall = { elapsedMs: Date.now() - started, tabPrompts: windowUnloadPrompts(windowId).tab }
+        finish(false)
+        try { options.onStalled?.(stall) }
+        catch (error) { console.warn('[spaces] Could not report a stalled window close', error) }
+      }, stallMs)
+    }
     window.once('closed', closed)
     window.on('close', close)
     nativeCloseEvents.on('browser-window-close-cancelled', cancelled)
     contents.on('will-prevent-unload', prevented)
     try { window.close() }
     catch (error) { finish(false, error) }
+    if (!settled) watchForStall()
   })
 }
