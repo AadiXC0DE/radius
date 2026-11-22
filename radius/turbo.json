@@ -1,0 +1,27 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "cache": false,
+      "passThroughEnv": [
+        "RADIUS_*",
+        "INSPECTOR_*",
+        "MAIN_VITE_*",
+        "VITE_*",
+        "BROWSER_SHELL_*",
+        "ELECTRON_*",
+        "USE_LOCAL_LINK_ELECTRON",
+        "SENTRY_*",
+        "ZIG",
+        "ZIG_*",
+        "npm_config_*"
+      ]
+    },
+    "test": {
+      "dependsOn": ["build", "transit"],
+      "cache": false,
+      "passThroughEnv": ["RADIUS_*", "INSPECTOR_*", "BROWSER_SHELL_*", "ELECTRON_*"]
+    }
+  }
+}
