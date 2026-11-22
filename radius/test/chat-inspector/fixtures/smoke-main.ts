@@ -59,6 +59,24 @@ try {
   assert.equal(await win.webContents.executeJavaScript('document.querySelectorAll(".chat-inspector details[open]").length'), 0)
   assert.equal(await win.webContents.executeJavaScript('getComputedStyle(document.querySelector(".chat-inspector-close")).display'), 'none')
   assert.equal(await win.webContents.executeJavaScript('document.querySelector(".chat-inspector").innerText.includes("Updated")'), false)
+  for (const width of [1080, 1280, 1600]) {
+    win.setContentSize(width, 820)
+    await waitFor(`window.innerWidth === ${width}`)
+    const layout = await win.webContents.executeJavaScript(`(() => {
+      const parent = document.querySelector('.codex-subagent-parent').getBoundingClientRect();
+      const content = document.querySelector('.codex-subagent-parent-content').getBoundingClientRect();
+      const card = document.querySelector('.chat-inspector').getBoundingClientRect();
+      return { width: parent.width, contentWidth: content.width, top: card.top-parent.top, right: parent.right-card.right,
+        shadow: getComputedStyle(document.querySelector('.chat-inspector')).boxShadow };
+    })()`)
+    const expected = Math.min(width, Math.max(width - 280, 2 * width - 768 - 560))
+    assert.ok(Math.abs(layout.contentWidth - expected) < 1, 'Chat uses the closest non-overlapping center')
+    assert.equal(layout.top, 8)
+    assert.equal(layout.right, 16)
+    assert.notEqual(layout.shadow, 'none')
+  }
+  win.setContentSize(1280, 820)
+  await waitFor('window.innerWidth === 1280')
   await mkdir(output, { recursive: true })
   await writeFile(path.join(output, 'wide.png'), (await win.webContents.capturePage()).toPNG())
   const cardBounds = await win.webContents.executeJavaScript('(() => { const r = document.querySelector(".chat-inspector").getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) } })()')
