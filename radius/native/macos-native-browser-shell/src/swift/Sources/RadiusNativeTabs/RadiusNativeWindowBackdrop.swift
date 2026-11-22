@@ -126,6 +126,23 @@ final class RadiusNativeWindowBackdropView: NSView {
     .init(theme: theme, look: spaceLookView.look, dark: spaceLookView.look == nil ? dark : spaceLookView.dark)
   }
 
+  func colorForContrast(at point: CGPoint) -> NSColor {
+    func color(_ appearance: RadiusNativeSpaceBackdropAppearance) -> NSColor {
+      RadiusNativeSpaceDotColor.background(appearance, at: point, size: bounds.size,
+        active: window?.isKeyWindow == true || window?.isMainWindow == true,
+        reduceTransparency: spaceLookView.reduceTransparency, increaseContrast: spaceLookView.increaseContrast)
+    }
+    // Match the live appearance until both swipe endpoints are actually painted.
+    let samples = spacePresentationView.isReady ? spacePresentationView.samples : []
+    guard let first = samples.first else { return color(spaceAppearance) }
+    var result = color(first.appearance), weight = first.weight
+    for sample in samples.dropFirst() where sample.weight > 0 {
+      weight += sample.weight
+      result = RadiusNativeSpaceDotColor.mix(result, color(sample.appearance), fraction: sample.weight / weight)
+    }
+    return result
+  }
+
   func setSpacePresentation(_ samples: [RadiusNativeSpaceBackdropSample]?) {
     let next = samples ?? []
     guard spacePresentationView.samples != next else { return }

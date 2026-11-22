@@ -3796,6 +3796,11 @@ final class RadiusNativeBrowserShellController: NSObject {
     // footer controls bottom-anchored during every tick, not at the height
     // read before the expanded sidebar shrank into its inset overlay.
     spacesView.autoresizingMask = [.minYMargin]
+    spacesView.backgroundColorAtPoint = { [weak self] point in
+      guard let self else { return .windowBackgroundColor }
+      let backdrop = self.floatingSidebarPresented ? self.floatingSidebarBackdrop.material : self.windowBackdropView
+      return backdrop.colorForContrast(at: self.spacesView.convert(point, to: backdrop))
+    }
     spacesView.onSelect = { [weak self] id in
       guard let self, !self.spaceCreationView.pending else { return }
       if self.spaceCreationActive {

@@ -161,8 +161,8 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
   var onStep: ((Int) -> Void)?
   var onManage: (() -> Void)?
   let dot = CALayer()
-  let dotOuterKeyline = CAShapeLayer()
-  let dotInnerKeyline = CAShapeLayer()
+  var backgroundColor: (() -> NSColor)?
+  private var lastBackgroundColor: NSColor?
   private var tracking: NSTrackingArea?
   private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
   private var pressed = false
@@ -185,10 +185,6 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     (cell as? NSButtonCell)?.showsStateBy = []
     setAccessibilityRole(.radioButton)
     layer?.addSublayer(dot)
-    for keyline in [dotOuterKeyline, dotInnerKeyline] {
-      keyline.fillColor = nil
-      dot.addSublayer(keyline)
-    }
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   override var isFlipped: Bool { true }
@@ -256,7 +252,11 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
 
   func configure(_ space: RadiusNativeSpace, dark: Bool, pending: Bool = false) {
     let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    guard self.space != space || self.dark != dark || self.pending != pending || highContrast != contrast else { return }
+    guard self.space != space || self.dark != dark || self.pending != pending || highContrast != contrast else {
+      // The theme/gradient may change without changing any Space metadata.
+      refreshBackgroundColor()
+      return
+    }
     self.space = space; needsDisplay = true; self.dark = dark; self.pending = pending; highContrast = contrast
     RadiusNativeTooltip.install(on: self, title: space.name, shortcut: space.shortcut, above: true)
     setAccessibilityLabel(space.name)
@@ -291,6 +291,15 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     needsLayout = true
   }
 
+  func refreshBackgroundColor(animated: Bool = true) {
+    guard resolvedBackgroundColor != lastBackgroundColor else { return }
+    refreshDot(animated: animated)
+  }
+
+  private var resolvedBackgroundColor: NSColor {
+    backgroundColor?() ?? RadiusNativeSpaceLook.groundColor(dark: dark)
+  }
+
   private func refreshDot(animated: Bool = true) {
     guard let space else { return }
     dot.isHidden = hasIcon && !compactIcon
@@ -304,7 +313,12 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     let weight = presentedSelectionWeight
     let base = weight == 0 ? neutral : weight == 1 ? accent
       : neutral.blended(withFraction: weight, of: accent) ?? accent
-    let color = active ? base.blended(withFraction: pressed ? 0.28 : 0.18, of: .black) ?? base : base
+    let proposed = active ? base.blended(withFraction: pressed ? 0.28 : 0.18, of: .black) ?? base : base
+    let chrome = resolvedBackgroundColor
+    lastBackgroundColor = chrome
+    let plate = interactionBackgroundColor
+    let background = RadiusNativeSpaceDotColor.mix(chrome, plate, fraction: plate.alphaComponent)
+    let color = RadiusNativeSpaceDotColor.resolve(proposed, on: background, increasedContrast: highContrast)
     let next = color.withAlphaComponent(isEnabled ? 1 : 0.4).cgColor
     let changed = dot.backgroundColor != next
     // Pending feedback must not replace the finger-driven fill at release.
@@ -312,14 +326,8 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     CATransaction.begin(); CATransaction.setDisableActions(true)
     dot.backgroundColor = showPending ? NSColor.clear.cgColor : next
     dot.borderWidth = showPending ? 1.5 : 0
-    dot.borderColor = accent.cgColor
-    // Chrome can be any tint, gradient or translucent material, including the
-    // exact dot color. A two-tone keyline keeps an edge visible without changing
-    // the Space's color or sampling the backdrop on every swipe frame.
-    let ink = dark ? NSColor.white : NSColor.black
-    let halo = dark ? NSColor.black : NSColor.white
-    dotInnerKeyline.strokeColor = ink.withAlphaComponent(isEnabled ? 1 : 0.4).cgColor
-    dotOuterKeyline.strokeColor = halo.withAlphaComponent(isEnabled ? 1 : 0.4).cgColor
+    dot.borderColor = showPending
+      ? RadiusNativeSpaceDotColor.resolve(accent, on: background, increasedContrast: highContrast).cgColor : accent.cgColor
     CATransaction.commit()
     if !animated || showPending || selectionWeight != nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { dot.removeAnimation(forKey: "fill") }
     else if changed {
@@ -337,28 +345,15 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     layoutDot()
   }
 
-  override func viewDidChangeBackingProperties() {
-    super.viewDidChangeBackingProperties()
-    needsLayout = true
-  }
-
   private func layoutDot() {
     let diameter = restingDotDiameter + presentedSelectionWeight
       * (RadiusNativeSpacesLayout.selectedDotDiameter - restingDotDiameter)
     let scale = window?.backingScaleFactor ?? 2
-    // Keep each tone at least one device pixel wide on non-Retina displays.
-    let keylineWidth = max(1 / scale, highContrast ? 1 : 0.5)
     let centerX = (bounds.midX * scale).rounded() / scale
     let centerY = (bounds.midY * scale).rounded() / scale
     CATransaction.begin(); CATransaction.setDisableActions(true)
     dot.frame = CGRect(x: centerX - diameter / 2, y: centerY - diameter / 2, width: diameter, height: diameter)
     dot.cornerRadius = diameter / 2
-    dotInnerKeyline.lineWidth = keylineWidth
-    dotOuterKeyline.lineWidth = keylineWidth * 3
-    for keyline in [dotOuterKeyline, dotInnerKeyline] {
-      keyline.frame = dot.bounds
-      keyline.path = CGPath(ellipseIn: dot.bounds, transform: nil)
-    }
     CATransaction.commit()
   }
 
@@ -444,6 +439,7 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
 
 @MainActor
 final class RadiusNativeSpacesView: NSView {
+  var backgroundColorAtPoint: ((CGPoint) -> NSColor)?
   private final class Strip: NSView { override var isFlipped: Bool { true } }
   // This single overlay paints over the compact strip without changing hit
   // targets. Pointer events still reach the dot underneath, including neighbors.
@@ -524,13 +520,17 @@ final class RadiusNativeSpacesView: NSView {
       self.iconReveal.source = nil
       for button in self.buttons.values {
         button.reconcileSidebarPointerHover(at: self.window?.mouseLocationOutsideOfEventStream)
+        button.refreshBackgroundColor(animated: false)
       }
     }
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   func setSelectionPresentation(_ weights: [String: CGFloat]?) {
-    guard selectionPresentation != weights else { return }
+    guard selectionPresentation != weights else {
+      for button in buttons.values { button.refreshBackgroundColor(animated: false) }
+      return
+    }
     selectionPresentation = weights
     // Only the changing dot layers repaint; the strip never relayouts or
     // scrolls on a gesture sample, including in retained hidden footers.
@@ -540,7 +540,10 @@ final class RadiusNativeSpacesView: NSView {
   func update(spaces: [RadiusNativeSpace], dark: Bool) {
     let normalized = RadiusNativeSpace.normalized(spaces)
     let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    guard !configured || self.spaces != normalized || self.dark != dark || lastContrast != contrast else { return }
+    guard !configured || self.spaces != normalized || self.dark != dark || lastContrast != contrast else {
+      for button in buttons.values { button.refreshBackgroundColor() }
+      return
+    }
     lastContrast = contrast
     configured = true
     let ids = normalized.map(\.id)
@@ -582,6 +585,11 @@ final class RadiusNativeSpacesView: NSView {
     if scroll.contentView.bounds.origin != origin { scroll.contentView.scroll(to: origin) }
     for (offset, space) in visible.enumerated() {
       let button = buttons[space.id] ?? RadiusNativeSpaceButton(frame: .zero)
+      button.backgroundColor = { [weak self, weak button] in
+        guard let self, let button else { return .windowBackgroundColor }
+        let center = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: self)
+        return self.backgroundColorAtPoint?(center) ?? RadiusNativeSpaceLook.groundColor(dark: self.dark)
+      }
       if button.superview == nil { buttons[space.id] = button; strip.addSubview(button) }
       // Shared boundaries avoid overlapping fractional-width hit targets.
       let minX = startX + CGFloat(offset) * density.targetWidth
