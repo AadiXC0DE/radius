@@ -682,18 +682,19 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     const thrown = error instanceof Error && (error.message || '').trim()
       ? error
       : new Error(normalizeBrowserRunErrorMessage(error))
+    // A cell that ran past its deadline and then threw (or hit the vm's
+    // synchronous timeout) still outlived its budget. No-op when the timer
+    // branch already took the sample. Read before the failure snapshot, whose
+    // own wait must not count against the cell.
+    if (cellDeadline.remainingMs() <= 0) {
+      const pendingAtDeadline = describePendingAtDeadline(operationReview.pendingOperations())
+      recordBrowserCellDeadline(pendingAtDeadline.pending, pendingAtDeadline.pendingMs)
+    }
     // Full trace mode: capture the page as the cell died (timeout or throw) so
     // the failure can be replayed offline. Bounded inside; never masks `thrown`.
     if (shouldSnapshotFailures) {
       const reason: FailureSnapshotReason = /^browser_run timed out after/.test(thrown.message) ? 'cell-timeout' : 'cell-error'
       await snapshotFailure(reason, thrown.message).catch(() => null)
-    }
-    // A cell that ran past its deadline and then threw (or hit the vm's
-    // synchronous timeout) still outlived its budget. No-op when the timer
-    // branch already took the sample.
-    if (cellDeadline.remainingMs() <= 0) {
-      const pendingAtDeadline = describePendingAtDeadline(operationReview.pendingOperations())
-      recordBrowserCellDeadline(pendingAtDeadline.pending, pendingAtDeadline.pendingMs)
     }
     recordBrowserCellFailure(thrown)
     failure = thrown.message
