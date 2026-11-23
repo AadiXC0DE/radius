@@ -132,7 +132,8 @@ test('Windows jobs stop when their owning app process crashes', { skip: process.
   writeFileSync(ownerScript, [
     `import { spawnWorktreeProcess } from ${JSON.stringify(helperUrl)};`,
     "import { writeFileSync } from 'node:fs';",
-    `const child = spawnWorktreeProcess(process.execPath, ['-e', ${JSON.stringify(rootCode)}], { cwd: ${JSON.stringify(directory)}, env: process.env });`,
+    // Not the fixture directory: Windows cannot remove a process's working directory.
+    `const child = spawnWorktreeProcess(process.execPath, ['-e', ${JSON.stringify(rootCode)}], { cwd: ${JSON.stringify(tmpdir())}, env: process.env });`,
     `writeFileSync(${JSON.stringify(supervisorFile)}, String(child.pid));`,
     'child.stdout.resume(); child.stderr.pipe(process.stderr);',
   ].join('\n'))
