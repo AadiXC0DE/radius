@@ -105,14 +105,27 @@ test('beforeunload stay response cancels the native close request', async () => 
   assert.deepEqual(responses, [{ accept: false }])
 })
 
-test('beforeunload falls back to allowing close when no dialog bridge is available', async () => {
+test('beforeunload cancels close when no dialog bridge is available', async () => {
   installBrowserShell({})
   const { prompt, responses } = createPrompt('js-beforeunload')
 
   assert.equal(respondToBrowserSurfacePrompt(prompt), true)
   await waitForAsyncPromptResponse()
 
-  assert.deepEqual(responses, [{ accept: true }])
+  assert.deepEqual(responses, [{ accept: false }])
+})
+
+test('beforeunload delivery failure cancels once and permits a fresh prompt', async () => {
+  installBrowserShell({ showJavaScriptDialog: async () => { throw new Error('owner unavailable') } })
+  const first = createPrompt('js-beforeunload', { id: 'lost-owner' })
+  respondToBrowserSurfacePrompt(first.prompt, { ownerTabId: 17 })
+  await waitForAsyncPromptResponse()
+  assert.deepEqual(first.responses, [{ accept: false }])
+  installBrowserShell({ showJavaScriptDialog: async () => ({ action: 'accept' }) })
+  const retry = createPrompt('js-beforeunload', { id: 'fresh-owner' })
+  respondToBrowserSurfacePrompt(retry.prompt, { ownerTabId: 17 })
+  await waitForAsyncPromptResponse()
+  assert.deepEqual(retry.responses, [{ accept: true }])
 })
 
 for (const kind of ['js-alert', 'js-confirm', 'js-prompt', 'js-beforeunload']) {
