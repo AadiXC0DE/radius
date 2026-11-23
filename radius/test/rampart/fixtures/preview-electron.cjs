@@ -551,12 +551,13 @@ async function run() {
   const controlStrength = redStrength((await capture('cycle-control')).crop(targetRect))
   const timeline = []
   const startCycle = async () => {
-    contents.sendInputEvent({type:'mouseMove',x:130,y:220})
-    await delay(25) // Deliver the exit before Chromium coalesces the next move.
-    contents.sendInputEvent({type:'mouseMove',x:184,y:220})
+    // A fading cycle already reports "1 revealed". Wait for both native moves
+    // to arrive before advancing the held clock, so a busy renderer cannot
+    // coalesce the exit or let the old badge stand in for a fresh reveal.
+    await movePointer({x:130,y:220})
+    await movePointer({x:184,y:220})
     await until(async () => (await badge()).includes('1 revealed'), 'temporary hover reveal begins')
   }
-  contents.sendInputEvent({type:'mouseMove',x:130,y:220})
   await service.toggle(contents)
   await holdPreviewClock()
   try {
