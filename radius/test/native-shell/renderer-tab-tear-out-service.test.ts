@@ -428,3 +428,15 @@ test('failed Space moves clean up their hidden preview and retain source tabs', 
   assert.deepEqual(harness.handles().map(handle => handle.id), [1, 2])
   assert.equal(service.isSourceClosePending(), false)
 })
+
+test('automation Space moves reject missing sources and stale revision fences', async () => {
+  const service = new RendererTabTearOutService()
+  await assert.rejects(service.moveToSpace({ tabId: 1 }, 'work', { x: 0, y: 0 },
+    { x: 0, y: 0, width: 1, height: 1 }), /no longer available/)
+  const harness = createBinding(snapshot())
+  service.bind({}, harness.binding)
+  await assert.rejects(service.moveToSpace({ tabId: 1 }, 'work', { x: 0, y: 0 },
+    { x: 0, y: 0, width: 1, height: 1 }, 9), { code: 'REVISION_CONFLICT' })
+  assert.equal(harness.hostCalls.some(call => call[0] === 'commit'), false)
+  assert.equal(harness.hostCalls.at(-1)?.[0], 'cancel')
+})

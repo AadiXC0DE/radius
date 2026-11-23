@@ -129,6 +129,8 @@ class FakeWebContents extends EventTarget {
 
   reload(): void {}
 
+  resetZoom(): void {}
+
   stop(): void {}
 
   goBack(): void {}

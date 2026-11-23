@@ -34,6 +34,103 @@ function managerStub(): TabManager {
   } as unknown as TabManager
 }
 
+function moveHarness() {
+  const source = { id: 'source', name: 'Source', tabIds: [12, 13], collapsed: false, createdAt: 1, nativeGroupId: 1 } as TabGroup
+  const target = { ...source, id: 'target', name: 'Target', tabIds: [14], nativeGroupId: 2 }
+  let current = snapshot({
+    orderedTabIds: [12, 13, 14], displayTabIds: [12, 13, 14], groups: [source, target],
+    splits: { activeSlotId: 'pair', focusedCellId: 'a', slots: [{ id: 'pair', root: {
+      kind: 'split', id: 'pair', axis: 'horizontal', children: [
+        { kind: 'leaf', id: 'a', tabId: 12 }, { kind: 'leaf', id: 'b', tabId: 13 },
+      ],
+    } }] },
+  })
+  const calls: unknown[][] = []
+  let reject = false
+  const adapter = new TabAutomationAdapter({
+    manager: managerStub(), navigate: async () => {}, openTab: async () => null,
+    moveToSpace: async (...args) => {
+      calls.push(['space', ...args])
+      if (reject) throw new Error('destination rejected')
+    },
+    workspaceModel: {
+      getLatest: () => current,
+      addTabToGroup: (...args: unknown[]) => {
+        calls.push(['group', ...args])
+        if (reject) return false
+        current = { ...current, groups: [{ ...target, tabIds: [12, 13, 14] }], workspaceRevision: 5 }
+        return { groupTabIds: [12, 13] }
+      },
+      ungroupTab: (...args: unknown[]) => {
+        calls.push(['ungroup', ...args])
+        if (reject) return null
+        current = { ...current, groups: [target], workspaceRevision: 5 }
+        return { groups: current.groups }
+      },
+    } as unknown as TabWorkspaceModel,
+  })
+  return { adapter, calls, reject: () => { reject = true } }
+}
+
+test('tab move joins the requested group at an index with a native revision fence and split receipt', async () => {
+  const { adapter, calls } = moveHarness()
+  const result = await adapter.execute({ resource: 'tab', verb: 'move', subject: 'tab_12', options: { groupId: 'group_target', index: 0, ifWorkspaceRevision: 4 } }) as Record<string, unknown>
+  assert.deepEqual(calls, [['group', 12, 'target', 0, { expectedRevision: 7 }]])
+  assert.deepEqual(result.movedTabIds, ['tab_12', 'tab_13'])
+  assert.equal(result.groupId, 'group_target')
+  assert.equal(result.workspaceRevision, 5)
+  assert.equal(result.active, true)
+})
+
+test('tab move can ungroup a complete split and is idempotent when already ungrouped', async () => {
+  const { adapter, calls } = moveHarness()
+  const command = { resource: 'tab' as const, verb: 'move', subject: 'tab_12', options: { ungrouped: true } }
+  const result = await adapter.execute(command) as Record<string, unknown>
+  assert.deepEqual(calls, [['ungroup', 12, { expectedRevision: 7 }]])
+  assert.deepEqual(result.movedTabIds, ['tab_12', 'tab_13'])
+  assert.equal(result.groupId, null)
+  await adapter.execute(command)
+  assert.equal(calls.length, 1)
+})
+
+test('tabs and groups delegate Space moves with stable IDs and complete membership receipts', async () => {
+  for (const resource of ['tab', 'group'] as const) {
+    const { adapter, calls } = moveHarness()
+    const result = await adapter.execute({ resource, verb: 'move', subject: resource === 'tab' ? 'tab_12' : 'group_source', options: { spaceId: 'work' } }) as Record<string, unknown>
+    assert.deepEqual(calls, [['space', resource === 'tab' ? { tabId: 12 } : { groupId: 'source' }, 'work', 7]])
+    assert.deepEqual(result.movedTabIds, ['tab_12', 'tab_13'])
+    assert.equal(result.spaceId, 'work')
+  }
+})
+
+test('invalid and stale move requests never mutate', async () => {
+  for (const [options, code] of [
+    [{ groupId: 'group_missing' }, 'GROUP_NOT_FOUND'],
+    [{ groupId: 'group_target', index: 2 }, 'INVALID_REQUEST'],
+    [{ groupId: 'group_target', index: -1 }, 'INVALID_REQUEST'],
+    [{ groupId: 'group_target', spaceId: 'work' }, 'INVALID_REQUEST'],
+    [{ groupId: 'group_target', ifWorkspaceRevision: 3 }, 'REVISION_CONFLICT'],
+    [{ spaceId: 'work', ifWorkspaceRevision: 3 }, 'REVISION_CONFLICT'],
+    [{}, 'INVALID_REQUEST'],
+  ] as const) {
+    const { adapter, calls } = moveHarness()
+    await assert.rejects(adapter.execute({ resource: 'tab', verb: 'move', subject: 'tab_12', options }), { code })
+    assert.deepEqual(calls, [])
+  }
+  const { adapter, calls } = moveHarness()
+  await assert.rejects(adapter.execute({ resource: 'tab', verb: 'move', subject: 'tab_999', options: { spaceId: 'work' } }), { code: 'TAB_NOT_FOUND' })
+  assert.deepEqual(calls, [])
+})
+
+test('failed native group, ungroup, and Space transfers never return success', async () => {
+  for (const options of [{ groupId: 'group_target' }, { ungrouped: true }, { spaceId: 'work' }]) {
+    const harness = moveHarness()
+    harness.reject()
+    await assert.rejects(harness.adapter.execute({ resource: 'tab', verb: 'move', subject: 'tab_12', options }))
+    assert.equal(harness.calls.length, 1)
+  }
+})
+
 test('group create seeds a named native group with the requested source tab', async () => {
   let current = snapshot()
   let createInput: { tabId: number; name?: string; expectedRevision?: number } | null = null

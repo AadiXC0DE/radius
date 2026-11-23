@@ -161,6 +161,8 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
   var onStep: ((Int) -> Void)?
   var onManage: (() -> Void)?
   let dot = CALayer()
+  var backgroundColor: (() -> NSColor)?
+  private var lastBackgroundColor: NSColor?
   private var tracking: NSTrackingArea?
   private var hovered = false { didSet { RadiusNativeSidebarPointer.record(self, hovered: hovered) } }
   private var pressed = false
@@ -248,9 +250,13 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     }
   }
 
-  func configure(_ space: RadiusNativeSpace, dark: Bool, pending: Bool = false) {
-    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    guard self.space != space || self.dark != dark || self.pending != pending || highContrast != contrast else { return }
+  func configure(_ space: RadiusNativeSpace, dark: Bool, pending: Bool = false, increasedContrast: Bool? = nil) {
+    let contrast = increasedContrast ?? NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    guard self.space != space || self.dark != dark || self.pending != pending || highContrast != contrast else {
+      // The theme/gradient may change without changing any Space metadata.
+      refreshBackgroundColor()
+      return
+    }
     self.space = space; needsDisplay = true; self.dark = dark; self.pending = pending; highContrast = contrast
     RadiusNativeTooltip.install(on: self, title: space.name, shortcut: space.shortcut, above: true)
     setAccessibilityLabel(space.name)
@@ -285,6 +291,15 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     needsLayout = true
   }
 
+  func refreshBackgroundColor(animated: Bool = true) {
+    guard resolvedBackgroundColor != lastBackgroundColor else { return }
+    refreshDot(animated: animated)
+  }
+
+  private var resolvedBackgroundColor: NSColor {
+    backgroundColor?() ?? RadiusNativeSpaceLook.groundColor(dark: dark)
+  }
+
   private func refreshDot(animated: Bool = true) {
     guard let space else { return }
     dot.isHidden = hasIcon && !compactIcon
@@ -298,7 +313,12 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     let weight = presentedSelectionWeight
     let base = weight == 0 ? neutral : weight == 1 ? accent
       : neutral.blended(withFraction: weight, of: accent) ?? accent
-    let color = active ? base.blended(withFraction: pressed ? 0.28 : 0.18, of: .black) ?? base : base
+    let proposed = active ? base.blended(withFraction: pressed ? 0.28 : 0.18, of: .black) ?? base : base
+    let chrome = resolvedBackgroundColor
+    lastBackgroundColor = chrome
+    let plate = interactionBackgroundColor
+    let background = RadiusNativeSpaceDotColor.mix(chrome, plate, fraction: plate.alphaComponent)
+    let color = RadiusNativeSpaceDotColor.resolve(proposed, on: background, increasedContrast: highContrast)
     let next = color.withAlphaComponent(isEnabled ? 1 : 0.4).cgColor
     let changed = dot.backgroundColor != next
     // Pending feedback must not replace the finger-driven fill at release.
@@ -306,7 +326,8 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
     CATransaction.begin(); CATransaction.setDisableActions(true)
     dot.backgroundColor = showPending ? NSColor.clear.cgColor : next
     dot.borderWidth = showPending ? 1.5 : 0
-    dot.borderColor = accent.cgColor
+    dot.borderColor = showPending
+      ? RadiusNativeSpaceDotColor.resolve(accent, on: background, increasedContrast: highContrast).cgColor : accent.cgColor
     CATransaction.commit()
     if !animated || showPending || selectionWeight != nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { dot.removeAnimation(forKey: "fill") }
     else if changed {
@@ -418,6 +439,7 @@ final class RadiusNativeSpaceButton: NSButton, RadiusNativeSidebarPointerTarget 
 
 @MainActor
 final class RadiusNativeSpacesView: NSView {
+  var backgroundColorAtPoint: ((CGPoint) -> NSColor)?
   private final class Strip: NSView { override var isFlipped: Bool { true } }
   // This single overlay paints over the compact strip without changing hit
   // targets. Pointer events still reach the dot underneath, including neighbors.
@@ -498,23 +520,30 @@ final class RadiusNativeSpacesView: NSView {
       self.iconReveal.source = nil
       for button in self.buttons.values {
         button.reconcileSidebarPointerHover(at: self.window?.mouseLocationOutsideOfEventStream)
+        button.refreshBackgroundColor(animated: false)
       }
     }
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   func setSelectionPresentation(_ weights: [String: CGFloat]?) {
-    guard selectionPresentation != weights else { return }
+    guard selectionPresentation != weights else {
+      for button in buttons.values { button.refreshBackgroundColor(animated: false) }
+      return
+    }
     selectionPresentation = weights
     // Only the changing dot layers repaint; the strip never relayouts or
     // scrolls on a gesture sample, including in retained hidden footers.
     for (id, button) in buttons { button.setSelectionWeight(weights.map { $0[id] ?? 0 }) }
   }
 
-  func update(spaces: [RadiusNativeSpace], dark: Bool) {
+  func update(spaces: [RadiusNativeSpace], dark: Bool, increasedContrast: Bool? = nil) {
     let normalized = RadiusNativeSpace.normalized(spaces)
-    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    guard !configured || self.spaces != normalized || self.dark != dark || lastContrast != contrast else { return }
+    let contrast = increasedContrast ?? NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    guard !configured || self.spaces != normalized || self.dark != dark || lastContrast != contrast else {
+      for button in buttons.values { button.refreshBackgroundColor() }
+      return
+    }
     lastContrast = contrast
     configured = true
     let ids = normalized.map(\.id)
@@ -535,7 +564,9 @@ final class RadiusNativeSpacesView: NSView {
     if let drag = reorderDrag {
       if bounds.width != drag.availableWidth { finishReorder(cancelled: true) }
       else {
-        for space in spaces { buttons[space.id]?.configure(space, dark: dark, pending: pendingSpaceID == space.id) }
+        for space in spaces {
+          buttons[space.id]?.configure(space, dark: dark, pending: pendingSpaceID == space.id, increasedContrast: lastContrast)
+        }
         updateReorder(at: drag.pointer, animated: false)
         return
       }
@@ -556,6 +587,11 @@ final class RadiusNativeSpacesView: NSView {
     if scroll.contentView.bounds.origin != origin { scroll.contentView.scroll(to: origin) }
     for (offset, space) in visible.enumerated() {
       let button = buttons[space.id] ?? RadiusNativeSpaceButton(frame: .zero)
+      button.backgroundColor = { [weak self, weak button] in
+        guard let self, let button else { return .windowBackgroundColor }
+        let center = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: self)
+        return self.backgroundColorAtPoint?(center) ?? RadiusNativeSpaceLook.groundColor(dark: self.dark)
+      }
       if button.superview == nil { buttons[space.id] = button; strip.addSubview(button) }
       // Shared boundaries avoid overlapping fractional-width hit targets.
       let minX = startX + CGFloat(offset) * density.targetWidth
@@ -566,7 +602,7 @@ final class RadiusNativeSpacesView: NSView {
       button.compactIcon = density.targetWidth < RadiusNativeSpacesLayout.minimumIconTargetWidth
       button.setRestingDotDiameter(density.dotDiameter)
       button.setSelectionWeight(selectionPresentation.map { $0[space.id] ?? 0 })
-      button.configure(space, dark: dark, pending: pendingSpaceID == space.id)
+      button.configure(space, dark: dark, pending: pendingSpaceID == space.id, increasedContrast: lastContrast)
       button.target = self; button.action = #selector(selectSpace(_:))
       button.onDragStart = { [weak self] point in self?.beginReorder(spaceId: space.id, at: point) ?? false }
       button.onDragMove = { [weak self] point in self?.updateReorder(at: point) }

@@ -16,6 +16,7 @@ export type RadiusAutomationErrorCode =
   | 'REVISION_CONFLICT'
   | 'WINDOW_NOT_FOUND'
   | 'GROUP_NOT_FOUND'
+  | 'SPACE_NOT_FOUND'
   | 'TAB_NOT_FOUND'
   | 'TAB_NOT_IN_GROUP'
   | 'CROSS_GROUP_MOVE_REQUIRES_FLAG'
@@ -35,7 +36,7 @@ export type RadiusAutomationError = {
 }
 
 export type RadiusAutomationCommand = {
-  resource: 'app' | 'window' | 'group' | 'tab' | 'chat'
+  resource: 'app' | 'window' | 'space' | 'group' | 'tab' | 'chat'
   verb: string
   subject?: string
   values?: string[]
@@ -125,12 +126,14 @@ export const RADIUS_AUTOMATION_CAPABILITIES: Record<string, number> = {
   'groups.create': 1,
   'groups.get': 1,
   'groups.list': 1,
+  'groups.move': 1,
   'groups.rename': 1,
   'groups.show': 1,
   'tabs.close': 1,
   'tabs.focus': 1,
   'tabs.get': 1,
   'tabs.list': 1,
+  'tabs.move': 1,
   'tabs.navigate': 1,
   'tabs.open': 1,
   'tabs.openAdjacent': 1,
@@ -141,6 +144,31 @@ export const RADIUS_AUTOMATION_CAPABILITIES: Record<string, number> = {
   'windows.focus': 1,
   'windows.get': 1,
   'windows.list': 1,
+  'spaces.list': 1,
+  'spaces.get': 1,
+}
+
+/** Shared CLI/server validation: never silently choose one move destination. */
+export function validateMoveCommand(command: RadiusAutomationCommand): string | null {
+  if (command.verb !== 'move' || !['tab', 'group'].includes(command.resource)) return null
+  const options = command.options ?? {}
+  const allowed = new Set(['windowId', 'spaceId', 'groupId', 'ungrouped', 'index', 'ifWorkspaceRevision', 'timeoutMs', 'idOnly', 'background'])
+  if (Object.keys(options).some(key => !allowed.has(key))) return 'Unsupported option for move'
+  if (!command.subject?.trim() || command.values?.length) return 'move requires exactly one tab or group ID'
+  for (const key of ['spaceId', 'groupId']) {
+    if (options[key] !== undefined && (typeof options[key] !== 'string' || !options[key].trim())) return `${key} requires a non-empty ID`
+  }
+  if (options.ungrouped !== undefined && options.ungrouped !== true) return '--ungrouped must be true'
+  const destinations = Number(options.spaceId !== undefined) + Number(options.groupId !== undefined) + Number(options.ungrouped === true)
+  if (destinations !== 1) return 'move requires exactly one destination: --space, --group, or --ungrouped'
+  if (command.resource === 'group' && options.spaceId === undefined) return 'group move requires --space'
+  if (options.index !== undefined && (!Number.isSafeInteger(options.index) || (options.index as number) < 0 || options.groupId === undefined)) {
+    return '--index requires --group and a non-negative integer'
+  }
+  if (options.ifWorkspaceRevision !== undefined && (!Number.isSafeInteger(options.ifWorkspaceRevision) || (options.ifWorkspaceRevision as number) < 0)) {
+    return '--if-workspace-revision requires a non-negative integer'
+  }
+  return null
 }
 
 /** Where a reader is in a conversation: every event up to `seq` of `turnId` has been read. */

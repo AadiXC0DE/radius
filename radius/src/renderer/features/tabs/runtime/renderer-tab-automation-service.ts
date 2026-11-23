@@ -9,6 +9,7 @@ import {
   type AutomationChatSendRequest,
   type AutomationChatSendResult,
   type AutomationProjectChatOpenRequest,
+  type AutomationSpaceMove,
 } from '../automation/tab-automation-adapter'
 import type { TabManager, WebContentsHandle } from './tab-manager'
 import type {
@@ -17,6 +18,7 @@ import type {
 } from '../workspace/tab-workspace-model'
 
 export interface RendererTabAutomationBinding {
+  moveToSpace?: AutomationSpaceMove
   manager: TabManager
   navigate: (tab: WebContentsHandle, url: string) => Promise<void>
   openTab: (
@@ -189,6 +191,11 @@ export class RendererTabAutomationService {
       openProjectChat: async (request) => {
         const current = this.currentBinding(owner, generation)
         return current ? await this.openProjectChat(request, current) : null
+      },
+      moveToSpace: async (target, spaceId, expectedRevision) => {
+        const current = this.currentBinding(owner, generation)
+        if (!current?.moveToSpace) throw new Error('Space transfers are unavailable')
+        await current.moveToSpace(target, spaceId, expectedRevision)
       },
       sendChat: (request) => this.sendChat(request, (url, options) => (
         this.currentBinding(owner, generation)?.openTab(url, options)
