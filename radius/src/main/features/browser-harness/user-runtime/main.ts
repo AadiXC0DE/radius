@@ -626,12 +626,16 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       // deadline timer gets its turn. Record elapsed-deadline completion too.
       if (cellDeadline.remainingMs() <= 0) {
         lateCompletion = 'after-deadline'
+        // Same sample the timer branch takes, so the result does not depend on
+        // which of the two promises the event loop settled first.
+        const pendingAtDeadline = describePendingAtDeadline(operationReview.pendingOperations())
+        recordBrowserCellDeadline(pendingAtDeadline.pending, pendingAtDeadline.pendingMs)
         recordBrowserLateCompletion(lateCompletion)
       }
     } else {
       // Telemetry only: what the cell was waiting on as the deadline passed,
       // read before the grace windows let those calls settle or be aborted.
-      const pendingAtDeadline = describePendingAtDeadline(operationReview.snapshot().operations)
+      const pendingAtDeadline = describePendingAtDeadline(operationReview.pendingOperations())
       recordBrowserCellDeadline(pendingAtDeadline.pending, pendingAtDeadline.pendingMs)
       // Grace 1 — natural settle: a deliberate tail (a release, a click commit)
       // usually lands within moments of the deadline. Effects that complete

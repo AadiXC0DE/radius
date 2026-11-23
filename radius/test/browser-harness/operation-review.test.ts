@@ -104,3 +104,16 @@ test('findLinks-style lazy verb lists keep all/count/first/last/nth through the 
   assert.ok(methods.every((method) => method === 'radiuswright.findLinks'), methods.join(','))
   assert.ok(review.snapshot().operations.every((op) => op.status === 'returned'))
 })
+
+test('a slow call evicted from the capped receipt history is still reported as pending', async () => {
+  const review = createOperationReview(() => 'https://example.test/', { calls: 3, chars: 50_000 })
+  let release!: () => void
+  const api = review.wrap({ tab: { goto: () => new Promise<void>((resolve) => { release = resolve }), title: async () => 't' } })
+  const navigation = review.run(() => api.tab.goto('https://example.test/slow'))
+  await review.run(async () => { for (let i = 0; i < 5; i += 1) await api.tab.title() })
+  assert.equal(review.snapshot().operations.some((op) => op.method === 'tab.goto'), false)
+  assert.deepEqual(review.pendingOperations().map((op) => op.method), ['tab.goto'])
+  release()
+  await navigation
+  assert.deepEqual(review.pendingOperations(), [])
+})
