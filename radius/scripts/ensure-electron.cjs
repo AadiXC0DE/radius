@@ -10,7 +10,7 @@
 // install under a lock and checks that the framework is complete, so a
 // truncated install is repaired instead of trusted.
 
-const { spawnSync } = require('node:child_process')
+const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 
@@ -67,10 +67,6 @@ function installProblem(dir) {
   return null
 }
 
-function sleep(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-}
-
 function processAlive(pid) {
   try {
     process.kill(pid, 0)
@@ -80,9 +76,19 @@ function processAlive(pid) {
   }
 }
 
-/** The lock is a directory holding its owner's pid. It is reclaimed only once
- * that process has exited, however long a slow download takes. */
-function withLock(dir, fn) {
+/** The pids recorded in a lock: its owner first, then the installer it runs. */
+function lockPids(owner) {
+  try {
+    return fs.readFileSync(owner, 'utf8').split(/\s+/).map(Number).filter(pid => Number.isInteger(pid) && pid > 0)
+  } catch {
+    return []
+  }
+}
+
+/** The lock is a directory holding its owner's pid and, while it runs, the
+ * installer child's pid. It stays held while either is alive (a killed owner
+ * can leave its installer writing), however long a slow download takes. */
+async function withLock(dir, fn) {
   const lock = path.join(dir, '.radius-install.lock')
   const owner = path.join(lock, 'pid')
   const deadline = Date.now() + LOCK_WAIT_MS
@@ -93,27 +99,25 @@ function withLock(dir, fn) {
       break
     } catch (error) {
       if (error.code !== 'EEXIST') throw error
-      let pid = NaN
-      try { pid = Number(fs.readFileSync(owner, 'utf8')) } catch {}
+      const pids = lockPids(owner)
       // A lock with no pid yet belongs to a caller between mkdir and write;
       // give it a moment before treating it as abandoned.
-      const abandoned = Number.isInteger(pid) && pid > 0
-        ? !processAlive(pid)
+      const abandoned = pids.length > 0
+        ? !pids.some(processAlive)
         : Date.now() - safeMtime(lock) > LOCK_PID_GRACE_MS
       if (abandoned) {
         fs.rmSync(lock, { recursive: true, force: true })
         continue
       }
       if (Date.now() > deadline) throw new Error(`Timed out waiting for another Electron install (${lock})`)
-      sleep(500)
+      await new Promise(resolve => setTimeout(resolve, 500))
     }
   }
+  const recordChild = pid => fs.writeFileSync(owner, `${process.pid} ${pid}`)
   try {
-    return fn()
+    return await fn(recordChild)
   } finally {
-    let pid = NaN
-    try { pid = Number(fs.readFileSync(owner, 'utf8')) } catch {}
-    if (pid === process.pid) fs.rmSync(lock, { recursive: true, force: true })
+    if (lockPids(owner)[0] === process.pid) fs.rmSync(lock, { recursive: true, force: true })
   }
 }
 
@@ -121,17 +125,25 @@ function safeMtime(file) {
   try { return fs.statSync(file).mtimeMs } catch { return Date.now() }
 }
 
-function ensureElectron() {
+function runInstaller(dir, recordChild) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(dir, 'install.js')], { stdio: 'inherit' })
+    recordChild(child.pid)
+    child.on('error', reject)
+    child.on('exit', code => code === 0 ? resolve() : reject(new Error(`Electron install failed (exit ${code})`)))
+  })
+}
+
+async function ensureElectron() {
   const dir = packageDir()
   if (!installProblem(dir)) return
-  withLock(dir, () => {
+  await withLock(dir, async recordChild => {
     const problem = installProblem(dir) // another process may have finished it
     if (!problem) return
     console.log(`[electron] ${problem}; installing ${path.relative(process.cwd(), dir) || dir}`)
     fs.rmSync(path.join(dir, 'path.txt'), { force: true })
     fs.rmSync(path.join(dir, 'dist'), { recursive: true, force: true })
-    const result = spawnSync(process.execPath, [path.join(dir, 'install.js')], { stdio: 'inherit' })
-    if (result.status !== 0) throw new Error(`Electron install failed (exit ${result.status})`)
+    await runInstaller(dir, recordChild)
     const after = installProblem(dir)
     if (after) throw new Error(`Electron install is still broken: ${after}`)
   })
@@ -140,10 +152,8 @@ function ensureElectron() {
 module.exports = { ensureElectron, installProblem, machOComplete, withLock }
 
 if (require.main === module) {
-  try {
-    ensureElectron()
-  } catch (error) {
+  ensureElectron().catch(error => {
     console.error(`[electron] ${error.message}`)
     process.exit(1)
-  }
+  })
 }
