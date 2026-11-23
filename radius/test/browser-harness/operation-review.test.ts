@@ -117,3 +117,16 @@ test('a slow call evicted from the capped receipt history is still reported as p
   await navigation
   assert.deepEqual(review.pendingOperations(), [])
 })
+
+test('locator builders and a closed review leave nothing in flight', async () => {
+  const review = createOperationReview(() => 'https://example.test/')
+  let release!: () => void
+  const api = review.wrap({ tab: { getByRole: (role: string) => ({ click: async () => role }), goto: () => new Promise<void>((resolve) => { release = resolve }) } })
+  const navigation = review.run(() => api.tab.goto('https://example.test/slow'))
+  await review.run(async () => { for (let i = 0; i < 5; i += 1) await api.tab.getByRole('button').click() })
+  assert.deepEqual(review.pendingOperations().map((op) => op.method), ['tab.goto'])
+  review.close()
+  assert.deepEqual(review.pendingOperations(), [])
+  release()
+  await navigation
+})

@@ -132,6 +132,11 @@ test('actual runtime timeout and natural late completion each emit one terminal'
     assert.equal(operation.metrics.outcome, 'timeout')
     assert.equal(operation.metrics.timeout_source, 'navigation')
     assert.equal(operation.metrics.timeout_pending, 'none')
+    // Blocking past the deadline and then throwing is still a cell deadline.
+    const lateThrow = await observe(() => runBrowserHarnessCode(options(wc, 'const until = Date.now() + 40; while (Date.now() < until) {} throw new Error("boom")', { timeoutMs: 10 })))
+    assert.equal(lateThrow.result.ok, false)
+    assert.equal(lateThrow.metrics.timeout_source, 'cell_deadline')
+    assert.equal(lateThrow.metrics.timeout_pending, 'script')
     assert.doesNotMatch(JSON.stringify([...afterAbort.events, ...operation.events]), /private\.test|fixture\.test/)
   })
 })

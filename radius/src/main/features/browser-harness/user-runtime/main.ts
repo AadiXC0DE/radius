@@ -688,6 +688,13 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       const reason: FailureSnapshotReason = /^browser_run timed out after/.test(thrown.message) ? 'cell-timeout' : 'cell-error'
       await snapshotFailure(reason, thrown.message).catch(() => null)
     }
+    // A cell that ran past its deadline and then threw (or hit the vm's
+    // synchronous timeout) still outlived its budget. No-op when the timer
+    // branch already took the sample.
+    if (cellDeadline.remainingMs() <= 0) {
+      const pendingAtDeadline = describePendingAtDeadline(operationReview.pendingOperations())
+      recordBrowserCellDeadline(pendingAtDeadline.pending, pendingAtDeadline.pendingMs)
+    }
     recordBrowserCellFailure(thrown)
     failure = thrown.message
   } finally {

@@ -181,6 +181,7 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
               // Pure locator/facade construction: include its selector in the
               // eventual method path, but do not fill the timeline with builders.
               if (entry) {
+                inFlight.delete(entry)
                 entry.status = 'returned'
                 entry.result = { value: '[API handle; see subsequent calls]', complete: true, omissions: [] }
               }
@@ -217,7 +218,7 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
   return {
     wrap,
     run<T>(fn: () => T): T { return activeReview.run({ start, finish, dispatch, wrap }, fn) },
-    close() { closed = true },
+    close() { closed = true; inFlight.clear() },
     pendingOperations(): OperationReceipt[] { return [...inFlight] },
     snapshot() {
       return { version: 1, scope: 'public browser API calls; script internals are partial', operations: [...operations], dropped, progress: { ...progress, recentActions: [...progress.recentActions] }, complete: dropped === 0 && operations.every((op) => op.status !== 'pending' && op.args.complete && (op.result?.complete ?? true)) }
