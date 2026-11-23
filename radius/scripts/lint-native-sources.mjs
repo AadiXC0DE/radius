@@ -79,27 +79,64 @@ function parseLines(output) {
     .filter(Boolean)
 }
 
+function changedLineRanges(diffArgs) {
+  // file -> [[start, end], ...] of added/changed lines; an empty list means
+  // the file is new and is checked whole.
+  const ranges = new Map()
+  let current = null
+  for (const line of git(['diff', '--relative', '--unified=0', '--no-color', '--diff-filter=ACMR', ...diffArgs, '--', 'native']).split('\n')) {
+    if (line.startsWith('+++ ')) {
+      current = line === '+++ /dev/null' ? null : line.slice(6)
+      if (current && !ranges.has(current)) ranges.set(current, [])
+    } else if (line.startsWith('--- /dev/null') && current === null) {
+      // the following +++ line names a new file
+    } else if (current && line.startsWith('@@ ')) {
+      const match = /\+(\d+)(?:,(\d+))?/.exec(line)
+      const start = Number(match[1])
+      const count = match[2] === undefined ? 1 : Number(match[2])
+      if (count > 0) ranges.get(current).push([start, start + count - 1])
+    }
+  }
+  return ranges
+}
+
+/**
+ * Native sources this change touches, each with the line ranges it changed.
+ * The tree predates the formatter, so only changed lines are held to it;
+ * a new file (no prior version) is checked whole.
+ */
 function changedFilesAgainstGitState() {
-  const files = new Set()
+  // git prints repository-root paths unless asked for --relative; the checks
+  // below expect paths relative to radius/.
+  const files = new Map()
+  const add = (file, lineRanges, whole) => {
+    const entry = files.get(file) ?? { whole: false, ranges: [] }
+    entry.whole ||= whole
+    entry.ranges.push(...lineRanges)
+    files.set(file, entry)
+  }
 
   const baseRef =
     process.env.NATIVE_LINT_BASE_REF ||
     ['origin/main', 'main', 'master'].find((ref) => git(['rev-parse', '--verify', '--quiet', ref]))
+  const added = new Set()
+  const collect = (diffArgs) => {
+    for (const file of parseLines(git(['diff', '--relative', '--name-only', '--diff-filter=A', ...diffArgs, '--', 'native']))) added.add(file)
+    for (const [file, lineRanges] of changedLineRanges(diffArgs)) add(file, lineRanges, false)
+  }
 
   if (baseRef) {
     const mergeBase = git(['merge-base', 'HEAD', baseRef])
-    if (mergeBase) {
-      for (const file of parseLines(git(['diff', '--name-only', '--diff-filter=ACMR', mergeBase, 'HEAD', '--', 'native']))) {
-        files.add(file)
-      }
-    }
+    if (mergeBase) collect([mergeBase, 'HEAD'])
   }
+  collect([])
+  collect(['--cached'])
+  for (const file of parseLines(git(['ls-files', '--others', '--exclude-standard', '--', 'native']))) add(file, [], true)
+  for (const file of added) add(file, [], true)
 
-  for (const file of parseLines(git(['diff', '--name-only', '--diff-filter=ACMR', '--', 'native']))) files.add(file)
-  for (const file of parseLines(git(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '--', 'native']))) files.add(file)
-  for (const file of parseLines(git(['ls-files', '--others', '--exclude-standard', '--', 'native']))) files.add(file)
-
-  return existingNativeSources([...files])
+  const existing = new Set(existingNativeSources([...files.keys()]))
+  return [...files].filter(([file, entry]) => existing.has(file) && (entry.whole || entry.ranges.length > 0))
+    .map(([file, entry]) => ({ file, ranges: entry.whole ? null : entry.ranges }))
 }
 
 function resolveClangFormat() {
@@ -110,8 +147,10 @@ function resolveClangFormat() {
   return null
 }
 
-const files = all ? walkNativeSources() : changed ? changedFilesAgainstGitState() : []
-if (files.length === 0) {
+const targets = all
+  ? walkNativeSources().map((file) => ({ file, ranges: null }))
+  : changed ? changedFilesAgainstGitState() : []
+if (targets.length === 0) {
   console.log('[native lint] no native Objective-C/C++ sources to check')
   process.exit(0)
 }
@@ -122,14 +161,19 @@ if (!clangFormat) {
   process.exit(1)
 }
 
-const formatterArgs = [
-  ...clangFormat.args,
-  '--style=file',
-  ...(fix ? ['-i'] : ['--dry-run', '--Werror']),
-  ...files,
-]
+const scope = all ? '' : ' (changed lines only)'
+console.log(`[native lint] ${fix ? 'formatting' : 'checking'} ${targets.length} native source file${targets.length === 1 ? '' : 's'}${scope}`)
 
-console.log(`[native lint] ${fix ? 'formatting' : 'checking'} ${files.length} native source file${files.length === 1 ? '' : 's'}`)
-
-const result = run(clangFormat.command, formatterArgs, { stdio: 'inherit' })
-if (result.status !== 0) process.exit(result.status ?? 1)
+// clang-format accepts --lines for a single input file, so each file runs on its own.
+let failed = false
+for (const { file, ranges } of targets) {
+  const result = run(clangFormat.command, [
+    ...clangFormat.args,
+    '--style=file',
+    ...(fix ? ['-i'] : ['--dry-run', '--Werror']),
+    ...(ranges ?? []).map(([start, end]) => `--lines=${start}:${end}`),
+    file,
+  ], { stdio: 'inherit' })
+  if (result.status !== 0) failed = true
+}
+if (failed) process.exit(1)
