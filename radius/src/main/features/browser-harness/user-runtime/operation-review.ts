@@ -49,6 +49,9 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
   const operations: OperationReceipt[] = []
   let dropped = 0
   let remaining = limits.chars
+  // Calls still in flight, kept apart from the capped receipt history so a
+  // slow call evicted from `operations` is still known to be pending.
+  const inFlight = new Set<OperationReceipt>()
   let sequence = 0
   let closed = false
   const progress = {
@@ -112,10 +115,12 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
     try { url = getUrl() } catch { /* tab may have closed */ }
     const entry: OperationReceipt = { id: ++sequence, method, startedAtMs: Date.now(), url, status: 'pending', args: capture(args) }
     operations.push(entry)
+    inFlight.add(entry)
     return entry
   }
   const finish = (entry: OperationReceipt | null, value: unknown, failed = false) => {
     if (!entry || closed) return
+    inFlight.delete(entry)
     entry.completedAtMs = Date.now()
     entry.status = failed ? 'threw' : 'returned'
     if (failed) entry.error = value instanceof Error ? value.message : String(value)
@@ -176,6 +181,7 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
               // Pure locator/facade construction: include its selector in the
               // eventual method path, but do not fill the timeline with builders.
               if (entry) {
+                inFlight.delete(entry)
                 entry.status = 'returned'
                 entry.result = { value: '[API handle; see subsequent calls]', complete: true, omissions: [] }
               }
@@ -212,7 +218,8 @@ export function createOperationReview(getUrl: () => string, limits = { calls: 30
   return {
     wrap,
     run<T>(fn: () => T): T { return activeReview.run({ start, finish, dispatch, wrap }, fn) },
-    close() { closed = true },
+    close() { closed = true; inFlight.clear() },
+    pendingOperations(): OperationReceipt[] { return [...inFlight] },
     snapshot() {
       return { version: 1, scope: 'public browser API calls; script internals are partial', operations: [...operations], dropped, progress: { ...progress, recentActions: [...progress.recentActions] }, complete: dropped === 0 && operations.every((op) => op.status !== 'pending' && op.args.complete && (op.result?.complete ?? true)) }
     },

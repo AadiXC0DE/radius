@@ -850,6 +850,7 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
     : null
   const updatePresentation = input.updatePresentation && typeof input.updatePresentation === 'object'
     ? input.updatePresentation : null
+  const spaceLook = parseSpaceLook(input.spaceLook)
   return {
     protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
     revision: finiteNumber(input.revision, 0, 0, Number.MAX_SAFE_INTEGER),
@@ -865,12 +866,13 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
         profile && typeof profile.id === 'string' && profile.id && profile.id.length <= 256
           ? [{ id: profile.id, name: String(profile.name ?? 'Profile').slice(0, 160) }] : []) : [],
     },
-    ...(parseSpaceLook(input.spaceLook) ? { spaceLook: parseSpaceLook(input.spaceLook)! } : {}),
+    ...(spaceLook ? { spaceLook } : {}),
     spaces: Array.isArray(input.spaces) ? input.spaces.slice(0, 100).flatMap((space, index, all) => {
       if (!space || typeof space.id !== 'string' || !space.id || space.id.length > 256
         || all.findIndex(other => other?.id === space.id) !== index) return []
+      const icon = parseSpaceIcon(space.icon)
       return [{ id: space.id, name: String(space.name ?? 'Space').slice(0, 160),
-        ...(parseSpaceIcon(space.icon) ? { icon: parseSpaceIcon(space.icon)! } : {}),
+        ...(icon ? { icon } : {}),
         ...(typeof space.shortcut === 'string' ? { shortcut: space.shortcut.slice(0, 64) } : {}),
         color: /^#[0-9a-f]{6}$/i.test(space.color) ? space.color : '#808080', active: space.active === true }]
     }) : [],

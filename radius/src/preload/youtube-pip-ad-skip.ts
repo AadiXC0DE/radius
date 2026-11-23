@@ -10,6 +10,7 @@ export function installYouTubePipAdSkip(
   // Older forks cannot forward a trusted native click. Do not offer a button
   // which only sends HTMLElement.click(): YouTube rejects untrusted clicks.
   if (!activateElement) return () => {}
+  const activate = activateElement
   if (view.top !== view || view.location.protocol !== 'https:'
     || !YOUTUBE_HOSTS.has(view.location.hostname)) return () => {}
   const doc = view.document
@@ -96,7 +97,7 @@ export function installYouTubePipAdSkip(
       pendingButton = null
       sync()
     }, 1000)
-    activateElement!(button)
+    activate(button)
   }
 
   function suspend(): void {

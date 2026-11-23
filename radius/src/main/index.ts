@@ -7121,7 +7121,7 @@ registerWorkOSAuthProtocol()
 
 const updateDockIcon = createAppIconController({
   load: (id) => nativeImage.createFromPath(resolveBrowserShellAssetPath(`app-icons/${id}.png`)),
-  apply: (image) => app.dock!.setIcon(image),
+  apply: (image) => app.dock?.setIcon(image),
 })
 
 function applySelectedAppIcon(): void {

@@ -1,4 +1,4 @@
-import { recordBrowserCellFailure, recordBrowserLateCompletion, recordBrowserMetric } from '../telemetry/scope.ts'
+import { recordBrowserCellDeadline, recordBrowserCellFailure, recordBrowserLateCompletion, recordBrowserMetric } from '../telemetry/scope.ts'
 import type { WebContents } from 'electron'
 import { Script } from 'node:vm'
 
@@ -24,6 +24,7 @@ import {
 import { normalizeBrowserRunErrorMessage } from './run-error-message.ts'
 import { createOperationReview } from './operation-review.ts'
 import { describePartialCell } from './partial-cell.ts'
+import { describePendingAtDeadline } from './deadline-pending.ts'
 
 import {
   reviewContextForEntry,
@@ -625,9 +626,17 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       // deadline timer gets its turn. Record elapsed-deadline completion too.
       if (cellDeadline.remainingMs() <= 0) {
         lateCompletion = 'after-deadline'
+        // Same sample the timer branch takes, so the result does not depend on
+        // which of the two promises the event loop settled first.
+        const pendingAtDeadline = describePendingAtDeadline(operationReview.pendingOperations())
+        recordBrowserCellDeadline(pendingAtDeadline.pending, pendingAtDeadline.pendingMs)
         recordBrowserLateCompletion(lateCompletion)
       }
     } else {
+      // Telemetry only: what the cell was waiting on as the deadline passed,
+      // read before the grace windows let those calls settle or be aborted.
+      const pendingAtDeadline = describePendingAtDeadline(operationReview.pendingOperations())
+      recordBrowserCellDeadline(pendingAtDeadline.pending, pendingAtDeadline.pendingMs)
       // Grace 1 — natural settle: a deliberate tail (a release, a click commit)
       // usually lands within moments of the deadline. Effects that complete
       // here are applied and reported truthfully instead of blocked-and-retried.
@@ -673,6 +682,14 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     const thrown = error instanceof Error && (error.message || '').trim()
       ? error
       : new Error(normalizeBrowserRunErrorMessage(error))
+    // A cell that ran past its deadline and then threw (or hit the vm's
+    // synchronous timeout) still outlived its budget. No-op when the timer
+    // branch already took the sample. Read before the failure snapshot, whose
+    // own wait must not count against the cell.
+    if (cellDeadline.remainingMs() <= 0) {
+      const pendingAtDeadline = describePendingAtDeadline(operationReview.pendingOperations())
+      recordBrowserCellDeadline(pendingAtDeadline.pending, pendingAtDeadline.pendingMs)
+    }
     // Full trace mode: capture the page as the cell died (timeout or throw) so
     // the failure can be replayed offline. Bounded inside; never masks `thrown`.
     if (shouldSnapshotFailures) {
