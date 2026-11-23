@@ -354,7 +354,7 @@ export function modelsForProvider(provider: BrowserShellRuntimeProvider): Runtim
  * controls for a discovered alias. The host catalog replaces this overlay.
  */
 export function applyRuntimeProviderPresentationSeed(
-  seed: NewtabPresentationSeed | null | undefined,
+  seed: Pick<NewtabPresentationSeed, 'runtime'> | null | undefined,
 ): void {
   if (!seed || seed.runtime.selection.provider === PI_RUNTIME_PROVIDER_ID) return
   const provider = seed.runtime.selection.provider

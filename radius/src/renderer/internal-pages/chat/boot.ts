@@ -37,6 +37,8 @@ import {
   type NewtabPresentationSeed,
 } from '@shared/internal-pages/newtab-presentation-seed'
 import { applyInternalPagePrivateState } from '@renderer/lib/internal-pages/theme'
+import { readChatRuntimePresentation } from '@shared/chat/chat-runtime-presentation-memory'
+import type { ChatBootRuntime } from './chat-boot-runtime'
 
 import { mountChatBootShell } from './boot-shell'
 import { initialProjectAttachmentSource, parseProjectAttachmentFromQuery } from '../newtab/project-attachment-seed'
@@ -120,6 +122,17 @@ if (presentationSeed && !inheritedRuntimeSeed) {
 }
 ;(window as Window & { __radiusNewtabPresentationSeed?: NewtabPresentationSeed })
   .__radiusNewtabPresentationSeed = presentationSeed ?? undefined
+// An existing chat repaints the runtime it last presented. The seed above is
+// the shared new-chat default: restored tabs are born from it (or from the
+// cache) before their host can report the chat's own model.
+const bootChatId = parseChatPageUrl(window.location.href)
+const chatBootRuntime: ChatBootRuntime | null = (() => {
+  if (!bootChatId || inheritedRuntimeSeed) return null
+  const runtime = readChatRuntimePresentation(presentationSeedStorage, bootChatId)
+  return runtime ? { chatId: bootChatId, runtime } : null
+})()
+;(window as Window & { __radiusChatBootRuntime?: ChatBootRuntime })
+  .__radiusChatBootRuntime = chatBootRuntime ?? undefined
 applyInternalPagePrivateState(presentationSeed?.profile.offTheRecord === true)
 
 if (urlPresentationSeed || initialComposerFocus) {
@@ -164,6 +177,7 @@ if (isChatRenderBenchmarkUrl() || isSubagentPage) {
     initialComposerFocus,
     startSurface: chatPageContextBootstrap.read().fresh || parseChatPageUrl(window.location.href) === null,
     presentationSeed,
+    chatRuntime: chatBootRuntime?.runtime,
     pageContext: pageContextForChat(chatPageContextBootstrap.read().seed,
       parseChatPageUrl(window.location.href), chatPageContextBootstrap.read().dismissedPageContextId),
     onRemovePageContext: chatPageContextBootstrap.dismiss,

@@ -106,21 +106,16 @@ export function normalizeRuntimeSelection(value: unknown): BrowserShellRuntimeSe
   }
 }
 
-function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null {
-  if (!isRecord(value) || !isRecord(value.profile) || !isRecord(value.runtime)) return null
-  const profileId = readString(value.profile.id)
-  const colorId = readString(value.profile.colorId)
-  const colorHex = readString(value.profile.colorHex)
-  const selection = normalizeRuntimeSelection(value.runtime.selection)
-  const modelLabel = readString(value.runtime.modelLabel)
-  const modelIcon = value.runtime.modelIcon
-  const intelligenceLabel = readString(value.runtime.intelligenceLabel)
-  const intelligenceBars = Number(value.runtime.intelligenceBars)
-  const intelligenceTotalBars = Number(value.runtime.intelligenceTotalBars)
+/** Validates the runtime block alone; shared with per-chat presentation memory. */
+export function parseNewtabPresentationRuntime(value: unknown): NewtabPresentationSeed['runtime'] | null {
+  if (!isRecord(value)) return null
+  const selection = normalizeRuntimeSelection(value.selection)
+  const modelLabel = readString(value.modelLabel)
+  const modelIcon = value.modelIcon
+  const intelligenceLabel = readString(value.intelligenceLabel)
+  const intelligenceBars = Number(value.intelligenceBars)
+  const intelligenceTotalBars = Number(value.intelligenceTotalBars)
   if (
-    !profileId ||
-    !colorId ||
-    !isColorHex(colorHex) ||
     !selection ||
     !modelLabel ||
     (modelIcon !== undefined && !['openai', 'claude', 'cursor', 'zai'].includes(modelIcon as string)) ||
@@ -128,11 +123,31 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
     !Number.isInteger(intelligenceBars) ||
     !Number.isInteger(intelligenceTotalBars) ||
     intelligenceTotalBars < 1 ||
-    typeof value.runtime.showSpeed !== 'boolean'
+    typeof value.showSpeed !== 'boolean'
   ) {
     return null
   }
   const normalizedIntelligenceTotalBars = Math.min(12, intelligenceTotalBars)
+
+  return {
+    selection,
+    modelLabel,
+    ...(modelIcon ? { modelIcon: modelIcon as BrandIconName } : {}),
+    intelligenceLabel,
+    intelligenceBars: Math.max(0, Math.min(normalizedIntelligenceTotalBars, intelligenceBars)),
+    intelligenceTotalBars: normalizedIntelligenceTotalBars,
+    showIntelligence: value.showIntelligence !== false,
+    showSpeed: value.showSpeed === true,
+  }
+}
+
+function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null {
+  if (!isRecord(value) || !isRecord(value.profile)) return null
+  const profileId = readString(value.profile.id)
+  const colorId = readString(value.profile.colorId)
+  const colorHex = readString(value.profile.colorHex)
+  const runtime = parseNewtabPresentationRuntime(value.runtime)
+  if (!profileId || !colorId || !isColorHex(colorHex) || !runtime) return null
 
   return {
     profile: {
@@ -141,16 +156,7 @@ function normalizedSeedInput(value: unknown): NewtabPresentationSeedInput | null
       colorHex,
       offTheRecord: value.profile.offTheRecord === true,
     },
-    runtime: {
-      selection,
-      modelLabel,
-      ...(modelIcon ? { modelIcon: modelIcon as BrandIconName } : {}),
-      intelligenceLabel,
-      intelligenceBars: Math.max(0, Math.min(normalizedIntelligenceTotalBars, intelligenceBars)),
-      intelligenceTotalBars: normalizedIntelligenceTotalBars,
-      showIntelligence: value.runtime.showIntelligence !== false,
-      showSpeed: value.runtime.showSpeed === true,
-    },
+    runtime,
   }
 }
 

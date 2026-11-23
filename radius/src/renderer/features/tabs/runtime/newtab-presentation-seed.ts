@@ -22,7 +22,7 @@ import {
 
 const { thinkingLevelIndicatorState } = thinkingLevelIndicator
 
-function presentationRuntimeForSelection(
+export function presentationRuntimeForSelection(
   selection: BrowserShellRuntimeSelection,
 ): NewtabPresentationSeed['runtime'] {
   const modelLabel = modelsForProvider(selection.provider)

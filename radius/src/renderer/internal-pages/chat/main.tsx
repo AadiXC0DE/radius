@@ -105,7 +105,12 @@ import {
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
 import { debugProjectGitBranchSync } from '@renderer/features/project-git/debug/project-git-branch-sync-debug'
-import { newtabPresentationSeedWithRuntimePatch } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
+import {
+  newtabPresentationSeedWithRuntimePatch,
+  presentationRuntimeForSelection,
+} from '@renderer/features/tabs/runtime/newtab-presentation-seed'
+import { rememberChatRuntimePresentation } from '@shared/chat/chat-runtime-presentation-memory'
+import { readChatBootRuntime } from './chat-boot-runtime'
 import {
   useAgentConnectGate,
   type AgentConnectGate,
@@ -335,6 +340,10 @@ const BOOTSTRAP_PRESENTATION_SEED = (
   window as Window & { __radiusNewtabPresentationSeed?: NewtabPresentationSeed }
 ).__radiusNewtabPresentationSeed ?? null
 applyRuntimeProviderPresentationSeed(BOOTSTRAP_PRESENTATION_SEED)
+// A restored chat's own model can belong to a provider whose catalog is still
+// loading; seed its label the same way so React matches the boot shell.
+const BOOT_CHAT_RUNTIME = readChatBootRuntime()
+applyRuntimeProviderPresentationSeed(BOOT_CHAT_RUNTIME)
 
 function getPresentationSeedStorage(): Storage | null {
   try {
@@ -1294,7 +1303,6 @@ function ChatInternalPage({
     applyTabSnapshot,
   } = useNewtabSnapshot(info, BOOTSTRAP_PRESENTATION_SEED)
   newtabSnapshotHandlersRef.current = { applyGlobalSnapshot, applyTabSnapshot }
-  const runtimeSelectionAuthoritative = runtimeDefaultsAuthoritative || Boolean(snapshot?.runtime)
 
   const postChatCommand = React.useCallback((command: ChatPageCommand) => {
     const chatApi = getRadiusCoreChatApi()
@@ -1616,15 +1624,30 @@ function ChatInternalPage({
     // selection until the host acknowledges it, including across first-submit
     // route adoption. Genuine conversation switches clear it above.
     : startRuntimeOverride
+  // Until the host answers, an existing chat keeps the runtime it last
+  // presented instead of flashing the shared new-chat default.
+  const rememberedChatRuntime = BOOT_CHAT_RUNTIME && BOOT_CHAT_RUNTIME.chatId === resolvedChatId
+    ? BOOT_CHAT_RUNTIME.runtime.selection : null
   const runtime = React.useMemo(() => {
     if (firstSubmitRuntime) return firstSubmitRuntime
     const snapshotRuntime = snapshot?.runtime
-    if (!snapshotRuntime) return localRuntimeOverride ?? defaultRuntime
+    if (!snapshotRuntime) return localRuntimeOverride ?? rememberedChatRuntime ?? defaultRuntime
     if (!localRuntimeOverride) return snapshotRuntime
     const snapshotRevision = snapshotRuntime.revision ?? -1
     const overrideRevision = localRuntimeOverride.revision ?? -1
     return overrideRevision > snapshotRevision ? localRuntimeOverride : snapshotRuntime
-  }, [defaultRuntime, firstSubmitRuntime, localRuntimeOverride, snapshot?.runtime])
+  }, [defaultRuntime, firstSubmitRuntime, localRuntimeOverride, rememberedChatRuntime, snapshot?.runtime])
+  // What an existing chat shows before its host snapshot (the remembered
+  // runtime, or the shared default) is presentation only. It can differ from
+  // the conversation's current choice, and a send carrying it would be
+  // accepted by the host and saved over that choice. So an existing chat sends
+  // only once its own snapshot has arrived, even if the shared defaults landed
+  // first. A choice the user made on this page is theirs to send.
+  const sendsOwnChoice = Boolean(firstSubmitRuntime || localRuntimeOverride)
+  const presentingRememberedRuntime = !snapshot?.runtime && !sendsOwnChoice && rememberedChatRuntime !== null
+  const awaitingChatSnapshot = Boolean(resolvedChatId) && !snapshot && !sendsOwnChoice
+  const runtimeSelectionAuthoritative = Boolean(snapshot?.runtime)
+    || (runtimeDefaultsAuthoritative && !presentingRememberedRuntime && !awaitingChatSnapshot)
   React.useEffect(() => {
     debugHarnessSelection('internal-chat:runtime-presented', {
       chatId: resolvedChatId, provider: runtime.provider, model: runtime.model,
@@ -1966,6 +1989,17 @@ function ChatInternalPage({
   )
   const showIntelligence = shouldShowIntelligenceControlForRuntimeModel(runtime.model)
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
+  const hasHostRuntime = Boolean(snapshot?.runtime)
+  React.useEffect(() => {
+    // Only a host-confirmed chat is remembered: before the first snapshot the
+    // presented runtime may still be the default this memory exists to replace.
+    if (!resolvedChatId || !hasHostRuntime) return
+    const presentation = presentationRuntimeForSelection(runtime)
+    // No label yet means this provider's catalog has not arrived. The catalog
+    // version reruns this once it has, so a raw model id is never remembered.
+    if (presentation.modelLabel === runtime.model) return
+    rememberChatRuntimePresentation(getPresentationSeedStorage(), resolvedChatId, presentation)
+  }, [hasHostRuntime, resolvedChatId, runtime, runtimeCatalogsVersion])
   // Runtime identity is trustworthy when it comes from the conversation
   // itself or an explicit user pick. A fresh start surface is only showing
   // `defaultRuntime`, which holds hardcoded fallbacks until a real settings
@@ -1978,6 +2012,8 @@ function ChatInternalPage({
   // didn't declare (the effort-flash bug) nor an empty/degenerate chip.
   const runtimeIdentityReady = Boolean(snapshot?.runtime)
     || Boolean(localRuntimeOverride)
+    // A restored chat's remembered runtime is the conversation's own identity.
+    || Boolean(rememberedChatRuntime)
     || (runtimeDefaultsReady && modelOptions.some((option) => option.id === runtime.model))
   const modelChangeEvents = React.useMemo(
     () => buildModelChangeEvents(userMessageEntries),

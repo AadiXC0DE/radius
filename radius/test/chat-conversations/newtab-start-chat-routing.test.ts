@@ -92,7 +92,13 @@ test('presentation seed cannot authorize a chat turn before Radius runtime state
   )
   assert.match(
     chatPageSource,
-    /const runtimeSelectionAuthoritative = runtimeDefaultsAuthoritative \|\| Boolean\(snapshot\?\.runtime\)/,
+    // Shared defaults authorize a new chat. An existing chat also needs its own
+    // snapshot, so a send never carries a default or remembered runtime over it.
+    /const runtimeSelectionAuthoritative = Boolean\(snapshot\?\.runtime\)\s*\|\| \(runtimeDefaultsAuthoritative && !presentingRememberedRuntime && !awaitingChatSnapshot\)/,
+  )
+  assert.match(
+    chatPageSource,
+    /const awaitingChatSnapshot = Boolean\(resolvedChatId\) && !snapshot && !sendsOwnChoice/,
   )
   assert.match(
     chatPageSource,
