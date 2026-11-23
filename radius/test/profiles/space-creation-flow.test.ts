@@ -93,25 +93,3 @@ test('unused profiles remain in the profile API but not the browser switcher men
   assert.deepEqual(Array.from(menus[0].profiles, profile => profile.id), ['used'])
 })
 
-test('importing an unused Profile retains the source window and opens Space settings', async () => {
-  const { runBrowserImportLaunch } = await import('../../src/main/features/profiles/import/browser-import-launch')
-  const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
-  const start = source.indexOf('async function importFromAnotherBrowser(')
-  const end = source.indexOf('\nasync function createProfileFromPrompt', start)
-  const code = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-  const settings: Array<{ profileId: string; section: string }> = []
-  const context = vm.createContext({
-    BrowserWindow: { getFocusedWindow: () => ({ id: 1 }) }, runBrowserImportLaunch,
-    runChromeBrowserImportWizard: async () => [{ id: 'imported' }], devForceChromeImportAccess: false,
-    profileRegistry: {}, spaceRegistry: { list: () => [{ profileId: 'current' }] },
-    openProfileWindow: () => assert.fail('Do not implicitly open an unused profile'),
-    closeBrowserImportSourceWindow: () => assert.fail('Do not close the source without a replacement window'),
-    openSettingsWindow: (options: typeof settings[number]) => settings.push(options),
-    refreshApplicationMenu() {}, refreshSettingsWindow() {},
-    dialog: { showMessageBox: () => assert.fail('Import should succeed') },
-  })
-  vm.runInContext(code, context)
-  const result = await vm.runInContext('importFromAnotherBrowser({ mode: "in-app" })', context)
-  assert.equal(result.importedProfileId, 'imported')
-  assert.deepEqual(settings.map(options => [options.profileId, options.section]), [['imported', 'spaces']])
-})

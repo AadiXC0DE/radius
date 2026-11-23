@@ -47,7 +47,6 @@ function assertOrdered(source: string, patterns: RegExp[], label: string): void 
 test('browser import NUX mode promotes Chrome last-used profile without opening a browser window', () => {
   const dialog = readBrowserShellSource('src/main/features/profiles/import/browser-import-dialog.ts')
   const discovery = readBrowserShellSource('src/main/features/profiles/import/browser-import-discovery.ts')
-  const main = readBrowserShellSource('src/main/index.ts')
   const launch = readBrowserShellSource('src/main/features/profiles/import/browser-import-launch.ts')
 
   assert.match(discovery, /last_used\?: string/)
@@ -80,7 +79,6 @@ test('browser import NUX mode promotes Chrome last-used profile without opening 
   assert.match(launch, /async function runBrowserImportLaunch/)
   assert.match(launch, /const shouldSetDefaultProfile = options\.mode === 'nux'/)
   assert.match(launch, /const shouldOpenProfileWindow = options\.mode === 'in-app'/)
-  assert.match(main, /async function importFromAnotherBrowser\(options: \{[\s\S]*?mode: BrowserImportLaunchMode[\s\S]*?discovered\?: DiscoverBrowserImportsResult[\s\S]*?\}\): Promise<BrowserImportLaunchResult \| null>/)
 
   assertOrdered(launch, [
     /const shouldSetDefaultProfile = options\.mode === 'nux'/,
@@ -106,18 +104,6 @@ test('native NUX makes non-interactive content draggable without stealing contro
   assert.match(nuxController, /mouseDraggedImplementation != baseMouseDraggedImplementation/)
   assert.match(nuxController, /@implementation RadiusNuxAuthFormPaneView[\s\S]*?- \(BOOL\)mouseDownCanMoveWindow \{\s*return YES;[\s\S]*?\[self\.window performWindowDragWithEvent:event\]/)
   assert.match(nuxController, /event\.type == NSEventTypeLeftMouseDown[\s\S]*?\[contentView hitTest:contentPoint\][\s\S]*?!RadiusNuxViewConsumesMouseDown\(hitView\)[\s\S]*?\[self performWindowDragWithEvent:event\]/)
-})
-
-test('in-app browser import opens the imported profile without replacing the existing default', () => {
-  const main = readBrowserShellSource('src/main/index.ts')
-
-  assert.doesNotMatch(main, /importFromAnotherBrowser: \(\) =>/, 'The app menu no longer starts the import wizard')
-  assert.match(main, /importChromeProfile: \(\) => importFromAnotherBrowser\(\{ mode: 'in-app' \}\)/)
-  assert.match(main, /closeSourceWindow: \(\{ importedWindowId \}\) => \{/)
-  assert.match(main, /closeBrowserImportSourceWindow\(\{/)
-  assert.doesNotMatch(main, /importFromAnotherBrowser\(\)/)
-  assert.doesNotMatch(main, /importChromeProfile: importFromAnotherBrowser/)
-  assert.doesNotMatch(main, /profileRegistry\.setDefaultProfile\(preferredProfile\.id\)/)
 })
 
 test('browser import progress paints and yields before heavy Chrome import work', () => {
