@@ -16,7 +16,7 @@ const quietConsole = new VirtualConsole()
 quietConsole.on('jsdomError', () => {})
 
 type AxApi = {
-  axSnapshot: (options?: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto' }) => { text: string; truncated: boolean; nodeCount: number; refCount: number; mode: 'full' | 'diff'; changed: number | null; empty?: boolean }
+  axSnapshot: (options?: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto'; budgetMs?: number }) => { text: string; truncated: boolean; nodeCount: number; refCount: number; mode: 'full' | 'diff'; changed: number | null; empty?: boolean }
   axNodeForRef: (ref: unknown) => Element | null
   axRefFor: (node: Element) => string
   resolve: (scope: ParentNode, descriptor: { kind: string; value: string }) => Element[]
