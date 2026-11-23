@@ -256,7 +256,7 @@ export class SpaceRegistry {
       || ids.some(id => !visible.some(space => space.id === id))) throw new Error('Space order changed. Try again.')
     const byId = new Map(this.spaces.map(space => [space.id, space]))
     const selected = new Set(ids)
-    this.commit([...ids.map(id => byId.get(id)!), ...this.spaces.filter(space => !selected.has(space.id))])
+    this.commit([...ids.flatMap(id => byId.get(id) ?? []), ...this.spaces.filter(space => !selected.has(space.id))])
   }
 
   /** A footer may expose only prepared Spaces. Keep all omitted slots intact. */
