@@ -8,6 +8,7 @@
   "main": "./out/main/main.js",
   "scripts": {
     "predev": "node ./scripts/prepare-dev-runtime.mjs",
+    "pretest": "node ./scripts/ensure-electron.cjs",
     "dev:settings:catalog": "node ./scripts/dev-native-settings.mjs --catalog",
     "dev:settings": "node ./scripts/dev-native-settings.mjs",
     "dev:nux-chat-streaming": "bash scripts/dev-nux-chat-streaming.sh",
