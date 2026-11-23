@@ -6,6 +6,10 @@ import { basename, join } from 'node:path'
 
 import { discoverBrowserImports } from '../../src/main/features/profiles/import/browser-import-discovery.ts'
 
+// Browser import reads macOS browser data folders (and Dia is macOS-only);
+// on other platforms discovery looks elsewhere, so these run on macOS only.
+const macOnly = { skip: process.platform !== 'darwin' ? 'browser import discovery reads macOS paths' : false }
+
 // Runs the real discovery against a synthetic home directory. Nothing reads the
 // user's real browsers: HOME points at a fresh temp folder for each test.
 function withTempHome(run: (home: string) => void): void {
@@ -36,7 +40,7 @@ function chromiumUserData(
   }))
 }
 
-test('discovery lists browsers in the fixed Dia, Chrome, Brave priority whatever order they were found in', () => {
+test('discovery lists browsers in the fixed Dia, Chrome, Brave priority whatever order they were found in', macOnly, () => {
   withTempHome((home) => {
     chromiumUserData(home, ['BraveSoftware', 'Brave-Browser'], { Default: { name: 'Brave Person' } })
     chromiumUserData(home, ['Google', 'Chrome'], { Default: { name: 'Chrome Person' } })
@@ -48,7 +52,7 @@ test('discovery lists browsers in the fixed Dia, Chrome, Brave priority whatever
   })
 })
 
-test('Chrome lists Default first, then other profiles by name in natural numeric order', () => {
+test('Chrome lists Default first, then other profiles by name in natural numeric order', macOnly, () => {
   withTempHome((home) => {
     // last_used does not reorder the discovered list: the NUX import dialog
     // promotes the last-used Chrome profile itself (preferredChromeImportProfile).
@@ -66,7 +70,7 @@ test('Chrome lists Default first, then other profiles by name in natural numeric
   })
 })
 
-test('Chrome without a last-used profile lists Default first', () => {
+test('Chrome without a last-used profile lists Default first', macOnly, () => {
   withTempHome((home) => {
     chromiumUserData(home, ['Google', 'Chrome'], {
       'Profile 1': { name: 'Second' },
@@ -80,7 +84,7 @@ test('Chrome without a last-used profile lists Default first', () => {
   })
 })
 
-test('a Chrome profile named after its account domain shows the account first name and domain', () => {
+test('a Chrome profile named after its account domain shows the account first name and domain', macOnly, () => {
   withTempHome((home) => {
     chromiumUserData(home, ['Google', 'Chrome'], {
       Default: { name: 'example.com', gaia_name: 'Quentin Smith', user_name: 'quentin@example.com' },
