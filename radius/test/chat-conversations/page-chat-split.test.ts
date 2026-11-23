@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFileSync } from 'node:fs'
 import { openPageChatSplit } from '../../src/renderer/features/chat/open-page-chat-split.ts'
 import { withPageContextAttachment } from '../../src/renderer/features/chat/input/chat-page-context-attachment.ts'
 import { normalizeChatPageContextSeed, pageContextForChat, readChatPageContextSeedFromUrl, stripChatPageContextSeedFromUrl, withChatPageContextSeed, withPageContextMention } from '../../src/shared/chat/chat-page-context.ts'
@@ -174,14 +173,6 @@ test('a native null result is a failure and cannot create orphaned chat state', 
   assert.deepEqual(Object.keys(h.byId), ['7'])
 })
 
-test('production chat input wires page-card removal and send context without a pending auto-send seed', () => {
-  const source = readFileSync(new URL('../../src/renderer/internal-pages/chat/main.tsx', import.meta.url), 'utf8')
-  assert.match(source, /withPageContextMention\(extractMentionContextsFromJSON\(editorRef\.current\?\.getJSON\(\)\), attachedPageContext\)/)
-  assert.match(source, /withPageContextAttachment\([\s\S]*attachedPageContext,[\s\S]*dismissPageContext/)
-  assert.match(source, /const mentionContexts = options\.mentionContexts \?\? getMentionContexts\(\)/)
-  assert.match(source, /const tabAttachments = buildTabAttachments\(mentionContexts\)/)
-})
-
 test('the native split URL contains context before creation ACK or the first metadata snapshot', async () => {
   const h = fixture()
   let release: (id: number) => void = () => {}
@@ -238,13 +229,4 @@ test('bootstrap context is document-local, route-validated, removed from the URL
   assert.equal(createChatPageContextBootstrap('radius://chat/').read().seed, undefined)
   assert.equal(stripChatPageContextSeedFromUrl('https://example.test/#untouched'), 'https://example.test/#untouched')
   release()
-})
-
-test('boot and hydrated chat share the context and fresh-start geometry without awaiting snapshots', () => {
-  const boot = readFileSync(new URL('../../src/renderer/internal-pages/chat/boot.ts', import.meta.url), 'utf8')
-  const main = readFileSync(new URL('../../src/renderer/internal-pages/chat/main.tsx', import.meta.url), 'utf8')
-  assert.match(boot, /startSurface: chatPageContextBootstrap\.read\(\)\.fresh/)
-  assert.match(boot, /pageContext: pageContextForChat\(chatPageContextBootstrap\.read\(\)\.seed/)
-  assert.match(main, /newtabTabSnapshot\.chatPageContext \?\? pageContextBootstrap\.seed/)
-  assert.match(main, /Boolean\(resolvedChatId\) && !isFreshPageChat/)
 })

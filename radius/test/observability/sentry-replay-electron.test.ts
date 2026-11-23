@@ -5,6 +5,8 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+
+import { electronBinarySkipReason } from '../helpers/electron-binary.ts'
 import { createFeedbackCorrelation } from '../../src/renderer/lib/observability/feedback-correlation.ts'
 
 const require = createRequire(import.meta.url)
@@ -26,7 +28,7 @@ test('feedback links to a recent captured error, preserves explicit links, and e
   assert.equal(event.contexts.feedback.associated_event_id, undefined)
 })
 
-test('Electron Replay captures masked layout and linked feedback without private content or debugger use', { skip: process.platform !== 'darwin' }, () => {
+test('Electron Replay captures masked layout and linked feedback without private content or debugger use', { skip: electronBinarySkipReason() }, () => {
   const root = mkdtempSync(join(tmpdir(), 'radius-sentry-replay-'))
   try {
     buildSync({ stdin: { contents: `import * as Sentry from '@sentry/electron/renderer';

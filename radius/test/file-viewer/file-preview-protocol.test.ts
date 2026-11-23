@@ -21,6 +21,7 @@ function fixture() {
   ), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   runInNewContext(code, { exports, require: (name: string) => {
     if (name === 'electron') return { session: { fromPartition } }
+    if (name === '@main/lib/chat/chat-visualization-protocol') return { registerVisualizationProtocolForSession: () => {} }
     assert.equal(name, '@main/lib/files/file-preview-stream')
     return { BROWSER_SHELL_FILE_PREVIEW_SCHEME: 'radius-file-preview', handleBrowserShellFilePreviewRequest: () => {} }
   } })

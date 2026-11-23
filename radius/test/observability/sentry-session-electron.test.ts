@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
+import { electronBinarySkipReason } from '../helpers/electron-binary.ts'
+
 const require = createRequire(import.meta.url)
 const { buildSync } = createRequire(require.resolve('tsx/package.json'))('esbuild') as { buildSync: (options: Record<string, unknown>) => void }
-test('pinned Electron delivers errors and logs from default, existing and new partitions without debugger attachment', { skip: process.platform !== 'darwin' }, () => {
+test('pinned Electron delivers errors and logs from default, existing and new partitions without debugger attachment', { skip: electronBinarySkipReason() }, () => {
   const root = mkdtempSync(join(tmpdir(), 'radius-sentry-runtime-'))
   try {
     buildSync({ entryPoints: ['src/main/lib/observability/sentry-session-protocol.ts'], outfile: join(root, 'protocol.cjs'), bundle: true, platform: 'node', external: ['electron'] })

@@ -37,7 +37,7 @@ test('internal chat pages can read and subscribe to live keyboard preferences', 
     assert.ok(requests.includes('settings.getChatModelFavorites'))
     assert.ok(requests.includes('settings.updateChatModelFavorite'))
     assert.ok(subscriptions.includes('settings.onChatModelFavoritesUpdated'))
-    assert.equal(requests.includes('settings.updatePreferences'), false)
+    // Chat's validated updatePreferences grant is covered by its own dispatch test.
     assert.equal(requests.includes('settings.getPreferences'), false)
   }
 })
