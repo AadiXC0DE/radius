@@ -7,6 +7,11 @@
 //   node scripts/run-test-suites.mjs settings   only test:settings (names without the test: prefix)
 
 import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+// RADIUS_TEST_SCOPE=portable|macos splits test files between CI's Linux and
+// macOS jobs (see test/helpers/test-scope.mjs and test/macos-only.json).
+const scopeHook = fileURLToPath(new URL('../test/helpers/test-scope.mjs', import.meta.url))
 
 export const SUITES = [
   'sync', 'rampart:unit', 'dev-launch', 'content-blocking', 'bookmarks', 'passwords', 'pip', 'profiles',
@@ -27,11 +32,13 @@ function main(selected) {
   for (const suite of suites) {
     const started = Date.now()
     console.log(`\n=== test:${suite}`)
-    const result = spawnSync('pnpm', ['run', `test:${suite}`], { stdio: 'inherit', shell: process.platform === 'win32' })
+    const env = { ...process.env }
+    if (env.RADIUS_TEST_SCOPE) env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --import=${scopeHook}`.trim()
+    const result = spawnSync('pnpm', ['run', `test:${suite}`], { stdio: 'inherit', env, shell: process.platform === 'win32' })
     const seconds = Math.round((Date.now() - started) / 1000)
     results.push({ suite, ok: result.status === 0, seconds })
   }
-  console.log('\n=== Radius test suites')
+  console.log(`\n=== Radius test suites${process.env.RADIUS_TEST_SCOPE ? ` (scope: ${process.env.RADIUS_TEST_SCOPE})` : ''}`)
   for (const { suite, ok, seconds } of results) console.log(`${ok ? 'pass' : 'FAIL'}  test:${suite}  ${seconds}s`)
   const failed = results.filter((result) => !result.ok)
   console.log(failed.length ? `\n${failed.length} of ${results.length} suites failed` : `\nAll ${results.length} suites passed`)
