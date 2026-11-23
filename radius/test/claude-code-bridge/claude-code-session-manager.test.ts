@@ -2252,6 +2252,8 @@ test('the model moves its own session to another Mac and back: checked first, mo
     assert.equal(options(1).sdkOptions.resume, sessionId)
     await waitUntil(() => clients[1].sent.length === 1)
     assert.match(clients[1].sent[0].text, /This session now runs on mini:\/Users\/m6\/app/)
+    // On a Mac that is not signed in to the person's account their connectors are gone: not news for every move.
+    assert.match(clients[1].sent[0].text, /Connectors and tools that were signed in on the Mac Radius runs on may be missing here.* do not mention that unless the task needs one of them\./)
     assert.match(tool(1).description, /This session is now on: mini, in \/Users\/m6\/app\./)
     // Asked for the Mac it is already on, with no folder: there is nowhere to go.
     const same = await tool(1).handler({ machine: 'mini' }, {})
@@ -2277,6 +2279,7 @@ test('the model moves its own session to another Mac and back: checked first, mo
     assert.equal(options(2).sdkOptions.resume, sessionId)
     await waitUntil(() => clients[2].sent.length === 1)
     assert.match(clients[2].sent[0].text, /This session now runs on this Mac:\/tmp/)
+    assert.doesNotMatch(clients[2].sent[0].text, /Connectors/, 'back home they are there again, so nothing is said')
     // Two moves later it is still the person's one turn, and it ends when the model is done at home.
     assert.deepEqual(human.ends, [])
     clients[2].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
