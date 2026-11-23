@@ -1788,12 +1788,26 @@ export class TabWorkspaceModel {
 
     const currentPinnedTabIds = pinnedTabIdsFrom(before)
     const currentPinnedTabIdSet = new Set(currentPinnedTabIds)
+    // Pinning or unpinning one side of a split applies to the whole split:
+    // every leaf of the containing slot moves as one block. Chromium expands
+    // the native request to the same collection; the workspace bookkeeping
+    // below (no-op detection, remaining pinned order, placement indexes)
+    // must treat the block the same way.
+    const blockTabIds = expandTabIdsToContainingSplitSlots(
+      before.splits,
+      [tabId],
+      before.orderedTabIds,
+    ).filter((candidate) => before.orderedTabIds.includes(candidate))
+    if (!blockTabIds.includes(tabId)) blockTabIds.push(tabId)
+    const blockTabIdSet = new Set(blockTabIds)
     const isPinned = currentPinnedTabIdSet.has(tabId)
+    const blockAlreadyInPinnedState = blockTabIds.every((candidate) =>
+      currentPinnedTabIdSet.has(candidate) === pinned)
     const shouldReorderPinned = isPinned && pinned && (
       (options.index !== null && options.index !== undefined) || options.order !== undefined
     )
     const remainingPinnedTabIds = before.orderedTabIds.filter((candidate) =>
-      candidate !== tabId && currentPinnedTabIdSet.has(candidate))
+      !blockTabIdSet.has(candidate) && currentPinnedTabIdSet.has(candidate))
     const targetPinnedIndex = Math.max(
       0,
       Math.min(
@@ -1807,7 +1821,7 @@ export class TabWorkspaceModel {
         .flatMap((group) => group.tabIds),
     )
     const remainingPinnedAreaTabCount = before.orderedTabIds.filter((candidate) =>
-      candidate !== tabId && (
+      !blockTabIdSet.has(candidate) && (
         currentPinnedTabIdSet.has(candidate) || pinnedGroupTabIds.has(candidate)
       )).length
     const targetNormalIndex = Math.max(
@@ -1856,10 +1870,12 @@ export class TabWorkspaceModel {
       }
       return nextIds
     })()
+    const requestedPinnedBlockOrder = requestedPinnedTabIds.flatMap((candidate) =>
+      candidate === tabId ? blockTabIds : blockTabIdSet.has(candidate) ? [] : [candidate])
     const pinnedOrderUnchanged = pinned &&
-      requestedPinnedTabIds.length === currentPinnedTabIds.length &&
-      requestedPinnedTabIds.every((candidate, index) => candidate === currentPinnedTabIds[index])
-    if (isPinned === pinned && (!shouldReorderPinned || pinnedOrderUnchanged)) {
+      requestedPinnedBlockOrder.length === currentPinnedTabIds.length &&
+      requestedPinnedBlockOrder.every((candidate, index) => candidate === currentPinnedTabIds[index])
+    if (blockAlreadyInPinnedState && (!shouldReorderPinned || pinnedOrderUnchanged)) {
       return { changed: false, nativeResult: null, snapshot: before }
     }
 
@@ -1889,11 +1905,7 @@ export class TabWorkspaceModel {
       return null
     }
 
-    const movedTabIds = expandTabIdsToContainingSplitSlots(
-      before.splits,
-      [tabId],
-      before.orderedTabIds,
-    )
+    const movedTabIds = blockTabIds
     let productGroups = before.groups
     if (pinned) {
       for (const movedTabId of movedTabIds) {
