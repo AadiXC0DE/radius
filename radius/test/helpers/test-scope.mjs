@@ -33,7 +33,7 @@ function testFileOfThisProcess() {
   // processes a test starts (they inherit NODE_OPTIONS and NODE_TEST_CONTEXT).
   if (!process.env.NODE_TEST_CONTEXT || process.versions.electron) return null
   const entry = process.argv[1]
-  if (!entry || !/\.test\.(?:[cm]?js|[cm]?ts)$/.test(entry)) return null
+  if (!entry || !/\.test\.(?:[cm]?jsx?|[cm]?tsx?)$/.test(entry)) return null
   const file = relative(radiusRoot, entry).split(sep).join('/')
   return file.startsWith('..') ? null : file
 }
