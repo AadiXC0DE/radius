@@ -14,8 +14,8 @@ const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 
-const LOCK_STALE_MS = 15 * 60 * 1000
-const LOCK_WAIT_MS = 20 * 60 * 1000
+const LOCK_PID_GRACE_MS = 10 * 1000
+const LOCK_WAIT_MS = 30 * 60 * 1000
 
 function packageDir() {
   return path.dirname(require.resolve('electron/package.json', { paths: [path.join(__dirname, '..')] }))
@@ -71,18 +71,39 @@ function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error.code === 'EPERM'
+  }
+}
+
+/** The lock is a directory holding its owner's pid. It is reclaimed only once
+ * that process has exited, however long a slow download takes. */
 function withLock(dir, fn) {
   const lock = path.join(dir, '.radius-install.lock')
+  const owner = path.join(lock, 'pid')
   const deadline = Date.now() + LOCK_WAIT_MS
   for (;;) {
     try {
       fs.mkdirSync(lock)
+      fs.writeFileSync(owner, String(process.pid))
       break
     } catch (error) {
       if (error.code !== 'EEXIST') throw error
-      try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { recursive: true, force: true })
-      } catch {}
+      let pid = NaN
+      try { pid = Number(fs.readFileSync(owner, 'utf8')) } catch {}
+      // A lock with no pid yet belongs to a caller between mkdir and write;
+      // give it a moment before treating it as abandoned.
+      const abandoned = Number.isInteger(pid) && pid > 0
+        ? !processAlive(pid)
+        : Date.now() - safeMtime(lock) > LOCK_PID_GRACE_MS
+      if (abandoned) {
+        fs.rmSync(lock, { recursive: true, force: true })
+        continue
+      }
       if (Date.now() > deadline) throw new Error(`Timed out waiting for another Electron install (${lock})`)
       sleep(500)
     }
@@ -90,8 +111,14 @@ function withLock(dir, fn) {
   try {
     return fn()
   } finally {
-    fs.rmSync(lock, { recursive: true, force: true })
+    let pid = NaN
+    try { pid = Number(fs.readFileSync(owner, 'utf8')) } catch {}
+    if (pid === process.pid) fs.rmSync(lock, { recursive: true, force: true })
   }
+}
+
+function safeMtime(file) {
+  try { return fs.statSync(file).mtimeMs } catch { return Date.now() }
 }
 
 function ensureElectron() {
@@ -110,7 +137,7 @@ function ensureElectron() {
   })
 }
 
-module.exports = { ensureElectron, installProblem, machOComplete }
+module.exports = { ensureElectron, installProblem, machOComplete, withLock }
 
 if (require.main === module) {
   try {

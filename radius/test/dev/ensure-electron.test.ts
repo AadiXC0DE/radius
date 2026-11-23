@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-const { installProblem, machOComplete } = createRequire(import.meta.url)('../../scripts/ensure-electron.cjs') as {
+const { installProblem, machOComplete, withLock } = createRequire(import.meta.url)('../../scripts/ensure-electron.cjs') as {
   installProblem(dir: string): string | null
   machOComplete(file: string): boolean
+  withLock<T>(dir: string, fn: () => T): T
 }
 
 /** A thin 64-bit Mach-O with one segment covering bytes [0, segmentEnd). */
@@ -55,4 +57,24 @@ test('a truncated Electron Framework is reported on macOS', { skip: process.plat
   const dir = electronPackage('1.2.3', '1.2.3')
   writeFileSync(join(dir, 'dist/Electron.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework'), machO(4096, 2048))
   assert.equal(installProblem(dir), 'Electron Framework is incomplete')
+})
+
+/** A pid that belonged to a process which has since exited. */
+function exitedPid(): number {
+  const result = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'])
+  return Number(result.stdout.toString())
+}
+
+test('a lock left by an exited installer is taken over', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ensure-electron-lock-'))
+  mkdirSync(join(dir, '.radius-install.lock'))
+  writeFileSync(join(dir, '.radius-install.lock/pid'), String(exitedPid()))
+  assert.equal(withLock(dir, () => readFileSync(join(dir, '.radius-install.lock/pid'), 'utf8')), String(process.pid))
+  assert.equal(existsSync(join(dir, '.radius-install.lock')), false)
+})
+
+test('a caller never removes a lock another caller now owns', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ensure-electron-lock-'))
+  withLock(dir, () => writeFileSync(join(dir, '.radius-install.lock/pid'), String(process.ppid)))
+  assert.equal(readFileSync(join(dir, '.radius-install.lock/pid'), 'utf8'), String(process.ppid))
 })
