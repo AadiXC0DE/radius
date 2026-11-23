@@ -233,7 +233,7 @@ final class RadiusNativeDimensionalIconTests: XCTestCase {
         XCTAssertGreaterThan(pixels.colorAt(x: 18, y: 18)?.alphaComponent ?? 0, 0.9)
         let favicon = RadiusNativeTabFaviconView(frame: .init(x: x, y: y + 3, width: 18, height: 18))
         favicon.image = image; favicon.imageScaling = .scaleProportionallyUpOrDown
-        favicon.setActivity(nil, dark: dark); canvas.addSubview(favicon)
+        canvas.addSubview(favicon)
         let picker = RadiusNativeFileIconView(frame: .init(x: x + 27, y: y, width: 24, height: 24))
         picker.configure(.resolve(path: example.name), dark: dark, increasedContrast: false)
         canvas.addSubview(picker)

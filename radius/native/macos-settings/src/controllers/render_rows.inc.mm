@@ -53,6 +53,9 @@
     return segmentWidth;
   };
   CGFloat (^textWidthForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    if ([row[@"kind"] isEqual:@"selection"]) {
+      return [RadiusSettingsImportChoiceRow textWidthForRowWidth:contentWidth];
+    }
     CGFloat iconInset = NativeString(row[@"leadingIcon"], @"").length ? 38 : 0;
     if ([row[@"checkboxValue"] isKindOfClass:NSNumber.class] || [row[@"toggleValue"] isKindOfClass:NSNumber.class]) {
       CGFloat accessories = MenuOptionsForRow(row).count ? 140 : 0;
@@ -60,6 +63,7 @@
       return MAX(1,innerWidth - 60.0 - iconInset - accessories);
     }
     CGFloat available = innerWidth - iconInset;
+    if ([@[@"loading", @"success"] containsObject:row[@"statusAccessory"]] || [row[@"reserveStatusAccessory"] boolValue]) available -= 24;
     if ([@[@"input", @"slider", @"stepper"] containsObject:row[@"kind"]]) available -= 230;
     NSUInteger segmentCount = SegmentOptionsForRow(row).count;
     if (segmentCount > 0) available -= segmentWidthForRow(row) * segmentCount + 26.0;
@@ -75,11 +79,15 @@
     return MAX(1.0, available);
   };
   CGFloat (^captionHeightForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    if ([row[@"kind"] isEqual:@"selection"]) {
+      return [RadiusSettingsImportChoiceRow detailHeightForText:RadiusSettingsCaption(row) rowWidth:contentWidth];
+    }
     NSTextField* measurement = [NSTextField wrappingLabelWithString:RadiusSettingsCaption(row)];
     measurement.font = [NSFont systemFontOfSize:12];
     return MAX(15.0, ceil([measurement.cell cellSizeForBounds:NSMakeRect(0, 0, textWidthForRow(row), CGFLOAT_MAX)].height));
   };
   CGFloat (^heightForRow)(NSDictionary*) = ^CGFloat(NSDictionary* row) {
+    if ([row[@"kind"] isEqual:@"illustration"]) return 174;
     if ([row[@"kind"] isEqual:@"editor"]) return 196;
     if ([row[@"kind"] isEqual:@"note"]) {
       NSTextField* measurement = RadiusSettingsNote(NativeString(row[@"label"], @""), NSZeroRect);
@@ -100,6 +108,7 @@
       currentSection = [@{
         @"title" : NativeString(row[@"label"], @""),
         @"rows" : [NSMutableArray array],
+        @"plain" : @([row[@"sectionStyle"] isEqual:@"plain"]),
       } mutableCopy];
       [sections addObject:currentSection];
     } else if (currentSection) {
@@ -116,7 +125,7 @@
 
   CGFloat y = RadiusSettingsPageInset;
   if (NativeString(pane[@"introTitle"], @"").length) {
-    y = RadiusSettingsIntro(self.paneContainer, pane[@"introTitle"], NativeString(pane[@"introDescription"], @""), NativeString(pane[@"id"], @"about"), NativeString(pane[@"toolbarIcon"], @"gearshape"));
+    y = RadiusSettingsIntro(self.paneContainer, pane[@"introTitle"], NativeString(pane[@"introDescription"], @""), NativeString(pane[@"parentPaneId"], NativeString(pane[@"id"], @"about")), NativeString(pane[@"toolbarIcon"], @"gearshape"));
   }
 
   for (NSDictionary* section in sections) {
@@ -142,7 +151,9 @@
     }
 
     // Card background (rounded rect, Apple Settings style)
-    RadiusSettingsGroupView* card = RadiusSettingsGroup(NSMakeRect(sidePadding, y, contentWidth, cardHeight), YES);
+    NSView* card = [section[@"plain"] boolValue]
+      ? [[FlippedView alloc] initWithFrame:NSMakeRect(sidePadding,y,contentWidth,cardHeight)]
+      : RadiusSettingsGroup(NSMakeRect(sidePadding, y, contentWidth, cardHeight), YES);
     [self.paneContainer addSubview:card];
 
     // Render rows inside card
@@ -198,13 +209,27 @@
         captionField.frame = NSMakeRect(textPadding, labelY + 18.0, textWidthForRow(row), captionHeight);
       }
 
-      if ([kind isEqual:@"note"]) {
+      if ([kind isEqual:@"illustration"]) {
+        NSImage* artwork = [[NSImage alloc] initWithContentsOfFile:NativeString(row[@"imagePath"], @"")];
+        if (artwork) {
+          CGImageRef original = [artwork CGImageForProposedRect:nil context:nil hints:nil];
+          if (original && [row[@"id"] isEqual:@"safari-export-guide"]) {
+            CGFloat w = CGImageGetWidth(original), h = CGImageGetHeight(original);
+            CGImageRef crop = CGImageCreateWithImageInRect(original, CGRectMake(w*.27,h*.52,w*.73,h*.43));
+            if (crop) { artwork = [[NSImage alloc] initWithCGImage:crop size:NSZeroSize]; CGImageRelease(crop); }
+          }
+          NSImageView* illustration = [[NSImageView alloc] initWithFrame:NSInsetRect(rowView.bounds,12,12)];
+          illustration.image = artwork; illustration.imageScaling = NSImageScaleProportionallyUpOrDown;
+          illustration.accessibilityLabel = label; [rowView addSubview:illustration];
+        }
+      } else if ([kind isEqual:@"note"]) {
         [rowView addSubview:RadiusSettingsNote(label, NSMakeRect(cardPaddingH, 10, innerWidth, thisRowHeight - 20))];
-      } else if ([kind isEqual:@"radio"]) {
-        RadiusSettingsChoiceRow* choice = [RadiusSettingsChoiceRow buttonWithTitle:label target:self action:@selector(performNativeRowAction:)];
+      } else if ([kind isEqual:@"radio"] || [kind isEqual:@"selection"]) {
+        RadiusSettingsChoiceRow* choice = [([kind isEqual:@"selection"] ? RadiusSettingsImportChoiceRow.class : RadiusSettingsChoiceRow.class) buttonWithTitle:label target:self action:@selector(performNativeRowAction:)];
         choice.detail = caption; choice.frame = rowView.bounds;
+        if ([kind isEqual:@"selection"]) ((RadiusSettingsImportChoiceRow*)choice).wrapsDetail = YES;
         choice.state = [row[@"selected"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-        choice.accessibilityRole = NSAccessibilityRadioButtonRole; choice.accessibilityValue = @([row[@"selected"] boolValue]);
+        choice.accessibilityRole = [kind isEqual:@"selection"] ? NSAccessibilityCheckBoxRole : NSAccessibilityRadioButtonRole; choice.accessibilityValue = @([row[@"selected"] boolValue]);
         choice.accessibilityLabel = label; choice.accessibilityHelp = caption;
         choice.enabled = actionPayload != nil && (!row[@"enabled"] || [row[@"enabled"] boolValue]);
         objc_setAssociatedObject(choice,kActionPayloadKey,actionPayload,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -270,6 +295,7 @@
         [checkbox sizeToFit];
         checkbox.target = self;
         checkbox.action = @selector(performNativeCheckboxAction:);
+        checkbox.identifier = [NSString stringWithFormat:@"%@:%@", self.selectedPaneId ?: @"rows", row[@"id"] ?: row[@"label"]];
         checkbox.accessibilityLabel = label;
         checkbox.accessibilityHelp = caption;
         checkbox.enabled = actionPayload != nil && (!row[@"enabled"] || [row[@"enabled"] boolValue]);
@@ -301,6 +327,30 @@
         if (captionField) [rowView addSubview:captionField];
 
         CGFloat rightEdge = contentWidth - cardPaddingH;
+        NSString* status = NativeString(row[@"statusAccessory"], @"none");
+        BOOL hasStatus = [@[@"loading", @"success"] containsObject:status];
+        if (hasStatus || [row[@"reserveStatusAccessory"] boolValue]) {
+          NSRect statusFrame = NSMakeRect(rightEdge-16, floor((thisRowHeight-16)/2), 16, 16);
+          if ([status isEqual:@"loading"]) {
+            NSProgressIndicator* spinner = [[NSProgressIndicator alloc] initWithFrame:statusFrame];
+            spinner.identifier = NativeString(row[@"id"], @"loading");
+            spinner.style = NSProgressIndicatorStyleSpinning;
+            spinner.controlSize = NSControlSizeSmall;
+            spinner.indeterminate = YES;
+            spinner.displayedWhenStopped = NO;
+            spinner.usesThreadedAnimation = YES;
+            spinner.accessibilityLabel = label;
+            [rowView addSubview:spinner];
+            [spinner startAnimation:nil];
+          } else if ([status isEqual:@"success"]) {
+            NSImageView* check = [[NSImageView alloc] initWithFrame:statusFrame];
+            check.image = [NSImage imageWithSystemSymbolName:@"checkmark.circle.fill" accessibilityDescription:@"Complete"];
+            check.contentTintColor = NSColor.systemGreenColor;
+            check.identifier = NativeString(row[@"id"], @"success");
+            [rowView addSubview:check];
+          }
+          rightEdge -= 24;
+        }
 
         if (segmentOptions.count > 0) {
           // Segmented control: a short, mutually exclusive choice (e.g.

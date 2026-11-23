@@ -735,6 +735,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     hydrateConversation: (request: unknown) => requestOne(client, 'agent.hydrateConversation', request),
     resumeAdvice: (request: unknown) => requestOne(client, 'agent.resumeAdvice', request),
     dismissResumeWarning: (request: unknown) => requestOne(client, 'agent.dismissResumeWarning', request),
+    connectAuth: (request: unknown) => requestOne(client, 'agent.connectAuth', request),
     getSubagents: (request: unknown) => requestOne(client, 'agent.getSubagents', request),
     getBackgroundTasks: (request: unknown) => requestOne(client, 'agent.getBackgroundTasks', request),
     stopBackgroundTask: (request: unknown) => requestOne(client, 'agent.stopBackgroundTask', request),

@@ -1932,15 +1932,15 @@ test('codex bridge thread store persists conversation to Codex thread mapping', 
 })
 
 test('codex bridge runtime model defaults to a visible harness model and preserves overrides', () => {
-  assert.equal(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, 'codex-bridge/gpt-6.1-sol')
-  assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), 'gpt-6.1-sol')
+  assert.equal(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, 'codex-bridge/gpt-6.2-sol')
+  assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), 'gpt-6.2-sol')
   assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.1-codex'), 'gpt-5.1-codex')
   assert.equal(codexModelFromRuntimeModel('gpt-5.1-codex'), 'gpt-5.1-codex')
   assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.6-radius'), 'gpt-5.6-sol')
   assert.equal(codexModelFromRuntimeModel('gpt-5.6-radius'), 'gpt-5.6-sol')
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/default'), {
     credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
-    modelId: 'gpt-6.1-sol',
+    modelId: 'gpt-6.2-sol',
     runtimeModelId: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   })
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/openai/gpt-5.5'), {
@@ -2298,8 +2298,8 @@ test('codex runtime extension sends the default harness model with sandbox confi
     },
   })
 
-  assert.equal(config.thread.model, 'gpt-6.1-sol')
-  assert.equal(config.turn.model, 'gpt-6.1-sol')
+  assert.equal(config.thread.model, 'gpt-6.2-sol')
+  assert.equal(config.turn.model, 'gpt-6.2-sol')
   assert.equal('modelProvider' in config.thread, false)
   assert.deepEqual(config.thread.config, {
     sandbox_mode: 'workspace-write',
@@ -2345,8 +2345,8 @@ test('codex runtime extension falls back to the default app-server model for tur
     },
   })
 
-  assert.equal(config.thread.model, 'gpt-6.1-sol')
-  assert.equal(config.turn.model, 'gpt-6.1-sol')
+  assert.equal(config.thread.model, 'gpt-6.2-sol')
+  assert.equal(config.turn.model, 'gpt-6.2-sol')
 })
 
 test('codex runtime extension maps auto-approve to native auto-review', () => {
@@ -2978,3 +2978,78 @@ test('codex bridge steer rejects when there is no active run', async () => {
     /No active Codex turn to steer/,
   )
 })
+
+for (const signal of ['notification', 'response'] as const) {
+  test(`codex accepts steering as soon as native turn startup exposes its ${signal}`, { timeout: 10_000 }, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'radius-codex-startup-steer-'))
+    const receiptPath = join(dir, 'steer.json')
+    const codexHomePath = join(dir, 'codex-home')
+    await mkdir(codexHomePath)
+    const runtime = await writeFakeBundledCodex(dir, `
+      import readline from 'node:readline'
+      import { writeFileSync } from 'node:fs'
+      const send = message => process.stdout.write(JSON.stringify(message) + '\\n')
+      let startId
+      readline.createInterface({ input: process.stdin }).on('line', line => {
+        const message = JSON.parse(line)
+        if (message.method === 'initialize') send({ id: message.id, result: {} })
+        if (message.method === 'thread/start') send({ id: message.id, result: { thread: { id: 'thread-steer' } } })
+        if (message.method === 'turn/start') {
+          startId = message.id
+          if (${JSON.stringify(signal)} === 'notification') {
+            // Hold the start response until steering arrives: waiting for that
+            // response instead of turn/started would deadlock this fixture.
+            send({ method: 'turn/started', params: { threadId: 'thread-steer', turn: { id: 'turn-steer' } } })
+          } else {
+            send({ id: startId, result: { turn: { id: 'turn-steer', status: 'running' } } })
+          }
+        }
+        if (message.method === 'turn/steer') {
+          writeFileSync(${JSON.stringify(receiptPath)}, JSON.stringify(message.params))
+          send({ id: message.id, result: { turnId: 'turn-steer' } })
+          if (${JSON.stringify(signal)} === 'notification') send({ id: startId, result: { turn: { id: 'turn-steer' } } })
+          send({ method: 'turn/completed', params: { threadId: 'thread-steer', turn: { id: 'turn-steer', status: 'completed', items: [], error: null } } })
+        }
+      })
+    `)
+    const restoreResourcesPath = useProcessResourcesPath(runtime.resourcesPath)
+    const requestId = `request-startup-steer-${signal}`
+    const endPayloads: BrowserShellChatEndPayload[] = []
+    let delivery: Promise<void> | undefined
+    try {
+      await runCodexBridgeChat({
+        requestId, chatId: requestId, cwd: dir, environment: { CODEX_HOME: codexHomePath },
+        request: {
+          requestId, conversationId: `${requestId}-${Date.now()}`, sessionId: requestId,
+          context: {
+            identity: { browserTabId: 1, conversationId: requestId, sessionId: requestId,
+              scopeId: requestId, projectPath: dir, persistenceRootPath: join(dir, 'persist') },
+            runtime: { provider: 'codex-bridge', model: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+              intelligenceLevel: 'medium', speed: 'standard', agentExecutionMode: 'project', permissionMode: 'ask' },
+            openBrowserTabs: [],
+          },
+          request: { scopeId: requestId, messages: [
+            { id: 'user-start', role: 'user', parts: [{ type: 'text', text: 'Begin.' }] },
+          ] },
+        },
+        sink: {
+          readyForSteer: () => { delivery ??= steerCodexBridgeRun(requestId, 'Use the new approach') },
+          emitCanonicalEvents: () => {},
+          authFallback: message => assert.fail(message),
+          end: payload => { endPayloads.push(payload) },
+        },
+      })
+      assert.ok(delivery, 'native readiness must release the waiting steer')
+      await delivery
+      const receipt = JSON.parse(await readFile(receiptPath, 'utf8'))
+      assert.equal(receipt.threadId, 'thread-steer')
+      assert.equal(receipt.expectedTurnId, 'turn-steer')
+      assert.ok(receipt.input.some((item: { text?: string }) => item.text === 'Use the new approach'))
+      assert.equal(endPayloads.at(-1)?.ok, true)
+    } finally {
+      abortCodexBridgeRun(requestId)
+      restoreResourcesPath()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+}

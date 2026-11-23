@@ -67,6 +67,19 @@ public struct RadiusTabPresentationItem: Equatable, Identifiable, Sendable {
       groupFaviconPreview: groupFaviconPreview, frame: frame)
   }
 
+  /// Only the sidebar replica changes while a pane is being extracted.
+  /// Keep the canonical row identity/geometry so hit testing stays stable.
+  func previewExcludingPane(_ tabID: Int) -> Self? {
+    guard tabIds.count > 1, tabIds.contains(tabID) else { return nil }
+    let remaining = tabIds.filter { $0 != tabID }
+    let remainingSegments = segments.filter { $0.tabId != tabID }
+    return .init(id: id, kind: kind, tabIds: remaining, groupId: groupId,
+      title: remainingSegments.map(\.title).joined(separator: " · "),
+      active: remainingSegments.contains(where: \.active), pinned: pinned,
+      collapsed: collapsed, segments: remaining.count > 1 ? remainingSegments : [],
+      groupFaviconPreview: groupFaviconPreview, frame: frame)
+  }
+
   /// Layout changes are consumed by the motion/layout system, not by text,
   /// image, hover or accessibility-content reconstruction. Keep model identity
   /// and every non-geometric presentation field in this comparison.
@@ -309,35 +322,46 @@ public enum RadiusTabLayoutEngine {
         Int(floor((availableWidth + spacing) / (minimumWidth + spacing)))
       )
       let columnCount = min(pinnedSlots.count, maximumColumnCount)
-      let tileWidth = max(
-        minimumWidth,
-        ((availableWidth - CGFloat(columnCount - 1) * spacing) / CGFloat(columnCount)).rounded()
-      )
+      // Use the minimum number of rows, then balance their occupancy. Filling
+      // each row to capacity first would strand tile seven in a full-width row.
+      let rowCount = (pinnedSlots.count - 1) / columnCount + 1
+      let shortRowColumnCount = pinnedSlots.count / rowCount
+      let longRowCount = pinnedSlots.count % rowCount
       let tileHeight = CGFloat(metrics.pinnedTileHeight)
-      for (index, descriptor) in pinnedSlots.enumerated() {
-        let ids = descriptor.tabIds
-        guard let tab = ids.compactMap({ tabsById[$0] }).first else { continue }
-        let column = index % columnCount
-        let row = index / columnCount
-        let frame = CGRect(
-          x: leftInset + CGFloat(column) * (tileWidth + spacing),
-          y: y + CGFloat(row) * (tileHeight + spacing),
-          width: tileWidth,
-          height: tileHeight
-        )
-        items.append(RadiusTabPresentationItem(
-          id: "slot:\(descriptor.id)",
-          kind: .pinnedTab,
-          tabIds: ids,
-          groupId: nil,
-          title: tab.title.isEmpty ? "New Tab" : tab.title,
-          active: ids.contains(state.activeTabId ?? -1),
-          pinned: true,
-          collapsed: false,
-          frame: frame
-        ))
+      let rowWidth = max(minimumWidth, availableWidth)
+      var slotIndex = 0
+      for row in 0..<rowCount {
+        let rowColumnCount = shortRowColumnCount + (row < longRowCount ? 1 : 0)
+        let stride = (rowWidth + spacing) / CGFloat(rowColumnCount)
+        for column in 0..<rowColumnCount {
+          let descriptor = pinnedSlots[slotIndex]
+          slotIndex += 1
+          let ids = descriptor.tabIds
+          guard let tab = ids.compactMap({ tabsById[$0] }).first else { continue }
+          // Shared rounded edges keep painting, hit testing and drag geometry
+          // aligned without accumulating rounding past the trailing edge.
+          let start = (CGFloat(column) * stride).rounded()
+          let end = column == rowColumnCount - 1
+            ? rowWidth : (CGFloat(column + 1) * stride).rounded() - spacing
+          let frame = CGRect(
+            x: leftInset + start,
+            y: y + CGFloat(row) * (tileHeight + spacing),
+            width: end - start,
+            height: tileHeight
+          )
+          items.append(RadiusTabPresentationItem(
+            id: "slot:\(descriptor.id)",
+            kind: .pinnedTab,
+            tabIds: ids,
+            groupId: nil,
+            title: tab.title.isEmpty ? "New Tab" : tab.title,
+            active: ids.contains(state.activeTabId ?? -1),
+            pinned: true,
+            collapsed: false,
+            frame: frame
+          ))
+        }
       }
-      let rowCount = Int(ceil(Double(pinnedSlots.count) / Double(columnCount)))
       y += CGFloat(rowCount) * tileHeight
         + CGFloat(max(0, rowCount - 1)) * spacing
         + CGFloat(metrics.pinnedSectionBottomInset)

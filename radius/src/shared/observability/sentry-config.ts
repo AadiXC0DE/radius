@@ -57,6 +57,10 @@ export function getRadiusBrowserSentryEnvironment(
   isPackaged: boolean,
 ): string {
   if (!isPackaged) return 'local'
+  // A build packaged on a developer machine carries no release metadata and
+  // defaults to the development lane. It shares a nightly's version string,
+  // but its reports are not a release channel's users.
+  if (metadata.releaseLane?.trim() === 'development') return 'local'
   if (metadata.version?.includes('-nightly.')) return 'nightly'
   const env = metadata.releaseChannel?.trim()
   if (env) return env

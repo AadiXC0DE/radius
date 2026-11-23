@@ -1,4 +1,4 @@
-import { sanitizeSentryEvent, sanitizeSentryLog } from '@inspector/observability'
+import { sanitizeSentryBreadcrumb, sanitizeSentryEvent, sanitizeSentryLog } from '@inspector/observability'
 import { installOperationalWarningReporter, inDiagnosticCohort } from '@shared/observability/operational-warnings'
 import { installIngestionHealth } from './ingestion-health'
 import { startRuntimeHealth } from './runtime-health'
@@ -134,6 +134,7 @@ export function initSentryMain(): void {
       profilesSampler: context => String(context.transactionContext?.op ?? '').startsWith('gen_ai') ? 0 : (fullDiagnostics || profilingCohort ? 1 : 0),
       maxBreadcrumbs: 60,
       maxValueLength: 1024,
+      beforeBreadcrumb: sanitizeSentryBreadcrumb,
       beforeSend: sanitizeSentryEvent,
       beforeSendTransaction: sanitizeSentryEvent,
       beforeSendLog: sanitizeSentryLog,

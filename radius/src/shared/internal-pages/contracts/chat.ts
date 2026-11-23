@@ -400,6 +400,7 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:open-url': channel<{ url: string; fullscreen?: boolean }>(),
     'newtab:open-url-in-tab': channel<{ url: string }>(),
     'newtab:open-url-in-split': channel<{ url: string }>(),
+    'terminal:ready': channel<Record<string, never>>(),
     'terminal:focus-changed': channel<{ focused: boolean }>(),
     'terminal:command-running-changed': channel<{ running: boolean }>(),
     'terminal:display-changed': channel<{

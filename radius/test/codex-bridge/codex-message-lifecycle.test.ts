@@ -64,6 +64,41 @@ test('agent message starts preserve final-answer timing without finalizing subse
   assert.equal(completed[0].payload.startedAtMs, 1_000)
 })
 
+for (const display of [
+  { version: 1, mode: 'hide', replacement: { kind: 'wellbeingPromptHelpline' } },
+  { version: 1, mode: 'block', reason: { kind: 'protection', protectionType: 'test' } },
+]) test(`${display.mode} completions retract streamed answers and suppress async question fallbacks`, async () => {
+  const { RadiusAgentEventReducer } = await import('@inspector/chat-core')
+  const { createCanonicalRadiusAgentEvent } = await import('@inspector/chat-core/agent/canonical-radius-events')
+  const normalizer = new CodexCanonicalEventNormalizer('moderated-message')
+  const reducer = new RadiusAgentEventReducer()
+  let seq = 0
+  const canonicalize = (events: ReturnType<typeof normalizer.normalize>) => events.map(event => createCanonicalRadiusAgentEvent({
+    ...event, turnId: 'turn-1', conversationId: 'chat-1', runId: 'run-1', seq: ++seq,
+  }))
+  const streamed = canonicalize(normalizer.normalize({ method: 'item/agentMessage/delta', params: {
+    itemId: 'restricted', delta: 'RESTRICTED_STREAM',
+  } }))
+  reducer.apply(streamed)
+  assert.match(reducer.getState().assistantText, /RESTRICTED_STREAM/)
+  const completion = normalizer.normalize({ method: 'item/completed', params: { item: {
+    id: 'restricted', type: 'agentMessage', delivery: 'async',
+    questions: [{ title: 'RESTRICTED_QUESTION' }], moderation: { moderated: true, display },
+  } } })
+  assert.equal(completion.some(event => event.kind === 'message.completed'), false)
+  assert.doesNotMatch(JSON.stringify(completion), /RESTRICTED_QUESTION/)
+  const completed = canonicalize(completion)
+  reducer.apply(completed)
+  assert.equal(reducer.getState().assistantText, '')
+  assert.deepEqual(reducer.getState().agentItems, [])
+  const replay = new RadiusAgentEventReducer()
+  replay.apply([...streamed, ...completed])
+  assert.deepEqual(replay.getState().agentItems, [])
+  assert.deepEqual(normalizer.normalize({ method: 'item/completed', params: { item: {
+    type: 'agentMessage', text: 'RESTRICTED_WITHOUT_ID', moderation: { moderated: true, display },
+  } } }), [])
+})
+
 test('0.153 structured async questions render once without blocking the active turn', () => {
   const normalizer = new CodexCanonicalEventNormalizer('async-question-lifecycle')
   // request_user_input_async emits the full question in both item/started

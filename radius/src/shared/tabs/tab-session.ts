@@ -5,8 +5,8 @@ export const TAB_SESSION_FLUSH_COMPLETE_CHANNEL = 'browser-shell:tabs:session:fl
 export const TAB_SESSION_INITIAL_ARGUMENT = '--browser-shell-initial-tab-session='
 export const TAB_SESSION_INITIAL_ARGUMENT_MAX_BYTES = 128_000
 
-const DEFAULT_MAX_TABS = 500
-const DEFAULT_MAX_GROUPS = 200
+const DEFAULT_MAX_TABS = Number.POSITIVE_INFINITY
+const DEFAULT_MAX_GROUPS = Number.POSITIVE_INFINITY
 const DEFAULT_MAX_WINDOWS = 50
 const DEFAULT_MAX_NAVIGATION_ENTRIES = 100
 const DEFAULT_MAX_FAVICONS = 8
@@ -42,6 +42,9 @@ export type BrowserShellPersistedNavigationHistory = {
 }
 
 export type BrowserShellTabRestoreDisposition = 'immediate' | 'eager' | 'on-demand'
+
+/** Selection within a saved Space is not demand to present that Space. */
+export type BrowserShellTabSessionRestorePolicy = 'foreground' | 'inactive-space'
 
 export type BrowserShellPersistedTabEntry = {
   /** Stable layout key within this snapshot (`tab-<index>`), not the tab's id. */
@@ -520,20 +523,23 @@ function metadataWithoutPreservedEmptyGroupPolicy(metadata: unknown): unknown | 
   return root
 }
 
-export function browserShellTabSessionSnapshotForNativeRestore(
-  snapshot: BrowserShellTabSessionSnapshot,
-): BrowserShellTabSessionSnapshot {
+export function browserShellTabSessionSnapshotForNativeRestore<T extends BrowserShellTabSessionSnapshot | BrowserShellProfileWindowSession>(
+  snapshot: T,
+  restoreContentPolicy: BrowserShellTabSessionRestorePolicy = 'foreground',
+): T {
   return {
     ...snapshot,
     tabs: snapshot.tabs.map((tab) => ({
       ...tab,
-      // The selected page is the only synchronous foreground load. A native
+      // Only a foreground Space's selected page loads synchronously. Native
+      // deferUntilWindowActivation must also gate inactive-Space TabStripModel
+      // selection/binding; an on-demand disposition alone cannot do that. A
       // discard-protection lease marks a streaming or completed-but-unread
       // chat, so keep that page in Chromium's bounded background loader. All
       // other restored pages retain their tab/history metadata but do not
       // create a renderer until the user selects them.
       restoreDisposition:
-        tab.id === snapshot.activeTabId
+        restoreContentPolicy === 'foreground' && tab.id === snapshot.activeTabId
           ? 'immediate'
           : tab.autoDiscardable === false || tab.restoreDisposition === 'eager'
             ? 'eager'
@@ -607,7 +613,7 @@ export function normalizeBrowserShellProfileTabSessionSnapshot(
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
   if (record['version'] !== 3 || !Array.isArray(record['windows'])) return null
-  const maxWindows = limits.maxWindows ?? DEFAULT_MAX_WINDOWS
+  const maxWindows = limits.maxWindows ?? Number.POSITIVE_INFINITY
   const seenWindowIds = new Set<string>()
   const windows = record['windows']
     .map((window) => normalizeProfileWindowSession(window, limits))

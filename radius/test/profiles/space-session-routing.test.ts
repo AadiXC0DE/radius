@@ -6,7 +6,7 @@ import ts from 'typescript'
 import { EventEmitter } from 'node:events'
 import { spaceForInitialBrowserWindow } from '../../src/main/features/profiles/window-manager/profile-space-selection'
 import { SpaceRegistry } from '../../src/main/features/profiles/registry/space-registry'
-import { ProfileSpacesController, ProfileSpaceSwitchCancelledError } from '../../src/main/features/profiles/window-manager/profile-spaces-controller'
+import { ProfileSpacesController, ProfileSpaceSwitchCancelledError, ProfileSpaceReadinessDeferredError } from '../../src/main/features/profiles/window-manager/profile-spaces-controller'
 import { SpaceSessionRouter } from '../../src/main/features/profiles/window-manager/space-session-router'
 import { isNewtabUrl } from '../../src/shared/internal-pages/urls'
 import { preparedSpaceHasContent } from '../../src/main/features/profiles/window-manager/prepared-space-session'
@@ -112,6 +112,53 @@ for (const stage of ['prepare', 'select', 'claimed'] as const) test(`cancelling 
   assert.equal(outcomes[0].attributes.rolledBack, stage !== 'claimed')
 })
 
+for (const stage of ['prepare', 'select', 'claimed'] as const) test(`cancelling creation during ${stage} retires only the unfinished draft`, async () => {
+  const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
+  const start = source.indexOf('async function createBrowserSpace(')
+  const end = source.indexOf('\nfunction beginBrowserSpaceCreation', start)
+  const code = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const registry = new SpaceRegistry({ profiles: () => [{ id: 'work', name: 'Work', avatar: '', partition: 'persist:work', createdAtMs: 1 }],
+    load: () => null, save() {} })
+  registry.list()
+  const drafts = new Map()
+  const aborted = new AbortController()
+  let finish!: () => void, entered!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  const started = new Promise<void>(resolve => { entered = resolve })
+  let stalling = true
+  const selected: string[] = [], cancelled: string[] = []
+  const context = vm.createContext({ spaceRegistry: registry, createdSpaceDrafts: drafts,
+    beginSpaceOperation: () => ({ finish() {} }),
+    profileSpaces: {
+      prepareCollection: async () => { if (stalling && stage === 'prepare') { entered(); await pending } },
+      cancelPending: (windowId: number, id: string) => { assert.equal(windowId, 1); cancelled.push(id) },
+      discardUnclaimedSpace: () => stage !== 'claimed',
+    },
+    spaceForWindow: () => registry.get('work'), getWindowContext: () => ({ mode: 'browser' }),
+    refreshNativeProfileSpaces() {}, selectBrowserSpace: async (_: unknown, id: string, signal: AbortSignal) => {
+      if (stalling) { assert.equal(signal, aborted.signal); entered(); await pending; signal.throwIfAborted() }
+      selected.push(id)
+    }, window: { id: 1 }, input: { profileId: 'work', name: 'Research', color: 'purple' }, signal: aborted.signal,
+  })
+  vm.runInContext(code, context)
+  const first = vm.runInContext('createBrowserSpace(window, input, "old", signal)', context)
+  const rejected = assert.rejects(first, { name: 'AbortError' })
+  await started
+  const oldId = drafts.get('1:old').space.id
+  aborted.abort()
+  await rejected // Cancellation must finish even while readiness is unresolved.
+  assert.deepEqual(cancelled, [oldId])
+  assert.equal(Boolean(registry.get(oldId)), stage === 'claimed')
+  assert.equal(drafts.has('1:old'), stage === 'claimed')
+  stalling = false
+  const newer = await vm.runInContext('createBrowserSpace(window, input, "new")', context)
+  finish()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(selected, [newer.id], 'Old readiness must never select a cancelled Space')
+  assert(registry.get(newer.id))
+  assert.equal(drafts.get('1:new').completed, true)
+})
+
 test('startup restores only the selected Space, even with several windows in the shared Profile', async () => {
   const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
   const start = source.indexOf('async function restoreInitialBrowserWindows(')
@@ -175,6 +222,7 @@ function mainRestoreFixture(update: boolean) {
     BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => windows },
     resolveProfileId: (id?: string) => id ?? 'default', readLastActiveSpace: () => 'work',
     readTabSessionWindows: (id: string) => orderBrowserShellProfileWindowsForStartup(snapshots.get(id)!.windows, snapshots.get(id)!.lastActiveWindowId),
+    readTabSessionProfile: (id: string) => snapshots.get(id) ?? null,
     waitForRestoredBrowserWindowExtensions: async () => {},
     consumeUpdateRestartRestoreIntent: () => update ? { createdAt: 1, windows: roots.map(row => ({ profileId: 'work', tabSessionWindowId: row.id, snapshot: row })) } : null,
     profileIdShouldPersistBrowserState: () => true,
@@ -189,6 +237,8 @@ function mainRestoreFixture(update: boolean) {
     stableProfileWindowEnabled: true, getWindowContext: () => ({ mode: 'browser' }), isNewtabUrl, preparedSpaceHasContent,
     withProfileNewtabOverride: () => null,
     flushTabSessionForWindow: async () => true,
+    deletingProfileId: null, ProfileSpaceReadinessDeferredError,
+    ensureBrowserPresentationSurface() {},
   }
   const api = loadSpaceSessionRouting(context)
   const controller = new ProfileSpacesController<TestWindow>({
@@ -211,8 +261,23 @@ for (const update of [false, true]) test(`${update ? 'update' : 'ordinary'} star
   const selected = await f.controller.switchTo(foreground, 'default')
   assert.equal(selected.window.snapshot?.tabs.length, 99)
   assert.equal(f.sessionIds.get(selected.window.id), 'legacy-0')
-  assert.equal(f.windows.length, 10)
-  assert.equal(new Set(f.windows.map(window => f.sessionIds.get(window.id))).size, 10)
+  assert.equal(f.windows.length, 12, 'Six surfaces each retain both Spaces')
+  assert.equal(new Set(f.windows.map(window => f.sessionIds.get(window.id))).size, 12)
+  assert.deepEqual(new Set(f.windows.map(window => f.sessionIds.get(window.id)).filter(id => id?.startsWith('legacy-'))),
+    new Set(Array.from({ length: 6 }, (_, i) => `legacy-${i}`)), 'No saved inactive session is left unreachable')
+})
+
+for (const update of [false, true]) test(`${update ? 'update' : 'ordinary'} recovery restores saved selected-Space tabs omitted from initial roots`, async () => {
+  const f = mainRestoreFixture(update)
+  const omitted = f.roots[0]
+  if (update) f.context.consumeUpdateRestartRestoreIntent = () => ({ createdAt: 1, windows: f.roots.slice(1).map(row => ({
+    profileId: 'work', tabSessionWindowId: row.id, snapshot: row,
+  })) })
+  else f.context.readTabSessionWindows = () => f.roots.slice(1)
+  await f.api.restoreInitialBrowserWindows()
+  const recovered = f.windows.find(window => f.sessionIds.get(window.id) === omitted.id)
+  assert(recovered, 'The saved selected-Space session needs its recovered root')
+  assert.deepEqual(recovered.snapshot?.tabs, omitted.tabs, 'A saved recovery root cannot be replaced by an empty placeholder')
 })
 
 test('the actual persistence gate excludes untouched placeholders and promotes user/background work', async () => {
@@ -259,6 +324,19 @@ test('quit and update flush prepared Spaces so a pending background mutation can
   await f.api.prepareAppQuit()
   assert(flushed.includes(prepared.id), 'Ordinary quit must flush the same pending mutation')
   assert.equal(failures.length, 0)
+})
+
+test('a Space page still on the sign-in screen is not a startup persistence failure', async () => {
+  const f = mainRestoreFixture(false), failures: string[] = [], logged: unknown[] = []
+  Object.assign(f.context, {
+    profileSpaces: { prepareCollection: async () => { throw new ProfileSpaceReadinessDeferredError() } },
+    reportTabSessionFailure: (operation: string) => failures.push(operation),
+    console: { error: (...args: unknown[]) => logged.push(args) },
+  })
+  f.api.createAndRegisterManagedWindow({ profileId: 'work' })
+  await Promise.resolve()
+  assert.deepEqual(failures, [])
+  assert.deepEqual(logged, [])
 })
 
 test('asynchronous Space collection startup failure reaches Sentry instead of only the console', async () => {

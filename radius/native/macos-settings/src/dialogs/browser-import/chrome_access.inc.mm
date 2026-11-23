@@ -1,4 +1,8 @@
 - (void)installChromeAccessViewInView:(FlippedView*)parentView retry:(BOOL)retry {
+  if (self.embeddedInNux) {
+    [self installNuxChromeAccessInView:parentView retry:retry];
+    return;
+  }
   // Match the split card used by source selection, harness setup, privacy,
   // and default-browser NUX screens.
   parentView.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
@@ -91,6 +95,7 @@
 }
 
 - (void)requestChromeAccessAtURL:(NSURL*)directoryURL {
+  if (self.cancellationRequested) return;
   NSWindow* window = self.chromeAccessContent.window;
   if (!window || self.chromeAccessPanel || !self.chromeAccessContinueButton.enabled || self.currentImportStepContent != self.chromeAccessContent) return;
   EmitNuxAnalyticsInteraction(@"import_chrome_access_requested", nil);
@@ -104,6 +109,7 @@
   [picker beginSheetModalForWindow:window
                  completionHandler:^(NSModalResponse response) {
                    self.chromeAccessPanel = nil;
+                   if (self.cancellationRequested) return;
                    self.chromeAccessContinueButton.enabled = YES;
                    [self refreshEmbeddedNuxNavigation];
                    [window makeFirstResponder:self.chromeAccessContinueButton];

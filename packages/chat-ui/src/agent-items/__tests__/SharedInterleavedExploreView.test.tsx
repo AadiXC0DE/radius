@@ -401,6 +401,167 @@ describe('SharedInterleavedExploreView', () => {
     expect(row?.textContent).toContain(`+${added}-${removed}`)
   })
 
+  it('names a session move and a hook for what happened, not as "Running tool" or a doubled verb', async () => {
+    const moveTool = (key: string, machine: string, result?: Record<string, unknown>, status: ToolItem['status'] = 'completed'): ToolItem => ({
+      kind: 'tool',
+      key,
+      runId: 'run-1',
+      callId: key,
+      label: 'switch_workspace',
+      status,
+      toolName: 'mcp__radius_workspace__switch_workspace',
+      tool: { kind: 'unknown', protocol: 'mcp', isExploreLike: false, mcp: { serverId: 'radius_workspace', toolName: 'switch_workspace' } },
+      payload: { args: { machine }, ...(result ? { result } : {}) },
+    })
+    const hookTool = (key: string, label: string): ToolItem => ({
+      kind: 'tool',
+      key,
+      runId: 'run-1',
+      callId: key,
+      label,
+      status: 'completed',
+      toolName: 'Hook',
+      tool: { kind: 'unknown', protocol: 'native', isExploreLike: false },
+      payload: { result: { success: { text: 'done' } } },
+    })
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={completedExploreItem([
+            hookTool('hook-1', 'Ran Stop hook: notify-team'),
+            hookTool('hook-2', 'Hook failed: lint-gate'),
+            moveTool('move-1', 'mini', { error: { message: 'There is no folder /Users/me on mini.' } }),
+            moveTool('move-2', 'mini', { success: { text: 'The move to mini:/Users/dev is scheduled.' } }),
+            moveTool('move-3', 'local', { success: { text: 'The move to this Mac:/Users/me/app is scheduled.' } }),
+            // Stopped while the other Mac was being checked: no answer came back, so nothing was scheduled.
+            moveTool('move-4', 'studio', undefined, 'completed'),
+            moveTool('move-5', 'desk', undefined, 'cancelled'),
+            moveTool('move-6', 'attic', undefined, 'started'),
+            // The harness reports the finished move into the row of the call that asked for it.
+            moveTool('move-7', 'den', { success: { text: 'From this Mac:/Users/me/app\nTo den:/Users/m6\nTook 2.4 s', move: { state: 'moved' } } }),
+            // Live again after its own answer: the session is on its way.
+            moveTool('move-8', 'loft', { success: { text: 'The move to loft:/Users/dev is scheduled.' } }, 'started'),
+            // Codex names the tool plainly, and reports a refusal as the error text itself.
+            { ...moveTool('move-9', 'shed', { error: 'There is no folder /Users/me on shed.' }), toolName: 'switch_workspace', tool: { kind: 'unknown', protocol: 'native', isExploreLike: false } },
+            { ...moveTool('move-10', 'barn', { success: { text: 'From this Mac:/x\nTo barn:/Users/m6\nTook 1.0 s', move: { state: 'moved' } } }), toolName: 'switch_workspace', tool: { kind: 'unknown', protocol: 'native', isExploreLike: false } },
+          ])}
+          isStreaming={false}
+        />,
+      )
+    })
+    const header = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    // Hooks are not commands the model ran.
+    expect(header?.textContent).toContain('Ran 2 hooks, called 8 tools, calling 2 tools')
+    await act(async () => { header?.click() })
+    const text = container.textContent ?? ''
+    expect(text).toContain('Ran Stop hook: notify-team')
+    expect(text).toContain('Ran hook: lint-gate (failed)')
+    expect(text).not.toContain('Ran Ran')
+    // The opening words and the destination are separate spans, spaced by the row's layout.
+    // A refusal and a finished move open to their details, so each is one row title.
+    expect(text).toContain('Could not move to mini')
+    expect(text).toContain('Moved to den')
+    expect(text).toContain('Movingto loft')
+    expect(text).toContain('Could not move to shed')
+    expect(text).toContain('Moved to barn')
+    expect(text).toContain('Started moveto mini')
+    expect(text).toContain('Started moveto this Mac')
+    expect(text).toContain('Did not moveto studio')
+    expect(text).toContain('Did not moveto desk')
+    // A call that is still running has not been answered yet.
+    expect(text).toContain('Movingto attic')
+    expect(text).not.toContain('Started moveto studio')
+    const moveRow = (title: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[data-streaming-style-part="interleaved-command-row"] button'))
+      .find((button) => button.textContent?.includes(title))
+    await act(async () => { moveRow('Moved to den')?.click() })
+    const movePanel = container.querySelector<HTMLElement>('[data-streaming-style-part="interleaved-command-shell"]')
+    expect(movePanel?.textContent).toContain('Move')
+    expect(movePanel?.textContent).toContain('From this Mac:/Users/me/app')
+    expect(movePanel?.textContent).toContain('To den:/Users/dev')
+    expect(movePanel?.textContent).not.toContain('$')
+    expect(movePanel?.querySelector('[data-streaming-style-part="interleaved-command-status"]')?.textContent).toBe('Done')
+    await act(async () => { moveRow('Moved to den')?.click() })
+    await act(async () => { moveRow('Could not move to mini')?.click() })
+    await vi.waitFor(() => {
+      const refusal = Array.from(container.querySelectorAll<HTMLElement>('[data-streaming-style-part="interleaved-command-shell"]'))
+        .find((panel) => panel.textContent?.includes('There is no folder /Users/me on mini.'))
+      expect(refusal?.querySelector('[data-streaming-style-part="interleaved-command-status"]')?.textContent).toBe('Failed')
+    })
+    expect(text).not.toContain('Called')
+    expect(text).not.toContain('Running tool')
+    expect(text).not.toContain('switch_workspace')
+    // Hooks lead the summary, so the group wears the hook icon.
+    expect(header?.querySelector('[data-activity-icon="hook"]')).not.toBeNull()
+
+    // Session-start hooks alone: named once each, counted as hooks, under the hook icon.
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={completedExploreItem([
+            hookTool('start-1', 'Ran SessionStart hook: startup'),
+            hookTool('start-2', 'Ran SessionStart hook: SessionStart:startup'),
+          ])}
+          isStreaming={false}
+        />,
+      )
+    })
+    const startHeader = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    expect(startHeader?.textContent).toContain('Ran 2 hooks')
+    expect(startHeader?.querySelector('[data-activity-icon="hook"]')).not.toBeNull()
+    await act(async () => { startHeader?.click() })
+    expect(container.textContent).not.toContain('Ran Ran')
+    // A row saved with the event named twice reads the same as a new one.
+    expect(container.textContent).not.toContain('SessionStart:startup')
+    expect(container.textContent?.match(/Ran SessionStart hook: startup/gu)).toHaveLength(2)
+
+    // A built-in tool with no label of its own is a tool call by name, not a command.
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={completedExploreItem([
+            hookTool('start-3', 'Ran SessionStart hook: startup'),
+            { ...hookTool('agents-1', 'Running tool'), toolName: 'ListAgents', payload: { args: {}, result: { success: { text: '[]' } } } },
+            // A call that arrived with no label carries its tool name as the label.
+            { ...hookTool('agents-2', 'SendMessage'), toolName: 'SendMessage', payload: { args: {}, result: { success: { text: 'sent' } } } },
+          ])}
+          isStreaming={false}
+        />,
+      )
+    })
+    const unnamedHeader = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    expect(unnamedHeader?.textContent).toContain('Ran 1 hook, called 2 tools')
+    expect(unnamedHeader?.querySelector('[data-activity-icon="hook"]')).not.toBeNull()
+    await act(async () => { unnamedHeader?.click() })
+    expect(container.textContent).toContain('Called ListAgents')
+    expect(container.textContent).toContain('Called SendMessage')
+    expect(container.textContent).not.toContain('Ran SendMessage')
+    // Named after its tool, the row still opens to what the tool answered.
+    const agentsRow = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-streaming-style-part="interleaved-command-row"] button'))
+      .find((button) => button.textContent?.includes('ListAgents'))
+    expect(agentsRow).toBeDefined()
+    await act(async () => { agentsRow?.click() })
+    const agentsPanel = container.querySelector<HTMLElement>('[data-streaming-style-part="interleaved-command-shell"]')
+    expect(agentsPanel?.textContent).toContain('$ ListAgents')
+    expect(agentsPanel?.textContent).toContain('[]')
+    expect(container.textContent).not.toContain('Ran command')
+
+    // Beside commands the model ran itself, the terminal icon stays.
+    await act(async () => {
+      root.render(
+        <SharedInterleavedExploreView
+          item={completedExploreItem([
+            hookTool('hook-9', 'Ran PostToolUse hook: Edit'),
+            commandTool({ status: 'completed', payload: { args: { command: 'printf hello' }, result: { success: { stdout: 'hello', exitCode: 0 } } } }),
+          ])}
+          isStreaming={false}
+        />,
+      )
+    })
+    const mixedHeader = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
+    expect(mixedHeader?.textContent).toContain('Ran 1 command, ran 1 hook')
+    expect(mixedHeader?.querySelector('[data-activity-icon="hook"]')).toBeNull()
+  })
+
   it('keeps active shell command panels collapsed until the user expands them', async () => {
     await act(async () => {
       root.render(

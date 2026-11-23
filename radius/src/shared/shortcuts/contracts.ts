@@ -70,6 +70,8 @@ export interface BrowserShortcutDefinition {
    * conflict checks, but key handling is delegated to the focused surface.
    */
   register?: 'always' | 'never-global'
+  /** Only capture keys while the focused host presents multiple split panes. */
+  scope?: 'split-pane'
   platforms?: ReadonlyArray<NodeJS.Platform>
   menu?: BrowserShortcutMenuPlacement
   remappable?: boolean
@@ -112,6 +114,8 @@ export type BrowserShortcutId =
   | 'tabs.split'
   | 'tabs.split-right'
   | 'tabs.split-down'
+  | 'tabs.focus-previous-pane'
+  | 'tabs.focus-next-pane'
   | 'tabs.search'
   // Worktrees
   | 'worktrees.new'
@@ -195,6 +199,7 @@ export interface BrowserShortcutSnapshotEntry {
   conflictPolicy: BrowserShortcutConflictPolicy
   defaultConflictPolicy: BrowserShortcutConflictPolicy
   register: BrowserShortcutDefinition['register']
+  scope?: BrowserShortcutDefinition['scope']
   target: BrowserShortcutDefinition['target']
   menu?: BrowserShortcutMenuPlacement
   conflicts: KeybindingConflict[]
@@ -416,6 +421,28 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     category: 'tabs',
     target: 'renderer',
     menu: { menuId: 'view', order: 27 },
+  },
+  {
+    id: 'tabs.focus-previous-pane',
+    scope: 'split-pane',
+    accelerator: null,
+    defaultAccelerators: { darwin: 'Control+Alt+Left' },
+    label: 'Focus Previous Split Pane',
+    description: 'Focus the previous pane in the current split tab, without wrapping.',
+    category: 'tabs',
+    target: 'renderer',
+    menu: { menuId: 'view', order: 33 },
+  },
+  {
+    id: 'tabs.focus-next-pane',
+    scope: 'split-pane',
+    accelerator: null,
+    defaultAccelerators: { darwin: 'Control+Alt+Right' },
+    label: 'Focus Next Split Pane',
+    description: 'Focus the next pane in the current split tab, without wrapping.',
+    category: 'tabs',
+    target: 'renderer',
+    menu: { menuId: 'view', order: 34 },
   },
   {
     id: 'tabs.search',

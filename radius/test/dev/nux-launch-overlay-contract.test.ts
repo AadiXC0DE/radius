@@ -96,22 +96,9 @@ test('NUX launch overlay is a non-interactive top-level panel with a safe fallba
   assert.match(overlayLifecycle, /self\.panel\.level = NSStatusWindowLevel \+ 3/)
   assertOrdered(overlayLifecycle, [
     /\[scrimPanel orderFrontRegardless\]/,
-    /\[self playLaunchSoundIfConfigured\]/,
     /scrimPanel\.animator\.alphaValue = RadiusNuxLaunchOverlayScrimOpacity/,
     /\[overlayPanel orderFrontRegardless\]/,
   ], 'separate scrim and pixel panel ordering')
-  assert.match(controller, /static const CGFloat RadiusNuxLaunchSoundVolume = 0\.18/)
-  assert.match(controller, /static const NSTimeInterval RadiusNuxLaunchSoundFadeOutDuration = 1\.4/)
-  assert.match(controller, /- \(void\)prepareLaunchSoundIfConfigured \{[\s\S]*?sound\.volume = RadiusNuxLaunchSoundVolume/)
-  assert.match(controller, /if \(!shouldAnimateLaunchOverlay\) \[self playLaunchSoundIfConfigured\]/)
-  assert.match(controller, /- \(void\)fadeOutLaunchSoundWithDuration:[\s\S]*?sound\.volume = startingVolume \* \(1\.0 - progress\)/)
-  assert.match(controller, /- \(void\)renderAuthFormSceneWithMode:[\s\S]*?\[self fadeOutLaunchSoundWithDuration:RadiusNuxLaunchSoundFadeOutDuration\]/)
-  assert.match(overlayLifecycle, /RadiusNuxLaunchOverlayLeadInDuration \* NSEC_PER_SEC[\s\S]*?\[strongSelf playPixelTransitionSoundIfConfigured\]/)
-  assert.match(overlayLifecycle, /RadiusNuxLaunchOverlayLeadInDuration \+ RadiusNuxLaunchOverlayFillDuration\) \* NSEC_PER_SEC[\s\S]*?\[strongSelf stopPixelTransitionSound\]/)
-  assert.match(overlayLifecycle, /RadiusNuxLaunchOverlayTrimStart \* NSEC_PER_SEC[\s\S]*?\[strongSelf playPixelTransitionSoundIfConfigured\]/)
-  assert.match(controller, /- \(void\)playPixelTransitionSoundIfConfigured \{[\s\S]*?sound\.loops = YES[\s\S]*?sound\.volume = RadiusNuxPixelTransitionSoundVolume/)
-  assert.match(controller, /overlayView\.onHandoffStart = \^\{[\s\S]*?\[strongSelf stopPixelTransitionSound\][\s\S]*?\[strongSelf renderSplashScene\]/)
-  assert.match(controller, /- \(void\)cancelLaunchOverlay \{[\s\S]*?\[self stopPixelTransitionSound\]/)
   assert.match(overlayLifecycle, /self\.panel\.movableByWindowBackground = NO/)
   assert.doesNotMatch(overlayLifecycle, /addChildWindow/)
 
@@ -174,8 +161,13 @@ test('Dev menu immediately populates new-user education tabs in the focused wind
 
   assert.match(applicationMenu, /populateNewUserEducationTabs: \(\) => void/)
   assert.match(applicationMenu, /label: 'Populate New User Education Tabs'[\s\S]*?click: \(\) => \{[\s\S]*?populateNewUserEducationTabs\(\)/)
-  assert.doesNotMatch(applicationMenu, /label: 'Populate New User Education Tabs'[\s\S]*?type: 'checkbox'/)
-  assert.match(main, /function populateNativeGettingStartedTabGroup\(window: BrowserWindow\): boolean \{[\s\S]*?GETTING_STARTED_TAB_URLS\.map\(\(url\) => \{[\s\S]*?createBrowserTab\?\.\(\{[\s\S]*?url,[\s\S]*?groupBrowserTabs\(createdTabIds\)[\s\S]*?title: GETTING_STARTED_TAB_GROUP_NAME[\s\S]*?setBrowserTabHighlighted\(createdTabIds\[0\], true\)/)
+  assert.doesNotMatch(applicationMenu, /label: 'Populate New User Education Tabs'[^}]*type: 'checkbox'/)
+  assert.match(main, /return ensureGettingStartedTabGroup\(window, \(url\) => createTab\(\{/)
+  const seed = readWorkspaceSource('radius/src/main/features/nux/getting-started-tab-group.ts')
+  assert.match(seed, /window\.groupBrowserTabs\(ids\)/)
+  assert.match(seed, /window\.getBrowserTabGroups\(\)/)
+  assert.match(seed, /title: GETTING_STARTED_TAB_GROUP_NAME/)
+  assert.match(seed, /window\.setBrowserTabHighlighted\(ids\[0\], true\)/)
   assert.match(main, /function populateNewUserEducationTabsFromDevMenu\(\): void \{[\s\S]*?focusedBrowserShellWindowForShortcut\(\{\}\)[\s\S]*?populateNativeGettingStartedTabGroup\(window\)/)
   assert.match(main, /populateNewUserEducationTabs: populateNewUserEducationTabsFromDevMenu/)
 })

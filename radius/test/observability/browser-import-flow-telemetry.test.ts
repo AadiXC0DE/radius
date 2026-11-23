@@ -93,3 +93,19 @@ test('main adapter deduplicates propagated errors and never lets Sentry break th
   h.client.addBreadcrumb = () => { throw new Error('Sentry unavailable') }
   assert.doesNotThrow(() => capture('chrome-access', 'requested'))
 })
+
+test('wizard events report warning kinds; only a reported partial import becomes a warning issue', () => {
+  const h = recorder()
+  const notesOnly = { presentationMode: 'nux', profileCount: 5, failedProfileCount: 0, warningCount: 70,
+    expectedWarningCount: 70, lossWarningCount: 0, uniqueWarningCount: 14, uniqueLossWarningCount: 0 } as const
+  logBrowserImportFlowEvent(h.client, 'wizard', 'completed', notesOnly)
+  assert.equal(h.issues.length, 0, 'expected notes alone never open an issue')
+  assert.deepEqual(h.breadcrumbs, [{ category: 'browser-import', message: 'browser_import.flow.wizard.completed', level: 'info',
+    data: { stage: 'wizard', outcome: 'completed', ...notesOnly } }])
+  assert.deepEqual(h.logs, [{ message: 'browser_import.flow.wizard.completed', data: { stage: 'wizard', outcome: 'completed', ...notesOnly } }])
+  const withLoss = { ...notesOnly, warningCount: 73, lossWarningCount: 3, uniqueWarningCount: 17, uniqueLossWarningCount: 3 }
+  logBrowserImportFlowEvent(h.client, 'wizard', 'partial', withLoss)
+  assert.deepEqual(h.issues, [{ message: 'browser_import.flow.wizard.partial', context: { level: 'warning',
+    tags: { component: 'browser-import', event: 'browser_import.flow.wizard.partial', stage: 'wizard', outcome: 'partial' },
+    extra: { stage: 'wizard', outcome: 'partial', ...withLoss } } }])
+})

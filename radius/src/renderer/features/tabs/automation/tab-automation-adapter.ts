@@ -3,6 +3,7 @@ import {
   decodeTabId,
   encodeGroupId,
   encodeTabId,
+  validateMoveCommand,
   type RadiusAutomationCommand,
   type RadiusAutomationErrorCode,
 } from '@sandbox-technologies/radius-cli/protocol'
@@ -17,8 +18,16 @@ import { createTerminalInstanceId } from '@renderer/features/terminal/terminal-t
 import type { TabManager, WebContentsHandle, WebContentsObservedState } from '../runtime/tab-manager'
 import type { TabGroup } from '../groups/tab-groups'
 import type { TabWorkspaceModel, WorkspaceSnapshot } from '../workspace/tab-workspace-model'
+import { expandTabIdsToContainingSplitSlots } from '../lib/tab-slots'
+
+export type AutomationSpaceMove = (
+  target: { tabId: number } | { groupId: string },
+  spaceId: string,
+  expectedRevision: number,
+) => Promise<void>
 
 type AutomationAdapterOptions = {
+  moveToSpace?: AutomationSpaceMove
   manager: TabManager
   navigate: (tab: WebContentsHandle, url: string) => Promise<void>
   openTab: (
@@ -26,7 +35,25 @@ type AutomationAdapterOptions = {
     options: { active: boolean; expectedRevision?: number; group?: number },
   ) => Promise<number | null>
   openProjectChat?: (request: AutomationProjectChatOpenRequest) => Promise<number | null>
+  /** Starts a chat turn the way the new-tab composer does. Absent where chat is unavailable. */
+  sendChat?: (request: AutomationChatSendRequest) => Promise<AutomationChatSendResult>
   workspaceModel: TabWorkspaceModel
+}
+
+export type AutomationChatSendRequest = {
+  /** Continue this conversation instead of starting one. */
+  conversationId?: string
+  /** The project or worktree a new conversation works in. */
+  projectPath?: string
+  prompt: string
+  /** Which agent and model a new conversation uses; the window's default when absent. */
+  runtime?: { model: string; provider: string }
+}
+
+export type AutomationChatSendResult = {
+  conversationId: string
+  projectPath: string | null
+  tabId: number
 }
 
 export type AutomationProjectChatOpenRequest = {
@@ -294,14 +321,55 @@ export class TabAutomationAdapter {
   private readonly navigate: AutomationAdapterOptions['navigate']
   private readonly openTab: AutomationAdapterOptions['openTab']
   private readonly openProjectChat?: AutomationAdapterOptions['openProjectChat']
+  private readonly sendChat?: AutomationAdapterOptions['sendChat']
   private readonly workspaceModel: TabWorkspaceModel
+  private readonly moveToSpace?: AutomationSpaceMove
 
   constructor(options: AutomationAdapterOptions) {
     this.manager = options.manager
     this.navigate = options.navigate
     this.openTab = options.openTab
     this.openProjectChat = options.openProjectChat
+    this.sendChat = options.sendChat
     this.workspaceModel = options.workspaceModel
+    this.moveToSpace = options.moveToSpace
+  }
+
+  private async executeChat(command: RadiusAutomationCommand): Promise<unknown> {
+    if (command.verb !== 'send') {
+      throw failure('CAPABILITY_UNAVAILABLE', `Unsupported chat command: ${command.verb}`)
+    }
+    if (!this.sendChat) throw failure('CAPABILITY_UNAVAILABLE', 'Chat sending is unavailable in this window')
+    const prompt = command.subject?.trim()
+    if (!prompt) throw failure('INVALID_REQUEST', 'chat send requires a prompt')
+    const conversationId = optionString(command, 'conversationId')
+    const projectPath = optionString(command, 'projectPath')
+    if (!conversationId && !projectPath) {
+      throw failure('INVALID_REQUEST', 'chat send requires --project-path <path> for a new chat, or --conversation <id>')
+    }
+    if (projectPath && !projectPath.startsWith('/')) {
+      throw failure('INVALID_REQUEST', '--project-path must be an absolute path')
+    }
+    const provider = optionString(command, 'provider')
+    const model = optionString(command, 'model')
+    if (Boolean(provider) !== Boolean(model)) {
+      throw failure('INVALID_REQUEST', '--provider and --model go together')
+    }
+    if (provider && conversationId) {
+      throw failure('INVALID_REQUEST', '--provider and --model choose the agent for a new chat; a conversation keeps its own')
+    }
+    const result = await this.sendChat({
+      prompt,
+      ...(conversationId ? { conversationId } : {}),
+      ...(projectPath ? { projectPath } : {}),
+      ...(provider && model ? { runtime: { model, provider } } : {}),
+    })
+    return {
+      conversationId: result.conversationId,
+      projectPath: result.projectPath,
+      tabId: encodeTabId(result.tabId),
+      ...revisionResult(this.workspaceModel.getLatest()),
+    }
   }
 
   serializePublishedSnapshot(snapshot = this.workspaceModel.getSnapshot()): Record<string, unknown> {
@@ -309,10 +377,33 @@ export class TabAutomationAdapter {
   }
 
   async execute(command: RadiusAutomationCommand): Promise<unknown> {
+    const moveError = validateMoveCommand(command)
+    if (moveError) throw failure('INVALID_REQUEST', moveError)
     const snapshot = this.workspaceModel.getLatest()
+    if (command.resource === 'chat') return await this.executeChat(command)
     if (command.resource === 'group') return this.executeGroup(command, snapshot)
     if (command.resource === 'tab') return await this.executeTab(command, snapshot)
     throw failure('CAPABILITY_UNAVAILABLE', `Unsupported renderer command: ${command.resource}.${command.verb}`)
+  }
+
+  private async moveToSpaceResult(
+    command: RadiusAutomationCommand,
+    snapshot: WorkspaceSnapshot,
+    target: { tabId: number } | { groupId: string },
+    tabIds: readonly number[],
+  ): Promise<unknown> {
+    const expectedRevision = mutationCursor(command, snapshot)
+    if (!this.moveToSpace) throw failure('CAPABILITY_UNAVAILABLE', 'Space transfers are unavailable')
+    if (!tabIds.length) throw failure('INVALID_REQUEST', 'An empty group cannot be moved to another Space')
+    const spaceId = optionString(command, 'spaceId')
+    if (!spaceId) throw failure('INVALID_REQUEST', 'A destination Space ID is required')
+    await this.moveToSpace(target, spaceId, expectedRevision)
+    return {
+      id: 'tabId' in target ? encodeTabId(target.tabId) : encodeGroupId(target.groupId),
+      movedTabIds: tabIds.map(encodeTabId),
+      spaceId,
+      ...revisionResult(this.workspaceModel.getLatest()),
+    }
   }
 
   private executeGroup(command: RadiusAutomationCommand, snapshot: WorkspaceSnapshot): unknown {
@@ -332,6 +423,9 @@ export class TabAutomationAdapter {
       return { id: encodeGroupId(outcome.groupId), ...revisionResult(this.workspaceModel.getLatest()) }
     }
     const group = requireGroup(snapshot, command.subject ?? optionString(command, 'groupId'))
+    if (command.verb === 'move') {
+      return this.moveToSpaceResult(command, snapshot, { groupId: group.id }, group.tabIds)
+    }
     if (command.verb === 'get') return serializeGroup(group, snapshot)
     if (command.verb === 'show') {
       return {
@@ -449,6 +543,33 @@ export class TabAutomationAdapter {
     }
 
     const tabId = requireLiveTab(snapshot, command.subject)
+    if (command.verb === 'move') {
+      const tabIds = expandTabIdsToContainingSplitSlots(snapshot.splits, [tabId], snapshot.orderedTabIds)
+      if (optionString(command, 'spaceId')) {
+        return this.moveToSpaceResult(command, snapshot, { tabId }, tabIds)
+      }
+      const expectedRevision = mutationCursor(command, snapshot)
+      const groupValue = optionString(command, 'groupId')
+      if (groupValue) {
+        const group = requireGroup(snapshot, groupValue)
+        const index = optionNumber(command, 'index')
+        const remainingMembers = group.tabIds.filter(id => !tabIds.includes(id))
+        if (index !== undefined && index > remainingMembers.length) {
+          throw failure('INVALID_REQUEST', `--index must be between 0 and ${remainingMembers.length}`)
+        }
+        const outcome = this.workspaceModel.addTabToGroup(tabId, group.id, index, { expectedRevision })
+        if (!outcome) throw failure('COMMAND_CONFLICT', 'The native tab group move was rejected')
+      } else if (tabIds.some(id => groupForTab(snapshot, id))) {
+        const outcome = this.workspaceModel.ungroupTab(tabId, { expectedRevision })
+        if (!outcome) throw failure('COMMAND_CONFLICT', 'The native ungroup operation was rejected')
+      }
+      const latest = this.workspaceModel.getLatest()
+      return {
+        ...serializeTab(tabId, latest, this.manager),
+        movedTabIds: tabIds.map(encodeTabId),
+        ...revisionResult(latest),
+      }
+    }
     if (command.verb === 'navigate') {
       const url = command.values?.[0]?.trim()
       if (!url) throw failure('INVALID_REQUEST', 'tab navigate requires a URL')

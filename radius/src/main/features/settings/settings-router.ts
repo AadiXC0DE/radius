@@ -1,6 +1,12 @@
+import { getSettingsImportFlow, setSettingsImportRefresh } from './import-data/runtime'
+import { handleSavedDataAction, leaveSavedDataLibrary } from './saved-data-runtime'
+import { isSettingsActionAvailable } from '@shared/settings/availability'
+import { settingsImportSection } from '@shared/settings/import-presentation'
 import { setGeneralDownloadSettings } from './general-download-settings'
 import { getSpaceDownloadSettings } from './space-download-settings'
 import { applySpaceSettingsAction } from './space-settings-actions'
+import { claudeOtherMacsSignIn } from './claude-other-macs-sign-in'
+import { codexOtherMacsSignIn } from './codex-other-macs-sign-in'
 import { handleSyncSettingsAction } from '@main/features/sync/sync-settings'
 import { existsSync } from 'node:fs'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
@@ -11,6 +17,7 @@ import chokidar from 'chokidar'
 
 import type {
   NativeSettingsAction,
+  NativeSettingsActionReply,
   SettingsWindowRefreshBehavior,
   SettingsWindowShowOptions,
 } from '@shared/settings/contracts'
@@ -20,6 +27,7 @@ import type { AppearanceSnapshot } from '@shared/appearance/contracts'
 import { setAppearancePreference } from '@main/features/appearance/appearance-controller'
 
 import { MacNativeSettingsPresenter } from './settings-presenter'
+import { buildSettingsImportPane } from './settings-snapshot-builder'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
 import { getRadiusConfig } from './radius-config'
 import { setConfiguredContentBlocking } from './content-blocking-config'
@@ -88,8 +96,11 @@ import {
   ensureAgentHarnessUserExtensionRoot,
   executeRuntimeManagedAgentSettingsAction,
   getAgentHarnessSetupLane,
+  getRuntimeManagedAgentAuthStatus,
   submitRuntimeManagedAgentSettings,
 } from '@main/lib/agent-runtime/extensions/service.ts'
+import type { BrowserShellAgentHarnessConnectResponse } from '@shared/agent-auth/contracts'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
 import { openFileInRadiusTab } from '@main/lib/agent-runtime/open-path.ts'
@@ -238,6 +249,8 @@ function cancelSettingsOAuthSignInFlows(): void {
     nextSettingsAgentAuthFlowVersion(providerId)
     setNativeChatAgentConnectState(providerId, 'idle')
   }
+  claudeOtherMacsSignIn().cancel()
+  codexOtherMacsSignIn().cancel()
 }
 
 function getRadiusDialogIcon(): NativeImage | undefined {
@@ -370,6 +383,7 @@ function getMacPresenter(): MacNativeSettingsPresenter {
   macPresenter = new MacNativeSettingsPresenter({
     bridge,
     onBridgeUnavailable: () => {
+      leaveSavedDataLibrary()
       unsubscribeUpdates()
       cancelSettingsOAuthSignInFlows()
       macPresenter = null
@@ -380,8 +394,10 @@ function getMacPresenter(): MacNativeSettingsPresenter {
       void handleMacNativeAction(action).catch((error) => {
         void handleMacNativeActionFailure(action, error)
       })
+      return importEntryReply(action)
     },
     onClose: () => {
+      leaveSavedDataLibrary()
       unsubscribeUpdates()
       cancelSettingsOAuthSignInFlows()
       macPresenter = null
@@ -391,6 +407,16 @@ function getMacPresenter(): MacNativeSettingsPresenter {
   })
 
   return macPresenter
+}
+
+/**
+ * Native opens Bring In the moment an entry is picked, before any snapshot can
+ * follow. The flow has already taken the action up to its first wait, so its
+ * pane is the one to open on rather than whatever the last import left behind.
+ */
+function importEntryReply(action: NativeSettingsAction): NativeSettingsActionReply | undefined {
+  if (action.type !== 'import-data' || (action.operation !== 'open' && action.operation !== 'source')) return undefined
+  return { panes: { imports: buildSettingsImportPane() } }
 }
 
 function isPiConfigFile(filePath: string): boolean {
@@ -464,7 +490,11 @@ function scheduleMacPresenterRefresh(options: MacPresenterRefreshOptions = {}): 
     return
   }
 
-  macRefreshPreserveFocus ||= options.preserveFocus === true || activeNativeActionPreservesSettingsFocus
+  // A progress update from a long-running action opts out explicitly: it
+  // repaints Settings without activating the app or raising the window over
+  // whatever the user has moved on to.
+  macRefreshPreserveFocus ||= options.preserveFocus === true
+    || (options.preserveFocus !== false && activeNativeActionPreservesSettingsFocus)
   const requestedHarnessAuthMode = options.harnessAuthMode ?? 'refresh'
   // A cached refresh is the latency-sensitive path: it publishes preference
   // changes immediately, then the presenter follows with a full auth refresh.
@@ -486,6 +516,19 @@ function scheduleMacPresenterRefresh(options: MacPresenterRefreshOptions = {}): 
     macRefreshHarnessAuthMode = undefined
     macPresenter?.refresh(latestMacOptions, { preserveFocus, harnessAuthMode })
   }, 0)
+}
+
+/** Publishes the current Settings state now and resolves once AppKit has it.
+ * Never takes focus. Used before work that will occupy the main thread. */
+async function presentMacSettingsNow(): Promise<void> {
+  if (!macPresenter) return
+  if (macRefreshTimer) {
+    clearTimeout(macRefreshTimer)
+    macRefreshTimer = null
+  }
+  macRefreshPreserveFocus = false
+  macRefreshHarnessAuthMode = undefined
+  await macPresenter.refreshNow(latestMacOptions, { harnessAuthMode: 'cached' })
 }
 
 function closeMacPresenterAfterAccountSignOut(): void {
@@ -510,6 +553,10 @@ function focusMacPresenter(): void {
 }
 
 function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): boolean {
+  if (action.type === 'import-data' && action.operation === 'open-safari') return false
+  // Signing in continues in the browser; canceling and signing out stay in Settings.
+  if (action.type === 'claude-other-macs-sign-in') return action.operation !== 'sign-in'
+  if (action.type === 'codex-other-macs-sign-in') return action.operation !== 'sign-in'
   switch (action.type) {
     case 'open-url':
     case 'connect-workos-auth':
@@ -536,7 +583,7 @@ function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeS
   return {
     ...action,
     ...(action.apiKey ? { apiKey: '[redacted]' } : {}),
-    ...(action.values ? { values: Object.fromEntries(Object.keys(action.values).map((key) => [key, '[redacted]'])) } : {}),
+    ...('values' in action && action.values ? { values: Object.fromEntries(Object.keys(action.values).map((key) => [key, '[redacted]'])) } : {}),
   }
 }
 
@@ -643,6 +690,73 @@ export function connectNativeSettingsAgent(
   return handled
 }
 
+const CHAT_HARNESS_SIGN_IN_REPLY_WAIT_MS = 4_000
+
+/**
+ * Run a harness's sign-in for chat, when a message is held because its
+ * provider is not connected. It goes through the same action Settings runs, so
+ * a login started here and one started in Settings share cancellation, the
+ * active setup lane, the model catalog and the auth-changed broadcast.
+ */
+export async function connectAgentHarnessFromChat(
+  provider: string,
+  mode: 'sign-in' | 'check' = 'sign-in',
+): Promise<BrowserShellAgentHarnessConnectResponse> {
+  const runtimeProvider = provider as BrowserShellRuntimeProvider
+  const config = getAgentHarnessSetupLane(runtimeProvider)?.config
+  if (!config?.runtimeProvider) return { status: 'needs-settings' }
+  const harnessProvider = config.runtimeProvider
+
+  // The same lane the status feed reports. A login done outside Radius (a
+  // terminal, say) changes this without any broadcast, so publish it when it
+  // turns out to be connected already.
+  const activeSetupLaneId = getNativeSettingsPreferences().agentHarnessActiveSetupLanes[config.id]
+  const activeStatus = await getRuntimeManagedAgentAuthStatus(harnessProvider, {
+    ...(activeSetupLaneId ? { setupLaneId: activeSetupLaneId } : {}),
+  }).catch(() => null)
+  if (activeStatus?.connected) {
+    emitAgentAuthChanged()
+    return { status: 'connected' }
+  }
+  if (mode === 'check') return { status: 'not-connected' }
+
+  const lane = config.setupLanes.find((candidate) => candidate.primaryActionId)
+  const actionId = lane?.primaryActionId
+  if (!lane || !actionId) return { status: 'needs-settings' }
+
+  const signIn = (async (): Promise<BrowserShellAgentHarnessConnectResponse> => {
+    try {
+      await handleMacNativeActionImpl({
+        type: 'execute-harness-settings-action',
+        provider: harnessProvider,
+        harnessId: config.id,
+        setupLaneId: lane.id,
+        actionId,
+      })
+      // A cancelled sign-in resolves like a finished one; ask the harness.
+      const status = await getRuntimeManagedAgentAuthStatus(harnessProvider, { setupLaneId: lane.id })
+      return { status: status?.connected ? 'connected' : 'not-connected' }
+    } catch (error) {
+      console.warn('[settings-router] chat harness sign-in failed', { provider, error })
+      return { status: 'error', message: error instanceof Error ? error.message : String(error) }
+    }
+  })()
+
+  // Report a sign-in that settles at once (it could not start, or there was
+  // nothing to do). Otherwise the user is in a browser for as long as they
+  // like, and the page bridge gives a request 15 s: answer now and let the
+  // auth-changed broadcast report success.
+  let replyTimer: NodeJS.Timeout | undefined
+  const stillRunning = new Promise<BrowserShellAgentHarnessConnectResponse>((resolve) => {
+    replyTimer = setTimeout(() => resolve({ status: 'started' }), CHAT_HARNESS_SIGN_IN_REPLY_WAIT_MS)
+  })
+  try {
+    return await Promise.race([signIn, stillRunning])
+  } finally {
+    clearTimeout(replyTimer)
+  }
+}
+
 export function setNativeDefaultChatModel(model: string): void {
   const trimmed = model.trim()
   if (!trimmed) return
@@ -670,12 +784,13 @@ export function setNativeDefaultChatPermissions(setting: AgentPermissionSetting)
 }
 
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
-  const preserveSettingsFocus = shouldPreserveSettingsFocusAfterAction(action)
+  let preserveSettingsFocus = shouldPreserveSettingsFocusAfterAction(action)
   const previousPreserveSettingsFocus = activeNativeActionPreservesSettingsFocus
   activeNativeActionPreservesSettingsFocus = previousPreserveSettingsFocus || preserveSettingsFocus
 
   try {
-    await handleMacNativeActionImpl(action)
+    const result = await handleMacNativeActionImpl(action)
+    if (result?.preserveSettingsFocus === false) preserveSettingsFocus = false
   } finally {
     activeNativeActionPreservesSettingsFocus = previousPreserveSettingsFocus
     if (preserveSettingsFocus) {
@@ -684,8 +799,38 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
   }
 }
 
-async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void> {
+async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void | { preserveSettingsFocus: false }> {
+  if (!isSettingsActionAvailable(action)) return
+  if (latestMacOptions?.section === 'saved-data' && (
+    (action.type === 'select-section' && action.section !== 'saved-data') ||
+    (action.type === 'open-electron-section' && action.section !== 'saved-data') ||
+    action.type === 'import-data'
+  )) leaveSavedDataLibrary()
   switch (action.type) {
+    case 'saved-data':
+      latestMacOptions = { ...latestMacOptions, section: 'saved-data' }
+      await handleSavedDataAction(action, () => scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' }))
+      return
+    case 'import-data':
+      if (action.operation === 'open' || action.operation === 'source')
+        latestMacOptions = { ...latestMacOptions, section: 'imports' }
+      else if (action.operation === 'back')
+        latestMacOptions = { ...latestMacOptions, section: settingsImportSection(getSettingsImportFlow().kind) }
+      // Import progress repaints Settings many times while its action is
+      // still pending. Those repaints must not each re-activate Radius.
+      setSettingsImportRefresh(
+        () => scheduleMacPresenterRefresh({ harnessAuthMode: 'cached', preserveFocus: false }),
+        presentMacSettingsNow,
+      )
+      await getSettingsImportFlow().handle(action)
+      if (action.operation === 'start' || action.operation === 'retry') {
+        // An import can run for a while. When it ends the user may be in a
+        // browser window looking at what arrived; leave them there.
+        scheduleMacPresenterRefresh({ harnessAuthMode: 'cached', preserveFocus: false })
+        return { preserveSettingsFocus: false }
+      }
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+      return
     case 'browser-sync': {
       const operation = handleSyncSettingsAction(action)
       scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
@@ -698,7 +843,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     case 'set-ask-download-location':
       setGeneralDownloadSettings({ promptForDownload: action.value })
-      scheduleMacPresenterRefresh()
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'open-radius-config': {
       const config = getRadiusConfig()
@@ -787,7 +932,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     case 'update-content-blocking-preference':
       setContentBlockingPreference(action.key, action.value)
       reloadActiveTabsForContentBlockingProfile()
-      scheduleMacPresenterRefresh()
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'set-default-chat-model':
       // Writes ~/.radius/settings.toml [chat] default_model. The file watcher
@@ -836,10 +981,61 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       }
       profileSettingsHandlers?.onPreferencesChanged?.({ [action.key]: action.value })
       broadcastSettingsPreferences()
-      scheduleMacPresenterRefresh()
+      // The preference is already committed. A fresh harness auth probe is
+      // unrelated to this click and must not hold its acknowledgement.
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'connect-agent': {
       void connectNativeSettingsAgent(action.agent)
+      return
+    }
+    case 'claude-other-macs-sign-in': {
+      const signIn = claudeOtherMacsSignIn()
+      if (action.operation === 'cancel') {
+        signIn.cancel()
+      } else if (action.operation === 'sign-out') {
+        await signIn.signOut()
+      } else {
+        // The browser round trip can take minutes; Settings shows it as running meanwhile.
+        const redraw = () => scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+        void signIn.signIn({ onSaving: redraw }).then((result) => {
+          scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+          if (result.ok || result.canceled) return
+          const failure = {
+            type: 'error' as const,
+            icon: getRadiusDialogIcon(),
+            message: 'Could not sign in for other Macs',
+            detail: result.message ?? 'Please try again.',
+          }
+          const focusedWindow = BrowserWindow.getFocusedWindow()
+          void (focusedWindow ? dialog.showMessageBox(focusedWindow, failure) : dialog.showMessageBox(failure)).catch(() => {})
+        })
+      }
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+      return
+    }
+    case 'codex-other-macs-sign-in': {
+      const signIn = codexOtherMacsSignIn()
+      if (action.operation === 'cancel') {
+        signIn.cancel()
+      } else if (action.operation === 'sign-out') {
+        await signIn.signOut().catch(() => {})
+      } else {
+        // The browser round trip can take minutes; Settings shows it as running meanwhile.
+        void signIn.signIn().then((result) => {
+          scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+          if (result.ok || result.canceled) return
+          const failure = {
+            type: 'error' as const,
+            icon: getRadiusDialogIcon(),
+            message: 'Could not sign Codex in for other Macs',
+            detail: result.message ?? 'Please try again.',
+          }
+          const focusedWindow = BrowserWindow.getFocusedWindow()
+          void (focusedWindow ? dialog.showMessageBox(focusedWindow, failure) : dialog.showMessageBox(failure)).catch(() => {})
+        })
+      }
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     }
     case 'cancel-agent': {
@@ -1031,6 +1227,8 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     }
     case 'select-section':
+      if (latestMacOptions?.section === 'imports' && action.section !== 'imports')
+        getSettingsImportFlow().leave()
       latestMacOptions = { ...latestMacOptions, section: action.section }
       return
     case 'open-electron-section': {
@@ -1052,7 +1250,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         return
       }
       await profileSettingsHandlers?.openUrlInProfile?.(targetProfileId, action.url)
-      latestMacOptions = { ...latestMacOptions, profileId: targetProfileId, section: 'profiles' }
+      latestMacOptions = { ...latestMacOptions, profileId: targetProfileId }
       return
     }
     case 'set-keybinding':
@@ -1161,7 +1359,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         profileId: profileSettingsHandlers?.getFocusedProfileId() ?? latestMacOptions?.profileId,
         section: 'profiles',
       }
-      scheduleMacPresenterRefresh()
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     case 'noop':
     default:
@@ -1211,7 +1409,11 @@ export function refreshSettingsWindow(options?: SettingsWindowShowOptions): unkn
     return undefined
   }
 
-  latestMacOptions = options ? { ...latestMacOptions, ...options } : latestMacOptions
+  // Background config refreshes can have no focused BrowserWindow while the
+  // native Settings panel is key. Do not discard its profile-scoped target.
+  latestMacOptions = options
+    ? { ...latestMacOptions, ...options, profileId: options.profileId ?? latestMacOptions?.profileId }
+    : latestMacOptions
 
   const bridge = createMacNativeSettingsBridge()
   if (!bridge.isAvailable()) {

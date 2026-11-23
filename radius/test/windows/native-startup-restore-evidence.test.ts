@@ -47,3 +47,30 @@ test('native request counts account for profile-tab merges and deduplication wit
     assert.equal(inspect(requested - 1).outcome, requested === 1 ? 'empty-native-model' : 'count-mismatch')
   }
 })
+
+test('says why native restore skipped tabs, by the engine\'s fixed reasons only', () => {
+  const evidence = inspectNativeStartupRestore({ getBrowserTabs: () => [{}], getBrowserTabSessionRestoreDiagnostics: () => ({
+    requestedTabCount: 5, restoredTabCount: 1, skippedTabCount: 4,
+    tabs: [
+      { restored: true, url: 'https://private.example/kept' },
+      { skippedReason: 'invalidUrl', url: 'https://private.example/path?token=private-token' },
+      { skippedReason: 'invalidUrl', title: 'Private title' },
+      { skippedReason: 'maxTabs' },
+      { skippedReason: 'https://private.example/not-a-reason' },
+      { skippedReason: 7 }, null, 'private',
+    ],
+  }) }, saved, { profilePersistentTabs: false, maxTabs: 5 })
+  assert.equal(evidence.outcome, 'count-mismatch')
+  assert.deepEqual(evidence.skippedTabReasons, { invalidUrl: 2, maxTabs: 1, other: 1 })
+  assert.doesNotMatch(JSON.stringify(evidence), /private|Private|https:/)
+  const quiet = inspectNativeStartupRestore({ getBrowserTabs: () => [{}, {}], getBrowserTabSessionRestoreDiagnostics: () => ({
+    requestedTabCount: 2, restoredTabCount: 2, skippedTabCount: 0, tabs: [{ restored: true }, { restored: true }],
+  }) }, saved, { profilePersistentTabs: false, maxTabs: 2 })
+  assert.equal('skippedTabReasons' in quiet, false)
+  // Sessions have no tab limit: a reason late in a large one is still counted.
+  const large = inspectNativeStartupRestore({ getBrowserTabs: () => [{}], getBrowserTabSessionRestoreDiagnostics: () => ({
+    requestedTabCount: 2_501, restoredTabCount: 2_500, skippedTabCount: 1,
+    tabs: [...Array.from({ length: 2_500 }, () => ({ restored: true })), { skippedReason: 'insertFailed' }],
+  }) }, saved, { profilePersistentTabs: false })
+  assert.deepEqual(large.skippedTabReasons, { insertFailed: 1 })
+})

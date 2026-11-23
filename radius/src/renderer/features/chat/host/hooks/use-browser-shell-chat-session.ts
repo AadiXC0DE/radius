@@ -30,6 +30,8 @@ import {
   setBrowserShellChatContext,
 } from '../browser-shell-chat-context-registry'
 import { browserShellRadiusTurnStore } from '../browser-shell-radius-turn-store'
+import { waitForBrowserShellSteerTarget } from '../browser-shell-steer-target'
+import { browserShellPendingSteersStore } from '../browser-shell-pending-steers-store'
 import { useBrowserShellChatHost } from '../browser-shell-chat-host'
 import {
   hydrateBrowserShellChatTurnJournal,
@@ -193,6 +195,16 @@ function useBoundChatSession(
     workspacePath: chatContext.identity.cwdPath,
     persistenceContext,
   })
+  const pendingSteers = React.useSyncExternalStore(
+    browserShellPendingSteersStore.subscribe,
+    React.useCallback(() => browserShellPendingSteersStore.getSnapshot(scopeId, sessionId), [scopeId, sessionId]),
+  )
+  const messages = React.useMemo(() => {
+    const confirmedIds = new Set(baseSession.messages.map(message => message.metadata?.clientMessageId))
+    return pendingSteers.length
+      ? [...baseSession.messages, ...pendingSteers.filter(message => !confirmedIds.has(message.metadata?.clientMessageId))]
+      : baseSession.messages
+  }, [baseSession.messages, pendingSteers])
   const radiusTurnSnapshot = useBrowserShellRadiusTurnSnapshot(scopeId, sessionId)
   const effectiveIsStreaming = baseSession.isStreaming || radiusTurnSnapshot.isStreaming
   const hydratedConversationRef = React.useRef<string | null>(null)
@@ -292,70 +304,88 @@ function useBoundChatSession(
   const steerMessage = React.useCallback(
     async (input: MessageInput, options?: BrowserShellSteerMessageOptions) => {
       const merged = mergeOptionsWithHostBody(options, chatContext)
-      // Stamp the active turn onto the steer message so the transcript can
-      // anchor this bubble to its run by turnId instead of re-deriving turn
-      // membership from a fragile non-steer message counter.
-      const steerSnapshot = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
-      const targetTurnId = steerSnapshot.activeTurnId
-      const targetRequestId = steerSnapshot.activeRequestId
-      if (!steerSnapshot.isStreaming || !targetTurnId) return false
-      if (options?.expectedTurnId !== undefined
-        && targetTurnId !== options.expectedTurnId) return false
-      const baseMetadata = (input.metadata as ChatMessageMetadata | undefined) ?? undefined
-      const userMessage = webMessageBuilder.createUserMessage({
+      const baseMetadata = input.metadata as ChatMessageMetadata | undefined
+      const initialTarget = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
+      let userMessage = webMessageBuilder.createUserMessage({
         text: input.text,
-        metadata: steerSnapshot.activeTurnId
-          ? ({ ...baseMetadata, delivery: 'steer', turnId: steerSnapshot.activeTurnId } as ChatMessageMetadata)
-          : baseMetadata,
+        metadata: {
+          ...baseMetadata,
+          delivery: 'steer',
+          ...(initialTarget.isStreaming && initialTarget.activeTurnId ? { turnId: initialTarget.activeTurnId } : {}),
+        },
       })
-      userMessage.metadata = { ...userMessage.metadata, clientMessageId: baseMetadata?.clientMessageId ?? userMessage.id }
-      let steered = false
-      const attachments = chatSteerFileAttachments(merged.body)
+      const clientMessageId = baseMetadata?.clientMessageId ?? userMessage.id
+      userMessage.metadata = { ...userMessage.metadata, clientMessageId }
+      // Show user intent immediately; native turn startup is an internal wait.
+      // Question answers still appear only after their exact turn accepts them.
+      const projectPending = options?.expectedTurnId === undefined
+      if (projectPending) browserShellPendingSteersStore.put(scopeId, sessionId, userMessage)
+      let delivered = false
       try {
-        const imageAttachments = nativeSteerImageAttachments(merged.body)
-        steered = await steerActiveBrowserShellChatTurn({
-          scopeId,
-          sessionId,
-          text: input.text,
-          message: userMessage,
-          imageAttachments,
-          ...(attachments.length ? { attachments } : {}),
-          expectedTurnId: targetTurnId,
-        })
-      } catch {
-        // The service reported the steer as not delivered (turn.steer
-        // contract: harnesses refuse steers they can't accept). Report "not
-        // steered" so the composer's steer-or-queue policy re-delivers the
-        // message as the next turn instead of throwing.
-        return false
-      }
-      if (steered) return true
+        const steerSnapshot = options?.expectedTurnId !== undefined
+          ? browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
+          : await waitForBrowserShellSteerTarget(scopeId, sessionId)
+        if (!steerSnapshot) return false
+        const targetTurnId = steerSnapshot.activeTurnId
+        const targetRequestId = steerSnapshot.activeRequestId
+        if (!steerSnapshot.isStreaming || !targetTurnId) return false
+        if (options?.expectedTurnId !== undefined && targetTurnId !== options.expectedTurnId) return false
+        userMessage = { ...userMessage, metadata: { ...userMessage.metadata, turnId: targetTurnId } }
+        if (projectPending) browserShellPendingSteersStore.put(scopeId, sessionId, userMessage)
+        let steered = false
+        const attachments = chatSteerFileAttachments(merged.body)
+        try {
+          const imageAttachments = nativeSteerImageAttachments(merged.body)
+          steered = await steerActiveBrowserShellChatTurn({
+            scopeId,
+            sessionId,
+            text: input.text,
+            message: userMessage,
+            imageAttachments,
+            ...(attachments.length ? { attachments } : {}),
+            expectedTurnId: targetTurnId,
+          })
+        } catch {
+          // The service reported the steer as not delivered (turn.steer
+          // contract: harnesses refuse steers they can't accept). Report "not
+          // steered" so the composer's steer-or-queue policy re-delivers the
+          // message as the next turn instead of throwing.
+          return false
+        }
+        if (steered) {
+          delivered = true
+          return true
+        }
 
-      const { activeTurnId, activeRequestId, isStreaming } =
-        browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
-      // Hydrated sessions may have no live transport, but must keep the same target.
-      if (activeTurnId !== targetTurnId || activeRequestId !== targetRequestId) return false
-      if (!isStreaming || !activeTurnId || !activeRequestId) {
-        return false
-      }
-      const images = nativeSteerImageAttachments(merged.body)
-        .map(imageAttachmentToSteerImage)
-        .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
-      const response = await window.browserShell.chatTurnSteer({
-        turnId: activeTurnId,
-        requestId: activeRequestId,
-        message: input.text,
-        ...(userMessage.metadata?.clientMessageId ? { clientMessageId: userMessage.metadata.clientMessageId } : {}),
-        ...(images?.length ? { images } : {}),
-        ...(attachments.length ? { attachments } : {}),
-      })
-      if (response.ok) {
-        BrowserShellStreamingSessionService.injectUserMessage(scopeId, sessionId, {
-          text: input.text,
-          metadata: userMessage.metadata,
+        const { activeTurnId, activeRequestId, isStreaming } =
+          browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
+        // Hydrated sessions may have no live transport, but must keep the same target.
+        if (activeTurnId !== targetTurnId || activeRequestId !== targetRequestId) return false
+        if (!isStreaming || !activeTurnId || !activeRequestId) {
+          return false
+        }
+        const images = nativeSteerImageAttachments(merged.body)
+          .map(imageAttachmentToSteerImage)
+          .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
+        const response = await window.browserShell.chatTurnSteer({
+          turnId: activeTurnId,
+          requestId: activeRequestId,
+          message: input.text,
+          ...(userMessage.metadata?.clientMessageId ? { clientMessageId: userMessage.metadata.clientMessageId } : {}),
+          ...(images?.length ? { images } : {}),
+          ...(attachments.length ? { attachments } : {}),
         })
+        if (response.ok) {
+          BrowserShellStreamingSessionService.injectUserMessage(scopeId, sessionId, {
+            text: input.text,
+            metadata: userMessage.metadata,
+          })
+        }
+        delivered = response.ok
+        return delivered
+      } finally {
+        if (projectPending && !delivered) browserShellPendingSteersStore.remove(scopeId, sessionId, clientMessageId)
       }
-      return response.ok
     },
     [chatContext, scopeId, sessionId],
   )
@@ -451,6 +481,7 @@ function useBoundChatSession(
 
   return {
     ...baseSession,
+    messages,
     isStreaming: effectiveIsStreaming,
     agentEvents,
     agentItems,

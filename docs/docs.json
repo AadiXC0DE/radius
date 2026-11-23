@@ -71,6 +71,8 @@
         "pages": [
           "radius-cli/tabs",
           "radius-cli/groups",
+          "radius-cli/chat",
+          "radius-cli/machines",
           "radius-cli/commands",
           "radius-cli/errors-and-exit-codes",
           "radius-cli/troubleshooting",

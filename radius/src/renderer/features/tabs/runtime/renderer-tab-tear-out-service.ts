@@ -90,6 +90,7 @@ export class RendererTabTearOutService {
   private binding: RendererTabTearOutRuntimeBinding | null = null
   private readonly inFlightTabIds = new Set<number>()
   private sourceClosePending = false
+  private readonly previewTabIds = new Map<string, readonly number[]>()
 
   bind(owner: object, binding: RendererTabTearOutRuntimeBinding): () => boolean {
     this.owner = owner
@@ -116,6 +117,7 @@ export class RendererTabTearOutService {
 
   readonly resetSourceWindowState = (): void => {
     this.inFlightTabIds.clear()
+    this.previewTabIds.clear()
     this.sourceClosePending = false
   }
 
@@ -129,7 +131,7 @@ export class RendererTabTearOutService {
     if (!binding) return null
     const tab = this.buildTabSnapshot(binding, tabId)
     if (!tab) return null
-    return binding.browserShell.beginTabTearOutPreview({
+    const preview = await binding.browserShell.beginTabTearOutPreview({
       accentColor: binding.getAccentColor(),
       alphaOverride: options.alphaOverride,
       debugRunId: options.debugRunId,
@@ -141,6 +143,9 @@ export class RendererTabTearOutService {
       tabRect,
       tabSnapshotDataUrl: options.tabSnapshotDataUrl,
     })
+    if (preview.cancelled) return null
+    if (preview.sourceTabIds) this.previewTabIds.set(preview.previewSessionId, [...preview.sourceTabIds])
+    return preview
   }
 
   readonly beginTabGroupTearOutPreview = async (
@@ -205,6 +210,7 @@ export class RendererTabTearOutService {
     previewSessionId: string,
     options: { mode?: 'cancel' | 'discard' } = {},
   ): Promise<void> => {
+    this.previewTabIds.delete(previewSessionId)
     await this.binding?.browserShell.cancelTabTearOutPreview({
       mode: options.mode,
       previewSessionId,
@@ -216,17 +222,29 @@ export class RendererTabTearOutService {
     spaceId: string,
     pointer: ScreenPoint,
     rect: ScreenRect,
+    expectedRevision?: number,
   ): Promise<void> => {
+    const binding = this.binding
+    const owner = this.owner
     const options: BeginPreviewOptions = { alphaOverride: 0, initialPhase: 'lifting' }
     const preview = 'tabId' in target
       ? await this.beginTabTearOutPreview(target.tabId, pointer, rect, options)
       : await this.beginTabGroupTearOutPreview(target.groupId, pointer, rect, options)
-    if (!preview) return
+    if (!preview) throw new Error('The tab or group is no longer available for a Space transfer')
     try {
+      if (!binding || this.binding?.workspaceModel !== binding.workspaceModel
+        || this.binding?.tabManager !== binding.tabManager || this.owner !== owner
+        || (expectedRevision !== undefined && binding.workspaceModel.getLatest().nativeRevision !== expectedRevision)) {
+        throw Object.assign(new Error('The workspace changed before the Space transfer could run'), { code: 'REVISION_CONFLICT' })
+      }
+      const sourceAvailable = 'tabId' in target
+        ? binding.tabManager.list().some(tab => tab.id === target.tabId) && this.buildTabSnapshot(binding, target.tabId)
+        : this.buildGroupSnapshot(binding, target.groupId)
+      if (!sourceAvailable) throw new Error('The tab or group disappeared before the Space transfer')
       if ('tabId' in target) await this.commitTabTearOut(preview.previewSessionId, target.tabId, spaceId)
       else await this.commitTabGroupTearOut(preview.previewSessionId, target.groupId, spaceId)
     } catch (error) {
-      await this.cancelTabTearOutPreview(preview.previewSessionId)
+      await binding?.browserShell.cancelTabTearOutPreview({ previewSessionId: preview.previewSessionId })
       throw error
     }
   }
@@ -244,7 +262,11 @@ export class RendererTabTearOutService {
     if (!sourceHandle) return
     const sourceSlot = findSlotContainingTab(workspace.splits, tabId)
     const liveTabIdSet = new Set(binding.tabManager.list().map((handle) => handle.id))
-    const slotTabIds = (sourceSlot ? visibleTabIds(sourceSlot.root) : [tabId])
+    const nativeTabIds = this.previewTabIds.get(previewSessionId)
+    if (nativeTabIds && (!nativeTabIds.includes(tabId) || nativeTabIds.some(id => !liveTabIdSet.has(id)))) {
+      throw new Error('The native drag payload is no longer available')
+    }
+    const slotTabIds = (nativeTabIds ?? (sourceSlot ? visibleTabIds(sourceSlot.root) : [tabId]))
       .filter((candidate) => liveTabIdSet.has(candidate))
     const blockTabIds = slotTabIds.includes(tabId) ? slotTabIds : [tabId]
     const tabSnapshots = blockTabIds
@@ -287,6 +309,7 @@ export class RendererTabTearOutService {
         transferToken: `tab:${tabId}:${Date.now()}`,
       })
     } finally {
+      this.previewTabIds.delete(previewSessionId)
       if (this.owner === owner) this.sourceClosePending = false
     }
   }

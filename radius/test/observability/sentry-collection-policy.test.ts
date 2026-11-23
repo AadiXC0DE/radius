@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { sanitizeDiagnosticData, sanitizeSentryEvent, sanitizeSentryLog, validTraceCarrier, withOptionalInstrumentation } from '../../../packages/observability/src/index.ts'
+import { sanitizeDiagnosticData, sanitizeSentryBreadcrumb, sanitizeSentryEvent, sanitizeSentryLog, validTraceCarrier, withOptionalInstrumentation } from '../../../packages/observability/src/index.ts'
 import { installOperationalWarningReporter, inDiagnosticCohort } from '../../src/shared/observability/operational-warnings.ts'
 
 test('large and circular diagnostic data is bounded without losing stack identity or trace IDs', () => {
@@ -31,6 +31,25 @@ test('logs preserve token measurements but remove credentials and arbitrary tool
   assert.equal(result.attributes?.cachedTokens, 2)
   assert.doesNotMatch(JSON.stringify(result), /abcdefg|"secret"|private code|private output|private-access-token|private-refresh-token|private-client-secret/)
   assert.deepEqual(sanitizeDiagnosticData({ count: Infinity }), { count: null })
+})
+
+test('breadcrumbs are scrubbed when recorded, so the scope cached on disk holds no console arguments', () => {
+  const crumb = {
+    category: 'console', level: 'info', timestamp: 1,
+    message: '[permission-site-trace][radius.renderer.permission-service] subscribing to prompt requests [object Object]',
+    data: { logger: 'console', arguments: ['[permission-site-trace]', 'subscribing', { url: 'https://private.example/account/42?session=abc' }] },
+  }
+  const result = sanitizeSentryBreadcrumb(crumb)
+  assert.deepEqual(result.data, { logger: 'console', arguments: '[Filtered]' })
+  assert.equal(result.message, crumb.message)
+  assert.equal(result.category, 'console')
+  assert.doesNotMatch(JSON.stringify(result), /private\.example/)
+  assert.equal(crumb.data.arguments.length, 3)
+
+  const net = sanitizeSentryBreadcrumb({ category: 'electron.net', data: { url: 'https://radiusbrowser.com/api/updates?signature=abc123', status_code: 200 } })
+  assert.deepEqual(net.data, { url: 'https://radiusbrowser.com/api/updates?signature=[Filtered]', status_code: 200 })
+  assert.equal(sanitizeSentryBreadcrumb({ message: 'read /Users/private/file with Bearer abcdefg' }).message, 'read /[home]/file with Bearer [Filtered]')
+  assert.deepEqual(sanitizeSentryBreadcrumb({ category: 'electron' }), { category: 'electron' })
 })
 
 test('trace carriers reject malformed IDs and header injection', () => {

@@ -1,7 +1,7 @@
 import type { BrowserShellExtensionNewtabOverrideState } from '@shared/browser-extensions/newtab-overrides'
 import type { SearchProvider } from '@shared/navigation/intent'
 
-export type BrowserImportSource = 'arc' | 'dia' | 'chrome' | 'brave' | 'safari' | 'firefox'
+export type BrowserImportSource = import('./import-sources').ChromiumImportSource | 'safari' | 'firefox' | 'zen'
 
 export type BrowserImportSurface =
   | 'tabs'
@@ -47,12 +47,20 @@ export type BrowserShellImportedTabEntry = {
   url: string
   title?: string
   sourceId?: string
+  sourceSessionId?: number
+  sourceSection?: 'favorites' | 'pinned' | 'tabs'
   groupId?: string
   pinned?: boolean
   frozen?: boolean
   discarded?: boolean
   autoDiscardable?: boolean
   favicons?: string[]
+  windowId?: string
+  active?: boolean
+  customTitle?: string
+  sourceRole?: 'favorite' | 'pinned' | 'tab'
+  navigationHistory?: { activeIndex: number; entries: Array<{ url: string; title?: string }> }
+  metadata?: Record<string, unknown>
 }
 
 export type BrowserShellImportedTabGroup = {
@@ -61,7 +69,13 @@ export type BrowserShellImportedTabGroup = {
   collapsed: boolean
   createdAt: number
   pinned?: boolean
+  sourceId?: string
+  parentId?: string
+  color?: string
+  icon?: string
+  orderIndex?: number
   tabIndexes: number[]
+  metadata?: Record<string, unknown>
 }
 
 export type BrowserShellImportedTabSplit = {
@@ -73,6 +87,9 @@ export type BrowserShellImportedTabSplit = {
 }
 
 export type BrowserShellImportedTabsSnapshot = {
+  /** Complete source graph; stale session-only nodes must not be appended. */
+  sourceIsAuthoritative?: boolean
+  warnings?: string[]
   version: 1
   tabs: BrowserShellImportedTabEntry[]
   groups: BrowserShellImportedTabGroup[]
@@ -82,6 +99,7 @@ export type BrowserShellImportedTabsSnapshot = {
 
 export type BrowserShellProfileImportSummary = {
   success: boolean
+  status?: 'complete' | 'partial' | 'failed'
   sourceBrowser?: BrowserImportSource
   sourceProfileName?: string
   sourceWorkspaceName?: string
@@ -90,6 +108,13 @@ export type BrowserShellProfileImportSummary = {
   importedAtMs?: number
   imported: string[]
   warnings: string[]
+  /**
+   * The kind of each warning. Warnings are plain strings, so a producer that
+   * knows one is an expected, by-design note (nothing the user selected was
+   * lost) repeats that exact entry here when it creates it. A warning not
+   * listed here may mean lost data.
+   */
+  expectedWarnings?: string[]
   warningDetails?: BrowserImportWarningDetail[]
   counts?: Partial<Record<BrowserImportSurface, number>>
   stores?: BrowserShellProfileImportStores
@@ -108,6 +133,8 @@ export type BrowserShellProfileRecord = {
   importedFromBrowser?: BrowserImportSource
   importedFromProfileName?: string
   importedFromWorkspaceName?: string
+  /** Main-process provenance; never inferred from a display name. */
+  importOperationId?: string
   storagePath?: string
   allowChromeHistory?: boolean
   allowChromeSettings?: boolean
@@ -168,12 +195,18 @@ export type ImportBrowserProfileInput = {
   avatar?: string
   sourceBrowser: BrowserImportSource
   sourceProfilePath: string
+  /** Distinguishes an extracted Safari export directory from a live profile. */
+  sourceFormat?: 'profile' | 'safari-export'
   sourceUserDataPath?: string
   sourceProfileName?: string
   sourceWorkspaceId?: string
   sourceWorkspaceName?: string
   importOptions?: BrowserShellProfileImportStores
   pendingImportedTabsSnapshot?: BrowserShellImportedTabsSnapshot
+  sourceWarnings?: string[]
+  /** Entries of `sourceWarnings` that are expected notes; see BrowserShellProfileImportSummary.expectedWarnings. */
+  sourceExpectedWarnings?: string[]
+  sourcePresentation?: Record<string, unknown>
 }
 
 export type BrowserImportAvailability = {
@@ -199,6 +232,9 @@ export type DiscoveredBrowserImportProfile = {
   supportedSurfaces: BrowserImportSurface[]
   availability: BrowserImportAvailability[]
   warnings: string[]
+  /** Entries of `warnings` that are expected notes; see BrowserShellProfileImportSummary.expectedWarnings. */
+  expectedWarnings?: string[]
+  sourcePresentation?: Record<string, unknown>
 }
 
 export type DiscoverBrowserImportsResult = {
@@ -208,9 +244,15 @@ export type DiscoverBrowserImportsResult = {
 
 export type BrowserImportRunInput = {
   profiles: ImportBrowserProfileInput[]
+  /** Explicit retry of this exact operation, never a title/path-based merge. */
+  operationId?: string
 }
 
 export type BrowserImportProfileResult = {
+  spaceId?: string
+  /** Native startup-tab publication completed after the sign-in attempt. Not cookie fidelity. */
+  tabsReady?: boolean
+  reused?: boolean
   sourceId?: string
   sourceBrowser: BrowserImportSource
   sourceProfilePath: string
@@ -219,8 +261,12 @@ export type BrowserImportProfileResult = {
 }
 
 export type BrowserImportRunResult = {
+  operationId?: string
+  recoveryRequired?: boolean
   profiles: BrowserImportProfileResult[]
   warnings: string[]
+  /** The entries of `warnings` their profile's summary lists as expected notes, one per occurrence. */
+  expectedWarnings?: string[]
   warningDetails?: BrowserImportWarningDetail[]
 }
 

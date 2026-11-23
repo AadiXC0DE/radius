@@ -1,5 +1,9 @@
 - (void)installProfileSelectionOverlayInView:(NSView*)parentView targetAppName:(NSString*)targetAppName {
   self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Radius";
+  if (self.embeddedInNux) {
+    [self installNuxProfileSelectionInView:parentView];
+    return;
+  }
 
   ModalScrimView* overlay = [[ModalScrimView alloc] initWithFrame:parentView.bounds];
   overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -79,6 +83,10 @@
 - (void)showProfileSelection:(id)sender {
   NSString* browserId = objc_getAssociatedObject(sender, kBrowserImportBrowserIdKey);
   if (browserId.length == 0) return;
+  if (self.embeddedInNux) {
+    if ([self.selectedBrowserIds.firstObject isEqual:browserId]) [self renderNuxProfileSelection:browserId];
+    return;
+  }
   if ([browserId isEqualToString:@"arc"]) {
     [self setBrowserId:browserId selected:YES];
     EmitNuxAnalyticsInteraction(@"import_source_selected", @{
@@ -104,6 +112,10 @@
   NSString* browserName = self.browserNames[browserId] ?: @"Browser";
   self.profileSelectionTitle.stringValue = [NSString stringWithFormat:@"Import from %@", browserName];
   self.profileSelectionSubtitle.stringValue = [NSString stringWithFormat:@"Choose which profiles to bring into %@.", self.targetAppName ?: @"Radius"];
+  if (self.embeddedInNux) {
+    [self renderNuxProfileSelection:browserId];
+    return;
+  }
 
   for (NSView* subview in [self.profileSelectionList.subviews copy]) {
     [subview removeFromSuperview];
@@ -178,7 +190,12 @@
     @"source" : self.profileSelectionBrowserId ?: @"",
   });
   self.profileSelectionBrowserId = nil;
-  [self hideImportOverlay:self.profileSelectionOverlay modal:self.profileSelectionModal animated:YES completion:nil];
+  [self hideImportOverlay:self.profileSelectionOverlay
+                   modal:self.embeddedInNux ? nil : self.profileSelectionModal
+                animated:YES
+              completion:^{
+                if (self.embeddedInNux) [self.sourceContent.window makeFirstResponder:self.nuxProfileButton];
+              }];
 }
 
 - (NSString*)overwriteConfirmationDetailForProfileNames:(NSArray<NSString*>*)profileNames
@@ -222,7 +239,7 @@
   EmitNuxAnalyticsInteraction(@"import_overwrite_add_new_selected", nil);
   self.overwriteConfirmationAccepted = NO;
   [self hideImportOverlay:self.overwriteConfirmationOverlay
-                    modal:self.overwriteConfirmationOverlay.subviews.firstObject
+                    modal:self.embeddedInNux ? nil : self.overwriteConfirmationOverlay.subviews.firstObject
                  animated:YES
                completion:^{
                  [NSApp stopModalWithCode:NSModalResponseCancel];
@@ -233,7 +250,7 @@
   EmitNuxAnalyticsInteraction(@"import_overwrite_confirmed", nil);
   self.overwriteConfirmationAccepted = YES;
   [self hideImportOverlay:self.overwriteConfirmationOverlay
-                    modal:self.overwriteConfirmationOverlay.subviews.firstObject
+                    modal:self.embeddedInNux ? nil : self.overwriteConfirmationOverlay.subviews.firstObject
                  animated:YES
                completion:^{
                  [NSApp stopModalWithCode:NSModalResponseOK];
@@ -248,6 +265,8 @@
   [self.overwriteConfirmationOverlay removeFromSuperview];
   self.overwriteConfirmationOverlay = nil;
   self.overwriteConfirmationAccepted = NO;
+
+  if (self.embeddedInNux) return [self showNuxOverwriteConfirmation:profileNames inPanel:panel targetAppName:targetAppName];
 
   NSView* parentView = panel.contentView;
   ClearCustomHoverStateInView(parentView);
@@ -319,7 +338,7 @@
 
   [self showImportOverlay:overlay modal:modal animated:YES];
   [panel makeKeyAndOrderFront:nil];
-  NSModalResponse response = [NSApp runModalForWindow:panel];
+  NSModalResponse response = [self runModalForImportWindow:panel];
   BOOL accepted = response == NSModalResponseOK && self.overwriteConfirmationAccepted;
   [overlay removeFromSuperview];
   if (self.overwriteConfirmationOverlay == overlay) {
@@ -333,6 +352,8 @@
   NSString* browserId = objc_getAssociatedObject(sender, "browserId");
   NSString* profileId = objc_getAssociatedObject(sender, "profileId");
   if (browserId.length == 0 || profileId.length == 0) return;
+  if (self.embeddedInNux && (self.nuxImportRequested || self.profileSelectionOverlay.hidden || ![browserId isEqual:self.profileSelectionBrowserId] ||
+      sender != self.profileSelectionCheckboxes[profileId])) return;
 
   NSMutableSet<NSString*>* selectedProfileIds = self.selectedProfileIdsByBrowser[browserId];
   if (!selectedProfileIds) {
@@ -351,6 +372,11 @@
 
   NSButton* checkbox = self.profileSelectionCheckboxes[profileId];
   checkbox.state = [selectedProfileIds containsObject:profileId] ? NSControlStateValueOn : NSControlStateValueOff;
+  checkbox.needsDisplay = YES;
+  if (self.embeddedInNux) {
+    self.nuxPreviewProfileId = profileId;
+    [self updateNuxWorkspacePreview];
+  }
   [self updateProfileButtonForBrowserId:browserId];
   [self updateNextButtonState];
 }

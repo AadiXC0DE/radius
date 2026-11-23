@@ -7,6 +7,8 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 
 import type { DiscoverBrowserImportsResult } from '../../src/shared/profiles/contracts.ts'
+import * as discoveryScope from '../../src/main/features/profiles/import/browser-import-discovery-scope.ts'
+import type { DiscoveryScope } from '../../src/main/features/profiles/import/browser-import-discovery-scope.ts'
 
 const source = readFileSync(new URL('../../src/main/features/profiles/import/browser-import-discovery-background.ts', import.meta.url), 'utf8')
 const code = ts.transpileModule(source, {
@@ -19,8 +21,10 @@ function harness(spawnError?: Error) {
   let kills = 0
   let threads = 0
   let terminations = 0
+  const forkArgs: string[][] = []
+  const threadArgs: string[][] = []
   let timeout: (() => void) | null = null
-  const worker = Object.assign(new EventEmitter(), { kill: () => { kills++; return true } })
+  const workers: EventEmitter[] = []
   class ThreadWorker extends EventEmitter {
     constructor() {
       super()
@@ -35,17 +39,21 @@ function harness(spawnError?: Error) {
     'node:fs': { existsSync: () => true },
     'node:path': path,
     'node:worker_threads': { Worker: class extends ThreadWorker {
-      constructor() { super(); threadInstances.push(this) }
+      constructor(_entry: string, options: { argv: string[] }) { super(); threadInstances.push(this); threadArgs.push(options.argv) }
     } },
-    electron: { utilityProcess: { fork: () => {
+    './browser-import-discovery-scope.ts': discoveryScope,
+    electron: { utilityProcess: { fork: (_entry: string, args: string[]) => {
       forks++
+      forkArgs.push(args)
       if (spawnError) throw spawnError
+      const worker = Object.assign(new EventEmitter(), { kill: () => { kills++; return true } })
+      workers.push(worker)
       return worker
     } } },
   }
   const exports = {} as {
-    discoverBrowserImportsInBackground: () => Promise<DiscoverBrowserImportsResult>
-    discoverBrowserImportsWithGrantedAccess: () => Promise<DiscoverBrowserImportsResult>
+    discoverBrowserImportsInBackground: (scope?: DiscoveryScope) => Promise<DiscoverBrowserImportsResult>
+    discoverBrowserImportsWithGrantedAccess: (scope?: DiscoveryScope) => Promise<DiscoverBrowserImportsResult>
   }
   runInNewContext(code, {
     exports,
@@ -65,9 +73,13 @@ function harness(spawnError?: Error) {
     telemetry,
     scan: exports.discoverBrowserImportsInBackground,
     scanGranted: exports.discoverBrowserImportsWithGrantedAccess,
-    worker,
+    /** The most recently forked utility process. */
+    get worker() { return workers.at(-1)! },
+    workers,
     expire: () => { assert.ok(timeout); timeout() },
     get forks() { return forks },
+    forkArgs,
+    threadArgs,
     get kills() { return kills },
     get thread() { return threadInstances.at(-1)! },
     get threads() { return threads },
@@ -89,6 +101,70 @@ test('concurrent callers share a worker and a later retry starts a fresh worker'
   assert.equal(h.forks, 2)
   h.worker.emit('message', { ok: true, result })
   await retry
+})
+
+test('a scan limited to chosen sources tells its worker, and never borrows or lends a scan of other sources', async () => {
+  const h = harness()
+  const everything = h.scan()
+  const dia = h.scan({ browsers: ['dia'] })
+  assert.equal(h.scan({ browsers: ['dia'] }), dia, 'The same sources share one scan')
+  assert.notEqual(dia, everything)
+  const several = h.scan({ browsers: ['chrome', 'arc', 'chrome'] })
+  assert.equal(h.scan({ browsers: ['arc', 'chrome'] }), several, 'Order and repeats do not start another scan')
+  const granted = h.scanGranted({ browsers: ['chrome'] })
+  assert.deepEqual(h.forkArgs, [[], ['--browsers=dia'], ['--browsers=arc,chrome']])
+  assert.deepEqual(h.threadArgs, [['--browsers=chrome']])
+  assert.deepEqual(h.forkArgs.map(discoveryScope.discoveryScopeFromArgs), [{}, { browsers: ['dia'] }, { browsers: ['arc', 'chrome'] }])
+
+  const [everythingWorker, diaWorker, severalWorker] = h.workers
+  const finished = new Set<string>()
+  const scans = { everything, dia, several, granted }
+  for (const [name, scan] of Object.entries(scans)) void scan.then(() => { finished.add(name) })
+  const settle = () => new Promise<void>((resolve) => { setImmediate(resolve) })
+  const result = (warning: string) => ({ profiles: [], warnings: [warning] })
+
+  diaWorker.emit('message', { ok: true, result: result('dia') })
+  assert.deepEqual((await dia).warnings, ['dia'])
+  await settle()
+  assert.deepEqual([...finished], ['dia'], 'Finishing one scan leaves the others running')
+  assert.equal(h.scan(), everything, 'A finished scan does not release another scan still in flight')
+  assert.equal(h.scan({ browsers: ['arc', 'chrome'] }), several)
+  const diaAgain = h.scan({ browsers: ['dia'] })
+  assert.notEqual(diaAgain, dia, 'A finished scan is not reused')
+  assert.equal(h.forks, 4)
+
+  severalWorker.emit('message', { ok: true, result: result('arc,chrome') })
+  everythingWorker.emit('message', { ok: true, result: result('everything') })
+  h.thread.emit('message', { ok: true, result: result('granted chrome') })
+  h.worker.emit('message', { ok: true, result: result('dia again') })
+  assert.deepEqual((await several).warnings, ['arc,chrome'])
+  assert.deepEqual((await everything).warnings, ['everything'])
+  assert.deepEqual((await granted).warnings, ['granted chrome'])
+  assert.deepEqual((await diaAgain).warnings, ['dia again'])
+})
+
+test('the worker reads its scope from its arguments, whatever else is passed', () => {
+  assert.deepEqual(discoveryScope.discoveryScopeFromArgs(['/electron', '/worker.js']), {})
+  assert.deepEqual(discoveryScope.discoveryScopeFromArgs(['/electron', '--type=utility', '--browsers=dia,safari']), { browsers: ['dia', 'safari'] })
+  assert.deepEqual(discoveryScope.discoveryScopeFromArgs(discoveryScope.discoveryScopeArgs({ browsers: [] })), { browsers: [] })
+  const narrow = { browsers: ['dia'], skipSurfaceProbes: true }
+  assert.deepEqual(discoveryScope.discoveryScopeArgs(narrow), ['--browsers=dia', '--skip-surface-probes'])
+  assert.deepEqual(discoveryScope.discoveryScopeFromArgs(discoveryScope.discoveryScopeArgs(narrow)), narrow)
+  assert.deepEqual(discoveryScope.discoveryScopeArgs({ skipSurfaceProbes: false }), [], 'Probing is the default and needs no argument')
+})
+
+test('a scan that skips surface probes is never shared with one that needs them', async () => {
+  const h = harness()
+  const probed = h.scan({ browsers: ['dia'] })
+  const unprobed = h.scan({ browsers: ['dia'], skipSurfaceProbes: true })
+  assert.notEqual(unprobed, probed)
+  assert.equal(h.scan({ skipSurfaceProbes: true, browsers: ['dia'] }), unprobed)
+  assert.deepEqual(h.forkArgs, [['--browsers=dia'], ['--browsers=dia', '--skip-surface-probes']])
+  const [probedWorker, unprobedWorker] = h.workers
+  unprobedWorker.emit('message', { ok: true, result: { profiles: [], warnings: ['unprobed'] } })
+  probedWorker.emit('message', { ok: true, result: { profiles: [], warnings: ['probed'] } })
+  assert.deepEqual((await unprobed).warnings, ['unprobed'])
+  assert.deepEqual((await probed).warnings, ['probed'])
 })
 
 test('a granted scan shares the process scope in a thread and never reuses an unprivileged scan', async () => {

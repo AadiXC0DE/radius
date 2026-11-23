@@ -6,6 +6,7 @@ import { mergeProps } from '@base-ui/react/merge-props';
 import { useRender } from '@base-ui/react/use-render';
 import { Popover } from '@base-ui/react/popover';
 import { Menu } from '@base-ui/react/menu';
+import { Tooltip } from '@base-ui/react/tooltip';
 import { ChevronDown } from 'lucide-react';
 export function ComposerControl({ className, render, ...props }) {
     return useRender({
@@ -16,6 +17,19 @@ export function ComposerControl({ className, render, ...props }) {
 }
 export function ControlChevron() {
     return <ChevronDown aria-hidden="true" className="t3-control-chevron" strokeWidth={2.25}/>;
+}
+export function ComposerControlTooltip({ children, title, shortcut, disabled, side = 'top' }) {
+    const tooltipId = React.useId();
+    return <Tooltip.Root disabled={disabled} disableHoverablePopup>
+    <Tooltip.Trigger render={children} aria-describedby={disabled ? undefined : tooltipId}/>
+    <Tooltip.Portal>
+      <Tooltip.Positioner side={side} sideOffset={6} collisionPadding={8} className="t3-tooltip-positioner">
+        <Tooltip.Popup id={tooltipId} role="tooltip" className="t3-control-tooltip">
+          <span>{title}</span>{shortcut && <kbd>{shortcut}</kbd>}
+        </Tooltip.Popup>
+      </Tooltip.Positioner>
+    </Tooltip.Portal>
+  </Tooltip.Root>;
 }
 export function PickerPopover({ children, side = 'top', ...props }) {
     return <Popover.Portal>

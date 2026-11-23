@@ -84,6 +84,7 @@ function harness() {
     spaceForWindow: (window: TestWindow) => spaces.get(window.spaceId),
     activeProfileSpaceWindow: (window: TestWindow) => window,
     profileSpaceHost: (window: TestWindow) => window,
+    isProfileSpacePresentationHost: (window: TestWindow) => window.mode === 'presentation',
     waitForSpaceWindow: async () => {},
     waitForNativeBrowserShell: async () => {},
     profileSpaces: { prepareCollection: async () => {} },
@@ -333,6 +334,25 @@ test('the selected Space is resolved from the last physical host, not its origin
   assert.equal(host.sent.length, 0)
   assert.equal(host.visible, true)
   assert.equal(research.visible, false)
+})
+
+test('an unregistered neutral NUX host routes external links to its imported runtime without opening another window', async () => {
+  const h = harness()
+  const host = new TestWindow(100, '')
+  host.mode = 'presentation'
+  h.windows.set(host.id, host)
+  h.externalLinkWindowHistory.observe(host as never)
+  const imported = h.register(new TestWindow(101, 'research'))
+  h.context.profileSpaceHost = () => host
+  h.context.activeProfileSpaceWindow = () => imported
+  h.context.isProfileSpacePresentationHost = window => window === host
+  h.focus(host)
+  assert.equal(h.manager.getWindowProfileId(host.id), null)
+  assert.equal(h.route().resolveExternalLinkProfileId(), 'work')
+  await h.route().openUrlInProfile('work', 'https://example.test/after-nux')
+  assert.equal(imported.sent.length, 1)
+  assert.equal(host.sent.length, 0)
+  assert.equal(h.created(), 0)
 })
 
 test('auxiliary, private and speculative windows cannot replace the regular destination', () => {

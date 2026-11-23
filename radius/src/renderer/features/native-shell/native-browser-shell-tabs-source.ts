@@ -111,7 +111,7 @@ export interface NativeBrowserShellTabsSourceSnapshot {
     },
   ) => Promise<void>
   duplicateTab: (tabId: number) => Promise<number | null>
-  removeTab: (tabId: number) => Promise<boolean>
+  removeTab: (tabId: number) => Promise<ElectronWebContentsCloseResult>
   closeTabs: (
     tabIds: readonly number[],
     options?: { causeLabel?: string; expectedRevision?: number; nextActiveTabId?: number },
@@ -138,7 +138,8 @@ export interface NativeBrowserShellTabsSourceSnapshot {
   ) => Promise<MoveTabToSidebarSlotResult | null>
   setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => Promise<void>
   focusSplitCell: (cellId: string) => Promise<void>
-  closeSplitCell: (cellId: string) => Promise<boolean>
+  focusAdjacentSplitPane: (direction: 'previous' | 'next') => Promise<void>
+  closeSplitCell: (cellId: string) => Promise<ElectronWebContentsCloseResult>
   setSplitSizes: (splitId: string, sizes: readonly number[]) => ReturnType<
     TabWorkspaceModel['setSplitSizes']
   >
@@ -235,6 +236,7 @@ const NATIVE_BROWSER_SHELL_TAB_COMMAND_KEYS = [
   'moveTabToSidebarSlot',
   'setActiveTab',
   'focusSplitCell',
+  'focusAdjacentSplitPane',
   'closeSplitCell',
   'setSplitSizes',
   'splitTabWithTab',
@@ -579,7 +581,7 @@ export class NativeBrowserShellTabsSource {
       this.commandBinding?.duplicateTab(tabId) ?? Promise.resolve(null)
     ),
     removeTab: (tabId) => (
-      this.commandBinding?.removeTab(tabId) ?? Promise.resolve(false)
+      this.commandBinding?.removeTab(tabId) ?? Promise.resolve({ closed: false, reason: 'runtime-unbound' })
     ),
     closeTabs: (tabIds, options) => (
       this.commandBinding?.closeTabs(tabIds, options) ?? Promise.resolve(null)
@@ -618,8 +620,11 @@ export class NativeBrowserShellTabsSource {
     focusSplitCell: (cellId) => (
       this.commandBinding?.focusSplitCell(cellId) ?? Promise.resolve()
     ),
+    focusAdjacentSplitPane: (direction) => (
+      this.commandBinding?.focusAdjacentSplitPane(direction) ?? Promise.resolve()
+    ),
     closeSplitCell: (cellId) => (
-      this.commandBinding?.closeSplitCell(cellId) ?? Promise.resolve(false)
+      this.commandBinding?.closeSplitCell(cellId) ?? Promise.resolve({ closed: false, reason: 'runtime-unbound' })
     ),
     setSplitSizes: (splitId, sizes) => (
       this.commandBinding?.setSplitSizes(splitId, sizes) ?? null

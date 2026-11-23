@@ -66,6 +66,9 @@ files:
   # Byte-identical duplicate; the N-API binding links libonnxruntime.1.dylib.
   - '!node_modules/onnxruntime-node/bin/napi-v6/darwin/*/libonnxruntime.1.30.0.dylib'
   - '!node_modules/onnxruntime-node/{lib,script}/**'
+  # tesseract.js loads its engine in Node from the plain .wasm files. The
+  # .wasm.js twins embed the same binaries for browsers and are never required.
+  - '!**/node_modules/tesseract.js-core/*.wasm.js'
 extraResources:
   - from: resources/rampart
     to: rampart
@@ -123,6 +126,7 @@ extraResources:
     filter:
       - '*/build/Release/*.node'
       - '*/build/Release/*.dylib'
+      - 'macos-settings/build/Release/RadiusNuxPreviewResources.bundle/**'
   - from: ../memories
     to: memories
     filter:
@@ -255,9 +259,15 @@ mac:
         UTTypeTagSpecification:
           public.filename-extension: [webm]
           public.mime-type: [video/webm, audio/webm]
-    NSCameraUsageDescription: "Radius requests access to the device's camera."
-    NSMicrophoneUsageDescription: "Radius requests access to the device's microphone."
-    NSDownloadsFolderUsageDescription: "Radius requests access to the user's Downloads folder."
+    NSCameraUsageDescription: "Websites you allow, like video calls, can use your camera."
+    NSMicrophoneUsageDescription: "Websites you allow, like video calls and voice notes, can use your microphone."
+    NSLocalNetworkUsageDescription: "Websites you allow can connect to devices on your local network, like printers or smart home hubs."
+    NSDownloadsFolderUsageDescription: "Radius saves the files you download to your Downloads folder."
+    NSLocationUsageDescription: "Websites you allow, like maps and store finders, can use your location."
+    NSLocationWhenInUseUsageDescription: "Websites you allow, like maps and store finders, can use your location."
+    NSBluetoothAlwaysUsageDescription: "Websites you allow can connect to nearby Bluetooth devices, like keyboards or fitness trackers."
+    NSBluetoothPeripheralUsageDescription: "Websites you allow can connect to nearby Bluetooth devices, like keyboards or fitness trackers."
+    NSAudioCaptureUsageDescription: "When you share your screen with a website, Radius can include your Mac's sound."
     LSEnvironment:
       ELECTRON_OS_CRYPT_APP_NAME: "Radius"
       NODE_OPTIONS: "--max-old-space-size=4096"

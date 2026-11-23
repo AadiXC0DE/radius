@@ -39,6 +39,7 @@ import {
   PI_OPENAI_CODEX_PROVIDER_ID,
   readPiAuthFile,
   refreshPiOAuthProviderAuth,
+  requestClaudeCodeLongLivedToken,
   savePiOAuthProviderAuth,
   savePiOpenAICodexAuth,
   savePiProviderApiKey,
@@ -1197,6 +1198,53 @@ test('Claude Code login keeps localhost callback reachable and stores OAuth cred
   } finally {
     globalThis.fetch = originalFetch
     await closeServer(blocker.server)
+  }
+})
+
+test('the long-lived Claude Code token is the inference-only, one-year token and is saved nowhere', async () => {
+  const authPath = await tempAuthPath()
+  const originalFetch = globalThis.fetch
+  let scopeFromAuthorize: string | null = null
+  let tokenRequest: Record<string, unknown> = {}
+
+  globalThis.fetch = (async (url, init) => {
+    assert.equal(url, 'https://platform.claude.com/v1/oauth/token')
+    tokenRequest = JSON.parse(String(init?.body)) as Record<string, unknown>
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      // No refresh token comes with this grant, and none is required.
+      text: async () => JSON.stringify({ access_token: 'sk-ant-oat01-year', expires_in: 31_536_000, scope: 'user:inference' }),
+    } as Response
+  }) as typeof fetch
+
+  try {
+    const before = Date.now()
+    const minted = await requestClaudeCodeLongLivedToken({
+      authPath,
+      timeoutMs: 5_000,
+      openExternal: async (authorizeUrl) => {
+        const url = new URL(authorizeUrl)
+        scopeFromAuthorize = url.searchParams.get('scope')
+        const callbackUrl = new URL(url.searchParams.get('redirect_uri') ?? '')
+        callbackUrl.searchParams.set('code', 'mock-claude-code')
+        callbackUrl.searchParams.set('state', url.searchParams.get('state') ?? '')
+        const response = await requestUrl(`http://127.0.0.1:${callbackUrl.port}${callbackUrl.pathname}${callbackUrl.search}`)
+        assert.equal(response.statusCode, 200)
+      },
+    })
+
+    assert.equal(scopeFromAuthorize, 'user:inference')
+    assert.equal(tokenRequest.grant_type, 'authorization_code')
+    assert.equal(tokenRequest.expires_in, 31_536_000)
+    assert.equal(tokenRequest.code, 'mock-claude-code')
+    assert.equal(minted.token, 'sk-ant-oat01-year')
+    assert.ok(minted.expiresAt >= before + 31_536_000_000 && minted.expiresAt <= Date.now() + 31_536_000_000)
+    // The Claude Code login Radius keeps for its own chats is untouched.
+    assert.equal((await readPiAuthFile(authPath))[PI_ANTHROPIC_PROVIDER_ID], undefined)
+  } finally {
+    globalThis.fetch = originalFetch
   }
 })
 

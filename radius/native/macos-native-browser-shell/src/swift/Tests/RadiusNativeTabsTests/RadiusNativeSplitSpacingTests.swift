@@ -62,7 +62,7 @@ final class RadiusNativeSplitSpacingTests: XCTestCase {
             XCTAssertEqual(pane.frame.minY, card.minY + 3)
             XCTAssertEqual(pane.frame.maxY, card.maxY - 3)
           } else {
-            XCTAssertEqual(pane.frame.minX, card.minX + 3)
+            XCTAssertEqual(pane.frame.minX, card.minX)
             XCTAssertEqual(pane.frame.maxX, card.maxX - 3)
           }
         }

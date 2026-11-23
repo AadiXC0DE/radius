@@ -4,6 +4,23 @@ import XCTest
 @testable import RadiusNativeTabs
 
 final class RadiusNativeTabFaviconTests: XCTestCase {
+  func testImportedImageCornersMatchFallbackAtEverySizeWithoutClippingActivity() async throws {
+    try await MainActor.run {
+      let icon = RadiusNativeTabFaviconView(frame: .zero)
+      icon.image = NSImage(size: CGSize(width: 32, height: 32))
+      for size: CGFloat in [12, 16, 18, 24, 32] {
+        icon.frame = CGRect(x: 0, y: 0, width: size, height: size)
+        icon.layout()
+        let image = try XCTUnwrap(icon.subviews.first as? NSImageView)
+        XCTAssertTrue(image.layer?.masksToBounds == true)
+        for dark in [false, true] { for active in [false, true] {
+          XCTAssertEqual(image.layer?.cornerRadius,
+            CGFloat(RadiusNativeFaviconFallbackResolver.resolve(active: active, dark: dark, containerSize: size).cornerRadius))
+        }}
+        XCTAssertFalse(icon.layer?.masksToBounds == true, "streaming dots are outside the image-only clip")
+      }
+    }
+  }
   func testActivityMetadataDecodesAndOldSnapshotsStillDecode() throws {
     let decoder = JSONDecoder()
     let streaming = try decoder.decode(RadiusNativeTab.self,
@@ -15,23 +32,19 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
     XCTAssertNil(try decoder.decode(RadiusNativeTab.self, from: Data(#"{"tabId":1}"#.utf8)).faviconStatus)
   }
 
-  func testNativeKeyframesMatchTheExistingThreeDotActivityNotTheInteractionDuration() {
-    for index in 0..<3 {
-      let animation = RadiusNativeChatActivityMotion.animation(index: index, epoch: 10)
-      XCTAssertEqual(animation.duration, 0.9)
-      XCTAssertEqual(animation.beginTime, 10 + Double(index) * 0.12, accuracy: 0.0001)
-      XCTAssertEqual(animation.repeatCount, .infinity)
-      let frames = animation.animations!.compactMap { $0 as? CAKeyframeAnimation }
-      XCTAssertEqual(frames.map(\.keyPath), ["transform.translation.y", "opacity"])
-      XCTAssertEqual(frames[0].values as? [Int], [0, -8, 0, 0])
-      XCTAssertEqual((frames[1].values as? [NSNumber])?.map(\.doubleValue), [0.45, 1, 0.45, 0.45])
-      XCTAssertEqual(frames[0].keyTimes, [0, 0.35, 0.7, 1])
-    }
+  func testActivityRotatesContinuouslyIndependentlyOfInteractionDuration() {
+    let animation = RadiusNativeChatActivityMotion.animation(epoch: 10)
+    XCTAssertEqual(animation.duration, 0.9)
+    XCTAssertEqual(animation.beginTime, 10)
+    XCTAssertEqual(animation.repeatCount, .infinity)
+    XCTAssertEqual(animation.keyPath, "transform.rotation.z")
+    XCTAssertEqual(animation.fromValue as? Int, 0)
+    XCTAssertEqual(animation.toValue as? Double, Double.pi * 2)
   }
 
   /// Opt-in compositor smoke test; never opens a window on the user's display.
   /// Run through macos-virtual-display-lab's virtual-display-run.
-  func testCompositorMovesDotsOnAnIsolatedDisplay() async throws {
+  func testCompositorRotatesActivityOnAnIsolatedDisplay() async throws {
     let env = ProcessInfo.processInfo.environment
     guard let display = env["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init) else {
       throw XCTSkip("requires an isolated virtual-display lease")
@@ -55,7 +68,7 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
       window.isReleasedWhenClosed = false
       defer { window.close() }
       guard screen.frame.contains(window.frame) else { return XCTFail("window escaped the lease") }
-      let icon = RadiusNativeTabFaviconView(frame: CGRect(x: 32, y: 32, width: 48, height: 48))
+      let icon = RadiusNativeChatActivityView(frame: CGRect(x: 32, y: 32, width: 48, height: 48))
       window.contentView!.addSubview(icon)
       icon.setActivity(.streaming, dark: false)
       window.orderFrontRegardless()
@@ -63,19 +76,20 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
       func pump(_ seconds: TimeInterval) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
       }
-      pump(0.1)
+      let visibilityDeadline = Date().addingTimeInterval(3)
+      while !window.occlusionState.contains(.visible), Date() < visibilityDeadline { pump(0.02) }
       XCTAssertTrue(window.isVisible)
       XCTAssertTrue(window.occlusionState.contains(.visible))
-      let dot = try XCTUnwrap(try activityDots(in: icon).first)
+      let ring = try activityLayer(in: icon)
       if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         XCTAssertTrue(icon.isAnimating, "showing the window starts activity without a metadata update")
-        let start = try XCTUnwrap(dot.animation(forKey: RadiusNativeChatActivityMotion.animationKey)).beginTime
+        let start = try XCTUnwrap(ring.animation(forKey: RadiusNativeChatActivityMotion.animationKey)).beginTime
         var positions: [CGFloat] = []
         for index in 0..<12 {
           icon.setActivity(.streaming, dark: false)
           pump(0.06)
-          positions.append(dot.presentation()?.transform.m42 ?? 0)
-          XCTAssertEqual(dot.animation(forKey: RadiusNativeChatActivityMotion.animationKey)?.beginTime, start)
+          positions.append(ring.presentation()?.transform.m11 ?? 0)
+          XCTAssertEqual(ring.animation(forKey: RadiusNativeChatActivityMotion.animationKey)?.beginTime, start)
           if let directory = env["RADIUS_CHAT_FAVICON_CAPTURE_DIR"], [2, 7].contains(index) {
             try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
             let capture = Process()
@@ -86,9 +100,9 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
             XCTAssertEqual(capture.terminationStatus, 0)
           }
         }
-        XCTAssertGreaterThan((positions.max() ?? 0) - (positions.min() ?? 0), 4,
-          "the compositor must actually move the dots across frames")
-        print("chat favicon compositor y samples: \(positions)")
+        XCTAssertGreaterThan((positions.max() ?? 0) - (positions.min() ?? 0), 1,
+          "the compositor must actually rotate the ring across frames")
+        print("chat activity compositor rotation samples: \(positions)")
       }
       icon.isHidden = true
       pump(0.04)
@@ -111,18 +125,15 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
   }
 
   @MainActor
-  private func activityDots(in icon: RadiusNativeTabFaviconView) throws -> [CALayer] {
-    let activity = try XCTUnwrap(icon.layer?.sublayers?.first {
+  private func activityLayer(in icon: RadiusNativeChatActivityView) throws -> CAShapeLayer {
+    try XCTUnwrap(icon.layer?.sublayers?.first {
       $0.name == RadiusNativeChatActivityMotion.animationKey
-    })
-    return try XCTUnwrap(activity.sublayers)
+    } as? CAShapeLayer)
   }
 
   func testLayerLifecycleDoesNotRestartOnMetadataRefreshAndStopsWhenFinishedHiddenOrReduced() async throws {
     try await MainActor.run {
-      let icon = RadiusNativeTabFaviconView(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
-      let stillImage = NSImage(size: CGSize(width: 16, height: 16))
-      icon.image = stillImage
+      let icon = RadiusNativeChatActivityView(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
       icon.setActivity(.streaming, dark: false)
       icon.layoutSubtreeIfNeeded()
       XCTAssertTrue(icon.isStreaming)
@@ -130,51 +141,102 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
       XCTAssertNil(icon.hitTest(.zero), "activity must not intercept tab clicks or drags")
       icon.synchronizeAnimation(presented: true)
       XCTAssertEqual(icon.isAnimating, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-      let dots = try activityDots(in: icon)
-      let starts = dots.map { $0.animation(forKey: RadiusNativeChatActivityMotion.animationKey)?.beginTime }
+      let ring = try activityLayer(in: icon)
+      let start = ring.animation(forKey: RadiusNativeChatActivityMotion.animationKey)?.beginTime
       for _ in 0..<100 { icon.synchronizeAnimation(presented: true) }
-      XCTAssertEqual(dots.map { $0.animation(forKey: RadiusNativeChatActivityMotion.animationKey)?.beginTime }, starts)
+      XCTAssertEqual(ring.animation(forKey: RadiusNativeChatActivityMotion.animationKey)?.beginTime, start)
       icon.synchronizeAnimation(presented: false)
       XCTAssertFalse(icon.isAnimating)
       icon.setActivity(.streaming, dark: true, reducedMotion: true)
       icon.synchronizeAnimation(presented: true)
       XCTAssertTrue(icon.isStreaming, "Reduce Motion retains a static activity indicator")
       XCTAssertFalse(icon.isAnimating)
-      XCTAssertEqual(dots.first?.backgroundColor, nil)
-      XCTAssertEqual((dots.first as? CAShapeLayer)?.fillColor, NSColor.white.cgColor)
+      XCTAssertNil(ring.fillColor)
+      XCTAssertEqual(ring.strokeColor, NSColor.white.withAlphaComponent(0.65).cgColor)
       icon.setActivity(.done, dark: true)
       icon.synchronizeAnimation(presented: true)
       XCTAssertFalse(icon.isStreaming)
       XCTAssertFalse(icon.isAnimating)
-      XCTAssertTrue(icon.image === stillImage, "completion reveals the supplied unread/conversation image")
-      XCTAssertFalse(icon.subviews[0].isHidden)
+      XCTAssertTrue(ring.isHidden)
       icon.setActivity(nil, dark: false)
       XCTAssertFalse(icon.isAnimating)
     }
   }
 
   @MainActor
-  private func icons(in view: NSView) -> [RadiusNativeTabFaviconView] {
+  private func activityViews(in view: NSView) -> [RadiusNativeChatActivityView] {
     view.subviews.flatMap { child in
-      (child as? RadiusNativeTabFaviconView).map { [$0] } ?? icons(in: child)
+      (child as? RadiusNativeChatActivityView).map { [$0] } ?? activityViews(in: child)
     }
   }
 
-  func testOrdinaryPinnedGroupedAndSplitRowsUseNativeActivityWithoutTrailingSpinner() async {
-    await MainActor.run {
+  func testOrdinaryPinnedGroupedAndSplitRowsKeepFaviconsAndUseTrailingActivity() async throws {
+    try await MainActor.run {
+      let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 360, height: 184),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let host = try XCTUnwrap(window.contentView)
+      let hover = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
+        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 1, trackingNumber: 1, userData: nil))
       for pinned in [false, true] {
         for grouped in [false, true] {
           let item = RadiusTabPresentationItem(id: "tab:1", kind: pinned ? .pinnedTab : .tab,
             tabIds: [1], groupId: grouped ? "group" : nil, title: "Working",
             active: true, pinned: pinned, collapsed: false,
-            frame: CGRect(x: 0, y: 0, width: 240, height: 34))
+            frame: CGRect(x: 0, y: 0, width: pinned ? 72 : 240, height: 34))
           let row = RadiusNativeTabRowView(item: item)
+          host.addSubview(row)
+          defer { row.removeFromSuperview() }
           row.applyPresentation(item: item,
             tab: .init(tabId: 1, title: "Working", faviconStatus: .streaming), group: nil,
             accentColor: .systemBlue, dark: false, metrics: .radiusDefaults,
             visualStyle: .radiusDefaults, motion: .radiusDefaults)
-          XCTAssertEqual(icons(in: row).filter(\.isStreaming).count, 1)
-          XCTAssertTrue(row.subviews.compactMap { $0 as? NSProgressIndicator }.isEmpty)
+          row.layoutSubtreeIfNeeded()
+          let favicon = try XCTUnwrap(row.subviews.compactMap { $0 as? RadiusNativeTabFaviconView }.first)
+          let spinner = try XCTUnwrap(activityViews(in: row).first)
+          let close = try XCTUnwrap(row.subviews.compactMap { $0 as? RadiusNativeTabChromeButton }.first)
+          XCTAssertTrue(spinner.isStreaming)
+          XCTAssertFalse(favicon.isHidden)
+          XCTAssertNotNil(favicon.image)
+          XCTAssertEqual(close.isHidden, pinned)
+          row.shortcutNumber = 1
+          XCTAssertTrue(spinner.isHidden, "the nightly shortcut badge takes the trailing slot while Command is held")
+          row.shortcutNumber = nil
+          XCTAssertFalse(spinner.isHidden)
+          XCTAssertTrue(spinner.isStreaming)
+          if !pinned {
+            XCTAssertEqual(spinner.frame, close.frame)
+            row.reconcilePointerHover(at: CGPoint(x: 20, y: 20))
+            XCTAssertFalse(close.isHidden)
+            XCTAssertTrue(row.hitTest(CGPoint(x: spinner.frame.midX, y: spinner.frame.midY)) === close)
+            let closeFrame = close.frame
+            let closeGlyph = try XCTUnwrap(close.layer?.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
+            XCTAssertTrue(closeGlyph.isHidden)
+            close.mouseEntered(with: hover)
+            XCTAssertTrue(spinner.isHidden, "hovering the running indicator exposes close")
+            XCTAssertFalse(closeGlyph.isHidden)
+            XCTAssertTrue(close.isEnabled)
+            XCTAssertEqual(close.frame, closeFrame, "hover preserves the click target")
+            var closedTab: Int?
+            row.onClose = { closedTab = $0.tabIds.first }
+            close.performClick(nil)
+            XCTAssertEqual(closedTab, 1)
+            close.mouseExited(with: hover)
+            XCTAssertFalse(spinner.isHidden)
+            window.makeFirstResponder(close)
+            XCTAssertTrue(spinner.isHidden, "keyboard focus exposes close too")
+            window.makeFirstResponder(nil)
+            XCTAssertFalse(spinner.isHidden)
+          }
+          row.applyPresentation(item: item,
+            tab: .init(tabId: 1, title: "Working", faviconStatus: .done), group: nil,
+            accentColor: .systemBlue, dark: false, metrics: .radiusDefaults,
+            visualStyle: .radiusDefaults, motion: .radiusDefaults)
+          XCTAssertFalse(spinner.isStreaming)
+          XCTAssertTrue(spinner.isHidden)
+          if !pinned { XCTAssertFalse(close.isHidden, "completion restores the hovered close button") }
         }
       }
       let segments: [RadiusTabSegmentPresentation] = [
@@ -187,14 +249,47 @@ final class RadiusNativeTabFaviconTests: XCTestCase {
         groupId: nil, title: "Working", active: true, pinned: false, collapsed: false,
         segments: segments, frame: CGRect(x: 0, y: 0, width: 280, height: 34))
       let row = RadiusNativeTabRowView(item: item)
-      XCTAssertEqual(icons(in: row).filter(\.isStreaming).count, 1)
+      host.addSubview(row)
+      row.layoutSubtreeIfNeeded()
+      XCTAssertEqual(activityViews(in: row).filter(\.isStreaming).count, 1)
+      let segment = try XCTUnwrap(row.subviews.first {
+        activityViews(in: $0).contains(where: \.isStreaming)
+      })
+      let segmentClose = try XCTUnwrap(segment.subviews.compactMap { $0 as? RadiusNativeTabChromeButton }.first)
+      let segmentActivity = try XCTUnwrap(activityViews(in: segment).first)
+      segmentClose.mouseEntered(with: hover)
+      XCTAssertTrue(segmentActivity.isHidden)
+      var closedSegment: Int?
+      row.onCloseSplitSegment = { closedSegment = $0.tabId }
+      segmentClose.performClick(nil)
+      XCTAssertEqual(closedSegment, 1)
+      segmentClose.mouseExited(with: hover)
+      XCTAssertFalse(segmentActivity.isHidden)
+      row.removeFromSuperview()
       let header = RadiusNativeSplitTitleHeader(frame: item.frame)
+      host.addSubview(header)
       header.update(tab: .init(tabId: 1, title: "Working", faviconStatus: .streaming),
         cellId: "cell:1", dark: false, splitEnabled: true, closeEnabled: true)
-      XCTAssertTrue(header.favicon.isStreaming)
+      header.layoutSubtreeIfNeeded()
+      XCTAssertTrue(header.activityView.isStreaming)
+      XCTAssertEqual(header.activityView.frame, header.closeButton.frame)
+      XCTAssertFalse(header.closeButton.isHidden)
+      XCTAssertNil(header.closeButton.image)
+      header.closeButton.mouseEntered(with: hover)
+      XCTAssertTrue(header.activityView.isHidden)
+      XCTAssertNotNil(header.closeButton.image)
+      var headerAction: RadiusNativeSplitTitleHeader.Action?
+      header.onAction = { headerAction = $0 }
+      header.closeButton.performClick(nil)
+      XCTAssertEqual(headerAction, .close)
+      header.closeButton.mouseExited(with: hover)
+      XCTAssertFalse(header.activityView.isHidden)
+      XCTAssertNil(header.closeButton.image)
+      XCTAssertFalse(header.favicon.isHidden)
       header.update(tab: .init(tabId: 1, title: "Finished", faviconStatus: .done),
         cellId: "cell:1", dark: false, splitEnabled: true, closeEnabled: true)
-      XCTAssertFalse(header.favicon.isStreaming)
+      XCTAssertFalse(header.activityView.isStreaming)
+      XCTAssertFalse(header.closeButton.isHidden)
     }
   }
 }

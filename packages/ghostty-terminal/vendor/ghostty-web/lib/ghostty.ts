@@ -22,6 +22,8 @@ import {
   type RenderStateCursor,
   type TerminalHandle,
 } from './types';
+import type { GraphicsPlacement } from './graphics-renderer';
+import { instantiateTerminalModule } from './wasm-imports';
 
 // Re-export types for convenience
 export {
@@ -65,7 +67,7 @@ export class Ghostty {
     const response = await fetch(wasmPath);
     if (!response.ok) throw new Error("Could not load libghostty artifact");
     const module = await WebAssembly.compile(await response.arrayBuffer());
-    return new Ghostty(await WebAssembly.instantiate(module, { env: { log() {} } }));
+    return new Ghostty(await instantiateTerminalModule(module));
   }
 }
 
@@ -187,6 +189,10 @@ export class GhosttyTerminal {
   private frameViewportReady = false;
   private frameDirty = DirtyState.NONE;
   private rowPool: GhosttyCell[][] = [];
+  private graphicsPtr = 0;
+  private graphicsCapacity = 0;
+  private cellWidth = 8;
+  private cellHeight = 16;
 
   /** Size of GhosttyCell in WASM (16 bytes) */
   private static readonly CELL_SIZE = 16;
@@ -261,6 +267,7 @@ export class GhosttyTerminal {
     if (!this.handle) throw new Error('Failed to create terminal');
 
     this.initCellPool();
+    this.setCellSize(this.cellWidth, this.cellHeight);
   }
 
   get cols(): number {
@@ -314,21 +321,55 @@ export class GhosttyTerminal {
     this.exports.ghostty_terminal_write(this.handle, this.inputPtr, length);
   }
 
-  resize(cols: number, rows: number): void {
+  resize(cols: number, rows: number, cellWidth = this.cellWidth, cellHeight = this.cellHeight): void {
     if (cols === this._cols && rows === this._rows) return;
     this._cols = cols;
     this._rows = rows;
     this.exports.ghostty_terminal_resize(this.handle, cols, rows);
+    this.setCellSize(cellWidth, cellHeight);
     this.invalidateBuffers();
     this.initCellPool();
   }
 
   free(): void {
+    if (this.graphicsPtr) this.exports.ghostty_wasm_free_u8_array(this.graphicsPtr, this.graphicsCapacity * 72);
+    this.graphicsPtr = 0;
+    this.graphicsCapacity = 0;
     if (this.inputPtr) this.exports.ghostty_wasm_free_u8_array(this.inputPtr, this.inputCapacity);
     this.inputPtr = 0;
     this.inputCapacity = 0;
     this.invalidateBuffers();
     this.exports.ghostty_terminal_free(this.handle);
+  }
+
+  setCellSize(width: number, height: number): void {
+    this.cellWidth = Math.max(1, Math.min(4096, Math.round(width)));
+    this.cellHeight = Math.max(1, Math.min(4096, Math.round(height)));
+    this.exports.radius_ghostty_set_cell_size(this.handle, this.cellWidth, this.cellHeight);
+  }
+
+  /** Pixel views are borrowed from WASM: consume before the next mutation/allocation. */
+  getGraphicsPlacements(): GraphicsPlacement[] {
+    const count = this.exports.radius_ghostty_graphics_placements(this.handle, 0, 0);
+    if (!count) return [];
+    if (!this.graphicsPtr || count > this.graphicsCapacity) {
+      if (this.graphicsPtr) this.exports.ghostty_wasm_free_u8_array(this.graphicsPtr, this.graphicsCapacity * 72);
+      this.graphicsCapacity = count;
+      this.graphicsPtr = this.exports.ghostty_wasm_alloc_u8_array(count * 72);
+      if (!this.graphicsPtr) throw new Error('Failed to allocate graphics snapshot');
+    }
+    const written = this.exports.radius_ghostty_graphics_placements(this.handle, this.graphicsPtr, this.graphicsCapacity);
+    const memory = this.memory.buffer;
+    const view = new DataView(memory);
+    return Array.from({ length: written }, (_, i) => {
+      const offset = this.graphicsPtr + i * 72;
+      const u = (n: number) => view.getUint32(offset + n * 4, true);
+      const s = (n: number) => view.getInt32(offset + n * 4, true);
+      return { id: u(0), revision: u(1), pixels: new Uint8Array(memory, u(2), u(3)),
+        width: u(4), height: u(5), bpp: u(6), col: s(7), row: s(8), offsetX: u(9), offsetY: u(10),
+        sourceX: u(11), sourceY: u(12), sourceWidth: u(13), sourceHeight: u(14),
+        destWidth: u(15), destHeight: u(16), z: s(17) };
+    });
   }
 
   // ==========================================================================
@@ -583,6 +624,7 @@ export class GhosttyTerminal {
         width: u8[cellOffset + 11],
         hyperlink_id: view.getUint16(cellOffset + 12, true),
         grapheme_len: u8[cellOffset + 14],
+        bg_default: u8[cellOffset + 15] !== 0,
       });
     }
 
@@ -779,6 +821,7 @@ export class GhosttyTerminal {
       cell.width = u8[offset + 11];
       cell.hyperlink_id = view.getUint16(offset + 12, true);
       cell.grapheme_len = u8[offset + 14]; // grapheme_len is at byte 14
+      cell.bg_default = u8[offset + 15] !== 0;
     }
   }
 

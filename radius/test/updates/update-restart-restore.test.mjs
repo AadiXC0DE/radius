@@ -1,4 +1,4 @@
-/* global Buffer, console, clearTimeout, process, setTimeout, URL */
+/* global Buffer, console, clearTimeout, process, setImmediate, setTimeout, URL */
 
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
@@ -21,6 +21,7 @@ function loadModule(path, mocks = {}) {
   const exports = {}
   vm.runInNewContext(compile(source(path)), {
     exports, console, setTimeout, clearTimeout, process, Buffer,
+    setInterval: () => ({ unref() {} }), clearInterval() {},
     require(name) {
       if (name in mocks) return mocks[name]
       if (name.startsWith('node:') || ['fs', 'path'].includes(name)) return require(name)
@@ -32,6 +33,7 @@ function loadModule(path, mocks = {}) {
 
 const encoding = loadModule('main/lib/encoding/safe-utf8.ts')
 const tabSession = loadModule('shared/tabs/tab-session.ts')
+const spaceSelection = loadModule('main/features/profiles/window-manager/profile-space-selection.ts')
 const main = ts.createSourceFile('main.ts', source('main/index.ts'), ts.ScriptTarget.Latest, true)
 function mainFunction(name) {
   const declaration = main.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)
@@ -41,14 +43,23 @@ function mainFunction(name) {
 
 function nativeCloseCancellationCallback() {
   let callback
+  let named
   const visit = node => {
     if (ts.isCallExpression(node) && node.expression.getText(main) === 'observeWindowQuitCancellation') {
       callback = node.arguments[1]
+    }
+    // Production names the callback so its deferred form can reuse it.
+    if (ts.isVariableDeclaration(node) && node.name.getText(main) === 'cancelled' && node.initializer
+      && ts.isFunctionDeclaration(node.parent.parent.parent.parent)
+      && node.parent.parent.parent.parent.name?.text === 'installWindowQuitCancellationHandler') {
+      named = node.initializer
     }
     ts.forEachChild(node, visit)
   }
   visit(main)
   assert.ok(callback, 'Production must observe native window-close cancellation')
+  if (ts.isIdentifier(callback)) callback = named
+  assert.ok(callback, 'Production must define its native window-close cancellation callback')
   return compile(`(${callback.getText(main)})()`)
 }
 
@@ -56,7 +67,7 @@ const oldVersion = '0.1.92-nightly.4'
 const nextVersion = '0.1.92-nightly.5'
 const snapshot = { version: 3, tabs: [{ id: 'tab-1', url: 'https://example.test/' }], groups: [], activeTabId: 'tab-1' }
 
-function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk = false, fetchPolicy } = {}) {
+function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk = false, fetchPolicy, closeWindows } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'radius-update-restore-test-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   let version = oldVersion
@@ -85,7 +96,7 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
     status: ready ? 'ready-to-install' : 'no-update', canInstall: ready,
     currentVersion: oldVersion, version: nextVersion, buildMetadata, installInProgress: false,
   }
-  const app = { isPackaged: true, getVersion: () => version, getPath: () => dir }
+  const app = { isPackaged: true, getVersion: () => version, getPath: () => dir, isReady: () => false, once() {} }
   const window = { id: 1, isDestroyed: () => false }
   const restore = loadModule('main/features/tabs/update-restart-restore.ts', {
     electron: { app }, '@main/lib/encoding/safe-utf8': encoding, '@shared/tabs/tab-session': tabSession,
@@ -113,7 +124,11 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
     flushTabSessionForWindow: async () => { prepareCount++; await beforeFlush?.() },
     getTabSessionWindowId: () => `window-${activeSpaceId}`,
     readTabSessionSnapshot: () => snapshot,
-    spaceRegistry: { get: id => ({ id, profileId: id }), spaceForSession: id => ({ id }), newWindowSessionId: id => `window-${id}` },
+    spaceRegistry: {
+      get: id => ({ id, profileId: id }), spaceForSession: id => ({ id }), newWindowSessionId: id => `window-${id}`,
+      list: () => ['personal', 'work'].map(id => ({ id, profileId: id })),
+    },
+    spaceForInitialBrowserWindow: spaceSelection.spaceForInitialBrowserWindow,
     resolveProfileId: () => 'personal',
     readTabSessionWindows: () => [],
     createAndRegisterManagedWindow: ({ profileId }) => restored.push(profileId),
@@ -134,7 +149,10 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
     },
   }
   const controller = loadModule('main/lib/updates/update-controller.ts', {
-    electron: { app, BrowserWindow: { getAllWindows: () => [] }, ipcMain: { handle() {} } },
+    electron: {
+      app, BrowserWindow: { getAllWindows: () => [] }, ipcMain: { handle() {} },
+      powerMonitor: { getSystemIdleTime: () => 0 },
+    },
     'electron-updater': { __esModule: true, default: { autoUpdater } },
     '@sandbox-technologies/release-kit/electron': {
       createReleaseKitElectronProductUpdates(_product, options) {
@@ -157,16 +175,22 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
       },
     },
     '@shared/updates/contracts': {}, '@shared/updates/native-update-presentation': {},
-    '@main/features/settings/settings-preferences-store': { getNativeSettingsPreferenceOverrides: () => ({}) },
+    '@main/features/settings/settings-preferences-store': {
+      getNativeSettingsPreferenceOverrides: () => ({}), getNativeSettingsPreferences: () => ({ updateAutomatically: false }),
+    },
+    '@main/features/settings/general-runtime-policy': loadModule('main/features/settings/general-runtime-policy.ts'),
     '@main/lib/build-metadata': { getRadiusBrowserBuildMetadata: () => buildMetadata },
     '@main/lib/install-id': { getInstallId: () => 'test' },
+    '@main/lib/observability/operation': { observeOperation: (_name, operation) => operation() },
+    '@main/lib/observability/sentry-runtime': { withSentryMain() {} },
     './release-kit-product': { radiusReleaseKitProduct: {} },
     './update-progress-window': { syncUpdateProgressWindow() {} },
   })
   controller.setupBrowserShellAutoUpdater({
     beforeInstall: version => context.prepareUpdateRestartBrowserRestore(version),
     cancelInstall: restore.clearUpdateRestartRestoreIntent,
-    armRestartWindowCloseGuard: () => { guarded = true; return () => { guarded = false } },
+    armRestartWindowCloseGuard: () => { guarded = true; return () => { guarded = false; closeWindows?.cancelled() } },
+    ...(closeWindows ? { closeWindowsBeforeInstall: () => closeWindows.closeAll() } : {}),
   })
   if (realSdk && ready) emit('update-downloaded', { version: nextVersion })
   return {
@@ -176,7 +200,9 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
         appQuitLifecycle: { cancel: () => false },
         updateRestartWindowCloseGuarded: guarded,
         cancelBrowserShellUpdateRestart: controller.cancelBrowserShellUpdateRestart,
-        createdWindow: window, profileSpaceHost: () => ({ isDestroyed: () => false, isVisible: () => true }),
+        createdWindow: window, window, spaceIdsByWindow: new Map([[window.id, 'personal']]),
+        profileSpaceHost: () => ({ isDestroyed: () => false, isVisible: () => true }),
+        activeProfileSpaceWindow: () => window,
         profileSpaces: { activate() {} }, showWindowRespectingActivationMode() {},
       })
     },
@@ -423,4 +449,57 @@ test('a native veto before delayed install fires cancels the old timer and ordin
   assert.equal(h.installCount, 0)
   assert.equal(h.guarded, false)
   assert.equal(existsSync(h.intentPath), false)
+})
+
+/** Radius's window closer with one window that is still closing, as a Space
+ * host is while it closes its runtimes. */
+function closingWindows() {
+  const { UpdateRestartWindowClose } = loadModule('main/windows/update-restart-window-close.ts')
+  let closes = 0
+  const closer = new UpdateRestartWindowClose(() => [{ isDestroyed: () => false, close() { closes++ } }])
+  return { closer, closes: () => closes }
+}
+const settled = () => new Promise(resolve => setImmediate(resolve))
+
+test('update restart asks the updater only after every window has closed', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const windows = closingWindows()
+  const h = harness(t, { ready: true, realSdk: true, closeWindows: windows.closer })
+  await h.controller.installBrowserShellUpdate()
+  t.mock.timers.tick(250)
+  await settled()
+  assert.equal(windows.closes(), 1, 'Radius closes its own windows')
+  assert.equal(h.installCount, 0, 'The updater must not run its own close pass over a deferring Space host')
+  assert.equal(h.guarded, true)
+  assert.equal(h.updates.getState().installInProgress, true)
+
+  assert.equal(windows.closer.allClosed(), true, 'window-all-closed belongs to the restart, not an ordinary quit')
+  await settled()
+  assert.equal(h.installCount, 1, 'With no window left the updater is asked exactly once')
+  assert.equal(h.guarded, true, 'The quit that follows is still the update restart')
+  assert.equal(existsSync(h.intentPath), true)
+})
+
+test('a veto while update restart windows are closing never reaches the updater', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const windows = closingWindows()
+  const h = harness(t, { ready: true, realSdk: true, closeWindows: windows.closer })
+  await h.controller.installBrowserShellUpdate()
+  t.mock.timers.tick(250)
+  await settled()
+  h.vetoRestart()
+  await settled()
+  assert.equal(h.installCount, 0)
+  assert.equal(h.guarded, false)
+  assert.equal(existsSync(h.intentPath), false)
+  assert.equal(h.updates.getState().canInstall, true, 'A veto must not discard the verified download')
+  assert.equal(windows.closer.allClosed(), false, 'Closing the last window later is an ordinary quit')
+
+  await h.controller.installBrowserShellUpdate()
+  t.mock.timers.tick(250)
+  await settled()
+  assert.equal(windows.closes(), 2, 'An explicit retry runs a fresh close pass')
+  assert.equal(windows.closer.allClosed(), true)
+  await settled()
+  assert.equal(h.installCount, 1)
 })

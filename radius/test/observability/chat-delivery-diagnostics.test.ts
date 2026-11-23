@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  chatStreamFailureReason,
   createChatDeliveryReporter,
   recordChatDeliveryDiagnostic,
   setChatDeliveryReporter,
   type ChatDeliveryContext,
 } from '../../src/shared/observability/chat-delivery-diagnostics'
+import { CORONA_ERROR_CODES, CoronaApiError, type CoronaErrorCode } from '../../src/shared/radius-core-surfaces/corona-api'
 import { FirstChatSubmit } from '../../src/renderer/internal-pages/chat/first-chat-submit'
 
 test('delivery issues keep correlation and stable grouping without raw message data', () => {
@@ -159,4 +161,81 @@ test('workspace diagnostics omit identifiers and arbitrary strings from every te
   assert.equal(outputs.length, 9, 'local tab identities still deduplicate issues per tab while counting every occurrence')
   reporter('workspace.bound', { cwdMatches: '/private/path', metadataMatches: 'private-metadata' } as unknown as ChatDeliveryContext)
   assert.doesNotMatch(JSON.stringify(outputs), /browserTabId|private/)
+})
+
+test('a bridge error is reported by its code and every other failure as an exception', () => {
+  for (const code of CORONA_ERROR_CODES) {
+    assert.equal(chatStreamFailureReason(new CoronaApiError(code, 'private message', { path: '/private/path' })), code)
+  }
+  const lookalike = Object.assign(new Error('private message'), { name: 'CoronaApiError', code: 'REQUEST_TIMEOUT' })
+  const unknownCode = new CoronaApiError('/private/code' as CoronaErrorCode, 'private message')
+  for (const thrown of [new Error('private message'), new TypeError('private message'), 'private message',
+    { code: 'HOST_NOT_READY' }, lookalike, unknownCode, null, undefined]) {
+    assert.equal(chatStreamFailureReason(thrown), 'exception')
+  }
+})
+
+test('stream failures reach every sink with a known reason or none at all', () => {
+  const outputs: unknown[] = []
+  const reporter = createChatDeliveryReporter({
+    captureMessage: (message, context) => outputs.push({ sink: 'issue', message, ...context }),
+    addBreadcrumb: breadcrumb => outputs.push({ sink: 'breadcrumb', ...breadcrumb }),
+    logger: { warn: (message, context) => outputs.push({ sink: 'warn', message, context }) },
+  })
+  const reasons = [...CORONA_ERROR_CODES, 'rejected', 'exception']
+  for (const stage of ['stream.hydrate_failed', 'stream.backfill_failed'] as const) {
+    reasons.forEach((reason, index) => reporter(stage, { turnId: `turn-${index}`, reason }))
+    reporter(stage, { turnId: 'turn-unknown', reason: 'Corona API request timed out: /private/path' })
+  }
+  const issues = outputs.filter(output => (output as { sink: string }).sink === 'issue') as Array<{ extra: { reason?: string } }>
+  assert.deepEqual(issues.map(issue => issue.extra.reason), [...reasons, undefined, ...reasons, undefined])
+  assert.doesNotMatch(JSON.stringify(outputs), /private|timed out/)
+})
+
+test('a delayed flush raises an issue only while the document is visible', () => {
+  const issues: Array<{ extra: Record<string, unknown> }> = []
+  const breadcrumbs: Array<Record<string, unknown> | undefined> = []
+  const warnings: string[] = []
+  let metrics = 0
+  const reporter = createChatDeliveryReporter({
+    captureMessage: (_message, context) => issues.push(context),
+    addBreadcrumb: ({ data }) => breadcrumbs.push(data),
+    logger: { warn: message => warnings.push(message) },
+    metrics: { count: () => { metrics += 1 } },
+  })
+  reporter('stream.flush_delayed', { turnId: 'turn-1', elapsedMs: 6_000, eventCount: 2, documentVisible: false })
+  assert.equal(issues.length, 0)
+  assert.equal(warnings.length, 0)
+  assert.deepEqual(breadcrumbs, [{ component: 'chat-delivery', stage: 'stream.flush_delayed',
+    turnId: 'turn-1', elapsedMs: 6_000, eventCount: 2, documentVisible: false }])
+  // The hidden report must not use up the visible report's rate-limit slot.
+  reporter('stream.flush_delayed', { turnId: 'turn-1', elapsedMs: 7_000, eventCount: 3, documentVisible: true })
+  reporter('stream.flush_delayed', { turnId: 'turn-2', elapsedMs: 8_000, eventCount: 1 })
+  assert.deepEqual(issues.map(issue => issue.extra.elapsedMs), [7_000, 8_000])
+  assert.deepEqual(warnings, ['chat.delivery.stream.flush_delayed', 'chat.delivery.stream.flush_delayed'])
+  assert.equal(breadcrumbs.length, 3)
+  assert.equal(metrics, 3)
+  // Other failures are unaffected by visibility.
+  reporter('stream.backfill_failed', { turnId: 'turn-1', reason: 'REQUEST_TIMEOUT', documentVisible: false })
+  assert.equal(issues.length, 3)
+})
+
+test('the recorded document visibility decides whether a delayed flush is an issue', (t) => {
+  const issues: string[] = []
+  const restore = setChatDeliveryReporter(createChatDeliveryReporter({ captureMessage: message => issues.push(message) }))
+  const scope = globalThis as { document?: unknown }
+  const previous = Object.getOwnPropertyDescriptor(scope, 'document')
+  t.after(() => {
+    restore()
+    if (previous) Object.defineProperty(scope, 'document', previous)
+    else delete scope.document
+  })
+  const setVisibility = (visibilityState: string) =>
+    Object.defineProperty(scope, 'document', { configurable: true, value: { visibilityState } })
+  setVisibility('hidden')
+  recordChatDeliveryDiagnostic('stream.flush_delayed', { turnId: 'turn-1', elapsedMs: 6_000 })
+  assert.deepEqual(issues, [])
+  setVisibility('visible')
+  recordChatDeliveryDiagnostic('stream.flush_delayed', { turnId: 'turn-1', elapsedMs: 6_000 })
+  assert.deepEqual(issues, ['chat.delivery.stream.flush_delayed'])
 })

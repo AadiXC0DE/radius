@@ -9,7 +9,6 @@
 #include "preview_image_layout.h"
 #include "preview_motion.h"
 #include "preview_chrome.h"
-#include "split_drop_glass.h"
 #include "tab_drag_glass.h"
 
 NSString* const kBoundsKey = @"bounds";
@@ -22,7 +21,6 @@ NSString* const kWindowSnapshotKey = @"windowSnapshotDataUrl";
 NSString* const kContentSnapshotKey = @"contentSnapshotDataUrl";
 NSString* const kTabSnapshotKey = @"tabSnapshotDataUrl";
 NSString* const kPointerKey = @"pointer";
-NSString* const kAccentColorKey = @"accentColor";
 NSString* const kAppearanceKey = @"appearance";
 /**
  * Source-strip orientation. When set to `"vertical"` the docked
@@ -59,7 +57,6 @@ static const CGFloat kDockedTabFlareOutsetBottom = 4.0;
 static const CGFloat kDockedNativeSeedWindowOpacity = 0.14;
 static const CGFloat kDockedNativeSeedHighlightOpacity = 0.18;
 static const CGFloat kDockedNativeSeedBackdropOpacity = 0.08;
-static const CGFloat kSplitDropZoneShadowPadding = 64.0;
 
 typedef struct {
   NSTimeInterval commitDuration;
@@ -1027,13 +1024,6 @@ static NSRect PanelFrameForPreviewCard(NSRect card) {
 @property(nonatomic, strong) NSPanel* panel;
 @property(nonatomic, strong) BSTabTearOutPreviewView* previewView;
 @property(nonatomic, weak) NSWindow* sourceWindow;
-@property(nonatomic, strong) NSArray<NSPanel*>* splitDropZonePanels;
-@property(nonatomic, assign) BOOL splitDropZonesVisible;
-@property(nonatomic, assign) BOOL splitDropZonesExpanded;
-@property(nonatomic, assign) BOOL splitDropZonesAnimatingFrame;
-@property(nonatomic, assign) NSUInteger splitDropZoneAnimationGeneration;
-@property(nonatomic, assign) BOOL hasSplitDropZoneAnchorTabFrame;
-@property(nonatomic, assign) NSRect splitDropZoneAnchorTabFrame;
 @property(nonatomic, assign) BOOL hasLastDockedFrame;
 @property(nonatomic, assign) NSRect lastDockedFrame;
 // Renderer set this via `beginLift` to request the lift transition. The lift
@@ -1053,810 +1043,6 @@ static NSRect PanelFrameForPreviewCard(NSRect card) {
 @end
 
 NSMutableDictionary<NSString*, BSTabTearOutPreviewSession*>* PreviewSessions();
-void ShowSplitDropZonesForSession(BSTabTearOutPreviewSession* session, BOOL expanded);
-void HideSplitDropZonesForSession(BSTabTearOutPreviewSession* session, BOOL animated);
-NSColor* ResolvedSystemAccentColor();
-
-NSColor* SplitDropZoneNeutralColor(BOOL darkMode) {
-  return darkMode
-      ? [NSColor colorWithSRGBRed:0.78 green:0.74 blue:0.88 alpha:0.9]
-      : [NSColor colorWithWhite:0.34 alpha:0.82];
-}
-
-NSColor* SplitDropZoneDashColor(BOOL darkMode, CGFloat alpha) {
-  return darkMode
-      ? [NSColor colorWithSRGBRed:0.62 green:0.56 blue:0.78 alpha:alpha]
-      : [NSColor colorWithWhite:0.54 alpha:alpha];
-}
-
-// Preserve the theme hue, adjusting only as far toward black/white as needed
-// for 4.5:1 label contrast against the composited glass surface.
-static double SplitThemeLuminance(double r, double g, double b) {
-  auto linear = [](double c) { return c <= .04045 ? c / 12.92 : pow((c + .055) / 1.055, 2.4); };
-  return .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b);
-}
-static NSColor* SplitDropZoneReadableAccent(NSColor* accent, BOOL dark, BOOL active) {
-  NSColor* rgb = [accent colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-  double channels[] = {rgb.redComponent, rgb.greenComponent, rgb.blueComponent};
-  double amount = active ? (dark ? .20 : .13) : (dark ? .06 : .04);
-  double base = dark ? .30 : .95;
-  double surface = SplitThemeLuminance(base*(1-amount)+channels[0]*amount,
-    base*(1-amount)+channels[1]*amount, base*(1-amount)+channels[2]*amount);
-  auto contrast = [&](double fraction) {
-    double target = dark ? 1 : 0;
-    double ink = SplitThemeLuminance(channels[0]*(1-fraction)+target*fraction,
-      channels[1]*(1-fraction)+target*fraction, channels[2]*(1-fraction)+target*fraction);
-    return (MAX(ink,surface)+.05)/(MIN(ink,surface)+.05);
-  };
-  double low=0, high=1;
-  if (contrast(0) >= 4.5) high=0;
-  else for (int step=0;step<24;step++) { double mid=(low+high)/2; if(contrast(mid)>=4.5)high=mid;else low=mid; }
-  double target=dark?1:0;
-  return [NSColor colorWithSRGBRed:channels[0]*(1-high)+target*high
-    green:channels[1]*(1-high)+target*high blue:channels[2]*(1-high)+target*high alpha:1];
-}
-
-@interface BSSplitDropZoneView : NSView
-- (instancetype)initWithFrame:(NSRect)frameRect label:(NSString*)label;
-- (instancetype)initWithFrame:(NSRect)frameRect
-                        label:(NSString*)label
-                    fillLeft:(BOOL)fillLeft
-               baseVisualSize:(NSSize)baseVisualSize;
-- (BOOL)isMagnetActive;
-- (void)setAccentColor:(NSColor*)accentColor;
-- (void)setDarkMode:(BOOL)darkMode;
-- (void)setMagnetProgress:(CGFloat)progress active:(BOOL)active;
-- (void)playSnapWobble;
-- (void)playSnapReleaseJiggle;
-@end
-
-@implementation BSSplitDropZoneView {
-  BSSplitDropGlassSurface* _glassSurface;
-  CALayer* _cardLayer;
-  CAShapeLayer* _dashLayer;
-  NSImageView* _iconView;
-  NSTextField* _labelView;
-  NSColor* _accentColor;
-  NSSize _baseVisualSize;
-  BOOL _active;
-  CGFloat _magnetProgress;
-  BOOL _darkMode;
-}
-
-- (BOOL)isFlipped {
-  return YES;
-}
-
-- (NSView*)hitTest:(NSPoint)point { return nil; }
-
-- (instancetype)initWithFrame:(NSRect)frameRect label:(NSString*)label {
-  const NSRect cardFrame = NSInsetRect(frameRect, kSplitDropZoneShadowPadding, kSplitDropZoneShadowPadding);
-  return [self initWithFrame:frameRect label:label fillLeft:YES baseVisualSize:cardFrame.size];
-}
-
-NSImage* SplitDropZoneIconImage(BOOL fillLeft) {
-  const NSSize size = NSMakeSize(24.0, 24.0);
-  NSImage* image = [[NSImage alloc] initWithSize:size];
-  [image lockFocus];
-
-  [[NSColor blackColor] setStroke];
-  [[NSColor blackColor] setFill];
-
-  // Match lucide `columns-2`: <rect width="18" height="18" x="3" y="3" rx="2"/>.
-  NSBezierPath* outline = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(3.0, 3.0, 18.0, 18.0)
-                                                          xRadius:2.0
-                                                          yRadius:2.0];
-  outline.lineWidth = 2.0;
-  [outline stroke];
-
-  // Match lucide `<path d="M12 3v18" />`.
-  const CGFloat dividerX = 12.0;
-  NSBezierPath* divider = [NSBezierPath bezierPath];
-  [divider moveToPoint:NSMakePoint(dividerX, 3.0)];
-  [divider lineToPoint:NSMakePoint(dividerX, 21.0)];
-  divider.lineWidth = 2.0;
-  [divider stroke];
-
-  if (fillLeft) {
-    // Match `<path d="M5 3h7v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" fill="currentColor" stroke="none"/>`.
-    NSBezierPath* fill = [NSBezierPath bezierPath];
-    [fill moveToPoint:NSMakePoint(5.0, 3.0)];
-    [fill lineToPoint:NSMakePoint(12.0, 3.0)];
-    [fill lineToPoint:NSMakePoint(12.0, 21.0)];
-    [fill lineToPoint:NSMakePoint(5.0, 21.0)];
-    [fill curveToPoint:NSMakePoint(3.0, 19.0)
-         controlPoint1:NSMakePoint(3.9, 21.0)
-         controlPoint2:NSMakePoint(3.0, 20.1)];
-    [fill lineToPoint:NSMakePoint(3.0, 5.0)];
-    [fill curveToPoint:NSMakePoint(5.0, 3.0)
-         controlPoint1:NSMakePoint(3.0, 3.9)
-         controlPoint2:NSMakePoint(3.9, 3.0)];
-    [fill closePath];
-    [fill fill];
-  } else {
-    // Match `<path d="M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7V3Z" fill="currentColor" stroke="none"/>`.
-    NSBezierPath* fill = [NSBezierPath bezierPath];
-    [fill moveToPoint:NSMakePoint(12.0, 3.0)];
-    [fill lineToPoint:NSMakePoint(19.0, 3.0)];
-    [fill curveToPoint:NSMakePoint(21.0, 5.0)
-         controlPoint1:NSMakePoint(20.1, 3.0)
-         controlPoint2:NSMakePoint(21.0, 3.9)];
-    [fill lineToPoint:NSMakePoint(21.0, 19.0)];
-    [fill curveToPoint:NSMakePoint(19.0, 21.0)
-         controlPoint1:NSMakePoint(21.0, 20.1)
-         controlPoint2:NSMakePoint(20.1, 21.0)];
-    [fill lineToPoint:NSMakePoint(12.0, 21.0)];
-    [fill closePath];
-    [fill fill];
-  }
-
-  [image unlockFocus];
-  [image setTemplate:YES];
-  return image;
-}
-
-- (instancetype)initWithFrame:(NSRect)frameRect
-                        label:(NSString*)label
-                    fillLeft:(BOOL)fillLeft
-               baseVisualSize:(NSSize)baseVisualSize {
-  self = [super initWithFrame:frameRect];
-  if (!self) {
-    return nil;
-  }
-
-  self.wantsLayer = YES;
-  self.layer = [CALayer layer];
-  self.layer.geometryFlipped = YES;
-  self.layer.masksToBounds = NO;
-  self.layer.backgroundColor = NSColor.clearColor.CGColor;
-  _baseVisualSize = baseVisualSize.width > 1.0 && baseVisualSize.height > 1.0
-      ? baseVisualSize
-      : NSInsetRect(frameRect, kSplitDropZoneShadowPadding, kSplitDropZoneShadowPadding).size;
-  _darkMode = NO;
-
-  _glassSurface = [[BSSplitDropGlassSurface alloc] initWithFrame:NSZeroRect];
-  [self addSubview:_glassSurface];
-  _cardLayer = _glassSurface.layer;
-  _cardLayer.cornerRadius = 17.0;
-  _cardLayer.shadowColor = NSColor.blackColor.CGColor;
-  _cardLayer.shadowOpacity = 0.14;
-  _cardLayer.shadowOffset = CGSizeMake(0, 10);
-  _cardLayer.shadowRadius = 16.0;
-  _cardLayer.masksToBounds = NO;
-
-  _dashLayer = [CAShapeLayer layer];
-  _dashLayer.fillColor = NSColor.clearColor.CGColor;
-  _dashLayer.strokeColor = SplitDropZoneDashColor(_darkMode, 0.34).CGColor;
-  _dashLayer.lineWidth = 2.5;
-  _dashLayer.lineCap = kCALineCapRound;
-  _dashLayer.lineDashPattern = @[ @7, @7 ];
-  [_glassSurface.paintLayer addSublayer:_dashLayer];
-
-  _iconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
-  _iconView.image = SplitDropZoneIconImage(fillLeft);
-  _iconView.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:24.0
-                                                                                 weight:NSFontWeightMedium];
-  _iconView.contentTintColor = SplitDropZoneNeutralColor(_darkMode);
-  _iconView.imageScaling = NSImageScaleProportionallyUpOrDown;
-  [self addSubview:_iconView];
-
-  _labelView = [NSTextField labelWithString:label ?: @""];
-  _labelView.alignment = NSTextAlignmentCenter;
-  _labelView.font = [NSFont systemFontOfSize:18.0 weight:NSFontWeightMedium];
-  _labelView.textColor = SplitDropZoneNeutralColor(_darkMode);
-  _labelView.backgroundColor = NSColor.clearColor;
-  [_labelView setLineBreakMode:NSLineBreakByTruncatingTail];
-  [self addSubview:_labelView];
-
-  _accentColor = ResolvedSystemAccentColor();
-  _active = NO;
-  _magnetProgress = 0.0;
-  [_glassSurface configureDark:_darkMode active:NO accent:_accentColor animated:NO];
-
-  return self;
-}
-
-- (void)setAccentColor:(NSColor*)accentColor {
-  if (![accentColor isKindOfClass:[NSColor class]]) {
-    return;
-  }
-  if ([_accentColor isEqual:accentColor]) return;
-  _accentColor = accentColor;
-  [_glassSurface configureDark:_darkMode active:_active accent:_accentColor animated:NO];
-  NSColor* ink = SplitDropZoneReadableAccent(_accentColor,_darkMode,_active);
-  _iconView.contentTintColor = ink; _labelView.textColor = ink;
-  _dashLayer.strokeColor = [ink colorWithAlphaComponent:_active ? .92 : .34+(.22*_magnetProgress)].CGColor;
-}
-
-- (void)setDarkMode:(BOOL)darkMode {
-  if (_darkMode == darkMode) {
-    return;
-  }
-  _darkMode = darkMode;
-  NSColor* accentColor = _accentColor ?: ResolvedSystemAccentColor();
-  NSColor* resolvedColor = SplitDropZoneReadableAccent(accentColor,_darkMode,_active);
-  _iconView.contentTintColor = resolvedColor;
-  _labelView.textColor = resolvedColor;
-  [_glassSurface configureDark:_darkMode active:_active accent:accentColor animated:NO];
-  _cardLayer.shadowOpacity = (_darkMode ? 0.22 : 0.14) + (0.04 * _magnetProgress);
-  _dashLayer.strokeColor = [resolvedColor colorWithAlphaComponent:_active ? .92 : .34+(.22*_magnetProgress)].CGColor;
-}
-
-- (BOOL)isMagnetActive {
-  return _active;
-}
-
-- (void)performSnapHapticEntering:(BOOL)entering {
-  id<NSHapticFeedbackPerformer> performer = [NSHapticFeedbackManager defaultPerformer];
-  if (!performer) {
-    return;
-  }
-  [performer performFeedbackPattern:entering ? NSHapticFeedbackPatternAlignment : NSHapticFeedbackPatternGeneric
-                    performanceTime:NSHapticFeedbackPerformanceTimeDefault];
-}
-
-- (void)setMagnetProgress:(CGFloat)progress active:(BOOL)active {
-  const CGFloat clampedProgress = MAX(0.0, MIN(1.0, progress));
-  if (fabs(_magnetProgress - clampedProgress) < 0.01 && _active == active) {
-    return;
-  }
-
-  const BOOL wasActive = _active;
-  const BOOL activeChanged = wasActive != active;
-  _magnetProgress = clampedProgress;
-  _active = active;
-
-  NSColor* accentColor = _accentColor ?: ResolvedSystemAccentColor();
-  NSColor* resolvedColor = SplitDropZoneReadableAccent(accentColor,_darkMode,active);
-  _iconView.contentTintColor = resolvedColor;
-  _labelView.textColor = resolvedColor;
-
-  const CGFloat scale = 1.0 + ((active ? 0.085 : 0.012) * clampedProgress);
-  const CGFloat borderAlpha = active ? 0.92 : (0.34 + (0.22 * clampedProgress));
-  NSColor* dashColor = [resolvedColor colorWithAlphaComponent:borderAlpha];
-  const CGFloat contentScale = MAX(0.62, MIN(1.0, _cardLayer.bounds.size.width / MAX(1.0, _baseVisualSize.width)));
-  if (activeChanged) [_glassSurface configureDark:_darkMode active:active accent:accentColor animated:YES];
-
-  [CATransaction begin];
-  if (activeChanged && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-    [CATransaction setAnimationDuration:kRadiusInteractionDuration];
-    [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0]];
-  } else {
-    [CATransaction setDisableActions:YES];
-  }
-  // NSView backing layers use a different anchor than the former standalone
-  // card layer. Keep magnet growth centered on the same logical drop target.
-  CATransform3D transform = CATransform3DMakeScale(scale, scale, 1.0);
-  transform.m41 = (1 - scale) * (0.5 - _cardLayer.anchorPoint.x) * _cardLayer.bounds.size.width;
-  transform.m42 = (1 - scale) * (0.5 - _cardLayer.anchorPoint.y) * _cardLayer.bounds.size.height;
-  _cardLayer.transform = transform;
-  _cardLayer.shadowOpacity = (_darkMode ? 0.22 : 0.14) + (0.04 * clampedProgress);
-  _cardLayer.shadowOffset = CGSizeMake(0, (10 + (2 * clampedProgress)) * contentScale);
-  _cardLayer.shadowRadius = (16.0 + (4.0 * clampedProgress)) * contentScale;
-  _dashLayer.strokeColor = dashColor.CGColor;
-  _dashLayer.lineWidth = (active ? 3.0 : 2.5) * contentScale;
-  _dashLayer.lineDashPattern = @[ @(7.0 * contentScale), @(7.0 * contentScale) ];
-  [CATransaction commit];
-
-  if (active && !wasActive) {
-    [self performSnapHapticEntering:YES];
-    [self playSnapWobble];
-  } else if (!active && wasActive) {
-    [self performSnapHapticEntering:NO];
-    [self playSnapReleaseJiggle];
-  }
-}
-
-- (void)playSnapWobble {
-  [self.layer removeAnimationForKey:@"agent.splitDropZoneSnapWobble"];
-  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
-  CAKeyframeAnimation* wobble = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
-  wobble.values = @[ @0.0, @-2.0, @1.1, @-0.45, @0.0 ];
-  wobble.keyTimes = @[ @0.0, @0.30, @0.58, @0.82, @1.0 ];
-  wobble.duration = kRadiusInteractionDuration;
-  wobble.timingFunctions = @[
-    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
-    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
-    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
-    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
-    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
-  ];
-  wobble.additive = YES;
-  [self.layer addAnimation:wobble forKey:@"agent.splitDropZoneSnapWobble"];
-}
-
-- (void)playSnapReleaseJiggle {
-  [self.layer removeAnimationForKey:@"agent.splitDropZoneSnapReleaseJiggle"];
-  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
-  CAKeyframeAnimation* jiggle = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-  jiggle.values = @[ @0.0, @-0.003, @0.0015, @0.0 ];
-  jiggle.keyTimes = @[ @0.0, @0.36, @0.72, @1.0 ];
-  jiggle.duration = kRadiusInteractionDuration;
-  jiggle.timingFunctions = @[
-    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
-    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
-    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
-  ];
-  jiggle.additive = YES;
-  [self.layer addAnimation:jiggle forKey:@"agent.splitDropZoneSnapReleaseJiggle"];
-}
-
-- (void)layout {
-  [super layout];
-
-  const CGRect bounds = self.bounds;
-  const CGRect cardFrame = radius::tearout::InsetPreviewRect(bounds, kSplitDropZoneShadowPadding);
-  const CGFloat contentScale = MAX(0.62, MIN(1.0, cardFrame.size.width / MAX(1.0, _baseVisualSize.width)));
-  [CATransaction begin];
-  [CATransaction setDisableActions:YES];
-  _glassSurface.frame = cardFrame;
-  _cardLayer.cornerRadius = 17.0 * contentScale;
-  [_glassSurface setCornerRadius:_cardLayer.cornerRadius];
-  [_glassSurface layoutSubtreeIfNeeded];
-  _cardLayer.shadowOffset = CGSizeMake(0, 10 * contentScale);
-  _cardLayer.shadowRadius = 16.0 * contentScale;
-  CGPathRef shadowPath = radius::tearout::CreatePreviewRoundedRect(_cardLayer.bounds, _cardLayer.cornerRadius);
-  _cardLayer.shadowPath = shadowPath;
-  CGPathRelease(shadowPath);
-
-  const CGFloat dashInset = 8.0 * contentScale;
-  const CGRect dashRect = radius::tearout::InsetPreviewRect(_cardLayer.bounds, dashInset);
-  _dashLayer.frame = _cardLayer.bounds;
-  _dashLayer.lineWidth = 2.5 * contentScale;
-  _dashLayer.lineDashPattern = @[ @(7.0 * contentScale), @(7.0 * contentScale) ];
-  CGPathRef dashPath = radius::tearout::CreatePreviewRoundedRect(dashRect, 13.0 * contentScale);
-  _dashLayer.path = dashPath;
-  CGPathRelease(dashPath);
-  [CATransaction commit];
-
-  const CGFloat iconSize = 26.0 * contentScale;
-  const CGFloat gap = 12.0 * contentScale;
-  const CGFloat labelScale = MAX(contentScale, 0.68);
-  const CGFloat labelHeight = 26.0 * labelScale;
-  const CGFloat labelFontSize = 18.0 * labelScale;
-  const CGFloat stackHeight = iconSize + gap + labelHeight;
-  const CGFloat centerY = CGRectGetMidY(cardFrame);
-  const CGFloat iconY = centerY - (stackHeight / 2.0);
-  _labelView.font = [NSFont systemFontOfSize:labelFontSize weight:NSFontWeightMedium];
-  _iconView.frame = NSMakeRect(
-      floor(CGRectGetMidX(cardFrame) - (iconSize / 2.0)),
-      floor(iconY),
-      iconSize,
-      iconSize);
-  _labelView.frame = NSMakeRect(
-      cardFrame.origin.x + 18.0,
-      floor(iconY + iconSize + gap),
-      MAX(1.0, cardFrame.size.width - 36.0),
-      labelHeight);
-}
-
-@end
-
-NSRect SplitDropZoneAnchorTabFrameForSession(BSTabTearOutPreviewSession* session) {
-  NSDictionary* tabRectDictionary = session.lastPayload[kTabRectKey];
-  if (![tabRectDictionary isKindOfClass:[NSDictionary class]]) {
-    return NSZeroRect;
-  }
-
-  const NSRect tabFrame = ScreenRectToCocoaRect(tabRectDictionary);
-  if (!session.isVertical) {
-    return tabFrame;
-  }
-
-  // Vertical reorders can send narrower grouped/pinned target rects while the
-  // React ghost owns the visible drag. Keep the split cards anchored to the
-  // widest/rightmost row seen so they do not drift left during in-strip moves.
-  if (
-      !session.hasSplitDropZoneAnchorTabFrame ||
-      NSMaxX(tabFrame) > NSMaxX(session.splitDropZoneAnchorTabFrame) + 0.5) {
-    session.splitDropZoneAnchorTabFrame = tabFrame;
-    session.hasSplitDropZoneAnchorTabFrame = YES;
-  }
-  return session.splitDropZoneAnchorTabFrame;
-}
-
-NSRect SplitDropZoneVisualFrameForSession(BSTabTearOutPreviewSession* session, NSString* side, BOOL expanded) {
-  NSWindow* sourceWindow = session.sourceWindow;
-  NSRect sourceFrame = sourceWindow ? sourceWindow.frame : NSZeroRect;
-  if (NSEqualRects(sourceFrame, NSZeroRect)) {
-    NSScreen* screen = [NSScreen mainScreen];
-    sourceFrame = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1024, 768);
-  }
-
-  const CGFloat cardWidth = MAX(230.0, MIN(310.0, sourceFrame.size.width * 0.27));
-  const CGFloat cardHeight = MAX(340.0, MIN(470.0, sourceFrame.size.height * 0.66));
-  const CGFloat scale = expanded ? 1.0 : 0.62;
-  const CGFloat targetWidth = round(cardWidth * scale);
-  const CGFloat targetHeight = round(cardHeight * scale);
-  const CGFloat edgeMargin = 56.0;
-  CGFloat leftX = sourceFrame.origin.x + edgeMargin;
-
-  if (session.isVertical) {
-    const NSRect tabFrame = SplitDropZoneAnchorTabFrameForSession(session);
-    leftX = MAX(leftX, NSMaxX(tabFrame) + edgeMargin);
-  }
-
-  const BOOL isRight = [side isEqualToString:@"right"];
-  const CGFloat x = isRight
-      ? NSMaxX(sourceFrame) - targetWidth - edgeMargin
-      : MIN(leftX, NSMaxX(sourceFrame) - targetWidth - edgeMargin);
-  const CGFloat y = NSMidY(sourceFrame) - (targetHeight / 2.0);
-  return NSMakeRect(round(x), round(y), round(targetWidth), round(targetHeight));
-}
-
-NSRect SplitDropZoneFrameForSession(BSTabTearOutPreviewSession* session, NSString* side, BOOL expanded) {
-  const NSRect visualFrame = SplitDropZoneVisualFrameForSession(session, side, expanded);
-  return NSMakeRect(
-      round(visualFrame.origin.x - kSplitDropZoneShadowPadding),
-      round(visualFrame.origin.y - kSplitDropZoneShadowPadding),
-      round(visualFrame.size.width + (kSplitDropZoneShadowPadding * 2.0)),
-      round(visualFrame.size.height + (kSplitDropZoneShadowPadding * 2.0)));
-}
-
-NSRect SplitDropZoneCardFrameFromPanelFrame(NSRect panelFrame) {
-  return NSInsetRect(panelFrame, kSplitDropZoneShadowPadding, kSplitDropZoneShadowPadding);
-}
-
-NSRect ScaleRectAroundCenter(NSRect rect, CGFloat scale) {
-  const CGFloat width = rect.size.width * scale;
-  const CGFloat height = rect.size.height * scale;
-  return NSMakeRect(
-      round(NSMidX(rect) - (width / 2.0)),
-      round(NSMidY(rect) - (height / 2.0)),
-      round(width),
-      round(height));
-}
-
-NSPoint CocoaPointFromScreenPointDictionary(NSDictionary* pointDictionary) {
-  if (![pointDictionary isKindOfClass:[NSDictionary class]]) {
-    return NSMakePoint(NAN, NAN);
-  }
-
-  const CGFloat x = [pointDictionary[@"x"] doubleValue];
-  const CGFloat y = [pointDictionary[@"y"] doubleValue];
-  const NSRect desktopFrame = DesktopFrame();
-  return NSMakePoint(x, NSMaxY(desktopFrame) - y);
-}
-
-CGFloat DistanceFromPointToRect(NSPoint point, NSRect rect) {
-  const CGFloat dx = MAX(MAX(NSMinX(rect) - point.x, 0.0), point.x - NSMaxX(rect));
-  const CGFloat dy = MAX(MAX(NSMinY(rect) - point.y, 0.0), point.y - NSMaxY(rect));
-  return hypot(dx, dy);
-}
-
-NSColor* ResolvedSystemAccentColor() {
-  NSColor* color = [NSColor controlAccentColor];
-  if (@available(macOS 10.14, *)) {
-    SEL resolveSelector = NSSelectorFromString(@"resolvedColorWithAppearance:");
-    if ([color respondsToSelector:resolveSelector]) {
-      NSColor* (*resolveColor)(id, SEL, NSAppearance*) =
-          (NSColor* (*)(id, SEL, NSAppearance*))[color methodForSelector:resolveSelector];
-      color = resolveColor(color, resolveSelector, NSApp.effectiveAppearance);
-    }
-  }
-  NSColor* srgb = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
-  return srgb ?: color;
-}
-
-NSColor* ColorFromHexString(NSString* value) {
-  if (![value isKindOfClass:[NSString class]]) {
-    return nil;
-  }
-
-  NSString* trimmed = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-  if ([trimmed hasPrefix:@"#"]) {
-    trimmed = [trimmed substringFromIndex:1];
-  }
-  if (trimmed.length == 3) {
-    unichar r = [trimmed characterAtIndex:0];
-    unichar g = [trimmed characterAtIndex:1];
-    unichar b = [trimmed characterAtIndex:2];
-    trimmed = [NSString stringWithFormat:@"%C%C%C%C%C%C", r, r, g, g, b, b];
-  }
-  if (trimmed.length != 6) {
-    return nil;
-  }
-
-  unsigned int rgb = 0;
-  NSScanner* scanner = [NSScanner scannerWithString:trimmed];
-  if (![scanner scanHexInt:&rgb]) {
-    return nil;
-  }
-
-  return [NSColor colorWithCalibratedRed:((rgb >> 16) & 0xff) / 255.0
-                                   green:((rgb >> 8) & 0xff) / 255.0
-                                    blue:(rgb & 0xff) / 255.0
-                                   alpha:1.0];
-}
-
-NSColor* SplitDropZoneAccentColorForPayload(NSDictionary* payload) {
-  NSColor* color = ColorFromHexString(payload[kAccentColorKey]);
-  return color ?: ResolvedSystemAccentColor();
-}
-
-CGFloat NormalizedDistanceFromPointToRect(NSPoint point, NSRect rect, CGFloat horizontalRange, CGFloat verticalRange) {
-  const CGFloat dx = MAX(MAX(NSMinX(rect) - point.x, 0.0), point.x - NSMaxX(rect));
-  const CGFloat dy = MAX(MAX(NSMinY(rect) - point.y, 0.0), point.y - NSMaxY(rect));
-  return hypot(dx / MAX(1.0, horizontalRange), dy / MAX(1.0, verticalRange));
-}
-
-void UpdateSplitDropZonesForSession(BSTabTearOutPreviewSession* session, NSDictionary* payload) {
-  if (!session || !session.splitDropZonePanels || session.splitDropZonePanels.count == 0) {
-    return;
-  }
-  const BOOL shouldMovePanels = !session.splitDropZonesAnimatingFrame;
-
-  const NSPoint pointer = CocoaPointFromScreenPointDictionary(payload[kPointerKey]);
-  if (!isfinite(pointer.x) || !isfinite(pointer.y)) {
-    return;
-  }
-
-  NSArray<NSString*>* sides = @[ @"left", @"right" ];
-  const CGFloat horizontalMagnetDistance = 132.0;
-  const CGFloat outerHorizontalMagnetDistance = 60.0;
-  const CGFloat verticalMagnetDistance = 244.0;
-  NSInteger bestIndex = NSNotFound;
-  CGFloat bestProgress = 0.0;
-  BOOL bestActive = NO;
-
-  for (NSUInteger i = 0; i < session.splitDropZonePanels.count && i < sides.count; i++) {
-    NSPanel* panel = session.splitDropZonePanels[i];
-    NSAppearance* appearance = NativeAppearanceForPayload(payload);
-    if (appearance) {
-      panel.appearance = appearance;
-    }
-    BSSplitDropZoneView* dropZoneView = [panel.contentView isKindOfClass:[BSSplitDropZoneView class]]
-        ? (BSSplitDropZoneView*)panel.contentView
-        : nil;
-    const NSRect baseFrame = SplitDropZoneFrameForSession(session, sides[i], session.splitDropZonesExpanded);
-    const NSRect interactionFrame = shouldMovePanels ? baseFrame : panel.frame;
-    const NSRect cardFrame = SplitDropZoneCardFrameFromPanelFrame(interactionFrame);
-    const BOOL isLeftCard = [sides[i] isEqualToString:@"left"];
-    const BOOL isOnOuterSide =
-        (isLeftCard && pointer.x < NSMinX(cardFrame)) ||
-        (!isLeftCard && pointer.x > NSMaxX(cardFrame));
-    const CGFloat effectiveHorizontalMagnetDistance = isOnOuterSide
-        ? outerHorizontalMagnetDistance
-        : horizontalMagnetDistance;
-    const CGFloat normalizedDistance = NormalizedDistanceFromPointToRect(
-        pointer,
-        cardFrame,
-        effectiveHorizontalMagnetDistance,
-        verticalMagnetDistance);
-    const CGFloat linearProgress = MAX(0.0, MIN(1.0, 1.0 - normalizedDistance));
-    const CGFloat progress = pow(linearProgress, 3.0);
-    const BOOL wasActive = [dropZoneView isMagnetActive];
-    const NSRect activeFrame = NSInsetRect(cardFrame, 24.0, 24.0);
-    const CGFloat snapOutVerticalDistance = verticalMagnetDistance * 0.48;
-    const CGFloat verticalDistanceFromCard = MAX(MAX(NSMinY(cardFrame) - pointer.y, 0.0), pointer.y - NSMaxY(cardFrame));
-    const BOOL isInsideSnapZone = wasActive
-        ? normalizedDistance < 0.68 && verticalDistanceFromCard < snapOutVerticalDistance
-        : NSPointInRect(pointer, activeFrame);
-    if (progress > bestProgress) {
-      bestProgress = progress;
-      bestIndex = (NSInteger)i;
-      bestActive = isInsideSnapZone;
-    }
-  }
-
-  for (NSUInteger i = 0; i < session.splitDropZonePanels.count && i < sides.count; i++) {
-    NSPanel* panel = session.splitDropZonePanels[i];
-    BSSplitDropZoneView* dropZoneView = [panel.contentView isKindOfClass:[BSSplitDropZoneView class]]
-        ? (BSSplitDropZoneView*)panel.contentView
-        : nil;
-    const NSRect baseFrame = SplitDropZoneFrameForSession(session, sides[i], session.splitDropZonesExpanded);
-    const BOOL isBest = (NSInteger)i == bestIndex;
-    const CGFloat progress = isBest ? bestProgress : 0.0;
-    const BOOL active = isBest && bestActive;
-    NSRect targetFrame = baseFrame;
-
-    if (progress > 0.0) {
-      const NSRect cardFrame = SplitDropZoneCardFrameFromPanelFrame(baseFrame);
-      const NSPoint center = NSMakePoint(NSMidX(cardFrame), NSMidY(cardFrame));
-      const CGFloat maxOffset = 24.0;
-      const CGFloat dx = MAX(-maxOffset, MIN(maxOffset, (pointer.x - center.x) * 0.35)) * progress;
-      const CGFloat dy = MAX(-maxOffset, MIN(maxOffset, (pointer.y - center.y) * 0.35)) * progress;
-      targetFrame.origin.x += round(dx);
-      targetFrame.origin.y += round(dy);
-    }
-    if (active) {
-      const NSRect cardFrame = SplitDropZoneCardFrameFromPanelFrame(targetFrame);
-      const NSPoint center = NSMakePoint(NSMidX(cardFrame), NSMidY(cardFrame));
-      const CGFloat wiggleRadiusX = cardFrame.size.width * 0.16;
-      const CGFloat wiggleRadiusY = cardFrame.size.height * 0.16;
-      const CGFloat deltaX = pointer.x - center.x;
-      const CGFloat deltaY = pointer.y - center.y;
-      const CGFloat overflowX = MAX(0.0, fabs(deltaX) - wiggleRadiusX);
-      const CGFloat overflowY = MAX(0.0, fabs(deltaY) - wiggleRadiusY);
-      const CGFloat followX = (deltaX * 0.08) + (overflowX > 0.0 ? copysign(overflowX * 0.25, deltaX) : 0.0);
-      const CGFloat followY = (deltaY * 0.08) + (overflowY > 0.0 ? copysign(overflowY * 0.25, deltaY) : 0.0);
-      targetFrame.origin.x += round(followX);
-      targetFrame.origin.y += round(followY);
-    }
-
-    [dropZoneView setAccentColor:SplitDropZoneAccentColorForPayload(payload)];
-    [dropZoneView setDarkMode:PayloadUsesDarkAppearance(payload)];
-    [dropZoneView setMagnetProgress:progress active:active];
-
-    if (shouldMovePanels && !NSEqualRects(panel.frame, targetFrame)) {
-      [panel setFrame:targetFrame display:NO];
-    }
-  }
-  [session.previewView setContentPanePreview:session.liftAnimationStarted && bestActive];
-}
-
-NSPanel* CreateSplitDropZonePanel(BSTabTearOutPreviewSession* session, NSString* side, NSString* label) {
-  const NSRect frame = SplitDropZoneFrameForSession(session, side, session.splitDropZonesExpanded);
-  NSPanel* panel = [[NSPanel alloc] initWithContentRect:frame
-                                              styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-                                                backing:NSBackingStoreBuffered
-                                                  defer:NO];
-  [panel setOpaque:NO];
-  [panel setBackgroundColor:NSColor.clearColor];
-  [panel setHasShadow:NO];
-  [panel setIgnoresMouseEvents:YES];
-  [panel setFloatingPanel:YES];
-  [panel setHidesOnDeactivate:NO];
-  [panel setCollectionBehavior:
-      NSWindowCollectionBehaviorCanJoinAllSpaces |
-      NSWindowCollectionBehaviorFullScreenAuxiliary];
-  [panel setLevel:NSFloatingWindowLevel - 1];
-  [panel setReleasedWhenClosed:NO];
-  [panel setAlphaValue:0.0];
-  NSAppearance* appearance = NativeAppearanceForPayload(session.lastPayload);
-  if (appearance) {
-    panel.appearance = appearance;
-  }
-
-  BSSplitDropZoneView* view = [[BSSplitDropZoneView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)
-                                                                   label:label
-                                                               fillLeft:[side isEqualToString:@"left"]
-                                                          baseVisualSize:SplitDropZoneVisualFrameForSession(session, side, YES).size];
-  [view setAccentColor:SplitDropZoneAccentColorForPayload(session.lastPayload)];
-  [view setDarkMode:PayloadUsesDarkAppearance(session.lastPayload)];
-  view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  [panel setContentView:view];
-  return panel;
-}
-
-void ShowSplitDropZonesForSession(BSTabTearOutPreviewSession* session, BOOL expanded) {
-  if (!session) {
-    return;
-  }
-
-  if (session.splitDropZonesVisible) {
-    const BOOL wasExpanded = session.splitDropZonesExpanded;
-    session.splitDropZonesExpanded = expanded;
-    if (wasExpanded == expanded) {
-      if (!session.splitDropZonesAnimatingFrame) {
-        UpdateSplitDropZonesForSession(session, session.lastPayload);
-      }
-      if (session.panel) {
-        [session.panel orderFrontRegardless];
-      }
-      return;
-    }
-
-    session.splitDropZoneAnimationGeneration += 1;
-    const NSUInteger animationGeneration = session.splitDropZoneAnimationGeneration;
-    session.splitDropZonesAnimatingFrame = YES;
-    NSArray<NSString*>* sides = @[ @"left", @"right" ];
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-      context.duration = expanded ? 0.38 : 0.26;
-      context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
-      for (NSUInteger i = 0; i < session.splitDropZonePanels.count && i < sides.count; i++) {
-        NSPanel* panel = session.splitDropZonePanels[i];
-        [[panel animator] setFrame:SplitDropZoneFrameForSession(session, sides[i], expanded) display:YES];
-        panel.alphaValue = 1.0;
-      }
-    } completionHandler:^{
-      if (session.splitDropZoneAnimationGeneration != animationGeneration) {
-        return;
-      }
-      session.splitDropZonesAnimatingFrame = NO;
-      UpdateSplitDropZonesForSession(session, session.lastPayload);
-    }];
-    if (session.panel) {
-      [session.panel orderFrontRegardless];
-    }
-    return;
-  }
-
-  session.splitDropZonesExpanded = expanded;
-  NSArray<NSString*>* sides = @[ @"left", @"right" ];
-  NSArray<NSPanel*>* panels = @[
-    CreateSplitDropZonePanel(session, @"left", @"Add left split"),
-    CreateSplitDropZonePanel(session, @"right", @"Add right split"),
-  ];
-  session.splitDropZonePanels = panels;
-  session.splitDropZonesVisible = YES;
-  session.splitDropZoneAnimationGeneration += 1;
-  const NSUInteger animationGeneration = session.splitDropZoneAnimationGeneration;
-  session.splitDropZonesAnimatingFrame = YES;
-
-  for (NSUInteger i = 0; i < panels.count && i < sides.count; i++) {
-    NSPanel* panel = panels[i];
-    if (!expanded) {
-      [panel setFrame:ScaleRectAroundCenter(SplitDropZoneFrameForSession(session, sides[i], expanded), 0.82)
-              display:YES];
-    }
-    [panel orderFrontRegardless];
-    [panel displayIfNeeded];
-  }
-
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = expanded ? 0.18 : 0.28;
-    context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
-    for (NSUInteger i = 0; i < panels.count && i < sides.count; i++) {
-      NSPanel* panel = panels[i];
-      if (!expanded) {
-        [[panel animator] setFrame:SplitDropZoneFrameForSession(session, sides[i], expanded)
-                           display:YES];
-      }
-      panel.animator.alphaValue = 1.0;
-    }
-  } completionHandler:^{
-    if (session.splitDropZoneAnimationGeneration != animationGeneration) {
-      return;
-    }
-    session.splitDropZonesAnimatingFrame = NO;
-    UpdateSplitDropZonesForSession(session, session.lastPayload);
-  }];
-
-  if (session.panel) {
-    [session.panel orderFrontRegardless];
-  }
-}
-
-void HideSplitDropZonesForSession(BSTabTearOutPreviewSession* session, BOOL animated) {
-  if (!session || !session.splitDropZonePanels) {
-    return;
-  }
-
-  NSArray<NSPanel*>* panels = session.splitDropZonePanels;
-  session.splitDropZonePanels = nil;
-  session.splitDropZonesVisible = NO;
-  session.splitDropZonesAnimatingFrame = NO;
-  session.splitDropZoneAnimationGeneration += 1;
-
-  void (^finish)(void) = ^{
-    for (NSPanel* panel in panels) {
-      [panel orderOut:nil];
-      [panel close];
-    }
-  };
-
-  if (!animated) {
-    finish();
-    return;
-  }
-
-  [CATransaction begin];
-  [CATransaction setDisableActions:YES];
-  for (NSPanel* panel in panels) {
-    NSView* contentView = panel.contentView;
-    contentView.wantsLayer = YES;
-    CALayer* contentLayer = contentView.layer;
-    if (contentLayer) {
-      contentLayer.anchorPoint = CGPointMake(0.5, 0.5);
-      contentLayer.position = CGPointMake(NSMidX(contentView.bounds), NSMidY(contentView.bounds));
-    }
-  }
-  [CATransaction commit];
-
-  [CATransaction begin];
-  [CATransaction setAnimationDuration:0.34];
-  [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithControlPoints:0.22 :1.0 :0.36 :1.0]];
-  [CATransaction setCompletionBlock:finish];
-  for (NSPanel* panel in panels) {
-    NSView* contentView = panel.contentView;
-    contentView.wantsLayer = YES;
-    contentView.layer.transform = CATransform3DMakeScale(0.04, 0.04, 1.0);
-    contentView.layer.opacity = 0.0;
-    panel.alphaValue = 1.0;
-  }
-  [CATransaction commit];
-}
 
 // Both directions use the current compositor geometry, including an unfinished
 // reverse animation. The NSPanel is just a transparent envelope; its frame must
@@ -1900,7 +1086,6 @@ NSTimeInterval MorphPreviewForSession(BSTabTearOutPreviewSession* session,
 void FireLiftForSession(BSTabTearOutPreviewSession* session) {
   if (!session || session.ending || session.liftAnimationStarted || session.panel == nil || session.previewView == nil) return;
   session.liftAnimationStarted = YES;
-  ShowSplitDropZonesForSession(session, YES);
   NSDictionary* pointer = DictionaryValue(session.lastPayload, kPointerKey);
   const NSSize size = session.targetPreviewSize;
   const NSRect target = ScreenRectToCocoaRect(@{
@@ -1908,7 +1093,11 @@ void FireLiftForSession(BSTabTearOutPreviewSession* session) {
     @"y": @([pointer[@"y"] doubleValue] - size.height/2),
     @"width": @(size.width), @"height": @(size.height),
   });
-  MorphPreviewForSession(session, target, YES);
+  // Pane drags arrive with an already-expanded miniature. Native ownership
+  // changes here, not the visual shape: never replay a tab-to-window morph.
+  // This also applies after a hidden return and immediate re-exit.
+  MorphPreviewForSession(session, target, YES,
+      BoolOrDefault(session.lastPayload, @"sourceAlreadyLifted", NO));
   session.panel.alphaValue = 1;
   session.liftAnimationCompleted = YES;
 }
@@ -1951,10 +1140,6 @@ bool ReturnToDockedReplicaForSessionId(NSString* sessionId, NSDictionary* target
   }
 
   const NSRect targetFrame = ScreenRectToCocoaRect(targetBoundsDict);
-  // The drag session is still alive after re-docking into the source strip.
-  // Keep the split affordances visible, but shrink them back to their
-  // compact "tab is being dragged, not popped out" state.
-  ShowSplitDropZonesForSession(session, NO);
 
   // A native sidebar owner is already at its live slot. Reset hidden geometry
   // synchronously too, so an immediate re-lift cannot sample an old return spring.
@@ -1962,7 +1147,7 @@ bool ReturnToDockedReplicaForSessionId(NSString* sessionId, NSDictionary* target
 
   // Restore or hide the panel-level alpha depending on who owns the in-strip
   // visual. React-owned drags pass alphaOverride=0 and keep only the React
-  // ghost visible while native stays alive for split/drop side effects.
+  // ghost visible while the native session remains ready for another lift.
   session.panel.alphaValue = targetPanelAlpha;
 
   return true;
@@ -1984,7 +1169,7 @@ bool BeginLiftForSessionId(NSString* sessionId) {
     return true;
   }
   // A renderer-owned in-strip drag can keep the native panel hidden with
-  // alphaOverride=0 while native still drives split-drop side effects. The
+  // alphaOverride=0 while retaining the native preview session. The
   // lift trigger is the point where native becomes the visible owner again,
   // so restore alpha before FireLiftForSession can start its morph.
   NSMutableDictionary* visiblePayload = [session.lastPayload isKindOfClass:[NSDictionary class]]
@@ -2182,7 +1367,6 @@ bool EndPreviewForSessionId(NSString* sessionId) {
   session.ending = YES;
   session.liftRequested = NO;
   session.previewView.onFirstVisibleStableLayout = nil;
-  HideSplitDropZonesForSession(session, YES);
   [session.panel orderOut:nil];
   [session.panel close];
   [PreviewSessions() removeObjectForKey:sessionId];
@@ -2214,7 +1398,6 @@ bool CancelPreviewForSessionId(NSString* sessionId) {
       ? ExpandTabFrameForDockedFlare(snapbackTabFrame, session.debugTuning)
       : snapbackTabFrame;
   const NSTimeInterval duration = MorphPreviewForSession(session, targetFrame, NO);
-  HideSplitDropZonesForSession(session, YES);
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)),
       dispatch_get_main_queue(), ^{
     if (PreviewSessions()[sessionId] == session) EndPreviewForSessionId(sessionId);
@@ -2331,20 +1514,12 @@ bool StartPreviewForSessionId(NSString* sessionId, NSView* sourceView, NSDiction
   session.panel = panel;
   session.previewView = previewView;
   session.sourceWindow = sourceWindow;
-  session.splitDropZonePanels = nil;
-  session.splitDropZonesVisible = NO;
-  session.splitDropZonesExpanded = NO;
-  session.splitDropZonesAnimatingFrame = NO;
-  session.splitDropZoneAnimationGeneration = 0;
-  session.hasSplitDropZoneAnchorTabFrame = NO;
-  session.splitDropZoneAnchorTabFrame = NSZeroRect;
   session.hasLastDockedFrame = YES;
   session.lastDockedFrame = initialFrame;
   session.liftAnimationStarted = NO;
   session.liftAnimationCompleted = !shouldAnimateLift;
   session.targetPreviewSize = targetFrame.size;
   PreviewSessions()[sessionId] = session;
-  ShowSplitDropZonesForSession(session, NO);
   if (shouldAnimateLift) {
     __weak BSTabTearOutPreviewSession* weakSession = session;
     __weak BSTabTearOutPreviewView* weakPreviewView = previewView;
@@ -2447,7 +1622,6 @@ bool UpdatePreviewForSessionId(NSString* sessionId, NSDictionary* payload) {
   }
   [session.previewView layoutSubtreeIfNeeded];
   [session.previewView displayIfNeeded];
-  UpdateSplitDropZonesForSession(session, session.lastPayload);
   // Optional alpha override (cross-window hover hides the panel and lets
   // the target's renderer-side phantom slot be the visual drop preview).
   // Read from the merged payload so a single-shot override sticks across
@@ -2467,24 +1641,6 @@ bool IsPreviewReadyForSessionId(NSString* sessionId) {
   return session && session.previewView && session.previewView.firstVisibleStableLayoutObserved;
 }
 
-NSString* SplitDropZoneIntentForSessionId(NSString* sessionId) {
-  BSTabTearOutPreviewSession* session = PreviewSessions()[sessionId];
-  if (!session || !session.splitDropZonePanels || session.splitDropZonePanels.count == 0) {
-    return nil;
-  }
-
-  NSArray<NSString*>* sides = @[ @"left", @"right" ];
-  for (NSUInteger i = 0; i < session.splitDropZonePanels.count && i < sides.count; i++) {
-    NSPanel* panel = session.splitDropZonePanels[i];
-    BSSplitDropZoneView* dropZoneView = [panel.contentView isKindOfClass:[BSSplitDropZoneView class]]
-        ? (BSSplitDropZoneView*)panel.contentView
-        : nil;
-    if ([dropZoneView isMagnetActive]) {
-      return sides[i];
-    }
-  }
-  return nil;
-}
 
 bool FinishPreviewForSessionId(NSString* sessionId) {
   BSTabTearOutPreviewSession* session = PreviewSessions()[sessionId];
@@ -2610,31 +1766,10 @@ napi_value IsPreviewReady(napi_env env, napi_callback_info info) {
   return CreateBoolean(env, result);
 }
 
+// Compatibility query for existing callers. Pane placement owns split targets.
 napi_value GetSplitDropZoneIntent(napi_env env, napi_callback_info info) {
-  size_t argc = 1;
-  napi_value args[1];
-  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-  if (argc < 1) {
-    napi_value nullValue;
-    napi_get_null(env, &nullValue);
-    return nullValue;
-  }
-
-  NSString* sessionId = GetStringArgument(env, args[0]);
-  __block NSString* intent = nil;
-  RunBoolOnMainThread(^bool {
-    @autoreleasepool {
-      intent = SplitDropZoneIntentForSessionId(sessionId);
-      return true;
-    }
-  });
-  if (!intent) {
-    napi_value nullValue;
-    napi_get_null(env, &nullValue);
-    return nullValue;
-  }
   napi_value result;
-  napi_create_string_utf8(env, intent.UTF8String, NAPI_AUTO_LENGTH, &result);
+  napi_get_null(env, &result);
   return result;
 }
 

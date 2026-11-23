@@ -219,6 +219,9 @@ function handleSettingsCancel(
 /** The sink of one turn: every call becomes a notification to the main process. */
 function turnSink(params: AgentHarnessProcessTurnStartParams): RuntimeAgentTurnSink {
   return {
+    readyForSteer: () => {
+      notify({ jsonrpc: '2.0', method: 'turn/steer-ready', params: { requestId: params.requestId } })
+    },
     emitEvent: (event, modelId) => {
       notify({
         jsonrpc: '2.0',

@@ -183,6 +183,10 @@ export interface BeginTearOutPreviewRequest {
 
 export interface BeginTearOutPreviewResponse {
   previewSessionId: string
+  /** A retired native gesture is normal cancellation, not an IPC error. */
+  cancelled?: true
+  /** Immutable native drag payload: one pane or the complete sidebar row. */
+  sourceTabIds?: number[]
 }
 
 export type TearOutUpdatePhase = 'reordering' | 'lifting'

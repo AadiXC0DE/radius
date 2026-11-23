@@ -109,12 +109,8 @@
     }
     RadiusSettingsActionButton* add = [RadiusSettingsActionButton buttonWithTitle:@"＋  Add Profile" target:self action:@selector(showCreateProfilePage:)];
     add.accessibilityLabel = @"Add Profile"; add.plain = YES; add.frame = NSMakeRect(cardWidth-130,rowY+8,120,28); add.autoresizingMask = NSViewMinXMargin; [list addSubview:add];
-    RadiusSettingsActionButton* import = [RadiusSettingsActionButton buttonWithTitle:@"Import Profile…" target:self action:@selector(performNativeRowAction:)];
-    import.accessibilityLabel = @"Import Profile"; import.toolTip = @"Import a profile from another browser";
-    import.plain = YES; import.frame = NSMakeRect(cardWidth-260,rowY+8,120,28); import.autoresizingMask = NSViewMinXMargin;
-    objc_setAssociatedObject(import,kActionPayloadKey,@{@"type":@"import-chrome-profile"},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [list addSubview:import];
     y += list.frame.size.height+10;
+    if (NativeArray(pane[@"listRows"]).count) y = [self renderProfileRows:pane[@"listRows"] atY:y]+10;
     NSMutableArray* defaults = [NSMutableArray array];
     for (NSDictionary* item in items) [defaults addObject:@{@"id":item[@"id"],@"label":item[@"name"],@"selected":item[@"isDefault"] ?: @NO,@"actionPayload":@{@"type":@"set-default-profile",@"profileId":item[@"id"]}}];
     if (defaults.count) y = [self renderProfileRows:@[@{@"label":@"Default profile when creating a new space",@"menuOptions":defaults}] atY:y];
@@ -137,8 +133,13 @@
     } else {
       NSMutableArray* rows = [NSMutableArray array];
       for (NSDictionary* source in NativeArray(pane[@"rows"]) ?: @[]) {
-        NSMutableDictionary* row = [source mutableCopy]; row[@"kind"] = @"disclosure"; row[@"leadingIcon"] = NativeString(row[@"value"],@"gearshape"); row[@"value"] = @"";
-        NSMutableDictionary* payload = [ActionPayloadForRow(row) mutableCopy]; if (payload) { payload[@"profileId"] = self.selectedProfileId; row[@"actionPayload"] = payload; }
+        if ([source[@"destinationProfileId"] length] && ![source[@"destinationProfileId"] isEqual:self.selectedProfileId]) continue;
+        NSMutableDictionary* row = [source mutableCopy];
+        NSMutableDictionary* payload = [ActionPayloadForRow(row) mutableCopy];
+        if ([payload[@"type"] isEqual:@"open-profile-url"]) {
+          row[@"kind"] = @"disclosure"; row[@"leadingIcon"] = NativeString(row[@"value"],@"gearshape"); row[@"value"] = @"";
+          payload[@"profileId"] = self.selectedProfileId; row[@"actionPayload"] = payload;
+        }
         [rows addObject:row];
       }
       y = [self renderProfileRows:rows atY:y]+10;

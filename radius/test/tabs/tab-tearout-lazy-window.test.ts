@@ -11,6 +11,96 @@ import * as channels from '../../src/shared/tabs/tab-tearout'
 const nodeRequire = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '../..')
 
+test('native cancellation before preview allocation returns normally without creating a panel', async () => {
+  const h = harness()
+  const result = await h.call(channels.TEAROUT_PREVIEW_BEGIN_CHANNEL, {
+    nativeDragOperationId: 'ended', tab: h.tab,
+    pointer: { x: 100, y: 100 }, tabRect: { x: 100, y: 100, width: 200, height: 30 },
+  })
+  assert.deepEqual(result, { previewSessionId: '', cancelled: true })
+  assert.equal(h.panels.length, 0)
+  assert.equal(h.created.length, 0)
+})
+
+test('native ownership retirement at claim cancels the allocated preview without an IPC failure', async () => {
+  const h = harness()
+  const pointer = { x: 100, y: 100 }, tabRect = { x: 100, y: 100, width: 200, height: 30 }
+  h.setNativeSource({ tabIds: [81], docked: false, pointer, tabRect, tabSnapshotDataUrl: 'data:image/png;base64,AA==' })
+  h.rejectNativeClaim()
+  const result = await h.call(channels.TEAROUT_PREVIEW_BEGIN_CHANNEL, {
+    nativeDragOperationId: 'ended-at-claim', tab: { ...h.tab, tabId: 81 }, pointer, tabRect,
+  })
+  assert.deepEqual(result, { previewSessionId: '', cancelled: true })
+  assert.equal(h.created.length, 0)
+  assert.ok(h.panels.some(p => p.method === 'endPreview'))
+  assert.ok(!h.panels.some(p => p.method === 'beginLift' || p.method === 'performHapticFeedback'))
+})
+
+test('pane preparation carries one native ID and never snapshots the full split window', async () => {
+  const h = harness()
+  const pointer = { x: 100, y: 100 }, tabRect = { x: 100, y: 100, width: 200, height: 30 }
+  h.setNativeSource({ kind: 'pane', tabIds: [81], docked: true, pointer, tabRect, tabSnapshotDataUrl: 'data:image/png;base64,AA==' })
+  const result = await h.call(channels.TEAROUT_PREVIEW_BEGIN_CHANNEL, {
+    nativeDragOperationId: 'pane', tab: { ...h.tab, tabId: 81 }, pointer, tabRect,
+  })
+  assert.deepEqual(result.sourceTabIds, [81])
+  const options = h.panels.find(p => p.method === 'startPreview')!.args[2] as any
+  assert.equal(options.windowSnapshotDataUrl, undefined)
+  assert.equal('splitDropZonesEnabled' in options, false)
+  assert.equal(options.sourceAlreadyLifted, true)
+  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, result), null)
+  await assert.rejects(h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, {
+    previewSessionId: result.previewSessionId, tab: { ...h.tab, tabId: 81 },
+    tabs: [{ ...h.tab, tabId: 81 }, { ...h.tab, tabId: 82 }],
+  }), /must match the native drag payload/)
+  assert.equal(h.created.length, 0)
+  await h.call(channels.TEAROUT_PREVIEW_CANCEL_CHANNEL, result)
+})
+
+test('native cancellation during asynchronous window capture allocates nothing', async () => {
+  const h = harness()
+  const pointer = { x: 100, y: 100 }, tabRect = { x: 100, y: 100, width: 200, height: 30 }
+  h.setNativeSource({ tabIds: [81, 82], docked: true, pointer, tabRect, tabSnapshotDataUrl: 'data:image/png;base64,AA==' })
+  let resume!: () => void
+  h.delayCapture(new Promise<void>(resolve => { resume = resolve }))
+  const pending = h.call(channels.TEAROUT_PREVIEW_BEGIN_CHANNEL, {
+    nativeDragOperationId: 'short-drag', tab: { ...h.tab, tabId: 81 }, pointer, tabRect,
+  })
+  h.setNativeSource(null)
+  resume()
+  assert.deepEqual(await pending, { previewSessionId: '', cancelled: true })
+  assert.equal(h.panels.length, 0)
+  assert.equal(h.created.length, 0)
+})
+
+for (const samples of [0, 1, 2]) {
+  test(`release resolves another sidebar with ${samples} preceding pointer samples`, async () => {
+    const h = harness(), target = h.addWindow()
+    h.setNativeTarget(target.id, { orientation: 'vertical',
+      tabBarRect: { x: 1400, y: 100, width: 220, height: 80 },
+      slots: [{ rect: { x: 1400, y: 100, width: 220, height: 34 }, tabIds: [1] }] })
+    const tab = { ...h.tab, tabId: 81 }, tabRect = { x: 100, y: 100, width: 200, height: 30 }
+    const source = { tabIds: [81], docked: true, pointer: { x: 100, y: 100 }, tabRect,
+      tabSnapshotDataUrl: 'data:image/png;base64,AA==' }
+    h.setNativeSource(source)
+    const { previewSessionId } = await h.call(channels.TEAROUT_PREVIEW_BEGIN_CHANNEL, {
+      nativeDragOperationId: 'release-audit', tab, pointer: source.pointer, tabRect,
+    })
+    const pointer = { x: 1450, y: 120 }
+    h.setNativeSource({ ...source, pointer, docked: false })
+    for (let i = 0; i < samples; i++) h.call(channels.TEAROUT_PREVIEW_UPDATE_CHANNEL,
+      { previewSessionId, pointer, phase: 'lifting' })
+    const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, tab })
+    void commit.catch(() => {})
+    assert.equal(h.created.length, 0, 'handoff must not consume destination resolution')
+    assert.ok(h.targetEvents.some(event => event.action === 'enter'))
+    assert.ok(h.targetEvents.some(event => event.action === 'commit'))
+    assert.equal(h.panels.filter(p => p.method === 'performHapticFeedback').length, 1)
+    h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, { previewSessionId }, target)
+    await commit
+  })
+}
+
 // Run the actual main-process handlers; fake only Electron and the native panel.
 function harness(spaceCount = 1) {
   const handlers = new Map<string, Function>()
@@ -20,6 +110,10 @@ function harness(spaceCount = 1) {
   const hosts = new Map<number, FakeWindow>()
   const created: FakeWindow[] = []
   const panels: Array<{ method: string; args: unknown[] }> = []
+  const nativeTargets = new Map<number, unknown>()
+  const targetEvents: Array<{ action: string }> = []
+  let targetAccepts = true
+  let nativeSource: unknown = null
   let nextId = 1
   let theme: { accentColor: string; dark: boolean } | undefined
   let creationError: Error | undefined
@@ -60,6 +154,7 @@ function harness(spaceCount = 1) {
       this.emit('closed')
     }
   }
+  let rejectNativeClaim = false
   const bridge = new Proxy({}, {
     get: (_target, method: string) => (...args: unknown[]) => {
       panels.push({ method, args })
@@ -86,12 +181,16 @@ function harness(spaceCount = 1) {
       if (name.endsWith('/native-tab-tearout-preview-bridge')) return { createNativeTabTearOutPreviewBridge: () => bridge }
       if (name.endsWith('/profile-space-presentation')) return {
         profileSpaceHost: (window: FakeWindow) => hosts.get(window.id) ?? window,
+        activeProfileSpaceWindow: (window: FakeWindow) => window,
       }
       if (name.endsWith('/native-browser-shell')) return {
         getNativeBrowserShellTheme: () => theme,
-        getNativeBrowserShellTearOutTargetLayout: () => undefined,
-        nativeBrowserShellTearOutSource: () => null,
-        updateNativeBrowserShellTearOutTarget: () => false,
+        getNativeBrowserShellTearOutTargetLayout: (id: number) => nativeTargets.get(id),
+        nativeBrowserShellTearOutSource: (_window: number, _operation: string, _tab: number, action: string) =>
+          action === 'claim' && rejectNativeClaim ? null : nativeSource,
+        updateNativeBrowserShellTearOutTarget: (_id: number, event: { action: string }) => {
+          targetEvents.push(event); return targetAccepts
+        },
       }
       if (name.endsWith('/native-sidebar-overlay-bridge')) return {
         getNativeSidebarOverlayBridge: () => ({ setSuppressedForNativeTarget() {} }),
@@ -152,6 +251,11 @@ function harness(spaceCount = 1) {
   })
   return {
     source, created, panels, timers, tab, call, begin, spaces, companions,
+    setNativeSource: (value: unknown) => { nativeSource = value },
+    rejectNativeClaim: () => { rejectNativeClaim = true },
+    targetEvents,
+    setNativeTarget: (id: number, layout: unknown) => nativeTargets.set(id, layout),
+    setTargetAccepts: (accepts: boolean) => { targetAccepts = accepts },
     queueAdoption: main.queuePendingTabAdoption,
     setTheme: (value: { accentColor: string; dark: boolean }) => { theme = value },
     addWindow: () => new FakeWindow(),
@@ -175,7 +279,7 @@ function harness(spaceCount = 1) {
   }
 }
 
-test('split preview uses the moved visible Space host while the source retains tab ownership', async () => {
+test('tearout preview uses the moved visible Space host while the source retains tab ownership', async () => {
   const h = harness()
   const host = h.addWindow()
   h.setHost(host)
@@ -183,10 +287,11 @@ test('split preview uses the moved visible Space host while the source retains t
   host.bounds = { x: 700, y: 350, width: 1400, height: 900 }
   const { previewSessionId } = await h.begin()
   const start = h.panels.find(entry => entry.method === 'startPreview')!
+  assert.equal((start.args[2] as { sourceAlreadyLifted: boolean }).sourceAlreadyLifted, false)
   assert.deepEqual(start.args[1], host.getNativeWindowHandle())
   assert.equal((start.args[2] as { accentColor: string }).accentColor, '#a26cd4')
   assert.equal((start.args[2] as { appearance: string }).appearance, 'light')
-  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }), 'right')
+  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }), null)
   assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }, host), null)
   h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId })
   assert.equal(h.created[0].bounds.width, host.bounds.width)
@@ -194,19 +299,21 @@ test('split preview uses the moved visible Space host while the source retains t
   assert.equal(h.source.destroyed, false)
 })
 
-test('reorder, lift, same-window split intent and cancellation allocate no BrowserWindow', async () => {
+test('reorder, lift and cancellation allocate no BrowserWindow or legacy split target', async () => {
   const h = harness()
   const { previewSessionId } = await h.begin()
   assert.equal(h.created.length, 0, 'begin must not restore a hidden copy of the persistent profile')
   h.call(channels.TEAROUT_PREVIEW_UPDATE_CHANNEL, { previewSessionId, phase: 'reordering', pointer: { x: 200, y: 120 } })
   h.call(channels.TEAROUT_PREVIEW_BEGIN_LIFT_CHANNEL, { previewSessionId })
   h.call(channels.TEAROUT_PREVIEW_UPDATE_CHANNEL, { previewSessionId, pointer: { x: 500, y: 300 } })
-  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }), 'right')
+  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }), null)
   h.call(channels.TEAROUT_PREVIEW_CANCEL_CHANNEL, { previewSessionId })
   assert.equal(h.created.length, 0)
   assert.equal(h.source.destroyed, false)
   assert.ok(h.panels.some((entry) => entry.method === 'startPreview'))
   assert.ok(h.panels.some((entry) => entry.method === 'cancelPreview'))
+  assert.ok(h.panels.every((entry) => entry.method !== 'getSplitDropZoneIntent'),
+    'never poll an older addon that could still return a split magnet')
 })
 
 test('a new-window drop allocates once at release and exposes adoption before bootstrap', async () => {
@@ -258,7 +365,35 @@ test('a drop into an existing split row allocates no window and uses tab-aligned
   assert.equal(target.destroyed, false)
 })
 
-test('split targets cannot be read from another window or an ended preview', async () => {
+test('a busy native drag owner rejects incoming hover without hiding the floating preview', async () => {
+  const h = harness()
+  const target = h.addWindow()
+  h.setNativeTarget(target.id, {
+    orientation: 'vertical', tabBarRect: { x: 1400, y: 100, width: 220, height: 80 },
+    slots: [{ rect: { x: 1400, y: 100, width: 220, height: 34 }, tabIds: [1] }],
+  })
+  const { previewSessionId } = await h.begin()
+  const update = () => h.call(channels.TEAROUT_PREVIEW_UPDATE_CHANNEL,
+    { previewSessionId, pointer: { x: 1450, y: 120 } })
+  const opacity = () => (h.panels.filter(p=>p.method==='updatePreview').at(-1)?.args[1] as any)?.alphaOverride
+  h.setTargetAccepts(false)
+  update()
+  assert.equal(h.targetEvents[0]?.action, 'enter')
+  assert.notEqual(opacity(), 0, 'rejection must not hide the existing floating presentation')
+  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }), null)
+  h.setTargetAccepts(true)
+  update()
+  assert.equal(opacity(), 0)
+  assert.equal(h.call(channels.TEAROUT_PREVIEW_GET_SPLIT_INTENT_CHANNEL, { previewSessionId }), null)
+  h.setTargetAccepts(false)
+  update()
+  assert.equal(opacity(), 1)
+  assert.equal(h.targetEvents.at(-1)?.action, 'leave')
+  assert.equal(h.created.length, 0)
+  await h.call(channels.TEAROUT_PREVIEW_CANCEL_CHANNEL, { previewSessionId })
+})
+
+test('retired split targets cannot be read from another window or an ended preview', async () => {
   const h = harness()
   const { previewSessionId } = await h.begin()
   const otherWindow = h.addWindow()

@@ -4,12 +4,14 @@ import { isProfileColorId } from '@shared/profiles/palette'
 import { loadProfiles, saveProfiles, saveProfileRuntimeState } from './profile-store'
 import { configuredProfile, configuredDefaultProfile } from '@main/features/settings/profile-config'
 import type { ProfileStoreData } from './types'
+import { nuxProfileDebug } from '@main/features/nux/nux-profile-debug'
 
 export type ProfileRegistry = {
   listProfiles: () => BrowserShellProfileRecord[]
   getProfile: (profileId: string) => BrowserShellProfileRecord | null
   getDefaultProfileId: () => string | null
   upsertProfile: (profile: BrowserShellProfileRecord) => BrowserShellProfileRecord
+  upsertProfiles?: (profiles: readonly BrowserShellProfileRecord[]) => void
   renameProfile: (profileId: string, name: string) => BrowserShellProfileRecord | null
   setProfileColor: (profileId: string, color: string) => BrowserShellProfileRecord | null
   setDefaultProfile: (profileId: string) => BrowserShellProfileRecord | null
@@ -63,6 +65,10 @@ export function createProfileRegistry(
   }
 
   const persist = () => {
+    nuxProfileDebug('registry:persist-start', () => ({ defaultProfileId,
+      profiles: profiles.map(profile => ({ id: profile.id, createdAtMs: profile.createdAtMs,
+        defaultName: profile.name === 'Default', imported: !!profile.importedFrom })),
+      caller: new Error().stack?.split('\n').slice(2, 8) }))
     defaultProfileId = resolveDefaultProfileId(profiles, defaultProfileId ?? undefined)
     profiles = sortProfiles(profiles, defaultProfileId)
     ;(options.persist ?? saveProfiles)({
@@ -70,6 +76,7 @@ export function createProfileRegistry(
       profiles,
       defaultProfileId: defaultProfileId ?? undefined,
     })
+    nuxProfileDebug('registry:persist-done', () => ({ defaultProfileId, profileIds: profiles.map(profile => profile.id) }))
   }
 
   return {
@@ -99,6 +106,13 @@ export function createProfileRegistry(
       }
       persist()
       return { ...profile }
+    },
+    upsertProfiles(incoming) {
+      refreshDefault()
+      const merged = new Map(profiles.map(profile => [profile.id, view(profile)]))
+      for (const profile of incoming) merged.set(profile.id, { ...profile })
+      profiles = [...merged.values()]
+      persist()
     },
     renameProfile(profileId, name) {
       const existing = this.getProfile(profileId)

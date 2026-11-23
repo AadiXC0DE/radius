@@ -143,7 +143,7 @@ test('files page URLs keep dimensional artwork instead of a stale flat Seti PNG'
   )
 })
 
-test('chat streaming status swaps the tab favicon to the active agent indicator', () => {
+test('chat streaming status retains the conversation favicon for a separate trailing spinner', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
       'radius://chat/?id=chat-1',
@@ -151,13 +151,9 @@ test('chat streaming status swaps the tab favicon to the active agent indicator'
       null,
       'streaming',
     ),
-    [CHAT_PAGE_STREAMING_FAVICON_DATA_URI],
+    [CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI],
   )
-  assert.match(CHAT_PAGE_STREAMING_FAVICON_DATA_URI, /^data:image\/svg\+xml/)
-  assert.match(
-    decodeURIComponent(CHAT_PAGE_STREAMING_FAVICON_DATA_URI.split(',')[1] ?? ''),
-    /<circle cx="8" cy="20" r="3\.4".*<animate attributeName="cy"/,
-  )
+  assert.doesNotMatch(decodeURIComponent(CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI), /<animate/)
 })
 
 test('chat conversation favicon uses the Lucide chat bubble without an unread dot', () => {
@@ -195,7 +191,7 @@ test('chat dark theme favicons use white artwork while preserving the blue done 
       null,
       'dark',
     ),
-    [CHAT_PAGE_STREAMING_DARK_FAVICON_DATA_URI],
+    [CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI],
   )
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(

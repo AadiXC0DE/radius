@@ -1,5 +1,5 @@
 import { Menu, app } from 'electron'
-import type { BrowserWindow, MenuItemConstructorOptions } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
 
 import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/history-contracts'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
@@ -23,21 +23,18 @@ export type DevNuxReplaySection =
   | 'postcard'
   | 'import'
   | 'subscription'
-  | 'privacy'
   | 'default-browser'
   | 'stamp'
 
 type ApplicationMenuDeps = {
-  createWindow: (profileId?: string) => BrowserWindow
+  createWindow: (profileId?: string) => void
   createPrivateWindow: () => void
   openSettings: (options?: SettingsWindowShowOptions) => void
   getUpdateState: () => BrowserShellUpdateState
   runUpdateAction: () => void
   openProfileWindow: (profileId: string) => void
   createSpace: () => void
-  importFromAnotherBrowser: () => void
   setDefaultBrowser: () => void
-  repairTerminalCommand: () => void
   keepInDock: () => void
   isDefaultBrowser: () => boolean
   listProfiles: () => BrowserShellProfileRecord[]
@@ -151,9 +148,7 @@ const DEV_NUX_REPLAY_SECTIONS: { label: string; section: DevNuxReplaySection }[]
   { label: 'NUX 5: Postcard', section: 'postcard' },
   { label: 'NUX 6: Import', section: 'import' },
   { label: 'NUX 7: Subscription', section: 'subscription' },
-  { label: 'NUX 8: Privacy', section: 'privacy' },
-  { label: 'NUX 9: Default Browser', section: 'default-browser' },
-  { label: 'NUX 10: Stamp', section: 'stamp' },
+  { label: 'NUX 8: Default Browser', section: 'default-browser' },
 ]
 
 const DEV_WORKTREE_CREATION_SCENARIOS: Array<{
@@ -185,7 +180,10 @@ function shortcutMenuItems(menuId: BrowserShortcutMenuId, snapshot: ReturnType<t
   entries.sort((a, b) => (a.menu?.order ?? 0) - (b.menu?.order ?? 0))
   return entries.map((shortcut) => ({
     label: shortcut.label,
-    accelerator: shortcut.accelerator ?? undefined,
+    // Cocoa handles menu key equivalents independently of globalShortcut.
+    // Keep scoped keys in the registry (and Settings), or the menu would still
+    // swallow remapped editing shortcuts after leaving a split.
+    accelerator: shortcut.scope === 'split-pane' ? undefined : shortcut.accelerator ?? undefined,
     click: () => runBrowserShortcut(shortcut.id),
   }))
 }
@@ -265,23 +263,13 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
         { role: 'about' },
         updateMenuItem,
         { type: 'separator' },
-        // `app.open-settings` is in the registry (`menuId: 'app'`); the
-        // entry here lets us interleave the standard "Import from
-        // Another Browser" item without losing the registry-driven
-        // Cmd+, accelerator.
+        // `app.open-settings` is in the registry (`menuId: 'app'`), which
+        // gives it the registry-driven Cmd+, accelerator.
         ...shortcutMenuItems('app', shortcutSnapshot),
-        {
-          label: 'Import from Another Browser',
-          click: () => deps.importFromAnotherBrowser(),
-        },
         {
           label: 'Set as Default Browser',
           enabled: !isDefaultBrowser,
           click: () => deps.setDefaultBrowser(),
-        },
-        {
-          label: 'Repair Terminal Command…',
-          click: () => deps.repairTerminalCommand(),
         },
         {
           label: 'Keep Radius in Dock…',

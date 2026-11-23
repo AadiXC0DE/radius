@@ -33,6 +33,8 @@ const executable = ts.transpileModule(source, {
 function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrowserShellSpace[], withUpdates = false, stableHost = false, spaceSwipeHaptics?: () => boolean) {
   let destroyed = false
   const diagnostics: string[] = []
+  let shortcutScopeRefreshes = 0
+  const shortcutScopes: Array<contracts.NativeBrowserShellState | null> = []
   const forwarded: unknown[] = []
   const sender = Object.assign(new EventEmitter(), {
     id: 1,
@@ -43,6 +45,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const viewports: Array<readonly geometry.NativeBrowserShellBrowserTabViewport[]> = []
   const hidden: string[] = []
   const handles: Buffer[] = []
+  const modelHandles: Array<Buffer | undefined> = []
   const presented: boolean[] = []
   const rehosted: Buffer[] = []
   let resumeCount = 0
@@ -54,6 +57,10 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const updatePresentations: updatePresentation.NativeSidebarUpdatePresentation[] = []
   const updateActions: string[] = []
   const acknowledged: contracts.NativeBrowserShellCommandResult[] = []
+  const panePreviewUpdates: unknown[][] = []
+  const paneColorPolicies: unknown[][] = []
+  let previewPolicyListener: (() => void) | undefined
+  let previewsBlocked = false
   let updateListener: ((state: BrowserShellUpdateState) => void) | undefined
   let intentListener: ((intent: contracts.NativeBrowserShellIntent) => void) | undefined
   let updateState: BrowserShellUpdateState = {
@@ -80,9 +87,12 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     },
   }
   const bridge = {
+    setPaneColorCaptureAllowed: (...args: unknown[]) => { paneColorPolicies.push(args); return true },
+    updatePanePreview: (...args: unknown[]) => { panePreviewUpdates.push(args); return true },
     isAvailable: () => true,
-    show: (_id: string, _handle: Buffer, state: contracts.NativeBrowserShellState, onIntent: typeof intentListener) => {
-      handles.push(_handle); published.push(state); intentListener = onIntent; return showSucceeds
+    show: (_id: string, _handle: Buffer, state: contracts.NativeBrowserShellState, onIntent: typeof intentListener,
+      _geometry: unknown, _preview: unknown, modelHandle?: Buffer) => {
+      handles.push(_handle); modelHandles.push(modelHandle); published.push(state); intentListener = onIntent; return showSucceeds
     },
     update: (_id: string, state: contracts.NativeBrowserShellState) => { published.push(state); return true },
     updateAppUpdate: (_id: string, presentation: updatePresentation.NativeSidebarUpdatePresentation) => { updatePresentations.push(presentation); return true },
@@ -116,6 +126,21 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
       ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },
     },
     './native-browser-shell-bridge': { getNativeBrowserShellBridge: () => bridge },
+    '@main/lib/keybindings/split-pane-shortcut-scope': {
+      updateSplitPaneShortcutScope: (hostId: number, state: contracts.NativeBrowserShellState | null) => {
+        assert.equal(hostId, sender.id)
+        shortcutScopes.push(state)
+      },
+      refreshSplitPaneShortcutScope: () => { shortcutScopeRefreshes++ },
+    },
+    '../tabs/tab-tearout-snapshot': { captureTearOutContentSnapshot: async () => undefined },
+    '../rampart/preview-policy-state': {
+      onRampartPreviewPolicyChanged: (listener: () => void) => {
+        previewPolicyListener = listener
+        return () => { previewPolicyListener = undefined }
+      },
+      rampartPreviewPolicy: () => ({ enabled: previewsBlocked, generation: 0 }),
+    },
     './native-shell-readiness': shellReadiness,
     './native-space-command-router': spaceCommandRouter,
     './native-update-command-router': updateCommandRouter,
@@ -163,9 +188,14 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
       return exports.presentNativeBrowserShellSpace(sender as unknown as Electron.WebContents,
         sender as unknown as Electron.WebContents, 1)
     },
-    diagnostics, sender, bounds, viewports, hidden, timers, published, refreshSpaces, handles, presented, hostHandle, rehosted,
+    diagnostics, sender, bounds, viewports, hidden, timers, published, refreshSpaces, handles, modelHandles, presented, hostHandle, rehosted,
+    shortcutScopes, shortcutScopeRefreshes: () => shortcutScopeRefreshes,
     rehost: () => { retained = false; return exports.rehostNativeBrowserShell(sender as unknown as Electron.WebContents) },
     updatePresentations, updateActions, acknowledged, forwarded,
+    panePreviewUpdates,
+    paneColorPolicies,
+    blockPreviews: () => { previewsBlocked = true; previewPolicyListener?.() },
+    hasPreviewPolicyListener: () => previewPolicyListener !== undefined,
     emitUpdate: (patch: Partial<BrowserShellUpdateState>) => { updateState = { ...updateState, ...patch }; updateListener?.(updateState) },
     clickUpdate: () => intentListener?.({ protocolVersion: contracts.NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
       commandId: 'footer-update', shellId: 'lifecycle-test', sourceRevision: 0, sourceNativeRevision: 0,
@@ -179,15 +209,29 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   }
 }
 
+test('pane miniature privacy invalidation clears displayed pixels and releases its listener', () => {
+  const fixture = setup()
+  assert.equal(fixture.show(), true)
+  assert.equal(fixture.hasPreviewPolicyListener(), true)
+  assert.deepEqual(fixture.paneColorPolicies, [['lifecycle-test', true]])
+  fixture.blockPreviews()
+  assert.deepEqual(fixture.paneColorPolicies, [['lifecycle-test', true], ['lifecycle-test', false]])
+  assert.deepEqual(fixture.panePreviewUpdates, [['lifecycle-test', '', null]])
+  fixture.hide()
+  assert.equal(fixture.hasPreviewPolicyListener(), false)
+})
+
 test('only accepted Space presentation renews the destination viewport receipt', () => {
   const fixture = setup()
   assert.equal(fixture.show(), true)
   assert.equal(fixture.presentSpace(false), false)
+  assert.equal(fixture.shortcutScopeRefreshes(), 0)
   assert.equal(fixture.resumeCount(), 0)
   assert.equal(fixture.presentSpace(true), true)
   assert.equal(fixture.resumeCount(), 1)
   assert.equal(fixture.presentSpace(true), true)
   assert.equal(fixture.resumeCount(), 2, 'A later activation with unchanged geometry renews again')
+  assert.equal(fixture.shortcutScopeRefreshes(), 0, 'Chrome presentation must not refresh shortcuts before the active Space commits')
   fixture.destroy()
   assert.equal(fixture.presentSpace(true), false)
   assert.equal(fixture.resumeCount(), 2)
@@ -197,6 +241,7 @@ test('a retained shell attaches to the physical host while its logical owner rem
   const runtime = setup(true, undefined, false, true)
   assert.equal(runtime.show(), true)
   assert.deepEqual(runtime.handles, [runtime.hostHandle])
+  assert.deepEqual(runtime.modelHandles, [Buffer.alloc(8)], 'Native model access must use the logical runtime, not the empty host')
   assert.deepEqual(runtime.presented, [false])
   assert.equal(runtime.owner(), 'lifecycle-test')
   assert.deepEqual(runtime.diagnostics, ['native-shell:attach-request', 'native-shell:attached'])
@@ -236,6 +281,7 @@ test('native sidebar receives updater state and runs updates without a renderer 
 })
 
 function assertReleased(runtime: ReturnType<typeof setup>) {
+  assert.equal(runtime.shortcutScopes.at(-1), null, 'Teardown clears the host shortcut scope')
   assert.equal(runtime.owner(), null)
   assert.equal(runtime.sender.listenerCount('destroyed'), 0)
   assert.equal(runtime.timers.size, 0, 'pending geometry retries must be cancelled')

@@ -11,6 +11,7 @@ import * as browserHarnessModule from '@inspector/chat-core/agent/browser-harnes
 import type { BrowserToolTargetInfo } from '@inspector/chat-core/agent/browser-harness'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { CodexJsonRpcMessage } from './app-server-client.ts'
+import { SWITCH_WORKSPACE_TOOL } from '@main/lib/remote-macs/workspace-tool.ts'
 
 type BrowserHarnessModule = typeof import('@inspector/chat-core/agent/browser-harness')
 
@@ -34,6 +35,7 @@ type CodexItem = {
   phase?: string | null
   delivery?: string | null
   questions?: unknown
+  moderation?: { display?: { mode?: string } | null } | null
   status?: string
   command?: string
   commandActions?: unknown[]
@@ -241,6 +243,9 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'thread/project/updated',
   'thread/queue/changed',
   'thread/readState/changed',
+  // Native search results and sidebar sections do not affect the transcript.
+  'thread/search/partial',
+  'thread/section/changed',
   'thread/realtime/closed',
   'thread/realtime/error',
   'thread/realtime/item/completed',
@@ -771,6 +776,35 @@ function toolEvent(args: {
     },
     raw: args.raw,
   }
+}
+
+/**
+ * The row of the call that asked for a move, kept in step with the move
+ * itself: live while the thread is on its way, then where it went or why it
+ * did not go. The call's own answer only says the move was scheduled.
+ */
+export function codexWorkspaceMoveRow(
+  toolCallId: string,
+  args: Record<string, unknown>,
+  update: { state: 'moving' } | { state: 'moved' | 'failed'; text: string },
+): RuntimeAgentCanonicalEventInput {
+  const common = {
+    toolId: toolCallId,
+    toolName: SWITCH_WORKSPACE_TOOL,
+    label: SWITCH_WORKSPACE_TOOL,
+    args,
+    tool: genericCodexToolMetadata(SWITCH_WORKSPACE_TOOL),
+    raw: { method: 'radius/workspaceMove', params: { state: update.state } } as CodexNotification,
+  }
+  if (update.state === 'moving') return toolEvent({ ...common, kind: 'tool.started', status: 'running' })
+  return toolEvent({
+    ...common,
+    kind: 'tool.completed',
+    status: update.state === 'moved' ? 'completed' : 'failed',
+    result: update.state === 'moved'
+      ? { success: { text: update.text, move: { state: 'moved' } } }
+      : { error: { message: update.text } },
+  })
 }
 
 function errorMessageFromNotification(message: CodexNotification, fallback = 'Codex encountered an error'): string {
@@ -1328,10 +1362,20 @@ export class CodexCanonicalEventNormalizer {
         // reducers ignore later deltas for that item.
         if (method !== 'item/completed') return []
         if (item.id) this.messageMetadataByItemId.delete(item.id)
-        const asyncQuestions = asyncQuestionsForItem(item)
-        const text = stripCodexCitationBlocks(item.text ?? asyncQuestions?.map((question) => question.question).join('\n\n') ?? '')
         if (item.id) this.citationStateByItemId.delete(item.id)
         else this.citationStateByItemId.clear()
+        const displayMode = item.moderation?.display?.mode
+        if (displayMode === 'hide' || displayMode === 'block') {
+          // Recovered answers can carry text that Codex says must not be shown.
+          // Retract any prior deltas too, without persisting the restricted raw item.
+          return item.id ? [{
+            kind: 'transcript.retracted',
+            source: CODEX_BRIDGE_EVENT_SOURCE,
+            payload: { targets: [{ kind: 'message', id: item.id }] },
+          }] : []
+        }
+        const asyncQuestions = asyncQuestionsForItem(item)
+        const text = stripCodexCitationBlocks(item.text ?? asyncQuestions?.map((question) => question.question).join('\n\n') ?? '')
         if (text.trim().toLowerCase() === 'none') return []
         return [{
           kind: 'message.completed',

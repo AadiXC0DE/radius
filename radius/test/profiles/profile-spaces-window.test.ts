@@ -48,6 +48,14 @@ class Window extends EventEmitter {
   hide() { this.visible = false }
 }
 
+class NativeShellNotRequestedError extends Error {}
+class NativeShellAttachTimeoutError extends Error {
+  constructor(readonly attachRequests: number, readonly lastRefusal?: string) { super('The Space sidebar did not finish opening. Try again.') }
+}
+class ProfileSpaceReadinessDeferredError extends Error {
+  constructor(options?: ErrorOptions) { super('The Space page has not started yet.', options) }
+}
+
 function adapter() {
   const exports = {} as {
     createProfileSpaces: (deps: { beginOperation: BeginSpaceOperation; ready(window: Window): Promise<void> }) => { ready(window: Window): Promise<void> }
@@ -56,7 +64,9 @@ function adapter() {
   }
   vm.runInNewContext(executable, { exports, setTimeout, clearTimeout, console,
     require: (name: string) => {
-      if (name === './profile-spaces-controller') return { ProfileSpacesController: class { constructor(host: object) { return host } } }
+      if (name === './profile-spaces-controller') return { ProfileSpaceReadinessDeferredError,
+        ProfileSpacesController: class { constructor(host: object) { return host } } }
+      if (name.endsWith('/native-shell-readiness')) return { NativeShellAttachTimeoutError, NativeShellNotRequestedError }
       if (name.endsWith('/agent-window-mode')) return {
         showWindowRespectingActivationMode: (window: Window) => { if (!window.failShow) window.visible = true },
         testWindowsMustRemainHidden: () => false,
@@ -102,6 +112,33 @@ test('warm Space handoff does not resize a window already at the destination bou
   assert.equal(target.boundsChanges, 0)
   assert.equal(target.visible, true)
   assert.equal(source.visible, false)
+})
+
+test('legacy presentation releases deferred native tabs only at the visibility handoff', async () => {
+  const source = new Window(), target = new Window()
+  source.visible = true
+  let activations = 0
+  Object.assign(target, { activateBrowserTabSession() {
+    assert.equal(this, target)
+    assert.equal(source.visible, true)
+    assert.equal(target.visible, false)
+    activations++
+    return true
+  } })
+  await adapter().waitForSpaceWindow(target)
+  assert.equal(activations, 0, 'Readiness must not load an inactive Space')
+  await adapter().presentSpaceWindow(source, target)
+  assert.equal(activations, 1)
+  assert(target.visible && !source.visible)
+})
+
+test('native activation failure retains the visible source instead of showing a blank target', async () => {
+  const source = new Window(), target = new Window()
+  source.visible = true
+  Object.assign(target, { activateBrowserTabSession: () => false })
+  await assert.rejects(adapter().presentSpaceWindow(source, target), /could not activate/)
+  assert(source.visible && !target.visible)
+  assert(!source.closed && !target.closed)
 })
 
 test('an unavailable animation never blocks the Space switch', async () => {
@@ -167,6 +204,40 @@ test('a hidden retained Space becomes document-ready without receiving first pai
   }
 })
 
+
+test('a page that never asked for its sidebar defers runtime readiness instead of failing it', async () => {
+  const events: Array<{ outcome: string; stage?: string }> = []
+  const beginOperation: BeginSpaceOperation = () => ({
+    finish: (outcome, attributes) => { events.push({ outcome, stage: attributes?.stage }) },
+  })
+  // The sign-in screen comes before the browser shell mounts.
+  const notRequested = new NativeShellNotRequestedError()
+  const host = adapter().createProfileSpaces({ beginOperation, ready: async () => { throw notRequested } })
+  await assert.rejects(host.ready(new Window()), error =>
+    error instanceof ProfileSpaceReadinessDeferredError && error.cause === notRequested)
+  assert.deepEqual(events, [{ outcome: 'deferred', stage: 'native-shell' }])
+  // A window closed while waiting is still a cancellation.
+  const closing = new Window()
+  const closed = adapter().createProfileSpaces({ beginOperation,
+    ready: async () => { closing.closed = true; throw notRequested } })
+  await assert.rejects(closed.ready(closing), error => error === notRequested)
+  assert.deepEqual(events.at(-1), { outcome: 'cancelled', stage: 'native-shell' })
+})
+
+test('a sidebar attach that never completed reports how often it was asked and the last refusal', async () => {
+  const events: Array<Record<string, unknown>> = []
+  const beginOperation: BeginSpaceOperation = () => ({
+    finish: (outcome, attributes) => { events.push({ outcome, ...attributes }) },
+  })
+  const refused = new NativeShellAttachTimeoutError(3, 'initial-geometry-pending')
+  await assert.rejects(adapter().createProfileSpaces({ beginOperation, ready: async () => { throw refused } }).ready(new Window()),
+    error => error === refused)
+  assert.deepEqual(events, [{ outcome: 'failed', stage: 'native-shell', attachRequests: 3, attachRefusal: 'initial-geometry-pending' }])
+  // Asked, never refused and never attached: say so instead of leaving it blank.
+  const silent = new NativeShellAttachTimeoutError(1)
+  await assert.rejects(adapter().createProfileSpaces({ beginOperation, ready: async () => { throw silent } }).ready(new Window()))
+  assert.deepEqual(events.at(-1), { outcome: 'failed', stage: 'native-shell', attachRequests: 1, attachRefusal: 'none' })
+})
 
 for (const stage of ['document', 'native-shell', 'complete', 'closed'] as const) {
   test(`runtime readiness diagnostics identify ${stage} without changing the rejection`, async () => {

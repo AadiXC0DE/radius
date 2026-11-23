@@ -342,10 +342,93 @@ static void TestColorEditorResizing(NSString* artifacts) {
   }
 }
 
+static BOOL SettingsTestReducedMotion = NO;
+static BOOL SettingsTestReduceMotion(id, SEL) { return SettingsTestReducedMotion; }
+
+static void TestSwitchAcknowledgements() {
+  PreferencesWindowController* controller = [[PreferencesWindowController alloc] init];
+  controller.selectedPaneId = @"general";
+  NSMutableDictionary* row = [@{@"id":@"keep-awake", @"label":@"Keep Mac Awake", @"kind":@"checkbox",
+    @"checkboxValue":@NO, @"actionPayload":@{@"type":@"update-preference", @"key":@"keepMacAwake", @"value":@YES}} mutableCopy];
+  NSMutableDictionary* pane = [@{@"id":@"general", @"kind":@"rows", @"rows":@[row]} mutableCopy];
+  NSDictionary* snapshot = @{@"selectedPaneId":@"general", @"panes":@{@"general":pane},
+    @"toolbarItems":@[@{@"id":@"general", @"label":@"General", @"paneId":@"general", @"icon":@"gearshape"}]};
+  controller.snapshot = ParseSnapshotJson(JsonString(snapshot));
+  [controller rebuildToolbar];
+  [controller rebuildPaneContent];
+  NSSwitch* control = nil;
+  for (NSView* view in Descendants(controller.paneContainer)) if ([view isKindOfClass:NSSwitch.class]) control = (NSSwitch*)view;
+  Check(control != nil, @"Toggle fixture renders the real NSSwitch");
+  for (NSNumber* value in @[@YES, @NO, @YES, @NO]) {
+    control.state = value.boolValue ? NSControlStateValueOn : NSControlStateValueOff;
+    [controller performNativeCheckboxAction:control];
+    Check([ParseSnapshotJson(capturedSettingsAction)[@"value"] isEqual:value], @"Each rapid toggle emits its live value without waiting for a snapshot");
+  }
+  control.state = NSControlStateValueOn;
+  row[@"checkboxValue"] = @YES;
+  row[@"actionPayload"] = @{@"type":@"update-preference", @"key":@"keepMacAwake", @"value":@NO};
+  Check([controller updateWithSnapshotJson:JsonString(snapshot)], @"Preference acknowledgement succeeds");
+  Check([Descendants(controller.paneContainer) containsObject:control], @"Value acknowledgement retains the actual switch and native interaction state");
+  Check(control.state == NSControlStateValueOn, @"Acknowledgement retains the committed value");
+  Check([objc_getAssociatedObject(control, kActionPayloadKey) isEqual:row[@"actionPayload"]], @"Retained control receives the new action contract");
+  row[@"enabled"] = @NO;
+  [controller updateWithSnapshotJson:JsonString(snapshot)];
+  Check(![Descendants(controller.paneContainer) containsObject:control], @"Availability changes still rebuild the row");
+  for (NSDictionary* action in @[@{@"type":@"set-update-channel", @"channel":@"nightly"},
+    @{@"type":@"browser-sync", @"operation":@"category", @"category":@"tabs", @"enabled":@YES}]) {
+    objc_setAssociatedObject(control, kActionPayloadKey, action, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (NSNumber* value in @[@YES, @NO]) {
+      control.state = value.boolValue ? NSControlStateValueOn : NSControlStateValueOff;
+      [controller performNativeCheckboxAction:control];
+      NSDictionary* emitted = ParseSnapshotJson(capturedSettingsAction);
+      if (action[@"channel"]) Check([emitted[@"channel"] isEqual:value.boolValue ? @"nightly" : @"stable"], @"Channel switches use the live state");
+      else Check([emitted[@"enabled"] isEqual:value], @"Sync switches use the live state");
+    }
+  }
+  [controller.window close];
+}
+
+static void TestPrivacySwitchAvailability() {
+  PreferencesWindowController* controller = [[PreferencesWindowController alloc] init];
+  controller.selectedPaneId = @"privacy";
+  NSMutableDictionary* master = [@{@"id":@"enable-content-blocking",@"label":@"Content blocking",@"kind":@"checkbox",@"checkboxValue":@NO,
+    @"actionPayload":@{@"type":@"update-content-blocking-preference",@"key":@"enabled",@"value":@YES}} mutableCopy];
+  NSMutableArray* rows = [NSMutableArray arrayWithObject:master];
+  for (NSString* id in @[@"block-ads",@"block-trackers",@"block-cookie-banners"]) [rows addObject:@{
+    @"id":id,@"label":id,@"kind":@"checkbox",@"checkboxValue":@YES,@"actionPayload":@{@"type":@"noop"}}];
+  NSDictionary* pane=@{@"id":@"privacy",@"kind":@"rows",@"rows":rows};
+  NSDictionary* snapshot=@{@"selectedPaneId":@"privacy",@"panes":@{@"privacy":pane},
+    @"toolbarItems":@[@{@"id":@"privacy",@"label":@"Privacy",@"paneId":@"privacy",@"icon":@"hand.raised"}]};
+  controller.snapshot=ParseSnapshotJson(JsonString(snapshot));
+  [controller rebuildToolbar]; [controller rebuildPaneContent];
+  for (NSNumber* enabled in @[@NO,@YES,@NO]) {
+    master[@"checkboxValue"]=enabled;
+    [controller updateWithSnapshotJson:JsonString(snapshot)];
+    NSUInteger childCount=0;
+    for (NSView* view in Descendants(controller.paneContainer)) if ([view isKindOfClass:NSSwitch.class] &&
+      ![view.identifier isEqual:@"privacy:enable-content-blocking"]) {
+      childCount++;
+      Check(((NSSwitch*)view).enabled==enabled.boolValue,@"Privacy child availability follows Content blocking in both directions");
+    }
+    Check(childCount==3,@"Privacy regression checks all three child switches");
+  }
+  [controller.window close];
+}
+
 int main(int argc, char** argv) {
   @autoreleasepool {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    // Process-local accessibility fixture only; never change the user's setting.
+    Method reduceMotion = class_getInstanceMethod(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion));
+    IMP originalReduceMotion = method_setImplementation(reduceMotion, (IMP)SettingsTestReduceMotion);
+    for (NSNumber* reduced in @[@NO, @YES]) {
+      SettingsTestReducedMotion = reduced.boolValue;
+      TestSwitchAcknowledgements();
+      TestPrivacySwitchAvailability();
+    }
+    method_setImplementation(reduceMotion, originalReduceMotion);
+    if (argc > 1 && strcmp(argv[1], "--switches-only") == 0) { NSLog(@"PASS: Settings switch dispatch and acknowledgements"); return 0; }
     TestColorButtonHoverCleanup();
     TestColorButtonRetainedPixels();
     TestTextureSliderInteraction();
@@ -426,9 +509,9 @@ int main(int argc, char** argv) {
     glass.selectedSegment = 1;
     [glass sendAction:glass.action to:glass.target];
     CABasicAnimation* movement = (CABasicAnimation*)[glass.selectionGlass.layer animationForKey:@"settings.selection.position"];
-    Check(movement && fabs(movement.duration-RadiusSettingsSelectionDuration)<0.001,@"Segment changes use the measured Yab selector duration");
+    Check(movement && fabs(movement.duration-RadiusSettingsSelectionDuration)<0.001,@"Segment changes use the approved measured selector duration");
     Check([glass.selectionGlass.layer animationForKey:@"settings.selection.contour"]==nil,@"The moving lens does not add a width pulse absent from the reference");
-    // Independent center positions measured from Yab's recorded System→Light
+    // Independent center positions measured from the recorded System→Light
     // transition. Fractions are normalized to the measured 200ms travel.
     const CGFloat reference[][2]={{0.0915,0.182},{0.2415,0.486},{0.35,0.703},{0.4335,0.815},{0.5415,0.899},{0.6335,0.948},{0.7335,0.969},{0.8335,0.997},{0.925,1}};
     for (const auto& sample : reference) Check(fabs(RadiusSettingsSelectionProgress(sample[0])-sample[1])<0.012,@"Translation follows the recorded reference within one point at the measured width");
@@ -527,9 +610,9 @@ int main(int argc, char** argv) {
         @"actionPayload" : payload},
       @{@"id" : @"chat", @"kind" : @"section-header", @"label" : @"Chat"},
       @{@"id" : @"model",
-        @"label" : @"Default model",
-        @"description" : @"Model new agent chats start with.",
-        @"menuOptions" : @[ @{@"label" : @"GPT-6",
+        @"label" : @"Default effort",
+        @"description" : @"Reasoning effort new agent chats start with.",
+        @"menuOptions" : @[ @{@"label" : @"Medium",
           @"selected" : @YES,
           @"actionPayload" : payload} ]},
       @{@"id" : @"reasoning",
@@ -580,7 +663,7 @@ int main(int argc, char** argv) {
     [c selectPane:@"advanced" emitAction:NO];
     Check([c.settingsSidebar.visibleItems[(NSUInteger)c.settingsSidebar.tableView.selectedRow][@"paneId"] isEqual:@"advanced"], @"Programmatic navigation synchronizes the sidebar");
 
-    NSTextField* first = Label(c.paneContainer, @"Default model");
+    NSTextField* first = Label(c.paneContainer, @"Default effort");
     NSTextField* second = Label(c.paneContainer, @"Hide reasoning events");
     Check(first && second && [first convertPoint:NSZeroPoint toView:c.paneContainer].y < [second convertPoint:NSZeroPoint toView:c.paneContainer].y, @"Rows follow snapshot reading order");
     NSTextField* caption = Label(c.paneContainer, @"Ignore extension New Tab Page overrides and keep Radius as the New Tab page. Existing extensions stay installed, and their other features continue to work.");
@@ -666,12 +749,12 @@ int main(int argc, char** argv) {
       NSRect frame = RadiusSettingsAnchoredPanelFrame(NSMakeRect(-210,85,10,10),NSMakeSize(260,360),safeScreen,(NSRectEdge)edge.integerValue);
       Check(NSContainsRect(NSInsetRect(safeScreen,8,8),frame),@"Popups clamp on screens with negative coordinates at every edge");
     }
-    panes[@"profiles"] = @{@"id":@"profiles",@"kind":@"profiles",@"profiles":@{@"items":@[
+    panes[@"profiles"] = @{@"id":@"profiles",@"kind":@"profiles",@"listRows":@[@{@"id":@"import-browser",@"label":@"Bring in profiles",@"buttonLabel":@"Bring In…",@"actionPayload":@{@"type":@"import-data",@"operation":@"open",@"kind":@"browser"}}],@"profiles":@{@"items":@[
       @{@"id":@"one",@"name":@"One"},@{@"id":@"two",@"name":@"Two"}]}};
     [c selectPane:@"profiles" emitAction:YES];
     BOOL hasProfileImport = NO;
-    for (NSView* view in Descendants(c.paneContainer)) if ([view isKindOfClass:NSButton.class] && [[(NSButton*)view accessibilityLabel] isEqual:@"Import Profile"]) {
-      hasProfileImport = [(NSButton*)view action] == @selector(performNativeRowAction:) && [objc_getAssociatedObject(view,kActionPayloadKey)[@"type"] isEqual:@"import-chrome-profile"];
+    for (NSView* view in Descendants(c.paneContainer)) if ([view isKindOfClass:NSButton.class] && [(NSButton*)view action] == @selector(performNativeRowAction:)) {
+      hasProfileImport = [(NSButton*)view action] == @selector(performNativeRowAction:) && [objc_getAssociatedObject(view,kActionPayloadKey)[@"type"] isEqual:@"import-data"];
     }
     Check(hasProfileImport,@"Profiles exposes the existing multi-browser import action");
     [c visitSettingsRoute:@{@"paneId":@"profiles",@"profileId":@"two"}];

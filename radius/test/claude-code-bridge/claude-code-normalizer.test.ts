@@ -712,6 +712,65 @@ test('a failing hook_response completes the row as failed with stderr', () => {
   assert.equal(error?.message, 'lint failed')
 })
 
+test('a session-start hook is named once, by its event and what started the session', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(systemMessage({
+    subtype: 'hook_started', hook_id: 'start-1', hook_name: 'SessionStart:startup', hook_event: 'SessionStart',
+  }))
+  assert.equal(started[0].payload.label, 'Running SessionStart hook: startup')
+  const done = normalizer.normalize(systemMessage({
+    subtype: 'hook_response', hook_id: 'start-1', hook_name: 'SessionStart:startup', hook_event: 'SessionStart', outcome: 'success', output: 'ready',
+  }))
+  assert.equal(done[0].payload.label, 'Ran SessionStart hook: startup')
+
+  normalizer.normalize(systemMessage({
+    subtype: 'hook_started', hook_id: 'start-2', hook_name: 'SessionStart:resume', hook_event: 'SessionStart',
+  }))
+  const failed = normalizer.normalize(systemMessage({
+    subtype: 'hook_response', hook_id: 'start-2', hook_name: 'SessionStart:resume', hook_event: 'SessionStart', outcome: 'error', stderr: 'no such file',
+  }))
+  assert.equal(failed[0].status, 'failed')
+  assert.equal(failed[0].payload.label, 'Hook failed: SessionStart:resume')
+})
+
+test('a hook named after its event and matcher is not named twice', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(systemMessage({
+    subtype: 'hook_started', hook_id: 'post-1', hook_name: 'PostToolUse:Edit', hook_event: 'PostToolUse',
+  }))
+  assert.equal(started[0].payload.label, 'Running PostToolUse hook: Edit')
+  const done = normalizer.normalize(systemMessage({
+    subtype: 'hook_response', hook_id: 'post-1', hook_name: 'PostToolUse:Edit', hook_event: 'PostToolUse', outcome: 'success', output: '',
+  }))
+  assert.equal(done[0].payload.label, 'Ran PostToolUse hook: Edit')
+})
+
+test('an MCP tool row is named after the tool and its server, not "Running tool"', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(assistantToolUse({
+    toolId: 'move-1',
+    toolName: 'mcp__radius_workspace__switch_workspace',
+    input: { machine: 'mini' },
+  }))
+  const row = started.find((event) => event.kind === 'tool.started')
+  assert.equal(row?.payload.toolName, 'mcp__radius_workspace__switch_workspace')
+  assert.equal(row?.payload.label, 'switch_workspace')
+  assert.deepEqual(row?.payload.tool, {
+    kind: 'unknown',
+    protocol: 'mcp',
+    isExploreLike: false,
+    mcp: { serverId: 'radius_workspace', toolName: 'switch_workspace' },
+  })
+
+  const completed = normalizer.normalize({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'move-1', content: 'There is no folder /Users/me on mini.', is_error: true }] },
+  } as unknown as SDKMessage)
+  const done = completed.find((event) => event.kind === 'tool.completed')
+  assert.equal(done?.status, 'failed')
+  assert.equal(done?.payload.label, 'switch_workspace')
+})
+
 test('informational banners surface as notices except transcript-only info', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
   const silent = normalizer.normalize(systemMessage({

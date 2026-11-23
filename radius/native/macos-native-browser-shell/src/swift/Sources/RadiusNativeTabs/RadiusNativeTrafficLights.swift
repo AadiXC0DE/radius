@@ -86,12 +86,17 @@ final class RadiusNativeTrafficLights: NSObject {
     // macOS 26 can reset titlebar geometry when visibility changes. Apply it
     // before positioning, then keep enough titlebar height for the 26pt center.
     for original in originals where original.button.isHidden != !visible { original.button.isHidden = !visible }
-    guard let titlebar, let titlebarContainer,
-      !root.isDescendant(of: titlebarContainer) else { return }
     // Preserve any extra space AppKit needs for a sharing/accessory indicator.
     // Only enforce our minimum, including after AppKit removes that accessory.
-    resizeAtTop(titlebarContainer, height: max(max(originalContainerHeight, 52), titlebarContainer.frame.height))
-    resizeAtTop(titlebar, height: max(max(originalTitlebarHeight, 52), titlebar.frame.height))
+    // Electron can also put the buttons directly in its window frame, without
+    // separate titlebar views. Position those buttons too, but never resize
+    // the frame/content ancestor as if it were a 52pt titlebar.
+    if let titlebarContainer {
+      resizeAtTop(titlebarContainer, height: max(max(originalContainerHeight, 52), titlebarContainer.frame.height))
+    }
+    if let titlebar {
+      resizeAtTop(titlebar, height: max(max(originalTitlebarHeight, 52), titlebar.frame.height))
+    }
     for original in originals {
       guard let parent = original.parent, original.button.superview === parent else { continue }
       let frame = CGRect(x: horizontalOffset + 16 + CGFloat(original.index) * 23,
@@ -133,7 +138,10 @@ final class RadiusNativeTrafficLights: NSObject {
   }
 
   private func observeGeometry(in root: NSView) {
-    let views = [root, titlebar, titlebarContainer].compactMap { $0 } + originals.map(\.button)
+    var seen = Set<ObjectIdentifier>()
+    let views = ([root, titlebar, titlebarContainer].compactMap { $0 }
+      + originals.compactMap(\.parent) + originals.map(\.button))
+      .filter { seen.insert(ObjectIdentifier($0)).inserted }
     guard views.map(ObjectIdentifier.init) != observedViews.compactMap({ $0.view.map(ObjectIdentifier.init) }) else { return }
     stopObservingGeometry()
     for view in views {
@@ -168,8 +176,16 @@ final class RadiusNativeTrafficLights: NSObject {
       }) { return original }
       return Original(button, index: index)
     }
-    let parent = current.first?.parent
-    let container = parent?.superview
+    // Identify titlebar-only ancestors structurally, not by private AppKit or
+    // Chromium class names. A parent containing the browser content is the
+    // window frame, not a titlebar we may resize or restore.
+    func titlebarOnly(_ view: NSView?) -> NSView? {
+      guard let view, let content = window.contentView,
+        view !== content, !content.isDescendant(of: view) else { return nil }
+      return view
+    }
+    let parent = titlebarOnly(current.first?.parent)
+    let container = titlebarOnly(parent?.superview)
     if titlebarContainer !== container {
       if let titlebarContainer { resizeAtTop(titlebarContainer, height: originalContainerHeight) }
       titlebarContainer = container

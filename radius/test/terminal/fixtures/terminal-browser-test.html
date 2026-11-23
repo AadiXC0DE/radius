@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Radius Kitty graphics test</title>
+<style>body{font:24px system-ui;padding:40px;background:#10182b;color:white}h1{color:#77dbff}.swatches{display:flex;gap:16px}.swatches div{width:120px;height:120px;border-radius:20px}button,input{font:inherit;padding:12px;margin:20px 0}#count{color:#ffd45a}footer{margin-top:1000px;background:#087f69;padding:30px}</style>
+<h1>Radius × terminal-browser</h1><p>Kitty graphics, keyboard, mouse and scrolling test</p>
+<div class="swatches"><div style="background:#ed4055"></div><div style="background:#27ce89"></div><div style="background:#438bff"></div></div>
+<button onclick="document.querySelector('#count').textContent=++window.n">Increment</button> <span id="count">0</span><br>
+<input aria-label="Typing test" placeholder="Type here"><p id="typed"></p>
+<footer>Scroll test: bottom reached</footer>
+<script>window.n=0;window.events=[];for(const type of ['mousedown','mouseup','mousemove','wheel'])document.addEventListener(type,e=>{events.push({type,x:e.clientX,y:e.clientY,button:e.button,buttons:e.buttons,dx:e.deltaX,dy:e.deltaY,time:performance.now()});if(events.length>2000)events.shift()});document.querySelector('input').oninput=e=>document.querySelector('#typed').textContent=e.target.value</script>

@@ -6,6 +6,7 @@ import {
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import {
+  assertBrowserTabSessionRestoreSupport,
   buildBrowserWindowOptions,
   type BrowserWindowChromeStyle,
   keepTrafficLightsVisibleInFullscreen,
@@ -39,6 +40,7 @@ import {
   TAB_SESSION_INITIAL_ARGUMENT,
   TAB_SESSION_INITIAL_ARGUMENT_MAX_BYTES,
   type BrowserShellTabSessionSnapshot,
+  type BrowserShellTabSessionRestorePolicy,
 } from '@shared/tabs/tab-session'
 import { WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL } from '@shared/window-controls/contracts'
 
@@ -50,10 +52,13 @@ interface CreateBrowserWindowOptions {
   profileId?: string
   chromeStyle?: BrowserWindowChromeStyle
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
+  restoreContentPolicy?: BrowserShellTabSessionRestorePolicy
   tabSessionWindowId?: string
   onClosed?: (windowId: number, details: { tabSessionWindowId: string | null }) => void
   beforeLoad?: (window: BrowserWindow) => void
   beforeShow?: (window: BrowserWindow) => Promise<void>
+  /** The native surface is independent of the profile-owned runtime. */
+  presentationWindow?: (window: BrowserWindow) => BrowserWindow
 }
 
 type NativeBrowserTabSnapshot = {
@@ -150,6 +155,7 @@ export function buildWindowOptions(
   contentPartition?: string,
   chromeStyle: BrowserWindowChromeStyle = 'browser',
   hostPartition?: string,
+  restoreContentPolicy: BrowserShellTabSessionRestorePolicy = 'foreground',
 ): BrowserWindowConstructorOptions {
   // Read the persisted tab layout so the macOS traffic-light origin
   // is correct from the very first paint. The settings IPC also
@@ -167,6 +173,7 @@ export function buildWindowOptions(
     contentPartition,
     chromeStyle,
     hostPartition,
+    restoreContentPolicy,
   )
 }
 
@@ -336,7 +343,6 @@ function syncNativeBrowserTabRestore(
   snapshot: BrowserShellTabSessionSnapshot | null,
 ): void {
   if (!snapshot?.tabs.length) return
-  const candidate = window as BrowserWindowWithBrowserTabs
   const diagnostics = readNativeBrowserTabRestoreDiagnostics(window)
   if (
     diagnostics &&
@@ -356,18 +362,10 @@ function syncNativeBrowserTabRestore(
     })
     return
   }
-  if (typeof candidate.setBrowserTabPinned !== 'function') return
-  for (const [index, nativeTab] of nativeTabs.entries()) {
-    const expectedPinned = Boolean(snapshot.tabs[index]?.pinned)
-    if (nativeTab.pinned === expectedPinned) continue
-    const updated = candidate.setBrowserTabPinned(nativeTab.id, expectedPinned)
-    if (!updated || updated.pinned !== expectedPinned) {
-      console.warn('[browser-shell] failed to sync native browser tab pinned state', {
-        tabId: nativeTab.id,
-        expectedPinned,
-      })
-    }
-  }
+  // The constructor has already restored pins and groups in Chromium's
+  // canonical pin-band order. Saved array positions need not match that order:
+  // replaying their pin flags can pin (and ungroup) an unrelated restored tab.
+  // Keep this boundary observational; native restore owns the committed model.
 }
 
 export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): BrowserWindow {
@@ -382,9 +380,11 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     onClosed,
     partition,
     profileId,
+    restoreContentPolicy = 'foreground',
     show = true,
     tabSessionWindowId,
   } = options
+  assertBrowserTabSessionRestoreSupport(restoreContentPolicy, BrowserWindow.prototype)
   const requestedShow = show
   const hostPartition = resolveHostPartition(profileId, partition, explicitHostPartition)
   startupDebug('browser-window:create-request', {
@@ -422,6 +422,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     partition,
     chromeStyle,
     hostPartition,
+    restoreContentPolicy,
   )
   startupDebug('browser-window:options-resolved', {
     traceId,
@@ -446,6 +447,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     initialWindowState,
   })
   const window = new BrowserWindow(windowOptions)
+  const presentationWindow = () => options.presentationWindow?.(window) ?? window
   const windowId = window.id
   const { webContents } = window
   let shownAfterReady = false
@@ -456,7 +458,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
   const showWindowAfterReady = (reason: string) => {
     if (!requestedShow) return
     if (window.isDestroyed()) return
-    if (shownAfterReady || preparingToShow || window.isVisible()) {
+    if (shownAfterReady || preparingToShow || presentationWindow().isVisible()) {
       startupDebug('browser-window:show-after-ready-skip', {
         traceId,
         windowId,
@@ -471,7 +473,9 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     }
     const present = () => {
       preparingToShow = false
-      if (window.isDestroyed() || window.isVisible()) return
+      if (window.isDestroyed()) return
+      const host = presentationWindow()
+      if (host.isDestroyed() || host.isVisible()) return
       shownAfterReady = true
       startupDebug('browser-window:show-after-ready', {
         traceId,
@@ -481,7 +485,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
         requestedShow,
         currentUrl: webContents.getURL(),
       })
-      showWindowRespectingActivationMode(window)
+      showWindowRespectingActivationMode(host)
     }
     if (beforeShow) {
       preparingToShow = true
@@ -542,12 +546,6 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
   if (tabSessionWindowId) {
     assignTabSessionWindowId(window.id, tabSessionWindowId)
   }
-  if (initialWindowState.fullscreen) {
-    window.setFullScreen(true)
-  } else if (initialWindowState.maximize) {
-    window.maximize()
-  }
-
   window.on('show', () => {
     startupDebug('browser-window:show', {
       traceId,
@@ -806,6 +804,14 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     hasBeforeLoad: Boolean(beforeLoad),
   })
   beforeLoad?.(window)
+  // beforeLoad establishes the native presentation lease. Restored geometry
+  // belongs to that surface, never a hidden Space runtime's own NSWindow.
+  const host = presentationWindow()
+  if (initialWindowState.fullscreen) {
+    host.setFullScreen(true)
+  } else if (initialWindowState.maximize) {
+    host.maximize()
+  }
   startupDebug('browser-window:before-load-callback:end', {
     traceId,
     windowId,

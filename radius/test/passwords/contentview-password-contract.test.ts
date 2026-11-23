@@ -36,10 +36,15 @@ function skipWhenSourceMissing(path: string): string | false {
 
 test('tab runtime keeps webContents tabs in the managed profile partition', () => {
   const tabsContextSource = readBrowserShellSource('src/renderer/features/tabs/context/tabs-context.tsx')
+  const bootstrapSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-browser-tab-runtime.ts')
   const runtimeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
 
-  assert.match(tabsContextSource, /partition: currentProfile\?\.partition/)
+  assert.match(tabsContextSource, /const \{ currentProfile, runtime \} = useBrowserTabRuntime\(/)
+  assert.match(bootstrapSource, /const runtime = useContentViewRuntime\(/)
+  assert.match(bootstrapSource, /partition: currentProfile\?\.partition/)
+  assert.match(bootstrapSource, /enabled: Boolean\(currentProfile\)/)
+  assert.match(bootstrapSource, /offTheRecord: currentProfile\?\.offTheRecord === true/)
   assert.match(runtimeSource, /getRendererTabManager\(\{\s*defaultUrl: initialLoadUrl,\s*\.\.\.managerConfig,/)
   assert.match(managerSource, /export function getRendererTabManager/)
   assert.match(managerSource, /partition: this\.partition/)

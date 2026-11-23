@@ -699,7 +699,15 @@ function isFinalAssistantItem(item: AgentEventItem): boolean {
   return item.kind === 'assistant' && item.isFinal && item.text.trim().length > 0
 }
 
-export function canSteerActiveAgentRuns(agentRuns: readonly AgentRunEntry[]): boolean {
+export function canSteerActiveAgentRuns(
+  agentRuns: readonly AgentRunEntry[],
+  activeTurnId?: string | null,
+): boolean {
+  // Before the new turn's first event, the transcript still ends in the
+  // previous turn's final answer. Only the current turn can be settling.
+  if (activeTurnId !== undefined) {
+    agentRuns = activeTurnId ? agentRuns.filter((run) => run.turnId === activeTurnId) : []
+  }
   if (agentRuns.length === 0) return true
 
   const latestTurnIndex = agentRuns.reduce(

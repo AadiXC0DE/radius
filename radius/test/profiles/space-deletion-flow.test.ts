@@ -17,6 +17,11 @@ assert(initializer, 'production Space deletion handler must exist')
 const code = ts.transpileModule(`const deleteSpace = ${initializer.getText(tree)}; deleteSpace`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText
+const deletion = tree.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === 'deleteBrowserSpace')
+assert(deletion, 'production Space deletion implementation must exist')
+const deletionCode = ts.transpileModule(deletion.getText(tree), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022 },
+}).outputText
 
 function fixture(accept = true) {
   const profiles = ['personal', 'work'].map(id => ({ id, name: id, avatar: '', partition: `persist:${id}`, createdAtMs: 1 }))
@@ -27,7 +32,9 @@ function fixture(accept = true) {
   const window = { id: 1, isDestroyed: () => false }
   const cleared: string[] = [], forgotten: unknown[] = [], directories: unknown[] = []
   const deleting = new Set<string>()
-  const remove = vm.runInNewContext(code, {
+  const remove = vm.runInNewContext(`${deletionCode}\n${code}`, {
+    confirmSpaceDeletion: async (id: string, actions: { remove(id: string): Promise<void> }) => actions.remove(id),
+    refreshNativeProfileSpaces() {}, refreshApplicationMenu() {}, refreshSettingsWindow() {},
     spaceRegistry: registry, deletingSpaceIds: deleting,
     readTabSessionProfile: (id: string) => { assert.equal(id, 'work'); return { windows: [snapshot] } },
     BrowserWindow: { getAllWindows: () => [window] }, spaceForWindow: () => registry.get('work'),

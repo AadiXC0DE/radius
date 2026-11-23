@@ -19,6 +19,11 @@ import { parseTerminalPopoutPageUrl } from '../../src/shared/internal-pages/urls
 import { splitInputFocusRequest } from '../../src/renderer/features/tabs/lib/terminal-activation-focus.ts'
 import { browserShellTabExtrasFromMetadata } from '../../src/renderer/features/tabs/state/tab-extras-store.ts'
 import { nativeMetadataForGroup } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
+import { rendererContentFullscreenStore } from '../../src/renderer/features/native-shell/renderer-content-fullscreen-store.ts'
+import { RendererBrowserShortcutRegistry } from '../../src/renderer/lib/shortcuts/renderer-browser-shortcut-registry.ts'
+import { RendererBrowserShortcutTransport } from '../../src/renderer/lib/shortcuts/renderer-browser-shortcut-transport.ts'
+import { getShortcut, type BrowserShortcutSnapshotEntry } from '../../src/shared/shortcuts/contracts.ts'
+import type { WebsiteKeybindingEventDetail } from '../../src/renderer/lib/shortcuts/keybindings-state.ts'
 
 function handle(id: number): WebContentsHandle {
   return { id, isDestroyed: false } as unknown as WebContentsHandle
@@ -172,7 +177,7 @@ function binding(
       splitWithNewTab: () => null,
       unsplitTab: () => null,
     },
-    closeTab: async () => false,
+    closeTab: async () => ({ closed: false }),
     readNativeSnapshot: () => nativeSnapshot(snapshot),
     getTargetCellIdAtClientPoint: () => null,
     prepareFocus: () => ({
@@ -840,7 +845,7 @@ test('close-cell and resize resolve committed layout semantics outside React', a
   service.bind(owner, binding(before, {
     closeTab: async (tabId, expectedRevision) => {
       calls.push(['close', tabId, expectedRevision])
-      return true
+      return { closed: true }
     },
     workspaceModel: {
       ...binding(before).workspaceModel,
@@ -880,7 +885,7 @@ test('close-cell fences on the fresh native layout revision after identity valid
   service.bind(owner, binding(before, {
     closeTab: async (tabId, expectedLayoutRevision) => {
       calls.push(['close', tabId, expectedLayoutRevision])
-      return true
+      return { closed: true }
     },
     readNativeSnapshot: () => {
       calls.push(['read'])
@@ -922,7 +927,7 @@ test('close-cell refuses to close when the native cell identity changed before d
   service.bind(owner, binding(before, {
     closeTab: async (tabId, expectedLayoutRevision) => {
       calls.push(['close', tabId, expectedLayoutRevision])
-      return false
+      return { closed: false }
     },
     readNativeSnapshot: () => {
       calls.push(['read'])
@@ -932,6 +937,132 @@ test('close-cell refuses to close when the native cell identity changed before d
 
   assert.equal(await service.closeSplitCell('cell-2'), false)
   assert.deepEqual(calls, [['read']])
+})
+
+test('page-forwarded pane shortcuts recheck fullscreen at execution time and resume after exit', async () => {
+  const service = new RendererTabSplitService()
+  const before = splitLayoutSnapshot()
+  const fullscreenOwner = {}
+  const activated: number[] = []
+  const prepared: number[] = []
+  service.bind({}, binding(before, {
+    prepareFocus: context => { prepared.push(context.tabId); return binding(before).prepareFocus(context) },
+    workspaceModel: { ...binding(before).workspaceModel,
+      activateTab: tabId => { activated.push(tabId); return null } },
+  }))
+  const registry = new RendererBrowserShortcutRegistry()
+  registry.register('tabs.focus-previous-pane', {}, () => { void service.focusAdjacentSplitPane('previous') })
+  let page!: (event: WebsiteKeybindingEventDetail) => void
+  const queued: Array<() => void> = []
+  const transport = new RendererBrowserShortcutTransport(registry, {
+    addWebsiteKeybindingListener: callback => { page = callback; return () => {} },
+    onBrowserShortcut: () => () => {}, dispatchUnhandled: () => assert.fail('unhandled'),
+    now: () => 100, schedule: callback => { queued.push(callback) },
+    confirmWebsiteConflict: () => false, runBrowserShortcut: async () => {}, setKeybindingConflictPolicy: async () => {},
+  }, { ensureSubscription: () => {}, findWebsiteEntry: () => ({
+    ...getShortcut('tabs.focus-previous-pane')!, conflictPolicy: 'radius-first',
+  } as BrowserShortcutSnapshotEntry) })
+  transport.start()
+  try {
+    page({ accelerator: 'Control+Alt+Left', defaultPrevented: false })
+    rendererContentFullscreenStore.update(fullscreenOwner, true)
+    queued.splice(0).forEach(callback => callback())
+    page({ accelerator: 'Control+Alt+Left', defaultPrevented: true })
+    queued.splice(0).forEach(callback => callback())
+    await service.focusAdjacentSplitPane('previous') // Menu/legacy paths share the same guard.
+    assert.deepEqual(prepared, [], 'Do not even focus a guest hidden by fullscreen')
+    assert.deepEqual(activated, [], 'Neither already-fullscreen nor queued-before-fullscreen keys may switch panes')
+    rendererContentFullscreenStore.update(fullscreenOwner, false)
+    page({ accelerator: 'Control+Alt+Left', defaultPrevented: false })
+    queued.splice(0).forEach(callback => callback())
+    assert.deepEqual(prepared, [1])
+    assert.deepEqual(activated, [1])
+  } finally {
+    transport.dispose()
+    rendererContentFullscreenStore.release(fullscreenOwner)
+  }
+})
+
+test('adjacent pane focus follows native layout order and reads each synchronous activation', async () => {
+  const service = new RendererTabSplitService()
+  let current = splitLayoutSnapshot({ activeTabId: 1, orderedTabIds: [3, 2, 1, 9] })
+  const first = current.splits.slots[0]!
+  assert.equal(first.root.kind, 'split')
+  if (first.root.kind !== 'split') return
+  current = { ...current, splits: { ...current.splits, focusedCellId: 'cell-1', slots: [
+    { ...first, root: { ...first.root, children: [first.root.children[0]!, {
+      kind: 'split', id: 'vertical', axis: 'vertical', children: [
+        first.root.children[1]!, { kind: 'leaf', id: 'cell-3', tabId: 3 },
+      ],
+    }] } },
+    { id: 'unrelated', root: { kind: 'leaf', id: 'cell-9', tabId: 9 } },
+  ] } }
+  const activated: number[] = []
+  const committed: number[] = []
+  service.bind({}, binding(current, {
+    workspaceModel: { ...binding(current).workspaceModel,
+      getLatest: () => current,
+      activateTab: (tabId, options) => {
+        assert.equal(options?.expectedRevision, current.nativeRevision)
+        assert.equal(options?.focusedCellId, `cell-${tabId}`)
+        activated.push(tabId)
+        current = { ...current, activeTabId: tabId, nativeRevision: current.nativeRevision + 1,
+          splits: { ...current.splits, focusedCellId: `cell-${tabId}` } }
+        return { snapshot: current, nativeResult: { success: true, activeTabId: tabId,
+          acceptedRevision: current.nativeRevision } as BrowserShellElectronWebContentsActivateTabResult }
+      },
+    },
+    onFocusCommitted: commit => committed.push(commit.tabId),
+  }))
+  // No React render and no await between key presses.
+  await Promise.all(['previous', 'next', 'next', 'next', 'previous', 'previous', 'previous']
+    .map(direction => service.focusAdjacentSplitPane(direction as 'previous' | 'next')))
+  assert.deepEqual(activated, [2, 3, 2, 1])
+  assert.deepEqual(committed, activated)
+  assert.equal(current.splits.activeSlotId, 'slot-split')
+})
+
+test('adjacent pane focus safely ignores single tabs, stale slots, missing handles and released owners', async () => {
+  for (const state of [workspaceSnapshot(), splitLayoutSnapshot({ activeTabId: null }),
+    splitLayoutSnapshot({ activeTabId: 99 }),
+    { ...splitLayoutSnapshot(), splits: { ...splitLayoutSnapshot().splits, activeSlotId: 'gone' } },
+  ]) {
+    const service = new RendererTabSplitService()
+    service.bind({}, binding(state, {
+      prepareFocus: () => assert.fail('no focus outside an active split'),
+      onFocusCommitted: () => assert.fail('no commit'),
+    }))
+    await service.focusAdjacentSplitPane('previous')
+    await service.focusAdjacentSplitPane('next')
+  }
+  const service = new RendererTabSplitService()
+  const state = splitLayoutSnapshot()
+  const release = service.bind({}, binding(state, {
+    tabManager: { list: () => [handle(2)] },
+    workspaceModel: { ...binding(state).workspaceModel,
+      activateTab: () => assert.fail('missing handle must not activate') },
+    onFocusCommitted: () => assert.fail('missing handle must not commit'),
+  }))
+  await service.focusAdjacentSplitPane('previous')
+  release()
+  await service.focusAdjacentSplitPane('previous')
+})
+
+test('adjacent pane focus does not publish focus when native activation rejects the command', async () => {
+  const service = new RendererTabSplitService()
+  const state = splitLayoutSnapshot()
+  let attempts = 0
+  service.bind({}, binding(state, {
+    workspaceModel: { ...binding(state).workspaceModel, activateTab: tabId => {
+      assert.equal(tabId, 1)
+      attempts++
+      return null
+    } },
+    onFocusCommitted: () => assert.fail('rejected activation must not publish'),
+  }))
+  await service.focusAdjacentSplitPane('previous')
+  assert.equal(attempts, 1)
+  assert.equal(state.activeTabId, 2)
 })
 
 test('focus prepares the guest before one revision-fenced native activation', async () => {
@@ -1039,4 +1170,19 @@ test('both split commands capture the anchor runtime in native metadata before a
     assert.equal(await (method === 'new-tab' ? service.splitTabWithNewTab('right')
       : service.splitTabWithUrl('radius://chat/', 'down')), 9)
   }
+})
+
+
+test('split close preserves a beforeunload cancellation without removing the pane', async () => {
+  const service = new RendererTabSplitService()
+  const snapshot = splitLayoutSnapshot()
+  const cancelled = { closed: false, reason: 'beforeunload-cancelled' }
+  const commits: RendererTabSplitCommit[] = []
+  service.bind({}, binding(snapshot, {
+    closeTab: async () => cancelled,
+    onCommitted: (commit) => commits.push(commit),
+  }))
+  assert.deepEqual(await service.requestCloseSplitCell('cell-2'), cancelled)
+  assert.equal(await service.closeSplitCell('cell-2'), false)
+  assert.deepEqual(commits, [])
 })

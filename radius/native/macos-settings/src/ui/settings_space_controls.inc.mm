@@ -176,6 +176,7 @@ static NSPasteboardType RadiusSpaceDragType=@"com.radius.settings.space";
 @property(nonatomic,copy) NSString* spaceIcon;
 @property(nonatomic,copy) NSString* shortcut;
 @property(nonatomic,strong) NSNumber* tabCount;
+@property(nonatomic,copy) NSString* importCaption;
 @property(nonatomic,strong) NSEvent* spaceMouseDown;
 @property(nonatomic) BOOL spaceDragging;
 @property(nonatomic) CGFloat spaceGrabOffset;
@@ -195,8 +196,14 @@ static NSPasteboardType RadiusSpaceDragType=@"com.radius.settings.space";
   NSDictionary* secondary=@{NSFontAttributeName:[NSFont systemFontOfSize:12],NSForegroundColorAttributeName:NSColor.secondaryLabelColor};
   CGFloat countWidth=[count sizeWithAttributes:secondary].width;
   CGFloat titleWidth=MIN([self.title sizeWithAttributes:attributes].width,MAX(40,self.bounds.size.width-62-46-keyWidth-countWidth-8));
-  [self.title drawInRect:NSMakeRect(62,14,titleWidth,18) withAttributes:attributes];
-  [count drawInRect:NSMakeRect(62+titleWidth+8,14,countWidth,18) withAttributes:secondary];
+  CGFloat titleY=self.importCaption.length?6:14;
+  [self.title drawInRect:NSMakeRect(62,titleY,titleWidth,18) withAttributes:attributes];
+  [count drawInRect:NSMakeRect(62+titleWidth+8,titleY,countWidth,18) withAttributes:secondary];
+  if(self.importCaption.length){
+    NSImage* link=RadiusSettingsControlImage([NSImage imageWithSystemSymbolName:@"link" accessibilityDescription:nil],NSColor.secondaryLabelColor);
+    [link drawInRect:NSMakeRect(62,26,10,10) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    [self.importCaption drawInRect:NSMakeRect(77,23,self.bounds.size.width-110-keyWidth,15) withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:11],NSForegroundColorAttributeName:NSColor.secondaryLabelColor,NSParagraphStyleAttributeName:paragraph}];
+  }
   RadiusDrawSpaceShortcut(self.shortcut,self.bounds.size.width-32-keyWidth,14);
   NSImage* chevron=[[NSImage imageWithSystemSymbolName:@"chevron.right" accessibilityDescription:nil]
     imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium]];

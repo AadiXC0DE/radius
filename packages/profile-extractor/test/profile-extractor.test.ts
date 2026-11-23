@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { createCipheriv, pbkdf2Sync } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1083,7 +1084,8 @@ test('extractBrowserProfiles reads Safari History.db entries and visits when ava
   assert.equal(profile?.history?.entries?.[0]?.visits?.[0]?.visitTime, 1700000000000)
 })
 
-test('extractBrowserProfiles reads Safari Bookmarks.plist through XML fallback when data blobs block JSON', () => {
+// Runs the real /usr/bin/plutil, which only exists on macOS.
+test('extractBrowserProfiles reads Safari Bookmarks.plist through XML fallback when data blobs block JSON', { skip: process.platform !== 'darwin' }, () => {
   const home = mkdtempSync(join(tmpdir(), 'profile-extractor-safari-bookmarks-home-'))
   const safariPath = join(home, 'Library', 'Safari')
   mkdirSync(safariPath, { recursive: true })
@@ -1322,7 +1324,8 @@ test('discoverBrowserProfiles preserves recovery for a Chrome root that cannot b
 
     const denied = discoverBrowserProfiles({ homeDir: home, browsers: ['chrome'] })
     assert.deepEqual(denied.profiles, [])
-    assert.equal(denied.warnings.length, 1)
+    assert.equal(denied.warnings.length, 4)
+    assert.deepEqual(denied.warnings.map(warning => warning.path), ['Chrome', 'Chrome Beta', 'Chrome Dev', 'Chrome Canary'].map(name => join(googleRoot, name)))
     assert.equal(denied.warnings[0]?.path, chromeRoot)
     assert.equal(denied.warnings[0]?.code, 'macos_chrome_data_access_required')
     assert.equal(denied.warnings[0]?.requiresUserConsent, true)
@@ -1393,23 +1396,16 @@ test('discovery code does not touch Keychain or encrypted safe storage APIs', ()
   const discoverySource = [
     functionSource(source, 'discoverBrowserProfiles'),
     functionSource(source, 'discoverChromiumProfiles'),
-    functionSource(source, 'diaPinnedTabsSnapshotForProfile'),
-    functionSource(source, 'diaPinnedTabsSnapshot'),
+    readFileSync(resolve(import.meta.dirname, '../src/dia-reader.ts'), 'utf8'),
   ].join('\n')
   assert.doesNotMatch(discoverySource, /find-generic-password/)
   assert.doesNotMatch(discoverySource, /getChromiumSafeStoragePassword/)
   assert.doesNotMatch(discoverySource, /readDiaEncryptedPinnedTabsSnapshot/)
 })
 
-test('Dia encrypted tab group SQL filters groups from closed windows', () => {
-  const source = readFileSync(resolve(import.meta.dirname, '../src/profile-extractor.ts'), 'utf8')
-  const start = source.indexOf('const DIA_GROUP_TABS_SQL')
-  const end = source.indexOf('function diaEncryptedGroupId')
-  assert.ok(start >= 0, 'missing Dia tab group SQL')
-  assert.ok(end > start, 'missing Dia tab group SQL end')
-  const sql = source.slice(start, end)
-  assert.match(sql, /JOIN nodes window_node/)
-  assert.match(sql, /window_node\.deleted_at IS NULL/)
+test('Dia tree query excludes deleted nodes before traversing parent links', () => {
+  const source = readFileSync(resolve(import.meta.dirname, '../src/dia-tab-tree.ts'), 'utf8')
+  assert.match(source, /FROM nodes WHERE deleted_at IS NULL/)
 })
 
 function functionSource(source: string, name: string): string {
@@ -1431,3 +1427,91 @@ function functionSource(source: string, name: string): string {
   }
   throw new Error(`missing closing brace for ${name}`)
 }
+
+/** The databases sqlite3 was started on while `run` executed, by file name. */
+function sqliteLaunches(run: () => void): Record<string, number> {
+  const childProcess = createRequire(import.meta.url)('node:child_process') as typeof import('node:child_process')
+  const original = childProcess.execFileSync
+  const launches: Record<string, number> = {}
+  childProcess.execFileSync = ((...args: Parameters<typeof original>) => {
+    const database = (args[1] as string[] | undefined)?.find((arg) => arg.startsWith('/'))
+    if (String(args[0]).includes('sqlite3') && database) {
+      const name = database.split('/').pop()!.replace(/^\d+-/, '')
+      launches[name] = (launches[name] ?? 0) + 1
+    }
+    return original(...args)
+  }) as typeof original
+  syncBuiltinESMExports()
+  try {
+    run()
+  } finally {
+    childProcess.execFileSync = original
+    syncBuiltinESMExports()
+  }
+  return launches
+}
+
+function chromiumProbeFixture(webDataSql: string | null): string {
+  const home = mkdtempSync(join(tmpdir(), 'profile-extractor-probes-home-'))
+  const userDataPath = join(home, 'Library', 'Application Support', 'Dia', 'User Data')
+  const profilePath = join(userDataPath, 'Default')
+  mkdirSync(profilePath, { recursive: true })
+  writeFileSync(join(userDataPath, 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Probes' } } } }))
+  if (webDataSql !== null) execFileSync('sqlite3', [join(profilePath, 'Web Data'), webDataSql])
+  execFileSync('sqlite3', [join(profilePath, 'Login Data'), `
+    CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT, password_value BLOB, blacklisted_by_user INTEGER);
+    INSERT INTO logins VALUES ('https://login.example/', 'https://login.example/', 'someone', x'01', 0);
+  `])
+  execFileSync('sqlite3', [join(profilePath, 'History'), 'CREATE TABLE downloads (id INTEGER); INSERT INTO downloads VALUES (1);'])
+  return home
+}
+
+const available = (profile: { availability: Array<{ surface: string; available: boolean }> } | undefined, surface: string) =>
+  profile?.availability.find((entry) => entry.surface === surface)?.available
+
+test('discovery reads the autofill database once for saved cards and autofill together', () => {
+  const cases: Array<{ name: string; sql: string | null; cards: boolean; autofill: boolean; webDataLaunches: number | undefined }> = [
+    { name: 'cards and form entries', cards: true, autofill: true, webDataLaunches: 2,
+      sql: `CREATE TABLE credit_cards (guid TEXT); INSERT INTO credit_cards VALUES ('card');
+            CREATE TABLE autofill (name TEXT); INSERT INTO autofill VALUES ('email');
+            CREATE TABLE addresses (guid TEXT); CREATE TABLE masked_credit_cards (id TEXT);` },
+    { name: 'an older address table only', cards: false, autofill: true, webDataLaunches: 2,
+      sql: `CREATE TABLE autofill_profiles (guid TEXT); INSERT INTO autofill_profiles VALUES ('address');
+            CREATE TABLE credit_cards (guid TEXT);` },
+    { name: 'none of the tables', cards: false, autofill: false, webDataLaunches: 1, sql: 'CREATE TABLE meta (key TEXT);' },
+    { name: 'no autofill database', cards: false, autofill: false, webDataLaunches: undefined, sql: null },
+  ]
+  for (const entry of cases) {
+    const home = chromiumProbeFixture(entry.sql)
+    let profile: ReturnType<typeof discoverBrowserProfiles>['profiles'][number] | undefined
+    const launches = sqliteLaunches(() => { profile = discoverBrowserProfiles({ homeDir: home, browsers: ['dia'] }).profiles[0] })
+    assert.equal(available(profile, 'creditCards'), entry.cards, entry.name)
+    assert.equal(available(profile, 'autofill'), entry.autofill, entry.name)
+    assert.equal(available(profile, 'passwords'), true, entry.name)
+    assert.equal(available(profile, 'downloadHistory'), true, entry.name)
+    assert.equal(launches['Web Data'], entry.webDataLaunches, entry.name)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('a database that cannot be opened reports no cards or autofill instead of failing discovery', () => {
+  const home = chromiumProbeFixture(null)
+  writeFileSync(join(home, 'Library', 'Application Support', 'Dia', 'User Data', 'Default', 'Web Data'), 'not a database')
+  const profile = discoverBrowserProfiles({ homeDir: home, browsers: ['dia'] }).profiles[0]
+  assert.equal(available(profile, 'creditCards'), false)
+  assert.equal(available(profile, 'autofill'), false)
+  assert.equal(available(profile, 'passwords'), true)
+  rmSync(home, { recursive: true, force: true })
+})
+
+test('discovery that skips surface probes opens no database and reports no availability', () => {
+  const home = chromiumProbeFixture(`CREATE TABLE credit_cards (guid TEXT); INSERT INTO credit_cards VALUES ('card');`)
+  let discovery!: ReturnType<typeof discoverBrowserProfiles>
+  const launches = sqliteLaunches(() => { discovery = discoverBrowserProfiles({ homeDir: home, browsers: ['dia'], skipSurfaceProbes: true }) })
+  assert.deepEqual(launches, {})
+  assert.equal(discovery.profiles.length, 1)
+  assert.equal(discovery.profiles[0]?.profileName, 'Probes')
+  assert.deepEqual(discovery.profiles[0]?.availability, [])
+  assert.deepEqual(discovery.profiles[0]?.supportedSurfaces, [])
+  rmSync(home, { recursive: true, force: true })
+})

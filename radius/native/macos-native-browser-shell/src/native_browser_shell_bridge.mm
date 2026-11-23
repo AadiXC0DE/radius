@@ -18,7 +18,16 @@ void* RadiusNativeTabsCreate(void* source_view,
   void* callback_context,
   RadiusNativeTabsGeometryCallback geometry_callback,
   void* geometry_callback_context);
+void* RadiusNativeTabsCreateWithModelOwner(void* source_view,
+  void* model_source_view,
+  const char* state_json,
+  RadiusNativeTabsIntentCallback callback,
+  void* callback_context,
+  RadiusNativeTabsGeometryCallback geometry_callback,
+  void* geometry_callback_context);
 bool RadiusNativeTabsUpdate(void* controller, const char* state_json);
+bool RadiusNativeTabsUpdatePanePreview(void* controller, const char* operation, const char* data_uri);
+bool RadiusNativeTabsSetPaneColorCaptureAllowed(void* controller, bool allowed);
 bool RadiusNativeTabsUpdateAppUpdate(void* controller, const char* presentation_json);
 bool RadiusNativeTabsUpdateTearOutTarget(
   void* controller, const char* event_json);
@@ -582,16 +591,20 @@ void DestroyShell(std::unique_ptr<ShellHandle> shell) {
   ReleaseHoverCardCallbacks(shell.get());
 }
 
-napi_value ShowNativeBrowserShell(napi_env env, napi_callback_info info) {
-  size_t argc = 5;
-  napi_value args[5];
+napi_value ShowNativeBrowserShellImpl(napi_env env, napi_callback_info info,
+                                    bool explicit_model_owner) {
+  size_t argc = 6;
+  napi_value args[6];
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-  if (argc < 5) return BooleanValue(env, false);
+  const size_t offset = explicit_model_owner ? 1 : 0;
+  if (argc < 5 + offset) return BooleanValue(env, false);
 
   std::string shell_id = StringArgument(env, args[0]);
   void* source_view = SourceViewFromHandleBuffer(env, args[1]);
-  std::string payload_json = StringArgument(env, args[2]);
-  if (shell_id.empty() || !source_view || payload_json.empty()) {
+  void* model_source_view = explicit_model_owner
+    ? SourceViewFromHandleBuffer(env, args[2]) : source_view;
+  std::string payload_json = StringArgument(env, args[2 + offset]);
+  if (shell_id.empty() || !source_view || !model_source_view || payload_json.empty()) {
     return BooleanValue(env, false);
   }
 
@@ -600,7 +613,7 @@ napi_value ShowNativeBrowserShell(napi_env env, napi_callback_info info) {
     NAPI_AUTO_LENGTH, &resource_name);
   napi_threadsafe_function tsfn = nullptr;
   if (napi_create_threadsafe_function(
-        env, args[3], nullptr, resource_name, 0, 1, nullptr, nullptr, nullptr,
+        env, args[3 + offset], nullptr, resource_name, 0, 1, nullptr, nullptr, nullptr,
         &InvokeJSONCallback, &tsfn) != napi_ok) {
     return BooleanValue(env, false);
   }
@@ -611,7 +624,7 @@ napi_value ShowNativeBrowserShell(napi_env env, napi_callback_info info) {
     NAPI_AUTO_LENGTH, &geometry_resource_name);
   napi_threadsafe_function geometry_tsfn = nullptr;
   if (napi_create_threadsafe_function(
-        env, args[4], nullptr, geometry_resource_name, 0, 1, nullptr, nullptr,
+        env, args[4 + offset], nullptr, geometry_resource_name, 0, 1, nullptr, nullptr,
         nullptr, &InvokeJSONCallback, &geometry_tsfn) != napi_ok) {
     napi_release_threadsafe_function(tsfn, napi_tsfn_release);
     return BooleanValue(env, false);
@@ -629,12 +642,12 @@ napi_value ShowNativeBrowserShell(napi_env env, napi_callback_info info) {
   shell->intent_tsfn = tsfn;
   shell->geometry_tsfn = geometry_tsfn;
   shell->geometry_env = env;
-  if (napi_create_reference(env, args[4], 1, &shell->geometry_callback) != napi_ok) {
+  if (napi_create_reference(env, args[4 + offset], 1, &shell->geometry_callback) != napi_ok) {
     DestroyShell(std::move(shell));
     return BooleanValue(env, false);
   }
-  shell->swift_controller = RadiusNativeTabsCreate(
-    source_view, payload_json.c_str(), &EmitSwiftIntent, shell.get(),
+  shell->swift_controller = RadiusNativeTabsCreateWithModelOwner(
+    source_view, model_source_view, payload_json.c_str(), &EmitSwiftIntent, shell.get(),
     &EmitSwiftGeometry, shell.get());
   if (!shell->swift_controller) {
     DestroyShell(std::move(shell));
@@ -642,6 +655,14 @@ napi_value ShowNativeBrowserShell(napi_env env, napi_callback_info info) {
   }
   Shells()[shell_id] = std::move(shell);
   return BooleanValue(env, true);
+}
+
+napi_value ShowNativeBrowserShell(napi_env env, napi_callback_info info) {
+  return ShowNativeBrowserShellImpl(env, info, false);
+}
+
+napi_value ShowNativeBrowserShellWithModelOwner(napi_env env, napi_callback_info info) {
+  return ShowNativeBrowserShellImpl(env, info, true);
 }
 
 napi_value UpdateNativeBrowserShell(napi_env env, napi_callback_info info) {
@@ -705,6 +726,31 @@ napi_value CopyNativeBrowserShellTearOutSource(napi_env env, napi_callback_info 
     return OwnedStringOrNullValue(env, nullptr);
   return OwnedStringOrNullValue(env, RadiusNativeTabsCopyTearOutSource(
     found->second->swift_controller, operation_id.c_str(), tab_id, action.c_str(), return_rect.c_str()));
+}
+
+napi_value SetNativeBrowserShellPaneColorCaptureAllowed(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  bool allowed = false;
+  if (argc != 2 || napi_get_value_bool(env, args[1], &allowed) != napi_ok) return BooleanValue(env, false);
+  auto found = Shells().find(StringArgument(env, args[0]));
+  if (found == Shells().end() || !found->second->swift_controller) return BooleanValue(env, false);
+  return BooleanValue(env, RadiusNativeTabsSetPaneColorCaptureAllowed(found->second->swift_controller, allowed));
+}
+
+napi_value UpdateNativeBrowserShellPanePreview(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value args[3];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 3) return BooleanValue(env, false);
+  auto found = Shells().find(StringArgument(env, args[0]));
+  if (found == Shells().end() || !found->second->swift_controller) return BooleanValue(env, false);
+  const auto operation = StringArgument(env, args[1]);
+  const auto image = StringArgument(env, args[2]);
+  if (operation.size() > 128 || image.size() > 1048576) return BooleanValue(env, false);
+  return BooleanValue(env, RadiusNativeTabsUpdatePanePreview(found->second->swift_controller,
+      operation.c_str(), image.empty() ? nullptr : image.c_str()));
 }
 
 napi_value UpdateNativeBrowserShellTearOutTarget(
@@ -1870,8 +1916,14 @@ napi_value HideNativeBrowserShellTabHoverCard(
 
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descriptors[] = {
+    {"setNativeBrowserShellPaneColorCaptureAllowed", nullptr, SetNativeBrowserShellPaneColorCaptureAllowed,
+      nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"updateNativeBrowserShellPanePreview", nullptr, UpdateNativeBrowserShellPanePreview,
+      nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showNativeBrowserShell", nullptr, ShowNativeBrowserShell, nullptr,
       nullptr, nullptr, napi_default, nullptr},
+    {"showNativeBrowserShellWithModelOwner", nullptr, ShowNativeBrowserShellWithModelOwner,
+      nullptr, nullptr, nullptr, napi_default, nullptr},
     {"updateNativeBrowserShell", nullptr, UpdateNativeBrowserShell, nullptr,
       nullptr, nullptr, napi_default, nullptr},
     {"updateNativeBrowserShellAppUpdate", nullptr, UpdateNativeBrowserShellAppUpdate, nullptr,

@@ -5,6 +5,7 @@ import type {
   SettingsSectionDefinition,
   SettingsSectionId,
 } from './types'
+import { isSettingsSectionAvailable } from './availability'
 
 export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
   { id: 'general', label: 'General', icon: 'sliders' },
@@ -13,6 +14,8 @@ export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
   { id: 'account', label: 'Account', icon: 'account' },
   { id: 'tabs', label: 'Tabs', icon: 'tabs' },
   { id: 'privacy', label: 'Privacy', icon: 'privacy' },
+  { id: 'passwords', label: 'Passwords', icon: 'key' },
+  { id: 'autofill', label: 'Autofill', icon: 'creditcard' },
   { id: 'profiles', label: 'Profiles', icon: 'users' },
   { id: 'spaces', label: 'Spaces', icon: 'tabs' },
   { id: 'memory', label: 'Memory', icon: 'memory' },
@@ -23,6 +26,10 @@ export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
 ]
 
 export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
+  { id: 'saved-data', label: 'Saved in Radius', groupId: 'passwords', icon: 'key', showInSidebar: false, showInNativeGroup: false },
+  { id: 'passwords', label: 'Passwords', groupId: 'passwords', icon: 'key', aliases: ['password', 'password-manager'], showInSidebar: false, showInNativeGroup: false },
+  { id: 'autofill', label: 'Autofill', groupId: 'autofill', icon: 'creditcard', aliases: ['cards', 'addresses', 'payments'], showInSidebar: true, showInNativeGroup: true },
+  { id: 'imports', label: 'Bring In', groupId: 'general', icon: 'users', aliases: ['import', 'bring-in'], showInSidebar: false, showInNativeGroup: false },
   { id: 'sync', label: 'Sync', groupId: 'account', icon: 'sliders', aliases: ['devices'], showInSidebar: true, showInNativeGroup: true },
   { id: 'spaces', label: 'Spaces', groupId: 'spaces', icon: 'tabs', aliases: ['space'], showInSidebar: true, showInNativeGroup: true },
   { id: 'general', label: 'General', groupId: 'general', icon: 'sliders', aliases: ['preferences'], showInSidebar: true, showInNativeGroup: true },
@@ -51,7 +58,7 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
     label: 'Privacy',
     groupId: 'privacy',
     icon: 'privacy',
-    aliases: ['security', 'permissions', 'passwords'],
+    aliases: ['security', 'permissions'],
     showInSidebar: true,
     showInNativeGroup: true,
   },
@@ -123,7 +130,7 @@ export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
 export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
   ['general', 'appearance', 'sync', 'shortcuts'],
   ['chat', 'spaces', 'profiles'],
-  ['privacy', 'extensions', 'advanced'],
+  ['autofill', 'privacy', 'extensions', 'advanced'],
   ['about'],
 ]
 
@@ -135,6 +142,7 @@ export const SETTINGS_NATIVE_TOOLBAR_ITEMS: NativeSettingsToolbarItemSnapshot[] 
   { id: 'chat', label: 'AI', paneId: 'chat', icon: 'character.cursor.ibeam' },
   { id: 'spaces', label: 'Spaces', paneId: 'spaces', icon: 'square.stack.3d.up' },
   { id: 'profiles', label: 'Profiles', paneId: 'profiles', icon: 'person.2' },
+  { id: 'autofill', label: 'Autofill', paneId: 'autofill', icon: 'creditcard' },
   { id: 'privacy', label: 'Privacy', paneId: 'privacy', icon: 'hand.raised' },
   { id: 'extensions', label: 'Extensions', paneId: 'extensions', icon: 'puzzlepiece.extension' },
   { id: 'advanced', label: 'Developers', paneId: 'advanced', icon: 'slider.horizontal.3' },
@@ -175,13 +183,9 @@ const SETTINGS_ALIAS_LOOKUP = SETTINGS_SECTION_DEFINITIONS.reduce(
 
 export function normalizeSettingsSection(section?: string): SettingsSectionId {
   if (!section) return 'general'
-  if (section in SETTINGS_ALIAS_LOOKUP) {
-    return SETTINGS_ALIAS_LOOKUP[section]
-  }
-  if (section in SETTINGS_SECTIONS_BY_ID) {
-    return section as SettingsSectionId
-  }
-  return 'general'
+  const normalized = Object.hasOwn(SETTINGS_ALIAS_LOOKUP, section) ? SETTINGS_ALIAS_LOOKUP[section]
+    : Object.hasOwn(SETTINGS_SECTIONS_BY_ID, section) ? section as SettingsSectionId : 'general'
+  return isSettingsSectionAvailable(normalized) ? normalized : 'general'
 }
 
 export function getSettingsGroupForSection(section: SettingsSectionId): SettingsGroupId {

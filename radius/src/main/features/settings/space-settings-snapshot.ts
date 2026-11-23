@@ -3,6 +3,7 @@ import type { BrowserShellSpace } from '@shared/profiles/spaces'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import { PROFILE_COLOR_PALETTE, getProfileColorDefinition } from '@shared/profiles/palette'
 import type { NativeSettingsPaneSnapshot } from '@shared/settings/types'
+import { importSourceName, type SettingsImportSource } from '@shared/settings/import-data'
 
 export function buildSpaceSettingsSnapshot(
   spaces: readonly BrowserShellSpace[],
@@ -20,7 +21,14 @@ export function buildSpaceSettingsSnapshot(
       const profile = byId.get(space.profileId)
       if (!profile) return []
       const color = getProfileColorDefinition(space.color)
+      const peers = visible.filter(other => other.profileId === space.profileId && other.id !== space.id)
+      const signInsDescription = peers.length ? `Same sign-ins as ${peers[0].name}${peers.length > 1 ? ` + ${peers.length - 1}` : ''}` : 'Its own sign-ins'
+      const origin = space.importOrigin
+      const source = origin?.browser ?? profile.importedFromBrowser
+      const sourceName = origin?.profileName ?? profile.importedFromProfileName
+      const originDescription = source ? `From ${importSourceName(source as SettingsImportSource)}${sourceName ? ` › ${sourceName}` : ''}${origin?.spaceName && origin.spaceName !== sourceName && origin.spaceName !== space.name ? ` › ${origin.spaceName}` : ''}` : undefined
       return [{ id: space.id, name: space.name, profileId: profile.id, profileName: profile.name,
+        originDescription, signInsDescription, linkedSpaceId: peers[0]?.id,
         canDelete: visible.length > 1,
         downloadDirectory: downloads.directory(space.id), defaultDownloadDirectory: typeof downloads.defaultDirectory === 'function' ? downloads.defaultDirectory(profile.id) : downloads.defaultDirectory,
         icon: space.icon, shortcut: shortcuts[index] || undefined, tabCount: tabCounts.get(space.id), colorId: color.id, colorHex: space.look ? spaceLookAccent(space.look) : color.hex, look: space.look ?? defaultSpaceLook(space.color) }]

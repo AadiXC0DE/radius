@@ -15,6 +15,7 @@ import {
   RADIUS_AUTOMATION_RENDERER_RESPONSE_CHANNEL,
   decodeWindowId,
   encodeWindowId,
+  validateMoveCommand,
   type RadiusAutomationCommand,
   type RadiusAutomationError,
   type RadiusAutomationEvent,
@@ -27,14 +28,22 @@ import {
 } from '@sandbox-technologies/radius-cli/protocol'
 import { findHostBrowserShellWindow, isBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import { resolveAutomationSocketPath } from '@main/features/automation/automation-socket-path'
+import { activeProfileSpaceWindow } from '@main/features/profiles/window-manager/profile-space-presentation'
+import { AutomationSpaces, type AutomationSpacesHost } from './automation-spaces'
 import { guardAutomationSocket } from '@main/features/automation/automation-socket-guard'
+
+import { replyToChatPermission } from '@main/lib/chat/chat-permission-reply'
+import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 
 import {
   AGENT_FOREGROUND_FOCUS_ERROR,
+  AGENT_CHAT_ERROR,
   automationCapabilitiesForAccess,
   isAgentForegroundCommand,
+  isAgentChatCommand,
   type RadiusAutomationAccess,
 } from './automation-access-policy'
+import { executeChatCommand, isMainChatCommand, type ChatAutomationHost } from './chat-automation'
 import {
   RadiusAutomationEventBroker,
   commandEventScope,
@@ -56,6 +65,7 @@ let token = ''
 let agentToken = ''
 let instanceId = ''
 let registryFile = ''
+let spaces: AutomationSpaces<BrowserWindow>
 
 function appChannel(): string {
   const version = app.getVersion()
@@ -87,6 +97,14 @@ function automationError(code: RadiusAutomationError['code'], message: string, d
   return { code, message, ...(details ? { details } : {}) }
 }
 
+const chatAutomationHost: ChatAutomationHost = {
+  cancelConversation: (conversationId) => chatTurnService.cancelConversation(conversationId),
+  readConversationJournal: (conversationId, after, limit) => (
+    chatTurnService.readConversationJournal(conversationId, after, limit)
+  ),
+  replyToPermission: (payload) => replyToChatPermission(payload),
+}
+
 function automationEventBroker(): RadiusAutomationEventBroker {
   if (!eventBroker) throw new Error('Radius automation event broker is not ready')
   return eventBroker
@@ -103,7 +121,8 @@ function requestedWindow(command: RadiusAutomationCommand): BrowserWindow | null
     const window = windowId === null ? null : BrowserWindow.fromId(windowId)
     return window && !window.isDestroyed() && isBrowserShellWindow(window.id) ? window : null
   }
-  return findHostBrowserShellWindow() ?? browserWindows()[0] ?? null
+  const host = findHostBrowserShellWindow() ?? browserWindows()[0]
+  return host ? activeProfileSpaceWindow(host) : null
 }
 
 type ResolvedCommandTarget = {
@@ -118,7 +137,11 @@ function canonicalRequestedWindowId(value: unknown): string | undefined {
 }
 
 function resolveCommandTarget(command: RadiusAutomationCommand): ResolvedCommandTarget {
-  if (command.resource === 'app' || (command.resource === 'window' && command.verb === 'list')) {
+  if (
+    command.resource === 'app'
+    || (command.resource === 'window' && command.verb === 'list')
+    || isMainChatCommand(command)
+  ) {
     return { window: null }
   }
   if (command.resource === 'window') {
@@ -188,6 +211,8 @@ async function executeCommand(
     throw Object.assign(new Error(`Unsupported app command: ${command.verb}`), { code: 'CAPABILITY_UNAVAILABLE' })
   }
 
+  if (isMainChatCommand(command)) return await executeChatCommand(command, chatAutomationHost)
+
   if (command.resource === 'window') {
     const windows = browserWindows()
     if (command.verb === 'list') return windows.map(serializeWindow)
@@ -207,7 +232,23 @@ async function executeCommand(
 
   const window = target.window
   if (!window) throw Object.assign(new Error('No browser window is ready'), { code: 'WINDOW_NOT_READY' })
-  return await routeToRenderer(window, command)
+  if (command.resource === 'space') {
+    if (command.verb === 'list') return spaces.list(window)
+    if (command.verb === 'get') return spaces.get(window, command.subject)
+    throw Object.assign(new Error(`Unsupported space command: ${command.verb}`), { code: 'CAPABILITY_UNAVAILABLE' })
+  }
+  const moveError = validateMoveCommand(command)
+  if (moveError) throw Object.assign(new Error(moveError), { code: 'INVALID_REQUEST' })
+  const destination = command.verb === 'move' && typeof command.options?.spaceId === 'string'
+    ? spaces.requireDestination(window, command.options.spaceId) : null
+  const timeoutMs = typeof command.options?.timeoutMs === 'number' && Number.isFinite(command.options.timeoutMs)
+    ? Math.max(1, command.options.timeoutMs) : 15_000
+  const result = await routeToRenderer(window, command, timeoutMs)
+  return destination ? {
+    ...(result as Record<string, unknown>),
+    sourceWindowId: encodeWindowId(window.id),
+    destinationWindowIds: spaces.get(window, destination.id).windowIds,
+  } : result
 }
 
 export function publishRadiusAutomationEvent(
@@ -285,6 +326,30 @@ async function handleRequest(socket: Socket, request: RadiusAutomationRequest): 
     })
     return
   }
+  if (access === 'agent' && isAgentChatCommand(command)) {
+    writeResponse(socket, {
+      id: request.id,
+      ok: false,
+      error: automationError('CAPABILITY_UNAVAILABLE', AGENT_CHAT_ERROR),
+    })
+    return
+  }
+  if (command.resource === 'chat') {
+    // Chat commands carry prompts and conversations, and reads are polled:
+    // they are answered directly, never echoed to `radius events` subscribers.
+    try {
+      const value = await executeCommand(command, access, resolveCommandTarget(command))
+      writeResponse(socket, { id: request.id, ok: true, value })
+    } catch (error) {
+      const candidate = error as { code?: RadiusAutomationError['code']; details?: Record<string, unknown>; message?: string }
+      writeResponse(socket, {
+        id: request.id,
+        ok: false,
+        error: automationError(candidate.code ?? 'INTERNAL_ERROR', candidate.message ?? String(error), candidate.details),
+      })
+    }
+    return
+  }
   const broker = automationEventBroker()
   const target = resolveCommandTarget(command)
   const startedScope = commandEventScope(
@@ -348,8 +413,11 @@ function acceptConnection(socket: Socket): void {
   })
 }
 
-export async function startRadiusAutomationServer(): Promise<RadiusAutomationInstanceDescriptor> {
+export async function startRadiusAutomationServer(
+  spaceHost: Omit<AutomationSpacesHost<BrowserWindow>, 'windows'>,
+): Promise<RadiusAutomationInstanceDescriptor> {
   if (server) throw new Error('Radius automation server is already running')
+  spaces = new AutomationSpaces({ ...spaceHost, windows: browserWindows })
   token = randomBytes(32).toString('base64url')
   agentToken = randomBytes(32).toString('base64url')
   instanceId = randomUUID()

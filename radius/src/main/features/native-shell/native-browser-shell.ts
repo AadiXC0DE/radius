@@ -1,4 +1,5 @@
 import { prepareChatCreationDocument } from './chat-creation-presentation'
+import { updateSplitPaneShortcutScope } from '@main/lib/keybindings/split-pane-shortcut-scope'
 import { readChatCreationSeed } from '@shared/chat/chat-creation-seed'
 import { LatestPresentation } from '@shared/native-shell/latest-presentation'
 import { withSentryMain } from '@main/lib/observability/sentry-runtime'
@@ -16,12 +17,15 @@ import {
   nativeTheme,
   ipcMain,
   webContents as electronWebContents,
+  type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron'
 
 import { getNativeBrowserShellBridge } from './native-browser-shell-bridge'
+import { captureTearOutContentSnapshot } from '../tabs/tab-tearout-snapshot'
+import { onRampartPreviewPolicyChanged, rampartPreviewPolicy } from '../rampart/preview-policy-state'
 import { NativeAgentControlFocusController } from './agent-control-focus'
-import { NativeShellReadiness } from './native-shell-readiness'
+import { NativeShellReadiness, type NativeShellAttachRefusal } from './native-shell-readiness'
 import { NativeSpaceCommandRouter } from './native-space-command-router'
 import { NativeUpdateCommandRouter } from './native-update-command-router'
 import { getNativeSidebarUpdatePresentation, type NativeSidebarUpdatePresentation } from '@shared/updates/native-update-presentation'
@@ -96,6 +100,7 @@ type NativeBrowserShellOwner = {
   creationPresentation?: LatestPresentation<NativeBrowserShellState>
   requestedRevision?: number
   spaceCommands?: NativeSpaceCommandRouter | null
+  panePreviewPolicyCleanup?: () => void
 }
 
 const owners = new Map<string, NativeBrowserShellOwner>()
@@ -112,6 +117,7 @@ export function subscribeNativeBrowserShellPresentation(sender: WebContents, lis
 }
 
 function notifyPresentation(owner: NativeBrowserShellOwner): void {
+  updateSplitPaneShortcutScope(owner.sender.id, owners.has(owner.state.shellId) ? owner.state : null)
   syncPdfSplitView(owner.state.shellId, owners.has(owner.state.shellId) ? owner.state.splitLayout.slots : null)
   // A small window-scoped push keeps previews live without reloading Profiles
   // or broadcasting a different Space's theme to other browser windows.
@@ -458,6 +464,14 @@ export function getNativeBrowserShellIdForWebContents(
   return null
 }
 
+/** Whether this page has ever mounted its browser shell. A reload releases the
+ * shell until the next document attaches, so this is history, not the current
+ * attachment. True where there is no native shell to attach, so an unsupported
+ * platform never reads as a page that has not mounted its shell. */
+export function hasNativeBrowserShellMounted(sender: WebContents): boolean {
+  return !getNativeBrowserShellBridge().isAvailable() || shellReadiness.hasEverAttached(sender)
+}
+
 export function waitForNativeBrowserShell(sender: WebContents): Promise<void> {
   return getNativeBrowserShellBridge().isAvailable() ? shellReadiness.wait(sender) : Promise.resolve()
 }
@@ -626,29 +640,35 @@ export function registerNativeBrowserShellHandlers(options: {
       }
       owners.delete(shellId)
       owner.spaceCommands?.dispose()
+      owner.panePreviewPolicyCleanup?.()
       notifyPresentation(owner)
     }
     return hide ? bridge.hide(shellId) : owner !== undefined
   }
 
-  ipcMain.handle(
-    NATIVE_BROWSER_SHELL_SHOW_CHANNEL,
-    (event, rawState: NativeBrowserShellState): boolean => {
+  const attachNativeBrowserShell = (event: IpcMainInvokeEvent, rawState: NativeBrowserShellState): boolean => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       const diagnostic = (phase: string) => recordStartupReadiness(phase, {
         windowId: sourceWindow?.id, webContentsId: event.sender.id,
       })
+      // Startup diagnostics stop after launch; readiness keeps the reason so a
+      // later attach that never completes can still say why.
+      const refuse = (reason: NativeShellAttachRefusal): false => {
+        diagnostic(`native-shell:${reason}`)
+        shellReadiness.markRefused(event.sender, reason)
+        return false
+      }
       diagnostic('native-shell:attach-request')
-      if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) { diagnostic('native-shell:source-unavailable'); return false }
+      shellReadiness.markRequested(event.sender)
+      if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) return refuse('source-unavailable')
       const state = projectSpaces(sanitizeNativeBrowserShellState(rawState), event.sender)
-      if (!state.shellId) { diagnostic('native-shell:missing-shell-id'); return false }
+      if (!state.shellId) return refuse('missing-shell-id')
       const nativeSourceWindow = sourceWindow as NativeShellBrowserWindow
       if (typeof nativeSourceWindow.getBrowserTabs !== 'function'
         || typeof nativeSourceWindow.setBrowserTabHighlighted !== 'function'
         || typeof nativeSourceWindow.setBrowserTabViewports !== 'function') {
-        diagnostic('native-shell:viewport-api-unavailable')
         console.error('[native-shell] Required native viewport focus APIs are unavailable.')
-        return false
+        return refuse('viewport-api-unavailable')
       }
       const viewportFocus = new NativeBrowserShellViewportFocusController(
         nativeSourceWindow as NativeViewportFocusTarget,
@@ -669,7 +689,7 @@ export function registerNativeBrowserShellHandlers(options: {
           || event.sender.isDestroyed()) return
         bridge.acknowledgeViewportPresentation(state.shellId, sequence, id)
       })
-      if (!mainRendererGeometry || !viewportGeometry) { diagnostic('native-shell:geometry-unavailable'); return false }
+      if (!mainRendererGeometry || !viewportGeometry) return refuse('geometry-unavailable')
       const sender = event.sender
       // A host document mints its own shellId. When the renderer reloads (HMR,
       // crash recovery) the old document never hides its shell, so without
@@ -682,12 +702,12 @@ export function registerNativeBrowserShellHandlers(options: {
         }
       }
       const existingOwner = owners.get(state.shellId)
-      if (existingOwner && existingOwner.sender.id !== sender.id) return false
+      if (existingOwner && existingOwner.sender.id !== sender.id) return refuse('shell-owned-by-another-page')
       if (existingOwner) releaseOwner(state.shellId, true)
       traceNativeShell('show', { replacedOwner: Boolean(existingOwner), state: traceStateSummary(state) })
       if (
         mainRendererGeometry.applyState(state, windowContentBounds(sourceWindow)) !== 'applied'
-      ) { diagnostic('native-shell:initial-geometry-pending'); return false }
+      ) return refuse('initial-geometry-pending')
       const onDestroyed = () => {
         if (owners.get(state.shellId)?.sender !== sender) return
         releaseOwner(state.shellId, true)
@@ -779,20 +799,35 @@ export function registerNativeBrowserShellHandlers(options: {
             }
           }
         },
+        (operationId, tabId) => {
+          if (owners.get(state.shellId) !== owner || sender.isDestroyed() ||
+              sourceWindow.isDestroyed() || !owner.state.tabs.some(tab => tab.tabId === tabId)) return
+          const contents = sourceWindow.getBrowserTab(tabId)?.webContents
+          if (!contents || contents.isDestroyed()) return
+          void captureTearOutContentSnapshot(sourceWindow, { tabId, webContentsId: contents.id }, 420).then(image => {
+            if (owners.get(state.shellId) === owner && !sender.isDestroyed() && !sourceWindow.isDestroyed()) {
+              bridge.updatePanePreview?.(state.shellId, operationId, image ?? null)
+            }
+          })
+        },
+        nativeSourceWindow.getNativeWindowHandle(),
       )
       if (!shown) {
-        diagnostic('native-shell:bridge-show-failed')
         releaseOwner(state.shellId, false)
-        return false
+        return refuse('bridge-show-failed')
       }
+      owner.panePreviewPolicyCleanup = onRampartPreviewPolicyChanged(() => {
+        bridge.setPaneColorCaptureAllowed?.(state.shellId, !rampartPreviewPolicy().enabled)
+        if (rampartPreviewPolicy().enabled) bridge.updatePanePreview?.(state.shellId, '', null)
+      })
+      bridge.setPaneColorCaptureAllowed?.(state.shellId, !rampartPreviewPolicy().enabled)
       if (typeof nativeSourceWindow.waitForBrowserTabViewportPresentation === 'function') {
         bridge.enableViewportPresentation(state.shellId, true)
       }
       if (stableProfileWindowEnabled && !bridge.setSpacePresented(state.shellId,
         activeProfileSpaceWindow(sourceWindow) === sourceWindow)) {
-        diagnostic('native-shell:space-presentation-failed')
         releaseOwner(state.shellId, true)
-        return false
+        return refuse('space-presentation-failed')
       }
       if (options.updates) {
         bridge.updateAppUpdate(state.shellId, getNativeSidebarUpdatePresentation(options.updates.getState()))
@@ -802,8 +837,15 @@ export function registerNativeBrowserShellHandlers(options: {
       shellReadiness.markAttached(sender)
       options.pageReadinessChanged?.(sourceWindow, true)
       return true
-    },
-  )
+  }
+  ipcMain.handle(NATIVE_BROWSER_SHELL_SHOW_CHANNEL, (event, rawState: NativeBrowserShellState): boolean => {
+    try {
+      return attachNativeBrowserShell(event, rawState)
+    } catch (error) {
+      shellReadiness.markRefused(event.sender, 'threw')
+      throw error
+    }
+  })
 
   ipcMain.handle(
     NATIVE_BROWSER_SHELL_UPDATE_CHANNEL,

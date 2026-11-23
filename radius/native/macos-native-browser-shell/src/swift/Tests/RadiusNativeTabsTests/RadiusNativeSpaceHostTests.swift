@@ -4,6 +4,149 @@ import XCTest
 
 @MainActor
 final class RadiusNativeSpaceHostTests: XCTestCase {
+  private func paneState(_ base: RadiusNativeBrowserShellState, count: Int,
+                         revision: Int, fullscreen: Bool = false) -> RadiusNativeBrowserShellState {
+    let tabs = (1...count).map { RadiusNativeTab(tabId: $0, title: "Pane \($0)",
+      url: "https://example.test/\($0)", active: $0 == 1) }
+    let children = tabs.map { RadiusNativeTabSlotNode.leaf(id: "cell-\($0.tabId)", tabId: $0.tabId) }
+    let root = count == 1 ? children[0]
+      : RadiusNativeTabSlotNode.split(id: "split", axis: .horizontal, children: children, sizes: nil)
+    let slot = RadiusNativeTabSlot(id: "slot-\(base.shellId)", root: root)
+    return .init(revision: revision, nativeRevision: revision, nativeLayoutRevision: revision,
+      shellId: base.shellId, spaces: base.spaces, activeTabId: 1, sidebarWidth: 260,
+      contentFullscreen: fullscreen,
+      singlePaneLayout: .init(enabled: count == 1, targetWebContentsId: count == 1 ? 1 : nil),
+      splitPaneToolbars: count == 1 ? [] : tabs.map {
+        .init(cellId: "cell-\($0.tabId)", tabId: $0.tabId,
+          addressBarPresentation: .init(tabId: $0.tabId, url: $0.url))
+      }, tabs: tabs, tabGroups: [.init(id: "group", name: "Owned group", tabIds: tabs.map(\.tabId))],
+      splitLayout: .init(slots: [slot], activeSlotId: slot.id, focusedCellId: "cell-1"))
+  }
+
+  func testWarmSpacePublishesPreparedPaneInputWithoutAnotherLayout() throws {
+    for count in [1, 2, 4, 8] {
+      let f = try Fixture(); defer { f.close() }
+      for index in f.shells.indices {
+        f.states[index] = paneState(f.states[index], count: count, revision: 10 + index)
+        f.shells[index].update(state: f.states[index], animated: false)
+        XCTAssertEqual(f.shells[index].paneInputConfigurationRevision, index == 0 ? 10 : nil)
+        if index != 0 { XCTAssertNil(f.shells[index].debugSidebarPaneInputSlotId) }
+      }
+      let frames = f.roots.map(\.frame)
+      var previous = 0
+      for selected in [1, 2, 0, 2, 1, 0] {
+        let target = f.shells[selected], reuse = target.spaceLayoutReuseCount
+        XCTAssertTrue(target.presentSpace(from: f.shells[previous], direction: 1))
+        XCTAssertEqual(target.paneInputConfigurationRevision, UInt64(10 + selected))
+        XCTAssertEqual(target.debugSidebarPaneInputSlotId, "slot-\(target.state.shellId)")
+        XCTAssertNil(f.shells[previous].paneInputConfigurationRevision)
+        XCTAssertNil(f.shells[previous].debugSidebarPaneInputSlotId)
+        XCTAssertEqual(target.spaceLayoutReuseCount, reuse + 1, "Input rebinding must keep the warm-layout fast path")
+        XCTAssertEqual(f.roots.map(\.frame), frames)
+        XCTAssertEqual(target.state, f.states[selected], "Presentation must not mutate the native model or focus")
+        previous = selected
+      }
+    }
+  }
+
+  func testHiddenModelUpdatesPrimeLatestInputButFullscreenStaysIneligible() throws {
+    let f = try Fixture(); defer { f.close() }
+    let target = f.shells[1]
+    target.update(state: paneState(f.states[1], count: 2, revision: 20), animated: false)
+    target.update(state: paneState(f.states[1], count: 8, revision: 21), animated: false)
+    XCTAssertNil(target.paneInputConfigurationRevision)
+    XCTAssertTrue(target.presentSpace(from: f.shells[0], direction: 1))
+    XCTAssertEqual(target.paneInputConfigurationRevision, 21)
+    XCTAssertEqual(target.spaceLayoutReuseCount, 1)
+    XCTAssertTrue(f.shells[0].presentSpace(from: target, direction: -1))
+    target.update(state: paneState(f.states[1], count: 4, revision: 22, fullscreen: true), animated: false)
+    XCTAssertTrue(target.presentSpace(from: f.shells[0], direction: 1))
+    XCTAssertNil(target.paneInputConfigurationRevision)
+    XCTAssertNil(target.debugSidebarPaneInputSlotId)
+    target.update(state: paneState(f.states[1], count: 4, revision: 23), animated: false)
+    XCTAssertEqual(target.paneInputConfigurationRevision, 23)
+  }
+
+  func testExplicitPresentationRestoresInputFromTheLatestHiddenModel() throws {
+    let f = try Fixture(); defer { f.close() }
+    let target = f.shells[0]
+    target.update(state: paneState(f.states[0], count: 2, revision: 30), animated: false)
+    XCTAssertEqual(target.paneInputConfigurationRevision, 30)
+    XCTAssertTrue(target.setSpacePresented(false))
+    XCTAssertNil(target.paneInputConfigurationRevision)
+    target.update(state: paneState(f.states[0], count: 4, revision: 31), animated: false)
+    XCTAssertNil(target.paneInputConfigurationRevision)
+    XCTAssertTrue(target.setSpacePresented(true))
+    XCTAssertEqual(target.paneInputConfigurationRevision, 31)
+    XCTAssertEqual(target.debugSidebarPaneInputSlotId, "slot-\(target.state.shellId)")
+  }
+
+  func testRepeatedRehostNeverLeavesDuplicateSidebarRowsOrChrome() throws {
+    let f = try Fixture(sharedPinned: true, sharedPinnedCount: 4, grouped: true)
+    defer { f.close() }
+    let destination = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 700),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    destination.isReleasedWhenClosed = false
+    defer { destination.close() }
+    let environment = ProcessInfo.processInfo.environment
+    if let displayID = environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init) {
+      let screen = try XCTUnwrap(NSScreen.screens.first {
+        ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+      })
+      destination.setFrameOrigin(.init(x: screen.frame.minX + 20, y: screen.frame.minY + 20))
+      XCTAssertTrue(screen.frame.contains(destination.frame))
+    }
+    func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    func rowCounts(_ window: NSWindow) -> [String: Int] {
+      Dictionary(grouping: descendants(window.contentView!).compactMap { $0 as? RadiusNativeTabRowView },
+        by: { $0.item.id }).mapValues(\.count)
+    }
+    func chromeCounts(_ window: NSWindow) -> [String: Int] {
+      Dictionary(grouping: descendants(window.contentView!).filter {
+        String(describing: type(of: $0)) == "RadiusNativeSidebarChromeRowView" || $0 is RadiusNativeGroupSurfaceView
+      }, by: { $0.identifier?.rawValue ?? String(describing: type(of: $0)) }).mapValues(\.count)
+    }
+    let original = rowCounts(f.window)
+    let originalChrome = chromeCounts(f.window)
+    let originalViews = Set(descendants(f.window.contentView!).filter {
+      $0 is RadiusNativeTabRowView || $0 is RadiusNativeGroupSurfaceView
+        || String(describing: type(of: $0)) == "RadiusNativeSidebarChromeRowView"
+    }.map(ObjectIdentifier.init))
+    XCTAssertFalse(original.isEmpty)
+    XCTAssertTrue(original.values.allSatisfy { $0 == 1 })
+    for iteration in 0..<3 {
+      XCTAssertTrue(f.shells[0].rehost(to: try XCTUnwrap(destination.contentView)))
+      XCTAssertTrue(f.shells[0].setSpacePresented(true))
+      let moved = rowCounts(destination)
+      XCTAssertEqual(moved.count, original.count / 3, "Exactly one Space's original rows, never stale copies")
+      XCTAssertTrue(moved.values.allSatisfy { $0 == 1 }, "Rehost must remove old rows from their retained containers")
+      let movedViews = descendants(destination.contentView!).filter {
+        $0 is RadiusNativeTabRowView || $0 is RadiusNativeGroupSurfaceView
+          || String(describing: type(of: $0)) == "RadiusNativeSidebarChromeRowView"
+      }
+      XCTAssertTrue(movedViews.allSatisfy { originalViews.contains(ObjectIdentifier($0)) },
+        "Rehosting reuses native rows, group backgrounds and section chrome")
+      if iteration == 2, environment["CODEX_VIRTUAL_DISPLAY_ID"] != nil,
+        let screenshot = environment["RADIUS_REHOST_SCREENSHOT"] {
+        destination.orderFront(nil)
+        destination.contentView?.layoutSubtreeIfNeeded()
+        destination.displayIfNeeded()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        capture.arguments = ["-x", "-o", "-l", String(destination.windowNumber), screenshot]
+        try capture.run(); capture.waitUntilExit()
+        XCTAssertEqual(capture.terminationStatus, 0)
+        destination.orderOut(nil)
+      }
+      XCTAssertTrue(f.shells[0].rehost(to: try XCTUnwrap(f.window.contentView)))
+      XCTAssertTrue(f.shells[0].setSpacePresented(true))
+      XCTAssertEqual(rowCounts(f.window), original)
+      XCTAssertEqual(chromeCounts(f.window), originalChrome, "Section chrome cannot accumulate either")
+      XCTAssertTrue(rowCounts(destination).isEmpty)
+    }
+  }
+
   func testArtworkPreparationFollowsOnlyTheSelectedSpaceAndItsNeighbours() throws {
     _ = NSApplication.shared
     let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 260, height: 400),
@@ -45,7 +188,7 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     let suite = "NativeSpaceHost.\(UUID().uuidString)"
     let defaults: UserDefaults
 
-    init(sharedPinned: Bool = false, pinnedActive: Bool = false, sharedPinnedCount: Int = 1) throws {
+    init(sharedPinned: Bool = false, pinnedActive: Bool = false, sharedPinnedCount: Int = 1, grouped: Bool = false) throws {
       _ = NSApplication.shared
       defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
       window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 700),
@@ -61,7 +204,8 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
             + (sharedPinned ? (0..<sharedPinnedCount).map { pin in
               .init(tabId: 100 * (pin + 1) + index, title: "Shared pin \(pin)", url: "https://example.test/\(pin)",
                 active: pinnedActive && pin == 0, pinned: true)
-            } : []))
+            } : []),
+          tabGroups: grouped ? [.init(id: "group-\(index)", name: "Getting Started", tabIds: [index + 1])] : [])
         states.append(state)
         let controller = RadiusNativeBrowserShellController(sourceView: container, state: state,
           intentDelivery: .legacyJSON { [weak self] in self?.intents.append($0) },

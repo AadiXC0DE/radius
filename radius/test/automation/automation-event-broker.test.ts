@@ -60,6 +60,14 @@ function writer(): AutomationEventWriter & { events: RadiusAutomationEvent[] } {
   }
 }
 
+test('move receipts retain every moved split member in event scope after source removal', () => {
+  const scope = scopeWithCommandResult('instance', {
+    instanceId: 'instance', windowId: 'window_1', tabIds: ['tab_1'], groupIds: ['group_source'],
+  }, { id: 'tab_1', movedTabIds: ['tab_1', 'tab_2'], spaceId: 'work' }, null)
+  assert.deepEqual(scope.tabIds, ['tab_1', 'tab_2'])
+  assert.deepEqual(scope.groupIds, ['group_source'])
+})
+
 test('normalizes event envelopes and emits current snapshots before live events without replay', () => {
   const broker = new RadiusAutomationEventBroker('instance-test')
   broker.publishRendererEvent('window_2', {

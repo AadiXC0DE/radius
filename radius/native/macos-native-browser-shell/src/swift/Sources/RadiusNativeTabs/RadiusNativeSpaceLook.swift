@@ -15,6 +15,15 @@ public struct RadiusNativeSpaceLook: Codable, Equatable, Sendable {
   public var takeSiteColor: Bool
   public var drawings: String
 
+  static func groundColor(dark: Bool) -> NSColor {
+    dark ? NSColor(srgbRed: 0.08, green: 0.08, blue: 0.09, alpha: 1)
+      : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1)
+  }
+
+  func tintStrength(increaseContrast: Bool) -> CGFloat {
+    increaseContrast ? 0.08 : glass ? 0.20 : 0.75
+  }
+
   var valid: Bool {
     ["inherit", "light", "dark"].contains(appearance) && (1...3).contains(colors.count)
       && transparency.isFinite && (0...1).contains(transparency)
@@ -115,10 +124,9 @@ struct RadiusNativeSpaceArtwork: @unchecked Sendable {
     reduceTransparency: Bool, increaseContrast: Bool, scale: CGFloat = 2) {
     self.look = look; self.dark = dark
     self.reduceTransparency = reduceTransparency; self.increaseContrast = increaseContrast
-    let ground = dark ? NSColor(srgbRed: 0.08, green: 0.08, blue: 0.09, alpha: 1)
-      : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1)
+    let ground = RadiusNativeSpaceLook.groundColor(dark: dark)
     self.ground = ground
-    let strength = increaseContrast ? 0.08 : look.glass ? 0.20 : 0.75
+    let strength = look.tintStrength(increaseContrast: increaseContrast)
     gradients = look.colors.compactMap { stop in
       let color = NSColor.radiusHex(stop.hex, fallback: ground)
       return NSGradient(colors: [color.withAlphaComponent(strength), color.withAlphaComponent(0)])

@@ -1,4 +1,4 @@
-export type ExtractableBrowser = 'chrome' | 'dia' | 'arc' | 'safari'
+export type ExtractableBrowser = 'chrome' | 'dia' | 'arc' | 'brave' | 'safari' | 'firefox'
 
 export type ProfileExtractorSurface =
   | 'profiles'
@@ -98,6 +98,7 @@ export type ExtractedProfileCandidate = {
   availability: SurfaceAvailability[]
   pendingTabsSnapshot?: ExtractedTabsSnapshot
   warnings: ProfileExtractorWarning[]
+  sourcePresentation?: Record<string, unknown>
 }
 
 export type BrowserDiscoveryResult = {
@@ -151,10 +152,16 @@ export type ExtractedTab = {
   url: string
   title?: string
   sourceId?: string
+  sourceSessionId?: number
+  sourceSection?: 'favorites' | 'pinned' | 'tabs'
   groupId?: string
   pinned?: boolean
   windowId?: string
   active?: boolean
+  customTitle?: string
+  sourceRole?: 'favorite' | 'pinned' | 'tab'
+  navigationHistory?: { activeIndex: number; entries: Array<{ url: string; title?: string }> }
+  metadata?: Record<string, unknown>
 }
 
 export type ExtractedTabGroup = {
@@ -163,7 +170,13 @@ export type ExtractedTabGroup = {
   collapsed: boolean
   createdAt: number
   pinned?: boolean
+  sourceId?: string
+  parentId?: string
+  color?: string
+  icon?: string
+  orderIndex?: number
   tabIndexes: number[]
+  metadata?: Record<string, unknown>
 }
 
 export type ExtractedTabSplit = {
@@ -175,6 +188,9 @@ export type ExtractedTabSplit = {
 }
 
 export type ExtractedTabsSnapshot = {
+  /** Complete source graph; stale session-only nodes must not be appended. */
+  sourceIsAuthoritative?: boolean
+  warnings?: string[]
   version: 1
   tabs: ExtractedTab[]
   groups: ExtractedTabGroup[]
@@ -191,6 +207,8 @@ export type ExtractedBookmarkFolder = {
   children: ExtractedBookmarkNode[]
   source?: string
   dateAdded?: string
+  role?: string
+  metadata?: Record<string, unknown>
 }
 
 export type ExtractedBookmark = {
@@ -200,6 +218,8 @@ export type ExtractedBookmark = {
   url: string
   source?: string
   dateAdded?: string
+  role?: string
+  metadata?: Record<string, unknown>
 }
 
 export type ExtractedHistoryVisit = {
@@ -424,6 +444,13 @@ export type ExtractProfilesOptions = {
   includeFavicons?: boolean
   includeSiteStorage?: boolean
   includeLiveTabs?: boolean
+  /**
+   * Discovery opens each Chromium profile's databases to learn which surfaces
+   * hold data. A caller that already knows what it will import can skip that:
+   * those profiles are then listed with empty `availability` and
+   * `supportedSurfaces`, which say nothing about what the profile contains.
+   */
+  skipSurfaceProbes?: boolean
   /**
    * Reading Dia's encrypted tabs.db requires the Dia Safe Storage Keychain item.
    * Discovery never touches this. Extraction only does it when this flag is true.

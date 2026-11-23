@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import { showWindowRespectingActivationMode, testWindowsMustRemainHidden } from '@main/windows/agent-window-mode'
-import { ProfileSpacesController, type ProfileSpacesHost } from './profile-spaces-controller'
+import { NativeShellAttachTimeoutError, NativeShellNotRequestedError } from '@main/features/native-shell/native-shell-readiness'
+import { ProfileSpaceReadinessDeferredError, ProfileSpacesController, type ProfileSpacesHost } from './profile-spaces-controller'
 
 const statePath = () => join(app.getPath('userData'), 'browser-shell-spaces.json')
 
@@ -92,6 +93,11 @@ export async function presentSpaceWindow(source: BrowserWindow, target: BrowserW
     // Presentation remains usable if the native animation is unavailable.
     try { prepareTransition?.(source, target) }
     catch (error) { console.warn('[spaces] Could not animate Space transition', error) }
+    // The diagnostic non-stable-host path has no native viewport-source
+    // handoff to release deferred content. Activate only on this real selection,
+    // never during collection readiness or background transfer preparation.
+    const activate = (target as BrowserWindow & { activateBrowserTabSession?: () => boolean }).activateBrowserTabSession
+    if (activate && !activate.call(target)) throw new Error('The target Space could not activate its saved tabs.')
     showWindowRespectingActivationMode(target)
     if (!testWindowsMustRemainHidden() && !target.isVisible()) throw new Error('The target Space could not be shown.')
     source.hide()
@@ -141,8 +147,17 @@ export function createProfileSpaces(deps: {
         deps.diagnostic?.(`${phase}:ready`, window)
         operation?.finish('succeeded', { stage })
       } catch (error) {
-        deps.diagnostic?.(`${phase}:failed`, window)
-        operation?.finish(window.isDestroyed() ? 'cancelled' : 'failed', { stage })
+        // A page still on the sign-in or first-run screen has not mounted its
+        // browser shell, so it never asks for the sidebar. That is not a
+        // failed Space: the collection is prepared again when it attaches.
+        const deferred = error instanceof NativeShellNotRequestedError && !window.isDestroyed()
+        deps.diagnostic?.(`${phase}:${deferred ? 'deferred' : 'failed'}`, window)
+        // An attach that was asked for and never completed says how often it
+        // was asked and why the last request was turned away.
+        const attach = error instanceof NativeShellAttachTimeoutError
+          ? { attachRequests: error.attachRequests, attachRefusal: error.lastRefusal ?? 'none' } : {}
+        operation?.finish(window.isDestroyed() ? 'cancelled' : deferred ? 'deferred' : 'failed', { stage, ...attach })
+        if (deferred) throw new ProfileSpaceReadinessDeferredError({ cause: error })
         throw error
       }
     },

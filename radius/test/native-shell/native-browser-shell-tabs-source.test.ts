@@ -76,12 +76,27 @@ test('native tabs source keeps stable command identities and fences released own
   assert.equal(await command(), null)
 })
 
+test('adjacent pane focus uses the current command owner and stops after release', async () => {
+  const calls: string[] = []
+  const source = new NativeBrowserShellTabsSource(contextValue({ focusAdjacentSplitPane: async () => {} }))
+  const focus = source.getSnapshot().focusAdjacentSplitPane
+  const owner = {}
+  await focus('next')
+  source.bind(owner, contextValue({ focusAdjacentSplitPane: async direction => { calls.push(direction) } }))
+  assert.equal(source.getSnapshot().focusAdjacentSplitPane, focus)
+  await focus('previous')
+  await focus('next')
+  source.release(owner)
+  await focus('next')
+  assert.deepEqual(calls, ['previous', 'next'])
+})
+
 test('native tabs source forwards the focused split close command through its stable port', async () => {
   const calls: string[] = []
   const source = new NativeBrowserShellTabsSource(contextValue({
     closeSplitCell: async (cellId) => {
       calls.push(`initial:${cellId}`)
-      return false
+      return { closed: false }
     },
   }))
   const closeSplitCell = source.getSnapshot().closeSplitCell
@@ -90,16 +105,16 @@ test('native tabs source forwards the focused split close command through its st
   source.bind(owner, contextValue({
     closeSplitCell: async (cellId) => {
       calls.push(`bound:${cellId}`)
-      return true
+      return { closed: true }
     },
   }))
 
   assert.equal(source.getSnapshot().closeSplitCell, closeSplitCell)
-  assert.equal(await closeSplitCell('cell-42'), true)
+  assert.deepEqual(await closeSplitCell('cell-42'), { closed: true })
   assert.deepEqual(calls, ['bound:cell-42'])
 
   source.release(owner)
-  assert.equal(await closeSplitCell('cell-43'), false)
+  assert.deepEqual(await closeSplitCell('cell-43'), { closed: false, reason: 'runtime-unbound' })
   assert.deepEqual(calls, ['bound:cell-42'])
 })
 

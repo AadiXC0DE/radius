@@ -14,7 +14,10 @@
     // were readable. Populate the progress details from the completed scan.
     helper.browserImportItems[browserId] = importItems;
   }
-  [helper showImportProgressWithPasswords:includeSecrets importItemIds:importItemIds];
+  if([NativeString(DictionaryValue(data,@"stage"),@"") isEqual:@"keychain"]){
+    if(!helper.embeddedInNux||!helper.passwordContent)return NO;
+    [helper showNuxKeychainPreparation];
+  }else [helper showImportProgressWithPasswords:includeSecrets importItemIds:importItemIds];
   [panel makeKeyAndOrderFront:nil];
   return YES;
 }
@@ -29,6 +32,29 @@
   return [helper showOverwriteConfirmationWithProfileNames:profileNames ?: @[]
                                                    inPanel:panel
                                              targetAppName:targetAppName];
+}
+
+- (void)cancelBrowserImportDialogForOwner:(NSString*)owner completion:(void (^)(BOOL))completion {
+  BrowserImportDialogHelper* helper = self.browserImportDialogHelper;
+  if (!owner.length || ![helper.importOwnerId isEqualToString:owner]) {
+    completion(NO);
+    return;
+  }
+  [helper requestImportCancellation];
+  [self drainCancelledBrowserImport:helper completion:completion];
+}
+
+- (void)drainCancelledBrowserImport:(BrowserImportDialogHelper*)helper completion:(void (^)(BOOL))completion {
+  // Poll only the captured helper. A newer wizard or foreign modal is untouched.
+  [helper requestImportCancellation];
+  if (![helper importCancellationDrained]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      [self drainCancelledBrowserImport:helper completion:completion];
+    });
+    return;
+  }
+  if (self.browserImportDialogHelper == helper) [self closeBrowserImportDialog];
+  completion(YES);
 }
 
 - (BOOL)closeBrowserImportDialog {

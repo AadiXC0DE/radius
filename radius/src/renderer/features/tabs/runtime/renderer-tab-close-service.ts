@@ -183,17 +183,22 @@ export class RendererTabCloseService {
   readonly closeTab = async (
     tabId: number,
     options: RendererTabCloseOptions = {},
-  ): Promise<boolean> => {
+  ): Promise<boolean> => (await this.requestCloseTab(tabId, options)).closed
+
+  readonly requestCloseTab = async (
+    tabId: number,
+    options: RendererTabCloseOptions = {},
+  ): Promise<ElectronWebContentsCloseResult> => {
     const binding = this.binding
     const owner = this.owner
     if (!binding || !owner) {
       this.recordUnavailableClose(tabId, options, 'runtime-unbound')
-      return false
+      return { closed: false, reason: 'runtime-unbound' }
     }
     const workspaceBeforeClose = binding.workspaceModel.getLatest()
     if (!workspaceBeforeClose.orderedTabIds.includes(tabId)) {
       this.recordUnavailableClose(tabId, options, 'tab-not-in-workspace')
-      return false
+      return { closed: false, reason: 'tab-not-in-workspace' }
     }
     if (workspaceBeforeClose.orderedTabIds.length > 1) {
       const outcome = await this.performClose([tabId], {
@@ -206,9 +211,11 @@ export class RendererTabCloseService {
           ? { expectedRevision: options.expectedRevision }
           : {}),
       })
-      if (!outcome?.closedTabIds.includes(tabId)) return false
+      if (!outcome?.closedTabIds.includes(tabId)) {
+        return outcome?.closeResult.results?.[tabId] ?? { closed: false, reason: 'close-unavailable' }
+      }
       this.currentBinding(owner)?.afterDerivedClose()
-      return true
+      return { closed: true }
     }
     const result = await this.closeActiveTab({
       activeTabId: tabId,
@@ -224,7 +231,10 @@ export class RendererTabCloseService {
           ? { expectedRevision: binding.getNativeRevision() }
           : {}),
     })
-    return result.status === 'closed'
+    return result.outcome?.closeResult.results?.[tabId] ?? {
+      closed: result.status === 'closed',
+      reason: result.status,
+    }
   }
 
   readonly closeActiveTab = async (

@@ -162,7 +162,7 @@ export function rowToEntry(row: CacheStoreRow): CacheEntry {
     methods,
     conversionStrategy: row.conversion_strategy,
     urlTransformHash: row.url_transform_hash,
-    linkStyle: row.link_style as 'inline' | 'reference',
+    linkStyle: row.link_style as FetchedContent['linkStyle'],
     webContent: row.markdown,
     prefetchExpiry: row.prefetch_expiry,
     maxRefreshPeriod: row.max_refresh_period,

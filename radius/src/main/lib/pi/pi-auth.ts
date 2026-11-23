@@ -779,6 +779,7 @@ function createPiAnthropicRedirectUri(port: number): string {
 async function createPiAnthropicAuthorizationFlow(
   state: string,
   redirectUri: string,
+  scope: string = PI_ANTHROPIC_SCOPE,
 ): Promise<{
   state: string
   verifier: string
@@ -792,7 +793,7 @@ async function createPiAnthropicAuthorizationFlow(
   url.searchParams.set('client_id', PI_ANTHROPIC_CLIENT_ID)
   url.searchParams.set('response_type', 'code')
   url.searchParams.set('redirect_uri', redirectUri)
-  url.searchParams.set('scope', PI_ANTHROPIC_SCOPE)
+  url.searchParams.set('scope', scope)
   url.searchParams.set('code_challenge', challenge)
   url.searchParams.set('code_challenge_method', 'S256')
   url.searchParams.set('state', state)
@@ -1031,12 +1032,19 @@ async function exchangePiOpenAICodexAuthorizationCode(
   }
 }
 
-async function exchangePiAnthropicAuthorizationCode(
+interface PiAnthropicTokenResponse {
+  access_token?: unknown
+  refresh_token?: unknown
+  expires_in?: unknown
+}
+
+async function requestPiAnthropicToken(
   code: string,
   state: string,
   verifier: string,
   redirectUri: string,
-): Promise<OAuthCredentials> {
+  expiresInSeconds?: number,
+): Promise<PiAnthropicTokenResponse> {
   piAnthropicLog('token exchange starting')
   const response = await fetch(PI_ANTHROPIC_TOKEN_URL, {
     method: 'POST',
@@ -1051,6 +1059,7 @@ async function exchangePiAnthropicAuthorizationCode(
       state,
       redirect_uri: redirectUri,
       code_verifier: verifier,
+      ...(expiresInSeconds !== undefined ? { expires_in: expiresInSeconds } : {}),
     }),
   })
   const responseBody = await response.text()
@@ -1063,21 +1072,20 @@ async function exchangePiAnthropicAuthorizationCode(
     throw new Error(`Claude Code token exchange failed (${response.status}): ${response.statusText || 'Unexpected response'}`)
   }
 
-  let json: {
-    access_token?: unknown
-    refresh_token?: unknown
-    expires_in?: unknown
-  }
   try {
-    json = JSON.parse(responseBody) as {
-      access_token?: unknown
-      refresh_token?: unknown
-      expires_in?: unknown
-    }
+    return JSON.parse(responseBody) as PiAnthropicTokenResponse
   } catch {
     throw new Error('Claude Code token exchange response was not valid JSON.')
   }
+}
 
+async function exchangePiAnthropicAuthorizationCode(
+  code: string,
+  state: string,
+  verifier: string,
+  redirectUri: string,
+): Promise<OAuthCredentials> {
+  const json = await requestPiAnthropicToken(code, state, verifier, redirectUri)
   if (
     typeof json.access_token !== 'string' ||
     typeof json.refresh_token !== 'string' ||
@@ -2319,11 +2327,20 @@ function addPiOAuthAbortListener(
   return () => signal.removeEventListener('abort', onAbort)
 }
 
-export async function loginToPiAnthropicOAuth(options: PiAnthropicOAuthLoginOptions): Promise<void> {
+/**
+ * The browser half of a Claude sign-in: opens the consent page, waits for the
+ * loopback callback and hands the code to `exchange` while the callback server
+ * is still up.
+ */
+async function runPiAnthropicAuthorization<T>(
+  options: PiAnthropicOAuthLoginOptions,
+  scope: string,
+  exchange: (callback: PiAnthropicCallbackResult, verifier: string, redirectUri: string) => Promise<T>,
+): Promise<T> {
   throwIfPiOAuthAborted(options.signal, PI_ANTHROPIC_PROVIDER_NAME)
   const state = createPiAnthropicState()
   const server = await startPiAnthropicLocalServer(state, options.callbackServerOptions)
-  const { verifier, url } = await createPiAnthropicAuthorizationFlow(state, server.redirectUri)
+  const { verifier, url } = await createPiAnthropicAuthorizationFlow(state, server.redirectUri, scope)
   piAnthropicLog('login flow created', {
     callbackHosts: server.boundHosts,
     callbackPort: server.port,
@@ -2387,23 +2404,58 @@ export async function loginToPiAnthropicOAuth(options: PiAnthropicOAuthLoginOpti
       codeLength: callbackResult.code.length,
       hasState: callbackResult.state.length > 0,
     })
-    const credentials = await exchangePiAnthropicAuthorizationCode(
-      callbackResult.code,
-      callbackResult.state,
-      verifier,
-      server.redirectUri,
-    )
+    return await exchange(callbackResult, verifier, server.redirectUri)
+  } finally {
+    removeAbortListener?.()
+    if (timeout) clearTimeout(timeout)
+    server.close()
+  }
+}
+
+export async function loginToPiAnthropicOAuth(options: PiAnthropicOAuthLoginOptions): Promise<void> {
+  await runPiAnthropicAuthorization(options, PI_ANTHROPIC_SCOPE, async (callback, verifier, redirectUri) => {
+    const credentials = await exchangePiAnthropicAuthorizationCode(callback.code, callback.state, verifier, redirectUri)
     piAnthropicLog('credentials created from callback', {
       hasAccessToken: Boolean(credentials.access),
       hasRefreshToken: Boolean(credentials.refresh),
       expiresInMs: credentials.expires - Date.now(),
     })
     await savePiOAuthProviderAuth(PI_ANTHROPIC_PROVIDER_ID, credentials, options.authPath)
-  } finally {
-    removeAbortListener?.()
-    if (timeout) clearTimeout(timeout)
-    server.close()
-  }
+  })
+}
+
+/** What `claude setup-token` asks for: inference only, valid for a year. */
+const CLAUDE_CODE_LONG_LIVED_TOKEN_SCOPE = 'user:inference'
+const CLAUDE_CODE_LONG_LIVED_TOKEN_SECONDS = 365 * 24 * 60 * 60
+
+export interface ClaudeCodeLongLivedToken {
+  token: string
+  /** Milliseconds since the epoch. */
+  expiresAt: number
+}
+
+/**
+ * Mints the token `claude setup-token` prints: a one-year Claude sign-in that
+ * can only run inference. Nothing is saved here and no refresh token is kept;
+ * the caller decides where the token lives.
+ */
+export async function requestClaudeCodeLongLivedToken(
+  options: PiAnthropicOAuthLoginOptions,
+): Promise<ClaudeCodeLongLivedToken> {
+  return runPiAnthropicAuthorization(options, CLAUDE_CODE_LONG_LIVED_TOKEN_SCOPE, async (callback, verifier, redirectUri) => {
+    const json = await requestPiAnthropicToken(
+      callback.code,
+      callback.state,
+      verifier,
+      redirectUri,
+      CLAUDE_CODE_LONG_LIVED_TOKEN_SECONDS,
+    )
+    if (typeof json.access_token !== 'string' || !json.access_token || typeof json.expires_in !== 'number') {
+      throw new Error('Claude Code token exchange response was missing required fields.')
+    }
+    piAnthropicLog('long-lived token created from callback', { expiresInSeconds: json.expires_in })
+    return { token: json.access_token, expiresAt: Date.now() + json.expires_in * 1000 }
+  })
 }
 
 export async function loginToPiOpenAICodex(options: PiOpenAICodexLoginOptions): Promise<void> {

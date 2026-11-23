@@ -16,6 +16,7 @@ export type RadiusAutomationErrorCode =
   | 'REVISION_CONFLICT'
   | 'WINDOW_NOT_FOUND'
   | 'GROUP_NOT_FOUND'
+  | 'SPACE_NOT_FOUND'
   | 'TAB_NOT_FOUND'
   | 'TAB_NOT_IN_GROUP'
   | 'CROSS_GROUP_MOVE_REQUIRES_FLAG'
@@ -25,6 +26,8 @@ export type RadiusAutomationErrorCode =
   | 'FOREGROUND_FOCUS_NOT_ALLOWED'
   | 'INVALID_REQUEST'
   | 'INTERNAL_ERROR'
+  | 'CHAT_NOT_FOUND'
+  | 'CHAT_TURN_FAILED'
 
 export type RadiusAutomationError = {
   code: RadiusAutomationErrorCode
@@ -33,7 +36,7 @@ export type RadiusAutomationError = {
 }
 
 export type RadiusAutomationCommand = {
-  resource: 'app' | 'window' | 'group' | 'tab'
+  resource: 'app' | 'window' | 'space' | 'group' | 'tab' | 'chat'
   verb: string
   subject?: string
   values?: string[]
@@ -114,16 +117,23 @@ export type RadiusAutomationInstanceDescriptor = {
 }
 
 export const RADIUS_AUTOMATION_CAPABILITIES: Record<string, number> = {
+  'chat.cancel': 1,
+  'chat.events': 1,
+  'chat.reply': 1,
+  'chat.send': 1,
+  'chat.status': 1,
   'events.subscribe': 1,
   'groups.create': 1,
   'groups.get': 1,
   'groups.list': 1,
+  'groups.move': 1,
   'groups.rename': 1,
   'groups.show': 1,
   'tabs.close': 1,
   'tabs.focus': 1,
   'tabs.get': 1,
   'tabs.list': 1,
+  'tabs.move': 1,
   'tabs.navigate': 1,
   'tabs.open': 1,
   'tabs.openAdjacent': 1,
@@ -134,6 +144,112 @@ export const RADIUS_AUTOMATION_CAPABILITIES: Record<string, number> = {
   'windows.focus': 1,
   'windows.get': 1,
   'windows.list': 1,
+  'spaces.list': 1,
+  'spaces.get': 1,
+}
+
+/** Shared CLI/server validation: never silently choose one move destination. */
+export function validateMoveCommand(command: RadiusAutomationCommand): string | null {
+  if (command.verb !== 'move' || !['tab', 'group'].includes(command.resource)) return null
+  const options = command.options ?? {}
+  const allowed = new Set(['windowId', 'spaceId', 'groupId', 'ungrouped', 'index', 'ifWorkspaceRevision', 'timeoutMs', 'idOnly', 'background'])
+  if (Object.keys(options).some(key => !allowed.has(key))) return 'Unsupported option for move'
+  if (!command.subject?.trim() || command.values?.length) return 'move requires exactly one tab or group ID'
+  for (const key of ['spaceId', 'groupId']) {
+    if (options[key] !== undefined && (typeof options[key] !== 'string' || !options[key].trim())) return `${key} requires a non-empty ID`
+  }
+  if (options.ungrouped !== undefined && options.ungrouped !== true) return '--ungrouped must be true'
+  const destinations = Number(options.spaceId !== undefined) + Number(options.groupId !== undefined) + Number(options.ungrouped === true)
+  if (destinations !== 1) return 'move requires exactly one destination: --space, --group, or --ungrouped'
+  if (command.resource === 'group' && options.spaceId === undefined) return 'group move requires --space'
+  if (options.index !== undefined && (!Number.isSafeInteger(options.index) || (options.index as number) < 0 || options.groupId === undefined)) {
+    return '--index requires --group and a non-negative integer'
+  }
+  if (options.ifWorkspaceRevision !== undefined && (!Number.isSafeInteger(options.ifWorkspaceRevision) || (options.ifWorkspaceRevision as number) < 0)) {
+    return '--if-workspace-revision requires a non-negative integer'
+  }
+  return null
+}
+
+/** Where a reader is in a conversation: every event up to `seq` of `turnId` has been read. */
+export type RadiusChatCursor = `${string}:${number}`
+
+export function encodeChatCursor(turnId: string, seq: number): RadiusChatCursor {
+  return `${turnId}:${seq}`
+}
+
+export function decodeChatCursor(value: string): { seq: number; turnId: string } | null {
+  const separator = value.lastIndexOf(':')
+  if (separator <= 0) return null
+  const seq = Number(value.slice(separator + 1))
+  return Number.isSafeInteger(seq) ? { seq, turnId: value.slice(0, separator) } : null
+}
+
+export type RadiusChatTurn = {
+  error?: string
+  id: string
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+}
+
+export type RadiusChatPendingPermission = {
+  permissionId: string
+  toolName?: string
+  turnId: string
+}
+
+/** `chat status`, and the envelope of every `chat events` page. */
+export type RadiusChatStatus = {
+  /** The turn still running, or null when the conversation is idle. */
+  activeTurnId: string | null
+  conversationId: string
+  /** Prompts the agent is waiting on: answer with `chat approve` or `chat deny`. */
+  pendingPermissions: RadiusChatPendingPermission[]
+  turns: RadiusChatTurn[]
+}
+
+export type RadiusChatEventsPage = RadiusChatStatus & {
+  /** Pass back as `--after` to read on from here; unchanged when nothing new arrived. */
+  cursor: RadiusChatCursor | null
+  /** Canonical Radius agent events, each stamped with the cursor that follows it. */
+  events: Array<Record<string, unknown> & { cursor: RadiusChatCursor }>
+  /** More events were ready than fit in this page. */
+  truncated: boolean
+}
+
+export type RadiusChatSendResult = {
+  conversationId: string
+  projectPath: string | null
+  tabId: string
+}
+
+/** Version range of the machine-to-machine hello spoken over SSH. */
+export const RADIUS_MACHINE_PROTOCOL_MIN = 1
+export const RADIUS_MACHINE_PROTOCOL_MAX = 1
+
+export type RadiusMachineInstance = {
+  appVersion: string
+  channel: string
+  /** False when the app's automation protocol does not overlap this CLI's. */
+  compatible: boolean
+  error?: string
+  instanceId: string
+  pid: number
+}
+
+/** What `radius machine hello --json` prints about the Mac it runs on. */
+export type RadiusMachineHello = {
+  arch: string
+  cliVersion: string
+  /** True when this user owns the Mac's console (a logged-in desktop session). */
+  consoleSession: boolean
+  distribution: 'app' | 'npm'
+  hostname: string
+  instances: RadiusMachineInstance[]
+  machineId: string
+  machineProtocol: { min: number; max: number }
+  osVersion: string
+  platform: string
+  user: string
 }
 
 export function encodeTabId(tabId: number): string {

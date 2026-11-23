@@ -7,6 +7,7 @@ import { utilityProcess } from 'electron'
 import type { DiscoverBrowserImportsResult } from '@shared/profiles/contracts'
 import { captureBrowserImportFlowEvent } from '@main/lib/observability/browser-import-sentry-adapter'
 
+import { discoveryScopeArgs, type DiscoveryScope } from './browser-import-discovery-scope.ts'
 import type { BrowserImportDiscoveryWorkerMessage } from './browser-import-discovery-worker.ts'
 
 // Discovery's own subprocess probes are individually time-bounded, so a
@@ -14,32 +15,42 @@ import type { BrowserImportDiscoveryWorkerMessage } from './browser-import-disco
 // against a wedged utility process.
 const DISCOVERY_WORKER_TIMEOUT_MS = 60_000
 
-let inFlightDiscovery: Promise<DiscoverBrowserImportsResult> | null = null
-let inFlightGrantedDiscovery: Promise<DiscoverBrowserImportsResult> | null = null
+type InFlightScans = Map<string, Promise<DiscoverBrowserImportsResult>>
+
+const inFlightDiscovery: InFlightScans = new Map()
+const inFlightGrantedDiscovery: InFlightScans = new Map()
 
 /**
  * Runs `discoverBrowserImports()` in a utility process so its synchronous
  * filesystem sweep and execFileSync probes (sqlite3, osascript, python) never
- * block the main-process event loop. Concurrent callers share one scan;
- * results are not cached beyond the in-flight call.
+ * block the main-process event loop. Pass a scope when the caller already
+ * knows what it wants; without one every source is scanned in full, as the
+ * import wizard's picker needs. Concurrent callers asking for the same scope
+ * share one scan; results are not cached beyond the in-flight call.
  */
-export function discoverBrowserImportsInBackground(): Promise<DiscoverBrowserImportsResult> {
-  if (inFlightDiscovery) return inFlightDiscovery
-  const scan = runDiscoveryWorker().finally(() => {
-    inFlightDiscovery = null
-  })
-  inFlightDiscovery = scan
-  return scan
+export function discoverBrowserImportsInBackground(scope?: DiscoveryScope): Promise<DiscoverBrowserImportsResult> {
+  return sharedScan(inFlightDiscovery, false, scope)
 }
 
 /** Keep the picker's process-wide security scope, without running on the UI thread. */
-export function discoverBrowserImportsWithGrantedAccess(): Promise<DiscoverBrowserImportsResult> {
-  if (inFlightGrantedDiscovery) return inFlightGrantedDiscovery
+export function discoverBrowserImportsWithGrantedAccess(scope?: DiscoveryScope): Promise<DiscoverBrowserImportsResult> {
   // Never reuse an unprivileged prewarm scan that started before the grant.
-  const scan = runDiscoveryWorker(true).finally(() => {
-    inFlightGrantedDiscovery = null
+  return sharedScan(inFlightGrantedDiscovery, true, scope)
+}
+
+function sharedScan(
+  inFlight: InFlightScans,
+  preserveProcessAccess: boolean,
+  scope?: DiscoveryScope,
+): Promise<DiscoverBrowserImportsResult> {
+  const scopeArgs = discoveryScopeArgs(scope)
+  const key = scopeArgs.join(' ')
+  const existing = inFlight.get(key)
+  if (existing) return existing
+  const scan = runDiscoveryWorker(preserveProcessAccess, scopeArgs).finally(() => {
+    inFlight.delete(key)
   })
-  inFlightGrantedDiscovery = scan
+  inFlight.set(key, scan)
   return scan
 }
 
@@ -57,15 +68,15 @@ function discoveryWorkerEntryPath(): string {
   return candidates[0]
 }
 
-function runDiscoveryWorker(preserveProcessAccess = false): Promise<DiscoverBrowserImportsResult> {
+function runDiscoveryWorker(preserveProcessAccess: boolean, scopeArgs: string[]): Promise<DiscoverBrowserImportsResult> {
   const startedAt = Date.now()
   const accessMode = preserveProcessAccess ? 'granted' : 'initial'
   captureBrowserImportFlowEvent('discovery', 'started', { accessMode })
   let worker: ReturnType<typeof utilityProcess.fork> | Worker
   try {
     worker = preserveProcessAccess
-      ? new Worker(discoveryWorkerEntryPath())
-      : utilityProcess.fork(discoveryWorkerEntryPath(), [], {
+      ? new Worker(discoveryWorkerEntryPath(), { argv: scopeArgs })
+      : utilityProcess.fork(discoveryWorkerEntryPath(), scopeArgs, {
           serviceName: 'browser-import-discovery',
         })
   } catch (error) {

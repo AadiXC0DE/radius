@@ -16,10 +16,11 @@
   [badge addSubview:numberLabel];
 
   NSTextField* stepLabel = [NSTextField labelWithString:text];
-  stepLabel.font = RadiusNuxSansFont(14.5, NSFontWeightRegular);
-  stepLabel.textColor = HexColor(0x6C6C70);
+  stepLabel.font = self.embeddedInNux ? [NSFont systemFontOfSize:13] : RadiusNuxSansFont(14.5, NSFontWeightRegular);
+  stepLabel.textColor = self.embeddedInNux ? NSColor.secondaryLabelColor : HexColor(0x6C6C70);
   stepLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-  stepLabel.frame = NSMakeRect(30.0, y - 1.0, 430.0, 23.0);
+  stepLabel.frame = NSMakeRect(30.0, y - 1.0, self.embeddedInNux ? MAX(0,NSWidth(view.bounds)-30) : 430.0, 36.0);
+  if(self.embeddedInNux){stepLabel.maximumNumberOfLines=2;stepLabel.cell.wraps=YES;stepLabel.lineBreakMode=NSLineBreakByWordWrapping;}
   [view addSubview:stepLabel];
 }
 
@@ -27,6 +28,11 @@
                             imagePath:(NSString*)imagePath
                         targetAppName:(NSString*)targetAppName {
   self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Radius";
+  if (self.embeddedInNux) {
+    self.nuxSafariExportImagePath = imagePath;
+    [self installNuxSafariInView:parentView];
+    return;
+  }
 
   NSTextField* title = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Import from Safari")];
   title.font = BrowserImportDisplayTitleFont(25.0, NSFontWeightSemibold);
@@ -98,15 +104,22 @@
 
 - (void)finishSafariArchiveSelection:(NSString*)path fromWindow:(NSWindow*)panel {
   if (path.length == 0) return;
+  if (self.embeddedInNux && (self.nuxImportRequested || self.currentImportStepContent != self.safariContent)) return;
   EmitNuxAnalyticsInteraction(@"import_safari_archive_selected", @{
     @"source" : @"safari",
   });
   self.safariArchivePath = path;
   [self.safariDropZone setArchivePath:path];
+  if (self.embeddedInNux) {
+    self.nuxSafariButton.enabled = YES;
+    [self refreshEmbeddedNuxNavigation];
+    return; // Choosing an archive is not the final explicit Import action.
+  }
   [self finishWithResponse:kBrowserImportSafariArchiveResponse panel:panel closePanel:NO importPasswords:NO];
 }
 
 - (void)safariChooseArchive:(id)sender {
+  if (self.cancellationRequested || self.safariArchivePanel) return;
   EmitNuxAnalyticsInteraction(@"import_safari_file_picker_opened", @{
     @"source" : @"safari",
   });
@@ -120,12 +133,17 @@
     openPanel.allowedContentTypes = @[ zipType ];
   }
   openPanel.prompt = @"Choose File";
-  if ([openPanel runModal] == NSModalResponseOK) {
+  self.safariArchivePanel = openPanel;
+  NSModalResponse response;
+  @try { response = [self runModalForImportWindow:openPanel]; }
+  @finally { self.safariArchivePanel = nil; }
+  if (!self.cancellationRequested && response == NSModalResponseOK) {
     [self finishSafariArchiveSelection:openPanel.URL.path fromWindow:panel];
   }
 }
 
 - (void)safariArchiveDropped:(NSString*)path {
+  if (self.cancellationRequested) return;
   [self finishSafariArchiveSelection:path fromWindow:self.safariContent.window];
 }
 
@@ -209,7 +227,7 @@
   // The browser-selection hero can contain large browser artwork near the right
   // edge. Do not crossfade it underneath the progress hero, or that outgoing
   // Chrome mark reads as a mispositioned progress icon.
-  [self showImportStepView:self.importContent direction:1.0 animated:NO];
+  [self showImportStepView:self.importContent direction:1.0 animated:self.embeddedInNux];
 
   if (self.importFlowView) {
     [self.importFlowView stopAnimation];
@@ -227,6 +245,10 @@
   NSArray<NSDictionary*>* importItems = [self visibleImportItemsForBrowserId:browserId
                                                               includeSecrets:includeSecrets
                                                                importItemIds:importItemIds];
+  if (self.embeddedInNux) {
+    [self renderNuxProgress:importItems browserId:browserId];
+    return;
+  }
 
   const CGFloat leftWidth = 540.0;
   const CGFloat panelHeight = self.importContent.bounds.size.height;
@@ -294,6 +316,10 @@
                      panel:(NSWindow*)panel
                 closePanel:(BOOL)closePanel
            importPasswords:(BOOL)importPasswords {
+  if (self.cancellationRequested) {
+    [self requestImportCancellation];
+    return;
+  }
   self.modalResponse = response;
   self.importPasswords = importPasswords;
   [NSApp stopModalWithCode:response];
@@ -307,7 +333,8 @@
 }
 
 - (void)next:(id)sender {
-  if (self.selectedBrowserIds.count == 0) return;
+  if (self.embeddedInNux && self.nuxImportRequested) return;
+  if (self.selectedBrowserIds.count == 0 || !self.nextButton.enabled) return;
   EmitNuxAnalyticsInteraction(@"import_next_selected", nil);
   NSWindow* panel = [sender window];
   [self finishWithResponse:kBrowserImportNextResponse panel:panel closePanel:NO importPasswords:NO];
@@ -326,12 +353,14 @@
 }
 
 - (void)skipPasswordImport:(id)sender {
+  if (self.embeddedInNux) return;
   EmitNuxAnalyticsInteraction(@"import_passwords_skipped", nil);
   NSWindow* panel = [sender window];
   [self finishWithResponse:NSModalResponseOK panel:panel closePanel:NO importPasswords:NO];
 }
 
 - (void)confirmPasswordImport:(id)sender {
+  if (self.embeddedInNux) return;
   EmitNuxAnalyticsInteraction(@"import_passwords_confirmed", nil);
   NSWindow* panel = [sender window];
   if ([sender respondsToSelector:@selector(setEnabled:)]) {
@@ -344,7 +373,11 @@
   if (self.importFlowView) {
     [self.importFlowView stopAnimation];
   }
-  if (self.modalResponse == NSModalResponseCancel) {
+  // Final drain can close a retained standalone panel after its wait ended.
+  // Never stop a foreign or newer modal while releasing that old panel.
+  NSWindow* closingWindow = notification.object;
+  if (self.modalResponse == NSModalResponseCancel && closingWindow &&
+      self.importModalWindows.lastObject == closingWindow && NSApp.modalWindow == closingWindow) {
     [NSApp stopModalWithCode:NSModalResponseCancel];
   }
 }
@@ -361,3 +394,7 @@
 }
 
 @end
+
+// Keep the NUX-only presentation outside BrowserImportDialogHelper's implementation.
+// The standalone Settings importer continues to use ImportFlowAnimationView unchanged.
+#import "../../ui/nux_import_transfer.inc.mm"

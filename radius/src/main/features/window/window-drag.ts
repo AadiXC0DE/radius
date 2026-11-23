@@ -13,6 +13,7 @@
 // on those platforms.
 
 import { BrowserWindow, ipcMain } from 'electron'
+import { activeProfileSpaceWindow, profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
 
 import { getNativeWindowDragBridge } from '@main/features/window/native-window-drag-bridge'
 import { getNativeBrowserShellPageWindowDragRect } from '@main/features/native-shell/native-browser-shell'
@@ -33,16 +34,18 @@ export function registerWindowDragHandlers(): void {
       if (!bridge.isAvailable()) return false
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) return false
+      if (activeProfileSpaceWindow(sourceWindow) !== sourceWindow) return false
+      const host = profileSpaceHost(sourceWindow)
       if (request?.pageWebContentsId !== undefined) {
         if (!Number.isSafeInteger(request.pageWebContentsId) || request.pageWebContentsId <= 0) return false
         const rect = getNativeBrowserShellPageWindowDragRect(event.sender, request.pageWebContentsId)
-        return rect !== null && bridge.beginPageWindowDrag(sourceWindow.getNativeWindowHandle(), rect)
+        return rect !== null && bridge.beginPageWindowDrag(host.getNativeWindowHandle(), rect)
       }
       const screenX = Number(request?.screenX)
       const screenY = Number(request?.screenY)
       if (!Number.isFinite(screenX) || !Number.isFinite(screenY)) return false
       return bridge.beginWindowDrag(
-        sourceWindow.getNativeWindowHandle(),
+        host.getNativeWindowHandle(),
         screenX,
         screenY,
       )

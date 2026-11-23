@@ -53,6 +53,12 @@ import { useChatAuthFallback } from '@renderer/features/chat/host/hooks/use-chat
 import { useChatErrorRetry } from '@renderer/features/chat/host/hooks/use-chat-error-retry'
 import { useChatSend, type PreparedChatSend } from '@renderer/features/chat/host/hooks/use-chat-send'
 import {
+  deliverConnectHeldSend,
+  heldSendOwnsDraft,
+  useAgentConnectGate,
+  type AgentConnectGate,
+} from '@renderer/features/chat/hooks/use-agent-connect-gate'
+import {
   useStaleResumeGate,
   type StaleResumeGate,
 } from '@renderer/features/chat/hooks/use-stale-resume-gate'
@@ -162,6 +168,7 @@ import { debugChatReviewDiff, warnChatReviewDiff } from '@renderer/features/chat
 import { AgentItemRenderer } from './agent-item-renderer'
 import { CitationSourceProvider } from './citation-source-context'
 import { useConversationSources } from './use-conversation-sources'
+import { AgentConnectBanner } from './agent-connect-banner'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
 import { SubagentWorkspace, type SubagentWorkspaceProps } from '@inspector/chat-ui/tools'
@@ -1515,6 +1522,8 @@ export interface ChatComposerController {
   queue: ChatInputProps['queue']
   promptHistory: ChatInputProps['promptHistory']
   preSendNotice?: ChatInputProps['preSendNotice']
+  /** Shown above the composer while a send is held for a provider sign-in. */
+  connectBanner?: React.ReactNode
   shellClassName?: ChatInputProps['shellClassName']
   editor: ChatInputProps['editor']
   shortcuts: ChatInputProps['shortcuts']
@@ -1599,8 +1608,23 @@ function ShellChatComposerControllerHost({
     restoreAttachments,
   } = attachments
   const isStreaming = session.isStreaming
-  const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(session.agentRuns)
+  const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(session.agentRuns, session.activeTurnId)
   const staleResumeGateRef = React.useRef<StaleResumeGate<PreparedChatSend> | null>(null)
+  const agentConnectGateRef = React.useRef<AgentConnectGate<PreparedChatSend> | null>(null)
+  // The composer's draft changed: text edited, attachment added or removed,
+  // page card removed. A send held by either gate was made from the draft as
+  // it was, so it is given up; the user sends again from what is there now.
+  const noteComposerDraftChanged = React.useCallback(() => {
+    agentConnectGateRef.current?.draftChanged()
+    staleResumeGateRef.current?.cancel()
+  }, [])
+  // A gate-held send can wait on sign-in or on the stale-session warning while
+  // the composer stays editable; each carries the draft version it started from.
+  const composerDraftVersion = React.useCallback(() => agentConnectGateRef.current?.draftVersion(), [])
+  const heldSendStillOwnsDraft = React.useCallback(
+    (held: PreparedChatSend) => heldSendOwnsDraft(held.draftVersion, composerDraftVersion()),
+    [composerDraftVersion],
+  )
   const prewarmRef = React.useRef<{ key: string; requestedAtMs: number } | null>(null)
   // Queued messages live in a module store keyed per conversation: they
   // survive tab/conversation switches and unmounts, and the store's
@@ -1956,11 +1980,18 @@ function ShellChatComposerControllerHost({
     beginConversationTurn: hostActions.beginConversationTurn,
     editorRef,
     clearEditorContent: () => clearSubmittedComposerEditorContent(editorRef),
+    draftVersion: composerDraftVersion,
     preSendGate: (prepared) => {
-      const gate = staleResumeGateRef.current
-      if (!gate) return Promise.resolve(false)
       const provider = (prepared.runtime ?? chatContext.runtime).provider
-      return gate.gate(prepared, activeConversation.conversation.id, provider)
+      // A provider that is not connected cannot run the turn at all, so this
+      // comes before the cost warning about resuming a stale session.
+      const connectGate = agentConnectGateRef.current
+      return (connectGate ? connectGate.gate(prepared, provider) : Promise.resolve(false)).then((held) => {
+        if (held) return true
+        const gate = staleResumeGateRef.current
+        if (!gate) return false
+        return gate.gate(prepared, activeConversation.conversation.id, provider)
+      })
     },
   })
 
@@ -2055,9 +2086,11 @@ function ShellChatComposerControllerHost({
     onClearQuoteAttachments,
   ])
   const proceedHeldStaleSend = React.useCallback((held: PreparedChatSend) => {
-    clearComposerAfterHeldSend()
+    // The composer stays editable while a send is held. If the draft changed
+    // since, the held send still goes out, but what is there now is kept.
+    if (heldSendStillOwnsDraft(held)) clearComposerAfterHeldSend()
     void handleSendPrepared(held).catch(() => undefined)
-  }, [clearComposerAfterHeldSend, handleSendPrepared])
+  }, [clearComposerAfterHeldSend, handleSendPrepared, heldSendStillOwnsDraft])
   const summarizeThenSendHeldSend = React.useCallback((held: PreparedChatSend, summarizeCommand: string) => {
     // Sequencing rides the host-owned queue: the compact command is enqueued
     // ahead of the held message and the store drains in order, waiting for
@@ -2069,7 +2102,7 @@ function ShellChatComposerControllerHost({
       activeConversation.conversation.id,
       held.runtime ?? chatContext.runtime,
     )
-    clearComposerAfterHeldSend()
+    if (heldSendStillOwnsDraft(held)) clearComposerAfterHeldSend()
     void (async () => {
       const enqueue = (
         prepared: PreparedChatSend,
@@ -2102,6 +2135,7 @@ function ShellChatComposerControllerHost({
     activeConversation.scopeId,
     chatContext,
     clearComposerAfterHeldSend,
+    heldSendStillOwnsDraft,
     hostActions,
     prepareSendText,
     quoteAttachments,
@@ -2123,6 +2157,62 @@ function ShellChatComposerControllerHost({
     onSummarizeFirst: summarizeThenSendHeldSend,
   })
   staleResumeGateRef.current = staleResumeGate
+
+  const { statuses: agentAuthStatuses } = useAgentAuthStatuses()
+  const agentConnectionStatus = React.useMemo(
+    () => buildProviderConnectionStatus(agentAuthStatuses),
+    [agentAuthStatuses],
+  )
+  const connectAgentHarness = React.useCallback(
+    (provider: string) => window.browserShell.connectAgentHarness({ provider }),
+    [],
+  )
+  const checkAgentHarness = React.useCallback(
+    (provider: string) => window.browserShell.connectAgentHarness({ provider, mode: 'check' }),
+    [],
+  )
+  const openAgentSettings = React.useCallback(() => {
+    void window.browserShell.openSettings({ section: 'chat' })
+  }, [])
+  const activeConversationIdRef = useLatestRef(activeConversation.conversation.id)
+  const proceedConnectHeldSend = React.useCallback((held: PreparedChatSend) => {
+    const conversationId = activeConversation.conversation.id
+    void deliverConnectHeldSend(held, {
+      staleResumeGate: staleResumeGateRef.current,
+      conversationId,
+      provider: (held.runtime ?? chatContext.runtime).provider,
+      // Sending clears the composer, so nothing may have changed in it either.
+      isStillCurrent: () => activeConversationIdRef.current === conversationId
+        && heldSendStillOwnsDraft(held),
+      send: proceedHeldStaleSend,
+    }).catch(() => undefined)
+  }, [activeConversation.conversation.id, activeConversationIdRef, chatContext.runtime, heldSendStillOwnsDraft, proceedHeldStaleSend])
+  const agentConnectGate = useAgentConnectGate<PreparedChatSend>({
+    connectionStatus: agentConnectionStatus,
+    scopeKey: activeConversation.conversation.id,
+    connect: connectAgentHarness,
+    check: checkAgentHarness,
+    openSettings: openAgentSettings,
+    onProceed: proceedConnectHeldSend,
+    // The banner takes the place of an error left by an earlier attempt.
+    onHold: session.clearError,
+  })
+  agentConnectGateRef.current = agentConnectGate
+  // A send held for sign-in is given up once the draft it came from changes;
+  // delivering it would clear what the user has written or attached since.
+  const lastDraftHtmlRef = React.useRef<string | null>(null)
+  const handleInputContentChange = React.useCallback<typeof setInputContent>((content) => {
+    const html = content.html ?? content.text
+    if (lastDraftHtmlRef.current !== html) {
+      lastDraftHtmlRef.current = html
+      noteComposerDraftChanged()
+    }
+    setInputContent(content)
+  }, [noteComposerDraftChanged, setInputContent])
+  const composerAttachmentsKey = `${imageAttachments.map(item => item.id).join(',')}|${quoteAttachments.map(item => item.id).join(',')}`
+  React.useEffect(() => {
+    noteComposerDraftChanged()
+  }, [composerAttachmentsKey, noteComposerDraftChanged])
 
   const handleSteerWithContentOrQueue = React.useCallback(
     async (content: { text: string; html: string }): Promise<boolean> => {
@@ -2417,7 +2507,11 @@ function ShellChatComposerControllerHost({
         mentionedTabPageItems,
         isCurrentTabAttachmentId: isPageAttachmentId,
         isMentionedTabAttachmentId,
-        onRemoveCurrentTab: removeCurrentTabAttachment,
+        onRemoveCurrentTab: (id) => {
+          // Removing a page card changes what a held message would send.
+          noteComposerDraftChanged()
+          removeCurrentTabAttachment(id)
+        },
         onRemoveMentionedTab: (id) => removeMentionedTabFromEditor(editorRef.current, id),
       }),
     [
@@ -2426,6 +2520,7 @@ function ShellChatComposerControllerHost({
       currentTabPageItems,
       editorRef,
       mentionedTabPageItems,
+      noteComposerDraftChanged,
       removeCurrentTabAttachment,
     ],
   )
@@ -2475,6 +2570,8 @@ function ShellChatComposerControllerHost({
       favorites: modelFavorites,
       keybindings: composerKeybindings,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
+      // Same sign-in and banner a held message gets, not a trip to Settings.
+      onConnectProvider: (provider: string) => agentConnectGateRef.current?.requestConnect(provider),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }),
@@ -2518,7 +2615,7 @@ function ShellChatComposerControllerHost({
       workspacePath: chatContext.identity.cwdPath,
       extensions: inputExtensions,
       onLongTextPaste: capabilities.attachments ? attachments.addPastedText : undefined,
-      onContentChange: setInputContent,
+      onContentChange: handleInputContentChange,
       onEditorReady: handleEditorReady,
       onFocus: handleComposerFocus,
       onSendWithContent: handleSendWithContent,
@@ -2544,7 +2641,7 @@ function ShellChatComposerControllerHost({
       inputExtensions,
       attachments.addPastedText,
       capabilities.attachments,
-      setInputContent,
+      handleInputContentChange,
     ],
   )
   const shortcutsFeature = React.useMemo(
@@ -2589,6 +2686,7 @@ function ShellChatComposerControllerHost({
       queue: queueFeature,
       promptHistory: promptHistoryFeature,
       preSendNotice: staleResumeGate.notice,
+      connectBanner: <AgentConnectBanner banner={agentConnectGate.banner} />,
       editor: editorFeature,
       shortcuts: shortcutsFeature,
       showBranchDropdown,
@@ -2618,6 +2716,7 @@ function ShellChatComposerControllerHost({
       showBranchDropdown,
       speedFeature,
       staleResumeGate.notice,
+      agentConnectGate.banner,
     ],
   )
 
@@ -2634,6 +2733,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
 
   return (
     <div className="browser-shell-chat-composer-stack">
+      {controller.connectBanner}
       {showBranchDropdown ? (
         <div className="newtab-controls chat-input-project-strip">
           <ChatBranchDropdown

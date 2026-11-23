@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import { buildClaudeOtherMacsRows, CLAUDE_OTHER_MACS_ROW_IDS } from '../../src/main/features/settings/claude-other-macs-snapshot'
+import { arrangeNativeSettingsPanes } from '../../src/shared/settings/presentation'
+import type { NativeSettingsPaneSnapshot, SettingsSectionId } from '../../src/shared/settings/types'
+
+const formatDate = (time: number) => `day ${time}`
+const rowsFor = (options: Partial<Parameters<typeof buildClaudeOtherMacsRows>[0]> & { on?: boolean; lend?: boolean } = {}) => buildClaudeOtherMacsRows({
+  preferences: { claudeCodeOtherMacs: options.on ?? true, claudeCodeLendSignIn: options.lend ?? false },
+  signIn: options.signIn ?? { state: 'signed-out' },
+  codexSignIn: options.codexSignIn ?? { state: 'signed-out' },
+  macNames: options.macNames ?? ['mini'],
+  formatDate,
+})
+
+test('with the switch off only the switch is shown, and it says how to add a Mac', () => {
+  const rows = rowsFor({ on: false, macNames: [] })
+  assert.deepEqual(rows.map(row => row.id), ['claude-other-macs-header', 'claude-other-macs'])
+  assert.equal(rows[1].checkboxValue, false)
+  assert.deepEqual(rows[1].actionPayload, { type: 'update-preference', key: 'claudeCodeOtherMacs', value: true })
+  assert.match(rows[1].description ?? '', /radius machine add <ssh host>/)
+  assert.match(rowsFor({ on: false, macNames: ['mini', 'studio'] })[1].description ?? '', /Your other Macs: mini, studio\./)
+})
+
+test('with the switch on the sign-in row offers the one action that fits its state', () => {
+  const signInRow = (signIn: Parameters<typeof buildClaudeOtherMacsRows>[0]['signIn']) => rowsFor({ signIn })[2]
+  assert.deepEqual(rowsFor().map(row => row.id), [...CLAUDE_OTHER_MACS_ROW_IDS])
+
+  const signedOut = signInRow({ state: 'signed-out' })
+  assert.equal(signedOut.buttonLabel, 'Sign In…')
+  assert.deepEqual(signedOut.actionPayload, { type: 'claude-other-macs-sign-in', operation: 'sign-in' })
+
+  const running = signInRow({ state: 'signing-in' })
+  assert.equal(running.buttonLabel, 'Cancel')
+  assert.equal(running.statusAccessory, 'loading')
+  assert.deepEqual(running.actionPayload, { type: 'claude-other-macs-sign-in', operation: 'cancel' })
+
+  // The moment the token is being written is shown without a button.
+  const saving = signInRow({ state: 'saving' })
+  assert.equal(saving.buttonLabel, undefined)
+  assert.equal(saving.actionPayload, undefined)
+  assert.equal(saving.statusAccessory, 'loading')
+
+  const signedIn = signInRow({ state: 'signed-in', expiresAt: 7 })
+  assert.equal(signedIn.description, 'Signed in until day 7.')
+  assert.deepEqual(signedIn.actionPayload, { type: 'claude-other-macs-sign-in', operation: 'sign-out' })
+  assert.equal(signInRow({ state: 'signed-in' }).description, 'Signed in.')
+
+  const expired = signInRow({ state: 'expired', expiresAt: 3 })
+  assert.equal(expired.description, 'The sign-in ended on day 3.')
+  assert.deepEqual(expired.actionPayload, { type: 'claude-other-macs-sign-in', operation: 'sign-in' })
+
+  const lend = rowsFor({ lend: true })[3]
+  assert.equal(lend.checkboxValue, true)
+  assert.deepEqual(lend.actionPayload, { type: 'update-preference', key: 'claudeCodeLendSignIn', value: false })
+})
+
+test('Codex has its own sign-in row for other Macs, and the switch names both agents', () => {
+  assert.equal(rowsFor()[1].label, 'Let Claude Code and Codex work on my other Macs')
+  const codexRow = (codexSignIn: Parameters<typeof buildClaudeOtherMacsRows>[0]['codexSignIn']) => rowsFor({ codexSignIn })[4]
+
+  const signedOut = codexRow({ state: 'signed-out' })
+  assert.equal(signedOut.id, 'codex-other-macs-sign-in')
+  assert.equal(signedOut.label, 'Codex sign-in for other Macs')
+  assert.equal(signedOut.buttonLabel, 'Sign In…')
+  assert.match(signedOut.description ?? '', /with your ChatGPT account\. The sign-in stays on this Mac/)
+  assert.deepEqual(signedOut.actionPayload, { type: 'codex-other-macs-sign-in', operation: 'sign-in' })
+
+  const running = codexRow({ state: 'signing-in' })
+  assert.equal(running.buttonLabel, 'Cancel')
+  assert.equal(running.statusAccessory, 'loading')
+  assert.deepEqual(running.actionPayload, { type: 'codex-other-macs-sign-in', operation: 'cancel' })
+
+  const signedIn = codexRow({ state: 'signed-in' })
+  assert.equal(signedIn.buttonLabel, 'Sign Out')
+  assert.deepEqual(signedIn.actionPayload, { type: 'codex-other-macs-sign-in', operation: 'sign-out' })
+
+  // Hidden with the switch off, like the Claude sign-in.
+  assert.equal(rowsFor({ on: false }).some(row => row.id === 'codex-other-macs-sign-in'), false)
+})
+
+test('the rows sit under their own header at the end of the AI page', () => {
+  const pane = (id: SettingsSectionId, rows: NativeSettingsPaneSnapshot['rows']): NativeSettingsPaneSnapshot => ({
+    id, label: id, title: id, toolbarLabel: id, toolbarIcon: 'gearshape', kind: 'rows', rows,
+  })
+  const otherMacs = rowsFor({ signIn: { state: 'signed-in', expiresAt: 7 } })
+  const panes = {
+    account: pane('account', []), tabs: pane('tabs', []), privacy: pane('privacy', []), about: pane('about', []),
+    chat: pane('chat', []),
+    advanced: pane('advanced', [
+      { id: 'radius-config', label: 'Open config.toml' },
+      { id: 'advanced-chat-header', label: 'Chat', kind: 'section-header' },
+      { id: 'completion-sound', label: 'Agent Completion Sound' },
+      ...otherMacs,
+    ]),
+  } as Record<SettingsSectionId, NativeSettingsPaneSnapshot>
+  arrangeNativeSettingsPanes(panes)
+  assert.deepEqual(panes.chat.rows!.map(row => row.id), ['ai-preferences-header', 'completion-sound', ...CLAUDE_OTHER_MACS_ROW_IDS])
+  assert.deepEqual(panes.advanced.rows!.map(row => row.id), ['radius-config'])
+  // Moved, not copied: the buttons keep the exact action objects.
+  assert.ok(panes.chat.rows!.includes(otherMacs[2]))
+})
+
+test('closing Settings cancels a sign-in left open in the browser, like the other sign-ins there', () => {
+  const router = readFileSync(new URL('../../src/main/features/settings/settings-router.ts', import.meta.url), 'utf8')
+  assert.match(router, /function cancelSettingsOAuthSignInFlows\(\)[\s\S]*?claudeOtherMacsSignIn\(\)\.cancel\(\)\n  codexOtherMacsSignIn\(\)\.cancel\(\)\n\}/)
+})
+
+test('Settings redraws when the browser part of a sign-in ends, so a stale Cancel is not left on screen', () => {
+  const router = readFileSync(new URL('../../src/main/features/settings/settings-router.ts', import.meta.url), 'utf8')
+  assert.match(router, /const redraw = \(\) => scheduleMacPresenterRefresh\(\{ harnessAuthMode: 'cached' \}\)\n\s+void signIn\.signIn\(\{ onSaving: redraw \}\)/)
+})

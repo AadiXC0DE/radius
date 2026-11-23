@@ -357,6 +357,8 @@ export interface KeyEvent {
  * Interface for libghostty-vt WASM exports
  */
 export interface GhosttyWasmExports extends WebAssembly.Exports {
+  radius_ghostty_set_cell_size(handle: TerminalHandle, width: number, height: number): void;
+  radius_ghostty_graphics_placements(handle: TerminalHandle, out: number, capacity: number): number;
   memory: WebAssembly.Memory;
   radius_ghostty_terminal_set_colors(handle: TerminalHandle, values: number): void;
   radius_ghostty_history_row_wrapped(handle: TerminalHandle, row: number): boolean;
@@ -561,6 +563,7 @@ export type TerminalHandle = number;
  * Cell structure matching ghostty_cell_t in C (16 bytes)
  */
 export interface GhosttyCell {
+  bg_default?: boolean; // byte 15: distinguish default from explicit black for image layering
   codepoint: number; // u32 (Unicode codepoint - first codepoint of grapheme)
   fg_r: number; // u8 (foreground red)
   fg_g: number; // u8 (foreground green)

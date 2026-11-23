@@ -10,11 +10,13 @@ import {
 } from '../pi/codex-runtime-settings.ts'
 
 export const CODEX_BRIDGE_PROVIDER_ID = 'codex-bridge' as const
+export const CODEX_BRIDGE_ASTRA_6_2_MODEL_ID = 'gpt-6.2-astra' as const
+export const CODEX_BRIDGE_SOL_6_2_MODEL_ID = 'gpt-6.2-sol' as const
 export const CODEX_BRIDGE_ASTRA_MODEL_ID = 'gpt-6-astra' as const
 export const CODEX_BRIDGE_SOL_MODEL_ID = 'gpt-6.1-sol' as const
 export const CODEX_BRIDGE_TERRA_MODEL_ID = 'gpt-6.1-terra' as const
 export const CODEX_BRIDGE_LUNA_MODEL_ID = 'gpt-6-luna' as const
-export const CODEX_BRIDGE_DEFAULT_MODEL_ID = CODEX_BRIDGE_SOL_MODEL_ID
+export const CODEX_BRIDGE_DEFAULT_MODEL_ID = CODEX_BRIDGE_SOL_6_2_MODEL_ID
 export const CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID =
   `${CODEX_BRIDGE_PROVIDER_ID}/${CODEX_BRIDGE_DEFAULT_MODEL_ID}` as const
 export const CODEX_BRIDGE_PRIORITY_SERVICE_TIER = 'priority' as const
@@ -61,6 +63,8 @@ const CODEX_BRIDGE_REASONING_LEVELS: readonly PiCodexIntelligenceLevel[] = [
   'ultra',
 ]
 const CODEX_BRIDGE_PRIORITY_MODEL_IDS = new Set([
+  CODEX_BRIDGE_ASTRA_6_2_MODEL_ID,
+  CODEX_BRIDGE_SOL_6_2_MODEL_ID,
   CODEX_BRIDGE_ASTRA_MODEL_ID,
   CODEX_BRIDGE_SOL_MODEL_ID,
   CODEX_BRIDGE_TERRA_MODEL_ID,
@@ -204,7 +208,8 @@ export function supportedIntelligenceLevelsForCodexBridgeRuntimeModel(
   if (!isCodexBridgeRuntimeModel(runtimeModelId)) return [PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL]
   const modelId = codexModelFromRuntimeModel(runtimeModelId)
   // Match Codex's model catalog, including harness-level Ultra delegation.
-  if (modelId === CODEX_BRIDGE_ASTRA_MODEL_ID || modelId === CODEX_BRIDGE_SOL_MODEL_ID
+  if (modelId === CODEX_BRIDGE_ASTRA_6_2_MODEL_ID || modelId === CODEX_BRIDGE_SOL_6_2_MODEL_ID
+    || modelId === CODEX_BRIDGE_ASTRA_MODEL_ID || modelId === CODEX_BRIDGE_SOL_MODEL_ID
     || modelId === CODEX_BRIDGE_TERRA_MODEL_ID || modelId === 'gpt-6-sol') {
     return CODEX_BRIDGE_REASONING_LEVELS.filter((level) => level !== 'off')
   }

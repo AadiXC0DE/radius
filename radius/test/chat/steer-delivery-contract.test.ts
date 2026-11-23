@@ -121,7 +121,7 @@ test('renderer policy points re-deliver a refused steer instead of dropping it',
   // Command bridge: an undeliverable steer returns to the host queue instead
   // of immediately re-entering startTurn and attempting the same steer again.
   assert.match(bridgeSource, /const fallBackToQueue = \(reason: string\): CommandOutcome => \{/)
-  assert.match(bridgeSource, /return fallBackToQueue\('no active turn to steer'\)/)
+  assert.match(bridgeSource, /fallBackToQueue\('no active turn to steer'\)/)
   assert.match(bridgeSource, /fallBackToQueue\(response\?\.error \?\? 'steer rejected'\)/)
   assert.match(bridgeSource, /enqueuePageChatMessage\(session\.context, \{/)
 })

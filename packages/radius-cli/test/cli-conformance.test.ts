@@ -18,6 +18,68 @@ const execFileAsync = promisify(execFile)
 const cli = resolve(import.meta.dirname, '../dist/radius')
 const packageVersion = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8')).version as string
 
+test('move and space commands negotiate capabilities and preserve explicit destinations', async () => {
+  const cases = [
+    { args: ['tab', 'move', 'tab_12', '--group', 'group_target', '--index', '0'], capability: 'tabs.move', options: { groupId: 'group_target', index: 0 } },
+    { args: ['tab', 'move', 'tab_12', '--ungrouped'], capability: 'tabs.move', options: { ungrouped: true } },
+    { args: ['tab', 'move', 'tab_12', '--space', 'space-work'], capability: 'tabs.move', options: { spaceId: 'space-work' } },
+    { args: ['group', 'move', 'group_source', '--space', 'space-work'], capability: 'groups.move', options: { spaceId: 'space-work' } },
+    { args: ['space', 'list'], capability: 'spaces.list', options: {} },
+    { args: ['space', 'get', 'space-work'], capability: 'spaces.get', options: {} },
+  ]
+  for (const entry of cases) {
+    let received: RadiusAutomationCommand | undefined
+    await withFakeRadius(request => {
+      if (request.method === 'handshake') return { id: request.id, ok: true, value: {
+        appVersion: 'test', capabilities: { [entry.capability]: 1 }, channel: 'development', instanceId: 'fake', protocol: 1,
+      } }
+      received = request.params?.command as RadiusAutomationCommand
+      return { id: request.id, ok: true, value: { id: 'receipt' } }
+    }, async env => {
+      const result = await execFileAsync(cli, [...entry.args, '--json'], { env })
+      assert.deepEqual(JSON.parse(result.stdout), { id: 'receipt' })
+    })
+    assert.deepEqual(received, {
+      resource: entry.args[0], verb: entry.args[1], ...(entry.args[2] ? { subject: entry.args[2] } : {}), values: [],
+      options: { ...entry.options, windowId: 'window_1', timeoutMs: 10_000 },
+    })
+  }
+})
+
+test('invalid move destinations fail before connecting or mutating', async () => {
+  for (const args of [
+    ['tab', 'move', 'tab_12'],
+    ['tab', 'move', 'tab_12', '--group', 'g', '--space', 's'],
+    ['tab', 'move', 'tab_12', '--group', 'g', '--ungrouped'],
+    ['group', 'move', 'g', '--group', 'other'],
+    ['tab', 'move', 'tab_12', 'tab_13', '--space', 's'],
+    ['tab', 'move', 'tab_12', '--group', '--ungrouped'],
+    ['tab', 'move', 'tab_12', '--space', 's', '--index', '0'],
+    ['tab', 'move', 'tab_12', '--group', 'g', '--index', 'NaN'],
+    ['tab', 'move', 'tab_12', '--group', 'g', '--index', '-1'],
+    ['tab', 'move', 'tab_12', '--group', 'g', '--index', '0.5'],
+    ['tab', 'move', 'tab_12', '--group', 'g', '--right-of', 'tab_13'],
+    ['tab', 'move', 'tab_12', '--group', 'g', '--if-workspace-revision', 'NaN'],
+  ]) {
+    await assert.rejects(execFileAsync(cli, [...args, '--json']), (error: unknown) => {
+      const result = error as { code: number; stderr: string }
+      assert.equal(result.code, 2, args.join(' '))
+      assert.equal(JSON.parse(result.stderr).error.code, 'INVALID_REQUEST')
+      return true
+    })
+  }
+})
+
+test('move is not sent to an older app without the capability', async () => {
+  await withFakeRadius(request => {
+    assert.equal(request.method, 'handshake')
+    return { id: request.id, ok: true, value: { capabilities: {}, protocol: 1 } }
+  }, async env => {
+    await assert.rejects(execFileAsync(cli, ['tab', 'move', 'tab_12', '--space', 'work', '--json'], { env }),
+      (error: unknown) => JSON.parse((error as { stderr: string }).stderr).error.code === 'CAPABILITY_UNAVAILABLE')
+  })
+})
+
 test('prints the embedded CLI package version without connecting to Radius', async () => {
   const result = await execFileAsync(cli, ['--version'])
   assert.equal(result.stdout, `${packageVersion}\n`)
@@ -405,8 +467,9 @@ test('doctor reports CLI distribution and negotiated compatibility', async () =>
       value: { appVersion: '0.1.63', channel: 'stable', windows: [] },
     }
   }, async (env) => {
+    const machineId = `m_${'d'.repeat(32)}`
     const result = await execFileAsync(cli, ['doctor', '--json'], {
-      env: { ...env, RADIUS_CLI_DISTRIBUTION: 'app' },
+      env: { ...env, RADIUS_CLI_DISTRIBUTION: 'app', RADIUS_MACHINE_ID: machineId },
     })
     assert.equal(handshakeVersion, packageVersion)
     assert.deepEqual(JSON.parse(result.stdout), {
@@ -417,6 +480,7 @@ test('doctor reports CLI distribution and negotiated compatibility', async () =>
       distribution: 'app',
       protocol: 1,
       compatible: true,
+      machineId,
     })
   })
 })

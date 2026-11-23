@@ -10,6 +10,8 @@ export function spaceContextMenuItems(spaceId: string, host: {
   removeIcon: (spaceId: string) => void
   openSettings: (options: SettingsWindowShowOptions) => unknown
   setProfile: (spaceId: string, profileId: string) => Promise<void>
+  canDelete: (spaceId: string) => boolean
+  deleteSpace: (spaceId: string) => Promise<void>
   reportError: (error: unknown) => void
   sourceWindowId: number
 }): MenuItemConstructorOptions[] {
@@ -43,5 +45,10 @@ export function spaceContextMenuItems(spaceId: string, host: {
           sourceWindowId: host.sourceWindowId })
       } },
     ] },
+    { type: 'separator' },
+    { label: 'Delete Space…', enabled: host.canDelete(spaceId), click: () => {
+      if (!host.space(spaceId) || !host.canDelete(spaceId)) return
+      void host.deleteSpace(spaceId).catch(host.reportError)
+    } },
   ]
 }

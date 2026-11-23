@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
-import test from 'node:test'
+import { electronSourceTest as test } from '../helpers/electron-source'
 import { assertCodeIncludes, sourceBlock, sourceDeclaration } from '../helpers/source-contract'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
@@ -22722,8 +22722,8 @@ test('Electron keeps Chrome import-data command on Settings compatibility surfac
   const radiusImportDiscovery = readWorkspaceFile(
     'radius/src/main/features/profiles/import/browser-import-discovery.ts',
   )
-  assertIncludes(radiusImportDiscovery, 'export function discoverBrowserImports(): DiscoverBrowserImportsResult')
-  assertIncludes(radiusImportDiscovery, 'discoverPackagedBrowserImports(home)')
+  assertIncludes(radiusImportDiscovery, 'export function discoverBrowserImports(scope: DiscoveryScope = {}): DiscoverBrowserImportsResult')
+  assertIncludes(radiusImportDiscovery, 'discoverPackagedBrowserImports(home, browsers, scope.skipSurfaceProbes === true)')
   assertIncludes(radiusImportDiscovery, 'discoverSafariProfile()')
 
   const radiusImportDialog = readWorkspaceFile(

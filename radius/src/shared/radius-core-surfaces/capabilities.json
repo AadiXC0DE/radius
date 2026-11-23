@@ -29,6 +29,7 @@
       "chat:delete-archived-project",
       "chat:select-recent-project",
       "newtab:ready",
+      "terminal:ready",
       "newtab:clipboard-read-request",
       "newtab:open-url",
       "newtab:open-url-in-tab",
@@ -96,6 +97,7 @@
       "project-git-diff:live-turn"
     ],
     "terminalPage": [
+      "terminal:ready",
       "newtab:open-url",
       "newtab:open-url-in-split",
       "terminal:focus-changed",
@@ -219,6 +221,7 @@
         "agent.hydrateConversation",
         "agent.resumeAdvice",
         "agent.dismissResumeWarning",
+        "agent.connectAuth",
         "agent.getSubagents",
         "agent.getBackgroundTasks",
         "agent.stopBackgroundTask",

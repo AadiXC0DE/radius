@@ -1,5 +1,6 @@
 export type {
   NativeSettingsAction,
+  NativeSettingsActionReply,
   NativeSettingsActionResult,
   NativeSettingsChatAgentSnapshot,
   NativeSettingsChatAgentId,

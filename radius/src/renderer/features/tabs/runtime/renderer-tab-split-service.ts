@@ -1,4 +1,5 @@
 import { rendererChatRuntimeService } from '@renderer/features/chat/host/renderer-chat-runtime-service'
+import { rendererContentFullscreenStore } from '@renderer/features/native-shell/renderer-content-fullscreen-store'
 import { isChatCreationUrl } from '@shared/chat/chat-creation-seed'
 import { seedChatCreation } from './chat-creation-seed'
 import {
@@ -11,6 +12,7 @@ import {
   findLeaf,
   findSlotContainingCell,
   findSlotContainingTab,
+  flattenLeaves,
   focusedLeaf,
   visibleTabIds,
   type SplitDirection,
@@ -105,7 +107,7 @@ export interface RendererTabSplitRuntimeBinding {
     | 'setSplitSizes'
     | 'unsplitTab'
   >
-  closeTab: (tabId: number, expectedLayoutRevision: number) => Promise<boolean>
+  closeTab: (tabId: number, expectedLayoutRevision: number) => Promise<ElectronWebContentsCloseResult>
   readNativeSnapshot: () => BrowserShellElectronWebContentsCurrentWindowSnapshot
   prepareFocus: (context: {
     cellId: string
@@ -540,21 +542,49 @@ export class RendererTabSplitService {
     })
   }
 
-  readonly closeSplitCell = async (cellId: string): Promise<boolean> => {
+  readonly closeSplitCell = async (cellId: string): Promise<boolean> => (
+    await this.requestCloseSplitCell(cellId)
+  ).closed
+
+  readonly requestCloseSplitCell = async (cellId: string): Promise<ElectronWebContentsCloseResult> => {
     const binding = this.binding
-    if (!binding) return false
+    if (!binding) return { closed: false, reason: 'runtime-unbound' }
     const before = binding.workspaceModel.getLatest()
     const slot = findSlotContainingCell(before.splits, cellId)
     const tabId = slot ? findLeaf(slot.root, cellId)?.tabId ?? null : null
-    if (tabId === null) return false
+    if (tabId === null) return { closed: false, reason: 'split-cell-not-found' }
 
     const nativeSnapshot = binding.readNativeSnapshot()
     const nativeSlot = findSlotContainingCell(nativeSnapshot.layout, cellId)
     const nativeTabId = nativeSlot
       ? findLeaf(nativeSlot.root, cellId)?.tabId ?? null
       : null
-    if (nativeTabId !== tabId || !nativeSnapshot.ids.includes(tabId)) return false
+    if (nativeTabId !== tabId || !nativeSnapshot.ids.includes(tabId)) {
+      return { closed: false, reason: 'split-cell-identity-changed' }
+    }
     return await binding.closeTab(tabId, nativeSnapshot.layoutRevision)
+  }
+
+  readonly focusAdjacentSplitPane = async (direction: 'previous' | 'next'): Promise<void> => {
+    const binding = this.binding
+    if (!binding || !this.owner) return
+    // Main registration is not the only entry point: pages can forward keys
+    // (including delayed fallbacks), and menus/legacy handlers call us too.
+    // Check live semantic fullscreen before preparing or activating a guest.
+    if (rendererContentFullscreenStore.getSnapshot()) return
+    // Resolve on every key press, not from a React render closure: repeated
+    // commands can arrive before the previous activation has rendered.
+    const snapshot = binding.workspaceModel.getLatest()
+    if (snapshot.activeTabId === null) return
+    const slot = findSlotContainingTab(snapshot.splits, snapshot.activeTabId)
+    if (!slot || slot.id !== snapshot.splits.activeSlotId) return
+    // Native tree order is left-to-right, then top-to-bottom for nested splits.
+    // Never use tab-strip order or leave the current split at either edge.
+    const leaves = flattenLeaves(slot.root)
+    const index = leaves.findIndex(leaf => leaf.tabId === snapshot.activeTabId)
+    const target = leaves[index + (direction === 'previous' ? -1 : 1)]
+    if (index < 0 || !target) return
+    await this.focusSplitCell(target.id)
   }
 
   readonly focusSplitCell = async (cellId: string): Promise<void> => {

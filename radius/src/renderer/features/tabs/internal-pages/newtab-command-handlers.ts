@@ -324,6 +324,7 @@ const PAGE_MESSAGE_CHANNELS = [
   'terminal:command-running-changed',
   'terminal:display-changed',
   'terminal:focus-changed',
+  'terminal:ready',
   'newtab:start-chat',
   'newtab:attach-files',
   'newtab:attach-project',
@@ -738,6 +739,9 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'terminal:command-running-changed': handleTerminalCommandRunningChanged,
     'terminal:display-changed': handleTerminalDisplayChanged,
     'terminal:focus-changed': handleTerminalFocusChanged,
+    // Each terminal document announces itself after installing its listeners,
+    // including a reload of the same WebContents. Replay appearance every time.
+    'terminal:ready': () => onReady({ browserTabId: activeWebContents.id }),
     'newtab:start-chat': handleStartChat,
     'newtab:attach-files': handleAttachFiles,
     'newtab:attach-project': handleAttachProject,

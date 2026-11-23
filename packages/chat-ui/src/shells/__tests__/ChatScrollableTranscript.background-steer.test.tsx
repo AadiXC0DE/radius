@@ -44,7 +44,7 @@ async function render(users: ChatTranscriptUserEntry[], runs: AgentRunEntry[], m
     userMessageEntries={users}
     agentRunEntries={runs}
     renderUserMessage={entry => <p data-user={entry.key}>{entry.text}</p>}
-    renderAgentItem={item => <p>{'text' in item ? item.text : ''}</p>}
+    renderAgentItem={item => item.kind === 'system' ? <SharedAgentItemRenderer item={item} /> : <p>{'text' in item ? item.text : ''}</p>}
     visualStyle="inline-start"
     isStreaming
     suppressEmptyState
@@ -139,5 +139,25 @@ test.each([true, false])('a legacy background answer matches tagged loading geom
   expect(bubbleKeys()).toEqual(['root-user', 'ordinary', 'answer'])
   await renderPhase(child)
   expect(bubbleKeys()).toEqual(['root-user', 'ordinary', 'answer'])
+  expect(container.textContent?.match(/Steered conversation/g)).toHaveLength(1)
+})
+
+
+test('an immediate steer is visibly a steer before the first run starts, then reconciles once', async () => {
+  const pending = { ...steer('stable-client-id'), turnIndex: 0, turnId: undefined }
+  await render([user, pending], [])
+  expect(container.querySelectorAll('[data-user="stable-client-id"]')).toHaveLength(1)
+  expect(container.querySelector('[data-chat-steer-intent]')?.textContent).toBe('Steer')
+  const started: AgentRunEntry = { ...rootRun, items: [] }
+  await render([user, { ...pending, turnId: rootRun.turnId }], [started])
+  expect(container.querySelectorAll('[data-user="stable-client-id"]')).toHaveLength(1)
+  expect(container.querySelectorAll('[data-chat-steer-intent]')).toHaveLength(1)
+  const accepted: AgentRunEntry = { ...started, items: [{
+    kind: 'system', key: 'accepted', runId: started.runId, level: 'info',
+    message: 'Steered conversation', display: 'status', presentation: 'steering',
+  }] }
+  await render([user, { ...pending, turnId: rootRun.turnId }], [accepted])
+  expect(container.querySelectorAll('[data-user="stable-client-id"]')).toHaveLength(1)
+  expect(container.querySelectorAll('[data-chat-steer-intent]')).toHaveLength(0)
   expect(container.textContent?.match(/Steered conversation/g)).toHaveLength(1)
 })

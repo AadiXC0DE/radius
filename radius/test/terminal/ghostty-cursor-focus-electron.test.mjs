@@ -12,7 +12,7 @@ import test from 'node:test'
 const require = createRequire(import.meta.url)
 const { build } = createRequire(require.resolve('vite/package.json'))('esbuild')
 
-test('real native split focus suspends Ghostty cursor timers without suspending output', {
+test('real native split focus outlines inactive Ghostty cursors without suspending output', {
   skip: process.platform !== 'darwin' || !process.env.RADIUS_ELECTRON_EXEC_PATH,
   timeout: 30_000,
 }, async () => {
@@ -24,11 +24,26 @@ test('real native split focus suspends Ghostty cursor timers without suspending 
       import {Terminal, instantiateGhostty, readTerminalTextRow} from '../packages/ghostty-terminal/src/index';
       (async () => {
         const {ghostty} = await instantiateGhostty(Uint8Array.from(atob(${JSON.stringify(wasm.toString('base64'))}), c => c.charCodeAt(0)));
-        const terminal = new Terminal({ghostty, cols: 40, rows: 8, cursorBlink: true, cursorStyle: 'bar'});
+        const terminal = new Terminal({ghostty, cols: 40, rows: 8, cursorBlink: true, cursorStyle: 'bar',
+          theme: {background: '#ffffff', foreground: '#000000', cursor: '#123abc'}});
         terminal.open(document.getElementById('terminal'));
         terminal.write('fixture shell % ');
         let paints = 0;
         terminal.onRender(() => paints++);
+        const outlined = () => {
+          const {x, y} = terminal.wasmTerm.getCursor(), metrics = terminal.renderer.getMetrics();
+          const canvas = terminal.element.querySelector('canvas'), context = canvas.getContext('2d');
+          const left = Math.round(x * metrics.width * devicePixelRatio);
+          const right = Math.round((x + 1) * metrics.width * devicePixelRatio);
+          const top = Math.round(y * metrics.height * devicePixelRatio);
+          const bottom = Math.round((y + 1) * metrics.height * devicePixelRatio);
+          const midX = Math.floor((left + right) / 2), midY = Math.floor((top + bottom) / 2);
+          const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data].join(',');
+          return pixel(midX, top) === '18,58,188,255'
+            && pixel(right - 1, midY) === '18,58,188,255'
+            && pixel(midX, bottom - 1) === '18,58,188,255'
+            && pixel(midX, midY) === '255,255,255,255';
+        };
         window.cursorProbe = {
           ready: true, focus: () => terminal.focus(), blur: () => terminal.blur(),
           composer: () => document.getElementById('composer').focus(),
@@ -38,6 +53,7 @@ test('real native split focus suspends Ghostty cursor timers without suspending 
             inputFocused: document.activeElement === terminal.textarea,
             blinking: terminal.renderer?.cursorBlinkInterval !== undefined,
             cursorVisible: terminal.renderer?.cursorVisible, paints,
+            outlined: outlined(),
             text: readTerminalTextRow(terminal.wasmTerm, 0).text,
           }),
         };

@@ -1,3 +1,4 @@
+import type { SettingsImportAction } from './import-data'
 import type { SpaceLook } from '../profiles/space-look'
 import type {
   BrowserKeybindingsSnapshot,
@@ -21,6 +22,7 @@ import type { AgentPermissionSetting } from '@shared/chat/agent-permission-setti
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
 
 export type SettingsSectionId =
+  | 'imports'
   | 'sync'
   | 'general'
   | 'appearance'
@@ -29,6 +31,9 @@ export type SettingsSectionId =
   | 'sync'
   | 'tabs'
   | 'privacy'
+  | 'passwords'
+  | 'autofill'
+  | 'saved-data'
   | 'shortcuts'
   | 'chat'
   | 'memory'
@@ -45,6 +50,8 @@ export type SettingsGroupId =
   | 'account'
   | 'tabs'
   | 'privacy'
+  | 'passwords'
+  | 'autofill'
   | 'shortcuts'
   | 'chat'
   | 'memory'
@@ -55,6 +62,8 @@ export type SettingsGroupId =
   | 'about'
 
 export type SettingsIconId =
+  | 'key'
+  | 'creditcard'
   | 'account'
   | 'tabs'
   | 'privacy'
@@ -219,7 +228,7 @@ export type NativeSettingsChatPaneSnapshot = {
 
 export type NativeSettingsRowKind =
   | 'info' | 'checkbox' | 'section-header' | 'disclosure' | 'note'
-  | 'input' | 'slider' | 'stepper' | 'editor' | 'radio'
+  | 'input' | 'slider' | 'stepper' | 'editor' | 'radio' | 'selection' | 'illustration'
 
 export type NativeSettingsMenuOptionSnapshot = {
   id: string
@@ -238,11 +247,15 @@ export type NativeSettingsMenuOptionSnapshot = {
 
 export type NativeSettingsInfoRowSnapshot = {
   id: string
+  /** Show this ongoing import source only in its destination profile's detail. */
+  destinationProfileId?: string
+  sectionStyle?: 'card' | 'plain'
   label: string
   kind?: NativeSettingsRowKind
   compact?: boolean
   enabled?: boolean
   leadingIcon?: string
+  imagePath?: string
   selected?: boolean
   inputValue?: string | number
   placeholder?: string
@@ -300,6 +313,8 @@ export type NativeSettingsProfileItemSnapshot = {
   name: string
   isDefault?: boolean
   isSelected?: boolean
+  /** Names of the dependent Spaces removed together with this Profile. */
+  spaceNames?: string[]
   /** Resolved hex color (e.g. "#1F1F23") for the profile dot. */
   colorHex?: string
   /** Palette identifier (e.g. "graphite"). Used as the source of truth. */
@@ -338,6 +353,8 @@ export type NativeSettingsPaneKind =
 
 export type NativeSettingsPaneSnapshot = {
   id: SettingsSectionId
+  /** Keep the owning Settings section highlighted while a detail flow is open. */
+  parentPaneId?: SettingsSectionId
   label: string
   kind: NativeSettingsPaneKind
   title: string
@@ -348,11 +365,13 @@ export type NativeSettingsPaneSnapshot = {
   introDescription?: string
   fields?: NativeSettingsFieldSnapshot[]
   rows?: NativeSettingsInfoRowSnapshot[]
+  /** Supplemental controls on the Profiles or Spaces list, outside item details. */
+  listRows?: NativeSettingsInfoRowSnapshot[]
   sync?: { signedIn: boolean; configured: boolean; enabled: boolean; busy: boolean; revoked: boolean; error?: string }
   chat?: NativeSettingsChatPaneSnapshot
   tabs?: NativeSettingsTabsPaneSnapshot
   spaces?: {
-    items: Array<{ id: string; name: string; profileId: string; profileName: string; colorId: string; colorHex: string; look: SpaceLook; icon?: string; shortcut?: string; tabCount?: number; downloadDirectory?: string; defaultDownloadDirectory?: string; canDelete?: boolean }>
+    items: Array<{ id: string; name: string; profileId: string; profileName: string; originDescription?: string; signInsDescription?: string; linkedSpaceId?: string; colorId: string; colorHex: string; look: SpaceLook; icon?: string; shortcut?: string; tabCount?: number; downloadDirectory?: string; defaultDownloadDirectory?: string; canDelete?: boolean }>
     profiles: Array<{ id: string; name: string }>
     colorOptions: NativeSettingsProfileColorOptionSnapshot[]
     defaultProfileId?: string
@@ -391,6 +410,8 @@ export type NativeSettingsSnapshot = {
 }
 
 export type NativeSettingsAction =
+  | SettingsImportAction
+  | { type: 'saved-data'; operation: 'open' | 'refresh' | 'search' | 'page'; kind: 'passwords' | 'autofill'; value?: string; page?: number }
   | { type: 'browser-sync'; operation: 'create' | 'join' | 'pause' | 'resume' | 'now' | 'export' | 'category' | 'publish' | 'unlink' | 'download' | 'link' | 'revoke' | 'details'; profileId?: string; remoteId?: string; deviceId?: string; category?: 'preferences' | 'bookmarks' | 'tabs'; enabled?: boolean }
   | { type: 'open-radius-config' }
   | { type: 'check-for-updates' }
@@ -431,7 +452,19 @@ export type NativeSettingsAction =
         | 'arrowKeysMoveElement'
         | 'tabLayout'
         | 'shareContentData'
+        | 'claudeCodeOtherMacs'
+        | 'claudeCodeLendSignIn'
       value: string | number | boolean | null | string[]
+    }
+  | {
+      // The one-year Claude sign-in handed to Claude Code on other Macs.
+      type: 'claude-other-macs-sign-in'
+      operation: 'sign-in' | 'cancel' | 'sign-out'
+    }
+  | {
+      // The ChatGPT sign-in kept on this Mac and lent to Codex on other Macs.
+      type: 'codex-other-macs-sign-in'
+      operation: 'sign-in' | 'cancel' | 'sign-out'
     }
   | {
       type: 'update-content-blocking-preference'
@@ -588,6 +621,11 @@ export type NativeSettingsAction =
 export type NativeSettingsActionResult = {
   success: boolean
   error?: string
+}
+
+/** Panes a handler readied while handling an action, shown ahead of the next snapshot. */
+export type NativeSettingsActionReply = {
+  panes: Partial<Record<SettingsSectionId, NativeSettingsPaneSnapshot>>
 }
 
 export type NativeSettingsError = {

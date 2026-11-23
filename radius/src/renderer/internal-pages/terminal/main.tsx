@@ -17,6 +17,7 @@ import {
 } from '@renderer/features/terminal/terminal-display-tracker'
 import { buildTerminalPageTabsKey } from '@renderer/features/terminal/terminal-session-keys'
 import { TerminalViewport } from '@renderer/features/terminal/terminal-viewport'
+import { applyTerminalProfileColor } from '@renderer/features/terminal/terminal-theme'
 import type { TerminalTab } from '@renderer/features/terminal/terminal-types'
 import {
   useConsumeTerminalFocusIntent,
@@ -32,6 +33,15 @@ import '@renderer/shared/styles/browser-shell.css'
 initSentryRenderer()
 registerInternalPageThemeBootstrap()
 installRadiusCoreSurfaceBrowserShellShim()
+
+function applyTerminalProfileState({ colorHex, offTheRecord }: { colorHex?: unknown; offTheRecord?: unknown }) {
+  applyTerminalProfileColor(document, colorHex)
+  applyInternalPagePrivateState(offTheRecord === true)
+}
+
+window.contentViewPage?.onMessage('profiles:updated', (payload) => {
+  if (payload && typeof payload === 'object') applyTerminalProfileState(payload)
+})
 
 function TerminalPage() {
   const payload = React.useMemo(() => parseTerminalPopoutPageUrl(window.location.href), [])
@@ -154,9 +164,7 @@ function TerminalPage() {
     'theme:changed': (appearance) => {
       applyInternalPageAppearance(appearance)
     },
-    'profiles:updated': ({ offTheRecord }) => {
-      applyInternalPagePrivateState(offTheRecord === true)
-    },
+    'profiles:updated': applyTerminalProfileState,
     'terminal:new-tab': () => {
       handleNewTerminal()
     },
@@ -184,6 +192,12 @@ function TerminalPage() {
   }
 
   React.useEffect(() => {
+    // Listeners are installed by useContentViewPage before this effect. A split
+    // pane can finish loading after the host's initial appearance publication.
+    post('terminal:ready', {})
+  }, [post])
+
+  React.useEffect(() => {
     postTerminalDisplayRef.current()
   }, [activeInstanceId])
 
@@ -199,7 +213,7 @@ function TerminalPage() {
 
   if (!payload) {
     return (
-      <section className="flex h-full items-center justify-center bg-white text-sm text-neutral-500 dark:bg-neutral-950 dark:text-neutral-400">
+      <section className="terminal-surface terminal-page flex h-full items-center justify-center text-sm">
         Terminal session unavailable.
       </section>
     )
@@ -209,7 +223,7 @@ function TerminalPage() {
   return (
     <section
       aria-label="Terminal"
-      className="flex h-full min-h-0 flex-col overflow-hidden bg-white dark:bg-neutral-950"
+      className="terminal-surface terminal-page flex h-full min-h-0 flex-col overflow-hidden"
       onPointerDownCapture={handleFocusTerminal}
       onFocusCapture={handleFocusTerminal}
     >

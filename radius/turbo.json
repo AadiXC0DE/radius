@@ -1,0 +1,50 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": [
+    "//"
+  ],
+  "tasks": {
+    "build": {
+      "cache": false,
+      "passThroughEnv": [
+        "RADIUS_*",
+        "INSPECTOR_*",
+        "MAIN_VITE_*",
+        "VITE_*",
+        "BROWSER_SHELL_*",
+        "ELECTRON_*",
+        "USE_LOCAL_LINK_ELECTRON",
+        "SENTRY_*",
+        "ZIG",
+        "ZIG_*",
+        "npm_config_*"
+      ]
+    },
+    "test": {
+      "dependsOn": [
+        "^build",
+        "transit"
+      ],
+      "cache": false,
+      "passThroughEnv": [
+        "RADIUS_*",
+        "INSPECTOR_*",
+        "BROWSER_SHELL_*",
+        "ELECTRON_*"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/radius-cli/src/protocol.ts",
+        ".env*",
+        "$TURBO_ROOT$/website/src/lib/**",
+        "$TURBO_ROOT$/website/src/app/api/analytics/**",
+        "$TURBO_ROOT$/website/public/schemas/**",
+        "$TURBO_ROOT$/website/package.json",
+        "$TURBO_ROOT$/release-kit/src/lib/workflows/**",
+        "$TURBO_ROOT$/release-kit/packages/desktop-updates/**",
+        "$TURBO_ROOT$/tools/agent-harness/braintrust-custom-views/**",
+        "$TURBO_ROOT$/.agents/skills/macos-virtual-display-lab/**"
+      ]
+    }
+  }
+}

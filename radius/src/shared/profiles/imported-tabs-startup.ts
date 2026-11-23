@@ -5,8 +5,11 @@ import type {
   BrowserShellImportedTabsSnapshot,
 } from './types'
 
-export const DEFAULT_IMPORTED_TABS_STARTUP_CAP = 13
-export const DEFAULT_IMPORTED_TABS_PINNED_CAP = 9
+// Match the native session bridge's current admission limits. Imports beyond
+// these limits must be reported before mutation, never silently sampled.
+export const DEFAULT_IMPORTED_TABS_STARTUP_CAP = 500
+export const DEFAULT_IMPORTED_TABS_PINNED_CAP = 500
+export const MAX_IMPORTED_TAB_GROUPS = 200
 
 export const IMPORTED_STARTUP_GROUP_ID = 'imported-from-source'
 
@@ -28,13 +31,9 @@ function boundedInteger(value: number | undefined, fallback: number, minimum: nu
     : fallback
 }
 
-function importedGroupName(sourceLabel: string | undefined): string {
-  const label = sourceLabel?.trim() || 'Browser'
-  return `Imported from ${label}`
-}
-
 function cloneImportedTab(tab: BrowserShellImportedTabEntry): BrowserShellImportedTabEntry {
   return {
+    ...tab,
     url: tab.url,
     ...(tab.title ? { title: tab.title } : {}),
     ...(tab.sourceId ? { sourceId: tab.sourceId } : {}),
@@ -44,17 +43,26 @@ function cloneImportedTab(tab: BrowserShellImportedTabEntry): BrowserShellImport
     ...(tab.discarded === true ? { discarded: true } : {}),
     ...(typeof tab.autoDiscardable === 'boolean' ? { autoDiscardable: tab.autoDiscardable } : {}),
     ...(tab.favicons?.length ? { favicons: [...tab.favicons] } : {}),
+    ...(tab.windowId ? { windowId: tab.windowId } : {}),
+    ...(typeof tab.active === 'boolean' ? { active: tab.active } : {}),
+    ...(tab.customTitle ? { customTitle: tab.customTitle } : {}),
+    ...(tab.sourceRole ? { sourceRole: tab.sourceRole } : {}),
+    ...(tab.navigationHistory ? { navigationHistory: structuredClone(tab.navigationHistory) } : {}),
+    ...(tab.metadata ? { metadata: structuredClone(tab.metadata) } : {}),
   }
 }
 
 function cloneImportedGroup(group: BrowserShellImportedTabGroup): BrowserShellImportedTabGroup {
   return {
+    ...group,
     id: group.id,
     name: group.name,
     collapsed: group.collapsed,
     createdAt: group.createdAt,
     ...(group.pinned === true ? { pinned: true } : {}),
     tabIndexes: [...group.tabIndexes],
+    ...(group.color ? { color: group.color } : {}),
+    ...(group.metadata ? { metadata: structuredClone(group.metadata) } : {}),
   }
 }
 
@@ -74,6 +82,7 @@ function cloneImportedTabsSnapshot(
   snapshot: BrowserShellImportedTabsSnapshot,
 ): BrowserShellImportedTabsSnapshot {
   return {
+    ...snapshot,
     version: 1,
     tabs: snapshot.tabs.map(cloneImportedTab),
     groups: snapshot.groups.map(cloneImportedGroup),
@@ -186,17 +195,12 @@ function remapStartupSplits(
 function startupSnapshotFromIndexes(
   snapshot: BrowserShellImportedTabsSnapshot,
   selectedIndexes: readonly number[],
-  options: ImportedTabsStartupPlanOptions,
 ): BrowserShellImportedTabsSnapshot | undefined {
-  if (selectedIndexes.length === 0) return undefined
-
   const selectedTabs = selectedIndexes
     .map((sourceIndex) => ({ sourceIndex, tab: snapshot.tabs[sourceIndex] }))
     .filter((entry): entry is { sourceIndex: number; tab: BrowserShellImportedTabEntry } => Boolean(entry.tab))
-  if (selectedTabs.length === 0) return undefined
-
   const indexBySourceIndex = new Map(selectedTabs.map(({ sourceIndex }, index) => [sourceIndex, index]))
-  const activeTabIndex = typeof snapshot.activeTabIndex === 'number'
+  const activeTabIndex = selectedTabs.length === 0 ? null : typeof snapshot.activeTabIndex === 'number'
     ? indexBySourceIndex.get(snapshot.activeTabIndex) ?? 0
     : 0
   const tabs = selectedTabs.map(({ tab: sourceTab }, index) => {
@@ -210,25 +214,17 @@ function startupSnapshotFromIndexes(
       tab.discarded = true
       tab.autoDiscardable = true
     }
-    if (tab.pinned === true) {
-      delete tab.groupId
-      return tab
-    }
-    return {
-      ...tab,
-      groupId: IMPORTED_STARTUP_GROUP_ID,
-    }
+    return tab
   })
-  const unpinnedTabIndexes = tabs.flatMap((tab, index) => tab.pinned === true ? [] : [index])
-  const groups = unpinnedTabIndexes.length === 0
-    ? []
-    : [{
-        id: IMPORTED_STARTUP_GROUP_ID,
-        name: importedGroupName(options.sourceLabel),
-        collapsed: true,
-        createdAt: options.createdAtMs ?? Date.now(),
-        tabIndexes: unpinnedTabIndexes,
-      }]
+  const groups = snapshot.groups.map(group => ({
+    ...cloneImportedGroup(group),
+    tabIndexes: group.tabIndexes.flatMap(index => {
+      const mapped = indexBySourceIndex.get(index)
+      return mapped == null ? [] : [mapped]
+    }),
+  })).filter(group => group.tabIndexes.length > 0 || snapshot.groups.find(source => source.id === group.id)?.tabIndexes.length === 0)
+
+  if (tabs.length === 0 && groups.length === 0) return undefined
 
   return {
     version: 1,
@@ -243,7 +239,20 @@ export function planImportedTabsForStartup(
   snapshot: BrowserShellImportedTabsSnapshot | null | undefined,
   options: ImportedTabsStartupPlanOptions = {},
 ): ImportedTabsStartupPlan {
-  if (!snapshot?.tabs.length) return {}
+  if (!snapshot || (!snapshot.tabs.length && !snapshot.groups.length)) return {}
+
+  // The native normalizer admits 100 history entries per tab. Refuse a lossy
+  // import before creating its destination rather than silently clipping it.
+  if (snapshot.tabs.some(tab => (tab.navigationHistory?.entries.length ?? 0) > 100)) {
+    throw new Error('An imported tab exceeds the 100-entry native navigation-history limit. Nothing was truncated.')
+  }
+
+  if (options.maxTabs === undefined && snapshot.tabs.length > DEFAULT_IMPORTED_TABS_STARTUP_CAP) {
+    throw new Error(`This import has ${snapshot.tabs.length} tabs; the current restore limit is ${DEFAULT_IMPORTED_TABS_STARTUP_CAP}. Nothing was truncated. Import fewer spaces at a time or wait for large-session support.`)
+  }
+  if (snapshot.groups.length > MAX_IMPORTED_TAB_GROUPS) {
+    throw new Error(`This import has ${snapshot.groups.length} groups; the current restore limit is ${MAX_IMPORTED_TAB_GROUPS}. Nothing was flattened.`)
+  }
 
   const maxTabs = boundedInteger(options.maxTabs, DEFAULT_IMPORTED_TABS_STARTUP_CAP, 1)
   const maxPinnedTabs = Math.min(
@@ -252,10 +261,25 @@ export function planImportedTabsForStartup(
   )
   const archiveSnapshot = cloneImportedTabsSnapshot(snapshot)
   const selectedIndexes = selectedStartupIndexes(snapshot, maxTabs, maxPinnedTabs)
-  const startupSnapshot = startupSnapshotFromIndexes(snapshot, selectedIndexes, options)
+  const startupSnapshot = startupSnapshotFromIndexes(snapshot, selectedIndexes)
 
   return {
     archiveSnapshot,
     ...(startupSnapshot ? { startupSnapshot } : {}),
   }
+}
+
+/** Apply user selection before the native copy options deliberately disable
+ * tabs (the snapshot, not copied source Sessions files, owns tab import). */
+export function selectedImportedTabsSnapshot(
+  snapshot: BrowserShellImportedTabsSnapshot | undefined,
+  options: { tabs?: boolean; tabGroups?: boolean } = {},
+): BrowserShellImportedTabsSnapshot | undefined {
+  if (!snapshot || options.tabs === false) return undefined
+  const selected = cloneImportedTabsSnapshot(snapshot)
+  if (options.tabGroups === false) {
+    selected.groups = []
+    selected.tabs.forEach(tab => { delete tab.groupId })
+  }
+  return selected
 }

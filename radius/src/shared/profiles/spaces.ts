@@ -1,5 +1,6 @@
 import { parseSpaceLook, type SpaceLook } from './space-look'
 import { isProfileColorId, type ProfileColorId } from './palette'
+import type { BrowserImportOrigin } from './import-origin'
 
 /** A Space owns presentation and window sessions, never a cookie partition. */
 export interface BrowserShellSpace {
@@ -10,6 +11,7 @@ export interface BrowserShellSpace {
   icon?: string
   look?: SpaceLook
   createdAtMs: number
+  importOrigin?: BrowserImportOrigin
 }
 
 export interface CreateSpaceInput { profileId: string; name: string; color: ProfileColorId; look?: SpaceLook; icon?: string }
@@ -17,6 +19,7 @@ export interface CreateSpaceInput { profileId: string; name: string; color: Prof
 export function parseSpaceIcon(value: unknown): string | null {
   // An empty icon explicitly restores the Space's colored dot.
   if (value === '') return ''
+  // eslint-disable-next-line no-control-regex -- rejects control characters in icon values
   if (typeof value !== 'string' || !value || value.length > 64 || /[\x00-\x1f\x7f]/.test(value)) return null
   if (/^symbol:[a-z][a-z0-9.]{0,55}$/.test(value)) return value
   return [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(value)].length === 1 ? value : null

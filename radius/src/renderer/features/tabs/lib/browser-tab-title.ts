@@ -33,6 +33,21 @@ export function normalizeChatChromeTitle(label: string | null | undefined): stri
   return trimmed.toLowerCase() === 'new chat' ? DEFAULT_CHAT_CHROME_TITLE : trimmed
 }
 
+function getWebDestinationTitle(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl?.trim()) return null
+  try {
+    const url = new URL(rawUrl)
+    // Internal surfaces keep their semantic labels, never their implementation URLs.
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+    const host = url.host.replace(/^www\./, '')
+    const path = url.pathname === '/' && !url.search && !url.hash ? '' : url.pathname
+    // Build from URL components so embedded usernames/passwords are not displayed.
+    return `${host}${path}${url.search}${url.hash}`
+  } catch {
+    return null
+  }
+}
+
 export function getBrowserTabChromeTitle(
   tab: BrowserTabChromeTitleLike | null | undefined,
   fallback = DEFAULT_TAB_CHROME_TITLE,
@@ -40,7 +55,7 @@ export function getBrowserTabChromeTitle(
   const displayTitle = tab?.displayTitle?.trim()
   if (displayTitle) return displayTitle
   const title = tab?.title?.trim()
-  return title || fallback
+  return title || getWebDestinationTitle(tab?.url) || fallback
 }
 
 export function getBrowserShellWindowTitle(

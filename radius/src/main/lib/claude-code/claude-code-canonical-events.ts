@@ -16,6 +16,7 @@ import { browserTranscriptDetails } from '@main/lib/browser-use/presentation-det
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { claudeCodeNotices } from './claude-code-notices.ts'
 import { ClaudeTaskRuns } from './task-runs.ts'
+import { CLAUDE_CODE_SWITCH_WORKSPACE_TOOL, CLAUDE_CODE_WORKSPACE_MCP_SERVER } from './workspace-tools.ts'
 
 type CanonicalRadiusEventsModule = typeof import('@inspector/chat-core/agent/canonical-radius-events')
 type BrowserHarnessModule = typeof import('@inspector/chat-core/agent/browser-harness')
@@ -32,6 +33,8 @@ const { getBrowserHarnessTarget } = unwrapModuleNamespace(browserHarnessModule) 
 const CLAUDE_CODE_EVENT_SOURCE = 'claude-code' as const
 /** Prefix the in-process Radius browser MCP server prepends to every tool name. */
 const BROWSER_MCP_PREFIX = 'mcp__radius_browser__'
+/** The tool a session moves itself between Macs with, as the SDK names it. */
+const WORKSPACE_MOVE_TOOL_NAME = `mcp__${CLAUDE_CODE_WORKSPACE_MCP_SERVER}__${CLAUDE_CODE_SWITCH_WORKSPACE_TOOL}`
 /**
  * Browser tools that act on the session's currently selected target without
  * naming it in their arguments. Their running rows inherit the last target the
@@ -329,6 +332,21 @@ function displayToolName(toolName: string): string {
   return toolName.startsWith(BROWSER_MCP_PREFIX) ? toolName.slice(BROWSER_MCP_PREFIX.length) : toolName
 }
 
+/** Claude Code names a hook `<event>:<matcher>` when it has no name of its own; the row already says the event. */
+function hookDisplayName(name: string, eventName: string): string {
+  const prefix = `${eventName}:`
+  return eventName && name.startsWith(prefix) && name.length > prefix.length ? name.slice(prefix.length) : name
+}
+
+/** The server and tool in a Claude SDK MCP tool name (`mcp__<server>__<tool>`). */
+function claudeMcpToolInfo(toolName: string): ToolMetadata['mcp'] | undefined {
+  if (!toolName.startsWith('mcp__')) return undefined
+  const rest = toolName.slice('mcp__'.length)
+  const split = rest.indexOf('__')
+  if (split <= 0 || split + 2 >= rest.length) return undefined
+  return { serverId: rest.slice(0, split), toolName: rest.slice(split + 2) }
+}
+
 function isBrowserTool(toolName: string): boolean {
   if (toolName.startsWith(BROWSER_MCP_PREFIX)) return true
   const lower = toolName.toLowerCase()
@@ -368,7 +386,9 @@ const CLAUDE_TOOL_LABEL_PAST_TENSE: Record<string, string> = {
 const CLAUDE_TOOL_LABEL_PROGRESSIVE_PATTERN = new RegExp(`^(?:${Object.keys(CLAUDE_TOOL_LABEL_PAST_TENSE).join('|')})\\b`)
 
 function claudeToolLabel(toolName: string, kind: ToolKind, completed: boolean): string {
-  const base = CLAUDE_CODE_TOOL_LABELS[toolName] ?? TOOL_KIND_LABELS[kind] ?? displayToolName(toolName) ?? 'Running tool'
+  // An MCP tool has no verb of its own: its row is named after the tool, not "Running tool".
+  const mcpTool = kind === 'unknown' ? claudeMcpToolInfo(toolName)?.toolName : undefined
+  const base = CLAUDE_CODE_TOOL_LABELS[toolName] ?? mcpTool ?? TOOL_KIND_LABELS[kind] ?? displayToolName(toolName) ?? 'Running tool'
   if (!completed) return base
   return base.replace(CLAUDE_TOOL_LABEL_PROGRESSIVE_PATTERN, (verb) => CLAUDE_TOOL_LABEL_PAST_TENSE[verb] ?? verb)
 }
@@ -383,6 +403,8 @@ function claudeToolMetadata(toolName: string, args?: Record<string, unknown>): T
       browser: { action: displayToolName(toolName) },
     }
   }
+  const mcp = kind === 'unknown' ? claudeMcpToolInfo(toolName) : undefined
+  if (mcp) return { kind, protocol: 'mcp', isExploreLike: false, mcp }
   const isBash = toolName === 'Bash' || toolName === 'BashOutput' || toolName === 'KillBash'
   const command = isBash && typeof args?.command === 'string' && args.command.trim()
     ? args.command
@@ -761,6 +783,8 @@ export class ClaudeCodeCanonicalEventNormalizer {
   private readonly subagentActivityByParentId = new Map<string, ClaudeSubagentActivity>()
   /** Hook rows keyed by `hook_id` (hook_started → hook_response). */
   private readonly hookInfoById = new Map<string, { name: string; event: string }>()
+  /** The newest call of the tool a session moves itself with: the row a move reports into. */
+  private workspaceMoveCall: { toolId: string; args: Record<string, unknown> } | undefined
   /**
    * The trailing "Waiting on background tasks" row appended when the SDK turn
    * ends while tasks still run (the manager holds the Radius turn open). It is the
@@ -1071,6 +1095,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
           if (typeof event.index === 'number') this.streamToolIdByIndex.set(event.index, toolId)
           this.streamToolArgsJson.set(toolId, '')
           this.toolInfoByCallId.set(toolId, { name: toolName, args: initialArgs })
+          this.noteWorkspaceMoveCall(toolName, toolId, initialArgs)
           this.seedSubagentActivity(toolName, toolId)
           // Defer tool.started until args (path/command) are known — emit now only
           // if the block already carries them — so no path-less placeholder flashes.
@@ -1169,6 +1194,36 @@ export class ClaudeCodeCanonicalEventNormalizer {
         inspector_run_id: this.runId,
       },
     }
+  }
+
+  private noteWorkspaceMoveCall(toolName: string, toolId: string, args: Record<string, unknown>): void {
+    if (toolName === WORKSPACE_MOVE_TOOL_NAME) this.workspaceMoveCall = { toolId, args }
+  }
+
+  /**
+   * The row of the call that asked for a move, kept in step with the move
+   * itself: live while the session is on its way, then where it went or why it
+   * did not go. The call's own answer only says the move was scheduled.
+   */
+  workspaceMoveRow(
+    update: { state: 'moving' } | { state: 'moved' | 'failed'; text: string },
+    machine: string,
+    raw: unknown,
+  ): RuntimeAgentCanonicalEventInput {
+    // A move with no call seen by this normalizer (it ran in an earlier process) still gets one row.
+    this.workspaceMoveCall ??= { toolId: `claude-workspace-move-${Date.now()}`, args: { machine } }
+    const { toolId, args } = this.workspaceMoveCall
+    const common = { toolName: WORKSPACE_MOVE_TOOL_NAME, toolId, label: CLAUDE_CODE_SWITCH_WORKSPACE_TOOL, args, raw }
+    if (update.state === 'moving') return this.buildToolUpdate(common)
+    this.workspaceMoveCall = undefined
+    return this.buildToolUpdate({
+      ...common,
+      kind: 'tool.completed',
+      status: update.state === 'moved' ? 'completed' : 'failed',
+      result: update.state === 'moved'
+        ? { success: { text: update.text, move: { state: 'moved' } } }
+        : { error: { message: update.text } },
+    })
   }
 
   systemNotice(
@@ -1304,6 +1359,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
     const existing = this.toolInfoByCallId.get(toolId)
     const merged = this.withInheritedBrowserTarget(toolName, { ...(existing?.args ?? {}), ...args })
     this.toolInfoByCallId.set(toolId, { name: toolName, args: merged })
+    this.noteWorkspaceMoveCall(toolName, toolId, merged)
     if (isHiddenInternalTool(toolName)) return []
     this.seedSubagentActivity(toolName, toolId)
     if (!this.streamStartedToolIds.has(toolId)) {
@@ -1677,15 +1733,15 @@ export class ClaudeCodeCanonicalEventNormalizer {
     const hookId = typeof evt.hook_id === 'string' && evt.hook_id.trim() ? evt.hook_id : undefined
     if (!hookId) return []
     const toolId = `claude-hook-${hookId}`
-    const name = evt.hook_name?.trim() || evt.hook_event?.trim() || 'hook'
     const eventName = evt.hook_event?.trim() ?? ''
+    const name = evt.hook_name?.trim() || eventName || 'hook'
 
     if (evt.subtype === 'hook_started') {
       this.hookInfoById.set(hookId, { name, event: eventName })
       return [this.buildToolUpdate({
         toolName: 'Hook',
         toolId,
-        label: eventName ? `Running ${eventName} hook: ${name}` : `Running hook: ${name}`,
+        label: eventName ? `Running ${eventName} hook: ${hookDisplayName(name, eventName)}` : `Running hook: ${name}`,
         args: { hook_name: name, ...(eventName ? { hook_event: eventName } : {}) },
         raw,
       })]
@@ -1706,7 +1762,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       ? `Hook failed: ${displayName}`
       : outcome === 'cancelled'
         ? `Hook cancelled: ${displayName}`
-        : displayEvent ? `Ran ${displayEvent} hook: ${displayName}` : `Ran hook: ${displayName}`
+        : displayEvent ? `Ran ${displayEvent} hook: ${hookDisplayName(displayName, displayEvent)}` : `Ran hook: ${displayName}`
     return [this.buildToolUpdate({
       toolName: 'Hook',
       toolId,

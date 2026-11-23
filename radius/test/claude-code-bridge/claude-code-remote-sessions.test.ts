@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { resolveRemoteClaudeAuth } from '../../src/main/lib/claude-code/remote-auth.ts'
+import { ClaudeCodeRemoteSessions } from '../../src/main/lib/claude-code/remote-sessions.ts'
+import { switchWorkspaceDescription } from '../../src/main/lib/claude-code/workspace-tools.ts'
+
+const noKeychain = { readKeychain: async () => null }
+
+test('sign-in for another Mac: what the session already uses, then a stored token, then a lent login only when asked', async () => {
+  // An API key from Settings is the same credential on any Mac.
+  assert.deepEqual(
+    await resolveRemoteClaudeAuth({ ANTHROPIC_API_KEY: 'sk-key', CLAUDE_CONFIG_DIR: '/x' }, {}, noKeychain),
+    { env: { ANTHROPIC_API_KEY: 'sk-key' }, source: 'session-environment' },
+  )
+  // A gateway is passed along; one on this Mac's loopback cannot be reached from there.
+  assert.deepEqual(
+    (await resolveRemoteClaudeAuth({ ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_BASE_URL: 'https://gateway.example/v1' }, {}, noKeychain))?.env,
+    { ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_BASE_URL: 'https://gateway.example/v1' },
+  )
+  assert.equal(await resolveRemoteClaudeAuth({ ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_BASE_URL: 'http://127.0.0.1:4141' }, {}, noKeychain), null)
+
+  const keychain = (items: Record<string, string>) => ({ readKeychain: async (service: string) => items[service] ?? null, now: () => 1_000 })
+  const login = JSON.stringify({ claudeAiOauth: { accessToken: 'login-access', refreshToken: 'never-leaves', expiresAt: 500_000 } })
+  // The stored one-year token wins over the login, and the login is not read without the opt-in.
+  assert.deepEqual(
+    await resolveRemoteClaudeAuth({}, { RADIUS_CLAUDE_REMOTE_LEND_LOGIN: '1' }, keychain({ 'Radius Remote Claude Code': 'year-token', 'Claude Code-credentials': login })),
+    { env: { CLAUDE_CODE_OAUTH_TOKEN: 'year-token' }, source: 'stored-token' },
+  )
+  assert.equal(await resolveRemoteClaudeAuth({}, {}, keychain({ 'Claude Code-credentials': login })), null)
+  const lent = await resolveRemoteClaudeAuth({}, { RADIUS_CLAUDE_REMOTE_LEND_LOGIN: '1' }, keychain({ 'Claude Code-credentials': login }))
+  assert.deepEqual(lent, { env: { CLAUDE_CODE_OAUTH_TOKEN: 'login-access' }, source: 'lent-login' })
+  assert.ok(!JSON.stringify(lent).includes('never-leaves'))
+  // An expired login is not lent, and neither is one that belongs to a different Claude home.
+  const expired = JSON.stringify({ claudeAiOauth: { accessToken: 'old', expiresAt: 900 } })
+  assert.equal(await resolveRemoteClaudeAuth({}, { RADIUS_CLAUDE_REMOTE_LEND_LOGIN: '1' }, keychain({ 'Claude Code-credentials': expired })), null)
+  assert.equal(
+    await resolveRemoteClaudeAuth({ CLAUDE_CONFIG_DIR: '/somewhere/else' }, { RADIUS_CLAUDE_REMOTE_LEND_LOGIN: '1' }, keychain({ 'Claude Code-credentials': login })),
+    null,
+  )
+})
+
+function fakeRemote(overrides: ConstructorParameters<typeof ClaudeCodeRemoteSessions>[0] = {}) {
+  const mirrored: Array<{ from: string; to: string }> = []
+  const moved: unknown[] = []
+  const describe = (side: { place: { name: string } | null; folder: string }): string => `${side.place?.name ?? 'here'}:${side.folder}`
+  const sessions = new ClaudeCodeRemoteSessions({
+    listHosts: () => [{ name: 'mini', target: 'dev@mini.local', machineId: `m_${'d'.repeat(32)}` }],
+    prepareHost: async () => ({ home: '/Users/dev', arch: 'arm64', installed: false }),
+    resolveAuth: async () => ({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'tok' }, source: 'stored-token' }),
+    mirrorFolder: async (from, to) => { mirrored.push({ from: describe(from), to: describe(to) }) },
+    copyTranscript: async (...args) => { moved.push(args) },
+    folderExists: async (_place, folder) => folder === '/Users/dev/app',
+    pinnedPlan: () => ({ agentId: 'claude-code', label: 'Claude Code', version: '0.3.312', executable: 'package/claude', downloads: {} }),
+    connectionFor: () => ({ program: 'ssh', args: ['-T', 'dev@mini.local'] }),
+    attachmentRoot: () => '/Users/me/Library/Radius/chat-attachments',
+    memoryRoot: async () => '/Users/me/code/app',
+    attachmentNames: async () => [],
+    // Only these exist as attachment folders on "this Mac".
+    isLocalFolder: (folder) => ['att-1', 'att-2'].some((name) => folder === `/Users/me/Library/Radius/chat-attachments/${name}`),
+    ...overrides,
+  })
+  return { sessions, mirrored, moved }
+}
+
+test('starting on another Mac: pinned runtime, sign-in, skills and memory copied, folders mapped', async () => {
+  const { sessions, mirrored } = fakeRemote()
+  const { remote, state } = await sessions.prepareSpawn({
+    location: { host: 'mini', cwd: '/Users/dev/app' },
+    localCwd: '/Users/me/code/app/.claude/worktrees/x',
+    sessionEnv: {},
+    claudeHome: '/Users/me/.claude',
+    options: { plugins: [{ type: 'local', path: '/Users/me/.radius/skills/review' }] },
+  })
+  assert.deepEqual(remote.connection, { program: 'ssh', args: ['-T', 'dev@mini.local'] })
+  assert.equal(remote.cwd, '/Users/dev/app')
+  assert.deepEqual(remote.pinned, { version: '0.3.312', executable: 'package/claude' })
+  assert.deepEqual(remote.env, { CLAUDE_CODE_OAUTH_TOKEN: 'tok' })
+  // The saved identity goes to the launcher, which refuses to start on any other Mac.
+  assert.equal(remote.machineId, `m_${'d'.repeat(32)}`)
+  // Memory is keyed by the repository's main folder, not the worktree the chat sits in.
+  assert.deepEqual(state.memory, {
+    local: '/Users/me/.claude/projects/-Users-me-code-app/memory',
+    remote: '/Users/dev/.radius/remote-claude/memory/-Users-me-code-app',
+  })
+  assert.deepEqual(remote.settings, { autoMemoryDirectory: '/Users/dev/.radius/remote-claude/memory/-Users-me-code-app' })
+  const plugin = remote.folders?.find((folder) => folder.local === '/Users/me/.radius/skills/review')
+  assert.match(plugin?.remote ?? '', /^\/Users\/m6\/\.radius\/remote-claude\/plugins\/review-[0-9a-f]{10}$/)
+  assert.deepEqual(mirrored.map((entry) => entry.from).sort(), [
+    'here:/Users/me/.claude/projects/-Users-me-code-app/memory',
+    'here:/Users/me/.radius/skills/review',
+  ])
+  assert.ok(mirrored.every((entry) => entry.to.startsWith('mini:/Users/dev/.radius/remote-claude/')))
+})
+
+test('a turn that names attached files copies those folders over and points the text at the copies', async () => {
+  const { sessions, mirrored } = fakeRemote()
+  const { state } = await sessions.prepareSpawn({
+    location: { host: 'mini', cwd: '/Users/dev/app' }, localCwd: '/Users/me/code/app', sessionEnv: {}, claudeHome: '/Users/me/.claude', options: {},
+  })
+  mirrored.length = 0
+  const root = '/Users/me/Library/Radius/chat-attachments'
+  const text = `Look at these.\n<attached-files>\n${root}/att-1/report.pdf\n${root}/att-2/data.csv\n${root}/att-1/notes.txt\n</attached-files>`
+  const rewritten = await sessions.prepareTurnText(text, state)
+  assert.ok(!rewritten.includes(root))
+  assert.ok(rewritten.includes('/Users/dev/.radius/remote-claude/attachments/att-1/report.pdf'))
+  assert.deepEqual(mirrored.map((entry) => `${entry.from} -> ${entry.to}`).sort(), [
+    `here:${root}/att-1 -> mini:/Users/dev/.radius/remote-claude/attachments/att-1`,
+    `here:${root}/att-2 -> mini:/Users/dev/.radius/remote-claude/attachments/att-2`,
+  ])
+  // Text without attachments is left alone and nothing is copied.
+  mirrored.length = 0
+  assert.equal(await sessions.prepareTurnText('no files here', state), 'no files here')
+  assert.equal(mirrored.length, 0)
+})
+
+test('a skill picked for the conversation is copied with its nearby files, and text naming it points at the copy', async () => {
+  const { sessions, mirrored } = fakeRemote()
+  const skill = '/Users/me/.radius/skills/release-notes'
+  const { remote, state } = await sessions.prepareSpawn({
+    location: { host: 'mini', cwd: '/Users/dev/app' }, localCwd: '/Users/me/code/app', sessionEnv: {}, claudeHome: '/Users/me/.claude',
+    options: { plugins: [{ type: 'local', path: '/Users/me/.radius/skills/review' }] },
+    skillFolders: [skill, '/Users/me/.radius/skills/review'],
+  })
+  const copy = state.named.find((folder) => folder.local === skill)?.remote ?? ''
+  assert.match(copy, /^\/Users\/m6\/\.radius\/remote-claude\/skills\/release-notes-[0-9a-f]{10}$/)
+  assert.ok(mirrored.some((entry) => entry.from === `here:${skill}` && entry.to === `mini:${copy}`))
+  // A folder that is already going over as a plugin is not copied a second time as a skill.
+  assert.equal(state.named.length, 1)
+  // The launcher is told where the folder is, so the session may read it there.
+  assert.ok(remote.folders?.some((folder) => folder.local === skill && folder.remote === copy))
+  const text = `Use the skill.\nSource: ${skill}/SKILL.md\nRun ${skill}/scripts/collect.sh first.`
+  assert.equal(
+    await sessions.prepareTurnText(text, state),
+    `Use the skill.\nSource: ${copy}/SKILL.md\nRun ${copy}/scripts/collect.sh first.`,
+  )
+})
+
+test('text cannot make Radius copy anything but a real attachment folder', async () => {
+  const { sessions, mirrored } = fakeRemote()
+  const { state } = await sessions.prepareSpawn({
+    location: { host: 'mini', cwd: '/Users/dev/app' }, localCwd: '/Users/me/code/app', sessionEnv: {}, claudeHome: '/Users/me/.claude', options: {},
+  })
+  mirrored.length = 0
+  const root = '/Users/me/Library/Radius/chat-attachments'
+  // A parent folder, a hidden folder, a folder that is not there, and one real attachment.
+  const text = [`${root}/../Cookies`, `${root}/..`, `${root}/.ssh/id`, `${root}/not-an-attachment/x`, `${root}/att-1/ok.txt`].join('\n')
+  await sessions.prepareTurnText(text, state)
+  assert.deepEqual(mirrored.map((entry) => entry.from), [`here:${root}/att-1`])
+})
+
+test('a move takes the transcript and the files attached earlier, and says where they are now', async () => {
+  const root = '/Users/me/Library/Radius/chat-attachments'
+  const asked: unknown[] = []
+  const { sessions, mirrored, moved } = fakeRemote({
+    attachmentNames: async (_id, at, roots) => { asked.push([at.place?.name ?? 'here', roots]); return ['att-1', '..', 'gone'] },
+  })
+  const id = '11111111-2222-4333-8444-555555555555'
+  const out = await sessions.moveSession({ sessionId: id, from: null, to: { host: 'mini', cwd: '/Users/dev/app' }, localCwd: '/Users/me/code/app', claudeHome: '/Users/me/.claude' })
+  assert.equal(moved.length, 1)
+  // The transcript is searched where the session ran, for this Mac's folder and the copy on the other Mac.
+  assert.deepEqual(asked, [['here', [root, '/Users/dev/.radius/remote-claude/attachments']]])
+  assert.deepEqual(mirrored.map((entry) => `${entry.from} -> ${entry.to}`), [
+    `here:${root}/att-1 -> mini:/Users/dev/.radius/remote-claude/attachments/att-1`,
+  ])
+  assert.match(out.attachmentNote ?? '', /are in \/Users\/m6\/\.radius\/remote-claude\/attachments here/)
+  assert.match(out.attachmentNote ?? '', new RegExp(`name them under ${root.replace(/[.]/gu, '\\.')}`))
+
+  // Coming home copies nothing: the files are this Mac's. The model is told the paths changed back.
+  mirrored.length = 0
+  const back = await sessions.moveSession({ sessionId: id, from: { host: 'mini', cwd: '/Users/dev/app' }, to: null, localCwd: '/Users/me/code/app', claudeHome: '/Users/me/.claude' })
+  assert.equal(mirrored.length, 0)
+  assert.match(back.attachmentNote ?? '', new RegExp(`are in ${root.replace(/[.]/gu, '\\.')} here`))
+
+  // No attachments in the conversation: nothing to say.
+  const plain = await fakeRemote().sessions.moveSession({ sessionId: id, from: null, to: { host: 'mini', cwd: '/Users/dev/app' }, localCwd: '/x', claudeHome: '/y' })
+  assert.equal(plain.attachmentNote, null)
+})
+
+test('a destination is checked before anything is stopped, and each problem is a sentence the model can repeat', async () => {
+  const { sessions } = fakeRemote({ foldersNear: async () => null })
+  const message = async (remote: typeof sessions, cwd: string | null, host = 'mini'): Promise<string> => {
+    const resolved = await remote.resolveDestination({ host, cwd }, {})
+    return resolved.ok ? '' : resolved.message
+  }
+  assert.deepEqual(await sessions.resolveDestination({ host: 'mini', cwd: '/Users/dev/app' }, {}), { ok: true, location: { host: 'mini', cwd: '/Users/dev/app' } })
+  assert.match(await message(sessions, 'app'), /^"app" is not an absolute path\. Give one, or leave the path out to start in the home folder on mini\.$/)
+  assert.equal(await message(sessions, '/Users/dev/nope'), 'There is no folder /Users/dev/nope on mini. The home folder there is /Users/dev. Leave the path out to start in the home folder.')
+  assert.match(await message(sessions, '/x', 'studio'), /"studio" is not one of this Mac's other Macs \(mini\)/)
+  const signedOut = fakeRemote({ resolveAuth: async () => null }).sessions
+  assert.match(await message(signedOut, '/Users/dev/app'), /has no sign-in to use on another Mac/)
+  const unreachable = fakeRemote({ prepareHost: async () => { throw new Error('Could not get mini ready for Claude Code 0.3.312: Connection refused') } }).sessions
+  assert.match(await message(unreachable, '/Users/dev/app'), /Connection refused/)
+})
+
+test('no folder means the home folder on that Mac, and ~ is a folder in it', async () => {
+  const asked: string[] = []
+  const { sessions } = fakeRemote({ folderExists: async (_place, folder) => { asked.push(folder); return true } })
+  const at = async (cwd: string | null): Promise<string> => {
+    const resolved = await sessions.resolveDestination({ host: 'mini', cwd }, {})
+    return resolved.ok ? resolved.location.cwd : resolved.message
+  }
+  // The laptop's own paths are not guessed at: the other Mac says where its home is.
+  assert.equal(await at(null), '/Users/dev')
+  assert.equal(await at('  '), '/Users/dev')
+  assert.equal(await at('~'), '/Users/dev')
+  assert.equal(await at('~/code/app/'), '/Users/dev/code/app')
+  assert.equal(await at('/Users/dev/app/'), '/Users/dev/app')
+  assert.deepEqual(asked, ['/Users/dev', '/Users/dev', '/Users/dev', '/Users/dev/code/app', '/Users/dev/app'])
+})
+
+test('a folder that is not there is answered with what is, so the next try is not a guess', async () => {
+  const looked: Array<{ folder: string; home: string }> = []
+  const inHome = fakeRemote({
+    foldersNear: async (_place, folder, home) => { looked.push({ folder, home }); return { folder: '/Users/dev', names: ['Desktop', 'code'] } },
+  }).sessions
+  const refusal = async (remote: typeof inHome, cwd: string): Promise<string> => {
+    const resolved = await remote.resolveDestination({ host: 'mini', cwd }, {})
+    return resolved.ok ? '' : resolved.message
+  }
+  // The laptop's home folder, tried on a Mac where the account has another name.
+  assert.equal(
+    await refusal(inHome, '/Users/me'),
+    'There is no folder /Users/me on mini. The home folder there is /Users/dev; it has these folders: Desktop, code. Leave the path out to start in the home folder.',
+  )
+  assert.deepEqual(looked, [{ folder: '/Users/me', home: '/Users/dev' }])
+
+  const deeper = fakeRemote({ foldersNear: async () => ({ folder: '/Users/dev/code', names: ['app-2'] }) }).sessions
+  assert.equal(
+    await refusal(deeper, '/Users/dev/code/nope'),
+    'There is no folder /Users/dev/code/nope on mini. The closest folder that exists is /Users/dev/code; it has these folders: app-2. The home folder there is /Users/dev. Leave the path out to start in the home folder.',
+  )
+  const empty = fakeRemote({ foldersNear: async () => ({ folder: '/Users/dev', names: [] }) }).sessions
+  assert.match(await refusal(empty, '/Users/dev/nope'), /The home folder there is \/Users\/m6; it has no folders in it\./)
+  // Looking around is a courtesy: when it fails, the refusal still names the home folder.
+  const blind = fakeRemote({ foldersNear: async () => { throw new Error('ssh: timed out') } }).sessions
+  assert.equal(await refusal(blind, '/Users/dev/nope'), 'There is no folder /Users/dev/nope on mini. The home folder there is /Users/dev. Leave the path out to start in the home folder.')
+})
+
+test('the tool tells the model which machines exist, whose account each has, and where the session is now', () => {
+  const description = switchWorkspaceDescription([{ name: 'mini', target: 't', user: 'devrunner' }, { name: 'studio', target: 't2' }], { host: 'mini', cwd: '/x' })
+  assert.match(description, /Machines: "local" \(the Mac Radius runs on\), "mini" \(account devrunner\), "studio"\./)
+  assert.match(description, /This session is now on: mini, in \/x\./)
+  assert.match(description, /leave `path` out: the session starts in that Mac's home folder/)
+  assert.match(switchWorkspaceDescription([], null), /This session is now on: local\./)
+})

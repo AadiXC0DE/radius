@@ -28,6 +28,13 @@ test('private and orphaned spaces are excluded from settings and profile choices
   assert.equal(buildSpaceSettingsSnapshot([], []).defaultProfileId, undefined)
 })
 
+test('the last space of one profile can be removed while another profile has a visible space', () => {
+  const available = [profiles[0], { ...profiles[0], id: 'work', name: 'Work' }]
+  const spaces = available.map(profile => ({ id: profile.id, profileId: profile.id, name: profile.name, color: 'blue' as const, createdAtMs: 1 }))
+  assert.deepEqual(buildSpaceSettingsSnapshot(spaces, available).items.map(space => space.canDelete), [true, true])
+  assert.equal(buildSpaceSettingsSnapshot(spaces.slice(0, 1), available).items[0].canDelete, false)
+})
+
 
 test('shortcuts follow visible saved order, custom bindings and real tab counts', () => {
   const spaces = ['private', 'personal', 'personal'].map((profileId, i) => ({ id: `s${i}`, profileId, name: `Space ${i}`, color: 'blue' as const, icon: '🧪', createdAtMs: i }))
@@ -36,13 +43,33 @@ test('shortcuts follow visible saved order, custom bindings and real tab counts'
   assert.equal(result.nextShortcut, '⌃3')
 })
 
+test('origin survives renaming while shared sign-ins follow current profile identity', () => {
+  const origin = { browser: 'arc', profileName: 'Original account', profileKey: 'opaque-source', spaceName: 'Work', spaceId: 'source-space', importedAt: 1 }
+  const imported = { id: 'imported', name: 'Renamed', profileId: 'personal', color: 'blue' as const, createdAtMs: 1, importOrigin: origin }
+  const peer = { ...imported, id: 'peer', name: 'Research', importOrigin: undefined }
+  const snapshot = buildSpaceSettingsSnapshot([imported, peer], profiles).items[0]
+  assert.equal(snapshot.originDescription, 'From Arc › Original account › Work')
+  assert.equal(snapshot.signInsDescription, 'Same sign-ins as Research')
+  assert.equal(snapshot.linkedSpaceId, 'peer')
+  const independent = buildSpaceSettingsSnapshot([imported], profiles).items[0]
+  assert.equal(independent.signInsDescription, 'Its own sign-ins')
+  assert.equal(independent.linkedSpaceId, undefined)
+})
 
-test('last-profile Space deletion is enabled while unused profiles remain choices', () => {
-  const available = [...profiles, { ...profiles[0], id: 'work', name: 'Work' }, { ...profiles[0], id: 'unused', name: 'Unused' }]
-  const spaces = ['personal', 'work'].map(profileId => ({ id: profileId, profileId, name: profileId, color: 'blue' as const, createdAtMs: 1 }))
-  const snapshot = buildSpaceSettingsSnapshot(spaces, available, 'unused')
-  assert(snapshot.items.every(space => space.canDelete))
-  assert(snapshot.profiles.some(profile => profile.id === 'unused'))
-  assert.equal(snapshot.defaultProfileId, 'unused')
-  assert.equal(buildSpaceSettingsSnapshot(spaces.slice(0, 1), available).items[0].canDelete, false)
+test('registry persists origin through rename, reload and profile reassignment', async () => {
+  const { SpaceRegistry } = await import('../../src/main/features/profiles/registry/space-registry')
+  let saved: unknown
+  let sequence = 0
+  const available = [profiles[0], {...profiles[0], id: 'work', name: 'Work'}]
+  const host = { profiles: () => available, load: () => saved, save: (data: unknown) => { saved = data }, uuid: () => String(++sequence) }
+  const registry = new SpaceRegistry(host)
+  const space = registry.create({profileId:'personal',name:'Original',color:'blue'})
+  const origin = { browser:'dia',profileName:'Source',profileKey:'source-key',spaceName:'Original',importedAt:42 }
+  registry.recordImportOrigin(space.id,origin)
+  registry.update(space.id,{name:'Renamed'})
+  registry.setProfile(space.id,'work')
+  const reloaded = new SpaceRegistry(host).get(space.id)!
+  assert.deepEqual(reloaded.importOrigin,origin)
+  assert.equal(reloaded.name,'Renamed')
+  assert.equal(reloaded.profileId,'work')
 })

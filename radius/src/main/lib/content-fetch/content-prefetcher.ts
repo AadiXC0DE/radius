@@ -1,10 +1,8 @@
 /**
  * Speculative tab pre-extraction — port of Dia's `ContentPrefetcher`.
  *
- * Triggers:
- *   - tab gains focus
- *   - tab url is mentioned in chat history
- *   - user types `@` in the composer
+ * Trigger today: a loaded web page is on screen beside a chat that is given
+ * page content (`chat-context`). The other reasons are reserved.
  *
  * Uses a small priority queue + concurrency cap so foreground work
  * always wins. The actual fetch is delegated to a caller-provided
@@ -18,7 +16,7 @@ export type PrefetchPriority = 'foreground' | 'background' | 'speculative'
 export interface PrefetchJob {
   url: string
   partition: string
-  reason: 'tab-focus' | 'chat-history' | 'composer-keystroke' | 'manual'
+  reason: 'tab-focus' | 'chat-context' | 'chat-history' | 'composer-keystroke' | 'manual'
   priority: PrefetchPriority
   /** Caller-supplied dispatcher; must not throw to the prefetcher. */
   dispatch: () => Promise<void>

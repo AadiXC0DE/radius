@@ -159,6 +159,7 @@ function parseArgs(argv) {
     arch: '',
     skipExecute: false,
     makeFixture: '',
+    fixtureAsarFiles: [],
   }
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -181,6 +182,10 @@ function parseArgs(argv) {
     }
     if (arg.startsWith('--make-fixture=')) {
       args.makeFixture = arg.slice('--make-fixture='.length)
+      continue
+    }
+    if (arg === '--fixture-asar-file') {
+      args.fixtureAsarFiles.push(argv[++index] ?? '')
       continue
     }
     if (arg.startsWith('-')) {
@@ -519,7 +524,7 @@ function readAsarFile(asarPath, headerInfo, relativePath) {
   }
 }
 
-function assertPackagingHygiene(resourcesPath) {
+function assertPackagingHygiene(resourcesPath, arch) {
   const asarPath = path.join(resourcesPath, 'app.asar')
   const headerInfo = readAsarHeader(asarPath)
   for (const [relativePath, label] of [
@@ -531,6 +536,22 @@ function assertPackagingHygiene(resourcesPath) {
       fail(`${label} must not be present in app.asar (${relativePath})`)
     }
     assertMissing(path.join(`${asarPath}.unpacked`, relativePath), label)
+  }
+
+  // tesseract.js loads the plain .wasm engines in Node; the .wasm.js twins are
+  // browser builds of the same binaries.
+  const browserOcrBuilds = listAsarFiles(headerInfo.header, 'node_modules/tesseract.js-core')
+    .filter((relativePath) => relativePath.endsWith('.wasm.js'))
+  if (browserOcrBuilds.length > 0) {
+    fail(`browser-only tesseract.js-core builds must not be present in app.asar (${browserOcrBuilds.join(', ')})`)
+  }
+
+  // Apple Silicon runs Rampart on the native ONNX runtime. Only Intel loads the WASM one.
+  if (arch === 'arm64') {
+    assertMissing(
+      path.join(`${asarPath}.unpacked`, 'node_modules', 'onnxruntime-web'),
+      'WASM ONNX runtime (Intel-only fallback)',
+    )
   }
 }
 
@@ -674,7 +695,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   assertPackagedRadiusCoreExtension(resourcesPath)
   assertPackagedRadiusWebUiResources(resourcesPath)
   assertPackagedAgentRuntimeManifest(resourcesPath, arch)
-  assertPackagingHygiene(resourcesPath)
+  assertPackagingHygiene(resourcesPath, arch)
   assertPackagingSizeBudgets(appPath, resourcesPath, arch)
   assertPackagedRadiusAuthConfig(resourcesPath)
   runRadiusCliVersionSmoke({ ...radiusCli, skipExecute })
@@ -728,7 +749,7 @@ function writeFixtureAsar(asarPath, files) {
   ]))
 }
 
-function makeFixture(root, arch) {
+function makeFixture(root, arch, extraAsarFiles = []) {
   const runtime = sharpRuntimeByArch[arch]
   if (!runtime) fail(`unsupported fixture architecture: ${arch}`)
 
@@ -743,6 +764,7 @@ function makeFixture(root, arch) {
     'out/main/main.js': 'const __vite_import_meta_env__ = { "MAIN_VITE_INSPECTOR_API_BASE_URL": "https://radiusbrowser.com", "MAIN_VITE_WORKOS_CLIENT_ID": "client_radius_fixture" };\n'
       + 'const WORKOS_AUTH_REDIRECT_URI = "radius-workos-auth://callback";\n'
       + 'console.log("fixture");\n'.repeat(80),
+    ...Object.fromEntries(extraAsarFiles.map((relativePath) => [relativePath, 'fixture packaged file'])),
   })
   writeFileSync(path.join(resourcesPath, 'Info.plist'), '<plist></plist>')
 
@@ -830,7 +852,7 @@ function makeFixture(root, arch) {
 
 const args = parseArgs(process.argv.slice(2))
 if (args.makeFixture) {
-  makeFixture(args.makeFixture, normalizeArch(args.arch) || 'arm64')
+  makeFixture(args.makeFixture, normalizeArch(args.arch) || 'arm64', args.fixtureAsarFiles.filter(Boolean))
 } else {
   verifyPackagedRuntime(args)
 }

@@ -90,7 +90,7 @@ test('profile extractor adapter maps packaged browser discovery into Radius cont
   assert.deepEqual(radiusDiscovery.warnings, ['top_level: Discovery warning'])
 })
 
-test('profile extractor adapter maps tab snapshots without package-only fields', () => {
+test('profile extractor adapter preserves source window and active identity', () => {
   const packageSnapshot: ExtractedTabsSnapshot = {
     version: 1,
     tabs: [
@@ -138,10 +138,13 @@ test('profile extractor adapter maps tab snapshots without package-only fields',
         sourceId: 'left-source',
         groupId: 'research',
         pinned: true,
+        windowId: 'window-1',
+        active: true,
       },
       {
         url: 'https://right.example/',
         title: 'Right',
+        windowId: 'window-1',
       },
     ],
     groups: [{

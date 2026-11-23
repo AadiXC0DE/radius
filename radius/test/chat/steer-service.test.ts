@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { prepareSteerFileAttachments } from '../../src/main/lib/chat/steer-file-attachments'
 import { steerServiceFixture } from './steer-service-fixture'
 
@@ -10,6 +11,69 @@ function gate<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>(accept => { resolve = accept })
   return { promise, resolve }
+}
+
+test('an immediate steer waits through startup and dispatches once after native readiness', async () => {
+  const f = steerServiceFixture({ starting: true })
+  const first = f.steer({ clientMessageId: 'immediate' })
+  const duplicate = f.steer({ clientMessageId: 'immediate' })
+  for (const phase of ['starting', 'launching', 'running']) {
+    f.active.phase = phase
+    await setImmediate()
+    assert.equal(f.deliveries.length, 0)
+    assert.equal(f.notices.length, 0)
+  }
+  f.ready()
+  assert.ok((await first).ok)
+  assert.ok((await duplicate).ok)
+  assert.equal(f.deliveries.length, 1)
+  assert.equal(f.notices.length, 1)
+})
+
+for (const phase of ['canceling', 'ended', 'replaced']) {
+  test(`an immediate steer is rejected if its starting turn is ${phase}`, async () => {
+    const f = steerServiceFixture({ starting: true })
+    const result = f.steer({ clientMessageId: 'immediate' })
+    if (phase === 'replaced') {
+      f.activeByTurnId.set('turn', { ...f.active, phase: 'running' })
+      f.ready()
+    } else if (phase === 'canceling') f.cancel()
+    else f.fail()
+    assert.equal((await result).ok, false)
+    assert.equal(f.deliveries.length, 0)
+    assert.equal(f.notices.length, 0)
+  })
+}
+
+for (const teardown of ['replace', 'dispose'] as const) {
+  test(`startup ${teardown} rejects waiting steers before the worktree baseline completes`, async () => {
+    const baseline = gate<null>()
+    const f = steerServiceFixture({ starting: true, worktreeBaseline: baseline.promise })
+    f.active.phase = 'running'
+    const run = f.run()
+    let settled = false
+    const pending = f.steer({ clientMessageId: 'immediate' }).then(result => { settled = true; return result })
+    const duplicate = f.steer({ clientMessageId: 'immediate' })
+    await setImmediate()
+    assert.equal(settled, false)
+
+    f[teardown]()
+    // A late end callback cannot rescue the wait after disposal removed the turn.
+    f.fail()
+    await setImmediate()
+    assert.equal(settled, true, 'teardown must release steering without a native ready signal')
+    assert.equal((await pending).ok, false)
+    assert.equal((await duplicate).ok, false)
+    assert.equal(f.activeByTurnId.size, 0)
+    assert.equal(f.activeByRequestId.size, 0)
+
+    baseline.resolve(null)
+    await run
+    f.ready() // A late native notification must not revive or redirect the steer.
+    await setImmediate()
+    assert.equal(f.deliveries.length, 0)
+    assert.equal(f.notices.length, 0)
+  })
 }
 
 test('service delivers mixed files and images once, preserving paths and text previews', async t => {

@@ -1,5 +1,4 @@
-// Radius-owned Look controls, reconstructed from Yab's observable interaction
-// hierarchy. No reference icons, drawings, executable code or shaders are used.
+// Radius-owned Look controls using native semantic colors and original artwork.
 static NSColor* RadiusLookColor(NSString* hex) {
   unsigned int rgb=0x7DAFEF;
   if([hex hasPrefix:@"#"]) [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb];
@@ -28,9 +27,11 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
 @property(nonatomic,strong) NSMutableArray<NSColor*>* colors;
 @property(nonatomic,strong) NSMutableArray<NSValue*>* points;
 @property(nonatomic) NSInteger selectedPoint;
+@property(nonatomic) BOOL tabExitsAfterLastPoint;
 @property(nonatomic,copy) void (^onChange)(void);
 @property(nonatomic,copy) void (^onCommit)(void);
 @end
+
 @implementation RadiusSettingsColorField
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
@@ -80,7 +81,13 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
 - (void)mouseDragged:(NSEvent*)event {NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];[self movePoint:NSMakePoint((p.x-8)/(self.bounds.size.width-16),(p.y-8)/(self.bounds.size.height-16))];}
 - (void)mouseUp:(NSEvent*)event {if(self.onCommit)self.onCommit();}
 - (void)keyDown:(NSEvent*)event {
-  if(event.keyCode==48){self.selectedPoint=(self.selectedPoint+1)%self.points.count;[self changed];return;}
+  if(event.keyCode==48){
+    if(self.tabExitsAfterLastPoint){BOOL backward=(event.modifierFlags&NSEventModifierFlagShift)!=0;
+      if((backward&&self.selectedPoint==0)||(!backward&&self.selectedPoint+1>=(NSInteger)self.points.count)){
+        if(backward)[self.window selectPreviousKeyView:self];else [self.window selectNextKeyView:self];return;}
+      self.selectedPoint+=backward?-1:1;
+    }else self.selectedPoint=(self.selectedPoint+1)%self.points.count;
+    [self changed];return;}
   if(event.keyCode>=123&&event.keyCode<=126){NSPoint p=self.points[self.selectedPoint].pointValue;CGFloat step=(event.modifierFlags&NSEventModifierFlagShift)?0.05:0.01;
     if(event.keyCode==123)p.x-=step;if(event.keyCode==124)p.x+=step;if(event.keyCode==125)p.y+=step;if(event.keyCode==126)p.y-=step;
     [self movePoint:p];if(self.onCommit)self.onCommit();return;}
@@ -249,7 +256,7 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
   NSRect r=NSInsetRect(self.bounds,2,2);[[NSColor.labelColor colorWithAlphaComponent:0.055]setFill];NSBezierPath* card=[NSBezierPath bezierPathWithRoundedRect:r xRadius:8 yRadius:8];[card fill];
   [[NSColor.labelColor colorWithAlphaComponent:self.state==NSControlStateValueOn?0.8:0.10]setStroke];card.lineWidth=self.state==NSControlStateValueOn?2:0.5;[card stroke];
   if([self.drawing isEqual:@"none"])return;
-  // Original line art, using platform symbols rather than Yab's illustrations.
+  // Original line art using platform symbols.
   NSString* symbol=[self.drawing isEqual:@"browser"]?@"globe":[self.drawing isEqual:@"life"]?@"leaf":@"moon.stars";
   NSImage* image=RadiusSettingsControlImage([NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil],NSColor.secondaryLabelColor);
   [image drawInRect:NSInsetRect(r,14,14) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:0.5 respectFlipped:YES hints:nil];
@@ -269,13 +276,15 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
 @property(nonatomic,strong) NSDictionary* initialLook;
 @property(nonatomic,strong) RadiusSettingsTextureSlider* glassSlider;
 @property(nonatomic,strong) RadiusSettingsTextureSlider* grainSlider;
+@property(nonatomic,strong) RadiusSettingsColorActions* colorActions;
 @property(nonatomic,strong) NSButton* addButton;
 @property(nonatomic,strong) NSButton* removeButton;
-@property(nonatomic,strong) RadiusSettingsColorActions* colorActions;
 @property(nonatomic,strong) NSView* footer;
 @property(nonatomic,strong) NSView* palette;
 @property(nonatomic,strong) RadiusSettingsSegmentedControl* appearancePicker;
 @property(nonatomic) NSInteger palettePage;
+@property(nonatomic) BOOL colorsOnly;
+@property(nonatomic) BOOL colorsAndTextureOnly;
 - (void)configureLook:(NSDictionary*)look;
 - (NSDictionary*)lookValue;
 @end
@@ -329,7 +338,20 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
 - (void)addColor:(id)sender {if(self.field.colors.count>=3)return;NSPoint p=NSMakePoint(0.65,0.65);[self.field.points addObject:[NSValue valueWithPoint:p]];[self.field.colors addObject:RadiusLookFieldColor(p)];self.field.selectedPoint=self.field.colors.count-1;[self rebuildFooter];[self commit];}
 - (void)removeColor:(id)sender {if(self.field.colors.count<=1)return;[self.field.colors removeObjectAtIndex:self.field.selectedPoint];[self.field.points removeObjectAtIndex:self.field.selectedPoint];self.field.selectedPoint=MAX(0,self.field.selectedPoint-1);[self rebuildFooter];[self commit];}
 - (void)showReset:(NSView*)sender {NSMenu* menu=[[NSMenu alloc]init];NSMenuItem* item=[menu addItemWithTitle:@"Reset" action:@selector(resetLook:) keyEquivalent:@""];item.target=self;RadiusSettingsPresentMenu(menu,sender);}
-- (void)resetLook:(id)sender {[self configureLook:RadiusDefaultLook(@"#7DAFEF")];[self commit];}
+- (void)resetLook:(id)sender {
+  NSMutableDictionary* value=(self.colorsOnly||self.colorsAndTextureOnly)?[[self lookValue] mutableCopy]:[RadiusDefaultLook(@"#7DAFEF") mutableCopy];
+  if(self.colorsOnly||self.colorsAndTextureOnly)value[@"colors"]=RadiusDefaultLook(@"#7DAFEF")[@"colors"];
+  if(self.colorsAndTextureOnly)for(NSString* key in @[@"glass",@"transparency",@"grain"])value[key]=RadiusDefaultLook(@"#7DAFEF")[key];
+  [self configureLook:value];[self commit];
+}
+- (void)setColorsOnly:(BOOL)value {
+  _colorsOnly=value;self.appearancePicker.hidden=value||self.colorsAndTextureOnly;self.glassSlider.hidden=value;self.grainSlider.hidden=value;
+  [self rebuildFooter];
+}
+- (void)setColorsAndTextureOnly:(BOOL)value {
+  _colorsAndTextureOnly=value;self.appearancePicker.hidden=value||self.colorsOnly;
+  [self rebuildFooter];
+}
 - (NSArray*)paletteSets {
   NSArray* base=@[@0xEEE7E2,@0xDF85B6,@0x9B6096,@0xE64D76,@0xF17B59,@0xF1D861,@0x68DCA0,@0x6DB5CA,@0x746989];
   NSMutableArray* sets=[NSMutableArray array];
@@ -351,6 +373,8 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
 - (void)toggleLook:(NSButton*)sender {self.look[sender.identifier]=@(sender.state==NSControlStateValueOn);[self commit];}
 - (void)chooseDrawing:(NSButton*)sender {self.look[@"drawings"]=sender.identifier;[self rebuildFooter];[self commit];}
 - (void)rebuildFooter {
+  if(self.colorsOnly||self.colorsAndTextureOnly){[self.footer removeFromSuperview];self.footer=nil;NSSize size=NSMakeSize(288,self.colorsOnly?262:334);
+    if(self.onSizeChange)self.onSizeChange(size);else self.frameSize=size;return;}
   [self.footer removeFromSuperview];self.footer=[[FlippedView alloc]initWithFrame:NSMakeRect(12,334,264,240)];[self addSubview:self.footer];CGFloat y=0;
   NSArray* rows=@[@[@"shiftWithTabs",@"Shift with tabs",@"Each new tab moves your colors\na step."],@[@"takeSiteColor",@"Take the site’s color",@"Pages that have one tint a color\nof yours."]];
   for(NSArray* row in rows){if([row[0] isEqual:@"shiftWithTabs"]&&self.field.colors.count==1)continue;
@@ -365,3 +389,5 @@ static NSPoint RadiusLookPointForColor(NSColor* color) {
   if(self.onSizeChange)self.onSizeChange(size);else self.frameSize=size;
 }
 @end
+
+#import "settings_nux_color_editor.inc.mm"

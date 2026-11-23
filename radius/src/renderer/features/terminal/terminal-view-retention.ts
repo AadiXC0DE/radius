@@ -1,13 +1,13 @@
-import { FitAddon, Terminal, type IDisposable, type ITheme } from '@inspector/ghostty-terminal'
+import { FitAddon, Terminal, type IDisposable } from '@inspector/ghostty-terminal'
 import { requireTerminalEngine } from './terminal-engine'
 import { attachTerminalExperience, terminalFontSize } from './terminal-experience'
 import { createTerminalRuntimeId } from './terminal-runtime-id'
+import { subscribeTerminalTheme } from './terminal-theme'
 
 import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
 
-import {
-  DEFAULT_TERMINAL_ROWS,
-} from './terminal-constants'
+import { createTerminalPresentationOptions, getGhosttyTheme, type TerminalDocumentTheme } from './terminal-presentation'
+export type { TerminalDocumentTheme } from './terminal-presentation'
 import type { TerminalSize } from './terminal-types'
 
 /**
@@ -36,6 +36,7 @@ export interface RetainedTerminalView {
   host: HTMLDivElement
   screen: HTMLDivElement
   disposeExperience: (() => void) | null
+  disposeTheme: (() => void) | null
   requestLayout: (() => void) | null
   /** Whether `terminal.open(host)` ran (deferred to the first connected mount). */
   opened: boolean
@@ -59,58 +60,6 @@ export interface RetainedTerminalView {
 
 const retainedViews = new Map<string, RetainedTerminalView>()
 
-export type TerminalDocumentTheme = 'light' | 'dark'
-
-const GHOSTTY_LIGHT_THEME: ITheme = {
-  background: '#ffffff',
-  black: '#24292f',
-  blue: '#0969da',
-  brightBlack: '#57606a',
-  brightBlue: '#218bff',
-  brightCyan: '#3192aa',
-  brightGreen: '#1a7f37',
-  brightMagenta: '#8250df',
-  brightRed: '#cf222e',
-  brightWhite: '#f6f8fa',
-  brightYellow: '#9a6700',
-  cursor: '#111827',
-  cyan: '#1b7c83',
-  foreground: '#24292f',
-  green: '#116329',
-  magenta: '#8250df',
-  red: '#cf222e',
-  selectionBackground: '#dbeafe',
-  white: '#eaeef2',
-  yellow: '#9a6700',
-}
-
-const GHOSTTY_DARK_THEME: ITheme = {
-  background: '#0a0a0a',
-  black: '#1f2937',
-  blue: '#60a5fa',
-  brightBlack: '#6b7280',
-  brightBlue: '#93c5fd',
-  brightCyan: '#67e8f9',
-  brightGreen: '#6ee7b7',
-  brightMagenta: '#d8b4fe',
-  brightRed: '#fca5a5',
-  brightWhite: '#ffffff',
-  brightYellow: '#fcd34d',
-  cursor: '#f9fafb',
-  cyan: '#22d3ee',
-  foreground: '#e5e7eb',
-  green: '#34d399',
-  magenta: '#c084fc',
-  red: '#f87171',
-  selectionBackground: '#1d4ed8',
-  white: '#e5e7eb',
-  yellow: '#fbbf24',
-}
-
-function getGhosttyTheme(documentTheme: TerminalDocumentTheme): ITheme {
-  return documentTheme === 'dark' ? GHOSTTY_DARK_THEME : GHOSTTY_LIGHT_THEME
-}
-
 export function setRetainedTerminalTheme(documentTheme: TerminalDocumentTheme): void {
   const theme = getGhosttyTheme(documentTheme)
   for (const view of retainedViews.values()) {
@@ -128,16 +77,7 @@ export function buildTerminalViewRetainKey(
 function createGhosttyTerminal(documentTheme: TerminalDocumentTheme): Terminal {
   return new Terminal({
     ghostty: requireTerminalEngine().ghostty,
-    convertEol: false,
-    macOptionIsMeta: true,
-    cursorBlink: true,
-    cursorStyle: 'bar',
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-    fontSize: terminalFontSize(),
-    rows: DEFAULT_TERMINAL_ROWS,
-    scrollback: 5_000,
-    smoothScrollDuration: 0,
-    theme: getGhosttyTheme(documentTheme),
+    ...createTerminalPresentationOptions(documentTheme, terminalFontSize()),
   })
 }
 
@@ -237,6 +177,7 @@ export function acquireRetainedTerminalView(
     host,
     screen,
     disposeExperience: null,
+    disposeTheme: null,
     requestLayout: null,
     opened: false,
     inputDisposable: terminal.onData((data) => {
@@ -273,6 +214,8 @@ export function acquireRetainedTerminalView(
 }
 
 export function openRetainedTerminalView(view: RetainedTerminalView, onLayout: () => void): void {
+  view.disposeTheme?.()
+  view.disposeTheme = subscribeTerminalTheme(view.terminal, view.host)
   if (!view.opened) { view.terminal.open(view.screen); view.opened = true }
   view.requestLayout = onLayout
   view.disposeExperience ??= attachTerminalExperience(view.terminal, view.host, () => view.requestLayout?.())
@@ -290,6 +233,7 @@ export function disposeRetainedTerminalView(retainKey: string): void {
   view.offData?.()
   view.offState?.()
   view.disposeExperience?.()
+  view.disposeTheme?.()
   view.terminal.dispose()
   view.pressureDisposable.dispose()
   view.host.remove()

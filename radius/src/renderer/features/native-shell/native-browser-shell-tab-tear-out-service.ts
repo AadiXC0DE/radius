@@ -8,7 +8,6 @@ export type NativeBrowserShellTabTearOutActions = Pick<
   | 'beginTabTearOutPreview'
   | 'cancelTabTearOutPreview'
   | 'commitTabTearOut'
-  | 'splitTabWithTab'
   | 'updateTabTearOutPreview'
 >
 
@@ -49,11 +48,21 @@ function rejected(message: string): NativeBrowserShellTabTearOutOutcome {
  */
 export class NativeBrowserShellTabTearOutService {
   private readonly sessions = new Map<string, NativeTabTearOutSession>()
+  // Bounded terminal receipts absorb in-flight transport samples after native
+  // commit/cancel, without reopening a preview or hiding genuine identity errors.
+  private readonly retired = new Map<string, number>()
 
-  constructor(
-    private readonly readSplitIntent: (previewSessionId: string) => Promise<'left' | 'right' | null> =
-      (previewSessionId) => window.browserShell.getTabTearOutSplitIntent({ previewSessionId }),
-  ) {}
+  private retire(session: NativeTabTearOutSession): void {
+    if (this.sessions.get(session.operationId) === session) this.sessions.delete(session.operationId)
+    this.retired.set(session.operationId, session.tabId)
+    const oldest = this.retired.keys().next().value
+    if (this.retired.size > 64 && oldest !== undefined) this.retired.delete(oldest)
+  }
+
+  private terminalReceipt(intent: TabTearOutIntent): NativeBrowserShellTabTearOutOutcome {
+    return this.retired.get(intent.operationId) === intent.tabId
+      ? accepted() : rejected('The native tear-out operation is no longer active.')
+  }
 
   async handle(
     intent: TabTearOutIntent,
@@ -88,6 +97,7 @@ export class NativeBrowserShellTabTearOutService {
     intent: TabTearOutIntent,
     actions: NativeBrowserShellTabTearOutActions,
   ): Promise<NativeBrowserShellTabTearOutOutcome> {
+    if (this.retired.has(intent.operationId)) return this.terminalReceipt(intent)
     const existing = this.sessions.get(intent.operationId)
     if (existing) {
       return existing.tabId === intent.tabId
@@ -119,8 +129,10 @@ export class NativeBrowserShellTabTearOutService {
     try {
       const preview = await session.previewPromise
       if (!preview) {
-        this.sessions.delete(intent.operationId)
-        return rejected('The native tear-out preview could not be created.')
+        this.retire(session)
+        // Main returns no preview when the native gesture has already ended.
+        // The cancel event can still be in transit; don't surface an error.
+        return accepted()
       }
       return accepted()
     } catch (error) {
@@ -136,12 +148,12 @@ export class NativeBrowserShellTabTearOutService {
     intent: TabTearOutIntent,
   ): Promise<NativeBrowserShellTabTearOutOutcome> {
     const session = this.sessions.get(intent.operationId)
-    if (!session) return rejected('The native tear-out operation is no longer active.')
+    if (!session) return this.terminalReceipt(intent)
     if (session.tabId !== intent.tabId) {
       return rejected('The native tear-out update targeted another tab.')
     }
     if (intent.sequence <= session.latestSequence) return accepted()
-    if (session.phase !== 'active') return rejected('The native tear-out operation is finishing.')
+    if (session.phase !== 'active') return accepted()
 
     session.latestSequence = intent.sequence
     session.latestUpdate = { pointer: intent.pointer, tabRect: intent.tabRect }
@@ -153,7 +165,7 @@ export class NativeBrowserShellTabTearOutService {
     intent: TabTearOutIntent,
   ): Promise<NativeBrowserShellTabTearOutOutcome> {
     const session = this.sessions.get(intent.operationId)
-    if (!session) return rejected('The native tear-out operation is no longer active.')
+    if (!session) return this.terminalReceipt(intent)
     if (session.tabId !== intent.tabId) {
       return rejected('The native tear-out commit targeted another tab.')
     }
@@ -161,7 +173,6 @@ export class NativeBrowserShellTabTearOutService {
 
     session.latestSequence = intent.sequence
     session.phase = 'committing'
-    let previewRetired = false
     try {
       await session.updateDrain
       const preview = await session.previewPromise
@@ -171,26 +182,16 @@ export class NativeBrowserShellTabTearOutService {
         intent.pointer,
         { phase: 'lifting', tabRect: intent.tabRect },
       )
-      // Query after the final pointer update: AppKit's highlighted target is
-      // the placement authority, including its snap-in/snap-out hysteresis.
-      const splitDirection = await this.readSplitIntent(preview.previewSessionId)
+      // Pane placements commit synchronously in the native source. Only an
+      // explicit outside-window release reaches this transport adapter.
       if (this.sessions.get(intent.operationId) !== session || session.phase !== 'committing') {
         return rejected('The native tear-out operation is no longer active.')
-      }
-      if (splitDirection) {
-        await session.actions.cancelTabTearOutPreview(preview.previewSessionId, { mode: 'discard' })
-        previewRetired = true
-        // Keep the dragged tab on the requested side. The split service also
-        // handles self-drops by creating a blank anchor on the opposite side.
-        // Never detach handles or create a destination window for this path.
-        await session.actions.splitTabWithTab(intent.tabId, splitDirection)
-        return accepted()
       }
       await session.actions.commitTabTearOut(preview.previewSessionId, intent.tabId)
       return accepted()
     } catch (error) {
       const preview = await session.previewPromise.catch(() => null)
-      if (preview && !previewRetired) {
+      if (preview) {
         await session.actions.cancelTabTearOutPreview(
           preview.previewSessionId,
           { mode: 'discard' },
@@ -198,7 +199,7 @@ export class NativeBrowserShellTabTearOutService {
       }
       throw error
     } finally {
-      this.sessions.delete(intent.operationId)
+      this.retire(session)
     }
   }
 
@@ -225,7 +226,7 @@ export class NativeBrowserShellTabTearOutService {
       }
       return accepted()
     } finally {
-      this.sessions.delete(intent.operationId)
+      this.retire(session)
     }
   }
 

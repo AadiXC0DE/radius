@@ -101,8 +101,8 @@
   position.toValue = [NSValue valueWithPoint:NSPointFromCGPoint(layer.position)];
   position.duration = duration;
   position.beginTime = [layer convertTime:beginTime fromLayer:nil];
-  // Fit to the recorded Yab selector's translation, not inferred SwiftUI spring
-  // parameters. Its lens keeps a constant width throughout the transition.
+  // The measured translation curve keeps a constant lens width throughout
+  // the transition; this is not an inferred SwiftUI spring.
   position.timingFunction = RadiusSettingsSelectionTimingFunction();
   [layer addAnimation:position forKey:@"settings.selection.position"];
   if (!NSEqualSizes(from.size,target.size)) {

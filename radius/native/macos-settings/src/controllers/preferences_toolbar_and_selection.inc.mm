@@ -10,7 +10,7 @@
     NSDictionary* pane = SnapshotPane(self.snapshot, paneId);
     NSString* label = NativeString(pane[@"toolbarLabel"], NativeString(pane[@"label"], itemId));
     NSMutableArray<NSString*>* terms = [NSMutableArray arrayWithObject:label];
-    for (NSDictionary* row in NativeArray(pane[@"rows"]) ?: @[]) {
+    for (NSDictionary* row in [(NativeArray(pane[@"rows"]) ?: @[]) arrayByAddingObjectsFromArray:NativeArray(pane[@"listRows"]) ?: @[]]) {
       [terms addObject:NativeString(row[@"label"], @"")];
       [terms addObject:NativeString(row[@"description"], @"")];
     }
@@ -25,7 +25,7 @@
     }];
   }
   self.settingsSidebar.items = items;
-  self.settingsSidebar.selectedPaneId = self.selectedPaneId;
+  self.settingsSidebar.selectedPaneId = NativeString(SnapshotPane(self.snapshot,self.selectedPaneId)[@"parentPaneId"],self.selectedPaneId);
   [self.settingsSidebar reloadItems];
 }
 
@@ -98,7 +98,7 @@
   self.showingChatDetail = [route[@"agentId"] length] > 0;
   if (self.showingProfileDetail) { self.selectedProfileId = route[@"profileId"]; self.profileSelectionCleared = NO; }
   if (self.showingChatDetail) self.selectedChatAgentId = route[@"agentId"];
-  self.settingsSidebar.selectedPaneId = self.selectedPaneId; [self.settingsSidebar synchronizeSelection];
+  self.settingsSidebar.selectedPaneId = NativeString(SnapshotPane(self.snapshot,self.selectedPaneId)[@"parentPaneId"],self.selectedPaneId); [self.settingsSidebar synchronizeSelection];
   [self.scrollView.contentView scrollToPoint:NSMakePoint(0,-[self settingsContentTopInset])];
   [self rebuildPaneContent];
   [self.scrollView.contentView scrollToPoint:NSPointFromString(NativeString(route[@"scroll"],NSStringFromPoint(NSMakePoint(0,-[self settingsContentTopInset]))))];
@@ -187,7 +187,7 @@
     self.syncDetail = @""; self.showingAppIcons=NO;
     self.selectedSpaceId = @""; self.creatingSpace = NO;
     self.showingProfileDetail = NO; self.creatingProfile = NO; self.showingChatDetail = NO;
-    self.settingsSidebar.selectedPaneId = newPaneId; [self.settingsSidebar synchronizeSelection];
+    self.settingsSidebar.selectedPaneId = NativeString(SnapshotPane(self.snapshot,newPaneId)[@"parentPaneId"],newPaneId); [self.settingsSidebar synchronizeSelection];
     [self.scrollView.contentView scrollToPoint:NSMakePoint(0,-[self settingsContentTopInset])]; [self rebuildPaneContent];
     self.navigationHistory[self.navigationIndex] = [self currentSettingsRoute];
   }

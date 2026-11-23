@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 import {
   ensureAgentRuntimeExecutable,
+  resolveAgentRuntimeInstallMetadata,
   resolveInstalledAgentRuntimeExecutable,
 } from '@main/lib/agent-runtime/binary-installer.ts'
 
@@ -178,4 +179,28 @@ export async function ensureClaudeCodeExecutable(
     manifestPath: runtime.manifestPath,
     runtimeRoot: runtime.runtimeRoot,
   })
+}
+
+/**
+ * The Claude Code release this Radius pins and where its executable sits
+ * inside an installed runtime (`<runtime root>/claude-code/<version>/<target>/`).
+ * Another Mac's Radius installs the same layout, so this names the runtime to
+ * run there.
+ */
+export function pinnedClaudeCodeRuntime(
+  runtime: ClaudeCodeBinaryResolutionRuntime = {},
+): { version: string; executable: string } {
+  const install = resolveAgentRuntimeInstallMetadata({
+    agentId: 'claude-code',
+    platform: runtime.platform,
+    arch: runtime.arch,
+    cwd: runtime.cwd,
+    resourcesPath: runtime.resourcesPath,
+    manifestPath: runtime.manifestPath,
+    runtimeRoot: runtime.runtimeRoot,
+  })
+  return {
+    version: install.version,
+    executable: path.relative(install.installDirectory, install.executablePath).split(path.sep).join('/'),
+  }
 }

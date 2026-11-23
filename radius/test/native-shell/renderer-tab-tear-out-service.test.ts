@@ -93,6 +93,30 @@ function handle(id: number): WebContentsHandle {
   return { id, isDestroyed: false } as unknown as WebContentsHandle
 }
 
+test('native pane payload transfers only that pane, not its split siblings', async () => {
+  const service = new RendererTabTearOutService()
+  const h = createBinding(snapshot())
+  h.binding.browserShell.beginTabTearOutPreview = async () => ({ previewSessionId: 'pane', sourceTabIds: [2] })
+  service.bind({}, h.binding)
+  const before = h.binding.workspaceModel.getLatest().splits
+  await service.beginTabTearOutPreview(2, { x: 1200, y: 100 }, { x: 1100, y: 80, width: 200, height: 30 })
+  await service.commitTabTearOut('pane', 2)
+  const request = h.hostCalls.find(call => call[0] === 'commit')![1] as CommitTearOutPreviewRequest
+  assert.equal(request.tab.tabId, 2)
+  assert.equal(request.tabs, undefined)
+  assert.equal(request.layout, undefined)
+  assert.equal(request.closeSourceWindow, false)
+  assert.deepEqual(h.binding.workspaceModel.getLatest().splits, before, 'no speculative source extraction')
+})
+
+test('retired native preparation is a normal null preview', async () => {
+  const service = new RendererTabTearOutService()
+  const h = createBinding(snapshot())
+  h.binding.browserShell.beginTabTearOutPreview = async () => ({ previewSessionId: '', cancelled: true })
+  service.bind({}, h.binding)
+  assert.equal(await service.beginTabTearOutPreview(1, { x: 0, y: 0 }, { x: 0, y: 0, width: 200, height: 30 }), null)
+})
+
 function createBinding(
   sourceSnapshot: NativeBrowserShellTabsSourceSnapshot,
   options: {
@@ -403,4 +427,16 @@ test('failed Space moves clean up their hidden preview and retain source tabs', 
   assert.equal(harness.hostCalls.at(-1)?.[0], 'cancel')
   assert.deepEqual(harness.handles().map(handle => handle.id), [1, 2])
   assert.equal(service.isSourceClosePending(), false)
+})
+
+test('automation Space moves reject missing sources and stale revision fences', async () => {
+  const service = new RendererTabTearOutService()
+  await assert.rejects(service.moveToSpace({ tabId: 1 }, 'work', { x: 0, y: 0 },
+    { x: 0, y: 0, width: 1, height: 1 }), /no longer available/)
+  const harness = createBinding(snapshot())
+  service.bind({}, harness.binding)
+  await assert.rejects(service.moveToSpace({ tabId: 1 }, 'work', { x: 0, y: 0 },
+    { x: 0, y: 0, width: 1, height: 1 }, 9), { code: 'REVISION_CONFLICT' })
+  assert.equal(harness.hostCalls.some(call => call[0] === 'commit'), false)
+  assert.equal(harness.hostCalls.at(-1)?.[0], 'cancel')
 })

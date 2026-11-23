@@ -807,6 +807,8 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private var lastAccessibilitySelectedIdentity: String?
   private var lastAccessibilitySelectedIndex: Int?
   private var finished = true
+  private var passivePreview = false
+  private var passiveCaret: CALayer?
   // The browser can reorder native page siblings after this editor is shown.
   // Repair host ordering immediately before AppKit's normal pointer dispatch.
   var onPreparePointerDispatch: (() -> Void)?
@@ -822,6 +824,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   var debugTextFieldIsFirstResponder: Bool { textField.currentEditor() != nil }
   var debugFrameHeight: CGFloat { cardView.bounds.height }
   var debugAllocatedRowCount: Int { rows.count }
+  var debugPassivePreview: Bool { passivePreview }
+  var debugActionsMode: Bool { session?.isActionsMode == true }
+  var debugHasInputMonitors: Bool { outsideClickMonitor != nil || editCommandMonitor != nil }
   var debugVisibleResultIndices: [Int] { rows.filter { !$0.isHidden }.map(\.index) }
   func debugScrollToSuggestion(_ index: Int) { revealSuggestion(at: index) }
 
@@ -1021,7 +1026,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     // Transparent shadow gutters do not take pointer ownership from the page.
-    guard !isHidden, cardView.frame.contains(convert(point, from: superview)) else { return nil }
+    guard !passivePreview, !isHidden, cardView.frame.contains(convert(point, from: superview)) else { return nil }
     return super.hitTest(point)
   }
 
@@ -1052,6 +1057,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     textField.frame = RadiusNativeOmniboxPanelLayout.textField(cardWidth: cardView.bounds.width,
       scopeWidth: scopeWidth, actionsMode: actionsMode)
     textField.font = .systemFont(ofSize: commandPalette ? 16 : 13)
+    updatePassiveCaret()
     let visibleSuggestionCount = session?.suggestions.count ?? 0
     let sectionTitles = presentedSectionTitles
     let groupedLayout = RadiusNativeOmniboxTabSearchLayout(suggestions: usesGroupedList ? session?.suggestions ?? [] : [],
@@ -1135,7 +1141,8 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   func show(
     request: RadiusNativeOmniboxShowRequest,
     onInput: @escaping (RadiusNativeOmniboxInputEvent) -> Void,
-    onResolve: @escaping (RadiusNativeOmniboxResponse) -> Void
+    onResolve: @escaping (RadiusNativeOmniboxResponse) -> Void,
+    passivePreview: Bool = false
   ) -> Bool {
     let initialSession = RadiusNativeOmniboxSession(request: request, allowsZeroPrefixResults: commandPalette)
     guard !request.promptId.isEmpty,
@@ -1144,6 +1151,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       finish(with: session?.dismissResponse() ?? .init(action: "dismiss", value: nil))
     }
     self.request = request
+    self.passivePreview = passivePreview
     self.session = initialSession
     self.onInput = onInput
     self.onResolve = onResolve
@@ -1160,7 +1168,11 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     frame = paintFrame
     isHidden = false
     updateAppearance()
-    render(selectInitialText: request.selectInitialText != false)
+    textField.isEditable = !passivePreview
+    textField.isSelectable = !passivePreview
+    render(selectInitialText: !passivePreview && request.selectInitialText != false)
+    // Tutorial reuse: no monitors, focus changes, animations, or real commands.
+    if passivePreview { return true }
     panelPaintView.reveal(reducedMotion: currentAccessibilityAppearance.reduceMotion)
     submitButton.reveal(reducedMotion: currentAccessibilityAppearance.reduceMotion)
     installOutsideClickMonitor()
@@ -1191,6 +1203,52 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       return true
     }
     return applyUpdate(readyUpdate)
+  }
+
+  // Presentation-only tutorial input. Never emits an input/resolve callback,
+  // installs a monitor, or borrows the user's field editor. Live sessions
+  // cannot use this path.
+  @discardableResult
+  func setPassivePreviewValue(_ value: String) -> Bool {
+    guard passivePreview, !finished, var session else { return false }
+    _ = session.edit(displayValue: value, preventInlineAutocomplete: true)
+    self.session = session
+    render(selectInitialText: false)
+    return true
+  }
+  var passivePreviewValue: String? { passivePreview ? session?.rawValue : nil }
+  var debugPassiveCaretFrame: CGRect { passiveCaret?.isHidden == false ? passiveCaret?.frame ?? .zero : .zero }
+  func setPassiveCaretVisible(_ visible: Bool) {
+    guard passivePreview else { return }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    passiveCaret?.opacity = visible ? 1 : 0
+    CATransaction.commit()
+  }
+
+  private func updatePassiveCaret() {
+    guard passivePreview, !finished, let cell = textField.cell, let font = textField.font else {
+      passiveCaret?.isHidden = true
+      return
+    }
+    if passiveCaret == nil {
+      let caret = CALayer()
+      textField.wantsLayer = true
+      textField.layer?.addSublayer(caret)
+      passiveCaret = caret
+    }
+    let textRect = cell.drawingRect(forBounds: textField.bounds)
+    let width = (textField.stringValue as NSString).size(withAttributes: [.font: font]).width
+    let height = ceil(font.ascender - font.descender)
+    let scale = window?.backingScaleFactor ?? 2
+    // NSTextField's drawing rect includes extra space below the visible glyphs.
+    // Lift the passive insertion bar to match the text's optical alignment.
+    let baselineLift: CGFloat = textField.isFlipped ? -2 : 2
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    passiveCaret?.isHidden = false
+    passiveCaret?.backgroundColor = (textField.textColor ?? .labelColor).cgColor
+    passiveCaret?.frame = CGRect(x: min(textRect.maxX - 1, round((textRect.minX + width) * scale) / scale),
+      y: floor(textRect.midY - height / 2) + baselineLift, width: 1, height: height)
+    CATransaction.commit()
   }
 
   private func applyUpdate(_ update: RadiusNativeOmniboxUpdateRequest) -> Bool {
@@ -1310,9 +1368,21 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     render(selectInitialText: false, preserveEditorValue: true, commandHeld: held)
   }
 
-  func dismissActiveSession() {
+  func dismissActiveSession(restorePageFocus: Bool = true) {
     guard !finished else { return }
-    finish(with: session?.dismissResponse() ?? .init(action: "dismiss", value: nil))
+    // Native dialogs take focus synchronously. Their dismissal response must
+    // also prevent the renderer from restoring page focus after the IPC reply.
+    finish(with: .init(action: "dismiss", value: nil,
+      restorePageFocus: restorePageFocus ? nil : false))
+  }
+
+  func control(_ control: NSControl, textShouldEndEditing fieldEditor: NSText) -> Bool {
+    // A previous navigation can attach/focus a render widget after Cmd+T has
+    // reopened the palette. Keep the native field editor's responder ownership
+    // for this session, instead of trying to recover it after a delayed blur.
+    // Submit, Escape, outside click and teardown mark the session finished
+    // before cleanup, so their intentional focus handoff remains immediate.
+    control !== textField || passivePreview || !isSessionActive
   }
 
   func controlTextDidChange(_ notification: Notification) {
@@ -1913,6 +1983,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   }
 
   private func cleanup() {
+    passiveCaret?.isHidden = true
     panelPaintView.reset(); submitButton.settle()
     selectionHighlight.reset()
     if let outsideClickMonitor {
@@ -1923,7 +1994,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       NSEvent.removeMonitor(editCommandMonitor)
       self.editCommandMonitor = nil
     }
-    window?.makeFirstResponder(nil)
+    if !passivePreview { window?.makeFirstResponder(nil) }
     isHidden = true
     session = nil
     resultFrames.removeAll()
@@ -2055,7 +2126,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   }
 
   private var permitsCommittedInteraction: Bool {
-    !isComposing && interactionState.permitsCommittedInteraction
+    !passivePreview && !isComposing && interactionState.permitsCommittedInteraction
   }
 
   private func applyDeferredUpdateIfReady() {

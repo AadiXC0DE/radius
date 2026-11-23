@@ -365,6 +365,13 @@ test('canSteerActiveAgentRuns treats final text without active work as settling'
   assert.equal(canSteerActiveAgentRuns([finalRun]), false)
   assert.equal(canSteerActiveAgentRuns([activeToolRun]), true)
   assert.equal(canSteerActiveAgentRuns([finalRun, activeLatestTurnRun]), true)
+  const previousTurn = { ...finalRun, turnId: 'previous' }
+  assert.equal(canSteerActiveAgentRuns([previousTurn], null), true)
+  assert.equal(canSteerActiveAgentRuns([previousTurn], 'starting'), true)
+  assert.equal(canSteerActiveAgentRuns([previousTurn], 'previous'), false)
+  // Resubmits reuse the turn index but have a new identity.
+  const replacement = { ...nonFinalRun, turnId: 'replacement' }
+  assert.equal(canSteerActiveAgentRuns([previousTurn, replacement], 'replacement'), true)
 })
 
 test('buildUserMessageEntryRecords refreshes cached entries when runtime metadata changes', () => {

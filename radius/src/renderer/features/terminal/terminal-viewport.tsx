@@ -1,4 +1,5 @@
 import React from 'react'
+import './terminal-theme.css'
 
 import { dragEventContainsFiles, isDragEventInsideCurrentTarget } from '@renderer/shared/lib/drag-event-files'
 import {
@@ -68,7 +69,7 @@ export function TerminalViewport({
 
   return (
     <div
-      className="relative min-h-0 flex-1 overflow-hidden bg-white px-3 py-2 dark:bg-neutral-950"
+      className="terminal-viewport relative min-h-0 flex-1 overflow-hidden"
       onPointerDownCapture={(event) => {
         if (!(event.target as Element).closest('[data-terminal-controls]')) onFocusTerminal()
         onTerminalFocusChange?.(true)
@@ -96,7 +97,7 @@ export function TerminalViewport({
         <div
           key={tab.instanceId}
           ref={getTerminalContainerRef(tab.instanceId)}
-          className={`absolute inset-0 px-3 py-2 ${canStartTerminal ? '' : 'hidden'} ${
+          className={`terminal-viewport__container absolute inset-0 ${canStartTerminal ? '' : 'hidden'} ${
             tab.instanceId === activeInstanceId
               ? 'pointer-events-auto visible'
               : 'pointer-events-none invisible'
@@ -104,7 +105,7 @@ export function TerminalViewport({
         />
       ))}
       {isDragOver ? (
-        <div className="pointer-events-none absolute inset-1 z-10 rounded-md bg-blue-500/5 ring-2 ring-blue-500/50 dark:bg-blue-400/10 dark:ring-blue-400/50" />
+        <div className="pointer-events-none absolute inset-1 z-10 rounded-md bg-[color:var(--terminal-control-surface)] ring-2 ring-[color:var(--terminal-accent)]" />
       ) : null}
     </div>
   )

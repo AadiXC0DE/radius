@@ -30,6 +30,55 @@ function source(relativePath: string): string {
   return readFileSync(resolve(repoRoot, relativePath), 'utf8')
 }
 
+test('permission prompt failures do not show a native banner or disturb an existing error', () => {
+  const controller = source(
+    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
+  )
+  const failure = controller.slice(controller.indexOf('private func showCommandFailure('))
+  // Return before touching either the banner or its existing dismissal timer.
+  assert.match(failure, /guard action != \.openPermissionPrompt else \{\s*NSLog\([^\n]+\)\s*return\s*\}\s*commandStatusHideWorkItem\?\.cancel\(\)/)
+  assert.match(failure, /commandStatusView\.showFailure\(displayMessage, dark: state\.dark\)/)
+})
+
+test('unavailable permission prompts remain rejected with diagnostics, not falsely accepted', async () => {
+  const { state, tabs } = nativeShellTestState()
+  const toolbar = { ...state.splitPaneToolbars[0], permissionPromptId: 'permission-test' }
+  assert.ok(toolbar.tabId)
+  let attempts = 0
+  const input = {
+    state: { ...state, splitPaneToolbars: [toolbar] },
+    actions: { tabs, tabGroups: [], tabSlots: [] } as unknown as NativeBrowserShellCommandActions,
+    effects: {
+      openPermissionPrompt: async () => { attempts++; return false },
+    } as unknown as NativeBrowserShellIntentEffects,
+    intent: {
+      protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
+      commandId: 'unavailable-permission',
+      shellId: state.shellId,
+      sourceRevision: state.revision,
+      sourceNativeRevision: state.nativeRevision,
+      sourceNativeLayoutRevision: state.nativeLayoutRevision,
+      action: 'open-permission-prompt',
+      tabId: toolbar.tabId,
+      cellId: toolbar.cellId,
+      promptId: 'permission-test',
+      anchorRect: { x: 1, y: 2, width: 24, height: 24 },
+    } as const,
+  }
+  const outcome = await dispatchNativeBrowserShellIntent(input)
+  assert.equal(outcome.status, 'rejected')
+  assert.equal(outcome.message, 'The permission prompt could not be opened.')
+  assert.equal(outcome.acceptedRevision, null)
+  assert.equal(attempts, 1)
+
+  const stale = await dispatchNativeBrowserShellIntent({
+    ...input, intent: { ...input.intent, promptId: 'expired-permission' },
+  })
+  assert.equal(stale.status, 'rejected')
+  assert.equal(stale.message, 'The permission prompt is no longer available.')
+  assert.equal(attempts, 1)
+})
+
 test('tab renaming stays in the native row and never creates a sheet', () => {
   const inlineRename = source(
     'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeInlineTabTitle.swift',
@@ -63,19 +112,39 @@ test('chat activity survives the native snapshot and sanitization independently 
   }).tabs[0]?.faviconStatus, undefined)
 })
 
-test('restored pinned tabs use Chromium page-cache pixels before favicon URLs are announced', () => {
+test('restored and navigating tabs use Chromium page-cache pixels before favicon URLs are announced', () => {
   const { input } = nativeShellTestState()
   const pageUrl = 'https://pinned.example/page'
   const savedIcon = 'data:image/png;base64,saved'
   const freshIcon = 'data:image/png;base64,fresh'
-  const project = (url: string, favicons: string[]) => selectNativeBrowserShellState({
-    ...input,
-    tabs: [nativeShellTestTab(1, { url, pinned: true, favicons })],
-    resolveFavicon: key => key === pageUrl ? savedIcon : key === 'fresh-icon' ? freshIcon : undefined,
-  }).tabs[0]?.favicons
-  assert.deepEqual(project(pageUrl, []), [savedIcon])
-  assert.deepEqual(project(pageUrl, ['fresh-icon']), [freshIcon], 'fresh page favicon wins')
-  assert.deepEqual(project('https://other.example/', []), [], 'do not carry an old icon across navigation')
+  for (const loading of [false, true]) {
+    for (const pinned of [false, true]) {
+      const project = (url: string, favicons: string[]) => selectNativeBrowserShellState({
+        ...input,
+        tabs: [nativeShellTestTab(1, { url, pinned, loading, favicons })],
+        resolveFavicon: key => key === pageUrl ? savedIcon : key === 'fresh-icon' ? freshIcon : undefined,
+      }).tabs[0]?.favicons
+      assert.deepEqual(project(pageUrl, []), [savedIcon])
+      assert.deepEqual(project(pageUrl, ['fresh-icon']), [freshIcon], 'fresh page favicon wins')
+      assert.deepEqual(project('https://other.example/', []), [], 'do not carry an old icon across navigation')
+    }
+  }
+})
+
+test('native tab snapshots show link destinations before page titles arrive', () => {
+  const { input } = nativeShellTestState()
+  const loadingTab = nativeShellTestTab(1, {
+    url: 'https://www.example.com/article', title: '', loading: true,
+  })
+  const project = (tab: typeof loadingTab) => sanitizeNativeBrowserShellState(
+    selectNativeBrowserShellState({ ...input, tabs: [tab] }),
+  ).tabs[0]
+
+  assert.equal(project(loadingTab)?.title, 'example.com/article')
+  assert.equal(project({ ...loadingTab, url: 'https://example.org/redirected' })?.title, 'example.org/redirected')
+  assert.equal(project({ ...loadingTab, title: 'Article', loading: false })?.title, 'Article')
+  assert.equal(project({ ...loadingTab, loading: false })?.title, 'example.com/article', 'untitled pages keep their destination after loading')
+  assert.equal(project({ ...loadingTab, displayTitle: 'My link', displayTitleSource: 'user' })?.title, 'My link')
 })
 
 test('native browser shell state rejects invalid tab identities and caps untrusted strings', () => {
@@ -1598,7 +1667,7 @@ test('native navigation chrome routes active-tab commands through renderer servi
     focusSplitCell: async (cellId: string) => calls.push(`focus-cell:${cellId}`),
     closeSplitCell: async (cellId: string) => {
       calls.push(`close-split:${cellId}`)
-      return true
+      return { closed: true }
     },
   } as unknown as NativeBrowserShellCommandActions
   const effects = {

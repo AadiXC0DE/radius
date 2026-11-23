@@ -1,4 +1,8 @@
-import type { NativeBrowserShellTabsSource } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
+import type {
+  NativeBrowserShellTabsSource,
+  NativeBrowserShellTabsSourceSnapshot,
+} from '@renderer/features/native-shell/native-browser-shell-tabs-source'
+import { isChatPageUrl } from '@shared/chat/chat-url'
 
 import {
   wireContentFetchIntoTabManager,
@@ -11,9 +15,11 @@ export interface RendererContentFetchDependencies {
   prefetchHint: (request: {
     tabId: string
     url: string
-    reason: 'tab-focus'
+    reason: 'chat-context'
   }) => void
   wire: (options: WireContentFetchOptions) => () => void
+  setTimer: (callback: () => void, delayMs: number) => unknown
+  clearTimer: (timer: unknown) => void
 }
 
 const DEFAULT_DEPENDENCIES: RendererContentFetchDependencies = {
@@ -21,21 +27,64 @@ const DEFAULT_DEPENDENCIES: RendererContentFetchDependencies = {
     window.browserShell?.contentFetch?.prefetchHint?.(request)
   },
   wire: wireContentFetchIntoTabManager,
+  setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
+  clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 }
 
-/** Owns page-extraction registration and active-tab prefetch outside React. */
+/**
+ * Tabs change in bursts (a navigation is several updates, a client-side
+ * route change can be many). Prefetch waits for them to stop.
+ */
+export const PREFETCH_SETTLE_MS = 750
+
+type PrefetchSnapshot = Pick<NativeBrowserShellTabsSourceSnapshot, 'activeTabId' | 'tabs'>
+  & Partial<Pick<NativeBrowserShellTabsSourceSnapshot, 'tabSlots'>>
+
+function isWebUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url)
+}
+
+/**
+ * The pages worth reading ahead of a chat turn: loaded web pages on screen
+ * next to a chat, whose next message is given their content whichever agent
+ * answers it. A page nobody is chatting beside is not read, and neither is
+ * one that is still loading.
+ */
+export function prefetchCandidates(
+  snapshot: PrefetchSnapshot,
+): Array<{ tabId: number; url: string }> {
+  const activeSlot = snapshot.tabSlots?.find((slot) => slot.active)
+  const visibleTabIds = activeSlot
+    ? activeSlot.leaves.map((leaf) => leaf.tabId)
+    : snapshot.activeTabId === null || snapshot.activeTabId === undefined ? [] : [snapshot.activeTabId]
+  const visibleTabs = visibleTabIds.flatMap((tabId) => {
+    const tab = snapshot.tabs.find((candidate) => candidate.tabId === tabId)
+    return tab ? [tab] : []
+  })
+  const chatBesidePage = visibleTabs.some((tab) => isChatPageUrl(tab.url))
+  if (!chatBesidePage) return []
+  return visibleTabs.flatMap((tab) => {
+    const url = tab.url?.trim() ?? ''
+    if (!isWebUrl(url) || tab.loading || tab.discarded) return []
+    return [{ tabId: tab.tabId, url }]
+  })
+}
+
+/** Owns page-extraction registration and chat-context prefetch outside React. */
 export class RendererContentFetchService {
   private owner: object | null = null
   private source: ContentFetchTabsSource | null = null
   private unsubscribeSource: (() => void) | null = null
   private unwire: (() => void) | null = null
-  private lastPrefetchKey: string | null = null
+  private settleTimer: unknown = null
+  /** `tabId\nurl` of the pages already hinted while they stayed candidates. */
+  private hinted = new Set<string>()
 
   constructor(private readonly dependencies = DEFAULT_DEPENDENCIES) {}
 
   bind(owner: object, source: ContentFetchTabsSource): void {
     if (this.owner === owner && this.source === source) {
-      this.publishPrefetch()
+      this.schedulePrefetch()
       return
     }
 
@@ -54,8 +103,8 @@ export class RendererContentFetchService {
         return tab ? { url: tab.url ?? '', title: tab.displayTitle || tab.title || '' } : null
       },
     })
-    this.unsubscribeSource = source.subscribe(this.publishPrefetch)
-    this.publishPrefetch()
+    this.unsubscribeSource = source.subscribe(this.schedulePrefetch)
+    this.schedulePrefetch()
   }
 
   release(owner: object): boolean {
@@ -68,21 +117,31 @@ export class RendererContentFetchService {
     return this.owner === owner ? this.source?.getSnapshot() ?? null : null
   }
 
-  private readonly publishPrefetch = (): void => {
+  private readonly schedulePrefetch = (): void => {
+    if (this.settleTimer !== null) this.dependencies.clearTimer(this.settleTimer)
+    this.settleTimer = this.dependencies.setTimer(() => {
+      this.settleTimer = null
+      this.publishPrefetch()
+    }, PREFETCH_SETTLE_MS)
+  }
+
+  private publishPrefetch(): void {
     const snapshot = this.source?.getSnapshot()
-    const activeTab = snapshot?.activeTabId === null || snapshot?.activeTabId === undefined
-      ? null
-      : snapshot.tabs.find((tab) => tab.tabId === snapshot.activeTabId) ?? null
-    const url = activeTab?.url?.trim() || null
-    const nextKey = activeTab && url ? `${activeTab.tabId}\n${url}` : null
-    if (nextKey === this.lastPrefetchKey) return
-    this.lastPrefetchKey = nextKey
-    if (!activeTab || !url) return
-    this.dependencies.prefetchHint({
-      tabId: `tab:${activeTab.tabId}`,
-      url,
-      reason: 'tab-focus',
-    })
+    if (!snapshot) return
+    const current = new Set<string>()
+    for (const tab of prefetchCandidates(snapshot)) {
+      const key = `${tab.tabId}\n${tab.url}`
+      current.add(key)
+      if (this.hinted.has(key)) continue
+      this.dependencies.prefetchHint({
+        tabId: `tab:${tab.tabId}`,
+        url: tab.url,
+        reason: 'chat-context',
+      })
+    }
+    // A page that stops being a candidate is hinted again when it returns.
+    // Main answers that from its stored read unless the page has changed.
+    this.hinted = current
   }
 
   private stop(): void {
@@ -90,9 +149,11 @@ export class RendererContentFetchService {
     this.unsubscribeSource = null
     this.unwire?.()
     this.unwire = null
+    if (this.settleTimer !== null) this.dependencies.clearTimer(this.settleTimer)
+    this.settleTimer = null
+    this.hinted = new Set()
     this.owner = null
     this.source = null
-    this.lastPrefetchKey = null
   }
 }
 

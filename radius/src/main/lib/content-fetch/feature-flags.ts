@@ -53,7 +53,7 @@ const DEFAULTS: TabContextFeatureFlags = {
   'tab-context-pdf-ocr-max-concurrent': 2,
   'tab-context-timeout-seconds-for-pdf-with-ocr': 30,
   'tab-context-cache': true,
-  'tab-context-prefetch': false,
+  'tab-context-prefetch': true,
   'tab-context-tokenizer-budget': true,
   'tab-context-fetch-web-content-tool': false,
   'allowed_fetch_web_content_url_patterns': [

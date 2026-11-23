@@ -9,6 +9,7 @@ const dir = process.env.RADIUS_SPACES_TEST_DIR
 const { ProfileSpacesController } = require(join(dir, 'controller.cjs'))
 const { createProfileSpaceShortcutHandlers } = require(join(dir, 'shortcuts.cjs'))
 const { NativeSpaceCommandRouter } = require(join(dir, 'commands.cjs'))
+const { createReveal } = require(join(dir, 'reactivation.cjs'))
 const addon = require(join(dir, 'native_browser_shell_bridge.node'))
 const { probe } = require(join(dir, 'controls.node'))
 const seed = JSON.parse(readFileSync(process.env.RADIUS_SPACES_STATE_FIXTURE, 'utf8'))
@@ -150,7 +151,15 @@ app.whenReady().then(async () => {
   report.readyBeforeShow = hostReadyToShow
   assert.equal(host.isVisible(), false)
   host.setTitle('Owned Stable Space Host')
-  host.showInactive()
+  const reveal = createReveal({ stableProfileWindowEnabled: true, profileSpaceHost: () => host,
+    profileSpaces: controller, showWindowRespectingActivationMode: window => window.showInactive() })
+  // The saved selection may name a hidden imported runtime while the initial
+  // host is still waiting to show. Activation must not change that selection.
+  reveal(windows.find(w => w.profile === 'personal'))
+  assert.equal(controller.activeWindowFor(host), host)
+  assert.equal(host.isVisible(), true)
+  assert(windows.filter(w => w !== host).every(w => !w.isVisible()))
+  report.reactivationChecks = 1
   const handle = host.getNativeWindowHandle(), hostBounds = host.getBounds()
   const foreground = probe(handle, 'foreground', '')
   report.inactiveHoverChecks = []
@@ -175,6 +184,16 @@ app.whenReady().then(async () => {
     probe(handle, 'click', `radius.native-shell.space.${id}`)
     await until(() => active.profile === id, `native dot ${id}`)
     await delay(120)
+    if (report.reactivationChecks === 1 && id === 'personal') {
+      // After the NUX/import handoff the physical window still belongs to
+      // work, but its engine viewport and native sidebar belong to personal.
+      host.hide()
+      reveal(host)
+      assert.equal(controller.activeWindowFor(host), active)
+      assert.equal(host.isVisible(), true)
+      assert(windows.filter(w => w !== host).every(w => !w.isVisible()))
+      report.reactivationChecks++
+    }
   }
   for (const id of ['personal', 'work', 'research', 'work']) await controller.switchTo(active, id)
   await delay(150)

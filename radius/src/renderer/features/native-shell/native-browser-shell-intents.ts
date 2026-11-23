@@ -134,6 +134,10 @@ function rejected(message: string): NativeBrowserShellIntentDispatchOutcome {
   return { status: 'rejected', acceptedRevision: null, acceptedLayoutRevision: null, message }
 }
 
+function closeRequestHandled(result: ElectronWebContentsCloseResult): boolean {
+  return result.closed || result.reason === 'beforeunload-cancelled'
+}
+
 type NativeBrowserShellSplitNode = Extract<
   NativeBrowserShellState['splitLayout']['slots'][number]['root'],
   { kind: 'split' }
@@ -316,7 +320,7 @@ export async function dispatchNativeBrowserShellIntent({
       ) {
         return rejected('The native close-split action is not available.')
       }
-      return await actions.closeSplitCell(intent.cellId)
+      return closeRequestHandled(await actions.closeSplitCell(intent.cellId))
         ? accepted()
         : rejected('The split pane could not be closed.')
     }
@@ -389,7 +393,7 @@ export async function dispatchNativeBrowserShellIntent({
       if (!actions.tabs.some((tab) => tab.tabId === intent.tabId)) {
         return rejected('The requested tab no longer exists.')
       }
-      return await actions.removeTab(intent.tabId)
+      return closeRequestHandled(await actions.removeTab(intent.tabId))
         ? accepted()
         : rejected('The tab could not be closed.')
     case 'new-tab': {
@@ -823,7 +827,7 @@ export async function dispatchNativeBrowserShellIntent({
           await actions.closeTabsToRight(intent.tabId)
           return accepted()
         case 'close':
-          return await actions.removeTab(intent.tabId)
+          return closeRequestHandled(await actions.removeTab(intent.tabId))
             ? accepted()
             : rejected('The tab could not be closed.')
       }
@@ -855,7 +859,7 @@ export async function dispatchNativeBrowserShellIntent({
         case 'close-group':
           if (group.managed) {
             const results = await Promise.all(group.tabIds.map((tabId) => actions.removeTab(tabId)))
-            if (results.some((removed) => !removed)) {
+            if (results.some((result) => !closeRequestHandled(result))) {
               return rejected('One or more tabs in the group could not be closed.')
             }
           } else {

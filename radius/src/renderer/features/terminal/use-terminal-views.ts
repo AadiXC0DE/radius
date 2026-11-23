@@ -25,11 +25,10 @@ import {
   flushRetainedTerminalInput,
   getRetainedTerminalView,
   openRetainedTerminalView,
-  setRetainedTerminalTheme,
   type RetainedTerminalView,
-  type TerminalDocumentTheme,
 } from './terminal-view-retention'
 import type { TerminalSize } from './terminal-types'
+import { getDocumentTerminalTheme } from './terminal-theme'
 
 interface UseTerminalViewsOptions {
   activeInstanceId: string
@@ -53,30 +52,6 @@ interface UseTerminalViewsOptions {
   retentionScope: string
   scopeId: string
   automationContext?: BrowserShellTerminalStartRequest['automationContext']
-}
-
-function getDocumentTerminalTheme(): TerminalDocumentTheme {
-  if (typeof document === 'undefined') return 'light'
-  const root = document.documentElement
-  return root.dataset.theme === 'dark' || root.classList.contains('dark') ? 'dark' : 'light'
-}
-
-function subscribeDocumentTerminalTheme(notify: () => void): () => void {
-  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return () => {}
-  const observer = new MutationObserver(notify)
-  observer.observe(document.documentElement, {
-    attributeFilter: ['class', 'data-theme'],
-    attributes: true,
-  })
-  return () => observer.disconnect()
-}
-
-function useDocumentTerminalTheme(): TerminalDocumentTheme {
-  return React.useSyncExternalStore(
-    subscribeDocumentTerminalTheme,
-    getDocumentTerminalTheme,
-    () => 'light',
-  )
 }
 
 /**
@@ -106,7 +81,6 @@ export function useTerminalViews({
     // in every chat document when no terminal has ever been opened there.
     if (isOpen) void loadTerminalEngine().catch(() => {})
   }, [isOpen, activeInstanceId])
-  const documentTheme = useDocumentTerminalTheme()
   const activeInstanceIdRef = React.useRef(activeInstanceId)
   const onSnapshotChangeRef = React.useRef(onSnapshotChange)
   const mountedContainersRef = React.useRef<Map<string, HTMLDivElement>>(new Map())
@@ -126,10 +100,6 @@ export function useTerminalViews({
   React.useEffect(() => {
     onSnapshotChangeRef.current = onSnapshotChange
   }, [onSnapshotChange])
-
-  React.useEffect(() => {
-    setRetainedTerminalTheme(documentTheme)
-  }, [documentTheme])
 
   const sessionKeyFor = React.useCallback((instanceId: string) =>
     buildRendererTerminalSessionKey({
@@ -371,6 +341,8 @@ export function useTerminalViews({
     if (!view) return
     view.resizeObserver?.disconnect()
     view.resizeObserver = null
+    view.disposeTheme?.()
+    view.disposeTheme = null
     if (view.resizeFrame !== null) cancelAnimationFrame(view.resizeFrame)
     view.resizeFrame = null
     view.terminal.setVisible(false)
@@ -397,7 +369,7 @@ export function useTerminalViews({
     container.removeAttribute('aria-label')
     if (!container.querySelector('.terminal-view-host')) container.textContent = ''
     const retainKey = retainKeyFor(instanceId)
-    const view = acquireRetainedTerminalView(retainKey, documentTheme)
+    const view = acquireRetainedTerminalView(retainKey, getDocumentTerminalTheme(document))
     attachedRetainKeysRef.current.set(instanceId, retainKey)
     if (view.host.parentElement !== container) {
       container.appendChild(view.host)
@@ -420,7 +392,7 @@ export function useTerminalViews({
     view.resizeObserver = resizeObserver
     resizePtyToFitRef.current(instanceId)
     startTerminalRef.current(instanceId)
-  }, [documentTheme, engineState, isOpen, retainKeyFor])
+  }, [engineState, isOpen, retainKeyFor])
   attachInstanceRef.current = attachInstance
 
   // Conversation/project changes re-key the retained views while the

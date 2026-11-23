@@ -12,7 +12,7 @@ import {
 import type { ResolveWebContents, WebContentsLike } from './webview-html-fetcher.ts'
 
 interface WebContentsWithExecuteJS {
-  executeJavaScript?: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>
+  executeJavaScript?: <T = unknown>(code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }) => Promise<T>
   observeState?: (callback: (state: unknown) => void) => () => void
 }
 

@@ -5,7 +5,7 @@ export type SpaceSessionReference = { profileId: string; spaceId: string; sessio
 type Assignment = SpaceSessionReference & { durable: boolean }
 export type SpaceSessionRoutingState = { version: 1; surfaces: Assignment[][] }
 export type SpaceSessionDecision = {
-  reason: 'associated' | 'last-active' | 'newest' | 'new' | 'missing-associated' | 'unassigned'
+  reason: 'associated' | 'imported' | 'last-active' | 'newest' | 'new' | 'missing-associated' | 'unassigned'
   source: SpaceSessionReference
   space: Pick<BrowserShellSpace, 'id' | 'profileId'>
   selected: SpaceSessionReference | null
@@ -73,7 +73,7 @@ export class SpaceSessionRouter {
 
   /** Reserve every explicit root before any asynchronous extension wait or
    * eager collection creation. The last-shown surface gets legacy first choice. */
-  reserveRestore(roots: readonly SpaceSessionReference[]): void {
+  reserveRestore(roots: readonly SpaceSessionReference[], options: { reportUnassigned?: boolean } = {}): void {
     for (const root of roots) {
       this.remember(root)
       const surface = this.owners.get(key(root))
@@ -84,6 +84,7 @@ export class SpaceSessionRouter {
         if (space.id !== root.spaceId) this.select(root, space)
       }
     }
+    if (options.reportUnassigned === false) return
     const seen = new Set<string>()
     for (const root of roots) for (const space of this.host.spaces()) {
       if (seen.has(space.id)) continue
@@ -110,12 +111,19 @@ export class SpaceSessionRouter {
     if (!surface) throw new Error('Missing source Space session assignment')
     const candidates = this.candidates(space)
     const associated = surface.find(ref => ref.spaceId === space.id)
+    // Import seeds have no owning window yet. The first live surface may claim
+    // one without granting new windows access to unrelated saved sessions.
+    const imported = candidates.find(item => (item.id === `space:${encodeURIComponent(space.id)}:import`
+      || item.id === `space:${encodeURIComponent(space.id)}:imported-startup-window`
+      || (space.id === space.profileId && item.id === 'imported-startup-window'))
+      && !this.owners.has(key(this.reference(space, item.id))))
     const saved = associated ? candidates.find(item => item.id === associated.sessionId) ?? null
-      : this.legacyRestoreSurfaces.has(surface)
+      : imported ?? (this.legacyRestoreSurfaces.has(surface)
         ? candidates.find(item => !this.owners.has(key(this.reference(space, item.id)))) ?? null : null
+      )
     const reference = this.reference(space, associated?.sessionId ?? saved?.id ?? this.host.newSessionId(space.id))
     const reason = associated ? (!saved && associated.durable ? 'missing-associated' : 'associated')
-      : !saved ? 'new' : saved.id === this.host.readProfile(space.profileId)?.lastActiveWindowId ? 'last-active' : 'newest'
+      : !saved ? 'new' : saved === imported ? 'imported' : saved.id === this.host.readProfile(space.profileId)?.lastActiveWindowId ? 'last-active' : 'newest'
     this.remember(reference, { source, durable: Boolean(saved) })
     this.host.report({ source, space, selected: reference, candidates, saved, reason })
     return { reference, saved }
@@ -124,6 +132,9 @@ export class SpaceSessionRouter {
   /** A surface that never visited the selected Space still needs its own root
    * on restart; its prepared placeholder intentionally has no native snapshot. */
   additionalStartupRoots(space: BrowserShellSpace, roots: readonly SpaceSessionReference[]): SpaceSessionReference[] {
+    // Reserve explicit roots first, including their legacy counterparts. A
+    // recovery surface may only claim sessions those roots did not consume.
+    this.reserveRestore(roots, { reportUnassigned: false })
     const represented = new Set(roots.map(ref => this.owners.get(key(ref))).filter(Boolean))
     const result: SpaceSessionReference[] = []
     for (const surface of [...this.surfaces]) {
@@ -131,6 +142,23 @@ export class SpaceSessionRouter {
       const durable = surface.find(ref => ref.durable && this.host.readProfile(ref.profileId)?.windows.some(saved => saved.id === ref.sessionId))
       if (!durable) continue
       result.push(this.select(durable, space).reference)
+    }
+    // Legacy snapshots can outnumber the selected Space's windows. Persist a
+    // new logical surface for each leftover in the largest Space, filling it
+    // from other unowned Spaces before allocating another surface. Never
+    // overwrite an existing association or create/copy/delete native tab data.
+    for (const candidateSpace of this.host.spaces()) {
+      for (const saved of this.candidates(candidateSpace)) {
+        const reference = this.reference(candidateSpace, saved.id)
+        if (this.owners.has(key(reference))) continue
+        this.remember(reference, { durable: true })
+        const surface = this.owners.get(key(reference))
+        if (surface) this.legacyRestoreSurfaces.add(surface)
+        for (const other of this.host.spaces()) {
+          if (other.id !== candidateSpace.id) this.select(reference, other)
+        }
+        result.push(this.select(reference, space).reference)
+      }
     }
     return result
   }

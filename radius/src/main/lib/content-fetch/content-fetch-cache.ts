@@ -147,3 +147,20 @@ export function setContentFetchCache(next: ContentFetchCache): void {
 export function resetContentFetchCache(): void {
   singleton = null
 }
+
+/**
+ * Page reads kept so a prefetch, and each chat turn after it, can reuse one
+ * read of a page that has not changed. Deliberately separate from the
+ * singleton above: that one can be mirrored to disk, and the text of the
+ * pages a user attaches should not be.
+ */
+let tabReadCache: ContentFetchCache | null = null
+
+export function getTabReadCache(): ContentFetchCache {
+  if (!tabReadCache) tabReadCache = new ContentFetchCache({ capacity: 48 })
+  return tabReadCache
+}
+
+export function resetTabReadCache(): void {
+  tabReadCache = null
+}

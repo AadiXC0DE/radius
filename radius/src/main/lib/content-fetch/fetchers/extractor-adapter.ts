@@ -411,6 +411,7 @@ export function fetcherAsExtractor(
             ],
             title: generic.title ?? descriptor.title ?? undefined,
             references: generic.references,
+            page: generic.page,
           }
         }
         throw err
@@ -436,6 +437,7 @@ export function fetcherAsExtractor(
             ],
             title: generic.title ?? descriptor.title ?? undefined,
             references: generic.references,
+            page: generic.page,
           }
         }
         throw translateFetcherError(result.error, fetcher.name)

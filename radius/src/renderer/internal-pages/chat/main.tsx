@@ -107,9 +107,18 @@ import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/run
 import { debugProjectGitBranchSync } from '@renderer/features/project-git/debug/project-git-branch-sync-debug'
 import { newtabPresentationSeedWithRuntimePatch } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
 import {
+  useAgentConnectGate,
+  type AgentConnectGate,
+} from '@renderer/features/chat/hooks/use-agent-connect-gate'
+import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
+import {
   useStaleResumeGate,
   type StaleResumeGate,
 } from '@renderer/features/chat/hooks/use-stale-resume-gate'
+import type {
+  BrowserShellAgentHarnessConnectRequest,
+  BrowserShellAgentHarnessConnectResponse,
+} from '@shared/agent-auth/contracts'
 import {
   createChatBackgroundTasksRegistry,
   useChatBackgroundTasks,
@@ -147,6 +156,7 @@ import {
 import { usePlanReplyFlow } from '@renderer/features/chat/components/use-plan-reply-flow'
 import { AgentItemRenderer } from '@renderer/features/chat/components/agent-item-renderer'
 import { BrowserShellUserMessage } from '@renderer/features/chat/components/browser-shell-user-message'
+import { AgentConnectBanner } from '@renderer/features/chat/components/agent-connect-banner'
 import { BrowserShellChatErrorBanner } from '@renderer/features/chat/components/chat-error-banner'
 import { getCodexImageLimitRecoveryInput } from '@renderer/features/chat/host/chat-error-recovery'
 import Tooltip from '@renderer/components/native-tooltip'
@@ -374,6 +384,19 @@ type StaleHeldSubmit = {
     htmlContent?: string
     includeComposerAttachments?: boolean
     clearComposerOnSend?: boolean
+    /** The composer's draft version when the send was made; see `submitContent`. */
+    heldDraftVersion?: number
+  }
+}
+
+/** A composer send held until its provider is connected, re-dispatchable verbatim. */
+type ConnectHeldSubmit = {
+  content: ChatInputEditorContent
+  options: StaleHeldSubmit['options'] & {
+    attachments?: ChatAttachment[]
+    quoteAttachments?: ChatSurfaceQuoteAttachment[]
+    resubmit?: { messageIndex: number }
+    skipStaleResumeGate?: boolean
   }
 }
 
@@ -582,6 +605,9 @@ type RadiusCoreChatApi = {
   dismissResumeWarning?(
     request: BrowserShellChatResumeWarningDismissRequest,
   ): Promise<BrowserShellChatResumeWarningDismissResponse>
+  connectAuth?(
+    request: BrowserShellAgentHarnessConnectRequest,
+  ): Promise<BrowserShellAgentHarnessConnectResponse>
   getSubagents?: ReadSubagents
   getBackgroundTasks?(
     request: BrowserShellChatBackgroundTasksGetRequest,
@@ -858,6 +884,14 @@ function ChatInternalPage({
   const skipNextPageStatePersistRef = React.useRef(false)
   const drainingQueuedMessageRef = React.useRef<string | null>(null)
   const staleResumeGateRef = React.useRef<StaleResumeGate<StaleHeldSubmit> | null>(null)
+  const agentConnectGateRef = React.useRef<AgentConnectGate<ConnectHeldSubmit> | null>(null)
+  // The composer's draft changed: text edited, attachment added or removed,
+  // page card removed. A send held by either gate was made from the draft as
+  // it was, so it is given up; the user sends again from what is there now.
+  const noteComposerDraftChanged = React.useCallback(() => {
+    agentConnectGateRef.current?.draftChanged()
+    staleResumeGateRef.current?.cancel()
+  }, [])
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const unbindPageFocusRef = React.useRef<(() => void) | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
@@ -1763,6 +1797,15 @@ function ChatInternalPage({
   const liveAgentRuns = surfaceTurns.agentRuns
   const isStreaming = isStartingChat || surfaceTurns.isStreaming || snapshot?.session?.isStreaming === true
   React.useEffect(() => {
+    if (!isStreaming) return
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [isStreaming])
+  React.useEffect(() => {
     // An accepted first message can precede the surface's live subscription.
     // Idle snapshots in that interval must not turn off the busy indicator.
     if (surfaceTurns.isStreaming || surfaceTurns.end || snapshot?.session?.lastTurnEnd
@@ -1940,7 +1983,7 @@ function ChatInternalPage({
     () => buildModelChangeEvents(userMessageEntries),
     [userMessageEntries],
   )
-  const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(surfaceAgentRuns)
+  const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(surfaceAgentRuns, snapshot?.session?.activeTurnId ?? null)
   const pendingPermissionSurface = React.useMemo(
     () => isInternalChatPageVisible
       ? buildPendingPermissionSurface(surfaceAgentRuns)
@@ -2499,8 +2542,10 @@ function ChatInternalPage({
 
   const handleDraftContentChange = React.useCallback((content: { html: string }) => {
     const html = content.html.trim()
-    draftHtmlRef.current = html && html !== '<p></p>' ? html : undefined
-  }, [])
+    const next = html && html !== '<p></p>' ? html : undefined
+    if (draftHtmlRef.current !== next) noteComposerDraftChanged()
+    draftHtmlRef.current = next
+  }, [noteComposerDraftChanged])
 
   const handleAddSelectionToChat = React.useCallback((text: string) => {
     addQuoteAttachment(text)
@@ -2621,8 +2666,22 @@ function ChatInternalPage({
       clearComposerOnSend?: boolean
       /** Set when re-dispatching a send the stale-resume card already vetted. */
       skipStaleResumeGate?: boolean
+      /** Set when re-dispatching a send held until its provider connected. */
+      skipAgentConnectGate?: boolean
+      /**
+       * The composer's draft version when a held send was made. If the draft
+       * has changed by the time the send would clear the composer, the send is
+       * dropped, or with `sendEvenIfDraftChanged` goes out without clearing.
+       */
+      heldDraftVersion?: number
+      /** Set when the user explicitly released a held send (the stale-session warning). */
+      sendEvenIfDraftChanged?: boolean
     } = {},
   ): Promise<boolean> => {
+    // Read before any wait below: this is the draft the send is made from, and
+    // the mentions and page card it carries.
+    const draftVersionAtSubmit = options.heldDraftVersion ?? agentConnectGateRef.current?.draftVersion()
+    const mentionContextsAtSubmit = options.mentionContexts ?? getMentionContexts()
     const submittedDraft = {
       text: content.plainText ?? content.text,
       html: editorHtmlFromContent(options.htmlContent ?? content.html, content.text),
@@ -2657,13 +2716,35 @@ function ChatInternalPage({
       return false
     }
 
+    // Pre-submit connect gate: a provider that is not connected cannot run
+    // the turn, so hold the send (composer untouched) and offer to connect
+    // instead of letting the provider answer with an auth error. The first
+    // message of a new chat goes through here too.
+    if (!options.skipAgentConnectGate && !firstChatSubmit.pendingClientMessageId) {
+      const connectProvider = runtimeForModelSelection(content.modelSelection).provider
+      if (await agentConnectGateRef.current?.gate({ content, options }, connectProvider)) {
+        debugChatSend('internal-page:submit-held-agent-connect', {
+          chatId: resolvedChatId || null,
+          provider: connectProvider,
+        })
+        return false
+      }
+    }
+
     // Pre-submit stale-resume gate: hold the send (composer untouched) when
     // resuming this conversation would be expensive. Runs before any composer
     // mutation so Cancel is a no-op.
     if (!options.skipStaleResumeGate && !options.resubmit && resolvedChatId && !firstChatSubmit.pendingClientMessageId && content.text.trim()) {
       const staleGate = staleResumeGateRef.current
       const gateProvider = runtimeForModelSelection(content.modelSelection).provider
-      if (staleGate && await staleGate.gate({ content, options }, resolvedChatId, gateProvider)) {
+      // The warning can sit there while the composer stays editable; remember
+      // which draft this send came from.
+      const heldOptions = {
+        ...options,
+        heldDraftVersion: draftVersionAtSubmit,
+        mentionContexts: mentionContextsAtSubmit,
+      }
+      if (staleGate && await staleGate.gate({ content, options: heldOptions }, resolvedChatId, gateProvider)) {
         debugChatSend('internal-page:submit-held-stale-resume', {
           chatId: resolvedChatId,
           provider: gateProvider,
@@ -2671,6 +2752,17 @@ function ChatInternalPage({
         return false
       }
     }
+
+    // A held send waited on the checks above, and waits again on the
+    // attachment reads below. Sending clears the composer, which is only right
+    // while it still holds the draft the send was made from. A send released
+    // automatically (its provider connected) is dropped once the draft has
+    // changed; one the user released explicitly still goes out, and the
+    // composer is left as it is.
+    const heldDraftChanged = () => options.heldDraftVersion !== undefined
+      && agentConnectGateRef.current?.draftVersion() !== options.heldDraftVersion
+    const shouldClearComposer = () => options.clearComposerOnSend !== false && !heldDraftChanged()
+    if (heldDraftChanged() && !options.sendEvenIfDraftChanged) return false
 
     const trimmed = content.text.trim()
     let liveAttachments: ChatAttachment[]
@@ -2687,6 +2779,9 @@ function ChatInternalPage({
     const seededAttachments = await persistImageAttachmentDataUrls(
       options.attachments ?? options.imageAttachments ?? [],
     )
+    // Last wait before the composer is cleared for an existing chat. (A new
+    // chat clears later, and only a draft that still matches what was sent.)
+    if (heldDraftChanged() && !options.sendEvenIfDraftChanged) return false
     const imageAttachments = [...liveAttachments, ...seededAttachments]
     const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
@@ -2705,7 +2800,7 @@ function ChatInternalPage({
       return false
     }
 
-    const mentionContexts = options.mentionContexts ?? getMentionContexts()
+    const mentionContexts = mentionContextsAtSubmit
     const tabAttachments = buildTabAttachments(mentionContexts)
     const pageReferences = pageReferencesFromTabAttachments(tabAttachments)
     const htmlContent = (options.htmlContent ?? content.html).trim() || undefined
@@ -2786,7 +2881,7 @@ function ChatInternalPage({
         }, () => {
           // The outbox owns the full retry payload before clearing the editor.
           // Late receipts must not clear a new draft, even with identical text.
-          if (options.clearComposerOnSend === false) return
+          if (!shouldClearComposer()) return
           if (matchesSubmittedChatDraft({
             text: draftLatestRef.current,
             html: editorHtmlFromContent(draftHtmlRef.current, draftLatestRef.current),
@@ -2858,7 +2953,8 @@ function ChatInternalPage({
         },
       ])
     }
-    if (options.clearComposerOnSend !== false) {
+    const clearComposer = shouldClearComposer()
+    if (clearComposer) {
       updateDraft('')
       clearEditorContent(editorRef.current)
       attachments.clearAttachments()
@@ -2896,7 +2992,7 @@ function ChatInternalPage({
         throw new Error(commandResult.error ?? 'Host rejected the edited message.')
       }
     }
-    if (options.clearComposerOnSend !== false && options.includeComposerAttachments !== false) {
+    if (clearComposer && options.includeComposerAttachments !== false) {
       consumePageContext(mentionContexts)
     }
     return true
@@ -3220,7 +3316,14 @@ function ChatInternalPage({
     await getRadiusCoreChatApi()?.dismissResumeWarning?.(request)
   }, [])
   const proceedHeldStaleSubmit = React.useCallback((held: StaleHeldSubmit) => {
-    void submitContent(held.content, { ...held.options, skipStaleResumeGate: true }).catch(() => undefined)
+    // The user chose to send this from the warning, so it goes out whatever
+    // happened to the composer since. `submitContent` leaves the composer
+    // alone if the draft has moved on by the time it would clear it.
+    void submitContent(held.content, {
+      ...held.options,
+      skipStaleResumeGate: true,
+      sendEvenIfDraftChanged: true,
+    }).catch(() => undefined)
   }, [submitContent])
   const summarizeThenSendHeldSubmit = React.useCallback((held: StaleHeldSubmit, summarizeCommand: string) => {
     if (!held.content.text.trim()) {
@@ -3275,6 +3378,52 @@ function ChatInternalPage({
   })
   staleResumeGateRef.current = staleResumeGate
 
+  const connectAgentHarness = React.useCallback(async (
+    provider: string,
+  ): Promise<BrowserShellAgentHarnessConnectResponse> => {
+    const chatApi = getRadiusCoreChatApi()
+    if (!chatApi?.connectAuth) return { status: 'needs-settings' }
+    return await chatApi.connectAuth({ provider })
+  }, [])
+  const checkAgentHarness = React.useCallback(async (
+    provider: string,
+  ): Promise<BrowserShellAgentHarnessConnectResponse> => {
+    const chatApi = getRadiusCoreChatApi()
+    if (!chatApi?.connectAuth) return { status: 'not-connected' }
+    return await chatApi.connectAuth({ provider, mode: 'check' })
+  }, [])
+  const openAgentSettings = React.useCallback(() => {
+    void window.browserShell.openSettings({ section: 'chat' })
+  }, [])
+  const proceedConnectHeldSubmit = React.useCallback((held: ConnectHeldSubmit) => {
+    void submitContent(held.content, {
+      ...held.options,
+      skipAgentConnectGate: true,
+      heldDraftVersion: agentConnectGateRef.current?.draftVersion(),
+    }).catch(() => undefined)
+  }, [submitContent])
+  const visibleErrorMessageRef = useLatestRef(visibleError?.message ?? null)
+  const dismissErrorForConnectBanner = React.useCallback(() => {
+    // The banner takes the place of an error left by an earlier attempt.
+    const message = visibleErrorMessageRef.current
+    if (message) setDismissedErrorMessage(message)
+  }, [visibleErrorMessageRef])
+  const agentConnectGate = useAgentConnectGate<ConnectHeldSubmit>({
+    connectionStatus: providerConnectionStatus,
+    scopeKey: resolvedChatId || 'new-chat',
+    connect: connectAgentHarness,
+    check: checkAgentHarness,
+    openSettings: openAgentSettings,
+    onProceed: proceedConnectHeldSubmit,
+    onHold: dismissErrorForConnectBanner,
+  })
+  agentConnectGateRef.current = agentConnectGate
+  // Attachments are part of the draft a held send was made from.
+  const composerAttachmentsKey = `${attachments.attachments.map(item => item.id).join(',')}|${quoteAttachments.map(item => item.id).join(',')}`
+  React.useEffect(() => {
+    noteComposerDraftChanged()
+  }, [composerAttachmentsKey, noteComposerDraftChanged])
+
   const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()
     if (!resolvedChatId) return
@@ -3320,10 +3469,6 @@ function ChatInternalPage({
     // by which time Pi's post-steer "Thinking" shimmer is already on screen
     // above where the bubble belongs (the reported initial flash). Reconciled
     // away by clientMessageId once the injected message arrives.
-    const activeRun = surfaceAgentRuns.reduce<AgentRunEntry | undefined>(
-      (latest, run) => (!latest || run.turnIndex > latest.turnIndex ? run : latest),
-      undefined,
-    )
     setPendingUserMessages((current) => [
       ...current,
       {
@@ -3337,8 +3482,8 @@ function ChatInternalPage({
         providerId: sendRuntime.provider,
         modelId: sendRuntime.model,
         delivery: 'steer',
-        ...(activeRun?.turnId ? { turnId: activeRun.turnId } : {}),
-        ...(activeRun ? { turnIndex: activeRun.turnIndex } : {}),
+        turnId: snapshot?.session?.activeTurnId ?? undefined,
+        turnIndex: snapshot?.session?.activeTurnIndex ?? undefined,
       },
     ])
     postChatCommand({
@@ -3368,7 +3513,8 @@ function ChatInternalPage({
     quoteAttachments,
     resolvedChatId,
     runtimeForModelSelection,
-    surfaceAgentRuns,
+    snapshot?.session?.activeTurnId,
+    snapshot?.session?.activeTurnIndex,
     updateDraft,
   ])
 
@@ -3684,9 +3830,13 @@ function ChatInternalPage({
     () => withPageContextAttachment(
       mergeQuoteAttachmentsIntoFeature(baseAttachmentFeature, quoteAttachments, removeQuoteAttachment),
       attachedPageContext,
-      dismissPageContext,
+      (id: string) => {
+        // Removing the page card changes what a held message would send.
+        noteComposerDraftChanged()
+        dismissPageContext(id)
+      },
     ),
-    [attachedPageContext, baseAttachmentFeature, dismissPageContext, quoteAttachments, removeQuoteAttachment],
+    [attachedPageContext, baseAttachmentFeature, dismissPageContext, noteComposerDraftChanged, quoteAttachments, removeQuoteAttachment],
   )
   useDocumentPasteWithin(inputShellRef, attachments.handlePaste)
 
@@ -3718,6 +3868,8 @@ function ChatInternalPage({
       favorites: modelFavorites,
       keybindings: composerKeybindings,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
+      // Same sign-in and banner a held message gets, not a trip to Settings.
+      onConnectProvider: (provider: string) => agentConnectGateRef.current?.requestConnect(provider),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }) : false,
@@ -3822,12 +3974,14 @@ function ChatInternalPage({
       // this surface's local draft and attachment state. The full prepared
       // send remains host-side for queue draining and steering.
       return {
-        messages: (hostQueuedMessages ?? []).map((message) => ({
-          id: message.id,
-          text: message.text,
-          steerBlockedReason: message.steerBlockedReason,
-          steerError: message.steerError,
-        })),
+        messages: (hostQueuedMessages ?? [])
+          .filter(message => !pendingUserMessages.some(pending => pending.queuedMessageId === message.id))
+          .map((message) => ({
+            id: message.id,
+            text: message.text,
+            steerBlockedReason: message.steerBlockedReason,
+            steerError: message.steerError,
+          })),
         onDelete: (id: string) => {
           if (!resolvedChatId) return
           postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
@@ -3877,6 +4031,23 @@ function ChatInternalPage({
             // Turn is settling — leave it queued to drain as the next turn.
             return
           }
+          const clientMessageId = `queue-steer-${id}`
+          if (isStreaming) setPendingUserMessages(current => current.some(message => message.clientMessageId === clientMessageId)
+            ? current
+            : [...current, {
+                clientMessageId,
+                queuedMessageId: id,
+                displayText: queued.text,
+                htmlContent: queued.html,
+                createdAt: Date.now(),
+                imageAttachments: queued.imageAttachments,
+                quoteAttachments: queued.quoteAttachments,
+                providerId: queued.runtime?.provider,
+                modelId: queued.runtime?.model,
+                delivery: 'steer',
+                turnId: snapshot?.session?.activeTurnId ?? undefined,
+                turnIndex: snapshot?.session?.activeTurnIndex ?? undefined,
+              }])
           postChatCommand({
             type: 'queue-steer',
             chatId: resolvedChatId,
@@ -3985,6 +4156,9 @@ function ChatInternalPage({
     isStreaming,
     postChatCommand,
     queuedMessages,
+    pendingUserMessages,
+    snapshot?.session?.activeTurnId,
+    snapshot?.session?.activeTurnIndex,
     resolvedChatId,
     runtimeForModelSelection,
     submitContent,
@@ -4034,6 +4208,7 @@ function ChatInternalPage({
       entries: promptHistoryEntries,
     },
     preSendNotice: staleResumeGate.notice,
+    connectBanner: <AgentConnectBanner banner={agentConnectGate.banner} />,
     editor: editorFeature,
     shortcuts: undefined,
     focusHint: COMPOSER_FOCUS_HINT,
@@ -4081,6 +4256,7 @@ function ChatInternalPage({
     snapshot?.conversation?.browserTabId,
     speedFeature,
     staleResumeGate.notice,
+    agentConnectGate.banner,
     updateDraft,
   ])
   const visibleComposerController = React.useMemo<ChatComposerController>(

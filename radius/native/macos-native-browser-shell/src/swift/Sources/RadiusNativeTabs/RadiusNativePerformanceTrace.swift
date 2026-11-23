@@ -20,6 +20,16 @@ final class RadiusNativePerformanceTrace {
     case tabReveal
     case dragUpdate
     case splitResize
+    case paneDragPrepare
+    case paneDragThumbnail
+    case paneDragReady
+    case paneDragFrame
+    case paneDragCommit
+    case paneDragDestination
+    case paneDragHaptic
+    case paneDragMiniatureVisibility
+    case paneDragReturnReadiness
+    case paneDragHandoffTimeout
     case spaceDismiss
     case spacePrepare
     case spaceVisibility

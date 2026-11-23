@@ -170,6 +170,14 @@ static NSString* ChatProviderConnectionLabel(NSDictionary* agent) {
     : connectionLabel;
 }
 
+// The subscription lane signs in with the provider account; "CLI" is how it is
+// stored, not what the person is choosing between.
+static NSString* ChatSetupLaneAccountLabel(NSString* agentId) {
+  if ([agentId isEqualToString:@"claude-code"]) return @"Claude account";
+  if ([agentId isEqualToString:@"codex"]) return @"Codex account";
+  return @"Account";
+}
+
 static NSColor* ChatProviderStatusColor(NSDictionary* agent) {
   if (ChatProviderIsConfigured(agent)) return [NSColor systemGreenColor];
   if (ChatProviderIsConfiguring(agent)) return [NSColor systemYellowColor];
@@ -481,7 +489,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     NSDictionary* lane = NativeDictionary(setupLanes[index]);
     NSString* label = NativeString(DictionaryValue(lane, @"label"), @"");
     NSString* laneId = NativeString(DictionaryValue(lane, @"id"), @"");
-    NSString* displayLabel = [label isEqualToString:@"CLI"] ? @"CLI login" : (label.length > 0 ? label : laneId);
+    NSString* displayLabel = [label isEqualToString:@"CLI"] ? ChatSetupLaneAccountLabel(agentId) : (label.length > 0 ? label : laneId);
     [labels addObject:displayLabel];
     [laneIds addObject:laneId];
     if ([laneId isEqualToString:selectedLaneId]) selectedSegment = (NSInteger)index;

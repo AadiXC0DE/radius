@@ -14,11 +14,15 @@ import type { ITheme } from './interfaces';
 import type { SelectionManager } from './selection-manager';
 import type { GhosttyCell } from './types';
 import { CellFlags } from './types';
+import { GraphicsRenderer, type GraphicsPlacement } from './graphics-renderer';
 
 const CELL_VERTICAL_PADDING = 1;
 
 // Interface for objects that can be rendered
 export interface IRenderable {
+  setCellSize?(width: number, height: number): void;
+  getGraphicsPlacements?(): GraphicsPlacement[];
+  getColors?(): { background: { r: number; g: number; b: number } };
   beginRender?(): void;
   endRender?(): void;
   getLine(y: number): GhosttyCell[] | null;
@@ -97,6 +101,9 @@ export const DEFAULT_THEME: Required<ITheme> = {
 // ============================================================================
 
 export class CanvasRenderer {
+  private readonly graphics = new GraphicsRenderer();
+  private hadGraphics = false;
+  private frameBackground: string | undefined;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private fontSize: number;
@@ -113,6 +120,7 @@ export class CanvasRenderer {
   private readonly requestRender: () => void;
   private renderingVisible = true;
   private focused = false;
+  private lastCursorFocused = false;
   private lastCursorVisible = true;
   private lastScrollbarOpacity = 0;
   private lastCursorPosition: { x: number; y: number } = { x: 0, y: 0 };
@@ -288,7 +296,17 @@ export class CanvasRenderer {
     // Multiple update() calls are safe - dirty state persists until clearDirty().
     const cursor = buffer.getCursor();
     const dims = buffer.getDimensions();
+    const background = buffer.getColors?.().background;
+    this.frameBackground = background
+      ? this.rgbToCSS(background.r, background.g, background.b) : this.theme.background;
     const scrollbackLength = scrollbackProvider ? scrollbackProvider.getScrollbackLength() : 0;
+    buffer.setCellSize?.(this.metrics.width, this.metrics.height);
+    const placements = buffer.getGraphicsPlacements?.() ?? [];
+    // Consume borrowed pixel memory before any further WASM calls can grow it.
+    this.graphics.prepare(placements, this.canvas.ownerDocument, this.metrics.height, dims.rows, viewportY);
+    const hasGraphics = placements.length > 0;
+    if (hasGraphics || this.hadGraphics) forceAll = true;
+    this.hadGraphics = hasGraphics;
 
     // Check if buffer needs full redraw (e.g., screen change between normal/alternate)
     if (buffer.needsFullRedraw?.()) {
@@ -318,7 +336,8 @@ export class CanvasRenderer {
     // Check if cursor position changed or if blinking (need to redraw cursor line)
     const cursorMoved =
       cursor.x !== this.lastCursorPosition.x || cursor.y !== this.lastCursorPosition.y;
-    if (viewportY === 0 && (cursorMoved || this.cursorVisible !== this.lastCursorVisible)) {
+    if (viewportY === 0 && (cursorMoved || this.cursorVisible !== this.lastCursorVisible
+      || this.focused !== this.lastCursorFocused)) {
       // Mark cursor lines as needing redraw
       if (!forceAll && !buffer.isRowDirty(cursor.y)) {
         // Need to redraw cursor line
@@ -338,6 +357,7 @@ export class CanvasRenderer {
       }
     }
     this.lastCursorVisible = this.cursorVisible;
+    this.lastCursorFocused = this.focused;
 
     // Check if we need to redraw selection-related lines
     const hasSelection = this.selectionManager && this.selectionManager.hasSelection();
@@ -453,6 +473,7 @@ export class CanvasRenderer {
       }
     }
 
+    const graphicsLines: Array<{ line: GhosttyCell[]; y: number }> = [];
     // Render each line
     for (let y = 0; y < dims.rows; y++) {
       if (!rowsToRender.has(y)) {
@@ -485,8 +506,20 @@ export class CanvasRenderer {
       }
 
       if (line) {
-        this.renderLine(line, y, dims.cols);
+        if (hasGraphics) graphicsLines.push({ line, y });
+        else this.renderLine(line, y, dims.cols);
       }
+    }
+
+    if (hasGraphics) {
+      // Compose whole layers rather than drawing per-row: images can span rows
+      // and transparent pixels must not accumulate when only text becomes dirty.
+      for (const { line, y } of graphicsLines) this.renderLine(line, y, dims.cols, 'base');
+      this.graphics.draw(this.ctx, this.metrics.width, this.metrics.height, viewportY, 'below-background');
+      for (const { line, y } of graphicsLines) this.renderLine(line, y, dims.cols, 'background');
+      this.graphics.draw(this.ctx, this.metrics.width, this.metrics.height, viewportY, 'below-text');
+      for (const { line, y } of graphicsLines) this.renderLine(line, y, dims.cols, 'text');
+      this.graphics.draw(this.ctx, this.metrics.width, this.metrics.height, viewportY, 'above-text');
     }
 
     // Selection highlighting is now integrated into renderCellBackground/renderCellText
@@ -524,7 +557,8 @@ export class CanvasRenderer {
    * and text in a single pass (cell by cell), the background of cell N would
    * cover any left-extending portions of graphemes from cell N-1.
    */
-  private renderLine(line: GhosttyCell[], y: number, cols: number): void {
+  private renderLine(line: GhosttyCell[], y: number, cols: number,
+    pass: 'all' | 'base' | 'background' | 'text' = 'all'): void {
     const lineY = y * this.metrics.height;
     const lineWidth = cols * this.metrics.width;
 
@@ -533,14 +567,16 @@ export class CanvasRenderer {
     // redrawing adjacent rows (see render() method).
     // clearRect is needed because fillRect composites rather than replaces,
     // so transparent/translucent backgrounds wouldn't clear previous content.
-    this.ctx.clearRect(0, lineY, lineWidth, this.metrics.height);
-    this.ctx.fillStyle = this.theme.background;
-    this.ctx.fillRect(0, lineY, lineWidth, this.metrics.height);
+    if (pass === 'all' || pass === 'base') {
+      this.ctx.clearRect(0, lineY, lineWidth, this.metrics.height);
+      this.ctx.fillStyle = this.frameBackground ?? this.theme.background;
+      this.ctx.fillRect(0, lineY, lineWidth, this.metrics.height);
+    }
 
     // PASS 1: Draw all cell backgrounds first
     // This ensures all backgrounds are painted before any text, allowing text
     // to "bleed" across cell boundaries without being covered by adjacent backgrounds
-    for (let x = 0; x < line.length; x++) {
+    if (pass === 'all' || pass === 'background') for (let x = 0; x < line.length; x++) {
       const cell = line[x];
       if (cell.width === 0) continue; // Skip spacer cells for wide characters
       this.renderCellBackground(cell, x, y);
@@ -548,7 +584,7 @@ export class CanvasRenderer {
 
     // PASS 2: Draw all cell text and decorations
     // Now text can safely extend beyond cell boundaries (for complex scripts)
-    for (let x = 0; x < line.length; x++) {
+    if (pass === 'all' || pass === 'text') for (let x = 0; x < line.length; x++) {
       const cell = line[x];
       if (cell.width === 0) continue; // Skip spacer cells for wide characters
       this.renderCellText(cell, x, y);
@@ -587,9 +623,10 @@ export class CanvasRenderer {
       bg_b = cell.fg_b;
     }
 
-    // Only draw cell background if it's different from the default (black)
-    // This lets the theme background (drawn earlier) show through for default cells
-    const isDefaultBg = bg_r === 0 && bg_g === 0 && bg_b === 0;
+    // Default cells expose the screen background and lowest graphics layer.
+    // Explicit backgrounds (including black), selection and inverse cover it.
+    const isDefaultBg = !(cell.flags & CellFlags.INVERSE)
+      && (cell.bg_default ?? (bg_r === 0 && bg_g === 0 && bg_b === 0));
     if (!isDefaultBg) {
       this.ctx.fillStyle = this.rgbToCSS(bg_r, bg_g, bg_b);
       this.ctx.fillRect(cellX, cellY, cellWidth, this.metrics.height);
@@ -739,6 +776,25 @@ export class CanvasRenderer {
     const cursorX = x * this.metrics.width;
     const cursorY = y * this.metrics.height;
 
+    if (!this.focused) {
+      // Inactive panes/windows retain the insertion point without looking like
+      // the keyboard target. Inset the stroke so it stays inside the cell and
+      // snap its outer edges to backing pixels (including fractional DPI).
+      const scale = this.devicePixelRatio;
+      const left = Math.round(cursorX * scale);
+      const top = Math.round(cursorY * scale);
+      // resize() floors the backing dimensions. Rounded final-cell edges can
+      // exceed them by one pixel at fractional DPI, clipping an entire stroke.
+      const right = Math.min(this.canvas.width, Math.round((cursorX + this.metrics.width) * scale));
+      const bottom = Math.min(this.canvas.height, Math.round((cursorY + this.metrics.height) * scale));
+      const thickness = Math.max(1, Math.round(scale));
+      this.ctx.strokeStyle = this.theme.cursor;
+      this.ctx.lineWidth = thickness / scale;
+      this.ctx.strokeRect((left + thickness / 2) / scale, (top + thickness / 2) / scale,
+        (right - left - thickness) / scale, (bottom - top - thickness) / scale);
+      return;
+    }
+
     this.ctx.fillStyle = this.theme.cursor;
 
     switch (this.cursorStyle) {
@@ -855,13 +911,21 @@ export class CanvasRenderer {
     }
   }
 
+  /** Keep input visible, then resume the idle cadence after the last keystroke. */
+  public resetCursorBlink(): void {
+    this.stopCursorBlink();
+    if (this.cursorBlink) this.startCursorBlink();
+    this.requestRender();
+  }
+
   /** Visibility alone does not imply keyboard focus (for example split panes). */
   public setFocused(focused: boolean): void {
     if (this.focused === focused) return;
     this.focused = focused;
     this.stopCursorBlink();
     if (focused && this.cursorBlink) this.startCursorBlink();
-    // If focus left during the off phase, repaint a steady cursor immediately.
+    // Repaint the focused shape / inactive outline immediately, including
+    // when focus leaves during the blink off phase or blinking is disabled.
     this.requestRender();
   }
 
@@ -1024,6 +1088,7 @@ export class CanvasRenderer {
    * Cleanup resources
    */
   public dispose(): void {
+    this.graphics.dispose();
     this.stopCursorBlink();
   }
 }

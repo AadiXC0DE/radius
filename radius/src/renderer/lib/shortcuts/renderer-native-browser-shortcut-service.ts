@@ -28,6 +28,8 @@ const OWNED_SHORTCUTS = [
   'tabs.reopen-closed',
   'tabs.split-right',
   'tabs.split-down',
+  'tabs.focus-previous-pane',
+  'tabs.focus-next-pane',
 ] as const satisfies readonly BrowserShortcutId[]
 
 export interface RendererNativeBrowserShortcutServiceHost {
@@ -105,6 +107,10 @@ export class RendererNativeBrowserShortcutService {
         return
       case 'tabs.reopen-closed':
         this.runAsync(id, snapshot.restoreLastRecentlyClosedEntry())
+        return
+      case 'tabs.focus-previous-pane':
+      case 'tabs.focus-next-pane':
+        this.runAsync(id, snapshot.focusAdjacentSplitPane(id === 'tabs.focus-previous-pane' ? 'previous' : 'next'))
         return
       case 'tabs.split-right':
       case 'tabs.split-down':

@@ -168,11 +168,12 @@ describe('T3 runtime picker', () => {
     const defaults = defaultComposerKeybindings(true)
     const keybindings = { ...defaults, label: () => 'F8', matches: (event: KeyboardEvent, action: string) => action === 'model-picker' && event.key === 'F8' }
     await render({ keybindings })
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Select model"]')!.focus())
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('F8')
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', metaKey: true, bubbles: true, cancelable: true })))
     expect(container.querySelector('[aria-label="Select model"]')?.getAttribute('aria-expanded')).toBe('false')
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F8', bubbles: true, cancelable: true })))
     expect(container.querySelector('[aria-label="Select model"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(container.querySelector('[aria-label="Select model"]')?.getAttribute('title')).toContain('F8')
   })
 
   it('visits disconnected providers and replaces their models with a connect action', async () => {
@@ -192,6 +193,17 @@ describe('T3 runtime picker', () => {
     await click('.t3-provider-connect button')
     expect(onOpenSettings).toHaveBeenCalledOnce()
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('connects a disconnected provider in place instead of opening settings when the host can', async () => {
+    const onOpenSettings = vi.fn(), onConnectProvider = vi.fn()
+    await render({ groups: [groups[0], { ...groups[1], connected: false }], onOpenSettings, onConnectProvider })
+    await click('[aria-label="Select model"]')
+    await click('[aria-label="Claude"]')
+    await click('.t3-provider-connect button')
+    expect(onConnectProvider).toHaveBeenCalledWith('claude')
+    expect(onOpenSettings).not.toHaveBeenCalled()
+    expect(container.querySelector('[aria-label="Select model"]')?.getAttribute('aria-expanded')).toBe('false')
   })
 
   it('keeps disconnected provider icons clickable and restores the model list on connection', async () => {

@@ -53,7 +53,8 @@ final class RadiusNativePinnedSplitPresentationTests: XCTestCase {
       row.layoutSubtreeIfNeeded()
       let icon = try XCTUnwrap(row.subviews.compactMap { $0 as? RadiusNativeTabFaviconView }.first)
       XCTAssertFalse(icon.isHidden)
-      XCTAssertFalse(icon.isStreaming, "A pane's activity must not replace the collection glyph")
+      XCTAssertTrue(row.subviews.compactMap { $0 as? RadiusNativeChatActivityView }.allSatisfy { !$0.isStreaming },
+        "A pane's activity must not replace the collection glyph")
       XCTAssertNotNil(icon.contentTintColor, "The split glyph is template chrome, not a page favicon")
       XCTAssertEqual(icon.frame.midX, row.bounds.midX, accuracy: 0.001)
       XCTAssertEqual(icon.frame.midY, row.bounds.midY, accuracy: 0.001)

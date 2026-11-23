@@ -1,6 +1,6 @@
 {
   "engine": "libghostty-vt",
-  "target": "wasm32-freestanding",
+  "target": "wasm32-wasi",
   "optimization": "ReleaseSmall",
   "ghosttyRepository": "https://github.com/ghostty-org/ghostty.git",
   "ghosttyRevision": "5714ed07a1012573261b7b7e3ed2add9c1504496",

@@ -60,6 +60,16 @@ function snapshot(overrides: Partial<BrowserShellProfileTabSessionSnapshot> = {}
   }
 }
 
+test('session equivalence detects a changed restore policy', () => {
+  const expected = snapshot()
+  expected.windows[0].tabs[0].restoreDisposition = 'on-demand'
+  const actual = structuredClone(expected)
+  actual.windows[0].tabs[0].restoreDisposition = 'eager'
+  const result = compareTabSessionSnapshots(actual, expected)
+  assert.equal(result.equivalent, false)
+  assert.deepEqual(result.divergences.map(item => item.path), ['$.windows[0].tabs[0].restoreDisposition'])
+})
+
 test('session equivalence ignores timestamps and bridge-only empty-group policy fields', () => {
   const legacy = snapshot()
   const native = snapshot({

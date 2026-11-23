@@ -104,6 +104,10 @@ import {
 import { isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
 import {
+  attachTabContextForTurn,
+  type TurnTabContext,
+} from '@main/lib/content-fetch/resolve-tab-attachments'
+import {
   loadRadiusProductSkillRuntimeContext,
   resolveSkillMentionPaths,
   type RadiusProductSkillRuntimeContext,
@@ -156,10 +160,12 @@ import type {
 import {
   openChatTurnJournal,
   type ChatTurnJournal,
+  type ChatTurnRecord,
   type ChatTurnStatus,
   type ChatTurnFileChangeRecord,
   type ChatTurnFileChangeSummary,
 } from './chat-turn-journal'
+import { readConversationJournalPage } from './chat-conversation-journal-read.ts'
 import { eventForRenderers } from './live-event-payload'
 import { interceptTurn, stopReplayedTurn } from '@main/lib/agent-runtime/extensions/turn-recording'
 import { replayNormalizerFactory } from '@main/lib/agent-runtime/extensions/turn-replay-normalizers'
@@ -370,6 +376,8 @@ interface ActiveTurn {
    * lease). Absent for agent-initiated turns, which have no renderer originator.
    */
   webContents?: WebContents
+  /** The page content attached to this turn, once it has been read. */
+  tabContext?: TurnTabContext
   /**
    * Every webContents currently observing this turn's event stream — the
    * originator plus any host that later subscribes on behalf of a surface
@@ -409,6 +417,7 @@ interface ActiveTurn {
   cwd: string
   request: BrowserShellChatTurnStartRequest
   phase: ActiveTurnPhase
+  steerReadiness?: ReturnType<typeof createSteerReadiness>
   controlLease: RadiusAgentHostBrowserHarnessControlLease
   controlLeaseExpiry: NodeJS.Timeout | null
   /**
@@ -486,6 +495,12 @@ function turnStatusFromEnd(payload: BrowserShellChatEndPayload): Exclude<ChatTur
 
 type ActiveTurnPhase = 'starting' | 'launching' | 'running' | 'canceling' | 'ended'
 type ActiveTurnTerminalEventKind = Extract<RadiusAgentEventKind, 'turn.completed' | 'turn.error'>
+
+function createSteerReadiness() {
+  let resolve!: () => void
+  const promise = new Promise<void>((accept) => { resolve = accept })
+  return { promise, resolve }
+}
 
 function isTurnSteerable(active: { phase: ActiveTurnPhase }): boolean {
   return active.phase === 'running'
@@ -598,6 +613,17 @@ function abortActiveRuntimeRun(active: ActiveTurn): void {
   }
   if (active.source !== PI_RUNTIME_PROVIDER_ID) return
   abortPiRun(active.requestId)
+}
+
+export interface ChatConversationJournalPage {
+  /** The turn still running in this conversation, if any. */
+  activeTurnId: string | null
+  events: CanonicalRadiusAgentEvent[]
+  /** Permission prompts the agent is waiting on right now. */
+  pendingPermissions: Array<{ permissionId: string; requestId: string; toolName?: string; turnId: string }>
+  /** True when more events exist past `limit`: read again from the last cursor. */
+  truncated: boolean
+  turns: ChatTurnRecord[]
 }
 
 export class ChatTurnService {
@@ -773,6 +799,7 @@ export class ChatTurnService {
       cwd,
       request,
       phase: 'starting',
+      ...(source === 'codex-bridge' ? { steerReadiness: createSteerReadiness() } : {}),
       controlLease,
       controlLeaseExpiry: null,
       controlDetachedHold: null,
@@ -1422,6 +1449,7 @@ export class ChatTurnService {
     if (active.phase === 'canceling' || active.phase === 'ended') return
     const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
     active.phase = 'canceling'
+    active.steerReadiness?.resolve()
     this.cancelPendingPermissions(active)
     hideBrowserHarnessCursorForLease(active.controlLease)
     cancelPermissionsForRequest(active.requestId)
@@ -1468,10 +1496,16 @@ export class ChatTurnService {
   }
 
   private async deliverSteer(active: ActiveTurn, request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> {
+    // A visible running turn can still be preparing context or starting its
+    // app-server. Retain this exact request until native turn/start succeeds;
+    // cancellation and failure also release the wait, then fail the guard.
+    if (active.steerReadiness && active.phase !== 'canceling' && active.phase !== 'ended') {
+      await active.steerReadiness.promise
+    }
     if (blockedWorkspaceActivity(active.cwd)) {
       return { ok: false, error: 'This workspace is being deleted and cannot accept new activity.' }
     }
-    if (!isTurnSteerable(active)) {
+    if (this.activeByTurnId.get(active.turnId) !== active || !isTurnSteerable(active)) {
       warnChatSendDebug('chat-turn-service:steer-turn-not-steerable', {
         turnId: request.turnId,
         requestId: request.requestId,
@@ -1696,6 +1730,24 @@ export class ChatTurnService {
           },
         }
       : request
+    // The text of the pages attached to this message goes onto the request
+    // here, once, so every agent runner sends the same thing.
+    try {
+      active.tabContext = await attachTabContextForTurn(resolvedRequest)
+    } catch (error) {
+      warnChatSendDebug('chat-turn-service:tab-context-unavailable', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+    // Reading a page takes a moment, and the turn may have been stopped
+    // meanwhile. No runner has started, so none will end it: end it here.
+    if (active.phase === 'canceling') {
+      this.endTurn(active, { ok: false, reason: 'aborted' })
+      return
+    }
+    if (!this.activeByTurnId.has(active.turnId) || active.phase !== 'running') return
     const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
     if (extension) {
       await this.runRuntimeExtensionTurn(active, resolvedRequest, cwd, extension)
@@ -2104,6 +2156,7 @@ export class ChatTurnService {
   /** The sink a runtime-extension harness drives for one turn's lifetime. */
   private buildRuntimeExtensionSink(active: ActiveTurn, extensionId: string): RuntimeAgentTurnSink {
     return {
+      readyForSteer: () => active.steerReadiness?.resolve(),
       reportDiagnostic: (signal) => {
         if (this.activeByTurnId.get(active.turnId) === active) noteTurnDiagnostic(active.stall, signal)
       },
@@ -2227,6 +2280,8 @@ export class ChatTurnService {
       return
     }
     active.phase = 'ended'
+    active.steerReadiness?.resolve()
+    active.tabContext?.end(payload.ok)
     // Report before asynchronous snapshot/history work, even with no renderer attached.
     reportHarnessFailureToSentry(payload, {
       requestId: active.requestId,
@@ -2840,6 +2895,44 @@ export class ChatTurnService {
     return journalConversationId === null || journalConversationId === conversationId
   }
 
+  /**
+   * A conversation as a client that is not a chat surface reads it (the Radius
+   * CLI, and through it another Mac): its turns, and the journaled events after
+   * a cursor. Reading is all it does. It takes no browser control and attaches
+   * no subscriber, so a reader that disconnects leaves the turn untouched and
+   * can pick up again from its last cursor.
+   */
+  readConversationJournal(
+    conversationId: string,
+    after: { turnId: string; seq: number } | null,
+    limit: number,
+  ): ChatConversationJournalPage | null {
+    const read = readConversationJournalPage(
+      this.journal,
+      (turnId) => this.activeByTurnId.has(turnId),
+      conversationId,
+      after,
+      limit,
+    )
+    if (!read) return null
+    const { events, truncated, turns } = read
+    const pendingPermissions: ChatConversationJournalPage['pendingPermissions'] = []
+    let activeTurnId: string | null = null
+    for (const active of this.activeByTurnId.values()) {
+      if (active.conversationId !== conversationId) continue
+      activeTurnId = active.turnId
+      for (const [permissionId, pending] of active.pendingPermissions) {
+        pendingPermissions.push({
+          permissionId,
+          requestId: active.requestId,
+          turnId: active.turnId,
+          ...(pending.toolName ? { toolName: pending.toolName } : {}),
+        })
+      }
+    }
+    return { activeTurnId, events, pendingPermissions, truncated, turns }
+  }
+
   activeTurnForConversation(
     request: BrowserShellChatTurnActiveForConversationRequest,
   ): BrowserShellChatTurnActiveForConversationResponse {
@@ -2905,6 +2998,7 @@ export class ChatTurnService {
 
   private persistAndBroadcast(active: ActiveTurn, events: CanonicalRadiusAgentEvent[]): void {
     if (events.length === 0) return
+    active.tabContext?.observe(events)
     updateBrowserHarnessCursorEvents(active.controlLease, events)
     for (const event of events) {
       noteTurnActivity(active.stall, event as { kind: string; seq?: number; status?: string; payload?: Record<string, unknown> }, turnStallContext(active), reportTurnStallToSentry)
@@ -3072,6 +3166,11 @@ export class ChatTurnService {
   }
 
   private disposeActiveTurn(active: ActiveTurn): void {
+    // Replacement can dispose a turn before its harness ever starts. Release
+    // pending steers here too, so they reject instead of waiting for readiness
+    // from a runtime that will never exist.
+    active.phase = 'ended'
+    active.steerReadiness?.resolve()
     endTurnStall(active.stall, turnStallContext(active), reportTurnStallToSentry, 'disposed')
     logChatSendDebug('chat-turn-service:dispose-active-turn', {
       requestId: active.requestId,

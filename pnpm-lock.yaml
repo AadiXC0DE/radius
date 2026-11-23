@@ -39,7 +39,11 @@ importers:
         specifier: ^2.8.10
         version: 2.8.10
 
-  packages/brand: {}
+  packages/brand:
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/brand-icons:
     dependencies:
@@ -69,6 +73,9 @@ importers:
       '@types/diff':
         specifier: ^6.0.0
         version: 6.0.0
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/chat-core:
     dependencies:
@@ -78,6 +85,10 @@ importers:
       '@inspector/logger':
         specifier: workspace:*
         version: link:../logger
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/chat-ui:
     dependencies:
@@ -160,8 +171,15 @@ importers:
       '@types/react-syntax-highlighter':
         specifier: ^15.5.13
         version: 15.5.13
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
-  packages/contracts: {}
+  packages/contracts:
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/ghostty-terminal:
     dependencies:
@@ -178,12 +196,21 @@ importers:
       '@types/node':
         specifier: ^22.15.0
         version: 22.19.13
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/profile-extractor:
     devDependencies:
       '@types/node':
         specifier: ^22.15.0
         version: 22.19.13
+      tsx:
+        specifier: ^4.21.0
+        version: 4.21.0
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/radius-cli:
     devDependencies:
@@ -215,6 +242,9 @@ importers:
       '@types/react-dom':
         specifier: ^19
         version: 19.2.3(@types/react@19.2.15)
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/ui:
     dependencies:
@@ -285,6 +315,9 @@ importers:
       '@types/react-dom':
         specifier: ^19
         version: 19.2.3(@types/react@19.2.15)
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/visual-editor-integrations/design-tool:
     dependencies:
@@ -473,8 +506,8 @@ importers:
         specifier: workspace:*
         version: link:../packages/observability
       '@anthropic-ai/claude-agent-sdk':
-        specifier: ^0.3.312
-        version: 0.3.312(@anthropic-ai/sdk@0.93.0(zod@4.3.6))(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(zod@4.3.6)
+        specifier: 0.3.330
+        version: 0.3.330(@anthropic-ai/sdk@0.93.0(zod@4.4.3))(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.4.3))(zod@4.4.3)
       '@anthropic-ai/sdk':
         specifier: ^0.93.0
         version: 0.93.0(zod@4.3.6)
@@ -670,25 +703,37 @@ importers:
     devDependencies:
       '@electron-toolkit/preload':
         specifier: ^3.0.2
-        version: 3.0.2(@sandbox-technologies/electron@44.2.0-sandbox.2.0.38)
+        version: 3.0.2(@sandbox-technologies/electron@44.2.0-sandbox.2.0.48)
       '@electron-toolkit/tsconfig':
         specifier: ^2.0.0
         version: 2.0.0(@types/node@25.6.0)
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(@sandbox-technologies/electron@44.2.0-sandbox.2.0.38)
+        version: 4.0.0(@sandbox-technologies/electron@44.2.0-sandbox.2.0.48)
       '@eslint/js':
         specifier: ^9.39.4
         version: 9.39.4
       '@inspector/brand':
         specifier: workspace:*
         version: link:../packages/brand
+      '@inspector/brand-icons':
+        specifier: workspace:*
+        version: link:../packages/brand-icons
+      '@inspector/chat-agents':
+        specifier: workspace:*
+        version: link:../packages/chat-agents
+      '@inspector/chat-ui':
+        specifier: workspace:*
+        version: link:../packages/chat-ui
+      '@inspector/ui':
+        specifier: workspace:*
+        version: link:../packages/ui
       '@openai/codex':
-        specifier: 0.164.0
-        version: 0.164.0
+        specifier: 0.171.0
+        version: 0.171.0
       '@sandbox-technologies/electron':
-        specifier: 44.2.0-sandbox.2.0.38
-        version: 44.2.0-sandbox.2.0.38
+        specifier: 44.2.0-sandbox.2.0.48
+        version: 44.2.0-sandbox.2.0.48
       '@sandbox-technologies/radius-cli':
         specifier: workspace:0.1.63
         version: link:../packages/radius-cli
@@ -723,8 +768,8 @@ importers:
         specifier: ^5.2.0
         version: 5.2.0(vite@7.3.2(@types/node@25.6.0)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0))
       electron:
-        specifier: npm:@sandbox-technologies/electron@44.2.0-sandbox.2.0.38
-        version: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.38'
+        specifier: npm:@sandbox-technologies/electron@44.2.0-sandbox.2.0.48
+        version: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.48'
       electron-builder:
         specifier: ^26.0.12
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
@@ -738,8 +783,8 @@ importers:
         specifier: ^7.37.5
         version: 7.37.5(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-react-hooks:
-        specifier: ^5.2.0
-        version: 5.2.0(eslint@9.39.4(jiti@2.7.0))
+        specifier: ^7.0.1
+        version: 7.0.1(eslint@9.39.4(jiti@2.7.0))
       jsdom:
         specifier: ^29.1.1
         version: 29.1.1
@@ -923,6 +968,34 @@ importers:
         version: 19.2.5
       typescript:
         specifier: 5.9.3
+        version: 5.9.3
+
+  tools/agent-harness/local-review:
+    dependencies:
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
+      react:
+        specifier: 19.2.5
+        version: 19.2.5
+      react-dom:
+        specifier: 19.2.5
+        version: 19.2.5(react@19.2.5)
+    devDependencies:
+      '@inspector/agent-harness':
+        specifier: workspace:*
+        version: link:..
+      '@types/react':
+        specifier: ^19
+        version: 19.2.15
+      '@types/react-dom':
+        specifier: ^19
+        version: 19.2.3(@types/react@19.2.15)
+      jsdom:
+        specifier: ^29.1.1
+        version: 29.1.1
+      typescript:
+        specifier: ^5.9.3
         version: 5.9.3
 
   website:
@@ -1237,54 +1310,6 @@ packages:
   '@antfu/ni@0.23.2':
     resolution: {integrity: sha512-FSEVWXvwroExDXUu8qV6Wqp2X3D1nJ0Li4LFymCyvCVrm7I3lNfG0zZWSWvGU1RE7891eTnFTyh31L3igOwNKQ==}
     hasBin: true
-
-  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.312':
-    resolution: {integrity: sha512-AVmdMOuoeE3Y9f4wAIPcEAAS0OFaZw1L6l11YuyqfS0B/+DYxkWxS/ZYZ1NbUy57eaIW/vdEgz9Q5M99Pl6ZJw==}
-    cpu: [arm64]
-    os: [darwin]
-
-  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.312':
-    resolution: {integrity: sha512-Dmxyil+GPzF1WENoFOi1Cx0roSdJA6HewGAfAFvsH5vYrzb6G0REGuoQQ0n3u8i8qFgtl1m/WSl4u5t+MdiHWA==}
-    cpu: [x64]
-    os: [darwin]
-
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.312':
-    resolution: {integrity: sha512-9GT0JzbfhODwsCO3MCg79wPH47qARCuKECcryeAJnVczplAlXSIiBw1+6UcqL5+0wSYFu6D/tvw/AiVy+PkHsg==}
-    cpu: [arm64]
-    os: [linux]
-
-  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.312':
-    resolution: {integrity: sha512-jebsXksKh7g7u1x+RxjYQXM50TCN0e7GthebXa+n5IebF3pPqtmyWGVIiEEjvpajn3P6Zh8BWUVuufUpXn8ccA==}
-    cpu: [arm64]
-    os: [linux]
-
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.312':
-    resolution: {integrity: sha512-zM+PB6qVybdwtlqElXQ4+wCwk2v/jjT3Xau4foydzy/g5pGRTuGT3PTcfDLeG0j9zF8IxLaCQ/+Bl9MABPQD8g==}
-    cpu: [x64]
-    os: [linux]
-
-  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.312':
-    resolution: {integrity: sha512-UOsqza2uo5gqlX2OU72LhkQvIaNJKUQMJIi1poX2NtYqaWACqNo/TZPWfOBzxhyWmX8BLWaOlcuZGPLgcCJOTg==}
-    cpu: [x64]
-    os: [linux]
-
-  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.312':
-    resolution: {integrity: sha512-Li9CyzsC2mzGmF1wtt/R59ChBLww6nc2dLn6tb+bgTDcd6kqvW44x5rIH+lRmBcpTNHR/8VO/k+GlmnkxqeaQQ==}
-    cpu: [arm64]
-    os: [win32]
-
-  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.312':
-    resolution: {integrity: sha512-9GgGHHFEQnXx6EPhkPplOw1ndqmys8+Z+uOR68EIQlXGZm+wE+BmfypyHAoZhjs4151iWdQgNzjDT7wet3crdw==}
-    cpu: [x64]
-    os: [win32]
-
-  '@anthropic-ai/claude-agent-sdk@0.3.312':
-    resolution: {integrity: sha512-Ilj5Agx3ak/Z0UPZNLS7+CTnYMa+Ijf8+FKelh9MKGRwHVYyfvmJgL0fsmooI78SdkZwqjI5a4CwOAsJurdjJA==}
-    engines: {node: '>=18.0.0'}
-    peerDependencies:
-      '@anthropic-ai/sdk': '>=0.93.0'
-      '@modelcontextprotocol/sdk': ^1.29.0
-      zod: ^4.0.0
 
   '@anthropic-ai/sdk@0.78.0':
     resolution: {integrity: sha512-PzQhR715td/m1UaaN5hHXjYB8Gl2lF9UVhrrGrZeysiF6Rb74Wc9GCB8hzLdzmQtBd1qe89F9OptgB9Za1Ib5w==}
@@ -3869,47 +3894,6 @@ packages:
     resolution: {integrity: sha512-gOBg5YHMfZy+TfHArfVogwgfBeQnKbbGo3pSUyK/gSI0AVu+pEiDVcKlQb0D8Mg1LNRZILZ6XG8I5dJ4KuAd9Q==}
     engines: {node: ^20.17.0 || >=22.9.0}
 
-  '@openai/codex@0.164.0':
-    resolution: {integrity: sha512-TWj7UGyPRe3Pj/A3ddNAxs1te3a/W/xAd+J0LHrrFTmsSfahGMOLF/vn88D3QCIgAT3B1rm1y/Z3NYE0rx6cZQ==}
-    engines: {node: '>=16'}
-    hasBin: true
-
-  '@openai/codex@0.164.0-darwin-arm64':
-    resolution: {integrity: sha512-pDizgOUAtq3/k3AbUFHbaU19WpYKCja+oFpNSTLKrDQj4lTUNSDuTPJip4uQVn2/1EipQdpQrGMOQBVuI1znAA==}
-    engines: {node: '>=16'}
-    cpu: [arm64]
-    os: [darwin]
-
-  '@openai/codex@0.164.0-darwin-x64':
-    resolution: {integrity: sha512-lIe+udnguPGzBezkgbkj2Eaz0YqOhNXT7jja136Fj0sXfI+UKNS2icmaK14GcoRAgeVEpDTtC1ftamWBPmD1zg==}
-    engines: {node: '>=16'}
-    cpu: [x64]
-    os: [darwin]
-
-  '@openai/codex@0.164.0-linux-arm64':
-    resolution: {integrity: sha512-LL5iTQjyDL4YRX44EWqhIfEQ5uGnmgxkQBJSxjZSeJ8L1Og83pdlzUJW/PRJ76oaVwOVgh6HXwuPEiBNEHU4lg==}
-    engines: {node: '>=16'}
-    cpu: [arm64]
-    os: [linux]
-
-  '@openai/codex@0.164.0-linux-x64':
-    resolution: {integrity: sha512-XLAoaWsGOT2khzl+P4FYDPTkzAr9W0VFXFaVkqlFdkM0soa1gH/4S0wSD57Ek3HHwkirAEGz2/Mwehseh+l5Mg==}
-    engines: {node: '>=16'}
-    cpu: [x64]
-    os: [linux]
-
-  '@openai/codex@0.164.0-win32-arm64':
-    resolution: {integrity: sha512-Zkzt8HNmB/vOnlDo5D7IOlrt5rHaxYQB7iGbNP7bHcXZtrk6gaD7UriwaieGYJpcf8DqAT/0tqzY4xbs8ZwbmQ==}
-    engines: {node: '>=16'}
-    cpu: [arm64]
-    os: [win32]
-
-  '@openai/codex@0.164.0-win32-x64':
-    resolution: {integrity: sha512-urWPhwh9YavuoAPIkmVYKBTtd5OtGVL4Ki0Fb28dhK/Mz6Pt4LSy+gbRrZFz5+RXrw9ubvXuXDCcd8beYcWhDg==}
-    engines: {node: '>=16'}
-    cpu: [x64]
-    os: [win32]
-
   '@opentelemetry/api-logs@0.207.0':
     resolution: {integrity: sha512-lAb0jQRVyleQQGiuuvCOTDVspc14nx6XJjP4FspJ1sNARo3Regq4ZZbrc3rN4b1TYSuUCvgH+UXUPug4SLOqEQ==}
     engines: {node: '>=8.0.0'}
@@ -5335,8 +5319,8 @@ packages:
   '@rtsao/scc@1.1.0':
     resolution: {integrity: sha512-zt6OdqaDoOnJ1ZYsCYGt9YmWzDXl4vQdKTyJev62gFhRGKdx7mcT54V9KIjg+d2wi9EXsPvAPKe7i7WjfVWB8g==}
 
-  '@sandbox-technologies/electron@44.2.0-sandbox.2.0.38':
-    resolution: {integrity: sha512-eY28DcmeoKelt+tPidIxkhNBXyiq/NjbD2S9WMOX69jYgjC4NR0UxR/GJyUumnRHxEwGkUkyRgFXH1k1k22X1w==}
+  '@sandbox-technologies/electron@44.2.0-sandbox.2.0.48':
+    resolution: {integrity: sha512-06DnkKg8cBwOBD9zps6sYj10SwdILBST59MKygrQnVogCqhiG2+RKsD1gJgUnAnFG3ZxUhs6/k1RnYUu+IscqQ==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -8368,12 +8352,6 @@ packages:
     engines: {node: '>=4.0'}
     peerDependencies:
       eslint: ^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9
-
-  eslint-plugin-react-hooks@5.2.0:
-    resolution: {integrity: sha512-+f15FfK64YQwZdJNELETdn5ibXEUQmW1DZL6KXhNnc2heoy/sg9VJJeT7n8TlMWouzWqSWavFkIhHyIbIAEapg==}
-    engines: {node: '>=10'}
-    peerDependencies:
-      eslint: ^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0-0 || ^9.0.0
 
   eslint-plugin-react-hooks@7.0.1:
     resolution: {integrity: sha512-O0d0m04evaNzEPoSW+59Mezf8Qt0InfgGIBJnpC0h3NH/WjUAR7BIKUfysC6todmtiZ/A0oUVS8Gce0WhBrHsA==}
@@ -13423,6 +13401,141 @@ packages:
     resolution: {integrity: sha512-Ne2YiiGN8bmrmJJEuTWTLJR32nh/JdL1+PSicowtNb0WFpn59GK8/lfD61bVtzguz7b3PBt74nxpv/Pw5po5Rg==}
     engines: {node: '>=8'}
 
+
+  "@openai/codex@0.171.0":
+    resolution:
+      integrity: sha512-1IOFzL2Xg86tLdw6kDo3GoKbkQENgQi7TI6rlEvN132R7ngSw7SNOIQoTcnKzSZZ8kf9N9GynCweSoaFbqk2Eg==
+    engines:
+      node: ">=16"
+    hasBin: true
+  "@openai/codex@0.171.0-darwin-arm64":
+    resolution:
+      integrity: sha512-hIYTkRUpuYpkVfTq4cpby0PXqhAVcIgE7f6FoyY1lt2RyARj3GXS1Can/dIYUBItVhXzhb98HYHZNzCX74QRlQ==
+    engines:
+      node: ">=16"
+    cpu:
+      - arm64
+    os:
+      - darwin
+  "@openai/codex@0.171.0-darwin-x64":
+    resolution:
+      integrity: sha512-pwN5uNEKx/mZjwBEf/6CKq6SJMfJS5kruV3sJQAk7ebIPvC58Ote3CicIxETDZtjLj35rNv3PLPd7mHCg6hGPw==
+    engines:
+      node: ">=16"
+    cpu:
+      - x64
+    os:
+      - darwin
+  "@openai/codex@0.171.0-linux-arm64":
+    resolution:
+      integrity: sha512-9z17t4bbUJ9UCIb49O4PoA+ki+45q3rd8nZ8PeH6sYnlKkBld/Xpo/OS3h3Ti954+foshX4o7k5TCU8N7zzqQA==
+    engines:
+      node: ">=16"
+    cpu:
+      - arm64
+    os:
+      - linux
+  "@openai/codex@0.171.0-linux-x64":
+    resolution:
+      integrity: sha512-l66NZkQgdk2C3pbcfULDz42yEUB581MVA6I+Y43Wp4OIqEy73HCdmZ0GTjeAHY2ycuH4N00d9VsLrwT1jxshTw==
+    engines:
+      node: ">=16"
+    cpu:
+      - x64
+    os:
+      - linux
+  "@openai/codex@0.171.0-win32-arm64":
+    resolution:
+      integrity: sha512-kkavDHtAkkNaYtO7eBw4IdBbE/PsWP+Ezp9JXcr/mBu/Cc7EevzFVIVC3sZYvWsF9xuvyjIUv9CKeN0LU0+N9Q==
+    engines:
+      node: ">=16"
+    cpu:
+      - arm64
+    os:
+      - win32
+  "@openai/codex@0.171.0-win32-x64":
+    resolution:
+      integrity: sha512-HKWBK25tLQxdEg6svw0CrBf+v0bQhRyF8EBVdNqeRxErqpfFa/dfSar6r3sJt6tyPqozOtgz2BH8B2G3n/+gnQ==
+    engines:
+      node: ">=16"
+    cpu:
+      - x64
+    os:
+      - win32
+
+  "@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.330":
+    resolution:
+      integrity: sha512-J9nqvcfD2V90O5uoR8At66R51VYtSMKnxSmPc0S4A4F5oX1VbokcpJLXU1yVCOuTtzr/OIHjRr9nn2vKi/S6rQ==
+    cpu:
+      - arm64
+    os:
+      - darwin
+  "@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.330":
+    resolution:
+      integrity: sha512-woe+f9qeZYWML5fACibNyth0xMDf22riNRNDryIYuhdteh7IoWrK6zC31cC2MrZRoqDZcPVtfOLND79+iZbrLA==
+    cpu:
+      - x64
+    os:
+      - darwin
+  "@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.330":
+    resolution:
+      integrity: sha512-fXmuAEegw31v+kiBd51yn7RVhjs7Rz2lnhfx/+XJXqt5lyqR2v7Ul/U/9r1CQZKuIw8M3ms9jQqGpmKbgKndqQ==
+    cpu:
+      - arm64
+    os:
+      - linux
+    libc:
+      - musl
+  "@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.330":
+    resolution:
+      integrity: sha512-2Q+kfzaoTvJv1rsyu+iR4UHDZ3nxiOfdXISk+2ydQShU9DqXNlgQAt3BdJMh0Yx4MrxB66TMphVvVQeRslwwhA==
+    cpu:
+      - arm64
+    os:
+      - linux
+    libc:
+      - glibc
+  "@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.330":
+    resolution:
+      integrity: sha512-kooZMdp6tFwNFkDXbGoNTZMgFcPQfJVfG+gZ2qAdkk11S6MFts9ybHRLQmzUK3VrqlahH7T9fmI2mNfzYgOXkw==
+    cpu:
+      - x64
+    os:
+      - linux
+    libc:
+      - musl
+  "@anthropic-ai/claude-agent-sdk-linux-x64@0.3.330":
+    resolution:
+      integrity: sha512-9w4uMdA3vNZXocwOUhivOGotXoRDxN/C/xPMkZMY9WPpKLAlj8upMZskNgPjQKlVRXhxPfNagcBijGPUH4WepA==
+    cpu:
+      - x64
+    os:
+      - linux
+    libc:
+      - glibc
+  "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.330":
+    resolution:
+      integrity: sha512-6jscch7vk/XBSn7mm1i6zwTeiz05q98nKrQ3HdTavQEDGvXycMcB/QxIdMrs3vrdNEjWuoxwrL1qlT1lOyAWLg==
+    cpu:
+      - arm64
+    os:
+      - win32
+  "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.330":
+    resolution:
+      integrity: sha512-ooThWbUXlXKTDgj2VgWBXQ/6vSOTaAbBDWPvvCGNHi20haoSkw4uPX9gczkX+HJuVTslvvLiYIfe8zleVPzi7A==
+    cpu:
+      - x64
+    os:
+      - win32
+  "@anthropic-ai/claude-agent-sdk@0.3.330":
+    resolution:
+      integrity: sha512-7om9Xus6tfkeCUCfzg6ilJuN6Z7okkEvJ0mx+ukXa/Id5U/6BGtPkOYni+3ebedwa3b9SVF7A05+ln+/9EoU/w==
+    engines:
+      node: ">=18.14.0"
+    peerDependencies:
+      "@anthropic-ai/sdk": ">=0.93.0"
+      "@modelcontextprotocol/sdk": ^1.29.0
+      zod: ^4.0.0
 snapshots:
 
   adm-zip@0.6.1: {}
@@ -13531,45 +13644,6 @@ snapshots:
       tinyexec: 1.1.2
 
   '@antfu/ni@0.23.2': {}
-
-  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.312':
-    optional: true
-
-  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.312':
-    optional: true
-
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.312':
-    optional: true
-
-  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.312':
-    optional: true
-
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.312':
-    optional: true
-
-  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.312':
-    optional: true
-
-  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.312':
-    optional: true
-
-  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.312':
-    optional: true
-
-  '@anthropic-ai/claude-agent-sdk@0.3.312(@anthropic-ai/sdk@0.93.0(zod@4.3.6))(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6))(zod@4.3.6)':
-    dependencies:
-      '@anthropic-ai/sdk': 0.93.0(zod@4.3.6)
-      '@modelcontextprotocol/sdk': 1.29.0(@cfworker/json-schema@4.1.1)(zod@4.3.6)
-      zod: 4.3.6
-    optionalDependencies:
-      '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.312
-      '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.312
-      '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.312
-      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.312
-      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.312
-      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.312
-      '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.312
-      '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.312
 
   '@anthropic-ai/sdk@0.78.0(zod@4.3.6)':
     dependencies:
@@ -14222,17 +14296,17 @@ snapshots:
 
   '@electron-internal/extract-zip@1.0.4': {}
 
-  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@44.2.0-sandbox.2.0.38)':
+  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@44.2.0-sandbox.2.0.48)':
     dependencies:
-      electron: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.38'
+      electron: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.48'
 
   '@electron-toolkit/tsconfig@2.0.0(@types/node@25.6.0)':
     dependencies:
       '@types/node': 25.6.0
 
-  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@44.2.0-sandbox.2.0.38)':
+  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@44.2.0-sandbox.2.0.48)':
     dependencies:
-      electron: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.38'
+      electron: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.48'
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -16142,33 +16216,6 @@ snapshots:
 
   '@npmcli/redact@4.0.0': {}
 
-  '@openai/codex@0.164.0':
-    optionalDependencies:
-      '@openai/codex-darwin-arm64': '@openai/codex@0.164.0-darwin-arm64'
-      '@openai/codex-darwin-x64': '@openai/codex@0.164.0-darwin-x64'
-      '@openai/codex-linux-arm64': '@openai/codex@0.164.0-linux-arm64'
-      '@openai/codex-linux-x64': '@openai/codex@0.164.0-linux-x64'
-      '@openai/codex-win32-arm64': '@openai/codex@0.164.0-win32-arm64'
-      '@openai/codex-win32-x64': '@openai/codex@0.164.0-win32-x64'
-
-  '@openai/codex@0.164.0-darwin-arm64':
-    optional: true
-
-  '@openai/codex@0.164.0-darwin-x64':
-    optional: true
-
-  '@openai/codex@0.164.0-linux-arm64':
-    optional: true
-
-  '@openai/codex@0.164.0-linux-x64':
-    optional: true
-
-  '@openai/codex@0.164.0-win32-arm64':
-    optional: true
-
-  '@openai/codex@0.164.0-win32-x64':
-    optional: true
-
   '@opentelemetry/api-logs@0.207.0':
     dependencies:
       '@opentelemetry/api': 1.9.0
@@ -17620,7 +17667,7 @@ snapshots:
 
   '@rtsao/scc@1.1.0': {}
 
-  '@sandbox-technologies/electron@44.2.0-sandbox.2.0.38':
+  '@sandbox-technologies/electron@44.2.0-sandbox.2.0.48':
     dependencies:
       '@electron-internal/extract-zip': 1.0.4
       '@electron/get': 5.0.0
@@ -21312,10 +21359,6 @@ snapshots:
       object.fromentries: 2.0.8
       safe-regex-test: 1.1.0
       string.prototype.includes: 2.0.1
-
-  eslint-plugin-react-hooks@5.2.0(eslint@9.39.4(jiti@2.7.0)):
-    dependencies:
-      eslint: 9.39.4(jiti@2.7.0)
 
   eslint-plugin-react-hooks@7.0.1(eslint@9.39.4(jiti@2.7.0)):
     dependencies:
@@ -27685,3 +27728,83 @@ snapshots:
       ajv-keywords: 5.1.0(ajv@8.20.0)
     optionalDependencies:
       webpack: 5.112.2(esbuild@0.27.3)(lightningcss@1.32.0)(postcss@8.5.10)
+
+  "@anthropic-ai/sdk@0.93.0(zod@4.4.3)":
+    dependencies:
+      json-schema-to-ts: 3.1.1
+    optionalDependencies:
+      zod: 4.4.3
+  "@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.4.3)":
+    dependencies:
+      "@hono/node-server": 1.19.12(hono@4.12.9)
+      ajv: 8.20.0
+      ajv-formats: 3.0.1(ajv@8.20.0)
+      content-type: 1.0.5
+      cors: 2.8.6
+      cross-spawn: 7.0.6
+      eventsource: 3.0.7
+      eventsource-parser: 3.1.1
+      express: 5.2.1
+      express-rate-limit: 8.3.2(express@5.2.1)
+      hono: 4.12.9
+      jose: 6.1.3
+      json-schema-typed: 8.0.2
+      pkce-challenge: 5.0.1
+      raw-body: 3.0.2
+      zod: 4.4.3
+      zod-to-json-schema: 3.25.2(zod@4.4.3)
+    optionalDependencies:
+      "@cfworker/json-schema": 4.1.1
+    transitivePeerDependencies:
+      - supports-color
+  "@openai/codex@0.171.0":
+    optionalDependencies:
+      "@openai/codex-darwin-arm64": "@openai/codex@0.171.0-darwin-arm64"
+      "@openai/codex-darwin-x64": "@openai/codex@0.171.0-darwin-x64"
+      "@openai/codex-linux-arm64": "@openai/codex@0.171.0-linux-arm64"
+      "@openai/codex-linux-x64": "@openai/codex@0.171.0-linux-x64"
+      "@openai/codex-win32-arm64": "@openai/codex@0.171.0-win32-arm64"
+      "@openai/codex-win32-x64": "@openai/codex@0.171.0-win32-x64"
+  "@openai/codex@0.171.0-darwin-arm64":
+    optional: true
+  "@openai/codex@0.171.0-darwin-x64":
+    optional: true
+  "@openai/codex@0.171.0-linux-arm64":
+    optional: true
+  "@openai/codex@0.171.0-linux-x64":
+    optional: true
+  "@openai/codex@0.171.0-win32-arm64":
+    optional: true
+  "@openai/codex@0.171.0-win32-x64":
+    optional: true
+
+  "@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.330":
+    optional: true
+  "@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.330":
+    optional: true
+  "@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.330":
+    optional: true
+  "@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.330":
+    optional: true
+  "@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.330":
+    optional: true
+  "@anthropic-ai/claude-agent-sdk-linux-x64@0.3.330":
+    optional: true
+  "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.330":
+    optional: true
+  "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.330":
+    optional: true
+  "@anthropic-ai/claude-agent-sdk@0.3.330(@anthropic-ai/sdk@0.93.0(zod@4.4.3))(@modelcontextprotocol/sdk@1.29.0(@cfworker/json-schema@4.1.1)(zod@4.4.3))(zod@4.4.3)":
+    dependencies:
+      "@anthropic-ai/sdk": 0.93.0(zod@4.4.3)
+      "@modelcontextprotocol/sdk": 1.29.0(@cfworker/json-schema@4.1.1)(zod@4.4.3)
+      zod: 4.4.3
+    optionalDependencies:
+      "@anthropic-ai/claude-agent-sdk-darwin-arm64": 0.3.330
+      "@anthropic-ai/claude-agent-sdk-darwin-x64": 0.3.330
+      "@anthropic-ai/claude-agent-sdk-linux-arm64": 0.3.330
+      "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": 0.3.330
+      "@anthropic-ai/claude-agent-sdk-linux-x64": 0.3.330
+      "@anthropic-ai/claude-agent-sdk-linux-x64-musl": 0.3.330
+      "@anthropic-ai/claude-agent-sdk-win32-arm64": 0.3.330
+      "@anthropic-ai/claude-agent-sdk-win32-x64": 0.3.330

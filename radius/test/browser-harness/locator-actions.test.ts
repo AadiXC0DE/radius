@@ -407,3 +407,55 @@ test('the pointer climb stops at a real control inside a pointer-styled card', (
     assert.equal(api.clickableElementFor(doc.getElementById('glyph')!)?.id, 'cta')
   })
 })
+
+test('a display:contents link is prepared for a click on its first rendered child', async () => {
+  await withHelper('<a id="card" href="/p/willoughby" style="display:contents"><span style="display:contents"><b id="name">Willoughby</b></span> <span>From $3,500</span></a>', async (helper, doc) => {
+    const view = doc.defaultView!
+    const elementProto = view.Element.prototype as unknown as { getBoundingClientRect: () => DOMRect; checkVisibility?: () => boolean }
+    const originalRect = elementProto.getBoundingClientRect
+    // Chromium: a display:contents element has no box and checkVisibility() is false.
+    const boxless = (node: Element) => view.getComputedStyle(node).display === 'contents'
+    elementProto.getBoundingClientRect = function (this: Element) {
+      const size = boxless(this) ? 0 : 40
+      return { x: 5, y: 5, width: size, height: size / 2, top: 5, left: 5, right: 5 + size, bottom: 5 + size / 2, toJSON() {} } as DOMRect
+    }
+    elementProto.checkVisibility = function (this: Element) { return !boxless(this) }
+    try {
+      const prepared = await (helper as unknown as { performLocatorPrep: (descriptor: unknown, options?: unknown) => Promise<Record<string, unknown>> })
+        .performLocatorPrep({ kind: 'css', value: '#card' })
+      assert.notEqual(prepared.error, 'element does not have a clickable bounding box')
+      assert.equal(prepared.ok, true, JSON.stringify(prepared))
+      const box = prepared.box as { width: number; height: number }
+      assert.equal(box.width, 40)
+      assert.equal(box.height, 20)
+    } finally {
+      elementProto.getBoundingClientRect = originalRect
+      delete elementProto.checkVisibility
+    }
+  })
+})
+
+test('a display:contents link whose content is re-shown behind a hidden wrapper is prepared for a click on the re-shown part', async () => {
+  await withHelper('<a id="open" href="/x" style="display:contents"><div id="wrap" style="visibility:hidden"><span id="shown" style="visibility:visible">Open</span></div></a>', async (helper, doc) => {
+    const view = doc.defaultView!
+    const elementProto = view.Element.prototype as unknown as { getBoundingClientRect: () => DOMRect; checkVisibility?: () => boolean }
+    const originalRect = elementProto.getBoundingClientRect
+    const boxless = (node: Element) => view.getComputedStyle(node).display === 'contents'
+    elementProto.getBoundingClientRect = function (this: Element) {
+      const width = boxless(this) ? 0 : this.id === 'shown' ? 30 : 80
+      return { x: 5, y: 5, width, height: width ? 12 : 0, top: 5, left: 5, right: 5 + width, bottom: 17, toJSON() {} } as DOMRect
+    }
+    elementProto.checkVisibility = function (this: Element) { return !boxless(this) }
+    try {
+      const prepared = await (helper as unknown as { performLocatorPrep: (descriptor: unknown, options?: unknown) => Promise<Record<string, unknown>> })
+        .performLocatorPrep({ kind: 'css', value: '#open' })
+      assert.equal(prepared.ok, true, JSON.stringify(prepared))
+      // The hidden wrapper is 80 wide; the click box is the re-shown span.
+      assert.equal((prepared.box as { width: number }).width, 30)
+    } finally {
+      elementProto.getBoundingClientRect = originalRect
+      delete elementProto.checkVisibility
+    }
+  })
+})
+

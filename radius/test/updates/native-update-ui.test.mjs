@@ -210,6 +210,8 @@ function controllerHarness(initial = state(), runtime = { enabled: false, idleSe
     '@main/features/settings/general-runtime-policy': loadModule('main/features/settings/general-runtime-policy.ts'),
     '@main/lib/build-metadata': { getRadiusBrowserBuildMetadata: () => current.buildMetadata },
     '@main/lib/install-id': { getInstallId: () => 'test-install' },
+    '@main/lib/observability/operation': { observeOperation: (_name, operation) => operation() },
+    '@main/lib/observability/sentry-runtime': { withSentryMain() {} },
     './release-kit-product': { radiusReleaseKitProduct: {} },
     './update-progress-window': { syncUpdateProgressWindow() {} },
   })

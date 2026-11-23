@@ -11,7 +11,10 @@ import type {
   BrowserTabFaviconStatus,
 } from '../lib/browser-tab-display-metadata'
 import { tabTitleOverrideFromMetadata } from '../lib/tab-title-override-metadata'
-import { registerFaviconSourceForWebContents } from '@renderer/shared/lib/favicon-cache'
+import {
+  ensureSavedPageFaviconDataUri,
+  registerFaviconSourceForWebContents,
+} from '@renderer/shared/lib/favicon-cache'
 import { navigationHistorySnapshotForWebContents } from './tab-navigation-history'
 import type {
   BrowserTab,
@@ -72,7 +75,7 @@ export type BrowserWebContentsHandle = WebContentsHandle & {
     get: (type: string, url: string) => Promise<string>
     set: (type: string, pattern: string, value: string) => Promise<void>
   }
-  executeJavaScript?: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>
+  executeJavaScript?: <T = unknown>(code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }) => Promise<T>
   internalPages?: {
     onMessage?: (channel: string, handler: (payload: unknown) => void) => () => void
     postMessage?: (channel: string, payload?: unknown) => void
@@ -220,6 +223,25 @@ export function observedStateWithNativeSnapshotSeed(
   return merged as WebContentsObservedState
 }
 
+// A cache miss must not become an IPC lookup on every progress/title update.
+// Weak keys release closed handles; ending a load permits a retry on reload.
+const loadingFaviconPages = new WeakMap<WebContentsHandle, string>()
+
+function warmLoadingPageFavicon(webContents: WebContentsHandle, url: string, loading: boolean): void {
+  if (!loading) {
+    loadingFaviconPages.delete(webContents)
+    return
+  }
+  if (loadingFaviconPages.get(webContents) === url) return
+  loadingFaviconPages.set(webContents, url)
+  if (!mayHaveUrlScheme(url, 'https') && !mayHaveUrlScheme(url, 'http')) return
+
+  // Read saved pixels from this tab's Chromium context before the page emits
+  // page-favicon-updated. Do not fetch a guessed icon URL or activate/load tabs.
+  // Do not alias current tab metadata: a redirect may finish before this does.
+  void ensureSavedPageFaviconDataUri(url, webContents)
+}
+
 export function tabFromWebContents(
   webContents: WebContentsHandle,
   activeTabId: number | null,
@@ -309,6 +331,7 @@ export function tabFromWebContents(
     allowNativeRead,
   )
   for (const favicon of favicons) registerFaviconSourceForWebContents(favicon, webContents)
+  warmLoadingPageFavicon(webContents, rawUrl, Boolean(loading && materialized && !discarded))
   return {
     tabId: webContents.id,
     openerTabId,

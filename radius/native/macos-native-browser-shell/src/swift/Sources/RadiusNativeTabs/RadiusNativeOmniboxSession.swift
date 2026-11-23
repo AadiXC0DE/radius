@@ -365,17 +365,20 @@ public struct RadiusNativeOmniboxResponse: Codable, Equatable, Sendable {
   public let action: String
   public let value: String?
   public let selectedSuggestion: RadiusNativeOmniboxSelectedSuggestion?
+  public let restorePageFocus: Bool?
 
   public init(
     action: String,
     value: String?,
     commandHeld: Bool? = nil,
-    selectedSuggestion: RadiusNativeOmniboxSelectedSuggestion? = nil
+    selectedSuggestion: RadiusNativeOmniboxSelectedSuggestion? = nil,
+    restorePageFocus: Bool? = nil
   ) {
     self.action = action
     self.commandHeld = commandHeld
     self.value = value
     self.selectedSuggestion = selectedSuggestion
+    self.restorePageFocus = restorePageFocus
   }
 }
 

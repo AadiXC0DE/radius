@@ -68,6 +68,9 @@ import {
 import { chatSteerBlockReason } from '@renderer/features/chat/host/chat-steer-policy'
 import { chatSteerAttachments, chatSteerFileAttachments } from '@shared/chat/steer-attachments'
 import { browserShellRadiusTurnStore } from '@renderer/features/chat/host/browser-shell-radius-turn-store'
+import { waitForBrowserShellSteerTarget } from '@renderer/features/chat/host/browser-shell-steer-target'
+import { browserShellPendingSteersStore } from '@renderer/features/chat/host/browser-shell-pending-steers-store'
+import { webMessageBuilder } from '@renderer/features/chat/transport/web-message-builder'
 import {
   hydrateBrowserShellChatTurnJournal,
   subscribeHydratedBrowserShellActiveTurn,
@@ -932,9 +935,12 @@ export function installChatCommandBridge(
     const { conversationFaviconStatusById, getBrowserTabExtras, setConversationHoverPreviewText } = getDeps()
     const activeTab = getTab()
     const storedFaviconStatus = chatId ? conversationFaviconStatusById[chatId] ?? null : null
-    const messages = sessionState?.messages ?? (context
+    const confirmedMessages = sessionState?.messages ?? (context
       ? BrowserShellStreamingSessionService.getMessages(context.identity.scopeId, context.identity.sessionId)
       : [])
+    const messages = context
+      ? browserShellPendingSteersStore.project(context.identity.scopeId, context.identity.sessionId, confirmedMessages)
+      : confirmedMessages
     if (context && messages.length === 0 && (
       pendingHistoryLoads.has(sessionKeyForContext(context)) || initializingHistorySessions.has(sessionKeyForContext(context))
     )) return
@@ -1738,6 +1744,9 @@ export function installChatCommandBridge(
     // settles. Sending it immediately would route through startTurn's
     // send-while-active shortcut and attempt the same rejected steer again.
     const fallBackToQueue = (reason: string): CommandOutcome => {
+      if (command.clientMessageId) {
+        browserShellPendingSteersStore.remove(session.context.identity.scopeId, session.context.identity.sessionId, command.clientMessageId)
+      }
       if (command.preserveDraft || command.expectedTurnId !== undefined) {
         settleQuestionReply(false, 'This question is no longer accepting answers.')
         return { handled: true }
@@ -1778,67 +1787,96 @@ export function installChatCommandBridge(
     })
     if (blockReason) return fallBackToQueue(blockReason)
     const { scopeId, sessionId } = session.context.identity
-    const { activeTurnId, activeRequestId, isStreaming } =
-      browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
-    if (command.expectedTurnId !== undefined && command.expectedTurnId !== activeTurnId) {
-      return fallBackToQueue('the originating question turn is no longer active')
+    const initialTarget = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
+    const pendingMessage = webMessageBuilder.createUserMessage({
+      text: trimmed,
+      metadata: {
+        clientMessageId: command.clientMessageId,
+        delivery: 'steer',
+        ...(initialTarget.isStreaming && initialTarget.activeTurnId ? { turnId: initialTarget.activeTurnId } : {}),
+        provider: session.context.runtime.provider,
+        model: session.context.runtime.model,
+        ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
+        imageAttachments: stripTransientAttachmentData(command.imageAttachments ?? []),
+        quoteAttachments: command.quoteAttachments,
+      },
+    })
+    if (!command.preserveDraft && command.clientMessageId) {
+      browserShellPendingSteersStore.put(scopeId, sessionId, pendingMessage)
     }
-    if (!isStreaming || !activeTurnId || !activeRequestId) {
-      return fallBackToQueue('no active turn to steer')
-    }
-    const images = (command.imageAttachments ?? [])
-      .map(toSteerImage)
-      .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
-    const imageAttachmentMetadata = stripTransientAttachmentData(command.imageAttachments ?? [])
-    const attachments = chatSteerFileAttachments({ imageAttachments: command.imageAttachments })
-    void window.browserShell.chatTurnSteer({
-      turnId: activeTurnId,
-      requestId: activeRequestId,
-      message: trimmed,
-      clientMessageId: command.clientMessageId,
-      ...(images.length ? { images } : {}),
-      ...(attachments.length ? { attachments } : {}),
-    }).then((response) => {
-      if (!response?.ok) {
-        // The service reported the steer as not delivered (turn.steer
-        // contract: the turn ended between our check and the IPC, or the
-        // harness refused the message). Recover by sending it as the next
-        // turn instead of silently dropping it.
-        warnChatSendDebug('chat-bridge:steer-rejected', {
-          chatId: command.chatId,
-          clientMessageId: command.clientMessageId ?? null,
-          error: response?.error ?? null,
-        })
-        fallBackToQueue(response?.error ?? 'steer rejected')
+    const dispatch = async (): Promise<void> => {
+      const target = command.expectedTurnId !== undefined
+        ? browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
+        : await waitForBrowserShellSteerTarget(scopeId, sessionId)
+      const { activeTurnId, activeRequestId, isStreaming } = target ?? {}
+      if (command.expectedTurnId !== undefined && command.expectedTurnId !== activeTurnId) {
+        fallBackToQueue('the originating question turn is no longer active')
         return
       }
-      // Durable, service-owned steer message: injectUserMessage adds it to the
-      // conversation in a way the streaming rebuild preserves and that persists
-      // on stream end — unlike a bridge-level setMessages append, which the
-      // service clobbered (the message flashed then vanished).
-      BrowserShellStreamingSessionService.injectUserMessage(scopeId, sessionId, {
-        text: trimmed,
-        metadata: {
-          provider: session.context.runtime.provider,
-          model: session.context.runtime.model,
-          ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
-          // Mark as a steer (matches use-chat-send.ts) so the transcript treats
-          // it as an intra-turn user entry: rendered INLINE within the active
-          // turn's agent content at the right position.
-          delivery: 'steer',
-          // Stamp the active turn so the transcript can anchor this steer bubble
-          // to its run deterministically (by turnId) instead of re-deriving turn
-          // membership from a fragile non-steer message counter, which desynced
-          // and produced stacked "Steered conversation" / "Worked" blocks.
-          turnId: activeTurnId,
-          ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
-          ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
-          ...(command.quoteAttachments?.length ? { quoteAttachments: command.quoteAttachments } : {}),
-        },
+      if (!isStreaming || !activeTurnId || !activeRequestId) {
+        fallBackToQueue('no active turn to steer')
+        return
+      }
+      if (!command.preserveDraft && command.clientMessageId) {
+        browserShellPendingSteersStore.put(scopeId, sessionId, {
+          ...pendingMessage, metadata: { ...pendingMessage.metadata, turnId: activeTurnId },
+        })
+      }
+      const images = (command.imageAttachments ?? [])
+        .map(toSteerImage)
+        .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
+      const imageAttachmentMetadata = stripTransientAttachmentData(command.imageAttachments ?? [])
+      const attachments = chatSteerFileAttachments({ imageAttachments: command.imageAttachments })
+      await window.browserShell.chatTurnSteer({
+        turnId: activeTurnId,
+        requestId: activeRequestId,
+        message: trimmed,
+        clientMessageId: command.clientMessageId,
+        ...(images.length ? { images } : {}),
+        ...(attachments.length ? { attachments } : {}),
+      }).then((response) => {
+        if (!response?.ok) {
+          // The service reported the steer as not delivered (turn.steer
+          // contract: the turn ended between our check and the IPC, or the
+          // harness refused the message). Recover by sending it as the next
+          // turn instead of silently dropping it.
+          warnChatSendDebug('chat-bridge:steer-rejected', {
+            chatId: command.chatId,
+            clientMessageId: command.clientMessageId ?? null,
+            error: response?.error ?? null,
+          })
+          fallBackToQueue(response?.error ?? 'steer rejected')
+          return
+        }
+        // Durable, service-owned steer message: injectUserMessage adds it to the
+        // conversation in a way the streaming rebuild preserves and that persists
+        // on stream end — unlike a bridge-level setMessages append, which the
+        // service clobbered (the message flashed then vanished).
+        BrowserShellStreamingSessionService.injectUserMessage(scopeId, sessionId, {
+          text: trimmed,
+          metadata: {
+            provider: session.context.runtime.provider,
+            model: session.context.runtime.model,
+            ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
+            // Mark as a steer (matches use-chat-send.ts) so the transcript treats
+            // it as an intra-turn user entry: rendered INLINE within the active
+            // turn's agent content at the right position.
+            delivery: 'steer',
+            // Stamp the active turn so the transcript can anchor this steer bubble
+            // to its run deterministically (by turnId) instead of re-deriving turn
+            // membership from a fragile non-steer message counter, which desynced
+            // and produced stacked "Steered conversation" / "Worked" blocks.
+            turnId: activeTurnId,
+            ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
+            ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
+            ...(command.quoteAttachments?.length ? { quoteAttachments: command.quoteAttachments } : {}),
+          },
+        })
+        settleQueueSteerReservation()
+        settleQuestionReply(true)
       })
-      settleQueueSteerReservation()
-      settleQuestionReply(true)
-    }).catch((error) => {
+    }
+    void dispatch().catch((error) => {
       warnChatSendDebug('chat-bridge:steer-failed', {
         chatId: command.chatId,
         clientMessageId: command.clientMessageId ?? null,
@@ -2265,20 +2303,26 @@ export function installChatCommandBridge(
       .find((message) => message.id === command.queuedMessageId)
     if (!queued) return { handled: false, reason: 'queue-steer: queued message not found' }
 
+    const keepQueued = (): CommandOutcome => {
+      // The page may already be showing this as a steer. Reconcile that local
+      // projection when the host cannot promote the queue entry.
+      fanOutInternalPageMessage(wc, 'chat:command-result', {
+        clientMessageId: `queue-steer-${queued.id}`, ok: false, queued: true,
+      } satisfies ChatPageCommandResult)
+      return { handled: true }
+    }
     const blockReason = chatSteerBlockReason(queued.prepared.body)
     const active = browserShellRadiusTurnStore.getSnapshot(scopeId, sessionId)
     if (
       blockReason
-      || !active.isStreaming
-      || !active.activeTurnId
-      || !active.activeRequestId
+      || (!active.isStreaming && !BrowserShellStreamingSessionService.isStreaming(scopeId, sessionId))
     ) {
       // Unsupported context remains queued for the next normal turn. If the
       // turn has already settled, explicitly nudge the host-owned drain.
       if (!active.isStreaming) {
         browserShellQueuedMessagesStore.requestDrain(scopeId, session.identity.conversation.id)
       }
-      return { handled: true }
+      return keepQueued()
     }
 
     // Reserve FIFO ordering before exposing the following entry. This must be
@@ -2289,7 +2333,7 @@ export function installChatCommandBridge(
       scopeId,
       session.identity.conversation.id,
     )) {
-      return { handled: true }
+      return keepQueued()
     }
     browserShellQueuedMessagesStore.remove(
       scopeId,
@@ -2835,6 +2879,9 @@ export function installChatCommandBridge(
   // (enqueue, drain, remove). The one-tick defer coalesces bursts and the
   // snapshot signature drops no-op resends for unrelated conversations.
   commandCleanups.push(browserShellQueuedMessagesStore.subscribe(() => {
+    scheduleActiveTabSnapshotRefresh()
+  }))
+  commandCleanups.push(browserShellPendingSteersStore.subscribe(() => {
     scheduleActiveTabSnapshotRefresh()
   }))
 

@@ -138,6 +138,16 @@
   RadiusSettingsPresentMenu(agentMenu, sender);
 }
 
+- (void)adoptPanesFromActionReply:(NSString*)replyJson {
+  NSDictionary* panes = SnapshotPanes(ParseSnapshotJson(replyJson));
+  if (!panes.count) return;
+  NSMutableDictionary* snapshot = [self.snapshot mutableCopy];
+  NSMutableDictionary* merged = [SnapshotPanes(self.snapshot) mutableCopy];
+  [merged addEntriesFromDictionary:panes];
+  snapshot[@"panes"] = merged;
+  self.snapshot = snapshot;
+}
+
 - (void)performNativeRowAction:(id)sender {
   id associated = objc_getAssociatedObject(sender, kActionPayloadKey);
   if ([associated isKindOfClass:[NSDictionary class]]) {
@@ -155,6 +165,29 @@
     }
     if ([associated[@"type"] isEqual:@"select-section"]) {
       [self selectPane:associated[@"section"] emitAction:YES]; return;
+    }
+    if ([associated[@"type"] isEqual:@"saved-data"] && [associated[@"operation"] isEqual:@"open"]) {
+      [self visitSettingsRoute:@{@"paneId":@"saved-data"}];
+      EmitActionPayload((NSDictionary*)associated);
+      return;
+    }
+    if ([associated[@"type"] isEqual:@"import-data"]) {
+      NSMutableDictionary* payload = [associated mutableCopy];
+      BOOL entry = [@[@"open",@"source"] containsObject:payload[@"operation"]];
+      if (entry && ![self.selectedPaneId isEqual:@"imports"] && SnapshotPane(self.snapshot,@"imports")) {
+        if ([self.selectedPaneId isEqual:@"profiles"] && self.showingProfileDetail && self.selectedProfileId.length)
+          payload[@"profileId"] = self.selectedProfileId;
+        // The pane held here still describes the previous import. The handler
+        // answers with the one this action starts, so that is what opens.
+        [self adoptPanesFromActionReply:EmitActionPayload(payload)];
+        [self visitSettingsRoute:@{@"paneId":@"imports"}];
+        return;
+      } else if ([payload[@"operation"] isEqual:@"back"] && [self.selectedPaneId isEqual:@"imports"]) {
+        if (self.navigationIndex > 0) [self settingsGoBack:nil];
+        else [self selectPane:NativeString(SnapshotPane(self.snapshot,@"imports")[@"parentPaneId"],@"profiles") emitAction:YES];
+      }
+      EmitActionPayload(payload);
+      return;
     }
     EmitActionPayload((NSDictionary*)associated);
     return;
@@ -619,7 +652,7 @@
   NSMenuItem* item = sender.selectedItem;
   id payload = objc_getAssociatedObject(item, kActionPayloadKey);
   if ([payload isKindOfClass:[NSDictionary class]]) {
-    EmitActionPayload((NSDictionary*)payload);
+    [self performNativeRowAction:item];
   }
 }
 
@@ -639,10 +672,17 @@
   EmitActionPayload(@{@"type" : @"noop", @"reason" : @"missing-segment-payload"});
 }
 
-- (void)performNativeCheckboxAction:(NSButton*)sender {
+- (void)performNativeCheckboxAction:(NSSwitch*)sender {
   id associated = objc_getAssociatedObject(sender, kActionPayloadKey);
   if ([associated isKindOfClass:[NSDictionary class]]) {
-    EmitActionPayload((NSDictionary*)associated);
+    // AppKit has already applied this click. Snapshot payloads describe the
+    // next value at render time and become stale during rapid toggles.
+    NSMutableDictionary* action = [associated mutableCopy];
+    BOOL checked = sender.state == NSControlStateValueOn;
+    if (action[@"value"]) action[@"value"] = @(checked);
+    else if ([action[@"type"] isEqual:@"set-update-channel"]) action[@"channel"] = checked ? @"nightly" : @"stable";
+    else if ([action[@"type"] isEqual:@"browser-sync"]) action[@"enabled"] = @(checked);
+    EmitActionPayload(action);
     return;
   }
   EmitActionPayload(@{@"type" : @"noop", @"reason" : @"missing-checkbox-payload"});

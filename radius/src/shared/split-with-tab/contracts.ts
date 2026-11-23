@@ -24,6 +24,7 @@ export const SPLIT_WITH_TAB_MENU_COMMAND_ACTIONS = [
   'add-left-split',
   'add-right-split',
   'add-down-split',
+  'add-up-split',
   'separate-tab-from-split',
 ] as const
 

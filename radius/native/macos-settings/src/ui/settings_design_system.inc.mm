@@ -1,5 +1,4 @@
-// Radius-owned AppKit settings primitives, reconstructed from the visible
-// layout of Yab's installed settings. No Yab source or assets are used.
+// Radius-owned AppKit settings primitives and shared layout metrics.
 static const CGFloat RadiusSettingsSidebarWidth = 180.0;
 // One continuous top area: native window buttons live over the sidebar,
 // while the page and sidebar materials extend underneath the titlebar.

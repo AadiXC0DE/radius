@@ -89,7 +89,6 @@ import {
   reconcileNativeActivationHandles,
 } from '@renderer/features/tabs/runtime/renderer-native-tab-handle-reconciliation'
 import {
-  faviconTabsFromNativeSnapshot,
   warmRestoredTabFavicons,
 } from '@renderer/features/tabs/runtime/tab-session-restore-helpers'
 import {
@@ -2557,26 +2556,34 @@ export function useContentViewRuntime(options: {
     // Bootstrap once per enabled window, not when closing its last tab leaves
     // it empty and a later settings/presentation change reruns this effect.
     if (didAttemptRestoreRef.current) return
+    recordBenchmarkEvent('startupRestore.begin', {
+      managedTabCount: manager.size(),
+      projectedGroupCount: workspaceModel.getLatest().groups.length,
+    })
     if (manager.size() > 0) {
-      // A native create can populate TabManager before this startup effect
-      // gets its first ready commit. If that create's snapshot/layout event
-      // also arrived before the subscriptions below were installed, the
-      // sidebar has a tab but the workspace still has no active slot. Fold a
-      // fresh authoritative snapshot here so the ContentView can mount.
+      // Native events can populate the manager/layout before this effect.
+      // Still run one-shot startup adoption: ordinary snapshot folds omit
+      // preserved-empty project sidecars so later events cannot resurrect
+      // deleted folders. Do not replay a saved payload over this newer native
+      // state; adoption reads its complete groups, order and active selection.
       const managedHandles = manager.list()
       const nativeWindowSnapshot = getWebContentsNamespace().getCurrentWindowSnapshot(
         managedHandles[0],
       )
+      recordBenchmarkEvent('startupRestore.prepopulated', {
+        managedTabCount: managedHandles.length,
+        nativeTabCount: nativeWindowSnapshot.ids.length,
+        nativeGroupCount: nativeWindowSnapshot.groups.length,
+        nativeRevision: nativeWindowSnapshot.revision,
+      })
       didAttemptRestoreRef.current = true
-      // The manager can contain only the active tab. The native snapshot also
-      // has dormant background handles, whose saved pixels must be warmed
-      // even when their layout is already present.
-      warmRestoredTabFavicons(
-        faviconTabsFromNativeSnapshot(nativeWindowSnapshot.handles, nativeWindowSnapshot.states),
+      const adopted = rendererTabContentRuntimeService.adoptStartupTabSession(
         nativeWindowSnapshot.handles,
       )
-      if (workspaceModel.getLatest().splits.slots.length === 0) {
-        foldCommittedNativeSnapshotRef.current(nativeWindowSnapshot)
+      if (!adopted) {
+        throw new Error(
+          '[browser-shell] native startup restore adoption service was unavailable',
+        )
       }
       return
     }
@@ -3569,6 +3576,10 @@ export function useContentViewRuntime(options: {
         try {
           await typed.executeJavaScript(
             `(() => { window.location.replace(${JSON.stringify(loadTarget)}); return true; })()`,
+            '',
+            // The outgoing page must not gain user activation from a navigation
+            // the browser performs on its behalf.
+            { userGesture: false },
           )
         } catch (error) {
           console.warn('[browser-shell] replace navigation failed; falling back to loadURL', error)
@@ -6255,7 +6266,7 @@ export function useContentViewRuntime(options: {
     cancelTabTearOutPreview,
     commitTabTearOut,
     duplicateTab,
-    removeTab: closeTab,
+    removeTab: rendererTabCloseService.requestCloseTab,
     closeTabs,
     closeOtherTabs,
     closeTabsOutsideGroup,
@@ -6267,8 +6278,9 @@ export function useContentViewRuntime(options: {
     reorderTabGroup,
     moveTabToSidebarSlot,
     setActiveTab: switchTab,
+    focusAdjacentSplitPane: rendererTabContentRuntimeService.focusAdjacentSplitPane,
     focusSplitCell,
-    closeSplitCell,
+    closeSplitCell: rendererTabContentRuntimeService.requestCloseSplitCell,
     splitTabWithTab,
     splitTabWithNewTab,
     splitTabWithUrl,

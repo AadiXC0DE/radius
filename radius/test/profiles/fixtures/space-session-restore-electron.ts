@@ -20,7 +20,7 @@ const root = process.env.RADIUS_SESSION_TEST_ROOT!
 const phase = process.env.RADIUS_SESSION_TEST_PHASE!
 const report: Record<string, unknown> = { phase, passed: false, electron: process.versions.electron }
 const events: unknown[] = []
-Object.assign(globalThis, { __sessionTestSentry: { addBreadcrumb: (data: unknown) => events.push(data), captureMessage: (message: string, data: unknown) => events.push({ message, data }) } })
+Object.assign(globalThis, { __sessionTestSentry: { logger: { info() {}, warn() {}, error() {} }, addBreadcrumb: (data: unknown) => events.push(data), captureMessage: (message: string, data: unknown) => events.push({ message, data }) } })
 app.setPath('userData', join(dir, 'owned-profile'))
 app.getVersion = () => phase === 'seed' ? 'before-update' : 'after-update'
 app.on('window-all-closed', () => {})
@@ -108,6 +108,14 @@ app.whenReady().then(async () => {
     },
   }
   const api = loadSpaceSessionRouting(context, join(root, 'src/main/index.ts'), ['flushTabSessionForWindow'])
+  if (phase === 'seed' && process.env.RADIUS_SESSION_TEST_INITIAL_UPDATE_INTENT === '1') {
+    context.consumeUpdateRestartRestoreIntent = () => ({ createdAt: Date.now(), windows: store.readTabSessionWindows('work').slice(1).map(saved => ({
+      profileId: 'work', tabSessionWindowId: saved.id, snapshot: { version: 3, ...saved },
+    })) })
+  }
+  if (phase === 'seed' && process.env.RADIUS_SESSION_TEST_PARTIAL_INITIAL_ROOTS === '1') {
+    context.readTabSessionWindows = (profileId: string) => store.readTabSessionWindows(profileId).slice(1)
+  }
   const controller = new ProfileSpacesController<BrowserWindow>({ spaceId: window => spaceIds.get(window.id) ?? null,
     hasSpace: id => Boolean(registry.get(id)), create: (id, source) => api.createSpaceRuntime(id, source),
     ready: async window => { await loads.get(window.id) },
@@ -122,10 +130,28 @@ app.whenReady().then(async () => {
     shouldSkipWindowSnapshot: api.shouldSkipPreparedSpaceSnapshot,
     didPersistWindow: api.didPersistWindowTabSession,
   })
+  const savedSelectedBeforeRestore = store.readTabSessionProfile('work')!.windows
   await api.restoreInitialBrowserWindows()
   await Promise.all(windows.filter(window => !hosts.has(window.id)).map(window => controller.prepareCollection(window)))
   await Promise.all(loads.values())
   assert(windows.every(window => !window.isVisible()), 'All runtime verification must remain hidden')
+  const savedInactive = store.readTabSessionProfile('default')!.windows.map(saved => saved.id).sort()
+  const reachableInactive = windows.filter(window => spaceIds.get(window.id) === 'default').map(window => store.getTabSessionWindowId(window.id)).filter(id => savedInactive.includes(id!)).sort()
+  report.savedInactive = savedInactive
+  report.reachableInactive = reachableInactive
+  report.logicalRoots = windows.filter(window => !hosts.has(window.id)).length
+  assert.deepEqual(reachableInactive, savedInactive, 'Every saved inactive Space session must be reachable after startup')
+  if (phase === 'seed') {
+    const savedSelected = savedSelectedBeforeRestore
+    report.selectedSavedCount = savedSelected.length
+    for (const saved of savedSelected) {
+      const restored = windows.find(window => store.getTabSessionWindowId(window.id) === saved.id)
+      assert(restored, 'Every saved selected-Space session needs its own runtime')
+      assert.equal(restored.getBrowserTabs().length, saved.tabs.length, 'Recovered roots must restore native tabs, not empty placeholders')
+      const urls = await restored.webContents.executeJavaScript('window.webContents.getCurrentWindowSnapshot().states.map(tab => tab.url)')
+      assert.deepEqual(urls, saved.tabs.map(tab => tab.url))
+    }
+  }
   const large = windows.find(window => store.getTabSessionWindowId(window.id) === 'legacy-large')!
   assert(large, 'The actual main selector must supply the large session to Electron')
   assert.equal(large.getBrowserTabs().length, 99)
@@ -176,7 +202,7 @@ app.whenReady().then(async () => {
     await addPendingTab(prepared, updateUrl, () => api.prepareUpdateRestartBrowserRestore('after-update'))
     assert(!unpersisted.has(prepared.id))
     const intent = JSON.parse(readFileSync(join(dir, 'owned-profile/browser-shell/update-restart-restore.json'), 'utf8'))
-    assert.equal(intent.windows.length, 5, 'Only logical surfaces become visible update roots')
+    assert.equal(intent.windows.length, 6, 'Only logical surfaces become visible update roots')
     assert(intent.windows.some((entry: { tabSessionWindowId: string }) => entry.tabSessionWindowId === 'legacy-large'))
     report.updateRoots = intent.windows.length
     report.backgroundPromotion = true

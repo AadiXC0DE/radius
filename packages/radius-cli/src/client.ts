@@ -31,6 +31,15 @@ function processExists(pid: number): boolean {
   }
 }
 
+/**
+ * A Radius that crashed leaves its descriptor behind, and macOS soon hands its
+ * pid to an unrelated process. The socket file goes with the app, so a
+ * descriptor without one is not a running instance.
+ */
+function endpointExists(endpoint: string): boolean {
+  return endpoint.startsWith('\\\\.\\pipe\\') || existsSync(endpoint)
+}
+
 function envDescriptor(): RadiusAutomationInstanceDescriptor | null {
   const endpoint = process.env.RADIUS_AUTOMATION_ENDPOINT?.trim()
   const token = process.env.RADIUS_AUTOMATION_TOKEN?.trim()
@@ -57,7 +66,9 @@ export function discoverInstances(): RadiusAutomationInstanceDescriptor[] {
     .flatMap((entry) => {
       try {
         const descriptor = JSON.parse(readFileSync(join(directory, entry), 'utf8')) as RadiusAutomationInstanceDescriptor
-        return descriptor.endpoint && descriptor.token && processExists(descriptor.pid) ? [descriptor] : []
+        return descriptor.endpoint && descriptor.token && processExists(descriptor.pid) && endpointExists(descriptor.endpoint)
+          ? [descriptor]
+          : []
       } catch {
         return []
       }

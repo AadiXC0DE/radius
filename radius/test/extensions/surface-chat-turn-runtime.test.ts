@@ -1,6 +1,10 @@
 import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
-import { setChatDeliveryReporter } from '../../src/shared/observability/chat-delivery-diagnostics'
+import {
+  createChatDeliveryReporter,
+  setChatDeliveryReporter,
+} from '../../src/shared/observability/chat-delivery-diagnostics'
+import { CORONA_ERROR_CODES, CoronaApiError } from '../../src/shared/radius-core-surfaces/corona-api'
 
 import type { CanonicalRadiusAgentEvent } from '@inspector/chat-core'
 import {
@@ -101,6 +105,55 @@ test('failed stream backfill is diagnosed while live events still complete the t
   assert.ok(stages.includes('stream.ended'))
   assert.equal(runtime.getSnapshot().isStreaming, false)
   assert.equal(runtime.getSnapshot().agentRuns.length, 1)
+})
+
+test('failed hydration and backfill report the bridge error code and nothing from its message', async (t) => {
+  const outputs: unknown[] = []
+  const issues: Array<{ stage: unknown; reason: unknown }> = []
+  // Hydration failures carry no turn, so they share one rate-limit slot per
+  // minute; a clock that moves on between failures lets each one through.
+  let now = 0
+  const restore = setChatDeliveryReporter(createChatDeliveryReporter({
+    captureMessage: (message, context) => {
+      outputs.push({ sink: 'issue', message, ...context })
+      issues.push({ stage: context.extra.stage, reason: context.extra.reason })
+    },
+    addBreadcrumb: breadcrumb => outputs.push({ sink: 'breadcrumb', ...breadcrumb }),
+    logger: {
+      info: (message, context) => outputs.push({ sink: 'info', message, context }),
+      warn: (message, context) => outputs.push({ sink: 'warn', message, context }),
+    },
+  }, () => now))
+  t.after(restore)
+  const failures: Array<{ thrown: unknown; reason: string }> = [
+    ...CORONA_ERROR_CODES.map(code => ({
+      thrown: new CoronaApiError(code, 'private message for https://private.test', {
+        path: '/private/path', requestId: 'private-request', response: 'private response',
+      }),
+      reason: code as string,
+    })),
+    { thrown: new Error('private transport details'), reason: 'exception' },
+    { thrown: 'private string', reason: 'exception' },
+  ]
+  for (const [index, { thrown }] of failures.entries()) {
+    const api = new FakeChatTurnApi()
+    api.hydrateConversation = async () => { throw thrown }
+    api.resumeTurn = async () => { throw thrown }
+    const runtime = new SurfaceChatTurnRuntime(() => api)
+    runtime.beginConversation(`conversation-${index}`)
+    runtime.setVolatileInputs(`turn-${index}`, 'session-1')
+    await flush()
+    runtime.endConversation()
+    now += 60_000
+  }
+  for (const stage of ['stream.hydrate_failed', 'stream.backfill_failed']) {
+    assert.deepEqual(
+      issues.filter(issue => issue.stage === stage).map(issue => issue.reason),
+      failures.map(failure => failure.reason),
+      stage,
+    )
+  }
+  assert.doesNotMatch(JSON.stringify(outputs), /private/)
 })
 
 /**

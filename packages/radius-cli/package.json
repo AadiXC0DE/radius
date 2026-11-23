@@ -31,6 +31,7 @@
   "files": [
     "dist",
     "src/protocol.ts",
+    "types",
     "LICENSE",
     "README.md"
   ],
@@ -45,6 +46,10 @@
     "./protocol": {
       "types": "./src/protocol.ts",
       "default": "./dist/protocol.js"
+    },
+    "./machines": {
+      "types": "./types/machines.d.ts",
+      "default": "./dist/machines.js"
     }
   },
   "devDependencies": {

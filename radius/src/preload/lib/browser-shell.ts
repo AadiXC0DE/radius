@@ -503,12 +503,16 @@ import {
 } from '@shared/skills/contracts'
 import {
   AGENT_AUTH_CHANGED_EVENT,
+  AGENT_AUTH_CONNECT_HARNESS_CHANNEL,
   AGENT_AUTH_GET_STATUSES_CHANNEL,
   type BrowserShellAgentAuthStatuses,
+  type BrowserShellAgentHarnessConnectRequest,
+  type BrowserShellAgentHarnessConnectResponse,
 } from '@shared/agent-auth/contracts'
 import {
   WORKOS_AUTH_CHANGED_EVENT,
   WORKOS_AUTH_GET_SESSION_CHANNEL,
+  WORKOS_AUTH_OPEN_LEGAL_DOCUMENT_CHANNEL,
   WORKOS_AUTH_PASSWORD_SIGN_IN_CHANNEL,
   WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL,
   WORKOS_AUTH_SIGN_IN_CHANNEL,
@@ -521,6 +525,7 @@ import {
   type BrowserShellWorkOSAuthSignInRequest,
   type BrowserShellWorkOSAuthVerifyEmailRequest,
 } from '@shared/workos-auth/contracts'
+import type { AuthLegalDocument } from '@shared/workos-auth/legal-documents'
 import {
   PROJECT_GIT_CHECKOUT_BRANCH_CHANNEL,
   PROJECT_GIT_BRANCH_DIFF_CHANNEL,
@@ -2947,6 +2952,9 @@ export const browserShell = {
   } satisfies SentryDiagnosticBridge,
 
   auth: {
+    openLegalDocument: (document: AuthLegalDocument) => {
+      return ipcRenderer.invoke(WORKOS_AUTH_OPEN_LEGAL_DOCUMENT_CHANNEL, document) as Promise<boolean>
+    },
     getSession: () => {
       return ipcRenderer.invoke(WORKOS_AUTH_GET_SESSION_CHANNEL) as Promise<BrowserShellWorkOSAuthSession>
     },
@@ -2978,6 +2986,9 @@ export const browserShell = {
 
   getAgentAuthStatuses: () => {
     return ipcRenderer.invoke(AGENT_AUTH_GET_STATUSES_CHANNEL) as Promise<BrowserShellAgentAuthStatuses>
+  },
+  connectAgentHarness: (request: BrowserShellAgentHarnessConnectRequest) => {
+    return ipcRenderer.invoke(AGENT_AUTH_CONNECT_HARNESS_CHANNEL, request) as Promise<BrowserShellAgentHarnessConnectResponse>
   },
   onAgentAuthChanged: (callback: (statuses: BrowserShellAgentAuthStatuses) => void) => {
     const handler = (_event: IpcRendererEvent, statuses: BrowserShellAgentAuthStatuses) => {
@@ -3511,9 +3522,9 @@ export const browserShell = {
   },
 
   /**
-   * Tab content-fetch bridge — main asks the renderer to extract a tab's
-   * outerHTML / integration result; the renderer hands back an
-   * `ExtractResponse` over a per-request reply channel.
+   * Tab content-fetch bridge — main asks the renderer to read a tab (as
+   * markdown produced in the page, or an integration result); the renderer
+   * hands back an `ExtractResponse` over a per-request reply channel.
    */
   contentFetch: {
     onExtractRequest(
@@ -3539,8 +3550,8 @@ export const browserShell = {
     },
     /**
      * Renderer → main hint that a tab just became a likely attachment
-     * candidate. Main's prefetcher de-dupes per (partition, url) so calling
-     * this on every focus change is cheap.
+     * candidate. Main reads the page once and keeps the result; a repeat
+     * hint for an unchanged page costs one small probe.
      */
     prefetchHint(payload: PrefetchHintPayload): void {
       ipcRenderer.send(CONTENT_FETCH_PREFETCH_HINT_CHANNEL, payload)

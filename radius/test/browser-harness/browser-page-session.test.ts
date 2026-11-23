@@ -393,9 +393,9 @@ test('BrowserPageSession attaches once, enables CDP domains, and preserves cdp.s
     fakeDebugger.commands.slice(0, 4).map((command) => command.method),
     ['Page.enable', 'Runtime.enable', 'DOM.enable', 'Target.setAutoAttach'],
   )
-  // Network has no consumer in the harness yet and is enabled lazily (see
-  // CdpTransport.ensureNetworkDomain) rather than streaming every request of
-  // every page into main.
+  // Network streams every request of every page into main, so it is enabled
+  // only for the network buffer (RADIUS_BROWSER_NETWORK_BUFFER=1; see
+  // network-buffer-session.test.ts).
   assert.equal(fakeDebugger.commands.some((command) => command.method === 'Network.enable'), false)
   assert.ok(fakeDebugger.commands.some((command) => command.method === 'Page.setLifecycleEventsEnabled'))
   assert.equal(fakeDebugger.commands.filter((command) => command.method === 'Runtime.evaluate').length, 2)

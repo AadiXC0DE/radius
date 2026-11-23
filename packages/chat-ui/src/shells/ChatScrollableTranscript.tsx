@@ -12,7 +12,7 @@ import * as React from 'react'
 
 import clsx from 'clsx'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react'
+import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight, Redo2 } from 'lucide-react'
 
 import type {
   AgentEventItem,
@@ -26,6 +26,7 @@ import type {
 import { withTurnFilePatchSnapshot } from '@inspector/chat-core'
 import { useAgentItemAnimationState } from '../hooks/useAgentItemAnimationState'
 import { TranscriptLayoutAnimationContext } from '../contexts/TranscriptLayoutAnimationContext'
+import { TranscriptPlaybackContext } from '../contexts/TranscriptPlaybackContext'
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider'
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper'
 import { RollingDiffStats } from '../components/RollingDiffStats'
@@ -1750,6 +1751,7 @@ const WorkedActivityDisclosure: React.FC<{
   segments,
 }) => {
   const [open, setOpen] = React.useState(defaultOpen)
+  const playback = React.useContext(TranscriptPlaybackContext)
   const [settledClosed, setSettledClosed] = React.useState(false)
   const [presenceGeneration, setPresenceGeneration] = React.useState(0)
   const reducedMotion = useReducedMotion()
@@ -1869,11 +1871,11 @@ const WorkedActivityDisclosure: React.FC<{
   }, [hasError, isActive, settleClosedNow])
 
   React.useEffect(() => {
-    if (!isActive) return
+    if (!isActive || playback) return
     setActiveNowMs(Date.now())
     const timer = window.setInterval(() => setActiveNowMs(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [isActive])
+  }, [isActive, playback])
 
   const { startedAtMs, completedAtMs } = React.useMemo(
     () => getWorkTiming(workItems, isActive, finalAnswerStartedAtMs),
@@ -1884,7 +1886,7 @@ const WorkedActivityDisclosure: React.FC<{
     startedAtMs !== undefined && resolvedCompletedAtMs !== undefined
       ? Math.max(0, resolvedCompletedAtMs - startedAtMs)
       : undefined
-  const durationMs = durationMsOverride ?? measuredDurationMs
+  const durationMs = playback?.elapsedMs ?? durationMsOverride ?? measuredDurationMs
   const isWorking = isActive && !completedAtMs
   const labelPrefix = isWorking ? 'Working' : hasError ? 'Failed' : 'Worked'
   let label = labelPrefix
@@ -1966,6 +1968,16 @@ const WorkedActivityDisclosure: React.FC<{
             className={segment.className}
           >
             {segment.node}
+          </div>
+        ) : playback ? (
+          <div key={segment.key} data-streaming-style-part="worked-disclosure-body"
+            style={{ display: 'grid', gridTemplateRows: `${playback.disclosureOpenFraction}fr`,
+              opacity: playback.disclosureOpenFraction }}>
+            <div style={{ minHeight: 0, overflow: 'hidden' }}>
+              <div className={clsx('mt-2', bodyClassName)}>
+                <div className="space-y-1">{segment.node}</div>
+              </div>
+            </div>
           </div>
         ) : (
           <AnimatePresence
@@ -2561,7 +2573,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     lastRenderedContentKind = 'agent'
   }
 
-  const renderIntraTurnUserEntry = (entry: TUser): React.ReactNode => (
+  const renderIntraTurnUserEntry = (entry: TUser, showSteerIntent = false): React.ReactNode => (
     <div
       key={`user-${entry.key}`}
       data-message-key={`user-${entry.key}`}
@@ -2571,6 +2583,12 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
       )}
       style={dimmedStyle}
     >
+      {showSteerIntent && entry.delivery === 'steer' && !isQuestionAnswerSteering(undefined, entry) ? (
+        <div data-chat-steer-intent className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Redo2 size={12} aria-hidden="true" />
+          <span>Steer</span>
+        </div>
+      ) : null}
       {renderUserMessage(entry, {
         index: userMessageIndex,
         isDimmed: userMessageDimmed,
@@ -2584,7 +2602,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     const entry = intraTurnUserEntries[nextIntraTurnUserEntryIndex]
     if (!entry) return
     nextIntraTurnUserEntryIndex += 1
-    renderedItems.push(renderIntraTurnUserEntry(entry))
+    renderedItems.push(renderIntraTurnUserEntry(entry, true))
     lastRenderedContentKind = 'intra-turn-user'
   }
 
@@ -2700,7 +2718,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     })
     appendSkeletonThrough(contentHeight)
     intraTurnUserEntries.forEach((entry, steerOrdinal) => {
-      if (!usedSteerOrdinals.has(steerOrdinal)) pendingItems.push(renderIntraTurnUserEntry(entry))
+      if (!usedSteerOrdinals.has(steerOrdinal)) pendingItems.push(renderIntraTurnUserEntry(entry, true))
     })
     // Contain the absolute sr-only label in its row so it cannot add overflow
     // to the outer transcript wrapper and create a second scrollbar.

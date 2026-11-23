@@ -129,6 +129,8 @@ class FakeWebContents extends EventTarget {
 
   reload(): void {}
 
+  resetZoom(): void {}
+
   stop(): void {}
 
   goBack(): void {}
@@ -477,17 +479,17 @@ for (const transport of ['active', 'batch'] as const) {
   }
 }
 
-test('file tabs run unload handling instead of the internal-page fast close', async () => {
+test('file and chat tabs run unload handling instead of the internal-page fast close', async () => {
   const { closeOptions, createNativeTab, restoreWindow } = installWebContentsCreate()
   try {
     const manager = new TabManager({ defaultUrl: 'radius://newtab' })
-    for (const url of ['radius://files/?path=%2Ftmp%2Fconfig.toml', 'radius://newtab', 'https://example.test/']) {
+    for (const url of ['radius://files/?path=%2Ftmp%2Fconfig.toml', 'radius://chat/?id=running', 'radius://chat/', 'radius://newtab', 'https://example.test/']) {
       const handle = createNativeTab(url) as unknown as WebContentsHandle
       manager.adopt(handle)
       await manager.requestCloseTabs([handle])
     }
-    assert.deepEqual(closeOptions.map((options) => options.waitForBeforeUnload), [true, false, true])
-    assert.deepEqual(closeOptions.map((options) => options.chromePhase), [undefined, 'fast-if-no-beforeunload', undefined])
+    assert.deepEqual(closeOptions.map((options) => options.waitForBeforeUnload), [true, true, true, false, true])
+    assert.deepEqual(closeOptions.map((options) => options.chromePhase), [undefined, undefined, undefined, 'fast-if-no-beforeunload', undefined])
   } finally {
     restoreWindow()
   }

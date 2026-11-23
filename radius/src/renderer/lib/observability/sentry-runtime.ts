@@ -1,7 +1,7 @@
 import { createFeedbackCorrelation } from './feedback-correlation'
 import { privateReplayOptions } from './replay-policy'
 import { setDiagnosticReporter } from '@inspector/logger'
-import { sanitizeSentryEvent, sanitizeSentryLog, safeErrorAttributes } from '@inspector/observability'
+import { sanitizeSentryBreadcrumb, sanitizeSentryEvent, sanitizeSentryLog, safeErrorAttributes } from '@inspector/observability'
 import * as Sentry from '@sentry/electron/renderer'
 import { init as reactInit } from '@sentry/react'
 import { getRadiusCoreSentryDiagnostics } from '@renderer/features/radius-core-surfaces/browser-shell-shim'
@@ -66,13 +66,17 @@ export function initSentryRenderer(options: { feedback?: boolean } = {}): void {
         sendDefaultPii: false,
         maxBreadcrumbs: 60,
         maxValueLength: 1024,
+        beforeBreadcrumb: sanitizeSentryBreadcrumb,
         beforeSendLog: sanitizeSentryLog,
         beforeSendTransaction: sanitizeSentryEvent,
         tracePropagationTargets: [/^https:\/\/(?:www\.)?(?:radiusbrowser\.com|tryinspector\.com|release-kit\.dev)(?:\/|$)/],
         integrations: (integrations) => [
           ...integrations.map((integration) => withSentryDiagnosticFilter(integration, fullDiagnostics)),
           Sentry.browserTracingIntegration(),
-          Sentry.eventLoopBlockIntegration({ threshold: 5_000, pollInterval: 1_000, captureStackTrace: false }),
+          // No renderer eventLoopBlockIntegration: @sentry/electron 7.10 reports visibility only at init and
+          // pauses its main-side watchdog on the first blur only, so throttled background renderers emit an
+          // ANR every few seconds (RADIUS-AA, ~53k events in 7 days). Main-process blocks are covered by
+          // main-block-reporter.ts.
           Sentry.replayIntegration(privateReplayOptions),
           Sentry.feedbackIntegration({ autoInject: options.feedback === true, showName: false, showEmail: false, useSentryUser: { name: '', email: '' }, enableScreenshot: false, buttonLabel: 'Report a problem', formTitle: 'Report a problem' }),
         ],

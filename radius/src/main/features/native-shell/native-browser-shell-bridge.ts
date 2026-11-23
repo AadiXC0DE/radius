@@ -79,6 +79,7 @@ export type NativeBrowserShellProfileMenuRequest = {
 }
 
 export interface NativeTabTearOutSource {
+  kind?: 'pane'
   /** Complete native split collection represented by the captured row. */
   tabIds?: number[]
   /** The same native preview owns the row during a reversible sidebar return. */
@@ -111,11 +112,14 @@ export type NativeBrowserShellContextMenuRequest = {
 }
 
 interface NativeBrowserShellModule {
+  setNativeBrowserShellPaneColorCaptureAllowed?: (shellId: string, allowed: boolean) => boolean
+  updateNativeBrowserShellPanePreview?: (shellId: string, operationId: string, dataURI: string) => boolean
   copyNativeBrowserShellTearOutSource: (shellId: string, operationId: string, tabId: number,
     action: 'capture' | 'claim' | 'release' | 'position', returnFromRectJson?: string) => string | null
-  showNativeBrowserShell: (
+  showNativeBrowserShellWithModelOwner: (
     shellId: string,
     sourceWindowHandle: Buffer,
+    modelWindowHandle: Buffer,
     payloadJson: string,
     onIntent: (intentJson: string) => void,
     onGeometry: (geometryJson: string) => void,
@@ -270,6 +274,7 @@ export interface NativeBrowserShellTabHoverCardHandlers {
 }
 
 export interface NativeBrowserShellBridge {
+  setPaneColorCaptureAllowed?: (shellId: string, allowed: boolean) => boolean
   tearOutSource: (shellId: string, operationId: string, tabId: number,
     action: 'capture' | 'claim' | 'release' | 'position', returnFromRect?: NativeTabTearOutSource['tabRect']) => NativeTabTearOutSource | null
   isAvailable: () => boolean
@@ -279,8 +284,11 @@ export interface NativeBrowserShellBridge {
     state: NativeBrowserShellState,
     onIntent: (intent: NativeBrowserShellIntent) => void,
     onGeometry: (geometry: NativeBrowserShellGeometry) => void,
+    onPanePreview?: (operationId: string, tabId: number) => void,
+    modelWindowHandle?: Buffer,
   ) => boolean
   update: (shellId: string, state: NativeBrowserShellState) => boolean
+  updatePanePreview?: (shellId: string, operationId: string, dataURI: string | null) => boolean
   updateAppUpdate: (shellId: string, presentation: NativeSidebarUpdatePresentation) => boolean
   updateTearOutTarget: (
     shellId: string,
@@ -638,14 +646,26 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
         returnFromRect ? JSON.stringify(returnFromRect) : undefined)
       return json ? JSON.parse(json) as NativeTabTearOutSource : null
     },
-    isAvailable: () => moduleRef !== null,
-    show: (shellId, sourceWindowHandle, state, onIntent, onGeometry) => {
-      if (!moduleRef) return false
-      return moduleRef.showNativeBrowserShell(
+    isAvailable: () => typeof moduleRef?.showNativeBrowserShellWithModelOwner === 'function',
+    show: (shellId, sourceWindowHandle, state, onIntent, onGeometry, onPanePreview, modelWindowHandle = sourceWindowHandle) => {
+      if (typeof moduleRef?.showNativeBrowserShellWithModelOwner !== 'function') return false
+      return moduleRef.showNativeBrowserShellWithModelOwner(
         shellId,
         sourceWindowHandle,
+        modelWindowHandle,
         JSON.stringify(state),
         (intentJson) => {
+          // Private read-only preview request, never forwarded as a tab command.
+          try {
+            const request = JSON.parse(intentJson)
+            if (request?.action === 'pane-drag-preview') {
+              if (typeof request.operationId === 'string' && request.operationId.length <= 128 &&
+                  Number.isSafeInteger(request.tabId) && request.tabId > 0) {
+                onPanePreview?.(request.operationId, request.tabId)
+              }
+              return
+            }
+          } catch { return }
           const intent = parseNativeBrowserShellIntent(intentJson)
           if (intent) onIntent(intent)
         },
@@ -662,6 +682,10 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
     update: (shellId, state) => {
       return moduleRef?.updateNativeBrowserShell(shellId, JSON.stringify(state)) ?? false
     },
+    updatePanePreview: (shellId, operationId, dataURI) =>
+      moduleRef?.updateNativeBrowserShellPanePreview?.(shellId, operationId, dataURI ?? '') ?? false,
+    setPaneColorCaptureAllowed: (shellId, allowed) =>
+      moduleRef?.setNativeBrowserShellPaneColorCaptureAllowed?.(shellId, allowed) ?? false,
     updateAppUpdate: (shellId, presentation) => {
       return moduleRef?.updateNativeBrowserShellAppUpdate?.(shellId, JSON.stringify(presentation)) ?? false
     },

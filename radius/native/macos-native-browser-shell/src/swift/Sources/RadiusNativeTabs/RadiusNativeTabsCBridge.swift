@@ -206,7 +206,22 @@ public func radiusNativeTabsCreate(
   _ geometryCallback: RadiusNativeTabsGeometryCallback?,
   _ geometryCallbackContext: UnsafeMutableRawPointer?
 ) -> UnsafeMutableRawPointer? {
+  radiusNativeTabsCreateWithModelOwner(sourceViewPointer, sourceViewPointer,
+    stateJSON, callback, callbackContext, geometryCallback, geometryCallbackContext)
+}
+
+@_cdecl("RadiusNativeTabsCreateWithModelOwner")
+public func radiusNativeTabsCreateWithModelOwner(
+  _ sourceViewPointer: UnsafeMutableRawPointer?,
+  _ modelSourceViewPointer: UnsafeMutableRawPointer?,
+  _ stateJSON: UnsafePointer<CChar>?,
+  _ callback: RadiusNativeTabsIntentCallback?,
+  _ callbackContext: UnsafeMutableRawPointer?,
+  _ geometryCallback: RadiusNativeTabsGeometryCallback?,
+  _ geometryCallbackContext: UnsafeMutableRawPointer?
+) -> UnsafeMutableRawPointer? {
   guard let sourceViewPointer,
+    let modelSourceViewPointer,
     let state = decodeState(stateJSON),
     let callback,
     let geometryCallback
@@ -215,8 +230,10 @@ public func radiusNativeTabsCreate(
   }
   return onMain {
     let sourceView = Unmanaged<NSView>.fromOpaque(sourceViewPointer).takeUnretainedValue()
+    let modelSourceView = Unmanaged<NSView>.fromOpaque(modelSourceViewPointer).takeUnretainedValue()
     let controller = RadiusNativeBrowserShellController(
       sourceView: sourceView,
+      modelSourceView: modelSourceView,
       state: state,
       intentHandler: { payload in
         guard JSONSerialization.isValidJSONObject(payload),
@@ -237,8 +254,35 @@ public func radiusNativeTabsCreate(
       },
       sidebarPreferenceStore: nativeSidebarPreferenceStore()
     )
+    controller.onPanePreviewRequest = { operation, tabID in
+      let payload: [String: Any] = ["action": "pane-drag-preview", "operationId": operation, "tabId": tabID]
+      guard let data = try? JSONSerialization.data(withJSONObject: payload),
+        let json = String(data: data, encoding: .utf8) else { return }
+      json.withCString { callback($0, callbackContext) }
+    }
     guard controller.attach() else { return nil }
     return Unmanaged.passRetained(controller).toOpaque()
+  }
+}
+
+@_cdecl("RadiusNativeTabsUpdatePanePreview")
+public func radiusNativeTabsUpdatePanePreview(_ pointer: UnsafeMutableRawPointer?,
+  _ operation: UnsafePointer<CChar>?, _ dataURI: UnsafePointer<CChar>?) -> Bool {
+  guard let pointer, let operation else { return false }
+  let operationID = String(cString: operation)
+  let image = dataURI.map { String(cString: $0) }
+  return onMain {
+    Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
+      .updatePanePreview(operation: operationID, dataURI: image)
+  }
+}
+
+@_cdecl("RadiusNativeTabsSetPaneColorCaptureAllowed")
+public func radiusNativeTabsSetPaneColorCaptureAllowed(_ pointer: UnsafeMutableRawPointer?, _ allowed: Bool) -> Bool {
+  guard let pointer else { return false }
+  return onMain {
+    Unmanaged<RadiusNativeBrowserShellController>.fromOpaque(pointer).takeUnretainedValue()
+      .setPaneColorCaptureAllowed(allowed)
   }
 }
 

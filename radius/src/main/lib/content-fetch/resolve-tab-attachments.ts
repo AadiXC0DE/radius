@@ -3,9 +3,10 @@
  * renderer in `chatStart.body.tabAttachments`) into resolved
  * `ResolvedAttachmentContent` entries via the `ContentFetchController`.
  *
- * Called from the Pi runner before `preparePiPrompt` runs, so
- * the prompt builder's `[Tab Context]` block has actual page content
- * (and not just descriptors).
+ * Called by the chat turn service before a turn is handed to its agent
+ * runner (Claude Code, Codex, Cursor, Pi), so the `[Tab Context]` block each
+ * runner adds to the message has actual page content (and not just
+ * descriptors).
  *
  * Errors are non-fatal: a failed attachment surfaces as an entry with
  * `error.code` set so the user sees *which* tab failed.
@@ -23,6 +24,7 @@ import {
 import { fetchTabAttachment } from './content-fetch-controller.ts'
 import { tabContextDebugLog } from './debug-log.ts'
 import { getSourcesController } from './conversation-sources-registry.ts'
+import { forgetProvidedTabContext, planProvidedTabContext } from './provided-tab-context.ts'
 
 export interface ResolveTabAttachmentsOptions {
   /** Profile / browsing-session id used for cache scoping. */
@@ -211,10 +213,10 @@ export async function resolveTabAttachments(
 }
 
 /**
- * Top-level helper for the Pi chat runner.
+ * Resolve a turn's attached pages onto its request.
  *
- * Combines the three steps every runner needs to do BEFORE assembling
- * the prompt:
+ * Combines the three steps that have to happen BEFORE a runner assembles
+ * the message:
  *   1. Pick the effective descriptor list — explicit @-mentions if
  *      any, otherwise an implicit attachment for the active browser
  *      tab (see `getEffectiveTabAttachmentDescriptors`).
@@ -222,16 +224,20 @@ export async function resolveTabAttachments(
  *      the content-fetch controller (`resolveTabAttachments`).
  *   3. Stash the result on `request.request.resolvedTabAttachments` so
  *      the shared prompt builder's `[Tab Context]` block reads from
- *      a single, well-known field.
+ *      a single, well-known field. Content the conversation's model was
+ *      already given, unchanged, is marked so the prompt does not repeat it.
  *
- * Mutates the request in place and returns nothing — keeps runner
- * call sites trivial. Failures inside resolution are non-fatal (each
- * failed attachment surfaces with `error.code` set).
+ * Mutates the request in place. Failures inside resolution are non-fatal
+ * (each failed attachment surfaces with `error.code` set).
+ *
+ * Returns a function to call once the turn has completed: it records that
+ * this turn's page content reached the model, which is what lets later
+ * turns refer back to it.
  */
 export async function attachResolvedTabContextToRequest(
   request: BrowserShellChatStartRequest,
-  options: { conversationId?: string } = {},
-): Promise<void> {
+  options: { conversationId?: string; runtime?: string } = {},
+): Promise<() => void> {
   const explicit = (request.request as { tabAttachments?: unknown }).tabAttachments
   const effective = getEffectiveTabAttachmentDescriptors(
     Array.isArray(explicit)
@@ -243,7 +249,7 @@ export async function attachResolvedTabContextToRequest(
     request.request.currentBrowserTab ?? request.context.currentBrowserTab,
     request.request.browserUrl ?? request.context.browserUrl,
   )
-  if (effective.length === 0) return
+  if (effective.length === 0) return () => undefined
   const resolved = await resolveTabAttachments(effective, {
     partition:
       request.context.identity.browsingSessionId ??
@@ -251,5 +257,57 @@ export async function attachResolvedTabContextToRequest(
       undefined,
     conversationId: options.conversationId,
   })
-  ;(request.request as { resolvedTabAttachments?: unknown }).resolvedTabAttachments = resolved
+  const plan = planProvidedTabContext({
+    conversationId: options.conversationId ?? '',
+    runtime: options.runtime,
+    messages: request.request.messages ?? [],
+    historyMessages: request.request.historyMessages,
+  }, resolved)
+  ;(request.request as { resolvedTabAttachments?: unknown }).resolvedTabAttachments = plan.attachments
+  return plan.commit
+}
+
+/** The page content of one turn, from the moment it is attached until the turn ends. */
+export interface TurnTabContext {
+  /** Pass every event the turn emits. */
+  observe(events: readonly { payload?: unknown }[]): void
+  /** Call once, when the turn ends. */
+  end(ok: boolean): void
+}
+
+function isCompaction(event: { payload?: unknown }): boolean {
+  const tool = (event.payload as { tool?: { kind?: unknown } } | undefined)?.tool
+  return tool?.kind === 'compaction'
+}
+
+/**
+ * Keep the record of what a conversation's agent holds while a turn runs:
+ *  - a turn that completes is remembered (`commit`), so later turns name the
+ *    page instead of repeating it;
+ *  - a compaction summarises the history, so page content sent before it, or
+ *    with this turn, can no longer be assumed to be there word for word.
+ */
+export function trackTurnTabContext(conversationId: string, commit: () => void): TurnTabContext {
+  let compacted = false
+  return {
+    observe(events) {
+      if (compacted || !events.some(isCompaction)) return
+      compacted = true
+      forgetProvidedTabContext(conversationId)
+    },
+    end(ok) {
+      if (ok && !compacted) commit()
+    },
+  }
+}
+
+/** Attach page content to a turn, whichever agent runtime answers it. */
+export async function attachTabContextForTurn(
+  request: BrowserShellChatStartRequest,
+): Promise<TurnTabContext> {
+  const commit = await attachResolvedTabContextToRequest(request, {
+    conversationId: request.conversationId,
+    runtime: request.context.runtime.provider,
+  })
+  return trackTurnTabContext(request.conversationId, commit)
 }

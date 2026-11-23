@@ -66,6 +66,7 @@ const EMPTY_COUNTS = {
     mcp: 0,
     skills: 0,
     questions: 0,
+    hooks: 0,
     other: 0,
     runningCreated: 0,
     runningEdited: 0,
@@ -79,6 +80,7 @@ const EMPTY_COUNTS = {
     runningMcp: 0,
     runningSkills: 0,
     runningQuestions: 0,
+    runningHooks: 0,
     runningOther: 0,
 };
 function plural(count, singular, pluralValue = `${singular}s`) {
@@ -190,6 +192,75 @@ function fileChangeSummaryDetail(detail) {
         ? detail
         : { ...detail, ...fileChangeDetail(summaryTool), verb: detail.verb };
 }
+/** The tool a session moves itself between Macs with, as Claude Code and as Codex name it, and how the model names this Mac. */
+const WORKSPACE_MOVE_TOOLS = new Set(['mcp__radius_workspace__switch_workspace', 'switch_workspace']);
+const WORKSPACE_MOVE_LOCAL = 'local';
+function isHookItem(item) {
+    return item.toolName === 'Hook';
+}
+/**
+ * A hook's label without its leading verb, since the row supplies one:
+ * "Ran Stop hook: notify" is shown as "Ran" + "Stop hook: notify".
+ */
+function hookTitle(item) {
+    const label = (item.label || '').trim();
+    const stopped = /^Hook (failed|cancelled): (.+)$/u.exec(label);
+    if (stopped)
+        return `hook: ${stopped[2]} (${stopped[1]})`;
+    return label
+        .replace(/^(?:Running|Ran)\s+/u, '')
+        // Rows saved before hooks were named once: "SessionStart hook: SessionStart:startup".
+        .replace(/^(\S+) hook: \1:(?=.)/u, '$1 hook: ') || 'hook';
+}
+/**
+ * A session move reads as what happened to it, not as a tool call. The call
+ * itself only schedules the move; the harness then reports into the same row
+ * while the session is on its way ("Moving") and once it has landed ("Moved"),
+ * and the row opens to where it went from and to.
+ */
+function workspaceMoveDetail(item) {
+    if (!item.toolName || !WORKSPACE_MOVE_TOOLS.has(item.toolName))
+        return null;
+    const { args, success, error } = extractPayload(item);
+    // Codex reports a refused call's answer as the error itself, not as an object holding it.
+    const payload = item.payload && typeof item.payload === 'object' ? item.payload : {};
+    const errorText = typeof payload.result?.error === 'string' ? payload.result.error.trim() : '';
+    const machine = typeof args.machine === 'string' ? args.machine.trim() : '';
+    const running = item.status === 'started' || item.status === 'streaming';
+    const text = (value) => (typeof value === 'string' ? value.trim() : '');
+    const move = success.move && typeof success.move === 'object' ? success.move : {};
+    const refusal = text(error.message) || errorText;
+    const base = {
+        key: item.key,
+        verb: 'called',
+        label: !machine ? 'to another Mac' : machine === WORKSPACE_MOVE_LOCAL ? 'to this Mac' : `to ${machine}`,
+        tool: item,
+    };
+    // Live again after its own answer: the move itself is happening now.
+    if (running)
+        return { ...base, prefix: { active: 'Moving', settled: 'Did not move' } };
+    if (Object.keys(error).length > 0 || errorText) {
+        return {
+            ...base,
+            prefix: { active: 'Could not move', settled: 'Could not move' },
+            ...(refusal ? { opensOutput: true, panel: { title: 'Move', text: refusal, status: 'Failed' } } : {}),
+        };
+    }
+    if (move.state === 'moved') {
+        const details = text(success.text);
+        return {
+            ...base,
+            prefix: { active: 'Moved', settled: 'Moved' },
+            ...(details ? { opensOutput: true, panel: { title: 'Move', text: details, status: 'Done' } } : {}),
+        };
+    }
+    // Only the tool's own answer says a move was scheduled. A call that ended
+    // without one (the turn was stopped while the other Mac was being checked)
+    // scheduled nothing, whatever status the call was left with.
+    return Object.keys(success).length > 0
+        ? { ...base, prefix: { active: 'Moving', settled: 'Started move' } }
+        : { ...base, prefix: { active: 'Moving', settled: 'Did not move' } };
+}
 function classifyTool(item) {
     const browserToolName = getBrowserHarnessPresentationToolName(item);
     const label = item.label || item.toolName || 'tool';
@@ -211,6 +282,12 @@ function classifyTool(item) {
             label: getBrowserHarnessDetailLabel(browserToolName, meaningfulToolLabel(label) || 'browser harness'),
             tool: item,
         };
+    }
+    const workspaceMove = workspaceMoveDetail(item);
+    if (workspaceMove)
+        return workspaceMove;
+    if (isHookItem(item)) {
+        return { key: item.key, verb: 'ran', label: hookTitle(item), isHook: true, tool: item };
     }
     if (metadata?.kind === 'edit' || metadata?.kind === 'write' || /(?:edit|write|patch|applypatch)/.test(toolName)) {
         return fileChangeDetail(item);
@@ -282,6 +359,14 @@ function classifyTool(item) {
     if (isSkillItem(metadata, item.toolName)) {
         return { key: item.key, verb: 'used', label, tool: item };
     }
+    // A tool with no command and no label of its own is a tool call, named after the tool: not "Ran command".
+    // A call that arrived with no label is given its tool name as one, which says no more than the name does.
+    const unnamed = !command && (!meaningfulToolLabel(label)
+        || /^ran tool$/iu.test(label.trim())
+        || label.trim() === item.toolName);
+    if (unnamed && item.toolName && metadata?.kind !== 'terminal') {
+        return { key: item.key, verb: 'called', label: item.toolName, opensOutput: true, tool: item };
+    }
     return { key: item.key, verb: 'ran', label: command || meaningfulToolLabel(label) || 'command', tool: item };
 }
 function isBrowserHarnessDetail(detail) {
@@ -346,6 +431,8 @@ function buildWorkModel(items) {
         const isRunning = detail.isRunning === true;
         if (isBrowserHarnessDetail(detail))
             isRunning ? counts.runningBrowser += 1 : counts.browser += 1;
+        else if (detail.isHook)
+            isRunning ? counts.runningHooks += 1 : counts.hooks += 1;
         else if (detail.verb === 'created')
             isRunning ? counts.runningCreated += 1 : counts.created += 1;
         else if (detail.verb === 'edited')
@@ -458,6 +545,8 @@ function generateWorkSummary(model) {
     }
     pushSummaryPart(parts, 'ran', counts.commands, 'command');
     pushSummaryPart(parts, 'ran', counts.runningCommands, 'command', undefined, true);
+    pushSummaryPart(parts, 'ran', counts.hooks, 'hook');
+    pushSummaryPart(parts, 'ran', counts.runningHooks, 'hook', undefined, true);
     pushSummaryPart(parts, 'asked', counts.questions, 'question');
     pushSummaryPart(parts, 'asked', counts.runningQuestions, 'question', undefined, true);
     pushSummaryPart(parts, 'fetched', counts.fetched, 'page');
@@ -473,10 +562,12 @@ function generateWorkSummary(model) {
     pushSummaryPart(parts, 'used', counts.runningOther, 'action', undefined, true);
     return parts.join(', ');
 }
-function detailPrefix(verb, active) {
-    if (verb === 'explored')
+function detailPrefix(detail, active) {
+    if (detail.prefix)
+        return active ? detail.prefix.active : detail.prefix.settled;
+    if (detail.verb === 'explored')
         return active ? 'Reading' : 'Read';
-    return sentenceVerb(verb, active);
+    return sentenceVerb(detail.verb, active);
 }
 function detailTitle(detail, active) {
     const browserToolName = detail.tool ? getBrowserHarnessPresentationToolName(detail.tool) : undefined;
@@ -488,7 +579,7 @@ function detailTitle(detail, active) {
         typeof detail.plus === 'number' ? `+${detail.plus}` : null,
         typeof detail.minus === 'number' ? `-${detail.minus}` : null,
     ].filter(Boolean);
-    return [detailPrefix(detail.verb, active), label, ...deltas].filter(Boolean).join(' ');
+    return [detailPrefix(detail, active), label, ...deltas].filter(Boolean).join(' ');
 }
 function expandedFileChangeTitle(detail, active = false) {
     return detailTitle(detail, active);
@@ -578,7 +669,7 @@ function filePathFromEventTarget(target) {
     return link?.dataset.filePath?.trim() || null;
 }
 function WorkDetailContent({ detail, active, fileNameMode = 'button', }) {
-    const prefix = detailPrefix(detail.verb, active);
+    const prefix = detailPrefix(detail, active);
     if (detail.fileName) {
         return (<>
         <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
@@ -632,7 +723,7 @@ function memoryReadContentFromTool(item) {
 function shouldRenderCommandShellDisclosure(detail) {
     if (!detail.tool || detail.isMemoryRead)
         return false;
-    if (detail.verb === 'ran')
+    if (detail.verb === 'ran' || detail.opensOutput)
         return true;
     if (detail.verb === 'explored' || detail.verb === 'listed' || detail.verb === 'searched') {
         return Boolean(commandFromTool(detail.tool));
@@ -811,9 +902,18 @@ function MemoryReadDisclosure({ detail, active }) {
 function AskedQuestionIcon({ className }) {
     return <Claude size={14} className={className}/>;
 }
+/** A hook, drawn like the lucide activity icons beside it (the lucide release Radius bundles has none). */
+function HookIcon({ className, strokeWidth = 2 }) {
+    return (<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" data-activity-icon="hook">
+      <circle cx="16" cy="4" r="2"/>
+      <path d="M16 6v9a5 5 0 0 1-10 0v-3l3 3"/>
+    </svg>);
+}
 function activityIconForDetail(detail) {
     if (detail.isMemoryRead)
         return BookOpenText;
+    if (detail.isHook)
+        return HookIcon;
     if (isBrowserHarnessDetail(detail))
         return Globe;
     if (detail.verb === 'asked')
@@ -851,6 +951,11 @@ function activityIconForWorkModel(model, latestDetail, isActive) {
     const hasLists = model.counts.lists + model.counts.runningLists > 0;
     if (hasLists)
         return ListTree;
+    // Hooks lead the summary ("Ran 4 hooks, called 1 tool") unless the model also ran commands of its own.
+    const hasHooks = model.counts.hooks + model.counts.runningHooks > 0;
+    const hasCommands = model.counts.commands + model.counts.runningCommands > 0;
+    if (hasHooks && !hasCommands)
+        return HookIcon;
     const hasMcpCalls = model.counts.mcp + model.counts.runningMcp > 0;
     if (hasMcpCalls)
         return Layers;
@@ -861,7 +966,11 @@ function activityIconForWorkModel(model, latestDetail, isActive) {
 }
 function commandOutputFromTool(item) {
     const { args, success, error, streamingOutput } = extractPayload(item);
-    const command = commandFromTool(item) || meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')) || 'command';
+    const command = commandFromTool(item)
+        || (isHookItem(item) ? hookTitle(item) : meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')))
+        // A tool that is not a shell has no command to show: its panel is headed by its name.
+        || (item.tool?.kind !== 'terminal' ? item.toolName : '')
+        || 'command';
     const stdout = commandOutputToString(success.stdout ?? error.stdout);
     const stderr = commandOutputToString(success.stderr ?? error.stderr);
     const content = commandOutputToString(success.content ?? error.content ?? success.text ?? error.message);
@@ -881,7 +990,7 @@ function CommandShellDisclosure({ detail, active }) {
     const virtualRowGeometry = React.useContext(ChatVirtualRowGeometryContext);
     const tool = detail.tool;
     const commandInfo = React.useMemo(() => tool ? commandOutputFromTool(tool) : { command: detail.label, output: '', exitCode: undefined, hasError: false }, [detail.label, tool]);
-    const verb = detailPrefix(detail.verb, active);
+    const verb = detailPrefix(detail, active);
     const title = detail.verb === 'ran'
         ? `${verb} ${commandInfo.command || detail.label}`.trim()
         : detailTitle(detail, active);
@@ -903,14 +1012,17 @@ function CommandShellPanel({ detail, active, commandInfo: providedCommandInfo, f
     const [copied, setCopied] = React.useState(false);
     const tool = detail.tool;
     const commandInfo = React.useMemo(() => providedCommandInfo ?? (tool ? commandOutputFromTool(tool) : { command: detail.label, output: '', exitCode: undefined, hasError: false }), [detail.label, providedCommandInfo, tool]);
+    const panel = detail.panel;
     const shellOutput = commandInfo.output.trim() ? commandInfo.output : 'No output';
-    const shellText = `$ ${commandInfo.command || detail.label}\n\n${shellOutput}`;
-    const copyText = [`$ ${commandInfo.command || detail.label}`, commandInfo.output].filter(Boolean).join('\n');
-    const statusText = active
-        ? 'Running'
-        : typeof commandInfo.exitCode === 'number'
-            ? commandInfo.exitCode === 0 ? 'Success' : `Exit code ${commandInfo.exitCode}`
-            : commandInfo.hasError ? 'Failed' : 'Success';
+    const shellText = panel ? panel.text : `$ ${commandInfo.command || detail.label}\n\n${shellOutput}`;
+    const copyText = panel ? panel.text : [`$ ${commandInfo.command || detail.label}`, commandInfo.output].filter(Boolean).join('\n');
+    const statusText = panel
+        ? panel.status
+        : active
+            ? 'Running'
+            : typeof commandInfo.exitCode === 'number'
+                ? commandInfo.exitCode === 0 ? 'Success' : `Exit code ${commandInfo.exitCode}`
+                : commandInfo.hasError ? 'Failed' : 'Success';
     const copyCommandOutput = React.useCallback((event) => {
         event.stopPropagation();
         void navigator.clipboard?.writeText(copyText).then(() => {
@@ -920,7 +1032,7 @@ function CommandShellPanel({ detail, active, commandInfo: providedCommandInfo, f
     }, [copyText]);
     return (<div data-streaming-style-part="interleaved-command-shell" className={clsx('relative overflow-hidden rounded-lg bg-neutral-100 px-3 pb-8 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300', !flush && 'mt-1')}>
       <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
-        <span>Shell</span>
+        <span>{panel ? panel.title : 'Shell'}</span>
         <button type="button" aria-label="Copy command output" className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100" onClick={copyCommandOutput}>
           {copied ? <Check className="size-3.5" strokeWidth={1.8}/> : <Copy className="size-3.5" strokeWidth={1.8}/>}
         </button>
@@ -1081,7 +1193,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
         : false;
     const displayedTitlePrefix = titlePrefix;
     const summaryTitleContent = isFileChangeDetail(fileChangeTitleDetail) ? (<>
-      <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail.verb, fileChangeTitleIsRunning)}</span>
+      <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail, fileChangeTitleIsRunning)}</span>
       <FileNameLink detail={fileChangeTitleDetail} mode="target"/>
       {typeof fileChangeTitleDetail.plus === 'number' || typeof fileChangeTitleDetail.minus === 'number' ? (<RollingDiffStats linesAdded={fileChangeTitleDetail.plus ?? 0} linesRemoved={fileChangeTitleDetail.minus ?? 0}/>) : null}
     </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>);

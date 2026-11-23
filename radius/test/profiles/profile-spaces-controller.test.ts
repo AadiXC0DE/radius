@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { BeginSpaceOperation, SpaceOperationAttributes } from '../../src/main/lib/observability/space-lifecycle'
-import { ProfileSpacesController } from '../../src/main/features/profiles/window-manager/profile-spaces-controller.ts'
+import { ProfileSpaceReadinessDeferredError, ProfileSpacesController } from '../../src/main/features/profiles/window-manager/profile-spaces-controller.ts'
 
 class Window {
   destroyed = false
@@ -448,6 +448,24 @@ function collectionFixture(beginOperation?: BeginSpaceOperation) {
 
 const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve))
 
+test('a page that has not started its browser shell defers the collection instead of failing it', async () => {
+  const outcomes: string[] = []
+  const beginOperation: BeginSpaceOperation = operation => ({
+    finish: outcome => { outcomes.push(`${operation}:${outcome}`) },
+  })
+  const f = collectionFixture(beginOperation), source = f.windows[0]
+  // The sign-in screen comes before the browser shell, so readiness is deferred.
+  f.waits.set('a', Promise.reject(new ProfileSpaceReadinessDeferredError()))
+  await assert.rejects(f.controller.prepareCollection(source), ProfileSpaceReadinessDeferredError)
+  assert.deepEqual(outcomes, ['prepare-collection:deferred'])
+  assert.equal(f.published.length, 0, 'an unprepared collection is never published')
+  // The page attaches after sign-in and the host prepares the collection again.
+  f.waits.delete('a')
+  await f.controller.prepareCollection(source)
+  assert.deepEqual(outcomes, ['prepare-collection:deferred', 'prepare-collection:succeeded'])
+  assert.deepEqual([...f.controller.publishedSpaceIds(source)], f.ids)
+})
+
 test('a cancelled stalled collection does not block preparation of the next draft', async () => {
   const f = collectionFixture(), source = f.windows[0]
   await f.controller.prepareCollection(source)
@@ -564,6 +582,8 @@ test('tab transfer retains a prewarmed Space without selecting it or stealing an
   f.controller.schedulePrewarm(source)
   await f.runIdle()
   const target = await f.controller.prepareTransferTarget(source, 'b')
+  assert.equal(f.controller.sharesSurface(source, target), true)
+  assert.equal(f.controller.sharesSurface(source, source), true)
   assert.equal(target, f.windows[1])
   assert.equal(target.visible, false)
   assert.equal(f.controller.activeWindowFor(source), source)
@@ -573,6 +593,8 @@ test('tab transfer retains a prewarmed Space without selecting it or stealing an
   assert.equal(f.controller.discardUnclaimedSpace('b'), false)
   const otherSource = new Window(100, 'a')
   const otherTarget = await f.controller.prepareTransferTarget(otherSource, 'b')
+  assert.equal(f.controller.sharesSurface(source, otherTarget), false)
+  assert.equal(f.controller.sharesSurface(otherSource, otherTarget), true)
   assert.notEqual(otherTarget, target)
   await assert.rejects(f.controller.prepareTransferTarget(source, 'a'))
   await assert.rejects(f.controller.prepareTransferTarget(source, 'deleted'))

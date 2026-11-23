@@ -128,7 +128,7 @@ final class RadiusNativeAppUpdateTests: XCTestCase {
     }
   }
 
-  func testFooterPinsUpdateBottomLeftWithoutOverlappingOtherControls() {
+  func testFooterPinsUpdateBottomLeftAndSuppressesDownloads() {
     for width: CGFloat in [180, 220, 260, 320, 360, 600] {
       for downloads in [false, true] {
         let footer = RadiusNativeSpacesLayout.footer(width: width, height: 700,
@@ -140,7 +140,7 @@ final class RadiusNativeAppUpdateTests: XCTestCase {
         XCTAssertFalse(footer.update.intersects(footer.spaces))
         XCTAssertFalse(footer.update.intersects(footer.addSpace))
         if downloads {
-          XCTAssertFalse(footer.update.intersects(footer.downloads))
+          XCTAssertEqual(footer.downloads.width, 0)
           XCTAssertFalse(footer.downloads.intersects(footer.spaces))
           XCTAssertFalse(footer.downloads.intersects(footer.addSpace))
         }

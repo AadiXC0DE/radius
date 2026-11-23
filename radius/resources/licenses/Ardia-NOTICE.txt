@@ -1,0 +1,17 @@
+Ardia
+Copyright 2026 Mantra Patel
+
+Radius's browser importer includes modified adaptations of Ardia's own
+Apache-2.0-licensed import readers and presentation mapping, from
+https://github.com/ardia-browser/ardia at commit
+7680d16979b3df05ea568933516e5fe4bfdcd540.
+
+Upstream locations: packages/import/ios/Core, packages/expo-windows/src/import,
+and apps/browser/src/state/import. Adaptations use Radius's data contracts,
+account isolation, error handling and native destination APIs. Nested Arc
+presentation folders are flattened; URL identity and destination replacement
+policies differ. Individual adapted files identify their source.
+
+Ardia's own source files are licensed under the Apache License, Version 2.0.
+See Ardia-Apache-2.0.txt. This attribution concerns the importer source only;
+it does not include Ardia's GPL-licensed Helium engine patches or distribution.

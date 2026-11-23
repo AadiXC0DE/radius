@@ -30,7 +30,7 @@ export interface GenericExtractorOutput {
   debug: HTML2MarkdownOutput['debug']
 }
 
-const GENERIC_SELECTORS: string[] = [
+export const GENERIC_SELECTORS: readonly string[] = [
   "[role=main]",
   "[role=article]",
   "main",

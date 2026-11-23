@@ -374,7 +374,17 @@ test('native settings refreshes preserve focus for in-panel actions', () => {
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /macRefreshPreserveFocus \|\|= options\.preserveFocus === true \|\| activeNativeActionPreservesSettingsFocus/,
+    /macRefreshPreserveFocus \|\|= options\.preserveFocus === true\s+\|\| \(options\.preserveFocus !== false && activeNativeActionPreservesSettingsFocus\)/,
+  )
+  // Import progress repaints many times inside one pending action. Each one
+  // re-activating Radius pulled Settings over whatever the user switched to.
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /setSettingsImportRefresh\(\s*\(\) => scheduleMacPresenterRefresh\(\{ harnessAuthMode: 'cached', preserveFocus: false \}\),\s*presentMacSettingsNow,/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /action\.operation === 'start' \|\| action\.operation === 'retry'[\s\S]*?return \{ preserveSettingsFocus: false \}/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
@@ -405,7 +415,7 @@ test('native settings opens before slow harness auth probes finish', () => {
   )
   assert.match(
     SETTINGS_PRESENTER_SOURCE,
-    /const generation = \+\+this\.snapshotGeneration[\s\S]*behavior\?\.harnessAuthMode[\s\S]*generation !== this\.snapshotGeneration[\s\S]*behavior\?\.harnessAuthMode === 'cached'[\s\S]*refreshHarnessAuthAfterUpdate/,
+    /const generation = \+\+this\.snapshotGeneration[\s\S]*behavior\?\.harnessAuthMode[\s\S]*generation !== this\.snapshotGeneration[\s\S]*harnessAuthMode === 'cached'[\s\S]*refreshHarnessAuthAfterUpdate/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -687,7 +697,8 @@ test('native auth result dialogs use Radius app icon', () => {
   )
   assert.equal(
     SETTINGS_ROUTER_SOURCE.match(/icon: getRadiusDialogIcon\(\)/g)?.length,
-    3,
+    // Three earlier dialogs, plus the failed sign-ins for other Macs (Claude Code, Codex).
+    5,
   )
   assert.match(
     AGENT_AUTH_SOURCE,

@@ -35,6 +35,8 @@ type NativeTabPreviewModule = {
 export type HapticFeedbackPattern = 'alignment' | 'levelChange' | 'generic'
 
 export type NativeTabPreviewStartPayload = {
+  /** A pane's avatar is already window-shaped before native panel handoff. */
+  sourceAlreadyLifted?: boolean
   /**
    * Optional initial NSPanel alpha override in 0..1. Lets renderer-owned
    * drag visuals keep ownership while the native session begins side effects.

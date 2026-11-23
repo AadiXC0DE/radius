@@ -32,5 +32,5 @@ test('native activation never reveals retained Space backing windows', {
   const report = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'))
   assert.equal(code, 0, JSON.stringify(report.errors))
   assert.equal(report.passed, true)
-  assert.equal(report.samples.length, 96)
+  assert.equal(report.samples.length, 144)
 })

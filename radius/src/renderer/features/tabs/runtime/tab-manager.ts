@@ -1,4 +1,5 @@
 import { readChatCreationSeed } from '@shared/chat/chat-creation-seed'
+import { isChatPageUrl } from '@shared/chat/chat-url'
 import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surfaces/contracts.ts'
 import { readHandleTabIdentity } from './tab-identity'
 import type {
@@ -65,7 +66,7 @@ export type WebContentsHandle = ElectronWebContents
 
 export function shouldBypassBeforeUnloadForRadiusOwnedTabClose(wc: WebContentsHandle): boolean {
   const url = toUserFacingInternalPageUrl(wc.url).trim()
-  if (parseFileViewerPageUrl(url)) return false
+  if (parseFileViewerPageUrl(url) || isChatPageUrl(url)) return false
   return (
     url === '' ||
     url === 'about:blank' ||
@@ -177,7 +178,7 @@ type PwaCapableWebContents = WebContentsHandle & {
 }
 
 type ScriptCapableWebContents = WebContentsHandle & {
-  executeJavaScript?: (code: string) => Promise<unknown>
+  executeJavaScript?: (code: string, expectedDocumentId?: string, options?: { userGesture?: boolean }) => Promise<unknown>
 }
 
 let browserDisplayNamePromise: Promise<string> | null = null
@@ -1010,7 +1011,8 @@ async function applyChromeWebStoreBranding(wc: WebContentsHandle): Promise<void>
   if (!isChromeWebStoreUrl(wc.url)) return
 
   const browserName = await getBrowserDisplayName()
-  await scriptCapable.executeJavaScript(buildChromeWebStoreBrandingScript(browserName))
+  // Restyling the page is not user input; do not hand it user activation.
+  await scriptCapable.executeJavaScript(buildChromeWebStoreBrandingScript(browserName), '', { userGesture: false })
 }
 
 function appWindowRequest(app: InstalledWebAppRecord, fallbackUrl: string) {

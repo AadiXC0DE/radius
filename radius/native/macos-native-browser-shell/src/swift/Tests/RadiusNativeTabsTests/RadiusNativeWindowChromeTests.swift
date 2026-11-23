@@ -4,6 +4,48 @@ import XCTest
 
 final class RadiusNativeWindowChromeTests: XCTestCase {
   @MainActor
+  func testDirectFrameButtonsAlignWithoutResizingBrowserAndRestoreOnDetach() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 640),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { XCTAssertFalse(window.isVisible); window.close() }
+    let content = try XCTUnwrap(window.contentView)
+    let frame = try XCTUnwrap(content.superview)
+    let buttons = try RadiusNativeWindowChromePolicy.trafficLightButtonTypes.map {
+      try XCTUnwrap(window.standardWindowButton($0))
+    }
+    // Match the Electron presentation host's hierarchy, not the conventional
+    // AppKit titlebar used by the other tests.
+    for (index, button) in buttons.enumerated() {
+      frame.addSubview(button)
+      button.frame = .init(x: 9 + index * 23, y: 618, width: 14, height: 14)
+    }
+    let originalButtons = buttons.map(\.frame)
+    let originalFrame = frame.frame, originalContent = content.frame
+    let owner = RadiusNativeTrafficLights.forWindow(window)
+    owner.present(in: content, horizontalOffset: 0, visible: true)
+    for (index, button) in buttons.enumerated() {
+      XCTAssertTrue(button.superview === frame)
+      XCTAssertEqual(button.convert(button.bounds, to: content).minX, 16 + CGFloat(index) * 23, accuracy: 0.001)
+      XCTAssertEqual(button.convert(button.bounds, to: content).midY, 26, accuracy: 0.001)
+    }
+    XCTAssertEqual(frame.frame, originalFrame, "Never shrink the window frame into a titlebar")
+    XCTAssertEqual(content.frame, originalContent)
+    buttons[0].setFrameOrigin(.zero)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    XCTAssertEqual(buttons[0].convert(buttons[0].bounds, to: content).minX, 16, accuracy: 0.001)
+    owner.present(in: content, horizontalOffset: -40, visible: false)
+    XCTAssertTrue(buttons.allSatisfy(\.isHidden))
+    owner.restore(from: content)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    XCTAssertEqual(buttons.map(\.frame), originalButtons)
+    XCTAssertEqual(frame.frame, originalFrame)
+    XCTAssertEqual(content.frame, originalContent)
+  }
+
+  @MainActor
   private final class RebuildingWindow: NSWindow {
     var replacementButtons: [NSWindow.ButtonType: NSButton] = [:]
     override func standardWindowButton(_ type: NSWindow.ButtonType) -> NSButton? {

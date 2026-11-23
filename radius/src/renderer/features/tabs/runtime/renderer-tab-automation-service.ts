@@ -4,7 +4,13 @@ import type {
   RadiusAutomationRendererRequest,
   RadiusAutomationRendererResponse,
 } from '@sandbox-technologies/radius-cli/protocol'
-import { TabAutomationAdapter } from '../automation/tab-automation-adapter'
+import {
+  TabAutomationAdapter,
+  type AutomationChatSendRequest,
+  type AutomationChatSendResult,
+  type AutomationProjectChatOpenRequest,
+  type AutomationSpaceMove,
+} from '../automation/tab-automation-adapter'
 import type { TabManager, WebContentsHandle } from './tab-manager'
 import type {
   TabWorkspaceModel,
@@ -12,6 +18,7 @@ import type {
 } from '../workspace/tab-workspace-model'
 
 export interface RendererTabAutomationBinding {
+  moveToSpace?: AutomationSpaceMove
   manager: TabManager
   navigate: (tab: WebContentsHandle, url: string) => Promise<void>
   openTab: (
@@ -34,10 +41,75 @@ interface RendererTabAutomationAdapter {
 
 interface RendererTabAutomationServiceDependencies {
   createAdapter?: (
-    binding: RendererTabAutomationBinding,
+    binding: RendererTabAutomationAdapterBinding,
   ) => RendererTabAutomationAdapter
   getTransport?: () => RendererTabAutomationTransport | null
   now?: () => string
+  /** Opens a new chat tab in a project's group (`tab open radius://chat/ --project-path`). */
+  openProjectChat?: (
+    request: AutomationProjectChatOpenRequest,
+    binding: RendererTabAutomationBinding,
+  ) => Promise<number | null>
+  /** Starts a chat turn through the window's chat services. */
+  sendChat?: (
+    request: AutomationChatSendRequest,
+    openTab: RendererTabAutomationBinding['openTab'],
+  ) => Promise<AutomationChatSendResult>
+}
+
+type RendererTabAutomationAdapterBinding = RendererTabAutomationBinding & {
+  openProjectChat: (request: AutomationProjectChatOpenRequest) => Promise<number | null>
+  sendChat: (request: AutomationChatSendRequest) => Promise<AutomationChatSendResult>
+}
+
+async function openProjectChatThroughWindowServices(
+  request: AutomationProjectChatOpenRequest,
+  binding: RendererTabAutomationBinding,
+): Promise<number | null> {
+  const [
+    { openAutomationProjectChat },
+    { rendererProjectCommandService },
+    { workspaceTabDescriptorForProjectPath, workspaceTabExtras },
+    { browserShellMetadataWithTabExtras },
+  ] = await Promise.all([
+    import('../automation/renderer-chat-automation'),
+    import('./renderer-project-command-service'),
+    import('../lib/workspace-tab-descriptor'),
+    import('../state/tab-extras-store'),
+  ])
+  const { workspaceModel } = binding
+  return await openAutomationProjectChat(request, {
+    activateTab: (tabId) => {
+      workspaceModel.activateTab(tabId, { cause: { source: 'radius', label: 'automation.tab.open-project-chat' } })
+    },
+    attachProject: (tabId, projectPath, label, options) => (
+      rendererProjectCommandService.attachProjectToBrowserTabAndGroup(tabId, projectPath, label, options)
+    ),
+    groups: () => workspaceModel.getLatest().groups,
+    nativeGroupId: (groupId) => {
+      const group = workspaceModel.resolveNewTabGroupDestination(groupId)?.group
+      return typeof group === 'object' && group !== null && typeof group.groupId === 'number' ? group.groupId : null
+    },
+    openTab: (url, options) => binding.openTab(url, options),
+    splitWithNewTab: (anchorTabId, url, options) => workspaceModel.splitWithNewTab(anchorTabId, url, {
+      ...options,
+      cause: { source: 'radius', label: 'automation.tab.open-project-chat-split' },
+    })?.tabId ?? null,
+    tabMetadata: (projectPath, groupId) => browserShellMetadataWithTabExtras(
+      undefined,
+      workspaceTabExtras(workspaceTabDescriptorForProjectPath(projectPath)),
+      false,
+      groupId,
+    ),
+  })
+}
+
+async function sendChatThroughWindowServices(
+  request: AutomationChatSendRequest,
+  openTab: RendererTabAutomationBinding['openTab'],
+): Promise<AutomationChatSendResult> {
+  const { sendAutomationChat, windowChatAutomationServices } = await import('../automation/renderer-chat-automation')
+  return await sendAutomationChat(request, await windowChatAutomationServices(openTab))
 }
 
 function defaultTransport(): RendererTabAutomationTransport | null {
@@ -66,10 +138,12 @@ export class RendererTabAutomationService {
   private commandQueue = Promise.resolve()
 
   private readonly createAdapter: (
-    binding: RendererTabAutomationBinding,
+    binding: RendererTabAutomationAdapterBinding,
   ) => RendererTabAutomationAdapter
   private readonly getTransport: () => RendererTabAutomationTransport | null
   private readonly now: () => string
+  private readonly openProjectChat: NonNullable<RendererTabAutomationServiceDependencies['openProjectChat']>
+  private readonly sendChat: NonNullable<RendererTabAutomationServiceDependencies['sendChat']>
 
   constructor(dependencies: RendererTabAutomationServiceDependencies = {}) {
     this.createAdapter = dependencies.createAdapter ?? ((binding) => (
@@ -77,6 +151,8 @@ export class RendererTabAutomationService {
     ))
     this.getTransport = dependencies.getTransport ?? defaultTransport
     this.now = dependencies.now ?? (() => new Date().toISOString())
+    this.openProjectChat = dependencies.openProjectChat ?? openProjectChatThroughWindowServices
+    this.sendChat = dependencies.sendChat ?? sendChatThroughWindowServices
   }
 
   bind(owner: object, binding: RendererTabAutomationBinding): void {
@@ -112,6 +188,19 @@ export class RendererTabAutomationService {
         this.currentBinding(owner, generation)?.openTab(url, options)
         ?? Promise.resolve(null)
       ),
+      openProjectChat: async (request) => {
+        const current = this.currentBinding(owner, generation)
+        return current ? await this.openProjectChat(request, current) : null
+      },
+      moveToSpace: async (target, spaceId, expectedRevision) => {
+        const current = this.currentBinding(owner, generation)
+        if (!current?.moveToSpace) throw new Error('Space transfers are unavailable')
+        await current.moveToSpace(target, spaceId, expectedRevision)
+      },
+      sendChat: (request) => this.sendChat(request, (url, options) => (
+        this.currentBinding(owner, generation)?.openTab(url, options)
+        ?? Promise.resolve(null)
+      )),
     }) : null
     this.commandQueue = Promise.resolve()
 

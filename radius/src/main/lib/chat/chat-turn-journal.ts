@@ -145,6 +145,19 @@ export interface ChatTurnJournal {
   flushAll(): void
   getEventsAfter(turnId: string, afterSeq: number): CanonicalRadiusAgentEvent[]
   /**
+   * At most `limit` events after a cursor, stopping early once `maxBytes` of
+   * stored payload has been read (the first event is always returned). Only
+   * the rows returned are read and parsed, however long the turn is. `more`
+   * says whether the turn has events past the page.
+   */
+  readEventsAfter(
+    turnId: string,
+    afterSeq: number,
+    bounds: { limit: number; maxBytes: number },
+  ): { events: CanonicalRadiusAgentEvent[]; bytes: number; more: boolean }
+  /** A conversation's turns, oldest first, without loading their events. */
+  listConversationTurns(conversationId: string): ChatTurnRecord[]
+  /**
    * Hydrate a conversation's turns. With `recentTurnLimit` only the most-recent
    * N turns' events are loaded (bounding renderer memory for long conversations);
    * earlier turns are fetched on demand when the user reveals them.
@@ -627,6 +640,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly deleteLegacyToolFileChange: StatementLike
   private readonly deleteNonTurnFileChangesForCompleteSnapshot: StatementLike
   private readonly selectEventsAfter: StatementLike
+  private readonly selectEventsAfterBounded: StatementLike
   private readonly selectTurnsByConversation: StatementLike
   private readonly selectTurnByConversationAndIndex: StatementLike
   private readonly selectMaxTurnIndexByConversation: StatementLike
@@ -741,6 +755,12 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       SELECT payload_json FROM events
       WHERE turn_id = ? AND seq > ?
       ORDER BY seq ASC
+    `)
+    this.selectEventsAfterBounded = this.db.prepare(`
+      SELECT payload_json FROM events
+      WHERE turn_id = ? AND seq > ?
+      ORDER BY seq ASC
+      LIMIT ?
     `)
     this.selectTurnsByConversation = this.db.prepare(`
       SELECT id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error
@@ -957,6 +977,43 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     }
     return [...merged.values()]
   }
+  readEventsAfter(
+    turnId: string,
+    afterSeq: number,
+    bounds: { limit: number; maxBytes: number },
+  ): { events: CanonicalRadiusAgentEvent[]; bytes: number; more: boolean } {
+    const limit = Math.max(0, Math.floor(bounds.limit))
+    if (limit === 0) return { events: [], bytes: 0, more: false }
+    // One row past the page answers "is there more" without reading the rest of the turn.
+    const rows = this.selectEventsAfterBounded.all(turnId, afterSeq, limit + 1) as Array<{ payload_json: string }>
+    const candidates: Array<{ event: CanonicalRadiusAgentEvent; bytes: number }> = []
+    const persistedIds = new Set<string>()
+    for (const row of rows) {
+      const payload = String(row.payload_json)
+      const event = JSON.parse(payload) as CanonicalRadiusAgentEvent
+      persistedIds.add(event.eventId)
+      candidates.push({ event, bytes: Buffer.byteLength(payload) })
+    }
+    // Events not written yet are newer than every stored row of the turn; they
+    // only belong on this page when the stored rows did not fill it.
+    if (rows.length <= limit) {
+      for (const event of this.pendingEvents) {
+        if (event.turnId !== turnId || event.seq <= afterSeq || persistedIds.has(event.eventId)) continue
+        candidates.push({ event, bytes: Buffer.byteLength(JSON.stringify(event)) })
+      }
+      candidates.sort((a, b) => a.event.seq - b.event.seq)
+    }
+    const events: CanonicalRadiusAgentEvent[] = []
+    let bytes = 0
+    for (const candidate of candidates) {
+      if (events.length >= limit) break
+      if (events.length > 0 && bytes + candidate.bytes > bounds.maxBytes) break
+      events.push(candidate.event)
+      bytes += candidate.bytes
+    }
+    return { events, bytes, more: events.length < candidates.length }
+  }
+
   /** Highest active_turn_index issued in a conversation (user or agent turns), or null. */
   maxActiveTurnIndex(conversationId: string): number | null {
     this.flushAll()
@@ -986,6 +1043,32 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       .prepare('SELECT COUNT(*) AS count FROM turns WHERE conversation_id = ?')
       .get(conversationId) as { count?: number } | undefined
     return typeof row?.count === 'number' ? row.count : 0
+  }
+
+  listConversationTurns(conversationId: string): ChatTurnRecord[] {
+    this.flushAll()
+    const rows = this.selectTurnsByConversation.all(conversationId) as Array<{
+      id: string
+      conversation_id: string
+      request_id: string
+      status: ChatTurnStatus
+      model: string
+      active_turn_index?: number | null
+      created_at: number
+      completed_at?: number | null
+      error?: string | null
+    }>
+    return rows.map((row) => ({
+      id: row.id,
+      conversationId: row.conversation_id,
+      requestId: row.request_id,
+      status: row.status,
+      model: row.model,
+      activeTurnIndex: typeof row.active_turn_index === 'number' ? row.active_turn_index : 0,
+      createdAt: row.created_at,
+      ...(typeof row.completed_at === 'number' ? { completedAt: row.completed_at } : {}),
+      ...(row.error ? { error: row.error } : {}),
+    }))
   }
 
   getConversationTurns(

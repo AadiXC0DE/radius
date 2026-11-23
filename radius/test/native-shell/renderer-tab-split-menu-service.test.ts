@@ -84,15 +84,15 @@ test('split-menu application service prepares candidates from the authoritative 
   assert.equal(presentation?.sourceNativeLayoutRevision, 4)
 })
 
-test('down split command preserves source identity and revision fences', async () => {
+for (const direction of ['up', 'down'] as const) test(`${direction} split command preserves source identity and revision fences`, async () => {
   const { source, calls } = makeSource()
   const service = new RendererTabSplitMenuService(() => source, {
     prepare: async () => {}, resolve: () => null,
   })
   const request = { sourceTabId: 1, sourceCellId: 'leaf-1', sourceNativeRevision: 17, sourceNativeLayoutRevision: 4 }
-  assert.equal(await service.apply({ action: 'add-down-split', tabId: null }, request), true)
-  assert.deepEqual(calls.splitNew, [['down', { anchorTabId: 1, expectedRevision: 17, expectedLayoutRevision: 4 }]])
-  assert.equal(await service.apply({ action: 'add-down-split', tabId: null }, request), false)
+  assert.equal(await service.apply({ action: `add-${direction}-split`, tabId: null }, request), true)
+  assert.deepEqual(calls.splitNew, [[direction, { anchorTabId: 1, expectedRevision: 17, expectedLayoutRevision: 4 }]])
+  assert.equal(await service.apply({ action: `add-${direction}-split`, tabId: null }, request), false)
   assert.equal(calls.splitNew.length, 1)
 })
 
