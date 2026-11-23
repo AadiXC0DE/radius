@@ -63,7 +63,10 @@ export function getNativeUpdatePresentation(state: BrowserShellUpdateState): Nat
       ...base,
       action: 'install-update',
       buttonLabel: 'Restart to Update',
-      detail: state.version ? `Version ${state.version} is ready to install.` : 'An update is ready to install.',
+      // A cancelled restart keeps canInstall=true. Do not replace the reason
+      // supplied by the updater with generic download-ready copy.
+      detail: (state.status === 'error' && state.error?.trim()) || state.message?.trim()
+        || (state.version ? `Version ${state.version} is ready to install.` : 'An update is ready to install.'),
     }
   }
   if (state.canDownload) {

@@ -494,6 +494,11 @@ test('a veto while update restart windows are closing never reaches the updater'
   assert.equal(existsSync(h.intentPath), false)
   assert.equal(h.updates.getState().canInstall, true, 'A veto must not discard the verified download')
   assert.equal(windows.closer.allClosed(), false, 'Closing the last window later is an ordinary quit')
+  const { getNativeUpdatePresentation, getNativeSidebarUpdatePresentation } = loadModule('shared/updates/native-update-presentation.ts')
+  const cancelled = h.controller.getBrowserShellUpdateState()
+  assert.match(cancelled.message, /Restart cancelled/)
+  assert.equal(getNativeUpdatePresentation(cancelled).detail, cancelled.message)
+  assert.equal(getNativeSidebarUpdatePresentation(cancelled).tooltip, cancelled.message)
 
   await h.controller.installBrowserShellUpdate()
   t.mock.timers.tick(250)
