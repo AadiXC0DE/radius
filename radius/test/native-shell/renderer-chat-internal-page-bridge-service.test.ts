@@ -170,12 +170,14 @@ for (const childUrl of [
   const harness = createHarness()
   const owner = {}
   const messages: Array<{ id: number; theme: string }> = []
-  const surfaces = [11, 12].map(id => ({
-    ...fakeWebContents(id, id === 12 ? childUrl : 'radius://chat/?id=parent'),
-    internalPages: { postMessage: (_channel: string, payload: unknown) => {
-      messages.push({ id, theme: (payload as { resolvedTheme: string }).resolvedTheme })
-    } },
-  }))
+  const surfaces = [11, 12].map(id => Object.assign(
+    fakeWebContents(id, id === 12 ? childUrl : 'radius://chat/?id=parent'),
+    {
+      internalPages: { postMessage: (_channel: string, payload: unknown) => {
+        messages.push({ id, theme: (payload as { resolvedTheme: string }).resolvedTheme })
+      } },
+    },
+  ))
   harness.runtime.registerAppearanceSurface = registerInternalPageAppearanceSurface
   harness.runtime.postLatestAppearance = postLatestAppearanceToInternalPage
   const tabs = surfaces.map(surface => fakeTab(surface.id, surface.url))

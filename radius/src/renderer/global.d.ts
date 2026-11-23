@@ -1228,8 +1228,6 @@ declare global {
     setMetadata?(metadata: unknown): boolean
     setOpener?(opener: ElectronWebContents | number | null): boolean
     setAudioMuted?(muted: boolean): void
-    /** Reset layout zoom and native trackpad magnification together. */
-    resetZoom?(): void
     close?(options?: ElectronWebContentsCloseOptions): Promise<ElectronWebContentsCloseResult>
     destroy(): void
     /**
