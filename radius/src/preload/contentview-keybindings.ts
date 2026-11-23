@@ -8,8 +8,9 @@ declare const hostBridge: {
 }
 
 installPageWindowDrag(window, point => hostBridge.send(PAGE_WINDOW_DRAG_CHANNEL, point))
-installYouTubePipAdSkip(window, typeof hostBridge.activateElement === 'function'
-  ? element => hostBridge.activateElement!(element)
+const activateElement = hostBridge.activateElement
+installYouTubePipAdSkip(window, typeof activateElement === 'function'
+  ? element => activateElement.call(hostBridge, element)
   : undefined)
 
 function normalizeKey(key: string): string | null {
