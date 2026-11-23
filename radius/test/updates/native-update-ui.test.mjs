@@ -86,6 +86,25 @@ test('native updater preserves errors, versions, and bounded progress', () => {
   assert.doesNotMatch(getNativeUpdatePresentation(state({ status: 'downloading', progress: NaN })).buttonLabel, /NaN/)
 })
 
+test('a cancelled restart remains actionable without hiding why it was cancelled', () => {
+  const message = 'Restart cancelled. The downloaded update is ready to retry.'
+  const cancelled = state({ status: 'ready-to-install', canInstall: true, version: 'nightly.5', message })
+  const presentation = getNativeUpdatePresentation(cancelled)
+  assert.equal(presentation.detail, message)
+  assert.equal(presentation.action, 'install-update')
+  assert.equal(presentation.enabled, true)
+  assert.equal(presentationModule.getNativeSidebarUpdatePresentation(cancelled).tooltip, message)
+  assert.equal(presentationModule.generalSettingsUpdateRow(cancelled).description, message)
+  const refreshed = presentationModule.withNativeSettingsUpdateState(settingsSnapshot(), cancelled)
+  assert.equal(refreshed.panes.general.rows[0].description, message)
+
+  const failed = state({ status: 'error', canInstall: true, error: 'Unable to restart.', message })
+  assert.equal(getNativeUpdatePresentation(failed).detail, failed.error)
+  for (const message of [undefined, '', '   ']) {
+    assert.match(getNativeUpdatePresentation(state({ canInstall: true, version: 'nightly.5', message })).detail, /nightly\.5/)
+  }
+})
+
 test('disabled builds and stale channels never offer a download or install', () => {
   for (const status of ['update-available', 'downloaded', 'ready-to-install', 'error']) {
     const stale = getNativeUpdatePresentation(state({ status, channel: 'stable', canDownload: true, canInstall: true }))
