@@ -18,6 +18,8 @@
     "../packages/logger/src/**/*",
     "../release-kit/packages/desktop-updates/src/index.ts",
     "../release-kit/packages/desktop-updates/src/electron.ts",
+    "../release-kit/packages/desktop-updates/src/update-delta.ts",
+    "../release-kit/packages/desktop-updates/src/update-delta-feed.ts",
     "../packages/chat-core/src/**/*",
     "electron.vite.config.ts",
     "internal-pages.vite.config.ts"
