@@ -5,6 +5,7 @@
 //
 //   node scripts/run-test-suites.mjs            all suites
 //   node scripts/run-test-suites.mjs settings   only test:settings (names without the test: prefix)
+//   RADIUS_TEST_SHARD=2/4 node scripts/run-test-suites.mjs   every 4th suite, starting at the 2nd (CI)
 
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -21,13 +22,23 @@ export const SUITES = [
   'windows', 'extensions', 'release-packaging',
 ]
 
+/** The suites shard `index/count` runs: every count-th suite from index (1-based). */
+export function shard(suites, spec) {
+  if (!spec) return suites
+  const match = /^(\d+)\/(\d+)$/.exec(spec)
+  const index = match ? Number(match[1]) : NaN
+  const count = match ? Number(match[2]) : NaN
+  if (!(count >= 1 && index >= 1 && index <= count)) throw new Error(`RADIUS_TEST_SHARD must be i/n with 1 <= i <= n, got ${spec}`)
+  return suites.filter((_, position) => position % count === index - 1)
+}
+
 function main(selected) {
   const unknown = selected.filter((name) => !SUITES.includes(name))
   if (unknown.length) {
     console.error(`Unknown suites: ${unknown.join(', ')}`)
     return 2
   }
-  const suites = selected.length ? selected : SUITES
+  const suites = shard(selected.length ? selected : SUITES, process.env.RADIUS_TEST_SHARD)
   const results = []
   for (const suite of suites) {
     const started = Date.now()
