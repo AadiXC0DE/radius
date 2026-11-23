@@ -108,7 +108,7 @@ test('findLinks-style lazy verb lists keep all/count/first/last/nth through the 
 test('a slow call evicted from the capped receipt history is still reported as pending', async () => {
   const review = createOperationReview(() => 'https://example.test/', { calls: 3, chars: 50_000 })
   let release!: () => void
-  const api = review.wrap({ tab: { goto: () => new Promise<void>((resolve) => { release = resolve }), title: async () => 't' } })
+  const api = review.wrap({ tab: { goto: (_url: string) => new Promise<void>((resolve) => { release = resolve }), title: async () => 't' } })
   const navigation = review.run(() => api.tab.goto('https://example.test/slow'))
   await review.run(async () => { for (let i = 0; i < 5; i += 1) await api.tab.title() })
   assert.equal(review.snapshot().operations.some((op) => op.method === 'tab.goto'), false)
@@ -121,7 +121,7 @@ test('a slow call evicted from the capped receipt history is still reported as p
 test('locator builders and a closed review leave nothing in flight', async () => {
   const review = createOperationReview(() => 'https://example.test/')
   let release!: () => void
-  const api = review.wrap({ tab: { getByRole: (role: string) => ({ click: async () => role }), goto: () => new Promise<void>((resolve) => { release = resolve }) } })
+  const api = review.wrap({ tab: { getByRole: (role: string) => ({ click: async () => role }), goto: (_url: string) => new Promise<void>((resolve) => { release = resolve }) } })
   const navigation = review.run(() => api.tab.goto('https://example.test/slow'))
   await review.run(async () => { for (let i = 0; i < 5; i += 1) await api.tab.getByRole('button').click() })
   assert.deepEqual(review.pendingOperations().map((op) => op.method), ['tab.goto'])
