@@ -1,4 +1,5 @@
 import { isBrowserTelemetryEvent, normalizeBrowserTelemetryProperties, type BrowserTelemetryEvent, type BrowserTelemetryProperties } from '@inspector/contracts'
+import { telemetryDisabled } from './observability/telemetry-switch'
 import { createBrowserTelemetryDelivery, type BrowserTelemetryDeliveryResult } from './browser-telemetry-delivery'
 import { withSentryMain } from './observability/sentry-runtime'
 
@@ -33,6 +34,7 @@ let registered = false
 let nuxDeliveryQueue = Promise.resolve()
 
 function getBackendBaseUrl(): string | null {
+  if (telemetryDisabled()) return null
   const value = import.meta.env.MAIN_VITE_INSPECTOR_API_BASE_URL?.trim()
   return value ? value.replace(/\/$/, '') : null
 }

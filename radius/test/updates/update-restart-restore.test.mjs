@@ -180,6 +180,8 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
     },
     '@main/features/settings/general-runtime-policy': loadModule('main/features/settings/general-runtime-policy.ts'),
     '@main/lib/build-metadata': { getRadiusBrowserBuildMetadata: () => buildMetadata },
+    // Update behavior, not CI's telemetry switch, is under test here.
+    '@main/lib/observability/telemetry-switch': { telemetryDisabled: () => false },
     '@main/lib/install-id': { getInstallId: () => 'test' },
     '@main/lib/observability/operation': { observeOperation: (_name, operation) => operation() },
     '@main/lib/observability/sentry-runtime': { withSentryMain() {} },
