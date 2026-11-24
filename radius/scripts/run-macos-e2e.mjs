@@ -49,13 +49,23 @@ const launchesDev = file => /\['dev'\]|run-electron-vite-dev/.test(readFileSync(
 const devFiles = files.filter(launchesDev)
 const timingFiles = files.filter(file => timingSensitive.has(file) && !devFiles.includes(file))
 const builtFiles = files.filter(file => !devFiles.includes(file) && !timingFiles.includes(file))
-const run = (group, concurrency) => group.length === 0 ? 0 : spawnSync('pnpm', ['exec', 'tsx', '--tsconfig', 'tsconfig.test.json', '--test', `--test-concurrency=${concurrency}`,
-  // TAP whatever the terminal (the virtual-display wrapper gives a TTY), and no
-  // single hung test may take a shard's whole time budget.
-  '--test-reporter=tap', '--test-timeout=900000', ...group], {
-  cwd: radiusRoot, stdio: 'inherit',
-}).status ?? 1
-const builtStatus = run(builtFiles, 2)
-const timingStatus = run(timingFiles, 1)
-const devStatus = run(devFiles, 1)
+// A phase that still runs past its budget is killed, so one hung file can
+// not consume the job's 60 minutes (budgets sum to 55).
+const MINUTE = 60_000
+const run = (group, concurrency, budgetMinutes) => {
+  if (group.length === 0) return 0
+  const result = spawnSync('pnpm', ['exec', 'tsx', '--tsconfig', 'tsconfig.test.json', '--test', `--test-concurrency=${concurrency}`,
+    // TAP whatever the terminal (the virtual-display wrapper gives a TTY); no
+    // single hung test may take a shard's whole time budget; and a file whose
+    // tests finished exits even if an app or esbuild it started still holds
+    // it open (that hung whole shards until the job timed out).
+    '--test-reporter=tap', '--test-timeout=900000', '--test-force-exit', ...group], {
+    cwd: radiusRoot, stdio: 'inherit', timeout: budgetMinutes * MINUTE, killSignal: 'SIGKILL',
+  })
+  if (result.error?.code === 'ETIMEDOUT') console.log(`[e2e] phase stopped after ${budgetMinutes} minutes: ${group.join(' ')}`)
+  return result.status ?? 1
+}
+const builtStatus = run(builtFiles, 2, 30)
+const timingStatus = run(timingFiles, 1, 10)
+const devStatus = run(devFiles, 1, 15)
 process.exit(builtStatus || timingStatus || devStatus)
