@@ -57,13 +57,14 @@ app.whenReady().then(async () => {
       const activeGuestFocusCellId=()=>null,resolveActiveGuestFocusMode=(mode)=>mode??'page';
       const shouldFocusActiveGuest=request=>request.focusMode!=='preserve'&&request.activeTabId===request.targetTabId;
       const staleElement={getBoundWebContentsId:()=>staleId,focusGuest:()=>{throw Error('stale DOM focus')}};
-      const activeContentViewRegistry={getActive:()=>staleElement,setActiveCellId:()=>{}};
+      const activeContentViewRegistry={getActive:()=>staleElement,getCell:()=>staleElement,setActiveCellId:()=>{}};
       const rendererOmniboxSessionLifecycleService={isPageFocusBlocked:()=>blocked},rendererOmniboxActivationService={getPendingRequest:()=>null};
       const asTerminalFocusTarget=target=>target,focusTerminalContentView=()=>false,fanOutInternalPageMessage=()=>{};
       window.focusTrace=[];
       const recordBenchmarkEvent=(name,data)=>window.focusTrace.push({name,data}),recordBenchmarkDuration=()=>{},ensureTabEventClientBinding=()=>{},logTabSelectionDebug=()=>{};
       let observedState={},observationCleanup=null;
       const readAcceptedNativeProjection=()=>({statesById:new Map()}),workspaceModel={
+        getLatest:()=>({splits:window.webContents.getCurrentWindowSnapshot().layout}),
         activateTabSlot:target=>{const nativeResult=window.webContents.activateTabSlot(target);return {nativeResult,snapshot:{splits:window.webContents.getCurrentWindowSnapshot().layout}}},
         activateAdjacentTabSlot:direction=>{const nativeResult=window.webContents.activateAdjacentTabSlot(direction);return {nativeResult,snapshot:{splits:window.webContents.getCurrentWindowSnapshot().layout}}}};
       const benchmarkTime=(_name,fn)=>fn(),unstable_batchedUpdates=fn=>fn(),tabFromWebContents=handle=>handle,
@@ -81,6 +82,8 @@ app.whenReady().then(async () => {
       const isLatestWorkspaceTabPinned=()=>false,scheduleActiveTabNavigationHistoryRefresh=()=>{};
       const getWebContentsNamespace=()=>window.webContents,activeTabIdFromNativeSnapshot=s=>s.activeTabId;
       const reconcileNativeWindowHandles=(_ids,snapshot)=>{activeTabIdRef.current=snapshot.activeTabId;manager.list()};
+      // Every native page is adopted up front, so slot activation never has a missing handle to reconcile.
+      const reconcileActivatedSlotHandles=()=>true;
       const foldWorkspaceSplits=()=>{},stageActiveTabCursor=()=>{},noteAcceptedNativeTabRevision=()=>{},noteAcceptedNativeLayoutRevision=()=>{},tabContentRuntimeOwner={};
       ${runtime}
       window.handoff={select:async(id,oldId)=>{
@@ -213,6 +216,17 @@ app.whenReady().then(async () => {
       const beforeViewport = await target.webContents.executeJavaScript('({focused:document.hasFocus(),input:document.activeElement?.id,visibility:document.visibilityState})')
       if (delayedViewport) {
         viewport(target)
+        // The app resumes focus on AppKit's presentation receipt, i.e. once the
+        // page is actually shown again, not on the request to show it.
+        try {
+          await waitFor(() => target.webContents.executeJavaScript('document.visibilityState==="visible"'), 'delayed viewport shown')
+        } catch (error) {
+          const { webContents: namespace } = require('electron')
+          report.delayedViewport = { slot, target: target.webContentsHandleId, old: old.webContentsHandleId,
+            tabs: w.getBrowserTabs().map(t => ({ id: t.webContentsHandleId, active: t.active, visible: t.visible })),
+            topology: namespace._getContentViewHandleDevToolsTopologyForTest?.(target.webContentsHandleId) }
+          throw error
+        }
         await w.webContents.executeJavaScript('handoff.viewportReady()')
       }
       try { await verifyInput(target, inputId, 'numbered-switch') }
