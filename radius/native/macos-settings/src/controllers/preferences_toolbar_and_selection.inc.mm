@@ -127,7 +127,8 @@
   if (modifiers != NSEventModifierFlagCommand) return NO;
   NSString* key = event.charactersIgnoringModifiers;
   BOOL back = [key isEqualToString:@"["];
-  if (!back && ![key isEqualToString:@"]"]) return NO;
+  BOOL close = [key.lowercaseString isEqualToString:@"w"];
+  if (!back && ![key isEqualToString:@"]"] && !close) return NO;
   NSWindow* source = event.window;
   NSWindow* root = source;
   while (root && root != self.window) root = root.parentWindow ?: root.sheetParent;
@@ -149,6 +150,14 @@
   for (NSWindow* child in self.window.childWindows) {
     if (![child isKindOfClass:RadiusSettingsMenuPanel.class] &&
         ![child isKindOfClass:RadiusSettingsPopoverWindow.class]) return YES;
+  }
+  if (close) {
+    // Settings is an AppKit window, not an Electron BrowserWindow. Consume
+    // its close chord before the application menu falls back to a browser tab.
+    // performClose preserves validation and the normal windowWillClose callback
+    // (including cancellation of Settings-owned OAuth flows).
+    [self.window performClose:nil];
+    return YES;
   }
   if (back) [self settingsGoBack:nil]; else [self settingsGoForward:nil];
   return YES;

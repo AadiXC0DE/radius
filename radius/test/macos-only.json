@@ -87,6 +87,7 @@
     "test/profiles/space-window-swipe-radius-e2e.test.mjs",
     "test/rampart/native-gate-electron.test.mjs",
     "test/rampart/preview-electron.test.mjs",
+    "test/settings/settings-close-native.test.mjs",
     "test/settings/space-import-native-electron.test.mjs",
     "test/settings/unified-config-integration.test.ts",
     "test/tab-tearout/cold-handoff-electron.test.mjs",
