@@ -64,8 +64,11 @@ final class RadiusTabDragWidthTests: XCTestCase {
         XCTAssertEqual(ghost.frame.width, halfwayWidth, accuracy: 0.001, "Pointer updates cannot snap or restart size")
         if targetKind == "pinned" {
           let pointer = try XCTUnwrap(ghost.superview).convert(moved, from: nil)
-          XCTAssertEqual(ghost.frame.midX, pointer.x, accuracy: 0.001)
-          XCTAssertEqual(ghost.frame.midY, pointer.y, accuracy: 0.001)
+          // The replica's origin snaps to whole device pixels, so its centre
+          // may sit up to half a pixel from a fractional pointer.
+          let pixel = 0.5 / window.backingScaleFactor + 0.001
+          XCTAssertEqual(ghost.frame.midX, pointer.x, accuracy: pixel)
+          XCTAssertEqual(ghost.frame.midY, pointer.y, accuracy: pixel)
         }
       }
       time = 0.081; clock.advance()
