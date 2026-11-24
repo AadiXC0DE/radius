@@ -24,6 +24,8 @@ import {
   attachBrowserShellChatTurnControl,
   observeBrowserShellChatTurn,
 } from '@renderer/features/chat/transport/browser-shell-chat-turn-subscription'
+import { agentBrowserPreviewStore, installAgentBrowserPreviewBridge } from '@renderer/features/browser-harness/agent-browser-preview-store'
+import { rendererAgentTabsBridgeService } from '@renderer/features/tabs/agent-tabs/renderer-agent-tabs-bridge-service'
 
 const runtimeMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('runtime'))
 const capabilityMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('capabilities'))
@@ -104,6 +106,7 @@ const chatConversationScopedPaths = new Set<string>([
   'agent.replyToPermission',
   'agent.replyToPlan',
   'agent.resolveQuestion',
+  'agent.focusBrowserPreviewTarget',
 ])
 
 const currentWindowGroupKeys = new Map<string, number>()
@@ -773,6 +776,14 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
       scopedArgs[0] as Parameters<typeof browserShell.chatPlanReply>[0],
     )
   }
+  if (path === 'agent.focusBrowserPreviewTarget') {
+    // Only the tab this chat's own preview shows, never an arbitrary tab id.
+    const request = toRecord(scopedArgs[0])
+    const webContentsId = toNumberValue(request.webContentsId)
+    const conversationId = toStringValue(request.conversationId)
+    if (webContentsId === null || !agentBrowserPreviewStore.showsTarget(conversationId, webContentsId)) return false
+    return await rendererAgentTabsBridgeService.focusTabByWebContentsId(webContentsId)
+  }
   if (path === 'agent.resolveApplicationIcon') {
     // Historical tool rows can resolve icons without an active/bound turn.
     // Forward only app identity, never arbitrary tool arguments or file data.
@@ -1063,6 +1074,20 @@ export function subscribeRadiusCoreBrowserShellPath(
       return window.browserShell.onChatBackgroundTasksChanged((payload) => {
         if (payload.conversationId === conversationId) emit(payload)
       })
+    }
+    if (path === 'agent.browserPreview') {
+      // Frames reach the host renderer (it owns turn control); forward this
+      // chat's frames to its full-page chat surface.
+      const conversationId = requireChatConversationId(path, scope)
+      const preview = window.browserShell.browserHarnessPreview
+      if (!preview) return () => {}
+      installAgentBrowserPreviewBridge()
+      const kind = toStringValue(args[0])
+      if (kind === 'end') return preview.onEnd((event) => { if (event.conversationId === conversationId) emit(event) })
+      if (kind === 'visibility') {
+        return preview.onVisibility?.((event) => { if (event.conversationId === conversationId) emit(event) }) ?? (() => {})
+      }
+      return preview.onFrame((frame) => { if (frame.conversationId === conversationId) emit(frame) })
     }
     // Conversation-scoped (no turn id): fires when main starts a turn the
     // renderer didn't request, e.g. a background-task follow-up.

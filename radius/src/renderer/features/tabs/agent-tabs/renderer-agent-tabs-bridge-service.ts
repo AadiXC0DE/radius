@@ -68,6 +68,14 @@ export class RendererAgentTabsBridgeService {
     this.runtime = runtime
   }
 
+  /** Bring the tab hosting `webContentsId` to the front if this window owns it. */
+  async focusTabByWebContentsId(webContentsId: number): Promise<boolean> {
+    const tab = this.runtime?.browser.tabs.find((candidate) => candidate.webContentsId === webContentsId)
+    if (!this.runtime || !tab) return false
+    await this.runtime.switchTab(tab.tabId)
+    return true
+  }
+
   release(owner: object): boolean {
     if (this.owner !== owner) return false
     this.stop()
