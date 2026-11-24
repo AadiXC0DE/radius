@@ -48,7 +48,10 @@ test(process.env.RADIUS_CHAT_THEME_ONLY === '1' ? 'Space themes match real chat 
   try { code = await new Promise((done, fail) => { child.once('exit', done); child.once('error', fail) }) }
   finally { clearTimeout(timer) }
   await writeFile(join(output, 'runtime.log'), log)
-  const report = JSON.parse(await readFile(join(output, 'result.json'), 'utf8'))
+  // A fixture that throws while loading never writes result.json; show why.
+  const report = JSON.parse(await readFile(join(output, 'result.json'), 'utf8').catch(error => {
+    throw new Error(`Fixture wrote no result (exit ${code}): ${error.message}\n${log.slice(-6000)}`)
+  }))
   console.log(`Live cursor evidence: ${output}`)
   assert.equal(code, 0, report.error || `See ${output}/result.json`)
   assert.equal(report.passed, true)
