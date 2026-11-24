@@ -141,7 +141,9 @@ async function main() {
       const move = page.dispatchMouseMove({ x: 340, y: 280 })
       await delay(100)
       inFlight = inspect()
-      assert(inFlight.animating, 'The native pointer travels while browser input waits')
+      assert(inFlight.animating, `The native pointer travels while browser input waits: ${JSON.stringify({ inFlight,
+        animate: shouldAnimateBrowserHarnessCursorInput(tab.webContents.id),
+        animationSettings: require('electron').systemPreferences.getAnimationSettings() })}`)
       assert(inFlight.points.at(-1).t > 500, 'Native bridge accepts the full Cua trajectory')
       assert.equal(await tab.webContents.executeJavaScript('window.inputEvents.length'), eventsBefore, 'No page input before native arrival')
       assert.equal(inFlight.pressed, false, 'Travel does not show a premature button press')
