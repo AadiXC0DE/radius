@@ -2,6 +2,7 @@
    and one quiet toolbar. Keep these shared by boot DOM and React. */
 .chat-input-card {
   --chat-input-bg: #fff;
+  --chat-input-send-hover-bg: color-mix(in srgb, var(--theme-fg-primary, #191919) 94%, var(--chat-input-bg));
   --chat-input-border: rgba(0, 0, 0, 0.08);
   --chat-input-shadow: 0 2px 5px #00000004, 0 8px 40px #00000004;
   container-type: inline-size;
@@ -22,9 +23,13 @@
 .chat-input-card .chat-input-send {
   background: var(--theme-fg-primary, #191919);
   color: var(--chat-input-bg);
+  transition: background-color var(--interaction-duration, 80ms);
 }
 
-.chat-input-card .chat-input-send:hover:not(:disabled) { opacity: 0.85; }
+/* Blend only the fill: fading the entire control washes out its arrow too. */
+.chat-input-card .chat-input-send:hover:not(:disabled) {
+  background: var(--chat-input-send-hover-bg);
+}
 .chat-input-card .chat-input-send:disabled { opacity: 0.45; }
 
 .chat-input-toolbar-leading { flex: 1 1 0; }
@@ -43,7 +48,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-input-card, .chat-input-model-toggle { transition: none; }
+  .chat-input-card, .chat-input-model-toggle, .chat-input-card .chat-input-send { transition: none; }
 }
 
 
