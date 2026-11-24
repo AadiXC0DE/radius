@@ -27,7 +27,10 @@ if (process.platform !== 'darwin') {
 console.log(`[e2e] ${files.length} of ${requested.length || e2e.length} files${process.env.RADIUS_TEST_SHARD ? ` (shard ${process.env.RADIUS_TEST_SHARD})` : ''}`)
 // Each file launches its own app; two at a time keeps them from starving
 // each other for CPU and window-server time on a 6-core runner.
-const result = spawnSync('pnpm', ['exec', 'tsx', '--tsconfig', 'tsconfig.test.json', '--test', '--test-concurrency=2', ...files], {
+const result = spawnSync('pnpm', ['exec', 'tsx', '--tsconfig', 'tsconfig.test.json', '--test', '--test-concurrency=2',
+  // TAP whatever the terminal (the virtual-display wrapper gives a TTY), and no
+  // single hung test may take a shard's whole time budget.
+  '--test-reporter=tap', '--test-timeout=900000', ...files], {
   cwd: radiusRoot, stdio: 'inherit',
 })
 process.exit(result.status ?? 1)
