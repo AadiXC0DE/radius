@@ -46,7 +46,7 @@ async function runCase({ name, count, closingIndex, activeIndex, trackingIndex, 
       sidebarWidth: 320, sidebarCollapsed: false, dark: name === 'last', tabGroups: [], tabSections: [], splitPaneToolbars: [],
       chatPanel: { mode: 'closed', surfaceId: null, browserViewId: null, conversationId: null },
       singlePaneLayout: { ...fixture.singlePaneLayout, enabled: true, targetWebContentsId: native.active },
-      tabs: win.getBrowserTabs().map(t => ({ ...fixture.tabs[0], tabId: t.webContentsHandleId,
+      tabs: win.getBrowserTabs().map(t => ({ ...fixture.tabs[0], agentControlId: undefined, tabId: t.webContentsHandleId,
         title: `Tab ${ids.indexOf(t.webContentsHandleId) + 1}`, url: t.url, active: t.webContentsHandleId === native.active,
         pinned: t.pinned, favicons: [], loading: false })) }
   }

@@ -43,9 +43,9 @@ app.whenReady().then(async () => {
   }
   for (const count of [1, 3]) { for (const dark of [false, true]) {
     state.dark = dark
-    state.tabs = [...Array.from({ length: count }, (_, index) => ({ ...fixture.tabs[0], tabId: index + 1,
+    state.tabs = [...Array.from({ length: count }, (_, index) => ({ ...fixture.tabs[0], agentControlId: undefined, tabId: index + 1,
       title: `Pinned ${index + 1}`, active: false, pinned: true, audible: false, favicons: [] })),
-    { ...fixture.tabs[0], tabId: 99, title: 'Selected normal tab', active: true, pinned: false, audible: false, favicons: [] }]
+    { ...fixture.tabs[0], agentControlId: undefined, tabId: 99, title: 'Selected normal tab', active: true, pinned: false, audible: false, favicons: [] }]
     // Exercise deselection on reused rows as well as their initial fill.
     state.tabs[0].active = true; state.tabs.at(-1).active = false; state.activeTabId = 1
     publish(); await settle()
