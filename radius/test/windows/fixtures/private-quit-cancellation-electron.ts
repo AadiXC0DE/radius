@@ -42,7 +42,7 @@ app.whenReady().then(async () => {
     return display.bounds
   }
   const context = vm.createContext({
-    app, BrowserWindow, queueMicrotask, observeWindowQuitCancellation,
+    app, BrowserWindow, queueMicrotask, observeWindowQuitCancellation, process,
     appQuitRequested: false, updateRestartWindowCloseGuarded: false, startupNativeNuxInProgress: false,
     deletingSpaceIds: new Set(), changingSpaceProfileIds: new Set(), spaceIdsByWindow: spaces,
     profileSpaceHost: (window: BrowserWindow) => window,
