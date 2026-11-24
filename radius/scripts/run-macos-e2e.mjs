@@ -4,7 +4,7 @@
 // macOS. RADIUS_TEST_SHARD=i/n runs every n-th file starting at the i-th.
 
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { shard } from './run-test-suites.mjs'
@@ -13,7 +13,12 @@ const radiusRoot = fileURLToPath(new URL('..', import.meta.url))
 const { e2e } = JSON.parse(readFileSync(new URL('../test/macos-only.json', import.meta.url), 'utf8'))
 // RADIUS_E2E_FILES (space-separated, relative to radius/) narrows the run,
 // e.g. to re-test one failing file from a ci-try branch or a manual run.
-const requested = (process.env.RADIUS_E2E_FILES ?? '').split(/\s+/).filter(Boolean)
+// A ci-try branch can instead commit test/ci-try-e2e-files.txt (push runs
+// have no inputs); pull request and manual runs ignore it.
+const tryList = new URL('../test/ci-try-e2e-files.txt', import.meta.url)
+const fromTryBranch = process.env.GITHUB_EVENT_NAME === 'push' && existsSync(tryList)
+  ? readFileSync(tryList, 'utf8') : ''
+const requested = (process.env.RADIUS_E2E_FILES || fromTryBranch).split(/\s+/).filter(Boolean)
 const files = shard(requested.length ? requested : e2e, process.env.RADIUS_TEST_SHARD)
 if (process.platform !== 'darwin') {
   console.log('[e2e] macOS only; skipping')
