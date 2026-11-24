@@ -787,6 +787,21 @@ describe('ChatInput runtime controls', () => {
       expect(onQueueWithContent).toHaveBeenCalledTimes(1)
     })
 
+    it.each(['MacIntel', 'Win32'])('does not send a held approval key after its card disappears on %s', async (platform) => {
+      vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+      const { input, onQueueWithContent, onSteerWithContent } = await renderStreamingComposer()
+      await pressEnter(input, { repeat: true, metaKey: platform === 'MacIntel', ctrlKey: platform === 'Win32' })
+      expect(onQueueWithContent).not.toHaveBeenCalled()
+      expect(onSteerWithContent).not.toHaveBeenCalled()
+      expect(input.value).toBe('follow-up')
+      const send = vi.fn()
+      await act(async () => root.render(<ChatInput value="follow-up" onChange={() => {}} editor={{ onSendWithContent: send }} />))
+      await pressEnter(input, { repeat: true, metaKey: platform === 'MacIntel', ctrlKey: platform === 'Win32' })
+      expect(send).not.toHaveBeenCalled()
+      await pressEnter(input, { metaKey: platform === 'MacIntel', ctrlKey: platform === 'Win32' })
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+
     it('uses Ctrl+Enter for the opposite action on Windows and ignores IME Enter', async () => {
       vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
       const { input, onQueueWithContent, onSteerWithContent } = await renderStreamingComposer()

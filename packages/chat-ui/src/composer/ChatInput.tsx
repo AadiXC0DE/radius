@@ -814,6 +814,13 @@ export function ChatInput({
 
   const handleEditorKeyDown = (event: KeyboardEvent) => {
     if (event.isComposing) return false
+    // An approval can disappear between keydown and keyup. Never let a held
+    // approval/send key submit the draft after that card releases its scope.
+    if (event.key === 'Enter' && event.repeat && !event.shiftKey && !event.altKey) {
+      event.preventDefault()
+      event.stopPropagation()
+      return true
+    }
     if (event.key === 'c' && event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && isStreaming && onStop && (keybindings.isMac || editorRef.current?.state.selection.empty !== false)) {
       event.preventDefault()
       onStop()
