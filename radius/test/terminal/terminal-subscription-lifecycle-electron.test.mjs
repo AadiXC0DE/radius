@@ -32,6 +32,8 @@ test('real WebContents release terminal subscriptions and closed-page caches', {
     bundle: true,
     platform: 'node',
     format: 'cjs',
+    // Main-process path aliases (@shared/...); stdin has no tsconfig of its own.
+    tsconfig: join(radius, 'tsconfig.node.json'),
     external: ['electron'],
     outfile: join(runDir, 'lifecycle.cjs'),
     plugins: [{
@@ -47,16 +49,18 @@ test('real WebContents release terminal subscriptions and closed-page caches', {
   // Include the real terminal IPC helper and broadcast bodies without starting
   // PTYs or importing unrelated project/agent services.
   const terminalSource = await readFile(join(radius, 'src/main/lib/terminal/terminal-session.ts'), 'utf8')
-  const start = terminalSource.indexOf('function broadcast<T>')
-  const end = terminalSource.indexOf('function clampCols', start)
-  assert(start >= 0 && end > start)
+  // Subscriber publish (formerly `broadcast`) through subscribe/unsubscribe;
+  // the per-target data batcher after them needs session constants, so stop there.
+  const start = terminalSource.indexOf('function publishToTerminalSubscribers<T>')
+  const end = terminalSource.indexOf('export function publishTerminalDataToSubscriber', start)
+  assert(start >= 0 && end > start, 'terminal-session.ts subscriber helpers moved')
   const terminalCode = terminalSource.slice(start, end).replaceAll('export ', '')
   await writeFile(join(runDir, 'terminal-api.cjs'), ts.transpileModule([
     "const { BrowserWindow, webContents } = require('electron')",
     "const { TerminalEventSubscribers } = require('./lifecycle.cjs')",
     'const terminalEventSubscribers = new TerminalEventSubscribers()',
     terminalCode,
-    'module.exports = { subscribeTerminalEvent, unsubscribeTerminalEvent, broadcast, terminalEventSubscribers }',
+    'module.exports = { subscribeTerminalEvent, unsubscribeTerminalEvent, broadcast: publishToTerminalSubscribers, terminalEventSubscribers }',
   ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)
   const env = { ...process.env, RADIUS_LISTENER_TEST_DIR: runDir }
   delete env.ELECTRON_RUN_AS_NODE
