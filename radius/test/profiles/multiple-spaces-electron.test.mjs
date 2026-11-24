@@ -19,7 +19,7 @@ test('two Spaces share Profile cookies, retain native tabs, and restore separate
     ['src/main/features/native-shell/native-space-command-router.ts', 'commands'],
     ['src/main/features/tabs/tab-session-store.ts', 'sessions'],
   ]) await esbuild.build({ entryPoints: [join(radius, entry)], bundle: true, platform: 'node', format: 'cjs',
-    outfile: join(dir, `${name}.cjs`), external: ['electron'], define: { 'import.meta.env': '{}' },
+    outfile: join(dir, `${name}.cjs`), external: ['electron'], loader: { '.node': 'copy' }, define: { 'import.meta.env': '{}' },
     tsconfig: join(radius, 'tsconfig.test.json'), plugins: [{ name: 'owned-profile-fixture', setup(build) {
       build.onResolve({ filter: /\/profile-registry$/ }, () => ({ path: 'profile-registry', namespace: 'fixture' }))
       build.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents:

@@ -474,6 +474,7 @@ async function collect(app,hostId,spaces) {
 }
 
 for(const scenario of matrix) test(`Space deletion retains full Radius state (${scenario.name})`,{timeout:240000,skip: !enabled ? 'Set RADIUS_SPACE_DELETION_E2E=1 after building Radius' : process.platform !== 'darwin' ? 'macOS native Spaces integration' : false},async()=>{
+  await mkdir(join(repoRoot,'tmp'),{recursive:true})
   const runDir=await mkdtemp(join(repoRoot,'tmp/w04-matrix-'))
   console.log(`W04 ${scenario.name} ${runDir}`)
   const fixture=await makeFixture(runDir)

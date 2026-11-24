@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
@@ -25,6 +25,7 @@ class VisibleRadius extends RadiusProcess {
 test('full Radius rapid swipes, accidental close, and relaunch retain every Space session', {
   skip: !enabled || process.platform !== 'darwin', timeout: 240_000,
 }, async () => {
+  await mkdir(join(repoRoot, 'tmp'), { recursive: true })
   const runDir = await mkdtemp(join(repoRoot, 'tmp/space-window-e2e-'))
   console.log(`Space window full-app evidence: ${runDir}`)
   const fixture = await makeFixture(runDir)

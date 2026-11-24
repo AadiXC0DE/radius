@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, realpath } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
@@ -24,6 +24,7 @@ class CloseProbeRadius extends RadiusProcess {
 for (const split of [false, true]) test(`Radius retained Spaces + terminal/web, split=${split}: Quit and restore`, {
   skip: !enabled, timeout: 240_000,
 }, async () => {
+  await mkdir(join(root, 'tmp'), { recursive: true })
   const dir = await mkdtemp(join(root, 'tmp/terminal-space-quit-'))
   console.log(`Full Radius quit evidence: ${dir}`)
   const fixture = await makeFixture(dir)
