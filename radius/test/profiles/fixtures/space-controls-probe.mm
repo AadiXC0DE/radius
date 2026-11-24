@@ -151,7 +151,13 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
     NSPoint location = [window.contentView convertPoint:NSMakePoint([point[@"x"] doubleValue], [point[@"y"] doubleValue]) toView:nil];
     NSView* hit = [window.contentView hitTest:[window.contentView.superview convertPoint:location fromView:nil]];
     if (![NSStringFromClass(hit.class) isEqualToString:@"RenderWidgetHostViewCocoa"]) {
-      napi_throw_error(env, nullptr, "Native page did not regain pointer ownership"); return nullptr;
+      NSMutableArray* chain = [NSMutableArray array];
+      for (NSView* view = hit; view && view != window.contentView.superview; view = view.superview) {
+        [chain addObject:[NSString stringWithFormat:@"%@ %@", NSStringFromClass(view.class), NSStringFromRect(view.frame)]];
+      }
+      NSString* message = [NSString stringWithFormat:@"Native page did not regain pointer ownership: %@",
+        [chain componentsJoinedByString:@" < "]];
+      napi_throw_error(env, nullptr, message.UTF8String); return nullptr;
     }
     for (NSNumber* type in @[@(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp)]) {
       NSEvent* event = [NSEvent mouseEventWithType:(NSEventType)type.unsignedIntegerValue location:location modifierFlags:0

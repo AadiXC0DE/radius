@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import console from 'node:console'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { RadiusProcess, makeFixture, seedSpace, canonicalSnapshot } from './space-deletion-radius-e2e.test.mjs'
+import { RadiusProcess, makeFixture, seedSpace, canonicalSnapshot } from '../lib/space-deletion-radius-app.mjs'
 
 // Uses the built production app, native swipe routing, and a disposable profile.
 // No shipped debug hooks or global mouse/keyboard events are added.
@@ -25,6 +25,7 @@ class VisibleRadius extends RadiusProcess {
 test('full Radius rapid swipes, accidental close, and relaunch retain every Space session', {
   skip: !enabled || process.platform !== 'darwin', timeout: 240_000,
 }, async () => {
+  await mkdir(join(repoRoot, 'tmp'), { recursive: true })
   const runDir = await mkdtemp(join(repoRoot, 'tmp/space-window-e2e-'))
   console.log(`Space window full-app evidence: ${runDir}`)
   const fixture = await makeFixture(runDir)

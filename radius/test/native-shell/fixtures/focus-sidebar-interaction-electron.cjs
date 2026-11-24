@@ -59,7 +59,7 @@ async function main() {
       tabGroups: [], tabSections: [], splitPaneToolbars: [], splitLayout: native.layout,
       singlePaneLayout: { ...fixture.singlePaneLayout, enabled: true, targetWebContentsId: native.snapshot.activeTabId,
         permissionPromptId: null, permissionPromptHost: null, permissionPromptKind: null, extensionActions: [] },
-      tabs: win.getBrowserTabs().map(t => ({ ...fixture.tabs[0], tabId: t.webContentsHandleId,
+      tabs: win.getBrowserTabs().map(t => ({ ...fixture.tabs[0], agentControlId: undefined, tabId: t.webContentsHandleId,
         title: `Tab ${ids.indexOf(t.webContentsHandleId) + 1}`, url: t.url, pinned: false, loading: false, audible: false, favicons: [],
         active: t.webContentsHandleId === native.snapshot.activeTabId,
         agentControlId: claimed && t.webContentsHandleId === ids[0] ? 'owned:turn' : null })) }

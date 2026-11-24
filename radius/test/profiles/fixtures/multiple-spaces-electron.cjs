@@ -83,6 +83,9 @@ const controller = createProfileSpaces({ spaceId: window => window.space, hasSpa
 const context = vm.createContext({ spaceRegistry: registry, createdSpaceDrafts: new Map(),
   spaceForWindow: window => registry.get(window.space), getWindowContext: () => ({ mode: 'browser' }),
   refreshNativeProfileSpaces: refresh, selectBrowserSpace: (source, id) => controller.switchTo(source, id),
+  // The rest of what production createBrowserSpace reads from main/index.ts.
+  profileSpaces: controller, beginSpaceOperation: () => ({ finish() {} }),
+  ProfileSpaceSwitchCancelledError: class ProfileSpaceSwitchCancelledError extends Error {},
 })
 vm.runInContext(fs.readFileSync(join(dir, 'create-space.js'), 'utf8'), context)
 store.registerTabSessionHandlers(() => profile.id)

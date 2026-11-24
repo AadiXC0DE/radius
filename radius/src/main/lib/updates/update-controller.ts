@@ -27,6 +27,7 @@ import {
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
 import { getRadiusBrowserBuildMetadata } from '@main/lib/build-metadata'
+import { telemetryDisabled } from '@main/lib/observability/telemetry-switch'
 import { getInstallId } from '@main/lib/install-id'
 import { radiusReleaseKitProduct } from './release-kit-product'
 import { syncUpdateProgressWindow } from './update-progress-window'
@@ -47,7 +48,11 @@ let pendingPassiveNativeUpdatePrompt: {
 } | null = null
 let passiveNativeUpdatePromptFocusListenerRegistered = false
 const dismissedNativeUpdatePrompts = new Set<string>()
-const buildMetadata = getRadiusBrowserBuildMetadata()
+// Update checks report the install to Release Kit, so the telemetry switch
+// turns them off along with Sentry and product analytics.
+const buildMetadata = telemetryDisabled()
+  ? { ...getRadiusBrowserBuildMetadata(), updateChecksEnabled: false }
+  : getRadiusBrowserBuildMetadata()
 const updateDebugLoggingEnabled =
   process.env.RADIUS_BROWSER_DEBUG_UPDATES === '1' ||
   process.env.RELEASE_KIT_DEBUG_UPDATES === '1'

@@ -11,7 +11,7 @@ import { setTimeout } from 'node:timers'
 import process from 'node:process'
 import console from 'node:console'
 import test from 'node:test'
-import { makeFixture, until, json } from '../profiles/last-surface-close-radius-e2e.test.mjs'
+import { makeFixture, until, json } from '../lib/last-surface-close-radius-app.mjs'
 
 const radius = resolve(import.meta.dirname,'../..'), repo=resolve(radius,'..')
 const enabled=process.env.RADIUS_PACKAGED_CLOSE_UPDATE_E2E==='1' && process.env.CODEX_VIRTUAL_DISPLAY_ID
@@ -20,7 +20,8 @@ test('signed packaged Radius installs through ShipIt, relaunches a new version a
   // compression. Each signed package can take eight minutes on a busy host.
   // Keep the actual install/relaunch deadline below at 240 seconds; a slow
   // packager must not consume the runtime acceptance budget before launch.
-  skip:!enabled,timeout:30*60*1000,
+  // Needs Developer ID signing and ShipIt, so it never runs on app CI runners.
+  skip:!enabled && 'Set RADIUS_PACKAGED_CLOSE_UPDATE_E2E=1 on a Mac with Developer ID signing and a virtual display',timeout:30*60*1000,
 },async()=>{
   const customDist=process.env.RADIUS_PACKAGED_ELECTRON_DIST
   const receiptPath=customDist && join(customDist,'build-receipt.json')

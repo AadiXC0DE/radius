@@ -102,16 +102,17 @@ async function main() {
     assert(rowFrames.length >= 5 && rowFrames.length <= currentRows.length, 'only the viewport and overscan need native rows')
     const diagnostics = JSON.parse(addon.getNativeBrowserShellOmniboxDiagnosticsForTest(shellId))
     assert.equal(diagnostics.suggestionCount, currentRows.length, 'recycling must retain all results')
-    assert(rowFrames.every(row => row.height === 44), 'Search Tabs uses normal picker rows')
+    // Picker rows are RadiusNativeOmniboxPanelLayout.paletteRowHeight/Pitch.
+    assert.deepEqual([...new Set(rowFrames.map(row => row.height))], [36], 'Search Tabs uses normal picker rows')
     // The probe reports unflipped NSWindow coordinates, unlike the list.
-    assert.equal(Math.abs(rowFrames[2].y - rowFrames[1].y), 48, 'normal 4-point gap between rows')
+    assert.equal(Math.abs(rowFrames[2].y - rowFrames[1].y), 38, 'normal 2-point gap between rows')
     assert.deepEqual(currentRows.filter(row => row.sectionTitle).map(row => row.sectionTitle), ['Open Tabs', 'Recently Closed'])
     assert.deepEqual(currentRows.slice(-3).map(row => row.title), ['Show More', 'History', 'Bookmarks'])
     assert(addon.replaceNativeBrowserShellOmniboxTextForTest(shellId, currentPrompt, 'Owned page'))
     await until(() => currentRows.length === 3, 'filtered results')
     assert.equal(currentRows[0].title, 'Owned page')
     assert.equal(win.getBrowserTabs().length, 1)
-    report.cases.push({ entry, scope: 'Search Tabs', filtered: true, noNewTab: true, rowHeight: 44, rowPitch: 48 })
+    report.cases.push({ entry, scope: 'Search Tabs', filtered: true, noNewTab: true, rowHeight: 36, rowPitch: 38 })
     addon.hideNativeBrowserShellOmnibox(shellId, currentPrompt)
   }
   nativeSearch.dispose()

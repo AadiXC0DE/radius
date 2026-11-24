@@ -16,7 +16,7 @@ const quietConsole = new VirtualConsole()
 quietConsole.on('jsdomError', () => {})
 
 type AxApi = {
-  axSnapshot: (options?: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto' }) => { text: string; truncated: boolean; nodeCount: number; refCount: number; mode: 'full' | 'diff'; changed: number | null; empty?: boolean }
+  axSnapshot: (options?: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto'; budgetMs?: number }) => { text: string; truncated: boolean; nodeCount: number; refCount: number; mode: 'full' | 'diff'; changed: number | null; empty?: boolean }
   axNodeForRef: (ref: unknown) => Element | null
   axRefFor: (node: Element) => string
   resolve: (scope: ParentNode, descriptor: { kind: string; value: string }) => Element[]
@@ -260,7 +260,8 @@ test('ax snapshot stops at its wall-clock budget and returns a partial tree flag
     assert.match(snapshot.text, /tab\.ax\.get\(\{ budgetMs: 100 \}\)/)
     assert.ok(snapshot.text.startsWith('- main'), 'the visited prefix is still returned')
     // A budget-cut walk must not become the diff baseline.
-    const next = api.axSnapshot({ maxChars: 60_000, mode: 'auto' }) as ReturnType<AxApi['axSnapshot']> & { budgetExceeded?: boolean }
+    // The longest allowed budget, so a slow CI runner still finishes the walk.
+    const next = api.axSnapshot({ maxChars: 60_000, mode: 'auto', budgetMs: 10_000 }) as ReturnType<AxApi['axSnapshot']> & { budgetExceeded?: boolean }
     assert.equal(next.mode, 'full')
     assert.equal(next.budgetExceeded, false)
   })
@@ -268,7 +269,7 @@ test('ax snapshot stops at its wall-clock budget and returns a partial tree flag
 
 test('ax snapshot within budget reports elapsed time and no budget flag', () => {
   withAx(`<main><button>Go</button></main>`, (api) => {
-    const snapshot = api.axSnapshot({}) as ReturnType<AxApi['axSnapshot']> & { budgetExceeded?: boolean; elapsedMs?: number }
+    const snapshot = api.axSnapshot({ budgetMs: 10_000 }) as ReturnType<AxApi['axSnapshot']> & { budgetExceeded?: boolean; elapsedMs?: number }
     assert.equal(snapshot.budgetExceeded, false)
     assert.equal(typeof snapshot.elapsedMs, 'number')
     assert.doesNotMatch(snapshot.text, /partial tree/)

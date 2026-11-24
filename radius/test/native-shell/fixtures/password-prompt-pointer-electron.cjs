@@ -30,7 +30,10 @@ async function main() {
   const tab = win.getBrowserTabs()[0], id = tab.webContentsHandleId
   const state = { ...fixture, shellId: 'prompt-pointer', revision: 1, nativeRevision: 1, nativeLayoutRevision: 1,
     activeTabId: id, sidebarWidth: 250, sidebarCollapsed: false, dark: false, tabGroups: [], tabSections: [],
-    tabs: [{ ...fixture.tabs[0], tabId: id, title: 'Owned page', url: tab.url, active: true, pinned: false }],
+    // agentControlId: the protocol fixture's agent claim would cover the page
+    // (RadiusNativeAgentControlView) and swallow every click under test.
+    tabs: [{ ...fixture.tabs[0], tabId: id, title: 'Owned page', url: tab.url, active: true, pinned: false,
+      agentControlId: undefined }],
     splitLayout: { slots: [{ id: 'one', root: { kind: 'leaf', id: 'cell', tabId: id } }], activeSlotId: 'one', focusedCellId: 'cell' },
     singlePaneLayout: { ...fixture.singlePaneLayout, enabled: true, targetWebContentsId: id }, splitPaneToolbars: [] }
   const handle = win.getNativeWindowHandle()

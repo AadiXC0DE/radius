@@ -317,7 +317,7 @@ function startProjectControlsMarkup(projectAttachment?: NewtabTabSnapshot['proje
 }
 
 function defaultBrowserPromptMarkup(): string {
-  return `<section class="newtab-default-browser-prompt" aria-label="Default browser suggestion"><div class="newtab-default-browser-copy"><span>Radius works best as your default browser</span></div><div class="newtab-default-browser-actions"><button type="button" class="newtab-default-browser-secondary">Try for 7 days</button><button type="button" class="newtab-default-browser-primary">Set default</button><button type="button" class="newtab-default-browser-dismiss" aria-label="Dismiss default browser suggestion"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m18 6-12 12M6 6l12 12"/></svg></button></div></section>`
+  return `<section class="newtab-default-browser-prompt" aria-label="Default browser suggestion"><div class="newtab-default-browser-copy"><span class="newtab-default-browser-copy-full">Radius works best as your default browser</span><span class="newtab-default-browser-copy-compact">Make Radius your default</span></div><div class="newtab-default-browser-actions"><button type="button" class="newtab-default-browser-secondary">Try for 7 days</button><button type="button" class="newtab-default-browser-primary">Set default</button><button type="button" class="newtab-default-browser-dismiss" aria-label="Dismiss default browser suggestion"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m18 6-12 12M6 6l12 12"/></svg></button></div></section>`
 }
 
 function startScreenMarkup(projectAttachment?: NewtabTabSnapshot['projectAttachment']): string {

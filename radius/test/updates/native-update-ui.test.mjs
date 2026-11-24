@@ -181,7 +181,7 @@ test('native progress refresh avoids auth probes and slow snapshots cannot rewin
   assert.equal(closed, true)
 })
 
-function controllerHarness(initial = state(), runtime = { enabled: false, idleSeconds: 0 }) {
+function controllerHarness(initial = state(), runtime = { enabled: false, idleSeconds: 0 }, { telemetryDisabled = false } = {}) {
   let current = initial
   let options
   const calls = []
@@ -228,13 +228,14 @@ function controllerHarness(initial = state(), runtime = { enabled: false, idleSe
     '@main/features/settings/settings-preferences-store': { getNativeSettingsPreferences: () => ({ updateAutomatically: runtime.enabled }) },
     '@main/features/settings/general-runtime-policy': loadModule('main/features/settings/general-runtime-policy.ts'),
     '@main/lib/build-metadata': { getRadiusBrowserBuildMetadata: () => current.buildMetadata },
+    '@main/lib/observability/telemetry-switch': { telemetryDisabled: () => telemetryDisabled },
     '@main/lib/install-id': { getInstallId: () => 'test-install' },
     '@main/lib/observability/operation': { observeOperation: (_name, operation) => operation() },
     '@main/lib/observability/sentry-runtime': { withSentryMain() {} },
     './release-kit-product': { radiusReleaseKitProduct: {} },
     './update-progress-window': { syncUpdateProgressWindow() {} },
   })
-  return { controller, publish, calls }
+  return { controller, publish, calls, updaterOptions: () => options }
 }
 
 test('native actions check nightly, download, preserve the session, then install exactly once', async () => {
@@ -256,6 +257,13 @@ test('native actions check nightly, download, preserve the session, then install
   assert.ok(states.includes('checking'))
   assert.ok(states.includes('ready-to-install'))
   unsubscribe()
+})
+
+test('the telemetry switch turns off update checks, which report the install to Release Kit', () => {
+  const enabled = controllerHarness(state({ buildMetadata: { releaseChannel: 'nightly', updateChecksEnabled: true } }))
+  assert.equal(enabled.updaterOptions().state.buildMetadata.updateChecksEnabled, true)
+  const disabled = controllerHarness(state({ buildMetadata: { releaseChannel: 'nightly', updateChecksEnabled: true } }), undefined, { telemetryDisabled: true })
+  assert.equal(disabled.updaterOptions().state.buildMetadata.updateChecksEnabled, false)
 })
 
 test('ready updates install without a second check or download', async () => {

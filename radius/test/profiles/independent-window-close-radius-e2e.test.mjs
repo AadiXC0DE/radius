@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { RadiusProcess, makeFixture, buildFingerprint, until, json, seedSpace, collectSurface, compareSurfaces, canonicalSnapshot } from './last-surface-close-radius-e2e.test.mjs'
+import { RadiusProcess, makeFixture, buildFingerprint, until, json, seedSpace, collectSurface, compareSurfaces, canonicalSnapshot } from '../lib/last-surface-close-radius-app.mjs'
 
 // Full product main/renderer/native windows, all hidden; no virtual display or
 // input. PWA uses actual preload IPC; popup uses the actual guest window.open.
@@ -104,10 +104,14 @@ for (const scenario of matrix) test(`independent window close: ${scenario.name}`
     await app.main('await __w01Independent.flush();return true')
     result.savedBefore = await app.main('return __w01Independent.saved("default")')
     if (scenario.order !== 'quit') {
-      const close = scenario.order === 'browser-first' ? root : auxiliary.id
-      const survivor = scenario.order === 'browser-first' ? auxiliary : result.windowsBefore.find(row => row.id === root)
+      // Close the physical surface a user closes: the browser's host window,
+      // not the Space runtime id (with two Spaces the other runtime keeps it).
+      const browser = result.windowsBefore.find(row => row.id === root)
+      const close = scenario.order === 'browser-first' ? browser.hostId : auxiliary.id
+      const survivor = scenario.order === 'browser-first' ? auxiliary : browser
       await app.closeSurface(close)
-      await until('selected physical surface closed or app exited', async () => app.exit || !(await windows(app)).some(row => row.id === close))
+      await until('selected physical surface closed or app exited', async () => app.exit
+        || !(await windows(app)).some(row => row.id === close || row.hostId === close))
       await sleep(750)
       result.exitAfterFirstClose = app.exit
       if (!app.exit) result.windowsAfterFirstClose = await windows(app)

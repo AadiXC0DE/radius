@@ -6,6 +6,7 @@ import { TabManager } from '../../../src/renderer/features/tabs/runtime/tab-mana
 import { browserShellTabExtrasFromMetadata } from '../../../src/renderer/features/tabs/state/tab-extras-store'
 import { findSlotContainingTab, visibleTabIds } from '../../../src/renderer/features/tabs/lib/tab-slots'
 import { parseTerminalPopoutPageUrl } from '../../../src/shared/internal-pages/urls'
+import { rendererChatRuntimeService } from '../../../src/renderer/features/chat/host/renderer-chat-runtime-service'
 
 export async function run({ action, pinned, nested, project, opensNewTab }) {
   window.browserShell ??= {}
@@ -60,7 +61,11 @@ export async function run({ action, pinned, nested, project, opensNewTab }) {
     const leafIds = visibleTabIds(findSlotContainingTab(after.layout, id).root)
     return { id, sourceId: source.id, sourceUrl: source.url, beforeIds: before.ids, afterIds: after.ids,
       groupId, createdGroupId: state.groupId, activeTabId: after.activeTabId, leafIds,
-      metadata: browserShellTabExtrasFromMetadata(state.metadata), expectedProject: context.groupProject,
+      metadata: browserShellTabExtrasFromMetadata(state.metadata),
+      // A fresh chat split starts with its source tab's runtime selection.
+      expectedProject: action === 'new-chat-in-group'
+        ? { ...context.groupProject, startChatRuntime: rendererChatRuntimeService.getRuntimeSelectionForTab(source.id) }
+        : context.groupProject,
       attached, commits, terminal: parseTerminalPopoutPageUrl(commits[0]?.targetUrl),
       parity: ns.getCurrentWindowNativeTabModelParity(),
       creationSnapshots: snapshots.map(snapshot => {

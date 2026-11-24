@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import console from 'node:console'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { RadiusProcess, makeFixture } from '../profiles/space-deletion-radius-e2e.test.mjs'
+import { RadiusProcess, makeFixture } from '../lib/space-deletion-radius-app.mjs'
 
 // Built production Radius, disposable profile, explicit Electron and display.
 // RADIUS_POPUP_READINESS_E2E=1 RADIUS_ELECTRON_EXEC_PATH=/exact/Electron \
 //   virtual-display-run ... -- node --test test/tabs/popup-space-readiness-radius-e2e.test.mjs
 const root = resolve(import.meta.dirname, '../../..')
 const enabled = process.env.RADIUS_POPUP_READINESS_E2E === '1'
+// Importing RadiusProcess from the Space deletion file also registers its
+// tests here; they write under <repo>/tmp, which a clean checkout lacks.
+if (enabled) await mkdir(join(root, 'tmp'), { recursive: true })
 const until = async (label, read, timeout = 10_000) => {
   const end = Date.now() + timeout
   while (Date.now() < end) { const value = await read(); if (value) return value; await delay(50) }
@@ -109,6 +112,10 @@ test('standalone login popup shows without a Space sidebar, completes and retrie
     await writeFile(join(runDir, 'result.json'), JSON.stringify({ passed: true, input: 'trusted-CDP', results }, null, 2))
   } catch (error) {
     await writeFile(join(runDir, 'result.json'), JSON.stringify({ passed: false, input: 'trusted-CDP', error: error.stack, results }, null, 2))
+    // CI keeps no artifacts: surface the failing launch's own log tail.
+    const generation = processes.length
+    const log = await readFile(join(runDir, `app-${generation}.log`), 'utf8').catch(() => '')
+    console.log(`--- app-${generation}.log tail ---\n${log.slice(-6000)}`)
     throw error
   } finally {
     for (const app of processes) if (!app.exit) await app.cleanupFailure()

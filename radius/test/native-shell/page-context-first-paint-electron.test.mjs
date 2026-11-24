@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -9,8 +10,14 @@ import { setTimeout, clearTimeout } from 'node:timers'
 import { log } from 'node:console'
 import { createRequire } from 'node:module'
 
+// The production chat page built by `pnpm build` (build:internal-pages);
+// RADIUS_CHAT_BUILD points elsewhere.
+const chatBuild = process.env.RADIUS_CHAT_BUILD
+  || resolve(import.meta.dirname, '../../out/internal-pages/chat')
+
 test('production chat preserves seeded controls through hydration and reordered host snapshots', {
-  skip: !process.env.RADIUS_ELECTRON_EXEC_PATH || !process.env.RADIUS_CHAT_BUILD,
+  skip: !process.env.RADIUS_ELECTRON_EXEC_PATH ? 'Set RADIUS_ELECTRON_EXEC_PATH to the Electron fork binary'
+    : !existsSync(join(chatBuild, 'index.html')) ? `Build the chat internal page first (${chatBuild})` : false,
   timeout: 60_000,
 }, async () => {
   const runDir = await mkdtemp(join(tmpdir(), 'radius-page-context-paint-'))
@@ -21,7 +28,7 @@ test('production chat preserves seeded controls through hydration and reordered 
     tsconfig: 'tsconfig.web.json', outfile: join(runDir, 'workspace-presentation.cjs'),
     stdin: { resolveDir: radius, contents: `export { applyRuntimeProviderModelsFromSettingsPreferences } from './src/renderer/features/chat/runtime/browser-shell-runtime-provider-data'; export { createClaudeCodeModelCatalog } from './src/shared/claude-code/claude-code-model-catalog'; export { buildNewtabPresentationSeed, newtabPresentationSeedWithRuntimePatch } from './src/renderer/features/tabs/runtime/newtab-presentation-seed'; export { withNewtabPresentationSeed } from './src/shared/internal-pages/newtab-presentation-seed'; export { withWorkspaceTabPresentation } from './src/renderer/features/tabs/lib/workspace-tab-descriptor'; export { withChatCreationSeed, chatCreationScopeKey } from './src/shared/chat/chat-creation-seed';` } })
   const env = { ...process.env, RADIUS_PAGE_CONTEXT_PAINT_RUN: runDir,
-    RADIUS_CHAT_BUILD: resolve(process.env.RADIUS_CHAT_BUILD),
+    RADIUS_CHAT_BUILD: chatBuild,
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([{ scheme: 'radius', privileges: {
       standard: true, secure: true, supportFetchAPI: true, corsEnabled: true,
     } }]),

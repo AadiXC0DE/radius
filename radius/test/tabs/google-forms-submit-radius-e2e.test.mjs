@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 import WebSocket from 'ws'
+import { macosEventPostingAccess } from '../helpers/macos-event-posting.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, '../../..')
@@ -305,6 +306,10 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
     ELECTRON_EARLY_REGISTER_SCHEMES: '[{"scheme":"radius","privileges":{"standard":true,"secure":true,"supportFetchAPI":true,"corsEnabled":true}}]',
     ELECTRON_OS_CRYPT_APP_NAME: 'Radius Test',
     VITE_DEV_PORT: String(vitePort),
+    // These checks read the React shell's <contentview> elements and sidebar
+    // rows, which the default AppKit shell does not render; the test bridge
+    // lets a launch pick the React shell instead.
+    VITE_RADIUS_NATIVE_SHELL: '0',
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
     MAIN_VITE_WORKOS_CLIENT_ID: process.env.MAIN_VITE_WORKOS_CLIENT_ID || 'client_test_radius_google_forms',
@@ -627,7 +632,11 @@ function createGoogleFormLikeServer() {
 if (process.platform !== 'darwin') {
   test('Radius submits a Google Forms-shaped page without crashing', { skip: 'macOS local Electron smoke only' }, () => {})
 } else {
-  test('Radius submits a Google Forms-shaped page without crashing', { timeout: 180_000 }, async () => {
+  // The form is filled and submitted with posted CGEvent clicks on macOS.
+  const nativeInput = macosEventPostingAccess()
+  test('Radius submits a Google Forms-shaped page without crashing', {
+    skip: nativeInput.allowed ? false : nativeInput.reason, timeout: 180_000,
+  }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'radius-google-forms-e2e-'))
     await mkdir(dirname(debugLogPath), { recursive: true })

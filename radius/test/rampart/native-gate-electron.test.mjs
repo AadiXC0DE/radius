@@ -8,7 +8,8 @@ import { execFileSync, spawn } from 'node:child_process'
 import process from 'node:process'
 import { setTimeout, clearTimeout } from 'node:timers'
 
-test('native fork text gate with the real Rampart utility worker', { timeout: 240000 }, async context => {
+// Needs a locally built Electron fork; app CI has none, so it skips there.
+test('native fork text gate with the real Rampart utility worker', { timeout: 240000, skip: process.env.RAMPART_NATIVE_ROOT ? false : 'Set RAMPART_NATIVE_ROOT to a built Electron fork worktree (fork-side test, not run in app CI)' }, async context => {
   assert.match(execFileSync('/usr/sbin/sysctl', ['-n', 'hw.model'], { encoding: 'utf8' }).trim(), /^VirtualMac/, 'Run native tests inside Tart with scripts/electron-vm-tests.mjs --rampart-root')
   assert(process.env.RAMPART_NATIVE_ROOT, 'Set RAMPART_NATIVE_ROOT to the exact built Electron worktree root')
   const lane = await realpath(process.env.RAMPART_NATIVE_ROOT)

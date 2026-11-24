@@ -31,7 +31,12 @@ test('terminal follows live Radius colors without losing output, selection or sc
     import { applyTerminalProfileColor, subscribeTerminalTheme } from './src/renderer/features/terminal/terminal-theme';
     import { PROFILE_COLOR_PALETTE } from './src/shared/profiles/palette';
     const check = (condition, message) => { if (!condition) throw Error(message) };
-    const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    // Two frames, then any CSS transition the change started: a computed color
+    // read mid-transition is an interpolated (oklab) value, not the theme's.
+    const paint = async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {})));
+    };
     const rgb = hex => [1,3,5].map(offset => parseInt(hex.slice(offset, offset + 2),16));
     const luminance = hex => rgb(hex).map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4)
       .reduce((sum,n,i) => sum + n * [.2126,.7152,.0722][i],0);
@@ -69,7 +74,9 @@ test('terminal follows live Radius colors without losing output, selection or sc
           // the renderer; mismatches produce dark seams and incorrect OSC colors.
           const sample = document.createElement('canvas'); sample.width = sample.height = 1;
           const ctx = sample.getContext('2d'); ctx.fillStyle = getComputedStyle(surface).backgroundColor; ctx.fillRect(0,0,1,1);
-          check(Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3)).join() === rgb(theme.background).join(), 'padding/canvas seam');
+          const painted = Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3)).join();
+          check(painted === rgb(theme.background).join(), 'padding/canvas seam: ' + JSON.stringify({ mode, profile: profile.id,
+            css: getComputedStyle(surface).backgroundColor, painted, theme: theme.background }));
           const last = terminal.wasmTerm.getLine(terminal.wasmTerm.getCursor().y)[0];
           check([last.fg_r,last.fg_g,last.fg_b].join() === rgb(theme.foreground).join(), 'parser colors did not update');
           check(text() === initial && terminal.getSelection() === selected && terminal.getScrollbackLength() === history && terminal.viewportY === scroll, 'theme reset retained state');

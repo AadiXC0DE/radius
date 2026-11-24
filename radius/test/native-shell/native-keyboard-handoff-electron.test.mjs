@@ -70,8 +70,10 @@ test('native pages receive keyboard input after runtime navigation and already-p
     child.once('error', reject); child.once('exit', resolveExit)
   }) } finally { clearTimeout(timer) }
   await writeFile(join(runDir, 'electron.log'), output)
-  assert.equal(status, 0, `${runDir}\n${output.slice(-2000)}`)
-  const report = JSON.parse(await readFile(join(runDir, 'result.json'), 'utf8'))
+  // The fixture records its failure in result.json; Electron's own output is
+  // usually empty.
+  const report = JSON.parse(await readFile(join(runDir, 'result.json'), 'utf8').catch(() => '{}'))
+  assert.equal(status, 0, `${runDir}\n${JSON.stringify(report)}\n${output.slice(-2000)}`)
   assert.equal(report.passed, true, JSON.stringify(report))
   assert.equal(report.stages.length, 8)
   assert(report.stages.every(stage => stage.focused && stage.keyReceived && stage.shortcutReceived))

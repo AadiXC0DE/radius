@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, realpath } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import test from 'node:test'
 import console from 'node:console'
-import { RadiusProcess, makeFixture, until, json, seedSpace, collectSurface, compareSurfaces } from '../profiles/last-surface-close-radius-e2e.test.mjs'
+import { RadiusProcess, makeFixture, until, json, seedSpace, collectSurface, compareSurfaces } from '../lib/last-surface-close-radius-app.mjs'
 
 // Full built Radius and a real Ghostty/PTY page. No updater substitution: this
 // gate verifies ordinary Quit + restart, not ShipIt installation.
@@ -24,6 +24,7 @@ class CloseProbeRadius extends RadiusProcess {
 for (const split of [false, true]) test(`Radius retained Spaces + terminal/web, split=${split}: Quit and restore`, {
   skip: !enabled, timeout: 240_000,
 }, async () => {
+  await mkdir(join(root, 'tmp'), { recursive: true })
   const dir = await mkdtemp(join(root, 'tmp/terminal-space-quit-'))
   console.log(`Full Radius quit evidence: ${dir}`)
   const fixture = await makeFixture(dir)
