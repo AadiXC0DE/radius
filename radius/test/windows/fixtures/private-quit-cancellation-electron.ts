@@ -17,6 +17,8 @@ const report = { passed: false, error: '', version: process.versions.electron,
   afterVeto: { phase: '', requested: true }, nativeVeto: false,
   privateSurvived: false, privateObserverCount: 0, ordinary: [] as number[],
   flushed: [] as { windowId: number, tabs: number[] }[], displays: [] as unknown[] }
+// Progress on stdout, so a hang shows the last stage reached.
+const stage = (name: string) => console.log(`[private-quit-fixture] ${name}`)
 const save = () => writeFileSync(join(dir, 'result.json'), JSON.stringify(report, null, 2))
 const fail = (error: unknown) => { report.error = String(error instanceof Error ? error.stack : error); save(); app.exit(1) }
 app.setPath('userData', join(dir, 'profile'))
@@ -97,6 +99,7 @@ app.whenReady().then(async () => {
   })
   context.appQuitLifecycle = lifecycle
   vm.runInContext(__W01_QUIT_PRODUCTION_SOURCE__, context)
+  stage('production hooks installed')
   app.on('before-quit', event => lifecycle.beforeQuit(event))
   app.on('will-quit', event => {
     lifecycle.willQuit(event)
@@ -110,6 +113,7 @@ app.whenReady().then(async () => {
   })
   const privateWindow = context.createPrivateBrowsingWindowForProfile({ id: 'private-fixture', partition: 'private-fixture' }) as BrowserWindow
   report.privateObserverCount = privateWindow.listenerCount('browser-window-close-cancelled')
+  stage('private window created')
   await ready.get(privateWindow.id)
   for (let i = 0; i < 100 && !privateWindow.getBrowserTabs()[0]?.webContents; i++) await delay(20)
   const tab = privateWindow.getBrowserTabs()[0]
@@ -128,8 +132,10 @@ app.whenReady().then(async () => {
   const veto = new Promise<void>(resolve => privateWindow.once('browser-window-close-cancelled', () => {
     report.nativeVeto = true; resolve()
   }))
+  stage('guest beforeunload armed; closing private window')
   privateWindow.close()
   await veto
+  stage('native veto received')
   await delay(80)
   report.afterVeto = { phase: lifecycle.phase, requested: context.appQuitRequested }
   report.privateSurvived = !privateWindow.isDestroyed() &&
@@ -141,6 +147,7 @@ app.whenReady().then(async () => {
     await ready.get(window.id)
   }
   save()
+  stage('ordinary windows ready; quitting')
   await privateWindow.webContents.executeJavaScript('window.allowClose = true')
   app.quit()
 }).catch(fail)
