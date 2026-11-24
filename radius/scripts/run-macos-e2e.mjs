@@ -24,6 +24,11 @@ if (process.platform !== 'darwin') {
   console.log('[e2e] macOS only; skipping')
   process.exit(0)
 }
+// An empty file list would make `node --test` discover every test instead.
+if (!files.length) {
+  console.log('[e2e] no files in this shard')
+  process.exit(0)
+}
 console.log(`[e2e] ${files.length} of ${requested.length || e2e.length} files${process.env.RADIUS_TEST_SHARD ? ` (shard ${process.env.RADIUS_TEST_SHARD})` : ''}`)
 // Each file launches its own app; two at a time keeps them from starving
 // each other for CPU and window-server time on a 6-core runner.
