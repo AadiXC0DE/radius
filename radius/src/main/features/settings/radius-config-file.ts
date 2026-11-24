@@ -22,6 +22,8 @@ export const RUNTIME_PREFERENCE_KEYS = new Set([
   'defaultDownloadDirectory', 'openAtLogin',
   'agentHarnessModelCatalogs', 'agentHarnessModelCatalogsByCredentialSource',
   'agentHarnessModelCatalogActiveCacheKeys',
+  // Remembered composer picks are machine state, not hand-declared settings.
+  'chatLastUsedRuntime',
 ])
 
 export function preferenceConfigPath(key: string): string[] {

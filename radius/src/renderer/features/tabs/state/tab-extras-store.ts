@@ -12,6 +12,12 @@ export type BrowserShellTabExtras = {
   chatPageContext?: ChatPageContextSeed
   /** Draft selection and initial runtime for a fresh conversation in this tab. */
   startChatRuntime?: BrowserShellRuntimeSelection
+  /**
+   * The draft selection was pinned for the user (a remembered pick at birth,
+   * or what the draft showed when a pick elsewhere changed the memory), not
+   * chosen in this tab. Such a draft still leaves a signed-out provider.
+   */
+  startChatRuntimePinned?: boolean
   activeConversationId?: string
   profileId?: string
   projectPath?: string
@@ -96,6 +102,7 @@ export function browserShellTabExtrasFromMetadata(metadata: unknown): BrowserShe
   }
   const extras: BrowserShellTabExtras = {
     ...(startChatRuntime ? { startChatRuntime } : {}),
+    ...(startChatRuntime && value['startChatRuntimePinned'] === true ? { startChatRuntimePinned: true } : {}),
     ...(chatPageContext ? { chatPageContext } : {}),
     ...(profileId ? { profileId } : {}),
     ...(projectPath ? { projectPath } : {}),

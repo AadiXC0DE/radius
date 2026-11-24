@@ -33,6 +33,13 @@ export interface NewtabPresentationSeed {
     intelligenceTotalBars: number
     showIntelligence: boolean
     showSpeed: boolean
+    /**
+     * `tab` marks the runtime of one specific chat (an existing conversation,
+     * or a new chat born in a project with its own remembered pick), not the
+     * shared new-chat default. The page presents it until its host snapshot
+     * arrives and never caches it as the next new tab's seed.
+     */
+    scope?: 'tab'
   }
 }
 
@@ -138,6 +145,7 @@ export function parseNewtabPresentationRuntime(value: unknown): NewtabPresentati
     intelligenceTotalBars: normalizedIntelligenceTotalBars,
     showIntelligence: value.showIntelligence !== false,
     showSpeed: value.showSpeed === true,
+    ...(value.scope === 'tab' ? { scope: 'tab' as const } : {}),
   }
 }
 

@@ -151,3 +151,31 @@ test('creation carries a successful empty branch lookup separately from a missin
     else Reflect.deleteProperty(globalThis, 'window')
   }
 })
+
+test('a known chat always boots on its own runtime, even when it equals the shared default', async t => {
+  const { chatPresentationSeedForUrl, seedChatCreation } = await import('../../src/renderer/features/tabs/runtime/chat-creation-seed')
+  const { rendererProfilesStore } = await import('../../src/renderer/features/profiles/state/renderer-profiles-store')
+  const { rendererChatHostStore } = await import('../../src/renderer/features/chat/host/renderer-chat-host-store')
+  const { rendererChatRuntimeService } = await import('../../src/renderer/features/chat/host/renderer-chat-runtime-service')
+  const { readNewtabPresentationSeedFromUrl } = await import('../../src/shared/internal-pages/newtab-presentation-seed')
+  const { buildChatPageUrl: chatPageUrl } = await import('../../src/shared/chat/chat-url')
+  const profile = { id: 'profile', name: 'Profile', colorId: 'blue', createdAt: 1, updatedAt: 1 }
+  t.mock.method(rendererProfilesStore, 'getSnapshot', () => ({ ready: true, currentProfile: profile, profiles: [profile] }))
+  const shared = readNewtabPresentationSeedFromUrl(seedChatCreation('radius://chat/', { profileId: profile.id }))!
+  assert.equal(shared.runtime.scope, undefined)
+
+  const state = createInitialBrowserShellChatHostState()
+  t.mock.method(rendererChatHostStore, 'getSnapshot', () => ({
+    ...state, runtimeByConversationId: { 'known-chat': shared.runtime.selection },
+  }))
+  t.mock.method(rendererChatRuntimeService, 'getRuntimeSelection', () => shared.runtime.selection)
+
+  // Unmarked, the page would prefer what it last remembered for this chat,
+  // which is stale once the model was changed from another surface.
+  const known = chatPresentationSeedForUrl(chatPageUrl('known-chat'), shared)!
+  assert.equal(known.runtime.scope, 'tab')
+  assert.deepEqual(known.runtime.selection, shared.runtime.selection)
+  // A chat the host has not heard of yet has nothing better than the shared seed.
+  assert.equal(chatPresentationSeedForUrl(chatPageUrl('unknown-chat'), shared), shared)
+  assert.equal(chatPresentationSeedForUrl('radius://chat/', shared), shared)
+})

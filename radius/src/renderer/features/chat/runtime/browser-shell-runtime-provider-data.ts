@@ -328,6 +328,21 @@ export function credentialSourceForRuntimeModel(
     ?? catalog.models.find(isSelectableRuntimeModel)?.credentialSource
 }
 
+/** Whether this provider's current catalog offers the model under that exact sign-in or configuration. */
+export function runtimeModelOffersCredentialSource(
+  provider: BrowserShellRuntimeProvider,
+  model: string | null | undefined,
+  credentialSource: string | null | undefined,
+): boolean {
+  const source = credentialSource?.trim()
+  const catalog = modelCatalogForProvider(provider)
+  if (!source || !catalog || !model) return false
+  const runtimeModel = runtimeModelForProvider(provider, model)
+  return catalog.models.some((option) => (
+    option.id === runtimeModel && isSelectableRuntimeModel(option) && option.credentialSource === source
+  ))
+}
+
 export function capabilitiesForRuntimeProvider(
   provider?: BrowserShellRuntimeProvider | null,
 ): BrowserShellChatCapabilities {

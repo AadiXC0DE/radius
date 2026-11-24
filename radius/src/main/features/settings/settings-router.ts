@@ -29,6 +29,7 @@ import { setAppearancePreference } from '@main/features/appearance/appearance-co
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { buildSettingsImportPane } from './settings-snapshot-builder'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
+import { recordChatLastUsedRuntime } from '@shared/chat/last-used-runtime'
 import { getRadiusConfig } from './radius-config'
 import { setConfiguredContentBlocking } from './content-blocking-config'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
@@ -757,10 +758,36 @@ export async function connectAgentHarnessFromChat(
   }
 }
 
+/**
+ * Remember an explicit composer pick so the next new chat starts on it:
+ * per project when the chat has one, otherwise for chats outside projects.
+ */
+export function recordNativeChatRuntimeUse(projectPath: string | null, selection: unknown): void {
+  const current = getNativeSettingsPreferences().chatLastUsedRuntime
+  const next = recordChatLastUsedRuntime(current, projectPath, selection)
+  if (next === current) return
+  updateNativeSettingsPreferences({ chatLastUsedRuntime: next })
+  broadcastSettingsPreferences()
+}
+
+/** An explicitly declared default must take effect, so it replaces the remembered pick it would lose to. */
+function alignLastUsedRuntimeWithDeclaredDefault(patch: { model?: string; intelligenceLevel?: string }): void {
+  const current = getNativeSettingsPreferences().chatLastUsedRuntime
+  if (!current.global) return
+  const { global: remembered, ...rest } = current
+  updateNativeSettingsPreferences({
+    chatLastUsedRuntime: patch.model
+      // A different model invalidates the remembered credential, effort and speed.
+      ? rest
+      : { ...rest, global: { ...remembered, intelligenceLevel: patch.intelligenceLevel } },
+  })
+}
+
 export function setNativeDefaultChatModel(model: string): void {
   const trimmed = model.trim()
   if (!trimmed) return
   writeRadiusDeclaredChatDefaults({ model: trimmed })
+  alignLastUsedRuntimeWithDeclaredDefault({ model: trimmed })
   broadcastSettingsPreferences()
   scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
 }
@@ -768,6 +795,7 @@ export function setNativeDefaultChatModel(model: string): void {
 export function setNativeDefaultChatEffort(effort: string): void {
   if (!isPiCodexIntelligenceLevel(effort)) return
   writeRadiusDeclaredChatDefaults({ intelligenceLevel: effort })
+  alignLastUsedRuntimeWithDeclaredDefault({ intelligenceLevel: effort })
   broadcastSettingsPreferences()
   scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
 }

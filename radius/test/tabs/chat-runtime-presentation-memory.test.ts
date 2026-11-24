@@ -145,7 +145,9 @@ test('the chat page paints and keeps a restored chat on its remembered runtime',
   assert.match(bootShell, /options\.chatRuntime \? \{ runtime: options\.chatRuntime \} : options\.presentationSeed/)
 
   // React: the remembered runtime outranks the shared default, never a snapshot.
-  assert.match(main, /BOOT_CHAT_RUNTIME\.chatId === resolvedChatId/)
+  assert.match(main, /BOOT_CHAT_RUNTIME\.chatId === \(resolvedChatId \?\? null\)/)
+  // A runtime the host put in the URL for this chat outranks what the page remembers.
+  assert.match(boot, /if \(tabScopedUrlSeed\) return \{ chatId: bootChatId, runtime: tabScopedUrlSeed\.runtime \}/)
   assert.match(main, /if \(!snapshotRuntime\) return localRuntimeOverride \?\? rememberedChatRuntime \?\? defaultRuntime/)
   // Presentation only: an existing chat sends once its own snapshot has arrived.
   assert.match(main, /const presentingRememberedRuntime = !snapshot\?\.runtime && !sendsOwnChoice && rememberedChatRuntime !== null/)

@@ -342,4 +342,9 @@ test('runtime-only birth metadata survives profile bootstrap and roundtrips draf
     { metadataExtras: extras, storedExtras: { profileId: 'profile' } }, false),
     { effectiveExtras: extras, replaceStoredExtras: true })
   assert.equal(browserShellTabExtrasFromMetadata({ radius: { tabExtras: { startChatRuntime: { model: 42 } } } }), undefined)
+  // "Pinned for the user" survives a restart with the selection, and means nothing without one.
+  const pinned = { ...extras, startChatRuntimePinned: true }
+  assert.deepEqual(browserShellTabExtrasFromMetadata(browserShellMetadataWithTabExtras(undefined, pinned, false)), pinned)
+  assert.deepEqual(browserShellTabExtrasFromMetadata({ radius: { tabExtras: { profileId: 'profile', startChatRuntimePinned: true } } }),
+    { profileId: 'profile' })
 })

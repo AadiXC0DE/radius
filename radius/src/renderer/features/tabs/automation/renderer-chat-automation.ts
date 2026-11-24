@@ -1,5 +1,6 @@
 import type { RadiusAutomationErrorCode } from '@sandbox-technologies/radius-cli/protocol'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import type { NewtabStartChatResult } from '@shared/internal-pages/newtab-commands'
 
 import { normalizeProjectRootPath, projectIdForRootPath } from '@renderer/features/chat/lib/chat-project-domain'
@@ -108,7 +109,15 @@ export interface ProjectChatOpenServices {
   groups: () => readonly TabGroup[]
   /** The live native group id of a workspace group, or null when it has none yet. */
   nativeGroupId: (groupId: string) => number | null
-  openTab: (url: string, options: { active: false; expectedRevision?: number; group?: number }) => Promise<number | null>
+  openTab: (url: string, options: {
+    active: false
+    expectedRevision?: number
+    group?: number
+    /** The project the tab is born in, so its first frame is already that project's chat. */
+    tabExtras?: BrowserShellTabExtras
+  }) => Promise<number | null>
+  /** The tab extras that carry a project from the first frame. */
+  projectTabExtras: (projectPath: string) => BrowserShellTabExtras
   splitWithNewTab: (anchorTabId: number, url: string, options: {
     activeTab: 'anchor' | 'created'
     direction?: AutomationProjectChatOpenRequest['direction']
@@ -168,6 +177,10 @@ export async function openAutomationProjectChat(
       active: false,
       expectedRevision: request.expectedRevision,
       ...(group !== null ? { group } : {}),
+      // Born in its project, like the split above. A tab created as a plain
+      // chat and attached afterwards paints the shared default model first
+      // and switches to the project's own when the attachment lands.
+      tabExtras: services.projectTabExtras(projectPath),
     })
   }
   if (tabId === null) return null

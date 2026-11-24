@@ -10,8 +10,10 @@ import type { SettingsPreferencesSnapshot } from '@renderer/features/settings/st
 import thinkingLevelIndicator from '@inspector/chat-core/thinking-level-indicator'
 import { runtimeModelIconName } from '@renderer/features/chat/runtime/runtime-model-icon'
 import {
+  newChatRuntimeDefaultsFromSettings,
   resolveBrowserShellRuntimeSelection,
   resolveInitialRuntimeSelection,
+  type NewChatRuntimeScope,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import {
   intelligenceOptionsForRuntimeModel,
@@ -63,13 +65,27 @@ export function newtabPresentationSeedWithRuntimePatch(
   })
 }
 
+/** A seed for one specific chat. See `NewtabPresentationSeed['runtime']['scope']`. */
+export function tabScopedNewtabPresentationSeed(
+  seed: NewtabPresentationSeed,
+  selection: BrowserShellRuntimeSelection,
+): NewtabPresentationSeed {
+  const { revision: _revision, ...runtime } = selection
+  return createNewtabPresentationSeed({
+    profile: seed.profile,
+    runtime: { ...presentationRuntimeForSelection(runtime), scope: 'tab' },
+  })
+}
+
 export function buildNewtabPresentationSeed(
   profile: BrowserShellProfileRecord,
   settingsPreferences: SettingsPreferencesSnapshot,
   agentAuthStatuses?: BrowserShellAgentAuthStatuses | null,
+  /** The project a new chat is born in. Omit for chats outside projects. */
+  scope?: NewChatRuntimeScope | null,
 ): NewtabPresentationSeed {
   const profileColor = resolveProfileColor(profile)
-  const selection = resolveInitialRuntimeSelection(settingsPreferences.declaredChatDefaults, {
+  const selection = resolveInitialRuntimeSelection(newChatRuntimeDefaultsFromSettings(settingsPreferences, scope), {
     agentExecutionMode: 'project',
     agentAuthStatuses,
   })

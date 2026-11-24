@@ -27,6 +27,11 @@ import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import { getRadiusConfig } from './radius-config'
 import { preferenceConfigPath, RUNTIME_PREFERENCE_KEYS } from './radius-config-file'
 import { mergeModelFavorites, parseModelFavorites } from '@shared/chat/model-favorites'
+import {
+  EMPTY_CHAT_LAST_USED_RUNTIME_MEMORY,
+  parseChatLastUsedRuntimeMemory,
+  type ChatLastUsedRuntimeMemory,
+} from '@shared/chat/last-used-runtime'
 
 export type NativeSettingsPreferences = {
   chatModelFavorites: Record<string, boolean>
@@ -54,6 +59,8 @@ export type NativeSettingsPreferences = {
   agentHarnessModelCatalogsByCredentialSource: AgentHarnessModelCatalogsByCredentialSource
   agentHarnessModelCatalogActiveCacheKeys: Record<string, string>
   agentHarnessActiveSetupLanes: Record<string, string>
+  /** What the user last picked in a composer, outside projects and per project. Seeds new chats. */
+  chatLastUsedRuntime: ChatLastUsedRuntimeMemory
   /** Omit experimental Anthropic API beta features from Claude Code requests. */
   claudeCodeDisableExperimentalBetas: boolean
   /** Claude Code chats may move to a Mac added with `radius machine add`, and back. */
@@ -154,6 +161,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   agentHarnessModelCatalogsByCredentialSource: {},
   agentHarnessModelCatalogActiveCacheKeys: {},
   agentHarnessActiveSetupLanes: {},
+  chatLastUsedRuntime: EMPTY_CHAT_LAST_USED_RUNTIME_MEMORY,
   claudeCodeDisableExperimentalBetas: false,
   claudeCodeOtherMacs: false,
   claudeCodeLendSignIn: false,
@@ -212,6 +220,7 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     ),
     agentHarnessModelCatalogActiveCacheKeys: parseStringRecord(next.agentHarnessModelCatalogActiveCacheKeys),
     agentHarnessActiveSetupLanes: parseStringRecord(next.agentHarnessActiveSetupLanes),
+    chatLastUsedRuntime: parseChatLastUsedRuntimeMemory(next.chatLastUsedRuntime),
     claudeCodeDisableExperimentalBetas: Boolean(next.claudeCodeDisableExperimentalBetas),
     claudeCodeOtherMacs: next.claudeCodeOtherMacs === true,
     claudeCodeLendSignIn: next.claudeCodeLendSignIn === true,

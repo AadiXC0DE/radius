@@ -23,7 +23,7 @@ function snapshots(target: NewtabHostWebContents) {
     postTab: (_target, payload) => post('newtab:tab-snapshot', payload),
     recentProjects: state([]), resolveInitialRuntimeSelection: () => ({ provider: 'inspector', model: 'test', revision: 1 }) as ReturnType<RendererNewtabSnapshotDependencies['resolveInitialRuntimeSelection']>,
     settings: state({ preferences: {}, hydrated: true, revision: 1, enterDuringTurn: 'queue',
-      declaredChatDefaults: { model: 'test', permissions: 'manual' }, piRuntimeModelOverrides: {}, agentHarnessRuntimeCatalogs: {}, agentHarnessModelCatalogs: {} }),
+      declaredChatDefaults: { model: 'test', permissions: 'manual' }, chatLastUsedRuntime: { projects: {} }, piRuntimeModelOverrides: {}, agentHarnessRuntimeCatalogs: {}, agentHarnessModelCatalogs: {} }),
     skills: state({ status: 'ready', skills: [] }), tabExtras: state({}),
     subscribeReady: listener => { ready = listener; return () => {} },
     timers: { setTimeout: callback => { const id = ++timerId; timers.set(id, callback); return id },

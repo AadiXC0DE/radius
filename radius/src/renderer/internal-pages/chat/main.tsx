@@ -1626,7 +1626,7 @@ function ChatInternalPage({
     : startRuntimeOverride
   // Until the host answers, an existing chat keeps the runtime it last
   // presented instead of flashing the shared new-chat default.
-  const rememberedChatRuntime = BOOT_CHAT_RUNTIME && BOOT_CHAT_RUNTIME.chatId === resolvedChatId
+  const rememberedChatRuntime = BOOT_CHAT_RUNTIME && BOOT_CHAT_RUNTIME.chatId === (resolvedChatId ?? null)
     ? BOOT_CHAT_RUNTIME.runtime.selection : null
   const runtime = React.useMemo(() => {
     if (firstSubmitRuntime) return firstSubmitRuntime
@@ -1736,7 +1736,11 @@ function ChatInternalPage({
       return
     }
     setStartRuntimeOverride(nextRuntime)
-    postChatCommand({ type: 'select-start-runtime', runtime: nextRuntime })
+    postChatCommand({
+      type: 'select-start-runtime',
+      runtime: nextRuntime,
+      ...(source === 'model' || source === 'intelligence' || source === 'speed' ? { userPick: true } : {}),
+    })
   }, [postChatCommand, resolvedChatId, runtime, setFirstSubmitRuntime])
 
   const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
@@ -3755,6 +3759,7 @@ function ChatInternalPage({
       type: 'select-runtime',
       chatId: resolvedChatId,
       runtime: runtimePatch,
+      userPick: true,
     })
   }, [
     applyOptimisticRuntimePatch,
@@ -3786,6 +3791,7 @@ function ChatInternalPage({
       type: 'select-runtime',
       chatId: resolvedChatId,
       runtime: runtimePatch,
+      userPick: true,
     })
   }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model])
 
@@ -3800,6 +3806,7 @@ function ChatInternalPage({
       type: 'select-runtime',
       chatId: resolvedChatId,
       runtime: runtimePatch,
+      userPick: true,
     })
   }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model])
 

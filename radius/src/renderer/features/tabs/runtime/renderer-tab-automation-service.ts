@@ -1,3 +1,4 @@
+import type { BrowserShellTabExtras } from '../state/tab-extras-store'
 import type {
   RadiusAutomationErrorCode,
   RadiusAutomationEventInput,
@@ -23,7 +24,7 @@ export interface RendererTabAutomationBinding {
   navigate: (tab: WebContentsHandle, url: string) => Promise<void>
   openTab: (
     url: string,
-    options: { active: boolean; expectedRevision?: number; group?: number },
+    options: { active: boolean; expectedRevision?: number; group?: number; tabExtras?: BrowserShellTabExtras },
   ) => Promise<number | null>
   workspaceModel: TabWorkspaceModel
 }
@@ -91,6 +92,7 @@ async function openProjectChatThroughWindowServices(
       return typeof group === 'object' && group !== null && typeof group.groupId === 'number' ? group.groupId : null
     },
     openTab: (url, options) => binding.openTab(url, options),
+    projectTabExtras: (projectPath) => workspaceTabExtras(workspaceTabDescriptorForProjectPath(projectPath)),
     splitWithNewTab: (anchorTabId, url, options) => workspaceModel.splitWithNewTab(anchorTabId, url, {
       ...options,
       cause: { source: 'radius', label: 'automation.tab.open-project-chat-split' },

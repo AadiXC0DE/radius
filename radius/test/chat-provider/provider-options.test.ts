@@ -567,6 +567,7 @@ test('settings preferences snapshot derives catalogs at the renderer boundary', 
       snapshot.piRuntimeModelOverrides,
       snapshot.agentHarnessRuntimeCatalogs,
       snapshot.declaredChatDefaults,
+      snapshot.chatLastUsedRuntime,
     ]),
   )
 })

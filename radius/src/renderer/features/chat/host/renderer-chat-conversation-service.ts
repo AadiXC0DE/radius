@@ -951,8 +951,14 @@ export class RendererChatConversationService {
         ...overflow,
         ...previousHistory.filter((candidate) => candidate.id !== conversation.id),
       ])
+      // A conversation is seeded once, at birth: from the tab it was started
+      // in, else from the last composer pick for its project (or for chats
+      // outside projects). Later picks elsewhere never reach it.
       const initialRuntime = !existingConversation && !previous.runtimeByConversationId[nextConversation.id]
-        ? existingExtras?.startChatRuntime : undefined
+        ? existingExtras?.startChatRuntime ?? rendererChatRuntimeService.getNewConversationSeed(project
+            ? { projectPath: project.rootPath, sourceProjectPath: project.sourceProjectPath }
+            : null) ?? undefined
+        : undefined
       const nextState = {
         ...previous,
         ...(initialRuntime ? {

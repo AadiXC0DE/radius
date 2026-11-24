@@ -1143,6 +1143,7 @@ import {
   setNativeDefaultChatEffort,
   setNativeDefaultChatPermissions,
   setNativeDefaultChatModel,
+  recordNativeChatRuntimeUse,
   shutdownSettingsRouter,
   updateNativeSettingsAppearance,
 } from '@main/features/settings/settings-router'
@@ -6731,6 +6732,12 @@ function registerSettingsHandlers(): void {
   ipcMain.handle('browser-shell:settings:set-default-chat-model', (_event, model) => {
     if (typeof model !== 'string') return getSettingsPreferencesPayload()
     setNativeDefaultChatModel(model)
+    return getSettingsPreferencesPayload()
+  })
+
+  ipcMain.handle('browser-shell:settings:record-chat-runtime-use', (_event, payload) => {
+    const projectPath = typeof payload?.projectPath === 'string' ? payload.projectPath : null
+    recordNativeChatRuntimeUse(projectPath, payload?.selection)
     return getSettingsPreferencesPayload()
   })
 

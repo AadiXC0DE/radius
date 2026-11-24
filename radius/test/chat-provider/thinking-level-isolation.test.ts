@@ -154,17 +154,23 @@ test('legacy new-tab thinking controls do not broadcast settings to other split 
 
 test('host-rendered split chats and sidechat keep their existing conversation-local thinking behavior', () => {
   const f = fixture()
+  const picks: Array<{ conversationId: string; effort: unknown }> = []
   const select = pickerCallback('features/chat/components/chat-surface.tsx', 'handleIntelligenceChange', {
     activeConversation: { conversation: { id: 'left' } },
     runtime: f.service.getRuntimeSelection('left'),
     hostActions: f.service,
     isPiCodexIntelligenceLevel,
     clampRuntimeIntelligenceLevelForRuntimeModel,
+    // The pick is remembered as the seed for the next new chat only.
+    recordComposerRuntimePick: (conversationId: string, _runtime: unknown, patch: { intelligenceLevel?: unknown }) => {
+      picks.push({ conversationId, effort: patch.intelligenceLevel })
+    },
   })
   select('high')
   assert.equal(f.service.getRuntimeSelection('left').intelligenceLevel, 'high')
   assert.equal(f.service.getRuntimeSelection('right').intelligenceLevel, 'medium')
   assert.deepEqual(f.defaultWrites, [])
+  assert.deepEqual(picks, [{ conversationId: 'left', effort: 'high' }])
 })
 
 test('invalid thinking changes send no commands and do not change the page', () => {

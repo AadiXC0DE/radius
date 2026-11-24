@@ -48,6 +48,7 @@ function settings(): SettingsPreferencesSnapshot {
       model: 'test-model',
       permissions: 'manual',
     },
+    chatLastUsedRuntime: { projects: {} },
     enterDuringTurn: 'queue',
     revision: 1,
     hydrated: true,

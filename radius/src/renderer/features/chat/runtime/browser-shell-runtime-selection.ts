@@ -26,7 +26,13 @@ import {
   runtimeCatalogForProvider,
   runtimeModelGroupsForModel,
   runtimeModelForProvider,
+  runtimeModelOffersCredentialSource,
 } from './browser-shell-runtime-provider-data'
+import {
+  chatLastUsedRuntimeCandidates,
+  type ChatLastUsedRuntime,
+  type ChatLastUsedRuntimeMemory,
+} from '@shared/chat/last-used-runtime'
 
 export type BrowserShellRuntimeSelectionPatch = Partial<BrowserShellRuntimeSelection> | null | undefined
 
@@ -108,6 +114,54 @@ export type DeclaredRuntimeDefaults = {
   permissions?: string
 }
 
+/** Where a new chat lives, for choosing which remembered pick seeds it. */
+export type NewChatRuntimeScope = { projectPath?: string | null; sourceProjectPath?: string | null }
+
+/**
+ * The defaults a new chat starts from: the hand-declared defaults with the
+ * user's last composer pick laid over them.
+ *
+ * Remembered picks are tried most specific first (see
+ * `chatLastUsedRuntimeCandidates`). A pick is used only while a registered
+ * provider's current catalog still offers its model, whichever provider that
+ * is; otherwise the next pick, and finally the declared default, applies.
+ * Effort and speed are clamped to the model later by
+ * `resolveInitialRuntimeSelection`, and a signed-out provider falls back
+ * there too, so a pick made on one provider can never produce a selection
+ * another provider cannot run.
+ */
+export function newChatRuntimeDefaults<T extends DeclaredRuntimeDefaults>(
+  declared: T | null | undefined,
+  lastUsed: readonly ChatLastUsedRuntime[],
+): T | null {
+  for (const pick of lastUsed) {
+    if (!enabledProviderForModel(pick.model)) continue
+    const { credentialSource: _declaredCredentialSource, ...declaredRest } = (declared ?? {}) as DeclaredRuntimeDefaults
+    return {
+      ...declaredRest,
+      model: pick.model,
+      ...(pick.credentialSource ? { credentialSource: pick.credentialSource } : {}),
+      // An effort or speed the user never chose stays on the declared value.
+      ...(pick.intelligenceLevel ? { intelligenceLevel: pick.intelligenceLevel } : {}),
+      ...(pick.speed ? { speed: pick.speed } : {}),
+    } as T
+  }
+  return declared ?? null
+}
+
+export function newChatRuntimeDefaultsFromSettings<T extends DeclaredRuntimeDefaults>(
+  settings: {
+    declaredChatDefaults: T | null
+    chatLastUsedRuntime?: ChatLastUsedRuntimeMemory | null
+  },
+  scope?: NewChatRuntimeScope | null,
+): T | null {
+  return newChatRuntimeDefaults(
+    settings.declaredChatDefaults,
+    chatLastUsedRuntimeCandidates(settings.chatLastUsedRuntime, scope),
+  )
+}
+
 /**
  * Seed a runtime selection for a new chat from the user's hand-declared
  * defaults, when the declared model still exists in a registered provider's
@@ -124,7 +178,12 @@ export function resolveInitialRuntimeSelection(
     : defaultModelForProvider(provider)
   const credentialSource = provider === PI_RUNTIME_PROVIDER_ID
     ? undefined
-    : credentialSourceForRuntimeModel(provider, model) ?? declared?.credentialSource
+    // A remembered sign-in is kept only while the catalog still offers the
+    // model under it; otherwise the catalog's own source for the model wins.
+    : (runtimeModelOffersCredentialSource(provider, model, declared?.credentialSource)
+        ? declared?.credentialSource
+        : undefined)
+      ?? credentialSourceForRuntimeModel(provider, model) ?? declared?.credentialSource
   return resolveRuntimeSelectionForAgentAuth({
     provider,
     model,

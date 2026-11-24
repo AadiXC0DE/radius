@@ -348,8 +348,10 @@ export type ChatPageCommand =
       actionKind: 'question' | 'plan'
       actionId: string
     }
-  | { type: 'select-start-runtime'; runtime: BrowserShellRuntimeSelection }
-  | { type: 'select-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
+  // `userPick` marks a model, effort or speed the user chose in the composer.
+  // Only those are remembered as the seed for the next new chat.
+  | { type: 'select-start-runtime'; runtime: BrowserShellRuntimeSelection; userPick?: boolean }
+  | { type: 'select-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection>; userPick?: boolean }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'set-default-chat-model'; model: string }
   | { type: 'set-default-chat-effort'; effort: PiCodexIntelligenceLevel }

@@ -148,6 +148,7 @@ function projectChatServices(overrides: Partial<ProjectChatOpenServices> = {}) {
     ],
     nativeGroupId: (groupId) => (groupId === 'g-app' ? 501 : null),
     openTab: async (...args) => { calls.push(['openTab', ...args]); return 40 },
+    projectTabExtras: (projectPath) => ({ projectPath }),
     splitWithNewTab: (...args) => { calls.push(['splitWithNewTab', ...args]); return 41 },
     tabMetadata: (projectPath, groupId) => ({ projectPath, groupId }),
     ...overrides,
@@ -163,8 +164,9 @@ test('tab open --project-path creates the chat inside the project group, attache
   const { calls, value } = projectChatServices()
   assert.equal(await openAutomationProjectChat(projectChatRequest, value), 40)
   assert.deepEqual(calls, [
-    // One native create, already in the project's group (native id 501).
-    ['openTab', NEWTAB_URL, { active: false, expectedRevision: 3, group: 501 }],
+    // One native create, already in the project's group (native id 501) and
+    // already carrying the project, so its first frame is that project's chat.
+    ['openTab', NEWTAB_URL, { active: false, expectedRevision: 3, group: 501, tabExtras: { projectPath: '/Users/me/code/app' } }],
     ['attachProject', 40, '/Users/me/code/app', 'app', { workspaceKind: 'project' }],
     // Shown only once it is in its project group, never as a scratch chat.
     ['activateTab', 40],
@@ -174,7 +176,7 @@ test('tab open --project-path creates the chat inside the project group, attache
 test('a project without a group yet gets one when the new chat is attached', async () => {
   const { calls, value } = projectChatServices({ groups: () => [] })
   await openAutomationProjectChat(projectChatRequest, value)
-  assert.deepEqual(calls[0], ['openTab', NEWTAB_URL, { active: false, expectedRevision: 3 }])
+  assert.deepEqual(calls[0], ['openTab', NEWTAB_URL, { active: false, expectedRevision: 3, tabExtras: { projectPath: '/Users/me/code/app' } }])
   assert.deepEqual(calls[1], ['attachProject', 40, '/Users/me/code/app', 'app', { workspaceKind: 'project' }])
 })
 

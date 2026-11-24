@@ -12,6 +12,12 @@ import {
 } from '@shared/chat/agent-permission-settings'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import type { ChatEnterDuringTurnPreference } from '@shared/settings/contracts'
+import {
+  parseChatLastUsedRuntimeMemory,
+  recordChatLastUsedRuntime,
+  type ChatLastUsedRuntime,
+  type ChatLastUsedRuntimeMemory,
+} from '@shared/chat/last-used-runtime'
 
 const EMPTY_PREFERENCES: Record<string, unknown> = Object.freeze({})
 const EMPTY_RUNTIME_MODEL_OVERRIDES: Record<string, unknown> = Object.freeze({})
@@ -35,6 +41,8 @@ export type SettingsPreferencesSnapshot = {
   agentHarnessRuntimeCatalogs: AgentHarnessRuntimeCatalogsByProvider
   agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider
   declaredChatDefaults: DeclaredChatDefaults | null
+  /** Last composer picks (outside projects and per project) that seed new chats. */
+  chatLastUsedRuntime: ChatLastUsedRuntimeMemory
   /** Composer Enter while a turn runs (Advanced → Chat); ⌘Enter does the opposite. */
   enterDuringTurn: ChatEnterDuringTurnPreference
   revision: number
@@ -113,6 +121,7 @@ export function settingsPreferencesSnapshotFromPreferences(
     agentHarnessRuntimeCatalogs,
     agentHarnessModelCatalogs: agentHarnessModelCatalogsFromRuntimeCatalogs(agentHarnessRuntimeCatalogs),
     declaredChatDefaults: declaredChatDefaultsFromPreferences(normalized),
+    chatLastUsedRuntime: parseChatLastUsedRuntimeMemory(normalized.chatLastUsedRuntime),
     enterDuringTurn: enterDuringTurnFromPreferences(normalized),
     revision: (previous?.revision ?? 0) + 1,
     hydrated: true,
@@ -123,12 +132,13 @@ export function settingsPreferencesRuntimeSignature(
   snapshot: Pick<
     SettingsPreferencesSnapshot,
     'piRuntimeModelOverrides' | 'agentHarnessRuntimeCatalogs' | 'declaredChatDefaults'
-  >,
+  > & Partial<Pick<SettingsPreferencesSnapshot, 'chatLastUsedRuntime'>>,
 ): string {
   return JSON.stringify([
     snapshot.piRuntimeModelOverrides,
     snapshot.agentHarnessRuntimeCatalogs,
     snapshot.declaredChatDefaults,
+    snapshot.chatLastUsedRuntime ?? null,
   ])
 }
 
@@ -138,6 +148,7 @@ const INITIAL_SETTINGS_PREFERENCES_SNAPSHOT: SettingsPreferencesSnapshot = {
   agentHarnessRuntimeCatalogs: {},
   agentHarnessModelCatalogs: {},
   declaredChatDefaults: null,
+  chatLastUsedRuntime: parseChatLastUsedRuntimeMemory(null),
   enterDuringTurn: 'queue',
   revision: 0,
   hydrated: false,
@@ -198,6 +209,9 @@ let pendingDefaultPermissionsMutation: PendingDeclaredChatDefaultMutation<AgentP
 let pendingDefaultEffortMutation: PendingDeclaredChatDefaultMutation<PiCodexIntelligenceLevel> | null = null
 let nextDeclaredChatDefaultMutationId = 0
 let latestDeclaredChatDefaultMutationId = 0
+type PendingChatRuntimeUse = { projectPath: string | null; selection: ChatLastUsedRuntime }
+/** Picks this window has sent but main has not confirmed yet, oldest first. */
+let pendingChatRuntimeUses: PendingChatRuntimeUse[] = []
 
 function publishSettingsPreferences(
   preferences: Record<string, unknown> | null | undefined,
@@ -224,12 +238,24 @@ function publishSettingsPreferences(
       ? { intelligenceLevel: pendingDefaultEffortMutation.value }
       : {}),
   }
-  const effectivePreferences = Object.keys(pendingDefaults).length > 0
+  const preferencesWithDefaults = Object.keys(pendingDefaults).length > 0
     ? preferencesWithDeclaredChatDefaults(
         authoritativePreferences,
         pendingDefaults,
       )
     : authoritativePreferences
+  // Keep this window's unconfirmed picks on top of an older broadcast, so the
+  // next new tab never falls back to the previous model while the IPC is in flight.
+  let lastUsed = parseChatLastUsedRuntimeMemory(authoritativePreferences.chatLastUsedRuntime)
+  pendingChatRuntimeUses = pendingChatRuntimeUses.filter((use) => {
+    const next = recordChatLastUsedRuntime(lastUsed, use.projectPath, use.selection)
+    if (next === lastUsed) return false
+    lastUsed = next
+    return true
+  })
+  const effectivePreferences = pendingChatRuntimeUses.length > 0
+    ? { ...preferencesWithDefaults, chatLastUsedRuntime: lastUsed }
+    : preferencesWithDefaults
 
   applyRuntimeProviderModelsFromSettingsPreferences(effectivePreferences)
   settingsPreferencesExternalStore.setState((previous) =>
@@ -253,6 +279,23 @@ function optimisticallySetDefaultChatEffort(effort: PiCodexIntelligenceLevel): n
   pendingDefaultEffortMutation = { id, value: effort }
   publishSettingsPreferences(authoritativePreferences)
   return id
+}
+
+/**
+ * Remember an explicit composer pick as the seed for the next new chat, in
+ * this window immediately and in main for every other window and restart.
+ */
+function recordChatRuntimeUse(projectPath: string | null, selection: ChatLastUsedRuntime): void {
+  const use: PendingChatRuntimeUse = { projectPath, selection }
+  pendingChatRuntimeUses.push(use)
+  publishSettingsPreferences(authoritativePreferences)
+  const settle = (preferences?: Record<string, unknown> | null) => {
+    pendingChatRuntimeUses = pendingChatRuntimeUses.filter((candidate) => candidate !== use)
+    publishSettingsPreferences(preferences ?? authoritativePreferences)
+  }
+  const record = typeof window === 'undefined' ? undefined : window.browserShell?.recordChatRuntimeUse
+  if (typeof record !== 'function') return
+  void record({ projectPath, selection }).then(settle, () => settle())
 }
 
 function reconcileDeclaredChatDefault(
@@ -309,6 +352,7 @@ export const settingsPreferencesStore = {
   getSnapshot: settingsPreferencesExternalStore.getSnapshot,
   optimisticallySetDefaultChatPermissions,
   optimisticallySetDefaultChatEffort,
+  recordChatRuntimeUse,
   reconcileDefaultChatPermissions: reconcileDeclaredChatDefault,
   reconcileDefaultChatEffort: reconcileDeclaredChatDefault,
   rollbackDefaultChatPermissions,
