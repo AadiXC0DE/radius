@@ -13,6 +13,9 @@ import { RadiusProcess, makeFixture } from '../lib/space-deletion-radius-app.mjs
 //   virtual-display-run ... -- node --test test/tabs/popup-space-readiness-radius-e2e.test.mjs
 const root = resolve(import.meta.dirname, '../../..')
 const enabled = process.env.RADIUS_POPUP_READINESS_E2E === '1'
+// Importing RadiusProcess from the Space deletion file also registers its
+// tests here; they write under <repo>/tmp, which a clean checkout lacks.
+if (enabled) await mkdir(join(root, 'tmp'), { recursive: true })
 const until = async (label, read, timeout = 10_000) => {
   const end = Date.now() + timeout
   while (Date.now() < end) { const value = await read(); if (value) return value; await delay(50) }
