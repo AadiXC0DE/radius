@@ -110,7 +110,7 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
     }
   }
 
-  func testProjectNewChatActionAlignsWithSectionPlusAcrossSidebarLayouts() throws {
+  func testFolderMenuAndNewChatShareOneRowAcrossSidebarLayouts() throws {
     for width in [180.0, 220, 248, 266, 360] {
       for style: RadiusNativeTabStyle in [.radius, .sidebarBrowser] {
         for pinned in [false, true] {
@@ -121,19 +121,15 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
               tabs: [.init(tabId: 1, title: "New Chat")], tabGroups: [group],
               tabSections: [.init(id: "section", title: "Project", groupIds: [group.id])])
             let scene = RadiusSidebarSceneBuilder.build(state: state, style: style)
-            let section = try XCTUnwrap(scene.chromeItems.first { $0.kind == .sectionHeader })
+            XCTAssertFalse(scene.chromeItems.contains { $0.kind == .sectionHeader })
             let header = try XCTUnwrap(scene.rows.first { $0.kind == .groupHeader })
             let chrome = RadiusNativeGroupHeaderChrome(group: group, collapsed: collapsed, preview: .init())
             let boxes = chrome.geometry(in: CGRect(origin: .zero, size: header.frame.size),
               metrics: style.metrics(sidebarWidth: width))
-            // The section plus has a 20-point target, inset 8 points from its right edge.
-            XCTAssertEqual(header.frame.minX + boxes.trailing.midX, section.frame.maxX - 18,
-              accuracy: 0.001, "New Chat must align with the section plus at width \(width)")
+            XCTAssertEqual(boxes.trailing.midX, header.frame.width - 18, accuracy: 0.001)
             XCTAssertEqual(boxes.trailing.size, CGSize(width: 22, height: 22))
-            let menu = RadiusNativeProjectSectionControls.menuFrame(in: section.frame)
-            XCTAssertEqual(menu.midX, section.frame.maxX - 42, accuracy: 0.001)
-            XCTAssertEqual(header.frame.minX + boxes.disclosure.midX, menu.midX,
-              accuracy: 0.001, "Disclosure must align with the section menu at width \(width)")
+            XCTAssertEqual(boxes.disclosure.midX, header.frame.width - 42, accuracy: 0.001)
+            XCTAssertEqual(boxes.disclosure.midY, boxes.trailing.midY)
             let plainGroup = RadiusNativeTabGroup(id: "plain", name: "Group", tabIds: [1])
             let plainBoxes = RadiusNativeGroupHeaderChrome(group: plainGroup, collapsed: collapsed, preview: .init())
               .geometry(in: CGRect(origin: .zero, size: header.frame.size),

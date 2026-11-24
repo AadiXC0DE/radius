@@ -1945,6 +1945,9 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     onClose?(item)
   }
 
+  var projectMenuSourceView: NSView? { item.kind == .groupHeader ? groupHeaderView?.projectMenuSourceView : nil }
+  func setProjectMenuOpen(_ open: Bool) { groupHeaderView?.setProjectMenuOpen(open) }
+
   private func updateGroupHeader() {
     guard item.kind == .groupHeader, let group, group.id == item.groupId else {
       groupHeaderView?.isHidden = true
@@ -1955,6 +1958,10 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       groupHeaderView = header
       addSubview(header)
       header.onInput = { [weak self] event in self?.onInput?(event) }
+      header.onProjectMenu = { [weak self] in
+        guard let self else { return }
+        self.onCommand?(self.item, "open-project-menu")
+      }
       header.onCommand = { [weak self] command in
         guard let self else { return }
         self.onCommand?(self.item, command.rawValue)
@@ -7676,6 +7683,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     let invocation = RadiusNativeContextMenuInvocation(
       request: request, envelope: currentIntentEnvelope())
     let source: NSView?
+    var projectMenuRow: RadiusNativeTabRowView?
     switch request.presentationTarget {
     case .tab:
       guard let tabId = request.tabId else { return nil }
@@ -7690,16 +7698,19 @@ final class RadiusNativeBrowserShellController: NSObject {
       }).flatMap { rowViews[$0.id] }
     case .section:
       guard let sectionId = request.sectionId,
-        state.tabSections.contains(where: { $0.id == sectionId }) else { return nil }
-      source = chromeViews.values.first(where: {
-        $0.item.kind == .sectionHeader && $0.item.sectionId == sectionId
-      })?.menuButton
+        let section = state.tabSections.first(where: { $0.id == sectionId }) else { return nil }
+      let candidates = presentationItems.filter {
+        $0.kind == .groupHeader && section.groupIds.contains($0.groupId ?? "")
+      }.compactMap { rowViews[$0.id] }.filter { $0.projectMenuSourceView != nil }
+      projectMenuRow = candidates.first(where: { row in
+        guard let point = request.nativeAnchorPoint, let button = row.projectMenuSourceView else { return false }
+        return button.bounds.contains(button.convert(CGPoint(x: point.x, y: point.y), from: rootView))
+      }) ?? candidates.first
+      source = projectMenuRow?.projectMenuSourceView
     }
     guard let source, source.window != nil, !source.isHidden else { return nil }
-    let sectionMenuButton = request.presentationTarget == .section
-      ? source as? RadiusNativeSidebarActionButton : nil
-    sectionMenuButton?.setMenuOpen(true)
-    defer { sectionMenuButton?.setMenuOpen(false) }
+    projectMenuRow?.setProjectMenuOpen(true)
+    defer { projectMenuRow?.setProjectMenuOpen(false) }
     let anchorPoint = request.nativeAnchorPoint.map {
       source.convert(CGPoint(x: $0.x, y: $0.y), from: rootView)
     }
@@ -9388,6 +9399,14 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   private func runCommand(_ item: RadiusTabPresentationItem, command: String) {
     if item.kind == .groupHeader, let groupId = item.groupId {
+      if command == "open-project-menu" {
+        guard let section = state.tabSections.first(where: { $0.groupIds.contains(groupId) }),
+          let button = rowViews[item.id]?.projectMenuSourceView else { return }
+        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: rootView)
+        emit(.openSectionContextMenu(sectionId: section.id, collapsed: false,
+          anchorRect: button.convert(button.bounds, to: rootView), point: point))
+        return
+      }
       guard let command = RadiusNativeGroupCommand(rawValue: command) else { return }
       if command == .renameGroup {
         presentRenameGroup(groupId: groupId)

@@ -25,8 +25,9 @@ export class CodexInspectorAttachments {
 }
 
 /** One metadata connection per native home, never a thread/resume or turn/start. */
-class CodexInspectorConnection {
-  constructor(private readonly home: string) {}
+export class CodexInspectorConnection {
+  constructor(private readonly home: string,
+    private readonly createClient: (home: string) => CodexAppServerClient = home => new CodexAppServerClient({ env: { ...process.env, CODEX_HOME: home }, startupRequestTimeoutMs: 15_000 })) {}
   private client: CodexAppServerClient | null = null
   private ready: Promise<unknown> | null = null
   private idle: ReturnType<typeof setTimeout> | undefined
@@ -36,21 +37,30 @@ class CodexInspectorConnection {
     this.active++
     try {
       if (!this.client) {
-        const client = new CodexAppServerClient({ env: { ...process.env, CODEX_HOME: this.home }, startupRequestTimeoutMs: 15_000 })
-        client.on('error', () => {})
+        const client = this.createClient(this.home)
+        // Fence callbacks to their process: a late exit from an old transport
+        // must not close the freshly initialized replacement connection.
+        const invalidate = () => { if (this.client === client) this.close() }
+        client.on('error', invalidate)
+        client.on('exit', invalidate)
         this.client = client
-        this.ready = client.initialize().catch(error => { this.close(); throw error })
+        this.ready = client.initialize().catch(error => { invalidate(); throw error })
       }
-      await this.ready
       const client = this.client
-      if (!client) throw new Error('Codex metadata connection closed.')
+      await this.ready
+      if (!client || this.client !== client) throw new Error('Codex metadata connection closed.')
       return await client.request<T>(method, params, { timeoutMs: 15_000, closeOnTimeout: false })
     } finally {
       this.active--
       if (!this.active) { this.idle = setTimeout(() => this.close(), 60_000); this.idle.unref() }
     }
   }
-  close(): void { clearTimeout(this.idle); this.client?.close(); this.client = null; this.ready = null }
+  close(): void {
+    clearTimeout(this.idle)
+    const client = this.client
+    this.client = null; this.ready = null
+    client?.close()
+  }
   async list(threadId: string): Promise<InspectorAttachment[]> {
     const result: InspectorAttachment[] = []
     const seen = new Set<string>()

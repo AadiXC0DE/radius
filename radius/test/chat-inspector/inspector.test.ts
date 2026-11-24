@@ -150,12 +150,13 @@ test('end-to-end: discovery, primary badge, persistent detach, stale state and s
   } finally { f.service.close(); f.db.close?.() }
 })
 
-test('native Codex migration is idempotent and retires local staging only after acknowledgement', async () => {
+test('native Codex migration retains a conversation recovery copy after acknowledgement', async () => {
   const f = serviceFixture('thread')
   try {
     f.store.add('chat', { kind: 'pull_request', key: identity.key, label: 'PR', target: identity.url, createdAt: 1 })
     const result = await f.service.request({ action: 'get', conversationId: 'chat' })
-    assert.equal(result.attachments.length, 1); assert.equal(f.store.list('chat').length, 0)
+    assert.equal(result.attachments.length, 1); assert.equal(f.store.list('chat').length, 1)
+    assert.equal(f.store.syncedThread('chat'), 'thread')
     const detached = await f.service.request({ action: 'detach', conversationId: 'chat', kind: 'pull_request', key: identity.key })
     assert.equal(detached.attachments.length, 0)
   } finally { f.service.close(); f.db.close?.() }

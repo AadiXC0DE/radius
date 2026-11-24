@@ -71,7 +71,7 @@ export class ChatInspectorService {
   }
   private readonly workspace = new InspectorReadCache<InspectorWorkspace | null>(10_000)
   private readonly discovery = new InspectorReadCache<PullRequestIdentity[]>(60_000)
-  private readonly snapshots = new Map<string, { value: ChatInspectorSnapshot; expires: number }>()
+  private readonly snapshots = new Map<string, { value: ChatInspectorSnapshot; expires: number; threadId: string | null }>()
   private readonly requests = new Map<string, Promise<ChatInspectorSnapshot>>()
   private readonly prCache = new Map<string, InspectorReadCache<InspectorPullRequest>>()
   private reads = 0
@@ -99,20 +99,24 @@ export class ChatInspectorService {
     if (cwd !== null && (typeof cwd !== 'string' || !path.isAbsolute(cwd))) throw new Error('Invalid workspace path.')
     const key = `${id}\0${cwd ?? ''}`
     const prior = this.snapshots.get(key)
-    if (request.action === 'get' && !request.refresh && prior && prior.expires > Date.now()) return prior.value
     const threadId = this.dependencies.threadId(id)
+    if (request.action === 'get' && !request.refresh && prior && prior.threadId === threadId && prior.expires > Date.now()) return prior.value
     const prefs = this.store.preferences(id)
     let attachments = this.store.list(id)
     let metadataError: string | undefined
     if (threadId) {
       try {
-        // Native Codex storage is authoritative once the thread exists. Staged references
-        // are only removed after an acknowledged add; retries are idempotent.
-        for (const attachment of attachments) { await this.codex.add(threadId, attachment); this.store.remove(id, attachment.kind, attachment.key) }
+        // Replay only when the native thread changes, including context-limit recovery.
+        // On the same thread native storage is authoritative (external detaches must
+        // not be resurrected). Commit the recovery copy and thread marker together
+        // only after the entire migration and read have succeeded.
+        if (this.store.syncedThread(id) !== threadId) {
+          for (const attachment of attachments) await this.codex.add(threadId, attachment)
+        }
         attachments = [...await this.codex.list(threadId)]
+        this.store.saveSnapshot(id, attachments, threadId)
       } catch (error) {
         metadataError = errorMessage(error)
-        attachments = [...(prior?.value.attachments ?? attachments)]
       }
     }
     if (request.action !== 'get' && metadataError) throw new Error(metadataError)
@@ -122,6 +126,7 @@ export class ChatInspectorService {
         if (threadId) await this.codex.add(threadId, attachment)
         else this.store.add(id, attachment)
         attachments.push(attachment)
+        this.store.saveSnapshot(id, attachments, threadId)
       }
       prefs.dismissed = prefs.dismissed.filter(key => key !== attachment.key)
     } else if (request.action === 'detach') {
@@ -130,6 +135,7 @@ export class ChatInspectorService {
       if (threadId) await this.codex.remove(threadId, attachment)
       else this.store.remove(id, attachment.kind, attachment.key)
       attachments = attachments.filter(a => a !== attachment)
+      this.store.saveSnapshot(id, attachments, threadId)
       const prKey = parsePullRequestUrl(attachment.target)?.key
       if (prKey) prefs.dismissed = [...new Set([...prefs.dismissed, prKey])]
       if (prefs.primary === prKey) prefs.primary = null
@@ -152,6 +158,7 @@ export class ChatInspectorService {
           if (threadId) await this.codex.add(threadId, attachment)
           else this.store.add(id, attachment)
           attachments.push(attachment)
+          this.store.saveSnapshot(id, attachments, threadId)
         }
       } catch (error) { errors.push(errorMessage(error)) }
     }
@@ -173,7 +180,7 @@ export class ChatInspectorService {
       ...(errors.length ? { error: [...new Set(errors)].join(' ') } : {}) }
     const oldest = this.snapshots.keys().next().value
     if (this.snapshots.size >= 256 && oldest !== undefined) this.snapshots.delete(oldest)
-    this.snapshots.set(key, { value, expires: Date.now() + 10_000 })
+    this.snapshots.set(key, { value, expires: Date.now() + 10_000, threadId })
     return value
   }
   close(): void { this.codex.close() }

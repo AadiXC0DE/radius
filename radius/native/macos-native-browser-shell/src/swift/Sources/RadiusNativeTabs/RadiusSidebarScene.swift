@@ -58,7 +58,6 @@ public enum RadiusSidebarSceneBuilder {
     let contentWidth = CGFloat(metrics.sidebarWidth)
     // Without a group header, the retained selection needs a complete inset
     // container rather than the expanded tree's deep leading indentation.
-    let compactGroupInset = CGFloat(metrics.groupBackgroundBottomPadding)
     // The sidebar supplies its own section geometry and group surfaces. Avoid
     // constructing the intermediate scene's unused primitives and surfaces.
     let baseRows = RadiusTabLayoutEngine.presentationItems(
@@ -139,9 +138,6 @@ public enum RadiusSidebarSceneBuilder {
     }
 
     func appendRows(_ source: [RadiusTabPresentationItem]) {
-      var emittedSections = Set<String>()
-      var retainedCollapsedGroupIds = Set<String>()
-      let hasActiveTab = state.activeTabId.map { id in state.tabs.contains { $0.tabId == id } } ?? false
       // A newly attached worktree can follow another project's group in the
       // native strip. Lay out the complete space under its one header, keeping
       // group order within each space and leaving native membership untouched.
@@ -161,34 +157,9 @@ public enum RadiusSidebarSceneBuilder {
       }
       for item in sectionRows {
         var frame = item.frame
-        if let groupId = item.groupId, let section = sectionsByGroupId[groupId] {
-          if !emittedSections.contains(section.id) {
-            emittedSections.insert(section.id)
-            appendChrome(
-              id: "section:\(section.id)",
-              kind: .sectionHeader,
-              height: metrics.sectionHeaderHeight,
-              title: section.title,
-              sectionId: section.id,
-              collapsed: section.collapsed
-            )
-          }
-          if section.collapsed {
-            // A space hides its nested group headers and siblings, not the
-            // current page. Preserve the actual row (including every split
-            // pane) and its bottom spacing without changing native membership.
-            if item.kind == .tab && item.active && hasActiveTab {
-              retainedCollapsedGroupIds.insert(groupId)
-              y += compactGroupInset
-              frame.origin.x = CGFloat(metrics.normalLeftInset) + compactGroupInset
-              frame.size.width = max(0, contentWidth
-                - CGFloat(metrics.normalLeftInset + metrics.groupHeaderRightInset)
-                - 2 * compactGroupInset)
-            } else if item.kind != .groupSpacer || !retainedCollapsedGroupIds.contains(groupId) {
-              continue
-            }
-          }
-        }
+        // Folder rows own project controls now. Ignore the retired section's
+        // persisted collapse bit so a previously hidden project stays reachable.
+        // Native group collapse and membership remain unchanged.
         frame.origin.y = y
         rows.append(item.withFrame(frame))
         y += item.frame.height + CGFloat(metrics.rowSpacing)
@@ -250,7 +221,7 @@ public enum RadiusSidebarSceneBuilder {
       guard groupsById[group.id] != nil else { return nil }
       let groupRows = rowsByGroupID[group.id] ?? []
       guard let first = groupRows.first, let last = groupRows.last else { return nil }
-      let topPadding = sectionsByGroupId[group.id]?.collapsed == true ? compactGroupInset : 0
+      let topPadding: CGFloat = 0
       let bottomPadding =
         last.kind == .groupHeader
         ? 0

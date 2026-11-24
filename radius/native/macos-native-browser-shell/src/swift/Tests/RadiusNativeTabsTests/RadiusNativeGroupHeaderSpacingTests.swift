@@ -52,18 +52,23 @@ final class RadiusNativeGroupHeaderSpacingTests: XCTestCase {
     let normalIcon = RadiusTabChromeLayoutEngine.layout(bounds: normal.bounds, variant: .normal).iconFrame
     XCTAssertEqual(folder.convert(folder.bounds, to: canvas).midX, normal.convert(normalIcon, to: canvas).midX)
     XCTAssertEqual(headerRect.maxX-child.convert(child.bounds, to: canvas).maxX, 6)
-    let plus = try XCTUnwrap(views.first {
-      $0.accessibilityIdentifier() == "radius.native-shell.section.section:project.new-worktree"
+    XCTAssertFalse(views.contains { $0.accessibilityIdentifier() == "radius.native-shell.section.section:project" })
+    let menu = try XCTUnwrap(header.accessibleControls.first {
+      $0.accessibilityIdentifier() == "radius.native-shell.group.aligned.project-menu"
     })
     let newChat = try XCTUnwrap(header.accessibleControls.last)
     header.mouseEntered(with: NSEvent())
-    XCTAssertEqual(newChat.convert(newChat.bounds, to: canvas).midX,
-      plus.convert(plus.bounds, to: canvas).midX, accuracy: 0.001)
+    XCTAssertEqual(menu.frame.midY, newChat.frame.midY)
+    XCTAssertEqual(newChat.frame.minX - menu.frame.maxX, 2)
+    XCTAssertEqual(menu.accessibilityRole(), .button)
+    menu.performClick(nil)
+    XCTAssertEqual(commands.last?["action"] as? String, "open-section-context-menu")
+    XCTAssertEqual(commands.last?["sectionId"] as? String, "project")
     XCTAssertEqual(newChat.frame.size, CGSize(width: 22, height: 22))
     // Hit target moves with the glyph, and still dispatches the same command.
     XCTAssertTrue(header.hitTest(folder.convert(.init(x: folder.bounds.midX, y: folder.bounds.midY), to: headerRow)) === folder)
     if let directory = ProcessInfo.processInfo.environment["RADIUS_GROUP_EDGE_IMAGES"] {
-      let top = min(headerRect.minY, plus.convert(plus.bounds, to: canvas).minY) - 8
+      let top = headerRect.minY - 8
       let crop = CGRect(x: 0, y: top, width: 266, height: normalRect.maxY-top+8)
       for scale in [1, 2] {
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,

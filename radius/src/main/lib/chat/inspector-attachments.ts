@@ -1,14 +1,16 @@
 import type { InspectorAttachment, InspectorAttachmentKind } from '@shared/chat/inspector'
 import type { AgentChatDatabase } from './chat-sqlite'
 
-/** Also stages references before a provider has assigned a native thread. */
+/** Conversation-owned recovery copy, also staging references before a native thread exists. */
 export class InspectorAttachmentStore {
   constructor(private readonly db: AgentChatDatabase) {
     db.exec(`CREATE TABLE IF NOT EXISTS chat_inspector_attachments (
       conversation_id TEXT NOT NULL, kind TEXT NOT NULL, identity_key TEXT NOT NULL,
       payload TEXT NOT NULL, PRIMARY KEY(conversation_id, kind, identity_key));
       CREATE TABLE IF NOT EXISTS chat_inspector_preferences (
-      conversation_id TEXT PRIMARY KEY, primary_pr TEXT, dismissed TEXT NOT NULL DEFAULT '[]');`)
+      conversation_id TEXT PRIMARY KEY, primary_pr TEXT, dismissed TEXT NOT NULL DEFAULT '[]');
+      CREATE TABLE IF NOT EXISTS chat_inspector_attachment_threads (
+      conversation_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL);`)
   }
   list(conversationId: string): InspectorAttachment[] {
     return (this.db.prepare('SELECT payload FROM chat_inspector_attachments WHERE conversation_id = ?').all(conversationId) as { payload: string }[])
@@ -21,6 +23,18 @@ export class InspectorAttachmentStore {
   remove(conversationId: string, kind: InspectorAttachmentKind, key: string): void {
     this.db.prepare('DELETE FROM chat_inspector_attachments WHERE conversation_id = ? AND kind = ? AND identity_key = ?').run(conversationId, kind, key)
   }
+  syncedThread(conversationId: string): string | null {
+    const row = this.db.prepare('SELECT thread_id FROM chat_inspector_attachment_threads WHERE conversation_id = ?').get(conversationId) as { thread_id: string } | undefined
+    return row?.thread_id ?? null
+  }
+  saveSnapshot(conversationId: string, attachments: InspectorAttachment[], threadId: string | null): void {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM chat_inspector_attachments WHERE conversation_id = ?').run(conversationId)
+      for (const attachment of attachments) this.add(conversationId, attachment)
+      if (threadId) this.db.prepare('INSERT INTO chat_inspector_attachment_threads VALUES (?, ?) ON CONFLICT(conversation_id) DO UPDATE SET thread_id=excluded.thread_id').run(conversationId, threadId)
+      else this.db.prepare('DELETE FROM chat_inspector_attachment_threads WHERE conversation_id = ?').run(conversationId)
+    })()
+  }
   preferences(conversationId: string): { primary: string | null; dismissed: string[] } {
     const row = this.db.prepare('SELECT primary_pr, dismissed FROM chat_inspector_preferences WHERE conversation_id = ?').get(conversationId) as { primary_pr: string | null; dismissed: string } | undefined
     return row ? { primary: row.primary_pr, dismissed: JSON.parse(row.dismissed) } : { primary: null, dismissed: [] }
@@ -30,6 +44,7 @@ export class InspectorAttachmentStore {
       .run(conversationId, primary, JSON.stringify(dismissed))
   }
   deleteConversation(conversationId: string): void {
+    this.db.prepare('DELETE FROM chat_inspector_attachment_threads WHERE conversation_id = ?').run(conversationId)
     this.db.prepare('DELETE FROM chat_inspector_attachments WHERE conversation_id = ?').run(conversationId)
     this.db.prepare('DELETE FROM chat_inspector_preferences WHERE conversation_id = ?').run(conversationId)
   }

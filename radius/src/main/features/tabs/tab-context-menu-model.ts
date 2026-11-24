@@ -85,10 +85,6 @@ export function buildTabContextMenuModel(
       enabled: request.canCreateWorktree !== false,
     }))
     items.push(actionItem('open-project-settings', 'Settings'))
-    items.push(actionItem(
-      'toggle-section-collapsed',
-      request.sectionCollapsed ? 'Expand Section' : 'Collapse Section',
-    ))
     pushSeparatorIfNeeded(items)
     items.push(actionItem('close-project-section', 'Close Project', {
       enabled: request.canCloseProjectSection !== false,
