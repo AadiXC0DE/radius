@@ -104,10 +104,14 @@ for (const scenario of matrix) test(`independent window close: ${scenario.name}`
     await app.main('await __w01Independent.flush();return true')
     result.savedBefore = await app.main('return __w01Independent.saved("default")')
     if (scenario.order !== 'quit') {
-      const close = scenario.order === 'browser-first' ? root : auxiliary.id
-      const survivor = scenario.order === 'browser-first' ? auxiliary : result.windowsBefore.find(row => row.id === root)
+      // Close the physical surface a user closes: the browser's host window,
+      // not the Space runtime id (with two Spaces the other runtime keeps it).
+      const browser = result.windowsBefore.find(row => row.id === root)
+      const close = scenario.order === 'browser-first' ? browser.hostId : auxiliary.id
+      const survivor = scenario.order === 'browser-first' ? auxiliary : browser
       await app.closeSurface(close)
-      await until('selected physical surface closed or app exited', async () => app.exit || !(await windows(app)).some(row => row.id === close))
+      await until('selected physical surface closed or app exited', async () => app.exit
+        || !(await windows(app)).some(row => row.id === close || row.hostId === close))
       await sleep(750)
       result.exitAfterFirstClose = app.exit
       if (!app.exit) result.windowsAfterFirstClose = await windows(app)
