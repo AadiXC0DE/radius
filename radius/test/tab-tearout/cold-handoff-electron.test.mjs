@@ -24,7 +24,8 @@ test('cold tear-out prioritizes its real native transfer over seven-Space startu
       export const nativeBrowserShellTearOutSource = () => null;
       export const updateNativeBrowserShellTearOutTarget = () => false;`,
     'native-sidebar-overlay-bridge': 'export const getNativeSidebarOverlayBridge = () => ({ setSuppressedForNativeTarget() {} });',
-    'profile-space-presentation': 'export const profileSpaceHost = window => window;',
+    'profile-space-presentation': `export const profileSpaceHost = window => window;
+      export const activeProfileSpaceWindow = window => window;`,
     'native-tab-tearout-preview-bridge': 'export const createNativeTabTearOutPreviewBridge = () => new Proxy({}, { get: () => () => true });',
     'tab-tearout-snapshot': 'export const captureTearOutContentSnapshot = async () => undefined;',
     'native-appearance': 'export const getNativeAppearanceForWindow = () => "dark";',
