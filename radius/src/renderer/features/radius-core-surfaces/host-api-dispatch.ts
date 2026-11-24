@@ -1082,9 +1082,12 @@ export function subscribeRadiusCoreBrowserShellPath(
       const preview = window.browserShell.browserHarnessPreview
       if (!preview) return () => {}
       installAgentBrowserPreviewBridge()
-      return toStringValue(args[0]) === 'end'
-        ? preview.onEnd((event) => { if (event.conversationId === conversationId) emit(event) })
-        : preview.onFrame((frame) => { if (frame.conversationId === conversationId) emit(frame) })
+      const kind = toStringValue(args[0])
+      if (kind === 'end') return preview.onEnd((event) => { if (event.conversationId === conversationId) emit(event) })
+      if (kind === 'visibility') {
+        return preview.onVisibility?.((event) => { if (event.conversationId === conversationId) emit(event) }) ?? (() => {})
+      }
+      return preview.onFrame((frame) => { if (frame.conversationId === conversationId) emit(frame) })
     }
     // Conversation-scoped (no turn id): fires when main starts a turn the
     // renderer didn't request, e.g. a background-task follow-up.

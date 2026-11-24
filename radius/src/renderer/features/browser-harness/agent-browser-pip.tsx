@@ -13,6 +13,7 @@ import {
   PIP_DEFAULT_WIDTH_PX,
   PIP_DRAG_THRESHOLD_PX,
   PIP_LARGE_WIDTH_PX,
+  PIP_VELOCITY_WINDOW_MS,
   PIP_FOLLOW_SPRING,
   PIP_LEAD_SPRING,
   clampPipWidth,
@@ -20,6 +21,8 @@ import {
   isPipCorner,
   pipOrigin,
   projectedPipCorner,
+  releaseVelocity,
+  type PipSample,
   resizedPipWidth,
   type PipCorner,
   type PipPoint,
@@ -65,11 +68,6 @@ type Gesture =
   | { kind: 'drag'; pointerId: number; start: PipPoint; origin: PipPoint; moved: boolean; tileId: number | null }
   | { kind: 'resize'; pointerId: number; start: PipPoint; startWidth: number }
 
-type Sample = { x: number; y: number; t: number }
-
-/** Only the last stretch of a drag counts toward the release velocity. */
-const VELOCITY_WINDOW_MS = 90
-
 /** Codex's tile shadow: black at 16%, 6 px down, 10 px radius (CSS blur is twice the CA radius). */
 const TILE_SHADOW = '0 6px 20px rgba(0,0,0,0.16)'
 const TILE_SHADOW_LIFTED = '0 14px 32px rgba(0,0,0,0.24)'
@@ -84,14 +82,6 @@ const APPEAR_BLUR_PX = 18
 const APPEAR_MS = 300
 const GLASS = 'bg-black/45 text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.18)] backdrop-blur-md'
 
-function releaseVelocity(samples: Sample[]): PipPoint {
-  const last = samples.at(-1)
-  const first = samples.find((sample) => last && last.t - sample.t <= VELOCITY_WINDOW_MS)
-  if (!last || !first || last.t - first.t < 8) return { x: 0, y: 0 }
-  const dt = last.t - first.t
-  return { x: (last.x - first.x) / dt, y: (last.y - first.y) / dt }
-}
-
 /**
  * Picture-in-picture view of the tabs this chat's agent is driving. Lives in
  * the chat's transcript area. With several tabs they cascade behind the front
@@ -103,7 +93,7 @@ function releaseVelocity(samples: Sample[]): PipPoint {
 export function AgentBrowserPip({ conversationId }: { conversationId: string | null | undefined }) {
   const { entry, dismissed } = useAgentBrowserPreview(conversationId)
   const layerRef = React.useRef<HTMLDivElement | null>(null)
-  const samplesRef = React.useRef<Sample[]>([])
+  const samplesRef = React.useRef<PipSample[]>([])
   const [layer, setLayer] = React.useState<PipSize>({ width: 0, height: 0 })
   const [placement, setPlacement] = React.useState<Placement>(readPlacement)
   const [gesture, setGesture] = React.useState<Gesture | null>(null)
@@ -230,7 +220,7 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
     }
     const samples = samplesRef.current
     samples.push({ x: event.clientX, y: event.clientY, t: event.timeStamp })
-    while (samples.length > 2 && event.timeStamp - samples[0].t > VELOCITY_WINDOW_MS * 2) samples.shift()
+    while (samples.length > 2 && event.timeStamp - samples[0].t > PIP_VELOCITY_WINDOW_MS * 2) samples.shift()
     if (!gesture.moved && Math.hypot(delta.x, delta.y) < PIP_DRAG_THRESHOLD_PX) return
     if (!gesture.moved) setGesture({ ...gesture, moved: true })
     // Follow the pointer, easing off past the layer's edges.
@@ -248,6 +238,8 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
       if (liveWidth !== null) commitPlacement({ ...placement, width: liveWidth })
       setLiveWidth(null)
     } else if (gesture.moved && dragOrigin) {
+      // Count the release itself, so pausing before letting go cancels a flick.
+      if (event.type === 'pointerup') samplesRef.current.push({ x: event.clientX, y: event.clientY, t: event.timeStamp })
       const velocity = event.type === 'pointerup' ? releaseVelocity(samplesRef.current) : { x: 0, y: 0 }
       commitPlacement({ ...placement, corner: projectedPipCorner(dragOrigin, velocity, size, layer) })
       // Like Codex, the tile you grabbed leads once the drag ends.
@@ -320,6 +312,8 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           onKeyDown={(event) => {
+            // Keys on the expand/close buttons belong to those buttons.
+            if (event.target !== event.currentTarget) return
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault()
               focusTab()

@@ -43,6 +43,24 @@ export function nearestPipCorner(origin: PipPoint, size: PipSize, layer: PipSize
   return `${vertical}-${horizontal}`
 }
 
+export type PipSample = { x: number; y: number; t: number }
+
+/** Only the last stretch of a drag counts toward the release velocity. */
+export const PIP_VELOCITY_WINDOW_MS = 90
+
+/**
+ * Pointer velocity (px per ms) over the last PIP_VELOCITY_WINDOW_MS of a drag.
+ * Callers include the release sample, so a drag that pauses before letting go
+ * has no recent movement and does not flick.
+ */
+export function releaseVelocity(samples: readonly PipSample[]): PipPoint {
+  const last = samples.at(-1)
+  const first = samples.find((sample) => last && last.t - sample.t <= PIP_VELOCITY_WINDOW_MS)
+  if (!last || !first || last.t - first.t < 8) return { x: 0, y: 0 }
+  const dt = last.t - first.t
+  return { x: (last.x - first.x) / dt, y: (last.y - first.y) / dt }
+}
+
 /**
  * How far a release keeps travelling, in ms of its release velocity. A quick
  * flick carries the window to the corner it was thrown toward, like iOS PiP.

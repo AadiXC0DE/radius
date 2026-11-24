@@ -1,4 +1,4 @@
-import type { NativeImage, WebContents } from 'electron'
+import { webContents as allWebContents, type NativeImage, type WebContents } from 'electron'
 
 import type {
   RadiusAgentHostBrowserHarnessContext,
@@ -8,14 +8,35 @@ import {
   BROWSER_HARNESS_PREVIEW_END_EVENT,
   BROWSER_HARNESS_PREVIEW_FRAME_EVENT,
   BROWSER_HARNESS_PREVIEW_MAX_SIDE_PX,
+  BROWSER_HARNESS_PREVIEW_VISIBILITY_EVENT,
 } from '@shared/browser-harness/preview-contracts'
 import { getNativeBrowserShellCursorPresentation } from '@main/features/native-shell/native-browser-shell'
 
 import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry.ts'
 import { browserSessions } from '../session/index.ts'
-import { AgentBrowserPreviewScheduler, type PreviewCapture } from './agent-browser-preview-scheduler.ts'
+import {
+  AgentBrowserPreviewScheduler,
+  PreviewVisibilityWatcher,
+  type PreviewCapture,
+} from './agent-browser-preview-scheduler.ts'
 
 const CAPTURE_TIMEOUT_MS = 1_500
+
+/** The shell only reports a cursor viewport for a tab whose view is on screen. */
+function isTabOnScreen(webContentsId: number): boolean {
+  return Boolean(getNativeBrowserShellCursorPresentation(webContentsId)?.viewport)
+}
+
+const visibilityWatcher = new PreviewVisibilityWatcher({
+  isVisible: (webContentsId) => {
+    const wc = allWebContents.fromId(webContentsId)
+    if (!wc || wc.isDestroyed()) return null
+    return isTabOnScreen(webContentsId)
+  },
+  send: (lease, event) => {
+    getBrowserHarnessTurn(lease)?.webContents.send(BROWSER_HARNESS_PREVIEW_VISIBILITY_EVENT, event)
+  },
+})
 const JPEG_QUALITY = 70
 
 async function captureSessionPage(context: RadiusAgentHostBrowserHarnessContext): Promise<PreviewCapture | null> {
@@ -47,7 +68,7 @@ async function captureSessionPage(context: RadiusAgentHostBrowserHarnessContext)
     height: scaledSize.height,
     url: wc.getURL(),
     title: wc.getTitle(),
-    targetVisible: Boolean(getNativeBrowserShellCursorPresentation(wc.id)?.viewport),
+    targetVisible: isTabOnScreen(wc.id),
     capturedAt: Date.now(),
   }
 }
@@ -57,6 +78,7 @@ const scheduler = new AgentBrowserPreviewScheduler({
   capture: captureSessionPage,
   sendFrame: (lease, frame) => {
     getBrowserHarnessTurn(lease)?.webContents.send(BROWSER_HARNESS_PREVIEW_FRAME_EVENT, frame)
+    visibilityWatcher.noteFrame(lease, frame)
   },
   sendEnd: (lease, event) => {
     getBrowserHarnessTurn(lease)?.webContents.send(BROWSER_HARNESS_PREVIEW_END_EVENT, event)
@@ -73,5 +95,6 @@ export function scheduleAgentBrowserPreview(context: RadiusAgentHostBrowserHarne
 
 /** Turn ended or lost its chat surface: stop capturing and tell the renderer. */
 export function endAgentBrowserPreview(lease: RadiusAgentHostBrowserHarnessControlLease | undefined): void {
+  visibilityWatcher.end(lease)
   scheduler.end(lease)
 }

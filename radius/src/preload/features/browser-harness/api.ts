@@ -15,8 +15,10 @@ import {
 import {
   BROWSER_HARNESS_PREVIEW_END_EVENT,
   BROWSER_HARNESS_PREVIEW_FRAME_EVENT,
+  BROWSER_HARNESS_PREVIEW_VISIBILITY_EVENT,
   type BrowserHarnessPreviewEnd,
   type BrowserHarnessPreviewFrame,
+  type BrowserHarnessPreviewVisibility,
 } from '@shared/browser-harness/preview-contracts'
 import {
   BROWSER_HARNESS_PANE_RESIZED_CHANNEL,
@@ -87,6 +89,15 @@ export const browserHarnessPreviewApi = {
     ipcRenderer.on(BROWSER_HARNESS_PREVIEW_END_EVENT, handler)
     return () => {
       ipcRenderer.removeListener(BROWSER_HARNESS_PREVIEW_END_EVENT, handler)
+    }
+  },
+  onVisibility: (callback: (event: BrowserHarnessPreviewVisibility) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserHarnessPreviewVisibility) => {
+      callback(payload)
+    }
+    ipcRenderer.on(BROWSER_HARNESS_PREVIEW_VISIBILITY_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(BROWSER_HARNESS_PREVIEW_VISIBILITY_EVENT, handler)
     }
   },
 }

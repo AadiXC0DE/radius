@@ -3,6 +3,7 @@ import * as React from 'react'
 import type {
   BrowserHarnessPreviewEnd,
   BrowserHarnessPreviewFrame,
+  BrowserHarnessPreviewVisibility,
 } from '@shared/browser-harness/preview-contracts'
 
 /**
@@ -83,6 +84,21 @@ export class AgentBrowserPreviewStore {
     }
   }
 
+  /** The user switched to or away from a previewed tab between screenshots. */
+  setTargetVisible(event: BrowserHarnessPreviewVisibility): void {
+    const entry = event?.conversationId ? this.entries.get(event.conversationId) : undefined
+    if (!entry || entry.frame.requestId !== event.requestId || entry.frame.turnId !== event.turnId) return
+    const tile = entry.tiles.find((candidate) => candidate.targetWebContentsId === event.targetWebContentsId)
+    if (!tile || tile.targetVisible === event.targetVisible) return
+    const updated = { ...tile, targetVisible: event.targetVisible }
+    this.entries.set(event.conversationId, {
+      ...entry,
+      tiles: entry.tiles.map((candidate) => (candidate === tile ? updated : candidate)),
+      frame: entry.frame === tile ? updated : entry.frame,
+    })
+    this.emit()
+  }
+
   get(conversationId: string | null | undefined): AgentBrowserPreviewEntry | null {
     return conversationId ? this.entries.get(conversationId) ?? null : null
   }
@@ -144,6 +160,7 @@ export function installAgentBrowserPreviewBridge(store = agentBrowserPreviewStor
   installed = true
   api.onFrame((frame) => store.pushFrame(frame))
   api.onEnd((event) => store.endTurn(event))
+  api.onVisibility?.((event) => store.setTargetVisible(event))
 }
 
 export function useAgentBrowserPreview(conversationId: string | null | undefined): {

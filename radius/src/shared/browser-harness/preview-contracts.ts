@@ -6,6 +6,7 @@
  */
 export const BROWSER_HARNESS_PREVIEW_FRAME_EVENT = 'browser-shell:browser-harness-preview:frame'
 export const BROWSER_HARNESS_PREVIEW_END_EVENT = 'browser-shell:browser-harness-preview:end'
+export const BROWSER_HARNESS_PREVIEW_VISIBILITY_EVENT = 'browser-shell:browser-harness-preview:visibility'
 
 export type BrowserHarnessPreviewFrame = {
   conversationId: string
@@ -29,6 +30,18 @@ export type BrowserHarnessPreviewEnd = {
   conversationId: string | null
   requestId: string
   turnId: string
+}
+
+/**
+ * A previewed tab came on screen or left it (the user switched tabs) between
+ * screenshots, so the preview can hide or show that tab's tile right away.
+ */
+export type BrowserHarnessPreviewVisibility = {
+  conversationId: string
+  requestId: string
+  turnId: string
+  targetWebContentsId: number
+  targetVisible: boolean
 }
 
 export const BROWSER_HARNESS_PREVIEW_MAX_SIDE_PX = 960

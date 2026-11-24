@@ -5,6 +5,7 @@ import type {
 import type {
   BrowserHarnessPreviewEnd,
   BrowserHarnessPreviewFrame,
+  BrowserHarnessPreviewVisibility,
 } from '@shared/browser-harness/preview-contracts'
 
 /** Let the page paint the result of the action before copying its surface. */
@@ -154,5 +155,100 @@ export class AgentBrowserPreviewScheduler {
     if (state.followUpTimer) this.clearTimer(state.followUpTimer)
     state.timer = null
     state.followUpTimer = null
+  }
+}
+
+/** How often a turn's previewed tabs are checked for coming on or off screen. */
+export const PREVIEW_VISIBILITY_POLL_MS = 250
+
+export type PreviewVisibilityWatcherDeps = {
+  isVisible: (webContentsId: number) => boolean | null
+  send: (lease: RadiusAgentHostBrowserHarnessControlLease, event: BrowserHarnessPreviewVisibility) => void
+  setInterval?: (callback: () => void, ms: number) => unknown
+  clearInterval?: (handle: unknown) => void
+}
+
+type WatchedTurn = {
+  lease: RadiusAgentHostBrowserHarnessControlLease
+  conversationId: string
+  /** webContentsId → visibility last reported to the renderer. */
+  targets: Map<number, boolean>
+}
+
+/**
+ * Tiles hide while their tab is on screen. Screenshots only report that when
+ * the agent acts, so while a turn runs this polls each previewed tab and
+ * reports when the user switches to it or away from it.
+ */
+export class PreviewVisibilityWatcher {
+  private readonly turns = new Map<string, WatchedTurn>()
+  private timer: unknown = null
+  private readonly setIntervalFn: (callback: () => void, ms: number) => unknown
+  private readonly clearIntervalFn: (handle: unknown) => void
+
+  constructor(private readonly deps: PreviewVisibilityWatcherDeps) {
+    this.setIntervalFn = deps.setInterval ?? ((callback, ms) => {
+      const handle = setInterval(callback, ms)
+      handle.unref?.()
+      return handle
+    })
+    this.clearIntervalFn = deps.clearInterval ?? ((handle) => clearInterval(handle as ReturnType<typeof setInterval>))
+  }
+
+  /** A frame was sent: its tab is now watched, starting from what the frame reported. */
+  noteFrame(lease: RadiusAgentHostBrowserHarnessControlLease, frame: BrowserHarnessPreviewFrame): void {
+    const key = leaseKey(lease)
+    let turn = this.turns.get(key)
+    if (!turn) {
+      turn = { lease, conversationId: frame.conversationId, targets: new Map() }
+      this.turns.set(key, turn)
+    }
+    turn.targets.set(frame.targetWebContentsId, frame.targetVisible)
+    if (this.timer === null) this.timer = this.setIntervalFn(() => this.poll(), PREVIEW_VISIBILITY_POLL_MS)
+  }
+
+  end(lease: RadiusAgentHostBrowserHarnessControlLease | undefined): void {
+    if (!lease?.requestId || !lease.turnId) return
+    this.turns.delete(leaseKey(lease))
+    this.stopIfIdle()
+  }
+
+  reset(): void {
+    this.turns.clear()
+    this.stopIfIdle()
+  }
+
+  poll(): void {
+    for (const turn of this.turns.values()) {
+      for (const [webContentsId, reported] of turn.targets) {
+        let visible: boolean | null
+        try { visible = this.deps.isVisible(webContentsId) } catch { visible = null }
+        // null: the tab is gone; its tile stays until the turn's stack goes.
+        if (visible === null) { turn.targets.delete(webContentsId); continue }
+        if (visible === reported) continue
+        turn.targets.set(webContentsId, visible)
+        try {
+          this.deps.send(turn.lease, {
+            conversationId: turn.conversationId,
+            requestId: turn.lease.requestId,
+            turnId: turn.lease.turnId,
+            targetWebContentsId: webContentsId,
+            targetVisible: visible,
+          })
+        } catch {
+          // The chat renderer may already be gone.
+        }
+      }
+    }
+  }
+
+  get watchedTurnCount(): number {
+    return this.turns.size
+  }
+
+  private stopIfIdle(): void {
+    if (this.turns.size > 0 || this.timer === null) return
+    this.clearIntervalFn(this.timer)
+    this.timer = null
   }
 }

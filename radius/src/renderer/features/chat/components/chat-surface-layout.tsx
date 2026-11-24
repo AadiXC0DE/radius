@@ -283,7 +283,8 @@ export function ChatSurfaceLayout({
           // The fullscreen composer floats over the transcript; stay above it.
           <div
             className="pointer-events-none absolute inset-x-0 top-0 z-30"
-            style={{ bottom: 'var(--chat-input-frame-height, 0px)' }}
+            // Clear the composer and, when open, the bottom dock under it.
+            style={{ bottom: `calc(var(--chat-input-frame-height, 0px) + ${activeBottomDockHeight}px)` }}
           >
             {transcriptOverlay}
           </div>

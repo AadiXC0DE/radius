@@ -218,6 +218,7 @@ import type {
 import type {
   BrowserHarnessPreviewEnd,
   BrowserHarnessPreviewFrame,
+  BrowserHarnessPreviewVisibility,
 } from '@shared/browser-harness/preview-contracts'
 import type { BrowserHarnessSyntheticInputEvent } from '@shared/browser-harness/synthetic-input-contracts'
 import type {
@@ -2663,6 +2664,10 @@ declare global {
         ) => () => void
         onEnd: (
           callback: (event: BrowserHarnessPreviewEnd) => void,
+        ) => () => void
+        /** A previewed tab came on screen or left it between screenshots. */
+        onVisibility?: (
+          callback: (event: BrowserHarnessPreviewVisibility) => void,
         ) => () => void
         /** Full-page chat only: ask the host to bring the previewed tab to the front. */
         focusTarget?: (webContentsId: number) => Promise<boolean>

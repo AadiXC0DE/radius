@@ -8,12 +8,14 @@ import type {
 import type {
   BrowserHarnessPreviewEnd,
   BrowserHarnessPreviewFrame,
+  BrowserHarnessPreviewVisibility,
 } from '../../src/shared/browser-harness/preview-contracts.ts'
 import {
   AgentBrowserPreviewScheduler,
   PREVIEW_FOLLOW_UP_MS,
   PREVIEW_MIN_INTERVAL_MS,
   PREVIEW_SETTLE_MS,
+  PreviewVisibilityWatcher,
   type PreviewCapture,
 } from '../../src/main/features/browser-harness/preview/agent-browser-preview-scheduler.ts'
 import { AgentBrowserPreviewStore } from '../../src/renderer/features/browser-harness/agent-browser-preview-store.ts'
@@ -25,6 +27,7 @@ import {
   nearestPipCorner,
   pipOrigin,
   projectedPipCorner,
+  releaseVelocity,
   resizedPipWidth,
   springTiming,
 } from '../../src/renderer/features/browser-harness/agent-browser-pip-geometry.ts'
@@ -295,4 +298,51 @@ test('spring timing turns stiffness and damping into a settling CSS easing', () 
   assert.equal(values.at(-1), 1)
   // Codex's springs are overdamped: no overshoot, never moving backwards.
   for (let i = 1; i < values.length; i += 1) assert.ok(values[i] >= values[i - 1] && values[i] <= 1)
+})
+
+test('visibility watcher reports when a previewed tab comes on or leaves the screen', () => {
+  const onScreen = new Map<number, boolean | null>([[11, false], [12, false]])
+  const sent: BrowserHarnessPreviewVisibility[] = []
+  let tick: (() => void) | null = null
+  let cleared = false
+  const watcher = new PreviewVisibilityWatcher({
+    isVisible: (id) => onScreen.get(id) ?? null,
+    send: (_lease, event) => sent.push(event),
+    setInterval: (callback) => { tick = callback; return 1 },
+    clearInterval: () => { cleared = true },
+  })
+  watcher.noteFrame(lease, frame({ targetWebContentsId: 11, targetVisible: false }))
+  watcher.noteFrame(lease, frame({ targetWebContentsId: 12, targetVisible: false }))
+  tick!()
+  assert.equal(sent.length, 0, 'nothing changed')
+  onScreen.set(11, true)
+  tick!()
+  assert.deepEqual(sent.map((event) => [event.targetWebContentsId, event.targetVisible]), [[11, true]])
+  onScreen.set(11, false)
+  onScreen.set(12, null) // tab closed: stop watching it, report nothing
+  tick!()
+  assert.deepEqual(sent.map((event) => [event.targetWebContentsId, event.targetVisible]), [[11, true], [11, false]])
+  watcher.end(lease)
+  assert.equal(watcher.watchedTurnCount, 0)
+  assert.equal(cleared, true, 'polling stops once no turn is watched')
+})
+
+test('store applies visibility updates to the matching tile of the current turn only', () => {
+  const store = new AgentBrowserPreviewStore(1_000)
+  store.pushFrame(frame({ sequence: 1, targetWebContentsId: 11 }))
+  store.pushFrame(frame({ sequence: 2, targetWebContentsId: 12 }))
+  const update = (overrides: Partial<BrowserHarnessPreviewVisibility>) => store.setTargetVisible({
+    conversationId: 'conversation-1', requestId: 'request-1', turnId: 'turn-1', targetWebContentsId: 11, targetVisible: true, ...overrides,
+  })
+  update({ turnId: 'old-turn' })
+  assert.equal(store.get('conversation-1')?.tiles[0]?.targetVisible, false, 'other turns are ignored')
+  update({})
+  assert.deepEqual(store.get('conversation-1')?.tiles.map((tile) => tile.targetVisible), [true, false])
+  store.reset()
+})
+
+test('a drag that pauses before release does not flick', () => {
+  const moving = [{ x: 0, y: 0, t: 0 }, { x: 60, y: 0, t: 30 }, { x: 120, y: 0, t: 60 }]
+  assert.ok(releaseVelocity([...moving, { x: 120, y: 0, t: 70 }]).x > 1, 'released while moving')
+  assert.deepEqual(releaseVelocity([...moving, { x: 120, y: 0, t: 400 }]), { x: 0, y: 0 }, 'released after a pause')
 })
