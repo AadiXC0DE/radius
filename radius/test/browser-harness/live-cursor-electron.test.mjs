@@ -29,12 +29,17 @@ test(process.env.RADIUS_CHAT_THEME_ONLY === '1' ? 'Space themes match real chat 
     '-framework', 'AppKit', '-I', headers, join(import.meta.dirname, 'fixtures/live-cursor-probe.mm'), '-o', join(output, 'probe.node')])
   const require = createRequire(import.meta.url)
   const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild')
-  // Sentry stays external (resolved through NODE_PATH): its profiler ships .node binaries esbuild cannot bundle.
-  await esbuild.build({ absWorkingDir: radius, bundle: true, platform: 'node', format: 'cjs', external: ['electron', '@sentry/*'],
+  // Sentry stays external, at its absolute path (the bundle lives in a temp
+  // directory): its profiler ships .node binaries esbuild cannot bundle.
+  const radiusRequire = createRequire(join(radius, 'package.json'))
+  const sentryExternal = { name: 'sentry-external', setup(builder) {
+    builder.onResolve({ filter: /^@sentry\// }, args => ({ path: radiusRequire.resolve(args.path), external: true }))
+  } }
+  await esbuild.build({ absWorkingDir: radius, bundle: true, platform: 'node', format: 'cjs', external: ['electron'],
+    plugins: [sentryExternal],
     tsconfig: 'tsconfig.node.json', outfile: join(output, 'runtime.cjs'),
     entryPoints: [join(import.meta.dirname, 'fixtures/live-cursor-runtime.ts')] })
   const env = { ...process.env, RADIUS_CURSOR_OUTPUT: output, BROWSER_SHELL_SUPPRESS_WINDOW_ACTIVATION: '1',
-    NODE_PATH: join(radius, 'node_modules'),
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([{ scheme: 'radius', privileges: { standard: true, secure: true } }]) }
   delete env.ELECTRON_RUN_AS_NODE
   await symlink(join(radius, 'native'), join(output, 'native'))
