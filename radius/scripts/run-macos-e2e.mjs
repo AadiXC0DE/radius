@@ -30,12 +30,22 @@ if (!files.length) {
   process.exit(0)
 }
 console.log(`[e2e] ${files.length} of ${requested.length || e2e.length} files${process.env.RADIUS_TEST_SHARD ? ` (shard ${process.env.RADIUS_TEST_SHARD})` : ''}`)
-// Each file launches its own app; two at a time keeps them from starving
-// each other for CPU and window-server time on a 6-core runner.
-const result = spawnSync('pnpm', ['exec', 'tsx', '--tsconfig', 'tsconfig.test.json', '--test', '--test-concurrency=2',
+// Files that measure frame timing (animation budgets, capture coverage) run
+// alone after the rest: next to another file's app launch and bundling, a
+// 6-core runner drops them to 70-180 ms frames.
+const timingSensitive = new Set([
+  'test/chat-streaming/worked-disclosure-layout-radius-e2e.test.mjs',
+  'test/native-shell/native-split-flash-electron.test.mjs',
+])
+const run = (batch, concurrency) => batch.length === 0 ? 0 : spawnSync('pnpm', ['exec', 'tsx', '--tsconfig',
+  'tsconfig.test.json', '--test', `--test-concurrency=${concurrency}`,
   // TAP whatever the terminal (the virtual-display wrapper gives a TTY), and no
   // single hung test may take a shard's whole time budget.
-  '--test-reporter=tap', '--test-timeout=900000', ...files], {
+  '--test-reporter=tap', '--test-timeout=900000', ...batch], {
   cwd: radiusRoot, stdio: 'inherit',
-})
-process.exit(result.status ?? 1)
+}).status ?? 1
+// Each file launches its own app; two at a time keeps them from starving
+// each other for CPU and window-server time on a 6-core runner.
+const shared = run(files.filter(file => !timingSensitive.has(file)), 2)
+const alone = run(files.filter(file => timingSensitive.has(file)), 1)
+process.exit(shared || alone)
