@@ -42,7 +42,7 @@ app.whenReady().then(async () => {
   const identities = [a, b].map(w => w.getBrowserTabs().map(t => t.webContentsHandleId))
   for (const selected of [a, b]) {
     if (selected === b) presentation.presentProfileSpace(a, b)
-    assert(guard.reveal(b.getNativeWindowHandle()), 'Fault injection must expose the backing window')
+    assert(guard.reveal(b.getNativeWindowHandle(), 'force'), 'Fault injection must expose the backing window')
     assert(b.isVisible())
     b.close()
     await delay(50)

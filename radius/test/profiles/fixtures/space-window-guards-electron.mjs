@@ -68,7 +68,7 @@ app.whenReady().then(async () => {
   //    again without touching the selected Space, its tabs or the host.
   for (const [name, window] of [['a background Space', b], ['the visible Space', a]]) {
     const seen = report.exposures.length
-    assert(guard.reveal(window.getNativeWindowHandle()), `${name}: fault injection must expose the window`)
+    assert(guard.reveal(window.getNativeWindowHandle(), 'force'), `${name}: fault injection must expose the window`)
     await until(() => report.exposures.length > seen, `${name}: the guard must see the window appear`)
     await until(() => !window.isVisible(), `${name}: the empty window must be hidden again`)
     assert.deepEqual(visible(), [host.id], name)

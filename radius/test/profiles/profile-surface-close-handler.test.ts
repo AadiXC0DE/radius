@@ -188,12 +188,13 @@ test('a Space window shown while its host presents it is hidden again and report
     './request-profile-window-close': { requestProfileWindowClose: async () => true },
     '../../../lib/keybindings/split-pane-shortcut-scope': { refreshSplitPaneShortcutScope: () => {} },
   }
-  vm.runInNewContext(executable, { exports, process: { platform: 'darwin', env: {} },
+  vm.runInNewContext(executable, { exports, process: { pid: 123, platform: 'darwin', env: {} },
     require: (name: keyof typeof dependencies) => { assert(name in dependencies); return dependencies[name] },
   })
   const calls: string[] = []
   const make = (id: number, state: { visible?: boolean; focused?: boolean } = {}) => Object.assign(new EventEmitter(), {
     id, isDestroyed: () => false, setBrowserWindowPresentationHost: () => true, presentBrowserViewportSource: () => true,
+    webContents: { id: id + 1000, isDestroyed: () => false, getOSProcessId: () => id + 2000 },
     isVisible: () => Boolean(state.visible), isFocused: () => Boolean(state.focused),
     hide() { calls.push(`hide:${id}`) }, focus() { calls.push(`focus:${id}`) }, show() { calls.push(`show:${id}`) },
     state,
@@ -222,6 +223,7 @@ test('a Space window shown while its host presents it is hidden again and report
   b.emit('show')
   assert.deepEqual(calls, ['hide:2'], 'hidden again; the host keeps whatever focus it had')
   assert.deepEqual(exposures[0], { windowId: 2, hostWindowId: 100, activeSource: false, focused: false,
+    visible: false, webContentsId: 1002, rendererPid: 2002, mainPid: 123,
     hostVisible: true, hostFocused: false, closing: false, msSincePresented: null })
 
   // The visible Space's own window appears and takes the keyboard with it.
@@ -260,6 +262,7 @@ test('a failing reporter or hide does not escape the show event', () => {
   })
   const make = (id: number, hide: () => void) => Object.assign(new EventEmitter(), {
     id, isDestroyed: () => false, setBrowserWindowPresentationHost: () => true, presentBrowserViewportSource: () => true,
+    webContents: { id: id + 1000, isDestroyed: () => false, getOSProcessId: () => id + 2000 },
     isVisible: () => true, isFocused: () => false, hide, focus() {},
   }) as unknown as Electron.BrowserWindow
   const host = make(100, () => {}), member = make(1, () => { throw new Error('hide failed') })
