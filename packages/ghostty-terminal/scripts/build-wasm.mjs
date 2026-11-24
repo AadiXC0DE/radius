@@ -14,6 +14,7 @@ const patchPaths = [
   join(root, 'vendor/ghostty-web/ghostty-wasm-api.patch'),
   join(root, 'patches/radius-wasm-api.patch'),
   join(root, 'patches/keyboard-protocol.patch'),
+  join(root, 'patches/kitty-graphics.patch'),
 ].filter(existsSync)
 const sourceFingerprint = sha256(JSON.stringify(provenance) + patchPaths.map(p => readFileSync(p)).join('\n'))
 
@@ -22,8 +23,14 @@ function verify() {
   assert.equal(receipt.sourceFingerprint, sourceFingerprint, 'WASM sources changed: rebuild libghostty')
   assert.equal(receipt.sha256, sha256(readFileSync(artifact)), 'libghostty WASM checksum mismatch')
   const module = new WebAssembly.Module(readFileSync(artifact))
-  for (const name of ['ghostty_terminal_new', 'ghostty_terminal_write', 'ghostty_render_state_update', 'ghostty_render_state_get_viewport', 'ghostty_key_encoder_encode', 'radius_ghostty_key_encoder_sync']) {
+  for (const name of ['ghostty_terminal_new', 'ghostty_terminal_write', 'ghostty_render_state_update', 'ghostty_render_state_get_viewport', 'ghostty_key_encoder_encode', 'radius_ghostty_key_encoder_sync', 'radius_ghostty_set_cell_size', 'radius_ghostty_graphics_placements']) {
     assert(WebAssembly.Module.exports(module).some(entry => entry.name === name), `Missing Ghostty export: ${name}`)
+  }
+  const deniedDescriptors = new Set(['fd_filestat_get', 'fd_pwrite', 'fd_read', 'fd_seek', 'fd_write'])
+  for (const entry of WebAssembly.Module.imports(module)) {
+    assert(entry.kind === 'function' && ((entry.module === 'env' && entry.name === 'log')
+      || (entry.module === 'wasi_snapshot_preview1' && deniedDescriptors.has(entry.name))),
+    `Unexpected host capability: ${entry.module}.${entry.name}`)
   }
   console.log(JSON.stringify({ ...provenance, ...receipt, verified: true }, null, 2))
 }
@@ -72,8 +79,8 @@ if (process.argv.includes('--verify')) {
     }
     writeFileSync(appliedMarker, sourceFingerprint)
   }
-  execFileSync(zig, ['build', 'lib-vt', '-Dtarget=wasm32-freestanding', '-Doptimize=ReleaseSmall'], {
-    cwd: source, stdio: 'inherit', env: { ...process.env, ZIG_GLOBAL_CACHE_DIR: resolve(root, '../../tmp/libghostty-build/zig-cache') },
+  execFileSync(zig, ['build', 'lib-vt', `-Dtarget=${provenance.target}`, '-Doptimize=ReleaseSmall'], {
+    cwd: source, stdio: 'inherit', env: { ...process.env, ZIG_GLOBAL_CACHE_DIR: process.env.ZIG_GLOBAL_CACHE_DIR || resolve(root, '../../tmp/libghostty-build/zig-cache') },
   })
   mkdirSync(dirname(artifact), { recursive: true })
   copyFileSync(join(source, 'zig-out/bin/ghostty-vt.wasm'), artifact)

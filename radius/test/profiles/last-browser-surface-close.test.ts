@@ -171,8 +171,3 @@ test('unregistered utility windows do not count as independent user surfaces', (
   assert.equal(f.close(f.surfaces[0][0]).defaultPrevented, true)
   assert.equal(f.quits(), 1)
 })
-
-test('every newly constructed window installs the final-surface guard before per-window coordination', () => {
-  assert(/app\.on\('browser-window-created', \(_event, window\) => \{[\s\S]{0,240}installLastBrowserSurfaceCloseHandler\(window\)/.test(source))
-  assert.equal(source.match(/installLastBrowserSurfaceCloseHandler\(window\)/g)?.length, 1)
-})

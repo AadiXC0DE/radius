@@ -32,7 +32,10 @@ import {
   type LoadSkillSuggestionItems,
 } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
 import { applyRuntimeProviderModelsFromSettingsPreferences } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
-import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
+import {
+  newChatRuntimeDefaultsFromSettings,
+  resolveInitialRuntimeSelection,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/hooks/use-settings-preferences-snapshot'
 import type { SettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { applyBoundNewtabTabSnapshot } from './newtab-tab-snapshot'
@@ -55,7 +58,7 @@ export function runtimeGlobalSnapshotFromSettings(
   settingsPreferences: SettingsPreferencesSnapshot,
 ): NewtabRuntimeGlobalSnapshot {
   const runtimeSnapshot: NewtabRuntimeGlobalSnapshot = {
-    defaultRuntimeSelection: resolveInitialRuntimeSelection(settingsPreferences.declaredChatDefaults, {
+    defaultRuntimeSelection: resolveInitialRuntimeSelection(newChatRuntimeDefaultsFromSettings(settingsPreferences), {
       agentExecutionMode: 'project',
     }),
     enterDuringTurn: settingsPreferences.enterDuringTurn,

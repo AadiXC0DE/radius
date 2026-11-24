@@ -39,7 +39,11 @@ importers:
         specifier: ^2.8.10
         version: 2.8.10
 
-  packages/brand: {}
+  packages/brand:
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/brand-icons:
     dependencies:
@@ -69,6 +73,9 @@ importers:
       '@types/diff':
         specifier: ^6.0.0
         version: 6.0.0
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/chat-core:
     dependencies:
@@ -78,6 +85,10 @@ importers:
       '@inspector/logger':
         specifier: workspace:*
         version: link:../logger
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/chat-ui:
     dependencies:
@@ -160,8 +171,15 @@ importers:
       '@types/react-syntax-highlighter':
         specifier: ^15.5.13
         version: 15.5.13
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
-  packages/contracts: {}
+  packages/contracts:
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/ghostty-terminal:
     dependencies:
@@ -178,12 +196,21 @@ importers:
       '@types/node':
         specifier: ^22.15.0
         version: 22.19.13
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/profile-extractor:
     devDependencies:
       '@types/node':
         specifier: ^22.15.0
         version: 22.19.13
+      tsx:
+        specifier: ^4.21.0
+        version: 4.21.0
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/radius-cli:
     devDependencies:
@@ -215,6 +242,9 @@ importers:
       '@types/react-dom':
         specifier: ^19
         version: 19.2.3(@types/react@19.2.15)
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/ui:
     dependencies:
@@ -285,6 +315,9 @@ importers:
       '@types/react-dom':
         specifier: ^19
         version: 19.2.3(@types/react@19.2.15)
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
 
   packages/visual-editor-integrations/design-tool:
     dependencies:
@@ -670,25 +703,37 @@ importers:
     devDependencies:
       '@electron-toolkit/preload':
         specifier: ^3.0.2
-        version: 3.0.2(@sandbox-technologies/electron@44.2.0-sandbox.2.0.45)
+        version: 3.0.2(@sandbox-technologies/electron@44.2.0-sandbox.2.0.50)
       '@electron-toolkit/tsconfig':
         specifier: ^2.0.0
         version: 2.0.0(@types/node@25.6.0)
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(@sandbox-technologies/electron@44.2.0-sandbox.2.0.45)
+        version: 4.0.0(@sandbox-technologies/electron@44.2.0-sandbox.2.0.50)
       '@eslint/js':
         specifier: ^9.39.4
         version: 9.39.4
       '@inspector/brand':
         specifier: workspace:*
         version: link:../packages/brand
+      '@inspector/brand-icons':
+        specifier: workspace:*
+        version: link:../packages/brand-icons
+      '@inspector/chat-agents':
+        specifier: workspace:*
+        version: link:../packages/chat-agents
+      '@inspector/chat-ui':
+        specifier: workspace:*
+        version: link:../packages/chat-ui
+      '@inspector/ui':
+        specifier: workspace:*
+        version: link:../packages/ui
       '@openai/codex':
         specifier: 0.171.0
         version: 0.171.0
       '@sandbox-technologies/electron':
-        specifier: 44.2.0-sandbox.2.0.45
-        version: 44.2.0-sandbox.2.0.45
+        specifier: 44.2.0-sandbox.2.0.50
+        version: 44.2.0-sandbox.2.0.50
       '@sandbox-technologies/radius-cli':
         specifier: workspace:0.1.63
         version: link:../packages/radius-cli
@@ -723,8 +768,8 @@ importers:
         specifier: ^5.2.0
         version: 5.2.0(vite@7.3.2(@types/node@25.6.0)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0))
       electron:
-        specifier: npm:@sandbox-technologies/electron@44.2.0-sandbox.2.0.45
-        version: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.45'
+        specifier: npm:@sandbox-technologies/electron@44.2.0-sandbox.2.0.50
+        version: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.50'
       electron-builder:
         specifier: ^26.0.12
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
@@ -738,8 +783,8 @@ importers:
         specifier: ^7.37.5
         version: 7.37.5(eslint@9.39.4(jiti@2.7.0))
       eslint-plugin-react-hooks:
-        specifier: ^5.2.0
-        version: 5.2.0(eslint@9.39.4(jiti@2.7.0))
+        specifier: ^7.0.1
+        version: 7.0.1(eslint@9.39.4(jiti@2.7.0))
       jsdom:
         specifier: ^29.1.1
         version: 29.1.1
@@ -923,6 +968,34 @@ importers:
         version: 19.2.5
       typescript:
         specifier: 5.9.3
+        version: 5.9.3
+
+  tools/agent-harness/local-review:
+    dependencies:
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
+      react:
+        specifier: 19.2.5
+        version: 19.2.5
+      react-dom:
+        specifier: 19.2.5
+        version: 19.2.5(react@19.2.5)
+    devDependencies:
+      '@inspector/agent-harness':
+        specifier: workspace:*
+        version: link:..
+      '@types/react':
+        specifier: ^19
+        version: 19.2.15
+      '@types/react-dom':
+        specifier: ^19
+        version: 19.2.3(@types/react@19.2.15)
+      jsdom:
+        specifier: ^29.1.1
+        version: 29.1.1
+      typescript:
+        specifier: ^5.9.3
         version: 5.9.3
 
   website:
@@ -5246,8 +5319,8 @@ packages:
   '@rtsao/scc@1.1.0':
     resolution: {integrity: sha512-zt6OdqaDoOnJ1ZYsCYGt9YmWzDXl4vQdKTyJev62gFhRGKdx7mcT54V9KIjg+d2wi9EXsPvAPKe7i7WjfVWB8g==}
 
-  '@sandbox-technologies/electron@44.2.0-sandbox.2.0.45':
-    resolution: {integrity: sha512-Uu/uQCHI2se9lHDfOk2P2jIYv0tO4BmWRC3RMGvHmLr42G/zcTqA7ZuCt04S+0RYtfyySgtnS2ObUgPmQOj58Q==}
+  '@sandbox-technologies/electron@44.2.0-sandbox.2.0.50':
+    resolution: {integrity: sha512-yDEud++X64CjHkFFy8AUOavUGb2IYUjgiaek6vYWdksGdy2Q77z9++TcIlf1746KGjl/BuvP+CW87LwI6DrYIg==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -8279,12 +8352,6 @@ packages:
     engines: {node: '>=4.0'}
     peerDependencies:
       eslint: ^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9
-
-  eslint-plugin-react-hooks@5.2.0:
-    resolution: {integrity: sha512-+f15FfK64YQwZdJNELETdn5ibXEUQmW1DZL6KXhNnc2heoy/sg9VJJeT7n8TlMWouzWqSWavFkIhHyIbIAEapg==}
-    engines: {node: '>=10'}
-    peerDependencies:
-      eslint: ^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0-0 || ^9.0.0
 
   eslint-plugin-react-hooks@7.0.1:
     resolution: {integrity: sha512-O0d0m04evaNzEPoSW+59Mezf8Qt0InfgGIBJnpC0h3NH/WjUAR7BIKUfysC6todmtiZ/A0oUVS8Gce0WhBrHsA==}
@@ -14229,17 +14296,17 @@ snapshots:
 
   '@electron-internal/extract-zip@1.0.4': {}
 
-  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@44.2.0-sandbox.2.0.45)':
+  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@44.2.0-sandbox.2.0.50)':
     dependencies:
-      electron: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.45'
+      electron: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.50'
 
   '@electron-toolkit/tsconfig@2.0.0(@types/node@25.6.0)':
     dependencies:
       '@types/node': 25.6.0
 
-  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@44.2.0-sandbox.2.0.45)':
+  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@44.2.0-sandbox.2.0.50)':
     dependencies:
-      electron: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.45'
+      electron: '@sandbox-technologies/electron@44.2.0-sandbox.2.0.50'
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -17600,7 +17667,7 @@ snapshots:
 
   '@rtsao/scc@1.1.0': {}
 
-  '@sandbox-technologies/electron@44.2.0-sandbox.2.0.45':
+  '@sandbox-technologies/electron@44.2.0-sandbox.2.0.50':
     dependencies:
       '@electron-internal/extract-zip': 1.0.4
       '@electron/get': 5.0.0
@@ -21292,10 +21359,6 @@ snapshots:
       object.fromentries: 2.0.8
       safe-regex-test: 1.1.0
       string.prototype.includes: 2.0.1
-
-  eslint-plugin-react-hooks@5.2.0(eslint@9.39.4(jiti@2.7.0)):
-    dependencies:
-      eslint: 9.39.4(jiti@2.7.0)
 
   eslint-plugin-react-hooks@7.0.1(eslint@9.39.4(jiti@2.7.0)):
     dependencies:

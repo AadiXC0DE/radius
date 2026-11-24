@@ -128,15 +128,22 @@ async function runCase(direction) {
       const remaining = window.getBrowserTabs().map(tab => tab.webContentsHandleId)
       const receiptCount = entry.geometryReceipts.length
       assert.equal(addon.updateNativeBrowserShell(shellId, JSON.stringify(state)), true)
-      assert.equal(entry.geometryReceipts.length, receiptCount, 'geometry must traverse the real asynchronous callback')
+      // Since 6e85cdf144 the bridge hands geometry produced by an update back
+      // before it returns (so Electron joins AppKit's CA transaction); other
+      // geometry still arrives through the asynchronous callback. Either way it
+      // goes through the real callback, at most once per update.
+      const synchronousGeometry = entry.geometryReceipts.length > receiptCount
+      assert.ok(entry.geometryReceipts.length <= receiptCount + 1, 'one geometry receipt per update')
       // Negative control recreates the old release-all policy, without editing
       // the user's source. It must fail at the native attachment assertion.
       if (process.env.RADIUS_SPLIT_CLOSE_NEGATIVE_CONTROL === '1') controller.release()
       const pendingResult = controller.reconcile(state)
       const close = { closedId: target.webContentsHandleId, revision: state.nativeLayoutRevision,
-        pendingResult, pending: inspect(remaining, 'awaiting AppKit geometry'), presented: [] }
+        synchronousGeometry, pendingResult, pending: inspect(remaining, 'awaiting AppKit geometry'), presented: [] }
       entry.closes.push(close)
-      assert.equal(pendingResult, 'pending')
+      // Geometry already received in the update is reapplied, never released.
+      assert.ok(synchronousGeometry ? ['applied', 'pending'].includes(pendingResult) : pendingResult === 'pending',
+        JSON.stringify(close))
       await waitFor(() => callbackError || acceptedRevision === state.nativeLayoutRevision, 'replacement AppKit geometry')
       if (callbackError) throw callbackError
       close.presented = inspect(remaining, 'new AppKit geometry')

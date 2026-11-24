@@ -2,6 +2,7 @@ import { readChatCreationSeed } from '@shared/chat/chat-creation-seed'
 import { isChatPageUrl } from '@shared/chat/chat-url'
 import type { BrowserShellBrowserSurface } from '../../../../shared/browser-surfaces/contracts.ts'
 import { readHandleTabIdentity } from './tab-identity'
+import { resolveNewChatLoadTarget } from './new-chat-load-target'
 import type {
   BrowserShellFileDialogRequest,
   BrowserShellFileDialogResponse,
@@ -1141,6 +1142,14 @@ export class TabManager {
     }
   }
 
+  /**
+   * The load target for a tab that is being created with its own metadata.
+   * A new chat born in a project boots on that project's remembered pick.
+   */
+  private resolveNewTabLoadTarget(url: string, metadata: unknown): string {
+    return resolveNewChatLoadTarget(this.resolveLoadTarget(url), metadata)
+  }
+
   private resolveLoadTarget(url: string): string {
     if (isNewtabCommandNavigationUrl(url)) return NEWTAB_URL
     const targetUrl = resolveNewtabLoadTarget(url, this.defaultUrl)
@@ -1183,7 +1192,10 @@ export class TabManager {
   }
 
   open(url?: string, options: TabAttachOptions = {}): WebContentsHandle {
-    const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
+    const targetUrl = this.resolveNewTabLoadTarget(
+      url ?? this.defaultUrl,
+      options.metadata ?? options.initialObservedState?.metadata,
+    )
     // Deferred-load newtab creates may begin at about:blank with the real
     // destination in deferredLoadUrl. The explicit singleton warm-surface
     // keeper is the only routine prewarm source; cold creates still need the
@@ -1391,7 +1403,7 @@ export class TabManager {
       size?: number
     } = {},
   ): BrowserShellElectronWebContentsSplitTabWithNewTabResult {
-    const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
+    const targetUrl = this.resolveNewTabLoadTarget(url ?? this.defaultUrl, options.metadata)
     const nativeMetadata = metadataWithRadiusCoreSurfaceInstance(options.metadata, targetUrl)
     // The transaction publishes before navigation's first observed-state event.
     // Seed the actual destination, so a terminal is never published as New Tab.
@@ -1896,7 +1908,12 @@ export class TabManager {
     const startedAtMs = instrumentationNowMs()
     const { cause, expectedRevision, ...attachOptions } = options
     const traceId = operationIdFromCause(cause)
-    const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
+    // Same as open(): a chat created active in a project group knows its
+    // project at birth and must boot on that project's runtime.
+    const targetUrl = this.resolveNewTabLoadTarget(
+      url ?? this.defaultUrl,
+      attachOptions.metadata ?? attachOptions.initialObservedState?.metadata,
+    )
     // Deferred-load newtab creates may begin at about:blank with the real
     // destination in deferredLoadUrl. The explicit singleton warm-surface
     // keeper is the only routine prewarm source; cold creates still need the

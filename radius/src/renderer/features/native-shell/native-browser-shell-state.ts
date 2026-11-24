@@ -185,9 +185,9 @@ export function selectNativeBrowserShellState(
       ...(tab.faviconStatus ? { faviconStatus: tab.faviconStatus } : {}),
       ...(tab.chatIndicators ? { chatIndicators: tab.chatIndicators } : {}),
       favicons: (() => {
-        // Restored, unloaded pages can have a saved Chromium favicon without
-        // an announced icon URL yet. The restore warmer caches those pixels
-        // under the page URL too; no page load or network fetch is needed.
+        // Restored or navigating pages can have a saved Chromium favicon before
+        // an icon URL is announced. Warmers cache those pixels under the page
+        // URL too; no additional page load or network fetch is needed.
         const favicon = input.resolveFavicon(tab.favicons[0]) ?? input.resolveFavicon(tab.url)
         return favicon ? [favicon] : []
       })(),

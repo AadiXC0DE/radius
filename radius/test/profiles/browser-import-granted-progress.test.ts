@@ -62,6 +62,7 @@ function harness(results: DialogResult[], scans: Array<() => Promise<DiscoverBro
     '@shared/profiles/space-look': {},
     '@shared/profiles/import-sources': importSources,
     '@main/features/nux/nux-import-outcome': outcomeHelpers,
+    '@main/lib/observability/native-modal-interval': { duringNativeModal: <T,>(run: () => T) => run() },
     '@main/features/settings/import-data/context': { ImportContext: class {
       async key() { events.push('keychain'); return Buffer.alloc(16, 7) }
       async dispose() {}

@@ -191,10 +191,14 @@ export interface MouseTrackingConfig {
   hasMouseTracking: () => boolean;
   /** Check if SGR extended mouse mode is enabled (mode 1006) */
   hasSgrMouseMode: () => boolean;
+  /** SGR 1016 uses 1-based pixels, independently of mode 1006. */
+  hasPixelMouseMode?: () => boolean;
   /** Get cell dimensions for pixel to cell conversion */
   getCellDimensions: () => { width: number; height: number };
   /** Get canvas/container offset for accurate position calculation */
   getCanvasOffset: () => { left: number; top: number };
+  getCanvasScale?: () => { x: number; y: number };
+  getDimensions?: () => { cols: number; rows: number };
 }
 
 export class InputHandler {
@@ -342,10 +346,10 @@ export class InputHandler {
     this.container.addEventListener('mousedown', this.mousedownListener);
 
     this.mouseupListener = this.handleMouseUp.bind(this);
-    this.container.addEventListener('mouseup', this.mouseupListener);
+    this.container.ownerDocument.addEventListener('mouseup', this.mouseupListener);
 
     this.mousemoveListener = this.handleMouseMove.bind(this);
-    this.container.addEventListener('mousemove', this.mousemoveListener);
+    this.container.ownerDocument.addEventListener('mousemove', this.mousemoveListener);
 
     this.wheelListener = this.handleWheel.bind(this);
     this.container.addEventListener('wheel', this.wheelListener, { passive: false });
@@ -635,17 +639,22 @@ export class InputHandler {
 
     if (dims.width <= 0 || dims.height <= 0) return null;
 
-    const x = event.clientX - offset.left;
-    const y = event.clientY - offset.top;
+    const scale = this.mouseConfig.getCanvasScale?.() ?? { x: 1, y: 1 };
+    const x = (event.clientX - offset.left) / scale.x;
+    const y = (event.clientY - offset.top) / scale.y;
+    const pixels = this.mouseConfig.hasPixelMouseMode?.() ?? false;
+    const size = this.mouseConfig.getDimensions?.();
 
     // Convert to 1-based cell coordinates (terminal uses 1-based)
-    const col = Math.floor(x / dims.width) + 1;
-    const row = Math.floor(y / dims.height) + 1;
+    // Undoing fractional CSS scaling can put an exact pixel boundary a few
+    // ulps below its integer. Do not turn that into an off-by-one coordinate.
+    const col = Math.floor((pixels ? x : x / dims.width) + 1e-7) + 1;
+    const row = Math.floor((pixels ? y : y / dims.height) + 1e-7) + 1;
 
     // Clamp to valid range (at least 1)
     return {
-      col: Math.max(1, col),
-      row: Math.max(1, row),
+      col: Math.max(1, Math.min(col, size ? size.cols * (pixels ? dims.width : 1) : Infinity)),
+      row: Math.max(1, Math.min(row, size ? size.rows * (pixels ? dims.height : 1) : Infinity)),
     };
   }
 
@@ -655,7 +664,7 @@ export class InputHandler {
   private getMouseModifiers(event: MouseEvent): number {
     let mods = 0;
     if (event.shiftKey) mods |= 4;
-    if (event.metaKey) mods |= 8; // Meta (Cmd on Mac)
+    if (event.altKey) mods |= 8; // Terminal Meta is Alt/Option, not Command.
     if (event.ctrlKey) mods |= 16;
     return mods;
   }
@@ -702,7 +711,7 @@ export class InputHandler {
     const modifiers = this.getMouseModifiers(event);
 
     // Check if SGR extended mode is enabled (mode 1006)
-    const useSGR = this.mouseConfig?.hasSgrMouseMode?.() ?? true;
+    const useSGR = this.mouseConfig?.hasPixelMouseMode?.() || (this.mouseConfig?.hasSgrMouseMode?.() ?? true);
 
     let sequence: string;
     if (useSGR) {
@@ -755,6 +764,7 @@ export class InputHandler {
     const button = event.button;
 
     // Clear pressed button
+    if (!(this.mouseButtonsPressed & (1 << button))) return;
     this.mouseButtonsPressed &= ~(1 << button);
 
     this.sendMouseEvent(button, cell.col, cell.row, true, event);
@@ -768,6 +778,7 @@ export class InputHandler {
     if (!this.mouseConfig?.hasMouseTracking()) return;
 
     // Check if button motion mode or any-event tracking is enabled
+    if (!this.mouseButtonsPressed && !this.container.contains(event.target as Node)) return;
     // Mode 1002 = button motion, Mode 1003 = any motion
     const hasButtonMotion = this.getModeCallback?.(1002) ?? false;
     const hasAnyMotion = this.getModeCallback?.(1003) ?? false;
@@ -780,13 +791,13 @@ export class InputHandler {
     const cell = this.pixelToCell(event);
     if (!cell) return;
 
-    // Determine which button to report (or 32 for motion with no button)
-    let button = 32; // Motion flag
+    // SGR motion with no button uses button 3 plus the motion bit (35).
+    let button = 35;
     if (this.mouseButtonsPressed & 1)
-      button += 0; // Left
+      button = 32; // Left
     else if (this.mouseButtonsPressed & 2)
-      button += 1; // Middle
-    else if (this.mouseButtonsPressed & 4) button += 2; // Right
+      button = 33; // Middle
+    else if (this.mouseButtonsPressed & 4) button = 34; // Right
 
     this.sendMouseEvent(button, cell.col, cell.row, false, event);
   }
@@ -801,9 +812,11 @@ export class InputHandler {
     const cell = this.pixelToCell(event);
     if (!cell) return;
 
-    // Wheel events: button 64 = scroll up, button 65 = scroll down
-    const button = event.deltaY < 0 ? 64 : 65;
-
+    if (!event.deltaX && !event.deltaY) return;
+    // Preserve horizontal wheels as well. Never emit arrow keys in mouse mode.
+    const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+    const delta = horizontal ? event.deltaX : event.deltaY;
+    const button = (horizontal ? 66 : 64) + (delta > 0 ? 1 : 0);
     this.sendMouseEvent(button, cell.col, cell.row, false, event);
 
     // Prevent default scrolling when mouse tracking is active
@@ -989,12 +1002,12 @@ export class InputHandler {
     }
 
     if (this.mouseupListener) {
-      this.container.removeEventListener('mouseup', this.mouseupListener);
+      this.container.ownerDocument.removeEventListener('mouseup', this.mouseupListener);
       this.mouseupListener = null;
     }
 
     if (this.mousemoveListener) {
-      this.container.removeEventListener('mousemove', this.mousemoveListener);
+      this.container.ownerDocument.removeEventListener('mousemove', this.mousemoveListener);
       this.mousemoveListener = null;
     }
 

@@ -152,7 +152,10 @@ test('built Radius restores an orphaned chat, reloads it, reopens History and su
     await verify('same-url-reload')
     await host.evaluate('window.__browserShellBenchmark.openTabSet({activeUrl:"about:blank"})')
     await main.evaluate(`(() => { const {BrowserWindow} = process.getBuiltinModule('module').createRequire(process.execPath)('electron');
-      BrowserWindow.getAllWindows()[0].webContents.send('browser-shell:chat-conversation:open-from-history', ${JSON.stringify(original)}); return true;
+      // Not getAllWindows()[0]: that can be the Space presentation host, which loads no renderer.
+      const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('/out/renderer/index.html'));
+      if (!window) throw new Error('No Radius renderer window');
+      window.webContents.send('browser-shell:chat-conversation:open-from-history', ${JSON.stringify(original)}); return true;
     })()`)
     await verify('history-reopen')
     await host.evaluate("localStorage.removeItem('browser-shell.chat.host.v2')")

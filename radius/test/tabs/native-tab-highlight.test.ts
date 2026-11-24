@@ -38,6 +38,7 @@ class FakeWebContents extends EventTarget implements WebContentsHandle {
   destroy(): void {}
   focus(): void {}
   reload(): void {}
+  resetZoom(): void {}
   stop(): void {}
   goBack(): void {}
   goForward(): void {}

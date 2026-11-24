@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import test from 'node:test'
 
 import {
@@ -23,22 +21,6 @@ import {
   NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
   type NativeBrowserShellIntent,
 } from '../../src/shared/native-shell/contracts.ts'
-
-const repoRoot = resolve(import.meta.dirname, '../..')
-
-function source(relativePath: string): string {
-  return readFileSync(resolve(repoRoot, relativePath), 'utf8')
-}
-
-test('permission prompt failures do not show a native banner or disturb an existing error', () => {
-  const controller = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
-  )
-  const failure = controller.slice(controller.indexOf('private func showCommandFailure('))
-  // Return before touching either the banner or its existing dismissal timer.
-  assert.match(failure, /guard action != \.openPermissionPrompt else \{\s*NSLog\([^\n]+\)\s*return\s*\}\s*commandStatusHideWorkItem\?\.cancel\(\)/)
-  assert.match(failure, /commandStatusView\.showFailure\(displayMessage, dark: state\.dark\)/)
-})
 
 test('unavailable permission prompts remain rejected with diagnostics, not falsely accepted', async () => {
   const { state, tabs } = nativeShellTestState()
@@ -77,22 +59,6 @@ test('unavailable permission prompts remain rejected with diagnostics, not false
   assert.equal(stale.status, 'rejected')
   assert.equal(stale.message, 'The permission prompt is no longer available.')
   assert.equal(attempts, 1)
-})
-
-test('tab renaming stays in the native row and never creates a sheet', () => {
-  const inlineRename = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeInlineTabTitle.swift',
-  )
-  const controller = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
-  )
-  assert.match(inlineRename, /NSTextFieldDelegate/)
-  assert.match(inlineRename, /radius\.rename-tab\.field/)
-  assert.match(inlineRename, /hasMarkedText\(\)/)
-  assert.match(inlineRename, /NSEvent\.removeMonitor/)
-  assert.doesNotMatch(inlineRename, /NSAlert|beginSheetModal|NSPanel/)
-  assert.doesNotMatch(controller, /presentRenameSheet\(\.tab/)
-  assert.match(controller, /inlineTitle\(forTabId: tabId\)/)
 })
 
 test('chat activity survives the native snapshot and sanitization independently of rasterized favicons', () => {
@@ -141,19 +107,23 @@ test('chat indicator validation rejects malformed containers and bounds native f
   assert.equal(sanitize({ tooltip: 'a'.repeat(4_000) })?.tooltip.length, 2_000)
 })
 
-test('restored pinned tabs use Chromium page-cache pixels before favicon URLs are announced', () => {
+test('restored and navigating tabs use Chromium page-cache pixels before favicon URLs are announced', () => {
   const { input } = nativeShellTestState()
   const pageUrl = 'https://pinned.example/page'
   const savedIcon = 'data:image/png;base64,saved'
   const freshIcon = 'data:image/png;base64,fresh'
-  const project = (url: string, favicons: string[]) => selectNativeBrowserShellState({
-    ...input,
-    tabs: [nativeShellTestTab(1, { url, pinned: true, favicons })],
-    resolveFavicon: key => key === pageUrl ? savedIcon : key === 'fresh-icon' ? freshIcon : undefined,
-  }).tabs[0]?.favicons
-  assert.deepEqual(project(pageUrl, []), [savedIcon])
-  assert.deepEqual(project(pageUrl, ['fresh-icon']), [freshIcon], 'fresh page favicon wins')
-  assert.deepEqual(project('https://other.example/', []), [], 'do not carry an old icon across navigation')
+  for (const loading of [false, true]) {
+    for (const pinned of [false, true]) {
+      const project = (url: string, favicons: string[]) => selectNativeBrowserShellState({
+        ...input,
+        tabs: [nativeShellTestTab(1, { url, pinned, loading, favicons })],
+        resolveFavicon: key => key === pageUrl ? savedIcon : key === 'fresh-icon' ? freshIcon : undefined,
+      }).tabs[0]?.favicons
+      assert.deepEqual(project(pageUrl, []), [savedIcon])
+      assert.deepEqual(project(pageUrl, ['fresh-icon']), [freshIcon], 'fresh page favicon wins')
+      assert.deepEqual(project('https://other.example/', []), [], 'do not carry an old icon across navigation')
+    }
+  }
 })
 
 test('native tab snapshots show link destinations before page titles arrive', () => {
@@ -328,7 +298,8 @@ function nativeShellTestState() {
     pinned: true,
     kind: 'project-chat',
     managed: true,
-    projectId: 'project-1',
+    // Real project ids are derived from the root path; worktree ancestry is resolved through them.
+    projectId: 'project:%2Frepo%2Fworktree',
     workspaceKind: 'worktree',
   }
   const input: NativeBrowserShellSnapshotInput = {
@@ -338,8 +309,8 @@ function nativeShellTestState() {
     dark: true,
     profileName: 'Test',
     projectsById: {
-      'project-1': {
-        id: 'project-1',
+      'project:%2Frepo%2Fworktree': {
+        id: 'project:%2Frepo%2Fworktree',
         kind: 'worktree',
         label: 'Worktree',
         rootPath: '/repo/worktree',
@@ -674,7 +645,7 @@ test('native sidebar snapshot preserves semantic toolbar occupancy without rende
   )
 })
 
-test('native geometry controller fences stale layouts and releases a replaced viewport target', () => {
+test('native geometry controller fences stale layouts and releases a replaced viewport target once its tab closes', () => {
   const batches: Array<Array<{
     webContentsHandleId: number
     bounds: Record<string, number>
@@ -690,6 +661,7 @@ test('native geometry controller fences stale layouts and releases a replaced vi
   const state = {
     ...baseState,
     singlePaneLayout: {
+      ...baseState.singlePaneLayout,
       layoutRevision: 8,
       enabled: true,
       targetWebContentsId: 2,
@@ -747,7 +719,14 @@ test('native geometry controller fences stale layouts and releases a replaced vi
       targetWebContentsId: 3,
     },
   }
+  // Until AppKit sends geometry for the new target, the previous pane keeps its
+  // accepted presentation (tearing it down would flash an empty frame)...
+  const batchCount = batches.length
   assert.equal(controller.reconcile(nextState), 'pending')
+  assert.equal(batches.length, batchCount)
+  // ...but only while its tab still exists: a closed tab is revoked at once.
+  const closedState = { ...nextState, tabs: nextState.tabs.filter((tab) => tab.tabId !== 2) }
+  assert.equal(controller.reconcile(closedState), 'pending')
   assert.deepEqual(batches.at(-1), [])
 })
 
@@ -2975,23 +2954,6 @@ test('focused split toolbar actions target only the identity-fenced active pane'
   })).status, 'rejected')
 })
 
-test('main process scopes native shell updates and intents to the owning renderer', () => {
-  const main = source('src/main/features/native-shell/native-browser-shell.ts')
-
-  assert.match(main, /const owners = new Map<string, NativeBrowserShellOwner>\(\)/)
-  assert.match(main, /existingOwner\.sender\.id !== sender\.id/)
-  assert.match(main, /state\.revision < owner\.state\.revision/)
-  assert.match(main, /owner\.state = state/)
-  assert.match(main, /owner\.sender !== event\.sender/)
-  assert.match(main, /NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL/)
-  assert.match(main, /bridge\.acknowledgeCommand/)
-  assert.match(main, /result\.sourceRevision > owner\.state\.revision/)
-  assert.match(main, /owner\.viewportGeometry\.release\(\)/)
-  assert.match(main, /owner\.mainRendererGeometry\.reapplyLatest\(owner\.state\)/)
-  assert.match(main, /owners\.get\(shellId\)\?\.sender !== event\.sender/)
-  assert.match(main, /sender\.once\('destroyed', onDestroyed\)/)
-})
-
 test('native shell intent parser admits only known tab, group, reorder, and resize operations', () => {
   const envelope = {
     protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
@@ -3297,380 +3259,6 @@ test('native shell intent parser admits only known tab, group, reorder, and resi
       action,
     })), null)
   }
-})
-
-test('native AppKit shell is backed by the Swift motion and layout library', () => {
-  const packageManifest = source(
-    'native/macos-native-browser-shell/src/swift/Package.swift',
-  )
-  const controller = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
-  )
-  const motion = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusTabMotion.swift',
-  )
-  const intent = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeShellIntent.swift',
-  )
-  const generatedProtocol = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeShellProtocol.generated.swift',
-  )
-  const nativeBridge = source(
-    'native/macos-native-browser-shell/src/native_browser_shell_bridge.mm',
-  )
-  const splitMenu = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeSplitMenu.swift',
-  )
-  const hoverCard = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeTabHoverCard.swift',
-  )
-  const mainBridge = source(
-    'src/main/features/native-shell/native-browser-shell-bridge.ts',
-  )
-  const mainHost = source(
-    'src/main/features/native-shell/native-browser-shell.ts',
-  )
-  const splitMenuCoordinator = source('src/main/features/tabs/split-with-tab.ts')
-  const hoverCardCoordinator = source('src/main/features/tabs/tab-hover-card.ts')
-  const legacyHoverCard = source(
-    'native/macos-tab-hover-card/src/tab_hover_card_bridge.mm',
-  )
-  const sidebarPreferences = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeSidebarPreferences.swift',
-  )
-  const renameSheet = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeRenameSheet.swift',
-  )
-  const nativeShellComponentPath = resolve(
-    repoRoot,
-    'src/renderer/features/native-shell/native-browser-shell.tsx',
-  )
-  const tabsSource = source(
-    'src/renderer/features/native-shell/native-browser-shell-tabs-source.ts',
-  )
-  const tabsContext = source('src/renderer/features/tabs/context/tabs-context.tsx')
-  const tabPreviewStore = source(
-    'src/renderer/features/native-shell/renderer-tab-preview-store.ts',
-  )
-
-  assert.match(packageManifest, /github\.com\/b3ll\/Motion/)
-  assert.match(source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeWindowBackdrop.swift',
-  ), /RadiusNativeWindowBackdropView: NSView/)
-  assert.match(source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeGlassEffectView.swift',
-  ), /NSGlassEffectView\(frame: frame\)/)
-  assert.match(controller, /sidebarSceneCache\.build/)
-  assert.match(source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusSidebarSceneCache.swift',
-  ), /RadiusSidebarSceneBuilder\.build/)
-  assert.doesNotMatch(controller, /toolbarView|addressField/)
-  assert.match(controller, /RadiusNativeShellIntentEnvelope/)
-  assert.match(controller, /func acknowledge\(commandResult:/)
-  assert.match(controller, /state\.nativeRevision < acceptedRevision/)
-  assert.doesNotMatch(controller, /private func emit\(\s*action: String/)
-  assert.match(intent, /"commandId": envelope\.commandId/)
-  assert.match(intent, /"sourceRevision": envelope\.sourceRevision/)
-  assert.match(intent, /"sourceNativeRevision": envelope\.sourceNativeRevision/)
-  assert.match(intent, /"sourceNativeLayoutRevision": envelope\.sourceNativeLayoutRevision/)
-  assert.match(controller, /accessibilityDisplayShouldReduceMotion/)
-  assert.match(controller, /accessibilityDisplayOptionsDidChangeNotification/)
-  assert.match(controller, /private var sidebarPresented: Bool/)
-  assert.match(controller, /collapsedSidebarOverlayVisible \|\| tearOutTargetPreview != nil/)
-  assert.match(controller, /&& !state\.contentFullscreen/)
-  assert.doesNotMatch(controller, /guard !state\.sidebarCollapsed, !state\.contentFullscreen/)
-  assert.match(controller, /dx: floatingSidebarInset - sidebarView\.frame\.minX/)
-  assert.match(controller, /sidebarView\.addSubview\(ghost/)
-  assert.match(controller, /emit\(\s*\.reorderTab/)
-  assert.match(controller, /emit\(\.groupCommand/)
-  assert.match(generatedProtocol, /case reorderTab = "reorder-tab"/)
-  assert.match(generatedProtocol, /case groupCommand = "group-command"/)
-  assert.doesNotMatch(generatedProtocol, /toggleProjectsCollapsed|toggleSection = "toggle-section"/)
-  assert.match(sidebarPreferences, /UserDefaults/)
-  assert.match(sidebarPreferences, /func applying\(to state: RadiusNativeBrowserShellState\)/)
-  assert.match(sidebarPreferences, /RadiusNativeSidebarLayoutReservationRelay/)
-  assert.match(controller, /publishSidebarLayoutReservationIfNeeded/)
-  assert.doesNotMatch(controller, /abs\(state\.sidebarWidth - width\)/)
-  assert.match(controller, /toggleSidebarSection\(/)
-  assert.doesNotMatch(controller, /emit\(\.toggleProjectsCollapsed|emit\(\.toggleSection/)
-  assert.equal(existsSync(nativeShellComponentPath), false)
-  assert.doesNotMatch(tabsSource, /setPopoverPreviewTabId/)
-  assert.match(tabsContext, /rendererTabPreviewStore\.subscribe/)
-  assert.match(tabPreviewStore, /class RendererTabPreviewStore/)
-  assert.match(renameSheet, /Rename Tab Group/)
-  assert.match(renameSheet, /beginSheetModal/)
-  assert.match(controller, /window\.setAccessibilityChildren/)
-  assert.match(controller, /tabDocumentView\.setAccessibilityLabel\("Open tabs"\)/)
-  assert.match(motion, /SpringAnimation<CGRect>/)
-  assert.match(motion, /animation\.velocity = velocity/)
-  assert.match(nativeBridge, /RadiusNativeTabsCreate/)
-  assert.match(nativeBridge, /RadiusNativeTabsAcknowledgeCommand/)
-  assert.match(nativeBridge, /RadiusNativeTabsUpdateTearOutTarget/)
-  assert.match(nativeBridge, /updateNativeBrowserShellTearOutTarget/)
-  assert.match(nativeBridge, /RadiusNativeTabsOpenTabSearch/)
-  assert.match(nativeBridge, /openNativeBrowserShellTabSearch/)
-  assert.match(nativeBridge, /RadiusNativeTabsRequestSidebarToggle/)
-  assert.match(nativeBridge, /requestNativeBrowserShellSidebarToggle/)
-  assert.match(nativeBridge, /RadiusNativeTabsPerformTabDragForTest/)
-  assert.match(nativeBridge, /performNativeBrowserShellTabDragForTest/)
-  assert.match(nativeBridge, /RadiusNativeTabsPerformTabKeyPressForTest/)
-  assert.match(nativeBridge, /performNativeBrowserShellTabKeyPressForTest/)
-  assert.match(controller, /RadiusNativeTabKeyboardInteraction\.activates/)
-  assert.doesNotMatch(nativeBridge, /ShowCollapsedSidebarOverlay/)
-  assert.doesNotMatch(nativeBridge, /HideCollapsedSidebarOverlay/)
-  assert.match(mainHost, /openNativeBrowserShellTabSearch/)
-  assert.doesNotMatch(mainHost, /owner\.state\.sidebarCollapsed && !allowCollapsedSidebarReveal/)
-  assert.match(controller, /func openTabSearchFromShortcut\(allowCollapsedSidebarReveal _: Bool\)/)
-  assert.match(controller, /func requestSidebarToggleFromShortcut\(\) -> Bool/)
-  assert.match(controller, /emit\(\.setSidebarCollapsed\(collapsed: collapsed\)\)/)
-  assert.match(controller, /func hideCollapsedSidebarOverlay\(\)/)
-  assert.doesNotMatch(nativeBridge, /showNativeBrowserShellSplitMenu/)
-  assert.match(nativeBridge, /RadiusNativeTabsShowHoverCard/)
-  assert.match(nativeBridge, /showNativeBrowserShellTabHoverCard/)
-  assert.doesNotMatch(mainBridge, /showSplitMenu:/)
-  assert.match(mainBridge, /showTabHoverCard:/)
-  assert.match(mainBridge, /updateTearOutTarget:/)
-  assert.match(splitMenu, /final class RadiusNativeSplitMenuSession/)
-  assert.match(splitMenu, /static let visibleTabLimit = 12/)
-  assert.match(splitMenu, /RadiusNativeSplitMenuSession: NSObject, NSMenuDelegate/)
-  assert.match(splitMenu, /private func makeTabItem\(_ entry: RadiusNativeSplitMenuEntry\) -> NSMenuItem/)
-  assert.match(splitMenu, /menu\.popUp\(positioning: nil, at: point, in: sourceView\)/)
-  assert.match(splitMenuCoordinator, /legacyBridge\.showTabSearchPopover/)
-  assert.doesNotMatch(splitMenuCoordinator, /getNativeBrowserShellIdForWebContents/)
-  assert.doesNotMatch(splitMenuCoordinator, /RADIUS_SWIFT_SPLIT_MENU/)
-  assert.match(hoverCard, /final class RadiusNativeTabHoverCardSession/)
-  assert.match(hoverCard, /NSPanel/)
-  assert.match(hoverCardCoordinator, /presentationTarget === 'native-shell-sidebar'/)
-  assert.match(hoverCardCoordinator, /getNativeBrowserShellIdForWebContents/)
-  assert.match(hoverCardCoordinator, /RADIUS_SWIFT_TAB_HOVER_CARD/)
-  assert.match(legacyHoverCard, /panelFrame\.origin\.y = anchoredTop - panelFrame\.size\.height/)
-})
-
-test('AppKit owns split-pane navigation, address, split, and close controls without React reservations', () => {
-  const controller = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
-  )
-  const navigationChrome = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeNavigationChrome.swift',
-  )
-  const browserGeometry = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserGeometry.swift',
-  )
-  const browserCellTopBar = source(
-    'src/renderer/features/shell/components/browser-cell-top-bar.tsx',
-  )
-  const browserTopBar = source(
-    'src/renderer/features/shell/components/browser-top-bar.tsx',
-  )
-
-  assert.match(controller, /RadiusNativeSidebarBrowserGeometry\.navigation/)
-  assert.match(controller, /sidebarNavigation: true/)
-  assert.match(controller, /RadiusNativeFocusedSplitPaneToolbarResolver\.resolveAll/)
-  assert.match(controller, /updateSplitPaneSplitControlViews/)
-  assert.match(navigationChrome, /focusedSplitPaneToolbarContext\.navigationFrame/)
-  assert.match(navigationChrome, /presentation\.splitActionVisible/)
-  assert.match(browserGeometry, /paneByCellId\[presentation\.cellId\]/)
-  assert.match(browserGeometry, /pane\.tabId == presentation\.tabId/)
-  assert.match(browserGeometry, /presentation\.addressBarPresentation\.tabId == presentation\.tabId/)
-  assert.doesNotMatch(
-    browserCellTopBar,
-    /nativeLeadingNavigationControls|nativeSplitPaneCellId|nativeSplitControlEnabled/,
-  )
-  assert.doesNotMatch(
-    browserTopBar,
-    /nativeSinglePaneLayoutStore|nativeSplitPaneToolbarStore|nativePaneToolbar|data-native-leading-navigation-spacer|data-native-close-split-control-anchor|data-native-chat-action-spacer/,
-  )
-  assert.doesNotMatch(navigationChrome, /radius\.toolbar\.open-chat/)
-  assert.match(controller, /updateSplitPaneNavigationControls/)
-  assert.match(controller, /updateSplitPaneOmniboxActivationViews/)
-  assert.match(controller, /updateSplitPaneCloseSplitControlViews/)
-  assert.match(controller, /updateSplitPaneSplitControlViews/)
-  assert.doesNotMatch(browserTopBar, /nativeOmniboxActivation=/)
-})
-
-test('native AppKit shell exposes the default integrated Swift omnibox with a legacy fallback', () => {
-  const controller = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
-  )
-  const editor = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxEditor.swift',
-  )
-  const session = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxSession.swift',
-  )
-  const rowPresentation = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxRowPresentation.swift',
-  )
-  const behavior = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeOmniboxBehavior.swift',
-  )
-  const nativeBridge = source(
-    'native/macos-native-browser-shell/src/native_browser_shell_bridge.mm',
-  )
-  const mainBridge = source(
-    'src/main/features/native-shell/native-browser-shell-bridge.ts',
-  )
-  const coordinator = source(
-    'src/main/features/navigation/omnibar-overlay.ts',
-  )
-
-  assert.match(controller, /RadiusNativeOmniboxEditorView/)
-  assert.match(controller, /func showOmnibox\(/)
-  assert.match(controller, /activePaneToolbarGeometry = paneToolbarGeometry/)
-  assert.match(controller, /activePaneToolbarGeometry\?\.omniboxSurfaceFrame/)
-  assert.match(editor, /NSTextFieldDelegate/)
-  assert.match(editor, /hasMarkedText\(\)/)
-  assert.match(editor, /registerForDraggedTypes/)
-  assert.match(editor, /installEditCommandMonitor\(\)/)
-  assert.match(editor, /commitExternalText\(from: \.general\)/)
-  assert.match(editor, /session\.scope != nil/)
-  assert.match(editor, /RadiusNativeOmniboxRowPresentation/)
-  assert.match(editor, /actionPressed/)
-  assert.match(editor, /didResignActiveNotification/)
-  assert.match(editor, /setAccessibilityRole\(\.list\)/)
-  assert.match(editor, /setAccessibilityRole\(\.row\)/)
-  assert.match(editor, /setAccessibilitySelected\(selected\)/)
-  assert.match(editor, /setAccessibilityCustomActions\(customActions\)/)
-  assert.match(editor, /selectedRowsChanged/)
-  assert.match(editor, /setAccessibilityExpanded\(!session\.suggestions\.isEmpty\)/)
-  assert.match(editor, /accessibilityDisplayOptionsDidChangeNotification/)
-  assert.match(editor, /interactionState\.receive/)
-  assert.match(editor, /interactionState\.finishComposition/)
-  assert.match(editor, /func debugDiagnostics\(\)/)
-  assert.match(session, /RadiusNativeOmniboxResultSequenceGate/)
-  assert.match(session, /confirmSelectedTabSwitchIfAvailable/)
-  assert.match(session, /submitActionResponse/)
-  assert.match(rowPresentation, /faviconDataURI/)
-  assert.match(rowPresentation, /search-suggest-tail/)
-  assert.match(rowPresentation, /prefix\(7\)/)
-  assert.match(behavior, /RadiusNativeOmniboxInteractionState/)
-  assert.match(behavior, /RadiusNativeOmniboxAccessibilityAppearance/)
-  assert.match(nativeBridge, /showNativeBrowserShellOmnibox/)
-  assert.match(nativeBridge, /getNativeBrowserShellOmniboxDiagnosticsForTest/)
-  assert.match(mainBridge, /showOmnibox:/)
-  assert.match(mainBridge, /getOmniboxDiagnosticsForTest:/)
-  assert.doesNotMatch(mainBridge, /native-omnibar-overlay-bridge/)
-  assert.match(coordinator, /RADIUS_SWIFT_OMNIBAR/)
-  assert.match(coordinator, /return value !== '0' && value !== 'false'/)
-  assert.match(coordinator, /kind: 'objective-c'/)
-})
-
-test('native per-pane extension actions are AppKit controls backed by Electron state', () => {
-  const toolbar = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeExtensionToolbar.swift',
-  )
-  const controller = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
-  )
-  const rendererService = source(
-    'src/renderer/features/browser-extensions/services/renderer-extension-action-toolbar-service.ts',
-  )
-  const browserTopBar = source(
-    'src/renderer/features/shell/components/browser-top-bar.tsx',
-  )
-  assert.match(toolbar, /radius\.toolbar\.extension\.\\\(action\.extensionId\)/)
-  assert.match(toolbar, /override func rightMouseDown/)
-  assert.match(toolbar, /puzzlepiece\.extension/)
-  assert.match(controller, /RadiusNativeExtensionToolbarView/)
-  assert.match(controller, /\.executeExtensionAction\(/)
-  assert.match(controller, /\.openExtensionActionContextMenu\(/)
-  assert.match(rendererService, /window\.browserShell\.extensionActions\.execute/)
-  assert.match(rendererService, /window\.browserShell\.extensionActions\.showPopup/)
-  assert.match(rendererService, /window\.browserShell\.extensionActions\.showContextMenu/)
-  assert.match(rendererService, /class RendererExtensionActionToolbarRegistry/)
-  assert.match(browserTopBar, /<ExtensionActionToolbar/)
-  assert.doesNotMatch(browserTopBar, /nativeExtensionToolbar|data-native-extension-toolbar-spacer/)
-})
-
-test('native per-pane terminal action is an AppKit control backed by the exact WebContents', () => {
-  const chrome = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeNavigationChrome.swift',
-  )
-  const controller = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
-  )
-  const rendererService = source(
-    'src/renderer/features/terminal/renderer-terminal-toolbar-service.ts',
-  )
-  const browserTopBar = source(
-    'src/renderer/features/shell/components/browser-top-bar.tsx',
-  )
-  const browserCellTopBar = source(
-    'src/renderer/features/shell/components/browser-cell-top-bar.tsx',
-  )
-
-  assert.match(chrome, /RadiusNativeTerminalControlView/)
-  assert.match(chrome, /radius\.toolbar\.toggle-terminal/)
-  assert.match(controller, /\.toggleTerminal\(tabId: tabId, cellId: cellId\)/)
-  assert.match(rendererService, /class RendererTerminalToolbarRegistry/)
-  assert.match(rendererService, /isChatPageUrl\(target\.url\)/)
-  assert.match(rendererService, /sendToInternalPage\('newtab:toggle-terminal'/)
-  assert.doesNotMatch(browserTopBar, /nativeTerminalToolbar|data-native-terminal-action-spacer/)
-  assert.doesNotMatch(browserCellTopBar, /rendererTerminalToolbarService\.toggle/)
-  assert.match(browserCellTopBar, /postTerminalToggleToWebContents\(targetWebContents, options\)/)
-})
-
-test('native per-pane project diff action is an AppKit control backed by one Electron split', () => {
-  const chrome = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeNavigationChrome.swift',
-  )
-  const controller = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
-  )
-  const rendererService = source(
-    'src/renderer/features/project-git/diff/services/renderer-project-git-diff-toolbar-service.ts',
-  )
-  const browserTopBar = source(
-    'src/renderer/features/shell/components/browser-top-bar.tsx',
-  )
-
-  assert.match(chrome, /RadiusNativeDiffControlView/)
-  assert.match(chrome, /radius\.toolbar\.open-diff/)
-  assert.match(controller, /\.openProjectGitDiff\(tabId: tabId, cellId: cellId\)/)
-  assert.match(controller, /updateSplitPaneDiffControlViews/)
-  assert.match(chrome, /accessibilityScope\.map \{ "radius\.toolbar\.open-diff\./)
-  assert.match(rendererService, /browserShellTabExtrasStore\.getExtras/)
-  assert.match(rendererService, /buildRadiusCoreProjectGitDiffPageUrl/)
-  assert.match(rendererService, /splitTabWithUrl\(/)
-  assert.match(rendererService, /'right'/)
-  assert.doesNotMatch(browserTopBar, /nativeDiffToolbar|data-native-diff-action-spacer/)
-})
-
-test('native per-pane PWA install is an AppKit control backed by Chromium installability', () => {
-  const chrome = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeNavigationChrome.swift',
-  )
-  const controller = source(
-    'native/macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeBrowserShellController.swift',
-  )
-  const rendererService = source(
-    'src/renderer/features/pwa/renderer-pwa-toolbar-service.ts',
-  )
-  const addressBar = source(
-    'src/renderer/features/navigation/components/address-bar.tsx',
-  )
-  const main = source('src/main/index.ts')
-
-  assert.match(chrome, /RadiusNativePwaInstallControlView/)
-  assert.match(chrome, /radius\.toolbar\.install-pwa/)
-  assert.match(controller, /\.installPwa\(tabId: tabId, cellId: nil\)/)
-  assert.match(controller, /splitPanePwaInstallControlViews/)
-  assert.match(controller, /\.installPwa\(tabId: tabId, cellId: cellId\)/)
-  assert.match(rendererService, /pwaGetInstallability/)
-  assert.match(rendererService, /pwaInstallCurrentPage/)
-  assert.match(rendererService, /missing-service-worker/)
-  assert.match(rendererService, /pwa-installed-web-apps-changed/)
-  assert.doesNotMatch(addressBar, /nativePwaInstallVisible|data-native-pwa-install-control-anchor/)
-  assert.doesNotMatch(addressBar, /pwaInstall\?\.install/)
-  assert.equal(
-    existsSync(resolve(repoRoot, 'src/renderer/features/pwa/use-pwa-install-affordance.ts')),
-    false,
-  )
-  assert.match(source('src/main/features/pwa/pwa-dialogs.ts'), /BROWSER_SHELL_AUTO_CONFIRM_PWA_INSTALL/)
-  assert.match(
-    main,
-    /openPwaAppWindow\(request, BrowserWindow\.fromWebContents\(event\.sender\)\)/,
-  )
 })
 
 

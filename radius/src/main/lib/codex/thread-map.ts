@@ -20,12 +20,60 @@ export interface CodexThreadRecovery {
 
 export type CodexContextRecoveryReason = 'invalid-encrypted-content' | 'image-limit'
 
+/**
+ * Where a conversation's Codex thread runs when that is not this Mac, and the
+ * history files a move needs. Harness bookkeeping, like the thread id: the
+ * chat and its project know nothing about machines.
+ */
+export interface CodexThreadLocation {
+  /** A name from `listRemoteHosts()`. */
+  host: string
+  /** The working directory on that Mac. */
+  cwd: string
+  /** The thread's history file on that Mac: what Codex there resumes from. */
+  rolloutPath: string
+  /** The thread's history file on this Mac, where it goes back to. */
+  homeRolloutPath: string | null
+}
+
 export class CodexBridgeThreadStore {
   private readonly db: AgentChatDatabase
 
   constructor(db: AgentChatDatabase = openAgentChatDatabase()) {
     this.db = db
     ensureAgentChatSchema(this.db)
+    // A missing row means the thread runs on this Mac.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS codex_bridge_thread_locations (
+      conversation_id TEXT PRIMARY KEY, host TEXT NOT NULL, cwd TEXT NOT NULL,
+      rollout_path TEXT NOT NULL, home_rollout_path TEXT, updated_at INTEGER NOT NULL
+    )`)
+  }
+
+  getLocation(conversationId: string): CodexThreadLocation | null {
+    const row = this.db.prepare(`
+      SELECT host, cwd, rollout_path AS rolloutPath, home_rollout_path AS homeRolloutPath
+      FROM codex_bridge_thread_locations WHERE conversation_id = ?
+    `).get(conversationId) as { host?: unknown; cwd?: unknown; rolloutPath?: unknown; homeRolloutPath?: unknown } | undefined
+    if (typeof row?.host !== 'string' || typeof row.cwd !== 'string' || typeof row.rolloutPath !== 'string') return null
+    return {
+      host: row.host,
+      cwd: row.cwd,
+      rolloutPath: row.rolloutPath,
+      homeRolloutPath: typeof row.homeRolloutPath === 'string' && row.homeRolloutPath ? row.homeRolloutPath : null,
+    }
+  }
+
+  setLocation(conversationId: string, location: CodexThreadLocation | null, now = Date.now()): void {
+    if (location === null) {
+      this.db.prepare('DELETE FROM codex_bridge_thread_locations WHERE conversation_id = ?').run(conversationId)
+      return
+    }
+    this.db.prepare(`
+      INSERT INTO codex_bridge_thread_locations (conversation_id, host, cwd, rollout_path, home_rollout_path, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(conversation_id) DO UPDATE SET host = excluded.host, cwd = excluded.cwd,
+        rollout_path = excluded.rollout_path, home_rollout_path = excluded.home_rollout_path, updated_at = excluded.updated_at
+    `).run(conversationId, location.host, location.cwd, location.rolloutPath, location.homeRolloutPath, now)
   }
 
   getCodexThreadId(conversationId: string): string | null {

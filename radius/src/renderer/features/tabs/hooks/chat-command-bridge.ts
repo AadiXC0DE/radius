@@ -495,7 +495,9 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     }
     if (type === 'select-runtime' || type === 'update-runtime') {
       const runtime = toMessagePayload(message.runtime)
-      return { type, chatId: message.chatId, runtime }
+      return type === 'select-runtime' && message.userPick === true
+        ? { type, chatId: message.chatId, runtime, userPick: true }
+        : { type, chatId: message.chatId, runtime }
     }
     if (type === 'generate-title') {
       const userMessage = typeof message.userMessage === 'string' ? message.userMessage.trim() : ''
@@ -507,7 +509,7 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
   if (type === 'select-start-runtime') {
     const runtime = normalizeRuntimeSelection(message.runtime)
     const revision = toMessagePayload(message.runtime).revision
-    return runtime ? { type, runtime: { ...runtime, ...(typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {}) } } : null
+    return runtime ? { type, runtime: { ...runtime, ...(typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {}) }, ...(message.userPick === true ? { userPick: true } : {}) } : null
   }
   if (type === 'set-default-chat-model') {
     const model = typeof message.model === 'string' ? message.model.trim() : ''
@@ -980,6 +982,14 @@ export function installChatCommandBridge(
     const surfaceBinding = getSurfaceBinding()
     const rawAgentRuns = radiusTurnSnapshot?.agentRuns ?? []
     const includeLegacyAgentRuns = turnHydrationMode === 'legacy'
+    const snapshotTabId = selected?.browserTabId ?? activeTab?.tabId
+    // A draft seeded from a remembered pick reports it, so its page never
+    // falls back to a shared default that a later pick elsewhere could move.
+    const snapshotRuntime = context?.runtime
+      ?? (extras?.startChatRuntime ? rendererChatRuntimeService.resolveDraftRuntime(extras.startChatRuntime, extras.startChatRuntimePinned) : undefined)
+      ?? (!chatId && typeof snapshotTabId === 'number'
+        ? rendererChatRuntimeService.getDraftSeededRuntimeForTab(snapshotTabId) ?? undefined
+        : undefined)
     const basePayload: ChatPageSnapshot = {
       route: {
         chatId,
@@ -1000,7 +1010,7 @@ export function installChatCommandBridge(
         : {}),
       ...(selected ? { conversation: toConversationSnapshot(selected) } : {}),
       ...(context ? { context } : {}),
-      ...(context?.runtime || extras?.startChatRuntime ? { runtime: context?.runtime ?? extras?.startChatRuntime } : {}),
+      ...(snapshotRuntime ? { runtime: snapshotRuntime } : {}),
       session: {
         isStreaming,
         faviconStatus,
@@ -2216,6 +2226,12 @@ export function installChatCommandBridge(
       runtime: optimisticRuntime,
       capabilities: capabilitiesForRuntimeProvider(optimisticRuntime.provider),
     }
+    if (command.type === 'select-runtime' && command.userPick) {
+      rendererChatRuntimeService.recordRuntimePick(
+        { conversationId: command.chatId, browserTabId: session.identity.browserTabId },
+        optimisticRuntime,
+      )
+    }
     selectedSession = { identity: session.identity, context: optimisticContext }
     setBrowserShellChatContext(
       optimisticContext.identity.scopeId,
@@ -2413,6 +2429,7 @@ export function installChatCommandBridge(
       const tab = getTab()
       if (!tab || parseChatPageUrl(tab.url)) return { handled: false, reason: 'start runtime requires a draft tab' }
       rendererChatRuntimeService.setStartRuntimeSelection(tab.tabId, command.runtime)
+      if (command.userPick) rendererChatRuntimeService.recordRuntimePick({ browserTabId: tab.tabId }, command.runtime)
       sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE)
       return { handled: true }
     },

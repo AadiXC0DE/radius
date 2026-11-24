@@ -1,3 +1,4 @@
+import { newChatRuntimeDefaultsFromSettings } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import type { RendererAgentAuthStatusSnapshot } from '@renderer/features/chat/host/renderer-agent-auth-status-store'
 import { normalizeChatPageContextSeed } from '@shared/chat/chat-page-context'
 import { parseRadiusCoreSurfaceUrl } from '@shared/radius-core-surfaces'
@@ -53,6 +54,7 @@ interface GlobalSnapshotCache {
   agentAuthStatuses: RendererAgentAuthStatusSnapshot['statuses']
   archivedProjects: readonly ArchivedProject[]
   declaredChatDefaults: SettingsPreferencesSnapshot['declaredChatDefaults']
+  chatLastUsedRuntime: SettingsPreferencesSnapshot['chatLastUsedRuntime']
   enterDuringTurn: SettingsPreferencesSnapshot['enterDuringTurn']
   agentHarnessModelCatalogs: SettingsPreferencesSnapshot['agentHarnessModelCatalogs']
   agentHarnessRuntimeCatalogs: SettingsPreferencesSnapshot['agentHarnessRuntimeCatalogs']
@@ -132,7 +134,8 @@ export function buildNewtabGlobalSnapshot(
     recentProjects: input.recentProjects.map(projectRecentProject),
     archivedProjects: input.archivedProjects.map(projectArchivedProject),
     defaultRuntimeSelection: dependencies.resolveInitialRuntimeSelection(
-      settings.declaredChatDefaults,
+      // What a chat outside any project starts on: the declared default under the last pick.
+      newChatRuntimeDefaultsFromSettings(settings),
       {
         agentExecutionMode: 'project',
         agentAuthStatuses: input.agentAuthStatuses,
@@ -305,6 +308,7 @@ export class RendererNewtabSnapshotService {
       && previous.recentProjects === recentProjects
       && previous.archivedProjects === archivedProjects
       && previous.declaredChatDefaults === settings.declaredChatDefaults
+      && previous.chatLastUsedRuntime === settings.chatLastUsedRuntime
       && previous.enterDuringTurn === settings.enterDuringTurn
       && previous.piRuntimeModelOverrides === settings.piRuntimeModelOverrides
       && previous.agentHarnessRuntimeCatalogs === settings.agentHarnessRuntimeCatalogs
@@ -317,6 +321,7 @@ export class RendererNewtabSnapshotService {
       agentAuthStatuses,
       archivedProjects,
       declaredChatDefaults: settings.declaredChatDefaults,
+      chatLastUsedRuntime: settings.chatLastUsedRuntime,
       enterDuringTurn: settings.enterDuringTurn,
       agentHarnessModelCatalogs: settings.agentHarnessModelCatalogs,
       agentHarnessRuntimeCatalogs: settings.agentHarnessRuntimeCatalogs,

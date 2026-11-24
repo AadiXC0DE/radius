@@ -1,4 +1,5 @@
 import { creationBranchLabel, type ChatCreationSeed } from '@shared/chat/chat-creation-seed'
+import type { ChatRuntimePresentation } from '@shared/chat/chat-runtime-presentation-memory'
 import { isWorktreeWorkspace } from '@renderer/features/workspaces/lib/workspace-metadata'
 /**
  * Plain-DOM first-paint shell for the chat surface (the Radius newtab).
@@ -39,6 +40,7 @@ import {
 import radiusLogoMarkUrl from '@inspector/brand/assets/logos/logomark-outline.svg'
 import {
   measureChatInputBackingBottomExtensionPx,
+  measureStartGreetingBottomInsetPx,
 } from '@renderer/features/chat/components/chat-input-backing-geometry'
 import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import type { ChatPageContextSeed } from '@shared/chat/chat-page-context'
@@ -248,7 +250,10 @@ function pageContextCardMarkup(page: ChatPageContextSeed['page'] | null | undefi
     + `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3"><path d="m18 6-12 12M6 6l12 12"/></svg></button></div></div>`
 }
 
-function composerCardMarkup(presentationSeed?: NewtabPresentationSeed | null, pageContext?: ChatPageContextSeed['page'] | null, startSurface = false, projectAttachment?: NewtabTabSnapshot['projectAttachment'], creationSeed?: ChatCreationSeed | null): string {
+/** The runtime half of a presentation seed: all the composer controls need. */
+type BootRuntimePresentation = { runtime: ChatRuntimePresentation }
+
+function composerCardMarkup(presentationSeed?: BootRuntimePresentation | null, pageContext?: ChatPageContextSeed['page'] | null, startSurface = false, projectAttachment?: NewtabTabSnapshot['projectAttachment'], creationSeed?: ChatCreationSeed | null): string {
   const modelLabel = presentationSeed?.runtime.modelLabel ?? MODEL_SELECTOR_LABEL
   const intelligenceLabel = presentationSeed?.runtime.intelligenceLabel ?? EFFORT_LEVEL_LABEL
   const showIntelligence = presentationSeed?.runtime.showIntelligence !== false
@@ -312,7 +317,7 @@ function startProjectControlsMarkup(projectAttachment?: NewtabTabSnapshot['proje
 }
 
 function defaultBrowserPromptMarkup(): string {
-  return `<section class="newtab-default-browser-prompt" aria-label="Default browser suggestion"><div class="newtab-default-browser-copy"><span>Radius works best as your default browser</span></div><div class="newtab-default-browser-actions"><button type="button" class="newtab-default-browser-secondary">Try for 7 days</button><button type="button" class="newtab-default-browser-primary">Set default</button><button type="button" class="newtab-default-browser-dismiss" aria-label="Dismiss default browser suggestion"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m18 6-12 12M6 6l12 12"/></svg></button></div></section>`
+  return `<section class="newtab-default-browser-prompt" aria-label="Default browser suggestion"><div class="newtab-default-browser-copy"><span class="newtab-default-browser-copy-full">Radius works best as your default browser</span><span class="newtab-default-browser-copy-compact">Make Radius your default</span></div><div class="newtab-default-browser-actions"><button type="button" class="newtab-default-browser-secondary">Try for 7 days</button><button type="button" class="newtab-default-browser-primary">Set default</button><button type="button" class="newtab-default-browser-dismiss" aria-label="Dismiss default browser suggestion"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m18 6-12 12M6 6l12 12"/></svg></button></div></section>`
 }
 
 function startScreenMarkup(projectAttachment?: NewtabTabSnapshot['projectAttachment']): string {
@@ -332,7 +337,7 @@ function startScreenMarkup(projectAttachment?: NewtabTabSnapshot['projectAttachm
 
 function bootShellMarkup(
   startSurface: boolean,
-  presentationSeed?: NewtabPresentationSeed | null,
+  presentationSeed?: BootRuntimePresentation | null,
   pageContext?: ChatPageContextSeed['page'] | null,
   projectAttachment?: NewtabTabSnapshot['projectAttachment'],
   creationSeed?: ChatCreationSeed | null,
@@ -472,6 +477,10 @@ function syncBootShellInputFrameGeometry(container: HTMLElement): void {
   surface.style.setProperty('--chat-input-frame-height', `${nextHeight}px`)
   surface.style.setProperty('--chat-input-frame-half-height', `${nextHeight / 2}px`)
   surface.style.setProperty(
+    '--chat-start-greeting-bottom-inset',
+    `${measureStartGreetingBottomInsetPx(inputFrame, inputFrameHeight)}px`,
+  )
+  surface.style.setProperty(
     '--chat-input-backing-bottom-extension',
     `${inputBackingBottomExtension}px`,
   )
@@ -490,6 +499,8 @@ export function mountChatBootShell(options: {
   startSurface: boolean
   initialComposerFocus?: boolean
   presentationSeed?: NewtabPresentationSeed | null
+  /** This chat's own remembered runtime. Wins over the shared new-chat seed. */
+  chatRuntime?: ChatRuntimePresentation | null
   pageContext?: ChatPageContextSeed['page'] | null
   onRemovePageContext?: (id: string) => void
   projectAttachment?: NewtabTabSnapshot['projectAttachment']
@@ -506,7 +517,9 @@ export function mountChatBootShell(options: {
   for (const [name, value] of accentStyleVars(accent)) {
     container.style.setProperty(name, value)
   }
-  container.innerHTML = bootShellMarkup(options.startSurface, options.presentationSeed, options.pageContext, options.projectAttachment, options.creationSeed)
+  // The composer controls paint this chat's own runtime when it is remembered.
+  const runtimePresentation = options.chatRuntime ? { runtime: options.chatRuntime } : options.presentationSeed
+  container.innerHTML = bootShellMarkup(options.startSurface, runtimePresentation, options.pageContext, options.projectAttachment, options.creationSeed)
 
   container.querySelector('[data-radius-boot-context-favicon]')?.addEventListener('error', (event) => {
     (event.currentTarget as HTMLImageElement).hidden = true

@@ -64,6 +64,40 @@ test('tab context menu model preserves legacy ordering, capabilities, and target
   })
 })
 
+test('tab context menu offers Unsplit Tabs only for unpinned tabs in a split', () => {
+  const labels = (request: { tabPinned?: boolean; canSeparateTabFromSplit?: boolean }) => (
+    buildTabContextMenuModel({ tabId: 7, screenX: 0, screenY: 0, ...request }).items
+      .map((item) => item.kind === 'separator' ? '-' : item.label)
+  )
+
+  const split = buildTabContextMenuModel({
+    tabId: 7,
+    tabPinned: false,
+    canSeparateTabFromSplit: true,
+    screenX: 0,
+    screenY: 0,
+  })
+  assert.deepEqual(
+    split.items.slice(0, 5).map((item) => item.kind === 'separator' ? '-' : item.label),
+    ['Pin', '-', 'Open as Split', 'Unsplit Tabs', '-'],
+  )
+  const unsplit = split.items.find(
+    (item) => item.kind === 'action' && item.action === 'unsplit-tabs',
+  )
+  assert.equal(unsplit?.kind, 'action')
+  if (unsplit?.kind === 'action') {
+    assert.equal(unsplit.enabled, true)
+    assert.deepEqual(tabContextMenuResponseForItem(unsplit), { action: 'unsplit-tabs' })
+  }
+
+  assert.equal(labels({ canSeparateTabFromSplit: false }).includes('Unsplit Tabs'), false)
+  assert.equal(labels({}).includes('Unsplit Tabs'), false)
+  assert.equal(
+    labels({ tabPinned: true, canSeparateTabFromSplit: true }).includes('Unsplit Tabs'),
+    false,
+  )
+})
+
 test('group context menu model follows managed capability flags', () => {
   const model = buildTabContextMenuModel({
     groupId: 'group-1',

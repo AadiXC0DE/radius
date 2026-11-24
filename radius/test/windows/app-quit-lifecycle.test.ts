@@ -162,10 +162,13 @@ test('declined quit warning and failed saves never hide windows', async () => {
   }
 })
 
-test('the quit warning is skipped only when a launch asks for that', () => {
+test('the quit warning is skipped when a launch asks for that or comes from a test run', () => {
   assert.equal(SKIP_QUIT_CONFIRMATION_ENV, 'BROWSER_SHELL_SKIP_QUIT_CONFIRMATION')
   assert.equal(quitConfirmationSkipped({ [SKIP_QUIT_CONFIRMATION_ENV]: '1' }), true)
   assert.equal(quitConfirmationSkipped({ [SKIP_QUIT_CONFIRMATION_ENV]: '0' }), false)
   assert.equal(quitConfirmationSkipped({ [SKIP_QUIT_CONFIRMATION_ENV]: 'true' }), false)
   assert.equal(quitConfirmationSkipped({}), false)
+  // Radius launched from a test file inherits the test runner's marker.
+  assert.equal(quitConfirmationSkipped({ NODE_TEST_CONTEXT: 'child-v8' }), true)
+  assert.equal(quitConfirmationSkipped({ NODE_TEST_CONTEXT: '' }), false)
 })

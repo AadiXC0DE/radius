@@ -43,7 +43,8 @@ import { defaultDownloadDirectory, generalDownloadSession } from './general-down
 import { buildGeneralSettingsRows } from './general-settings-snapshot'
 import { buildClaudeOtherMacsRows } from './claude-other-macs-snapshot'
 import { claudeOtherMacsSignIn } from './claude-other-macs-sign-in'
-import { listRemoteHosts } from '@main/lib/claude-code/remote-host'
+import { codexOtherMacsSignIn } from './codex-other-macs-sign-in'
+import { listRemoteHosts } from '@main/lib/remote-macs/host'
 import { getSpaceDownloadSettings } from './space-download-settings'
 import { buildSpaceSettingsSnapshot, spaceSettingsTabCounts } from './space-settings-snapshot'
 import { PROFILE_COLOR_PALETTE, resolveProfileColor } from '@shared/profiles/palette'
@@ -178,6 +179,22 @@ const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
   'general', 'appearance', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'passwords', 'autofill', 'privacy',
   'extensions', 'advanced', 'about',
 ]
+
+/** The native Settings toolbar, in display order. Account is not a toolbar tab. */
+function buildNativeToolbarItems(accountTitle: string): NativeSettingsToolbarItemSnapshot[] {
+  const nativePanesBySection = new Map(
+    NATIVE_PANE_DEFINITIONS.map((pane) => [pane.sectionId, pane])
+  )
+  return NATIVE_TOOLBAR_SECTION_ORDER
+    .map((sectionId) => nativePanesBySection.get(sectionId))
+    .filter((pane): pane is NativePaneDefinition => Boolean(pane))
+    .map((pane) => ({
+      id: pane.sectionId,
+      label: pane.sectionId === 'account' ? accountTitle : pane.toolbarLabel,
+      paneId: pane.sectionId,
+      icon: pane.toolbarIcon,
+    }))
+}
 
 function resolveBrowserShellAssetPath(relativePath: string): string {
   const assetsRoot = app.isPackaged
@@ -1238,23 +1255,15 @@ export async function buildNativeSettingsSnapshot(
   const claudeOtherMacsSignInStatus = preferences.claudeCodeOtherMacs
     ? await claudeOtherMacsSignIn().status().catch(() => ({ state: 'signed-out' as const }))
     : { state: 'signed-out' as const }
+  const codexOtherMacsSignInStatus = preferences.claudeCodeOtherMacs
+    ? await codexOtherMacsSignIn().status().catch(() => ({ state: 'signed-out' as const }))
+    : { state: 'signed-out' as const }
   const harnessExtensionAuth = await getHarnessExtensionAuthSnapshots(
     agentHarnessSettingsConfigs,
     buildOptions.harnessAuthMode,
   )
 
-  const nativePanesBySection = new Map(
-    NATIVE_PANE_DEFINITIONS.map((pane) => [pane.sectionId, pane])
-  )
-  const toolbarItems: NativeSettingsToolbarItemSnapshot[] = NATIVE_TOOLBAR_SECTION_ORDER
-    .map((sectionId) => nativePanesBySection.get(sectionId))
-    .filter((pane): pane is NativePaneDefinition => Boolean(pane))
-    .map((pane) => ({
-      id: pane.sectionId,
-      label: pane.sectionId === 'account' ? accountTitle : pane.toolbarLabel,
-      paneId: pane.sectionId,
-      icon: pane.toolbarIcon,
-    }))
+  const toolbarItems = buildNativeToolbarItems(accountTitle)
 
   const panes = {} as Record<SettingsSectionId, NativeSettingsPaneSnapshot>
 
@@ -1614,6 +1623,7 @@ export async function buildNativeSettingsSnapshot(
             ...buildClaudeOtherMacsRows({
               preferences,
               signIn: claudeOtherMacsSignInStatus,
+              codexSignIn: codexOtherMacsSignInStatus,
               macNames: listRemoteHosts().map(host => host.name),
             }),
           ],

@@ -4,6 +4,7 @@ import { installIngestionHealth } from './ingestion-health'
 import { startRuntimeHealth } from './runtime-health'
 import { installSentrySessionProtocol } from './sentry-session-protocol'
 import * as Sentry from '@sentry/electron/main'
+import { telemetryDisabled } from './telemetry-switch'
 import { IPCMode } from '@sentry/electron/main'
 import { app, BrowserWindow, ipcMain, session, type Session } from 'electron'
 import { createRequire } from 'node:module'
@@ -95,7 +96,7 @@ export function initSentryMain(): void {
     process.env.SENTRY_DSN || RADIUS_BROWSER_SENTRY_DSN,
   )
   const forceEnableInDev = process.env.RADIUS_BROWSER_SENTRY_ENABLE_DEV === '1'
-  enabled = shouldEnableRadiusBrowserSentry({
+  enabled = !telemetryDisabled() && shouldEnableRadiusBrowserSentry({
     dsn,
     forceEnableInDev,
     isPackaged: app.isPackaged,

@@ -11,8 +11,13 @@ type QuitPhase = 'idle' | 'preparing' | 'voting' | 'cleaning' | 'ready'
  * to kill the app with the dialog still open. */
 export const SKIP_QUIT_CONFIRMATION_ENV = 'BROWSER_SHELL_SKIP_QUIT_CONFIRMATION'
 
+/** Node's test runner sets this in every test file's process, and the Radius
+ * instances a test launches inherit it. Those are unattended too, and their
+ * quit warning would otherwise land on the developer's screen. */
+const NODE_TEST_CONTEXT_ENV = 'NODE_TEST_CONTEXT'
+
 export function quitConfirmationSkipped(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[SKIP_QUIT_CONFIRMATION_ENV] === '1'
+  return env[SKIP_QUIT_CONFIRMATION_ENV] === '1' || Boolean(env[NODE_TEST_CONTEXT_ENV])
 }
 
 /** Save while renderers exist; tear down services only after native unload

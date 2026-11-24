@@ -16,7 +16,8 @@ export class SpaceLookProjection {
     if (this.initialized && shifting) for (const id of tabIds) if (!this.seen.has(id)) this.step++
     for (const id of tabIds) this.seen.add(id)
     this.initialized = true
-    const look = parseSpaceLook(input)!
+    const look = parseSpaceLook(input)
+    if (!look) return input
     if (look.shiftWithTabs && look.colors.length > 1) {
       const angle = this.step * 0.24
       look.colors = look.colors.map(color => {

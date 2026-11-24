@@ -50,7 +50,7 @@ function fakeRemote(overrides: ConstructorParameters<typeof ClaudeCodeRemoteSess
     mirrorFolder: async (from, to) => { mirrored.push({ from: describe(from), to: describe(to) }) },
     copyTranscript: async (...args) => { moved.push(args) },
     folderExists: async (_place, folder) => folder === '/Users/dev/app',
-    pinnedPlan: () => ({ version: '0.3.312', executable: 'package/claude', downloads: {} }),
+    pinnedPlan: () => ({ agentId: 'claude-code', label: 'Claude Code', version: '0.3.312', executable: 'package/claude', downloads: {} }),
     connectionFor: () => ({ program: 'ssh', args: ['-T', 'dev@mini.local'] }),
     attachmentRoot: () => '/Users/me/Library/Radius/chat-attachments',
     memoryRoot: async () => '/Users/me/code/app',

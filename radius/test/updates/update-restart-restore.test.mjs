@@ -180,6 +180,8 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
     },
     '@main/features/settings/general-runtime-policy': loadModule('main/features/settings/general-runtime-policy.ts'),
     '@main/lib/build-metadata': { getRadiusBrowserBuildMetadata: () => buildMetadata },
+    // Update behavior, not CI's telemetry switch, is under test here.
+    '@main/lib/observability/telemetry-switch': { telemetryDisabled: () => false },
     '@main/lib/install-id': { getInstallId: () => 'test' },
     '@main/lib/observability/operation': { observeOperation: (_name, operation) => operation() },
     '@main/lib/observability/sentry-runtime': { withSentryMain() {} },
@@ -202,6 +204,7 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
         cancelBrowserShellUpdateRestart: controller.cancelBrowserShellUpdateRestart,
         createdWindow: window, window, spaceIdsByWindow: new Map([[window.id, 'personal']]),
         profileSpaceHost: () => ({ isDestroyed: () => false, isVisible: () => true }),
+        activeProfileSpaceWindow: () => window,
         profileSpaces: { activate() {} }, showWindowRespectingActivationMode() {},
       })
     },
@@ -493,6 +496,11 @@ test('a veto while update restart windows are closing never reaches the updater'
   assert.equal(existsSync(h.intentPath), false)
   assert.equal(h.updates.getState().canInstall, true, 'A veto must not discard the verified download')
   assert.equal(windows.closer.allClosed(), false, 'Closing the last window later is an ordinary quit')
+  const { getNativeUpdatePresentation, getNativeSidebarUpdatePresentation } = loadModule('shared/updates/native-update-presentation.ts')
+  const cancelled = h.controller.getBrowserShellUpdateState()
+  assert.match(cancelled.message, /Restart cancelled/)
+  assert.equal(getNativeUpdatePresentation(cancelled).detail, cancelled.message)
+  assert.equal(getNativeSidebarUpdatePresentation(cancelled).tooltip, cancelled.message)
 
   await h.controller.installBrowserShellUpdate()
   t.mock.timers.tick(250)

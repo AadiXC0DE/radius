@@ -55,6 +55,7 @@ test('automation service owns requests and authoritative workspace publication o
   const responses: Array<Record<string, unknown>> = []
   const executed: string[] = []
   const opens: string[] = []
+  const moves: unknown[][] = []
   let currentSnapshot = snapshot(1)
   let adapterBinding: RendererTabAutomationBinding | null = null
 
@@ -132,6 +133,7 @@ test('automation service owns requests and authoritative workspace publication o
 
   service.bind(owner, {
     ...initialBinding,
+    moveToSpace: async (...args) => { moves.push(args) },
     openTab: async (url) => {
       opens.push(`new:${url}`)
       return 2
@@ -141,6 +143,8 @@ test('automation service owns requests and authoritative workspace publication o
   assert.equal(workspaceSubscriptions, 1)
   assert.equal(await adapterBinding?.openTab('https://example.test/', { active: true }), 2)
   assert.deepEqual(opens, ['new:https://example.test/'])
+  await (adapterBinding as RendererTabAutomationBinding | null)?.moveToSpace?.({ tabId: 12 }, 'work', 7)
+  assert.deepEqual(moves, [[{ tabId: 12 }, 'work', 7]])
 
   requestListener?.(request('request-1', 'list'))
   requestListener?.(request('request-2', 'close'))
@@ -207,4 +211,44 @@ test('automation service fences a response completed after its owner is released
   resolveExecution?.({ ok: true })
   await flushPromises()
   assert.deepEqual(responses, [])
+})
+
+test('automation service gives the adapter project-aware chat opening through the current binding', async () => {
+  // `radius tab open radius://chat/ --project-path` reached CAPABILITY_UNAVAILABLE
+  // for weeks because the adapter binding had no openProjectChat.
+  const captured: { binding?: { openProjectChat?: (request: never) => Promise<number | null> } } = {}
+  const received: Array<{ request: unknown; binding: RendererTabAutomationBinding }> = []
+  const workspaceModel = {
+    getSnapshot: () => snapshot(1),
+    subscribe: () => () => {},
+  } as unknown as TabWorkspaceModel
+  const service = new RendererTabAutomationService({
+    createAdapter: (binding) => {
+      captured.binding = binding
+      return { execute: async () => null, serializePublishedSnapshot: () => ({}) }
+    },
+    getTransport: () => ({ onRequest: () => () => {}, publish: () => {}, respond: () => {} }),
+    openProjectChat: async (request, binding) => {
+      received.push({ request, binding })
+      return 12
+    },
+  })
+  const owner = {}
+  const binding: RendererTabAutomationBinding = {
+    manager: {} as TabManager,
+    navigate: async () => {},
+    openTab: async () => null,
+    workspaceModel,
+  }
+  service.bind(owner, binding)
+
+  const openProjectChat = captured.binding?.openProjectChat
+  assert.ok(openProjectChat)
+  const request = { active: true, expectedRevision: 1, keepAnchorActive: false, projectPath: '/p' }
+  assert.equal(await openProjectChat(request as never), 12)
+  assert.deepEqual(received, [{ request, binding }])
+
+  service.release(owner)
+  assert.equal(await openProjectChat(request as never), null)
+  assert.equal(received.length, 1)
 })

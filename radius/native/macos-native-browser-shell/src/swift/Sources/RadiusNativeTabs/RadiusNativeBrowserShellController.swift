@@ -1138,7 +1138,8 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
     setAccessibilityValue(segment.active ? "Selected" : nil)
     setAccessibilityIdentifier("radius.native-shell.tab.\(segment.tabId)")
 
-    if let favicon = faviconImages.image(fromDataURI: segment.favicons.first) {
+    let favicon = faviconImages.image(fromDataURI: segment.favicons.first)
+    if let favicon {
       iconView.image = favicon
       iconView.contentTintColor = nil
     } else {
@@ -1151,6 +1152,9 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
         ))
       iconView.contentTintColor = nil
     }
+
+    iconView.setLoading(segment.loading, hasFavicon: favicon != nil,
+      dark: dark, reducedMotion: reducedMotion)
 
     statusView.update(muted: segment.muted, tabId: segment.tabId)
     statusView.configure(kind: .closeSplit, active: segment.active, dark: dark, profileTint: .clear,
@@ -1247,7 +1251,10 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   }
 
   override var frame: NSRect {
-    didSet { placeBackground(); onSelectionGeometryChanged?() }
+    didSet {
+      if liftScale != 1 { applyLiftTransform() }
+      placeBackground(); onSelectionGeometryChanged?()
+    }
   }
   override var alphaValue: CGFloat {
     didSet { backgroundView.alphaValue = backgroundOpacity * (selectionManagedExternally ? alphaValue : 1) }
@@ -1269,6 +1276,16 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     placeBackground()
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    // A spring cannot tick on a view that has left its window. A replica
+    // retired while its lift is still settling (a quick cancel) must stop it.
+    if newWindow == nil {
+      scaleSpring?.stop()
+      backgroundOpacitySpring?.stop()
+    }
+    super.viewWillMove(toWindow: newWindow)
   }
 
   private func placeBackground() {
@@ -1370,6 +1387,9 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   }
 
   var onActivate: ((RadiusTabPresentationItem) -> Void)?
+  /// Mouse-down selection. Separate from `onActivate` so the shell can record
+  /// which tab the press displaced before a drag decides where it goes.
+  var onActivateOnPress: ((RadiusTabPresentationItem) -> Void)?
   var onInput: ((NSEvent) -> Void)?
   var onClose: ((RadiusTabPresentationItem) -> Void)?
   var onCommand: ((RadiusTabPresentationItem, String) -> Void)?
@@ -1415,8 +1435,22 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     activationDistance: RadiusTabInteractionPolicy.radius.normalActivationDistance,
     activationAxis: .vertical
   )
+  private var activatedOnMouseDown = false
   private var backgroundOpacitySpring: RadiusScalarSpring?
   private var scaleSpring: RadiusScalarSpring?
+  /// Lift scale of a drag replica. Kept here, not only on the layer: AppKit
+  /// rewrites a backing layer's transform on every frame change.
+  private(set) var liftScale: CGFloat = 1
+  /// The dragged tab is no longer the selected one (its previous tab was
+  /// restored). Paint a lighter, flat version of the selected pill.
+  var secondaryDragEmphasis = false {
+    didSet {
+      guard secondaryDragEmphasis != oldValue else { return }
+      if draggingPresentation { layer?.shadowOpacity = 0 }
+      updateBackground(animated: false)
+    }
+  }
+  static let secondaryDragEmphasisOpacity: CGFloat = 0.55
 
   init(item: RadiusTabPresentationItem, groupFaviconRasterizer: RadiusNativeGroupFaviconRasterizer = .init()) {
     self.item = item
@@ -1630,6 +1664,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       }
     }
     updateTitleFadeMask()
+    if liftScale != 1 { applyLiftTransform() }
     onSelectionGeometryChanged?()
   }
 
@@ -1706,17 +1741,59 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     tearOutReturnStartFrame = nil
   }
 
+  func resetLift() {
+    scaleSpring?.stop()
+    setLiftScale(1)
+  }
+
+  /// AppKit owns a backing layer's transform: it resets it to identity on every
+  /// frame change and anchors it at the origin corner. Re-assert the lift after
+  /// each geometry change, scaled about the row's centre, so the replica neither
+  /// flickers between sizes while the pointer moves nor pushes its title sideways.
+  private func applyLiftTransform() {
+    guard let layer else { return }
+    let scale = liftScale
+    var transform = CATransform3DIdentity
+    if scale != 1 {
+      let dx = bounds.width * (0.5 - layer.anchorPoint.x)
+      let dy = bounds.height * (0.5 - layer.anchorPoint.y)
+      transform = CATransform3DMakeTranslation(dx, dy, 0)
+      transform = CATransform3DScale(transform, scale, scale, 1)
+      transform = CATransform3DTranslate(transform, -dx, -dy, 0)
+    }
+    guard !CATransform3DEqualToTransform(layer.transform, transform) else { return }
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    layer.transform = transform
+    CATransaction.commit()
+  }
+
+  private func setLiftScale(_ scale: CGFloat) {
+    liftScale = scale
+    applyLiftTransform()
+  }
+
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    super.setFrameOrigin(newOrigin)
+    if liftScale != 1 { applyLiftTransform() }
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    if liftScale != 1 { applyLiftTransform() }
+  }
+
   func setDraggingPresentation(_ isDragging: Bool) {
     draggingPresentation = isDragging
     layer?.zPosition = isDragging ? 100 : 0
     layer?.shadowColor = NSColor.black.cgColor
-    layer?.shadowOpacity = isDragging ? Float(motionConfiguration.dragLiftShadowOpacity) : 0
+    layer?.shadowOpacity = isDragging && !secondaryDragEmphasis
+      ? Float(motionConfiguration.dragLiftShadowOpacity) : 0
     layer?.shadowRadius = isDragging ? 12 : 0
     layer?.shadowOffset = CGSize(width: 0, height: -2)
     let targetScale = isDragging ? CGFloat(motionConfiguration.dragLiftScale) : 1
     guard window != nil, !motionConfiguration.reducedMotion else {
       scaleSpring?.stop()
-      layer?.transform = CATransform3DMakeScale(targetScale, targetScale, 1)
+      setLiftScale(targetScale)
       updatePresentation()
       return
     }
@@ -1727,11 +1804,10 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
         environment: self,
         configuration: motionConfiguration
       ) { [weak self] scale in
-        self?.layer?.transform = CATransform3DMakeScale(scale, scale, 1)
+        self?.setLiftScale(scale)
       }
     scaleSpring = spring
-    let currentScale =
-      layer?.presentation()?.value(forKeyPath: "transform.scale.x") as? CGFloat ?? 1
+    let currentScale = liftScale
     spring.retarget(
       currentValue: currentScale,
       to: targetScale,
@@ -1757,14 +1833,14 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   /// the replica or lower it behind the sidebar before the handoff.
   func prepareDragLanding() -> CGFloat {
     scaleSpring?.stop()
-    return layer?.transform.m11 ?? 1
+    return liftScale
   }
 
   func updateDragLanding(progress: Double, initialScale: CGFloat) {
     let remaining = CGFloat(1 - progress)
-    let scale = 1 + (initialScale - 1) * remaining
-    layer?.transform = CATransform3DMakeScale(scale, scale, 1)
-    layer?.shadowOpacity = Float(motionConfiguration.dragLiftShadowOpacity) * Float(remaining)
+    setLiftScale(1 + (initialScale - 1) * remaining)
+    layer?.shadowOpacity = secondaryDragEmphasis
+      ? 0 : Float(motionConfiguration.dragLiftShadowOpacity) * Float(remaining)
   }
 
   func clearDragSourcePresentation() {
@@ -1782,8 +1858,11 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     onInput?(event)
     window?.makeFirstResponder(self)
     updatePresentation()
-    // Activating here would replace the page that a sidebar drag targets.
-    // Mouse-up activates clicks; crossing the threshold starts a drag instead.
+    // A press selects the tab at once. If the same gesture then drags it out
+    // of the sidebar, the shell restores the previously selected tab so the
+    // page under the split targets is the one the drag is aimed at.
+    activatedOnMouseDown = (item.kind == .tab || item.kind == .pinnedTab) && item.segments.count <= 1
+    if activatedOnMouseDown { (onActivateOnPress ?? onActivate)?(item) }
     pointerGesture = RadiusPointerDragGesture(
       activationDistance: item.kind == .pinnedTab
         ? RadiusTabInteractionPolicy.radius.pinnedActivationDistance
@@ -1818,13 +1897,14 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     case .click:
       if event.clickCount == 2 && item.kind == .tab {
         onCommand?(item, "rename-tab")
-      } else {
+      } else if !activatedOnMouseDown {
         onActivate?(item)
       }
     case .cancelled:
       break
     }
     pointerGesture.reset()
+    activatedOnMouseDown = false
   }
 
   override func keyDown(with event: NSEvent) {
@@ -1846,6 +1926,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
 
   func cancelActiveDrag() {
     pointerGesture.cancel()
+    activatedOnMouseDown = false
     for view in splitSegmentViews.values { view.cancelActiveDrag() }
   }
 
@@ -1990,6 +2071,10 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       iconView.contentTintColor = nil
     }
 
+    iconView.setLoading(!isHeader && !isSpacer && !isEmpty && !isSplit && !item.isPinnedSplit
+      && tab?.loading == true, hasFavicon: debugHasFaviconImage,
+      dark: dark, reducedMotion: motionConfiguration.reducedMotion)
+
     if let tab { statusView.update(muted: tab.muted, tabId: tab.tabId) }
     shortcutHintView.number = (isPinnedTile || supportsClose) && !titleLabel.isEditing ? shortcutNumber : nil
     shortcutHintView.font = .systemFont(ofSize: CGFloat(visualStyle.tabTitleFontSize), weight: .regular)
@@ -2053,7 +2138,8 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       backgroundOpacity = 0
       layer?.shadowOpacity = 0
     } else if showsFill {
-      backgroundOpacity = 1
+      backgroundOpacity = draggingPresentation && secondaryDragEmphasis
+        ? Self.secondaryDragEmphasisOpacity : 1
     } else if isPinnedTile {
       let paint = RadiusNativePinnedTabPaint.resolve(dark: dark, hovered: false)
       backgroundColor = paint.fill.nsColor
@@ -2477,6 +2563,28 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var sidebarDragSession: RadiusNativeDragSession?
   private var sidebarPaneGeometry: (slot: RadiusNativeTabSlot, bounds: CGRect, frames: [String: CGRect])?
   private var sidebarPanePlacement: RadiusNativeSidebarPanePlacement?
+  /// The tab a mouse-down displaced by selecting another one. Consumed by the
+  /// drag that grows out of that press; cleared by any other press.
+  private var pressPriorActiveTabId: Int?
+  /// Previous tab of the current sidebar drag, restored once the dragged tab
+  /// leaves the sidebar so split targets sit over the page the user was on.
+  private var dragPriorActiveTabId: Int?
+  private(set) var dragRestoredPriorTab = false
+  var debugDragPriorActiveTabId: Int? { dragPriorActiveTabId }
+  /// The restore is a renderer round trip. A pane drop resolved before its
+  /// state arrives would target the dragged tab's own page, so a release
+  /// over the page waits for it and resolves the release point again.
+  private enum DragRestoreProgress: Equatable {
+    case idle
+    case requested(commandId: String, renderedRevision: Int)
+    case accepted(nativeRevision: Int?, renderedRevision: Int)
+    case settled
+  }
+  private var dragRestoreProgress = DragRestoreProgress.idle
+  private var pendingSidebarPaneRelease: (item: RadiusTabPresentationItem, point: NSPoint, sessionID: String)?
+  /// Bounds a restore that never answers; the drag then returns to its source.
+  var sidebarPaneReleaseRestoreTimeout: TimeInterval = 1.5
+  var debugAwaitingRestoreBeforePaneRelease: Bool { pendingSidebarPaneRelease != nil }
   private var sidebarPaneTransaction: (client: NativeBrowserClient, snapshot: NativeBrowserSnapshot)?
   private let sidebarPaneCue = RadiusNativeSidebarPaneCue()
   private struct PaneTearOutSource {
@@ -3805,6 +3913,11 @@ final class RadiusNativeBrowserShellController: NSObject {
     // footer controls bottom-anchored during every tick, not at the height
     // read before the expanded sidebar shrank into its inset overlay.
     spacesView.autoresizingMask = [.minYMargin]
+    spacesView.backgroundColorAtPoint = { [weak self] point in
+      guard let self else { return .windowBackgroundColor }
+      let backdrop = self.floatingSidebarPresented ? self.floatingSidebarBackdrop.material : self.windowBackdropView
+      return backdrop.colorForContrast(at: self.spacesView.convert(point, to: backdrop))
+    }
     spacesView.onSelect = { [weak self] id in
       guard let self, !self.spaceCreationView.pending else { return }
       if self.spaceCreationActive {
@@ -4139,7 +4252,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       name: NSWindow.didBecomeKeyNotification, object: window)
     NotificationCenter.default.addObserver(self, selector: #selector(synchronizeTabShortcutHints),
       name: NSApplication.didBecomeActiveNotification, object: NSApplication.shared)
-    NotificationCenter.default.addObserver(
+    NSWorkspace.shared.notificationCenter.addObserver(
       self,
       selector: #selector(accessibilityDisplayOptionsDidChange),
       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
@@ -4277,10 +4390,12 @@ final class RadiusNativeBrowserShellController: NSObject {
     layoutChrome(animated: animated)
     resumePendingSplitMenuPresentationIfReady()
     publishSidebarLayoutReservationIfNeeded()
+    refreshActiveSidebarDragAfterStateUpdate()
   }
 
   func acknowledge(commandResult: RadiusNativeShellCommandResult) -> Bool {
     guard commandResult.shellId == state.shellId else { return false }
+    acknowledgeDragRestore(commandResult)
     if let operation = finishingTearOutSources.first(where: { $0.value.commandID == commandResult.commandId })?.key {
       releaseFinishingTearOutSource(operation)
     }
@@ -4924,6 +5039,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     dragAutoscroll?.stop()
     dragAutoscroll = nil
     NotificationCenter.default.removeObserver(self)
+    NSWorkspace.shared.notificationCenter.removeObserver(self)
     rowTransitions.cancelAll()
     chromeTransitions.cancelAll()
     selectionRow = nil
@@ -8706,6 +8822,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         rowViews[item.id] = row
         row.onInput = { [weak self] event in self?.performanceTrace.recordInput(event) }
         row.onActivate = { [weak self] in self?.activate($0) }
+        row.onActivateOnPress = { [weak self] in self?.activateOnPress($0) }
         row.onClose = { [weak self] in self?.close($0) }
         row.onCommand = { [weak self] item, command in self?.runCommand(item, command: command) }
         row.onContextMenu = { [weak self] item, view, point in
@@ -8753,7 +8870,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         targetSuperview.addSubview(row)
         row.frame = presentedFrame
       }
-      row.dragPreviewOwnsSelection = previewOwnsSelection
+      row.dragPreviewOwnsSelection = previewOwnsSelection && !rowKeepsSelectionDuringDrag(item)
       row.applyPresentation(
         item: item,
         tab: item.tabIds.lazy.compactMap { tabsById[$0] }.first,
@@ -8766,8 +8883,12 @@ final class RadiusNativeBrowserShellController: NSObject {
         selectionManagedExternally: sharedSelection && (item.kind == .tab || item.kind == .pinnedTab)
       )
       // Rows crossing the Projects/Tabs boundary travel above its divider and
-      // section labels. Keep the drag owner's stronger elevation untouched.
-      if draggedItemID != item.id { row.layer?.zPosition = item.kind == .tab || item.kind == .pinnedTab ? 1 : 0.75 }
+      // section labels. Only a group header is itself the lifted drag owner; a
+      // dragged tab is shown by a separate replica, and its list row must stay
+      // above the shared selection glass or the glass covers its title on drop.
+      if draggedItemID != item.id || item.kind != .groupHeader {
+        row.layer?.zPosition = item.kind == .tab || item.kind == .pinnedTab ? 1 : 0.75
+      }
       row.setTabDragState(active: draggedItemID != nil,
         sourceGroupID: dragSourceItem?.kind == .groupHeader ? nil : dragSourceItem?.groupId)
     }
@@ -9109,6 +9230,81 @@ final class RadiusNativeBrowserShellController: NSObject {
     emit(.activateTab(tabId: tabId))
   }
 
+  /// Mouse-down selects the tab and remembers which tab it displaced.
+  private func activateOnPress(_ item: RadiusTabPresentationItem) {
+    guard let tabId = preferredTabId(for: item) else { return }
+    if let previous = state.activeTabId, !item.tabIds.contains(previous) {
+      pressPriorActiveTabId = previous
+    } else {
+      pressPriorActiveTabId = nil
+    }
+    emit(.activateTab(tabId: tabId))
+  }
+
+  /// Dragging a just-pressed tab out of the sidebar hands the page back to
+  /// the tab that was selected before the press, every time. The dragged row
+  /// keeps a lighter emphasis from then on; re-entry does not re-select it.
+  private func restorePriorTabIfLeavingSidebar(_ destination: RadiusNativeDragSession.Destination) {
+    guard !destination.isSidebar, !dragRestoredPriorTab, let prior = dragPriorActiveTabId,
+      dragPresentation?.draggedTabIds.contains(prior) != true,
+      state.tabs.contains(where: { $0.tabId == prior }) else { return }
+    dragRestoredPriorTab = true
+    dragGhostView?.secondaryDragEmphasis = true
+    let renderedRevision = state.revision
+    dragRestoreProgress = .requested(commandId: emit(.activateTab(tabId: prior)),
+      renderedRevision: renderedRevision)
+  }
+
+  private var dragRestoreIsPending: Bool {
+    dragRestoredPriorTab && dragRestoreProgress != .settled && dragRestoreProgress != .idle
+  }
+
+  /// The restore has settled only when a state rendered after the request
+  /// shows the previous tab active. An acknowledgement alone is not enough:
+  /// it can precede that state, and it may carry no revision at all. When it
+  /// does carry one, that native revision must be rendered as well.
+  private func observeDragRestore() {
+    let renderedRevision: Int, acceptedNativeRevision: Int?
+    switch dragRestoreProgress {
+    case .idle, .settled: return
+    case .requested(_, let rendered): (renderedRevision, acceptedNativeRevision) = (rendered, nil)
+    case .accepted(let native, let rendered): (renderedRevision, acceptedNativeRevision) = (rendered, native)
+    }
+    guard state.revision != renderedRevision, state.activeTabId == dragPriorActiveTabId,
+      acceptedNativeRevision.map({ state.nativeRevision >= $0 }) ?? true else { return }
+    dragRestoreProgress = .settled
+  }
+
+  private func acknowledgeDragRestore(_ result: RadiusNativeShellCommandResult) {
+    guard case .requested(let commandId, let renderedRevision) = dragRestoreProgress,
+      commandId == result.commandId else { return }
+    if result.status == .accepted {
+      dragRestoreProgress = .accepted(nativeRevision: result.acceptedRevision,
+        renderedRevision: renderedRevision)
+      observeDragRestore()
+      completePendingSidebarPaneReleaseIfRestored()
+    } else {
+      // Without the previous tab there is no page to place the tab beside.
+      dragRestoreProgress = .idle
+      if pendingSidebarPaneRelease != nil { pendingSidebarPaneRelease = nil; cancelActiveTabDrag() }
+    }
+  }
+
+  private func completePendingSidebarPaneReleaseIfRestored() {
+    guard !dragRestoreIsPending, let pending = pendingSidebarPaneRelease,
+      sidebarDragSession?.id == pending.sessionID else { return }
+    pendingSidebarPaneRelease = nil
+    endDrag(pending.item, point: pending.point)
+  }
+
+  /// A row keeps its own selection during a sidebar drag only when it is the
+  /// restored previous tab; every other row yields emphasis to the replica.
+  private func rowKeepsSelectionDuringDrag(_ item: RadiusTabPresentationItem) -> Bool {
+    guard dragRestoredPriorTab, let prior = dragPriorActiveTabId else { return false }
+    return item.active && item.tabIds.contains(prior)
+      && (item.kind == .tab || item.kind == .pinnedTab)
+  }
+
   private func close(_ item: RadiusTabPresentationItem) {
     guard let tabId = preferredTabId(for: item) else { return }
     emit(.closeTab(tabId: tabId))
@@ -9384,21 +9580,15 @@ final class RadiusNativeBrowserShellController: NSObject {
     let presentation = RadiusTabDragPresentationBuilder.make(source: item, segment: segment)
     guard let session = dragCoordinator.begin(source: .sidebar, tabIDs: presentation.draggedTabIds) else { return }
     sidebarDragSession = session
-    if NativeBrowserClient.supportsPaneInsertion, presentation.draggedTabIds.count == 1, let source = presentation.draggedTabIds.first,
-      let geometry = sidebarPaneGeometry, let modelSourceView {
-      do {
-        let client = try NativeBrowserClient(nativeContentView: Unmanaged.passUnretained(modelSourceView).toOpaque())
-        do {
-          let snapshot = try client.readSnapshot()
-          // Rendered model revisions are not native mutation revisions. Freeze
-          // the native receipt separately, while requiring matching geometry.
-          guard snapshot.layoutRevision == UInt64(state.nativeLayoutRevision) else { throw PaneLayoutError.staleRevision }
-          sidebarPaneTransaction = (client, snapshot)
-          sidebarPanePlacement = .init(state: state, slot: geometry.slot, bounds: geometry.bounds,
-            frames: geometry.frames, source: source)
-        } catch { try? client.close(); throw error }
-      } catch { sidebarPanePlacement = nil }
-    } else { sidebarPanePlacement = nil }
+    // Only a drag that grows out of the selecting press restores its previous
+    // tab. Segment and header drags never recorded one for this gesture.
+    dragPriorActiveTabId = segment == nil && (item.kind == .tab || item.kind == .pinnedTab)
+      && item.segments.count <= 1 ? pressPriorActiveTabId : nil
+    pressPriorActiveTabId = nil
+    dragRestoredPriorTab = false
+    dragRestoreProgress = .idle
+    pendingSidebarPaneRelease = nil
+    freezeSidebarPanePlacement(draggedTabIds: presentation.draggedTabIds)
     if performanceTrace.enabled {
       performanceTrace.recordCommand(.paneDragDestination, commandId: session.id,
         action: "sidebar-source capability=\(NativeBrowserClient.supportsPaneInsertion) count=\(presentation.draggedTabIds.count) geometry=\(sidebarPaneGeometry != nil)",
@@ -9556,7 +9746,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     } else {
       // Keep the attached row in its column. The unconstrained pointer frame
       // below belongs to hit testing, not to the visible sidebar preview.
-      dragGhostView?.frame.origin.y = dragGhostStartFrame.minY + deltaY
+      dragGhostView?.frame.origin.y = pixelAlignedGhost(y: dragGhostStartFrame.minY + deltaY)
     }
     // Every projection is computed from the drag-start scene translated only
     // by document scrolling. Pointer-attached ghosts remain in window space. Live
@@ -9671,6 +9861,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       if sidebarDragSession?.accept(destination) == true {
         performTabReorderHaptic()
       }
+      restorePriorTabIfLeavingSidebar(destination)
       // Publish after projection so a docked morph targets the current row
       // shape/position, including pin/group transitions, not the previous one.
       updateTabTearOutSession(commandSource: commandSource, pointInWindow: point)
@@ -9794,17 +9985,23 @@ final class RadiusNativeBrowserShellController: NSObject {
         // exact pixels. It animates from here to the live pointer; moving this
         // row first would introduce a jump at the detach threshold.
         motionCoordinator.remove(key: "drag:group-shape")
-        ghost.frame.origin.y = pointerGhostFrame.minY
+        ghost.frame.origin.y = pixelAlignedGhost(y: pointerGhostFrame.minY)
       } else {
         let morphingShape = ghost.frame.size != targetGhostFrame.size
           || ghost.item.kind != projection.ghostItem.kind
           || ghost.item.groupId != projection.ghostItem.groupId
           || motionCoordinator.hasFrameAnimation(key: "drag:group-shape")
         let pinnedGhost = projection.ghostItem.kind == .pinnedTab
-        let liveGhostFrame = CGRect(
+        // The replica sits on whole device pixels. Its title is rasterised
+        // on the pixel grid while the glass is not; at a fractional origin
+        // the two round differently and step one pixel apart frame to frame.
+        let liveGhostOrigin = pixelAlignedGhost(CGPoint(
           x: pinnedGhost ? lastDragPoint.x - targetGhostFrame.width / 2
             : targetGhostFrame.minX,
-          y: pinnedGhost ? lastDragPoint.y - targetGhostFrame.height / 2 : pointerGhostFrame.minY,
+          y: pinnedGhost ? lastDragPoint.y - targetGhostFrame.height / 2 : pointerGhostFrame.minY))
+        let liveGhostFrame = CGRect(
+          x: liveGhostOrigin.x,
+          y: liveGhostOrigin.y,
           width: targetGhostFrame.width,
           height: targetGhostFrame.height
         )
@@ -9826,8 +10023,8 @@ final class RadiusNativeBrowserShellController: NSObject {
           // Pointer movement is immediate and must not restart the size clock.
           // A pinned tile stays centered under the pointer as its size changes.
           if pinnedGhost {
-            ghost.frame.origin = CGPoint(x: lastDragPoint.x - ghost.frame.width / 2,
-              y: lastDragPoint.y - ghost.frame.height / 2)
+            ghost.frame.origin = pixelAlignedGhost(CGPoint(x: lastDragPoint.x - ghost.frame.width / 2,
+              y: lastDragPoint.y - ghost.frame.height / 2))
           } else {
             ghost.frame.origin.y = liveGhostFrame.minY
           }
@@ -10128,6 +10325,20 @@ final class RadiusNativeBrowserShellController: NSObject {
     // hover. Resolve its destination before freezing the semantic commit.
     continueDrag(item, point: point)
     if case .paneInsertion(let drop) = sidebarDragSession?.destination {
+      if dragRestoreIsPending, let session = sidebarDragSession {
+        // Released before the restored tab's state arrived. Hold this exact
+        // release and resolve it again on that state; never commit a target
+        // computed for the dragged tab's own page.
+        let sessionID = session.id
+        pendingSidebarPaneRelease = (item, point, sessionID)
+        dragAutoscroll?.stop()
+        DispatchQueue.main.asyncAfter(deadline: .now() + sidebarPaneReleaseRestoreTimeout) { [weak self] in
+          guard let self, self.pendingSidebarPaneRelease?.sessionID == sessionID else { return }
+          self.pendingSidebarPaneRelease = nil
+          self.cancelActiveTabDrag()
+        }
+        return
+      }
       finishSidebarPaneDrop(item, point: point, drop: drop)
       return
     }
@@ -10357,6 +10568,10 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   private func resetDragTracking() {
+    dragPriorActiveTabId = nil
+    dragRestoredPriorTab = false
+    dragRestoreProgress = .idle
+    pendingSidebarPaneRelease = nil
     sidebarPaneCue.removeFromSuperview()
     sidebarPanePlacement = nil
     paneDragPresenter?.showSidebarSingleton(nil)
@@ -10454,6 +10669,58 @@ final class RadiusNativeBrowserShellController: NSObject {
     interactionMachine.scrollContentMoved(by: delta, itemIDs: dragDocumentItemIDs)
     tabPlacementMachine.scrollContentMoved(by: delta)
     return true
+  }
+
+  private func pixelAlignedGhost(_ point: CGPoint) -> CGPoint {
+    RadiusNativeTextRendering.alignedPoint(point, in: interactionRootView)
+  }
+
+  private func pixelAlignedGhost(y: CGFloat) -> CGFloat {
+    pixelAlignedGhost(CGPoint(x: 0, y: y)).y
+  }
+
+  /// Freeze the pane-insertion targets against the current authoritative
+  /// state. Rendered model revisions are not native mutation revisions, so the
+  /// native receipt is frozen separately while requiring matching geometry.
+  private func freezeSidebarPanePlacement(draggedTabIds: [Int]) {
+    guard NativeBrowserClient.supportsPaneInsertion, draggedTabIds.count == 1, let source = draggedTabIds.first,
+      let geometry = sidebarPaneGeometry, let modelSourceView else {
+      sidebarPanePlacement = nil
+      return
+    }
+    do {
+      let client = try sidebarPaneTransaction?.client
+        ?? NativeBrowserClient(nativeContentView: Unmanaged.passUnretained(modelSourceView).toOpaque())
+      do {
+        let snapshot = try client.readSnapshot()
+        guard snapshot.layoutRevision == UInt64(state.nativeLayoutRevision) else { throw PaneLayoutError.staleRevision }
+        sidebarPaneTransaction = (client, snapshot)
+        sidebarPanePlacement = .init(state: state, slot: geometry.slot, bounds: geometry.bounds,
+          frames: geometry.frames, source: source)
+      } catch {
+        // Keep an already-open client for the next authoritative state; a
+        // client opened only for this attempt has no transaction to own it.
+        if sidebarPaneTransaction?.client !== client { try? client.close() }
+        throw error
+      }
+    } catch { sidebarPanePlacement = nil }
+  }
+
+  /// Selecting on press and restoring the previous tab both change the
+  /// authoritative state during the gesture. Re-freeze the pane targets on the
+  /// new state, exactly as a drag begun after it would, and re-project the rows.
+  private func refreshActiveSidebarDragAfterStateUpdate() {
+    guard draggedItemID != nil, let session = sidebarDragSession, session.phase == .dragging,
+      let presentation = dragPresentation else { return }
+    observeDragRestore()
+    let frozen = sidebarPanePlacement
+    if frozen?.state.nativeRevision != state.nativeRevision
+      || frozen?.state.nativeLayoutRevision != state.nativeLayoutRevision
+      || frozen?.bounds != sidebarPaneGeometry?.bounds {
+      freezeSidebarPanePlacement(draggedTabIds: presentation.draggedTabIds)
+    }
+    reevaluateDragAfterScroll()
+    completePendingSidebarPaneReleaseIfRestored()
   }
 
   private func reevaluateDragAfterScroll() {
@@ -10585,7 +10852,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     if ghost.layer?.animation(forKey: "radius.tearOutReturnGeometry") != nil {
       let visible = ghost.tearOutPresentationFrame
       ghost.cancelTearOutReturn()
-      ghost.layer?.transform = CATransform3DIdentity
+      ghost.resetLift()
       ghost.frame = visible
     }
     dragLanding = (ghost, sourceRow, landingRow)
@@ -10836,11 +11103,14 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   @objc private func accessibilityDisplayOptionsDidChange() {
     let next = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    guard reducedMotion != next else { return }
-    reducedMotion = next
-    if next { selectedTabRevealScroll.finish() }
-    if next { finishDragLanding() }
-    if next { sidebarPageView.transitionOwner?.cancel(); spaceTransition.cancel(); spacePageHost?.settle() }
+    if reducedMotion != next {
+      reducedMotion = next
+      if next { selectedTabRevealScroll.finish() }
+      if next { finishDragLanding() }
+      if next { sidebarPageView.transitionOwner?.cancel(); spaceTransition.cancel(); spacePageHost?.settle() }
+    }
+    // Increase Contrast also changes dot ink and the theme beneath it. Refresh
+    // chrome even when Reduce Motion is unchanged; do not cancel a live swipe.
     layoutChrome(animated: false)
   }
 

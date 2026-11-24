@@ -2542,7 +2542,9 @@ html, body, #app {
 
 .internal-chat-start-greeting {
   position: absolute;
-  inset: 0 24px var(--chat-input-frame-height, 140px);
+  /* Centered above the composer, not above the default-browser suggestion:
+     the greeting must not move when that row appears or is dismissed. */
+  inset: 0 24px var(--chat-start-greeting-bottom-inset, var(--chat-input-frame-height, 140px));
   display: flex;
   flex-direction: column;
   align-items: center;

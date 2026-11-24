@@ -10,7 +10,7 @@ import console from 'node:console'
 import { setTimeout, clearTimeout } from 'node:timers'
 
 test('retained native spaces page within one visible host without profile window swaps', {
-  skip: !process.env.RADIUS_ELECTRON_EXEC_PATH || !process.env.RADIUS_SPACES_NATIVE_LIBRARY || !process.env.CODEX_VIRTUAL_DISPLAY_ID,
+  skip: !process.env.RADIUS_ELECTRON_EXEC_PATH || !process.env.CODEX_VIRTUAL_DISPLAY_ID,
   timeout: 100_000,
 }, async () => {
   const radius = resolve(import.meta.dirname, '../..')
@@ -31,7 +31,9 @@ test('retained native spaces page within one visible host without profile window
     ['src/main/features/native-shell/native-space-command-router.ts', 'commands'],
   ]) await esbuild.build({ entryPoints: [join(radius, entry)], bundle: true, platform: 'node', format: 'cjs',
     outfile: join(dir, `${name}.cjs`), external: ['electron'], tsconfig: join(radius, 'tsconfig.test.json') })
-  await copyFile(process.env.RADIUS_SPACES_NATIVE_LIBRARY, join(dir, 'libRadiusNativeTabs.dylib'))
+  // Defaults to the library the native shell build (predev) leaves in place.
+  await copyFile(process.env.RADIUS_SPACES_NATIVE_LIBRARY
+    ?? join(radius, 'native/macos-native-browser-shell/build/Release/libRadiusNativeTabs.dylib'), join(dir, 'libRadiusNativeTabs.dylib'))
   const includes = process.env.RADIUS_NODE_HEADERS ?? join(homedir(), 'Library/Caches/node-gyp/44.2.0/include/node')
   execFileSync('/usr/bin/clang++', ['-std=c++20', '-shared', '-fPIC', '-undefined', 'dynamic_lookup', '-fobjc-arc',
     '-framework', 'AppKit', '-framework', 'QuartzCore', '-I', includes,

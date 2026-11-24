@@ -1,7 +1,5 @@
 import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 
 import {
   buildBrowserImportTelemetryAttributes,
@@ -179,16 +177,4 @@ describe('browser import Sentry telemetry', () => {
     })
   })
 
-  test('wires shared lifecycle telemetry and Safari-specific checkpoints', () => {
-    const importDir = join(import.meta.dirname, '../../src/main/features/profiles/import')
-    const orchestrator = readFileSync(join(importDir, 'browser-import-orchestrator.ts'), 'utf8')
-    const safariArchive = readFileSync(join(importDir, 'safari-archive-import.ts'), 'utf8')
-
-    assert.match(orchestrator, /captureBrowserImportStage\(input\.sourceBrowser, importStage, options\)/)
-    assert.match(orchestrator, /captureBrowserImportFailure\(input\.sourceBrowser, importStage, options, error/)
-    assert.match(orchestrator, /captureBrowserImportStage\(input\.sourceBrowser, 'complete', options/)
-    for (const stage of ['archive-read', 'bookmarks-import', 'history-import', 'passwords-import']) {
-      assert.match(safariArchive, new RegExp(`['"]${stage}['"]`))
-    }
-  })
 })

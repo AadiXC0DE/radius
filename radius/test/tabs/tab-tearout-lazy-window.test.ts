@@ -181,6 +181,7 @@ function harness(spaceCount = 1) {
       if (name.endsWith('/native-tab-tearout-preview-bridge')) return { createNativeTabTearOutPreviewBridge: () => bridge }
       if (name.endsWith('/profile-space-presentation')) return {
         profileSpaceHost: (window: FakeWindow) => hosts.get(window.id) ?? window,
+        activeProfileSpaceWindow: (window: FakeWindow) => window,
       }
       if (name.endsWith('/native-browser-shell')) return {
         getNativeBrowserShellTheme: () => theme,

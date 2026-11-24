@@ -12,6 +12,11 @@ import type {
 } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
 import { fileIconDataUri } from '../../src/shared/icons/file-icon.ts'
 import { getChatPageDoneFaviconDataUri } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
+import {
+  clearFaviconCacheForTest,
+  getCachedFaviconDataUri,
+  subscribeFaviconCache,
+} from '../../src/renderer/shared/lib/favicon-cache.ts'
 
 test('browser tab projector keeps newer handle observations over the native seed', () => {
   const merged = observedStateWithNativeSnapshotSeed(
@@ -116,4 +121,111 @@ test('snapshot projection keeps favicon fallback, status, override, and theme in
   }
   assert.deepEqual(tabFromNativeSnapshotState({ ...observed, url: 'https://example.test', favicon: 'site-icon' },
     41, false).favicons, ['site-icon'])
+})
+
+function projectLoadingTab(handle: WebContentsHandle, url: string, state: WebContentsObservedState = {}) {
+  return tabFromWebContents(handle, null, {
+    url, loading: true, materialized: true, favicons: [], ...state,
+  }, false, undefined, { allowNativeFallback: false })
+}
+
+const flushFaviconLookup = () => new Promise<void>(resolve => setImmediate(resolve))
+
+test('loading tabs publish saved favicon pixels before any page favicon event, without activation', async () => {
+  clearFaviconCacheForTest()
+  const calls: unknown[][] = []
+  const pageUrl = 'https://early.example.test/page'
+  let cacheChanges = 0
+  const unsubscribe = subscribeFaviconCache(() => { cacheChanges += 1 })
+  const handle = {
+    id: 61,
+    get url() { throw new Error('use the observed navigation URL') },
+    getFaviconImageForPageUrl: async (...args: unknown[]) => {
+      calls.push(args)
+      return { pngData: new Uint8Array([1, 2, 3]), pixelWidth: 48, pixelHeight: 48 }
+    },
+    getFaviconImage: () => { throw new Error('there is no announced favicon yet') },
+    loadURL: () => { throw new Error('warmup must not load the page') },
+    activate: () => { throw new Error('warmup must not activate a background tab') },
+  } as unknown as WebContentsHandle
+
+  try {
+    const tab = projectLoadingTab(handle, pageUrl)
+    assert.equal(tab.active, false)
+    assert.equal(tab.loading, true)
+    assert.deepEqual(tab.favicons, [])
+    // The lookup starts during projection, not on a later favicon event.
+    assert.deepEqual(calls, [[pageUrl, 48]])
+    await flushFaviconLookup()
+    assert.equal(getCachedFaviconDataUri(tab.url), 'data:image/png;base64,AQID')
+    assert.equal(cacheChanges, 1, 'notify native chrome as soon as the saved image arrives')
+  } finally {
+    unsubscribe()
+  }
+})
+
+test('a missing favicon is queried once per loading URL, with retries on redirect and reload', async () => {
+  clearFaviconCacheForTest()
+  const calls: string[] = []
+  const handle = {
+    id: 62,
+    getFaviconImageForPageUrl: async (url: string) => { calls.push(url); return null },
+  } as unknown as WebContentsHandle
+  const first = 'https://missing.example.test/'
+  const redirected = 'https://missing.example.test/redirected'
+
+  projectLoadingTab(handle, first)
+  await flushFaviconLookup()
+  for (let update = 0; update < 10; update += 1) {
+    projectLoadingTab(handle, first, { title: `Update ${update}`, loadProgress: update / 10 })
+  }
+  assert.deepEqual(calls, [first])
+  projectLoadingTab(handle, redirected)
+  await flushFaviconLookup()
+  projectLoadingTab(handle, redirected, { loading: false })
+  projectLoadingTab(handle, redirected)
+  await flushFaviconLookup()
+  assert.deepEqual(calls, [first, redirected, redirected])
+})
+
+test('favicon warmup skips internal, idle, discarded, unmaterialized and destroyed tabs', async () => {
+  clearFaviconCacheForTest()
+  let calls = 0
+  const handle = {
+    id: 63,
+    isDestroyed: false,
+    getFaviconImageForPageUrl: async () => { calls += 1; return null },
+  }
+  const typed = handle as unknown as WebContentsHandle
+  projectLoadingTab(typed, 'radius://chat/')
+  projectLoadingTab(typed, 'about:blank')
+  projectLoadingTab(typed, 'https://skip.example.test/', { loading: false })
+  projectLoadingTab(typed, 'https://skip.example.test/', { materialized: false })
+  projectLoadingTab(typed, 'https://skip.example.test/', { discarded: true })
+  handle.isDestroyed = true
+  projectLoadingTab(typed, 'https://skip.example.test/')
+  await flushFaviconLookup()
+  assert.equal(calls, 0)
+})
+
+test('a late saved favicon from an earlier navigation never replaces the redirected page cache', async () => {
+  clearFaviconCacheForTest()
+  const first = 'https://before.example.test/'
+  const redirected = 'https://after.example.test/'
+  let finishFirst!: (value: { pngData: Uint8Array }) => void
+  const handle = {
+    id: 64,
+    getFaviconImageForPageUrl: (url: string) => url === first
+      ? new Promise(resolve => { finishFirst = resolve })
+      : Promise.resolve({ pngData: new Uint8Array([4, 5, 6]) }),
+  } as unknown as WebContentsHandle
+
+  projectLoadingTab(handle, first)
+  const tab = projectLoadingTab(handle, redirected)
+  await flushFaviconLookup()
+  assert.equal(getCachedFaviconDataUri(tab.url), 'data:image/png;base64,BAUG')
+  finishFirst({ pngData: new Uint8Array([1, 2, 3]) })
+  await flushFaviconLookup()
+  assert.equal(getCachedFaviconDataUri(first), 'data:image/png;base64,AQID')
+  assert.equal(getCachedFaviconDataUri(tab.url), 'data:image/png;base64,BAUG')
 })

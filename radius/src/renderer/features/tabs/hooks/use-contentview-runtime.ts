@@ -106,6 +106,7 @@ import {
 import { presentAcceptedSidebarTabClose } from '@renderer/features/tabs/lib/sidebar-close-presentation'
 import { installRadiusCoreSurfaceHostApiBridge } from '@renderer/features/radius-core-surfaces/host-api-bridge'
 import { newtabPresentationSeedWithRuntimePatch } from '@renderer/features/tabs/runtime/newtab-presentation-seed'
+import { chatPresentationSeedForUrl } from '@renderer/features/tabs/runtime/chat-creation-seed'
 import { settingsPreferencesStore } from '@renderer/features/settings/state/settings-preferences-store'
 import {
   rendererContentViewRegistryService,
@@ -958,7 +959,8 @@ function withCurrentNewtabPresentation(
   url: string,
   presentationSeed?: NewtabPresentationSeed | null,
 ): string {
-  return isChatPageUrl(url) ? withNewtabPresentationSeed(url, presentationSeed) : url
+  // A conversation the host already knows boots on its own runtime, not the shared default.
+  return isChatPageUrl(url) ? withNewtabPresentationSeed(url, chatPresentationSeedForUrl(url, presentationSeed)) : url
 }
 
 function consumeInitialTabSessionSnapshot(): PersistedTabGroupsSnapshot | null {
@@ -6278,6 +6280,7 @@ export function useContentViewRuntime(options: {
     reorderTabGroup,
     moveTabToSidebarSlot,
     setActiveTab: switchTab,
+    focusAdjacentSplitPane: rendererTabContentRuntimeService.focusAdjacentSplitPane,
     focusSplitCell,
     closeSplitCell: rendererTabContentRuntimeService.requestCloseSplitCell,
     splitTabWithTab,
@@ -6382,6 +6385,7 @@ export function useContentViewRuntime(options: {
         manager,
         workspaceModel,
         openTab: async (url, options) => createTab(url, options.active, {
+          ...(options.tabExtras ? { tabExtras: options.tabExtras } : {}),
           ...(options.group !== undefined ? { group: options.group } : {}),
           ...(options.expectedRevision !== undefined
             ? { expectedRevision: options.expectedRevision }

@@ -177,6 +177,14 @@ function startupWindowLifecycleSnapshot(): Record<string, unknown>[] {
 }
 
 app.on('browser-window-created', (_event, window) => {
+  if (process.env.RADIUS_CLOSE_TRACE === '1') {
+    observeWindowCloseDiagnostics(window, startupDebug, () => ({
+      quitPhase: appQuitLifecycle.phase,
+      appQuitRequested,
+      updateRestartWindowCloseGuarded,
+      presentationHostId: window.isDestroyed() ? null : profileSpaceHost(window).id,
+    }))
+  }
   // Observe every native voter, including private and presentation-only windows.
   installWindowQuitCancellationHandler(window)
   // Attach before any per-window Space-close coordinator.
@@ -657,7 +665,6 @@ startupDebug('main:module-loaded', {
 
 import type {
   BrowserShellProfileRecord,
-  DiscoverBrowserImportsResult,
   OpenProfileWindowResult,
 } from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
@@ -1116,6 +1123,8 @@ import { createBrowserWindow } from '@main/windows/create-browser-window'
 import { createPresentationWindow } from '@main/windows/create-presentation-window'
 import { flushBrowserSessionsBeforeQuit } from '@main/windows/browser-session-quit'
 import { AppQuitLifecycle, quitConfirmationSkipped, observeWindowQuitCancellation } from '@main/windows/app-quit-lifecycle'
+import { observeWindowCloseDiagnostics } from '@main/windows/window-close-diagnostics'
+import { beginWindowCloseTransaction } from '@main/windows/window-close-transaction'
 import { UpdateRestartWindowClose } from '@main/windows/update-restart-window-close'
 import { observeWindowSessionRetention } from '@main/windows/window-close-session-retention'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
@@ -1135,6 +1144,7 @@ import {
   setNativeDefaultChatEffort,
   setNativeDefaultChatPermissions,
   setNativeDefaultChatModel,
+  recordNativeChatRuntimeUse,
   shutdownSettingsRouter,
   updateNativeSettingsAppearance,
 } from '@main/features/settings/settings-router'
@@ -1194,7 +1204,7 @@ import {
   enableChromeInternalPagesForAllProfiles,
   prepareProfileBuiltIns,
 } from '@main/features/profiles/import/create-or-import-profile'
-import { runChromeBrowserImportWizard, runBrowserImportWizardWithOutcome } from '@main/features/profiles/import/browser-import-dialog'
+import { runBrowserImportWizardWithOutcome } from '@main/features/profiles/import/browser-import-dialog'
 import { runSettingsBrowserImport } from '@main/features/settings/import-data/browser-session'
 import { nuxImportResultMessage } from '@main/features/nux/nux-import-outcome'
 import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
@@ -1212,12 +1222,7 @@ import { loadFaviconMaps, faviconForUrl } from '@main/features/profiles/import/l
 import { createNuxImportResultPage } from '@main/features/nux/nux-import-result-page'
 import { NuxPasswordSetup, type NuxPasswordCapabilities } from '@main/features/nux/nux-password-setup'
 import type { BrowserImportOutcome } from '@main/features/nux/nux-import-outcome'
-import {
-  type BrowserImportLaunchResult,
-  runBrowserImportLaunch,
-  type BrowserImportLaunchMode,
-} from '@main/features/profiles/import/browser-import-launch'
-import { closeBrowserImportSourceWindow } from '@main/features/profiles/import/browser-import-source-window'
+import { runBrowserImportLaunch } from '@main/features/profiles/import/browser-import-launch'
 import { browserImportWindowRestore } from '@main/features/profiles/import/browser-import-window-restore'
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { createSpaceSessionRouter } from '@main/features/profiles/window-manager/space-session-store'
@@ -1230,7 +1235,8 @@ import {
   activeProfileSpaceWindow, attachProfileSpacePresentation, configureProfileSpacePresentation,
   forgetProfileSpacePresentation, presentProfileSpace, profileSpaceHost, stableProfileWindowEnabled,
   installProfileSurfaceCloseHandler, profileSpaceIsClosing, closeProfileSpaceMember,
-  createProfileSpaceSurface, isProfileSpacePresentationHost, focusActiveProfileSpace,
+  createProfileSpaceSurface, isProfileSpacePresentationHost, focusActiveProfileSpace, cancelProfileSurfaceClosePasses,
+  installBackingWindowExposureGuard,
 } from '@main/features/profiles/window-manager/profile-space-presentation'
 import { hasNativeBrowserShellMounted, presentNativeBrowserShellSpace, rehostNativeBrowserShell } from '@main/features/native-shell/native-browser-shell'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
@@ -1254,6 +1260,7 @@ import {
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
 import { beginSpaceOperation } from '@main/lib/observability/space-lifecycle'
+import { reportSpaceWindowAnomaly } from '@main/lib/observability/space-window-anomalies'
 import { startStartupReadinessDiagnostics, recordStartupReadiness, recordUpdateRestartReadiness } from '@main/lib/observability/startup-readiness'
 import {
   captureNuxProductAnalyticsEvent,
@@ -1774,6 +1781,14 @@ configureProfileSpacePresentation({
     if (!rehostNativeBrowserShell(window.webContents)) throw new Error('Could not reattach retained Space chrome.')
   },
   reportError: error => console.error('[spaces] Surface lifecycle failed', error),
+}, {
+  // The close settles as not closed, which cancels a quit or update restart
+  // through the ordinary veto path and puts the window back on screen.
+  closeStalled: stall => {
+    console.error('[spaces] A Space window accepted its close and never finished it', stall)
+    reportSpaceWindowAnomaly('close-stalled', { ...stall,
+      quitting: appQuitRequested, updateRestart: updateRestartWindowCloseGuarded })
+  },
 })
 const profileSpaces = createProfileSpaces({
   beginOperation: beginSpaceOperation,
@@ -1886,6 +1901,11 @@ let applicationMenuChatConversationIndex: SqliteChatConversationIndexStore | nul
 let refreshExtensionActionSessionListeners: RefreshExtensionActionSessionListeners = () => {}
 let refreshNewtabOverrideSessionListeners: () => void = () => {}
 let appQuitRequested = false
+let cancelAppQuitWindowCloseTransaction: (() => void) | null = null
+function beginAppWindowCloseTransaction(): () => void {
+  return beginWindowCloseTransaction(BrowserWindow.getAllWindows()
+    .filter(window => !window.isDestroyed() && !isProfileSpacePresentationHost(window)))
+}
 const appQuitLifecycle = new AppQuitLifecycle({
   confirm: async () => {
     if (updateRestartWindowCloseGuarded || quitConfirmationSkipped() || !getNativeSettingsPreferences().warnBeforeQuitting) return true
@@ -1895,12 +1915,22 @@ const appQuitLifecycle = new AppQuitLifecycle({
     return result.response === 1
   },
   prepare: prepareAppQuit,
-  closingWindows: () => appQuitPresentation.begin(BrowserWindow.getAllWindows()
-    .filter(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser')),
+  closingWindows: () => {
+    cancelAppQuitWindowCloseTransaction = beginAppWindowCloseTransaction()
+    appQuitPresentation.begin(BrowserWindow.getAllWindows()
+      .filter(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser'))
+  },
   cleanup: runAppQuitCleanup,
   requestQuit: () => app.quit(),
   requested: () => { appQuitRequested = true },
-  cancelled: () => { appQuitRequested = false; appQuitPresentation.cancel() },
+  cancelled: () => {
+    appQuitRequested = false
+    cancelProfileSurfaceClosePasses()
+    const cancel = cancelAppQuitWindowCloseTransaction
+    cancelAppQuitWindowCloseTransaction = null
+    cancel?.()
+    appQuitPresentation.cancel()
+  },
   failed: (error, phase) => {
     console.error(`[browser-shell] quit ${phase} failed`, error)
     // Only final cleanup runs after all native unload decisions accepted.
@@ -1908,6 +1938,7 @@ const appQuitLifecycle = new AppQuitLifecycle({
   },
 })
 let updateRestartWindowCloseGuarded = false
+let updateRestartCloseGeneration = 0
 let startupNativeNuxInProgress = false
 let startupNativeNuxAuthOnly = false
 let startupNativeNuxCloseRequestedAsCompletion = false
@@ -4702,11 +4733,19 @@ function installWindowQuitCancellationHandler(window: BrowserWindow): void {
     // Space vetoes. Its leases/chrome have returned home.
     const host = profileSpaceHost(window)
     if (host.isDestroyed()) return
-    profileSpaces.activate(window)
+    // A transaction broadcasts cancellation to earlier yes voters too. Their
+    // retained, inactive Spaces must not steal presentation from the active
+    // Space merely because their cancellation notification arrived first.
+    const active = activeProfileSpaceWindow(window)
+    if (active.isDestroyed()) return
+    profileSpaces.activate(active)
     if (!host.isVisible()) showWindowRespectingActivationMode(host)
   }
-  observeWindowQuitCancellation(window, cancelled,
-    () => appQuitLifecycle.guardCurrentAttempt(cancelled))
+  observeWindowQuitCancellation(window, cancelled, () => {
+    const generation = updateRestartCloseGeneration
+    const cancel = appQuitLifecycle.guardCurrentAttempt(cancelled)
+    return () => { if (generation === updateRestartCloseGeneration) cancel() }
+  })
 }
 
 function installLastBrowserSurfaceCloseHandler(window: BrowserWindow): void {
@@ -4766,6 +4805,12 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
         () => !appQuitRequested && !updateRestartWindowCloseGuarded,
         () => appQuitRequested || updateRestartWindowCloseGuarded,
         error => console.error('[spaces] Close failed', error))
+      installBackingWindowExposureGuard(createdWindow,
+        exposure => {
+          console.warn('[spaces] Hid a Space window that was shown while its host presents it', exposure)
+          reportSpaceWindowAnomaly('backing-window-exposed', exposure)
+        },
+        error => console.error('[spaces] Could not hide an exposed Space window', error))
       options.beforeLoad?.(createdWindow)
     },
     onClosed: (windowId, details) => {
@@ -6419,12 +6464,26 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
   }
 }
 
+// Every backing window must receive a close request: an earlier yes voter
+// remains alive until the native transaction receives the complete quorum.
+// Asking only hosts would wait for that voter before asking the next member.
 const updateRestartWindowClose = new UpdateRestartWindowClose(() => BrowserWindow.getAllWindows())
 
 function armUpdateRestartWindowCloseGuard(): () => void {
+  const cancelCloseTransaction = beginAppWindowCloseTransaction()
+  const generation = ++updateRestartCloseGeneration
   updateRestartWindowCloseGuarded = true
+  // Backing windows can vote before their host's sequential close pass. Give
+  // their unload prompts the same visible-host fallback as ordinary Quit.
+  appQuitPresentation.begin(BrowserWindow.getAllWindows()
+    .filter(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser'))
   return () => {
+    cancelCloseTransaction()
+    if (generation !== updateRestartCloseGeneration) return
     updateRestartWindowCloseGuarded = false
+    ++updateRestartCloseGeneration
+    cancelProfileSurfaceClosePasses()
+    appQuitPresentation.cancel()
     // Disarming with windows still open means one of them stayed open.
     updateRestartWindowClose.cancelled()
   }
@@ -6472,50 +6531,6 @@ async function confirmInstallExtension(
 
   const appName = getBrowserDisplayName()
   return showExtensionInstallDialog(sourceWindow, request, appName)
-}
-
-async function importFromAnotherBrowser(options: {
-  mode: BrowserImportLaunchMode
-  discovered?: DiscoverBrowserImportsResult
-}): Promise<BrowserImportLaunchResult | null> {
-  const focusedWindow = BrowserWindow.getFocusedWindow()
-  try {
-    return await runBrowserImportLaunch(options, {
-      runBrowserImportWizard: () =>
-        runChromeBrowserImportWizard({
-          presentationMode: options.mode === 'nux' ? 'nux' : 'standalone',
-          forceChromeAccess: devForceChromeImportAccess,
-          ...(options.discovered ? { discovered: options.discovered } : {}),
-        }),
-      setDefaultProfile: (profileId) => {
-        profileRegistry.setDefaultProfile(profileId)
-      },
-      openProfileWindow: profileId => {
-        if (spaceRegistry.list().some(space => space.profileId === profileId)) return openProfileWindow(profileId)
-        // Importing sign-ins need not create a browser Space. Keep the source
-        // window and let the user choose where to use the imported Profile.
-        openSettingsWindow({ profileId, section: 'spaces' })
-        return undefined
-      },
-      closeSourceWindow: ({ importedWindowId }) => {
-        if (importedWindowId === null) return
-        closeBrowserImportSourceWindow({
-          sourceWindow: focusedWindow,
-          importedWindowId,
-          getWindowProfileId: (windowId) => profileWindowManager.getWindowProfileId(windowId),
-        })
-      },
-      refreshApplicationMenu,
-      refreshSettingsWindow,
-    })
-  } catch (error) {
-    await dialog.showMessageBox(focusedWindow ?? undefined, {
-      type: 'warning',
-      message: 'Unable to import from another browser',
-      detail: error instanceof Error ? error.message : 'Please try again.',
-    })
-    return null
-  }
 }
 
 async function createProfileFromPrompt(name: string): Promise<string> {
@@ -6718,6 +6733,12 @@ function registerSettingsHandlers(): void {
   ipcMain.handle('browser-shell:settings:set-default-chat-model', (_event, model) => {
     if (typeof model !== 'string') return getSettingsPreferencesPayload()
     setNativeDefaultChatModel(model)
+    return getSettingsPreferencesPayload()
+  })
+
+  ipcMain.handle('browser-shell:settings:record-chat-runtime-use', (_event, payload) => {
+    const projectPath = typeof payload?.projectPath === 'string' ? payload.projectPath : null
+    recordNativeChatRuntimeUse(projectPath, payload?.selection)
     return getSettingsPreferencesPayload()
   })
 
@@ -7108,7 +7129,7 @@ registerWorkOSAuthProtocol()
 
 const updateDockIcon = createAppIconController({
   load: (id) => nativeImage.createFromPath(resolveBrowserShellAssetPath(`app-icons/${id}.png`)),
-  apply: (image) => app.dock!.setIcon(image),
+  apply: (image) => app.dock?.setIcon(image),
 })
 
 function applySelectedAppIcon(): void {
@@ -7391,6 +7412,10 @@ app.whenReady().then(async () => {
       let saved: NonNullable<ReturnType<typeof readTabSessionProfile>>['windows'] = []
       let moved: ReturnType<typeof commitSpaceProfileChange> = []
       let committed = false
+      // Restoring windows must not throw from `finally`: that would hide an
+      // earlier error and skip the remaining windows. The first restore
+      // failure is rethrown once every window has been handled.
+      let restoreError: unknown
       changingSpaceProfileIds.add(spaceId)
       deletingSpaceIds.add(spaceId) // Suspend switches/prewarming until the session transfer commits.
       try {
@@ -7420,29 +7445,35 @@ app.whenReady().then(async () => {
         changingSpaceProfileIds.delete(spaceId)
         for (const entry of entries) {
           if (!entry.window.isDestroyed()) continue
-          if (entry.sessionId) getSpaceSessionRouter().forget({ profileId: space.profileId, spaceId, sessionId: entry.sessionId })
-          const restored = committed ? moved.find(item => item.previousId === entry.sessionId)?.window
-            : saved.find(window => window.id === entry.sessionId)
-          const currentProfileId = committed ? profileId : space.profileId
-          const peer = entry.peers.find(window => !window.isDestroyed())
-          if (peer) {
-            const source = activeProfileSpaceWindow(peer)
-            const reference = spaceSessionReference(source)
-            if (!reference) throw new Error('The browser window closed while changing sign-ins. Reopen the Space to restore its saved tabs.')
-            if (restored) getSpaceSessionRouter().remember({ profileId: currentProfileId, spaceId, sessionId: restored.id }, { source: reference, durable: true })
-            if (entry.active) await profileSpaces.switchTo(source, spaceId)
-            else await profileSpaces.prepareCollection(source)
-          } else {
-            createAndRegisterManagedWindow({ profileId: currentProfileId, spaceId, bounds: entry.bounds,
-              ...(restored ? { tabSessionWindowId: restored.id, browserTabSessionWindow: {
-                version: 3, tabs: restored.tabs, groups: restored.groups, activeTabId: restored.activeTabId,
-                ...(restored.layout ? { layout: restored.layout } : {}),
-              } } : {}),
-            })
+          try {
+            if (entry.sessionId) getSpaceSessionRouter().forget({ profileId: space.profileId, spaceId, sessionId: entry.sessionId })
+            const restored = committed ? moved.find(item => item.previousId === entry.sessionId)?.window
+              : saved.find(window => window.id === entry.sessionId)
+            const currentProfileId = committed ? profileId : space.profileId
+            const peer = entry.peers.find(window => !window.isDestroyed())
+            const source = peer ? activeProfileSpaceWindow(peer) : null
+            const reference = source ? spaceSessionReference(source) : null
+            if (source && reference) {
+              if (restored) getSpaceSessionRouter().remember({ profileId: currentProfileId, spaceId, sessionId: restored.id }, { source: reference, durable: true })
+              if (entry.active) await profileSpaces.switchTo(source, spaceId)
+              else await profileSpaces.prepareCollection(source)
+            } else {
+              // No peer, or a peer without a tab session yet (a window that was
+              // just created): open a window of its own with the saved tabs.
+              createAndRegisterManagedWindow({ profileId: currentProfileId, spaceId, bounds: entry.bounds,
+                ...(restored ? { tabSessionWindowId: restored.id, browserTabSessionWindow: {
+                  version: 3, tabs: restored.tabs, groups: restored.groups, activeTabId: restored.activeTabId,
+                  ...(restored.layout ? { layout: restored.layout } : {}),
+                } } : {}),
+              })
+            }
+          } catch (error) {
+            restoreError ??= error
           }
         }
         refreshNativeProfileSpaces()
       }
+      if (restoreError) throw restoreError
     },
     deleteSpace: deleteBrowserSpace,
     onSpacesChanged: () => { refreshNativeProfileSpaces(); refreshApplicationMenu() },
@@ -7608,7 +7639,11 @@ app.whenReady().then(async () => {
   registerPagePopupHandlers()
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
   try {
-    await startRadiusAutomationServer()
+    await startRadiusAutomationServer({
+      listSpaces: () => spaceRegistry.list(),
+      spaceForWindow,
+      sharesSurface: (source, target) => profileSpaces.sharesSurface(source, target),
+    })
   } catch (error) {
     // The CLI/automation socket is optional for the browser itself: log and
     // keep starting so a bad TMPDIR or stale socket never costs the window.

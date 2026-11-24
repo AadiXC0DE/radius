@@ -29,7 +29,14 @@ test(process.env.RADIUS_CHAT_THEME_ONLY === '1' ? 'Space themes match real chat 
     '-framework', 'AppKit', '-I', headers, join(import.meta.dirname, 'fixtures/live-cursor-probe.mm'), '-o', join(output, 'probe.node')])
   const require = createRequire(import.meta.url)
   const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild')
+  // Sentry stays external, at its absolute path (the bundle lives in a temp
+  // directory): its profiler ships .node binaries esbuild cannot bundle.
+  const radiusRequire = createRequire(join(radius, 'package.json'))
+  const sentryExternal = { name: 'sentry-external', setup(builder) {
+    builder.onResolve({ filter: /^@sentry\// }, args => ({ path: radiusRequire.resolve(args.path), external: true }))
+  } }
   await esbuild.build({ absWorkingDir: radius, bundle: true, platform: 'node', format: 'cjs', external: ['electron'],
+    plugins: [sentryExternal],
     tsconfig: 'tsconfig.node.json', outfile: join(output, 'runtime.cjs'),
     entryPoints: [join(import.meta.dirname, 'fixtures/live-cursor-runtime.ts')] })
   const env = { ...process.env, RADIUS_CURSOR_OUTPUT: output, BROWSER_SHELL_SUPPRESS_WINDOW_ACTIVATION: '1',
@@ -46,7 +53,10 @@ test(process.env.RADIUS_CHAT_THEME_ONLY === '1' ? 'Space themes match real chat 
   try { code = await new Promise((done, fail) => { child.once('exit', done); child.once('error', fail) }) }
   finally { clearTimeout(timer) }
   await writeFile(join(output, 'runtime.log'), log)
-  const report = JSON.parse(await readFile(join(output, 'result.json'), 'utf8'))
+  // A fixture that throws while loading never writes result.json; show why.
+  const report = JSON.parse(await readFile(join(output, 'result.json'), 'utf8').catch(error => {
+    throw new Error(`Fixture wrote no result (exit ${code}): ${error.message}\n${log.slice(-6000)}`)
+  }))
   console.log(`Live cursor evidence: ${output}`)
   assert.equal(code, 0, report.error || `See ${output}/result.json`)
   assert.equal(report.passed, true)

@@ -16,6 +16,8 @@ export type PageZoomIndicatorState = Pick<
 >
 
 export type PageZoomTarget = {
+  /** Reset layout zoom and native pinch magnification together. */
+  resetZoom?: () => void
   getZoomFactor?: () => number
   setZoomFactor?: (factor: number) => void
   getZoomLevel?: () => number
@@ -86,6 +88,10 @@ export function applyPageZoom(
   if (!target) return false
 
   if (command === 'reset') {
+    if (target.resetZoom) {
+      target.resetZoom()
+      return true
+    }
     if (target.setZoomFactor) {
       target.setZoomFactor(1)
       return true

@@ -92,11 +92,18 @@ test('actual runtime timeout and natural late completion each emit one terminal'
     assert.equal(timeout.metrics.outcome, 'timeout')
     assert.equal(timeout.metrics.error_category, 'timeout')
     assert.equal(timeout.events.length, 2)
+    // Nothing from the harness was in flight: the script itself never returned.
+    assert.equal(timeout.metrics.timeout_source, 'cell_deadline')
+    assert.equal(timeout.metrics.timeout_pending, 'script')
+    assert.equal(timeout.metrics.timeout_pending_ms, 0)
     const late = await observe(() => runBrowserHarnessCode(options(wc, 'const until = Date.now() + 40; while (Date.now() < until) {} return 42', { timeoutMs: 10 })))
     assert.equal(late.result.ok, true)
     assert.equal(late.metrics.outcome, 'success')
     assert.equal(late.metrics.late_completion, 'after-deadline')
     assert.equal(late.events.length, 2)
+    // The script's own loop outran the deadline; no harness call was in flight.
+    assert.equal(late.metrics.timeout_source, 'cell_deadline')
+    assert.equal(late.metrics.timeout_pending, 'script')
     const afterAbort = await observe(() => runBrowserHarnessCode(options(wc, 'await tab.goto("https://fixture.test/"); return 42', {
       timeoutMs: 10,
       gotoUrl: async () => {
@@ -111,6 +118,26 @@ test('actual runtime timeout and natural late completion each emit one terminal'
     assert.equal(afterAbort.result.ok, true)
     assert.equal(afterAbort.metrics.late_completion, 'after-abort')
     assert.equal(afterAbort.events.length, 2)
+    assert.equal(afterAbort.metrics.timeout_source, 'cell_deadline')
+    assert.equal(afterAbort.metrics.timeout_pending, 'navigation')
+    assert.ok(afterAbort.metrics.timeout_pending_ms! >= 5 && afterAbort.metrics.timeout_pending_ms! < 5000)
+    // A timeout the script catches and survives is not a cell deadline.
+    const survived = await observe(() => runBrowserHarnessCode(options(wc,
+      'try { await tab.goto("https://private.test/") } catch {} return 42',
+      { gotoUrl: async () => { throw new Error('tab.goto timed out after 5ms.') } })))
+    assert.equal(survived.metrics.outcome, 'success')
+    assert.equal(survived.metrics.timeout_source, 'none')
+    const operation = await observe(() => runBrowserHarnessCode(options(wc, 'await tab.goto("https://private.test/")',
+      { gotoUrl: async () => { throw new Error('tab.goto timed out after 5ms.') } })))
+    assert.equal(operation.metrics.outcome, 'timeout')
+    assert.equal(operation.metrics.timeout_source, 'navigation')
+    assert.equal(operation.metrics.timeout_pending, 'none')
+    // Blocking past the deadline and then throwing is still a cell deadline.
+    const lateThrow = await observe(() => runBrowserHarnessCode(options(wc, 'const until = Date.now() + 40; while (Date.now() < until) {} throw new Error("boom")', { timeoutMs: 10 })))
+    assert.equal(lateThrow.result.ok, false)
+    assert.equal(lateThrow.metrics.timeout_source, 'cell_deadline')
+    assert.equal(lateThrow.metrics.timeout_pending, 'script')
+    assert.doesNotMatch(JSON.stringify([...afterAbort.events, ...operation.events]), /private\.test|fixture\.test/)
   })
 })
 

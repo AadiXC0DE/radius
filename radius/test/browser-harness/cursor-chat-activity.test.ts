@@ -9,6 +9,7 @@ import * as controller from '../../src/main/features/browser-harness/cursor/live
 import type { BrowserHarnessCursorNativeMoveRequest } from '../../src/shared/browser-harness/cursor-contracts.ts'
 import * as contracts from '../../src/shared/browser-harness/cursor-contracts.ts'
 import * as motion from '../../src/shared/ui-motion.ts'
+import { eventForRenderers } from '../../src/main/lib/chat/live-event-payload'
 
 const compile = (source: string) => ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -60,7 +61,8 @@ function fixture() {
   const noOp = () => {}
   vm.runInNewContext(fanOutSource, { exports, updateBrowserHarnessCursorEvents: cursor.updateBrowserHarnessCursorEvents,
     noteTurnActivity: noOp, turnStallContext: noOp, reportTurnStallToSentry: noOp,
-    chatTurnTelemetryRecorder: { recordEvents: noOp }, chatTurnEventsChannel: noOp, logChatSendDebug: noOp,
+    chatTurnTelemetryRecorder: { recordEvents: noOp }, chatTurnSentryRecorder: { record: noOp }, eventForRenderers,
+    chatTurnEventsChannel: noOp, logChatSendDebug: noOp,
   })
   const broadcast = Object.assign(new exports.ChatFanOut(), {
     journal: { fileBackEventImages: (event: unknown) => event, appendEvents: noOp },

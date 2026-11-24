@@ -66,6 +66,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
     browserImportOutcomeFromRun:()=>({status:'success'}),
     importedProfileForSource:()=>imported,
     prioritizeImportedProfiles:(profiles:unknown)=>profiles,
+    duringNativeModal:<T,>(run:()=>T)=>run(),
     ...overrides,
   }
   runInNewContext(code,context)

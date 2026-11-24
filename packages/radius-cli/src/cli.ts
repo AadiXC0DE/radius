@@ -9,6 +9,7 @@ import { MachineError, runOnMachine } from './machines.js'
 import {
   RADIUS_AUTOMATION_PROTOCOL_MAX,
   RADIUS_AUTOMATION_PROTOCOL_MIN,
+  validateMoveCommand,
   type RadiusAutomationCommand,
   type RadiusAutomationHandshake,
   type RadiusAutomationInstanceDescriptor,
@@ -43,8 +44,14 @@ function cliDistribution(): 'app' | 'npm' {
 function usage(): string {
   return `radius <resource> <verb> [subject] [options]
 
-Resources: app, window, group, tab, chat, events, machine
+Resources: app, window, space, group, tab, chat, events, machine
 Examples:
+  radius space list --json
+  radius space get <space-id> --json
+  radius tab move tab_123 --space <space-id>
+  radius group move group_research --space <space-id>
+  radius tab move tab_123 --group group_research --index 0
+  radius tab move tab_123 --ungrouped
   radius group create "Research" --tab "$RADIUS_TAB_ID"
   radius group rename "$RADIUS_GROUP_ID" Inspector
   radius tab open https://example.com --group "$RADIUS_GROUP_ID" --background
@@ -58,6 +65,11 @@ Examples:
   radius chat approve <conversation-id>
   radius machine add studio
   radius --on studio chat send "Run the tests" --project-path /Users/me/code/app --watch
+
+Moves use --window for the source; --space and --group are destination IDs.
+Choose one destination. Split panes move together. Moves do not switch Spaces.
+--index is a zero-based group insertion index (default: append).
+Use --json for move receipts and --if-workspace-revision to guard stale state.
 
 Other Macs: radius machine --help`
 }
@@ -90,7 +102,7 @@ function parse(argv: string[]): Parsed {
     }
   }
   const resource = argv[0]
-  if (!['app', 'window', 'group', 'tab', 'chat', 'events'].includes(resource)) {
+  if (!['app', 'window', 'space', 'group', 'tab', 'chat', 'events'].includes(resource)) {
     throw new RadiusCliError('INVALID_REQUEST', `Unknown resource: ${resource}`)
   }
   const verb = resource === 'events' ? 'subscribe' : argv[1]
@@ -108,7 +120,7 @@ function parse(argv: string[]): Parsed {
     const arg = args[index]
     const next = () => {
       const value = args[index + 1]
-      if (!value) throw new RadiusCliError('INVALID_REQUEST', `${arg} requires a value`)
+      if (!value || value.startsWith('--')) throw new RadiusCliError('INVALID_REQUEST', `${arg} requires a value`)
       index += 1
       return value
     }
@@ -133,6 +145,9 @@ function parse(argv: string[]): Parsed {
       case '--timeout-ms': timeoutMs = Number(next()); break
       case '--window': options.windowId = next(); break
       case '--group': options.groupId = next(); break
+      case '--space': options.spaceId = next(); break
+      case '--ungrouped': options.ungrouped = true; break
+      case '--index': options.index = Number(next()); break
       case '--tab': options.tabId = next(); break
       case '--project-path': options.projectPath = resolve(next()); break
       case '--background': options.background = true; break
@@ -177,6 +192,11 @@ function parse(argv: string[]): Parsed {
     options.groupId = process.env.RADIUS_GROUP_ID
   }
   if (resource !== 'events') options.timeoutMs = timeoutMs
+  const moveError = validateMoveCommand({ resource: commandResource as RadiusAutomationCommand['resource'], verb, subject: values[0], values: values.slice(1), options })
+  if (moveError) throw new RadiusCliError('INVALID_REQUEST', moveError)
+  if (verb !== 'move' && ['spaceId', 'ungrouped', 'index'].some(key => options[key] !== undefined)) {
+    throw new RadiusCliError('INVALID_REQUEST', '--space, --ungrouped, and --index are move options')
+  }
   return {
     command: {
       resource: commandResource as RadiusAutomationCommand['resource'],
@@ -196,6 +216,7 @@ function parse(argv: string[]): Parsed {
 }
 
 function capabilityFor(command: RadiusAutomationCommand): string | null {
+  if (command.resource === 'space') return `spaces.${command.verb}`
   if (command.resource === 'chat') {
     return command.verb === 'approve' || command.verb === 'deny' ? 'chat.reply' : `chat.${command.verb}`
   }
@@ -375,8 +396,8 @@ async function runChatCommand(
 }
 
 function mutation(command: RadiusAutomationCommand): boolean {
-  return command.resource === 'group' ? ['create', 'rename'].includes(command.verb)
-    : command.resource === 'tab' && ['open', 'navigate', 'focus', 'close', 'split', 'separate'].includes(command.verb)
+  return command.resource === 'group' ? ['create', 'rename', 'move'].includes(command.verb)
+    : command.resource === 'tab' && ['open', 'navigate', 'focus', 'close', 'split', 'separate', 'move'].includes(command.verb)
 }
 
 function human(value: unknown): string {

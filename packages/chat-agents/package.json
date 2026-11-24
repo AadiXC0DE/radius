@@ -3,8 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "build": "pnpm -C ../../radius exec tsc -p ../packages/chat-agents/tsconfig.json",
-    "typecheck": "pnpm -C ../../radius exec tsc --noEmit -p ../packages/chat-agents/tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -18,6 +17,7 @@
     "diff": "^7.0.0"
   },
   "devDependencies": {
-    "@types/diff": "^6.0.0"
+    "@types/diff": "^6.0.0",
+    "typescript": "^6.0.2"
   }
 }

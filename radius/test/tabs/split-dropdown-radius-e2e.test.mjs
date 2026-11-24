@@ -10,6 +10,10 @@ import { fileURLToPath, URL } from 'node:url'
 import test from 'node:test'
 
 import WebSocket from 'ws'
+import { macosEventPostingAccess } from '../helpers/macos-event-posting.mjs'
+
+// Every test here drives the real pointer/keyboard with posted CGEvents.
+const nativeInputSkip = macosEventPostingAccess().allowed ? false : macosEventPostingAccess().reason
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, '../../..')
@@ -473,6 +477,10 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort }) {
     ELECTRON_EARLY_REGISTER_SCHEMES: '[{"scheme":"radius","privileges":{"standard":true,"secure":true,"supportFetchAPI":true,"corsEnabled":true}}]',
     ELECTRON_OS_CRYPT_APP_NAME: 'Radius Test',
     VITE_DEV_PORT: String(vitePort),
+    // These checks read the React shell's <contentview> elements and sidebar
+    // rows, which the default AppKit shell does not render; the test bridge
+    // lets a launch pick the React shell instead.
+    VITE_RADIUS_NATIVE_SHELL: '0',
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
     MAIN_VITE_WORKOS_CLIENT_ID: process.env.MAIN_VITE_WORKOS_CLIENT_ID || 'client_test_radius_split_dropdown',
@@ -1356,7 +1364,7 @@ async function startTrustedDropdownServer() {
   }
 }
 
-test('Radius split tab first click opens an inactive pane internal project dropdown', { timeout: 180_000 }, async () => {
+test('Radius split tab first click opens an inactive pane internal project dropdown', { skip: nativeInputSkip, timeout: 180_000 }, async () => {
   const electronPath = discoverElectronPath()
   const userDataDir = await mkdtemp(join(tmpdir(), 'radius-split-dropdown-'))
   const cdpPort = uniquePort(47200)
@@ -1492,7 +1500,7 @@ test('Radius split tab first click opens an inactive pane internal project dropd
   }
 })
 
-test('Radius split tab first click dispatches trusted page dropdown clicks across panes', { timeout: 180_000 }, async () => {
+test('Radius split tab first click dispatches trusted page dropdown clicks across panes', { skip: nativeInputSkip, timeout: 180_000 }, async () => {
   const server = await startTrustedDropdownServer()
   const electronPath = discoverElectronPath()
   const userDataDir = await mkdtemp(join(tmpdir(), 'radius-split-trusted-dropdown-'))
@@ -1650,7 +1658,7 @@ test('Radius split tab first click dispatches trusted page dropdown clicks acros
   }
 })
 
-test('Radius active tab native drag selects Google-like search box text', { timeout: 180_000 }, async (t) => {
+test('Radius active tab native drag selects Google-like search box text', { skip: nativeInputSkip, timeout: 180_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('native active-tab drag coverage requires macOS CGEvent input')
     return
@@ -1723,7 +1731,7 @@ test('Radius active tab native drag selects Google-like search box text', { time
   }
 })
 
-test('Radius live Google native drag selects search box text', { timeout: 240_000 }, async (t) => {
+test('Radius live Google native drag selects search box text', { skip: nativeInputSkip, timeout: 240_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('live Google native drag coverage requires macOS CGEvent input')
     return
@@ -1813,7 +1821,7 @@ test('Radius live Google native drag selects search box text', { timeout: 240_00
   }
 })
 
-test('Radius live Google native click type and drag selects search box text', { timeout: 240_000 }, async (t) => {
+test('Radius live Google native click type and drag selects search box text', { skip: nativeInputSkip, timeout: 240_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('live Google native click/type/drag coverage requires macOS CGEvent input')
     return
@@ -1966,7 +1974,7 @@ test('Radius live Google native click type and drag selects search box text', { 
   }
 })
 
-test('Radius split tab native clicks dispatch trusted controls across panes repeatedly', { timeout: 180_000 }, async (t) => {
+test('Radius split tab native clicks dispatch trusted controls across panes repeatedly', { skip: nativeInputSkip, timeout: 180_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('native split-click coverage requires macOS CGEvent input')
     return
@@ -2239,7 +2247,7 @@ test('Radius split tab native clicks dispatch trusted controls across panes repe
   }
 })
 
-test('Radius split tab native clicks keep internal editors focused across panes', { timeout: 180_000 }, async (t) => {
+test('Radius split tab native clicks keep internal editors focused across panes', { skip: nativeInputSkip, timeout: 180_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('native split-click coverage requires macOS CGEvent input')
     return
@@ -2343,7 +2351,7 @@ test('Radius split tab native clicks keep internal editors focused across panes'
   }
 })
 
-test('Radius split tab native clicks keep internal project search inputs focused across panes', { timeout: 180_000 }, async (t) => {
+test('Radius split tab native clicks keep internal project search inputs focused across panes', { skip: nativeInputSkip, timeout: 180_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('native split-click coverage requires macOS CGEvent input')
     return

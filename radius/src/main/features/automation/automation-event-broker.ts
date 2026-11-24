@@ -427,6 +427,7 @@ export function scopeWithCommandResult(
     addId(entry.tabId)
     addId(entry.groupId)
     if (Array.isArray(entry.closedTabIds)) entry.closedTabIds.forEach(addId)
+    if (Array.isArray(entry.movedTabIds)) entry.movedTabIds.forEach(addId)
     Object.entries(entry).forEach(([key, nested]) => {
       if (!['id', 'tabId', 'groupId', 'closedTabIds'].includes(key)) visit(nested)
     })

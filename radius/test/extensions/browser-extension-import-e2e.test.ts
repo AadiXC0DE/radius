@@ -1,4 +1,4 @@
-import test from 'node:test'
+import { electronSourceTest as test } from '../helpers/electron-source'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'

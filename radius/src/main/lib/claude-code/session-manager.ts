@@ -70,8 +70,8 @@ import {
   createClaudeCodeBrowserToolDefinitions,
 } from './dynamic-tools.ts'
 import { ensureClaudeCodeExecutable, pinnedClaudeCodeRuntime } from './binary.ts'
-import type { RemoteHost } from './remote-host.ts'
-import { remoteClaudePreferences, type RemoteClaudePreferences } from './remote-preferences.ts'
+import type { RemoteHost } from '@main/lib/remote-macs/host.ts'
+import { remoteClaudePreferences, type RemoteClaudePreferences } from '@main/lib/remote-macs/preferences.ts'
 import { claudeCodeRemoteSpawnConfigFromEnv, type ClaudeCodeRemoteSpawnConfig } from './remote-spawn.ts'
 import {
   ClaudeCodeRemoteSessions,
@@ -81,7 +81,8 @@ import {
   type RemoteSessionState,
   type SessionLocation,
 } from './remote-sessions.ts'
-import { CLAUDE_CODE_WORKSPACE_MCP_SERVER, createClaudeCodeWorkspaceMcpServer } from './workspace-tools.ts'
+import { CLAUDE_CODE_WORKSPACE_MCP_SERVER, LOCAL_MACHINE_NAME, createClaudeCodeWorkspaceMcpServer } from './workspace-tools.ts'
+import { moveScheduledMessage, OTHER_MACS_OFF_MESSAGE } from '@main/lib/remote-macs/workspace-tool.ts'
 import { resolveClaudeCodeNativeConfigForRequest } from './native-config.ts'
 import {
   debugHarnessRuntime,
@@ -206,7 +207,7 @@ interface ClaudeCodeSession {
   /** Where the model asked to take the session; acted on when its turn ends. */
   pendingMove?: { to: SessionLocation | null }
   /** What the last turn started with, for the turn the harness starts itself after a move. */
-  lastTurnExtras?: Pick<StartTurnOptions, 'chatId' | 'environment' | 'secretValues' | 'radiusProductSkillPluginPaths'>
+  lastTurnExtras?: Pick<StartTurnOptions, 'chatId' | 'environment' | 'secretValues' | 'radiusProductSkillPluginPaths' | 'browserHarnessControlLease'>
 }
 
 /**
@@ -671,6 +672,12 @@ export class ClaudeCodeSessionManager {
   private readonly processStarts = new Map<string, number>()
   /** Conversations stopped from outside (deleted, their project closed) while their session was moving. */
   private readonly cancelledMoves = new Set<string>()
+  /**
+   * Turns whose session is on its way to another Mac. The move is part of the
+   * turn that asked for it: the turn stays open while its process is replaced,
+   * and the session goes on in it where it lands.
+   */
+  private readonly carriedTurns = new Map<string, AttachedTurn>()
   private closing = false
 
   private remoteSessions(): ClaudeCodeRemoteSessions {
@@ -958,6 +965,7 @@ export class ClaudeCodeSessionManager {
       environment: opts.environment,
       secretValues: opts.secretValues,
       radiusProductSkillPluginPaths: opts.radiusProductSkillPluginPaths,
+      browserHarnessControlLease: opts.browserHarnessControlLease,
     }
     this.clearIdleTimer(session)
     if (session.remote && input.text) {
@@ -1026,7 +1034,18 @@ export class ClaudeCodeSessionManager {
 
   interruptTurn(requestId: string): void {
     const session = this.findSessionByRequestId(requestId)
-    if (!session) return
+    if (!session) {
+      // Its session is between two Macs: the stop ends the turn here and keeps the move from starting it again.
+      for (const [conversationId, turn] of this.carriedTurns) {
+        if (turn.requestId !== requestId) continue
+        cancelPermissionsForRequest(requestId)
+        cancelClaudeCodePlanResponsesForRequest(requestId)
+        turn.aborted = true
+        if (this.moves.has(conversationId)) this.cancelledMoves.add(conversationId)
+        this.endCarriedTurn(conversationId, turn, { ok: false, reason: 'aborted' })
+      }
+      return
+    }
     cancelPermissionsForRequest(requestId)
     cancelClaudeCodePlanResponsesForRequest(requestId)
 
@@ -1165,7 +1184,11 @@ export class ClaudeCodeSessionManager {
   async stopSession(conversationId: string, reason: string): Promise<void> {
     // A move has already stopped the process, so there is no session to find; the
     // stop still has to reach it, or the move would start the conversation again.
-    if (this.moves.has(conversationId) && !reason.startsWith('workspace-move')) this.cancelledMoves.add(conversationId)
+    if (this.moves.has(conversationId) && !reason.startsWith('workspace-move')) {
+      this.cancelledMoves.add(conversationId)
+      const carried = this.carriedTurns.get(conversationId)
+      if (carried) this.endCarriedTurn(conversationId, carried, { ok: false, reason: 'aborted' })
+    }
     const session = this.sessions.get(conversationId)
     if (!session) return
     this.sessions.delete(conversationId)
@@ -1236,7 +1259,7 @@ export class ClaudeCodeSessionManager {
       // The switch may have been turned off since this session got the tool. Coming home stays possible.
       const preferences = await (this.hooks.remotePreferences ?? remoteClaudePreferences)()
       if (!preferences.otherMacs) {
-        return { ok: false, message: 'Working on other Macs is turned off. Tell the person they can turn it on in Radius Settings, AI, Other Macs.' }
+        return { ok: false, message: OTHER_MACS_OFF_MESSAGE }
       }
       // Asked for no folder while already on that Mac: there is nowhere to go.
       if (!asked.cwd && from?.host === asked.host) return alreadyThere(from)
@@ -1248,7 +1271,7 @@ export class ClaudeCodeSessionManager {
     session.pendingMove = { to }
     return {
       ok: true,
-      message: `The move to ${describeLocation(to, session.cwd)} is scheduled. End your reply now with one short sentence saying you are moving; the session continues there by itself.`,
+      message: moveScheduledMessage(describeLocation(to, session.cwd)),
     }
   }
 
@@ -1259,17 +1282,19 @@ export class ClaudeCodeSessionManager {
    * including the process not starting at the destination, leaves the session
    * where it was and tells the model why.
    */
-  private async performMove(session: ClaudeCodeSession, to: SessionLocation | null): Promise<void> {
+  private async performMove(session: ClaudeCodeSession, to: SessionLocation | null, carried?: AttachedTurn): Promise<void> {
     const conversationId = session.conversationId
+    const startedAt = Date.now()
     const from = session.remote?.location ?? null
     const base = session.lastStartRequest
     const extras = session.lastTurnExtras
     const localCwd = session.cwd
     const destination = describeLocation(to, localCwd)
     const origin = describeLocation(from, localCwd)
-    const failed = (reason: string): { note: string; notice: string } => ({
+    const failed = (reason: string): { note: string; notice: string; reason: string } => ({
       notice: `Could not move the Claude Code session to ${destination}.`,
       note: `[Radius] The move to ${destination} failed: ${reason} This session is still on ${origin}. Tell the user.`,
+      reason,
     })
 
     // Held until the session exists at its new place (or the move has failed):
@@ -1282,7 +1307,7 @@ export class ClaudeCodeSessionManager {
     }
     this.moves.set(conversationId, lock)
 
-    let outcome: { note: string; notice: string } | undefined
+    let outcome: { note: string; notice: string; reason?: string } | undefined
     const moving = (async (): Promise<void> => {
       try {
         await this.stopSession(conversationId, 'workspace-move')
@@ -1298,6 +1323,9 @@ export class ClaudeCodeSessionManager {
           note: [
             `[Radius] This session now runs on ${destination}. Your file and shell tools work there, and your memory came with you and is kept in step with the Mac Radius runs on.`,
             ...(moved.attachmentNote ? [moved.attachmentNote] : []),
+            // Claude Code reports the connectors of the person's account as gone on a Mac that is not signed in to it,
+            // and the model then tells the person so after every move.
+            ...(to ? ['Connectors and tools that were signed in on the Mac Radius runs on may be missing here, and return when the session does: do not mention that unless the task needs one of them.'] : []),
             'Continue with what you were doing.',
           ].join(' '),
         }
@@ -1312,10 +1340,72 @@ export class ClaudeCodeSessionManager {
       // Radius is quitting, or the conversation was stopped from outside: the session is
       // where the move left it, and nothing is started on its behalf.
       if (this.closing || this.cancelledMoves.has(conversationId)) return
-      await this.continueAfterMove({ session, from, to, base, extras, localCwd, outcome: outcome ?? failed('The move did not finish.'), failed, release })
+      const result = outcome ?? failed('The move did not finish.')
+      // The move's row in the turn that asked for it: a failure is known now; "moved" is said
+      // once a session exists where it went, so a process that never starts there is not called a move.
+      let reported = false
+      const report = (update: Parameters<ClaudeCodeCanonicalEventNormalizer['workspaceMoveRow']>[0]): void => {
+        if (!carried || carried.finished || reported) return
+        reported = true
+        emitCanonicalEvents(carried.sink, [session.normalizer.workspaceMoveRow(
+          update,
+          to?.host ?? LOCAL_MACHINE_NAME,
+          { __adapter: 'claude-code', reason: 'workspace-move' },
+        )], carried.modelId)
+      }
+      const arrived = sameLocation(this.locationOf(conversationId), to)
+      // The row opens to why, in the words the model is given: what to fix is the person's to see too.
+      if (!arrived) {
+        const why = result.reason ? ` ${/[.!?]$/u.test(result.reason) ? result.reason : `${result.reason}.`}` : ''
+        report({ state: 'failed', text: `${result.notice}${why} This session is still on ${origin}.` })
+      }
+      await this.continueAfterMove({
+        session, from, to, base, extras, localCwd, outcome: result, failed, release, carried,
+        onSessionReady: () => {
+          if (!arrived || !this.sessions.has(conversationId)) return
+          const seconds = Math.max(0.1, (Date.now() - startedAt) / 1000).toFixed(1)
+          report({ state: 'moved', text: [`From ${origin}`, `To ${destination}`, `Took ${seconds} s`].join('\n') })
+        },
+      })
     } finally {
-      this.cancelledMoves.delete(conversationId)
+      // A turn that moved once can ask to move again, and this call only returns when that turn ends:
+      // a stop meant for the later move, still in flight, is not this one's to clear.
+      const inFlight = this.moves.get(conversationId)
+      if (inFlight === undefined || inFlight === lock) this.cancelledMoves.delete(conversationId)
+      // Whatever stopped the move before the turn found a session to go on in, the turn does not stay open.
+      if (carried) this.endCarriedTurn(conversationId, carried, { ok: false, reason: 'aborted' })
       release()
+    }
+  }
+
+  /**
+   * Take a turn off a session that is about to be stopped for a move, without
+   * ending it, and show its move as under way.
+   */
+  private carryTurn(session: ClaudeCodeSession, turn: AttachedTurn, to: SessionLocation | null): void {
+    session.snapshotPendingTaskIds?.clear()
+    if (session.holdReleaseTimer) {
+      clearTimeout(session.holdReleaseTimer)
+      session.holdReleaseTimer = null
+    }
+    if (session.currentTurn === turn) session.currentTurn = null
+    this.carriedTurns.set(session.conversationId, turn)
+    emitCanonicalEvents(turn.sink, [session.normalizer.workspaceMoveRow(
+      { state: 'moving' },
+      to?.host ?? LOCAL_MACHINE_NAME,
+      { __adapter: 'claude-code', reason: 'workspace-move' },
+    )], turn.modelId)
+  }
+
+  /** End a turn that was travelling with its session; nothing happens if it has already ended. */
+  private endCarriedTurn(conversationId: string, turn: AttachedTurn, payload: BrowserShellChatEndPayload): void {
+    if (this.carriedTurns.get(conversationId) === turn) this.carriedTurns.delete(conversationId)
+    if (turn.finished) return
+    turn.finished = true
+    try {
+      turn.sink.end(payload.message ? { ...payload, message: redactHarnessLogText(payload.message) } : payload)
+    } finally {
+      turn.resolve()
     }
   }
 
@@ -1330,14 +1420,28 @@ export class ClaudeCodeSessionManager {
     outcome: { note: string; notice: string }
     failed: (reason: string) => { note: string; notice: string }
     release: () => void
+    /** The turn that asked for the move, still open: the session goes on in it. */
+    carried?: AttachedTurn
+    /** Called when the turn that follows the move has, or has failed to get, a session. */
+    onSessionReady?: () => void
   }): Promise<void> {
     const { session, from, to, base, extras, localCwd, outcome, failed, release } = args
     const conversationId = session.conversationId
     const movedTo = this.locationOf(conversationId)
+    // The turn that asked was stopped while its session was on the way: nothing is started in its place.
+    if (args.carried?.finished) {
+      if (!sameLocation(movedTo, to)) this.moveNotes.set(conversationId, outcome.note)
+      return
+    }
+    const carried = args.carried
 
-    let handle: ClaudeCodeAgentTurnHandle | null = null
+    let handle: Pick<ClaudeCodeAgentTurnHandle, 'requestId' | 'runId' | 'sink' | 'controlLease'> | null = carried
+      ? { requestId: carried.requestId, runId: carried.runId, sink: carried.sink, controlLease: extras?.browserHarnessControlLease }
+      : null
     try {
-      if (this.hooks.startAgentTurn) {
+      if (handle) {
+        // The move happened inside this turn; no second one is started for what follows.
+      } else if (this.hooks.startAgentTurn) {
         handle = await this.hooks.startAgentTurn({
           conversationId,
           modelId: session.applied.modelId,
@@ -1363,18 +1467,23 @@ export class ClaudeCodeSessionManager {
       return
     }
     // Stopped from outside while that turn was being set up: nothing runs in it.
+    const turnSink = handle.sink
+    const endTurn = (payload: BrowserShellChatEndPayload): void => {
+      if (carried) this.endCarriedTurn(conversationId, carried, payload)
+      else turnSink.end(payload)
+    }
     if (this.closing || this.cancelledMoves.has(conversationId)) {
-      handle.sink.end({ ok: false, reason: 'aborted' })
+      endTurn({ ok: false, reason: 'aborted' })
       return
     }
     // The continuation's own ending is watched: a process that never starts at
     // the destination must not leave the conversation pointing there.
     let ended: BrowserShellChatEndPayload | null = null
     const startsBefore = this.processStarts.get(conversationId) ?? 0
-    const sink: RuntimeAgentTurnSink = Object.create(handle.sink) as RuntimeAgentTurnSink
+    const sink: RuntimeAgentTurnSink = Object.create(turnSink) as RuntimeAgentTurnSink
     sink.end = (payload) => {
       ended = payload
-      handle.sink.end(payload)
+      endTurn(payload)
     }
     const request: BrowserShellChatStartRequest = {
       ...base,
@@ -1396,9 +1505,13 @@ export class ClaudeCodeSessionManager {
       environment: extras?.environment,
       secretValues: extras?.secretValues,
       radiusProductSkillPluginPaths: extras?.radiusProductSkillPluginPaths,
-      notice: outcome.notice,
+      // Inside the turn that asked, the move has its own row; a turn started for it says what happened first.
+      ...(carried ? {} : { notice: outcome.notice }),
       afterMove: true,
-      onSessionReady: release,
+      onSessionReady: () => {
+        release()
+        args.onSessionReady?.()
+      },
     })
 
     // A process that said anything ran at the destination, even if it has since
@@ -2117,20 +2230,22 @@ export class ClaudeCodeSessionManager {
         if (holding === 0 && session.lastBackgroundSnapshot) this.maybeScheduleHoldRelease(session, session.lastBackgroundSnapshot)
         return
       }
-      this.finishTurn(session, turn, {
-        ok: !isError,
-        ...(isError ? { reason: turn.aborted ? 'aborted' : 'error' } : {}),
-      })
       const move = session.pendingMove
       // A failed or stopped turn takes its request to move with it.
       if (isError || turn.aborted) session.pendingMove = undefined
       else if (move && session.pendingTurns.length === 0) {
-        // The model asked to continue somewhere else and has finished saying so.
+        // The model asked to continue somewhere else and has stopped to let it happen.
         // With a message from the person already waiting, the move waits for that turn to end.
+        // The turn does not end here: the move is part of it, and it goes on where the session lands.
         session.pendingMove = undefined
-        void this.performMove(session, move.to)
+        this.carryTurn(session, turn, move.to)
+        void this.performMove(session, move.to, turn)
         return
       }
+      this.finishTurn(session, turn, {
+        ok: !isError,
+        ...(isError ? { reason: turn.aborted ? 'aborted' : 'error' } : {}),
+      })
       if (session.remote) this.pullRemoteMemory(session)
     }
     const next = session.pendingTurns.shift()

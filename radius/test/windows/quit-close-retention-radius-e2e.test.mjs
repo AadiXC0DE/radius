@@ -7,7 +7,7 @@ import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL, URL } from 'node:url'
 import test from 'node:test'
-import { RadiusProcess, makeFixture, until, json, seedSpace, collectSurface, compareSurfaces } from '../profiles/last-surface-close-radius-e2e.test.mjs'
+import { RadiusProcess, makeFixture, until, json, seedSpace, collectSurface, compareSurfaces } from '../lib/last-surface-close-radius-app.mjs'
 
 const repo = resolve(import.meta.dirname, '../../..')
 const enabled = process.env.RADIUS_QUIT_CLOSE_RETENTION_E2E === '1'

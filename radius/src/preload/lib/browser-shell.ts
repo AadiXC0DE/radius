@@ -475,6 +475,7 @@ import {
   type BrowserShellPermissionMode,
 } from '@shared/chat/contracts'
 import type { PiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
+import type { ChatLastUsedRuntime } from '@shared/chat/last-used-runtime'
 import {
   CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
   CHAT_CONVERSATIONS_UPSERT_CHANNEL,
@@ -2016,6 +2017,10 @@ export const browserShell = {
   },
   setDefaultChatModel: (model: string) => {
     return ipcRenderer.invoke('browser-shell:settings:set-default-chat-model', model) as Promise<Record<string, unknown>>
+  },
+  /** Remember an explicit composer pick as the seed for the next new chat in that project (or outside projects). */
+  recordChatRuntimeUse: (payload: { projectPath: string | null; selection: ChatLastUsedRuntime }) => {
+    return ipcRenderer.invoke('browser-shell:settings:record-chat-runtime-use', payload) as Promise<Record<string, unknown>>
   },
   setDefaultChatEffort: (effort: PiCodexIntelligenceLevel) => {
     return ipcRenderer.invoke('browser-shell:settings:set-default-chat-effort', effort) as Promise<Record<string, unknown>>

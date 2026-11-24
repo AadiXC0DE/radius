@@ -6,6 +6,7 @@ import { setGeneralDownloadSettings } from './general-download-settings'
 import { getSpaceDownloadSettings } from './space-download-settings'
 import { applySpaceSettingsAction } from './space-settings-actions'
 import { claudeOtherMacsSignIn } from './claude-other-macs-sign-in'
+import { codexOtherMacsSignIn } from './codex-other-macs-sign-in'
 import { handleSyncSettingsAction } from '@main/features/sync/sync-settings'
 import { existsSync } from 'node:fs'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
@@ -28,6 +29,7 @@ import { setAppearancePreference } from '@main/features/appearance/appearance-co
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { buildSettingsImportPane } from './settings-snapshot-builder'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
+import { recordChatLastUsedRuntime } from '@shared/chat/last-used-runtime'
 import { getRadiusConfig } from './radius-config'
 import { setConfiguredContentBlocking } from './content-blocking-config'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
@@ -249,6 +251,7 @@ function cancelSettingsOAuthSignInFlows(): void {
     setNativeChatAgentConnectState(providerId, 'idle')
   }
   claudeOtherMacsSignIn().cancel()
+  codexOtherMacsSignIn().cancel()
 }
 
 function getRadiusDialogIcon(): NativeImage | undefined {
@@ -554,6 +557,7 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
   if (action.type === 'import-data' && action.operation === 'open-safari') return false
   // Signing in continues in the browser; canceling and signing out stay in Settings.
   if (action.type === 'claude-other-macs-sign-in') return action.operation !== 'sign-in'
+  if (action.type === 'codex-other-macs-sign-in') return action.operation !== 'sign-in'
   switch (action.type) {
     case 'open-url':
     case 'connect-workos-auth':
@@ -580,7 +584,7 @@ function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeS
   return {
     ...action,
     ...(action.apiKey ? { apiKey: '[redacted]' } : {}),
-    ...(action.values ? { values: Object.fromEntries(Object.keys(action.values).map((key) => [key, '[redacted]'])) } : {}),
+    ...('values' in action && action.values ? { values: Object.fromEntries(Object.keys(action.values).map((key) => [key, '[redacted]'])) } : {}),
   }
 }
 
@@ -754,10 +758,36 @@ export async function connectAgentHarnessFromChat(
   }
 }
 
+/**
+ * Remember an explicit composer pick so the next new chat starts on it:
+ * per project when the chat has one, otherwise for chats outside projects.
+ */
+export function recordNativeChatRuntimeUse(projectPath: string | null, selection: unknown): void {
+  const current = getNativeSettingsPreferences().chatLastUsedRuntime
+  const next = recordChatLastUsedRuntime(current, projectPath, selection)
+  if (next === current) return
+  updateNativeSettingsPreferences({ chatLastUsedRuntime: next })
+  broadcastSettingsPreferences()
+}
+
+/** An explicitly declared default must take effect, so it replaces the remembered pick it would lose to. */
+function alignLastUsedRuntimeWithDeclaredDefault(patch: { model?: string; intelligenceLevel?: string }): void {
+  const current = getNativeSettingsPreferences().chatLastUsedRuntime
+  if (!current.global) return
+  const { global: remembered, ...rest } = current
+  updateNativeSettingsPreferences({
+    chatLastUsedRuntime: patch.model
+      // A different model invalidates the remembered credential, effort and speed.
+      ? rest
+      : { ...rest, global: { ...remembered, intelligenceLevel: patch.intelligenceLevel } },
+  })
+}
+
 export function setNativeDefaultChatModel(model: string): void {
   const trimmed = model.trim()
   if (!trimmed) return
   writeRadiusDeclaredChatDefaults({ model: trimmed })
+  alignLastUsedRuntimeWithDeclaredDefault({ model: trimmed })
   broadcastSettingsPreferences()
   scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
 }
@@ -765,6 +795,7 @@ export function setNativeDefaultChatModel(model: string): void {
 export function setNativeDefaultChatEffort(effort: string): void {
   if (!isPiCodexIntelligenceLevel(effort)) return
   writeRadiusDeclaredChatDefaults({ intelligenceLevel: effort })
+  alignLastUsedRuntimeWithDeclaredDefault({ intelligenceLevel: effort })
   broadcastSettingsPreferences()
   scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
 }
@@ -1002,6 +1033,30 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
             type: 'error' as const,
             icon: getRadiusDialogIcon(),
             message: 'Could not sign in for other Macs',
+            detail: result.message ?? 'Please try again.',
+          }
+          const focusedWindow = BrowserWindow.getFocusedWindow()
+          void (focusedWindow ? dialog.showMessageBox(focusedWindow, failure) : dialog.showMessageBox(failure)).catch(() => {})
+        })
+      }
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+      return
+    }
+    case 'codex-other-macs-sign-in': {
+      const signIn = codexOtherMacsSignIn()
+      if (action.operation === 'cancel') {
+        signIn.cancel()
+      } else if (action.operation === 'sign-out') {
+        await signIn.signOut().catch(() => {})
+      } else {
+        // The browser round trip can take minutes; Settings shows it as running meanwhile.
+        void signIn.signIn().then((result) => {
+          scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+          if (result.ok || result.canceled) return
+          const failure = {
+            type: 'error' as const,
+            icon: getRadiusDialogIcon(),
+            message: 'Could not sign Codex in for other Macs',
             detail: result.message ?? 'Please try again.',
           }
           const focusedWindow = BrowserWindow.getFocusedWindow()

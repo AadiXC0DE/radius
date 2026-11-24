@@ -85,14 +85,15 @@ test('a 16 px Dia icon yields to a sharper Chromium bitmap and is kept when ther
     const sharp = pngHeader(32)
     dia.write(YOUTUBE_PANE, small)
     dia.write(CALENDAR_PANE, small)
-    execFileSync('sqlite3', [join(dia.profilePath, 'Favicons'), `
+    // SQL goes on stdin: an oversized icon's hex exceeds Linux's per-argument limit.
+    execFileSync('sqlite3', [join(dia.profilePath, 'Favicons')], { input: `
       CREATE TABLE icon_mapping(page_url TEXT, icon_id INTEGER);
       CREATE TABLE favicons(id INTEGER);
       CREATE TABLE favicon_bitmaps(icon_id INTEGER, image_data BLOB, width INTEGER);
       INSERT INTO icon_mapping VALUES ('https://youtube.com/',1);
       INSERT INTO favicons VALUES (1);
       INSERT INTO favicon_bitmaps VALUES (1,x'${sharp.toString('hex')}',32);
-    `])
+    ` })
 
     const icons = diaFaviconsForImportedTabs({ profilePath: dia.profilePath, userDataPath: dia.userDataPath }, [
       { url: 'https://youtube.com', sourceId: YOUTUBE_PANE },
@@ -111,14 +112,15 @@ test('a sharper Chromium bitmap too large for previews does not replace a usable
     const small = pngHeader(16)
     dia.write(YOUTUBE_PANE, small)
     const oversizedSharp = pngHeader(64, SOURCE_FAVICON_MAX_DATA_URL_LENGTH)
-    execFileSync('sqlite3', [join(dia.profilePath, 'Favicons'), `
+    // SQL goes on stdin: an oversized icon's hex exceeds Linux's per-argument limit.
+    execFileSync('sqlite3', [join(dia.profilePath, 'Favicons')], { input: `
       CREATE TABLE icon_mapping(page_url TEXT, icon_id INTEGER);
       CREATE TABLE favicons(id INTEGER);
       CREATE TABLE favicon_bitmaps(icon_id INTEGER, image_data BLOB, width INTEGER);
       INSERT INTO icon_mapping VALUES ('https://youtube.com/',1);
       INSERT INTO favicons VALUES (1);
       INSERT INTO favicon_bitmaps VALUES (1,x'${oversizedSharp.toString('hex')}',64);
-    `])
+    ` })
 
     const icons = diaFaviconsForImportedTabs({ profilePath: dia.profilePath, userDataPath: dia.userDataPath }, [
       { url: 'https://youtube.com', sourceId: YOUTUBE_PANE },

@@ -1,4 +1,5 @@
 import { rendererChatRuntimeService } from '@renderer/features/chat/host/renderer-chat-runtime-service'
+import { rendererContentFullscreenStore } from '@renderer/features/native-shell/renderer-content-fullscreen-store'
 import { isChatCreationUrl } from '@shared/chat/chat-creation-seed'
 import { seedChatCreation } from './chat-creation-seed'
 import {
@@ -11,6 +12,7 @@ import {
   findLeaf,
   findSlotContainingCell,
   findSlotContainingTab,
+  flattenLeaves,
   focusedLeaf,
   visibleTabIds,
   type SplitDirection,
@@ -37,6 +39,11 @@ import type {
 export type RendererSplitRevisionOptions = {
   expectedLayoutRevision?: number
   expectedRevision?: number
+}
+
+export type RendererSeparateTabOptions = RendererSplitRevisionOptions & {
+  /** Dissolve the whole split, leaving every pane as its own tab. */
+  wholeSplit?: boolean
 }
 
 export type RendererSplitTabWithTabOptions = RendererSplitRevisionOptions & {
@@ -485,7 +492,7 @@ export class RendererTabSplitService {
 
   readonly separateTabFromSplit = async (
     tabId: number,
-    options: RendererSplitRevisionOptions = {},
+    options: RendererSeparateTabOptions = {},
   ): Promise<void> => {
     const binding = this.binding
     const owner = this.owner
@@ -494,11 +501,19 @@ export class RendererTabSplitService {
     const before = binding.workspaceModel.getLatest()
     if (!matchesExpectedRevisions(before, options)) return
     const sourceSlot = findSlotContainingTab(before.splits, tabId)
-    if (!sourceSlot || visibleTabIds(sourceSlot.root).length <= 1) return
+    const splitTabIds = sourceSlot ? visibleTabIds(sourceSlot.root) : []
+    if (splitTabIds.length <= 1) return
+    // A whole split dissolves once every pane but one has left it. Removing
+    // from the end keeps each tab at its place in the tab order: a tab taken
+    // from the middle is moved past the panes that stay split.
     const outcome = binding.workspaceModel.unsplitTab(tabId, {
       closeEmptyWindow: false,
-      cause: { source: 'radius', label: 'runtime.separate-tab-from-split' },
+      cause: {
+        source: 'radius',
+        label: options.wholeSplit ? 'runtime.unsplit-tabs' : 'runtime.separate-tab-from-split',
+      },
       expectedRevision: options.expectedRevision ?? before.nativeRevision,
+      ...(options.wholeSplit ? { unsplitTabIds: splitTabIds.slice(1).reverse() } : {}),
     })
     if (!outcome) return
     this.commit(owner, {
@@ -561,6 +576,28 @@ export class RendererTabSplitService {
       return { closed: false, reason: 'split-cell-identity-changed' }
     }
     return await binding.closeTab(tabId, nativeSnapshot.layoutRevision)
+  }
+
+  readonly focusAdjacentSplitPane = async (direction: 'previous' | 'next'): Promise<void> => {
+    const binding = this.binding
+    if (!binding || !this.owner) return
+    // Main registration is not the only entry point: pages can forward keys
+    // (including delayed fallbacks), and menus/legacy handlers call us too.
+    // Check live semantic fullscreen before preparing or activating a guest.
+    if (rendererContentFullscreenStore.getSnapshot()) return
+    // Resolve on every key press, not from a React render closure: repeated
+    // commands can arrive before the previous activation has rendered.
+    const snapshot = binding.workspaceModel.getLatest()
+    if (snapshot.activeTabId === null) return
+    const slot = findSlotContainingTab(snapshot.splits, snapshot.activeTabId)
+    if (!slot || slot.id !== snapshot.splits.activeSlotId) return
+    // Native tree order is left-to-right, then top-to-bottom for nested splits.
+    // Never use tab-strip order or leave the current split at either edge.
+    const leaves = flattenLeaves(slot.root)
+    const index = leaves.findIndex(leaf => leaf.tabId === snapshot.activeTabId)
+    const target = leaves[index + (direction === 'previous' ? -1 : 1)]
+    if (index < 0 || !target) return
+    await this.focusSplitCell(target.id)
   }
 
   readonly focusSplitCell = async (cellId: string): Promise<void> => {

@@ -9,6 +9,8 @@ import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
 import { getShellEnhancedProcessEnv } from '@main/lib/process-env'
 
 import type { CodexAppServerClient } from './app-server-client.ts'
+import { CODEX_REMOTE_AUTH_MISSING_MESSAGE, lendCodexSignIn, type LentCodexSignIn } from './remote-auth.ts'
+import type { CodexRemoteSpawn } from './remote-spawn.ts'
 import {
   getUserCodexHome,
   readUserCodexApiKeyProviderConfig,
@@ -79,19 +81,43 @@ export async function resolveCodexBridgeNativeConfigForRequest(
   }
 }
 
+/** How a sign-in is fetched for Codex on another Mac; replaced in tests. */
+export interface CodexRemoteSignIn {
+  lend?: () => Promise<LentCodexSignIn | null>
+}
+
+/** Only a chat signed in with a ChatGPT account has a sign-in Radius can lend to another Mac. */
+export const CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE
+  = 'This Codex chat uses an API key or your own Codex configuration, which Radius cannot take to another Mac yet. Tell the person that Codex chats signed in with a ChatGPT account can work on other Macs.'
+
 export function registerCodexBridgeNativeConfigHandlers(
   client: CodexAppServerClient,
   nativeConfig: CodexBridgeResolvedNativeConfig,
+  remote?: CodexRemoteSpawn,
+  signIn: CodexRemoteSignIn = {},
 ): void {
-  void client
   void nativeConfig
+  if (!remote) return
+  // Codex there holds only the access token it was lent. When that stops being
+  // accepted it asks here, where the sign-in is kept and renewed.
+  client.onServerRequest('account/chatgptAuthTokens/refresh', async () => {
+    const lent = await (signIn.lend ?? lendCodexSignIn)()
+    if (!lent) throw new Error(CODEX_REMOTE_AUTH_MISSING_MESSAGE)
+    return lent
+  })
 }
 
 export async function prepareCodexAppServerNativeConfig(
   client: CodexAppServerClient,
   nativeConfig: CodexBridgeResolvedNativeConfig,
+  remote?: CodexRemoteSpawn,
+  signIn: CodexRemoteSignIn = {},
 ): Promise<{ ok: true } | { ok: false; message: string }> {
-  void client
-  void nativeConfig
+  if (!remote) return { ok: true }
+  if (nativeConfig.configMode !== 'radius-chatgpt') return { ok: false, message: CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE }
+  const lent = await (signIn.lend ?? lendCodexSignIn)()
+  if (!lent) return { ok: false, message: CODEX_REMOTE_AUTH_MISSING_MESSAGE }
+  // Sent over the connection that was held until the other Mac identified itself; never in a command line.
+  await client.request('account/login/start', { type: 'chatgptAuthTokens', ...lent })
   return { ok: true }
 }

@@ -169,7 +169,7 @@ export interface TabsContextProps {
   ) => Promise<void>
   splitTabWithNewTab: (direction?: SplitDirection) => Promise<number | null>
   splitTabWithUrl: (url: string, direction?: SplitDirection) => Promise<number | null>
-  separateTabFromSplit: (tabId: number) => Promise<void>
+  separateTabFromSplit: (tabId: number, options?: { wholeSplit?: boolean }) => Promise<void>
   moveSplitTab: (tabId: number, direction: 'left' | 'right') => Promise<void>
   openChatSplit: (options?: OpenChatSplitOptions) => Promise<number | null>
   openChatInCurrentTab: (options?: OpenChatInCurrentTabOptions) => Promise<number | null>
@@ -902,6 +902,14 @@ export function TabsContextProvider({
     if (!activeTab) return
     void runtime.splitTabWithNewTab('down', { anchorTabId: activeTab.tabId })
       .catch(error => console.error('[browser-shortcuts] tabs.split-down failed', error))
+  })
+  useBrowserShortcut('tabs.focus-previous-pane', () => {
+    void rendererTabContentRuntimeService.focusAdjacentSplitPane('previous')
+      .catch(error => console.error('[browser-shortcuts] tabs.focus-previous-pane failed', error))
+  })
+  useBrowserShortcut('tabs.focus-next-pane', () => {
+    void rendererTabContentRuntimeService.focusAdjacentSplitPane('next')
+      .catch(error => console.error('[browser-shortcuts] tabs.focus-next-pane failed', error))
   })
   useBrowserShortcut('terminal.split-down', () => {
     void openTerminalSplitDown({

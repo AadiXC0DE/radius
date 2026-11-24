@@ -328,6 +328,21 @@ export function credentialSourceForRuntimeModel(
     ?? catalog.models.find(isSelectableRuntimeModel)?.credentialSource
 }
 
+/** Whether this provider's current catalog offers the model under that exact sign-in or configuration. */
+export function runtimeModelOffersCredentialSource(
+  provider: BrowserShellRuntimeProvider,
+  model: string | null | undefined,
+  credentialSource: string | null | undefined,
+): boolean {
+  const source = credentialSource?.trim()
+  const catalog = modelCatalogForProvider(provider)
+  if (!source || !catalog || !model) return false
+  const runtimeModel = runtimeModelForProvider(provider, model)
+  return catalog.models.some((option) => (
+    option.id === runtimeModel && isSelectableRuntimeModel(option) && option.credentialSource === source
+  ))
+}
+
 export function capabilitiesForRuntimeProvider(
   provider?: BrowserShellRuntimeProvider | null,
 ): BrowserShellChatCapabilities {
@@ -354,7 +369,7 @@ export function modelsForProvider(provider: BrowserShellRuntimeProvider): Runtim
  * controls for a discovered alias. The host catalog replaces this overlay.
  */
 export function applyRuntimeProviderPresentationSeed(
-  seed: NewtabPresentationSeed | null | undefined,
+  seed: Pick<NewtabPresentationSeed, 'runtime'> | null | undefined,
 ): void {
   if (!seed || seed.runtime.selection.provider === PI_RUNTIME_PROVIDER_ID) return
   const provider = seed.runtime.selection.provider

@@ -1,12 +1,21 @@
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import type { BrowserShellRuntimeSelection } from '@shared/chat/contracts'
-import type { DeclaredRuntimeDefaults } from '../runtime/browser-shell-runtime-selection'
+import type { DeclaredRuntimeDefaults, NewChatRuntimeScope } from '../runtime/browser-shell-runtime-selection'
 import {
+  newChatRuntimeDefaultsFromSettings,
   resolveBrowserShellRuntimeSelection,
+  resolveRuntimeSelectionForAgentAuth,
   resolveRuntimeSelectionForConversation,
   resolveInitialRuntimeSelection,
 } from '../runtime/browser-shell-runtime-selection'
+import {
+  chatLastUsedRuntimeCandidates,
+  type ChatLastUsedRuntime,
+  type ChatLastUsedRuntimeMemory,
+} from '@shared/chat/last-used-runtime'
+import { findConversationById } from './browser-shell-chat-host-selectors'
+import { isChatCreationUrl } from '@shared/chat/chat-creation-seed'
 import { debugHarnessSelection } from '../debug/harness-selection-debug-log'
 import type { BrowserShellChatHostState } from './browser-shell-chat-host-state'
 import { rendererChatHostStore } from './renderer-chat-host-store'
@@ -19,8 +28,12 @@ interface RendererChatRuntimeStateSource {
 }
 
 interface RendererChatRuntimeSettingsSource {
-  getSnapshot: () => { declaredChatDefaults: DeclaredRuntimeDefaults | null }
+  getSnapshot: () => {
+    declaredChatDefaults: DeclaredRuntimeDefaults | null
+    chatLastUsedRuntime?: ChatLastUsedRuntimeMemory | null
+  }
   subscribe: (listener: () => void) => () => void
+  recordChatRuntimeUse?: (projectPath: string | null, selection: ChatLastUsedRuntime) => void
 }
 
 interface RendererChatRuntimeAuthSource {
@@ -39,6 +52,8 @@ export class RendererChatRuntimeService {
   private started = false
   private revision = 0
   private unsubscribers: Array<() => void> = []
+  private lastSettings: ReturnType<RendererChatRuntimeSettingsSource['getSnapshot']> | null = null
+  private lastMemory = 'null'
   private readonly listeners = new Set<() => void>()
 
   constructor(
@@ -59,6 +74,8 @@ export class RendererChatRuntimeService {
     if (this.started) return false
     this.started = true
     this.auth.start?.()
+    this.lastSettings = this.settings.getSnapshot()
+    this.lastMemory = JSON.stringify(this.lastSettings.chatLastUsedRuntime ?? null)
     this.unsubscribers = [
       this.settings.subscribe(this.refresh),
       this.auth.subscribe(this.refresh),
@@ -81,6 +98,8 @@ export class RendererChatRuntimeService {
     const status = conversationId
       ? state.runtimeStatusByConversationId[conversationId] ?? 'inheriting'
       : 'inheriting'
+    // A conversation never re-reads the remembered pick: it was seeded with it
+    // at birth (`getNewChatSeed`), so a pick made elsewhere cannot change it.
     return resolveRuntimeSelectionForConversation(
       patch,
       this.settings.getSnapshot().declaredChatDefaults,
@@ -89,23 +108,135 @@ export class RendererChatRuntimeService {
     )
   }
 
+  /** Declared defaults under the last composer pick for that project, or for chats outside projects. */
+  private newChatDefaults(
+    scope?: NewChatRuntimeScope | null,
+    settings: ReturnType<RendererChatRuntimeSettingsSource['getSnapshot']> = this.settings.getSnapshot(),
+  ): DeclaredRuntimeDefaults | null {
+    return newChatRuntimeDefaultsFromSettings(settings, scope)
+  }
+
+  /**
+   * The selection a chat born now in that scope starts on, when a remembered
+   * pick applies to it; null when it simply follows the declared defaults.
+   * Applied once, at birth: later picks only affect chats created after them.
+   */
+  readonly getNewChatSeed = (
+    scope: NewChatRuntimeScope | null | undefined,
+    settings: ReturnType<RendererChatRuntimeSettingsSource['getSnapshot']> = this.settings.getSnapshot(),
+  ): BrowserShellRuntimeSelection | null => {
+    if (chatLastUsedRuntimeCandidates(settings.chatLastUsedRuntime, scope).length === 0) return null
+    return resolveInitialRuntimeSelection(this.newChatDefaults(scope, settings), {
+      agentExecutionMode: 'project', agentAuthStatuses: this.auth.getSnapshot().statuses,
+    })
+  }
+
+  /** A pinned draft selection without its own permission mode follows the declared one. */
+  readonly withSharedPermissions = (selection: BrowserShellRuntimeSelection): BrowserShellRuntimeSelection => {
+    if (selection.permissionMode) return selection
+    const permissionMode = resolveInitialRuntimeSelection(this.settings.getSnapshot().declaredChatDefaults).permissionMode
+    return permissionMode ? { ...selection, permissionMode } : selection
+  }
+
+  /**
+   * The selection a draft tab shows and sends. A selection the user chose in
+   * the tab is kept as is, so the setup UI can explain how to reconnect. One
+   * that was pinned for them follows the same sign-out fallback as a draft
+   * with no selection, without rewriting what is stored.
+   */
+  readonly resolveDraftRuntime = (
+    startChatRuntime: BrowserShellRuntimeSelection,
+    pinned: boolean | undefined,
+  ): BrowserShellRuntimeSelection => {
+    const selection = resolveBrowserShellRuntimeSelection({ patch: this.withSharedPermissions(startChatRuntime) })
+    return pinned
+      ? resolveRuntimeSelectionForAgentAuth(selection, this.auth.getSnapshot().statuses)
+      : selection
+  }
+
+  private scopeForConversation(conversationId?: string | null): NewChatRuntimeScope | null {
+    const state = this.state.getSnapshot()
+    const workspace = findConversationById(state, conversationId)?.conversation.workspace
+    if (workspace?.kind !== 'project') return null
+    return {
+      projectPath: workspace.cwdPath,
+      sourceProjectPath: state.projectsById[workspace.projectId]?.sourceProjectPath,
+    }
+  }
+
+  private scopeForTab(browserTabId: number): NewChatRuntimeScope | null {
+    const extras = this.tabExtras.getExtras(browserTabId)
+    return extras?.projectPath
+      ? { projectPath: extras.projectPath, sourceProjectPath: extras.sourceProjectPath }
+      : null
+  }
+
+  /**
+   * Remember an explicit composer pick for the chat in this tab, so the next
+   * new chat in the same project (or outside projects) starts on it. Call it
+   * only for a choice the user made: repairs, sign-out fallbacks and moves
+   * between Macs must not rewrite what the user last chose.
+   */
+  readonly recordRuntimePick = (
+    target: { browserTabId?: number | null; conversationId?: string | null },
+    selection: BrowserShellRuntimeSelection,
+  ): void => {
+    const scope = (target.conversationId ? this.scopeForConversation(target.conversationId) : null)
+      ?? (typeof target.browserTabId === 'number' ? this.scopeForTab(target.browserTabId) : null)
+    this.settings.recordChatRuntimeUse?.(scope?.projectPath ?? null, {
+      model: selection.model,
+      ...(selection.credentialSource ? { credentialSource: selection.credentialSource } : {}),
+      intelligenceLevel: selection.intelligenceLevel,
+      speed: selection.speed,
+    })
+  }
+
   readonly getRuntimeSelectionForTab = (browserTabId: number): BrowserShellRuntimeSelection => {
     const extras = this.tabExtras.getExtras(browserTabId)
     const conversationId = extras?.activeConversationId
       ?? this.state.getSnapshot().activeConversationIdByBrowserTabId[browserTabId]
     const selection = conversationId ? this.getRuntimeSelection(conversationId)
       : extras?.startChatRuntime
-        ? resolveBrowserShellRuntimeSelection({ patch: extras.startChatRuntime })
-        : resolveInitialRuntimeSelection(this.settings.getSnapshot().declaredChatDefaults, {
+        ? this.resolveDraftRuntime(extras.startChatRuntime, extras.startChatRuntimePinned)
+        : resolveInitialRuntimeSelection(this.newChatDefaults(this.scopeForTab(browserTabId)), {
             agentExecutionMode: 'project', agentAuthStatuses: this.auth.getSnapshot().statuses,
           })
     const { revision: _sourceRevision, ...runtime } = selection
     return runtime
   }
 
+  /**
+   * The part of a remembered pick a new conversation is born with: which
+   * model, under which sign-in, at what effort and speed. Permissions, chat
+   * mode and execution mode are not part of a pick and keep their own sources.
+   */
+  readonly getNewConversationSeed = (
+    scope: NewChatRuntimeScope | null | undefined,
+  ): Partial<BrowserShellRuntimeSelection> | null => {
+    const seed = this.getNewChatSeed(scope)
+    return seed ? {
+      provider: seed.provider,
+      model: seed.model,
+      ...(seed.credentialSource ? { credentialSource: seed.credentialSource } : {}),
+      intelligenceLevel: seed.intelligenceLevel,
+      speed: seed.speed,
+    } : null
+  }
+
+  /**
+   * The selection a draft tab (a new chat with no conversation yet) starts
+   * on when a remembered pick applies; null when it follows the declared
+   * defaults, which its page already knows.
+   */
+  readonly getDraftSeededRuntimeForTab = (browserTabId: number): BrowserShellRuntimeSelection | null => {
+    const extras = this.tabExtras.getExtras(browserTabId)
+    if (extras?.activeConversationId || extras?.startChatRuntime) return null
+    return this.getNewChatSeed(this.scopeForTab(browserTabId))
+  }
+
   readonly setStartRuntimeSelection = (browserTabId: number, selection: BrowserShellRuntimeSelection): void => {
     const runtime = resolveBrowserShellRuntimeSelection({ patch: selection })
-    this.tabExtras.updateExtras(browserTabId, { startChatRuntime: runtime })
+    this.tabExtras.updateExtras(browserTabId, { startChatRuntime: runtime, startChatRuntimePinned: undefined })
   }
 
   readonly setRuntimeSelection = (
@@ -138,7 +269,35 @@ export class RendererChatRuntimeService {
     })
   }
 
+  /**
+   * A new remembered pick must only seed chats born after it. Draft tabs that
+   * are already open would otherwise re-resolve to it, so the pick made in one
+   * pane would change the untouched pane next to it. Pin each of them to what
+   * it was showing before the change.
+   */
+  private freezeOpenDrafts(previous: ReturnType<RendererChatRuntimeSettingsSource['getSnapshot']>): void {
+    const state = this.state.getSnapshot()
+    for (const tab of state.browserTabs ?? []) {
+      if (!isChatCreationUrl(tab.url)) continue
+      const extras = this.tabExtras.getExtras(tab.tabId)
+      if (extras?.startChatRuntime || extras?.activeConversationId
+        || state.activeConversationIdByBrowserTabId[tab.tabId]) continue
+      const seed = this.getNewChatSeed(this.scopeForTab(tab.tabId), previous)
+        ?? resolveInitialRuntimeSelection(previous.declaredChatDefaults, {
+          agentExecutionMode: 'project', agentAuthStatuses: this.auth.getSnapshot().statuses,
+        })
+      // Permissions and chat mode are shared settings and keep following them.
+      const { permissionMode: _permissionMode, chatMode: _chatMode, ...pinned } = seed
+      this.tabExtras.updateExtras(tab.tabId, { startChatRuntime: pinned, startChatRuntimePinned: true })
+    }
+  }
+
   private readonly refresh = (): void => {
+    const settings = this.settings.getSnapshot()
+    const memory = JSON.stringify(settings.chatLastUsedRuntime ?? null)
+    if (this.lastSettings && memory !== this.lastMemory) this.freezeOpenDrafts(this.lastSettings)
+    this.lastSettings = settings
+    this.lastMemory = memory
     this.revision += 1
     for (const listener of this.listeners) listener()
   }

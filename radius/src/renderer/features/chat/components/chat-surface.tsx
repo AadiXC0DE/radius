@@ -146,8 +146,11 @@ import {
 } from '@shared/pi/codex-models'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import {
+  resolveBrowserShellRuntimeSelection,
   resolveInitialRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
+import { rendererChatRuntimeService } from '@renderer/features/chat/host/renderer-chat-runtime-service'
+import type { BrowserShellRuntimeSelection } from '@shared/chat/contracts'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/hooks/use-settings-preferences-snapshot'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import type { ProjectTerminalSplitOptions } from '@renderer/features/terminal/project-terminal-dock'
@@ -1558,6 +1561,18 @@ export interface ChatComposerCoreProps {
   controller: ChatComposerController
 }
 
+/** A model, effort or speed the user chose here seeds the next new chat in the same project. */
+function recordComposerRuntimePick(
+  conversationId: string,
+  runtime: BrowserShellRuntimeSelection,
+  patch: Partial<BrowserShellRuntimeSelection>,
+): void {
+  rendererChatRuntimeService.recordRuntimePick(
+    { conversationId },
+    resolveBrowserShellRuntimeSelection({ patch: { ...runtime, ...patch } }),
+  )
+}
+
 function ShellChatComposerControllerHost({
   activeConversation,
   activityContent,
@@ -1700,22 +1715,21 @@ function ShellChatComposerControllerHost({
         inferredProvider: inferredProvider ?? null,
         credentialSource: selection?.credentialSource ?? null,
       })
-      hostActions.setRuntimeSelection(activeConversation.conversation.id, {
+      const patch = {
         provider: nextProvider,
         model: nextModel,
         credentialSource: selection?.credentialSource,
         intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
         speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
-      })
+      }
+      hostActions.setRuntimeSelection(activeConversation.conversation.id, patch)
+      recordComposerRuntimePick(activeConversation.conversation.id, runtime, patch)
     },
     [
       activeConversation.conversation.id,
       hostActions,
       surfaceId,
-      runtime.intelligenceLevel,
-      runtime.model,
-      runtime.provider,
-      runtime.speed,
+      runtime,
     ],
   )
 
@@ -1730,11 +1744,13 @@ function ShellChatComposerControllerHost({
   const handleIntelligenceChange = React.useCallback(
     (nextLevel: string) => {
       if (!isPiCodexIntelligenceLevel(nextLevel)) return
-      hostActions.setRuntimeSelection(activeConversation.conversation.id, {
+      const patch = {
         intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
-      })
+      }
+      hostActions.setRuntimeSelection(activeConversation.conversation.id, patch)
+      recordComposerRuntimePick(activeConversation.conversation.id, runtime, patch)
     },
-    [activeConversation.conversation.id, hostActions, runtime.model],
+    [activeConversation.conversation.id, hostActions, runtime],
   )
 
   const handleChatModeChange = React.useCallback(
@@ -1763,11 +1779,11 @@ function ShellChatComposerControllerHost({
   const handleSpeedChange = React.useCallback(
     (nextSpeed: string) => {
       if (!isPiCodexSpeed(nextSpeed)) return
-      hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        speed: clampRuntimeSpeedForRuntimeModel(runtime.model, nextSpeed),
-      })
+      const patch = { speed: clampRuntimeSpeedForRuntimeModel(runtime.model, nextSpeed) }
+      hostActions.setRuntimeSelection(activeConversation.conversation.id, patch)
+      recordComposerRuntimePick(activeConversation.conversation.id, runtime, patch)
     },
-    [activeConversation.conversation.id, hostActions, runtime.model],
+    [activeConversation.conversation.id, hostActions, runtime],
   )
 
   const handlePermissionModeChange = React.useCallback(

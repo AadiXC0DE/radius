@@ -26,6 +26,17 @@ export type BrowserTelemetryOutcome = typeof BROWSER_TELEMETRY_OUTCOMES[number]
 export const BROWSER_TELEMETRY_ERRORS = ['none', 'lease', 'target', 'locator', 'timeout', 'cancelled', 'transport', 'script', 'unsupported', 'invalid_input', 'unexpected'] as const
 export type BrowserTelemetryError = typeof BROWSER_TELEMETRY_ERRORS[number]
 
+// Which deadline ended (or outlived) the call. `cell_deadline` is browser_run's
+// own timeoutMs; the other two are a timeout thrown by something the call was
+// waiting on, which a script may also catch and survive.
+export const BROWSER_TELEMETRY_TIMEOUT_SOURCES = ['none', 'cell_deadline', 'navigation', 'operation'] as const
+export type BrowserTelemetryTimeoutSource = typeof BROWSER_TELEMETRY_TIMEOUT_SOURCES[number]
+// What a browser_run cell was waiting on when its deadline passed. `script`
+// means no harness call was in flight: the cell's own code was still running.
+// `none` also covers a cell that finished before the deadline could be sampled.
+export const BROWSER_TELEMETRY_TIMEOUT_PENDING = ['none', 'script', 'navigation', 'wait', 'action', 'observation', 'other'] as const
+export type BrowserTelemetryTimeoutPending = typeof BROWSER_TELEMETRY_TIMEOUT_PENDING[number]
+
 export const BROWSER_TELEMETRY_COUNTERS = [
   'operation_attempts', 'operation_succeeded', 'operation_failed',
   'action_attempts', 'action_succeeded', 'action_failed',
@@ -64,6 +75,11 @@ export type BrowserTelemetryProperties = {
   error_category?: BrowserTelemetryError
   failure_phase?: 'admission' | 'execution'
   late_completion?: 'none' | 'after-deadline' | 'after-abort'
+  // Optional on the wire: builds older than these fields do not send them.
+  timeout_source?: BrowserTelemetryTimeoutSource
+  timeout_pending?: BrowserTelemetryTimeoutPending
+  // How long the oldest pending harness call had been in flight at the deadline.
+  timeout_pending_ms?: number
   counters_saturated?: boolean
 } & Partial<BrowserTelemetryCounters>
 
@@ -115,6 +131,11 @@ export function normalizeBrowserTelemetryProperties(event: BrowserTelemetryEvent
       || !oneOf(p.late_completion, ['none', 'after-deadline', 'after-abort']) || typeof p.counters_saturated !== 'boolean') return undefined
     Object.assign(result, { duration_ms: p.duration_ms, outcome: p.outcome, error_category: p.error_category,
       failure_phase: p.failure_phase, late_completion: p.late_completion, counters_saturated: p.counters_saturated })
+    if (p.timeout_source !== undefined || p.timeout_pending !== undefined || p.timeout_pending_ms !== undefined) {
+      if (!oneOf(p.timeout_source, BROWSER_TELEMETRY_TIMEOUT_SOURCES) || !oneOf(p.timeout_pending, BROWSER_TELEMETRY_TIMEOUT_PENDING)
+        || !integer(p.timeout_pending_ms, 86_400_000)) return undefined
+      Object.assign(result, { timeout_source: p.timeout_source, timeout_pending: p.timeout_pending, timeout_pending_ms: p.timeout_pending_ms })
+    }
     for (const key of BROWSER_TELEMETRY_COUNTERS) {
       if (!integer(p[key], BROWSER_TELEMETRY_COUNT_LIMIT)) return undefined
       result[key] = p[key]

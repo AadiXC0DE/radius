@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import * as nodeCrypto from 'node:crypto'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
@@ -7,8 +8,10 @@ import type { MessageBoxOptions } from 'electron'
 import ts from 'typescript'
 import type { WorktreeDeleteDialogPayload, WorktreeDeleteDialogShowResult } from '../../src/main/features/worktrees/native-worktree-delete-dialog-bridge.ts'
 import * as contracts from '../../src/shared/dialogs/contracts.ts'
+import * as failureResponse from '../../src/shared/dialogs/failure-response.ts'
 import { FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE } from '../../src/shared/files/contracts.ts'
 import { trackNativeJavaScriptDialogPresentation } from '../../src/main/features/dialogs/native-javascript-dialog-presentation.ts'
+import * as javaScriptDialogRegistry from '../../src/main/features/dialogs/javascript-dialog-registry.ts'
 
 function createHarness() {
   const nativePayloads: WorktreeDeleteDialogPayload[] = []
@@ -18,8 +21,10 @@ function createHarness() {
   let fallbackFails = false
   let handler: (event: unknown, request: contracts.BrowserShellJavaScriptDialogRequest) => Promise<contracts.BrowserShellJavaScriptDialogResponse>
   const parent = {
+    id: 7,
     webContents: { id: 42, isDestroyed: () => false, send: () => {} },
     isDestroyed: () => false,
+    once: () => {},
     getNativeWindowHandle: () => Buffer.alloc(8),
   }
   const dependencies: Record<string, unknown> = {
@@ -51,12 +56,22 @@ function createHarness() {
       }),
     },
     '@shared/dialogs/contracts': contracts,
+    '@shared/dialogs/failure-response': failureResponse,
+    '@main/windows/window-close-stall': { forgetWindowUnloadPrompts: () => {}, noteWindowUnloadPrompt: () => () => {} },
     '@shared/files/contracts': { FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE },
     '@main/features/native-shell/native-browser-shell': {
       getNativeBrowserShellDialogPresentation: () => undefined,
       subscribeNativeBrowserShellPresentation: () => () => {},
     },
     './native-javascript-dialog-presentation': { trackNativeJavaScriptDialogPresentation },
+    './javascript-dialog-registry.ts': javaScriptDialogRegistry,
+    'node:crypto': nodeCrypto,
+    // No quit and no Space presentation in progress: the idle behaviour of both.
+    '@main/windows/app-quit-presentation': { appQuitPresentation: { presentPrompt: () => null } },
+    '../profiles/window-manager/profile-space-presentation': {
+      presentProfileSpaceClosePrompt: () => null,
+      profileSpaceHost: <W,>(window: W) => window,
+    },
   }
   const source = readFileSync(resolve(import.meta.dirname, '../../src/main/features/dialogs/javascript-dialogs.ts'), 'utf8')
   const code = ts.transpileModule(source, {

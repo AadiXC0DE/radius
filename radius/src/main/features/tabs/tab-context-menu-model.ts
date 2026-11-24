@@ -12,6 +12,7 @@ const TAB_ACTION_SYMBOLS: Partial<Record<TabContextMenuAction, string>> = {
   'pin-tab': 'pin',
   'unpin-tab': 'pin.slash',
   'open-as-split': 'rectangle.split.2x1',
+  'unsplit-tabs': 'rectangle.split.2x1.slash',
   'new-group-with-tab': 'folder.badge.plus',
   'bookmark-tab': 'bookmark',
   'copy-tab-url': 'link',
@@ -111,6 +112,9 @@ export function buildTabContextMenuModel(
     ))
     pushSeparatorIfNeeded(items)
     items.push(actionItem('open-as-split', 'Open as Split'))
+    if (request.canSeparateTabFromSplit === true && !request.tabPinned) {
+      items.push(actionItem('unsplit-tabs', 'Unsplit Tabs'))
+    }
     pushSeparatorIfNeeded(items)
     items.push(actionItem('new-group-with-tab', 'New Group with Tab'))
     if (availableGroups.length > 0) {

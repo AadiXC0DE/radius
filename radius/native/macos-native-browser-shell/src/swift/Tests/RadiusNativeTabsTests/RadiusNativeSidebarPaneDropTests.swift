@@ -55,7 +55,7 @@ import XCTest
     XCTAssertFalse(session.acceptsPointer)
     session.committed(); XCTAssertEqual(session.phase, .settling(.panes))
   }
-  func testPressDoesNotActivateDragSourceButClickReleaseDoes() {
+  func testPressSelectsDragSourceOnceAndReleaseDoesNotRepeatIt() {
     let item = RadiusTabPresentationItem(id: "row", kind: .tab, tabIds: [1], groupId: nil,
       title: "Source", active: false, pinned: false, collapsed: false,
       frame: .init(x: 0, y: 0, width: 240, height: 34))
@@ -68,12 +68,12 @@ import XCTest
         timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
     row.mouseDown(with: event(.leftMouseDown, 40))
-    XCTAssertEqual(activated, 0)
+    XCTAssertEqual(activated, 1, "A press selects the tab at once")
     row.mouseUp(with: event(.leftMouseUp, 40))
-    XCTAssertEqual(activated, 1)
+    XCTAssertEqual(activated, 1, "The click release must not select it a second time")
     row.mouseDown(with: event(.leftMouseDown, 40))
     row.mouseDragged(with: event(.leftMouseDragged, 100))
     row.mouseUp(with: event(.leftMouseUp, 100))
-    XCTAssertEqual(activated, 1); XCTAssertEqual(drags, 1)
+    XCTAssertEqual(activated, 2); XCTAssertEqual(drags, 1)
   }
 }

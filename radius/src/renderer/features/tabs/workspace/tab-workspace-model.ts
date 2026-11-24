@@ -1517,10 +1517,15 @@ export class TabWorkspaceModel {
     return { nativeResult, snapshot: this.pending, tabId: nativeResult.tabId }
   }
 
-  /** Remove one tab from its split while keeping the tab alive as its own slot. */
+  /**
+   * Remove one tab from its split while keeping the tab alive as its own slot,
+   * then activate it. `unsplitTabIds` replaces the tabs to remove, in order, so
+   * a split of three or more panes can dissolve in one commit.
+   */
   unsplitTab(
     tabId: number,
     options: {
+      unsplitTabIds?: readonly number[]
       closeEmptyWindow?: boolean
       cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
       expectedRevision?: number
@@ -1528,6 +1533,9 @@ export class TabWorkspaceModel {
   ): WorkspaceSplitOutcome | null {
     if (!this.native || !this.pending.orderedTabIds.includes(tabId)) return null
     const cause = options.cause ?? { source: 'radius', label: 'workspace.unsplit-tab' }
+    const unsplitTabIds = [...new Set(options.unsplitTabIds ?? [tabId])]
+      .filter((candidate) => this.pending.orderedTabIds.includes(candidate))
+    if (unsplitTabIds.length === 0) return null
     const nativeResult = this.native.applyTransaction({
       label: cause.label ?? 'workspace.unsplit-tab',
       cause,
@@ -1535,7 +1543,11 @@ export class TabWorkspaceModel {
         ? { expectedRevision: options.expectedRevision }
         : {}),
       operations: [
-        { type: 'unsplitTab', tab: tabId, options: { closeEmptyWindow: options.closeEmptyWindow } },
+        ...unsplitTabIds.map((tab) => ({
+          type: 'unsplitTab' as const,
+          tab,
+          options: { closeEmptyWindow: options.closeEmptyWindow },
+        })),
         { type: 'activateTab', tab: tabId },
       ],
     })
@@ -1788,12 +1800,26 @@ export class TabWorkspaceModel {
 
     const currentPinnedTabIds = pinnedTabIdsFrom(before)
     const currentPinnedTabIdSet = new Set(currentPinnedTabIds)
+    // Pinning or unpinning one side of a split applies to the whole split:
+    // every leaf of the containing slot moves as one block. Chromium expands
+    // the native request to the same collection; the workspace bookkeeping
+    // below (no-op detection, remaining pinned order, placement indexes)
+    // must treat the block the same way.
+    const blockTabIds = expandTabIdsToContainingSplitSlots(
+      before.splits,
+      [tabId],
+      before.orderedTabIds,
+    ).filter((candidate) => before.orderedTabIds.includes(candidate))
+    if (!blockTabIds.includes(tabId)) blockTabIds.push(tabId)
+    const blockTabIdSet = new Set(blockTabIds)
     const isPinned = currentPinnedTabIdSet.has(tabId)
+    const blockAlreadyInPinnedState = blockTabIds.every((candidate) =>
+      currentPinnedTabIdSet.has(candidate) === pinned)
     const shouldReorderPinned = isPinned && pinned && (
       (options.index !== null && options.index !== undefined) || options.order !== undefined
     )
     const remainingPinnedTabIds = before.orderedTabIds.filter((candidate) =>
-      candidate !== tabId && currentPinnedTabIdSet.has(candidate))
+      !blockTabIdSet.has(candidate) && currentPinnedTabIdSet.has(candidate))
     const targetPinnedIndex = Math.max(
       0,
       Math.min(
@@ -1807,7 +1833,7 @@ export class TabWorkspaceModel {
         .flatMap((group) => group.tabIds),
     )
     const remainingPinnedAreaTabCount = before.orderedTabIds.filter((candidate) =>
-      candidate !== tabId && (
+      !blockTabIdSet.has(candidate) && (
         currentPinnedTabIdSet.has(candidate) || pinnedGroupTabIds.has(candidate)
       )).length
     const targetNormalIndex = Math.max(
@@ -1856,10 +1882,12 @@ export class TabWorkspaceModel {
       }
       return nextIds
     })()
+    const requestedPinnedBlockOrder = requestedPinnedTabIds.flatMap((candidate) =>
+      candidate === tabId ? blockTabIds : blockTabIdSet.has(candidate) ? [] : [candidate])
     const pinnedOrderUnchanged = pinned &&
-      requestedPinnedTabIds.length === currentPinnedTabIds.length &&
-      requestedPinnedTabIds.every((candidate, index) => candidate === currentPinnedTabIds[index])
-    if (isPinned === pinned && (!shouldReorderPinned || pinnedOrderUnchanged)) {
+      requestedPinnedBlockOrder.length === currentPinnedTabIds.length &&
+      requestedPinnedBlockOrder.every((candidate, index) => candidate === currentPinnedTabIds[index])
+    if (blockAlreadyInPinnedState && (!shouldReorderPinned || pinnedOrderUnchanged)) {
       return { changed: false, nativeResult: null, snapshot: before }
     }
 
@@ -1889,11 +1917,7 @@ export class TabWorkspaceModel {
       return null
     }
 
-    const movedTabIds = expandTabIdsToContainingSplitSlots(
-      before.splits,
-      [tabId],
-      before.orderedTabIds,
-    )
+    const movedTabIds = blockTabIds
     let productGroups = before.groups
     if (pinned) {
       for (const movedTabId of movedTabIds) {
@@ -2003,17 +2027,20 @@ export class TabWorkspaceModel {
    */
   ungroupTab(
     tabId: number,
+    options: { expectedRevision?: number } = {},
   ): { groups: readonly TabGroup[]; clearedEditingGroupId: string | null } | null {
     const groups = this.pending.groups
     const sourceGroup = groups.find((candidate) => candidate.tabIds.includes(tabId)) ?? null
     if (!sourceGroup) return null
     const orderedTabIdsBeforeRemoval = [...this.pending.orderedTabIds]
+    const tabIds = expandTabIdsToContainingSplitSlots(this.pending.splits, [tabId], orderedTabIdsBeforeRemoval)
     let committedSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot | null = null
     if (this.native) {
       try {
         const result = this.native.applyTransaction({
           label: 'workspace.ungroup-tab',
-          operations: [{ type: 'ungroupTabs', tabs: [tabId] }],
+          ...(options.expectedRevision !== undefined ? { expectedRevision: options.expectedRevision } : {}),
+          operations: [{ type: 'ungroupTabs', tabs: tabIds }],
         })
         committedSnapshot = result.snapshot
       } catch (error) {
@@ -2023,12 +2050,12 @@ export class TabWorkspaceModel {
     } else {
       return null
     }
-    const removed = ungroupTabModel(groups, tabId)
+    const removed = tabIds.reduce((current, id) => ungroupTabModel(current, id), [...groups])
     const preserved = preserveEmptyProjectFolderOrderAfterRemovingTabs(
       groups,
       removed,
       orderedTabIdsBeforeRemoval,
-      [tabId],
+      tabIds,
     )
     const nextGroups = committedSnapshot
       ? projectGroupsFromCommittedSnapshot(committedSnapshot, preserved)
@@ -2039,7 +2066,7 @@ export class TabWorkspaceModel {
     )
     return {
       groups: nextGroups,
-      clearedEditingGroupId: sourceGroup?.tabIds.length === 1 ? sourceGroup.id : null,
+      clearedEditingGroupId: sourceGroup.tabIds.every(id => tabIds.includes(id)) ? sourceGroup.id : null,
     }
   }
 

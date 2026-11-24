@@ -75,7 +75,7 @@ test('the full-session harness honors its external Radius root and validates tha
 
 test('quit-close process validates the selected frozen build before launching', async t => {
   const root = await fixture(t, '44.2.0-sandbox.2.0.41')
-  const moduleUrl = new URL('./last-surface-close-radius-e2e.test.mjs', import.meta.url).href
+  const moduleUrl = new URL('../lib/last-surface-close-radius-app.mjs', import.meta.url).href
   const run = () => spawnSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     const { RadiusProcess } = await import(${JSON.stringify(moduleUrl)});

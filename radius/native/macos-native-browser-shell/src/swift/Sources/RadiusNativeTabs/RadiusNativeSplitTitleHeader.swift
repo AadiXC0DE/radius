@@ -54,6 +54,7 @@ struct RadiusNativeSplitTitleHeaderGeometry: Equatable {
 final class RadiusNativeSplitTitleHeader: NSView {
   enum Action: CaseIterable { case sideways, down, close }
   let favicon = RadiusNativeTabFaviconView()
+  private var hasFavicon = false
   let titleLabel = RadiusNativeSplitTitleLabel(labelWithString: "")
   let moveIcon = NSImageView()
   let titleHoverBackground = CALayer()
@@ -76,6 +77,7 @@ final class RadiusNativeSplitTitleHeader: NSView {
   var onBackgroundMouseDown: RadiusNativeSidebarWindowDrag.Handler?
   private var faviconData: String?
   private var faviconInitialized = false
+  private var paneFavicon: RadiusNativePaneFavicon?
   private var titleTracking: NSTrackingArea?
   private(set) var titleHovered = false
   private var titleTextWidth: CGFloat = 0
@@ -177,10 +179,12 @@ final class RadiusNativeSplitTitleHeader: NSView {
     if !faviconInitialized || faviconData != data {
       faviconInitialized = true; faviconData = data
       let image = data.flatMap(Self.decodeFavicon)
+      paneFavicon = image.map(RadiusNativePaneFavicon.init)
+      hasFavicon = image != nil
       favicon.image = image ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 16, weight: .regular))
-      favicon.contentTintColor = image == nil ? titleLabel.textColor : nil
-    } else if favicon.image?.isTemplate == true { favicon.contentTintColor = titleLabel.textColor }
+    }
+    favicon.setLoading(tab?.loading == true, hasFavicon: hasFavicon, dark: dark)
     let showsActivity = tab?.faviconStatus == .streaming
     activityView.setActivity(showsActivity ? .streaming : nil, dark: dark)
     for (action, button) in [(Action.sideways, sidewaysButton), (.down, downButton), (.close, closeButton)] {
@@ -212,10 +216,15 @@ final class RadiusNativeSplitTitleHeader: NSView {
 
   private func applyPageForeground() {
     let dark = pageAppearance?.dark ?? fallbackDark
+    favicon.updateAppearance(dark: dark)
     let foreground = pageAppearance?.foreground ?? NSColor(white: dark ? 0.82 : 0.24, alpha: 1)
     titleLabel.textColor = foreground
     moveIcon.contentTintColor = foreground
-    if favicon.image?.isTemplate == true { favicon.contentTintColor = foreground }
+    if let paneFavicon {
+      let image = paneFavicon.image(backgroundLuminance: pageAppearance?.luminance ?? (dark ? 0 : 1))
+      if favicon.image !== image { favicon.image = image }
+    }
+    favicon.contentTintColor = favicon.image?.isTemplate == true ? foreground : nil
     for button in [sidewaysButton, downButton, closeButton] {
       button.contentTintColor = button.isEnabled ? foreground : foreground.withAlphaComponent(0.4)
     }

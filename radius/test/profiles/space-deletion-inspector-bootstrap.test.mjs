@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PassThrough } from 'node:stream'
 import vm from 'node:vm'
-import { RadiusProcess, assertStableDisplayTopology } from './space-deletion-radius-e2e.test.mjs'
+import { RadiusProcess, assertStableDisplayTopology } from '../lib/space-deletion-radius-app.mjs'
 
 // Execute the actual harness-generated expressions without starting Electron,
 // opening an inspector socket, or invoking the fixture/display environment.

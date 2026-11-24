@@ -1,4 +1,5 @@
 import type { BrowserShellBrowserSurface } from '@shared/browser-surfaces/contracts'
+import { javaScriptDialogFailureResponse } from '@shared/dialogs/failure-response'
 import type {
   BrowserShellAuthDialogRequest,
   BrowserShellAuthDialogResponse,
@@ -120,12 +121,6 @@ async function respond(
   await prompt.respond?.(response)
 }
 
-function fallbackJavaScriptDialogResponse(
-  kind: BrowserShellJavaScriptDialogKind,
-): BrowserShellJavaScriptDialogResponse {
-  return kind === 'beforeunload' ? { action: 'accept' } : { action: 'cancel' }
-}
-
 async function respondToJavaScriptDialog(
   prompt: BrowserSurfacePromptRequest,
   kind: BrowserShellJavaScriptDialogKind,
@@ -190,7 +185,7 @@ function handleJavaScriptPrompt(
   if (promptKey !== undefined) pendingJavaScriptPrompts.add(promptKey)
 
   const showJavaScriptDialog = window.browserShell?.showJavaScriptDialog
-  const fallback = fallbackJavaScriptDialogResponse(kind)
+  const fallback = javaScriptDialogFailureResponse(kind)
   void (async () => {
     let response = fallback
     let stopTrackingViewport = () => {}

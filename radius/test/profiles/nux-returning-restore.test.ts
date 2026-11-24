@@ -62,6 +62,7 @@ test('update-restart keeps its full restore intent while reusing the exact auth 
     exports, startupDebug: () => {}, readLastActiveSpace: () => 'space-a',
     consumeUpdateRestartRestoreIntent: () => ({ windows, createdAt: 1 }),
     profileIdShouldPersistBrowserState: () => true, profileRegistry: { getProfile: () => ({ id: 'profile-a' }) },
+    spaceRegistry: { spaceForSession: () => null, get: () => undefined },
     reserveBrowserSessionRestore: () => {}, waitForRestoredBrowserWindowExtensions: async () => {},
     createAndRegisterManagedWindow: (options: { tabSessionWindowId: string }) => created.push(options.tabSessionWindowId),
   })

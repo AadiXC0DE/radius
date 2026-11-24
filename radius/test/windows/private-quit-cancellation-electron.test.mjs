@@ -47,19 +47,26 @@ test('native private guest veto resets production quit hooks before newly opened
   const child = spawn(process.env.RADIUS_ELECTRON_EXEC_PATH, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let output = '', forced = false
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk })
-  const timeout = setTimeout(() => { forced = true; child.kill('SIGTERM') }, 28_000)
+  // A main thread blocked in a native modal or sync call ignores SIGTERM;
+  // escalate so a hung fixture fails this test instead of the whole shard.
+  let kill
+  const timeout = setTimeout(() => {
+    forced = true; child.kill('SIGTERM')
+    kill = setTimeout(() => child.kill('SIGKILL'), 3_000)
+  }, 28_000)
   const exit = await new Promise((accept, reject) => {
     child.once('error', reject)
     child.once('exit', (code, signal) => accept({ code, signal, pid: child.pid }))
-  }).finally(() => clearTimeout(timeout))
+  }).finally(() => { clearTimeout(timeout); clearTimeout(kill) })
   await writeFile(join(dir, 'runtime.log'), output)
   await writeFile(join(dir, 'receipt.json'), JSON.stringify({ executable: process.env.RADIUS_ELECTRON_EXEC_PATH,
     args, env, exit, forced, sourceSha256: createHash('sha256').update(source).digest('hex'),
     baselineRef: process.env.RADIUS_QUIT_BASELINE_REF ?? null,
     scope: 'Real native guest veto with source-extracted production window constructors, construction hooks and prepareAppQuit; fixture service dependencies, not full Radius UI.' }, null, 2))
   console.log(`Private quit native evidence: ${dir}`)
+  assert.equal(forced, false, `Fixture hung; its stages and output:\n${output.slice(-3000)}`)
   const report = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'))
-  assert.equal(forced, false)
-  assert.equal(exit.code, 0, output.slice(-3000))
+  // The fixture records its own failure in result.json; show it when stdout is empty.
+  assert.equal(exit.code, 0, output.slice(-3000) || report.error || JSON.stringify(report))
   assert.equal(report.passed, true, JSON.stringify(report))
 })

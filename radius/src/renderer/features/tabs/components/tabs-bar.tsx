@@ -2681,6 +2681,8 @@ export const TabsBar = memo(function TabsBar() {
       void addSplit('right')
     } else if (result.action === 'separate-tab-from-split') {
       void state.separateTabFromSplit(tabId)
+    } else if (result.action === 'unsplit-tabs') {
+      void state.separateTabFromSplit(tabId, { wholeSplit: true })
     } else if (result.action === 'reload-tab') {
       state.reload({ tabId })
     } else if (result.action === 'duplicate-tab') {

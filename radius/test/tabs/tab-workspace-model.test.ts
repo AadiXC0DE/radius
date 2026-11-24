@@ -1099,6 +1099,38 @@ test('ungroupTab keeps an emptied project folder detached at its slot', () => {
   assert.equal(project.emptyGroupOrderIndex, 0, 'detached pinned project retains its strip slot')
 })
 
+test('ungroupTab sends a complete split collection and expected revision in one native transaction', () => {
+  const model = new TabWorkspaceModel()
+  const transactions: Array<Record<string, unknown>> = []
+  const layout = splitPairAndSingleSlots([1, 2], 3)
+  model.bindNativeCapabilities({
+    applyTransactionAsync: async () => { throw new Error('Unexpected asynchronous transaction') },
+    readNativeSnapshot: () => { throw new Error('Unexpected snapshot read') },
+    deleteNativeGroup: () => { throw new Error('Unexpected group deletion') },
+    applyTransaction: transaction => {
+      transactions.push(transaction as unknown as Record<string, unknown>)
+      return {
+        acceptedRevision: 8, acceptedLayoutRevision: 1,
+        snapshot: { revision: 8, layoutRevision: 1, ids: [1, 2, 3],
+          states: [1, 2, 3].map(id => ({ id, groupId: -1 })), groups: [], layout,
+          validation: { valid: true, issues: [] } },
+        createdTabs: {}, createdTabIds: {}, groupIds: {},
+      } as unknown as ReturnType<Parameters<TabWorkspaceModel['bindNativeCapabilities']>[0]['applyTransaction']>
+    },
+    resolveLiveNativeGroupId: () => 9,
+  })
+  model.foldNativeCommit({ revision: 7, layoutRevision: 1, ids: [1, 2, 3], activeTabId: 1 }, {
+    groups: [group({ id: 'pair', nativeGroupId: 9, tabIds: [1, 2] })], splits: layout,
+  })
+  const result = model.ungroupTab(2, { expectedRevision: 7 })
+  assert.ok(result)
+  assert.deepEqual(transactions, [{ label: 'workspace.ungroup-tab', expectedRevision: 7,
+    operations: [{ type: 'ungroupTabs', tabs: [1, 2] }] }])
+  assert.equal(result.clearedEditingGroupId, 'pair')
+  assert.deepEqual(model.getLatest().groups, [])
+  assert.deepEqual(model.getLatest().splits, layout)
+})
+
 test('ungroupTab aborts without local membership drift when native rejects', () => {
   const model = new TabWorkspaceModel()
   model.bindNativeCapabilities({
@@ -3025,4 +3057,16 @@ test('unsplit, move, and resize all fold their committed layout snapshots', () =
   const unsplit = model.unsplitTab(2, { closeEmptyWindow: false })
   assert.ok(unsplit)
   assert.equal(unsplit.snapshot.splits.slots.length, 2)
+  assert.deepEqual(transactions[2]?.operations, [
+    { type: 'unsplitTab', tab: 2, options: { closeEmptyWindow: false } },
+    { type: 'activateTab', tab: 2 },
+  ])
+
+  model.unsplitTab(1, { closeEmptyWindow: false, unsplitTabIds: [2, 2, 99] })
+  assert.deepEqual(transactions[3]?.operations, [
+    { type: 'unsplitTab', tab: 2, options: { closeEmptyWindow: false } },
+    { type: 'activateTab', tab: 1 },
+  ], 'the listed tabs leave the split in one transaction; unknown and repeated ids are dropped')
+  assert.equal(model.unsplitTab(1, { unsplitTabIds: [99] }), null)
+  assert.equal(transactions.length, 4)
 })

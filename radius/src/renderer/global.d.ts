@@ -2312,6 +2312,10 @@ declare global {
       getSettingsPreferencesSync: () => Record<string, unknown> | null
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
       setDefaultChatModel: (model: string) => Promise<Record<string, unknown>>
+      recordChatRuntimeUse: (payload: {
+        projectPath: string | null
+        selection: import('@shared/chat/last-used-runtime').ChatLastUsedRuntime
+      }) => Promise<Record<string, unknown>>
       setDefaultChatEffort: (effort: PiCodexIntelligenceLevel) => Promise<Record<string, unknown>>
       setDefaultChatPermissions: (permissionMode: BrowserShellPermissionMode) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
