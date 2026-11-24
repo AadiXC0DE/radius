@@ -11,12 +11,15 @@ import { shard } from './run-test-suites.mjs'
 
 const radiusRoot = fileURLToPath(new URL('..', import.meta.url))
 const { e2e } = JSON.parse(readFileSync(new URL('../test/macos-only.json', import.meta.url), 'utf8'))
-const files = shard(e2e, process.env.RADIUS_TEST_SHARD)
+// RADIUS_E2E_FILES (space-separated, relative to radius/) narrows the run,
+// e.g. to re-test one failing file from a ci-try branch or a manual run.
+const requested = (process.env.RADIUS_E2E_FILES ?? '').split(/\s+/).filter(Boolean)
+const files = shard(requested.length ? requested : e2e, process.env.RADIUS_TEST_SHARD)
 if (process.platform !== 'darwin') {
   console.log('[e2e] macOS only; skipping')
   process.exit(0)
 }
-console.log(`[e2e] ${files.length} of ${e2e.length} files${process.env.RADIUS_TEST_SHARD ? ` (shard ${process.env.RADIUS_TEST_SHARD})` : ''}`)
+console.log(`[e2e] ${files.length} of ${requested.length || e2e.length} files${process.env.RADIUS_TEST_SHARD ? ` (shard ${process.env.RADIUS_TEST_SHARD})` : ''}`)
 // Each file launches its own app; two at a time keeps them from starving
 // each other for CPU and window-server time on a 6-core runner.
 const result = spawnSync('pnpm', ['exec', 'tsx', '--tsconfig', 'tsconfig.test.json', '--test', '--test-concurrency=2', ...files], {
