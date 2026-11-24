@@ -1,4 +1,4 @@
-/* global chrome */
+/* global chrome, document, window, URL, URLSearchParams */
 
 async function runCaptureProbe() {
   const result = {
