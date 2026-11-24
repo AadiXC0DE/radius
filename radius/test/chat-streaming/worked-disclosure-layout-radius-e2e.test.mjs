@@ -3,16 +3,129 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { URL } from 'node:url'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import WebSocket from 'ws'
 import sharp from 'sharp'
 
-// Run against an isolated Radius instance with radius://chat/?benchmark=render
-// open. No account or model requests are needed. For example:
-// RADIUS_CHAT_LAYOUT_CDP_PORT=9348 node --test radius/test/chat-streaming/worked-disclosure-layout-radius-e2e.test.mjs
+// Runs against an isolated Radius instance with radius://chat/?benchmark=render
+// open. No account or model requests are needed. Either point it at one you
+// started (RADIUS_CHAT_LAYOUT_CDP_PORT=9348 node --test radius/test/chat-streaming/worked-disclosure-layout-radius-e2e.test.mjs)
+// or, with RADIUS_CHAT_LAYOUT_E2E=1, it launches the built app (out/) itself
+// on a throwaway profile and opens the benchmark page.
 // This must use real browser layout: jsdom cannot reproduce fractional drawer
 // heights interacting with the virtual row reservation and native scrolling.
-const port = process.env.RADIUS_CHAT_LAYOUT_CDP_PORT
+let port = process.env.RADIUS_CHAT_LAYOUT_CDP_PORT
+const launchBuiltRadius = !port && process.env.RADIUS_CHAT_LAYOUT_E2E === '1'
+
+async function freePort() {
+  const server = createServer()
+  await new Promise(done => server.listen(0, '127.0.0.1', done))
+  const free = server.address().port
+  await new Promise(done => server.close(done))
+  return free
+}
+
+async function cdpEvaluate(webSocketDebuggerUrl, expression) {
+  const socket = new WebSocket(webSocketDebuggerUrl)
+  await new Promise((done, reject) => { socket.once('open', done); socket.once('error', reject) })
+  try {
+    const message = await new Promise((done, reject) => {
+      socket.on('message', data => { const m = JSON.parse(String(data)); if (m.id === 1) done(m) })
+      socket.once('error', reject)
+      socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate',
+        params: { expression, awaitPromise: true, returnByValue: true } }))
+    })
+    if (message.error) throw new Error(message.error.message)
+    if (message.result.exceptionDetails) throw new Error(JSON.stringify(message.result.exceptionDetails))
+    return message.result.result.value
+  } finally { socket.close() }
+}
+
+// Starts built Radius with a fresh profile and opens the render benchmark.
+// Returns a stop function.
+async function startBuiltRadius() {
+  const root = resolve(import.meta.dirname, '../..')
+  const dir = await mkdtemp(join(tmpdir(), 'radius-worked-disclosure-'))
+  const home = join(dir, 'radius-home'), userData = join(dir, 'user-data')
+  await mkdir(home, { recursive: true })
+  await mkdir(join(userData, 'agent-runtimes'), { recursive: true })
+  await writeFile(join(home, 'config.toml'), '[preferences]\nwarn_before_quitting = false\n')
+  // No agent runtime downloads: the benchmark renders canned events.
+  await writeFile(join(userData, 'agent-runtimes', '.radius-provisioning.json'), JSON.stringify({
+    schemaVersion: 1, agents: { codex: { retention: 'evicted' }, 'claude-code': { retention: 'evicted' } },
+  }))
+  const electron = process.env.RADIUS_ELECTRON_EXEC_PATH || createRequire(import.meta.url)('electron')
+  port = String(await freePort())
+  const env = { ...process.env, RADIUS_HOME: home, BROWSER_SHELL_USER_DATA_DIR: userData,
+    BROWSER_SHELL_SKIP_STARTUP_NUX: '1', BSHELL_TEST_BRIDGE: '1', RADIUS_AUTH_BYPASS: '1',
+    BROWSER_SHELL_SUPPRESS_WINDOW_ACTIVATION: '1', BROWSER_SHELL_KEEP_WINDOWS_HIDDEN: '0',
+    BROWSER_SHELL_SKIP_QUIT_CONFIRMATION: '1',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Radius Worked Disclosure Test',
+    ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([{ scheme: 'radius',
+      privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]),
+  }
+  delete env.ELECTRON_RUN_AS_NODE
+  delete env.ELECTRON_OVERRIDE_DIST_PATH
+  // The test samples every animation frame: a window that macOS reports as
+  // occluded (nothing is in front of it on a CI virtual display, but it is
+  // never activated) must not be throttled.
+  const child = spawn(electron, [root, `--remote-debugging-port=${port}`,
+    '--use-mock-keychain', '--disable-background-networking',
+    '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+    // Retina layout snapping (every supported Mac is 2x); a CI main display is 1x.
+    '--force-device-scale-factor=2'], { cwd: root, env, stdio: 'pipe' })
+  let log = ''
+  child.stdout.on('data', data => { log += data })
+  child.stderr.on('data', data => { log += data })
+  child.on('error', error => { log += String(error) })
+  const stop = async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return
+    const exited = new Promise(done => child.once('exit', done))
+    child.kill('SIGTERM')
+    const timer = globalThis.setTimeout(() => child.kill('SIGKILL'), 10_000)
+    await exited
+    globalThis.clearTimeout(timer)
+  }
+  const wait = async (check, label) => {
+    const until = Date.now() + 60_000
+    let lastError
+    while (Date.now() < until) {
+      if (child.exitCode !== null) throw new Error(`Radius exited before ${label}: ${log.slice(-4000)}`)
+      try { const value = await check(); if (value) return value } catch (error) { lastError = error }
+      await delay(200)
+    }
+    throw new Error(`Timed out: ${label}; ${lastError?.message || ''}; ${log.slice(-3000)}`)
+  }
+  try {
+    const targets = async () => (await globalThis.fetch(`http://127.0.0.1:${port}/json/list`)).json()
+    const host = await wait(async () => (await targets()).find(target => target.type === 'page'
+      && target.url.endsWith('/out/renderer/index.html')), 'host target')
+    await wait(() => cdpEvaluate(host.webSocketDebuggerUrl, 'Boolean(window.__browserShellBenchmark && window.webContents)'), 'native host ready')
+    await cdpEvaluate(host.webSocketDebuggerUrl,
+      'window.__browserShellBenchmark.openTabSet({activeUrl:"radius://chat/?benchmark=render",forceNewActive:true})')
+    const page = await wait(async () => (await targets()).find(({ url }) => url.startsWith('radius://chat/')
+      && new URL(url).searchParams.get('benchmark') === 'render'), 'render benchmark page')
+    // A freshly launched app keeps loading for a while; the first measured
+    // animation must not share frames with startup work. Wait until 30
+    // consecutive frames arrive at display cadence.
+    await wait(() => cdpEvaluate(page.webSocketDebuggerUrl, `new Promise(resolve => {
+      const times = []
+      const frame = now => { times.push(now); if (times.length < 31) requestAnimationFrame(frame)
+        else resolve(times.slice(1).every((time, i) => time - times[i] < 34)) }
+      requestAnimationFrame(frame)
+    })`), 'steady frame cadence after launch')
+  } catch (error) {
+    await stop()
+    throw error
+  }
+  return stop
+}
 
 async function connect() {
   const response = await globalThis.fetch(`http://127.0.0.1:${port}/json/list`)
@@ -47,6 +160,9 @@ async function connect() {
     pending.set(id, { resolve, reject })
     socket.send(JSON.stringify({ id, method, params }))
   })
+  // The animation under test is skipped under Reduce Motion (framer-motion's
+  // useReducedMotion), which CI Macs and some desktops have on.
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
   return {
     close: () => socket.close(),
     async startCapture() {
@@ -146,19 +262,24 @@ async function assertFixedPixels(frames, rect, viewportWidth, message, compareIn
 }
 
 test('Worked disclosure preserves text geometry during animation', {
-  skip: !port && 'Set RADIUS_CHAT_LAYOUT_CDP_PORT to an isolated Radius benchmark',
-  timeout: 30_000,
+  skip: !port && !launchBuiltRadius
+    && 'Set RADIUS_CHAT_LAYOUT_CDP_PORT to an isolated Radius benchmark, or RADIUS_CHAT_LAYOUT_E2E=1 to launch built Radius',
+  timeout: launchBuiltRadius ? 150_000 : 30_000,
 }, async (t) => {
-  const client = await connect()
+  const stopRadius = launchBuiltRadius ? await startBuiltRadius() : null
+  let client
+  try { client = await connect() } catch (error) { await stopRadius?.(); throw error }
   let previous
   t.after(async () => {
     try {
-      if (previous) {
+      // A launched instance is thrown away; only a borrowed one is restored.
+      if (previous && !stopRadius) {
         await client.evaluate(`window.__radiusChatRenderBenchmark.setConfig(${JSON.stringify(previous.config)})`)
         if (previous.running) await client.evaluate('window.__radiusChatRenderBenchmark.start()')
       }
     } finally {
       client.close()
+      await stopRadius?.()
     }
   })
   assert.equal(await client.evaluate(`(async () => {
@@ -234,7 +355,8 @@ test('Worked disclosure preserves text geometry during animation', {
         assert.equal(result.open, open)
         assert.ok(spread(samples.map((s) => s.drawer)) > 20, 'The disclosure must actually animate')
         assert.ok(samples.filter((s) => Math.abs(s.drawer - Math.round(s.drawer)) > .01).length >= 4,
-          'Capture enough fractional animation frames to detect rounding jitter')
+          `Capture enough fractional animation frames to detect rounding jitter (${samples.length} frames: ${
+            JSON.stringify(samples.map((s) => [Math.round(s.t ?? 0), s.drawer]).slice(0, 12))})`)
         const residual = samples.map((s) => s.text - s.drawer)
         const range = spread(residual)
         t.diagnostic(`${mode} ${open ? 'open' : 'close'}: text residual ${range} CSS px`)
