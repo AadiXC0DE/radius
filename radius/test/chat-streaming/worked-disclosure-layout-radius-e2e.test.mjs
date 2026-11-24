@@ -310,6 +310,12 @@ test('Worked disclosure preserves text geometry during animation', {
       button.click();
       await new Promise(resolve => setTimeout(resolve, 800));
     }
+    // A freshly launched app mounts the work rows for the first time on the
+    // first expansion; do that once unmeasured, as a used instance already has.
+    if (${stopRadius ? 'true' : 'false'}) for (let i = 0; i < 2; i++) {
+      button.click();
+      await new Promise(resolve => setTimeout(resolve, 800));
+    }
   })()`)
 
   for (const mode of ['bottom', 'reading', 'short', 'bullets-bottom', 'bullets-reading']) {
