@@ -6,13 +6,16 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import test from 'node:test'
 
+import { electronSourceTest } from '../helpers/electron-source.ts'
+
 const radiusRoot = join(import.meta.dirname, '../..')
 const resolverPath = join(radiusRoot, 'scripts/resolve-electron-exec-path.cjs')
 const devElectronCliArgsPath = join(radiusRoot, 'scripts/resolve-dev-electron-cli-args.cjs')
 const devElectronViteRunnerPath = join(radiusRoot, 'scripts/run-electron-vite-dev.cjs')
 const devUserDataDirPath = join(radiusRoot, 'scripts/resolve-dev-user-data-dir.cjs')
 
-test('Radius dev forces electron-vite to use the Radius Electron fork alias', async () => {
+// Reads the Electron fork's source: skipped where the fork is not checked out (app CI).
+electronSourceTest('Radius dev forces electron-vite to use the Radius Electron fork alias', async () => {
   const packageJson = JSON.parse(
     await readFile(join(radiusRoot, 'package.json'), 'utf8'),
   ) as { scripts?: Record<string, string> }
@@ -210,7 +213,8 @@ test('Radius dev forces electron-vite to use the Radius Electron fork alias', as
   }
 })
 
-test('Radius omnibox search metadata does not access macOS Safe Storage', async () => {
+// Reads the Electron fork's source: skipped where the fork is not checked out (app CI).
+electronSourceTest('Radius omnibox search metadata does not access macOS Safe Storage', async () => {
   const electronChromiumRoot = join(radiusRoot, '..', 'electron-dev', 'src')
   const electronForkRoot = join(electronChromiumRoot, 'electron')
   const [
@@ -269,7 +273,8 @@ test('Radius omnibox search metadata does not access macOS Safe Storage', async 
   )
 })
 
-test('Radius repairs corrupted built-in native search engine rows before omnibox use', async () => {
+// Reads the Electron fork's source: skipped where the fork is not checked out (app CI).
+electronSourceTest('Radius repairs corrupted built-in native search engine rows before omnibox use', async () => {
   const electronForkRoot = join(radiusRoot, '..', 'electron-dev', 'src', 'electron')
   const searchEngineService = await readFile(
     join(electronForkRoot, 'shell/browser/search/electron_search_engine_service.cc'),
