@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import { RadiusProcess, makeFixture, buildFingerprint, until, json, seedSpace, collectSurface, compareSurfaces, canonicalSnapshot } from './last-surface-close-radius-e2e.test.mjs'
+import { RadiusProcess, makeFixture, buildFingerprint, until, json, seedSpace, collectSurface, compareSurfaces, canonicalSnapshot } from '../lib/last-surface-close-radius-app.mjs'
 
 // Full product main/renderer/native windows, all hidden; no virtual display or
 // input. PWA uses actual preload IPC; popup uses the actual guest window.open.

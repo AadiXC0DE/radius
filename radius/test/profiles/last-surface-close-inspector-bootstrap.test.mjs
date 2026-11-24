@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PassThrough } from 'node:stream'
 import vm from 'node:vm'
-import { RadiusProcess } from './last-surface-close-radius-e2e.test.mjs'
+import { RadiusProcess } from '../lib/last-surface-close-radius-app.mjs'
 
 // Execute the actual harness-generated expressions without starting Electron,
 // opening an inspector socket, or invoking the fixture/display environment.

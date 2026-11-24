@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import process from 'node:process'
 import test from 'node:test'
 import console from 'node:console'
-import { RadiusProcess, makeFixture, until, json, seedSpace, collectSurface, compareSurfaces } from '../profiles/last-surface-close-radius-e2e.test.mjs'
+import { RadiusProcess, makeFixture, until, json, seedSpace, collectSurface, compareSurfaces } from '../lib/last-surface-close-radius-app.mjs'
 
 // Full built Radius and a real Ghostty/PTY page. No updater substitution: this
 // gate verifies ordinary Quit + restart, not ShipIt installation.

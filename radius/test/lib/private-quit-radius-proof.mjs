@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { readFile, writeFile, mkdir, mkdtemp, unlink } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { RadiusProcess, makeFixture, buildFingerprint, until, json, seedSpace, collectSurface, compareSurfaces } from '../profiles/last-surface-close-radius-e2e.test.mjs'
+import { RadiusProcess, makeFixture, buildFingerprint, until, json, seedSpace, collectSurface, compareSurfaces } from './last-surface-close-radius-app.mjs'
 export const repo = resolve(import.meta.dirname, '../../..'), radius = join(repo, 'radius')
 const hash = value => createHash('sha256').update(value).digest('hex')
 // The real quit-prompt presentation may show the private host after veto. Permit

@@ -6,7 +6,7 @@ import process from 'node:process'
 import console from 'node:console'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { RadiusProcess, makeFixture } from '../profiles/space-deletion-radius-e2e.test.mjs'
+import { RadiusProcess, makeFixture } from '../lib/space-deletion-radius-app.mjs'
 
 // Built production Radius, disposable profile, explicit Electron and display.
 // RADIUS_POPUP_READINESS_E2E=1 RADIUS_ELECTRON_EXEC_PATH=/exact/Electron \

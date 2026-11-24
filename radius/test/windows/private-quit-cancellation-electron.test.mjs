@@ -60,6 +60,7 @@ test('native private guest veto resets production quit hooks before newly opened
   console.log(`Private quit native evidence: ${dir}`)
   const report = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'))
   assert.equal(forced, false)
-  assert.equal(exit.code, 0, output.slice(-3000))
+  // The fixture records its own failure in result.json; show it when stdout is empty.
+  assert.equal(exit.code, 0, output.slice(-3000) || report.error || JSON.stringify(report))
   assert.equal(report.passed, true, JSON.stringify(report))
 })

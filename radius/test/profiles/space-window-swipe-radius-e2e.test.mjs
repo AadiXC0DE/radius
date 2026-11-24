@@ -7,7 +7,7 @@ import process from 'node:process'
 import console from 'node:console'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { RadiusProcess, makeFixture, seedSpace, canonicalSnapshot } from './space-deletion-radius-e2e.test.mjs'
+import { RadiusProcess, makeFixture, seedSpace, canonicalSnapshot } from '../lib/space-deletion-radius-app.mjs'
 
 // Uses the built production app, native swipe routing, and a disposable profile.
 // No shipped debug hooks or global mouse/keyboard events are added.
