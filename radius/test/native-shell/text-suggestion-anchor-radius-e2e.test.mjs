@@ -69,8 +69,17 @@ async function freePort() {
   return port
 }
 
+// The geometry probe compiles against the Electron fork's Chromium sources
+// and checks the lane's build receipt, so it runs only with a built fork lane
+// (pnpm test:text-suggestions:e2e); app CI uses the npm fork binary.
+const laneSkip = process.platform !== 'darwin'
+  ? 'AppKit text-suggestion E2E requires macOS'
+  : !process.env.RADIUS_TEXT_ANCHOR_LANE_ROOT || !process.env.RADIUS_TEXT_ANCHOR_BUILD_RECEIPT
+    ? 'Needs a built Electron fork lane (RADIUS_TEXT_ANCHOR_LANE_ROOT, RADIUS_TEXT_ANCHOR_BUILD_RECEIPT); run pnpm test:text-suggestions:e2e'
+    : false
+
 test('real Radius supplies on-page AppKit text-suggestion anchors across layout changes', {
-  skip: process.platform !== 'darwin', timeout: 240000 + liveSeconds * 1000,
+  skip: laneSkip, timeout: 240000 + liveSeconds * 1000,
 }, async t => {
   assert(process.env.CODEX_VIRTUAL_DISPLAY_ID, 'Use pnpm test:text-suggestions:e2e (isolated display required)')
   assert(process.env.RADIUS_ELECTRON_EXEC_PATH && process.env.RADIUS_ELECTRON_NODE_HEADERS, 'Exact Electron lane required')
