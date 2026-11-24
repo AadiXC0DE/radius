@@ -15,10 +15,9 @@ import WebSocket from 'ws'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, '../../..')
 const radiusRoot = join(repoRoot, 'radius')
-const extensionFixturePath = join(
-  repoRoot,
-  'electron-dev/src/electron/spec/fixtures/extensions/chrome-action-popup-target',
-)
+// A copy of the Electron fork's spec/fixtures/extensions/chrome-action-popup-target,
+// so this Radius test does not need the fork checked out.
+const extensionFixturePath = join(__dirname, 'fixtures/chrome-action-popup-target')
 const APP_READY_TIMEOUT_MS = 120_000
 const COMMAND_TIMEOUT_MS = 20_000
 const CHROMIUM_UNSAFE_PORTS = new Set([

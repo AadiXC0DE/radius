@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Chrome Action Popup Target",
+  "version": "1.0",
+  "permissions": [
+    "activeTab",
+    "debugger",
+    "identity",
+    "scripting",
+    "storage",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "action": {
+    "default_title": "Action Popup Target",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "capture-full": {
+      "description": "Capture full page.",
+      "suggested_key": {
+        "default": "Shift+Alt+E"
+      }
+    }
+  }
+}
