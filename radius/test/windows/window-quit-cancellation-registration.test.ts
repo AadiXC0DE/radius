@@ -9,6 +9,8 @@ import { AppQuitPresentation } from '../../src/main/windows/app-quit-presentatio
 import { flushBrowserSessionsBeforeQuit } from '../../src/main/windows/browser-session-quit'
 import { observeWindowSessionRetention } from '../../src/main/windows/window-close-session-retention'
 import { registerWindowCloseDeferral } from '../../src/main/windows/window-close-deferral'
+import { observeWindowCloseDiagnostics } from '../../src/main/windows/window-close-diagnostics'
+import { QuitDiagnostics } from '../../src/main/lib/observability/quit-diagnostics'
 
 const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true)
@@ -37,7 +39,7 @@ function fixture() {
   const app = new EventEmitter() as EventEmitter & { quit(): void }
   class TestWindow extends EventEmitter {
     id = windows.length + 1
-    webContents = Object.assign(new EventEmitter(), { id: this.id, isDestroyed: () => this.destroyed })
+    webContents = Object.assign(new EventEmitter(), { id: this.id, isDestroyed: () => this.destroyed, getOSProcessId: () => 100 })
     destroyed = false
     visible = false
     constructor() { super(); windows.push(this); app.emit('browser-window-created', {}, this) }
@@ -50,7 +52,8 @@ function fixture() {
   const presentation = new AppQuitPresentation<TestWindow>()
   const context = vm.createContext({
     process: { env: {} },
-    app, queueMicrotask, observeWindowQuitCancellation, observeWindowSessionRetention,
+    app, queueMicrotask, observeWindowQuitCancellation, observeWindowSessionRetention, observeWindowCloseDiagnostics,
+    quitDiagnostics: new QuitDiagnostics({ emit() {}, snapshot: () => ({}), flush: async () => true }),
     appQuitRequested: false, updateRestartWindowCloseGuarded: false, updateRestartCloseGeneration: 0, startupNativeNuxInProgress: false,
     deletingSpaceIds: new Set(), changingSpaceProfileIds: new Set(), spaceIdsByWindow: spaces,
     BrowserWindow: { getAllWindows: () => windows.filter(window => !window.destroyed) },
@@ -216,7 +219,7 @@ for (const ordinarySpaces of [1, 4]) test(`private native veto resets quit; retr
 test('constructors release quit observers and the independent managed-session retention observer', () => {
   const f = fixture()
   for (const window of [f.privateWindow(), f.ordinaryWindow(), f.utilityWindow()]) {
-    const observers = f.context.spaceIdsByWindow.has(window.id) ? 2 : 1
+    const observers = f.context.spaceIdsByWindow.has(window.id) ? 3 : 2
     assert.equal(window.listenerCount('browser-window-close-cancelled'), observers)
     assert.equal(window.webContents.listenerCount('will-prevent-unload'), observers)
     window.destroyed = true

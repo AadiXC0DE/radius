@@ -42,6 +42,7 @@ function fixture(surfaceCount: number, spacesPerSurface: number, neutral: boolea
     for (const member of [host, ...members]) activeWindows.set(member.id, members[0])
   }
   const context = vm.createContext({
+    quitDiagnostics: { begin() {} },
     appQuitRequested: false, updateRestartWindowCloseGuarded: false, startupNativeNuxInProgress: false,
     deletingSpaceIds: new Set<string>(), changingSpaceProfileIds: new Set<string>(),
     spaceIdsByWindow: new Map(windows.map(window => [window.id, `space-${window.id}`])),

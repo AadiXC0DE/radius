@@ -6,6 +6,8 @@ import { app, BrowserWindow, screen } from 'electron'
 import radiusPackage from '../../../package.json'
 import { appQuitPresentation } from '../../../src/main/windows/app-quit-presentation'
 import { AppQuitLifecycle, observeWindowQuitCancellation } from '../../../src/main/windows/app-quit-lifecycle'
+import { observeWindowCloseDiagnostics } from '../../../src/main/windows/window-close-diagnostics'
+import { installQuitSentryFixture } from './quit-sentry-fixture'
 import { StableProfileSpacePresentation } from '../../../src/main/features/profiles/window-manager/stable-profile-space-presentation'
 import { requestProfileWindowClose } from '../../../src/main/features/profiles/window-manager/request-profile-window-close'
 import type { SpacePresentationWindow } from '../../../src/main/features/profiles/window-manager/profile-space-presentation'
@@ -13,8 +15,11 @@ import type { SpacePresentationWindow } from '../../../src/main/features/profile
 const dir = process.env.RADIUS_QUIT_TEST_DIR!
 const report = { passed: false, cancelledWithServicesRunning: false,
   survivingProfileVisible: false, cleanupCount: 0, preparationCount: 0,
+  quitDiagnosticEvents: 0, explicitFlushes: 0, transportFlushes: 0, deliveredLogs: 0,
   version: process.versions.electron, error: '' }
 app.setPath('userData', join(dir, 'profile'))
+const sentryFixture = installQuitSentryFixture(dir)
+const { diagnostics, quitLogs } = sentryFixture
 app.on('window-all-closed', () => app.quit())
 const deadline = setTimeout(() => fail(new Error('Native quit validation timed out')), 25000)
 function fail(error: unknown) {
@@ -33,14 +38,19 @@ app.whenReady().then(async () => {
   assert(display, 'Exact isolated display required')
   let quitting = false
   const lifecycle = new AppQuitLifecycle({
-    prepare: async () => { report.preparationCount++ },
-    closingWindows: () => appQuitPresentation.begin(BrowserWindow.getAllWindows()),
+    prepare: async () => { diagnostics.setPhase('saving'); report.preparationCount++ },
+    closingWindows: () => {
+      appQuitPresentation.begin(BrowserWindow.getAllWindows())
+      diagnostics.setPhase('voting')
+    },
     cleanup: async () => {
+      diagnostics.setPhase('cleaning')
       assert.equal(BrowserWindow.getAllWindows().length, 0, 'Do not tear down services before all unload votes')
       report.cleanupCount++
+      diagnostics.setPhase('ready')
     },
-    requestQuit: () => app.quit(), requested: () => { quitting = true },
-    cancelled: () => { quitting = false; appQuitPresentation.cancel() }, failed: fail,
+    requestQuit: () => app.quit(), requested: () => { if (lifecycle.phase === 'idle') diagnostics.begin(); quitting = true },
+    cancelled: () => { diagnostics.finish('cancelled'); quitting = false; appQuitPresentation.cancel() }, failed: fail,
   })
   app.on('before-quit', event => lifecycle.beforeQuit(event))
   app.on('will-quit', event => {
@@ -48,9 +58,23 @@ app.whenReady().then(async () => {
     if (lifecycle.phase !== 'ready') return
     assert.equal(report.cleanupCount, 1)
     assert.equal(report.preparationCount, 2)
-    report.passed = true
-    clearTimeout(deadline)
-    writeFileSync(join(dir, 'result.json'), JSON.stringify(report, null, 2))
+    assert(quitLogs.some(log => log.event === 'radius.quit.cancelled' && log.attributes.quitAttempt === 1))
+    assert(quitLogs.some(log => log.attributes.windowEvent === 'window-close:native-cancelled'))
+    assert(quitLogs.some(log => log.event === 'radius.quit.phase' && log.attributes.quitPhase === 'ready' && log.attributes.quitAttempt === 2))
+    report.quitDiagnosticEvents = quitLogs.length
+    // Emit in the final event dispatch. Only the SDK's last will-quit listener
+    // can drain this before native exit; an earlier periodic flush cannot pass.
+    diagnostics.record('fixture.final-will-quit')
+  })
+  app.once('quit', () => {
+    try {
+      Object.assign(report, sentryFixture.assertDrained())
+      diagnostics.finish('exited')
+      writeFileSync(join(dir, 'quit-diagnostics.json'), JSON.stringify(quitLogs, null, 2))
+      report.passed = true
+      clearTimeout(deadline)
+      writeFileSync(join(dir, 'result.json'), JSON.stringify(report, null, 2))
+    } catch (error) { fail(error) }
   })
   const presentation = new StableProfileSpacePresentation<SpacePresentationWindow>({ present: () => true, focus: () => {} }, {
     cancelSwitches: () => {}, ready: async () => {}, requestClose: requestProfileWindowClose,
@@ -66,6 +90,7 @@ app.whenReady().then(async () => {
         tabs: [{ id: name, url: 'data:text/html,<input id=draft value=retained-draft>' }] },
     }
     const w = new BrowserWindow(options) as SpacePresentationWindow
+    observeWindowCloseDiagnostics(w, (event, attributes) => diagnostics.windowEvent(event, attributes))
     const bounds = w.getBounds(), d = display!.bounds
     assert(bounds.x >= d.x && bounds.y >= d.y && bounds.x + bounds.width <= d.x + d.width && bounds.y + bounds.height <= d.y + d.height)
     assert.equal(w.isVisible(), false)

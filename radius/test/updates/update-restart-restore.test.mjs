@@ -199,7 +199,8 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
     controller, restore, publish, select, intentPath, context, updates, emit,
     vetoRestart() {
       vm.runInNewContext(nativeCloseCancellationCallback(), {
-        appQuitLifecycle: { cancel: () => false },
+        appQuitLifecycle: { phase: 'idle', cancel: () => false }, appQuitRequested: false,
+        quitDiagnostics: { record() {} },
         updateRestartWindowCloseGuarded: guarded,
         cancelBrowserShellUpdateRestart: controller.cancelBrowserShellUpdateRestart,
         createdWindow: window, window, spaceIdsByWindow: new Map([[window.id, 'personal']]),

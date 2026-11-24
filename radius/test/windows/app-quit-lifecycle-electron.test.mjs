@@ -16,8 +16,10 @@ test('real Electron quit cancellation preserves services and recovers a retained
   const dir = await mkdtemp(join(process.env.RADIUS_SPACES_OUTPUT ?? tmpdir(), 'quit-lifecycle-'))
   const require = createRequire(import.meta.url)
   const esbuild = createRequire(require.resolve('vite/package.json'))('esbuild')
+  const sentryMain = require.resolve('@sentry/electron/main')
   await esbuild.build({ entryPoints: [join(import.meta.dirname, 'fixtures/app-quit-lifecycle-electron.ts')],
-    outfile: join(dir, 'main.cjs'), bundle: true, platform: 'node', format: 'cjs', external: ['electron'] })
+    outfile: join(dir, 'main.cjs'), bundle: true, platform: 'node', format: 'cjs',
+    alias: { '@sentry/electron/main': sentryMain }, external: ['electron', sentryMain] })
   const env = { ...process.env, RADIUS_QUIT_TEST_DIR: dir }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_EARLY_REGISTER_SCHEMES
@@ -41,4 +43,8 @@ test('real Electron quit cancellation preserves services and recovers a retained
   assert.equal(result.cancelledWithServicesRunning, true)
   assert.equal(result.survivingProfileVisible, true)
   assert.equal(result.cleanupCount, 1)
+  assert(result.quitDiagnosticEvents > 0)
+  assert.equal(result.explicitFlushes, 0)
+  assert(result.transportFlushes > 0)
+  assert(result.deliveredLogs > 0)
 })

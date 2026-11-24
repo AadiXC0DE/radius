@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { loadSourceDeclarations } from '../helpers/source-declarations'
+import { EMPTY_CHAT_LAST_USED_RUNTIME_MEMORY, parseChatLastUsedRuntimeMemory } from '../../src/shared/chat/last-used-runtime'
 
 // Runs the real preference sanitizer that every settings-preferences.json read
 // passes through. Unrelated sub-normalizers are identity stubs.
@@ -11,6 +12,7 @@ const { sanitizePreferences } = loadSourceDeclarations('src/main/features/settin
   'parseEnterDuringTurnPreference', 'parsePreferredEditor', 'parseUpdateChannel', 'parseStringRecord',
   'DEFAULT_SETTINGS_PREFERENCES', 'sanitizePreferences',
 ], {
+  EMPTY_CHAT_LAST_USED_RUNTIME_MEMORY, parseChatLastUsedRuntimeMemory,
   PROJECT_GIT_OPEN_FILE_APP_OPTIONS: [{ id: 'system' }, { id: 'cursor' }],
   DEFAULT_PREFERRED_EDITOR: 'system',
   DEFAULT_APP_ICON_ID: 'default',
