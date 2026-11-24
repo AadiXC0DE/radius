@@ -399,6 +399,10 @@ function launchRadius({ electronPath, userDataDir, cdpPort, vitePort, extensionP
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify(earlySchemes),
     ELECTRON_OS_CRYPT_APP_NAME: 'Radius Test',
     VITE_DEV_PORT: String(vitePort),
+    // These checks read the React shell's <contentview> elements and sidebar
+    // rows, which the default AppKit shell does not render; the test bridge
+    // lets a launch pick the React shell instead.
+    VITE_RADIUS_NATIVE_SHELL: '0',
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
     RADIUS_AUTH_BYPASS: process.env.RADIUS_AUTH_BYPASS || '1',
