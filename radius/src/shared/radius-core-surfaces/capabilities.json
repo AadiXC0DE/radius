@@ -228,7 +228,8 @@
         "agent.replyToPermission",
         "agent.replyToPlan",
         "agent.resolveQuestion",
-        "agent.resolveApplicationIcon"
+        "agent.resolveApplicationIcon",
+        "agent.focusBrowserPreviewTarget"
       ],
       "projectGit": [
         "projectGit.status",
@@ -333,6 +334,7 @@
         "agent.turnEnd",
         "agent.turnStarted",
         "agent.backgroundTasksChanged",
+        "agent.browserPreview",
         "agent.onChanged"
       ],
       "projectGit": [

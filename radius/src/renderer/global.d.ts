@@ -215,6 +215,10 @@ import type {
   BrowserHarnessCursorNativeHideRequest,
   BrowserHarnessCursorNativeMoveRequest,
 } from '@shared/browser-harness/cursor-contracts'
+import type {
+  BrowserHarnessPreviewEnd,
+  BrowserHarnessPreviewFrame,
+} from '@shared/browser-harness/preview-contracts'
 import type { BrowserHarnessSyntheticInputEvent } from '@shared/browser-harness/synthetic-input-contracts'
 import type {
   AgentHarnessCreateSessionRequest,
@@ -2650,6 +2654,18 @@ declare global {
         ack: (payload: BrowserHarnessCursorAck) => void
         moveNative: (request: BrowserHarnessCursorNativeMoveRequest) => Promise<boolean>
         hideNative: (request: BrowserHarnessCursorNativeHideRequest) => Promise<boolean>
+      }
+
+      /** Downscaled frames of the tab a chat's agent is driving (see preview-contracts). */
+      browserHarnessPreview?: {
+        onFrame: (
+          callback: (event: BrowserHarnessPreviewFrame) => void,
+        ) => () => void
+        onEnd: (
+          callback: (event: BrowserHarnessPreviewEnd) => void,
+        ) => () => void
+        /** Full-page chat only: ask the host to bring the previewed tab to the front. */
+        focusTarget?: (webContentsId: number) => Promise<boolean>
       }
 
       /** Shell reports a bound ContentView's on-screen pane size; see pane-contracts. */

@@ -38,6 +38,7 @@ function fixture() {
     '@shared/ui-motion': motion,
     './live-cursor-controller': controller,
     '../rpc/browser-harness-turn-registry.ts': { registerBrowserHarnessTurn: () => {}, unregisterBrowserHarnessTurn: () => {} },
+    '../preview/agent-browser-preview.ts': { endAgentBrowserPreview: () => {} },
     '@main/features/browser-harness/cursor/native-browser-harness-cursor-bridge': {
       getNativeBrowserHarnessCursorBridge: () => ({ isAvailable: () => true,
         moveCursor: (_id: string, _handle: Buffer, payload: BrowserHarnessCursorNativeMoveRequest) => { shown.push(payload); return true },

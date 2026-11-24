@@ -13,6 +13,12 @@ import {
   type BrowserHarnessCursorNativeMoveRequest,
 } from '@shared/browser-harness/cursor-contracts'
 import {
+  BROWSER_HARNESS_PREVIEW_END_EVENT,
+  BROWSER_HARNESS_PREVIEW_FRAME_EVENT,
+  type BrowserHarnessPreviewEnd,
+  type BrowserHarnessPreviewFrame,
+} from '@shared/browser-harness/preview-contracts'
+import {
   BROWSER_HARNESS_PANE_RESIZED_CHANNEL,
   type BrowserHarnessPaneResizedEvent,
 } from '@shared/browser-harness/pane-contracts'
@@ -61,6 +67,27 @@ export const browserHarnessCursorApi = {
   },
   hideNative: (request: BrowserHarnessCursorNativeHideRequest) => {
     return ipcRenderer.invoke(BROWSER_HARNESS_CURSOR_NATIVE_HIDE_CHANNEL, request) as Promise<boolean>
+  },
+}
+
+export const browserHarnessPreviewApi = {
+  onFrame: (callback: (event: BrowserHarnessPreviewFrame) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserHarnessPreviewFrame) => {
+      callback(payload)
+    }
+    ipcRenderer.on(BROWSER_HARNESS_PREVIEW_FRAME_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(BROWSER_HARNESS_PREVIEW_FRAME_EVENT, handler)
+    }
+  },
+  onEnd: (callback: (event: BrowserHarnessPreviewEnd) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserHarnessPreviewEnd) => {
+      callback(payload)
+    }
+    ipcRenderer.on(BROWSER_HARNESS_PREVIEW_END_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(BROWSER_HARNESS_PREVIEW_END_EVENT, handler)
+    }
   },
 }
 
