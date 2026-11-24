@@ -16,8 +16,10 @@
   [badge addSubview:numberLabel];
 
   NSTextField* stepLabel = [NSTextField labelWithString:text];
-  stepLabel.font = self.embeddedInNux ? [NSFont systemFontOfSize:13] : RadiusNuxSansFont(14.5, NSFontWeightRegular);
-  stepLabel.textColor = self.embeddedInNux ? NSColor.secondaryLabelColor : HexColor(0x6C6C70);
+  // Radius's own type in onboarding too; the smaller size keeps the embedded
+  // column's two-line wrap.
+  stepLabel.font = RadiusNuxSansFont(self.embeddedInNux ? 13.0 : 14.5, NSFontWeightRegular);
+  stepLabel.textColor = BrowserImportLightSecondaryTextColor();
   stepLabel.lineBreakMode = NSLineBreakByTruncatingTail;
   stepLabel.frame = NSMakeRect(30.0, y - 1.0, self.embeddedInNux ? MAX(0,NSWidth(view.bounds)-30) : 430.0, 36.0);
   if(self.embeddedInNux){stepLabel.maximumNumberOfLines=2;stepLabel.cell.wraps=YES;stepLabel.lineBreakMode=NSLineBreakByWordWrapping;}

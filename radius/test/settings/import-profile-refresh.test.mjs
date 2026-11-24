@@ -26,7 +26,7 @@ function declaration(file, name) {
 // and import-session cleanup. External auth, registry and non-Profile UI
 // dependencies are synthetic; never load Electron, accounts or user settings.
 const code = ts.transpileModule([
-  ...['harnessExtensionAuthKey', 'isHarnessExtensionSettingsLane', 'getHarnessExtensionAuthSnapshots', 'buildNativeProfilesPane', 'buildNativeSettingsSnapshot']
+  ...['harnessExtensionAuthKey', 'isHarnessExtensionSettingsLane', 'getHarnessExtensionAuthSnapshots', 'buildNativeProfilesPane', 'buildNativeToolbarItems', 'buildNativeSettingsSnapshot']
     .map(name => declaration('snapshot', name)),
   declaration('presenter', 'MacNativeSettingsPresenter'),
   ...['getMacPresenter', 'refreshSettingsWindow', 'scheduleMacPresenterRefresh', 'shouldPreserveSettingsFocusAfterAction', 'handleMacNativeAction', 'handleMacNativeActionImpl']

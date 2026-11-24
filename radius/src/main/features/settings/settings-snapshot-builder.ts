@@ -180,6 +180,22 @@ const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
   'extensions', 'advanced', 'about',
 ]
 
+/** The native Settings toolbar, in display order. Account is not a toolbar tab. */
+function buildNativeToolbarItems(accountTitle: string): NativeSettingsToolbarItemSnapshot[] {
+  const nativePanesBySection = new Map(
+    NATIVE_PANE_DEFINITIONS.map((pane) => [pane.sectionId, pane])
+  )
+  return NATIVE_TOOLBAR_SECTION_ORDER
+    .map((sectionId) => nativePanesBySection.get(sectionId))
+    .filter((pane): pane is NativePaneDefinition => Boolean(pane))
+    .map((pane) => ({
+      id: pane.sectionId,
+      label: pane.sectionId === 'account' ? accountTitle : pane.toolbarLabel,
+      paneId: pane.sectionId,
+      icon: pane.toolbarIcon,
+    }))
+}
+
 function resolveBrowserShellAssetPath(relativePath: string): string {
   const assetsRoot = app.isPackaged
     ? join((process as ElectronProcess).resourcesPath, 'assets')
@@ -1247,18 +1263,7 @@ export async function buildNativeSettingsSnapshot(
     buildOptions.harnessAuthMode,
   )
 
-  const nativePanesBySection = new Map(
-    NATIVE_PANE_DEFINITIONS.map((pane) => [pane.sectionId, pane])
-  )
-  const toolbarItems: NativeSettingsToolbarItemSnapshot[] = NATIVE_TOOLBAR_SECTION_ORDER
-    .map((sectionId) => nativePanesBySection.get(sectionId))
-    .filter((pane): pane is NativePaneDefinition => Boolean(pane))
-    .map((pane) => ({
-      id: pane.sectionId,
-      label: pane.sectionId === 'account' ? accountTitle : pane.toolbarLabel,
-      paneId: pane.sectionId,
-      icon: pane.toolbarIcon,
-    }))
+  const toolbarItems = buildNativeToolbarItems(accountTitle)
 
   const panes = {} as Record<SettingsSectionId, NativeSettingsPaneSnapshot>
 

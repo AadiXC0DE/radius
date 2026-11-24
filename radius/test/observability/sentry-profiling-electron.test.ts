@@ -3,10 +3,12 @@ import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 
+import { electronBinarySkipReason } from '../helpers/electron-binary.ts'
+
 const require = createRequire(import.meta.url)
 
 test('the pinned Electron runtime emits CPU samples only for the diagnostic account', {
-  skip: process.platform !== 'darwin',
+  skip: electronBinarySkipReason(),
 }, (t) => {
   const script = String.raw`
     const assert = require('node:assert/strict')
@@ -15,7 +17,15 @@ test('the pinned Electron runtime emits CPU samples only for the diagnostic acco
     const { createRequire } = require('node:module')
     const sdkRequire = createRequire(fs.realpathSync(require.resolve('@sentry/electron/main')))
     const Sentry = sdkRequire('@sentry/node')
-    const { nodeProfilingIntegration } = require('@sentry/profiling-node')
+    let nodeProfilingIntegration
+    try {
+      ({ nodeProfilingIntegration } = require('@sentry/profiling-node'))
+    } catch (error) {
+      // The CPU profiler addon is built for Electron by scripts/rebuild-native-addons.cjs.
+      if (!/binary could not be found|sentry_cpu_profiler/.test(String(error && error.message))) throw error
+      console.log('SKIP: @sentry/profiling-node addon is not built for this Electron runtime')
+      process.exit(0)
+    }
     const { isFullSentryDiagnosticsUser, sentryDiagnosticTraceSampleRate } = require('./src/shared/observability/sentry-diagnostics.ts')
     const envelopes = []
     let user = null
@@ -63,6 +73,11 @@ test('the pinned Electron runtime emits CPU samples only for the diagnostic acco
     timeout: 30_000,
   })
   assert.equal(result.status, 0, result.stdout + result.stderr)
+  const skipped = /^SKIP: (.*)$/m.exec(result.stdout)
+  if (skipped) {
+    t.skip(skipped[1])
+    return
+  }
   assert.match(result.stdout, /"profiles":1/)
   t.diagnostic(result.stdout.trim())
 })

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test } from 'vitest'
 
 import { capOutputForDisplay, DEFAULT_TOOL_OUTPUT_DISPLAY_CAP } from '../output-cap'
 

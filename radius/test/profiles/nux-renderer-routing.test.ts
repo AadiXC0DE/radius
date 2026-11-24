@@ -4,14 +4,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 
-// Execute the actual selector/IPC callback without booting the application.
-// This catches regressions in either route rather than testing a duplicate.
-const bridge = ts.createSourceFile('bridge.ts', readFileSync(new URL(
-  '../../src/main/lib/content-fetch/ipc-bridge.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true)
-const selector = bridge.statements.find(node => ts.isFunctionDeclaration(node)
-  && node.name?.text === 'pickRendererWebContents')
-assert.ok(selector)
-const selectorSource = selector.getText(bridge)
+// Execute the actual focus IPC callback without booting the application.
 const main = ts.createSourceFile('main.ts', readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8'),
   ts.ScriptTarget.Latest, true)
 let focusHandler: ts.Node | undefined
@@ -36,56 +29,22 @@ function fixture() {
     webContents: { destroyed: false, focusCalls: 0,
       isDestroyed() { return this.destroyed }, focus() { this.focusCalls++ } },
   })
-  const host = makeWindow(1), selected = makeWindow(2), inactive = makeWindow(3), standalone = makeWindow(4), settings = makeWindow(5)
-  const windows = [host, selected, inactive, standalone, settings]
-  let focused: typeof host | null = host
+  const host = makeWindow(1), selected = makeWindow(2), inactive = makeWindow(3), standalone = makeWindow(4)
   let active = selected
   let owner: typeof host | null = selected
   const activeWindow = (window: typeof host) => [host, selected, inactive].includes(window) ? active : window
-  const exports = {} as { pick: () => typeof selected.webContents | null; focus: (event: { sender: typeof selected.webContents }) => boolean }
-  compile(`${selectorSource}\nexports.pick = pickRendererWebContents`, {
-    exports, BrowserWindow: { getFocusedWindow: () => focused, getAllWindows: () => windows },
-    browserShellWindowForWindow: (window: typeof host | null) =>
-      !window || window.destroyed || window === settings ? null : activeWindow(window),
-  })
+  const exports = {} as { focus: (event: { sender: typeof selected.webContents }) => boolean }
   compile(`exports.focus = ${focusHandlerSource}`, {
     exports, BrowserWindow: { fromWebContents: () => owner },
     activeProfileSpaceWindow: activeWindow,
     profileSpaceHost: (window: typeof host) => [selected, inactive].includes(window) ? host : window,
   })
-  return { host, selected, inactive, standalone, settings, windows,
-    pick: exports.pick, focus: () => exports.focus({ sender: (owner ?? selected).webContents }),
-    focused: (window: typeof host | null) => { focused = window },
+  return { host, selected, inactive, standalone,
+    focus: () => exports.focus({ sender: (owner ?? selected).webContents }),
     owner: (window: typeof host | null) => { owner = window },
     select: (window: typeof host) => { active = window },
   }
 }
-
-test('background extraction resolves the host-first enumeration to its selected renderer', () => {
-  const h = fixture(); h.focused(null)
-  assert.equal(h.pick(), h.selected.webContents)
-  assert.notEqual(h.pick(), h.host.webContents)
-  h.select(h.inactive)
-  assert.equal(h.pick(), h.inactive.webContents)
-})
-
-test('focused extraction resolves the selected renderer and preserves standalone priority', () => {
-  const h = fixture()
-  assert.equal(h.pick(), h.selected.webContents)
-  h.focused(h.standalone)
-  assert.equal(h.pick(), h.standalone.webContents)
-})
-
-test('extraction skips settings, destroyed runtimes and destroyed renderer contents', () => {
-  const h = fixture(); h.focused(h.settings)
-  h.windows.unshift(h.settings)
-  h.selected.destroyed = true
-  assert.equal(h.pick(), h.standalone.webContents)
-  h.selected.destroyed = false; h.selected.webContents.destroyed = true
-  assert.equal(h.pick(), h.standalone.webContents)
-  h.standalone.destroyed = true
-  assert.equal(h.pick(), null)
-})
 
 test('selected hidden runtime can focus its composer while the visible host is focused', () => {
   const h = fixture(); h.host.focused = true

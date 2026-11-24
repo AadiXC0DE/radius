@@ -1,42 +1,59 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
-import vm from 'node:vm'
-import ts from 'typescript'
-import type { ProfileRegistry } from '../../src/main/features/profiles/registry/profile-registry'
-import type { ProfileStoreData } from '../../src/main/features/profiles/registry/types'
+import { parse } from 'smol-toml'
 
-test('markOpened persists runtime metadata without synchronizing profile preferences', () => {
-  const source = readFileSync(new URL('../../src/main/features/profiles/registry/profile-registry.ts', import.meta.url), 'utf8')
-  const executable = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  const runtime: ProfileStoreData[] = []
-  let preferenceWrites = 0
-  const data: ProfileStoreData = { version: 1, defaultProfileId: 'work', profiles: [
+type RegistryModule = typeof import('../../src/main/features/profiles/registry/profile-registry')
+
+// Bundle the real registry, store and config modules; only Electron's app path is faked.
+async function loadRegistry(userData: string): Promise<RegistryModule> {
+  const root = resolve(import.meta.dirname, '../..')
+  const esbuild = createRequire(import.meta.resolve('vite'))('esbuild')
+  const bundle = await esbuild.build({
+    stdin: { contents: `export * from './src/main/features/profiles/registry/profile-registry'`, resolveDir: root },
+    bundle: true, write: false, platform: 'node', format: 'cjs', tsconfig: join(root, 'tsconfig.node.json'), logLevel: 'silent',
+    plugins: [{ name: 'test-electron', setup(build: { onResolve: (options: { filter: RegExp }, callback: (args: { path: string }) => unknown) => void; onLoad: (options: { filter: RegExp; namespace: string }, callback: (args: { path: string }) => unknown) => void }) {
+      build.onResolve({ filter: /^(electron|@sentry\/.*)$/ }, args => ({ path: args.path, namespace: 'fixture' }))
+      build.onLoad({ filter: /.*/, namespace: 'fixture' }, args => ({ contents: args.path === 'electron'
+        ? `module.exports={app:{getPath:()=>${JSON.stringify(userData)}},shell:{},session:{}};`
+        : 'module.exports = new Proxy({}, {get: () => () => undefined});' }))
+    } }],
+  })
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(join(root, 'package.json')), module, module.exports)
+  return module.exports as RegistryModule
+}
+
+test('markOpened persists runtime metadata without synchronizing profile preferences', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'radius-profile-runtime-'))
+  const userData = join(home, 'user-data'); mkdirSync(userData)
+  const oldHome = process.env.RADIUS_HOME; process.env.RADIUS_HOME = home
+  t.after(() => { if (oldHome === undefined) delete process.env.RADIUS_HOME; else process.env.RADIUS_HOME = oldHome; rmSync(home, { recursive: true, force: true }) })
+  const configPath = join(home, 'config.toml')
+  const storePath = join(userData, 'browser-shell-profiles.json')
+  writeFileSync(configPath, '[browser]\ndefault_profile = "work"\n\n[profiles.work]\nname = "Current config name"\n\n[profiles.personal]\nname = "Personal"\n')
+  writeFileSync(storePath, JSON.stringify({ version: 1, profiles: [
     { id: 'work', name: 'Old cached name', avatar: '', partition: 'persist:work', createdAtMs: 1 },
     { id: 'personal', name: 'Personal', avatar: '', partition: 'persist:personal', createdAtMs: 2 },
-  ] }
-  const exports = {} as { createProfileRegistry: () => ProfileRegistry }
-  vm.runInNewContext(executable, { exports, require: (name: string) => {
-    if (name === './profile-store') return {
-      loadProfiles: () => structuredClone(data),
-      saveProfiles: () => { preferenceWrites++ },
-      saveProfileRuntimeState: (value: ProfileStoreData) => runtime.push(structuredClone(value)),
-    }
-    if (name.endsWith('/profile-config')) return {
-      configuredProfile: (profile: object) => ({ ...profile, name: 'Current config name' }),
-      configuredDefaultProfile: () => 'work',
-    }
-    return { isProfileColorId: () => true }
-  } })
-  const registry = exports.createProfileRegistry()
+  ] }))
+  const registry = (await loadRegistry(userData)).createProfileRegistry()
+  const config = readFileSync(configPath, 'utf8')
+
   assert.equal(registry.markOpened('work', 123)?.name, 'Current config name')
-  assert.equal(runtime.length, 1)
-  assert.equal(runtime[0]?.profiles[0]?.lastOpenedAtMs, 123)
-  assert.equal(runtime[0]?.profiles[1]?.lastOpenedAtMs, undefined)
-  assert.equal(preferenceWrites, 0)
+  assert.equal(readFileSync(configPath, 'utf8'), config, 'opening a profile must not rewrite preferences')
+  const stored = JSON.parse(readFileSync(storePath, 'utf8')) as { profiles: Array<Record<string, unknown>> }
+  assert.equal(stored.profiles.find(profile => profile.id === 'work')?.lastOpenedAtMs, 123)
+  assert.equal(stored.profiles.find(profile => profile.id === 'personal')?.lastOpenedAtMs, undefined)
   assert.equal(registry.markOpened('missing', 456), null)
+
+  writeFileSync(storePath, 'sentinel')
   registry.markOpened('work', 123)
-  assert.equal(runtime.length, 1, 'unchanged metadata needs no write')
+  assert.equal(readFileSync(storePath, 'utf8'), 'sentinel', 'unchanged metadata needs no write')
+
   registry.renameProfile('work', 'New name')
-  assert.equal(preferenceWrites, 1, 'actual preference edits retain the normal save path')
+  const profiles = parse(readFileSync(configPath, 'utf8')).profiles as Record<string, { name?: string }>
+  assert.equal(profiles.work?.name, 'New name', 'actual preference edits retain the normal save path')
 })
