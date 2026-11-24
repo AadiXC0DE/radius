@@ -105,6 +105,10 @@ app.whenReady().then(async () => {
         }
       return results;
     })()`)
+    // Gutter between sibling panes: each leaf's 3px margin plus the 6px resize
+    // handle (browser-shell.css, .browser-split-child > .browser-split-cell
+    // and .browser-split-resize-handle).
+    const gutter = 3 + 6 + 3
     const near = (actual, expected, entry) => assert.ok(Math.abs(actual - expected) < 0.02,
       `${actual} != ${expected}: ${JSON.stringify(entry)}`)
     for (const entry of spacingCases) {
@@ -112,14 +116,14 @@ app.whenReady().then(async () => {
       if (axis === 'horizontal') {
         near(b.top, a.top, entry); near(c.bottom, a.bottom, entry)
         near(b.left, c.left, entry); near(b.right, c.right, entry)
-        near(c.top - b.bottom, 14, entry)
-        near(nestedFirst ? a.left - b.right : b.left - a.right, 14, entry)
+        near(c.top - b.bottom, gutter, entry)
+        near(nestedFirst ? a.left - b.right : b.left - a.right, gutter, entry)
         near(a.width, b.width, entry)
       } else {
         near(b.left, a.left, entry); near(c.right, a.right, entry)
         near(b.top, c.top, entry); near(b.bottom, c.bottom, entry)
-        near(c.left - b.right, 14, entry)
-        near(nestedFirst ? a.top - b.bottom : b.top - a.bottom, 14, entry)
+        near(c.left - b.right, gutter, entry)
+        near(nestedFirst ? a.top - b.bottom : b.top - a.bottom, gutter, entry)
         near(a.height, b.height, entry)
       }
       near(fullscreen.left, 0, entry); near(fullscreen.top, 0, entry)
