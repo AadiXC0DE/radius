@@ -1517,10 +1517,15 @@ export class TabWorkspaceModel {
     return { nativeResult, snapshot: this.pending, tabId: nativeResult.tabId }
   }
 
-  /** Remove one tab from its split while keeping the tab alive as its own slot. */
+  /**
+   * Remove one tab from its split while keeping the tab alive as its own slot,
+   * then activate it. `unsplitTabIds` replaces the tabs to remove, in order, so
+   * a split of three or more panes can dissolve in one commit.
+   */
   unsplitTab(
     tabId: number,
     options: {
+      unsplitTabIds?: readonly number[]
       closeEmptyWindow?: boolean
       cause?: BrowserShellElectronWebContentsCurrentWindowOperationCause
       expectedRevision?: number
@@ -1528,6 +1533,9 @@ export class TabWorkspaceModel {
   ): WorkspaceSplitOutcome | null {
     if (!this.native || !this.pending.orderedTabIds.includes(tabId)) return null
     const cause = options.cause ?? { source: 'radius', label: 'workspace.unsplit-tab' }
+    const unsplitTabIds = [...new Set(options.unsplitTabIds ?? [tabId])]
+      .filter((candidate) => this.pending.orderedTabIds.includes(candidate))
+    if (unsplitTabIds.length === 0) return null
     const nativeResult = this.native.applyTransaction({
       label: cause.label ?? 'workspace.unsplit-tab',
       cause,
@@ -1535,7 +1543,11 @@ export class TabWorkspaceModel {
         ? { expectedRevision: options.expectedRevision }
         : {}),
       operations: [
-        { type: 'unsplitTab', tab: tabId, options: { closeEmptyWindow: options.closeEmptyWindow } },
+        ...unsplitTabIds.map((tab) => ({
+          type: 'unsplitTab' as const,
+          tab,
+          options: { closeEmptyWindow: options.closeEmptyWindow },
+        })),
         { type: 'activateTab', tab: tabId },
       ],
     })

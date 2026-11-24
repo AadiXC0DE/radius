@@ -795,6 +795,7 @@ test('runtime service routes native split commands through the split lifecycle s
     { anchorTabId: 41 },
   ), 44)
   await source.getSnapshot().separateTabFromSplit(41)
+  await source.getSnapshot().separateTabFromSplit(41, { wholeSplit: true })
   await source.getSnapshot().moveSplitTab(41, 'right')
   await source.getSnapshot().focusSplitCell('cell-41')
   await source.getSnapshot().focusAdjacentSplitPane('next')
@@ -807,6 +808,7 @@ test('runtime service routes native split commands through the split lifecycle s
     ['split-tab-with-new-tab', 'right'],
     ['split-tab-with-url', 'https://example.com', 'left', { anchorTabId: 41 }],
     ['separate-tab-from-split', 41],
+    ['separate-tab-from-split', 41, { wholeSplit: true }],
     ['move-split-tab', 41, 'right'],
     ['focus-split-cell', 'cell-41'],
     ['focus-adjacent-split-pane', 'next'],

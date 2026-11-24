@@ -41,6 +41,11 @@ export type RendererSplitRevisionOptions = {
   expectedRevision?: number
 }
 
+export type RendererSeparateTabOptions = RendererSplitRevisionOptions & {
+  /** Dissolve the whole split, leaving every pane as its own tab. */
+  wholeSplit?: boolean
+}
+
 export type RendererSplitTabWithTabOptions = RendererSplitRevisionOptions & {
   anchorTabId?: number
   createNewTabForSameSplitDrop?: boolean
@@ -487,7 +492,7 @@ export class RendererTabSplitService {
 
   readonly separateTabFromSplit = async (
     tabId: number,
-    options: RendererSplitRevisionOptions = {},
+    options: RendererSeparateTabOptions = {},
   ): Promise<void> => {
     const binding = this.binding
     const owner = this.owner
@@ -496,11 +501,19 @@ export class RendererTabSplitService {
     const before = binding.workspaceModel.getLatest()
     if (!matchesExpectedRevisions(before, options)) return
     const sourceSlot = findSlotContainingTab(before.splits, tabId)
-    if (!sourceSlot || visibleTabIds(sourceSlot.root).length <= 1) return
+    const splitTabIds = sourceSlot ? visibleTabIds(sourceSlot.root) : []
+    if (splitTabIds.length <= 1) return
+    // A whole split dissolves once every pane but one has left it. Removing
+    // from the end keeps each tab at its place in the tab order: a tab taken
+    // from the middle is moved past the panes that stay split.
     const outcome = binding.workspaceModel.unsplitTab(tabId, {
       closeEmptyWindow: false,
-      cause: { source: 'radius', label: 'runtime.separate-tab-from-split' },
+      cause: {
+        source: 'radius',
+        label: options.wholeSplit ? 'runtime.unsplit-tabs' : 'runtime.separate-tab-from-split',
+      },
       expectedRevision: options.expectedRevision ?? before.nativeRevision,
+      ...(options.wholeSplit ? { unsplitTabIds: splitTabIds.slice(1).reverse() } : {}),
     })
     if (!outcome) return
     this.commit(owner, {

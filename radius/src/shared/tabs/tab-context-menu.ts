@@ -21,6 +21,7 @@ export const TAB_CONTEXT_MENU_ACTIONS = [
   'add-left-split',
   'add-right-split',
   'separate-tab-from-split',
+  'unsplit-tabs',
   'pin-tab',
   'unpin-tab',
   'close-tab',

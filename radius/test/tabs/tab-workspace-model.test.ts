@@ -3057,4 +3057,16 @@ test('unsplit, move, and resize all fold their committed layout snapshots', () =
   const unsplit = model.unsplitTab(2, { closeEmptyWindow: false })
   assert.ok(unsplit)
   assert.equal(unsplit.snapshot.splits.slots.length, 2)
+  assert.deepEqual(transactions[2]?.operations, [
+    { type: 'unsplitTab', tab: 2, options: { closeEmptyWindow: false } },
+    { type: 'activateTab', tab: 2 },
+  ])
+
+  model.unsplitTab(1, { closeEmptyWindow: false, unsplitTabIds: [2, 2, 99] })
+  assert.deepEqual(transactions[3]?.operations, [
+    { type: 'unsplitTab', tab: 2, options: { closeEmptyWindow: false } },
+    { type: 'activateTab', tab: 1 },
+  ], 'the listed tabs leave the split in one transaction; unknown and repeated ids are dropped')
+  assert.equal(model.unsplitTab(1, { unsplitTabIds: [99] }), null)
+  assert.equal(transactions.length, 4)
 })

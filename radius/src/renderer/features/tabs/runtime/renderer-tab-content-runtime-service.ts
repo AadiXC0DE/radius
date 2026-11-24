@@ -1424,8 +1424,8 @@ export class RendererTabContentRuntimeService {
       splitTabWithUrl: (...args) => this.currentBinding(owner)
         ? this.tabSplit.splitTabWithUrl(...args)
         : Promise.resolve(null),
-      separateTabFromSplit: (tabId) => this.currentBinding(owner)
-        ? this.tabSplit.separateTabFromSplit(tabId)
+      separateTabFromSplit: (...args) => this.currentBinding(owner)
+        ? this.tabSplit.separateTabFromSplit(...args)
         : Promise.resolve(),
       moveSplitTab: (tabId, direction) => this.currentBinding(owner)
         ? this.tabSplit.moveSplitTab(tabId, direction)

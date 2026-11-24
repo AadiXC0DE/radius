@@ -203,6 +203,8 @@ export class NativeBrowserShellContextMenuService {
       void addSplit('right')
     } else if (result.action === 'separate-tab-from-split') {
       void actions.separateTabFromSplit(intent.tabId)
+    } else if (result.action === 'unsplit-tabs') {
+      void actions.separateTabFromSplit(intent.tabId, { wholeSplit: true })
     } else if (result.action === 'reload-tab') {
       actions.reload({ tabId: intent.tabId })
     } else if (result.action === 'duplicate-tab') {

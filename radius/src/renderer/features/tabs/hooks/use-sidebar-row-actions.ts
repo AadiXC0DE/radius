@@ -84,7 +84,10 @@ type UseSidebarRowActionsOptions = {
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
   reload: (options?: { tabId?: number | null }) => void
   restoreLastRecentlyClosedEntry: () => void | Promise<unknown>
-  separateTabFromSplit: (tabId: number) => void | Promise<void>
+  separateTabFromSplit: (
+    tabId: number,
+    options?: { wholeSplit?: boolean },
+  ) => void | Promise<void>
   moveSplitTab: (tabId: number, direction: 'left' | 'right') => void | Promise<void>
   setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => void | Promise<void>
   setEditingTabGroupId: (groupId: string | null) => void
@@ -296,6 +299,8 @@ export function useSidebarRowActions({
         void addSplit('right')
       } else if (result.action === 'separate-tab-from-split') {
         void separateTabFromSplit(tabId)
+      } else if (result.action === 'unsplit-tabs') {
+        void separateTabFromSplit(tabId, { wholeSplit: true })
       } else if (result.action === 'reload-tab') {
         reload({ tabId })
       } else if (result.action === 'duplicate-tab') {

@@ -816,6 +816,56 @@ test('separate and move commands require a live multi-leaf slot and use its curr
   ])
 })
 
+test('whole-split separation removes every pane but one in a single command', async () => {
+  const threePaneSplit = (tabIds: readonly number[]) => splitLayoutSnapshot({
+    orderedTabIds: [1, 2, 3],
+    displayTabIds: [1, 2, 3],
+    splits: {
+      slots: [{
+        id: 'slot-split',
+        root: {
+          kind: 'split',
+          id: 'split-1',
+          axis: 'horizontal',
+          children: tabIds.map((tabId) => ({ kind: 'leaf', id: `cell-${tabId}`, tabId })),
+          sizes: tabIds.map(() => 1 / tabIds.length),
+        },
+      }],
+      activeSlotId: 'slot-split',
+      focusedCellId: 'cell-2',
+    },
+  })
+  const run = async (before: WorkspaceSnapshot, tabId: number, wholeSplit: boolean) => {
+    const service = new RendererTabSplitService()
+    const calls: unknown[] = []
+    service.bind({}, binding(before, {
+      workspaceModel: {
+        ...binding(before).workspaceModel,
+        unsplitTab: (id, options) => {
+          calls.push([id, options?.unsplitTabIds ?? null, options?.cause?.label])
+          return splitOutcome(workspaceSnapshot({ nativeRevision: 18, nativeLayoutRevision: 5 }))
+        },
+      },
+    }))
+    await service.separateTabFromSplit(tabId, { wholeSplit })
+    return calls
+  }
+
+  assert.deepEqual(await run(threePaneSplit([1, 2, 3]), 2, true), [
+    [2, [3, 2], 'runtime.unsplit-tabs'],
+  ], 'panes leave from the end so the tab order survives')
+  assert.deepEqual(await run(threePaneSplit([1, 2, 3]), 1, true), [
+    [1, [3, 2], 'runtime.unsplit-tabs'],
+  ])
+  assert.deepEqual(await run(splitLayoutSnapshot(), 1, true), [
+    [1, [2], 'runtime.unsplit-tabs'],
+  ], 'a two-pane split needs only the one removal')
+  assert.deepEqual(await run(threePaneSplit([1, 2, 3]), 2, false), [
+    [2, null, 'runtime.separate-tab-from-split'],
+  ], 'separating one tab leaves the other panes split')
+  assert.deepEqual(await run(workspaceSnapshot(), 2, true), [])
+})
+
 test('move does not publish when Electron does not advance layout revision', async () => {
   const service = new RendererTabSplitService()
   const owner = {}

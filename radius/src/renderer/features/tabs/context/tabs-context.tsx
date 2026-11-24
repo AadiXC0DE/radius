@@ -169,7 +169,7 @@ export interface TabsContextProps {
   ) => Promise<void>
   splitTabWithNewTab: (direction?: SplitDirection) => Promise<number | null>
   splitTabWithUrl: (url: string, direction?: SplitDirection) => Promise<number | null>
-  separateTabFromSplit: (tabId: number) => Promise<void>
+  separateTabFromSplit: (tabId: number, options?: { wholeSplit?: boolean }) => Promise<void>
   moveSplitTab: (tabId: number, direction: 'left' | 'right') => Promise<void>
   openChatSplit: (options?: OpenChatSplitOptions) => Promise<number | null>
   openChatInCurrentTab: (options?: OpenChatInCurrentTabOptions) => Promise<number | null>

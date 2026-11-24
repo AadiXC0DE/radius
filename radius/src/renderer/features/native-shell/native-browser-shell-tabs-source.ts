@@ -25,6 +25,7 @@ import type {
   WorkspaceSnapshot,
 } from '@renderer/features/tabs/workspace/tab-workspace-model'
 import type {
+  RendererSeparateTabOptions,
   RendererSplitRevisionOptions,
   RendererSplitTabWithNewTabOptions,
   RendererSplitTabWithTabOptions,
@@ -157,7 +158,7 @@ export interface NativeBrowserShellTabsSourceSnapshot {
     direction?: 'left' | 'right' | 'up' | 'down',
     options?: RendererSplitTabWithUrlOptions,
   ) => Promise<number | null>
-  separateTabFromSplit: (tabId: number, options?: RendererSplitRevisionOptions) => Promise<void>
+  separateTabFromSplit: (tabId: number, options?: RendererSeparateTabOptions) => Promise<void>
   moveSplitTab: (
     tabId: number,
     direction: 'left' | 'right',
