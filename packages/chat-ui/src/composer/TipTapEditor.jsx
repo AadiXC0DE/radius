@@ -180,7 +180,9 @@ export function TipTapEditor({ value, onChange, onContentChange, onLongTextPaste
     React.useEffect(() => {
         if (!editor)
             return;
-        editor.setEditable(!disabled);
+        // Editable state is not a content edit. TipTap emits onUpdate by default,
+        // which can publish the initial empty document before restored value sync.
+        editor.setEditable(!disabled, false);
     }, [disabled, editor]);
     React.useLayoutEffect(() => {
         if (!disabled || !editor)
