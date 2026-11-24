@@ -121,7 +121,7 @@ try {
   assert.equal(await win.webContents.executeJavaScript('document.activeElement.className'), 'chat-inspector-toggle')
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ ok: true, checks: ['trusted IPC', 'compact card under 220px', 'details collapsed by default', 'no duplicate PR attachment', 'live PR change', 'subagent drilldown', 'PR open', 'durable detach', 'draft preservation', 'narrow card', 'disclosure persistence', 'focus restoration'], cardBounds, actions, display }, null, 2))
   console.log('Inspector Electron smoke passed')
-  clearTimeout(deadline); win.destroy(); service.close(); db.close?.(); app.exit(0)
+  clearTimeout(deadline); win.destroy(); service.close(); app.exit(0)
 } catch (error) { console.error(error); clearTimeout(deadline); app.exit(1) }
 }
 void main().catch(error => { console.error(error); app.exit(1) })

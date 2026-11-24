@@ -32,7 +32,8 @@ type FakeContentViewPage = {
   dispatch(channel: string, payload: unknown): void
 }
 
-type ShimWindow = Window & {
+// The shim starts with a partial preload bridge and installs the missing APIs.
+type ShimWindow = Omit<Window, 'browserShell' | 'chrome'> & {
   contentViewPage?: FakeContentViewPage
   browserShell?: Record<string, unknown>
   chrome?: Record<string, unknown>

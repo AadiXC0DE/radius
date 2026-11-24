@@ -1,4 +1,3 @@
-import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChatInspector } from '../../../src/renderer/features/chat/inspector/chat-inspector'
 import type { ChatInspectorApi } from '../../../src/shared/chat/inspector'

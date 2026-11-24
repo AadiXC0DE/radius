@@ -53,7 +53,7 @@ test('recovery copy survives restart and replacement threads without resurrectin
     assert.equal(store.list('chat').length, 0)
     await service.deleteConversation('chat')
     assert.equal(store.syncedThread('chat'), null)
-  } finally { service.close(); db.close?.() }
+  } finally { service.close() }
 })
 
 test('metadata reconnects immediately after exit/error; old process events cannot close its successor', async () => {

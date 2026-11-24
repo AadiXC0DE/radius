@@ -15,16 +15,14 @@ import { requestChatInspectorOpen, subscribeChatInspectorOpen } from '../../src/
 
 test('Codex native home follows the thread, not the active account or process environment', () => {
   const db = openAgentChatDatabase({ dbPath: ':memory:' })
-  try {
-    const store = new CodexBridgeThreadStore(db)
-    store.setCodexThreadId('chat-a', 'thread-a')
-    store.setCodexThreadId('chat-b', 'thread-b')
-    store.setCodexHome('thread-a', '/homes/chatgpt')
-    store.setCodexHome('thread-b', '/homes/api-key')
-    assert.equal(store.getCodexHome('thread-a'), '/homes/chatgpt')
-    assert.equal(new CodexBridgeThreadStore(db).getCodexHome('thread-b'), '/homes/api-key')
-    assert.equal(store.getCodexHome('legacy'), null)
-  } finally { db.close?.() }
+  const store = new CodexBridgeThreadStore(db)
+  store.setCodexThreadId('chat-a', 'thread-a')
+  store.setCodexThreadId('chat-b', 'thread-b')
+  store.setCodexHome('thread-a', '/homes/chatgpt')
+  store.setCodexHome('thread-b', '/homes/api-key')
+  assert.equal(store.getCodexHome('thread-a'), '/homes/chatgpt')
+  assert.equal(new CodexBridgeThreadStore(db).getCodexHome('thread-b'), '/homes/api-key')
+  assert.equal(store.getCodexHome('legacy'), null)
 })
 
 test('native inspector click survives lazy page activation and stays conversation-scoped', () => {
@@ -147,7 +145,7 @@ test('end-to-end: discovery, primary badge, persistent detach, stale state and s
     const reopenedStore = new InspectorAttachmentStore(f.db)
     assert.deepEqual(reopenedStore.preferences('chat').dismissed, [identity.key])
     await f.service.deleteConversation('chat'); assert.deepEqual(reopenedStore.preferences('chat').dismissed, [])
-  } finally { f.service.close(); f.db.close?.() }
+  } finally { f.service.close() }
 })
 
 test('native Codex migration retains a conversation recovery copy after acknowledgement', async () => {
@@ -159,7 +157,7 @@ test('native Codex migration retains a conversation recovery copy after acknowle
     assert.equal(f.store.syncedThread('chat'), 'thread')
     const detached = await f.service.request({ action: 'detach', conversationId: 'chat', kind: 'pull_request', key: identity.key })
     assert.equal(detached.attachments.length, 0)
-  } finally { f.service.close(); f.db.close?.() }
+  } finally { f.service.close() }
 })
 
 test('real Git distinguishes a linked worktree and reports local file changes', async () => {
