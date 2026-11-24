@@ -30,22 +30,32 @@ if (!files.length) {
   process.exit(0)
 }
 console.log(`[e2e] ${files.length} of ${requested.length || e2e.length} files${process.env.RADIUS_TEST_SHARD ? ` (shard ${process.env.RADIUS_TEST_SHARD})` : ''}`)
-// Files that measure frame timing (animation budgets, capture coverage) run
-// alone after the rest: next to another file's app launch and bundling, a
-// 6-core runner drops them to 70-180 ms frames.
+// Three phases, each a separate test run:
+// 1. Built-app files, two at a time: each launches its own app, and two keeps
+//    them from starving each other for CPU and window-server time on a 6-core
+//    runner.
+// 2. Files that measure frame timing (animation budgets, capture coverage),
+//    one at a time: next to another file's launch and bundling, a 6-core
+//    runner drops them to 70-180 ms frames.
+// 3. Files that start Radius through electron-vite dev, one at a time and
+//    last: dev rebuilds out/main and out/preload in place (emptying them
+//    first), which would wipe a built-app test's bundle and the instrumented
+//    copies it keeps next to main.js mid-test.
 const timingSensitive = new Set([
   'test/chat-streaming/worked-disclosure-layout-radius-e2e.test.mjs',
   'test/native-shell/native-split-flash-electron.test.mjs',
 ])
-const run = (batch, concurrency) => batch.length === 0 ? 0 : spawnSync('pnpm', ['exec', 'tsx', '--tsconfig',
-  'tsconfig.test.json', '--test', `--test-concurrency=${concurrency}`,
+const launchesDev = file => /\['dev'\]|run-electron-vite-dev/.test(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'))
+const devFiles = files.filter(launchesDev)
+const timingFiles = files.filter(file => timingSensitive.has(file) && !devFiles.includes(file))
+const builtFiles = files.filter(file => !devFiles.includes(file) && !timingFiles.includes(file))
+const run = (group, concurrency) => group.length === 0 ? 0 : spawnSync('pnpm', ['exec', 'tsx', '--tsconfig', 'tsconfig.test.json', '--test', `--test-concurrency=${concurrency}`,
   // TAP whatever the terminal (the virtual-display wrapper gives a TTY), and no
   // single hung test may take a shard's whole time budget.
-  '--test-reporter=tap', '--test-timeout=900000', ...batch], {
+  '--test-reporter=tap', '--test-timeout=900000', ...group], {
   cwd: radiusRoot, stdio: 'inherit',
 }).status ?? 1
-// Each file launches its own app; two at a time keeps them from starving
-// each other for CPU and window-server time on a 6-core runner.
-const shared = run(files.filter(file => !timingSensitive.has(file)), 2)
-const alone = run(files.filter(file => timingSensitive.has(file)), 1)
-process.exit(shared || alone)
+const builtStatus = run(builtFiles, 2)
+const timingStatus = run(timingFiles, 1)
+const devStatus = run(devFiles, 1)
+process.exit(builtStatus || timingStatus || devStatus)
