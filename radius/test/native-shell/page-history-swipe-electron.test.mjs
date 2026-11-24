@@ -9,13 +9,19 @@ import console from 'node:console'
 import { setTimeout, clearTimeout } from 'node:timers'
 
 test('native page history swipes defer to Chromium scrolling and overscroll policy', {
-  skip: process.platform !== 'darwin' || !process.env.RADIUS_ELECTRON_EXEC_PATH || !process.env.CODEX_VIRTUAL_DISPLAY_ID,
+  // Exercises only the Electron fork (RenderWidgetHostViewCocoa history swipes,
+  // clipping and the browserTabSession viewport API); no Radius code runs. It
+  // belongs with the fork's own tests, so app CI skips it.
+  skip: process.env.CI ? 'Electron fork behavior; run it in the fork, not in Radius CI'
+    : process.platform !== 'darwin' || !process.env.RADIUS_ELECTRON_EXEC_PATH || !process.env.CODEX_VIRTUAL_DISPLAY_ID,
   timeout: 70_000,
 }, async () => {
   const dir = await mkdtemp(join(process.env.RADIUS_HISTORY_OUTPUT ?? tmpdir(), 'page-history-swipe-'))
-  assert(process.env.RADIUS_NODE_HEADERS, 'Use the exact Electron lane Node headers')
+  // RADIUS_ELECTRON_NODE_HEADERS is the name the other native probes (and CI) use.
+  const headers = process.env.RADIUS_ELECTRON_NODE_HEADERS || process.env.RADIUS_NODE_HEADERS
+  assert(headers, 'Use the exact Electron lane Node headers (RADIUS_ELECTRON_NODE_HEADERS)')
   execFileSync('/usr/bin/clang++', ['-std=c++17', '-shared', '-fPIC', '-undefined', 'dynamic_lookup', '-fobjc-arc',
-    '-framework', 'AppKit', '-I', process.env.RADIUS_NODE_HEADERS,
+    '-framework', 'AppKit', '-I', headers,
     join(import.meta.dirname, 'fixtures/page-history-swipe-probe.mm'), '-o', join(dir, 'probe.node')])
   const env = { ...process.env, RADIUS_HISTORY_TEST_DIR: dir, BROWSER_SHELL_SUPPRESS_WINDOW_ACTIVATION: '1' }
   delete env.ELECTRON_RUN_AS_NODE
