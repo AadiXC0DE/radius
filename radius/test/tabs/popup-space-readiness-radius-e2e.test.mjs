@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import console from 'node:console'
@@ -109,6 +109,10 @@ test('standalone login popup shows without a Space sidebar, completes and retrie
     await writeFile(join(runDir, 'result.json'), JSON.stringify({ passed: true, input: 'trusted-CDP', results }, null, 2))
   } catch (error) {
     await writeFile(join(runDir, 'result.json'), JSON.stringify({ passed: false, input: 'trusted-CDP', error: error.stack, results }, null, 2))
+    // CI keeps no artifacts: surface the failing launch's own log tail.
+    const generation = processes.length
+    const log = await readFile(join(runDir, `app-${generation}.log`), 'utf8').catch(() => '')
+    console.log(`--- app-${generation}.log tail ---\n${log.slice(-6000)}`)
     throw error
   } finally {
     for (const app of processes) if (!app.exit) await app.cleanupFailure()

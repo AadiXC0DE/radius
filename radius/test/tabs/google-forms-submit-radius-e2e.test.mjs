@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 import WebSocket from 'ws'
+import { macosEventPostingAccess } from '../helpers/macos-event-posting.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, '../../..')
@@ -631,7 +632,11 @@ function createGoogleFormLikeServer() {
 if (process.platform !== 'darwin') {
   test('Radius submits a Google Forms-shaped page without crashing', { skip: 'macOS local Electron smoke only' }, () => {})
 } else {
-  test('Radius submits a Google Forms-shaped page without crashing', { timeout: 180_000 }, async () => {
+  // The form is filled and submitted with posted CGEvent clicks on macOS.
+  const nativeInput = macosEventPostingAccess()
+  test('Radius submits a Google Forms-shaped page without crashing', {
+    skip: nativeInput.allowed ? false : nativeInput.reason, timeout: 180_000,
+  }, async () => {
     const electronPath = discoverElectronPath()
     const userDataDir = await mkdtemp(join(tmpdir(), 'radius-google-forms-e2e-'))
     await mkdir(dirname(debugLogPath), { recursive: true })
