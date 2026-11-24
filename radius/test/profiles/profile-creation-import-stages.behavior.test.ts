@@ -8,6 +8,7 @@ import * as startup from '../../src/shared/profiles/imported-tabs-startup'
 import * as conversion from '../../src/shared/profiles/imported-tabs-session'
 import * as palette from '../../src/shared/profiles/palette'
 import * as sources from '../../src/shared/profiles/import-sources'
+import { DEFAULT_SEARCH_PROVIDER, getSearchProviderById, type SearchProvider } from '../../src/shared/navigation/intent'
 import type { BrowserShellProfileRecord, ImportBrowserProfileInput } from '../../src/shared/profiles/contracts'
 
 const require = createRequire(import.meta.url)
@@ -40,7 +41,7 @@ function input(): ImportBrowserProfileInput {
   }
 }
 
-function fixture() {
+function fixture(nativeSearchProvider?: SearchProvider) {
   const events: string[] = []
   const stages: string[] = []
   const failures: Array<{ source: string; stage: string; message: string }> = []
@@ -56,7 +57,8 @@ function fixture() {
     },
   }
   const browserSession = {
-    getBrowserProfile: () => ({ name: 'Synthetic', import: { success: true, imported: [], warnings: [] } }),
+    getBrowserProfile: () => ({ name: 'Synthetic', searchProvider: nativeSearchProvider,
+      import: { success: true, imported: [], warnings: [] } }),
     setSearchProviderPrefs: (patch: unknown) => { searchPrefs.push(patch); return true },
     importStartupTabs: () => {
       events.push('preload-start')
@@ -71,7 +73,7 @@ function fixture() {
     '@shared/profiles/imported-tabs-startup': startup,
     '@shared/profiles/imported-tabs-session': conversion,
     '@shared/profiles/palette': palette,
-    '@shared/navigation/intent': { DEFAULT_SEARCH_PROVIDER: 'google' },
+    '@shared/navigation/intent': { DEFAULT_SEARCH_PROVIDER },
     '@main/features/profiles/registry/profile-registry': { getProfileRegistry: () => registry },
     '@main/features/profiles/registry/partition': { buildProfilePartition: (id: string) => `persist:${id}` },
     '@main/features/downloads/session': { registerDownloadsForSession() {} },
@@ -127,14 +129,56 @@ const tick = () => new Promise((done) => setTimeout(done, 0))
 test('a new blank profile uses Google search, both in its record and in the engine preferences', () => {
   const f = fixture()
   const profile = f.creation.createProfile({ name: 'Blank' })
-  assert.equal(profile.searchProvider, 'google')
-  assert.deepEqual(JSON.parse(JSON.stringify(f.searchPrefs)), [{ searchProvider: 'google' }])
+  assert.deepEqual(profile.searchProvider, DEFAULT_SEARCH_PROVIDER)
+  assert.deepEqual(JSON.parse(JSON.stringify(f.searchPrefs)), [{ searchProvider: DEFAULT_SEARCH_PROVIDER }])
 })
 
 test('an imported profile keeps the search engine it brought instead of being forced to Google', () => {
   const f = fixture()
   const profile = f.creation.importBrowserProfile(input())
   assert.equal(profile.searchProvider, undefined)
+  assert.deepEqual(f.searchPrefs, [])
+})
+
+// These are production-module unit regressions, not packaged-app/UI evidence.
+for (const sourceProfilePath of ['/synthetic/Library/Safari', '/synthetic/Safari Export.zip']) {
+  test(`a new Safari import defaults to Google without imported search preferences (${sourceProfilePath})`, () => {
+    const f = fixture()
+    const profile = f.creation.importBrowserProfile({ ...input(), sourceBrowser: 'safari', sourceProfilePath })
+    assert.equal(f.createOptions[0].browserProfilePath, undefined,
+      'Safari does not copy a Chromium profile containing a selected search engine')
+    assert.deepEqual(profile.searchProvider, DEFAULT_SEARCH_PROVIDER)
+    assert.deepEqual(JSON.parse(JSON.stringify(f.searchPrefs)), [{ searchProvider: DEFAULT_SEARCH_PROVIDER }])
+  })
+}
+
+for (const sourceBrowser of Object.keys(sources.CHROMIUM_IMPORT_SOURCES) as sources.ChromiumImportSource[]) {
+  test(`${sourceBrowser} import retains an explicitly imported DuckDuckGo selection`, () => {
+    const provider = getSearchProviderById('duckduckgo')!
+    const f = fixture(provider)
+    const profile = f.creation.importBrowserProfile({ ...input(), sourceBrowser })
+    assert.deepEqual(profile.searchProvider, provider)
+    assert.deepEqual(f.searchPrefs, [], 'an imported choice must not be replaced with a default')
+  })
+}
+
+test('an explicit provider supplied when ensuring a Safari profile is not replaced with Google', () => {
+  const provider = getSearchProviderById('bing')!
+  const f = fixture()
+  const profile = f.creation.ensureProfileRecord({ name: 'Explicit', sourceBrowser: 'safari',
+    importedFrom: '/synthetic/Library/Safari', searchProvider: provider })
+  assert.deepEqual(profile.searchProvider, provider)
+  assert.deepEqual(JSON.parse(JSON.stringify(f.searchPrefs)), [{ searchProvider: provider }])
+})
+
+test('reopening a Safari profile preserves a user-selected search provider without resetting native preferences', () => {
+  const provider = getSearchProviderById('duckduckgo')!
+  const f = fixture(provider)
+  const profile = f.creation.ensureProfileRecord({ name: 'Existing', sourceBrowser: 'safari',
+    importedFrom: '/synthetic/Library/Safari', searchProvider: provider })
+  f.searchPrefs.length = 0
+  const reopened = f.creation.enableChromeInternalPagesForProfile(profile.id)
+  assert.deepEqual(reopened?.searchProvider, provider)
   assert.deepEqual(f.searchPrefs, [])
 })
 

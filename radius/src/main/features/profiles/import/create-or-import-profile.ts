@@ -570,6 +570,9 @@ export function importBrowserProfile(
       browserProfilePath: chromiumCompatible ? input.sourceProfilePath : undefined,
       importedFrom: input.sourceProfilePath,
       sourceBrowser: input.sourceBrowser,
+      // Safari imports create a fresh engine profile: they do not import search
+      // preferences. Initialize it like a blank profile, not the engine fallback.
+      searchProvider: input.sourceBrowser === 'safari' ? DEFAULT_SEARCH_PROVIDER : undefined,
       sourceProfileName: input.sourceProfileName,
       sourceWorkspaceName: input.sourceWorkspaceName,
       pendingImportedTabsSnapshot: selectedImportedTabsSnapshot(input.pendingImportedTabsSnapshot, input.importOptions),
