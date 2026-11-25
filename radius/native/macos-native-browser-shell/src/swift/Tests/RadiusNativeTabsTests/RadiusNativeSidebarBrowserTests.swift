@@ -84,6 +84,40 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
     }
   }
 
+  func testAddProjectHeaderUsesPlusCircleAndPreservesNativeControl() throws {
+    for dark in [false, true] {
+      for width in [220.0, 290, 360] {
+        var intents: [[String: Any]] = []
+        try withController(dark: dark, sidebarWidth: width, onIntent: { intents.append($0) }) {
+          controller, canvas, window, _ in
+          controller.debugSetReducedMotion(true)
+          let add = try XCTUnwrap(descendants(canvas).first {
+            $0.accessibilityIdentifier() == "radius.native-shell.add-project"
+          } as? NSButton)
+          let expectedIcon = try XCTUnwrap(NSImage(systemSymbolName: "plus.circle",
+            accessibilityDescription: "Add project"))
+          XCTAssertEqual(try XCTUnwrap(add.image?.tiffRepresentation),
+            try XCTUnwrap(expectedIcon.tiffRepresentation))
+          XCTAssertEqual(add.accessibilityLabel(), "Add project")
+          XCTAssertEqual(RadiusNativeTooltip.content(for: add)?.title, "Add project")
+          XCTAssertEqual(add.imagePosition, .imageOnly)
+          XCTAssertEqual(add.frame.size, CGSize(width: 22, height: 22))
+          let header = try XCTUnwrap(add.superview)
+          for x in [add.frame.minX + 0.5, add.frame.midX, add.frame.maxX - 0.5] {
+            for y in [add.frame.minY + 0.5, add.frame.midY, add.frame.maxY - 0.5] {
+              XCTAssertTrue(header.hitTest(header.convert(CGPoint(x: x, y: y), to: header.superview)) === add)
+            }
+          }
+          XCTAssertTrue(window.makeFirstResponder(add))
+          XCTAssertTrue(window.firstResponder === add)
+          add.performClick(nil)
+          XCTAssertEqual(intents.filter { $0["action"] as? String == "add-project" }.count, 1)
+          XCTAssertFalse(add.isEnabled, "Pending project creation still prevents duplicate commands")
+        }
+      }
+    }
+  }
+
   func testProjectsDisclosureStaysBesideLabelWithoutMovingEitherHitTarget() throws {
     for dark in [false, true] {
       for width in [220.0, 290, 360] {

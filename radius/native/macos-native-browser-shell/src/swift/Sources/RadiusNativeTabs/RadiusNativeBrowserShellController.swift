@@ -345,12 +345,13 @@ private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarP
     addButton.isBordered = false
     addButton.imagePosition = .imageOnly
     addButton.image = NSImage(
-      systemSymbolName: "folder.badge.plus",
+      systemSymbolName: "plus.circle",
       accessibilityDescription: "Add project"
     )
     addButton.target = self
     addButton.action = #selector(addPressed)
     RadiusNativeTooltip.install(on: addButton, title: "Add project")
+    addButton.setAccessibilityLabel("Add project")
     addButton.setAccessibilityIdentifier("radius.native-shell.add-project")
     addSubview(addButton)
 
