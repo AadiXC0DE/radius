@@ -8,7 +8,10 @@ import { CodexAppServerClient } from '../../src/main/lib/codex/app-server-client
 import { buildRemoteCodexCommand, CODEX_REMOTE_HOME, type CodexRemoteSpawn } from '../../src/main/lib/codex/remote-spawn.ts'
 import { lendCodexSignIn, chatgptAccountOfToken } from '../../src/main/lib/codex/remote-auth.ts'
 import {
-  CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE,
+  CODEX_REMOTE_API_KEY_MESSAGE,
+  codexConfiguredDefaultsForOtherMac,
+  codexRemoteOwnProviderMessage,
+  codexRemoteSignInProblem,
   prepareCodexAppServerNativeConfig,
   registerCodexBridgeNativeConfigHandlers,
   type CodexBridgeResolvedNativeConfig,
@@ -186,15 +189,37 @@ test('a turn on another Mac signs Codex in there with the lent token, and renews
   )
   assert.deepEqual(signedOut.requests, [])
 
-  // A chat on an API key or the person's own Codex configuration has no sign-in that can be lent.
-  for (const configMode of ['radius-api-key', 'user'] as const) {
+  // A chat on the person's own Codex setup, on OpenAI's own models, is lent the same sign-in.
+  const own = fakeClient()
+  const ownSetup = { configMode: 'user', providerId: 'openai', providerLabel: 'openai' } as CodexBridgeResolvedNativeConfig
+  assert.deepEqual(await prepareCodexAppServerNativeConfig(own.client, ownSetup, remote, { lend: async () => lent }), { ok: true })
+  assert.deepEqual(own.requests, [{ method: 'account/login/start', params: { type: 'chatgptAuthTokens', ...lent } }])
+
+  // A saved API key, or a model provider of the person's own, has no sign-in that can be lent.
+  const refusals = [
+    [{ configMode: 'radius-api-key', providerId: 'openai', providerLabel: 'openai' }, CODEX_REMOTE_API_KEY_MESSAGE],
+    [{ configMode: 'user', providerId: 'azure-openai', providerLabel: 'Azure OpenAI' }, codexRemoteOwnProviderMessage('Azure OpenAI')],
+  ] as const
+  for (const [nativeConfig, message] of refusals) {
     const other = fakeClient()
     assert.deepEqual(
-      await prepareCodexAppServerNativeConfig(other.client, { configMode } as CodexBridgeResolvedNativeConfig, remote, { lend: async () => lent }),
-      { ok: false, message: CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE },
+      await prepareCodexAppServerNativeConfig(other.client, nativeConfig as CodexBridgeResolvedNativeConfig, remote, { lend: async () => lent }),
+      { ok: false, message },
     )
     assert.deepEqual(other.requests, [])
   }
+
+  // An address of its own under the built-in name is some other service: not ours to sign in to.
+  assert.equal(
+    codexRemoteSignInProblem({ configMode: 'user', providerId: 'openai', providerLabel: 'Proxy', providerBaseUrl: 'https://proxy.example/v1' }),
+    codexRemoteOwnProviderMessage('Proxy'),
+  )
+  // What the person's config.toml names goes along only for a chat on their own setup.
+  const named = { configuredModel: 'gpt-6-sol', configuredReasoningEffort: 'high' }
+  assert.deepEqual(codexConfiguredDefaultsForOtherMac({ configMode: 'user', ...named }), { model: 'gpt-6-sol', reasoningEffort: 'high' })
+  assert.deepEqual(codexConfiguredDefaultsForOtherMac({ configMode: 'user', configuredModel: 'gpt-6-sol' }), { model: 'gpt-6-sol' })
+  assert.equal(codexConfiguredDefaultsForOtherMac({ configMode: 'user', configuredReasoningEffort: 'high' }), undefined)
+  assert.equal(codexConfiguredDefaultsForOtherMac({ configMode: 'radius-chatgpt', ...named }), undefined)
 
   // On this Mac nothing changes: no sign-in is sent and no handler is added.
   const here = fakeClient()

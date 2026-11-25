@@ -89,6 +89,7 @@ import {
   type CodexDynamicToolCallParams,
 } from './dynamic-tools.ts'
 import {
+  codexConfiguredDefaultsForOtherMac,
   prepareCodexAppServerNativeConfig,
   registerCodexBridgeNativeConfigHandlers,
   resolveCodexBridgeNativeConfigForRequest,
@@ -839,6 +840,7 @@ async function ensureCodexThread(args: {
     cwd: args.cwd,
     nativeConfig: args.nativeConfig,
     extraWorkspaceRoots: args.extraWorkspaceRoots,
+    ...(args.remote ? { configuredDefaults: codexConfiguredDefaultsForOtherMac(args.nativeConfig) } : {}),
   }).thread
   const conversationId = args.request.conversationId
   let existingThreadId = store.getCodexThreadId(conversationId)
@@ -1085,7 +1087,7 @@ async function runCodexBridgeChatWithLease(opts: RunOptions, continuation?: Cont
         hosts: listRemoteHosts(),
         requestMove: async (asked, toolCallId) => {
           if (active.aborted || turnFinished) return { ok: false, message: 'This session is no longer running.' }
-          const resolved = await resolveCodexMove(asked, remoteLocation, { localCwd: cwd, configMode: nativeConfig.configMode })
+          const resolved = await resolveCodexMove(asked, remoteLocation, { localCwd: cwd, signIn: nativeConfig })
           if (!resolved.ok) return resolved
           // Nothing moves yet: the process is replaced only once the model's turn has ended.
           active.pendingMove = {
@@ -1453,6 +1455,7 @@ async function runCodexBridgeChatWithLease(opts: RunOptions, continuation?: Cont
       cwd: workCwd,
       nativeConfig,
       extraWorkspaceRoots: remote ? [] : turnInput.extraWorkspaceRoots,
+      ...(remote ? { configuredDefaults: codexConfiguredDefaultsForOtherMac(nativeConfig) } : {}),
     })
     if (process.env.INSPECTOR_AGENT_HARNESS_PROMPT_DIR) {
       await captureCodexPrompt({
