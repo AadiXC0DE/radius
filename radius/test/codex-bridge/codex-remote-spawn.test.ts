@@ -18,6 +18,7 @@ import { prepareCodexRemote } from '../../src/main/lib/codex/remote-runtime.ts'
 import { getCodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
 import { abortCodexBridgeRun, codexThreadLocationAtStart, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import { ensureRemoteProjectFolder, remoteProjectLabel, remoteProjectOf, remoteProjectPath, remoteProjectsRoot } from '../../src/main/lib/remote-macs/remote-project.ts'
+import { resolveProjectFolderOnHost } from '../../src/main/lib/remote-macs/destination.ts'
 import type { RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
 
 const skip = process.platform !== 'darwin'
@@ -388,4 +389,35 @@ test('a chat in a project on another Mac starts its thread there, once', (t) => 
   const local = id('local')
   assert.equal(codexThreadLocationAtStart(local, home), null)
   assert.equal(store.getLocation(local), null)
+})
+
+test('the folder of a project on another Mac is written one way, and looked for again when it was written with ".."', async () => {
+  const host: RemoteHost = { name: 'mini', target: 'mini' }
+  const asked: string[] = []
+  const there = new Set(['/Users/dev', '/Users/dev/code/app', '/Users/dev/code/app/sub', '/Users/dev/link/../app'])
+  const lookups = {
+    folderExists: async (_place: unknown, folder: string) => { asked.push(folder); return there.has(folder) },
+    foldersNear: async (_place: unknown, _folder: string, home: string) => ({ folder: home, names: ['code'] }),
+  }
+  const resolve = (cwd: string | null) => resolveProjectFolderOnHost(host, { host: 'mini', cwd }, '/Users/dev', lookups)
+
+  assert.deepEqual(await resolve(null), { ok: true, cwd: '/Users/dev' })
+  assert.deepEqual(await resolve('~/code/app/'), { ok: true, cwd: '/Users/dev/code/app' })
+  // A "." or a doubled slash names the same folder: it is filed as that folder, with no second look.
+  there.add('/Users/dev/code/./app')
+  there.add('/Users/dev//code/app')
+  asked.length = 0
+  assert.deepEqual(await resolve('~/code/./app'), { ok: true, cwd: '/Users/dev/code/app' })
+  assert.deepEqual(await resolve('/Users/dev//code/app'), { ok: true, cwd: '/Users/dev/code/app' })
+  assert.deepEqual(asked, ['/Users/dev/code/./app', '/Users/dev//code/app'])
+  // ".." through a link can name another folder than the path reads: what it reads as is looked for.
+  there.add('/Users/dev/code/app/sub/..')
+  assert.deepEqual(await resolve('~/code/app/sub/..'), { ok: true, cwd: '/Users/dev/code/app' })
+  assert.deepEqual(await resolve('~/link/../app'), { ok: false, message: 'There is no folder /Users/dev/app on mini. Write the folder without "..".' })
+  // Every answer can be filed: none has a "." or ".." left in it.
+  for (const cwd of ['/Users/dev/code/app', '/Users/dev']) assert.doesNotThrow(() => remoteProjectPath({ host: 'mini', cwd }, { RADIUS_HOME: '/tmp/radius-home' }))
+  // A folder that is not there is still answered with what is.
+  const missing = await resolve('~/nope')
+  assert.equal(missing.ok, false)
+  if (!missing.ok) assert.match(missing.message, /^There is no folder \/Users\/m6\/nope on mini\. The home folder there is \/Users\/m6; it has these folders: code\./)
 })

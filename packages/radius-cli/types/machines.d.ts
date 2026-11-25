@@ -44,6 +44,13 @@ export interface SshHost {
  */
 export declare function listSshHosts(): SshHost[]
 
+/**
+ * A destination as a machine added through it is saved: `host:2222` becomes
+ * `ssh://host:2222`, everything else is left as typed. What a person typed is
+ * matched against `RemoteMachine.target` through this.
+ */
+export declare function savedTargetFor(target: string): string
+
 export type AddRemoteMachineFailureKind =
   | 'invalid_target'
   | 'invalid_name'

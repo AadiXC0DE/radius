@@ -58,6 +58,7 @@ function harness(overrides: Partial<AddProjectDialogDependencies> = {}, options:
     resolveFolder: async (machine, folder) => folder === '~/missing'
       ? { ok: false, message: `There is no folder /Users/devrunner/missing on ${machine}.` }
       : { ok: true, cwd: folder ? folder.replace('~', '/Users/devrunner') : '/Users/devrunner' },
+    savedTargetFor: (target) => (/:\d+$/.test(target) && !target.startsWith('ssh://') ? `ssh://${target}` : target),
     radiusCommand: () => 'radius',
     dark: () => true,
     setInterval: (callback, ms) => { const timer = { callback, ms, stopped: false }; timers.push(timer); return timer },
@@ -94,7 +95,7 @@ test('cancelling, a window that went away, and a card that cannot be shown', asy
   const gone = new AbortController()
   const choice = runAddProjectDialog({ show: () => true, update: () => true, hide: () => {} }, {
     listMachines: () => [], listSshHosts: () => [], addMachine: async () => failure({}), resolveFolder: async () => ({ ok: true, cwd: '/' }),
-    radiusCommand: () => 'radius', dark: () => false,
+    savedTargetFor: (target) => target, radiusCommand: () => 'radius', dark: () => false,
   }, gone.signal)
   gone.abort()
   assert.deepEqual(await choice, { kind: 'cancel' })
@@ -218,6 +219,24 @@ test('a typed destination gets a row of its own, also when ssh writes it another
     ['added', 'desk', 'desk', 'me@desk.local'],
   )
   assert.equal(requests.at(-1)?.machines.filter((machine) => machine.machine === 'desk').length, 1, 'listed once')
+
+  // The same when it was a terminal that added it: the row is found by how the destination is saved,
+  // so it stops waiting, and the list is no longer watched.
+  const waiting = harness()
+  waiting.send({ action: 'add-target', target: 'me@lab.local:2200' })
+  waiting.answer(failure({ kind: 'needs_login', message: 'me@lab.local:2200 wants a login typed by a person', command: "radius machine add 'me@lab.local:2200'" }))
+  await waiting.settle()
+  assert.equal(waiting.row('target:me@lab.local:2200')?.state, 'needs-terminal')
+  assert.equal(waiting.timers[0].stopped, false)
+  waiting.machines.push({ name: 'lab', target: 'ssh://me@lab.local:2200', machineId: 'm_4', hostname: 'lab.local', user: 'me', arch: 'arm64' })
+  waiting.timers[0].callback()
+  assert.deepEqual([waiting.row('target:me@lab.local:2200')?.state, waiting.row('target:me@lab.local:2200')?.machine], ['added', 'lab'])
+  assert.equal(waiting.requests.at(-1)?.machines.filter((machine) => machine.machine === 'lab').length, 1, 'listed once')
+  assert.equal(waiting.timers[0].stopped, true)
+  // A rule for saving that cannot read what was typed leaves it as typed.
+  const unreadable = harness({ savedTargetFor: () => { throw new Error('unreadable') } })
+  unreadable.send({ action: 'add-target', target: 'me@odd' })
+  assert.equal(unreadable.row('target:me@odd')?.state, 'working')
 
   // Typing the name of a host that is already in the list uses that host's row.
   send({ action: 'add-target', target: 'studio' })

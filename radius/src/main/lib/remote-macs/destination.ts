@@ -1,3 +1,5 @@
+import { posix } from 'node:path'
+
 import { folderExists, foldersNear, type RemoteHost } from './host.ts'
 
 /**
@@ -57,6 +59,30 @@ export async function resolveFolderOnHost(
   const cwd = joined.replace(/\/+$/u, '') || '/'
   if (!await (lookups.folderExists ?? folderExists)(host, cwd)) {
     return { ok: false, message: `There is no folder ${cwd} on ${to.host}. ${await describeSurroundings(host, cwd, home, lookups)}` }
+  }
+  return { ok: true, cwd }
+}
+
+/**
+ * The folder a project on another Mac is filed under: as `resolveFolderOnHost`,
+ * and written the one way such a folder is written, with no `.` or `..` in
+ * it and nothing doubled. `~/code/./app` and `~/code/app` are then one
+ * project, not two. A path that was written with `..` is looked for again
+ * as rewritten: through a link it can name a different folder, or none.
+ */
+export async function resolveProjectFolderOnHost(
+  host: RemoteHost,
+  to: MoveDestination,
+  hostHome: string,
+  lookups: FolderLookups = {},
+): Promise<ResolvedFolder> {
+  const resolved = await resolveFolderOnHost(host, to, hostHome, lookups)
+  if (!resolved.ok) return resolved
+  const cwd = posix.normalize(resolved.cwd).replace(/\/+$/u, '') || '/'
+  if (cwd === resolved.cwd) return resolved
+  const hadParent = resolved.cwd.split('/').includes('..')
+  if (hadParent && !await (lookups.folderExists ?? folderExists)(host, cwd)) {
+    return { ok: false, message: `There is no folder ${cwd} on ${to.host}. Write the folder without "..".` }
   }
   return { ok: true, cwd }
 }

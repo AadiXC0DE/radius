@@ -155,6 +155,15 @@ enum RadiusNativeAddProjectDialogStyle {
   static let controlRadius: CGFloat = 10
   static let outerInset: CGFloat = 16
   static let listMaxHeight: CGFloat = 236
+  /// What the list is cut down to before anything else gives way: two plain rows.
+  static let listMinHeight: CGFloat = 84
+  /// The tallest the note under the folder field gets; longer text is cut off there.
+  static let noteMaxHeight: CGFloat = 72
+  /// Everything on the other-Mac card but its list, with the note at its tallest.
+  /// `layoutCard` is where this adds up; a test holds the two together.
+  static let otherMacChromeHeight: CGFloat = 436
+  /// The shortest window the card is shown in: there it still fits whole, list cut down and note at its tallest.
+  static var minimumWindowHeight: CGFloat { otherMacChromeHeight + listMinHeight + outerInset * 2 }
   static let rowMinHeight: CGFloat = 42
 
   private static func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ alpha: CGFloat = 1) -> NSColor {
@@ -884,9 +893,10 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     RadiusNativeAddProjectDialogStyle.width - RadiusNativeAddProjectDialogStyle.padding * 2
   }
 
-  /// Lays the card's parts out top to bottom and returns its height.
+  /// Lays the card's parts out top to bottom and returns its height. The list
+  /// is the part that gives way: it scrolls, so it can be any height.
   @discardableResult
-  private func layoutCard() -> CGFloat {
+  private func layoutCard(listLimit: CGFloat) -> CGFloat {
     typealias Style = RadiusNativeAddProjectDialogStyle
     typealias Presentation = RadiusNativeAddProjectDialogPresentation
     let x = Style.padding
@@ -922,7 +932,7 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
       let noteHeight = rows.isEmpty
         ? max(Style.rowMinHeight, Presentation.textHeight(request.machinesNote, font: Style.bodyFont, width: width - 32) + 28)
         : 0
-      let listHeight = rows.isEmpty ? noteHeight : min(contentHeight, Style.listMaxHeight)
+      let listHeight = rows.isEmpty ? noteHeight : min(contentHeight, listLimit)
       listBox.frame = CGRect(x: x, y: y, width: width, height: listHeight)
       listScroll.frame = listBox.bounds
       listScroll.isHidden = rows.isEmpty
@@ -952,7 +962,7 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     let note = other ? noteLabel.stringValue : ""
     noteLabel.isHidden = note.isEmpty
     if !note.isEmpty {
-      let height = min(72, Presentation.textHeight(note, font: Style.smallFont, width: width))
+      let height = min(Style.noteMaxHeight, Presentation.textHeight(note, font: Style.smallFont, width: width))
       noteLabel.frame = CGRect(x: x, y: y + 8, width: width, height: height)
       y += 8 + height
     }
@@ -968,20 +978,25 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
-    let height = layoutCard()
-    let size = CGSize(width: RadiusNativeAddProjectDialogStyle.width, height: height)
-    guard let origin = RadiusNativeAddProjectDialogPresentation.cardOrigin(size: size, in: bounds) else {
-      card.isHidden = true
-      return
+    typealias Style = RadiusNativeAddProjectDialogStyle
+    // The card is never taller than the window: what it has too much of comes out of the list,
+    // which scrolls. `fits(in:)` is what makes the list's least height enough.
+    let available = bounds.height - Style.outerInset * 2
+    var height = layoutCard(listLimit: Style.listMaxHeight)
+    if height > available {
+      height = layoutCard(listLimit: max(Style.listMinHeight, Style.listMaxHeight - (height - available)))
     }
-    card.isHidden = false
+    let size = CGSize(width: Style.width, height: height)
+    // Shown wherever it lands rather than hidden: a card that is up always has its Cancel.
+    let origin = RadiusNativeAddProjectDialogPresentation.cardOrigin(size: size, in: bounds)
+      ?? CGPoint(x: floor((bounds.width - size.width) / 2), y: Style.outerInset)
     card.frame = CGRect(origin: origin, size: size)
   }
 
-  /// Whether a window this size has room for the card at its tallest.
+  /// Whether a window this size has room for the whole card, whatever it comes to show.
   static func fits(in bounds: CGRect) -> Bool {
-    let inset = RadiusNativeAddProjectDialogStyle.outerInset
-    return bounds.width >= RadiusNativeAddProjectDialogStyle.width + inset * 2 && bounds.height >= 260 + inset * 2
+    typealias Style = RadiusNativeAddProjectDialogStyle
+    return bounds.width >= Style.width + Style.outerInset * 2 && bounds.height >= Style.minimumWindowHeight
   }
 
   // MARK: Input
@@ -1094,7 +1109,6 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   // MARK: Tests
 
   var debugCardFrame: CGRect { card.frame }
-  var debugCardHidden: Bool { card.isHidden }
   var debugPrimaryTitle: String { primaryButton.title }
   var debugPrimaryEnabled: Bool { primaryButton.isEnabled }
   var debugTargetEnabled: Bool { targetButton.isEnabled }

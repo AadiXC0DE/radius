@@ -38,6 +38,8 @@ export interface AddProjectDialogDependencies {
   addMachine: (options: { target: string; install?: boolean; onProgress?: (message: string) => void }) => Promise<AddRemoteMachineResult>
   /** The folder a project would work in on an added Mac, or why it cannot be that one. */
   resolveFolder: (machine: string, folder: string) => Promise<{ ok: true; cwd: string } | { ok: false; message: string }>
+  /** A destination as a machine added through it is saved (`host:22` is saved as `ssh://host:22`). */
+  savedTargetFor: (target: string) => string
   /** How the `radius` command is written in a line the person copies into a terminal. */
   radiusCommand: () => string
   dark: () => boolean
@@ -122,12 +124,18 @@ export function runAddProjectDialog(
   const typedTargets: string[] = []
   /** The ssh destination each row adds. */
   const targets = new Map<string, string>()
-  /** How a row's Mac is reached once added, where that is written differently from what was typed (`host:22`). */
-  const addedAs = new Map<string, string>()
   let folderError = ''
   let busy = false
   let finished = false
   let poll: unknown = null
+
+  function savedTarget(target: string): string {
+    try {
+      return dependencies.savedTargetFor(target)
+    } catch {
+      return target
+    }
+  }
 
   function rows(): AddProjectDialogMachine[] {
     targets.clear()
@@ -139,7 +147,8 @@ export function runAddProjectDialog(
 
     const row = (id: string, target: string, name: string, detail: string): void => {
       targets.set(id, target)
-      const machine = byTarget.get(addedAs.get(id) ?? target)
+      // Matched the way it is saved, so a Mac added from a terminal is found however its destination was typed.
+      const machine = byTarget.get(target) ?? byTarget.get(savedTarget(target))
       if (machine) {
         shown.add(machine.name)
         // It is added: whatever was being said about adding it is over.
@@ -239,12 +248,8 @@ export function runAddProjectDialog(
         result = { ok: false, kind: 'failed', message: error instanceof Error ? error.message : String(error), hint: null, command: null, installable: false }
       }
       if (finished) return
-      if (result.ok) {
-        statuses.delete(id)
-        addedAs.set(id, result.machine.target)
-      } else {
-        statuses.set(id, statusForFailure(result, dependencies.radiusCommand()))
-      }
+      if (result.ok) statuses.delete(id)
+      else statuses.set(id, statusForFailure(result, dependencies.radiusCommand()))
       refresh()
     }
 

@@ -844,7 +844,9 @@ test('the app\'s connection: ssh for an ssh target, the Amika CLI for a rig, and
 })
 
 test('the app adds a Mac without asking: success, what needs a terminal, and what needs a yes to installing', async () => {
-  const { addRemoteMachine, listRemoteMachines, listSshHosts } = await import('../src/machines-api.js')
+  const { addRemoteMachine, listRemoteMachines, listSshHosts, savedTargetFor } = await import('../src/machines-api.js')
+  // How a typed destination is matched against a saved machine: the way `machine add` saves it.
+  assert.deepEqual(['studio', 'me@studio.local', 'me@studio.local:2222', 'ssh://me@studio.local:2222', 'amika:demo-mac'].map(savedTargetFor), ['studio', 'me@studio.local', 'ssh://me@studio.local:2222', 'ssh://me@studio.local:2222', 'amika:demo-mac'])
   await withFakeSsh(async ({ calls, dir, env, scenario }) => {
     const names = ['FAKE_SSH_DIR', 'RADIUS_HOME', 'RADIUS_AMIKA', 'RADIUS_MACHINE_ID', 'RADIUS_SSH', 'HOME'] as const
     const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]))

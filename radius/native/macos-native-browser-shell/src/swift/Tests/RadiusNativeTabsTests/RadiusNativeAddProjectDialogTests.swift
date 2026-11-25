@@ -279,10 +279,44 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(events(), [])
   }
 
+  @MainActor func testTheCardFitsTheShortestWindowItIsShownInWhateverItHasToSay() throws {
+    typealias Style = RadiusNativeAddProjectDialogStyle
+    let long = String(repeating: "There is no folder /Users/me/a/very/long/path on mini. ", count: 12)
+    let rows = (0..<12).map { #"{"id":"host:h\#($0)","name":"host-\#($0)","detail":"me@host-\#($0).local","state":"needs-terminal","message":"host-\#($0) wants a login typed by a person (a password, a passphrase or a code). Run this in a terminal, then come back:","command":"radius machine add host-\#($0)","actionLabel":"Try Again"}"# }
+      .joined(separator: ",")
+    let added = #"{"id":"machine:mini","name":"mini","detail":"","state":"added","machine":"mini"},"#
+    for height in [Style.minimumWindowHeight, 640, 760, 1400] {
+      let (_, root, session, _) = host(
+        try otherMac(added + rows, extra: #","folderError":"\#(long)""#),
+        size: CGSize(width: 900, height: height)
+      )
+      XCTAssertTrue(session.present(), "\(height)")
+      let overlay = try XCTUnwrap(session.overlay)
+      XCTAssertFalse(overlay.debugNote.isEmpty)
+      let inset = Style.outerInset
+      XCTAssertTrue(root.bounds.insetBy(dx: inset, dy: inset).contains(overlay.debugCardFrame), "the whole card is in a \(height)-point window: \(overlay.debugCardFrame)")
+      XCTAssertGreaterThanOrEqual(overlay.debugListFrame.height, Style.listMinHeight)
+      XCTAssertLessThanOrEqual(overlay.debugListFrame.height, Style.listMaxHeight)
+      if height == Style.minimumWindowHeight {
+        // The least window is exactly the card at its tallest with the list cut down: the two are held together here.
+        XCTAssertEqual(overlay.debugListFrame.height, Style.listMinHeight)
+        XCTAssertEqual(overlay.debugCardFrame.height, Style.otherMacChromeHeight + Style.listMinHeight)
+      }
+      if height >= 760 { XCTAssertEqual(overlay.debugListFrame.height, Style.listMaxHeight) }
+      // Growing and shrinking the window keeps it so.
+      XCTAssertTrue(session.updateOverlayFrame(CGRect(x: 0, y: 0, width: 900, height: Style.minimumWindowHeight)))
+      overlay.layoutSubtreeIfNeeded()
+      XCTAssertTrue(overlay.bounds.insetBy(dx: inset, dy: inset).contains(overlay.debugCardFrame))
+    }
+  }
+
   @MainActor func testAWindowTooSmallForTheCardDoesNotShowItAndShrinkingClosesIt() throws {
     let (_, _, cramped, _) = host(try otherMac(), size: CGSize(width: 420, height: 300))
     XCTAssertFalse(cramped.present())
     XCTAssertFalse(cramped.isVisible)
+    // A point short of where the tallest card fits is too short, even on the this-Mac side: it can be switched.
+    let (_, _, short, _) = host(try request(#"{"source":"this-mac"}"#), size: CGSize(width: 900, height: RadiusNativeAddProjectDialogStyle.minimumWindowHeight - 1))
+    XCTAssertFalse(short.present())
 
     let (_, _, session, events) = host(try otherMac())
     XCTAssertTrue(session.present())

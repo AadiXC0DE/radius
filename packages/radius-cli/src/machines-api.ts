@@ -1,4 +1,4 @@
-import { addMachine, commandConnection, MachineError, readMachines, type MachineErrorKind } from './machines.js'
+import { addMachine, commandConnection, MachineError, normalizeSshTarget, readMachines, type MachineErrorKind } from './machines.js'
 import { listSshConfigHosts } from './ssh-config.js'
 
 /**
@@ -65,6 +65,15 @@ export function listSshHosts(): SshHost[] {
     user: host.user,
     addedAs: added.find((machine) => machine.target === host.alias)?.name ?? null,
   }))
+}
+
+/**
+ * A destination as a machine added through it is saved: `host:2222` becomes
+ * `ssh://host:2222`, everything else is left as typed. What a person typed is
+ * matched against `RemoteMachine.target` through this.
+ */
+export function savedTargetFor(target: string): string {
+  return normalizeSshTarget(target)
 }
 
 export type AddRemoteMachineFailureKind = MachineErrorKind | 'failed'

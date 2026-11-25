@@ -2,15 +2,15 @@ import { BrowserWindow, dialog, ipcMain, nativeTheme, type WebContents } from 'e
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { addRemoteMachine, listRemoteMachines, listSshHosts } from '@sandbox-technologies/radius-cli/machines'
+import { addRemoteMachine, listRemoteMachines, listSshHosts, savedTargetFor } from '@sandbox-technologies/radius-cli/machines'
 
 import { resolveBundledRadiusCliLauncherPath } from '@main/features/cli/radius-cli-paths'
 import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
 import { profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
-import { resolveFolderOnHost } from '@main/lib/remote-macs/destination.ts'
+import { resolveProjectFolderOnHost } from '@main/lib/remote-macs/destination.ts'
 import { findRemoteHost, homeFolderOn, shellQuote } from '@main/lib/remote-macs/host.ts'
-import { ensureRemoteProjectFolder, remoteProjectLabel } from '@main/lib/remote-macs/remote-project.ts'
+import { ensureRemoteProjectFolder, remoteProjectLabel, remoteProjectPath } from '@main/lib/remote-macs/remote-project.ts'
 import type { BrowserShellPickProjectDirectoryResponse } from '@shared/chat/contracts'
 import { ADD_PROJECT_CHOOSE_CHANNEL, parseAddProjectDialogEvent, type BrowserShellChooseProjectResponse } from '@shared/workspaces/add-project'
 
@@ -45,10 +45,19 @@ function addProjectDialogDependencies(): AddProjectDialogDependencies {
     listMachines: listRemoteMachines,
     listSshHosts,
     addMachine: addRemoteMachine,
+    savedTargetFor,
     resolveFolder: async (machine, folder) => {
       const host = findRemoteHost(machine)
       if (!host) return { ok: false, message: `"${machine}" is no longer one of this Mac's other Macs.` }
-      return await resolveFolderOnHost(host, { host: machine, cwd: folder || null }, await homeFolderOn(host))
+      const resolved = await resolveProjectFolderOnHost(host, { host: machine, cwd: folder || null }, await homeFolderOn(host))
+      if (!resolved.ok) return resolved
+      try {
+        // Whatever keeps the project from being filed here is said on the card, while it can still be put right.
+        remoteProjectPath({ host: machine, cwd: resolved.cwd })
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) }
+      }
+      return resolved
     },
     radiusCommand: radiusCommandForTerminal,
     dark: () => nativeTheme.shouldUseDarkColors,
