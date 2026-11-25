@@ -51,7 +51,8 @@ final class RadiusTabRowTransitions {
       ? configuration.forTabRowTransitions : configuration
     let durationMilliseconds = durationMilliseconds ?? (groupTransition
       ? configuration.groupTransitionDurationMilliseconds : configuration.rowDurationMilliseconds)
-    let fadeDuration: Double? = usesBoundedFade ? durationMilliseconds : nil
+    let fadeDuration: Double? = usesBoundedFade
+      ? durationMilliseconds * (groupTransition ? configuration.groupFadeFraction : 1) : nil
     // Cancel before retargeting: a completion from an earlier close cannot remove
     // a reinserted row, a replacement view with the same id, or a later close.
     for (id, removal) in removals {

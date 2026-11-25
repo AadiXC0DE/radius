@@ -335,6 +335,14 @@ public struct RadiusNativeTabMetrics: Equatable, Sendable {
   )
 }
 
+/// Curve for an eased tab-row move or fade.
+public enum RadiusRowEasing: Equatable, Sendable {
+  /// Snappy ease-out-quint for ordinary tab and group mutations.
+  case standard
+  /// Even deceleration for a folder opening or closing like a drawer.
+  case disclosure
+}
+
 public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
   /// Default for short interaction animations; keep in sync with AGENTS.md.
   public static let interactionDurationMilliseconds = PaneTiming.interactionDurationMilliseconds
@@ -352,6 +360,12 @@ public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
   static let sidebarDismissDurationMilliseconds: Double = 160
   static let sidebarSpringResponse: Double = 0.16
   static let sidebarSpringDampingRatio: Double = 0.80
+  // Requested: a folder opens and closes like a drawer. Its edge travels with
+  // the rows below while its chats fade under that edge. At 80 ms ease-out-quint
+  // 41% of the travel landed in the first 120 Hz frame, and rows below slid
+  // across chats that were still visible.
+  static let groupDisclosureDurationMilliseconds: Double = 180
+  static let groupDisclosureFadeFraction: Double = 0.7
 
   public let rowDurationMilliseconds: Double
   public let fastDurationMilliseconds: Double
@@ -363,6 +377,10 @@ public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
   public let dragLiftScale: Double
   public let dragLiftShadowOpacity: Double
   public let reducedMotion: Bool
+  /// Curve of eased row moves and fades driven by this configuration.
+  public var rowEasing: RadiusRowEasing = .standard
+  /// Share of a group transition over which leaving and arriving rows fade.
+  public var groupFadeFraction: Double = 1
 
   public static let radiusDefaults = RadiusNativeMotionConfiguration(
     rowDurationMilliseconds: 200,
@@ -381,6 +399,25 @@ public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
   /// a grouped create/close a long tail compared with an ordinary tab mutation.
   var groupTransitionDurationMilliseconds: Double { fastDurationMilliseconds }
 
+  /// A folder opening or closing (see `groupDisclosureDurationMilliseconds`).
+  var forGroupDisclosure: Self {
+    var result = RadiusNativeMotionConfiguration(
+      rowDurationMilliseconds: rowDurationMilliseconds,
+      fastDurationMilliseconds: Self.groupDisclosureDurationMilliseconds,
+      collapseDurationMilliseconds: collapseDurationMilliseconds,
+      dragProjectionDurationMilliseconds: dragProjectionDurationMilliseconds,
+      dragLandingDurationMilliseconds: dragLandingDurationMilliseconds,
+      springResponse: springResponse,
+      springDampingRatio: springDampingRatio,
+      dragLiftScale: dragLiftScale,
+      dragLiftShadowOpacity: dragLiftShadowOpacity,
+      reducedMotion: reducedMotion
+    )
+    result.rowEasing = .disclosure
+    result.groupFadeFraction = Self.groupDisclosureFadeFraction
+    return result
+  }
+
   /// Ordinary tabs share the short-interaction timing with group transitions.
   /// Scale travel and fade response together, preserving interruption policy.
   /// This is not the shared chrome/hover/drag spring configuration.
@@ -398,7 +435,7 @@ public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
       dragLiftScale: dragLiftScale,
       dragLiftShadowOpacity: dragLiftShadowOpacity,
       reducedMotion: reducedMotion
-    )
+    ).withCurve(of: self)
   }
 
   public func respectingReducedMotion(_ reducedMotion: Bool) -> Self {
@@ -413,7 +450,14 @@ public struct RadiusNativeMotionConfiguration: Equatable, Sendable {
       dragLiftScale: dragLiftScale,
       dragLiftShadowOpacity: dragLiftShadowOpacity,
       reducedMotion: reducedMotion
-    )
+    ).withCurve(of: self)
+  }
+
+  private func withCurve(of source: Self) -> Self {
+    var result = self
+    result.rowEasing = source.rowEasing
+    result.groupFadeFraction = source.groupFadeFraction
+    return result
   }
 }
 

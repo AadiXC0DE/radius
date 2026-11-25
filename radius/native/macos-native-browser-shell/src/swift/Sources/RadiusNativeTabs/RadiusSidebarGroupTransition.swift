@@ -22,6 +22,17 @@ enum RadiusSidebarGroupTransition {
     }
   }
 
+  /// A folder opened or closed: the same folders in the same places, and at
+  /// least one of them changed its collapsed state.
+  static func isDisclosureChange(from previous: RadiusSidebarScene?, to next: RadiusSidebarScene) -> Bool {
+    guard let previous else { return false }
+    let oldHeaders = (previous.pinnedRows + previous.rows).filter { $0.kind == .groupHeader }
+    let newHeaders = (next.pinnedRows + next.rows).filter { $0.kind == .groupHeader }
+    guard oldHeaders.map(\.id) == newHeaders.map(\.id),
+      zip(oldHeaders, newHeaders).allSatisfy({ $0.pinned == $1.pinned }) else { return false }
+    return zip(oldHeaders, newHeaders).contains { $0.collapsed != $1.collapsed }
+  }
+
   /// A new container grows from its existing member, not the document's (0,0).
   /// Use *presented* frames so a second attachment during a move cannot jump.
   static func sourceFrame(groupID: String, rows: [RadiusTabPresentationItem],
