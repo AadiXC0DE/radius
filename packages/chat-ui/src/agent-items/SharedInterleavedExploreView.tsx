@@ -1465,6 +1465,7 @@ function CommandShellPanel({
         </button>
       </div>
       <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
+      {tool && <CommandOutputArchive payload={tool.payload} />}
       <div
         data-streaming-style-part="interleaved-command-status"
         className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400"
@@ -1703,10 +1704,6 @@ export function SharedInterleavedExploreView({
           {summaryContent}
         </div>
       )}
-
-      {items.map((entry) => entry.kind === 'tool'
-        ? <CommandOutputArchive key={entry.key} payload={entry.payload} />
-        : null)}
 
       <MeasuredDisclosure open={showContent}>
         <div data-streaming-style-part="interleaved-body-wrapper" className="mt-1">

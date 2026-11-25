@@ -16,6 +16,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/radius/test/chat-surface/fixtures/tool-typography.mjs",
         "$TURBO_ROOT$/website/package.json",
         "$TURBO_ROOT$/radius/package.json",
         "$TURBO_ROOT$/packages/chat-core/src/composerKeybindings.ts",
