@@ -17,7 +17,7 @@ import {
   switchWorkspaceDescription,
 } from '@main/lib/remote-macs/workspace-tool.ts'
 
-import { CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE, type CodexBridgeNativeConfigMode } from './native-config.ts'
+import { codexRemoteSignInProblem, type CodexRemoteSignInSource } from './native-config.ts'
 import { CODEX_REMOTE_AUTH_MISSING_MESSAGE, lendCodexSignIn } from './remote-auth.ts'
 import { codexPinnedRuntimePlan } from './remote-runtime.ts'
 import { CODEX_REMOTE_HOME } from './remote-spawn.ts'
@@ -83,7 +83,7 @@ export type ResolvedCodexMove =
 export async function resolveCodexMove(
   asked: MoveDestination | null,
   current: CodexPlace,
-  context: { localCwd: string; configMode: CodexBridgeNativeConfigMode },
+  context: { localCwd: string; signIn: CodexRemoteSignInSource },
   dependencies: ResolveCodexMoveDependencies = {},
 ): Promise<ResolvedCodexMove> {
   const refused = (message: string): ResolvedCodexMove => ({ ok: false, message })
@@ -92,7 +92,8 @@ export async function resolveCodexMove(
   try {
     // Coming home stays possible when the switch is off; going anywhere else does not.
     if (!otherMacsEnabled(dependencies.env)) return refused(OTHER_MACS_OFF_MESSAGE)
-    if (context.configMode !== 'radius-chatgpt') return refused(CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE)
+    const signInProblem = codexRemoteSignInProblem(context.signIn)
+    if (signInProblem) return refused(signInProblem)
     if (!asked.cwd && current?.host === asked.host) return alreadyThere(current)
     const problem = askedFolderProblem(asked)
     if (problem) return refused(problem)
