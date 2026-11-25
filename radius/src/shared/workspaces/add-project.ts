@@ -42,12 +42,33 @@ export interface AddProjectDialogMachine {
   machine: string
 }
 
+/** The folders in one folder on another Mac, for choosing the project's folder there. */
+export interface AddProjectDialogFolders {
+  /** The Mac being looked at, by the name it was added under. */
+  machine: string
+  /** The folder as it is really named there: no links, no `..`. Empty until the first answer. */
+  path: string
+  /** The folders in it, hidden ones left out. */
+  names: string[]
+  /** Another folder is being read: `path` and `names` are still the last one's. */
+  loading: boolean
+  /** Why the folder that was asked for could not be read. */
+  error: string
+}
+
 export interface AddProjectDialogRequest {
   dark: boolean
+  /**
+   * What the card opens on: a folder on this Mac, or on the first of the
+   * person's other Macs (adding one, when there is none yet).
+   */
   source: AddProjectDialogSource
+  /** The person's Macs (`added`), and the ssh hosts and typed destinations that could become one. */
   machines: AddProjectDialogMachine[]
   /** Said in place of the list when it is empty. */
   machinesNote: string
+  /** What was last read of another Mac's folders; null before anything was asked for. */
+  folders: AddProjectDialogFolders | null
   /** Why the folder that was asked for cannot be used. */
   folderError: string
   /** The folder on the other Mac is being checked. */
@@ -59,6 +80,8 @@ export type AddProjectDialogEvent =
   | { action: 'choose-local-folder' }
   | { action: 'add-machine'; id: string }
   | { action: 'add-target'; target: string }
+  /** Read the folders in a folder on an added Mac; an empty path is its home folder. */
+  | { action: 'list-folders'; machine: string; path: string }
   | { action: 'add-remote-project'; machine: string; folder: string }
 
 function text(value: unknown): string {
@@ -77,6 +100,9 @@ export function parseAddProjectDialogEvent(json: string): AddProjectDialogEvent 
         break
       case 'add-target':
         if (text(value.target).trim()) return { action: 'add-target', target: text(value.target).trim() }
+        break
+      case 'list-folders':
+        if (text(value.machine)) return { action: 'list-folders', machine: text(value.machine), path: text(value.path).trim() }
         break
       case 'add-remote-project':
         if (text(value.machine)) return { action: 'add-remote-project', machine: text(value.machine), folder: text(value.folder).trim() }

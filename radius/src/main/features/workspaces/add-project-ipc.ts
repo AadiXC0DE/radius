@@ -8,7 +8,7 @@ import { resolveBundledRadiusCliLauncherPath } from '@main/features/cli/radius-c
 import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
 import { profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
-import { resolveProjectFolderOnHost } from '@main/lib/remote-macs/destination.ts'
+import { listFoldersOnHost, resolveProjectFolderOnHost } from '@main/lib/remote-macs/destination.ts'
 import { findRemoteHost, homeFolderOn, shellQuote } from '@main/lib/remote-macs/host.ts'
 import { ensureRemoteProjectFolder, remoteProjectLabel, remoteProjectPath } from '@main/lib/remote-macs/remote-project.ts'
 import type { BrowserShellPickProjectDirectoryResponse } from '@shared/chat/contracts'
@@ -40,8 +40,15 @@ function radiusCommandForTerminal(): string {
   return linked ? 'radius' : shellQuote(resolveBundledRadiusCliLauncherPath())
 }
 
-function addProjectDialogDependencies(): AddProjectDialogDependencies {
+function addProjectDialogDependencies(sender: WebContents): AddProjectDialogDependencies {
   return {
+    // A sheet on the window the card is in: the card stays behind it.
+    pickLocalFolder: async () => (sender.isDestroyed() ? null : (await pickProjectDirectory(sender)).path),
+    listFolders: async (machine, path) => {
+      const host = findRemoteHost(machine)
+      if (!host) return { ok: false, message: `"${machine}" is no longer one of this Mac's other Macs.` }
+      return listFoldersOnHost(host, path)
+    },
     listMachines: listRemoteMachines,
     listSshHosts,
     addMachine: addRemoteMachine,
@@ -80,7 +87,7 @@ async function chooseProjectPlace(sender: WebContents): Promise<AddProjectChoice
       show: (request, onEvent) => bridge.showAddProjectDialog(shellId, promptId, request, (json) => onEvent(parseAddProjectDialogEvent(json))),
       update: (request) => bridge.updateAddProjectDialog(shellId, promptId, request),
       hide: () => { bridge.hideAddProjectDialog(shellId, promptId) },
-    }, addProjectDialogDependencies(), gone.signal)
+    }, addProjectDialogDependencies(sender), gone.signal)
   } finally {
     if (!sender.isDestroyed()) sender.removeListener('destroyed', onGone)
   }
@@ -90,7 +97,10 @@ export function registerAddProjectHandlers(): void {
   ipcMain.handle(ADD_PROJECT_CHOOSE_CHANNEL, async (event): Promise<BrowserShellChooseProjectResponse> => {
     const choice = await chooseProjectPlace(event.sender)
     if (choice.kind === 'cancel' || event.sender.isDestroyed()) return { success: false, path: null }
-    if (choice.kind === 'local') return await pickProjectDirectory(event.sender)
+    if (choice.kind === 'local') {
+      // Chosen with the card up; where the card could not be shown, the picker is all there is.
+      return choice.path ? { success: true, path: choice.path } : await pickProjectDirectory(event.sender)
+    }
     const project = { host: choice.host, cwd: choice.cwd }
     return { success: true, path: ensureRemoteProjectFolder(project), label: remoteProjectLabel(project) }
   })

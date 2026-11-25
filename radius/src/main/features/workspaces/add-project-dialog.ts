@@ -2,14 +2,18 @@ import type { AddRemoteMachineResult, RemoteMachine, SshHost } from '@sandbox-te
 
 import type {
   AddProjectDialogEvent,
+  AddProjectDialogFolders,
   AddProjectDialogMachine,
   AddProjectDialogRequest,
 } from '@shared/workspaces/add-project'
 
 /**
  * What the "add a project" card does, apart from drawing itself: the list of
- * the person's Macs and ssh hosts, adding one of them, and checking the folder
- * a project on another Mac is to work in.
+ * the person's Macs and ssh hosts, adding one of them, reading the folders on
+ * one so a folder can be chosen there, and checking the folder that is.
+ *
+ * The card stays up while the folder picker for this Mac is open, and is still
+ * there when the picker is cancelled.
  *
  * Adding a Mac never asks a question here. What ssh needs a person for (a
  * password, a new host key) is shown as the line to run in a terminal, and the
@@ -17,9 +21,13 @@ import type {
  * there. Installing Radius on a Mac that has none is a button, not a terminal.
  */
 
-/** Where the project is to be: the folder picker for this Mac, a Mac and folder for another, or nowhere. */
+/**
+ * Where the project is to be: a folder on this Mac (`path` when it was chosen
+ * with the card up; without it the folder picker is still to be shown), a Mac
+ * and folder for another, or nowhere.
+ */
 export type AddProjectChoice =
-  | { kind: 'local' }
+  | { kind: 'local'; path?: string }
   | { kind: 'remote'; host: string; cwd: string }
   | { kind: 'cancel' }
 
@@ -38,6 +46,10 @@ export interface AddProjectDialogDependencies {
   addMachine: (options: { target: string; install?: boolean; onProgress?: (message: string) => void }) => Promise<AddRemoteMachineResult>
   /** The folder a project would work in on an added Mac, or why it cannot be that one. */
   resolveFolder: (machine: string, folder: string) => Promise<{ ok: true; cwd: string } | { ok: false; message: string }>
+  /** The folders in a folder on an added Mac, with the folder as it is really named there; an empty path is its home folder. */
+  listFolders: (machine: string, path: string) => Promise<{ ok: true; path: string; names: string[] } | { ok: false; message: string }>
+  /** The folder picker for this Mac, shown over the card: the folder chosen, or null. Without it the card closes first. */
+  pickLocalFolder?: () => Promise<string | null>
   /** A destination as a machine added through it is saved (`host:22` is saved as `ssh://host:22`). */
   savedTargetFor: (target: string) => string
   /** How the `radius` command is written in a line the person copies into a terminal. */
@@ -126,6 +138,12 @@ export function runAddProjectDialog(
   const targets = new Map<string, string>()
   let folderError = ''
   let busy = false
+  /** What was last read of another Mac's folders. */
+  let folders: AddProjectDialogFolders | null = null
+  /** Counts the folder readings asked for: only the last one's answer is shown. */
+  let listing = 0
+  /** The folder picker for this Mac is open. */
+  let picking = false
   let finished = false
   let poll: unknown = null
 
@@ -194,6 +212,7 @@ export function runAddProjectDialog(
       source: dependencies.initialSource?.() ?? 'this-mac',
       machines,
       machinesNote: machines.length === 0 ? NO_HOSTS_NOTE : '',
+      folders,
       folderError,
       busy,
     }
@@ -274,6 +293,41 @@ export function runAddProjectDialog(
       refresh()
     }
 
+    const chooseLocalFolder = async (pick: () => Promise<string | null>): Promise<void> => {
+      if (picking) return
+      picking = true
+      let path: string | null
+      try {
+        path = await pick()
+      } catch {
+        path = null
+      }
+      picking = false
+      // Cancelling the picker is not cancelling the card: it is still up, to choose again or another Mac.
+      if (path && !finished) finish({ kind: 'local', path })
+    }
+
+    const listFolders = async (machine: string, path: string): Promise<void> => {
+      const turn = ++listing
+      const shown = folders?.machine === machine ? folders : null
+      folders = { machine, path: shown?.path ?? '', names: shown?.names ?? [], loading: true, error: '' }
+      folderError = ''
+      refresh()
+      let listed: Awaited<ReturnType<AddProjectDialogDependencies['listFolders']>>
+      try {
+        listed = await dependencies.listFolders(machine, path)
+      } catch (error) {
+        listed = { ok: false, message: error instanceof Error ? error.message : String(error) }
+      }
+      // A slower answer to an earlier question is not shown over a later one.
+      if (finished || turn !== listing) return
+      folders = listed.ok
+        ? { machine, path: listed.path, names: listed.names, loading: false, error: '' }
+        // What was shown stays, with why the folder asked for is not.
+        : { machine, path: shown?.path ?? '', names: shown?.names ?? [], loading: false, error: listed.message }
+      refresh()
+    }
+
     const onEvent = (event: AddProjectDialogEvent): void => {
       if (finished) return
       switch (event.action) {
@@ -281,7 +335,11 @@ export function runAddProjectDialog(
           finish({ kind: 'cancel' })
           return
         case 'choose-local-folder':
-          finish({ kind: 'local' })
+          if (dependencies.pickLocalFolder) void chooseLocalFolder(dependencies.pickLocalFolder)
+          else finish({ kind: 'local' })
+          return
+        case 'list-folders':
+          void listFolders(event.machine, event.path)
           return
         case 'add-machine': {
           // Read from the list as it was last shown: an id the card did not get from here adds nothing.
