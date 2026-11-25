@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 import {
@@ -913,8 +914,9 @@ test('the app adds a Mac without asking: success, what needs a terminal, and wha
   })
 })
 
-test('the app installs Radius on a Mac that has none when told to, and then adds it', async () => {
-  const { addRemoteMachine } = await import('../src/machines-api.js')
+/** Installs Radius on a Mac that has none and adds it, through the app's side of the package as `load` gives it. */
+async function installsThenAdds(load: () => Promise<Pick<typeof import('../src/machines-api.js'), 'addRemoteMachine'>>): Promise<void> {
+  const { addRemoteMachine } = await load()
   await withFakeSsh(async ({ env, scenario }) => {
     const names = ['FAKE_SSH_DIR', 'RADIUS_HOME', 'RADIUS_AMIKA', 'RADIUS_MACHINE_ID', 'RADIUS_SSH'] as const
     const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]))
@@ -933,4 +935,20 @@ test('the app installs Radius on a Mac that has none when told to, and then adds
       }
     }
   })
+}
+
+test('the app installs Radius on a Mac that has none when told to, and then adds it', async () => {
+  await installsThenAdds(() => import('../src/machines-api.js'))
+})
+
+test('the built file Radius loads carries the installer: it installs with no install.sh beside it', async () => {
+  // As it is inside Radius.app: dist/machines.js with nothing else of the package around it.
+  const dir = scratch('radius-machines-dist-')
+  try {
+    mkdirSync(join(dir, 'dist'))
+    copyFileSync(resolve(import.meta.dirname, '../dist/machines.js'), join(dir, 'dist', 'machines.js'))
+    await installsThenAdds(() => import(pathToFileURL(join(dir, 'dist', 'machines.js')).href))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
