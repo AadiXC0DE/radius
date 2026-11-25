@@ -8,13 +8,22 @@ import type { CanonicalRadiusAgentEvent } from '@inspector/chat-core'
 import type { ChatMessage } from '@inspector/contracts'
 import * as manifestModule from '../../../packages/chat-core/src/agent/chat-turn-render-manifest.ts'
 import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
-import { SqliteChatHistoryStore } from '../../src/main/lib/chat/chat-history-store.ts'
+import { SqliteChatHistoryStore, type SqliteChatHistoryMessage } from '../../src/main/lib/chat/chat-history-store.ts'
 import { openChatTurnJournal } from '../../src/main/lib/chat/chat-turn-journal.ts'
 import { CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION } from '../../src/main/lib/chat/chat-turn-viewport-projection.ts'
 import { prepareChatTurnRestorationLayouts } from '../../src/main/lib/chat/chat-turn-restoration-preload.ts'
 import { buildHistoricalMessageAgentRuns, maskPendingHistoricalAgentRuns } from '../../src/renderer/internal-pages/chat/historical-agent-runs.ts'
 
-const { buildChatTurnRenderManifest } = (Reflect.get(manifestModule, 'default') ?? manifestModule) as typeof manifestModule
+const { buildChatTurnRenderManifest, isChatTurnRestorationSource } = (Reflect.get(manifestModule, 'default') ?? manifestModule) as typeof manifestModule
+
+function restoredTurnSource(message: SqliteChatHistoryMessage | undefined) {
+  const metadata = message?.metadata
+  assert.ok(metadata && typeof metadata === 'object' && 'restoredTurnLayout' in metadata)
+  const layout = metadata.restoredTurnLayout
+  assert.ok(layout && typeof layout === 'object' && 'source' in layout)
+  assert.ok(isChatTurnRestorationSource(layout.source))
+  return layout.source
+}
 const answer = 'Fixed the placeholder.\n\n- Work stays collapsed.\n- Reconnects stay visible.'
 const runs: AgentRunEntry[] = [{
   key: 'run', runId: 'run', turnId: 'turn', turnIndex: 0,
@@ -30,6 +39,45 @@ const runs: AgentRunEntry[] = [{
       payload: { result: { success: { snapshotScope: 'turn', files: Array.from({ length: 6 }, (_, index) => ({ path: `file-${index}.ts` })) } } } },
   ],
 }]
+
+test('cold history rebuilds schema-14 split compaction into one pinned work block', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'radius-compaction-restoration-'))
+  try {
+    const db = openAgentChatDatabase({ dbPath: join(dir, 'chat.sqlite') })
+    const journal = openChatTurnJournal({ db, blobDir: join(dir, 'blobs') })
+    const store = new SqliteChatHistoryStore(db)
+    const request = { scopeId: 'scope', sessionId: 'conversation' }
+    await store.save({ ...request, state: { messages: [
+      { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Continue through compaction' }] },
+      { id: 'answer', role: 'assistant', parts: [{ type: 'text', text: answer }] },
+    ] } })
+    journal.createTurn({ id: 'turn', conversationId: 'conversation', requestId: 'request', status: 'running', model: 'fixture', activeTurnIndex: 0, createdAt: 1 })
+    journal.appendEvents([
+      ['tool.started', { toolId: 'before', toolName: 'Read' }],
+      ['tool.completed', { toolId: 'before', toolName: 'Read' }],
+      ['tool.started', { toolId: 'compact', toolName: 'CodexCompaction', tool: { kind: 'compaction' } }],
+      ['tool.completed', { toolId: 'compact', toolName: 'CodexCompaction', tool: { kind: 'compaction' } }],
+      ['tool.started', { toolId: 'after', toolName: 'Read' }],
+      ['tool.completed', { toolId: 'after', toolName: 'Read' }],
+      ['message.completed', { itemId: 'answer', phase: 'final_answer', text: answer }],
+    ].map(([kind, payload], index) => ({
+      protocol: 'radius.agent.event', version: 1, eventId: `turn:${index + 1}`,
+      conversationId: 'conversation', turnId: 'turn', runId: 'run', source: 'codex',
+      seq: index + 1, createdAt: index * 1000, kind, payload,
+    } as CanonicalRadiusAgentEvent)))
+    journal.completeTurn('turn', 'completed')
+    journal.storeViewportProjection('turn', 14, JSON.stringify({ agentRuns: [], planProgress: [],
+      renderManifest: { version: 2, workBlocks: [{}, {}] }, retainedBytesEstimate: 100 }))
+    const loaded = await store.load(request)
+    const source = restoredTurnSource(loaded.messages.at(-1))
+    assert.equal(source.workBlocks.length, 1)
+    assert.deepEqual(source.workBlocks[0].segments.map(segment => segment.kind), ['work', 'compaction-tool', 'work'])
+    assert.equal(source.workBlocks[0].durationMs, 6_000)
+    assert.ok(journal.getStoredViewportProjection('conversation', 0, CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('cold history rebuilds schema-2 layout from canonical events before returning messages', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'radius-legacy-restoration-'))
@@ -245,7 +293,7 @@ test('restores a cached source whose UTF-8 size exceeds the character cap but wh
     const sizes = db.prepare('SELECT length(restoration_source_json) AS chars, octet_length(restoration_source_json) AS bytes FROM turn_viewport_projections WHERE turn_id = ?').get('turn') as { chars: number; bytes: number }
     assert.ok(sizes.chars <= 64_000 && sizes.bytes > 64_000, `fixture must straddle the cap (chars=${sizes.chars}, bytes=${sizes.bytes})`)
     const loaded = await store.load(request)
-    assert.deepEqual(loaded.messages.at(-1)?.metadata?.restoredTurnLayout?.source.finalAssistantBlocks, [multibyteAnswer])
+    assert.deepEqual(restoredTurnSource(loaded.messages.at(-1)).finalAssistantBlocks, [multibyteAnswer])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

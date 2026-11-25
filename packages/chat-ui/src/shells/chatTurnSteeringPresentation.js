@@ -22,7 +22,7 @@ function resolveWorkBlocks(blocks, entries, empty, hasStatus, ordinalOffset) {
             return block;
         return {
             ...block, segments, itemCount: Math.max(0, block.itemCount - removedCount),
-            pinnedStatusBlocks: segments.flatMap((segment) => (segment.kind !== 'work' && hasStatus(segment.status) ? [segment.status] : [])).slice(0, 64),
+            pinnedStatusBlocks: segments.flatMap((segment) => ('status' in segment && hasStatus(segment.status) ? [segment.status] : [])).slice(0, 64),
         };
     });
     return resolved.some((block, index) => block !== blocks[index]) ? resolved : blocks;

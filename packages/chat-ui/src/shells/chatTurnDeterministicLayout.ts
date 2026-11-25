@@ -7,7 +7,7 @@ import {
 
 import { normalizeCodeFences } from '../markdown/normalizeCodeFences'
 
-export const CHAT_TURN_LAYOUT_PLAN_VERSION = 6
+export const CHAT_TURN_LAYOUT_PLAN_VERSION = 7
 export const CHAT_AGENT_RUN_ACTIONS_HEIGHT_PX = 40
 export const CHAT_INLINE_TRANSCRIPT_MAX_WIDTH_PX = 768
 export const CHAT_FILE_SUMMARY_VISIBLE_LIMIT = 3
@@ -795,6 +795,8 @@ function layoutTurnSource(
       if (!block) continue
       const workSegmentHeights = block.segments.map((segment): number => {
         if (segment.kind === 'work') return 56
+        if (segment.kind === 'context-compaction') return 64
+        if (segment.kind === 'compaction-tool') return 56
         // Reconnects are one truncated 20px line with 8px above it, including
         // the first row below the disclosure header/divider.
         if (segment.kind === 'reconnecting') return 28
@@ -906,7 +908,7 @@ function hashChatTurnRenderSource(source: ChatTurnRenderSource): string {
     for (const text of block.pinnedStatusBlocks) append(text)
     for (const segment of block.segments) {
       append(segment.kind)
-      if (segment.kind !== 'work') append(segment.status)
+      if ('status' in segment) append(segment.status)
       if (segment.kind === 'steering') append(segment.steerOrdinal)
     }
   }

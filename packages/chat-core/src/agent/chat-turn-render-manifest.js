@@ -356,15 +356,23 @@ function appendRunSource(run, source, state) {
         if (!isRenderable(item))
             continue;
         if (isContextCompactionItem(item)) {
-            flushWork();
             source.contextCompactionCount += 1;
-            source.orderedBlocks.push({ kind: 'context-compaction' });
+            if (pendingWork) {
+                workBlock().segments.push({ kind: 'context-compaction' });
+                recordWorkTiming(item);
+            }
+            else
+                source.orderedBlocks.push({ kind: 'context-compaction' });
             continue;
         }
         if (item.kind === 'tool' && isCompactionItem(item.tool, item.toolName)) {
-            flushWork();
             source.compactionToolCount += 1;
-            source.orderedBlocks.push({ kind: 'compaction-tool' });
+            if (pendingWork) {
+                workBlock().segments.push({ kind: 'compaction-tool' });
+                recordWorkTiming(item);
+            }
+            else
+                source.orderedBlocks.push({ kind: 'compaction-tool' });
             continue;
         }
         if (item.kind === 'tool') {
@@ -481,7 +489,7 @@ function buildWorkManifest(block) {
         expandedTextBlocks: block.expandedTextBlocks.map(buildChatTextRenderManifest),
         pinnedStatusBlocks,
         segments: block.segments.map((segment) => {
-            if (segment.kind === 'work')
+            if (segment.kind === 'work' || segment.kind === 'context-compaction' || segment.kind === 'compaction-tool')
                 return segment;
             const status = buildChatTextRenderManifest(segment.status);
             return segment.kind === 'steering'
@@ -530,7 +538,7 @@ export function isChatTurnRestorationSource(value) {
         && (block.durationMs === undefined || count(block.durationMs))
         && strings(block.expandedTextBlocks) && strings(block.pinnedStatusBlocks)
         && Array.isArray(block.segments) && block.segments.every((segment) => isPlainObject(segment)
-        && (segment.kind === 'work' || (typeof segment.status === 'string'
+        && (segment.kind === 'work' || segment.kind === 'context-compaction' || segment.kind === 'compaction-tool' || (typeof segment.status === 'string'
             && (segment.kind === 'reconnecting' || (segment.kind === 'steering' && count(segment.steerOrdinal))))))))
         return false;
     const arrays = {

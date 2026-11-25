@@ -1727,7 +1727,7 @@ function isDocumentHidden(): boolean {
 
 type WorkDisclosureSegment =
   | { kind: 'work'; key: string; node: React.ReactNode }
-  | { kind: 'pinned'; key: string; node: React.ReactNode; className?: string }
+  | { kind: 'pinned'; key: string; node: React.ReactNode; className?: string; isCompaction?: boolean }
 
 const WorkedActivityDisclosure: React.FC<{
   workItems: AgentEventItem[]
@@ -1902,7 +1902,12 @@ const WorkedActivityDisclosure: React.FC<{
   const isInteractive = !isActive
   const bodyVisible = isActive || open
   const shouldShowHeaderDivider = isActive
-  const shouldShowFooterDivider = !isActive && hasFollowingContent
+  // A collapsed work body can leave compaction's own divider as the final
+  // visible row. Do not double it with the disclosure's footer rule. Expanded
+  // work after compaction still has its normal work-to-answer separator.
+  const lastVisibleSegment = [...segments].reverse().find(segment => bodyVisible || segment.kind === 'pinned')
+  const endsWithCompaction = lastVisibleSegment?.kind === 'pinned' && lastVisibleSegment.isCompaction
+  const shouldShowFooterDivider = !isActive && hasFollowingContent && !endsWithCompaction
 
   return (
     <div
@@ -2540,6 +2545,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
               kind: 'pinned',
               key: `boundary-${seg.entry.key}`,
               node: seg.entry.content,
+              isCompaction: isContextCompactionItem(seg.entry.agentItem) || isCompactionToolItem(seg.entry.agentItem),
               // The disclosure shell already supplies the transcript inset;
               // cancel the boundary item's nested AgentItemContentShell inset.
               className: clsx(
@@ -2618,6 +2624,14 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   // visible while the surrounding tool activity shares one Working/Worked
   // header and timer.
   for (const entry of renderedEntries) {
+    // Compaction is a visible context marker, not the end of this turn's
+    // activity. Pin it without flushing the shared header/timer. A standalone
+    // /compact still stays top-level and must not manufacture a work drawer.
+    if ((isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem))
+      && pendingSegments.some((segment) => segment.kind === 'work' || segment.kind === 'boundary')) {
+      pendingSegments.push({ kind: 'boundary', entry })
+      continue
+    }
     if (entry.isWorkItem) {
       if (isSteeringTranscriptStatusItem(entry.agentItem)) {
         const bubble = takeNextIntraTurnUserEntry()
