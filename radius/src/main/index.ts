@@ -2787,7 +2787,7 @@ function refreshNewtabOverrideSessionRefreshListeners(): void {
 function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPreferences>): void {
   applyGeneralRuntimeSettings(updates)
   if ('appIcon' in updates) applySelectedAppIcon()
-  if ('spaceSwipeHaptics' in updates) publishNativeProfileSpaces()
+  if ('spaceSwipeHaptics' in updates || 'animatePaneInsertion' in updates) publishNativeProfileSpaces()
   if ('updateAutomatically' in updates) refreshAutomaticUpdateSettings()
   if ('disableExtensionNewtabOverrides' in updates) {
     registerExtensionWindowCreateHandlers()
@@ -7798,6 +7798,7 @@ app.whenReady().then(async () => {
     selectSpace: async (source, spaceId) => { await selectBrowserSpace(source, spaceId) },
     createSpace: async (source, input, draftId, signal) => { await createBrowserSpace(source, input, draftId, signal) },
     spaceSwipeHaptics: () => getNativeSettingsPreferences().spaceSwipeHaptics,
+    animatePaneInsertion: () => getNativeSettingsPreferences().animatePaneInsertion,
     spacesForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
       const activeId = window ? spaceForWindow(window)?.id ?? null : null

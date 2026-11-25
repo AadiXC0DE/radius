@@ -45,6 +45,7 @@ export type NativeSettingsPreferences = {
   keepMacAwake: boolean
   warnBeforeQuitting: boolean
   spaceSwipeHaptics: boolean
+  animatePaneInsertion: boolean
   fitPdfsInSplitView: boolean
   updateAutomatically: boolean
   defaultDownloadDirectory: string
@@ -147,6 +148,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   keepMacAwake: false,
   warnBeforeQuitting: true,
   spaceSwipeHaptics: true,
+  animatePaneInsertion: true,
   fitPdfsInSplitView: true,
   updateAutomatically: false,
   defaultDownloadDirectory: '',
@@ -203,6 +205,7 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     keepMacAwake: next.keepMacAwake === true,
     warnBeforeQuitting: next.warnBeforeQuitting !== false,
     spaceSwipeHaptics: next.spaceSwipeHaptics !== false,
+    animatePaneInsertion: next.animatePaneInsertion !== false,
     fitPdfsInSplitView: next.fitPdfsInSplitView !== false,
     updateAutomatically: next.updateAutomatically === true,
     defaultDownloadDirectory: typeof next.defaultDownloadDirectory === 'string' ? next.defaultDownloadDirectory : '',

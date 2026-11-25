@@ -478,6 +478,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
   public let profileName: String
   public let spaces: [RadiusNativeSpace]
   public let spaceSwipeHaptics: Bool
+  public let animatePaneInsertion: Bool
   public let spaceLook: RadiusNativeSpaceLook?
   public let spaceCreation: RadiusNativeSpaceCreationOptions
   public let accentColor: String
@@ -518,6 +519,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     case profileName
     case spaces
     case spaceSwipeHaptics
+    case animatePaneInsertion
     case spaceCreation
     case spaceLook
     case accentColor
@@ -554,6 +556,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     profileName: String = "Profile",
     spaces: [RadiusNativeSpace] = [],
     spaceSwipeHaptics: Bool = true,
+    animatePaneInsertion: Bool = true,
     spaceCreation: RadiusNativeSpaceCreationOptions = .init(),
     spaceLook: RadiusNativeSpaceLook? = nil,
     accentColor: String = "#7c5cff",
@@ -589,6 +592,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     self.profileName = profileName
     self.spaces = spaces
     self.spaceSwipeHaptics = spaceSwipeHaptics
+    self.animatePaneInsertion = animatePaneInsertion
     self.spaceCreation = spaceCreation
     self.spaceLook = spaceLook?.valid == true ? spaceLook : nil
     self.accentColor = accentColor
@@ -639,6 +643,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     profileName = try values.decodeIfPresent(String.self, forKey: .profileName) ?? "Profile"
     spaces = RadiusNativeSpace.normalized(try values.decodeIfPresent([RadiusNativeSpace].self, forKey: .spaces) ?? [])
     spaceSwipeHaptics = try values.decodeIfPresent(Bool.self, forKey: .spaceSwipeHaptics) ?? true
+    animatePaneInsertion = try values.decodeIfPresent(Bool.self, forKey: .animatePaneInsertion) ?? true
     spaceCreation = try values.decodeIfPresent(RadiusNativeSpaceCreationOptions.self, forKey: .spaceCreation) ?? .init()
     let decodedLook = try? values.decodeIfPresent(RadiusNativeSpaceLook.self, forKey: .spaceLook)
     spaceLook = decodedLook?.valid == true ? decodedLook : nil
@@ -716,6 +721,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     try values.encode(profileName, forKey: .profileName)
     try values.encode(spaces, forKey: .spaces)
     try values.encode(spaceSwipeHaptics, forKey: .spaceSwipeHaptics)
+    try values.encode(animatePaneInsertion, forKey: .animatePaneInsertion)
     try values.encode(spaceCreation, forKey: .spaceCreation)
     try values.encodeIfPresent(spaceLook, forKey: .spaceLook)
     try values.encode(accentColor, forKey: .accentColor)

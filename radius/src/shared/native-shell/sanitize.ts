@@ -859,6 +859,7 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
     shellId,
     profileName: String(input.profileName ?? 'Profile').slice(0, 160),
     spaceSwipeHaptics: input.spaceSwipeHaptics !== false,
+    animatePaneInsertion: input.animatePaneInsertion !== false,
     spaceCreation: {
       profileId: typeof input.spaceCreation?.profileId === 'string' ? input.spaceCreation.profileId.slice(0, 256) : '',
       requestId: finiteNumber(input.spaceCreation?.requestId, 0, 0, Number.MAX_SAFE_INTEGER),

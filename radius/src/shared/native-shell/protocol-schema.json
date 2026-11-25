@@ -80,6 +80,7 @@
       "profileName",
       "spaces",
       "spaceSwipeHaptics",
+      "animatePaneInsertion",
       "spaceCreation",
       "spaceLook",
       "accentColor",

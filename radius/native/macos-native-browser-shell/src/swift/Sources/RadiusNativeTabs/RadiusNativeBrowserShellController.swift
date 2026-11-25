@@ -2435,6 +2435,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var pendingSplitDividers: [RadiusNativeSplitDividerGeometry] = []
   private var pendingSplitChromeHidden = false
   private var paneDragPresenter: RadiusNativePaneDragPresenter?
+  private var paneInsertionPresenter: RadiusNativePaneInsertionPresenter?
   private var paneColorClient: NativeBrowserClient?
   private var paneColorTargets: [Int32] = []
   private var paneColorValues: [Int: NativeBrowserPaneColor] = [:]
@@ -2806,6 +2807,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     // A committed sidebar drop can still own retained surfaces while settling.
     // Revoke that presentation lease before hiding the outgoing Space.
     source.paneDragPresenter?.cancel()
+    source.paneInsertionPresenter?.cancel()
     source.dismissTransientSpaceUI(preservingSidebar: true)
     performanceTrace.finishSpan(.spaceDismiss, startedAt: dismissStart, nativeRevision: state.nativeRevision)
     let prepareStart = performanceTrace.beginSpan()
@@ -2886,6 +2888,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     if isSpacePresented == presented { return true }
     if !presented {
       paneDragPresenter?.cancel()
+      paneInsertionPresenter?.cancel()
       sidebarPageView.transitionOwner?.cancel(); spaceTransition.cancel()
       dismissTransientSpaceUI()
     }
@@ -3720,6 +3723,29 @@ final class RadiusNativeBrowserShellController: NSObject {
       return false
     }
     parentWindow = window
+    if RadiusNativePaneInsertionPresenter.supported {
+      let presenter = RadiusNativePaneInsertionPresenter(root: rootView, source: modelSourceView)
+      presenter.canFinish = { [weak self] in self?.panePresentationReadyForHandoff == true }
+      presenter.onPrepareHandoff = { [weak self] in self?.preparePanePresentationHandoff() }
+      presenter.onPresentation = { [weak self] in self?.setPanePresentationActive($0) }
+      presenter.makeChrome = { [weak self] _, pane in self?.makePaneInsertionChrome(pane) }
+      presenter.makeCanvas = { [weak self] pane in
+        guard let self else { return nil }
+        let view = RadiusNativeBlankPageView(frame: .init(origin: .zero, size: pane.viewport.size))
+        view.update(dark: self.state.dark, emptyWindow: false)
+        view.layoutSubtreeIfNeeded()
+        let scale = self.rootView.window?.backingScaleFactor ?? 2
+        guard pane.viewport.width * pane.viewport.height * scale * scale <= 16 * 1024 * 1024,
+          let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
+            pixelsWide: Int(ceil(pane.viewport.width * scale)), pixelsHigh: Int(ceil(pane.viewport.height * scale)),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        bitmap.size = pane.viewport.size
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return bitmap.cgImage
+      }
+      paneInsertionPresenter = presenter
+    }
     if RadiusNativePaneDragPresenter.enabled {
       let presenter = RadiusNativePaneDragPresenter(root: rootView, source: sourceView, modelSource: modelSourceView,
         trace: performanceTrace, dragCoordinator: dragCoordinator)
@@ -4975,6 +5001,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     paneColorFailureReported = false
     browserCardChromeView.retainHeaderAppearances(keys: [])
     paneDragPresenter?.onPresentation = nil
+    paneInsertionPresenter?.onPresentation = nil
+    paneInsertionPresenter?.cancel()
+    paneInsertionPresenter = nil
     paneDragPresenter?.cancel()
     paneChromePresentation = .idle
     paneControlVisibility.restore()
@@ -5591,6 +5620,27 @@ final class RadiusNativeBrowserShellController: NSObject {
         sidebarGeometry: preparedSidebarGeometry, visibleFrames: visiblePaneFrames,
         layoutRevision: UInt64(max(0, state.nativeLayoutRevision)))
       publishPreparedPaneInput()
+      if let presenter = paneInsertionPresenter {
+        var panes: [String: RadiusNativePaneInsertionLayout.Pane] = [:]
+        if let configuration {
+          for (cellID, frame) in configuration.panes {
+            guard let tabID = configuration.projection.tabIDsByPaneID[cellID],
+              let id = Int32(exactly: tabID), let viewport = configuration.viewports[cellID] else { continue }
+            let nativeCanvas = state.tabs.contains { $0.tabId == tabID && $0.url == "about:blank" && !$0.loading }
+            panes[String(id)] = .init(tabID: id, frame: frame, viewport: viewport, nativeCanvas: nativeCanvas)
+          }
+        }
+        let next = panes.isEmpty || !isSpacePresented ? nil : RadiusNativePaneInsertionLayout(
+          bounds: rootView.bounds, revision: UInt64(max(0, state.nativeLayoutRevision)), panes: panes)
+        // Native terminals own a separate content presenter, not a Viz surface.
+        // Never wait for a Chromium frame from that hidden guest.
+        let hasNativeTerminal = state.tabs.contains { tab in
+          guard panes[String(tab.tabId)] != nil, let url = URL(string: tab.url) else { return false }
+          return url.scheme == "radius" && url.host == "terminal"
+        }
+        presenter.configure(next, enabled: state.animatePaneInsertion && !reducedMotion &&
+          !hasNativeTerminal && paneDragPresenter?.active != true)
+      }
       if paneChromePresentation == .retained { browserCardChromeView.isHidden = true; paneBackingView.isHidden = true }
       if paneChromePresentation == .retained { hidePaneControlsForPresentation() }
     }
@@ -6223,6 +6273,37 @@ final class RadiusNativeBrowserShellController: NSObject {
     emit(.splitMenuCommand(tabId: split.source, cellId: nil, command: split.command, targetTabId: nil))
   }
 
+  private func makePaneInsertionChrome(_ pane: RadiusNativePaneInsertionLayout.Pane) -> NativeBrowserPaneChrome? {
+    // Nightly defers live headers until viewport receipts arrive. Render the
+    // destination title offscreen; do not publish speculative hit targets.
+    guard let context = pendingSplitTitleHeaders.first(where: { $0.presentation.tabId == Int(pane.tabID) }) else { return nil }
+    let header = RadiusNativeSplitTitleHeader(frame: CGRect(x: 0, y: 0,
+      width: pane.frame.width, height: max(1, pane.headerHeight)))
+    header.appearance = NSAppearance(named: state.dark ? .darkAqua : .aqua)
+    let appearance = paneHeaderAppearance(tabID: Int(pane.tabID))
+    header.setPageAppearance(appearance)
+    header.update(tab: state.tabs.first(where: { $0.tabId == Int(pane.tabID) }),
+      cellId: context.presentation.cellId, dark: state.dark || context.presentation.siteActionPrivateBrowsing,
+      splitEnabled: state.nativeSplitControlEnabled && context.presentation.splitActionVisible && context.presentation.splitActionEnabled,
+      closeEnabled: context.presentation.closeSplitVisible && context.presentation.closeSplitEnabled)
+    let scale = rootView.window?.backingScaleFactor ?? 2
+    guard let image = header.dragImage(in: header.bounds, scale: scale, includingActions: true) else { return nil }
+    return .init(titleImage: image, imageScale: scale, headerHeight: pane.headerHeight,
+      cornerRadius: RadiusNativePageCorners.radius, borderWidth: 0,
+      backgroundARGB: RadiusNativePaneDragChrome.argb(appearance?.background ??
+        (state.dark ? NSColor(srgbRed: 0.13, green: 0.13, blue: 0.14, alpha: 1) : .windowBackgroundColor)),
+      borderARGB: 0)
+  }
+
+  var debugPaneInsertionStats: [String: Int] {
+    guard let presenter = paneInsertionPresenter else { return [:] }
+    return ["started": presenter.startedCount, "finished": presenter.finishedCount,
+      "failed": presenter.failureCount, "active": presenter.active ? 1 : 0,
+      "motionFrames": presenter.motionFrameCount]
+  }
+  var debugPaneInsertionFailure: String? { paneInsertionPresenter?.lastFailure }
+  var debugPaneInsertionWidths: [Double] { paneInsertionPresenter?.firstTransitionWidths ?? [] }
+
   private func updateSplitTitleHeaders(_ contexts: [RadiusNativeFocusedSplitPaneToolbarContext], hidden: Bool) {
     browserCardChromeView.retainHeaderAppearances(keys: Set(contexts.map {
       RadiusNativeURLBarTarget(tabID: $0.presentation.tabId, cellID: $0.presentation.cellId).identity
@@ -6387,6 +6468,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard isAttached, isSpacePresented, paneColorCaptureAllowed,
       !state.contentFullscreen, !state.browserContentHidden,
       paneDragPresenter?.active != true,
+      paneInsertionPresenter?.active != true,
       let window = parentWindow, window.isVisible, !window.isMiniaturized,
       window.occlusionState.contains(.visible),
       let modelSourceView, !state.singlePaneLayout.enabled,
@@ -8376,7 +8458,8 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   private func hidePaneControlsForPresentation() {
     paneControlVisibility.hide(splitTitleHeaders.values.map { $0 as NSView }
-      + splitResizeHandleViews.values.map { $0 as NSView })
+      + splitResizeHandleViews.values.map { $0 as NSView }
+      + (paneInsertionPresenter?.active == true ? blankPageViews.values.map { $0 as NSView } : []))
   }
 
   func preparePanePresentationHandoff() {

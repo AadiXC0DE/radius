@@ -713,9 +713,27 @@ public final class NativeBrowserClient {
   private static func supportsPaneCapability(_ capability: UInt64) -> Bool {
     guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "ElectronNativeBrowserBridgeGetAPI") else { return false }
     let get = unsafeBitCast(symbol, to: ElectronNativeBrowserGetAPIFn.self)
-    guard let pointer = get(UInt32(ELECTRON_NATIVE_BROWSER_ABI_V1), UInt32(MemoryLayout<ElectronNativeBrowserAPIv1>.size)),
+    guard let pointer = get(UInt32(ELECTRON_NATIVE_BROWSER_ABI_V1), UInt32(minimumAPISize)),
       let api = try? copyAPI(pointer) else { return false }
     return hasPaneAPI(api) && api.capabilities & capability != 0
+  }
+
+  static func hasPaneTransitionAPI(_ api: ElectronNativeBrowserAPIv1) -> Bool {
+    api.struct_size >= MemoryLayout<ElectronNativeBrowserAPIv1>.size &&
+      api.capabilities & UInt64(ELECTRON_NATIVE_BROWSER_CAP_PANE_TRANSITION) != 0 &&
+      api.present_pane_transition != nil
+  }
+  public static var supportsPaneTransition: Bool {
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "ElectronNativeBrowserBridgeGetAPI") else { return false }
+    let get = unsafeBitCast(symbol, to: ElectronNativeBrowserGetAPIFn.self)
+    guard let pointer = get(UInt32(ELECTRON_NATIVE_BROWSER_ABI_V1), UInt32(minimumAPISize)),
+      let api = try? copyAPI(pointer) else { return false }
+    return hasPaneTransitionAPI(api)
+  }
+  func withPaneTransitionAPI<T>(_ body: (ElectronNativeBrowserAPIv1, OpaquePointer) throws -> T) throws -> T {
+    guard let host, shutdownTask == nil else { throw NativeBrowserClientError.closed }
+    guard Self.hasPaneTransitionAPI(api) else { throw NativeBrowserClientError.missingCapability }
+    return try body(api, host)
   }
 
   func withViewportAPI<T>(_ body: (ElectronNativeBrowserAPIv1, OpaquePointer) throws -> T) throws -> T {

@@ -246,6 +246,7 @@ export interface NativeBrowserShellState {
   profileName: string
   spaces?: NativeBrowserShellSpace[]
   spaceSwipeHaptics?: boolean
+  animatePaneInsertion?: boolean
   spaceCreation?: NativeBrowserShellSpaceCreation
   spaceLook?: SpaceLook
   accentColor: string

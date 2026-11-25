@@ -537,6 +537,7 @@ export function requestNativeBrowserShellSplitMenu(sender: WebContents): boolean
 export function registerNativeBrowserShellHandlers(options: {
   spacesForSender?: (sender: WebContents) => NativeBrowserShellState['spaces']
   spaceSwipeHaptics?: () => boolean
+  animatePaneInsertion?: () => boolean
   pageReadinessChanged?: (window: BrowserWindow, ready: boolean) => void
   spaceCreationForSender?: (sender: WebContents) => NativeBrowserShellState['spaceCreation']
   spaceLookForSender?: (sender: WebContents) => SpaceLook | null
@@ -598,6 +599,7 @@ export function registerNativeBrowserShellHandlers(options: {
   }
   const projectSpaces = (state: NativeBrowserShellState, sender: WebContents) => {
     state.spaceSwipeHaptics = options.spaceSwipeHaptics?.() ?? true
+    state.animatePaneInsertion = options.animatePaneInsertion?.() ?? true
     if (options.spacesForSender) state.spaces = options.spacesForSender(sender)
     if (options.spaceCreationForSender) state.spaceCreation = options.spaceCreationForSender(sender)
     const accent = options.spaceAccentForSender?.(sender)
@@ -957,6 +959,7 @@ export function registerNativeBrowserShellHandlers(options: {
       const next = projectSpaces({ ...owner.state }, owner.sender)
       if (JSON.stringify(next.spaces) === JSON.stringify(owner.state.spaces)
         && next.spaceSwipeHaptics === owner.state.spaceSwipeHaptics
+        && next.animatePaneInsertion === owner.state.animatePaneInsertion
         && JSON.stringify(next.spaceCreation) === JSON.stringify(owner.state.spaceCreation)
         && next.accentColor === owner.state.accentColor && next.dark === owner.state.dark
         && JSON.stringify(next.spaceLook) === JSON.stringify(owner.state.spaceLook)) continue
