@@ -21,7 +21,7 @@ export function ControlChevron() {
 export function ComposerControlTooltip({ children, title, shortcut, disabled, side = 'top' }) {
     const tooltipId = React.useId();
     return <Tooltip.Root disabled={disabled} disableHoverablePopup>
-    <Tooltip.Trigger render={children} aria-describedby={disabled ? undefined : tooltipId}/>
+    <Tooltip.Trigger render={children} delay={0} aria-describedby={disabled ? undefined : tooltipId}/>
     <Tooltip.Portal>
       <Tooltip.Positioner side={side} sideOffset={6} collisionPadding={8} className="t3-tooltip-positioner">
         <Tooltip.Popup id={tooltipId} role="tooltip" className="t3-control-tooltip">

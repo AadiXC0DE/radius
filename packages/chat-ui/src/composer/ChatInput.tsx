@@ -5,6 +5,7 @@ import '../styles/composer.css'
 import '../styles/t3-picker.css'
 import { defaultComposerKeybindings } from '@inspector/chat-core/composer-keybindings'
 import { T3RuntimePicker } from './t3-picker/T3RuntimePicker'
+import { ComposerControlTooltip } from './t3-picker/primitives'
 import {
   ArrowUp,
   Folder,
@@ -209,52 +210,21 @@ function useFeatureMirroredValue(
   return [value, setValue]
 }
 
-function RuntimeControlTooltip({
-  id,
-  title,
-  shortcut,
-  className,
-  shortcutClassName,
-}: {
-  id: string
-  title: string
-  shortcut?: string
-  className?: string
-  shortcutClassName?: string
-}) {
-  return (
-    <div
-      id={id}
-      role="tooltip"
-      className={cn(
-        'chat-input-runtime-tooltip pointer-events-none absolute bottom-full left-1/2 z-[1000] mb-1.5 inline-flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-md border border-white/10 bg-black/90 px-2 py-1 text-[11px] font-medium leading-[14px] text-white opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-sm group-focus-within:opacity-100 group-hover:opacity-100',
-        className,
-      )}
-    >
-      <span>{title}</span>
-      {shortcut ? (
-        <span className={cn('chat-input-runtime-tooltip-shortcut text-white/60', shortcutClassName)}>
-          {shortcut}
-        </span>
-      ) : null}
-    </div>
-  )
-}
-
 function RuntimeSpeedToggle({
   shortcut,
   value,
   options,
   disabled,
   onToggle,
+  side,
 }: {
   shortcut?: string | null
   value: string
   options: ReadonlyArray<{ id: string; label: string; description?: string; disabled?: boolean }>
   disabled?: boolean
   onToggle?: () => void
+  side?: 'top' | 'bottom'
 }) {
-  const tooltipId = React.useId()
   const enabledOptions = options.filter((option) => !option.disabled)
   const fastOption = enabledOptions.find((option) => option.id === 'fast')
   const standardOption = enabledOptions.find((option) => option.id !== fastOption?.id)
@@ -270,7 +240,7 @@ function RuntimeSpeedToggle({
   if (!fastOption || !standardOption) return null
 
   return (
-    <div className="group relative shrink-0">
+    <ComposerControlTooltip title="Adjust speed (fast costs 2x)" shortcut={shortcut ?? null} disabled={disabled} side={side}>
       <button
         type="button"
         disabled={disabled}
@@ -279,13 +249,11 @@ function RuntimeSpeedToggle({
           onToggle?.()
         }}
         className={cn(
-          't3-composer-control t3-speed-trigger',
+          'group t3-composer-control t3-speed-trigger',
           disabled && 'cursor-not-allowed opacity-50',
         )}
         aria-label="Fast"
         aria-pressed={fastEnabled}
-        aria-describedby={tooltipId}
-        title={undefined}
       >
         <span
           key={fastEnabled ? 'fast-on' : 'fast-off'}
@@ -310,13 +278,7 @@ function RuntimeSpeedToggle({
           Fast
         </span>
       </button>
-      <RuntimeControlTooltip
-        id={tooltipId}
-        title="Adjust speed (fast costs 2x)"
-        shortcut={shortcut ?? undefined}
-        className="chat-input-speed-toggle-tooltip"
-      />
-    </div>
+    </ComposerControlTooltip>
   )
 }
 
@@ -981,6 +943,7 @@ export function ChatInput({
           options={speedFeature.options}
           disabled={disabled}
           onToggle={toggleSpeed}
+          side={modelFeature?.openDirection === 'down' ? 'bottom' : 'top'}
         />
       ) : null}
       {modelFeature && modelFeature.options.length >= 1 ? groupedModelPicker ? (
