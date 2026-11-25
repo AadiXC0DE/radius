@@ -2475,6 +2475,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var downloadsPopoverSession: RadiusNativeDownloadsPopoverSession?
   private var passwordSavePromptSession: RadiusNativePasswordSavePromptSession?
   private var chooserDialogSession: RadiusNativeChooserDialogSession?
+  private var addProjectDialogSession: RadiusNativeAddProjectDialogSession?
   private var renameSheetSession: RadiusNativeRenameSheetSession?
   private weak var inlineRenameTitle: RadiusNativeInlineTabTitle?
   private var inlineRenameTabId: Int?
@@ -2860,6 +2861,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     _ = downloadsPopoverSession?.dismiss(); downloadsPopoverSession = nil
     _ = passwordSavePromptSession?.dismiss(notify: .dismiss); passwordSavePromptSession = nil
     _ = chooserDialogSession?.dismiss(notify: .cancel); chooserDialogSession = nil
+    _ = addProjectDialogSession?.dismiss(notify: .cancel); addProjectDialogSession = nil
   }
 
   var debugSelectionGlideFrame: CGRect? { selectionGlide.selectedID == nil ? nil : selectionGlide.frame }
@@ -5006,6 +5008,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     passwordSavePromptSession = nil
     _ = chooserDialogSession?.dismiss(notify: .cancel)
     chooserDialogSession = nil
+    _ = addProjectDialogSession?.dismiss(notify: .cancel)
+    addProjectDialogSession = nil
     renameSheetSession?.dismiss()
     renameSheetSession = nil
     inlineRenameTitle?.finishRename(commit: false)
@@ -5837,6 +5841,11 @@ final class RadiusNativeBrowserShellController: NSObject {
       )
     {
       self.chooserDialogSession = nil
+    }
+    if let addProjectDialogSession,
+      !addProjectDialogSession.updateOverlayFrame(interactionRootView.bounds)
+    {
+      self.addProjectDialogSession = nil
     }
     let tearOutTargetLayout = makeTearOutTargetLayout(scene: scene)
     geometryToPublish = prepareBrowserGeometry(
@@ -7803,6 +7812,54 @@ final class RadiusNativeBrowserShellController: NSObject {
     if hidden { chooserDialogSession = nil }
     return hidden
   }
+
+  /// The card for adding a project, over the whole window. It reports what the
+  /// person does as it happens, and stays until it is hidden or closes itself.
+  func showAddProjectDialog(
+    promptId: String,
+    request: RadiusNativeAddProjectDialogRequest,
+    eventHandler: @escaping (RadiusNativeAddProjectDialogEvent) -> Void
+  ) -> Bool {
+    guard isAttached, isSpacePresented, rootView.window != nil else { return false }
+    _ = addProjectDialogSession?.dismiss(notify: .cancel)
+    addProjectDialogSession = nil
+    _ = chooserDialogSession?.dismiss(notify: .cancel)
+    chooserDialogSession = nil
+    let session = RadiusNativeAddProjectDialogSession(
+      promptId: promptId,
+      request: request,
+      rootView: interactionRootView,
+      overlayFrame: interactionRootView.bounds
+    ) { [weak self] event in
+      if event.closesDialog, self?.addProjectDialogSession?.promptId == promptId {
+        self?.addProjectDialogSession = nil
+      }
+      eventHandler(event)
+    }
+    guard session.present(beforePresent: {
+      omniboxEditorView.dismissActiveSession(restorePageFocus: false)
+    }) else { return false }
+    addProjectDialogSession = session
+    return true
+  }
+
+  func updateAddProjectDialog(
+    promptId: String,
+    request: RadiusNativeAddProjectDialogRequest
+  ) -> Bool {
+    guard addProjectDialogSession?.promptId == promptId else { return false }
+    return addProjectDialogSession?.update(request) ?? false
+  }
+
+  /// Takes the card away without a word: whoever hides it already knows why.
+  func hideAddProjectDialog(promptId: String) -> Bool {
+    guard addProjectDialogSession?.promptId == promptId else { return false }
+    let hidden = addProjectDialogSession?.dismiss() ?? false
+    addProjectDialogSession = nil
+    return hidden
+  }
+
+  var debugAddProjectDialogOverlay: RadiusNativeAddProjectOverlayView? { addProjectDialogSession?.overlay }
 
   private var canPresentTabHoverCard: Bool {
     isAttached && isSpacePresented && sidebarPageView.acceptsSpaceInput && !state.contentFullscreen

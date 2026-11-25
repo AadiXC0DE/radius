@@ -2,6 +2,7 @@ import type { NativeBrowserShellPinnedFaviconDiagnostics } from '@shared/native-
 import { loadNativeModule } from '@main/lib/native/load-native-module'
 import type { NativeSidebarUpdatePresentation } from '@shared/updates/native-update-presentation'
 import { parseContextMenuResponse } from './native-context-menu-response'
+import type { AddProjectDialogRequest } from '@shared/workspaces/add-project'
 import {
   parseNativeOmnibarInputEvent,
   parseNativeOmnibarResponse,
@@ -234,6 +235,21 @@ interface NativeBrowserShellModule {
     shellId: string,
     promptId: string,
   ) => boolean
+  showNativeBrowserShellAddProjectDialog?: (
+    shellId: string,
+    promptId: string,
+    payloadJson: string,
+    onEvent: (eventJson: string) => void,
+  ) => boolean
+  updateNativeBrowserShellAddProjectDialog?: (
+    shellId: string,
+    promptId: string,
+    payloadJson: string,
+  ) => boolean
+  hideNativeBrowserShellAddProjectDialog?: (
+    shellId: string,
+    promptId: string,
+  ) => boolean
   showNativeBrowserShellTabHoverCard?: (
     shellId: string,
     promptId: string,
@@ -381,6 +397,25 @@ export interface NativeBrowserShellBridge {
     request: BrowserShellChooserDialogRequest,
   ) => boolean
   hideChooserDialog: (shellId: string, promptId: string) => boolean
+  isAddProjectDialogAvailable: () => boolean
+  /**
+   * Shows the card for adding a project. `onEvent` is called with each thing
+   * the person does, as the card wrote it (`parseAddProjectDialogEvent` reads
+   * it), until the card is hidden: hide it after the event that ends it too,
+   * which lets the callback go.
+   */
+  showAddProjectDialog: (
+    shellId: string,
+    promptId: string,
+    request: AddProjectDialogRequest,
+    onEvent: (eventJson: string) => void,
+  ) => boolean
+  updateAddProjectDialog: (
+    shellId: string,
+    promptId: string,
+    request: AddProjectDialogRequest,
+  ) => boolean
+  hideAddProjectDialog: (shellId: string, promptId: string) => boolean
   isTabHoverCardAvailable: () => boolean
   showTabHoverCard: (
     shellId: string,
@@ -1107,6 +1142,46 @@ export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
         ) ?? false
       } catch (error) {
         console.error('[browser-shell] Swift chooser dialog hide failed', error)
+        return false
+      }
+    },
+    isAddProjectDialogAvailable: () =>
+      typeof moduleRef?.showNativeBrowserShellAddProjectDialog === 'function'
+      && typeof moduleRef?.updateNativeBrowserShellAddProjectDialog === 'function'
+      && typeof moduleRef?.hideNativeBrowserShellAddProjectDialog === 'function',
+    showAddProjectDialog: (shellId, promptId, request, onEvent) => {
+      try {
+        return moduleRef?.showNativeBrowserShellAddProjectDialog?.(
+          shellId,
+          promptId,
+          JSON.stringify(request),
+          onEvent,
+        ) ?? false
+      } catch (error) {
+        console.error('[browser-shell] Swift add-project dialog show failed', error)
+        return false
+      }
+    },
+    updateAddProjectDialog: (shellId, promptId, request) => {
+      try {
+        return moduleRef?.updateNativeBrowserShellAddProjectDialog?.(
+          shellId,
+          promptId,
+          JSON.stringify(request),
+        ) ?? false
+      } catch (error) {
+        console.error('[browser-shell] Swift add-project dialog update failed', error)
+        return false
+      }
+    },
+    hideAddProjectDialog: (shellId, promptId) => {
+      try {
+        return moduleRef?.hideNativeBrowserShellAddProjectDialog?.(
+          shellId,
+          promptId,
+        ) ?? false
+      } catch (error) {
+        console.error('[browser-shell] Swift add-project dialog hide failed', error)
         return false
       }
     },

@@ -1,3 +1,5 @@
+import { posix } from 'node:path'
+
 import { folderExists, foldersNear, type RemoteHost } from './host.ts'
 
 /**
@@ -59,4 +61,30 @@ export async function resolveFolderOnHost(
     return { ok: false, message: `There is no folder ${cwd} on ${to.host}. ${await describeSurroundings(host, cwd, home, lookups)}` }
   }
   return { ok: true, cwd }
+}
+
+/**
+ * The folder a project on another Mac is filed under: as `resolveFolderOnHost`,
+ * and written the one way such a folder is written, with no `.` in it and
+ * nothing doubled, so `~/code/./app` and `~/code/app` are one project.
+ *
+ * A path with `..` in it is not taken. Where part of the path is a link, the
+ * folder it names is not the one it reads as with the `..` worked out, and
+ * both can exist: a project filed under the one would have its chats work in
+ * the other.
+ */
+export async function resolveProjectFolderOnHost(
+  host: RemoteHost,
+  to: MoveDestination,
+  hostHome: string,
+  lookups: FolderLookups = {},
+): Promise<ResolvedFolder> {
+  const asked = to.cwd?.trim() ?? ''
+  if (asked.split('/').includes('..')) {
+    return { ok: false, message: `"${asked}" has ".." in it. Write the folder's own path on ${to.host}.` }
+  }
+  const resolved = await resolveFolderOnHost(host, to, hostHome, lookups)
+  if (!resolved.ok) return resolved
+  // Without "..", this only drops "." and doubled slashes: the same folder, whatever is a link.
+  return { ok: true, cwd: posix.normalize(resolved.cwd).replace(/\/+$/u, '') || '/' }
 }

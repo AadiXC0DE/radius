@@ -133,6 +133,16 @@ bool RadiusNativeTabsUpdateChooserDialog(void* controller,
   const char* request_json);
 bool RadiusNativeTabsHideChooserDialog(
   void* controller, const char* prompt_id);
+bool RadiusNativeTabsShowAddProjectDialog(void* controller,
+  const char* prompt_id,
+  const char* request_json,
+  RadiusNativeTabsIntentCallback event_callback,
+  void* event_context);
+bool RadiusNativeTabsUpdateAddProjectDialog(void* controller,
+  const char* prompt_id,
+  const char* request_json);
+bool RadiusNativeTabsHideAddProjectDialog(
+  void* controller, const char* prompt_id);
 bool RadiusNativeTabsShowTabSearch(void* controller,
   const char* prompt_id,
   const char* request_json,
@@ -182,6 +192,8 @@ struct ShellHandle {
   std::string password_save_prompt_id;
   napi_threadsafe_function chooser_dialog_resolve_tsfn = nullptr;
   std::string chooser_dialog_prompt_id;
+  napi_threadsafe_function add_project_dialog_event_tsfn = nullptr;
+  std::string add_project_dialog_prompt_id;
   napi_threadsafe_function tab_search_resolve_tsfn = nullptr;
   napi_threadsafe_function tab_search_preview_tsfn = nullptr;
   std::string tab_search_prompt_id;
@@ -457,6 +469,33 @@ void ReleaseChooserDialogCallbacks(ShellHandle* shell) {
   shell->chooser_dialog_prompt_id.clear();
 }
 
+void ReleaseAddProjectDialogCallbacks(ShellHandle* shell) {
+  if (!shell) return;
+  if (shell->add_project_dialog_event_tsfn) {
+    napi_release_threadsafe_function(
+      shell->add_project_dialog_event_tsfn, napi_tsfn_release);
+    shell->add_project_dialog_event_tsfn = nullptr;
+  }
+  shell->add_project_dialog_prompt_id.clear();
+}
+
+// The card reports what the person does as it happens, so the callback is
+// kept until the card is hidden: one event does not end it.
+void EmitSwiftAddProjectDialogEvent(const char* json, void* context) {
+  auto* shell = static_cast<ShellHandle*>(context);
+  if (!shell || !shell->add_project_dialog_event_tsfn || !json) return;
+  auto* payload = new JSONPayload{json};
+  napi_threadsafe_function tsfn = shell->add_project_dialog_event_tsfn;
+  if (napi_acquire_threadsafe_function(tsfn) != napi_ok) {
+    delete payload;
+    return;
+  }
+  napi_status status = napi_call_threadsafe_function(
+    tsfn, payload, napi_tsfn_nonblocking);
+  napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+  if (status != napi_ok) delete payload;
+}
+
 void EmitSwiftChooserDialogResolve(const char* json, void* context) {
   auto* shell = static_cast<ShellHandle*>(context);
   if (!shell || !shell->chooser_dialog_resolve_tsfn || !json) return;
@@ -587,6 +626,7 @@ void DestroyShell(std::unique_ptr<ShellHandle> shell) {
   ReleaseDownloadsCallbacks(shell.get());
   ReleasePasswordSavePromptCallbacks(shell.get());
   ReleaseChooserDialogCallbacks(shell.get());
+  ReleaseAddProjectDialogCallbacks(shell.get());
   ReleaseTabSearchCallbacks(shell.get());
   ReleaseHoverCardCallbacks(shell.get());
 }
@@ -1723,6 +1763,89 @@ napi_value HideNativeBrowserShellChooserDialog(
   return BooleanValue(env, hidden);
 }
 
+napi_value ShowNativeBrowserShellAddProjectDialog(
+  napi_env env, napi_callback_info info) {
+  size_t argc = 4;
+  napi_value args[4];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 4) return BooleanValue(env, false);
+  std::string shell_id = StringArgument(env, args[0]);
+  std::string prompt_id = StringArgument(env, args[1]);
+  std::string payload_json = StringArgument(env, args[2]);
+  auto found = Shells().find(shell_id);
+  if (found == Shells().end() || !found->second->swift_controller ||
+      prompt_id.empty() || payload_json.empty()) {
+    return BooleanValue(env, false);
+  }
+  auto* shell = found->second.get();
+  if (!shell->add_project_dialog_prompt_id.empty()) {
+    RadiusNativeTabsHideAddProjectDialog(
+      shell->swift_controller, shell->add_project_dialog_prompt_id.c_str());
+    ReleaseAddProjectDialogCallbacks(shell);
+  }
+
+  napi_value resource_name;
+  napi_create_string_utf8(env, "RadiusNativeShellAddProjectDialogEvent",
+    NAPI_AUTO_LENGTH, &resource_name);
+  if (napi_create_threadsafe_function(
+        env, args[3], nullptr, resource_name, 0, 1, nullptr, nullptr, nullptr,
+        &InvokeJSONCallback,
+        &shell->add_project_dialog_event_tsfn) != napi_ok) {
+    return BooleanValue(env, false);
+  }
+  napi_unref_threadsafe_function(env, shell->add_project_dialog_event_tsfn);
+  shell->add_project_dialog_prompt_id = prompt_id;
+  bool shown = RadiusNativeTabsShowAddProjectDialog(
+    shell->swift_controller, prompt_id.c_str(), payload_json.c_str(),
+    &EmitSwiftAddProjectDialogEvent, shell);
+  if (!shown) {
+    ReleaseAddProjectDialogCallbacks(shell);
+    return BooleanValue(env, false);
+  }
+  return BooleanValue(env, true);
+}
+
+napi_value UpdateNativeBrowserShellAddProjectDialog(
+  napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value args[3];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 3) return BooleanValue(env, false);
+  std::string shell_id = StringArgument(env, args[0]);
+  std::string prompt_id = StringArgument(env, args[1]);
+  std::string payload_json = StringArgument(env, args[2]);
+  auto found = Shells().find(shell_id);
+  if (found == Shells().end() || !found->second->swift_controller ||
+      found->second->add_project_dialog_prompt_id != prompt_id ||
+      payload_json.empty()) {
+    return BooleanValue(env, false);
+  }
+  bool updated = RadiusNativeTabsUpdateAddProjectDialog(
+    found->second->swift_controller, prompt_id.c_str(), payload_json.c_str());
+  return BooleanValue(env, updated);
+}
+
+// Also how the callback is let go after the card closed itself: the card may
+// already be gone, and the answer then is false.
+napi_value HideNativeBrowserShellAddProjectDialog(
+  napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 2) return BooleanValue(env, false);
+  std::string shell_id = StringArgument(env, args[0]);
+  std::string prompt_id = StringArgument(env, args[1]);
+  auto found = Shells().find(shell_id);
+  if (found == Shells().end() || !found->second->swift_controller ||
+      found->second->add_project_dialog_prompt_id != prompt_id) {
+    return BooleanValue(env, false);
+  }
+  bool hidden = RadiusNativeTabsHideAddProjectDialog(
+    found->second->swift_controller, prompt_id.c_str());
+  ReleaseAddProjectDialogCallbacks(found->second.get());
+  return BooleanValue(env, hidden);
+}
+
 napi_value ShowNativeBrowserShellTabSearch(
   napi_env env, napi_callback_info info) {
   size_t argc = 5;
@@ -2053,6 +2176,15 @@ napi_value Init(napi_env env, napi_value exports) {
       napi_default, nullptr},
     {"hideNativeBrowserShellChooserDialog", nullptr,
       HideNativeBrowserShellChooserDialog, nullptr, nullptr, nullptr,
+      napi_default, nullptr},
+    {"showNativeBrowserShellAddProjectDialog", nullptr,
+      ShowNativeBrowserShellAddProjectDialog, nullptr, nullptr, nullptr,
+      napi_default, nullptr},
+    {"updateNativeBrowserShellAddProjectDialog", nullptr,
+      UpdateNativeBrowserShellAddProjectDialog, nullptr, nullptr, nullptr,
+      napi_default, nullptr},
+    {"hideNativeBrowserShellAddProjectDialog", nullptr,
+      HideNativeBrowserShellAddProjectDialog, nullptr, nullptr, nullptr,
       napi_default, nullptr},
     {"showNativeBrowserShellTabSearch", nullptr,
       ShowNativeBrowserShellTabSearch, nullptr, nullptr, nullptr,

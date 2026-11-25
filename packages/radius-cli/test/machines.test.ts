@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
 import {
@@ -840,5 +841,114 @@ test('the app\'s connection: ssh for an ssh target, the Amika CLI for a rig, and
     else process.env.RADIUS_HOME = previousHome
     if (previousSsh !== undefined) process.env.RADIUS_SSH = previousSsh
     rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('the app adds a Mac without asking: success, what needs a terminal, and what needs a yes to installing', async () => {
+  const { addRemoteMachine, listRemoteMachines, listSshHosts, savedTargetFor } = await import('../src/machines-api.js')
+  // How a typed destination is matched against a saved machine: the way `machine add` saves it.
+  assert.deepEqual(['studio', 'me@studio.local', 'me@studio.local:2222', 'ssh://me@studio.local:2222', 'amika:demo-mac'].map(savedTargetFor), ['studio', 'me@studio.local', 'ssh://me@studio.local:2222', 'ssh://me@studio.local:2222', 'amika:demo-mac'])
+  await withFakeSsh(async ({ calls, dir, env, scenario }) => {
+    const names = ['FAKE_SSH_DIR', 'RADIUS_HOME', 'RADIUS_AMIKA', 'RADIUS_MACHINE_ID', 'RADIUS_SSH', 'HOME'] as const
+    const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]))
+    const home = join(dir, 'home')
+    mkdirSync(join(home, '.ssh'), { recursive: true })
+    writeFileSync(join(home, '.ssh', 'config'), [
+      'Host studio studio-lan', '  HostName Studio.local', '  User me', '',
+      'Host github.com', '  User git', '',
+      'Host *.internal', '  User ops', '',
+    ].join('\n'))
+    for (const name of names) process.env[name] = name === 'HOME' ? home : env[name]
+    try {
+      assert.deepEqual(listSshHosts(), [{ alias: 'studio', aliases: ['studio-lan'], hostname: 'Studio.local', user: 'me', addedAs: null }])
+
+      // A password or a new host key is for a terminal: the line to run there comes back, and nothing is saved.
+      for (const [name, kind] of [['denied', 'needs_login'], ['hostkey', 'host_key_unknown']] as const) {
+        scenario(name)
+        const result = await addRemoteMachine({ target: 'studio' })
+        assert.equal(result.ok, false)
+        if (result.ok) continue
+        assert.deepEqual([result.kind, result.command, result.installable], [kind, 'radius machine add studio', false])
+      }
+      // No Radius there, or one too old: a yes to installing, not a terminal.
+      for (const name of ['missing', 'old'] as const) {
+        scenario(name)
+        const result = await addRemoteMachine({ target: 'studio' })
+        assert.equal(result.ok, false)
+        if (result.ok) continue
+        assert.deepEqual([result.command, result.installable], [null, true], name)
+      }
+      // Nothing to run and nothing to install: the reason alone.
+      scenario('refused')
+      const refused = await addRemoteMachine({ target: 'studio' })
+      assert.equal(refused.ok, false)
+      if (!refused.ok) {
+        assert.deepEqual([refused.kind, refused.command, refused.installable], ['unreachable', null, false])
+        assert.match(refused.message, /Connection refused/u)
+        assert.match(refused.hint ?? '', /ssh studio/u)
+      }
+      const invalid = await addRemoteMachine({ target: '-oProxyCommand=evil' })
+      assert.equal(invalid.ok, false)
+      if (!invalid.ok) assert.equal(invalid.kind, 'invalid_target')
+      assert.deepEqual(listRemoteMachines(), [])
+
+      // It answers: saved, and the ssh config row says under which name.
+      scenario('ok')
+      const added = await addRemoteMachine({ target: 'studio' })
+      assert.equal(added.ok, true)
+      if (added.ok) {
+        assert.deepEqual([added.machine.name, added.machine.target, added.machine.hostname, added.alreadyAdded, added.installedVersion], ['studio', 'studio', 'Studio.local', false, null])
+      }
+      assert.deepEqual(listSshHosts().map((host) => [host.alias, host.addedAs]), [['studio', 'studio']])
+      const again = await addRemoteMachine({ target: 'studio' })
+      assert.equal(again.ok && again.alreadyAdded, true)
+      // Nothing here ever lets ssh stop to ask.
+      assert.equal(calls().some((args) => args.at(-1) === 'exit'), false)
+      for (const args of calls()) assert.ok(args.includes('BatchMode=yes'), args.join(' '))
+    } finally {
+      for (const name of names) {
+        if (previous[name] === undefined) delete process.env[name]
+        else process.env[name] = previous[name]
+      }
+    }
+  })
+})
+
+/** Installs Radius on a Mac that has none and adds it, through the app's side of the package as `load` gives it. */
+async function installsThenAdds(load: () => Promise<Pick<typeof import('../src/machines-api.js'), 'addRemoteMachine'>>): Promise<void> {
+  const { addRemoteMachine } = await load()
+  await withFakeSsh(async ({ env, scenario }) => {
+    const names = ['FAKE_SSH_DIR', 'RADIUS_HOME', 'RADIUS_AMIKA', 'RADIUS_MACHINE_ID', 'RADIUS_SSH'] as const
+    const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]))
+    for (const name of names) process.env[name] = env[name]
+    try {
+      scenario('missing')
+      const progress: string[] = []
+      const result = await addRemoteMachine({ target: 'studio', install: true, onProgress: (message) => progress.push(message) })
+      assert.equal(result.ok, true, JSON.stringify(result))
+      if (result.ok) assert.ok(result.installedVersion)
+      assert.match(progress.join('\n'), /Installing Radius on studio/u)
+    } finally {
+      for (const name of names) {
+        if (previous[name] === undefined) delete process.env[name]
+        else process.env[name] = previous[name]
+      }
+    }
+  })
+}
+
+test('the app installs Radius on a Mac that has none when told to, and then adds it', async () => {
+  await installsThenAdds(() => import('../src/machines-api.js'))
+})
+
+test('the built file Radius loads carries the installer: it installs with no install.sh beside it', async () => {
+  // As it is inside Radius.app: dist/machines.js with nothing else of the package around it.
+  const dir = scratch('radius-machines-dist-')
+  try {
+    mkdirSync(join(dir, 'dist'))
+    copyFileSync(resolve(import.meta.dirname, '../dist/machines.js'), join(dir, 'dist', 'machines.js'))
+    await installsThenAdds(() => import(pathToFileURL(join(dir, 'dist', 'machines.js')).href))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })

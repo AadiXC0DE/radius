@@ -13,6 +13,7 @@
     "../packages/radius-cli/src/protocol.ts",
     "../packages/radius-cli/src/machines-api.ts",
     "../packages/radius-cli/src/machines.ts",
+    "../packages/radius-cli/src/ssh-config.ts",
     "../packages/radius-cli/src/client.ts",
     "../packages/radius-cli/src/machine-identity.ts",
     "../packages/logger/src/**/*",

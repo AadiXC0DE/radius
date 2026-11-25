@@ -11,8 +11,8 @@ import type { TabGroup } from '../../src/renderer/features/tabs/groups/tab-group
 
 function harness(
   pickResult:
-    | Awaited<ReturnType<NativeBrowserShellProjectHost['pickProjectDirectory']>>
-    | ReturnType<NativeBrowserShellProjectHost['pickProjectDirectory']>,
+    | Awaited<ReturnType<NativeBrowserShellProjectHost['chooseProject']>>
+    | ReturnType<NativeBrowserShellProjectHost['chooseProject']>,
   tabId: number | null = 7,
 ) {
   const calls: string[] = []
@@ -67,7 +67,7 @@ function harness(
     get tabGroups() { return groups },
   } as NativeBrowserShellProjectActions
   const host: NativeBrowserShellProjectHost = {
-    pickProjectDirectory: async () => Promise.resolve(pickResult),
+    chooseProject: async () => Promise.resolve(pickResult),
     holdSidebar: () => {
       calls.push('hold')
       return () => calls.push('release')
@@ -95,6 +95,19 @@ test('project service opens chat directly without the tab selector, then attache
     'hold',
     'add-tab',
     'attach:7:/Users/dev/Radius/:Radius:project',
+    'release',
+  ])
+})
+
+test('a project on another Mac is attached at the folder that stands for it here, under the name it came with', async () => {
+  const result = harness({ success: true, path: '/Users/dev/.radius/remote-projects/mini/Users/dev/app', label: 'app (mini)' })
+
+  await result.service.addProject()
+
+  assert.deepEqual(result.calls, [
+    'hold',
+    'add-tab',
+    'attach:7:/Users/dev/.radius/remote-projects/mini/Users/dev/app:app (mini):project',
     'release',
   ])
 })
@@ -183,7 +196,7 @@ test('project service reports partial success when attachment fails after tab cr
 })
 
 test('project service rejects overlapping native project commands', async () => {
-  type PickResult = Awaited<ReturnType<NativeBrowserShellProjectHost['pickProjectDirectory']>>
+  type PickResult = Awaited<ReturnType<NativeBrowserShellProjectHost['chooseProject']>>
   let resolvePick!: (result: PickResult) => void
   const pendingPick = new Promise<PickResult>((resolve) => {
     resolvePick = resolve

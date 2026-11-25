@@ -503,6 +503,14 @@ export async function mirrorFolder(
   if (result.to.status !== 0) throw failureAt(to.place, `Could not write ${to.folder}`, result.to)
 }
 
+/** The home folder of the account another Mac is reached as. */
+export async function homeFolderOn(host: RemoteHost): Promise<string> {
+  const result = await runScript(host, 'printf "%s\\n" "$HOME"', [], { timeoutMs: 20_000 })
+  const home = lastLine(result.stdout)
+  if (result.status !== 0 || !home.startsWith('/')) throw failureAt(host, `Could not reach ${host.name}`, result)
+  return home
+}
+
 /** Whether a folder exists at a place. */
 export async function folderExists(place: Place, folder: string): Promise<boolean> {
   const result = await runScript(place, '[ -d "$1" ]', [folder], { timeoutMs: 20_000 })

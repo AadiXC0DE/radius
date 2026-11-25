@@ -36,6 +36,8 @@ await build({
 })
 await build({
   bundle: true,
+  // Radius adds Macs through this file, and installs Radius on them: it carries the installer as the CLI does.
+  define: { __RADIUS_INSTALL_SCRIPT__: JSON.stringify(installScript) },
   entryPoints: [resolve(root, 'src/machines-api.ts')],
   format: 'esm',
   logLevel: 'info',

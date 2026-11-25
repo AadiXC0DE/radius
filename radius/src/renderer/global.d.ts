@@ -2777,6 +2777,8 @@ declare global {
       chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => Promise<BrowserShellChatTurnSteerResponse>
       chatPrewarm: (request: BrowserShellChatPrewarmRequest) => Promise<BrowserShellChatPrewarmResponse>
       pickAgentProjectDirectory: () => Promise<BrowserShellPickProjectDirectoryResponse>
+      /** Asks where a new project is: a folder on this Mac, or on one of the person's other Macs. */
+      chooseProject: () => Promise<import('@shared/workspaces/add-project').BrowserShellChooseProjectResponse>
       pickAgentFiles: () => Promise<BrowserShellPickFilesResponse>
       projectGit: {
         status: (request: ProjectGitStatusRequest) => Promise<ProjectGitStatusResponse>

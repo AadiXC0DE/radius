@@ -1055,6 +1055,7 @@ import { registerOmnibarOverlayHandlers } from '@main/features/navigation/omniba
 import { registerProtocolHandlerPickerDialogHandlers } from '@main/features/navigation/protocol-handler-picker-dialog'
 import { registerRepostFormDialogHandlers } from '@main/features/navigation/repost-form-dialog'
 import { registerChooserHandlers } from '@main/features/permissions/choosers'
+import { pickProjectDirectory, registerAddProjectHandlers } from '@main/features/workspaces/add-project-ipc'
 import { registerFileDialogHandlers } from '@main/features/permissions/file-dialogs'
 import { registerPermissionsHandlers } from '@main/features/permissions/permissions'
 import { registerPasswordSavePromptHandlers } from '@main/features/passwords/password-save-prompt'
@@ -7938,29 +7939,9 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
-    async (event): Promise<BrowserShellPickProjectDirectoryResponse> => {
-      const sourceWindow = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
-      // Sheets belong to the visible host, not the retained Space runtime.
-      const window = sourceWindow ? profileSpaceHost(sourceWindow) : null
-      const result = window
-        ? await dialog.showOpenDialog(window, {
-            title: 'Choose Project for Chat',
-            buttonLabel: 'Open',
-            properties: ['openDirectory', 'createDirectory'],
-          })
-        : await dialog.showOpenDialog({
-            title: 'Choose Project for Chat',
-            buttonLabel: 'Open',
-            properties: ['openDirectory', 'createDirectory'],
-          })
-
-      if (result.canceled || result.filePaths.length === 0) {
-        return { success: false, path: null }
-      }
-
-      return { success: true, path: result.filePaths[0] }
-    },
+    (event): Promise<BrowserShellPickProjectDirectoryResponse> => pickProjectDirectory(event.sender),
   )
+  registerAddProjectHandlers()
   ipcMain.handle(
     CHAT_PICK_FILES_CHANNEL,
     async (event): Promise<BrowserShellPickFilesResponse> => {

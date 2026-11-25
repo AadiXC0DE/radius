@@ -551,7 +551,8 @@ test('chat application icon shim preserves an existing preload resolver', async 
       requests.push(request)
       return 'data:image/png;base64,ZGlyZWN0'
     }
-    installedShimWindow().browserShell = { resolveChatApplicationIcon: directResolver }
+    // Only the one member the shim reads: the whole bridge is not needed to test it.
+    installedShimWindow().browserShell = { resolveChatApplicationIcon: directResolver } as unknown as ReturnType<typeof installedShimWindow>['browserShell']
     installRadiusCoreSurfaceBrowserShellShim()
     assert.equal(installedApplicationIconResolver(), directResolver)
     assert.equal(await installedApplicationIconResolver()({ applicationName: 'Preview' }), 'data:image/png;base64,ZGlyZWN0')

@@ -625,6 +625,7 @@ import {
   type BrowserShellWorktreeDeletionAcceptedPayload,
   type BrowserShellWorktreeCreationPreparedPayload,
 } from '@shared/worktrees/contracts'
+import { ADD_PROJECT_CHOOSE_CHANNEL, type BrowserShellChooseProjectResponse } from '@shared/workspaces/add-project'
 import {
   RECENT_WORKSPACES_CHANGED_EVENT,
   RECENT_WORKSPACES_CLEAR_CHANNEL,
@@ -3108,6 +3109,9 @@ export const browserShell = {
   },
   pickAgentProjectDirectory: () => {
     return ipcRenderer.invoke(CHAT_PICK_PROJECT_DIRECTORY_CHANNEL) as Promise<BrowserShellPickProjectDirectoryResponse>
+  },
+  chooseProject: () => {
+    return ipcRenderer.invoke(ADD_PROJECT_CHOOSE_CHANNEL) as Promise<BrowserShellChooseProjectResponse>
   },
   pickAgentFiles: () => {
     return ipcRenderer.invoke(CHAT_PICK_FILES_CHANNEL) as Promise<BrowserShellPickFilesResponse>
