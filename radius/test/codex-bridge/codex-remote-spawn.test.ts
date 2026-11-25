@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -21,7 +21,7 @@ import { prepareCodexRemote } from '../../src/main/lib/codex/remote-runtime.ts'
 import { getCodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
 import { abortCodexBridgeRun, codexThreadLocationAtStart, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import { ensureRemoteProjectFolder, remoteProjectLabel, remoteProjectOf, remoteProjectPath, remoteProjectsRoot } from '../../src/main/lib/remote-macs/remote-project.ts'
-import { resolveProjectFolderOnHost } from '../../src/main/lib/remote-macs/destination.ts'
+import { listFoldersOnHost, resolveProjectFolderOnHost } from '../../src/main/lib/remote-macs/destination.ts'
 import type { RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
 
 const skip = process.platform !== 'darwin'
@@ -450,4 +450,29 @@ test('the folder of a project on another Mac is written one way, and a path with
   const missing = await resolve('~/nope')
   assert.equal(missing.ok, false)
   if (!missing.ok) assert.match(missing.message, /^There is no folder \/Users\/m6\/nope on mini\. The home folder there is \/Users\/m6; it has these folders: code\./)
+})
+
+test('the folders on another Mac are listed for choosing one: as they are really named, hidden ones left out', { skip }, async (t) => {
+  const { host, home, work } = otherMac(t, { runtime: false })
+  for (const name of ['app2', 'app10', 'Zed', '.hidden']) mkdirSync(join(home, name))
+  mkdirSync(join(work, 'my app'))
+  writeFileSync(join(home, 'notes.txt'), '')
+  symlinkSync(work, join(home, 'link'))
+
+  // Nothing asked for is the home folder there. Files and hidden folders are not listed; names sort as a person reads them.
+  assert.deepEqual(await listFoldersOnHost(host, ''), { ok: true, path: home, names: ['app2', 'app10', 'link', 'work', 'Zed'] })
+  assert.deepEqual(await listFoldersOnHost(host, '~'), { ok: true, path: home, names: ['app2', 'app10', 'link', 'work', 'Zed'] })
+  assert.deepEqual(await listFoldersOnHost(host, ' ~/work '), { ok: true, path: work, names: ['my app'] })
+  assert.deepEqual(await listFoldersOnHost(host, join(work, 'my app')), { ok: true, path: join(work, 'my app'), names: [] })
+  // A link is answered with the folder it leads to, so the folder above what is shown is the one its path reads as.
+  assert.deepEqual(await listFoldersOnHost(host, '~/link'), { ok: true, path: work, names: ['my app'] })
+  assert.deepEqual(await listFoldersOnHost(host, '~/link/..'), { ok: true, path: home, names: ['app2', 'app10', 'link', 'work', 'Zed'] })
+
+  assert.deepEqual(await listFoldersOnHost(host, '~/nope'), { ok: false, message: 'There is no folder ~/nope on mini that can be opened.' })
+  assert.deepEqual(await listFoldersOnHost(host, '~/notes.txt'), { ok: false, message: 'There is no folder ~/notes.txt on mini that can be opened.' })
+  // A path that starts nowhere is not guessed at, and that Mac is not asked.
+  let asked = 0
+  const counted = { foldersIn: async () => { asked += 1; return null } }
+  assert.deepEqual(await listFoldersOnHost(host, 'code/app', counted), { ok: false, message: 'Write the whole path of "code/app" on mini, starting with / or ~.' })
+  assert.equal(asked, 0)
 })

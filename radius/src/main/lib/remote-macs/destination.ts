@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 
-import { folderExists, foldersNear, type RemoteHost } from './host.ts'
+import { folderExists, foldersIn, foldersNear, type RemoteHost } from './host.ts'
 
 /**
  * Where an agent asked to continue: a Mac, and a folder there when it named
@@ -18,6 +18,7 @@ export type ResolvedFolder =
 export interface FolderLookups {
   folderExists?: typeof folderExists
   foldersNear?: typeof foldersNear
+  foldersIn?: typeof foldersIn
 }
 
 /** A folder that can be told to be wrong without asking the other Mac, as a sentence for the model. */
@@ -87,4 +88,24 @@ export async function resolveProjectFolderOnHost(
   if (!resolved.ok) return resolved
   // Without "..", this only drops "." and doubled slashes: the same folder, whatever is a link.
   return { ok: true, cwd: posix.normalize(resolved.cwd).replace(/\/+$/u, '') || '/' }
+}
+
+export type ListedFolders =
+  | { ok: true; path: string; names: string[] }
+  | { ok: false; message: string }
+
+/**
+ * The folders in a folder on another Mac, for a person choosing one: `asked`
+ * is a whole path, `~/…` for a folder in the home folder there, or nothing for
+ * the home folder. `path` is the folder as it is really named there (links
+ * followed, no `..`), so the folder above it is the one its path reads as.
+ */
+export async function listFoldersOnHost(host: RemoteHost, asked: string, lookups: FolderLookups = {}): Promise<ListedFolders> {
+  const folder = asked.trim()
+  if (folder !== '' && folder !== '~' && !folder.startsWith('~/') && !folder.startsWith('/')) {
+    return { ok: false, message: `Write the whole path of "${folder}" on ${host.name}, starting with / or ~.` }
+  }
+  const found = await (lookups.foldersIn ?? foldersIn)(host, folder)
+  if (!found) return { ok: false, message: `There is no folder ${folder || '~'} on ${host.name} that can be opened.` }
+  return { ok: true, path: found.folder, names: found.names }
 }

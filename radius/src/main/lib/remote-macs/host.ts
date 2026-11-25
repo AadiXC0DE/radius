@@ -518,6 +518,45 @@ export async function folderExists(place: Place, folder: string): Promise<boolea
 }
 
 /**
+ * `$1` a folder, `~` or `~/…` for one in the home folder, nothing for the home
+ * folder itself: prints the folder as it is really named (links followed), then
+ * the folders in it, one per line, hidden ones left out. Exits 3 when it is not
+ * a folder that can be opened. What a login prints first is told apart by the
+ * marker line before the answer.
+ */
+const FOLDERS_IN_MARKER = 'radius-folders-in'
+const FOLDERS_IN_SCRIPT = [
+  'dir=${1:-$HOME};',
+  'case "$dir" in "~") dir=$HOME ;; "~/"*) dir=$HOME/${dir#"~/"} ;; esac;',
+  'cd -- "$dir" 2>/dev/null || exit 3;',
+  `printf "%s\\n" ${FOLDERS_IN_MARKER};`,
+  'pwd -P;',
+  'for entry in *; do [ -d "$entry" ] && printf "%s\\n" "$entry"; done;',
+  'exit 0',
+].join(' ')
+
+/** The most folders listed from one folder: enough to choose from, and a bound on what is read. */
+export const FOLDERS_IN_LIMIT = 1_000
+
+/**
+ * The folders in a folder at a place, with the folder as it is really named
+ * there. Null when it is not a folder that can be opened.
+ */
+export async function foldersIn(place: Place, folder: string): Promise<{ folder: string; names: string[] } | null> {
+  const result = await runScript(place, FOLDERS_IN_SCRIPT, [folder], { timeoutMs: 20_000 })
+  if (result.status === 3) return null
+  const lines = result.stdout.split('\n')
+  const [first = '', ...names] = lines.slice(lines.lastIndexOf(FOLDERS_IN_MARKER) + 1).filter((line) => line !== '')
+  if (result.status !== 0 || !lines.includes(FOLDERS_IN_MARKER) || !first.startsWith('/')) throw failureAt(place, `Could not read the folders${place ? ` on ${place.name}` : ''}`, result)
+  return {
+    folder: first,
+    names: names
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+      .slice(0, FOLDERS_IN_LIMIT),
+  }
+}
+
+/**
  * `$1` a path, `$2` the home folder: prints the closest folder at or above the
  * path that exists (the home folder when that would be `/` or `/Users`), then
  * the folders inside it, one per line.
