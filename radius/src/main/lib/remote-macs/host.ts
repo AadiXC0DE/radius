@@ -129,6 +129,23 @@ function spawnAt(place: Place, script: string, name: string, args: readonly stri
   return spawn(command.program, command.args, { stdio: ['pipe', 'pipe', 'pipe'] })
 }
 
+/**
+ * Starts a script at a place and leaves it running, for a caller that talks to
+ * it over its pipes. `ready` is when it may be written to: at once for this Mac
+ * or an unsaved host; for a saved Mac, when it has reported being that Mac
+ * (false if it ended without saying so).
+ */
+export function startScript(place: Place, script: string, name: string, args: readonly string[]): { child: ChildProcess; ready: Promise<boolean> } {
+  const child = spawnAt(place, script, name, args)
+  child.stdin?.on('error', () => {})
+  return { child, ready: mayWrite(child, place) }
+}
+
+/** Why a script at a place did not do its work, as a sentence: `what`, and what it said. */
+export function scriptFailure(place: Place, what: string, result: HostRunResult): Error {
+  return failureAt(place, what, { ...result, stderr: withoutReadyMarker(result.stderr) })
+}
+
 /** Whatever a script said on stderr, without the line that only says it may be written to. */
 function withoutReadyMarker(stderr: string): string {
   return stderr.split('\n').filter((line) => line.trim() !== HOST_READY_MARKER).join('\n')
@@ -503,14 +520,6 @@ export async function mirrorFolder(
   if (result.to.status !== 0) throw failureAt(to.place, `Could not write ${to.folder}`, result.to)
 }
 
-/** The home folder of the account another Mac is reached as. */
-export async function homeFolderOn(host: RemoteHost): Promise<string> {
-  const result = await runScript(host, 'printf "%s\\n" "$HOME"', [], { timeoutMs: 20_000 })
-  const home = lastLine(result.stdout)
-  if (result.status !== 0 || !home.startsWith('/')) throw failureAt(host, `Could not reach ${host.name}`, result)
-  return home
-}
-
 /** Whether a folder exists at a place. */
 export async function folderExists(place: Place, folder: string): Promise<boolean> {
   const result = await runScript(place, '[ -d "$1" ]', [folder], { timeoutMs: 20_000 })
@@ -520,7 +529,7 @@ export async function folderExists(place: Place, folder: string): Promise<boolea
 /** The most folders listed from one folder: enough to choose from, and a bound on what is read. */
 export const FOLDERS_IN_LIMIT = 1_000
 /** The most entries of a folder that are looked at for folders: a folder of a million files is not walked to its end. */
-const FOLDERS_IN_EXAMINED_LIMIT = 20_000
+export const FOLDERS_IN_EXAMINED_LIMIT = 20_000
 
 /**
  * `$1` a folder, `~` or `~/…` for one in the home folder, nothing for the home
