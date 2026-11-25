@@ -5,7 +5,10 @@ import { join } from 'node:path'
 
 import { writeJsonAtomic } from '../encoding/safe-utf8.ts'
 
+import { slugify, todayStamp } from './chat-folder-name.ts'
 import { harnessWorkspaceForChat } from './harness-workspace.ts'
+
+export { slugify }
 
 const LOG = '[browser-shell:chat-cwd]'
 
@@ -42,25 +45,6 @@ function persistMap(): void {
   } catch (err) {
     console.warn(`${LOG} persist failed:`, err)
   }
-}
-
-function todayStamp(): string {
-  const d = new Date()
-  const yyyy = d.getFullYear()
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `${yyyy}-${mm}-${dd}`
-}
-
-export function slugify(input: string, max = 40): string {
-  let s = (input || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  if (!s) s = 'chat'
-  if (s.length > max) s = s.slice(0, max).replace(/-+$/g, '') || s.slice(0, max)
-  return s
 }
 
 export function resolveCwdForChat(chatId: string, chatTitle?: string): string {

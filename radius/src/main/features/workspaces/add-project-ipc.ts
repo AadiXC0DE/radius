@@ -2,17 +2,19 @@ import { BrowserWindow, dialog, ipcMain, nativeTheme, type WebContents } from 'e
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { addRemoteMachine, listRemoteMachines, listSshHosts, savedTargetFor } from '@sandbox-technologies/radius-cli/machines'
+import { addRemoteMachine, listRemoteMachines, listSshHosts, savedTargetFor, type RemoteMachine } from '@sandbox-technologies/radius-cli/machines'
 
 import { resolveBundledRadiusCliLauncherPath } from '@main/features/cli/radius-cli-paths'
 import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
 import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
 import { profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
+import { createFolderForNewProject } from '@main/lib/chat/chat-folder-name.ts'
+import { readComputerKind } from '@main/lib/remote-macs/computer-kind.ts'
 import { listFoldersOnHost, resolveProjectFolderOnHost } from '@main/lib/remote-macs/destination.ts'
 import { findRemoteHost, homeFolderOn, shellQuote } from '@main/lib/remote-macs/host.ts'
 import { ensureRemoteProjectFolder, remoteProjectLabel, remoteProjectPath } from '@main/lib/remote-macs/remote-project.ts'
 import type { BrowserShellPickProjectDirectoryResponse } from '@shared/chat/contracts'
-import { ADD_PROJECT_CHOOSE_CHANNEL, parseAddProjectDialogEvent, type BrowserShellChooseProjectResponse } from '@shared/workspaces/add-project'
+import { ADD_PROJECT_CHOOSE_CHANNEL, parseAddProjectDialogEvent, type AddProjectDialogComputerKind, type BrowserShellChooseProjectResponse } from '@shared/workspaces/add-project'
 
 import { runAddProjectDialog, type AddProjectChoice, type AddProjectDialogDependencies } from './add-project-dialog'
 
@@ -40,8 +42,37 @@ function radiusCommandForTerminal(): string {
   return linked ? 'radius' : shellQuote(resolveBundledRadiusCliLauncherPath())
 }
 
+/** What each Mac has said it is, kept while Radius runs: a Mac does not change kind. This Mac is under ''. */
+const computerKinds = new Map<string, AddProjectDialogComputerKind>()
+const computerKindsAsked = new Set<string>()
+
+/** Asks this Mac and each added one what kind of Mac it is, once, and says when one has answered. */
+function learnComputerKinds(machines: RemoteMachine[], onLearned: () => void): void {
+  const ask = (key: string, place: Parameters<typeof readComputerKind>[0]): void => {
+    if (computerKindsAsked.has(key)) return
+    computerKindsAsked.add(key)
+    void readComputerKind(place).then((kind) => {
+      if (!kind) {
+        // It could not be asked this time: asked again the next time the card opens.
+        computerKindsAsked.delete(key)
+        return
+      }
+      computerKinds.set(key, kind)
+      onLearned()
+    }).catch(() => { computerKindsAsked.delete(key) })
+  }
+  ask('', null)
+  for (const machine of machines) {
+    const host = findRemoteHost(machine.name)
+    if (host) ask(machine.machineId, host)
+  }
+}
+
 function addProjectDialogDependencies(sender: WebContents): AddProjectDialogDependencies {
   return {
+    thisMacKind: () => computerKinds.get('') ?? null,
+    machineKind: (machine) => computerKinds.get(machine.machineId) ?? null,
+    learnComputerKinds,
     // A sheet on the window the card is in: the card stays behind it.
     pickLocalFolder: async () => (sender.isDestroyed() ? null : (await pickProjectDirectory(sender)).path),
     listFolders: async (machine, path) => {
@@ -97,11 +128,15 @@ export function registerAddProjectHandlers(): void {
   ipcMain.handle(ADD_PROJECT_CHOOSE_CHANNEL, async (event): Promise<BrowserShellChooseProjectResponse> => {
     const choice = await chooseProjectPlace(event.sender)
     if (choice.kind === 'cancel' || event.sender.isDestroyed()) return { success: false, path: null }
+    const named = 'name' in choice && choice.name ? choice.name : null
+    if (choice.kind === 'new') return { success: true, path: createFolderForNewProject(choice.name), label: choice.name }
     if (choice.kind === 'local') {
-      // Chosen with the card up; where the card could not be shown, the picker is all there is.
-      return choice.path ? { success: true, path: choice.path } : await pickProjectDirectory(event.sender)
+      // Chosen on the card; where the card could not be shown, the picker is all there is.
+      if (!choice.path) return await pickProjectDirectory(event.sender)
+      return { success: true, path: choice.path, ...(named ? { label: named } : {}) }
     }
     const project = { host: choice.host, cwd: choice.cwd }
-    return { success: true, path: ensureRemoteProjectFolder(project), label: remoteProjectLabel(project) }
+    // A project on another Mac says so beside whatever it is called.
+    return { success: true, path: ensureRemoteProjectFolder(project), label: named ? `${named} (${choice.host})` : remoteProjectLabel(project) }
   })
 }

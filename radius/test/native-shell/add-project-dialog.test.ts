@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import test from 'node:test'
 
 import type { AddRemoteMachineResult, RemoteMachine, SshHost } from '@sandbox-technologies/radius-cli/machines'
 
+import { createFolderForNewProject, todayStamp } from '../../src/main/lib/chat/chat-folder-name.ts'
 import {
   ADD_PROJECT_POLL_MS,
   runAddProjectDialog,
@@ -12,6 +16,8 @@ import {
   type AddProjectDialogDependencies,
 } from '../../src/main/features/workspaces/add-project-dialog.ts'
 import {
+  computerKindIn,
+  guessComputerKind,
   parseAddProjectDialogEvent,
   type AddProjectDialogEvent,
   type AddProjectDialogRequest,
@@ -77,6 +83,7 @@ test('the card lists added Macs and ssh hosts, and a folder on this Mac hands ov
   const { requests, choice, send, hidden } = harness()
   assert.equal(requests.length, 1)
   assert.deepEqual([requests[0].dark, requests[0].source, requests[0].busy, requests[0].folderError, requests[0].machinesNote, requests[0].folders], [true, 'this-mac', false, '', '', null])
+  assert.deepEqual([requests[0].chosen, requests[0].picking], [null, false])
   assert.deepEqual(requests[0].machines.map((machine) => [machine.id, machine.name, machine.detail, machine.state, machine.actionLabel, machine.machine]), [
     ['host:mini', 'mini', 'devrunner@workstation-mini.local', 'added', '', 'mini'],
     ['host:studio', 'studio', 'michael@studio.local', 'available', 'Add', ''],
@@ -90,40 +97,116 @@ test('the card lists added Macs and ssh hosts, and a folder on this Mac hands ov
   assert.equal(hidden(), 1)
 })
 
-test('the folder picker for this Mac opens over the card, which is still there when the picker is cancelled', async () => {
+test('a folder chosen in the picker stands on the card, and Create Project makes the project of it', async () => {
   const picked: Array<(path: string | null) => void> = []
   const { requests, choice, send, settle, hidden } = harness({ pickLocalFolder: () => new Promise((resolve) => { picked.push(resolve) }) })
   send({ action: 'choose-local-folder' })
-  // Pressed again while the picker is open: one picker.
+  // Said at once, so the button does not look dead while the picker comes up.
+  assert.equal(requests.at(-1)?.picking, true)
+  // Pressed again while the picker is open: one picker. Nothing is made meanwhile either.
   send({ action: 'choose-local-folder' })
+  send({ action: 'create-project', name: 'Notes' })
   assert.equal(picked.length, 1)
   assert.equal(hidden(), 0, 'the card stays behind the picker')
 
   // Cancelled: nothing is decided, and the card can be used again.
   picked[0](null)
   await settle()
-  assert.equal(hidden(), 0)
+  assert.deepEqual([requests.at(-1)?.picking, requests.at(-1)?.chosen, hidden()], [false, null, 0])
   send({ action: 'list-folders', machine: 'mini', path: '' })
   await settle()
   assert.equal(requests.at(-1)?.folders?.path, '/Users/devrunner')
 
+  // A folder: it is shown on the card, and nothing is made until the person says so.
   send({ action: 'choose-local-folder' })
-  assert.equal(picked.length, 2)
   picked[1]('/Users/me/code/app')
-  assert.deepEqual(await choice, { kind: 'local', path: '/Users/me/code/app' } satisfies AddProjectChoice)
+  await settle()
+  assert.deepEqual(requests.at(-1)?.chosen, { machine: '', path: '/Users/me/code/app' })
+  assert.equal(hidden(), 0)
+  // Taken away, and chosen again.
+  send({ action: 'clear-folder' })
+  assert.equal(requests.at(-1)?.chosen, null)
+  send({ action: 'choose-local-folder' })
+  picked[2]('/Users/me/code/other')
+  await settle()
+  send({ action: 'create-project', name: 'My app' })
+  assert.deepEqual(await choice, { kind: 'local', path: '/Users/me/code/other', name: 'My app' } satisfies AddProjectChoice)
   assert.equal(hidden(), 1)
+
+  // Without a name the project is called what its folder is: that is the caller's to work out.
+  const unnamed = harness({ pickLocalFolder: async () => '/Users/me/code/app' })
+  unnamed.send({ action: 'choose-local-folder' })
+  await unnamed.settle()
+  unnamed.send({ action: 'create-project', name: '' })
+  assert.deepEqual(await unnamed.choice, { kind: 'local', path: '/Users/me/code/app' })
 
   // The card closed while the picker was open (its window went away): the folder chosen after is not a project.
   const late = harness({ pickLocalFolder: () => new Promise((resolve) => { picked.push(resolve) }) })
   late.send({ action: 'choose-local-folder' })
   late.send({ action: 'cancel' })
-  picked[2]('/Users/me/late')
+  picked[3]('/Users/me/late')
   assert.deepEqual(await late.choice, { kind: 'cancel' })
   // A picker that fails is a picker that chose nothing.
   const broken = harness({ pickLocalFolder: async () => { throw new Error('no window') } })
   broken.send({ action: 'choose-local-folder' })
   await broken.settle()
-  assert.equal(broken.hidden(), 0)
+  assert.deepEqual([broken.hidden(), broken.requests.at(-1)?.picking, broken.requests.at(-1)?.chosen], [0, false, null])
+})
+
+test('a project with a name and no folder is made in a new folder; with neither there is nothing to make', async () => {
+  const { choice, send, hidden } = harness()
+  send({ action: 'create-project', name: '' })
+  assert.equal(hidden(), 0)
+  send({ action: 'create-project', name: 'Notes' })
+  assert.deepEqual(await choice, { kind: 'new', name: 'Notes' } satisfies AddProjectChoice)
+  assert.equal(hidden(), 1)
+})
+
+test('the folder of a project that was only named is where a chat outside any project gets its own', () => {
+  const root = mkdtempSync(join(tmpdir(), 'radius-new-project-'))
+  try {
+    const first = createFolderForNewProject('My Notes!', root)
+    assert.equal(first, join(root, `${todayStamp()}-my-notes`))
+    assert.ok(statSync(first).isDirectory())
+    // The same name again today is another project: it gets a folder of its own.
+    assert.equal(basename(createFolderForNewProject('my notes', root)), `${todayStamp()}-my-notes-2`)
+    assert.equal(basename(createFolderForNewProject('My Notes', root)), `${todayStamp()}-my-notes-3`)
+    // A name with nothing a folder name is made of still gets a folder.
+    assert.equal(basename(createFolderForNewProject('日本語', root)), `${todayStamp()}-project`)
+    assert.ok(existsSync(join(root, `${todayStamp()}-project`)))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('each Mac is drawn as what it is: as it has said, and until then as its names suggest', () => {
+  assert.deepEqual(['Mac mini', 'MacBook Pro', 'MacBook Air', 'Mac Studio', 'iMac', 'Mac Pro', 'Apple Virtual Machine 1', ''].map(computerKindIn), ['mini', 'laptop', 'laptop', 'studio', 'imac', 'pro', null, null])
+  assert.deepEqual(['workstation-mini.local', 'workstation-studio.local', 'workstation-laptop', 'mini', 'studio-default', 'minimal-host', 'build-studios'].map(computerKindIn), ['mini', 'studio', 'laptop', 'mini', 'studio', null, null])
+  assert.equal(guessComputerKind([null, 'xnu-gcp', undefined]), 'desktop')
+  assert.equal(guessComputerKind(['10.0.0.7', 'desk', 'Mac-mini-3']), 'mini')
+
+  // Guessed from the names when nothing is known; a Mac that has said what it is wins over its name.
+  const guessed = harness()
+  assert.deepEqual(guessed.requests[0].machines.map((machine) => [machine.name, machine.kind]), [['mini', 'mini'], ['studio', 'studio'], ['jump', 'desktop']])
+  assert.equal(guessed.requests[0].thisMacKind, 'laptop')
+  let learned: (() => void) | null = null
+  let said = false
+  const told = harness({
+    thisMacKind: () => (said ? 'studio' : null),
+    machineKind: (machine) => (said && machine.name === 'mini' ? 'laptop' : null),
+    learnComputerKinds: (machines, onLearned) => {
+      assert.deepEqual(machines.map((machine) => machine.name), ['mini'])
+      learned = onLearned
+    },
+  })
+  assert.deepEqual([told.requests[0].thisMacKind, told.requests[0].machines[0].kind], ['laptop', 'mini'])
+  // An answer arrives while the card is up: it is drawn again.
+  said = true
+  ;(learned as (() => void) | null)?.()
+  assert.deepEqual([told.requests.at(-1)?.thisMacKind, told.requests.at(-1)?.machines[0].kind], ['studio', 'laptop'])
+  // Asking that fails leaves the pictures as guessed, and the card up.
+  const failing = harness({ thisMacKind: () => { throw new Error('no') }, machineKind: () => { throw new Error('no') }, learnComputerKinds: () => { throw new Error('no') } })
+  assert.deepEqual([failing.requests[0].thisMacKind, failing.requests[0].machines[0].kind, failing.hidden()], ['laptop', 'mini', 0])
 })
 
 test('the folders on another Mac are read for the card, and only the last one asked for is shown', async () => {
@@ -324,26 +407,34 @@ test('a typed destination gets a row of its own, also when ssh writes it another
   assert.equal(row('target:studio'), undefined)
 })
 
-test('a project on another Mac: the folder is checked there, and what is wrong with it is said on the card', async () => {
+test('a folder on another Mac is checked there before it stands on the card, and what is wrong with it is said', async () => {
   const { requests, choice, send, settle, hidden } = harness()
-  send({ action: 'add-remote-project', machine: 'mini', folder: '~/missing' })
+  send({ action: 'choose-remote-folder', machine: 'mini', folder: '~/missing' })
   assert.deepEqual([requests.at(-1)?.busy, requests.at(-1)?.folderError], [true, ''])
-  // Pressed again while it is being checked: one check.
-  send({ action: 'add-remote-project', machine: 'mini', folder: '~/missing' })
+  // Pressed again while it is being checked: one check. Nothing is made or cleared meanwhile.
+  send({ action: 'choose-remote-folder', machine: 'mini', folder: '~/missing' })
+  send({ action: 'create-project', name: 'Notes' })
+  send({ action: 'clear-folder' })
   await settle()
-  assert.deepEqual([requests.at(-1)?.busy, requests.at(-1)?.folderError], [false, 'There is no folder /Users/devrunner/missing on mini.'])
+  assert.deepEqual([requests.at(-1)?.busy, requests.at(-1)?.folderError, requests.at(-1)?.chosen], [false, 'There is no folder /Users/devrunner/missing on mini.', null])
   assert.equal(hidden(), 0, 'the card stays for another try')
 
-  send({ action: 'add-remote-project', machine: 'mini', folder: '~/code/app' })
+  // A folder that is there: shown on the card as it is really named, and made a project when asked.
+  send({ action: 'choose-remote-folder', machine: 'mini', folder: '~/code/app' })
+  await settle()
+  assert.deepEqual([requests.at(-1)?.chosen, requests.at(-1)?.folderError, hidden()], [{ machine: 'mini', path: '/Users/devrunner/code/app' }, '', 0])
+  send({ action: 'create-project', name: '' })
   assert.deepEqual(await choice, { kind: 'remote', host: 'mini', cwd: '/Users/devrunner/code/app' } satisfies AddProjectChoice)
   assert.equal(hidden(), 1)
 
-  // No folder named: that Mac's home folder. A Mac that cannot be asked says so.
+  // No folder named: that Mac's home folder. A name goes with it. A Mac that cannot be asked says so.
   const home = harness()
-  home.send({ action: 'add-remote-project', machine: 'mini', folder: '' })
-  assert.deepEqual(await home.choice, { kind: 'remote', host: 'mini', cwd: '/Users/devrunner' })
+  home.send({ action: 'choose-remote-folder', machine: 'mini', folder: '' })
+  await home.settle()
+  home.send({ action: 'create-project', name: 'Runner' })
+  assert.deepEqual(await home.choice, { kind: 'remote', host: 'mini', cwd: '/Users/devrunner', name: 'Runner' })
   const unreachable = harness({ resolveFolder: async () => { throw new Error('Could not reach mini: Operation timed out') } })
-  unreachable.send({ action: 'add-remote-project', machine: 'mini', folder: '' })
+  unreachable.send({ action: 'choose-remote-folder', machine: 'mini', folder: '' })
   await unreachable.settle()
   assert.equal(unreachable.requests.at(-1)?.folderError, 'Could not reach mini: Operation timed out')
 })
@@ -352,12 +443,17 @@ test('what the card reports is read strictly: anything else is a cancel', () => 
   assert.deepEqual(parseAddProjectDialogEvent('{"action":"choose-local-folder"}'), { action: 'choose-local-folder' })
   assert.deepEqual(parseAddProjectDialogEvent('{"action":"add-machine","id":"host:studio"}'), { action: 'add-machine', id: 'host:studio' })
   assert.deepEqual(parseAddProjectDialogEvent('{"action":"add-target","target":" me@host "}'), { action: 'add-target', target: 'me@host' })
-  assert.deepEqual(parseAddProjectDialogEvent('{"action":"add-remote-project","machine":"mini","folder":" ~/app "}'), { action: 'add-remote-project', machine: 'mini', folder: '~/app' })
+  assert.deepEqual(parseAddProjectDialogEvent('{"action":"choose-remote-folder","machine":"mini","folder":" ~/app "}'), { action: 'choose-remote-folder', machine: 'mini', folder: '~/app' })
+  assert.deepEqual(parseAddProjectDialogEvent('{"action":"choose-remote-folder","folder":"~/app"}'), { action: 'cancel' })
+  assert.deepEqual(parseAddProjectDialogEvent('{"action":"clear-folder"}'), { action: 'clear-folder' })
+  assert.deepEqual(parseAddProjectDialogEvent('{"action":"create-project","name":"  My app  "}'), { action: 'create-project', name: 'My app' })
+  assert.deepEqual(parseAddProjectDialogEvent('{"action":"create-project"}'), { action: 'create-project', name: '' })
+  assert.deepEqual(parseAddProjectDialogEvent(JSON.stringify({ action: 'create-project', name: 'n'.repeat(500) })), { action: 'create-project', name: 'n'.repeat(200) })
   assert.deepEqual(parseAddProjectDialogEvent('{"action":"list-folders","machine":"mini","path":" /Users/dev "}'), { action: 'list-folders', machine: 'mini', path: '/Users/dev' })
   assert.deepEqual(parseAddProjectDialogEvent('{"action":"list-folders","machine":"mini"}'), { action: 'list-folders', machine: 'mini', path: '' })
   assert.deepEqual(parseAddProjectDialogEvent('{"action":"list-folders","path":"/"}'), { action: 'cancel' })
-  assert.deepEqual(parseAddProjectDialogEvent('{"action":"add-remote-project","machine":"mini"}'), { action: 'add-remote-project', machine: 'mini', folder: '' })
-  for (const bad of ['', 'null', '{"action":"add-machine"}', '{"action":"add-target","target":"  "}', '{"action":"add-remote-project","folder":"x"}', '{"action":"launch"}', 'not json']) {
+  assert.deepEqual(parseAddProjectDialogEvent('{"action":"choose-remote-folder","machine":"mini"}'), { action: 'choose-remote-folder', machine: 'mini', folder: '' })
+  for (const bad of ['', 'null', '{"action":"add-machine"}', '{"action":"add-target","target":"  "}', '{"action":"choose-remote-folder","folder":"x"}', '{"action":"add-remote-project","machine":"mini"}', '{"action":"launch"}', 'not json']) {
     assert.deepEqual(parseAddProjectDialogEvent(bad), { action: 'cancel' }, bad)
   }
 })

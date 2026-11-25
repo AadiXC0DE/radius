@@ -10,8 +10,8 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
   }
 
   private static let mixed = #"""
-    {"id":"machine:mini","name":"mini","detail":"devrunner@workstation-mini.local","state":"added","machine":"mini"},
-    {"id":"host:studio","name":"studio","detail":"michael@workstation-studio.local","state":"available","actionLabel":"Add"},
+    {"id":"machine:mini","name":"mini","kind":"mini","detail":"devrunner@workstation-mini.local","state":"added","machine":"mini"},
+    {"id":"host:studio","name":"studio","kind":"studio","detail":"michael@workstation-studio.local","state":"available","actionLabel":"Add"},
     {"id":"host:builder","name":"builder","detail":"builder@workstation-studio.local","state":"working","message":"Installing Radius on builder (this downloads about 320 MB there)"},
     {"id":"host:studio-default","name":"studio-default","detail":"runner@192.0.2.10","state":"needs-terminal","message":"studio-default wants a login typed by a person (a password, a passphrase or a code). Run this in a terminal, then come back:","command":"radius machine add studio-default","actionLabel":"Try Again"},
     {"id":"host:old","name":"old-mini","detail":"me@old-mini.local","state":"needs-install","message":"Radius is not installed on old-mini.","actionLabel":"Install Radius"},
@@ -22,7 +22,7 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     try request(#"{"dark":\#(dark),"source":"other-mac","machines":[\#(machines)]\#(extra)}"#)
   }
 
-  private static let mini = #"{"id":"machine:mini","name":"mini","detail":"devrunner@workstation-mini.local","state":"added","machine":"mini"}"#
+  private static let mini = #"{"id":"machine:mini","name":"mini","kind":"mini","detail":"devrunner@workstation-mini.local","state":"added","machine":"mini"}"#
 
   /// What was read of a folder on mini, as the main process sends it.
   private func folders(_ path: String, _ names: [String], loading: Bool = false, error: String = "") -> String {
@@ -56,15 +56,22 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertFalse(decoded.dark)
     XCTAssertEqual(decoded.machines.map(\.state), [.added, .available, .working, .needsTerminal, .needsInstall, .failed])
     XCTAssertEqual(decoded.machines[0].machine, "mini")
+    XCTAssertEqual(decoded.machines[0].kind, .mini)
+    XCTAssertEqual(decoded.machines[1].kind, .studio)
     XCTAssertEqual(decoded.machines[3].command, "radius machine add studio-default")
     XCTAssertEqual(decoded.machines[1].actionLabel, "Add")
     XCTAssertNil(decoded.folders)
+    XCTAssertNil(decoded.chosen)
+    XCTAssertFalse(decoded.picking)
 
     // Nothing but what is needed has to be sent, a row without an id is dropped, and an unknown state reads as a failure.
-    let sparse = try request(#"{"machines":[{"id":"","name":"x"},{"id":"host:a","name":"a","state":"something-new"}]}"#)
+    let sparse = try request(#"{"machines":[{"id":"","name":"x"},{"id":"host:a","name":"a","state":"something-new","kind":"mainframe"}]}"#)
     XCTAssertEqual(sparse.source, .thisMac)
     XCTAssertEqual(sparse.machines.map(\.id), ["host:a"])
     XCTAssertEqual(sparse.machines[0].state, .failed)
+    // A kind of Mac not known here is drawn as a desktop; this Mac, unsaid, as a laptop.
+    XCTAssertEqual(sparse.machines[0].kind, .desktop)
+    XCTAssertEqual(sparse.thisMacKind, .laptop)
     XCTAssertEqual(sparse.machinesNote, "")
     XCTAssertFalse(sparse.busy)
 
@@ -82,6 +89,16 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(listed.folders?.error, "")
     // Folders that cannot be read as such are no folders, not a card that cannot open.
     XCTAssertNil(try request(#"{"folders":"nonsense"}"#).folders)
+
+    // The folder that was chosen: where it is and what it is called. One with no path is none.
+    let chosen = try request(#"{"thisMacKind":"studio","picking":true,"chosen":{"machine":"mini","path":"/Users/dev/code/my app/"}}"#)
+    XCTAssertEqual(chosen.thisMacKind, .studio)
+    XCTAssertTrue(chosen.picking)
+    XCTAssertEqual(chosen.chosen?.machine, "mini")
+    XCTAssertEqual(chosen.chosen?.name, "my app")
+    XCTAssertEqual(try request(#"{"chosen":{"machine":"","path":"/"}}"#).chosen?.name, "/")
+    XCTAssertNil(try request(#"{"chosen":{"machine":"mini","path":""}}"#).chosen)
+    XCTAssertNil(try request(#"{"chosen":7}"#).chosen)
   }
 
   func testEventsEncodeAsActionsWithTheirArguments() throws {
@@ -97,15 +114,20 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
       ["action": "list-folders", "machine": "mini", "path": "/Users/dev/code"]
     )
     XCTAssertEqual(
-      try json(.addRemoteProject(machine: "mini", folder: "~/code")),
-      ["action": "add-remote-project", "machine": "mini", "folder": "~/code"]
+      try json(.chooseRemoteFolder(machine: "mini", folder: "~/code")),
+      ["action": "choose-remote-folder", "machine": "mini", "folder": "~/code"]
     )
-    // Only a cancel takes the card away by itself: the folder picker for this Mac opens over it.
+    XCTAssertEqual(try json(.clearFolder), ["action": "clear-folder"])
+    XCTAssertEqual(try json(.createProject(name: "My app")), ["action": "create-project", "name": "My app"])
+    // Only a cancel takes the card away by itself: everything else is answered by whoever opened it.
     XCTAssertTrue(RadiusNativeAddProjectDialogEvent.cancel.closesDialog)
-    XCTAssertFalse(RadiusNativeAddProjectDialogEvent.chooseLocalFolder.closesDialog)
-    XCTAssertFalse(RadiusNativeAddProjectDialogEvent.addMachine(id: "x").closesDialog)
-    XCTAssertFalse(RadiusNativeAddProjectDialogEvent.listFolders(machine: "m", path: "").closesDialog)
-    XCTAssertFalse(RadiusNativeAddProjectDialogEvent.addRemoteProject(machine: "m", folder: "").closesDialog)
+    for event in [
+      RadiusNativeAddProjectDialogEvent.chooseLocalFolder, .addMachine(id: "x"), .addTarget(target: "x"),
+      .listFolders(machine: "m", path: ""), .chooseRemoteFolder(machine: "m", folder: ""), .clearFolder,
+      .createProject(name: ""),
+    ] {
+      XCTAssertFalse(event.closesDialog, "\(event)")
+    }
   }
 
   func testTypedTargetsAreOneWordThatSshWouldNotReadAsAnOption() {
@@ -150,6 +172,15 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(Presentation.child(of: "/", named: "Users"), "/Users")
   }
 
+  func testEveryKindOfMacHasAPicture() {
+    for kind in [RadiusNativeAddProjectComputerKind.laptop, .mini, .studio, .imac, .pro, .desktop] {
+      XCTAssertNotNil(kind.image, "\(kind)")
+    }
+    XCTAssertEqual(RadiusNativeAddProjectComputerKind.mini.symbol, "macmini")
+    XCTAssertEqual(RadiusNativeAddProjectComputerKind.laptop.symbol, "laptopcomputer")
+    XCTAssertEqual(RadiusNativeAddProjectComputerKind.studio.symbol, "macstudio")
+  }
+
   func testCopyPutsTheCommandOnThePasteboardItIsGiven() {
     let pasteboard = NSPasteboard.withUniqueName()
     defer { pasteboard.releaseGlobally() }
@@ -180,32 +211,94 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(button.debugDrawnTitle, "mini")
   }
 
-  @MainActor func testAFolderOnThisMacOpensTheFolderPickerOverTheCard() throws {
-    let (window, root, session, events) = host(try request(#"{"source":"this-mac"}"#))
+  @MainActor func testAProjectIsMadeOfAFolderOnThisMacOrOfANameAlone() throws {
+    typealias Style = RadiusNativeAddProjectDialogStyle
+    func sent(_ extra: String = "") throws -> RadiusNativeAddProjectDialogRequest {
+      try request(#"{"source":"this-mac"\#(extra)}"#)
+    }
+    let (window, root, session, events) = host(try sent())
     XCTAssertTrue(session.present())
     let overlay = try XCTUnwrap(session.overlay)
     XCTAssertTrue(overlay.superview === root)
     XCTAssertEqual(overlay.face, .project)
     XCTAssertEqual(overlay.place, .thisMac)
-    XCTAssertEqual(overlay.debugTitle, "Add a project")
+    XCTAssertEqual(overlay.debugTitle, "Create project")
+    XCTAssertEqual(overlay.debugNamePlaceholder, "Project name")
+    XCTAssertTrue(overlay.debugQuestionShown)
+    XCTAssertFalse(overlay.debugChosenShown)
     XCTAssertEqual(overlay.debugPlaceButton.title, "this Mac")
+    XCTAssertEqual(overlay.debugChooseButton.title, "Add")
     XCTAssertEqual(overlay.debugCancelTitle, "Cancel")
-    XCTAssertFalse(overlay.debugPrimaryShown, "choosing the folder is what adds the project")
-    XCTAssertEqual(overlay.debugCardFrame.width, RadiusNativeAddProjectDialogStyle.width)
-    XCTAssertEqual(overlay.debugCardFrame.height, RadiusNativeAddProjectDialogStyle.projectHeight)
+    XCTAssertTrue(overlay.debugCreateShown)
+    XCTAssertFalse(overlay.debugUseShown)
+    XCTAssertEqual(overlay.debugCardFrame.width, Style.width)
+    XCTAssertEqual(overlay.debugCardFrame.height, Style.projectHeight)
     XCTAssertEqual(overlay.debugCardFrame.midX, root.bounds.midX, accuracy: 1)
-    // With no other Mac yet, the menu is this Mac and the way to add one.
-    XCTAssertEqual(overlay.debugMenuTitles, ["✓ This Mac", "-", "Add a Mac…"])
 
+    // With no folder and no name there is nothing to make a project of.
+    XCTAssertFalse(overlay.debugCreateEnabled)
+    overlay.debugPressCreate()
+    XCTAssertEqual(events(), [])
+    // A name alone is enough: the project gets a folder of its own, as a chat outside any project does.
+    overlay.debugTypeName("  Notes ")
+    XCTAssertTrue(overlay.debugCreateEnabled)
+    overlay.debugPressCreate()
+    XCTAssertEqual(events(), [.createProject(name: "Notes")])
+    XCTAssertTrue(session.isVisible, "whoever opened the card takes it away")
+    overlay.debugTypeName("   ")
+    XCTAssertFalse(overlay.debugCreateEnabled)
+
+    // "Add" opens the folder picker over the card. Until it is closed the button says so and nothing else starts.
     overlay.debugPressChoose()
-    XCTAssertEqual(events(), [.chooseLocalFolder])
-    // The card stays behind the picker: no flash of the page, and it is still there if the picker is cancelled.
+    XCTAssertEqual(events().last, .chooseLocalFolder)
     XCTAssertTrue(session.isVisible)
-    XCTAssertTrue(session.update(try request(#"{"source":"this-mac"}"#)))
-    // Whoever opened it takes it away once a folder is chosen: not a word more.
+    XCTAssertTrue(session.update(try sent(#","picking":true"#)))
+    XCTAssertEqual(overlay.debugChooseButton.title, "Opening…")
+    XCTAssertFalse(overlay.debugChooseButton.isEnabled)
+    XCTAssertFalse(overlay.debugPlaceButton.isEnabled)
+    overlay.debugTypeName("Notes")
+    XCTAssertFalse(overlay.debugCreateEnabled)
+    let count = events().count
+    overlay.debugPressChoose()
+    overlay.debugPressPlace()
+    overlay.debugPressCreate()
+    XCTAssertEqual(events().count, count)
+    XCTAssertNil(overlay.debugMenu)
+    // The picker was cancelled: the card is as it was.
+    XCTAssertTrue(session.update(try sent()))
+    XCTAssertEqual(overlay.debugChooseButton.title, "Add")
+    XCTAssertTrue(overlay.debugQuestionShown)
+
+    // A folder was chosen: it stands on the card in place of the question, and names the project unless a name is typed.
+    overlay.debugTypeName("")
+    XCTAssertTrue(session.update(try sent(#","chosen":{"machine":"","path":"/Users/me/code/browser-use"}"#)))
+    XCTAssertFalse(overlay.debugQuestionShown)
+    XCTAssertTrue(overlay.debugChosenShown)
+    XCTAssertEqual(overlay.debugChosenName, "browser-use")
+    XCTAssertEqual(overlay.debugChosenPlace, "", "a folder on this Mac needs no Mac said beside it")
+    XCTAssertEqual(overlay.debugNamePlaceholder, "browser-use")
+    XCTAssertEqual(overlay.debugCardFrame.height, Style.frameHeight + Style.projectHeaderHeight + Style.chosenBoxHeight)
+    XCTAssertTrue(overlay.debugCreateEnabled)
+    overlay.debugPressCreate()
+    XCTAssertEqual(events().last, .createProject(name: ""))
+    overlay.debugTypeName(" My app ")
+    overlay.debugPressCreate()
+    XCTAssertEqual(events().last, .createProject(name: "My app"))
+    // No second folder is asked for while one stands there.
+    let after = events().count
+    overlay.debugPressChoose()
+    XCTAssertEqual(events().count, after)
+
+    // Taking the folder away brings the question back; the name that was typed stays.
+    overlay.debugPressClear()
+    XCTAssertEqual(events().last, .clearFolder)
+    XCTAssertTrue(session.update(try sent()))
+    XCTAssertTrue(overlay.debugQuestionShown)
+    XCTAssertTrue(overlay.debugCreateEnabled, "the name is still there")
+    XCTAssertEqual(overlay.debugNamePlaceholder, "Project name")
+
     XCTAssertTrue(session.dismiss())
     XCTAssertFalse(session.isVisible)
-    XCTAssertEqual(events(), [.chooseLocalFolder])
     XCTAssertFalse(window.isVisible)
   }
 
@@ -239,32 +332,79 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(hiddenEvents(), [])
   }
 
-  @MainActor func testTheMenuOnThePlaceIsTheWholeChoiceOfWhere() throws {
-    let two = RadiusNativeAddProjectDialogTests.mixed + #","# + #"{"id":"host:studio-added","name":"studio-quentin","detail":"","state":"added","machine":"studio-quentin"}"#
-    let (_, _, session, events) = host(try request(#"{"source":"this-mac","machines":[\#(two)]}"#))
+  @MainActor func testTheMenuOnThePlaceIsTheWholeChoiceOfWhereWithAPictureOfEachMac() throws {
+    let two = RadiusNativeAddProjectDialogTests.mixed + #","# + #"{"id":"host:studio-added","name":"studio-quentin","kind":"studio","detail":"","state":"added","machine":"studio-quentin"}"#
+    func sent(_ machines: String, extra: String = "") throws -> RadiusNativeAddProjectDialogRequest {
+      try request(#"{"source":"this-mac","thisMacKind":"laptop","machines":[\#(machines)]\#(extra)}"#)
+    }
+    // With no other Mac yet, the menu is this Mac and the way to add one.
+    let (_, _, lone, _) = host(try sent(""))
+    XCTAssertTrue(lone.present())
+    XCTAssertEqual(lone.overlay?.debugMenuTitles, ["✓ This Mac <laptopcomputer>", "Add a Mac… <plus>"])
+
+    let (_, _, session, events) = host(try sent(two))
     XCTAssertTrue(session.present())
     let overlay = try XCTUnwrap(session.overlay)
-    // This Mac, the person's other Macs by name, and adding one: hosts that are not theirs yet are not in it.
-    XCTAssertEqual(overlay.debugMenuTitles, ["✓ This Mac", "[Other Macs]", "mini", "studio-quentin", "Add a Mac…"])
+    // This Mac, the person's other Macs by name, and adding one, each with the picture of what it is.
+    // Hosts that are not theirs yet are not in it.
+    XCTAssertEqual(overlay.debugMenuTitles, [
+      "✓ This Mac <laptopcomputer>", "[Other Macs]", "mini <macmini>", "studio-quentin <macstudio>", "Add a Mac… <plus>",
+    ])
     let height = overlay.debugCardFrame.height
 
-    // Picking a Mac changes the sentence, not the card.
-    overlay.choose(.machine("studio-quentin"))
-    XCTAssertEqual(overlay.place, .machine("studio-quentin"))
+    // The menu opens under the place, inside the window, and the keyboard walks it: headers are stepped over.
+    XCTAssertNil(overlay.debugMenu)
+    overlay.debugPressPlace()
+    let menu = try XCTUnwrap(overlay.debugMenu)
+    overlay.layoutSubtreeIfNeeded()
+    XCTAssertTrue(overlay.bounds.contains(menu.frame))
+    XCTAssertGreaterThanOrEqual(menu.frame.minY, overlay.convert(overlay.debugPlaceButton.bounds, from: overlay.debugPlaceButton).maxY)
+    XCTAssertNil(menu.highlighted)
+    XCTAssertTrue(overlay.debugKey(125))
+    XCTAssertEqual(menu.highlighted.map { menu.items[$0].id }, "this-mac")
+    XCTAssertTrue(overlay.debugKey(125))
+    XCTAssertEqual(menu.highlighted.map { menu.items[$0].id }, "machine:mini")
+    XCTAssertTrue(overlay.debugKey(126))
+    XCTAssertTrue(overlay.debugKey(126))
+    XCTAssertEqual(menu.highlighted.map { menu.items[$0].id }, "add-mac", "up from the top goes round to the bottom")
+    XCTAssertTrue(overlay.debugKey(125))
+    XCTAssertTrue(overlay.debugKey(125))
+    // What the Macs are is learned while the menu is open: it is drawn again where it was.
+    let learned = two.replacingOccurrences(of: #""name":"mini","kind":"mini""#, with: #""name":"mini","kind":"laptop""#)
+    XCTAssertTrue(session.update(try sent(learned)))
+    let redrawn = try XCTUnwrap(overlay.debugMenu)
+    XCTAssertEqual(redrawn.items.first { $0.id == "machine:mini" }?.symbol, "laptopcomputer")
+    XCTAssertEqual(redrawn.highlighted.map { redrawn.items[$0].id }, "machine:mini")
+    // Return picks what is lit. Picking a Mac changes the sentence, not the card.
+    XCTAssertTrue(overlay.debugKey(36))
+    XCTAssertNil(overlay.debugMenu)
+    XCTAssertEqual(overlay.place, .machine("mini"))
     XCTAssertEqual(overlay.face, .project)
-    XCTAssertEqual(overlay.debugPlaceButton.title, "studio-quentin")
-    XCTAssertEqual(overlay.debugTitle, "Add a project")
+    XCTAssertEqual(overlay.debugPlaceButton.title, "mini")
+    XCTAssertEqual(overlay.debugTitle, "Create project")
     XCTAssertEqual(overlay.debugCardFrame.height, height)
-    XCTAssertEqual(overlay.debugMenuTitles, ["This Mac", "[Other Macs]", "mini", "✓ studio-quentin", "Add a Mac…"])
+    XCTAssertEqual(overlay.debugMenuTitles[2], "✓ mini <laptopcomputer>")
+
+    // Escape closes the menu and leaves the card; pressing the place again closes it too.
+    overlay.debugPressPlace()
+    XCTAssertNotNil(overlay.debugMenu)
+    XCTAssertTrue(overlay.debugKey(53))
+    XCTAssertNil(overlay.debugMenu)
+    XCTAssertTrue(session.isVisible)
+    overlay.debugPressPlace()
+    overlay.debugPressPlace()
+    XCTAssertNil(overlay.debugMenu)
+    XCTAssertEqual(events(), [])
+
     // A Mac that is not one of theirs cannot be picked.
     overlay.choose(.machine("studio"))
     XCTAssertEqual(overlay.place, .thisMac)
     // An update from the main process does not move the person.
-    overlay.choose(.machine("mini"))
-    XCTAssertTrue(session.update(try request(#"{"source":"this-mac","machines":[\#(two)]}"#)))
-    XCTAssertEqual(overlay.place, .machine("mini"))
+    overlay.choose(.machine("studio-quentin"))
+    XCTAssertTrue(session.update(try sent(two)))
+    XCTAssertEqual(overlay.place, .machine("studio-quentin"))
     // The Mac that was picked was removed elsewhere: back to this Mac.
-    XCTAssertTrue(session.update(try request(#"{"source":"this-mac","machines":[]}"#)))
+    XCTAssertTrue(session.update(try sent("")))
     XCTAssertEqual(overlay.place, .thisMac)
     XCTAssertEqual(events(), [])
 
@@ -286,8 +426,9 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(overlay.face, .addMac)
     XCTAssertEqual(overlay.debugTitle, "Add a Mac")
     XCTAssertEqual(overlay.debugCancelTitle, "Back")
-    XCTAssertFalse(overlay.debugPrimaryShown)
-    XCTAssertTrue(overlay.debugChooseHidden)
+    XCTAssertFalse(overlay.debugCreateShown)
+    XCTAssertFalse(overlay.debugUseShown)
+    XCTAssertFalse(overlay.debugQuestionShown)
     XCTAssertEqual(overlay.debugRowCount, 6)
 
     // A row that has something to say is taller than one that does not, and the list scrolls past its cap.
@@ -322,7 +463,9 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(overlay.face, .project)
     XCTAssertEqual(overlay.place, .machine("studio"))
     XCTAssertEqual(overlay.debugPlaceButton.title, "studio")
-    XCTAssertEqual(overlay.debugMenuTitles, ["This Mac", "[Other Macs]", "mini", "✓ studio", "Add a Mac…"])
+    XCTAssertEqual(overlay.debugMenuTitles, [
+      "This Mac <laptopcomputer>", "[Other Macs]", "mini <macmini>", "✓ studio <macstudio>", "Add a Mac… <plus>",
+    ])
 
     // Back from adding is back to the question as it was; a row that is already theirs picks that Mac.
     overlay.showAddMac()
@@ -340,24 +483,26 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
   }
 
   @MainActor func testAFolderOnAnotherMacIsChosenByWalkingItsFolders() throws {
+    typealias Style = RadiusNativeAddProjectDialogStyle
     let mini = RadiusNativeAddProjectDialogTests.mini
     func sent(_ extra: String = "") throws -> RadiusNativeAddProjectDialogRequest { try otherMac(mini, extra: extra) }
     let (_, _, session, events) = host(try sent())
     XCTAssertTrue(session.present())
     let overlay = try XCTUnwrap(session.overlay)
     XCTAssertEqual(overlay.place, .machine("mini"))
+    XCTAssertEqual(overlay.debugPlaceButton.title, "mini")
 
     // The same button as on this Mac: here it opens that Mac's folders, starting at its home folder.
     overlay.debugPressChoose()
     XCTAssertEqual(overlay.face, .folders)
     XCTAssertEqual(overlay.debugTitle, "Choose a folder on mini")
     XCTAssertEqual(overlay.debugCancelTitle, "Back")
-    XCTAssertEqual(overlay.debugPrimaryTitle, "Use Folder")
-    XCTAssertTrue(overlay.debugPrimaryShown)
+    XCTAssertTrue(overlay.debugUseShown)
+    XCTAssertFalse(overlay.debugCreateShown)
     XCTAssertEqual(events(), [.listFolders(machine: "mini", path: "")])
     // Nothing is known yet: said so, and nothing can be used or walked.
     XCTAssertEqual(overlay.debugFolderNote, "Reading the folders on mini…")
-    XCTAssertFalse(overlay.debugPrimaryEnabled)
+    XCTAssertFalse(overlay.debugUseEnabled)
     XCTAssertFalse(overlay.debugUpEnabled)
     let height = overlay.debugCardFrame.height
 
@@ -365,7 +510,7 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(overlay.debugPath, "/Users/dev")
     XCTAssertEqual(overlay.debugFolderNames, ["code", "Desktop", "Documents"])
     XCTAssertEqual(overlay.debugFolderNote, "")
-    XCTAssertTrue(overlay.debugPrimaryEnabled)
+    XCTAssertTrue(overlay.debugUseEnabled)
     XCTAssertTrue(overlay.debugUpEnabled)
     XCTAssertEqual(overlay.debugCardFrame.height, height, "walking folders does not resize the card")
 
@@ -375,7 +520,7 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     // While it is read the last folder's stay, and nothing else is asked for.
     XCTAssertTrue(session.update(try sent(folders("/Users/dev", ["code", "Desktop", "Documents"], loading: true))))
     XCTAssertEqual(overlay.debugFolderNames.count, 3)
-    XCTAssertFalse(overlay.debugPrimaryEnabled)
+    XCTAssertFalse(overlay.debugUseEnabled)
     overlay.debugOpenFolder(1)
     overlay.debugPressUp()
     XCTAssertEqual(events().count, 2)
@@ -390,49 +535,139 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     overlay.debugTypePath("  ~/nope ", go: true)
     XCTAssertEqual(events().last, .listFolders(machine: "mini", path: "~/nope"))
     let missing = "There is no folder ~/nope on mini that can be opened."
+    XCTAssertTrue(session.update(try sent(folders("/Users/dev/code", [], loading: true))))
     XCTAssertTrue(session.update(try sent(folders("/Users/dev/code", [], error: missing))))
     XCTAssertEqual(overlay.debugNote, missing)
     XCTAssertEqual(overlay.debugPath, "  ~/nope ", "what was typed is still there to be put right")
     overlay.debugTypePath("~/code")
     XCTAssertEqual(overlay.debugNote, "")
 
+    // A path that reads another way to the folder already shown is read and answered like any other:
+    // the field then says the folder as it is really named, which is the one that can be used.
+    overlay.debugTypePath("/Users/dev/code/sub/..", go: true)
+    XCTAssertTrue(session.update(try sent(folders("/Users/dev/code", [], loading: true))))
+    XCTAssertEqual(overlay.debugPath, "/Users/dev/code/sub/..")
+    XCTAssertTrue(session.update(try sent(folders("/Users/dev/code", []))))
+    XCTAssertEqual(overlay.debugPath, "/Users/dev/code")
+    // An update about something else leaves what is being typed alone.
+    overlay.debugTypePath("/Users/dev/co")
+    XCTAssertTrue(session.update(try sent(folders("/Users/dev/code", []))))
+    XCTAssertEqual(overlay.debugPath, "/Users/dev/co")
+
     // The folder that is used is what is in the field: here the one that was typed, trimmed.
     overlay.debugTypePath(" ~/code/app ")
-    overlay.debugPressPrimary()
-    XCTAssertEqual(events().last, .addRemoteProject(machine: "mini", folder: "~/code/app"))
+    overlay.debugPressUse()
+    XCTAssertEqual(events().last, .chooseRemoteFolder(machine: "mini", folder: "~/code/app"))
     XCTAssertTrue(session.isVisible, "the card stays while the folder is checked")
-    // It is being checked: nothing can be pressed twice.
+    // It is being checked: nothing can be pressed twice, and there is no going back to choose
+    // something else behind the check's back. Closing the card is still there.
     XCTAssertTrue(session.update(try sent(folders("/Users/dev/code", []) + #","busy":true"#)))
     XCTAssertEqual(overlay.debugNote, "Checking the folder…")
-    XCTAssertFalse(overlay.debugPrimaryEnabled)
+    XCTAssertFalse(overlay.debugUseEnabled)
+    XCTAssertFalse(overlay.debugCancelEnabled)
     let count = events().count
-    overlay.debugPressPrimary()
+    overlay.debugPressUse()
+    overlay.debugPressUp()
+    overlay.debugPressCancel()
+    XCTAssertTrue(overlay.debugKey(53))
+    XCTAssertEqual(overlay.face, .folders)
     XCTAssertEqual(events().count, count)
     // It could not be used: said, and it can be tried again.
     let refused = "There is no folder /Users/dev/code/app on mini."
     XCTAssertTrue(session.update(try sent(folders("/Users/dev/code", []) + #","folderError":"\#(refused)""#)))
     XCTAssertEqual(overlay.debugNote, refused)
-    XCTAssertTrue(overlay.debugPrimaryEnabled)
+    XCTAssertTrue(overlay.debugUseEnabled)
+    XCTAssertTrue(overlay.debugCancelEnabled)
 
     // With nothing typed over it, the folder that is used is the one being looked at.
+    XCTAssertTrue(session.update(try sent(folders("/Users/dev", ["code"], loading: true))))
     XCTAssertTrue(session.update(try sent(folders("/Users/dev", ["code"]))))
     XCTAssertEqual(overlay.debugPath, "/Users/dev")
-    overlay.debugPressPrimary()
-    XCTAssertEqual(events().last, .addRemoteProject(machine: "mini", folder: "/Users/dev"))
+    overlay.debugPressUse()
+    XCTAssertEqual(events().last, .chooseRemoteFolder(machine: "mini", folder: "/Users/dev"))
 
-    // Back is back to the question, with the Mac still picked; the Mac going away is too.
-    overlay.debugPressCancel()
+    // It can be used: the card is back at the project with the folder standing on it and the Mac said beside it.
+    let chosen = #","chosen":{"machine":"mini","path":"/Users/dev/code/browser-use"}"#
+    XCTAssertTrue(session.update(try sent(folders("/Users/dev", ["code"]) + chosen)))
     XCTAssertEqual(overlay.face, .project)
+    XCTAssertTrue(overlay.debugChosenShown)
+    XCTAssertEqual(overlay.debugChosenName, "browser-use")
+    XCTAssertEqual(overlay.debugChosenPlace, "mini")
+    XCTAssertEqual(overlay.debugNamePlaceholder, "browser-use")
+    XCTAssertEqual(overlay.debugCardFrame.height, Style.frameHeight + Style.projectHeaderHeight + Style.chosenBoxHeight)
+    overlay.debugPressCreate()
+    XCTAssertEqual(events().last, .createProject(name: ""))
+    // Taken away again: the question is back, still about that Mac.
+    overlay.debugPressClear()
+    XCTAssertEqual(events().last, .clearFolder)
+    XCTAssertTrue(session.update(try sent(folders("/Users/dev", ["code"]))))
+    XCTAssertTrue(overlay.debugQuestionShown)
     XCTAssertEqual(overlay.place, .machine("mini"))
-    XCTAssertTrue(session.isVisible)
+
+    // Back from the folders is back to the question, with the Mac still picked; the Mac going away is too.
     overlay.debugPressChoose()
     XCTAssertEqual(overlay.face, .folders)
     // What was read before is shown at once, and read again.
     XCTAssertEqual(overlay.debugFolderNames, ["code"])
     XCTAssertEqual(events().last, .listFolders(machine: "mini", path: "/Users/dev"))
+    overlay.debugPressCancel()
+    XCTAssertEqual(overlay.face, .project)
+    XCTAssertEqual(overlay.place, .machine("mini"))
+    XCTAssertTrue(session.isVisible)
+    overlay.debugPressChoose()
     XCTAssertTrue(session.update(try request(#"{"source":"other-mac","machines":[]}"#)))
     XCTAssertEqual(overlay.face, .project)
     XCTAssertEqual(overlay.place, .thisMac)
+  }
+
+  @MainActor func testTheFoldersOfAMacAreWalkedWithTheKeyboardAndScrollingLeavesNothingLit() throws {
+    let names = (0..<30).map { "folder-\($0)" }
+    func sent(_ path: String, _ names: [String], loading: Bool = false) throws -> RadiusNativeAddProjectDialogRequest {
+      try otherMac(RadiusNativeAddProjectDialogTests.mini, extra: folders(path, names, loading: loading))
+    }
+    let (window, _, session, events) = host(try sent("/Users/dev", names))
+    XCTAssertTrue(session.present())
+    let overlay = try XCTUnwrap(session.overlay)
+    overlay.debugPressChoose()
+    XCTAssertTrue(session.update(try sent("/Users/dev", names)))
+    overlay.layoutSubtreeIfNeeded()
+    XCTAssertNil(overlay.debugFolderSelection)
+
+    // Down and up pick a row, stopping at the ends; the row that is picked is kept in sight.
+    XCTAssertTrue(overlay.debugKey(125))
+    XCTAssertEqual(overlay.debugFolderSelection, 0)
+    XCTAssertTrue(overlay.debugKey(126))
+    XCTAssertEqual(overlay.debugFolderSelection, 0)
+    for _ in 0..<12 { XCTAssertTrue(overlay.debugKey(125)) }
+    XCTAssertEqual(overlay.debugFolderSelection, 12)
+    // On a folder, Return goes into it: it does not use the folder that is open.
+    XCTAssertTrue(overlay.debugKey(36))
+    XCTAssertEqual(events().last, .listFolders(machine: "mini", path: "/Users/dev/folder-12"))
+    XCTAssertTrue(session.update(try sent("/Users/dev", names, loading: true)))
+    XCTAssertTrue(session.update(try sent("/Users/dev/folder-12", ["inner"])))
+    XCTAssertNil(overlay.debugFolderSelection, "a new folder starts with nothing picked")
+    // Right goes in too, left goes up, and Return with nothing picked uses the folder that is open.
+    XCTAssertTrue(overlay.debugKey(125))
+    XCTAssertTrue(overlay.debugKey(124))
+    XCTAssertEqual(events().last, .listFolders(machine: "mini", path: "/Users/dev/folder-12/inner"))
+    XCTAssertTrue(overlay.debugKey(123))
+    XCTAssertEqual(events().last, .listFolders(machine: "mini", path: "/Users/dev"))
+    XCTAssertTrue(session.update(try sent("/Users/dev", names, loading: true)))
+    XCTAssertTrue(session.update(try sent("/Users/dev", names)))
+    XCTAssertTrue(overlay.debugKey(36))
+    XCTAssertEqual(events().last, .chooseRemoteFolder(machine: "mini", folder: "/Users/dev"))
+
+    // The rows move under a pointer that stays put: the one under it is lit, and the one that left is not.
+    overlay.layoutSubtreeIfNeeded()
+    let pointer = overlay.debugFolderCentre(1)
+    overlay.debugScrollFolders(to: 0, pointer: pointer)
+    XCTAssertEqual(overlay.debugLitFolders, [1])
+    overlay.debugScrollFolders(to: RadiusNativeAddProjectDialogStyle.folderRowHeight * 3, pointer: pointer)
+    XCTAssertEqual(overlay.debugLitFolders, [4])
+    // A pointer that is off the list lights nothing.
+    overlay.debugScrollFolders(to: 0, pointer: CGPoint(x: -50, y: -50))
+    XCTAssertEqual(overlay.debugLitFolders, [])
+    XCTAssertFalse(window.isVisible)
   }
 
   @MainActor func testTheCardFitsTheShortestWindowItIsShownInWhateverItHasToSay() throws {
@@ -541,7 +776,7 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
       XCTAssertEqual(overlay.convert(overlay.debugCardFrame, to: content).midX, content.bounds.midX, accuracy: 1)
       XCTAssertEqual((window.firstResponder as? NSView)?.accessibilityIdentifier(), "radius.add-project-dialog")
 
-      // Return chooses the folder: the folder picker comes next, over the card.
+      // With nothing to make a project of yet, Return is the way to a folder: the folder picker comes next, over the card.
       try press(36, in: window)
       XCTAssertEqual(events, [.chooseLocalFolder])
       XCTAssertNotNil(controller.debugAddProjectDialogOverlay)
@@ -599,6 +834,11 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
       ("this-mac-light", try request(#"{"source":"this-mac"}"#)),
       ("this-mac-dark", try request(#"{"source":"this-mac","dark":true}"#)),
       ("other-mac-light", try otherMac()),
+      ("menu-light", try request(#"{"source":"this-mac","thisMacKind":"laptop","machines":[\#(RadiusNativeAddProjectDialogTests.mini),{"id":"machine:xnu","name":"xnu","kind":"desktop","detail":"","state":"added","machine":"xnu"},{"id":"host:studio-quentin","name":"studio-quentin","kind":"studio","detail":"","state":"added","machine":"studio-quentin"}]}"#)),
+      ("menu-dark", try request(#"{"source":"this-mac","dark":true,"thisMacKind":"laptop","machines":[\#(RadiusNativeAddProjectDialogTests.mini)]}"#)),
+      ("chosen-this-mac-light", try request(#"{"source":"this-mac","chosen":{"machine":"","path":"/Users/me/code/browser-use"}}"#)),
+      ("chosen-other-mac-light", try otherMac(extra: #","chosen":{"machine":"mini","path":"/Users/dev/code/browser-use"}"#)),
+      ("chosen-other-mac-dark", try otherMac(dark: true, extra: #","chosen":{"machine":"mini","path":"/Users/dev/code/browser-use"}"#)),
       ("add-mac-light", try otherMac()),
       ("add-mac-dark", try otherMac(dark: true)),
       ("add-mac-empty-light", try request(#"{"source":"other-mac","machines":[],"machinesNote":"Your ssh config lists no hosts. Type how ssh reaches a Mac below."}"#)),
@@ -611,6 +851,12 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
       XCTAssertTrue(session.present())
       let overlay = try XCTUnwrap(session.overlay)
       if name.hasPrefix("add-mac") { overlay.showAddMac() }
+      if name.hasPrefix("menu") {
+        overlay.debugPressPlace()
+        _ = overlay.debugKey(125)
+        _ = overlay.debugKey(125)
+      }
+      if name.hasPrefix("chosen") { overlay.debugTypeName(name.contains("dark") ? "" : "sdfsadf") }
       if name.hasPrefix("folders") {
         overlay.debugPressChoose()
         XCTAssertTrue(session.update(request))

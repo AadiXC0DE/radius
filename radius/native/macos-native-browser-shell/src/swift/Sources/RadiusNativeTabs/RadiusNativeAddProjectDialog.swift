@@ -1,13 +1,17 @@
 import AppKit
 import Foundation
 
-/// The card that opens from the sidebar's "add a project" button. It asks one
-/// thing, "Add a folder on [this Mac ⌄]", and the menu on the place is the
-/// whole choice: this Mac, each of the person's other Macs by name, and adding
+/// The card that opens from the sidebar's "add a project" button: a name for
+/// the project and the folder it works in. The folder is asked for as "Add a
+/// folder on [this Mac ⌄]", and the menu on the place is the whole choice of
+/// where: this Mac, each of the person's other Macs by name, and adding
 /// another. A folder on this Mac is chosen in the system's folder picker, shown
 /// over the card. A folder on another Mac is chosen by walking that Mac's
-/// folders in the card. Adding a Mac lists the hosts named in the ssh config;
-/// what ssh needs a person for is shown as the line to run in a terminal.
+/// folders in the card. Either way the folder then stands on the card, and
+/// Create Project makes the project; with a name and no folder it gets a new
+/// folder of Radius's own. Adding a Mac lists the hosts named in the ssh
+/// config; what ssh needs a person for is shown as the line to run in a
+/// terminal.
 ///
 /// Everything it shows comes from the main process and is replaced whole on
 /// each update. What the person is in the middle of (which Mac is picked, which
@@ -35,6 +39,27 @@ enum RadiusNativeAddProjectFace: Equatable, Sendable {
   case folders
 }
 
+/// What kind of Mac a Mac is, for the picture beside its name.
+enum RadiusNativeAddProjectComputerKind: String, Decodable, Equatable, Sendable {
+  case laptop, mini, studio, imac, pro, desktop
+
+  var symbol: String {
+    switch self {
+    case .laptop: return "laptopcomputer"
+    case .mini: return "macmini"
+    case .studio: return "macstudio"
+    case .pro: return "macpro.gen3"
+    case .imac, .desktop: return "desktopcomputer"
+    }
+  }
+
+  /// Its picture; one this system has no picture of is drawn as a desktop.
+  var image: NSImage? {
+    NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      ?? NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)
+  }
+}
+
 struct RadiusNativeAddProjectMachine: Decodable, Equatable, Sendable {
   enum State: String, Decodable, Equatable, Sendable {
     /// One of this Mac's machines: it can be picked for the project.
@@ -52,6 +77,7 @@ struct RadiusNativeAddProjectMachine: Decodable, Equatable, Sendable {
 
   let id: String
   let name: String
+  let kind: RadiusNativeAddProjectComputerKind
   /// How it is reached, for reading: `user@host`.
   let detail: String
   let state: State
@@ -63,7 +89,7 @@ struct RadiusNativeAddProjectMachine: Decodable, Equatable, Sendable {
   let machine: String
 
   private enum CodingKeys: String, CodingKey {
-    case id, name, detail, state, message, command, actionLabel, machine
+    case id, name, kind, detail, state, message, command, actionLabel, machine
   }
 
   init(from decoder: Decoder) throws {
@@ -73,6 +99,7 @@ struct RadiusNativeAddProjectMachine: Decodable, Equatable, Sendable {
     }
     id = try text(.id, 1_000)
     name = try text(.name, 200)
+    kind = (try? values.decode(RadiusNativeAddProjectComputerKind.self, forKey: .kind)) ?? .desktop
     detail = try text(.detail, 400)
     state = (try? values.decode(State.self, forKey: .state)) ?? .failed
     message = try text(.message, 2_000)
@@ -114,8 +141,32 @@ struct RadiusNativeAddProjectFolders: Decodable, Equatable, Sendable {
   }
 }
 
+/// The folder the project is to work in, once one has been chosen.
+struct RadiusNativeAddProjectChosenFolder: Decodable, Equatable, Sendable {
+  /// The Mac it is on, by the name it was added under; empty for this Mac.
+  let machine: String
+  let path: String
+
+  private enum CodingKeys: String, CodingKey {
+    case machine, path
+  }
+
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    machine = String((try values.decodeIfPresent(String.self, forKey: .machine) ?? "").prefix(200))
+    path = String((try values.decodeIfPresent(String.self, forKey: .path) ?? "").prefix(4_000))
+  }
+
+  /// What the folder is called: the last step of its path.
+  var name: String {
+    let trimmed = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    return trimmed.split(separator: "/").last.map(String.init) ?? trimmed
+  }
+}
+
 struct RadiusNativeAddProjectDialogRequest: Decodable, Equatable, Sendable {
   let dark: Bool
+  let thisMacKind: RadiusNativeAddProjectComputerKind
   /// What the card opens on: this Mac, or the first of the person's other Macs
   /// (adding one when there is none). Later updates do not move the person.
   let source: RadiusNativeAddProjectSource
@@ -125,18 +176,23 @@ struct RadiusNativeAddProjectDialogRequest: Decodable, Equatable, Sendable {
   let machinesNote: String
   /// What was last read of another Mac's folders.
   let folders: RadiusNativeAddProjectFolders?
+  /// The folder that has been chosen for the project.
+  let chosen: RadiusNativeAddProjectChosenFolder?
+  /// The folder picker for this Mac has been asked for and is not closed yet.
+  let picking: Bool
   /// Why the folder that was asked for cannot be used.
   let folderError: String
   /// The project is being made: the folder on the other Mac is being checked.
   let busy: Bool
 
   private enum CodingKeys: String, CodingKey {
-    case dark, source, machines, machinesNote, folders, folderError, busy
+    case dark, thisMacKind, source, machines, machinesNote, folders, chosen, picking, folderError, busy
   }
 
   init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     dark = try values.decodeIfPresent(Bool.self, forKey: .dark) ?? false
+    thisMacKind = (try? values.decode(RadiusNativeAddProjectComputerKind.self, forKey: .thisMacKind)) ?? .laptop
     source = (try? values.decode(RadiusNativeAddProjectSource.self, forKey: .source)) ?? .thisMac
     machines = Array(
       (try values.decodeIfPresent([RadiusNativeAddProjectMachine].self, forKey: .machines) ?? [])
@@ -147,6 +203,10 @@ struct RadiusNativeAddProjectDialogRequest: Decodable, Equatable, Sendable {
       (try values.decodeIfPresent(String.self, forKey: .machinesNote) ?? "").prefix(400)
     )
     folders = (try? values.decodeIfPresent(RadiusNativeAddProjectFolders.self, forKey: .folders)) ?? nil
+    // A folder with no path is no folder.
+    let folder = (try? values.decodeIfPresent(RadiusNativeAddProjectChosenFolder.self, forKey: .chosen)) ?? nil
+    chosen = folder.flatMap { $0.path.isEmpty ? nil : $0 }
+    picking = (try? values.decodeIfPresent(Bool.self, forKey: .picking)) ?? false
     folderError = String(
       (try values.decodeIfPresent(String.self, forKey: .folderError) ?? "").prefix(2_000)
     )
@@ -157,8 +217,7 @@ struct RadiusNativeAddProjectDialogRequest: Decodable, Equatable, Sendable {
 enum RadiusNativeAddProjectDialogEvent: Equatable, Sendable, Encodable {
   /// Closed without choosing anything.
   case cancel
-  /// A folder on this Mac: the folder picker comes next, over the card. The
-  /// card is taken away when a folder is chosen, and stays when none is.
+  /// A folder on this Mac: the folder picker comes next, over the card.
   case chooseLocalFolder
   /// The button of a row in the list of hosts.
   case addMachine(id: String)
@@ -166,11 +225,15 @@ enum RadiusNativeAddProjectDialogEvent: Equatable, Sendable, Encodable {
   case addTarget(target: String)
   /// Read the folders in a folder on an added Mac; an empty path is its home folder.
   case listFolders(machine: String, path: String)
-  /// A folder on an added Mac; an empty folder is that Mac's home folder.
-  case addRemoteProject(machine: String, folder: String)
+  /// Use a folder on an added Mac for the project; an empty folder is that Mac's home folder.
+  case chooseRemoteFolder(machine: String, folder: String)
+  /// Forget the folder that was chosen.
+  case clearFolder
+  /// Make the project: in the folder that was chosen, or with only a name in a new folder.
+  case createProject(name: String)
 
   private enum CodingKeys: String, CodingKey {
-    case action, id, target, machine, folder, path
+    case action, id, target, machine, folder, path, name
   }
 
   func encode(to encoder: Encoder) throws {
@@ -190,10 +253,15 @@ enum RadiusNativeAddProjectDialogEvent: Equatable, Sendable, Encodable {
       try values.encode("list-folders", forKey: .action)
       try values.encode(machine, forKey: .machine)
       try values.encode(path, forKey: .path)
-    case let .addRemoteProject(machine, folder):
-      try values.encode("add-remote-project", forKey: .action)
+    case let .chooseRemoteFolder(machine, folder):
+      try values.encode("choose-remote-folder", forKey: .action)
       try values.encode(machine, forKey: .machine)
       try values.encode(folder, forKey: .folder)
+    case .clearFolder:
+      try values.encode("clear-folder", forKey: .action)
+    case let .createProject(name):
+      try values.encode("create-project", forKey: .action)
+      try values.encode(name, forKey: .name)
     }
   }
 
@@ -201,7 +269,9 @@ enum RadiusNativeAddProjectDialogEvent: Equatable, Sendable, Encodable {
   var closesDialog: Bool {
     switch self {
     case .cancel: return true
-    case .chooseLocalFolder, .addMachine, .addTarget, .listFolders, .addRemoteProject: return false
+    case .chooseLocalFolder, .addMachine, .addTarget, .listFolders, .chooseRemoteFolder, .clearFolder,
+      .createProject:
+      return false
     }
   }
 }
@@ -222,8 +292,13 @@ enum RadiusNativeAddProjectDialogStyle {
   static let controlRadius: CGFloat = 10
   static let boxRadius: CGFloat = 12
   static let outerInset: CGFloat = 16
+  static let nameFieldHeight: CGFloat = 38
   /// The box that holds "Add a folder on …" and the button under it.
   static let placeBoxHeight: CGFloat = 108
+  /// The same box once it holds the folder that was chosen.
+  static let chosenBoxHeight: CGFloat = 52
+  /// The name, and "Source folder" over the box: what the question's face has above its box.
+  static var projectHeaderHeight: CGFloat { nameFieldHeight + 16 + 18 + 8 }
   static let listMaxHeight: CGFloat = 236
   /// What a list is cut down to before anything else gives way: two plain rows.
   static let listMinHeight: CGFloat = 84
@@ -236,7 +311,7 @@ enum RadiusNativeAddProjectDialogStyle {
   static var frameHeight: CGFloat {
     topPadding + titleHeight + titleGap + footerGap + buttonHeight + bottomPadding
   }
-  static var projectHeight: CGFloat { frameHeight + placeBoxHeight }
+  static var projectHeight: CGFloat { frameHeight + projectHeaderHeight + placeBoxHeight }
   /// "Add a Mac" but for its list. `layoutCard` is where this adds up; a test holds the two together.
   static var addMacChromeHeight: CGFloat { frameHeight + (16 + 7) + 14 + (16 + 6) + fieldHeight }
   /// The folders of a Mac but for the list, with the note at its tallest.
@@ -278,14 +353,19 @@ enum RadiusNativeAddProjectDialogStyle {
 }
 
 enum RadiusNativeAddProjectDialogPresentation {
-  static let projectTitle = "Add a project"
+  static let projectTitle = "Create project"
   static let addMacTitle = "Add a Mac"
+  static let namePlaceholder = "Project name"
+  static let sourceHeader = "Source folder"
   static let sourceLead = "Add a folder on"
   static let thisMac = "this Mac"
   static let thisMacMenu = "This Mac"
   static let otherMacsMenu = "Other Macs"
   static let addMacMenu = "Add a Mac…"
-  static let chooseFolder = "Choose Folder…"
+  static let chooseFolder = "Add"
+  static let openingPicker = "Opening…"
+  static let createProject = "Create project"
+  static let removeFolder = "Remove the folder"
   static let useFolder = "Use Folder"
   static let cancel = "Cancel"
   static let back = "Back"
@@ -365,6 +445,14 @@ enum RadiusNativeAddProjectDialogPresentation {
   /// The folder with this name in one.
   static func child(of path: String, named name: String) -> String {
     path.hasSuffix("/") ? path + name : path + "/" + name
+  }
+
+  /// Whether the pointer is over a view, as far as that view is on show.
+  @MainActor static func pointerIsOver(_ view: NSView, pointer: CGPoint? = nil) -> Bool {
+    guard let window = view.window else { return false }
+    let point = view.convert(pointer ?? window.mouseLocationOutsideOfEventStream, from: nil)
+    // Its own bounds as well: what a view in a scrolled list calls visible can reach past them.
+    return view.bounds.intersection(view.visibleRect).contains(point)
   }
 
   static func cardOrigin(size: CGSize, in bounds: CGRect) -> CGPoint? {
@@ -558,6 +646,13 @@ final class RadiusNativeAddProjectDialogButton: NSButton {
 
   // MARK: Tests
 
+  /// Whether the pointer is over the button now: scrolling moves a button under
+  /// a pointer that stays put, and no entered or exited is sent for that.
+  func syncHover(pointer: CGPoint? = nil) {
+    let inside = RadiusNativeAddProjectDialogPresentation.pointerIsOver(self, pointer: pointer)
+    if hovering != inside { hovering = inside }
+  }
+
   /// What is drawn as the button's words.
   var debugDrawnTitle: String { attributedTitle.string.trimmingCharacters(in: .whitespaces) }
   func debugHover(_ inside: Bool) { hovering = inside }
@@ -569,6 +664,16 @@ private final class RadiusNativeAddProjectField: NSView {
   let field = RadiusNativeTextField(frame: .zero)
   var dark = false { didSet { refresh() } }
   var placeholder = "" { didSet { refresh() } }
+  /// An SF Symbol in a part of its own before the text, set off by a line.
+  var symbol: String? {
+    didSet {
+      icon.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+      needsLayout = true
+      refresh()
+    }
+  }
+  private let icon = NSImageView(frame: .zero)
+  private let divider = NSView(frame: .zero)
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -585,6 +690,10 @@ private final class RadiusNativeAddProjectField: NSView {
     field.lineBreakMode = .byTruncatingHead
     field.cell?.usesSingleLineMode = true
     field.cell?.isScrollable = true
+    icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+    divider.wantsLayer = true
+    addSubview(icon)
+    addSubview(divider)
     addSubview(field)
     refresh()
   }
@@ -596,7 +705,14 @@ private final class RadiusNativeAddProjectField: NSView {
   override func layout() {
     super.layout()
     let height: CGFloat = 18
-    field.frame = CGRect(x: 11, y: floor((bounds.height - height) / 2), width: max(0, bounds.width - 22), height: height)
+    let lead: CGFloat = symbol == nil ? 0 : 40
+    icon.isHidden = symbol == nil
+    divider.isHidden = symbol == nil
+    icon.frame = CGRect(x: 11, y: floor((bounds.height - 16) / 2), width: 20, height: 16)
+    divider.frame = CGRect(x: lead, y: 0, width: 1, height: bounds.height)
+    field.frame = CGRect(
+      x: lead + 11, y: floor((bounds.height - height) / 2), width: max(0, bounds.width - lead - 22), height: height
+    )
   }
 
   private func refresh() {
@@ -604,6 +720,8 @@ private final class RadiusNativeAddProjectField: NSView {
     layer?.backgroundColor = Style.box(dark).cgColor
     layer?.borderWidth = 1
     layer?.borderColor = Style.border(dark).cgColor
+    icon.contentTintColor = Style.detail(dark)
+    divider.layer?.backgroundColor = Style.border(dark).cgColor
     field.textColor = Style.title(dark)
     field.placeholderAttributedString = NSAttributedString(
       string: placeholder,
@@ -644,7 +762,7 @@ private final class RadiusNativeAddProjectMachineRow: NSView {
     typealias Style = RadiusNativeAddProjectDialogStyle
     wantsLayer = true
 
-    icon.image = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)
+    icon.image = machine.kind.image
     icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
     icon.contentTintColor = Style.detail(dark)
     addSubview(icon)
@@ -771,7 +889,7 @@ private final class RadiusNativeAddProjectMachineRow: NSView {
     typealias Presentation = RadiusNativeAddProjectDialogPresentation
     let side = Self.side
     let top = Style.rowMinHeight
-    icon.frame = CGRect(x: side, y: floor((top - 16) / 2), width: 16, height: 16)
+    icon.frame = CGRect(x: side - 2, y: floor((top - 16) / 2), width: 20, height: 16)
 
     var trailing = bounds.width - side
     if let actionButton {
@@ -846,6 +964,12 @@ private final class RadiusNativeAddProjectMachineRow: NSView {
     }
   }
 
+  /// The buttons in the row, lit or not by where the pointer is now.
+  func syncHover(pointer: CGPoint? = nil) {
+    actionButton?.syncHover(pointer: pointer)
+    copyButton?.syncHover(pointer: pointer)
+  }
+
   func debugPressAction() { actionPressed() }
 }
 
@@ -854,6 +978,8 @@ private final class RadiusNativeAddProjectMachineRow: NSView {
 private final class RadiusNativeAddProjectFolderRow: NSView {
   let name: String
   var onOpen: ((String) -> Void)?
+  /// Picked with the keyboard: the row Return goes into.
+  var selected = false { didSet { refresh() } }
   private let dark: Bool
   private let icon = NSImageView(frame: .zero)
   private let label = RadiusNativeTextField(labelWithString: "")
@@ -876,6 +1002,7 @@ private final class RadiusNativeAddProjectFolderRow: NSView {
     label.font = Style.bodyFont
     label.textColor = Style.title(dark)
     label.lineBreakMode = .byTruncatingMiddle
+    label.usesSingleLineMode = true
     addSubview(label)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
@@ -919,8 +1046,223 @@ private final class RadiusNativeAddProjectFolderRow: NSView {
     return true
   }
 
+  override func isAccessibilitySelected() -> Bool { selected }
+
+  /// Whether the pointer is over the row now. Scrolling moves rows under a pointer
+  /// that stays put, and no entered or exited is sent for that.
+  func syncHover(pointer: CGPoint? = nil) {
+    let inside = RadiusNativeAddProjectDialogPresentation.pointerIsOver(self, pointer: pointer)
+    if hovering != inside { hovering = inside }
+  }
+
   private func refresh() {
-    layer?.backgroundColor = (hovering ? RadiusNativeAddProjectDialogStyle.selection(dark) : .clear).cgColor
+    typealias Style = RadiusNativeAddProjectDialogStyle
+    layer?.backgroundColor = (selected ? Style.pill(dark) : hovering ? Style.selection(dark) : .clear).cgColor
+  }
+
+  var debugLit: Bool { hovering }
+}
+
+/// The menu on the place: this Mac, the person's other Macs, and the way to
+/// add one, each with its picture. Drawn here, not by the system, so that it
+/// looks the same wherever the card is and can be shown in a window that is
+/// not on screen.
+@MainActor
+final class RadiusNativeAddProjectMenuView: NSView {
+  struct Item: Equatable {
+    enum Role: Equatable { case choice, header }
+    let id: String
+    let role: Role
+    let title: String
+    let symbol: String?
+    let checked: Bool
+  }
+
+  static let rowHeight: CGFloat = 30
+  static let headerHeight: CGFloat = 26
+  static let inset: CGFloat = 5
+
+  let items: [Item]
+  var onChoose: ((String) -> Void)?
+  private(set) var highlighted: Int? { didSet { if highlighted != oldValue { needsLayout = true } } }
+  private let dark: Bool
+  private let highlight = NSView(frame: .zero)
+  private var rows: [(icon: NSImageView, label: RadiusNativeTextField, check: NSImageView)] = []
+  private var trackingArea: NSTrackingArea?
+
+  override var isFlipped: Bool { true }
+
+  init(items: [Item], dark: Bool) {
+    self.items = items
+    self.dark = dark
+    super.init(frame: .zero)
+    typealias Style = RadiusNativeAddProjectDialogStyle
+    wantsLayer = true
+    layer?.backgroundColor = Style.box(dark).cgColor
+    layer?.cornerRadius = 12
+    layer?.cornerCurve = .continuous
+    layer?.borderWidth = 1
+    layer?.borderColor = Style.border(dark).cgColor
+    layer?.shadowColor = NSColor.black.cgColor
+    layer?.shadowOpacity = dark ? 0.4 : 0.16
+    layer?.shadowRadius = 14
+    layer?.shadowOffset = CGSize(width: 0, height: -6)
+    layer?.masksToBounds = false
+    highlight.wantsLayer = true
+    highlight.layer?.cornerRadius = 7
+    highlight.layer?.cornerCurve = .continuous
+    highlight.layer?.backgroundColor = Style.pill(dark).cgColor
+    addSubview(highlight)
+    rows = items.map { item in
+      let icon = NSImageView(frame: .zero)
+      if let symbol = item.symbol {
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+          ?? NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)
+      }
+      icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+      icon.contentTintColor = Style.detail(dark)
+      let label = RadiusNativeTextField(labelWithString: item.title)
+      label.lineBreakMode = .byTruncatingMiddle
+      label.usesSingleLineMode = true
+      switch item.role {
+      case .choice:
+        label.font = Style.bodyFont
+        label.textColor = Style.title(dark)
+      case .header:
+        label.font = Style.smallFont
+        label.textColor = Style.faint(dark)
+      }
+      let check = NSImageView(frame: .zero)
+      check.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+      check.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+      check.contentTintColor = Style.title(dark)
+      check.isHidden = !item.checked
+      for view in [icon, label, check] as [NSView] { addSubview(view) }
+      return (icon, label, check)
+    }
+    setAccessibilityElement(true)
+    setAccessibilityRole(.menu)
+    setAccessibilityIdentifier("radius.add-project-dialog.menu")
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  private func height(_ item: Item) -> CGFloat {
+    item.role == .header ? Self.headerHeight : Self.rowHeight
+  }
+
+  var preferredSize: CGSize {
+    typealias Style = RadiusNativeAddProjectDialogStyle
+    let widest = items.map { item in
+      NSAttributedString(
+        string: item.title,
+        attributes: [.font: item.role == .header ? Style.smallFont : Style.bodyFont]
+      ).size().width
+    }.max() ?? 0
+    let width = min(320, max(190, ceil(widest) + Self.inset * 2 + 34 + 12 + 30))
+    return CGSize(width: width, height: items.map(height).reduce(0, +) + Self.inset * 2)
+  }
+
+  private func frame(of index: Int) -> CGRect {
+    let y = Self.inset + items[..<index].map(height).reduce(0, +)
+    return CGRect(x: Self.inset, y: y, width: bounds.width - Self.inset * 2, height: height(items[index]))
+  }
+
+  override func layout() {
+    super.layout()
+    for (index, row) in rows.enumerated() {
+      let frame = frame(of: index)
+      let item = items[index]
+      let textX = item.role == .header ? frame.minX + 9 : frame.minX + 34
+      row.icon.isHidden = item.role == .header
+      row.icon.frame = CGRect(x: frame.minX + 8, y: frame.minY + floor((frame.height - 16) / 2), width: 20, height: 16)
+      row.check.frame = CGRect(x: frame.maxX - 24, y: frame.minY + floor((frame.height - 14) / 2), width: 14, height: 14)
+      row.label.frame = CGRect(
+        x: textX,
+        y: frame.minY + floor((frame.height - 17) / 2) + (item.role == .header ? 2 : 0),
+        width: max(0, frame.maxX - 30 - textX),
+        height: 17
+      )
+    }
+    if let highlighted {
+      highlight.isHidden = false
+      highlight.frame = frame(of: highlighted)
+    } else {
+      highlight.isHidden = true
+    }
+  }
+
+  private func choice(at point: CGPoint) -> Int? {
+    items.indices.first { items[$0].role == .choice && frame(of: $0).contains(point) }
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let trackingArea { removeTrackingArea(trackingArea) }
+    // One area for the whole menu: the row under the pointer is worked out from where the pointer is.
+    let area = NSTrackingArea(
+      rect: bounds,
+      options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+      owner: self
+    )
+    addTrackingArea(area)
+    trackingArea = area
+  }
+
+  override func mouseMoved(with event: NSEvent) { highlighted = choice(at: convert(event.locationInWindow, from: nil)) }
+  override func mouseEntered(with event: NSEvent) { highlighted = choice(at: convert(event.locationInWindow, from: nil)) }
+  override func mouseExited(with event: NSEvent) { highlighted = nil }
+  override func mouseDown(with event: NSEvent) { highlighted = choice(at: convert(event.locationInWindow, from: nil)) }
+
+  override func mouseUp(with event: NSEvent) {
+    guard let index = choice(at: convert(event.locationInWindow, from: nil)) else { return }
+    onChoose?(items[index].id)
+  }
+
+  /// Moves the highlight to the next thing that can be chosen, down or up, going round at the ends.
+  func move(by step: Int) {
+    let choices = items.indices.filter { items[$0].role == .choice }
+    guard !choices.isEmpty else { return }
+    guard let highlighted, let at = choices.firstIndex(of: highlighted) else {
+      self.highlighted = step > 0 ? choices.first : choices.last
+      return
+    }
+    self.highlighted = choices[(at + step + choices.count) % choices.count]
+  }
+
+  func chooseHighlighted() {
+    guard let highlighted else { return }
+    onChoose?(items[highlighted].id)
+  }
+
+  func highlight(id: String) {
+    highlighted = items.firstIndex { $0.id == id && $0.role == .choice }
+  }
+}
+
+/// macOS takes a few hundred milliseconds to make its first folder picker in an
+/// app. While the card is up one is kept made, so the one "Add" asks for comes
+/// up without that wait.
+@MainActor
+enum RadiusNativeAddProjectPickerWarmup {
+  private static var panel: NSOpenPanel?
+  private static var wanted = false
+
+  static func begin() {
+    // Not in tests, and not before the app runs its loop: there is no picker to come.
+    guard !wanted, NSApp?.isRunning == true else { return }
+    wanted = true
+    // After the card has been drawn: making the picker holds the main thread for a moment.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+      if wanted, panel == nil { panel = NSOpenPanel() }
+    }
+  }
+
+  static func end() {
+    wanted = false
+    panel = nil
   }
 }
 
@@ -934,11 +1276,19 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   private let card = RadiusNativeAddProjectFlippedView(frame: .zero)
   private let titleLabel = RadiusNativeTextField(labelWithString: "")
   private let closeButton = RadiusNativeAddProjectDialogButton(frame: .zero)
-  // The question.
+  // The project: its name, and the folder or the question that asks for one.
+  private let nameField = RadiusNativeAddProjectField(frame: .zero)
+  private let sourceHeader = RadiusNativeTextField(labelWithString: "")
+  private let chosenPlaceIcon = NSImageView(frame: .zero)
+  private let chosenPlaceLabel = RadiusNativeTextField(labelWithString: "")
   private let placeBox = RadiusNativeAddProjectFlippedView(frame: .zero)
   private let leadLabel = RadiusNativeTextField(labelWithString: "")
   private let placeButton = RadiusNativeAddProjectDialogButton(frame: .zero)
   private let chooseButton = RadiusNativeAddProjectDialogButton(frame: .zero)
+  private let chosenIcon = NSImageView(frame: .zero)
+  private let chosenLabel = RadiusNativeTextField(labelWithString: "")
+  private let clearButton = RadiusNativeAddProjectDialogButton(frame: .zero)
+  private let createButton = RadiusNativeAddProjectDialogButton(frame: .zero)
   // Adding a Mac.
   private let machinesHeader = RadiusNativeTextField(labelWithString: "")
   private let listBox = RadiusNativeAddProjectFlippedView(frame: .zero)
@@ -957,13 +1307,16 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   private let folderNote = RadiusNativeTextField(wrappingLabelWithString: "")
   private let noteLabel = RadiusNativeTextField(wrappingLabelWithString: "")
   private let cancelButton = RadiusNativeAddProjectDialogButton(frame: .zero)
-  private let primaryButton = RadiusNativeAddProjectDialogButton(frame: .zero)
+  private let useButton = RadiusNativeAddProjectDialogButton(frame: .zero)
   private var rows: [RadiusNativeAddProjectMachineRow] = []
   private var folderRows: [RadiusNativeAddProjectFolderRow] = []
+  private var placeMenu: RadiusNativeAddProjectMenuView?
   /// The folder whose rows are built, so an update that changes nothing about them leaves them be.
   private var builtFolders: RadiusNativeAddProjectFolders?
   /// The path last put in the field from an answer: what the person types over it is theirs until the next answer.
   private var shownPath: String?
+  /// The row of the folder list picked with the keyboard.
+  private var folderSelection: Int?
   /// What went wrong is about what was asked for: typing again clears it here.
   private var problemDismissed = false
 
@@ -973,7 +1326,9 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   init(request: RadiusNativeAddProjectDialogRequest, frame: CGRect) {
     self.request = request
     super.init(frame: frame)
-    if request.source == .otherMac {
+    if let chosen = request.chosen, !chosen.machine.isEmpty {
+      place = .machine(chosen.machine)
+    } else if request.source == .otherMac {
       // One of the person's other Macs when there is one; else the way to get one.
       if let first = RadiusNativeAddProjectDialogPresentation.addedMachines(request.machines).first {
         place = .machine(first)
@@ -995,11 +1350,22 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     fatalError("init(coder:) has not been implemented")
   }
 
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
   /// What is known of the folders on the Mac that is picked.
   private var folders: RadiusNativeAddProjectFolders? {
     guard case let .machine(machine) = place, let folders = request.folders, folders.machine == machine
     else { return nil }
     return folders
+  }
+
+  /// A folder is being chosen or checked: nothing else is started until that is over.
+  private var occupied: Bool { request.busy || request.picking }
+
+  private var typedName: String {
+    nameField.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   // MARK: Updates
@@ -1011,6 +1377,8 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     if next.folderError != previous.folderError || next.folders?.error != previous.folders?.error || next.busy {
       problemDismissed = false
     }
+    // Each answer about a Mac's folders is put in the path field, also one that names the folder already shown.
+    if next.folders?.loading == true { shownPath = nil }
     request = next
     if face == .addMac,
       let fresh = Presentation.newlyAdded(previous: previous.machines, next: next.machines)
@@ -1019,12 +1387,18 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
       place = .machine(fresh)
       face = .project
     }
+    if let chosen = next.chosen, chosen != previous.chosen {
+      // A folder was chosen: it stands on the card, to be named and made a project.
+      place = chosen.machine.isEmpty ? .thisMac : .machine(chosen.machine)
+      face = .project
+    }
     let kept = Presentation.place(place, among: next.machines)
-    if kept != place {
+    if kept != place, next.chosen == nil {
       place = kept
       if face == .folders { face = .project }
     }
     refresh()
+    if placeMenu != nil { showMenu() }
   }
 
   private func refresh() {
@@ -1046,12 +1420,36 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
       box.layer?.backgroundColor = Style.box(dark).cgColor
       box.layer?.borderColor = Style.border(dark).cgColor
     }
+    let chosen = request.chosen
+    nameField.dark = dark
+    // What the project is called when nothing is typed: the folder's own name.
+    nameField.placeholder = chosen.map(\.name) ?? Presentation.namePlaceholder
+    nameField.field.isEnabled = !request.busy
+    sourceHeader.stringValue = Presentation.sourceHeader
+    sourceHeader.textColor = Style.title(dark)
+    chosenPlaceLabel.stringValue = chosen?.machine ?? ""
+    chosenPlaceLabel.textColor = Style.faint(dark)
+    chosenPlaceIcon.image = chosen.flatMap { folder in
+      request.machines.first { $0.state == .added && $0.machine == folder.machine }?.kind.image
+    } ?? RadiusNativeAddProjectComputerKind.desktop.image
+    chosenPlaceIcon.contentTintColor = Style.faint(dark)
     leadLabel.stringValue = Presentation.sourceLead
     leadLabel.textColor = Style.lead(dark)
     placeButton.dark = dark
     placeButton.title = Presentation.placeTitle(place)
+    placeButton.isEnabled = !occupied
     placeButton.setAccessibilityLabel("\(Presentation.sourceLead) \(Presentation.placeTitle(place))")
     chooseButton.dark = dark
+    chooseButton.title = request.picking ? Presentation.openingPicker : Presentation.chooseFolder
+    chooseButton.isEnabled = !occupied
+    chosenIcon.contentTintColor = Style.detail(dark)
+    chosenLabel.stringValue = chosen?.name ?? ""
+    chosenLabel.textColor = Style.title(dark)
+    chosenLabel.toolTip = chosen?.path
+    clearButton.dark = dark
+    clearButton.isEnabled = !occupied
+    createButton.dark = dark
+    refreshCreate()
 
     machinesHeader.stringValue = Presentation.machinesHeader
     machinesHeader.textColor = Style.faint(dark)
@@ -1068,12 +1466,19 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     pathField.dark = dark
     cancelButton.dark = dark
     cancelButton.title = face == .project ? Presentation.cancel : Presentation.back
-    primaryButton.dark = dark
+    // Going back in the middle of a check would leave it to finish behind the person's back.
+    cancelButton.isEnabled = face == .project || !request.busy
+    useButton.dark = dark
 
     refreshFolders()
     if face == .addMac { rebuildRows() }
     needsLayout = true
     layoutSubtreeIfNeeded()
+  }
+
+  /// A project can be made of a folder, or of a name alone.
+  private func refreshCreate() {
+    createButton.isEnabled = !occupied && (request.chosen != nil || !typedName.isEmpty)
   }
 
   /// The folders face: the path, the rows, what is said in place of them, and what went wrong.
@@ -1096,11 +1501,12 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     let path = folders?.path ?? ""
     pathField.field.isEnabled = !request.busy
     upButton.isEnabled = !request.busy && !reading && Presentation.parent(of: path) != nil
-    primaryButton.isEnabled = !request.busy && !reading
+    useButton.isEnabled = !request.busy && !reading
       && (!path.isEmpty || !pathField.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
     if builtFolders?.path != folders?.path || builtFolders?.names != folders?.names {
       builtFolders = folders
+      folderSelection = nil
       folderRows.forEach { $0.removeFromSuperview() }
       folderRows = (folders?.names ?? []).enumerated().map { index, name in
         let row = RadiusNativeAddProjectFolderRow(name: name, dark: dark, index: index)
@@ -1110,6 +1516,7 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
       }
       folderScroll.contentView.scroll(to: .zero)
     }
+    for (index, row) in folderRows.enumerated() { row.selected = index == folderSelection }
     // While another folder is read, the last one's stay put, dimmed: nothing jumps.
     folderContent.alphaValue = reading || request.busy ? 0.45 : 1
     if folderRows.isEmpty {
@@ -1167,6 +1574,15 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     closeButton.setAccessibilityLabel("Close")
     closeButton.setAccessibilityIdentifier("radius.add-project-dialog.close")
 
+    nameField.symbol = "folder"
+    nameField.field.delegate = self
+    nameField.field.setAccessibilityLabel(Presentation.namePlaceholder)
+    nameField.field.setAccessibilityIdentifier("radius.add-project-dialog.name")
+    sourceHeader.font = Style.nameFont
+    chosenPlaceLabel.font = Style.bodyFont
+    chosenPlaceLabel.lineBreakMode = .byTruncatingMiddle
+    chosenPlaceIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+
     for box in [placeBox, listBox, folderBox] {
       box.wantsLayer = true
       box.layer?.cornerRadius = Style.boxRadius
@@ -1182,11 +1598,29 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     placeButton.setAccessibilityIdentifier("radius.add-project-dialog.source")
     chooseButton.kind = .pill
     chooseButton.symbol = "folder.badge.plus"
-    chooseButton.title = Presentation.chooseFolder
     chooseButton.target = self
     chooseButton.action = #selector(choosePressed)
     chooseButton.setAccessibilityIdentifier("radius.add-project-dialog.choose")
-    for view in [leadLabel, placeButton, chooseButton] as [NSView] { placeBox.addSubview(view) }
+    chosenIcon.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+    chosenIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+    chosenLabel.font = Style.bodyFont
+    chosenLabel.lineBreakMode = .byTruncatingMiddle
+    chosenLabel.usesSingleLineMode = true
+    chosenLabel.setAccessibilityIdentifier("radius.add-project-dialog.chosen")
+    clearButton.kind = .icon
+    clearButton.symbol = "xmark"
+    clearButton.target = self
+    clearButton.action = #selector(clearPressed)
+    clearButton.setAccessibilityLabel(Presentation.removeFolder)
+    clearButton.setAccessibilityIdentifier("radius.add-project-dialog.clear")
+    for view in [leadLabel, placeButton, chooseButton, chosenIcon, chosenLabel, clearButton] as [NSView] {
+      placeBox.addSubview(view)
+    }
+    createButton.kind = .primary
+    createButton.title = Presentation.createProject
+    createButton.target = self
+    createButton.action = #selector(createPressed)
+    createButton.setAccessibilityIdentifier("radius.add-project-dialog.create")
 
     machinesHeader.font = Style.smallFont
     targetHeader.font = Style.smallFont
@@ -1203,6 +1637,11 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
       scroll.documentView = content
       note.font = Style.bodyFont
       note.alignment = .center
+      // Rows move under a pointer that stays put: what is lit is worked out again as they do.
+      scroll.contentView.postsBoundsChangedNotifications = true
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView
+      )
     }
     listScroll.setAccessibilityIdentifier("radius.add-project-dialog.machines")
     listBox.addSubview(listScroll)
@@ -1233,15 +1672,16 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     cancelButton.target = self
     cancelButton.action = #selector(cancelPressed)
     cancelButton.setAccessibilityIdentifier("radius.add-project-dialog.cancel")
-    primaryButton.kind = .primary
-    primaryButton.title = Presentation.useFolder
-    primaryButton.target = self
-    primaryButton.action = #selector(primaryPressed)
-    primaryButton.setAccessibilityIdentifier("radius.add-project-dialog.primary")
+    useButton.kind = .primary
+    useButton.title = Presentation.useFolder
+    useButton.target = self
+    useButton.action = #selector(usePressed)
+    useButton.setAccessibilityIdentifier("radius.add-project-dialog.primary")
 
     for view in [
-      titleLabel, closeButton, placeBox, machinesHeader, listBox, targetHeader, targetField, targetButton,
-      upButton, pathField, folderBox, noteLabel, cancelButton, primaryButton,
+      titleLabel, closeButton, nameField, sourceHeader, chosenPlaceIcon, chosenPlaceLabel, placeBox,
+      machinesHeader, listBox, targetHeader, targetField, targetButton,
+      upButton, pathField, folderBox, noteLabel, cancelButton, useButton, createButton,
     ] as [NSView] {
       card.addSubview(view)
     }
@@ -1267,27 +1707,51 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     closeButton.frame = CGRect(x: x + width - closeSize + 4, y: y - 1, width: closeSize, height: closeSize)
     y += Style.titleHeight + Style.titleGap
 
-    placeBox.isHidden = face != .project
+    let chosen = request.chosen
+    for view in [nameField, sourceHeader, placeBox, createButton] as [NSView] { view.isHidden = face != .project }
+    for view in [chosenPlaceIcon, chosenPlaceLabel] as [NSView] {
+      view.isHidden = face != .project || (chosen?.machine.isEmpty ?? true)
+    }
     for view in [machinesHeader, listBox, targetHeader, targetField, targetButton] as [NSView] {
       view.isHidden = face != .addMac
     }
-    for view in [upButton, pathField, folderBox, primaryButton] as [NSView] {
+    for view in [upButton, pathField, folderBox, useButton] as [NSView] {
       view.isHidden = face != .folders
     }
 
     switch face {
     case .project:
-      placeBox.frame = CGRect(x: x, y: y, width: width, height: Style.placeBoxHeight)
-      // The sentence, as one line in the middle: its words, then the place it is about.
-      let leadWidth = ceil(leadLabel.attributedStringValue.size().width) + 2
-      let placeWidth = min(placeButton.preferredWidth, width - leadWidth - 32)
-      let lineX = floor((width - leadWidth - placeWidth) / 2)
-      leadLabel.frame = CGRect(x: lineX, y: 26, width: leadWidth, height: 18)
-      // The button's own side margin is the space between the words.
-      placeButton.frame = CGRect(x: lineX + leadWidth - 3, y: 23, width: placeWidth, height: 24)
-      let chooseWidth = chooseButton.preferredWidth
-      chooseButton.frame = CGRect(x: floor((width - chooseWidth) / 2), y: 58, width: chooseWidth, height: 28)
-      y += Style.placeBoxHeight
+      nameField.frame = CGRect(x: x, y: y, width: width, height: Style.nameFieldHeight)
+      y += Style.nameFieldHeight + 16
+      sourceHeader.frame = CGRect(x: x, y: y, width: 140, height: 18)
+      // The Mac the folder is on, said at the far end of the same line.
+      let placeWidth = min(ceil(chosenPlaceLabel.attributedStringValue.size().width) + 4, width - 180)
+      chosenPlaceLabel.frame = CGRect(x: x + width - placeWidth, y: y, width: placeWidth, height: 18)
+      chosenPlaceIcon.frame = CGRect(x: chosenPlaceLabel.frame.minX - 24, y: y + 1, width: 20, height: 16)
+      y += 18 + 8
+
+      for view in [leadLabel, placeButton, chooseButton] as [NSView] { view.isHidden = chosen != nil }
+      for view in [chosenIcon, chosenLabel, clearButton] as [NSView] { view.isHidden = chosen == nil }
+      if chosen != nil {
+        let height = Style.chosenBoxHeight
+        placeBox.frame = CGRect(x: x, y: y, width: width, height: height)
+        chosenIcon.frame = CGRect(x: 14, y: floor((height - 16) / 2), width: 18, height: 16)
+        clearButton.frame = CGRect(x: width - 12 - 26, y: floor((height - 26) / 2), width: 26, height: 26)
+        chosenLabel.frame = CGRect(x: 40, y: floor((height - 17) / 2), width: clearButton.frame.minX - 48, height: 17)
+        y += height
+      } else {
+        placeBox.frame = CGRect(x: x, y: y, width: width, height: Style.placeBoxHeight)
+        // The sentence, as one line in the middle: its words, then the place it is about.
+        let leadWidth = ceil(leadLabel.attributedStringValue.size().width) + 2
+        let placeWidth = min(placeButton.preferredWidth, width - leadWidth - 32)
+        let lineX = floor((width - leadWidth - placeWidth) / 2)
+        leadLabel.frame = CGRect(x: lineX, y: 26, width: leadWidth, height: 18)
+        // The button's own side margin is the space between the words.
+        placeButton.frame = CGRect(x: lineX + leadWidth - 3, y: 23, width: placeWidth, height: 24)
+        let chooseWidth = chooseButton.preferredWidth
+        chooseButton.frame = CGRect(x: floor((width - chooseWidth) / 2), y: 58, width: chooseWidth, height: 28)
+        y += Style.placeBoxHeight
+      }
 
     case .addMac:
       machinesHeader.frame = CGRect(x: x, y: y, width: width, height: 16)
@@ -1346,10 +1810,10 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     y += Style.footerGap
 
     var trailing = x + width
-    if face == .folders {
-      let primaryWidth = max(96, primaryButton.preferredWidth)
-      primaryButton.frame = CGRect(x: trailing - primaryWidth, y: y, width: primaryWidth, height: Style.buttonHeight)
-      trailing = primaryButton.frame.minX - 6
+    if let primary = face == .project ? createButton : face == .folders ? useButton : nil {
+      let primaryWidth = max(96, primary.preferredWidth)
+      primary.frame = CGRect(x: trailing - primaryWidth, y: y, width: primaryWidth, height: Style.buttonHeight)
+      trailing = primary.frame.minX - 6
     } else {
       // Words alone have no edge to line up: their last letter sits on the margin.
       trailing += 10
@@ -1375,6 +1839,7 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     let origin = RadiusNativeAddProjectDialogPresentation.cardOrigin(size: size, in: bounds)
       ?? CGPoint(x: floor((bounds.width - size.width) / 2), y: Style.outerInset)
     card.frame = CGRect(origin: origin, size: size)
+    layoutMenu()
   }
 
   /// Whether a window this size has room for the whole card, whichever face it comes to show.
@@ -1383,9 +1848,85 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     return bounds.width >= Style.width + Style.outerInset * 2 && bounds.height >= Style.minimumWindowHeight
   }
 
+  // MARK: The menu on the place
+
+  /// What the menu offers: this Mac, the person's other Macs by name, and the way to add one.
+  func menuItems() -> [RadiusNativeAddProjectMenuView.Item] {
+    typealias Presentation = RadiusNativeAddProjectDialogPresentation
+    typealias Item = RadiusNativeAddProjectMenuView.Item
+    var items = [Item(
+      id: "this-mac", role: .choice, title: Presentation.thisMacMenu,
+      symbol: request.thisMacKind.symbol, checked: place == .thisMac
+    )]
+    let machines = Presentation.addedMachines(request.machines)
+    if !machines.isEmpty {
+      items.append(Item(id: "", role: .header, title: Presentation.otherMacsMenu, symbol: nil, checked: false))
+    }
+    for machine in machines {
+      let kind = request.machines.first { $0.state == .added && $0.machine == machine }?.kind ?? .desktop
+      items.append(Item(
+        id: "machine:\(machine)", role: .choice, title: machine,
+        symbol: kind.symbol, checked: place == .machine(machine)
+      ))
+    }
+    items.append(Item(id: "add-mac", role: .choice, title: Presentation.addMacMenu, symbol: "plus", checked: false))
+    return items
+  }
+
+  private func showMenu() {
+    let highlighted = placeMenu.flatMap { placeMenu in placeMenu.highlighted.map { placeMenu.items[$0].id } }
+    placeMenu?.removeFromSuperview()
+    let view = RadiusNativeAddProjectMenuView(items: menuItems(), dark: request.dark)
+    view.onChoose = { [weak self] id in self?.menuChose(id) }
+    addSubview(view)
+    placeMenu = view
+    if let highlighted { view.highlight(id: highlighted) }
+    layoutMenu()
+    if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+    NSAccessibility.post(element: view, notification: .created)
+  }
+
+  private func closeMenu() {
+    placeMenu?.removeFromSuperview()
+    placeMenu = nil
+  }
+
+  /// Under the place it belongs to, and inside the window.
+  private func layoutMenu() {
+    guard let placeMenu else { return }
+    let size = placeMenu.preferredSize
+    let anchor = convert(placeButton.bounds, from: placeButton)
+    let x = min(max(8, anchor.minX - 4), bounds.width - size.width - 8)
+    let y = min(anchor.maxY + 6, bounds.height - size.height - 8)
+    placeMenu.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+  }
+
+  private func menuChose(_ id: String) {
+    closeMenu()
+    switch id {
+    case "this-mac": choose(.thisMac)
+    case "add-mac": showAddMac()
+    default:
+      guard id.hasPrefix("machine:") else { return }
+      choose(.machine(String(id.dropFirst("machine:".count))))
+    }
+  }
+
   // MARK: Input
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // With the menu open, a press anywhere but on it only closes it.
+    if let placeMenu, let superview, !placeMenu.frame.contains(convert(point, from: superview)), frame.contains(point) {
+      return self
+    }
+    return super.hitTest(point)
+  }
+
   override func mouseDown(with event: NSEvent) {
+    if placeMenu != nil {
+      closeMenu()
+      return
+    }
     // A click beside the card is not a decision: the card stays. Clicks never reach the page behind.
     let point = convert(event.locationInWindow, from: nil)
     if card.frame.contains(point) { window?.makeFirstResponder(self) }
@@ -1394,35 +1935,106 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   override func scrollWheel(with event: NSEvent) {}
 
   override func keyDown(with event: NSEvent) {
-    if event.keyCode == 53 {
-      cancelPressed()
-      return
-    }
-    if event.keyCode == 36 || event.keyCode == 76 {
-      switch face {
-      case .project: choosePressed()
-      case .folders: primaryPressed()
-      case .addMac: break
-      }
-      return
-    }
+    if handleKey(event.keyCode) { return }
     super.keyDown(with: event)
+  }
+
+  /// Escape, Return and the arrows, as far as the card has a use for them. False for a key it has none for.
+  private func handleKey(_ code: UInt16) -> Bool {
+    let escape: UInt16 = 53, space: UInt16 = 49, left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
+    let isReturn = code == 36 || code == 76
+    if let placeMenu {
+      switch code {
+      case escape: closeMenu()
+      case down: placeMenu.move(by: 1)
+      case up: placeMenu.move(by: -1)
+      case space: placeMenu.chooseHighlighted()
+      default:
+        guard isReturn else { return false }
+        placeMenu.chooseHighlighted()
+      }
+      return true
+    }
+    if code == escape {
+      cancelPressed()
+      return true
+    }
+    switch face {
+    case .project:
+      guard isReturn else { return false }
+      // Return makes the project when it can be made; before that it is the way to a folder.
+      if createButton.isEnabled { createPressed() } else if request.chosen == nil { choosePressed() }
+      return true
+    case .addMac:
+      return isReturn
+    case .folders:
+      switch code {
+      case down: selectFolder(folderSelection.map { $0 + 1 } ?? 0)
+      case up: selectFolder(folderSelection.map { $0 - 1 } ?? folderRows.count - 1)
+      case left: upPressed()
+      case right, space: openSelectedFolder()
+      default:
+        guard isReturn else { return false }
+        // On a folder, Return goes into it; with none picked it uses the folder that is open.
+        if folderSelection != nil { openSelectedFolder() } else { usePressed() }
+      }
+      return true
+    }
+  }
+
+  private func selectFolder(_ index: Int) {
+    guard !folderRows.isEmpty, !request.busy else { return }
+    let next = min(max(index, 0), folderRows.count - 1)
+    folderSelection = next
+    for (index, row) in folderRows.enumerated() { row.selected = index == next }
+    folderRows[next].scrollToVisible(folderRows[next].bounds)
+    NSAccessibility.post(element: folderRows[next], notification: .focusedUIElementChanged)
+  }
+
+  private func openSelectedFolder() {
+    guard let folderSelection, folderRows.indices.contains(folderSelection) else { return }
+    open(folder: folderRows[folderSelection].name)
+  }
+
+  @objc private func listScrolled() { syncHover() }
+
+  /// Lights what the pointer is over in the two lists, and nothing else in them.
+  private func syncHover(pointer: CGPoint? = nil) {
+    rows.forEach { $0.syncHover(pointer: pointer) }
+    folderRows.forEach { $0.syncHover(pointer: pointer) }
   }
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
     if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-      cancelPressed()
+      if placeMenu != nil { closeMenu() } else { cancelPressed() }
       return true
     }
     if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-      if control === targetField.field { targetPressed() } else { goToTypedPath() }
+      if control === targetField.field {
+        targetPressed()
+      } else if control === nameField.field {
+        _ = handleKey(36)
+      } else {
+        goToTypedPath()
+      }
+      return true
+    }
+    // Down from the path is into the list of folders under it.
+    if commandSelector == #selector(NSResponder.moveDown(_:)), control === pathField.field, !folderRows.isEmpty {
+      window?.makeFirstResponder(self)
+      selectFolder(0)
       return true
     }
     return false
   }
 
   func controlTextDidChange(_ notification: Notification) {
-    guard let field = notification.object as? NSTextField, field === pathField.field else { return }
+    guard let field = notification.object as? NSTextField else { return }
+    if field === nameField.field {
+      refreshCreate()
+      return
+    }
+    guard field === pathField.field else { return }
     if !problemDismissed, !noteLabel.stringValue.isEmpty, !request.busy { problemDismissed = true }
     refresh()
   }
@@ -1433,6 +2045,7 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
 
   /// Picks where the folder is. The question is what is shown after.
   func choose(_ next: RadiusNativeAddProjectPlace) {
+    closeMenu()
     place = RadiusNativeAddProjectDialogPresentation.place(next, among: request.machines)
     face = .project
     refresh()
@@ -1440,6 +2053,8 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   }
 
   func showAddMac() {
+    guard !occupied else { return }
+    closeMenu()
     face = .addMac
     refresh()
   }
@@ -1476,19 +2091,32 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
 
   /// Backs out one step: from the question that is the card itself, from the other two it is the question.
   @objc private func cancelPressed() {
-    if face == .project {
+    if placeMenu != nil {
+      closeMenu()
+    } else if face == .project {
       emit(.cancel)
-    } else {
+    } else if !request.busy {
       choose(place)
     }
   }
 
   @objc private func choosePressed() {
-    guard face == .project else { return }
+    guard face == .project, request.chosen == nil, !occupied else { return }
+    closeMenu()
     switch place {
     case .thisMac: emit(.chooseLocalFolder)
     case let .machine(machine): showFolders(of: machine)
     }
+  }
+
+  @objc private func clearPressed() {
+    guard request.chosen != nil, !occupied else { return }
+    emit(.clearFolder)
+  }
+
+  @objc private func createPressed() {
+    guard face == .project, createButton.isEnabled else { return }
+    emit(.createProject(name: typedName))
   }
 
   @objc private func upPressed() {
@@ -1498,11 +2126,11 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     emit(.listFolders(machine: machine, path: above))
   }
 
-  @objc private func primaryPressed() {
-    guard face == .folders, primaryButton.isEnabled, case let .machine(machine) = place else { return }
+  @objc private func usePressed() {
+    guard face == .folders, useButton.isEnabled, case let .machine(machine) = place else { return }
     // What is in the field is what is meant, read or only typed; the main process checks it either way.
     let typed = pathField.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    emit(.addRemoteProject(machine: machine, folder: typed.isEmpty ? (folders?.path ?? "") : typed))
+    emit(.chooseRemoteFolder(machine: machine, folder: typed.isEmpty ? (folders?.path ?? "") : typed))
   }
 
   @objc private func targetPressed() {
@@ -1513,71 +2141,28 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     emit(.addTarget(target: target))
   }
 
-  /// The menu on the place: this Mac, the person's other Macs by name, and the way to add one.
-  func placeMenu() -> NSMenu {
-    typealias Presentation = RadiusNativeAddProjectDialogPresentation
-    let menu = NSMenu()
-    menu.autoenablesItems = false
-    func add(_ title: String, symbol: String, action: Selector, machine: String? = nil, on: Bool = false) {
-      let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-      item.target = self
-      item.representedObject = machine
-      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-      item.state = on ? .on : .off
-      menu.addItem(item)
-    }
-    add(Presentation.thisMacMenu, symbol: "laptopcomputer", action: #selector(thisMacChosen), on: place == .thisMac)
-    let machines = Presentation.addedMachines(request.machines)
-    if !machines.isEmpty {
-      menu.addItem(Self.menuHeader(Presentation.otherMacsMenu))
-      for machine in machines {
-        add(machine, symbol: "desktopcomputer", action: #selector(machineChosen(_:)), machine: machine, on: place == .machine(machine))
-      }
-    } else {
-      menu.addItem(.separator())
-    }
-    add(Presentation.addMacMenu, symbol: "plus", action: #selector(addMacChosen))
-    return menu
-  }
-
-  private static let menuHeaderTag = 1
-
-  /// Words over a group of items: not something to choose.
-  private static func menuHeader(_ title: String) -> NSMenuItem {
-    let item: NSMenuItem
-    if #available(macOS 14.0, *) {
-      item = .sectionHeader(title: title)
-    } else {
-      item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-      item.isEnabled = false
-    }
-    item.tag = menuHeaderTag
-    return item
-  }
-
   @objc private func placePressed() {
-    placeMenu().popUp(positioning: nil, at: CGPoint(x: 0, y: placeButton.bounds.height + 4), in: placeButton)
+    guard !occupied else { return }
+    if placeMenu != nil { closeMenu() } else { showMenu() }
   }
-
-  @objc private func thisMacChosen() { choose(.thisMac) }
-
-  @objc private func machineChosen(_ item: NSMenuItem) {
-    guard let machine = item.representedObject as? String else { return }
-    choose(.machine(machine))
-  }
-
-  @objc private func addMacChosen() { showAddMac() }
 
   // MARK: Tests
 
   var debugCardFrame: CGRect { card.frame }
   var debugTitle: String { titleLabel.stringValue }
   var debugPlaceButton: RadiusNativeAddProjectDialogButton { placeButton }
-  var debugChooseHidden: Bool { placeBox.isHidden }
+  var debugChooseButton: RadiusNativeAddProjectDialogButton { chooseButton }
+  var debugQuestionShown: Bool { !placeBox.isHidden && !chooseButton.isHidden }
+  var debugChosenShown: Bool { !placeBox.isHidden && !chosenLabel.isHidden }
+  var debugChosenName: String { chosenLabel.stringValue }
+  var debugChosenPlace: String { chosenPlaceLabel.isHidden ? "" : chosenPlaceLabel.stringValue }
+  var debugNamePlaceholder: String { nameField.placeholder }
   var debugCancelTitle: String { cancelButton.title }
-  var debugPrimaryTitle: String { primaryButton.title }
-  var debugPrimaryShown: Bool { !primaryButton.isHidden }
-  var debugPrimaryEnabled: Bool { primaryButton.isEnabled }
+  var debugCancelEnabled: Bool { cancelButton.isEnabled }
+  var debugCreateShown: Bool { !createButton.isHidden }
+  var debugCreateEnabled: Bool { createButton.isEnabled }
+  var debugUseShown: Bool { !useButton.isHidden }
+  var debugUseEnabled: Bool { useButton.isEnabled }
   var debugUpEnabled: Bool { upButton.isEnabled }
   var debugTargetEnabled: Bool { targetButton.isEnabled }
   var debugNote: String { noteLabel.isHidden ? "" : noteLabel.stringValue }
@@ -1585,30 +2170,51 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   var debugListFrame: CGRect { face == .folders ? folderBox.frame : listBox.frame }
   var debugFolderNames: [String] { folderRows.map(\.name) }
   var debugFolderNote: String { folderNote.stringValue }
+  var debugFolderSelection: Int? { folderSelection }
+  var debugLitFolders: [Int] { folderRows.indices.filter { folderRows[$0].debugLit } }
   var debugPath: String { pathField.field.stringValue }
-  /// The menu as it reads, top to bottom: a checked item is marked, a header is in brackets.
+  var debugMenu: RadiusNativeAddProjectMenuView? { placeMenu }
+  /// The menu as it reads, top to bottom: each line its picture and words, a checked one marked, a header in brackets.
   var debugMenuTitles: [String] {
-    placeMenu().items.map { item in
-      if item.isSeparatorItem { return "-" }
-      if item.tag == Self.menuHeaderTag { return "[\(item.title)]" }
-      return item.state == .on ? "✓ \(item.title)" : item.title
+    menuItems().map { item in
+      if item.role == .header { return "[\(item.title)]" }
+      return "\(item.checked ? "✓ " : "")\(item.title) <\(item.symbol ?? "")>"
     }
   }
   func debugRowFrame(_ index: Int) -> CGRect { rows[index].frame }
   func debugPressRowAction(_ index: Int) { rows[index].debugPressAction() }
   func debugSelectRow(_ index: Int) { _ = rows[index].accessibilityPerformPress() }
   func debugTypeTarget(_ text: String) { targetField.field.stringValue = text }
+  func debugTypeName(_ text: String) {
+    nameField.field.stringValue = text
+    controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: nameField.field))
+  }
   func debugPressTargetAdd() { targetPressed() }
+  func debugPressPlace() { placePressed() }
   func debugPressChoose() { choosePressed() }
-  func debugPressPrimary() { primaryPressed() }
+  func debugPressClear() { clearPressed() }
+  func debugPressCreate() { createPressed() }
+  func debugPressUse() { usePressed() }
   func debugPressCancel() { cancelPressed() }
   func debugPressClose() { closePressed() }
   func debugPressUp() { upPressed() }
+  func debugKey(_ code: UInt16) -> Bool { handleKey(code) }
   func debugOpenFolder(_ index: Int) { _ = folderRows[index].accessibilityPerformPress() }
   func debugTypePath(_ text: String, go: Bool = false) {
     pathField.field.stringValue = text
     controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: pathField.field))
     if go { goToTypedPath() }
+  }
+  /// Scrolls the folders with the pointer held at a place in the window.
+  func debugScrollFolders(to y: CGFloat, pointer: CGPoint) {
+    folderScroll.contentView.scroll(to: CGPoint(x: 0, y: y))
+    folderScroll.reflectScrolledClipView(folderScroll.contentView)
+    syncHover(pointer: pointer)
+  }
+  /// Where a folder's row is in the window, at its middle.
+  func debugFolderCentre(_ index: Int) -> CGPoint {
+    let row = folderRows[index]
+    return row.convert(CGPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
   }
 }
 
@@ -1649,6 +2255,7 @@ final class RadiusNativeAddProjectDialogSession {
     overlay.layoutSubtreeIfNeeded()
     rootView.window?.makeFirstResponder(overlay)
     NSAccessibility.post(element: overlay, notification: .created)
+    RadiusNativeAddProjectPickerWarmup.begin()
     return true
   }
 
@@ -1677,6 +2284,7 @@ final class RadiusNativeAddProjectDialogSession {
     guard let overlay else { return false }
     self.overlay = nil
     overlay.removeFromSuperview()
+    RadiusNativeAddProjectPickerWarmup.end()
     if let previousFirstResponder, previousFirstResponder !== overlay {
       rootView?.window?.makeFirstResponder(previousFirstResponder)
     }

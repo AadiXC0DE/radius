@@ -1,19 +1,25 @@
 import type { AddRemoteMachineResult, RemoteMachine, SshHost } from '@sandbox-technologies/radius-cli/machines'
 
 import type {
+  AddProjectDialogChosenFolder,
+  AddProjectDialogComputerKind,
   AddProjectDialogEvent,
   AddProjectDialogFolders,
   AddProjectDialogMachine,
   AddProjectDialogRequest,
 } from '@shared/workspaces/add-project'
+import { guessComputerKind } from '@shared/workspaces/add-project'
 
 /**
  * What the "add a project" card does, apart from drawing itself: the list of
  * the person's Macs and ssh hosts, adding one of them, reading the folders on
  * one so a folder can be chosen there, and checking the folder that is.
  *
- * The card stays up while the folder picker for this Mac is open, and is still
- * there when the picker is cancelled.
+ * Choosing a folder does not make the project: the folder is shown on the card,
+ * where the project can be named, and Create Project makes it. With a name and
+ * no folder the project gets a new folder of Radius's own. The card stays up
+ * while the folder picker for this Mac is open, and is still there when the
+ * picker is cancelled.
  *
  * Adding a Mac never asks a question here. What ssh needs a person for (a
  * password, a new host key) is shown as the line to run in a terminal, and the
@@ -23,12 +29,15 @@ import type {
 
 /**
  * Where the project is to be: a folder on this Mac (`path` when it was chosen
- * with the card up; without it the folder picker is still to be shown), a Mac
- * and folder for another, or nowhere.
+ * on the card; without it the card could not be shown and the folder picker is
+ * still to come), a Mac and folder for another, a new folder for a project
+ * that was only named, or nowhere. `name` is what the person called it, when
+ * they did.
  */
 export type AddProjectChoice =
-  | { kind: 'local'; path?: string }
-  | { kind: 'remote'; host: string; cwd: string }
+  | { kind: 'local'; path?: string; name?: string }
+  | { kind: 'remote'; host: string; cwd: string; name?: string }
+  | { kind: 'new'; name: string }
   | { kind: 'cancel' }
 
 /** The card itself. `show` is false when it could not be shown. */
@@ -50,6 +59,12 @@ export interface AddProjectDialogDependencies {
   listFolders: (machine: string, path: string) => Promise<{ ok: true; path: string; names: string[] } | { ok: false; message: string }>
   /** The folder picker for this Mac, shown over the card: the folder chosen, or null. Without it the card closes first. */
   pickLocalFolder?: () => Promise<string | null>
+  /** What kind of Mac this one is, if that is known now. Never waits. */
+  thisMacKind?: () => AddProjectDialogComputerKind | null
+  /** What kind of Mac an added one is, if that Mac has said; until then it is guessed from its names. Never waits. */
+  machineKind?: (machine: RemoteMachine) => AddProjectDialogComputerKind | null
+  /** Asks this Mac and the added ones what kind they are, and calls back each time one has answered. */
+  learnComputerKinds?: (machines: RemoteMachine[], onLearned: () => void) => void
   /** A destination as a machine added through it is saved (`host:22` is saved as `ssh://host:22`). */
   savedTargetFor: (target: string) => string
   /** How the `radius` command is written in a line the person copies into a terminal. */
@@ -144,6 +159,8 @@ export function runAddProjectDialog(
   let listing = 0
   /** The folder picker for this Mac is open. */
   let picking = false
+  /** The folder that has been chosen for the project. */
+  let chosen: AddProjectDialogChosenFolder | null = null
   let finished = false
   let poll: unknown = null
 
@@ -163,7 +180,9 @@ export function runAddProjectDialog(
     const listed: AddProjectDialogMachine[] = []
     const shown = new Set<string>()
 
-    const row = (id: string, target: string, name: string, detail: string): void => {
+    const kindOf = (machine: RemoteMachine, names: ReadonlyArray<string | null>): AddProjectDialogComputerKind =>
+      safely(() => dependencies.machineKind?.(machine) ?? null, null) ?? guessComputerKind([machine.hostname, machine.name, ...names])
+    const row = (id: string, target: string, name: string, detail: string, names: ReadonlyArray<string | null>): void => {
       targets.set(id, target)
       // Matched the way it is saved, so a Mac added from a terminal is found however its destination was typed.
       const machine = byTarget.get(target) ?? byTarget.get(savedTarget(target))
@@ -171,12 +190,13 @@ export function runAddProjectDialog(
         shown.add(machine.name)
         // It is added: whatever was being said about adding it is over.
         statuses.delete(id)
-        listed.push({ id, name: machine.name, detail: reachedAs(machine.user, machine.hostname) || detail, state: 'added', message: '', command: '', actionLabel: '', machine: machine.name })
+        listed.push({ id, name: machine.name, kind: kindOf(machine, names), detail: reachedAs(machine.user, machine.hostname) || detail, state: 'added', message: '', command: '', actionLabel: '', machine: machine.name })
         return
       }
       const status = statuses.get(id)
       listed.push({
         id, name, detail,
+        kind: guessComputerKind(names),
         state: status?.state ?? 'available',
         message: status?.message ?? '',
         command: status?.command ?? '',
@@ -185,15 +205,16 @@ export function runAddProjectDialog(
       })
     }
 
-    for (const host of hosts) row(`host:${host.alias}`, host.alias, host.alias, reachedAs(host.user, host.hostname, host.aliases))
+    for (const host of hosts) row(`host:${host.alias}`, host.alias, host.alias, reachedAs(host.user, host.hostname, host.aliases), [host.hostname, host.alias, ...host.aliases])
     for (const target of typedTargets) {
       if (hosts.some((host) => host.alias === target)) continue
-      row(`target:${target}`, target, target, '')
+      row(`target:${target}`, target, target, '', [target])
     }
     // Macs added some other way (a typed destination, an Amika rig) come first: they are ready to use.
     const others = machines.filter((machine) => !shown.has(machine.name)).map((machine): AddProjectDialogMachine => ({
       id: `machine:${machine.name}`,
       name: machine.name,
+      kind: kindOf(machine, []),
       detail: reachedAs(machine.user, machine.hostname),
       state: 'added',
       message: '',
@@ -208,11 +229,14 @@ export function runAddProjectDialog(
     const machines = rows()
     return {
       dark: dependencies.dark(),
+      thisMacKind: safely(() => dependencies.thisMacKind?.() ?? null, null) ?? 'laptop',
       // Read by the card when it opens only: later it is wherever the person put it.
       source: dependencies.initialSource?.() ?? 'this-mac',
       machines,
       machinesNote: machines.length === 0 ? NO_HOSTS_NOTE : '',
       folders,
+      chosen,
+      picking,
       folderError,
       busy,
     }
@@ -272,8 +296,8 @@ export function runAddProjectDialog(
       refresh()
     }
 
-    const addProject = async (machine: string, folder: string): Promise<void> => {
-      if (busy) return
+    const chooseRemoteFolder = async (machine: string, folder: string): Promise<void> => {
+      if (busy || picking) return
       busy = true
       folderError = ''
       refresh()
@@ -285,17 +309,24 @@ export function runAddProjectDialog(
       }
       if (finished) return
       busy = false
-      if (resolved.ok) {
-        finish({ kind: 'remote', host: machine, cwd: resolved.cwd })
-        return
-      }
-      folderError = resolved.message
+      if (resolved.ok) chosen = { machine, path: resolved.cwd }
+      else folderError = resolved.message
       refresh()
     }
 
+    const createProject = (name: string): void => {
+      // Nothing is made while a folder is still being chosen or checked.
+      if (busy || picking) return
+      const named = name ? { name } : {}
+      if (chosen) finish(chosen.machine ? { kind: 'remote', host: chosen.machine, cwd: chosen.path, ...named } : { kind: 'local', path: chosen.path, ...named })
+      else if (name) finish({ kind: 'new', name })
+    }
+
     const chooseLocalFolder = async (pick: () => Promise<string | null>): Promise<void> => {
-      if (picking) return
+      if (picking || busy) return
       picking = true
+      // Said at once: the picker takes a moment to come up, and the button should not look dead meanwhile.
+      refresh()
       let path: string | null
       try {
         path = await pick()
@@ -303,8 +334,10 @@ export function runAddProjectDialog(
         path = null
       }
       picking = false
+      if (finished) return
       // Cancelling the picker is not cancelling the card: it is still up, to choose again or another Mac.
-      if (path && !finished) finish({ kind: 'local', path })
+      if (path) chosen = { machine: '', path }
+      refresh()
     }
 
     const listFolders = async (machine: string, path: string): Promise<void> => {
@@ -356,8 +389,17 @@ export function runAddProjectDialog(
           void add(id, target)
           return
         }
-        case 'add-remote-project':
-          void addProject(event.machine, event.folder)
+        case 'choose-remote-folder':
+          void chooseRemoteFolder(event.machine, event.folder)
+          return
+        case 'clear-folder':
+          if (busy || picking) return
+          chosen = null
+          folderError = ''
+          refresh()
+          return
+        case 'create-project':
+          createProject(event.name)
           return
       }
     }
@@ -368,7 +410,15 @@ export function runAddProjectDialog(
       return
     }
     // A card that cannot be shown (a window too small for it) leaves what there was before it: the folder picker.
-    if (!presenter.show(request(), onEvent)) finish({ kind: 'local' })
+    if (!presenter.show(request(), onEvent)) {
+      finish({ kind: 'local' })
+      return
+    }
+    try {
+      dependencies.learnComputerKinds?.(safely(dependencies.listMachines, []), refresh)
+    } catch {
+      // The pictures stay as guessed.
+    }
   })
 }
 
