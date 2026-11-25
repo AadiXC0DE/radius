@@ -439,6 +439,53 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(none.overlay?.face, .addMac)
   }
 
+  @MainActor func testTheMenuScrollsWhenItIsTallerThanTheWindowAndIsReadAndPressedByAssistiveSoftware() throws {
+    let macs = (0..<14).map { #"{"id":"machine:m\#($0)","name":"mac-\#($0)","kind":"mini","detail":"","state":"added","machine":"mac-\#($0)"}"# }
+      .joined(separator: ",")
+    let size = CGSize(width: 900, height: RadiusNativeAddProjectDialogStyle.minimumWindowHeight)
+    let (_, _, session, events) = host(try request(#"{"source":"this-mac","machines":[\#(macs)]}"#), size: size)
+    XCTAssertTrue(session.present())
+    let overlay = try XCTUnwrap(session.overlay)
+    overlay.debugPressPlace()
+    let menu = try XCTUnwrap(overlay.debugMenu)
+    overlay.layoutSubtreeIfNeeded()
+    menu.layoutSubtreeIfNeeded()
+    // Fourteen Macs make a menu taller than the shortest window: it is kept inside the window, and scrolls.
+    XCTAssertGreaterThan(menu.preferredSize.height, size.height)
+    XCTAssertTrue(overlay.bounds.insetBy(dx: 7, dy: 7).contains(menu.frame), "\(menu.frame)")
+    let last = menu.items.count - 1
+    XCTAssertFalse(menu.debugVisible.contains(menu.debugFrame(of: last)))
+    // What is out of sight is brought into it by going to it: up from the top goes round to the bottom, and back.
+    XCTAssertTrue(overlay.debugKey(126))
+    XCTAssertEqual(menu.highlighted, last)
+    XCTAssertTrue(menu.debugVisible.contains(menu.debugFrame(of: last)))
+    XCTAssertFalse(menu.debugVisible.contains(menu.debugFrame(of: 0)))
+    XCTAssertTrue(overlay.debugKey(125))
+    XCTAssertEqual(menu.highlighted, 0)
+    XCTAssertTrue(menu.debugVisible.contains(menu.debugFrame(of: 0)))
+    // The first Mac comes into sight with the words over its group.
+    XCTAssertTrue(overlay.debugKey(125))
+    XCTAssertTrue(menu.debugVisible.contains(menu.debugFrame(of: 1)))
+
+    // Each choice is there for assistive software by its name, with which one is in force; the words over a group are words.
+    XCTAssertEqual(Array(menu.debugAccessibleLines.prefix(3)), ["item:This Mac ✓", "words:Other Macs", "item:mac-0"])
+    XCTAssertEqual(menu.debugAccessibleLines.last, "item:Add a Mac…")
+    XCTAssertEqual(menu.debugAccessibleLines.count, menu.items.count)
+    // A choice can be pressed there, with what pressing it does; words cannot.
+    XCTAssertFalse(menu.debugPressAccessible(1))
+    XCTAssertNotNil(overlay.debugMenu)
+    XCTAssertTrue(menu.debugPressAccessible(3))
+    XCTAssertEqual(overlay.place, .machine("mac-1"))
+    XCTAssertNil(overlay.debugMenu)
+    overlay.debugPressPlace()
+    let again = try XCTUnwrap(overlay.debugMenu)
+    XCTAssertEqual(again.debugAccessibleLines[3], "item:mac-1 ✓")
+    XCTAssertEqual(again.debugAccessibleLines[0], "item:This Mac")
+    XCTAssertTrue(again.debugPressAccessible(last))
+    XCTAssertEqual(overlay.face, .addMac)
+    XCTAssertEqual(decisions(events()), [])
+  }
+
   @MainActor func testAddingAMacListsHostsAndComesBackWithTheOneThatWasAdded() throws {
     let (_, _, session, events) = host(try request(#"{"source":"this-mac","machines":[\#(RadiusNativeAddProjectDialogTests.mixed)]}"#))
     XCTAssertTrue(session.present())

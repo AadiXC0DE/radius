@@ -508,4 +508,14 @@ test('a Mac that cannot be reached, or that stops answering, is said and not wai
   await assert.rejects(silent.list(''), /did not answer in time/u)
   writeFileSync(ssh, working)
   assert.ok((await silent.list(''))?.folder.startsWith('/'))
+
+  // A Mac that was added must first say it is that Mac. One that connects and never says so
+  // (its login hangs) is given up on in the same time, not waited on for ever.
+  writeFileSync(ssh, '#!/bin/sh\nexec sleep 30\n')
+  const mute = new FolderBrowser({ ...host, machineId: 'm_0123456789abcdef0123456789abcdef' }, { timeoutMs: 300 })
+  t.after(() => mute.close())
+  const started = Date.now()
+  await assert.rejects(mute.list(''), /Could not read the folders on mini: it did not answer in time/u)
+  await assert.rejects(Promise.all([mute.list('~'), mute.list('/')]), /did not answer in time/u)
+  assert.ok(Date.now() - started < 5_000)
 })

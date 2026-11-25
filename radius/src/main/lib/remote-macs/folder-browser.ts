@@ -133,21 +133,38 @@ export class FolderBrowser {
   async list(folder: string): Promise<Listed> {
     if (this.closed) throw new Error(`${this.what()}: the card is closed`)
     const child = this.running()
-    if (!(await this.ready)) {
+    const limit = this.options.timeoutMs ?? 20_000
+    // The wait for the loop to be there counts too: a Mac that connects and then says nothing
+    // (a login that hangs, a check of which Mac it is that never ends) is given up on like any other.
+    let late: NodeJS.Timeout | undefined
+    const ready = await Promise.race([
+      this.ready,
+      new Promise<'late'>((resolve) => { late = setTimeout(() => resolve('late'), limit) }),
+    ])
+    clearTimeout(late)
+    if (ready === 'late') throw this.giveUp(child)
+    if (!ready) {
       throw scriptFailure(this.place, this.what(), { status: this.status, stdout: '', stderr: this.stderr })
     }
     if (this.child !== child || this.closed) throw new Error(`${this.what()}: the connection closed`)
     return new Promise<Listed>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        // One answer that never comes leaves the rest unanswerable: start over on the next question.
-        const error = new Error(`${this.what()}: it did not answer in time`)
-        if (this.child === child) this.child = null
-        child.kill('SIGKILL')
-        this.failAll(error)
-      }, this.options.timeoutMs ?? 20_000)
+      const timer = setTimeout(() => { this.giveUp(child) }, limit)
       this.waiting.push({ resolve, reject, timer })
       child.stdin?.write(`${Buffer.from(folder, 'utf8').toString('hex')}\n`)
     })
+  }
+
+  /**
+   * Ends a loop that has stopped answering, and tells whoever was waiting on
+   * it. One answer that never comes leaves the rest unanswerable, so the next
+   * question starts a new loop.
+   */
+  private giveUp(child: ChildProcess): Error {
+    const error = new Error(`${this.what()}: it did not answer in time`)
+    if (this.child === child) this.child = null
+    child.kill('SIGKILL')
+    this.failAll(error)
+    return error
   }
 
   /** Ends the loop. Whoever is still waiting is told the connection closed. */

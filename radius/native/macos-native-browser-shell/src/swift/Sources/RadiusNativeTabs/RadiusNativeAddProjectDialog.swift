@@ -1115,10 +1115,25 @@ private final class RadiusNativeAddProjectFolderRow: NSView {
   var debugLit: Bool { hovering }
 }
 
+/// One thing in the menu, as assistive software meets it: a choice that can be
+/// pressed, or the words over a group of them.
+@MainActor
+private final class RadiusNativeAddProjectMenuElement: NSAccessibilityElement {
+  var onPress: (() -> Void)?
+  /// The choice that is in force now.
+  var checked = false
+
+  override func accessibilityPerformPress() -> Bool {
+    guard let onPress else { return false }
+    onPress()
+    return true
+  }
+}
+
 /// The menu on the place: this Mac, the person's other Macs, and the way to
 /// add one, each with its picture. Drawn here, not by the system, so that it
 /// looks the same wherever the card is and can be shown in a window that is
-/// not on screen.
+/// not on screen. With more in it than there is room for, it scrolls.
 @MainActor
 final class RadiusNativeAddProjectMenuView: NSView {
   struct Item: Equatable {
@@ -1138,8 +1153,11 @@ final class RadiusNativeAddProjectMenuView: NSView {
   var onChoose: ((String) -> Void)?
   private(set) var highlighted: Int? { didSet { if highlighted != oldValue { needsLayout = true } } }
   private let dark: Bool
+  private let scroll = NSScrollView(frame: .zero)
+  private let content = RadiusNativeAddProjectFlippedView(frame: .zero)
   private let highlight = NSView(frame: .zero)
   private var rows: [(icon: NSImageView, label: RadiusNativeTextField, check: NSImageView)] = []
+  private var elements: [RadiusNativeAddProjectMenuElement] = []
   private var trackingArea: NSTrackingArea?
 
   override var isFlipped: Bool { true }
@@ -1160,11 +1178,22 @@ final class RadiusNativeAddProjectMenuView: NSView {
     layer?.shadowRadius = 14
     layer?.shadowOffset = CGSize(width: 0, height: -6)
     layer?.masksToBounds = false
+    scroll.drawsBackground = false
+    scroll.borderType = .noBorder
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.scrollerStyle = .overlay
+    scroll.documentView = content
+    scroll.wantsLayer = true
+    scroll.layer?.cornerRadius = 12
+    scroll.layer?.cornerCurve = .continuous
+    scroll.layer?.masksToBounds = true
+    addSubview(scroll)
     highlight.wantsLayer = true
     highlight.layer?.cornerRadius = 7
     highlight.layer?.cornerCurve = .continuous
     highlight.layer?.backgroundColor = Style.pill(dark).cgColor
-    addSubview(highlight)
+    content.addSubview(highlight)
     rows = items.map { item in
       let icon = NSImageView(frame: .zero)
       icon.image = item.symbol.flatMap(RadiusNativeAddProjectDialogPresentation.picture(named:))
@@ -1186,22 +1215,60 @@ final class RadiusNativeAddProjectMenuView: NSView {
       check.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
       check.contentTintColor = Style.title(dark)
       check.isHidden = !item.checked
-      for view in [icon, label, check] as [NSView] { addSubview(view) }
+      for view in [icon, label, check] as [NSView] {
+        // The words and pictures are for the eye; what is said of each line is said by its element below.
+        view.setAccessibilityElement(false)
+        content.addSubview(view)
+      }
       return (icon, label, check)
+    }
+    // What assistive software is given: each choice by its name, whether it is the one
+    // picked, and a way to press it; the words over a group as words.
+    elements = items.map { item in
+      let element = RadiusNativeAddProjectMenuElement()
+      element.setAccessibilityParent(self)
+      element.setAccessibilityLabel(item.title)
+      switch item.role {
+      case .choice:
+        element.setAccessibilityRole(.menuItem)
+        // Said as a choice that is, or is not, the one in force.
+        element.checked = item.checked
+        element.setAccessibilitySelected(item.checked)
+        if item.checked { element.setAccessibilityValue("✓") }
+        element.setAccessibilityIdentifier("radius.add-project-dialog.menu.\(item.id)")
+        element.onPress = { [weak self] in self?.onChoose?(item.id) }
+      case .header:
+        element.setAccessibilityRole(.staticText)
+        element.setAccessibilityValue(item.title)
+      }
+      return element
     }
     setAccessibilityElement(true)
     setAccessibilityRole(.menu)
     setAccessibilityIdentifier("radius.add-project-dialog.menu")
+    setAccessibilityChildren(elements)
+    scroll.contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView
+    )
   }
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
   }
 
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
   private func height(_ item: Item) -> CGFloat {
     item.role == .header ? Self.headerHeight : Self.rowHeight
   }
 
+  /// What everything in the menu comes to, top to bottom.
+  private var contentHeight: CGFloat { items.map(height).reduce(0, +) + Self.inset * 2 }
+
+  /// The size it would be with room for all of it. Where there is less room it is given less, and scrolls.
   var preferredSize: CGSize {
     typealias Style = RadiusNativeAddProjectDialogStyle
     let widest = items.map { item in
@@ -1211,9 +1278,10 @@ final class RadiusNativeAddProjectMenuView: NSView {
       ).size().width
     }.max() ?? 0
     let width = min(320, max(190, ceil(widest) + Self.inset * 2 + 34 + 12 + 30))
-    return CGSize(width: width, height: items.map(height).reduce(0, +) + Self.inset * 2)
+    return CGSize(width: width, height: contentHeight)
   }
 
+  /// Where an item is among everything in the menu, scrolled or not.
   private func frame(of index: Int) -> CGRect {
     let y = Self.inset + items[..<index].map(height).reduce(0, +)
     return CGRect(x: Self.inset, y: y, width: bounds.width - Self.inset * 2, height: height(items[index]))
@@ -1221,6 +1289,8 @@ final class RadiusNativeAddProjectMenuView: NSView {
 
   override func layout() {
     super.layout()
+    scroll.frame = bounds
+    content.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(contentHeight, bounds.height))
     for (index, row) in rows.enumerated() {
       let frame = frame(of: index)
       let item = items[index]
@@ -1241,10 +1311,22 @@ final class RadiusNativeAddProjectMenuView: NSView {
     } else {
       highlight.isHidden = true
     }
+    placeElements()
   }
 
-  private func choice(at point: CGPoint) -> Int? {
-    items.indices.first { items[$0].role == .choice && frame(of: $0).contains(point) }
+  /// Tells assistive software where each line is on the screen, as the menu is scrolled now.
+  private func placeElements() {
+    guard let window else { return }
+    for (index, element) in elements.enumerated() {
+      let inWindow = content.convert(frame(of: index), to: nil)
+      element.setAccessibilityFrame(window.convertToScreen(inWindow))
+    }
+  }
+
+  private func choice(at event: NSEvent) -> Int? {
+    let point = content.convert(event.locationInWindow, from: nil)
+    guard scroll.frame.contains(convert(event.locationInWindow, from: nil)) else { return nil }
+    return items.indices.first { items[$0].role == .choice && frame(of: $0).contains(point) }
   }
 
   override func updateTrackingAreas() {
@@ -1260,25 +1342,31 @@ final class RadiusNativeAddProjectMenuView: NSView {
     trackingArea = area
   }
 
-  override func mouseMoved(with event: NSEvent) { highlighted = choice(at: convert(event.locationInWindow, from: nil)) }
-  override func mouseEntered(with event: NSEvent) { highlighted = choice(at: convert(event.locationInWindow, from: nil)) }
+  override func mouseMoved(with event: NSEvent) { highlighted = choice(at: event) }
+  override func mouseEntered(with event: NSEvent) { highlighted = choice(at: event) }
   override func mouseExited(with event: NSEvent) { highlighted = nil }
-  override func mouseDown(with event: NSEvent) { highlighted = choice(at: convert(event.locationInWindow, from: nil)) }
+  override func mouseDown(with event: NSEvent) { highlighted = choice(at: event) }
 
   override func mouseUp(with event: NSEvent) {
-    guard let index = choice(at: convert(event.locationInWindow, from: nil)) else { return }
+    guard let index = choice(at: event) else { return }
     onChoose?(items[index].id)
   }
 
-  /// Moves the highlight to the next thing that can be chosen, down or up, going round at the ends.
+  @objc private func scrolled() {
+    placeElements()
+  }
+
+  /// Moves the highlight to the next thing that can be chosen, down or up, going round at the ends,
+  /// and brings it into sight.
   func move(by step: Int) {
     let choices = items.indices.filter { items[$0].role == .choice }
     guard !choices.isEmpty else { return }
-    guard let highlighted, let at = choices.firstIndex(of: highlighted) else {
+    if let highlighted, let at = choices.firstIndex(of: highlighted) {
+      self.highlighted = choices[(at + step + choices.count) % choices.count]
+    } else {
       self.highlighted = step > 0 ? choices.first : choices.last
-      return
     }
-    self.highlighted = choices[(at + step + choices.count) % choices.count]
+    reveal()
   }
 
   func chooseHighlighted() {
@@ -1288,7 +1376,32 @@ final class RadiusNativeAddProjectMenuView: NSView {
 
   func highlight(id: String) {
     highlighted = items.firstIndex { $0.id == id && $0.role == .choice }
+    reveal()
   }
+
+  private func reveal() {
+    guard let highlighted else { return }
+    layoutSubtreeIfNeeded()
+    // With the words over its group, when it is the first under them.
+    var frame = frame(of: highlighted)
+    if highlighted > 0, items[highlighted - 1].role == .header { frame = frame.union(self.frame(of: highlighted - 1)) }
+    content.scrollToVisible(frame.insetBy(dx: 0, dy: -Self.inset))
+    NSAccessibility.post(element: elements[highlighted], notification: .focusedUIElementChanged)
+  }
+
+  // MARK: Tests
+
+  /// What assistive software is told of each line: what kind of thing it is, its name, and whether it is the one picked.
+  var debugAccessibleLines: [String] {
+    elements.map { element in
+      let role = element.accessibilityRole() == .menuItem ? "item" : "words"
+      return "\(role):\(element.accessibilityLabel() ?? "")\(element.checked ? " ✓" : "")"
+    }
+  }
+  func debugPressAccessible(_ index: Int) -> Bool { elements[index].accessibilityPerformPress() }
+  /// The part of everything in the menu that is in sight.
+  var debugVisible: CGRect { scroll.contentView.bounds }
+  func debugFrame(of index: Int) -> CGRect { frame(of: index) }
 }
 
 /// macOS takes a few hundred milliseconds to make its first folder picker in an
@@ -1997,11 +2110,13 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   /// Under the place it belongs to, and inside the window.
   private func layoutMenu() {
     guard let placeMenu else { return }
-    let size = placeMenu.preferredSize
+    let wanted = placeMenu.preferredSize
     let anchor = convert(placeButton.bounds, from: placeButton)
-    let x = min(max(8, anchor.minX - 4), bounds.width - size.width - 8)
-    let y = min(anchor.maxY + 6, bounds.height - size.height - 8)
-    placeMenu.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+    // Never taller than the window: with more Macs than there is room for, the menu scrolls.
+    let height = min(wanted.height, max(0, bounds.height - 16))
+    let x = min(max(8, anchor.minX - 4), bounds.width - wanted.width - 8)
+    let y = max(8, min(anchor.maxY + 6, bounds.height - height - 8))
+    placeMenu.frame = CGRect(x: x, y: y, width: wanted.width, height: height)
   }
 
   private func menuChose(_ id: String) {
