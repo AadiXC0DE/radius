@@ -113,6 +113,7 @@
             "src/swift/Sources/RadiusNativeTabs/RadiusSidebarScene.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusSidebarDrawerMotion.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusSidebarGroupTransition.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusSidebarDisclosureClip.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusSidebarSceneCache.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusTabChromeLayout.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusTabDragPresentation.swift",
