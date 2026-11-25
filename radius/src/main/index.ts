@@ -1525,11 +1525,14 @@ function closeNativeActiveTabForShortcut(window: BrowserWindow): boolean {
     return true
   }
   // Pinned tabs use Radius's "select an unpinned neighbor" policy. Grouped and
-  // surface-hosted tabs need renderer-owned group/surface bookkeeping.
+  // surface-hosted tabs need renderer-owned group/surface bookkeeping. A split
+  // highlights multiple panes; its successor needs the native layout supplied
+  // to the workspace close transaction, not this opener/strip-only fast path.
   if (
     activeTab.pinned === true ||
     Number(activeTab.groupId ?? -1) >= 0 ||
-    activeTab.browserSurfaceHosted === true
+    activeTab.browserSurfaceHosted === true ||
+    orderedTabs.filter((tab) => tab.highlighted === true).length > 1
   ) {
     return fallback('renderer-policy', {
       activeTabId,

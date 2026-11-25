@@ -53,3 +53,12 @@ test('the main Cmd+W fast path consumes the native selection policy before closi
   assert.doesNotMatch(unavailable, /return fallback/)
   assert.ok(close.indexOf('if (!activeTab ||') < close.indexOf('closeFast.call('))
 })
+
+test('main close delegates multi-highlighted split panes to layout-aware successor policy', () => {
+  const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
+  const start = source.indexOf('function closeNativeActiveTabForShortcut(')
+  const end = source.indexOf('const activeIndex =', start)
+  const policy = source.slice(start, end)
+  assert.match(policy, /orderedTabs\.filter\(\(tab\) => tab\.highlighted === true\)\.length > 1/)
+  assert.match(policy, /return fallback\('renderer-policy'/)
+})

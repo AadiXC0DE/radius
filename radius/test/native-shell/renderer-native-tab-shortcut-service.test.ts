@@ -43,6 +43,37 @@ function runtime(overrides: Partial<RendererNativeTabShortcutRuntime> = {}) {
   } satisfies RendererNativeTabShortcutRuntime
 }
 
+for (const stopBeforeReply of [false, true]) {
+  test(`rapid close shortcuts use the next native selection; stop=${stopBeforeReply}`, async () => {
+    const registry = new RendererBrowserShortcutRegistry()
+    let current = snapshot({ activeTabId: 1 })
+    const closed: number[] = []
+    let release!: () => void
+    const reply = new Promise<void>(resolve => { release = resolve })
+    const service = new RendererNativeTabShortcutService(registry, runtime({
+      closeActiveTabFromShortcut: async () => {
+        assert.notEqual(current.activeTabId, null)
+        closed.push(current.activeTabId as number)
+        if (closed.length === 1) await reply
+        current = snapshot({ activeTabId: 2, tabs: [tab(2), tab(3)] })
+        return true
+      },
+    }), () => false, { reportFailure: (_id, error) => { throw error } }, {
+      openNewTabSearch: async () => true,
+      addTabToActiveGroupFromShortcut: async () => null,
+    })
+    service.update({ getSnapshot: () => current })
+    registry.get('tabs.close')?.()
+    registry.get('tabs.close')?.()
+    assert.deepEqual(closed, [1])
+    if (stopBeforeReply) service.stop()
+    release()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.deepEqual(closed, stopBeforeReply ? [1] : [1, 2])
+    service.stop()
+  })
+}
+
 test('every Command+number selects its native slot without terminal interception', () => {
   const registry = new RendererBrowserShortcutRegistry()
   const selected: Array<number | 'last'> = []

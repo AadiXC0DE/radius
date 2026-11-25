@@ -140,6 +140,20 @@ final class RadiusNativeSplitHeaderWindowDragTests: XCTestCase {
     }
   }
 
+  func testCloseProbeUsesThePresentedTitleHeaderButton() throws {
+    for tabId in [11, 12] {
+      try withShell { controller, _, _, intents in
+        XCTAssertTrue(controller.debugPerformSplitPaneCloseSplit(tabId: tabId))
+        XCTAssertEqual(intents().filter { $0["action"] as? String == "close-split-cell" }
+          .compactMap { $0["tabId"] as? Int }, [tabId])
+        XCTAssertFalse(controller.debugPerformSplitPaneCloseSplit(tabId: 99))
+        let header = try XCTUnwrap(controller.debugSplitTitleHeader(tabId: tabId))
+        header.closeButton.isEnabled = false
+        XCTAssertFalse(controller.debugPerformSplitPaneCloseSplit(tabId: tabId))
+      }
+    }
+  }
+
   func testOverlayPageAndForeignWindowEventsCannotBecomeHeaderDrags() throws {
     try withShell { controller, window, canvas, _ in
       let header = try XCTUnwrap(controller.debugSplitTitleHeader(tabId: 12))

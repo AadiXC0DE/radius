@@ -77,6 +77,9 @@ export class RendererNativeTabShortcutService {
   private readonly owner = {}
   private source: Pick<NativeBrowserShellTabsSource, 'getSnapshot'> | null = null
   private releases: Array<() => void> = []
+  private pendingCloses = 0
+  private drainingCloses = false
+  private closeGeneration = 0
 
   constructor(
     private readonly registry: Pick<RendererBrowserShortcutRegistry, 'register'>,
@@ -96,6 +99,8 @@ export class RendererNativeTabShortcutService {
 
   stop(): void {
     this.source = null
+    this.pendingCloses = 0
+    this.closeGeneration += 1
     for (const release of this.releases.splice(0)) release()
   }
 
@@ -108,7 +113,8 @@ export class RendererNativeTabShortcutService {
         this.createTab(snapshot)
         return
       case 'tabs.close':
-        this.closeTab(snapshot)
+        this.pendingCloses += 1
+        void this.drainCloses()
         return
       case 'tabs.new-in-active-group':
         this.runAsync(id, this.application.addTabToActiveGroupFromShortcut())
@@ -181,9 +187,30 @@ export class RendererNativeTabShortcutService {
     })
   }
 
-  private closeTab(
+  private async drainCloses(): Promise<void> {
+    if (this.drainingCloses) return
+    this.drainingCloses = true
+    const generation = this.closeGeneration
+    try {
+      while (this.pendingCloses > 0 && generation === this.closeGeneration) {
+        this.pendingCloses -= 1
+        // Resolve each target only after the preceding native close settles.
+        // Repeated keypresses must not hit the close service's in-flight
+        // deduplication fence for the same stale active pane.
+        const latest = this.source?.getSnapshot()
+        if (!latest) break
+        try { await this.closeTab(latest) }
+        catch (error) { this.host.reportFailure('tabs.close', error) }
+      }
+    } finally {
+      this.drainingCloses = false
+      if (this.pendingCloses > 0 && this.source) void this.drainCloses()
+    }
+  }
+
+  private async closeTab(
     snapshot: ReturnType<NativeBrowserShellTabsSource['getSnapshot']>,
-  ): void {
+  ): Promise<void> {
     const startedAtMs = nowMs()
     recordBenchmarkEvent('shortcut.tabs.close.received', {
       activeTabId: snapshot.activeTabId,
@@ -214,7 +241,7 @@ export class RendererNativeTabShortcutService {
     )
     if (pinnedTarget !== undefined) {
       if (pinnedTarget !== null) {
-        this.runAsync('tabs.close', snapshot.setActiveTab(pinnedTarget))
+        await snapshot.setActiveTab(pinnedTarget)
       }
       recordBenchmarkDuration('shortcut.tabs.close.total', startedAtMs, {
         handledBy: 'pinned-close-target',
@@ -223,7 +250,7 @@ export class RendererNativeTabShortcutService {
       return
     }
 
-    void this.runtime.closeActiveTabFromShortcut().then(() => {
+    await this.runtime.closeActiveTabFromShortcut().then(() => {
       recordBenchmarkDuration('shortcut.tabs.close.total', startedAtMs, {
         handledBy: 'tabs-runtime',
         tabCountAfter: this.source?.getSnapshot().tabs.length ?? 0,

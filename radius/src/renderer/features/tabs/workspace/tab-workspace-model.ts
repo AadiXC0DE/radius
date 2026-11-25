@@ -38,11 +38,13 @@ import {
   expandTabIdsToContainingSplitSlots,
   findLeaf,
   findSlotContainingCell,
+  findSlotContainingTab,
   orderTabSlotsByTabIds,
   setActiveCell,
   setActiveTab,
   tabSlotsFromTabIds,
   tabToActivateAfterClosingTabSlot,
+  visibleTabIds,
 } from '../lib/tab-slots'
 import {
   logProjectGroupOrderDebug,
@@ -732,6 +734,21 @@ function successorAfterClosingTabs(
   if (activeTabId !== null && !closingTabIds.has(activeTabId)) return activeTabId
   if (activeTabId === null) return null
 
+  // A split is the current browsing context. Keep its surviving panes ahead
+  // of an opener elsewhere in the strip, including when a batch closes the
+  // adjacent pane too. This is a request to the native close transaction;
+  // finishCloseAttempt still folds native's accepted selection unchanged.
+  const slot = findSlotContainingTab(snapshot.splits, activeTabId)
+  if (slot) {
+    const paneIds = visibleTabIds(slot.root)
+    const paneIndex = paneIds.indexOf(activeTabId)
+    const sibling = [
+      ...paneIds.slice(paneIndex + 1),
+      ...paneIds.slice(0, paneIndex).reverse(),
+    ].find((id) => snapshot.orderedTabIds.includes(id) && !closingTabIds.has(id))
+    if (sibling !== undefined) return sibling
+  }
+
   const state = snapshot.statesById.get(activeTabId) as { openerTabId?: number } | undefined
   const openerTabId = typeof state?.openerTabId === 'number' ? state.openerTabId : null
   if (
@@ -818,7 +835,7 @@ export class TabWorkspaceModel {
 
   /**
    * Close the native active tab as one semantic workspace operation. The
-   * model chooses the successor from opener/split/strip policy, stages the
+   * model chooses the successor from split/opener/strip policy, stages the
    * Live→Draining empty-project slot before native can delete the group, then
    * folds the acknowledged order, selection, groups, and split geometry as a
    * single committed generation. Handle-specific restore preparation remains

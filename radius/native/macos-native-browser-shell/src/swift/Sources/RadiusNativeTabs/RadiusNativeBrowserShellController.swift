@@ -2920,6 +2920,9 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   func debugPerformSplitPaneCloseSplit(tabId: Int) -> Bool {
+    if let header = debugSplitTitleHeader(tabId: tabId) {
+      return header.perform(.close)
+    }
     guard let view = splitPaneCloseSplitControlViews.first(where: {
       $0.key.hasSuffix(":\(tabId)")
     })?.value else { return false }
