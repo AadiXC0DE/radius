@@ -55,6 +55,15 @@ final class RadiusFrameSpring {
   }
 }
 
+extension RadiusRowEasing {
+  var bezier: Bezier<Double> {
+    switch self {
+    case .standard: Bezier<Double>(x1: 0.22, y1: 1, x2: 0.36, y2: 1)
+    case .disclosure: Bezier<Double>(x1: 0.2, y1: 0, x2: 0, y2: 1)
+    }
+  }
+}
+
 @MainActor
 final class RadiusFrameEase {
   private weak var view: NSView?
@@ -87,7 +96,7 @@ final class RadiusFrameEase {
     toFrame = view.frame
     animation = BasicAnimation(
       easingFunction: EasingFunction(
-        bezier: Bezier<Double>(x1: 0.22, y1: 1, x2: 0.36, y2: 1)
+        bezier: RadiusRowEasing.standard.bezier
       ),
       environment: view
     )
@@ -131,6 +140,7 @@ final class RadiusFrameEase {
     to frame: CGRect,
     durationMilliseconds: Double,
     reducedMotion: Bool,
+    easing: RadiusRowEasing = .standard,
     onProgress: ((Double) -> Void)? = nil,
     completion: (() -> Void)? = nil
   ) {
@@ -163,6 +173,7 @@ final class RadiusFrameEase {
     animation.fromValue = 0
     animation.updateValue(to: 0)
     animation.toValue = 1
+    animation.easingFunction = EasingFunction(bezier: easing.bezier)
     animation.duration = max(0, durationMilliseconds / 1_000)
     animation.reset()
     guard clock.start(self, view: view, tick: { [weak self] elapsed in
@@ -212,7 +223,7 @@ final class RadiusRowOpacityEase {
   init(view: NSView, clock: RadiusRowAnimationClock) {
     self.view = view; self.clock = clock
     animation = BasicAnimation(easingFunction: EasingFunction(
-      bezier: Bezier<Double>(x1: 0.22, y1: 1, x2: 0.36, y2: 1)), environment: view)
+      bezier: RadiusRowEasing.standard.bezier), environment: view)
     animation.resolvingEpsilon = 0.000000001
     animation.onValueChanged(disableActions: true) { [weak self] progress in
       guard let self else { return }
@@ -225,7 +236,7 @@ final class RadiusRowOpacityEase {
   }
 
   func retarget(to target: CGFloat, durationMilliseconds: Double, animated: Bool,
-                completion: (() -> Void)?) {
+                easing: RadiusRowEasing = .standard, completion: (() -> Void)?) {
     guard let view else { return }
     self.completion = completion
     if animated, self.target == target, clock.contains(self) { return }
@@ -233,6 +244,7 @@ final class RadiusRowOpacityEase {
     self.start = min(1, max(0, view.alphaValue)); self.target = target
     guard animated, view.window != nil, self.start != target else { finish(); return }
     animation.fromValue = 0; animation.toValue = 1
+    animation.easingFunction = EasingFunction(bezier: easing.bezier)
     animation.duration = max(0, durationMilliseconds / 1_000); animation.reset()
     guard clock.start(self, view: view, tick: { [weak self] elapsed in
       self?.animation.tick(frame: AnimationFrame(elapsed))
@@ -329,6 +341,13 @@ final class RadiusTabMotionCoordinator {
     self.rowClock = rowClock ?? RadiusRowAnimationClock()
   }
 
+  /// Runs after each row-clock tick, once every eased row has moved.
+  var afterRowClockAdvance: (() -> Void)? {
+    get { rowClock.afterAdvance }
+    set { rowClock.afterAdvance = newValue }
+  }
+  var hasActiveRowMotion: Bool { rowClock.activeCount > 0 }
+
   func setOpacityEased(_ opacity: CGFloat, for view: NSView, key: String,
                        animated: Bool, durationMilliseconds: Double,
                        configuration: RadiusNativeMotionConfiguration,
@@ -344,7 +363,8 @@ final class RadiusTabMotionCoordinator {
     let easing = rowOpacityEasings[key] ?? RadiusRowOpacityEase(view: view, clock: rowClock)
     rowOpacityEasings[key] = easing
     easing.retarget(to: opacity, durationMilliseconds: durationMilliseconds,
-      animated: animated && !configuration.reducedMotion, completion: completion)
+      animated: animated && !configuration.reducedMotion, easing: configuration.rowEasing,
+      completion: completion)
   }
 
   func setFrame(
@@ -413,6 +433,7 @@ final class RadiusTabMotionCoordinator {
       to: frame,
       durationMilliseconds: durationMilliseconds,
       reducedMotion: configuration.reducedMotion,
+      easing: configuration.rowEasing,
       onProgress: onProgress,
       completion: completion
     )
@@ -529,7 +550,8 @@ extension RadiusTabMotionCoordinator: RadiusTabRowMotionDriving {
       let easing = rowOpacityEasings[key] ?? RadiusRowOpacityEase(view: view, clock: rowClock)
       rowOpacityEasings[key] = easing
       easing.retarget(to: opacity, durationMilliseconds: durationMilliseconds,
-        animated: animated && !configuration.reducedMotion, completion: completion)
+        animated: animated && !configuration.reducedMotion, easing: configuration.rowEasing,
+      completion: completion)
       return
     }
     setOpacity(opacity, for: view, key: "opacity:\(id)", animated: animated,

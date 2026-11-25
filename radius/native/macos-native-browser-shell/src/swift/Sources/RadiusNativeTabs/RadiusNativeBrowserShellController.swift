@@ -2267,6 +2267,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var selectionOccludedRows: [RadiusNativeTabRowView] = []
   private var reconcilingSelectionGeometry = false
   private lazy var rowTransitions = RadiusTabRowTransitions(driver: motionCoordinator)
+  private let disclosureClip = RadiusSidebarDisclosureClip()
+  private var disclosureClipActive = false
   private lazy var chromeTransitions = RadiusTabRowTransitions(driver: motionCoordinator)
 
   private var rowViews: [String: RadiusNativeTabRowView] = [:]
@@ -4839,6 +4841,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   func detach(preservingSidebar: Bool = false) {
+    endDisclosureClip()
     paneColorClient?.onPaneColor = nil
     try? paneColorClient?.close()
     paneColorClient = nil
@@ -8646,8 +8649,13 @@ final class RadiusNativeBrowserShellController: NSObject {
     let previousScene = sidebarReconciliationKey?.scene
     let groupTransition = rowMotionDurationMilliseconds == nil && draggedItemID == nil
       && RadiusSidebarGroupTransition.isStructuralChange(from: previousScene, to: scene)
+    // A folder opening or closing moves like a drawer; every other group
+    // transition keeps the short interaction timing.
+    let groupDisclosure = groupTransition && animated && !motion.reducedMotion
+      && RadiusSidebarGroupTransition.isDisclosureChange(from: previousScene, to: scene)
+    let transitionMotion = groupDisclosure ? motion.forGroupDisclosure : motion
     let rowDuration = rowMotionDurationMilliseconds ?? (groupTransition
-      ? motion.groupTransitionDurationMilliseconds : motion.forTabRowTransitions.rowDurationMilliseconds)
+      ? transitionMotion.groupTransitionDurationMilliseconds : motion.forTabRowTransitions.rowDurationMilliseconds)
     sidebarReconciliationKey = key
     if let dragEventRow, rowViews[dragEventRow.item.id] === dragEventRow {
       rowViews.removeValue(forKey: dragEventRow.item.id)
@@ -8734,7 +8742,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       motionCoordinator.setFrameEased(
         surface.frame, for: background, key: "group-background:\(groupId)",
         animated: animated && (!previewingGroupBackground || rowMotionDurationMilliseconds != nil),
-        durationMilliseconds: rowDuration, configuration: motion,
+        durationMilliseconds: rowDuration, configuration: transitionMotion,
         preserveActiveAnimation: !previewingGroupBackground
       )
       let surfaceVisible =
@@ -8746,7 +8754,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         for: background,
         key: "group-background-opacity:\(groupId)",
         animated: animated && !previewingGroupBackground,
-        durationMilliseconds: rowDuration, configuration: motion,
+        durationMilliseconds: rowDuration, configuration: transitionMotion,
         preserveActiveAnimation: !previewingGroupBackground
       )
     }
@@ -8759,7 +8767,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       groupBackgroundExits[groupId] = token
       motionCoordinator.setOpacityEased(0, for: background, key: "group-background-opacity:\(groupId)",
         animated: animated && !previewingGroupBackground, durationMilliseconds: rowDuration,
-        configuration: motion) { [weak self, weak background] in
+        configuration: transitionMotion) { [weak self, weak background] in
           guard let self, let background, self.groupBackgroundExits[groupId] == token,
             self.groupBackgroundViews[groupId] === background else { return }
           background.removeFromSuperview()
@@ -8892,7 +8900,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       nextIDs: Set(nextChromeIDs.map { "chrome-row:\($0)" }),
       freshIDs: Set(freshChromeIDs.map { "chrome-row:\($0)" }), draggedID: nil, animated: animated,
       durationMilliseconds: rowMotionDurationMilliseconds, groupTransition: groupTransition,
-      configuration: motion) { [weak self] id, view in
+      configuration: transitionMotion) { [weak self] id, view in
         let chromeID = String(id.dropFirst("chrome-row:".count))
         guard let self, self.chromeViews[chromeID] === view else { return }
         view.removeFromSuperview()
@@ -8907,7 +8915,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       adoptedFrames: adoptedFrames,
       durationMilliseconds: rowMotionDurationMilliseconds,
       groupTransition: groupTransition,
-      configuration: motion
+      configuration: transitionMotion
     ) { [weak self] id, row in
       guard let self, self.rowViews[id] === row else { return }
       row.removeFromSuperview()
@@ -8956,8 +8964,15 @@ final class RadiusNativeBrowserShellController: NSObject {
       animated: animated && shrinkingDocument && previousScene != nil
         && rowMotionDurationMilliseconds == nil && draggedItemID == nil
         && documentFrame.width == tabDocumentView.frame.width,
-      durationMilliseconds: rowDuration, configuration: motion,
+      durationMilliseconds: rowDuration, configuration: transitionMotion,
       preserveActiveAnimation: rowMotionDurationMilliseconds == nil && draggedItemID == nil)
+    if groupDisclosure {
+      beginDisclosureClip()
+    } else if groupTransition || draggedItemID != nil || rowMotionDurationMilliseconds != nil {
+      // Drags and other structural moves own row geometry; never clip them.
+      endDisclosureClip()
+    }
+    refreshDisclosureClip()
     let accessibilityStart = performanceTrace.beginSpan()
     defer { performanceTrace.finishSpan(.rowAccessibility, startedAt: accessibilityStart, nativeRevision: state.nativeRevision) }
     let accessibilityKey = RadiusNativeSidebarAccessibilityKey(scene: scene,
@@ -9356,6 +9371,41 @@ final class RadiusNativeBrowserShellController: NSObject {
         emit(.tabCommand(tabId: tabId, command: command))
       }
     }
+  }
+
+  // MARK: Folder drawer clip
+
+  private func beginDisclosureClip() {
+    disclosureClipActive = true
+    motionCoordinator.afterRowClockAdvance = { [weak self] in self?.advanceDisclosureClip() }
+  }
+
+  private func advanceDisclosureClip() {
+    guard disclosureClipActive else { return }
+    if motionCoordinator.hasActiveRowMotion { refreshDisclosureClip() } else { endDisclosureClip() }
+  }
+
+  private func endDisclosureClip() {
+    guard disclosureClipActive || disclosureClip.isClipping else { return }
+    disclosureClipActive = false
+    motionCoordinator.afterRowClockAdvance = nil
+    disclosureClip.clear()
+  }
+
+  private func refreshDisclosureClip() {
+    guard disclosureClipActive else { return }
+    var rowsByGroup: [String: [RadiusNativeTabRowView]] = [:]
+    for row in rowViews.values {
+      if let groupId = row.item.groupId { rowsByGroup[groupId, default: []].append(row) }
+    }
+    disclosureClip.update(groupBackgroundViews.map { groupId, surface in
+      let rows = rowsByGroup[groupId] ?? []
+      let anchor = rows.first {
+        $0.item.kind == .tab && $0.item.active && !rowTransitions.isRemoving($0, id: $0.item.id)
+      }
+      return .init(surface: surface, header: rows.first { $0.item.kind == .groupHeader }, anchor: anchor,
+        members: rows.filter { $0.item.kind != .groupHeader && $0 !== anchor })
+    })
   }
 
   private func openProjectMenu(sectionId: String, button: NSView) {
