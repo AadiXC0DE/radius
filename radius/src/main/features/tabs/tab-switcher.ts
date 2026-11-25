@@ -23,7 +23,11 @@ import {
   type TabSwitcherUpdateRequest,
 } from '@shared/tabs/tab-switcher'
 import { createNativeTabSwitcherBridge } from '@main/features/tabs/native-tab-switcher-bridge'
-import { activeProfileSpaceWindow, profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
+import {
+  activeProfileSpaceWindow,
+  onProfileSpaceDeactivated,
+  profileSpaceHost,
+} from '@main/features/profiles/window-manager/profile-space-presentation'
 import { rampartPreviewPolicy, onRampartPreviewPolicyChanged } from '../rampart/preview-policy-state'
 import {
   findHostBrowserShellWindow,
@@ -49,10 +53,11 @@ let ctrlSwitcherNativeReleasePoll: ReturnType<typeof setInterval> | null = null
 let ctrlSwitcherNativeSessionId: string | null = null
 let ctrlSwitcherSurfaceToken: string | null = null
 let ctrlSwitcherSurfaceSequence = 0
+let ctrlSwitcherDeactivateCleanup: (() => void) | null = null
 const CTRL_SWITCHER_NATIVE_RELEASE_POLL_MS = 40
 
 function getWindowContentBounds(window: BrowserWindow): Rectangle {
-  return window.getContentBounds()
+  return profileSpaceHost(window).getContentBounds()
 }
 
 function getCtrlSwitcherOwnerWindow(): BrowserWindow | null {
@@ -63,6 +68,8 @@ function getCtrlSwitcherOwnerWindow(): BrowserWindow | null {
 }
 
 function clearCtrlSwitcherOwner(): void {
+  ctrlSwitcherDeactivateCleanup?.()
+  ctrlSwitcherDeactivateCleanup = null
   ctrlSwitcherOwnerWindowId = null
   ctrlSwitcherNativeSessionId = null
   ctrlSwitcherSurfaceToken = null
@@ -87,6 +94,12 @@ function finishCtrlSwitcherSessionFromMain(
   const surfaceWindowId = ctrlSwitcherOwnerWindowId
   const surfaceToken = ctrlSwitcherSurfaceToken
   isCtrlSwitcherSessionActive = false
+  // Native presentation must not wait for an IPC round trip to a suspended,
+  // deactivated or destroyed renderer. The renderer still owns tab activation.
+  if (ctrlSwitcherNativeSessionId) {
+    switcherBridge.endSession(ctrlSwitcherNativeSessionId)
+    activeSessions.delete(ctrlSwitcherNativeSessionId)
+  }
   if (surfaceWindowId !== null && surfaceToken) {
     leaveNativeBrowserSurface(
       surfaceWindowId,
@@ -125,11 +138,18 @@ function commitCtrlSwitcherIfControlAlreadyReleased(
     if (
       !isCtrlSwitcherSessionActive ||
       ctrlSwitcherOwnerWindowId !== owner.id ||
-      ctrlSwitcherNativeSessionId !== nativeSessionId ||
-      switcherBridge.isControlModifierPressed()
+      ctrlSwitcherNativeSessionId !== nativeSessionId
     ) {
       return
     }
+    // Escape may arrive after native presentation but before this queued
+    // callback. Consume it before Control release can commit and tear down
+    // the native session (and its pending cancellation flag).
+    if (switcherBridge.consumeCancellation(nativeSessionId)) {
+      finishCtrlSwitcherSessionFromMain({ kind: 'cancel' }, owner)
+      return
+    }
+    if (switcherBridge.isControlModifierPressed()) return
     finishCtrlSwitcherSessionFromMain({ kind: 'commit' }, owner)
   })
 }
@@ -144,8 +164,12 @@ function ensureCtrlSwitcherNativeReleasePoll(): void {
     }
     const nativeSessionId = ctrlSwitcherNativeSessionId
     if (!nativeSessionId) return
+    if (switcherBridge.consumeCancellation(nativeSessionId)) {
+      finishCtrlSwitcherSessionFromMain({ kind: 'cancel' }, getCtrlSwitcherOwnerWindow())
+      return
+    }
     const released = switcherBridge.consumeControlModifierRelease(nativeSessionId)
-    if (!released) return
+    if (!released && switcherBridge.isControlModifierPressed()) return
     finishCtrlSwitcherSessionFromMain(
       { kind: 'commit' },
       getCtrlSwitcherOwnerWindow(),
@@ -191,10 +215,14 @@ export function registerTabSwitcherHandlers(): void {
         return false
       }
       const window = BrowserWindow.fromWebContents(event.sender)
-      if (!window) {
+      if (
+        !window || !isCtrlSwitcherSessionActive ||
+        ctrlSwitcherOwnerWindowId !== window.id ||
+        activeProfileSpaceWindow(window) !== window
+      ) {
         return false
       }
-      const handle = window.getNativeWindowHandle()
+      const handle = profileSpaceHost(window).getNativeWindowHandle()
       const bounds = getWindowContentBounds(window)
       const ok = switcherBridge.startSession(request.sessionId, handle, {
         bounds,
@@ -222,7 +250,7 @@ export function registerTabSwitcherHandlers(): void {
     TAB_SWITCHER_UPDATE_CHANNEL,
     (event, request: TabSwitcherUpdateRequest): boolean => {
       const window = BrowserWindow.fromWebContents(event.sender)
-      if (!window) {
+      if (!window || activeSessions.get(request.sessionId)?.windowId !== window.id) {
         return false
       }
       const bounds = getWindowContentBounds(window)
@@ -362,6 +390,9 @@ function registerGlobalCtrlTabShortcut(): void {
         },
       })
       isCtrlSwitcherSessionActive = true
+      ctrlSwitcherDeactivateCleanup = onProfileSpaceDeactivated(target, () => {
+        finishCtrlSwitcherSessionFromMain({ kind: 'cancel' }, target)
+      })
       ensureCtrlSwitcherNativeReleasePoll()
     }
 
@@ -388,7 +419,13 @@ function registerGlobalCtrlTabShortcut(): void {
   }
 
   app.on('browser-window-focus', updateRegistration)
-  app.on('browser-window-blur', updateRegistration)
+  app.on('browser-window-blur', (_event, window) => {
+    const owner = getCtrlSwitcherOwnerWindow()
+    if (owner && (window.id === owner.id || window.id === profileSpaceHost(owner).id)) {
+      finishCtrlSwitcherSessionFromMain({ kind: 'cancel' }, owner)
+    }
+    updateRegistration()
+  })
   app.on('will-quit', () => {
     clearCtrlSwitcherNativeReleasePoll()
     globalShortcut.unregister('Control+Tab')

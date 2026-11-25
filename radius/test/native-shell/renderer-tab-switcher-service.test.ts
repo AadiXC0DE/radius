@@ -438,6 +438,40 @@ test('cancel closes without activation while commit activates the selected targe
   assert.equal(service.getHighlightedTabId(), null)
 })
 
+test('startup cancellation preserves the active tab through a late native-start reply', async () => {
+  const { dependencies } = createDependencies()
+  const service = new RendererTabSwitcherService(dependencies)
+  const activations: ActivationCall[] = []
+  const snapshot = sourceSnapshot({ activeTabId: 1, activations, tabIds: [1, 2] })
+  snapshot.setActiveTab = async (tabId, options) => {
+    activations.push({ tabId, options })
+    snapshot.activeTabId = tabId
+  }
+  const source = new FakeSource(snapshot)
+  const transport = new FakeTransport()
+  const pendingStart = deferred<boolean>()
+  transport.startHandler = () => pendingStart.promise
+  const owner = {}
+  service.bind(owner, binding(source, transport))
+  try {
+    transport.emit({ kind: 'advance' })
+    assert.equal(transport.startRequests[0].selectedIndex, 1)
+    // Main's queued startup callback must send cancellation, not commit,
+    // when native Escape was pending alongside Control release.
+    transport.emit({ kind: 'cancel' })
+    await flushAsync()
+    assert.equal(source.getSnapshot().activeTabId, 1)
+    assert.deepEqual(activations, [])
+    pendingStart.resolve(true)
+    await flushAsync()
+    assert.equal(source.getSnapshot().activeTabId, 1)
+    assert.deepEqual(activations, [])
+    assert.equal(service.getHighlightedTabId(), null)
+  } finally {
+    service.release(owner)
+  }
+})
+
 test('failed and rejected starts clear the session and allow a later retry', async () => {
   const { dependencies } = createDependencies()
   const service = new RendererTabSwitcherService(dependencies)

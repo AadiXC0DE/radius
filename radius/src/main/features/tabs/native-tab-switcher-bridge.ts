@@ -58,6 +58,7 @@ export interface NativeTabSwitcherUpdatePayload {
 }
 
 interface NativeTabSwitcherModule {
+  consumeCancellation: (sessionId: string) => boolean
   consumeControlModifierRelease?: (sessionId: string) => boolean
   endSession: (sessionId: string) => boolean
   isControlModifierPressed?: () => boolean
@@ -71,6 +72,7 @@ interface NativeTabSwitcherModule {
 }
 
 export interface NativeTabSwitcherBridge {
+  consumeCancellation: (sessionId: string) => boolean
   consumeControlModifierRelease: (sessionId: string) => boolean
   endSession: (sessionId: string) => boolean
   isAvailable: () => boolean
@@ -93,6 +95,9 @@ function load(): NativeTabSwitcherModule | null {
 
 export function createNativeTabSwitcherBridge(): NativeTabSwitcherBridge {
   return {
+    consumeCancellation(sessionId) {
+      return load()?.consumeCancellation(sessionId) ?? false
+    },
     consumeControlModifierRelease(sessionId) {
       return load()?.consumeControlModifierRelease?.(sessionId) ?? false
     },

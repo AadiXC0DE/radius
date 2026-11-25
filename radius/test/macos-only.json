@@ -5,6 +5,7 @@
     "test/browser-harness/browser-page-session-electron.test.ts",
     "test/browser-harness/key-dispatch.test.ts",
     "test/browser-harness/live-cursor-electron.test.mjs",
+    "test/browser-surfaces/tab-switcher-native.test.ts",
     "test/chat-streaming/worked-disclosure-layout-radius-e2e.test.mjs",
     "test/chat/application-icons-native.test.mjs",
     "test/chat/chat-restoration-radius-e2e.test.mjs",
