@@ -5,6 +5,7 @@ import { cn } from '@inspector/ui';
 import { rehypeStreamingTokens } from './rehypeStreamingTokens';
 import { normalizeCodeFences } from './normalizeCodeFences';
 import { MarkdownImage } from './MarkdownImage';
+import { remarkFileCitations } from './remarkFileCitations';
 export { normalizeCodeFences } from './normalizeCodeFences';
 const STREAMING_REHYPE_PLUGINS = [
     [rehypeStreamingTokens, { enabled: true }],
@@ -92,7 +93,7 @@ export function MarkdownMessage({ text, variant = 'assistant', className, compon
             : variant === 'compact'
                 ? 'text-xs leading-relaxed text-neutral-800 dark:text-neutral-200'
                 : 'text-sm leading-relaxed text-neutral-900 dark:text-neutral-100', className)}>
-      <Streamdown mode="streaming" components={mergedComponents} remarkPlugins={[remarkGfm]} rehypePlugins={(isStreaming ? STREAMING_REHYPE_PLUGINS : SETTLED_REHYPE_PLUGINS)} isAnimating={isStreaming} parseIncompleteMarkdown={isStreaming} controls={false}>
+      <Streamdown mode="streaming" components={mergedComponents} remarkPlugins={[remarkGfm, remarkFileCitations]} rehypePlugins={(isStreaming ? STREAMING_REHYPE_PLUGINS : SETTLED_REHYPE_PLUGINS)} isAnimating={isStreaming} parseIncompleteMarkdown={isStreaming} controls={false}>
         {normalizedText}
       </Streamdown>
     </div>);

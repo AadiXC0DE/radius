@@ -7,6 +7,7 @@ import { cn } from '@inspector/ui'
 import { rehypeStreamingTokens } from './rehypeStreamingTokens'
 import { normalizeCodeFences } from './normalizeCodeFences'
 import { MarkdownImage } from './MarkdownImage'
+import { remarkFileCitations } from './remarkFileCitations'
 
 export { normalizeCodeFences } from './normalizeCodeFences'
 
@@ -154,7 +155,7 @@ export function MarkdownMessage({
       <Streamdown
         mode="streaming"
         components={mergedComponents as never}
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkFileCitations]}
         rehypePlugins={(isStreaming ? STREAMING_REHYPE_PLUGINS : SETTLED_REHYPE_PLUGINS) as never}
         isAnimating={isStreaming}
         parseIncompleteMarkdown={isStreaming}
