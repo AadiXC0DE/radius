@@ -115,7 +115,17 @@
 }
 
 - (void)windowWillClose:(NSNotification*)notification {
+  NSWindow* returnWindow = self.shortcutReturnWindow;
+  NSResponder* returnResponder = self.shortcutReturnResponder;
+  BOOL restoreFocus = self.shortcutReference && returnWindow.visible;
+  self.shortcutReturnWindow = nil;
+  self.shortcutReturnResponder = nil;
+  self.shortcutReference = NO;
   InvokeCloseCallback();
+  if (restoreFocus) {
+    [returnWindow makeKeyAndOrderFront:nil];
+    if (returnResponder) [returnWindow makeFirstResponder:returnResponder];
+  }
 }
 
 @end

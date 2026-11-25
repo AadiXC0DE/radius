@@ -124,15 +124,19 @@
   if (event.type != NSEventTypeKeyDown) return NO;
   NSEventModifierFlags modifiers = event.modifierFlags &
     (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift);
-  if (modifiers != NSEventModifierFlagCommand) return NO;
+  BOOL dismissReference = self.shortcutReference && [self.selectedPaneId isEqual:@"shortcuts"] &&
+                          modifiers == 0 && event.keyCode == 53;
+  if (modifiers != NSEventModifierFlagCommand && !dismissReference) return NO;
   NSString* key = event.charactersIgnoringModifiers;
   BOOL back = [key isEqualToString:@"["];
-  BOOL close = [key.lowercaseString isEqualToString:@"w"];
+  BOOL close = dismissReference || [key.lowercaseString isEqualToString:@"w"];
   if (!back && ![key isEqualToString:@"]"] && !close) return NO;
   NSWindow* source = event.window;
   NSWindow* root = source;
   while (root && root != self.window) root = root.parentWindow ?: root.sheetParent;
   if (root != self.window) return NO;
+  // A child popup owns Escape until it is dismissed.
+  if (dismissReference && source != self.window) return NO;
 
   // Recording owns every chord, even those also used by settings navigation.
   if ([source.firstResponder isKindOfClass:ShortcutRecorderControl.class] &&
@@ -148,6 +152,10 @@
   }
   if (self.window.attachedSheet || NSApp.modalWindow) return YES;
   for (NSWindow* child in self.window.childWindows) {
+    // ScreenCaptureKit adds AppKit's non-modal sharing badge as a child of
+    // captured windows. It is not a Settings confirmation or input surface.
+    Class sharingIndicator = NSClassFromString(@"NSLocalWindowSharingWindow");
+    if (sharingIndicator && [child isKindOfClass:sharingIndicator]) continue;
     if (![child isKindOfClass:RadiusSettingsMenuPanel.class] &&
         ![child isKindOfClass:RadiusSettingsPopoverWindow.class]) return YES;
   }

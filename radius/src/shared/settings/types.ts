@@ -5,6 +5,7 @@ import type {
   BrowserShortcutCategory,
   BrowserShortcutConflictPolicy,
   BrowserShortcutId,
+  BrowserShortcutSnapshotEntry,
 } from '@shared/shortcuts/contracts'
 import type { ProjectGitOpenFileExternalApp } from '@shared/project-git/contracts'
 import type {
@@ -77,6 +78,8 @@ export type SettingsIconId =
   | 'info'
 
 export type SettingsWindowShowOptions = {
+  /** Open the live Shortcuts pane as a keyboard-first reference. */
+  shortcutReference?: boolean
   section?: string
   profileId?: string
   workspacePath?: string
@@ -334,6 +337,7 @@ export type NativeSettingsProfilesPaneSnapshot = {
 }
 
 export type NativeSettingsShortcutsPaneSnapshot = BrowserKeybindingsSnapshot & {
+  commands: Array<BrowserShortcutSnapshotEntry & { alternateDisplays?: string[] }>
   categories: Array<{ id: BrowserShortcutCategory; label: string }>
   selectedCommandId?: BrowserShortcutId
   selectedCategory?: BrowserShortcutCategory | 'all'
@@ -400,6 +404,7 @@ export type NativeSettingsSnapshot = {
   appearance?: 'light' | 'dark' | 'system'
   resolvedAppearance?: 'light' | 'dark'
   metadata: {
+    shortcutReference?: boolean
     profileId?: string
     workspacePath?: string
     spaceId?: string

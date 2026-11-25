@@ -73,6 +73,20 @@
   NSDictionary* snapshot = ParseSnapshotJson(snapshotJson);
   if (!snapshot) return NO;
 
+  self.shortcutReference = [snapshot[@"metadata"][@"shortcutReference"] boolValue];
+  if (self.shortcutReference) {
+    // Reopening from Help while already here must not replace the browser
+    // responder with Settings' field editor.
+    if (NSApp.keyWindow && NSApp.keyWindow != self.window) {
+      self.shortcutReturnWindow = NSApp.keyWindow;
+      self.shortcutReturnResponder = NSApp.keyWindow.firstResponder;
+    }
+    self.shortcutSearchQuery = @"";
+    self.selectedShortcutCategory = @"all";
+  } else {
+    self.shortcutReturnWindow = nil;
+    self.shortcutReturnResponder = nil;
+  }
   self.snapshot = snapshot;
   self.selectedPaneId = NativeString(DictionaryValue(snapshot, @"selectedPaneId"), @"account");
   self.selectedProfileId = NativeString(DictionaryValue(DictionaryValue(snapshot, @"metadata"), @"profileId"), @"");
@@ -85,6 +99,10 @@
   RadiusAgentActivateApp();
   [self showWindow:nil];
   [self.window makeKeyAndOrderFront:nil];
+  if (self.shortcutReference) {
+    [self.scrollView.contentView scrollToPoint:NSMakePoint(0, -[self settingsContentTopInset])];
+    [self.window makeFirstResponder:self.shortcutSearchField];
+  }
   if ([DictionaryValue(DictionaryValue(snapshot, @"metadata"), @"createProfile") boolValue]) {
     [self showCreateProfileSheet:nil];
   }
@@ -205,6 +223,11 @@
     BOOL retainAppearance=[self.selectedPaneId isEqual:@"appearance"] && self.appearancePicker &&
       [[self segmentedStructureForPane:SnapshotPane(self.snapshot,@"appearance")]
         isEqual:[self segmentedStructureForPane:SnapshotPane(snapshot,@"appearance")]];
+    BOOL retainShortcuts = [self.selectedPaneId isEqual:@"shortcuts"] &&
+                           [SnapshotPane(self.snapshot, @"shortcuts") isEqual:SnapshotPane(snapshot, @"shortcuts")];
+    BOOL restoreShortcutSearch = [self.selectedPaneId isEqual:@"shortcuts"] && self.shortcutSearchField.currentEditor &&
+                                 self.shortcutSearchField.currentEditor == self.window.firstResponder;
+    NSRange shortcutSelection = restoreShortcutSearch ? self.shortcutSearchField.currentEditor.selectedRange : NSMakeRange(0, 0);
     BOOL retainSegments = [[self segmentedStructureForPane:SnapshotPane(self.snapshot,self.selectedPaneId)]
       isEqual:[self segmentedStructureForPane:SnapshotPane(snapshot,self.selectedPaneId)]];
     self.snapshot = snapshot;
@@ -215,7 +238,9 @@
     [self applyAppearanceFromSnapshot];
     [self rebuildToolbar];
     NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"account");
-    if (retainAppIcons) {
+    if (retainShortcuts) {
+      // Background settings/auth refreshes must not tear down the live filter.
+    } else if (retainAppIcons) {
       self.appIconPicker.options=nextIcons;
     } else if (retainAppearance) {
       [self selectAppearancePreference:NativeString(snapshot[@"appearance"],@"system")];
@@ -228,6 +253,12 @@
       if (!segmentsUpdated && !checkboxesUpdated && ![self applyChatPaneSnapshotIfPossible:pane]) [self rebuildPaneContent];
     } else if (![self applyChatPaneSnapshotIfPossible:pane]) {
       [self rebuildPaneContent];
+    }
+    if (!retainShortcuts && restoreShortcutSearch) {
+      [self.window makeFirstResponder:self.shortcutSearchField];
+      NSUInteger length = self.shortcutSearchField.stringValue.length;
+      NSUInteger location = MIN(shortcutSelection.location, length);
+      self.shortcutSearchField.currentEditor.selectedRange = NSMakeRange(location, MIN(shortcutSelection.length, length - location));
     }
     return YES;
   } @catch (NSException* exception) {

@@ -81,6 +81,9 @@
 @property(nonatomic, copy) NSString* selectedShortcutCategory;
 @property(nonatomic, copy) NSString* shortcutSearchQuery;
 @property(nonatomic, strong) NSTextField* shortcutSearchField;
+@property(nonatomic) BOOL shortcutReference;
+@property(nonatomic, weak) NSWindow* shortcutReturnWindow;
+@property(nonatomic, weak) NSResponder* shortcutReturnResponder;
 @property(nonatomic, strong) RadiusSettingsQuestionPanel* shortcutResetPanel;
 @property(nonatomic, strong) RadiusSettingsQuestionPanel* spaceDeletePanel;
 @property(nonatomic, weak) ShortcutListView* shortcutListView;

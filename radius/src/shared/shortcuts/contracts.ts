@@ -17,6 +17,7 @@ export type BrowserShortcutMenuId =
   | 'history'
   | 'window'
   | 'developer'
+  | 'help'
 
 export type BrowserShortcutCategory =
   | 'radius'
@@ -95,6 +96,7 @@ export type BrowserShortcutId =
   | 'actions.open'
   | 'app.open-config'
   | 'help.contact'
+  | 'help.shortcuts'
   | 'chat.new'
   | 'terminal.new'
   | 'tabs.split-left'
@@ -281,6 +283,16 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   { id: 'actions.open', label: 'Actions', description: 'Search and run Radius actions.', category: 'radius', accelerator: 'CommandOrControl+Shift+P' },
   { id: 'app.open-config', label: 'Open config.toml', description: 'Edit settings, shortcuts and Actions in one file.', category: 'radius', accelerator: null, target: 'main' },
   { id: 'help.contact', label: 'Contact the Team', description: 'Get help with Radius.', category: 'help', accelerator: null },
+  {
+    id: 'help.shortcuts',
+    label: 'Keyboard Shortcuts',
+    description: 'Search all keyboard shortcuts, including your custom bindings.',
+    category: 'help',
+    accelerator: 'Command+Shift+/',
+    platforms: ['darwin'],
+    target: 'main',
+    menu: { menuId: 'help', order: 10 },
+  },
   ...COMPOSER_SHORTCUTS.map(({ action, label, accelerator }): BrowserShortcutDefinition => ({
     id: `chat.${action}`, label, accelerator, category: 'radius', target: 'renderer', register: 'never-global',
     description: action.startsWith('provider-') || action.startsWith('model-select-')

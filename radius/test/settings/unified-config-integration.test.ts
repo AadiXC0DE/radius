@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import { parse } from 'smol-toml'
+import { buildShortcutReference } from '../../src/shared/settings/shortcut-reference'
 
 test('Settings, shortcuts, custom commands and legacy stores share one configuration authority', async t => {
   const root = resolve(import.meta.dirname, '../..')
@@ -82,6 +83,14 @@ test('Settings, shortcuts, custom commands and legacy stores share one configura
   file.update([{ path: ['actions', 'custom'], value: [{ id: 'custom.dashboard', label: 'Dashboard', command: 'browser.open-url', args: { url: 'https://example.test', target: 'new-tab' } }] }])
   api.setKeybindingOverride('custom.dashboard', 'CommandOrControl+Shift+Alt+K')
   assert.ok(api.getBrowserKeybindingsSnapshot().commands.some(command => command.id === 'custom.dashboard' && command.accelerator))
+  const reference = buildShortcutReference(api.getBrowserKeybindingsSnapshot())
+  assert.equal(reference.commands.find(command => command.id === 'custom.dashboard')?.display, '⌥⇧⌘K')
+  assert.equal(reference.commands.find(command => command.id === 'tabs.close')?.accelerator, null)
+  if (process.platform === 'darwin') {
+    api.setKeybindingOverride('help.shortcuts', 'F8')
+    assert.equal(buildShortcutReference(api.getBrowserKeybindingsSnapshot()).commands.find(command => command.id === 'help.shortcuts')?.display, 'F8')
+    api.resetKeybinding('help.shortcuts')
+  }
   file.update([{ path: ['actions', 'overrides', 'custom.dashboard', 'visible'], value: false }])
   assert.ok(api.getBrowserKeybindingsSnapshot().commands.find(command => command.id === 'custom.dashboard')?.accelerator, 'hiding from Actions does not unbind a shortcut')
   api.writeProfilePreferences([{ id: 'default', name: 'Default', avatar: '', partition: 'persist:default', createdAtMs: 1 }], 'default')

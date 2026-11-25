@@ -8454,6 +8454,13 @@ app.whenReady().then(async () => {
       'app.open-settings': () => {
         openSettingsWindow({ profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined })
       },
+      'help.shortcuts': () => {
+        openSettingsWindow({
+          section: 'shortcuts',
+          shortcutReference: true,
+          profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+        })
+      },
       'app.new-incognito-window': () => {
         void openPrivateBrowsingWindow()
       },

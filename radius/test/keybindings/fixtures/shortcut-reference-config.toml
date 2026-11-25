@@ -1,0 +1,11 @@
+version = 1
+
+[shortcuts]
+"tabs.new" = ["Command+Alt+T", "Control+Alt+T"]
+"custom.dashboard" = ["Command+Alt+K"]
+
+[[actions.custom]]
+id = "custom.dashboard"
+label = "S09 Dashboard"
+command = "browser.open-url"
+args = { url = "https://example.test/dashboard", target = "new-tab" }

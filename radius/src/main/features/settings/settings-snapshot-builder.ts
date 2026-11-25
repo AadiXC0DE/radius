@@ -67,7 +67,7 @@ import {
 import { getAgentAuthStatuses } from '@main/lib/agent-auth/agent-auth-service'
 import { getWorkOSAuthSession } from '@main/lib/workos-auth'
 import { getWorkOSAuthUserDisplayName } from '@shared/workos-auth/user'
-import { BROWSER_SHORTCUT_CATEGORIES } from '@shared/shortcuts/contracts'
+import { buildShortcutReference } from '@shared/settings/shortcut-reference'
 import { getBrowserKeybindingsSnapshot } from '@main/lib/keybindings/keybindings-store'
 import {
   getBrowserShellUpdateState,
@@ -1456,15 +1456,7 @@ export async function buildNativeSettingsSnapshot(
           title: label,
           toolbarLabel: pane.toolbarLabel,
           toolbarIcon: pane.toolbarIcon,
-          shortcuts: {
-            ...getBrowserKeybindingsSnapshot(),
-            categories: BROWSER_SHORTCUT_CATEGORIES.map((category) => ({
-              id: category.id,
-              label: category.label,
-            })),
-            selectedCommandId: 'tabs.new',
-            selectedCategory: 'all',
-          },
+          shortcuts: buildShortcutReference(getBrowserKeybindingsSnapshot()),
         }
         break
 
@@ -1685,6 +1677,7 @@ export async function buildNativeSettingsSnapshot(
     appearance: appearanceSnapshot.preference,
     resolvedAppearance: appearanceSnapshot.resolvedTheme,
     metadata: {
+      shortcutReference: options?.shortcutReference,
       profileId: options?.profileId,
       workspacePath: options?.workspacePath,
       spaceId: options?.spaceId,

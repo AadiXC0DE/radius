@@ -520,6 +520,13 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
     ],
   })
 
+  const helpItems = shortcutMenuItems('help', shortcutSnapshot)
+  if (helpItems.length) {
+    // Explicit registry accelerator also handles AppKit's usual Cmd+? Help
+    // chord when a native ContentView owns the first responder.
+    template.push({ label: 'Help', role: 'help', submenu: helpItems })
+  }
+
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
   installDockMenu(deps)
 }

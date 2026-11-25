@@ -18,6 +18,7 @@ for (const [shortcutId, defaultKey, remappedKey] of [
   ['tabs.split-down', 'Command+Shift+D', 'Command+Alt+Shift+D'],
   ['tabs.focus-previous-pane', 'Control+Alt+Left', 'Control+Alt+Shift+Left'],
   ['tabs.focus-next-pane', 'Control+Alt+Right', 'Control+Alt+Shift+Right'],
+  ['help.shortcuts', 'Command+Shift+/', 'F8'],
 ] as const) {
 test(`main ${defaultKey} registration targets ${shortcutId} and respects focus, remapping and disable`, () => {
   const registered = new Map<string, () => void>()
@@ -49,7 +50,13 @@ test(`main ${defaultKey} registration targets ${shortcutId} and respects focus, 
         register: (key: string, handler: () => void) => { registered.set(key, handler); return true },
         unregister: (key: string) => registered.delete(key),
       } },
-    '@shared/shortcuts/contracts': contracts,
+    '@shared/shortcuts/contracts': {
+      ...contracts,
+      // Imported functions retain the test runner's platform, not the VM's.
+      // Keep this macOS registration fixture portable on Linux CI as well.
+      isShortcutEnabledOnPlatform: (shortcut: contracts.BrowserShortcutDefinition) =>
+        contracts.isShortcutEnabledOnPlatform(shortcut, 'darwin'),
+    },
     '@main/lib/browser-shell-windows': {
       getFocusedBrowserShellWindow: () => focused ? owner : null,
       findHostBrowserShellWindow: () => owner,
@@ -75,11 +82,16 @@ test(`main ${defaultKey} registration targets ${shortcutId} and respects focus, 
     refreshBrowserShortcuts: () => void }
   vm.runInNewContext(executable, { exports, process: { platform: 'darwin', env: {} }, console,
     require: (name: string) => { assert.ok(name in modules, name); return modules[name] } })
-  exports.registerBrowserShortcuts({ mainHandlers: {} })
+  exports.registerBrowserShortcuts({ mainHandlers: {
+    'help.shortcuts': (options: { targetWindow: unknown }) => {
+      assert.equal(options.targetWindow, owner, 'Main reference handler receives the owning browser window')
+      sent.push({ channel: 'main', payload: { id: 'help.shortcuts' } })
+    },
+  } })
   const hasTerminalAlternate = shortcutId === 'terminal.split-down'
   assert.deepEqual([...registered.keys()].sort(), hasTerminalAlternate ? [defaultKey, 'Control+`'] : [defaultKey])
   registered.get(defaultKey)!()
-  assert.equal(sent.at(-1)?.channel, contracts.BROWSER_SHORTCUT_TRIGGER_CHANNEL)
+  assert.equal(sent.at(-1)?.channel, shortcutId === 'help.shortcuts' ? 'main' : contracts.BROWSER_SHORTCUT_TRIGGER_CHANNEL)
   assert.equal(sent.at(-1)?.payload.id, shortcutId)
   if (hasTerminalAlternate) {
     registered.get('Control+`')!()

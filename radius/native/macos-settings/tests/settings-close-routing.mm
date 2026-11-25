@@ -28,6 +28,30 @@ static void Check(BOOL condition, NSString* message) {
 }
 @end
 
+// Model the observed AppKit recording badge without starting screen capture or
+// constructing the private system window. All other window behavior stays real.
+@interface SharingIndicatorRoutingWindow : NSWindow
+@end
+@implementation SharingIndicatorRoutingWindow
+- (BOOL)isKindOfClass:(Class)type {
+  if (type && [NSStringFromClass(type) isEqual:@"NSLocalWindowSharingWindow"]) return YES;
+  return [super isKindOfClass:type];
+}
+@end
+
+// Observe responder restoration without ever ordering a test window onscreen.
+@interface ReferenceReturnWindow : NSWindow
+@property(nonatomic) NSUInteger restoreRequests;
+@end
+@implementation ReferenceReturnWindow
+- (BOOL)isVisible {
+  return YES;
+}
+- (void)makeKeyAndOrderFront:(id)sender {
+  self.restoreRequests++;
+}
+@end
+
 @interface CloseRoutingController : PreferencesWindowController
 @property(nonatomic) BOOL vetoClose;
 @property(nonatomic) NSUInteger closeNotifications;
@@ -61,14 +85,75 @@ static NSEvent* Key(NSWindow* window, NSString* key = @"w", NSEventModifierFlags
                         characters:key
        charactersIgnoringModifiers:key
                          isARepeat:NO
-                           keyCode:13];
+                           keyCode:[key isEqual:@"\x1b"] ? 53 : 13];
 }
 static void Dispatch(NSWindow* window) { [NSApp sendEvent:Key(window)]; }
+
+static void CheckShortcutReferenceContent(void) {
+  PreferencesWindowController* controller = [[PreferencesWindowController alloc] init];
+  NSDictionary* command = @{
+    @"id" : @"custom.dashboard",
+    @"label" : @"My dashboard",
+    @"description" : @"Open my dashboard",
+    @"category" : @"radius",
+    @"accelerator" : @"Command+Alt+K",
+    @"display" : @"⌥⌘K",
+    @"normalizedAlternateAccelerators" : @[ @"control+alt+t" ],
+    @"alternateDisplays" : @[ @"⌃⌥T" ],
+  };
+  NSDictionary* pane = @{
+    @"id" : @"shortcuts",
+    @"label" : @"Keyboard Shortcuts",
+    @"kind" : @"shortcuts",
+    @"shortcuts" : @{@"commands" : @[ command ], @"categories" : @[ @{@"id" : @"radius", @"label" : @"Radius"} ]},
+  };
+  NSDictionary* snapshot = @{
+    @"selectedPaneId" : @"shortcuts",
+    @"selectedToolbarItemId" : @"shortcuts",
+    @"metadata" : @{},
+    @"toolbarItems" : @[ @{@"id" : @"shortcuts", @"paneId" : @"shortcuts", @"label" : @"Shortcuts"} ],
+    @"panes" : @{@"shortcuts" : pane},
+  };
+  controller.snapshot = snapshot;
+  controller.selectedPaneId = @"shortcuts";
+  controller.shortcutReference = YES;
+  [controller rebuildPaneContent];
+  Check([controller.shortcutSearchField.accessibilityLabel isEqual:@"Filter Shortcuts"], @"Reference has a labeled real native search field");
+  Check([[controller visibleShortcutCommandsForPane:pane] count] == 1, @"Custom command reaches native grouped results");
+  NSMutableArray<NSView*>* pending = [NSMutableArray arrayWithObject:controller.shortcutListView];
+  BOOL foundAlternate = NO;
+  while (pending.count) {
+    NSView* view = pending.lastObject;
+    [pending removeLastObject];
+    [pending addObjectsFromArray:view.subviews];
+    if ([view isKindOfClass:NSTextField.class] && [((NSTextField*)view).stringValue isEqual:@"⌃⌥T"]) {
+      foundAlternate = YES;
+      Check(NSContainsRect(view.superview.bounds, view.frame), @"Alternate binding fits inside its command group");
+    }
+  }
+  Check(foundAlternate, @"Alternate binding is visible, not just searchable metadata");
+  for (NSString* query in @[ @"dashboard", @"cmd+alt+k", @"ctrl+alt+t", @"⌃⌥T" ]) {
+    controller.shortcutSearchQuery = query;
+    Check([[controller visibleShortcutCommandsForPane:pane] count] == 1, @"Action, primary and alternate chord searches resolve custom binding");
+  }
+  controller.shortcutSearchQuery = @"no matching action";
+  [controller rebuildShortcutResultsForPane:pane];
+  Check([[controller visibleShortcutCommandsForPane:pane] count] == 0, @"No matches yields an empty result, never unrelated defaults");
+  controller.shortcutSearchQuery = @"dashboard";
+  controller.shortcutSearchField.stringValue = @"dashboard";
+  [controller.window makeFirstResponder:controller.shortcutSearchField];
+  NSTextField* search = controller.shortcutSearchField;
+  Check([controller updateWithSnapshotJson:JsonString(snapshot)], @"Background snapshot refresh succeeds");
+  Check(controller.shortcutSearchField == search, @"Unchanged refresh preserves the native input instance");
+  Check([controller.shortcutSearchField.stringValue isEqual:@"dashboard"], @"Refresh keeps the entered query");
+  Check(!controller.window.visible, @"Native content tests never order the window onscreen");
+}
 
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    CheckShortcutReferenceContent();
     CloseRoutingController* controller = [[CloseRoutingController alloc] init];
     // Replace only the test window, retaining the real controller/monitor.
     CloseRoutingWindow* window = (CloseRoutingWindow*)HiddenWindow(CloseRoutingWindow.class);
@@ -137,6 +222,48 @@ int main() {
     reopened.delegate = controller;
     Check([controller handleSettingsNavigationKeyEvent:Key(reopened, @"W", NSEventModifierFlagCommand | NSEventModifierFlagCapsLock)], @"Caps Lock still means Cmd+W");
     Check(reopened.closeRequests == 1, @"Reopened Settings retains the handler");
+    CloseRoutingWindow* reference = (CloseRoutingWindow*)HiddenWindow(CloseRoutingWindow.class);
+    controller.window = reference;
+    reference.delegate = controller;
+    controller.selectedPaneId = @"shortcuts";
+    Check(![controller handleSettingsNavigationKeyEvent:Key(reference, @"\x1b", 0)], @"Ordinary Settings keeps its Escape semantics");
+    controller.shortcutReference = YES;
+    Check(![controller handleSettingsNavigationKeyEvent:Key(browser, @"\x1b", 0)], @"Reference Escape is scoped to its own window");
+    Check(![controller handleSettingsNavigationKeyEvent:Key(reference, @"\x1b", NSEventModifierFlagShift)], @"Modified Escape is untouched");
+    NSWindow* referencePopup = HiddenWindow(RadiusSettingsMenuPanel.class);
+    [reference addChildWindow:referencePopup ordered:NSWindowAbove];
+    Check(![controller handleSettingsNavigationKeyEvent:Key(referencePopup, @"\x1b", 0)], @"A popup owns Escape before the reference");
+    [reference removeChildWindow:referencePopup];
+    [referencePopup orderOut:nil];
+    reference.fixtureSheet = modal;
+    [controller handleSettingsNavigationKeyEvent:Key(reference, @"\x1b", 0)];
+    Check(reference.closeRequests == 0, @"Escape cannot dismiss behind a sheet");
+    reference.fixtureSheet = nil;
+    ShortcutRecorderControl* referenceRecorder = [[ShortcutRecorderControl alloc] initWithFrame:NSMakeRect(0, 0, 160, 24)];
+    referenceRecorder.commandId = @"tabs.close";
+    [reference.contentView addSubview:referenceRecorder];
+    [reference makeFirstResponder:referenceRecorder];
+    Check(referenceRecorder.recordingShortcut, @"Reference recorder is active");
+    [controller handleSettingsNavigationKeyEvent:Key(reference, @"\x1b", 0)];
+    Check(reference.closeRequests == 0 && !referenceRecorder.recordingShortcut, @"First Escape cancels recording, not the reference");
+    [reference makeFirstResponder:nil];
+    ReferenceReturnWindow* returnWindow = (ReferenceReturnWindow*)HiddenWindow(ReferenceReturnWindow.class);
+    NSButton* returnField = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)];
+    [returnWindow.contentView addSubview:returnField];
+    controller.shortcutReturnWindow = returnWindow;
+    controller.shortcutReturnResponder = returnField;
+    // Older supported macOS versions may not expose the sharing badge class.
+    NSWindow* sharingIndicator = NSClassFromString(@"NSLocalWindowSharingWindow")
+                                   ? HiddenWindow(SharingIndicatorRoutingWindow.class)
+                                   : nil;
+    if (sharingIndicator) [reference addChildWindow:sharingIndicator ordered:NSWindowAbove];
+    NSUInteger priorCloses = controller.closeNotifications;
+    Check([controller handleSettingsNavigationKeyEvent:Key(reference, @"\x1b", 0)], @"Reference owns plain Escape");
+    Check(reference.closeRequests == 1 && controller.closeNotifications == priorCloses + 1, @"Reference closes exactly once");
+    Check(!controller.shortcutReference && !controller.shortcutReturnWindow && !controller.shortcutReturnResponder, @"Closing clears reference focus ownership");
+    Check(returnWindow.restoreRequests == 1 && returnWindow.firstResponder == returnField, @"Closing restores the originating window and exact responder");
+    if (sharingIndicator) [reference removeChildWindow:sharingIndicator];
+    [sharingIndicator orderOut:nil];
     Check(!NSApp.active, @"Test never activated the app");
     NSLog(@"PASS: %lu Settings close routing checks", (unsigned long)checks);
   }

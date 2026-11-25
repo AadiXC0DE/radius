@@ -10,6 +10,7 @@ enum RadiusNativeActionIcons {
     "app.new-incognito-window": "eye.slash",
     "app.close-window": "xmark.rectangle",
     "help.contact": "ellipsis.bubble",
+    "help.shortcuts": "keyboard",
 
     "tabs.new": "plus.rectangle.on.rectangle",
     "tabs.new-in-active-group": "folder.badge.plus",
