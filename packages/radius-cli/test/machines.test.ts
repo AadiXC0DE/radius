@@ -174,6 +174,15 @@ test('ssh failures are classified by what a person has to do about them', () => 
   assert.equal(login.details?.command, "radius machine add 'host'\\'';echo $HOME'")
   // A changed host key is a warning to investigate, never a command to paste.
   assert.equal(classifySshFailure('studio', { status: 255, stderr: 'REMOTE HOST IDENTIFICATION HAS CHANGED', timedOut: false }).details?.command, undefined)
+
+  // An Amika rig that turns this Mac's key away is not a password to type: nothing to run in a terminal would let it in.
+  const rig = classifySshFailure('amika:demo-mac', { status: 255, stderr: 'admin@demo-mac.9e8a.app-amika-dev.amika: Permission denied (publickey).', timedOut: false })
+  assert.equal(rig.kind, 'unreachable')
+  assert.equal(rig.message, 'demo-mac did not accept the key Amika uses from this Mac')
+  assert.equal(rig.details?.command, undefined)
+  assert.equal(rig.details?.hint, 'Check that `amika rig ssh demo-mac true` connects.')
+  // What a command run on the rig says about its own files is that command's, not a refused login.
+  assert.equal(classifySshFailure('amika:demo-mac', { status: 1, stderr: 'cat: /etc/secret: Permission denied', timedOut: false }).message, 'Cannot reach amika:demo-mac: cat: /etc/secret: Permission denied')
 })
 
 // --- the CLI against a scripted ssh ------------------------------------------
@@ -857,6 +866,8 @@ test('the app adds a Mac without asking: success, what needs a terminal, and wha
       'Host studio studio-lan', '  HostName Studio.local', '  User me', '',
       'Host github.com', '  User git', '',
       'Host *.internal', '  User ops', '',
+      // What Amika writes for a rig: for its own connections, not a Mac to add by this name.
+      'Host demo-mac.00000000-0000-4000-8000-000000000001.example.test', '  User admin', '',
     ].join('\n'))
     for (const name of names) process.env[name] = name === 'HOME' ? home : env[name]
     try {

@@ -53,12 +53,22 @@ export interface SshHost {
 }
 
 /**
+ * A name Amika writes into the ssh config for one of its rigs
+ * (`<rig>.<id>.<control plane>.amika`, in `~/.ssh/amika.conf`). It is for
+ * Amika's own connections: a rig is added as `amika:<rig>`.
+ */
+function isAmikaAlias(alias: string): boolean {
+  return alias.toLowerCase().endsWith('.amika')
+}
+
+/**
  * Hosts named in the person's ssh config that could be one of their Macs:
- * no patterns, and no Git forge entries. Never connects to anything.
+ * no patterns, no Git forge entries, and none of the names Amika writes there
+ * for its rigs. Never connects to anything.
  */
 export function listSshHosts(): SshHost[] {
   const added = readMachines()
-  return listSshConfigHosts().filter((host) => !host.gitOnly).map((host) => ({
+  return listSshConfigHosts().filter((host) => !host.gitOnly && !isAmikaAlias(host.alias)).map((host) => ({
     alias: host.alias,
     aliases: host.aliases,
     hostname: host.hostname,
