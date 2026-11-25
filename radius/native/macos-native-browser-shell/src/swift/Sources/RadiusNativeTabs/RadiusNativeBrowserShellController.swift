@@ -1344,6 +1344,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   }
   override func resignFirstResponder() -> Bool {
     let resigned = super.resignFirstResponder()
+    if resigned { groupHeaderView?.releasePointerFocus(from: self) }
     // AppKit still owns the responder transition here. Hiding a child while
     // it searches for the next responder can synchronously call us again.
     if resigned { DispatchQueue.main.async { [weak self] in
@@ -1686,6 +1687,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
 
   override func mouseDown(with event: NSEvent) {
     onInput?(event)
+    groupHeaderView?.recordFocusInput(event, owner: self)
     window?.makeFirstResponder(self)
     updatePresentation()
     // A press selects the tab at once. If the same gesture then drags it out
@@ -1738,6 +1740,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   }
 
   override func keyDown(with event: NSEvent) {
+    groupHeaderView?.recordFocusInput(event, owner: self)
     if event.keyCode == 53, pointerGesture.phase == .dragging {
       cancelActiveDrag()
       onCancelDrag?()

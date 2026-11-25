@@ -18,6 +18,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   private var keyObservers: [NSObjectProtocol] = []
   private var hovered = false
   private var rowFocused = false
+  private weak var pointerFocusOwner: NSView?
   private var dragging = false
   private var draggingFromThisGroup = false
   private var reducedMotion = false
@@ -56,13 +57,17 @@ final class RadiusNativeGroupHeaderView: NSView {
     leading.onHoverChanged = { [weak preview = preview] hovered in preview?.alphaValue = hovered ? 1 : 0.75 }
     for button in [leading, disclosure, trailing] {
       button.target = self
-      button.onFocusChanged = { [weak self] in
+      button.onFocusChanged = { [weak self, weak button] in
+        if let button, !button.isKeyboardFocused { self?.releasePointerFocus(from: button) }
         // NSWindow commits firstResponder after the responder methods return.
         // This one-shot event callback observes the committed owner, not the
         // old owner during resign/become. No focus polling is installed.
         DispatchQueue.main.async { [weak self] in self?.refreshFocus() }
       }
-      button.onInput = { [weak self] event in self?.onInput?(event) }
+      button.onInput = { [weak self, weak button] event in
+        if let button { self?.recordFocusInput(event, owner: button) }
+        self?.onInput?(event)
+      }
     }
     leading.action = #selector(togglePressed(_:))
     disclosure.action = #selector(togglePressed(_:))
@@ -134,7 +139,7 @@ final class RadiusNativeGroupHeaderView: NSView {
       preview.alphaValue = leading.isPointerHovered ? 1 : 0.75
     }
     preview.isHidden = !previewVisible
-    if previous?.groupID != next.groupID { refreshPointer() }
+    if previous?.groupID != next.groupID { pointerFocusOwner = nil; refreshPointer() }
     else if visibilityContextChanged { updateVisibility(animated: false) }
     if previous != next || geometryChanged { needsLayout = true }
   }
@@ -192,7 +197,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   }
   override func viewWillMove(toWindow newWindow: NSWindow?) {
     for observer in keyObservers { NotificationCenter.default.removeObserver(observer) }
-    keyObservers.removeAll(); hovered = false; rowFocused = false
+    keyObservers.removeAll(); hovered = false; rowFocused = false; pointerFocusOwner = nil
     updateVisibility(animated: false)
     super.viewWillMove(toWindow: newWindow)
   }
@@ -212,15 +217,40 @@ final class RadiusNativeGroupHeaderView: NSView {
       (window.map { bounds.intersection(visibleRect).contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false)
     updateVisibility(animated: false)
   }
-  func refreshFocus() { updateVisibility(animated: false) }
+  func recordFocusInput(_ event: NSEvent, owner: NSView) {
+    switch event.type {
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown: pointerFocusOwner = owner
+    case .keyDown: pointerFocusOwner = nil
+    default: return
+    }
+    updateVisibility(animated: false)
+  }
+
+  func refreshFocus() {
+    if window?.firstResponder !== pointerFocusOwner { pointerFocusOwner = nil }
+    updateVisibility(animated: false)
+  }
+
+  func releasePointerFocus(from owner: NSView) {
+    // Clear the origin synchronously, without hiding controls inside AppKit's
+    // responder transition. A keyboard round trip may finish before callbacks.
+    if pointerFocusOwner === owner { pointerFocusOwner = nil }
+  }
 
   private func updateVisibility(animated: Bool) {
     let parentFocused = superview.map { window?.firstResponder === $0 } ?? false
     let controlFocused = (window?.firstResponder as? NSView).map { $0.isDescendant(of: self) } == true
     disclosureVisible = RadiusNativeGroupHeaderChrome.controlsVisible(rowFocused: parentFocused,
       controlFocused: controlFocused, hovered: hovered, dragging: dragging)
-    actionVisible = RadiusNativeGroupHeaderChrome.controlsVisible(rowFocused: parentFocused,
-      controlFocused: controlFocused, hovered: hovered, dragging: dragging, sourceGroupHover: draggingFromThisGroup)
+    // Clicking a row/disclosure leaves it first responder after expanding.
+    // That pointer-origin focus must not latch the destructive close action.
+    // Keyboard input or focus transferred to another control still reveals it;
+    // project actions and disclosure presentation retain their existing policy.
+    let focusRevealsAction = state?.project == true || pointerFocusOwner == nil ||
+      window?.firstResponder !== pointerFocusOwner
+    actionVisible = RadiusNativeGroupHeaderChrome.controlsVisible(rowFocused: parentFocused && focusRevealsAction,
+      controlFocused: controlFocused && focusRevealsAction, hovered: hovered, dragging: dragging,
+      sourceGroupHover: draggingFromThisGroup)
     for button in [disclosure, projectMenu, trailing] {
       let target: CGFloat = (button === trailing ? actionVisible : disclosureVisible) ? 1 : 0
       // Opacity-hidden controls remain keyboard/AX reachable, like production

@@ -15,7 +15,7 @@ final class RadiusNativeGroupHeaderHoverTests: XCTestCase {
     view.subviews.flatMap { [$0] + descendants($0) }
   }
 
-  private func withShell(_ body: (RadiusNativeBrowserShellController, HoverWindow,
+  private func withShell(project: Bool = true, _ body: (RadiusNativeBrowserShellController, HoverWindow,
     [RadiusNativeGroupHeaderView], [RadiusNativeTabRowView]) throws -> Void) throws {
     _ = NSApplication.shared
     let window = HoverWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 640),
@@ -27,13 +27,13 @@ final class RadiusNativeGroupHeaderHoverTests: XCTestCase {
     let suite = "GroupHeaderHover.\(UUID().uuidString)"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     let groups = (1...3).map {
-      RadiusNativeTabGroup(id: "group-\($0)", name: "Worktree \($0)", tabIds: [$0], projectId: "project")
+      RadiusNativeTabGroup(id: "group-\($0)", name: "Worktree \($0)", tabIds: [$0], projectId: project ? "project" : nil)
     }
     let state = RadiusNativeBrowserShellState(shellId: suite, activeTabId: 1, sidebarWidth: 300,
       tabs: (1...3).map { .init(tabId: $0, title: "Chat \($0)", active: $0 == 1) },
-      tabGroups: groups, tabSections: [.init(id: "project", title: "Project", groupIds: groups.map(\.id))])
+      tabGroups: groups, tabSections: project ? [.init(id: "project", title: "Project", groupIds: groups.map(\.id))] : [])
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
-      intentHandler: { _ in }, sidebarPreferenceStore: .init(defaults: defaults))
+      intentHandler: { _ in }, sidebarPreferenceStore: .init(defaults: defaults), applicationIsActive: { true })
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     defer {
@@ -91,6 +91,83 @@ final class RadiusNativeGroupHeaderHoverTests: XCTestCase {
         assertControls(headers, visible: nil)
         XCTAssertTrue(tabs[index].debugIsPointerHovered, "Tab close hover must keep working")
       }
+    }
+  }
+
+  func testMouseFocusedGroupHidesCloseAfterLeavingAndReentering() throws {
+    try withShell(project: false) { controller, window, headers, tabs in
+      let header = headers[0]
+      let row = try XCTUnwrap(header.superview as? RadiusNativeTabRowView)
+      let close = try XCTUnwrap(header.accessibleControls.last)
+      for _ in 0..<3 {
+        try move(to: header, controller: controller, window: window)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+          let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: window.pointer,
+            modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 1, clickCount: 1, pressure: 0))
+          if type == .leftMouseDown { row.mouseDown(with: event) } else { row.mouseUp(with: event) }
+        }
+        XCTAssertTrue(window.firstResponder === row)
+        XCTAssertEqual(close.alphaValue, 1)
+        try move(to: tabs[0], controller: controller, window: window)
+        header.refreshFocus()
+        XCTAssertEqual(close.alphaValue, 0, "Pointer-acquired focus must not latch the close button")
+        XCTAssertNil(header.hitTest(header.convert(
+          NSPoint(x: close.frame.midX, y: close.frame.midY), to: row)))
+      }
+    }
+  }
+
+  func testKeyboardActivationAndFocusRoundTripRevealCloseWithoutHover() throws {
+    try withShell(project: false) { _, window, headers, _ in
+      let header = headers[0]
+      let row = try XCTUnwrap(header.superview as? RadiusNativeTabRowView)
+      let close = try XCTUnwrap(header.accessibleControls.last)
+      let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero,
+        modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 1, clickCount: 1, pressure: 0))
+      row.mouseDown(with: down)
+      header.refreshFocus()
+      XCTAssertEqual(close.alphaValue, 0)
+      let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: 2, windowNumber: window.windowNumber, context: nil, characters: "\r",
+        charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+      row.keyDown(with: key)
+      XCTAssertEqual(close.alphaValue, 1, "Keyboard activation intentionally reveals the action")
+
+      row.mouseDown(with: down)
+      header.refreshFocus()
+      XCTAssertEqual(close.alphaValue, 0)
+      XCTAssertTrue(window.makeFirstResponder(nil))
+      XCTAssertTrue(window.makeFirstResponder(row))
+      header.refreshFocus()
+      XCTAssertEqual(close.alphaValue, 1, "Fresh keyboard/AX focus is not suppressed by an earlier click")
+    }
+  }
+
+  func testPointerFocusedToggleHidesCloseButControlTraversalRevealsIt() throws {
+    try withShell(project: false) { _, window, headers, _ in
+      let header = headers[0]
+      let toggle = try XCTUnwrap(header.accessibleControls.first as? RadiusNativeTabChromeButton)
+      let close = try XCTUnwrap(header.accessibleControls.last)
+      XCTAssertTrue(window.makeFirstResponder(toggle))
+      let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero,
+        modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+        eventNumber: 1, clickCount: 1, pressure: 0))
+      // The real button forwards this before entering NSButton's tracking loop.
+      toggle.onInput?(down)
+      header.refreshFocus()
+      XCTAssertEqual(close.alphaValue, 0)
+      header.setPointerHovered(true)
+      XCTAssertEqual(close.alphaValue, 1)
+      header.setPointerHovered(false)
+      XCTAssertEqual(close.alphaValue, 0)
+      XCTAssertTrue(window.makeFirstResponder(close))
+      header.refreshFocus()
+      XCTAssertEqual(close.alphaValue, 1)
+      XCTAssertTrue(window.makeFirstResponder(nil))
+      header.refreshFocus()
+      XCTAssertEqual(close.alphaValue, 0)
     }
   }
 
