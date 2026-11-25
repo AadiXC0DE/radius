@@ -1,4 +1,4 @@
-import { isChatPageUrl } from '../../../../shared/chat/chat-url.ts'
+import { isChatPageUrl, parseSubagentPageUrl } from '../../../../shared/chat/chat-url.ts'
 import {
   parseFileViewerPageUrl,
   parseProjectSettingsPageUrl,
@@ -32,6 +32,11 @@ function createChatPageDoneFaviconSvg(strokeColor: string): string {
 function encodeSvgDataUri(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
+
+// The child chat uses the same flower silhouette as native subagent receipts.
+export const SUBAGENT_PAGE_FAVICON_DATA_URI = encodeSvgDataUri(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24">${[0, 60, 120, 180, 240, 300].map(angle => `<ellipse cx="12" cy="7.4" rx="4.3" ry="6.6" transform="rotate(${angle} 12 12)" fill="#a783ee" fill-opacity=".52" stroke="#a783ee" stroke-width=".5"/>`).join('')}</svg>`,
+)
 
 const CHAT_PAGE_STREAMING_FAVICON_SVG = createChatPageStreamingFaviconSvg(RADIUS_INTERNAL_PAGE_FAVICON_LIGHT_COLOR)
 const CHAT_PAGE_STREAMING_DARK_FAVICON_SVG = createChatPageStreamingFaviconSvg(RADIUS_INTERNAL_PAGE_FAVICON_DARK_COLOR)
@@ -223,6 +228,8 @@ export function getBrowserTabFaviconsForUrl(
   const override = faviconOverride?.trim()
   if (override) return [override]
 
+  if (parseSubagentPageUrl(url)) return [SUBAGENT_PAGE_FAVICON_DATA_URI]
+
   if (isChatPageUrl(url)) {
     if (status === 'streaming') return [getChatPageConversationFaviconDataUri(theme)]
     if (status === 'done') return [getChatPageDoneFaviconDataUri(badgeColor, theme)]
@@ -252,6 +259,7 @@ export function getBrowserTabFaviconsForUrl(
 }
 
 const RADIUS_CHROME_FAVICON_DATA_URIS: ReadonlySet<string> = new Set([
+  SUBAGENT_PAGE_FAVICON_DATA_URI,
   RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI,
   RADIUS_INTERNAL_PAGE_DARK_FAVICON_DATA_URI,
   CHAT_PAGE_STREAMING_FAVICON_DATA_URI,

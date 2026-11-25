@@ -17,8 +17,8 @@ function stateSource<T>(initial: T) {
 }
 
 function fixture(hydrated = true) {
-  const active = { id: 10, isDestroyed: false } as NewtabHostWebContents
-  const background = { id: 20, isDestroyed: false } as NewtabHostWebContents
+  const active = { id: 10, isDestroyed: false, url: 'radius://chat/' } as NewtabHostWebContents
+  const background = { id: 20, isDestroyed: false, url: 'radius://chat/' } as NewtabHostWebContents
   const source = stateSource({
     activeTabId: active.id,
     tabs: [{ tabId: active.id, active: true }, { tabId: background.id, active: false }],
@@ -37,10 +37,11 @@ function fixture(hydrated = true) {
     archivedProjects: stateSource([]), recentProjects: stateSource([]),
     tabExtras: stateSource({ 10: { projectPath: '/first' }, 20: { projectPath: '/second' } }),
     skills: stateSource({ status: 'ready', skills: [] }), settings, encodeGroupId: (id) => id,
-    resolveInitialRuntimeSelection: () => ({ provider: 'pi', model: 'test' }),
+    resolveInitialRuntimeSelection: () => ({ provider: 'pi', model: 'test',
+      intelligenceLevel: 'high', speed: 'standard', agentExecutionMode: 'project' }),
     postGlobal: pushGlobal, postTab: pushTab, subscribeReady: subscribeToNewtabReady,
     timers: { setTimeout: (callback, delay) => window.setTimeout(callback, delay), clearTimeout: (id) => window.clearTimeout(id as number) },
-  } as RendererNewtabSnapshotDependencies)
+  } satisfies RendererNewtabSnapshotDependencies)
   const owner = {}
   service.bind(owner, source)
   return { active, background, source, settings, pushGlobal, pushTab, dispose: () => service.release(owner) }

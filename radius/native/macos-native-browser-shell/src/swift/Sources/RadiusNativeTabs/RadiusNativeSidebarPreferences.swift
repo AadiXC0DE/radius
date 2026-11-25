@@ -27,7 +27,9 @@ public struct RadiusNativeSidebarPresentationState: Equatable, Sendable {
   }
 
   public mutating func toggleSection(_ sectionID: String) {
-    guard !sectionID.isEmpty else { return }
+    // Project sections no longer have a header row to collapse from; only the
+    // top-level Projects list collapses. Each project group still collapses.
+    guard sectionID == Self.projectsSectionID else { return }
     if collapsedSectionIDs.contains(sectionID) {
       collapsedSectionIDs.remove(sectionID)
     } else {
@@ -74,6 +76,7 @@ public struct RadiusNativeSidebarPresentationState: Equatable, Sendable {
       profileName: state.profileName,
       spaces: state.spaces,
       spaceSwipeHaptics: state.spaceSwipeHaptics,
+      animatePaneInsertion: state.animatePaneInsertion,
       accentColor: state.accentColor,
       dark: state.dark,
       sidebarCollapsed: sidebarCollapsed,
@@ -95,7 +98,7 @@ public struct RadiusNativeSidebarPresentationState: Equatable, Sendable {
           title: section.title,
           groupIds: section.groupIds,
           rootPath: section.rootPath,
-          collapsed: collapsedSectionIDs.contains(section.id)
+          collapsed: false
         )
       },
       splitLayout: state.splitLayout
@@ -104,12 +107,9 @@ public struct RadiusNativeSidebarPresentationState: Equatable, Sendable {
 
   fileprivate static func sanitizeSectionIDs<S: Sequence>(_ values: S) -> Set<String>
   where S.Element == String {
-    Set(
-      values.lazy
-        .map { String($0.prefix(1_000)) }
-        .filter { !$0.isEmpty }
-        .prefix(512)
-    )
+    // Drops collapse state saved by builds that still drew project section
+    // headers; such a section would otherwise stay hidden with no control.
+    Set(values.lazy.filter { $0 == projectsSectionID })
   }
 }
 

@@ -18,6 +18,8 @@ const record = (value: unknown): Record<string, unknown> => value && typeof valu
 const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() ? value : undefined
 
 export const claudeSubagentId = (sessionId: string, agentId: string) => `claude:${sessionId}:${agentId}`
+export const claudeSubagentRunIdentity = (nativeRunId?: string, toolUseId?: string) => nativeRunId
+  ? `claude-child-native:${nativeRunId}` : toolUseId ? `claude-child-tool:${toolUseId}` : undefined
 export function parseClaudeSubagentId(id: string): { sessionId: string; agentId: string } | null {
   const match = /^claude:([^:]+):([^:]+)$/.exec(id)
   return match ? { sessionId: match[1], agentId: match[2] } : null
@@ -47,8 +49,8 @@ export function createClaudeSubagentProjection(threadId: string, runId: string, 
       running = false
       apply([{ kind: 'turn.completed', source: 'claude-code', status: status === 'failed' ? 'failed' : status === 'interrupted' ? 'cancelled' : 'completed', payload: {} }])
     },
-    run(index: number): AgentRunEntry {
-      return { key: runId, runId, turnId: runId, turnIndex: index, items: reducer.getState().agentItems }
+    run(index: number, nativeIdentity?: string): AgentRunEntry {
+      return { key: runId, runId, turnId: nativeIdentity ?? runId, turnIndex: index, items: reducer.getState().agentItems }
     },
   }
 }
@@ -272,7 +274,9 @@ export class ClaudeSubagentTracker {
 
   private save(child: Child): void {
     child.detail.updatedAt = Date.now()
-    child.detail.runs = [...child.priorRuns, child.projection.run(child.priorRuns.length)]
+    const projected = child.projection.run(child.priorRuns.length, claudeSubagentRunIdentity(child.nativeRunId, child.toolUseId))
+    const prior = child.priorRuns.filter(run => run.turnId !== projected.turnId)
+    child.detail.runs = [...prior, { ...projected, turnIndex: prior.length }]
     try { this.store.write(this.conversationId, child.parentRequestId, child.detail) }
     catch { /* Capturing a child must not terminate the parent session. */ }
   }

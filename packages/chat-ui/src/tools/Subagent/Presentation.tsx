@@ -36,7 +36,7 @@ export function SubagentToolPresentation({
   return (
     <div className="inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 dark:text-neutral-500">
       <BrandMark size={14} className="size-3.5 shrink-0 text-current opacity-75" />
-      <span className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center overflow-hidden truncate text-sm leading-5">
+      <span className="flex min-w-0 max-w-full items-center overflow-hidden text-sm leading-5">
         {active ? (
           <span className="min-w-0 truncate text-current" style={shimmerStyle}>
             {label}

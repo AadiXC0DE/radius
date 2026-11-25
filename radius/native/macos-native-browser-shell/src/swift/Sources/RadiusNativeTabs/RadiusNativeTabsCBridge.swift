@@ -136,6 +136,13 @@ private func decodeChooserDialogRequest(
   return try? JSONDecoder().decode(RadiusNativeChooserDialogRequest.self, from: data)
 }
 
+private func decodeAddProjectDialogRequest(
+  _ json: UnsafePointer<CChar>?
+) -> RadiusNativeAddProjectDialogRequest? {
+  guard let json, let data = String(cString: json).data(using: .utf8) else { return nil }
+  return try? JSONDecoder().decode(RadiusNativeAddProjectDialogRequest.self, from: data)
+}
+
 private func decodeTabHoverCardRequest(
   _ json: UnsafePointer<CChar>?
 ) -> RadiusNativeTabHoverCardRequest? {
@@ -1059,6 +1066,67 @@ public func radiusNativeTabsHideChooserDialog(
       .fromOpaque(controllerPointer)
       .takeUnretainedValue()
     return controller.hideChooserDialog(promptId: String(cString: promptId))
+  }
+}
+
+@_cdecl("RadiusNativeTabsShowAddProjectDialog")
+public func radiusNativeTabsShowAddProjectDialog(
+  _ controllerPointer: UnsafeMutableRawPointer?,
+  _ promptId: UnsafePointer<CChar>?,
+  _ requestJSON: UnsafePointer<CChar>?,
+  _ eventCallback: RadiusNativeTabsIntentCallback?,
+  _ eventContext: UnsafeMutableRawPointer?
+) -> Bool {
+  guard let controllerPointer,
+    let promptId,
+    let request = decodeAddProjectDialogRequest(requestJSON),
+    let eventCallback
+  else { return false }
+  return onMain {
+    let controller = Unmanaged<RadiusNativeBrowserShellController>
+      .fromOpaque(controllerPointer)
+      .takeUnretainedValue()
+    return controller.showAddProjectDialog(
+      promptId: String(cString: promptId),
+      request: request
+    ) { event in
+      emitNativePayload(event, callback: eventCallback, context: eventContext)
+    }
+  }
+}
+
+@_cdecl("RadiusNativeTabsUpdateAddProjectDialog")
+public func radiusNativeTabsUpdateAddProjectDialog(
+  _ controllerPointer: UnsafeMutableRawPointer?,
+  _ promptId: UnsafePointer<CChar>?,
+  _ requestJSON: UnsafePointer<CChar>?
+) -> Bool {
+  guard let controllerPointer,
+    let promptId,
+    let request = decodeAddProjectDialogRequest(requestJSON)
+  else { return false }
+  return onMain {
+    let controller = Unmanaged<RadiusNativeBrowserShellController>
+      .fromOpaque(controllerPointer)
+      .takeUnretainedValue()
+    return controller.updateAddProjectDialog(
+      promptId: String(cString: promptId),
+      request: request
+    )
+  }
+}
+
+@_cdecl("RadiusNativeTabsHideAddProjectDialog")
+public func radiusNativeTabsHideAddProjectDialog(
+  _ controllerPointer: UnsafeMutableRawPointer?,
+  _ promptId: UnsafePointer<CChar>?
+) -> Bool {
+  guard let controllerPointer, let promptId else { return false }
+  return onMain {
+    let controller = Unmanaged<RadiusNativeBrowserShellController>
+      .fromOpaque(controllerPointer)
+      .takeUnretainedValue()
+    return controller.hideAddProjectDialog(promptId: String(cString: promptId))
   }
 }
 

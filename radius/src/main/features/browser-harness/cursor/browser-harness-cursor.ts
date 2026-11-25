@@ -20,6 +20,7 @@ import { getNativeBrowserHarnessCursorBridge } from '@main/features/browser-harn
 import { getNativeBrowserShellCursorPresentation, subscribeNativeBrowserShellPresentation } from '@main/features/native-shell/native-browser-shell'
 import { RADIUS_INTERACTION_DURATION_MS } from '@shared/ui-motion'
 import { LiveCursorController, cursorActivityLabel } from './live-cursor-controller'
+import { endAgentBrowserPreview } from '../preview/agent-browser-preview.ts'
 import type { BrowserCursorActivity } from './activity-scope'
 import type { EventEmitter } from 'node:events'
 import {
@@ -152,6 +153,8 @@ export function unregisterBrowserHarnessCursorTurn(
   const key = cursorLeaseKey(lease)
   const turn = turnsByLeaseKey.get(key)
   if (!turn || turn.token !== lease.token) return
+  // Before the turn registry entry goes away: the end event needs its renderer.
+  endAgentBrowserPreview(lease)
   turn.liveCursor?.hide()
   turn.webContents.removeListener('destroyed', turn.onDestroyed)
   hideBrowserHarnessCursorForLease(lease)

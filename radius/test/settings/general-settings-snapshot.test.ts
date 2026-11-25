@@ -4,7 +4,7 @@ import { buildGeneralSettingsRows } from '../../src/main/features/settings/gener
 import { withNativeSettingsUpdateState } from '../../src/shared/updates/native-update-presentation'
 import type { BrowserShellUpdateState } from '../../src/shared/updates/contracts'
 import type { NativeSettingsSnapshot } from '../../src/shared/settings/types'
-const preferences = { keepMacAwake: false, warnBeforeQuitting: true, updateAutomatically: true, spaceSwipeHaptics: true, fitPdfsInSplitView: true }
+const preferences = { keepMacAwake: false, warnBeforeQuitting: true, updateAutomatically: true, spaceSwipeHaptics: true, fitPdfsInSplitView: true, animatePaneInsertion: true }
 const state = { status: 'no-update', currentVersion: '1.2.3', channel: 'stable', requestedChannel: 'stable', updateChecksEnabled: true, buildMetadata: {} } as BrowserShellUpdateState
 const runtime = { openAtLogin: true, loginSupported: true, downloads: { defaultDirectory: '/Downloads', promptForDownload: false } }
 test('PDF split fitting is a live configurable checkbox', () => {
@@ -12,6 +12,15 @@ test('PDF split fitting is a live configurable checkbox', () => {
     const row = buildGeneralSettingsRows({ ...preferences, fitPdfsInSplitView }, state, runtime).find(row => row.id === 'fit-pdfs-in-split-view')
     assert.equal(row?.checkboxValue, fitPdfsInSplitView)
     assert.deepEqual(row?.actionPayload, { type: 'update-preference', key: 'fitPdfsInSplitView', value: !fitPdfsInSplitView })
+  }
+})
+test('pane insertion animation is a live configurable checkbox', () => {
+  for (const animatePaneInsertion of [true, false]) {
+    const row = buildGeneralSettingsRows({ ...preferences, animatePaneInsertion }, state, runtime)
+      .find(row => row.id === 'animate-pane-insertion')
+    assert.equal(row?.checkboxValue, animatePaneInsertion)
+    assert.deepEqual(row?.actionPayload, { type: 'update-preference', key: 'animatePaneInsertion', value: !animatePaneInsertion })
+    assert.match(row?.description ?? '', /Reduce Motion/)
   }
 })
 test('General reflects runtime state and exposes real actions in three groups', () => {

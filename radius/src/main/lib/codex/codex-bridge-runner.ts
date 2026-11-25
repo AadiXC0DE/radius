@@ -70,11 +70,14 @@ import {
 import { codexWorkspaceMoveRow } from './codex-canonical-events.ts'
 import { findRemoteHost, listRemoteHosts, type RemoteHost } from '@main/lib/remote-macs/host.ts'
 import { LOCAL_MACHINE_NAME } from '@main/lib/remote-macs/workspace-tool.ts'
+import { remoteProjectOf } from '@main/lib/remote-macs/remote-project.ts'
 import { captureCodexPrompt } from './prompt-capture.ts'
 import { getRadiusSkillsDir } from '@main/lib/skills/skills-service.ts'
 import { RADIUS_BROWSER_USE_SKILL_ID } from '@main/lib/browser-use/skill-reference.ts'
 import { getCodexBridgeThreadStore, type CodexContextRecoveryReason, type CodexThreadLocation } from './thread-map.ts'
 import { CodexSubagentTracker } from './subagent-tracker.ts'
+import { SubagentStore } from '../chat/subagent-store.ts'
+
 import { classifyCodexFailure, CODEX_RECOVERY_NOTICE, CODEX_IMAGE_RECOVERY_NOTICE, codexContextRecoveryReason, readCodexRecoveryHistory, readCodexStagedRecoveryHistory, recoveryHistoryInput } from './thread-recovery.ts'
 import {
   CodexAppServerClient,
@@ -87,6 +90,7 @@ import {
   type CodexDynamicToolCallParams,
 } from './dynamic-tools.ts'
 import {
+  codexConfiguredDefaultsForOtherMac,
   prepareCodexAppServerNativeConfig,
   registerCodexBridgeNativeConfigHandlers,
   resolveCodexBridgeNativeConfigForRequest,
@@ -754,7 +758,7 @@ export async function handleCodexUserInputRequest(args: {
   return { answers }
 }
 
-async function handleApprovalRequest(args: {
+export async function handleApprovalRequest(args: {
   method: string
   params: Record<string, unknown>
   requestId: string
@@ -837,6 +841,7 @@ async function ensureCodexThread(args: {
     cwd: args.cwd,
     nativeConfig: args.nativeConfig,
     extraWorkspaceRoots: args.extraWorkspaceRoots,
+    ...(args.remote ? { configuredDefaults: codexConfiguredDefaultsForOtherMac(args.nativeConfig) } : {}),
   }).thread
   const conversationId = args.request.conversationId
   let existingThreadId = store.getCodexThreadId(conversationId)
@@ -939,6 +944,23 @@ async function ensureCodexThread(args: {
 }
 
 /**
+ * Where the conversation's thread runs when that is not this Mac. A project on
+ * another Mac starts its conversations there: one that has no thread yet is
+ * given that Mac and folder, with no history file to resume from. One that
+ * has a thread is wherever its last turn left it, which may be home.
+ */
+export function codexThreadLocationAtStart(conversationId: string, cwd: string): CodexThreadLocation | null {
+  const store = getCodexBridgeThreadStore()
+  const stored = store.getLocation(conversationId)
+  if (stored || store.getCodexThreadId(conversationId)) return stored
+  const project = remoteProjectOf(cwd)
+  if (!project) return null
+  const location: CodexThreadLocation = { host: project.host, cwd: project.cwd, rolloutPath: '', homeRolloutPath: null }
+  store.setLocation(conversationId, location)
+  return location
+}
+
+/**
  * Under the eval harness (or on request) let the Codex app-server log its
  * request lifecycle at info level; the runner forwards those stderr lines into
  * the Radius process log as `[first-turn:timing]` entries.
@@ -956,6 +978,16 @@ function codexAppServerEnvWithDiagnostics(env: NodeJS.ProcessEnv): NodeJS.Proces
 }
 
 export async function runCodexBridgeChat(opts: RunOptions, continuation?: ContinuationOptions): Promise<void> {
+  let release: (() => void) | undefined
+  try {
+    release = new SubagentStore().acquireConversation(opts.request.conversationId)
+    await runCodexBridgeChatWithLease(opts, continuation)
+  } catch (error) {
+    opts.sink.end({ ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) })
+  } finally { release?.() }
+}
+
+async function runCodexBridgeChatWithLease(opts: RunOptions, continuation?: ContinuationOptions): Promise<void> {
   const { requestId, cwd, request, sink } = opts
   const runId = opts.runId ?? `codex-run-${randomUUID()}`
   const mark = firstTurnPhaseTimer('codex-bridge', { requestId, conversationId: request.conversationId })
@@ -1014,7 +1046,7 @@ export async function runCodexBridgeChat(opts: RunOptions, continuation?: Contin
     providerId: nativeConfig.providerId,
   })
   // A conversation that runs on another Mac: get that Mac ready before anything is started.
-  const storedLocation = getCodexBridgeThreadStore().getLocation(request.conversationId)
+  const storedLocation = codexThreadLocationAtStart(request.conversationId, cwd)
   const remoteLocation: CodexPlace = storedLocation ? { host: storedLocation.host, cwd: storedLocation.cwd } : null
   let remote: CodexRemoteSpawn | undefined
   if (remoteLocation) {
@@ -1073,7 +1105,7 @@ export async function runCodexBridgeChat(opts: RunOptions, continuation?: Contin
         hosts: listRemoteHosts(),
         requestMove: async (asked, toolCallId) => {
           if (active.aborted || turnFinished) return { ok: false, message: 'This session is no longer running.' }
-          const resolved = await resolveCodexMove(asked, remoteLocation, { localCwd: cwd, configMode: nativeConfig.configMode })
+          const resolved = await resolveCodexMove(asked, remoteLocation, { localCwd: cwd, signIn: nativeConfig })
           if (!resolved.ok) return resolved
           // Nothing moves yet: the process is replaced only once the model's turn has ended.
           active.pendingMove = {
@@ -1395,7 +1427,11 @@ export async function runCodexBridgeChat(opts: RunOptions, continuation?: Contin
     })
     getCodexBridgeThreadStore().setCodexHome(thread.threadId, nativeConfig.homePath)
     active.threadId = thread.threadId
-    active.rolloutPath = stringFromUnknown(thread.thread?.path) ?? (remote ? storedLocation?.rolloutPath : undefined)
+    active.rolloutPath = stringFromUnknown(thread.thread?.path) || (remote ? storedLocation?.rolloutPath : undefined) || undefined
+    // A thread that began on another Mac has no history file on record until Codex there names it.
+    if (remote && storedLocation && !storedLocation.rolloutPath && active.rolloutPath) {
+      getCodexBridgeThreadStore().setLocation(request.conversationId, { ...storedLocation, rolloutPath: active.rolloutPath })
+    }
     modelId = thread.modelId
     threadReady = true
     continuation?.afterThreadReady()
@@ -1430,12 +1466,19 @@ export async function runCodexBridgeChat(opts: RunOptions, continuation?: Contin
       hasPreview: Boolean(stringFromUnknown(thread.thread?.preview)),
     })
     emitCodexThreadTitleFromThread(sink, thread.thread, thread)
+    // Codex runs in a harness worker. Publish only non-secret routing context
+    // for main-process child sends, never an in-memory map or credentials.
+    new SubagentStore().writeCodexContext(request.conversationId, {
+      parentThreadId: thread.threadId, cwd: workCwd, homePath: nativeConfig.homePath,
+      configMode: nativeConfig.configMode, remote: !!remote,
+    })
 
     const codexConfiguration = createCodexRuntimeConfiguration({
       request,
       cwd: workCwd,
       nativeConfig,
       extraWorkspaceRoots: remote ? [] : turnInput.extraWorkspaceRoots,
+      ...(remote ? { configuredDefaults: codexConfiguredDefaultsForOtherMac(nativeConfig) } : {}),
     })
     if (process.env.INSPECTOR_AGENT_HARNESS_PROMPT_DIR) {
       await captureCodexPrompt({
@@ -1598,7 +1641,7 @@ async function moveCodexThreadAndContinue(args: {
     return
   }
   let arrived = false
-  await runCodexBridgeChat({
+  await runCodexBridgeChatWithLease({
     ...opts,
     runId: args.runId,
     request: {

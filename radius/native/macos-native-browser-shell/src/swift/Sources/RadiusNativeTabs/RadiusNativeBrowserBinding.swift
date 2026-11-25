@@ -15,6 +15,10 @@ public final class RadiusNativeBrowserBinding {
 
   public private(set) var presentedObservation: NativeBrowserWindowObservation?
   public var presentation: RadiusNativeBrowserShellState? { controller?.state }
+  /// Read-only presentation diagnostics; never drives browser state or motion.
+  public var paneInsertionStatistics: [String: Int] { controller?.debugPaneInsertionStats ?? [:] }
+  public var paneInsertionFailure: String? { controller?.debugPaneInsertionFailure }
+  public var paneInsertionSampleWidths: [Double] { controller?.debugPaneInsertionWidths ?? [] }
   public var lastSessionSaveCompletion: NativeSessionSaveCompletion? { session.lastPersistenceCompletion }
   public var onPresentation: ((RadiusNativeBrowserShellState, NativeBrowserWindowObservation) -> Void)?
   public var onViewports: (([NativeBrowserViewport], NativeBrowserViewportOutcome) -> Void)?

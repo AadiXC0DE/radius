@@ -46,6 +46,8 @@ interface ChatSurfaceLayoutProps {
   errorBanner?: React.ReactNode
   authFallbackBanner?: React.ReactNode
   permissionBanner?: React.ReactNode
+  /** Floating content over the transcript area, kept clear of the composer. */
+  transcriptOverlay?: React.ReactNode
   inputShellRef?: React.Ref<HTMLDivElement>
   dragHandlers?: ChatSurfaceDragHandlers
   /** Hidden file input rendered inside the drop zone (picker target). */
@@ -133,6 +135,7 @@ export function BrowserShellChatComposerFrame({
 }
 
 export function ChatSurfaceLayout({
+  transcriptOverlay,
   messagesContent,
   inputContent,
   errorBanner,
@@ -269,9 +272,23 @@ export function ChatSurfaceLayout({
       style={surfaceStyle}
     >
       <div className={contentFrameClassName} style={contentFrameStyle}>
-        <div className={messagesFrameClassName}>
+        <div className={transcriptOverlay && !isFullscreen ? `relative ${messagesFrameClassName}` : messagesFrameClassName}>
           {messagesContent}
+          {transcriptOverlay && !isFullscreen ? (
+            <div className="pointer-events-none absolute inset-0 z-30">{transcriptOverlay}</div>
+          ) : null}
         </div>
+
+        {transcriptOverlay && isFullscreen ? (
+          // The fullscreen composer floats over the transcript; stay above it.
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 z-30"
+            // Clear the composer and, when open, the bottom dock under it.
+            style={{ bottom: `calc(var(--chat-input-frame-height, 0px) + ${activeBottomDockHeight}px)` }}
+          >
+            {transcriptOverlay}
+          </div>
+        ) : null}
 
         <div
           ref={inputFrameRef}

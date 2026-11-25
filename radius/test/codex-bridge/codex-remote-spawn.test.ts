@@ -8,7 +8,10 @@ import { CodexAppServerClient } from '../../src/main/lib/codex/app-server-client
 import { buildRemoteCodexCommand, CODEX_REMOTE_HOME, type CodexRemoteSpawn } from '../../src/main/lib/codex/remote-spawn.ts'
 import { lendCodexSignIn, chatgptAccountOfToken } from '../../src/main/lib/codex/remote-auth.ts'
 import {
-  CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE,
+  CODEX_REMOTE_API_KEY_MESSAGE,
+  codexConfiguredDefaultsForOtherMac,
+  codexRemoteOwnProviderMessage,
+  codexRemoteSignInProblem,
   prepareCodexAppServerNativeConfig,
   registerCodexBridgeNativeConfigHandlers,
   type CodexBridgeResolvedNativeConfig,
@@ -16,7 +19,9 @@ import {
 import { CODEX_REMOTE_AUTH_MISSING_MESSAGE } from '../../src/main/lib/codex/remote-auth.ts'
 import { prepareCodexRemote } from '../../src/main/lib/codex/remote-runtime.ts'
 import { getCodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
-import { abortCodexBridgeRun, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
+import { abortCodexBridgeRun, codexThreadLocationAtStart, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
+import { ensureRemoteProjectFolder, remoteProjectLabel, remoteProjectOf, remoteProjectPath, remoteProjectsRoot } from '../../src/main/lib/remote-macs/remote-project.ts'
+import { resolveProjectFolderOnHost } from '../../src/main/lib/remote-macs/destination.ts'
 import type { RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
 
 const skip = process.platform !== 'darwin'
@@ -186,15 +191,37 @@ test('a turn on another Mac signs Codex in there with the lent token, and renews
   )
   assert.deepEqual(signedOut.requests, [])
 
-  // A chat on an API key or the person's own Codex configuration has no sign-in that can be lent.
-  for (const configMode of ['radius-api-key', 'user'] as const) {
+  // A chat on the person's own Codex setup, on OpenAI's own models, is lent the same sign-in.
+  const own = fakeClient()
+  const ownSetup = { configMode: 'user', providerId: 'openai', providerLabel: 'openai' } as CodexBridgeResolvedNativeConfig
+  assert.deepEqual(await prepareCodexAppServerNativeConfig(own.client, ownSetup, remote, { lend: async () => lent }), { ok: true })
+  assert.deepEqual(own.requests, [{ method: 'account/login/start', params: { type: 'chatgptAuthTokens', ...lent } }])
+
+  // A saved API key, or a model provider of the person's own, has no sign-in that can be lent.
+  const refusals = [
+    [{ configMode: 'radius-api-key', providerId: 'openai', providerLabel: 'openai' }, CODEX_REMOTE_API_KEY_MESSAGE],
+    [{ configMode: 'user', providerId: 'azure-openai', providerLabel: 'Azure OpenAI' }, codexRemoteOwnProviderMessage('Azure OpenAI')],
+  ] as const
+  for (const [nativeConfig, message] of refusals) {
     const other = fakeClient()
     assert.deepEqual(
-      await prepareCodexAppServerNativeConfig(other.client, { configMode } as CodexBridgeResolvedNativeConfig, remote, { lend: async () => lent }),
-      { ok: false, message: CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE },
+      await prepareCodexAppServerNativeConfig(other.client, nativeConfig as CodexBridgeResolvedNativeConfig, remote, { lend: async () => lent }),
+      { ok: false, message },
     )
     assert.deepEqual(other.requests, [])
   }
+
+  // An address of its own under the built-in name is some other service: not ours to sign in to.
+  assert.equal(
+    codexRemoteSignInProblem({ configMode: 'user', providerId: 'openai', providerLabel: 'Proxy', providerBaseUrl: 'https://proxy.example/v1' }),
+    codexRemoteOwnProviderMessage('Proxy'),
+  )
+  // What the person's config.toml names goes along only for a chat on their own setup.
+  const named = { configuredModel: 'gpt-6-sol', configuredReasoningEffort: 'high' }
+  assert.deepEqual(codexConfiguredDefaultsForOtherMac({ configMode: 'user', ...named }), { model: 'gpt-6-sol', reasoningEffort: 'high' })
+  assert.deepEqual(codexConfiguredDefaultsForOtherMac({ configMode: 'user', configuredModel: 'gpt-6-sol' }), { model: 'gpt-6-sol' })
+  assert.equal(codexConfiguredDefaultsForOtherMac({ configMode: 'user', configuredReasoningEffort: 'high' }), undefined)
+  assert.equal(codexConfiguredDefaultsForOtherMac({ configMode: 'radius-chatgpt', ...named }), undefined)
 
   // On this Mac nothing changes: no sign-in is sent and no handler is added.
   const here = fakeClient()
@@ -324,4 +351,103 @@ test('a launcher that never says it is ready is given up on, with what it did sa
   const startedAt = Date.now()
   await assert.rejects(() => client.initialize(), /Codex could not start on mini: it did not answer in time \(loading a very slow profile\)\./)
   assert.ok(Date.now() - startedAt < 5_000, 'the wait has its own deadline')
+})
+
+test('a project on another Mac is a folder of Radius\'s own here, and names the Mac and the folder there', (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'radius-remote-project-')))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const env = { RADIUS_HOME: join(home, 'radius-home') }
+  const project = { host: 'mini', cwd: '/Users/dev/code/app' }
+
+  const folder = ensureRemoteProjectFolder(project, env)
+  assert.equal(folder, join(remoteProjectsRoot(env), 'mini', 'Users', 'm6', 'code', 'app'))
+  assert.equal(existsSync(folder), true)
+  assert.equal(ensureRemoteProjectFolder(project, env), folder, 'adding the same project again finds the same folder')
+  assert.deepEqual(remoteProjectOf(folder, env), project)
+  assert.deepEqual(remoteProjectOf(`${folder}/`, env), project)
+  assert.equal(remoteProjectLabel(project), 'app (mini)')
+  // That Mac's home folder, and the top of its disk.
+  assert.deepEqual(remoteProjectOf(remoteProjectPath({ host: 'mini', cwd: '/Users/dev' }, env), env), { host: 'mini', cwd: '/Users/dev' })
+  assert.deepEqual(remoteProjectOf(remoteProjectPath({ host: 'mini', cwd: '/' }, env), env), { host: 'mini', cwd: '/' })
+  assert.equal(remoteProjectLabel({ host: 'mini', cwd: '/' }), '/ (mini)')
+
+  // Every other folder is a folder on this Mac.
+  for (const path of [home, remoteProjectsRoot(env), join(home, 'radius-home'), '/Users/me/app', '', null, undefined, 'relative/path']) {
+    assert.equal(remoteProjectOf(path, env), null, String(path))
+  }
+  // A name or a path that would reach outside the folder kept for these is refused.
+  assert.throws(() => remoteProjectPath({ host: '../elsewhere', cwd: '/Users/dev' }, env), /cannot be used as the name of a Mac/)
+  assert.throws(() => remoteProjectPath({ host: 'mini', cwd: '/Users/dev/../../etc' }, env), /not an absolute path/)
+  assert.throws(() => remoteProjectPath({ host: 'mini', cwd: 'app' }, env), /not an absolute path/)
+})
+
+test('a chat in a project on another Mac starts its thread there, once', (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'radius-remote-project-thread-')))
+  const previous = process.env.RADIUS_HOME
+  process.env.RADIUS_HOME = join(home, 'radius-home')
+  t.after(() => {
+    if (previous === undefined) delete process.env.RADIUS_HOME
+    else process.env.RADIUS_HOME = previous
+    rmSync(home, { recursive: true, force: true })
+  })
+  const store = getCodexBridgeThreadStore()
+  const folder = ensureRemoteProjectFolder({ host: 'mini', cwd: '/Users/dev/app' })
+  const id = (name: string): string => `remote-project-${name}-${process.pid}-${Date.now()}`
+
+  // No thread yet: that Mac and folder, and no history file to resume from.
+  const fresh = id('fresh')
+  const started = { host: 'mini', cwd: '/Users/dev/app', rolloutPath: '', homeRolloutPath: null }
+  assert.deepEqual(codexThreadLocationAtStart(fresh, folder), started)
+  assert.deepEqual(store.getLocation(fresh), started, 'recorded, so a turn that failed before Codex started is tried there again')
+  // Codex there named the thread's history file: later turns resume from it.
+  store.setLocation(fresh, { ...started, rolloutPath: '/Users/dev/.radius/remote-codex/home/sessions/r.jsonl' })
+  store.setCodexThreadId(fresh, 'thread-fresh')
+  assert.equal(codexThreadLocationAtStart(fresh, folder)?.rolloutPath, '/Users/dev/.radius/remote-codex/home/sessions/r.jsonl')
+
+  // A thread that came home stays home: the project does not send it back.
+  const home_ = id('home')
+  store.setCodexThreadId(home_, 'thread-home')
+  assert.equal(codexThreadLocationAtStart(home_, folder), null)
+  assert.equal(store.getLocation(home_), null)
+
+  // A chat in a folder on this Mac is not touched.
+  const local = id('local')
+  assert.equal(codexThreadLocationAtStart(local, home), null)
+  assert.equal(store.getLocation(local), null)
+})
+
+test('the folder of a project on another Mac is written one way, and a path with ".." in it is not taken', async () => {
+  const host: RemoteHost = { name: 'mini', target: 'mini' }
+  const asked: string[] = []
+  // A link: /Users/dev/link is /Volumes/work/code, so /Users/dev/link/../app is /Volumes/work/app, not /Users/dev/app. Both exist.
+  const there = new Set(['/Users/dev', '/Users/dev/app', '/Users/dev/code/app', '/Users/dev/code/./app', '/Users/dev//code/app', '/Users/dev/link/../app'])
+  const lookups = {
+    folderExists: async (_place: unknown, folder: string) => { asked.push(folder); return there.has(folder) },
+    foldersNear: async (_place: unknown, _folder: string, home: string) => ({ folder: home, names: ['code'] }),
+  }
+  const resolve = (cwd: string | null) => resolveProjectFolderOnHost(host, { host: 'mini', cwd }, '/Users/dev', lookups)
+
+  assert.deepEqual(await resolve(null), { ok: true, cwd: '/Users/dev' })
+  assert.deepEqual(await resolve('~/code/app/'), { ok: true, cwd: '/Users/dev/code/app' })
+  // A "." or a doubled slash names the same folder: it is filed as that folder.
+  assert.deepEqual(await resolve('~/code/./app'), { ok: true, cwd: '/Users/dev/code/app' })
+  assert.deepEqual(await resolve('/Users/dev//code/app'), { ok: true, cwd: '/Users/dev/code/app' })
+
+  // ".." is refused before that Mac is asked anything: worked out here it would name /Users/dev/app, which
+  // exists and is the wrong folder.
+  asked.length = 0
+  for (const path of ['~/link/../app', '/Users/dev/link/../app', '~/code/app/..', '..', '../m6']) {
+    assert.deepEqual(await resolve(path), { ok: false, message: `"${path}" has ".." in it. Write the folder's own path on mini.` }, path)
+  }
+  assert.deepEqual(asked, [])
+  // A name that only has dots in it is a name.
+  there.add('/Users/dev/code/..app')
+  assert.deepEqual(await resolve('~/code/..app'), { ok: true, cwd: '/Users/dev/code/..app' })
+
+  // Every answer can be filed.
+  for (const cwd of ['/Users/dev/code/app', '/Users/dev', '/Users/dev/code/..app']) assert.doesNotThrow(() => remoteProjectPath({ host: 'mini', cwd }, { RADIUS_HOME: '/tmp/radius-home' }))
+  // A folder that is not there is still answered with what is.
+  const missing = await resolve('~/nope')
+  assert.equal(missing.ok, false)
+  if (!missing.ok) assert.match(missing.message, /^There is no folder \/Users\/m6\/nope on mini\. The home folder there is \/Users\/m6; it has these folders: code\./)
 })

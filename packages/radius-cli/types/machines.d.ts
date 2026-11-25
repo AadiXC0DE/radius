@@ -26,3 +26,81 @@ export declare function listRemoteMachines(): RemoteMachine[]
 
 /** How to run one command line on a target (ssh, or Amika for `amika:<rig>`), never asking a question. */
 export declare function remoteCommandFor(target: string): RemoteCommand
+
+export interface SshHost {
+  /** The name in the ssh config: what is handed to ssh. */
+  alias: string
+  /** Other names on the same `Host` line. */
+  aliases: string[]
+  hostname: string | null
+  user: string | null
+  /** The machine name it was added under, when it has been. */
+  addedAs: string | null
+}
+
+/**
+ * Hosts named in the person's ssh config that could be one of their Macs:
+ * no patterns, and no Git forge entries. Never connects to anything.
+ */
+export declare function listSshHosts(): SshHost[]
+
+/**
+ * A destination as a machine added through it is saved: `host:2222` becomes
+ * `ssh://host:2222`, everything else is left as typed. What a person typed is
+ * matched against `RemoteMachine.target` through this.
+ */
+export declare function savedTargetFor(target: string): string
+
+export type AddRemoteMachineFailureKind =
+  | 'invalid_target'
+  | 'invalid_name'
+  | 'name_taken'
+  | 'already_added'
+  | 'is_this_machine'
+  | 'not_found'
+  | 'radius_missing'
+  | 'incompatible'
+  | 'needs_login'
+  | 'host_key_unknown'
+  | 'host_key_changed'
+  | 'identity_changed'
+  | 'unreachable'
+  | 'unsupported_platform'
+  | 'install_failed'
+  | 'needs_terminal'
+  | 'failed'
+
+export type AddRemoteMachineResult =
+  | {
+      ok: true
+      machine: RemoteMachine
+      /** It was already one of this Mac's machines, reached the same way. */
+      alreadyAdded: boolean
+      /** The Radius release that was installed there to add it, when one was. */
+      installedVersion: string | null
+    }
+  | {
+      ok: false
+      kind: AddRemoteMachineFailureKind
+      message: string
+      hint: string | null
+      /**
+       * The line a person runs in a terminal to get past it (a password, a new
+       * host key), written for the `radius` command; null when a terminal
+       * would not help.
+       */
+      command: string | null
+      /** Radius is missing there, or too old: adding again with `install` puts the latest release there. */
+      installable: boolean
+    }
+
+/**
+ * Adds a Mac without asking anything: what needs a person (a password, a host
+ * key, a yes to installing) comes back as the reason, never as a prompt.
+ */
+export declare function addRemoteMachine(options: {
+  target: string
+  /** Install Radius there when it is missing or too old to pair with. */
+  install?: boolean
+  onProgress?: (message: string) => void
+}): Promise<AddRemoteMachineResult>

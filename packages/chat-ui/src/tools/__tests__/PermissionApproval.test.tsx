@@ -2,7 +2,7 @@
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ToolItem } from '@inspector/chat-core'
 import { PermissionApprovalCard } from '../PermissionApproval'
 import { ToolHostProvider } from '../ToolHostContext'
@@ -11,7 +11,8 @@ import { McpTool } from '../Mcp/Container'
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const cleanups: Array<() => void> = []
-afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
+beforeEach(() => { vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel') })
+afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); vi.restoreAllMocks() })
 
 it.each([
   { error: 'user rejected MCP tool call' },
@@ -48,6 +49,7 @@ function mcpItem(permissionId = 'mcp-permission'): ToolItem {
 
 function renderMcp(reply?: ReturnType<typeof vi.fn>, initial = mcpItem()) {
   const container = document.createElement('div')
+  container.setAttribute('data-chat-input-drop-zone', '')
   document.body.append(container)
   const root = createRoot(container)
   const render = (item: ToolItem) => act(() => root.render(<ToolHostProvider value={{ onPermissionReply: reply }}><PermissionApprovalCard item={item} /></ToolHostProvider>))
@@ -109,6 +111,164 @@ it.each([
   card.focus()
   await act(async () => card.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
   expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'mcp-permission', requestId: 'request', decision })
+})
+
+it('Cmd+Enter approves the focused command card once', async () => {
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const item = commandItem()
+  item.permissionRequest!.details = { command: "printf 'approval-shortcut-ok\\n'", cwd: '/tmp' }
+  const { container } = renderMcp(reply, item)
+  const card = container.querySelector<HTMLElement>('[data-permission-approval-card]')!
+  card.focus()
+  await act(async () => card.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'Enter', metaKey: true, bubbles: true, cancelable: true,
+  })))
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'command-permission', requestId: 'request', decision: 'allow_once' })
+})
+
+it('Cmd+Enter from the owning composer approves without submitting or losing its draft', async () => {
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const { container } = renderMcp(reply, commandItem())
+  const composer = document.createElement('textarea')
+  composer.value = 'Keep this draft'
+  composer.setAttribute('data-chat-composer-editor-row', '')
+  container.append(composer)
+  composer.focus()
+  const submitDraft = vi.fn()
+  composer.addEventListener('keydown', submitDraft)
+  const event = new KeyboardEvent('keydown', {
+    key: 'Enter', metaKey: true, bubbles: true, cancelable: true,
+  })
+  await act(async () => composer.dispatchEvent(event))
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'command-permission', requestId: 'request', decision: 'allow_once' })
+  expect(submitDraft).not.toHaveBeenCalled()
+  expect(event.defaultPrevented).toBe(true)
+  expect(composer.value).toBe('Keep this draft')
+  expect(document.activeElement).toBe(composer)
+})
+
+it('Cmd+Enter from another surface cannot approve this command', async () => {
+  const reply = vi.fn()
+  renderMcp(reply, commandItem())
+  const otherSurface = document.createElement('div')
+  otherSurface.setAttribute('data-chat-input-drop-zone', '')
+  const composer = document.createElement('textarea')
+  otherSurface.append(composer)
+  document.body.append(otherSurface)
+  cleanups.push(() => otherSurface.remove())
+  composer.focus()
+  await act(async () => composer.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'Enter', metaKey: true, bubbles: true, cancelable: true,
+  })))
+  expect(reply).not.toHaveBeenCalled()
+})
+
+it('Escape in the owning composer denies exactly once without clearing the draft', async () => {
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const { container } = renderMcp(reply, commandItem())
+  const editor = document.createElement('div')
+  editor.setAttribute('data-chat-composer-editor-row', '')
+  const composer = document.createElement('div')
+  composer.contentEditable = 'true'
+  composer.textContent = 'Keep this draft'
+  editor.append(composer)
+  container.append(editor)
+  const key = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  await act(async () => composer.dispatchEvent(key))
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'command-permission', requestId: 'request', decision: 'deny' })
+  expect(key.defaultPrevented).toBe(true)
+  expect(composer.textContent).toBe('Keep this draft')
+})
+
+it.each([
+  { key: 'Enter' },
+  { key: 'Enter', metaKey: true, repeat: true },
+  { key: 'Enter', metaKey: true, isComposing: true },
+  { key: 'Enter', metaKey: true, shiftKey: true },
+  { key: 'Enter', metaKey: true, altKey: true },
+  { key: 'Enter', ctrlKey: true },
+  { key: 'Escape', metaKey: true },
+])('does not reinterpret ordinary typing or unrelated chords in the composer: %j', (init) => {
+  const reply = vi.fn()
+  const { container } = renderMcp(reply, commandItem())
+  const composer = document.createElement('textarea')
+  composer.setAttribute('data-chat-composer-editor-row', '')
+  container.append(composer)
+  act(() => composer.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true })))
+  expect(reply).not.toHaveBeenCalled()
+})
+
+it('Ctrl+Enter and its hint agree on non-Mac keyboards', async () => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+  const reply = vi.fn().mockResolvedValue({ ok: true })
+  const { container, button } = renderMcp(reply, commandItem())
+  expect(button('Allow once').getAttribute('aria-keyshortcuts')).toBe('Enter Control+Enter')
+  expect(button('Allow once').textContent).toContain('Ctrl')
+  await act(async () => container.querySelector('[data-permission-approval-card]')!.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }),
+  ))
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ permissionId: 'command-permission', requestId: 'request', decision: 'allow_once' })
+})
+
+it('does not intercept keys from unrelated controls or a portal outside the composer', () => {
+  const reply = vi.fn()
+  const { container } = renderMcp(reply, commandItem())
+  for (const parent of [container, document.body]) {
+    const input = document.createElement('input')
+    parent.append(input)
+    cleanups.push(() => input.remove())
+    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })))
+    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  }
+  expect(reply).not.toHaveBeenCalled()
+})
+
+it('does not turn Cmd+Enter on Deny or Claude guidance into approval', async () => {
+  const reply = vi.fn()
+  const { container, button } = renderMcp(reply, commandItem('claude-code'))
+  act(() => button('Deny').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })))
+  await act(async () => button('Add note').click())
+  act(() => container.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })))
+  expect(reply).not.toHaveBeenCalled()
+})
+
+it('consumes a second shortcut while sending without duplicate replies, then releases its scope on unmount', async () => {
+  const reply = vi.fn().mockReturnValue(new Promise(() => {}))
+  const { container } = renderMcp(reply, commandItem())
+  const composer = document.createElement('textarea')
+  composer.setAttribute('data-chat-composer-editor-row', '')
+  container.append(composer)
+  const shortcut = () => new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })
+  act(() => composer.dispatchEvent(shortcut()))
+  const second = shortcut()
+  act(() => composer.dispatchEvent(second))
+  expect(reply).toHaveBeenCalledTimes(1)
+  expect(second.defaultPrevented).toBe(true)
+  for (const cleanup of cleanups.splice(0)) cleanup()
+  const afterUnmount = shortcut()
+  composer.dispatchEvent(afterUnmount)
+  expect(afterUnmount.defaultPrevented).toBe(false)
+  expect(reply).toHaveBeenCalledTimes(1)
+})
+
+it.each(['MacIntel', 'Win32'])('consumes held approval keys before they reach the editor on %s', (platform) => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+  const reply = vi.fn().mockReturnValue(new Promise(() => {}))
+  const { container } = renderMcp(reply, commandItem())
+  const composer = document.createElement('textarea')
+  composer.setAttribute('data-chat-composer-editor-row', '')
+  container.append(composer)
+  const send = vi.fn()
+  composer.addEventListener('keydown', send)
+  for (const repeat of [false, true, true]) {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', repeat,
+      metaKey: platform === 'MacIntel', ctrlKey: platform === 'Win32',
+      bubbles: true, cancelable: true })
+    act(() => composer.dispatchEvent(event))
+    expect(event.defaultPrevented).toBe(true)
+  }
+  expect(send).not.toHaveBeenCalled()
+  expect(reply).toHaveBeenCalledTimes(1)
 })
 
 it('Enter on a focused Deny button does not approve the request', () => {
@@ -266,7 +426,7 @@ it.each(['codex', 'claude-code', 'opencode'] as const)('%s command approvals use
   expect(values).toEqual(['npm install', '/workspace/project', 'Install project dependencies'])
   expect(container.textContent).not.toContain('Submit')
   expect(container.textContent).not.toContain('Skip')
-  expect(container.querySelector('[data-permission-approval-card]')?.className).toContain('rounded-[20px]')
+  expect(container.querySelector('[data-permission-approval-card]')?.className).toContain('rounded-[22px]')
   act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
   expect(reply).not.toHaveBeenCalled()
   await act(async () => button('Allow once').click())

@@ -113,7 +113,7 @@ test('full Radius rapid swipes, accidental close, and relaunch retain every Spac
     // rather than merely performing many fully settled gestures.
     assert(interGestureGapsMs.filter(gap => gap < 80).length >= 100, 'Require at least 100 rapid, overlapping gestures')
     for (const target of runtimes) {
-      await app.main(`const w=e.BrowserWindow.fromId(${target}); if(!__swipeGuard.reveal(w.getNativeWindowHandle()))throw Error('Fault injection failed'); w.close(); return true`)
+      await app.main(`const w=e.BrowserWindow.fromId(${target}); if(!__swipeGuard.reveal(w.getNativeWindowHandle(),'force'))throw Error('Fault injection failed'); w.close(); return true`)
       await delay(50)
       await app.assertHidden()
       assert.deepEqual(await app.main(`return ${JSON.stringify(runtimes)}.map(id=>{const w=e.BrowserWindow.fromId(id);if(!w)throw Error('Space destroyed');return [id,w.getBrowserTabs().map(t=>t.webContentsHandleId)]})`), identity)

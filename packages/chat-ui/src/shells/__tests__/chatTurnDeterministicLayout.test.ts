@@ -388,6 +388,6 @@ describe('deterministic chat turn layout', () => {
 
   it('bumps the plan version so cached pre-fix geometry is recomputed', () => {
     const layout = buildChatTurnLayoutPlan([assistantRun('hello')], 640, { measurer: deterministicMeasurer, fontFamily: 'Test Sans' })
-    expect(layout.version).toBe(6)
+    expect(layout.version).toBe(7)
   })
 })

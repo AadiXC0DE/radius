@@ -926,6 +926,7 @@ napi_value CreateBoolean(napi_env env, bool value) {
 // =============================================================================
 
 @interface BSTabSwitcherSession : NSObject
+@property(nonatomic, assign) BOOL cancelled;
 @property(nonatomic, assign) BOOL controlReleased;
 @property(nonatomic, strong) id globalModifierMonitor;
 @property(nonatomic, strong) id localModifierMonitor;
@@ -963,6 +964,17 @@ void MarkControlReleaseForSession(NSString* sessionId, NSEvent* event) {
   }
 }
 
+bool MarkEscapeForSession(NSString* sessionId, NSEvent* event) {
+  BSTabSwitcherSession* session = sessionId ? SwitcherSessions()[sessionId] : nil;
+  if (!session || event.type != NSEventTypeKeyDown || event.keyCode != 53) {
+    return false;
+  }
+  // Embedded ContentsViews do not reliably forward Escape to the shell's
+  // before-input-event listener. Observe it at the same native seam as Control.
+  session.cancelled = YES;
+  return true;
+}
+
 void RemoveControlReleaseMonitors(BSTabSwitcherSession* session) {
   if (!session) {
     return;
@@ -984,12 +996,14 @@ void InstallControlReleaseMonitors(NSString* sessionId,
   }
   RemoveControlReleaseMonitors(session);
   session.controlReleased = NO;
+  session.cancelled = NO;
   session.localModifierMonitor =
-      [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged
-                                            handler:^NSEvent* (NSEvent* event) {
-    MarkControlReleaseForSession(sessionId, event);
-    return event;
-  }];
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged | NSEventMaskKeyDown
+                                          handler:^NSEvent*(NSEvent* event) {
+                                            if (MarkEscapeForSession(sessionId, event)) return nil;
+                                            MarkControlReleaseForSession(sessionId, event);
+                                            return event;
+                                          }];
   session.globalModifierMonitor =
       [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged
                                              handler:^(NSEvent* event) {
@@ -1128,6 +1142,13 @@ bool ConsumeControlModifierRelease(NSString* sessionId) {
   return true;
 }
 
+bool ConsumeCancellation(NSString* sessionId) {
+  BSTabSwitcherSession* session = SwitcherSessions()[sessionId];
+  if (!session || !session.cancelled) return false;
+  session.cancelled = NO;
+  return true;
+}
+
 }  // namespace
 
 // =============================================================================
@@ -1234,14 +1255,28 @@ napi_value IsControlModifierPressed(napi_env env, napi_callback_info info) {
   return CreateBoolean(env, result);
 }
 
+napi_value ConsumeCancellationEvent(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 1) return CreateBoolean(env, false);
+  NSString* sessionId = GetStringArgument(env, args[0]);
+  return CreateBoolean(env, RunBoolOnMainThread(^bool {
+    @autoreleasepool {
+      return ConsumeCancellation(sessionId);
+    }
+  }));
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
-      {"consumeControlModifierRelease", nullptr, ConsumeControlModifierReleaseEvent, nullptr, nullptr, nullptr, napi_default, nullptr},
-      {"endSession", nullptr, EndSwitcher, nullptr, nullptr, nullptr, napi_default, nullptr},
-      {"isControlModifierPressed", nullptr, IsControlModifierPressed, nullptr, nullptr, nullptr, napi_default, nullptr},
-      {"setSelectedIndex", nullptr, SetSelectedIndex, nullptr, nullptr, nullptr, napi_default, nullptr},
-      {"startSession", nullptr, StartSwitcher, nullptr, nullptr, nullptr, napi_default, nullptr},
-      {"updateSession", nullptr, UpdateSwitcher, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"consumeCancellation", nullptr, ConsumeCancellationEvent, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"consumeControlModifierRelease", nullptr, ConsumeControlModifierReleaseEvent, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"endSession", nullptr, EndSwitcher, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"isControlModifierPressed", nullptr, IsControlModifierPressed, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"setSelectedIndex", nullptr, SetSelectedIndex, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"startSession", nullptr, StartSwitcher, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"updateSession", nullptr, UpdateSwitcher, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
   napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties);
   return exports;

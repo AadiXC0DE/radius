@@ -49,6 +49,9 @@ export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-a
 export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
 export const CHAT_CONVERSATION_TITLE_UPDATED_EVENT = 'browser-shell:chat.conversation.title-updated'
 export const CHAT_SUBAGENTS_GET_CHANNEL = 'browser-shell:chat.codex-subagents.get'
+export const CHAT_SUBAGENT_MESSAGE_SEND_CHANNEL = 'browser-shell:chat.subagent-message.send'
+export type { SendSubagentMessage } from '@inspector/chat-core'
+export type BrowserShellSubagentMessageRequest = Parameters<import('@inspector/chat-core').SendSubagentMessage>[0]
 export type { SubagentsResponse, SubagentSummary, SubagentDetail } from '@inspector/chat-core'
 export type BrowserShellChatSubagentsGetRequest = { conversationId: string; threadId?: string }
 
@@ -142,6 +145,8 @@ export type BrowserShellPermissionMode = 'auto-approve' | 'ask' | 'default' | 'b
 export type BrowserShellPermissionDecision = AgentPermissionDecisionId
 
 export interface BrowserShellPermissionReplyPayload {
+  /** Host-stamped for scoped child permission replies. */
+  conversationId?: string
   /** Original chat-start request id; lets main route to the right runner. */
   requestId: string
   /** Provider-supplied permission identifier from the prompt event. */

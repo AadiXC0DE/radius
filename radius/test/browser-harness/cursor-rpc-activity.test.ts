@@ -11,7 +11,7 @@ const executable = ts.transpileModule(readFileSync(new URL(
 ), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
 test('production RPC scopes live input and tool titles independently of action recording, including failures', async () => {
-  const updates: unknown[][] = [], labels: unknown[][] = []
+  const updates: unknown[][] = [], labels: unknown[][] = [], previews: unknown[] = []
   let fail = false
   const lease = { requestId: 'r', turnId: 't', token: 'test' }
   const dependencies: Record<string, unknown> = {
@@ -29,6 +29,7 @@ test('production RPC scopes live input and tool titles independently of action r
     '../user-runtime/failure-snapshot.ts': {},
     './browser-harness-control-lease.ts': { assertBrowserHarnessControlLeaseActive: (value: unknown) => assert.equal(value, lease) },
     '../cursor/activity-scope.ts': activity,
+    '../preview/agent-browser-preview.ts': { scheduleAgentBrowserPreview: (context: unknown) => previews.push(context) },
     '../cursor/browser-harness-cursor.ts': {
       updateBrowserHarnessCursorActivity: (...args: unknown[]) => updates.push(args),
       setBrowserHarnessCursorLabel: (...args: unknown[]) => labels.push(args),
@@ -47,9 +48,12 @@ test('production RPC scopes live input and tool titles independently of action r
   assert.equal(updates[1][3], 'Inspect page controls')
   assert.deepEqual(updates[1][2], { action: 'move', point: { x: 80, y: 90 }, pressed: false })
   assert.deepEqual(labels, [[lease, 'Inspect page controls']])
+  // Once for the nested input, once when the tool call settles.
+  assert.deepEqual(previews, [payload.params.context, payload.params.context])
   assert.equal(activity.hasBrowserCursorActivityScope(), false)
   fail = true
   await assert.rejects(exports.browserHarnessService.handleRpc(payload), /page failure/)
+  assert.equal(previews.length, 4, 'a failed call still refreshes the preview')
   assert.deepEqual(labels, [[lease, 'Inspect page controls'], [lease, 'Inspect page controls']])
   assert.equal(activity.hasBrowserCursorActivityScope(), false)
 })

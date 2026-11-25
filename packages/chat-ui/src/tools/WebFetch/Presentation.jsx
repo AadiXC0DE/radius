@@ -21,9 +21,9 @@ export function WebFetchToolPresentation({ active, url, finalUrl, statusCode, re
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {active ? (<LoaderCircle className="size-4 shrink-0 animate-spin text-neutral-400"/>) : (<Globe className="size-4 shrink-0 text-blue-500 dark:text-blue-400"/>)}
 
-          {active ? (<span className="font-medium" style={shimmerStyle}>
-              <span className="text-neutral-500 dark:text-neutral-400">Fetching</span>
-              <span className="ml-1 truncate text-neutral-400 dark:text-neutral-500">{domain}</span>
+          {active ? (<span className="flex min-w-0 items-center font-medium" style={shimmerStyle}>
+              <span className="shrink-0 text-neutral-500 dark:text-neutral-400">Fetching</span>
+              <span className="ml-1 min-w-0 truncate text-neutral-400 dark:text-neutral-500" title={domain}>{domain}</span>
             </span>) : (<span className="flex min-w-0 items-center gap-2">
               <span className="truncate font-medium text-neutral-800 dark:text-neutral-100">{domain}</span>
               {statusCode ? (<span className={`rounded px-1.5 py-0.5 text-[9px] font-medium ${statusCode >= 200 && statusCode < 300

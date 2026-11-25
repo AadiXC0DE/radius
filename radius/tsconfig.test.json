@@ -10,6 +10,7 @@
     "jsx": "react-jsx",
     "types": ["node", "react", "react-dom"],
     "paths": {
+      "vitest": ["../website/node_modules/vitest"],
       "@main/*": ["src/main/*"],
       "@preload/*": ["src/preload/*"],
       "@renderer/*": ["src/renderer/*"],
@@ -27,6 +28,7 @@
       "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
       "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
       "@inspector/chat-core": ["../packages/chat-core/src/index.ts"],
+      "@inspector/chat-core/visualization": ["../packages/chat-core/src/visualization.ts"],
       "@inspector/chat-core/composer-keybindings": ["../packages/chat-core/src/composerKeybindings.ts"],
       "@inspector/chat-core/model-picker": ["../packages/chat-core/src/modelPickerResolver.ts"],
       "@inspector/chat-core/thinking-level-indicator": ["../packages/chat-core/src/thinkingLevelIndicator.ts"],

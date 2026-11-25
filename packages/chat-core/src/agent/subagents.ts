@@ -16,6 +16,8 @@ export interface SubagentSummary {
 export interface SubagentDetail extends SubagentSummary {
   runs: AgentRunEntry[]
   error?: string
+  userMessages?: Array<{ id: string; text: string; turnIndex: number }>
+  messaging?: { supported: boolean; reason?: string }
 }
 export interface SubagentsResponse {
   ok: boolean
@@ -24,6 +26,9 @@ export interface SubagentsResponse {
   error?: string
 }
 export type ReadSubagents = (request: { conversationId: string; threadId?: string }) => Promise<SubagentsResponse>
+export type SendSubagentMessage = (request: {
+  conversationId: string; threadId: string; text: string; clientMessageId: string
+}) => Promise<{ ok: boolean; error?: string }>
 
 export function subagentDisplayName(path: string): string {
   const leaf = path.split('/').filter(Boolean).pop() || 'Subagent'

@@ -1,0 +1,323 @@
+import type { AddRemoteMachineResult, RemoteMachine, SshHost } from '@sandbox-technologies/radius-cli/machines'
+
+import type {
+  AddProjectDialogEvent,
+  AddProjectDialogMachine,
+  AddProjectDialogRequest,
+} from '@shared/workspaces/add-project'
+
+/**
+ * What the "add a project" card does, apart from drawing itself: the list of
+ * the person's Macs and ssh hosts, adding one of them, and checking the folder
+ * a project on another Mac is to work in.
+ *
+ * Adding a Mac never asks a question here. What ssh needs a person for (a
+ * password, a new host key) is shown as the line to run in a terminal, and the
+ * list is looked at again every few seconds until that Mac has been added
+ * there. Installing Radius on a Mac that has none is a button, not a terminal.
+ */
+
+/** Where the project is to be: the folder picker for this Mac, a Mac and folder for another, or nowhere. */
+export type AddProjectChoice =
+  | { kind: 'local' }
+  | { kind: 'remote'; host: string; cwd: string }
+  | { kind: 'cancel' }
+
+/** The card itself. `show` is false when it could not be shown. */
+export interface AddProjectDialogPresenter {
+  show: (request: AddProjectDialogRequest, onEvent: (event: AddProjectDialogEvent) => void) => boolean
+  update: (request: AddProjectDialogRequest) => boolean
+  hide: () => void
+}
+
+export interface AddProjectDialogDependencies {
+  /** Macs added to this one. */
+  listMachines: () => RemoteMachine[]
+  /** Hosts named in the person's ssh config. */
+  listSshHosts: () => SshHost[]
+  addMachine: (options: { target: string; install?: boolean; onProgress?: (message: string) => void }) => Promise<AddRemoteMachineResult>
+  /** The folder a project would work in on an added Mac, or why it cannot be that one. */
+  resolveFolder: (machine: string, folder: string) => Promise<{ ok: true; cwd: string } | { ok: false; message: string }>
+  /** A destination as a machine added through it is saved (`host:22` is saved as `ssh://host:22`). */
+  savedTargetFor: (target: string) => string
+  /** How the `radius` command is written in a line the person copies into a terminal. */
+  radiusCommand: () => string
+  dark: () => boolean
+  /** Which of the two the card opens on; this Mac when not given. */
+  initialSource?: () => AddProjectDialogRequest['source']
+  /** Replaced in tests. */
+  setInterval?: (callback: () => void, ms: number) => unknown
+  clearInterval?: (handle: unknown) => void
+}
+
+/** How often the list is looked at again while a Mac is being added from a terminal. */
+export const ADD_PROJECT_POLL_MS = 3_000
+
+const NO_HOSTS_NOTE = 'Your ssh config lists no hosts. Type how ssh reaches a Mac below.'
+
+type RowStatus = Pick<AddProjectDialogMachine, 'state' | 'message' | 'command' | 'actionLabel'> & {
+  /** The next press of the row's button installs Radius there. */
+  install?: boolean
+}
+
+function reachedAs(user: string | null, hostname: string | null, aliases: readonly string[] = []): string {
+  const where = [user, hostname].filter(Boolean).join('@')
+  return where || (aliases.length > 0 ? `also ${aliases.join(', ')}` : '')
+}
+
+/** `radius machine add x` as the person can run it: the command spelled the way this Mac has it. */
+export function terminalCommand(command: string, radiusCommand: string): string {
+  return command.startsWith('radius ') ? `${radiusCommand}${command.slice('radius'.length)}` : command
+}
+
+function sentence(text: string): string {
+  const trimmed = text.trim()
+  return /[.!?:]$/u.test(trimmed) ? trimmed : `${trimmed}.`
+}
+
+/** What a row says after an add that did not go through, and what its button does next. */
+export function statusForFailure(result: Extract<AddRemoteMachineResult, { ok: false }>, radiusCommand: string): RowStatus {
+  if (result.installable) {
+    return {
+      state: 'needs-install',
+      message: `${sentence(result.message)} Installing it downloads about 320 MB there.`,
+      command: '',
+      actionLabel: result.kind === 'incompatible' ? 'Update Radius' : 'Install Radius',
+      install: true,
+    }
+  }
+  if (result.command) {
+    return {
+      state: 'needs-terminal',
+      message: `${sentence(result.message)} Run this in a terminal, then come back:`,
+      command: terminalCommand(result.command, radiusCommand),
+      actionLabel: 'Try Again',
+    }
+  }
+  // Trying again cannot change that it is this Mac, or one that is already here under another name.
+  const final = result.kind === 'is_this_machine' || result.kind === 'already_added' || result.kind === 'unsupported_platform'
+  return {
+    state: 'failed',
+    message: [sentence(result.message), result.hint ? sentence(result.hint) : ''].filter(Boolean).join(' '),
+    command: '',
+    actionLabel: final ? '' : 'Try Again',
+  }
+}
+
+/**
+ * Shows the card and resolves with what the person chose. The card is hidden
+ * by the time this resolves. Where the card cannot be shown, the choice is a
+ * folder on this Mac, as it was before there was a card.
+ */
+export function runAddProjectDialog(
+  presenter: AddProjectDialogPresenter,
+  dependencies: AddProjectDialogDependencies,
+  /** Ends it as a cancel: the window that asked is gone. */
+  signal?: AbortSignal,
+): Promise<AddProjectChoice> {
+  const startInterval = dependencies.setInterval ?? ((callback, ms) => setInterval(callback, ms))
+  const stopInterval = dependencies.clearInterval ?? ((handle) => clearInterval(handle as NodeJS.Timeout))
+
+  /** What is being said about a row, by its id, on top of what the lists say. */
+  const statuses = new Map<string, RowStatus>()
+  /** Destinations the person typed, in the order they typed them. */
+  const typedTargets: string[] = []
+  /** The ssh destination each row adds. */
+  const targets = new Map<string, string>()
+  let folderError = ''
+  let busy = false
+  let finished = false
+  let poll: unknown = null
+
+  function savedTarget(target: string): string {
+    try {
+      return dependencies.savedTargetFor(target)
+    } catch {
+      return target
+    }
+  }
+
+  function rows(): AddProjectDialogMachine[] {
+    targets.clear()
+    const machines = safely(dependencies.listMachines, [])
+    const hosts = safely(dependencies.listSshHosts, [])
+    const byTarget = new Map(machines.map((machine) => [machine.target, machine]))
+    const listed: AddProjectDialogMachine[] = []
+    const shown = new Set<string>()
+
+    const row = (id: string, target: string, name: string, detail: string): void => {
+      targets.set(id, target)
+      // Matched the way it is saved, so a Mac added from a terminal is found however its destination was typed.
+      const machine = byTarget.get(target) ?? byTarget.get(savedTarget(target))
+      if (machine) {
+        shown.add(machine.name)
+        // It is added: whatever was being said about adding it is over.
+        statuses.delete(id)
+        listed.push({ id, name: machine.name, detail: reachedAs(machine.user, machine.hostname) || detail, state: 'added', message: '', command: '', actionLabel: '', machine: machine.name })
+        return
+      }
+      const status = statuses.get(id)
+      listed.push({
+        id, name, detail,
+        state: status?.state ?? 'available',
+        message: status?.message ?? '',
+        command: status?.command ?? '',
+        actionLabel: status ? status.actionLabel : 'Add',
+        machine: '',
+      })
+    }
+
+    for (const host of hosts) row(`host:${host.alias}`, host.alias, host.alias, reachedAs(host.user, host.hostname, host.aliases))
+    for (const target of typedTargets) {
+      if (hosts.some((host) => host.alias === target)) continue
+      row(`target:${target}`, target, target, '')
+    }
+    // Macs added some other way (a typed destination, an Amika rig) come first: they are ready to use.
+    const others = machines.filter((machine) => !shown.has(machine.name)).map((machine): AddProjectDialogMachine => ({
+      id: `machine:${machine.name}`,
+      name: machine.name,
+      detail: reachedAs(machine.user, machine.hostname),
+      state: 'added',
+      message: '',
+      command: '',
+      actionLabel: '',
+      machine: machine.name,
+    }))
+    return [...others, ...listed]
+  }
+
+  function request(): AddProjectDialogRequest {
+    const machines = rows()
+    return {
+      dark: dependencies.dark(),
+      // Read by the card when it opens only: later it is wherever the person put it.
+      source: dependencies.initialSource?.() ?? 'this-mac',
+      machines,
+      machinesNote: machines.length === 0 ? NO_HOSTS_NOTE : '',
+      folderError,
+      busy,
+    }
+  }
+
+  function refresh(): void {
+    if (finished) return
+    presenter.update(request())
+    // Looked at again only while a terminal may be adding a Mac.
+    const waiting = [...statuses.values()].some((status) => status.state === 'needs-terminal')
+    if (waiting && poll === null) poll = startInterval(refresh, ADD_PROJECT_POLL_MS)
+    if (!waiting && poll !== null) {
+      stopInterval(poll)
+      poll = null
+    }
+  }
+
+  return new Promise<AddProjectChoice>((resolve) => {
+    const finish = (choice: AddProjectChoice): void => {
+      if (finished) return
+      finished = true
+      if (poll !== null) stopInterval(poll)
+      poll = null
+      // Also lets go of the card's callback when the card closed itself.
+      presenter.hide()
+      resolve(choice)
+    }
+
+    const add = async (id: string, target: string): Promise<void> => {
+      const current = statuses.get(id)
+      if (current?.state === 'working') return
+      const install = current?.install === true
+      statuses.set(id, {
+        state: 'working',
+        message: install ? `Installing Radius on ${target}…` : '',
+        command: '',
+        actionLabel: '',
+      })
+      refresh()
+      let result: AddRemoteMachineResult
+      try {
+        result = await dependencies.addMachine({
+          target,
+          ...(install ? { install: true } : {}),
+          onProgress: (message) => {
+            if (finished || statuses.get(id)?.state !== 'working') return
+            statuses.set(id, { state: 'working', message: sentence(message), command: '', actionLabel: '' })
+            refresh()
+          },
+        })
+      } catch (error) {
+        result = { ok: false, kind: 'failed', message: error instanceof Error ? error.message : String(error), hint: null, command: null, installable: false }
+      }
+      if (finished) return
+      if (result.ok) statuses.delete(id)
+      else statuses.set(id, statusForFailure(result, dependencies.radiusCommand()))
+      refresh()
+    }
+
+    const addProject = async (machine: string, folder: string): Promise<void> => {
+      if (busy) return
+      busy = true
+      folderError = ''
+      refresh()
+      let resolved: Awaited<ReturnType<AddProjectDialogDependencies['resolveFolder']>>
+      try {
+        resolved = await dependencies.resolveFolder(machine, folder)
+      } catch (error) {
+        resolved = { ok: false, message: error instanceof Error ? error.message : String(error) }
+      }
+      if (finished) return
+      busy = false
+      if (resolved.ok) {
+        finish({ kind: 'remote', host: machine, cwd: resolved.cwd })
+        return
+      }
+      folderError = resolved.message
+      refresh()
+    }
+
+    const onEvent = (event: AddProjectDialogEvent): void => {
+      if (finished) return
+      switch (event.action) {
+        case 'cancel':
+          finish({ kind: 'cancel' })
+          return
+        case 'choose-local-folder':
+          finish({ kind: 'local' })
+          return
+        case 'add-machine': {
+          // Read from the list as it was last shown: an id the card did not get from here adds nothing.
+          const target = targets.get(event.id)
+          if (target) void add(event.id, target)
+          return
+        }
+        case 'add-target': {
+          const target = event.target
+          const host = safely(dependencies.listSshHosts, []).find((entry) => entry.alias === target)
+          if (!host && !typedTargets.includes(target)) typedTargets.push(target)
+          const id = host ? `host:${target}` : `target:${target}`
+          targets.set(id, target)
+          void add(id, target)
+          return
+        }
+        case 'add-remote-project':
+          void addProject(event.machine, event.folder)
+          return
+      }
+    }
+
+    signal?.addEventListener('abort', () => finish({ kind: 'cancel' }), { once: true })
+    if (signal?.aborted) {
+      finish({ kind: 'cancel' })
+      return
+    }
+    // A card that cannot be shown (a window too small for it) leaves what there was before it: the folder picker.
+    if (!presenter.show(request(), onEvent)) finish({ kind: 'local' })
+  })
+}
+
+function safely<T>(read: () => T, fallback: T): T {
+  try {
+    return read()
+  } catch {
+    return fallback
+  }
+}

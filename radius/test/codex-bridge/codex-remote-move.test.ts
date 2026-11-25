@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE } from '../../src/main/lib/codex/native-config.ts'
+import { CODEX_REMOTE_API_KEY_MESSAGE, codexRemoteOwnProviderMessage } from '../../src/main/lib/codex/native-config.ts'
 import { CodexOtherMacsSignIn } from '../../src/main/lib/codex/other-macs-sign-in.ts'
 import { CODEX_REMOTE_AUTH_MISSING_MESSAGE } from '../../src/main/lib/codex/remote-auth.ts'
 import {
@@ -69,7 +69,8 @@ function moveDependencies(overrides: Partial<ResolveCodexMoveDependencies> = {})
 }
 
 test('a move is checked before anything is stopped, and each refusal is a sentence the model can repeat', async () => {
-  const chatgpt = { localCwd: '/Users/me/app', configMode: 'radius-chatgpt' as const }
+  const signIn = { configMode: 'radius-chatgpt' as const, providerId: 'openai', providerLabel: 'openai' }
+  const chatgpt = { localCwd: '/Users/me/app', signIn }
   const message = async (...args: Parameters<typeof resolveCodexMove>): Promise<string> => {
     const resolved = await resolveCodexMove(...args)
     return resolved.ok ? '' : resolved.message
@@ -89,12 +90,25 @@ test('a move is checked before anything is stopped, and each refusal is a senten
     'Working on other Macs is turned off. Tell the person they can turn it on in Radius Settings, AI, Other Macs.',
   )
   assert.equal(await message({ host: 'mini', cwd: null }, null, chatgpt, moveDependencies({ signedIn: async () => false })), CODEX_REMOTE_AUTH_MISSING_MESSAGE)
-  // A chat on an API key or the person's own configuration has no sign-in that can be lent: said before the Mac is touched.
+  // A chat on the person's own Codex setup goes too when that is on OpenAI's own models: it uses the sign-in for other Macs.
+  assert.deepEqual(
+    await resolveCodexMove({ host: 'mini', cwd: null }, null, { ...chatgpt, signIn: { ...signIn, configMode: 'user' } }, moveDependencies()),
+    { ok: true, to: { host: 'mini', cwd: '/Users/dev' }, home: '/Users/dev' },
+  )
+  assert.equal(
+    await message({ host: 'mini', cwd: null }, null, { ...chatgpt, signIn: { ...signIn, configMode: 'user' } }, moveDependencies({ signedIn: async () => false })),
+    CODEX_REMOTE_AUTH_MISSING_MESSAGE,
+  )
+  // A saved API key, or a model provider of the person's own, has no sign-in that can be lent: said before the Mac is touched.
   let prepared = 0
-  for (const configMode of ['radius-api-key', 'user'] as const) {
+  const refusals = [
+    [{ ...signIn, configMode: 'radius-api-key' as const }, CODEX_REMOTE_API_KEY_MESSAGE],
+    [{ configMode: 'user' as const, providerId: 'azure-openai', providerLabel: 'Azure OpenAI' }, codexRemoteOwnProviderMessage('Azure OpenAI')],
+  ] as const
+  for (const [refusedSignIn, expected] of refusals) {
     assert.equal(
-      await message({ host: 'mini', cwd: null }, null, { ...chatgpt, configMode }, moveDependencies({ prepareHost: async () => { prepared += 1; return { home: '/Users/dev', arch: 'arm64', installed: false } } })),
-      CODEX_REMOTE_UNSUPPORTED_SIGN_IN_MESSAGE,
+      await message({ host: 'mini', cwd: null }, null, { ...chatgpt, signIn: refusedSignIn }, moveDependencies({ prepareHost: async () => { prepared += 1; return { home: '/Users/dev', arch: 'arm64', installed: false } } })),
+      expected,
     )
   }
   assert.equal(prepared, 0)

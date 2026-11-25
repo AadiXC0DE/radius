@@ -18,6 +18,7 @@ type WorkBlock<Status> = {
   itemCount: number
   pinnedStatusBlocks: Status[]
   segments: Array<{ kind: 'work' } | { kind: 'reconnecting'; status: Status }
+    | { kind: 'context-compaction' } | { kind: 'compaction-tool' }
     | { kind: 'steering'; steerOrdinal: number; steeringSource?: string; status: Status }>
 }
 
@@ -40,7 +41,7 @@ function resolveWorkBlocks<Status, Block extends WorkBlock<Status>>(
     return {
       ...block, segments, itemCount: Math.max(0, block.itemCount - removedCount),
       pinnedStatusBlocks: segments.flatMap((segment) => (
-        segment.kind !== 'work' && hasStatus(segment.status) ? [segment.status] : []
+        'status' in segment && hasStatus(segment.status) ? [segment.status] : []
       )).slice(0, 64),
     }
   })

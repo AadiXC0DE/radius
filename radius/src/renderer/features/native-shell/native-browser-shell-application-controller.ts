@@ -235,6 +235,7 @@ export interface NativeBrowserShellApplicationServices {
 
 export type NativeBrowserShellApplicationServicesFactory = (
   getBinding: () => NativeBrowserShellApplicationRuntimeBinding,
+  holdSidebarPublishing: () => () => void,
 ) => NativeBrowserShellApplicationServices
 
 export type NativeBrowserShellSessionOwner = Pick<
@@ -438,6 +439,7 @@ function createWindowNativeBrowserShellApplicationEnvironment(): NativeBrowserSh
 
 function createWindowNativeBrowserShellApplicationServices(
   getBinding: () => NativeBrowserShellApplicationRuntimeBinding,
+  holdSidebarPublishing: () => () => void,
 ): NativeBrowserShellApplicationServices {
   const splitMenuApplication = new RendererTabSplitMenuService(
     () => ({
@@ -468,7 +470,7 @@ function createWindowNativeBrowserShellApplicationServices(
   )
   const project = new NativeBrowserShellProjectService(
     () => getBinding().actions,
-    createWindowNativeBrowserShellProjectHost(),
+    createWindowNativeBrowserShellProjectHost(holdSidebarPublishing),
   )
   const contextMenu = new NativeBrowserShellContextMenuService(
     () => getBinding().actions,
@@ -522,7 +524,7 @@ export class NativeBrowserShellApplicationController {
     this.sidebarMinimumWidth = environment.getSidebarMinimumWidth()
     this.sidebarWidth = environment.readLegacySidebarWidth(this.sidebarMinimumWidth)
     this.legacyCollapsedSectionIds = environment.readLegacyCollapsedSectionIds()
-    this.services = servicesFactory(() => this.currentRuntimeBinding())
+    this.services = servicesFactory(() => this.currentRuntimeBinding(), this.holdPublishing)
   }
 
   update(binding: NativeBrowserShellApplicationBinding): void {
@@ -1335,7 +1337,37 @@ export class NativeBrowserShellApplicationController {
     })
   }
 
+  private publishHolds = 0
+  private publishDeferred = false
+
+  /**
+   * Withholds native snapshots across a short multi-step command (create a
+   * tab, then attach it to a new project group) so the sidebar never draws the
+   * intermediate state. The returned release is idempotent; a timer releases
+   * a hold whose owner never settles so the sidebar cannot freeze.
+   */
+  private readonly holdPublishing = (): (() => void) => {
+    this.publishHolds += 1
+    let released = false
+    const release = (): void => {
+      if (released) return
+      released = true
+      clearTimeout(timer)
+      this.publishHolds -= 1
+      if (this.publishHolds === 0 && this.publishDeferred) {
+        this.publishDeferred = false
+        this.publish()
+      }
+    }
+    const timer = setTimeout(release, 2_000)
+    return release
+  }
+
   private readonly publish = (): void => {
+    if (this.publishHolds > 0) {
+      this.publishDeferred = true
+      return
+    }
     // Layout/toolbar observers may publish inside target reconciliation. The
     // outer pass publishes their settled state, never an intermediate frame.
     if (this.refreshingTabTargets) return

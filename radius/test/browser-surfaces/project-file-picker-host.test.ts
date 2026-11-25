@@ -21,6 +21,20 @@ function callback(channel: string): string {
   }).outputText
 }
 
+// The folder picker is shared with the "add a project" card, so it lives beside that card's
+// handler; the registered callback only names it. It is run from its own source, like the callbacks.
+const pickerSource = ts.createSourceFile('add-project-ipc.ts', readFileSync(new URL('../../src/main/features/workspaces/add-project-ipc.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true)
+function declared(name: string): string {
+  let declaration: ts.FunctionDeclaration | undefined
+  ts.forEachChild(pickerSource, (node) => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === name) declaration = node
+  })
+  assert.ok(declaration, name)
+  return ts.transpileModule(`exports.${name} = ${declaration.getText(pickerSource).replace(/^export\s+/, '')}`, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+}
+
 for (const channel of ['CHAT_PICK_PROJECT_DIRECTORY_CHANNEL', 'CHAT_PICK_FILES_CHANNEL', 'BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL']) {
   for (const retained of [false, true]) {
     test(`${channel} uses the originating visible host (retained Space: ${retained})`, async () => {
@@ -37,8 +51,11 @@ for (const channel of ['CHAT_PICK_PROJECT_DIRECTORY_CHANNEL', 'CHAT_PICK_FILES_C
         window.visible = true
         return { canceled, filePaths: canceled ? [] : ['/fixture/project'], filePath: canceled ? undefined : '/fixture/plan.md' }
       }
-      const exports = {} as { handler(event: unknown, request?: unknown): Promise<{ success: boolean; path?: string }> }
-      runInNewContext(callback(channel), {
+      const exports = {} as {
+        handler(event: unknown, request?: unknown): Promise<{ success: boolean; path?: string }>
+        pickProjectDirectory?: unknown
+      }
+      const context: Record<string, unknown> = {
         exports, BrowserWindow: {
           fromWebContents: (contents: unknown) => { assert.equal(contents, sender); return retained ? runtime : host },
           getFocusedWindow: () => otherWindow,
@@ -48,7 +65,10 @@ for (const channel of ['CHAT_PICK_PROJECT_DIRECTORY_CHANNEL', 'CHAT_PICK_FILES_C
         writeUtf8File: async (...args: unknown[]) => { writes.push(args) },
         createChatFileAttachmentsFromPaths: async () => [],
         createChatImageAttachmentsFromPaths: async () => [],
-      })
+      }
+      runInNewContext(declared('pickProjectDirectory'), context)
+      context.pickProjectDirectory = exports.pickProjectDirectory
+      runInNewContext(callback(channel), context)
       const result = await exports.handler({ sender }, { content: 'plan' })
       assert.equal(result.success, true)
       assert.equal(parent, host, 'never parent the picker to a hidden Space or another browser window')

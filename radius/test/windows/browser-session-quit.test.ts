@@ -42,7 +42,7 @@ test('ordinary quit flushes through the existing native session acknowledgement 
   const main = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
   const cleanup = main.slice(main.indexOf('async function prepareAppQuit()'), main.indexOf("app.on('before-quit'"))
   assert.match(cleanup, /await flushBrowserSessionsBeforeQuit/)
-  assert.match(cleanup, /flush: window => flushTabSessionForWindow\(window, 'quit'\)/)
+  assert.match(cleanup, /flushTabSessionForWindow\(window, 'quit'\)/)
   assert.match(cleanup, /profileIdShouldPersistBrowserState/)
   assert(cleanup.indexOf('await flushBrowserSessionsBeforeQuit') < cleanup.indexOf('browserSessions.disposeAll'))
   assert(cleanup.indexOf('async function runAppQuitCleanup()') > cleanup.indexOf('flushSessionsStorage'))

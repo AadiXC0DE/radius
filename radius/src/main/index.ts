@@ -177,14 +177,15 @@ function startupWindowLifecycleSnapshot(): Record<string, unknown>[] {
 }
 
 app.on('browser-window-created', (_event, window) => {
-  if (process.env.RADIUS_CLOSE_TRACE === '1') {
-    observeWindowCloseDiagnostics(window, startupDebug, () => ({
-      quitPhase: appQuitLifecycle.phase,
-      appQuitRequested,
-      updateRestartWindowCloseGuarded,
-      presentationHostId: window.isDestroyed() ? null : profileSpaceHost(window).id,
-    }))
-  }
+  observeWindowCloseDiagnostics(window, (event, detail) => {
+    quitDiagnostics.windowEvent(event, detail)
+    if (process.env.RADIUS_CLOSE_TRACE === '1') startupDebug(event, detail)
+  }, () => ({
+    quitPhase: appQuitLifecycle.phase,
+    appQuitRequested,
+    updateRestartWindowCloseGuarded,
+    presentationHostId: window.isDestroyed() ? null : profileSpaceHost(window).id,
+  }))
   // Observe every native voter, including private and presentation-only windows.
   installWindowQuitCancellationHandler(window)
   // Attach before any per-window Space-close coordinator.
@@ -945,6 +946,8 @@ import {
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
   CHAT_SUBAGENTS_GET_CHANNEL,
+  CHAT_SUBAGENT_MESSAGE_SEND_CHANNEL,
+  type BrowserShellSubagentMessageRequest,
   type BrowserShellChatSubagentsGetRequest,
   type SubagentsResponse,
   CHAT_BACKGROUND_TASKS_GET_CHANNEL,
@@ -1053,6 +1056,7 @@ import { registerOmnibarOverlayHandlers } from '@main/features/navigation/omniba
 import { registerProtocolHandlerPickerDialogHandlers } from '@main/features/navigation/protocol-handler-picker-dialog'
 import { registerRepostFormDialogHandlers } from '@main/features/navigation/repost-form-dialog'
 import { registerChooserHandlers } from '@main/features/permissions/choosers'
+import { pickProjectDirectory, registerAddProjectHandlers } from '@main/features/workspaces/add-project-ipc'
 import { registerFileDialogHandlers } from '@main/features/permissions/file-dialogs'
 import { registerPermissionsHandlers } from '@main/features/permissions/permissions'
 import { registerPasswordSavePromptHandlers } from '@main/features/passwords/password-save-prompt'
@@ -1262,6 +1266,7 @@ import { initSentryMain } from '@main/lib/observability/sentry-runtime'
 import { beginSpaceOperation } from '@main/lib/observability/space-lifecycle'
 import { reportSpaceWindowAnomaly } from '@main/lib/observability/space-window-anomalies'
 import { startStartupReadinessDiagnostics, recordStartupReadiness, recordUpdateRestartReadiness } from '@main/lib/observability/startup-readiness'
+import { quitDiagnostics, reportInterruptedQuit } from '@main/lib/observability/quit-sentry'
 import {
   captureNuxProductAnalyticsEvent,
   registerProductAnalyticsHandlers,
@@ -1908,22 +1913,37 @@ function beginAppWindowCloseTransaction(): () => void {
 }
 const appQuitLifecycle = new AppQuitLifecycle({
   confirm: async () => {
-    if (updateRestartWindowCloseGuarded || quitConfirmationSkipped() || !getNativeSettingsPreferences().warnBeforeQuitting) return true
+    if (updateRestartWindowCloseGuarded || quitConfirmationSkipped() || !getNativeSettingsPreferences().warnBeforeQuitting) {
+      quitDiagnostics.record('confirmation', { skipped: true, accepted: true })
+      return true
+    }
+    quitDiagnostics.record('confirmation', { skipped: false })
     const result = await dialog.showMessageBox({ type: 'question', title: 'Quit Radius?', message: 'Quit Radius?',
       detail: 'Your windows will close and running tasks will stop. Your tabs will be restored when you reopen Radius.',
       buttons: ['Cancel', 'Quit'], defaultId: 0, cancelId: 0, noLink: true })
+    quitDiagnostics.record('confirmation', { skipped: false, accepted: result.response === 1 })
     return result.response === 1
   },
   prepare: prepareAppQuit,
   closingWindows: () => {
+    quitDiagnostics.setPhase('hiding-windows')
     cancelAppQuitWindowCloseTransaction = beginAppWindowCloseTransaction()
     appQuitPresentation.begin(BrowserWindow.getAllWindows()
       .filter(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser'))
+    quitDiagnostics.setPhase('voting')
+    void quitDiagnostics.flush()
   },
   cleanup: runAppQuitCleanup,
-  requestQuit: () => app.quit(),
-  requested: () => { appQuitRequested = true },
+  requestQuit: () => {
+    quitDiagnostics.record('native-quit-request', { lifecyclePhase: appQuitLifecycle.phase })
+    app.quit()
+  },
+  requested: () => {
+    if (appQuitLifecycle.phase === 'idle') quitDiagnostics.begin()
+    appQuitRequested = true
+  },
   cancelled: () => {
+    quitDiagnostics.finish('cancelled')
     appQuitRequested = false
     cancelProfileSurfaceClosePasses()
     const cancel = cancelAppQuitWindowCloseTransaction
@@ -1932,9 +1952,13 @@ const appQuitLifecycle = new AppQuitLifecycle({
     appQuitPresentation.cancel()
   },
   failed: (error, phase) => {
+    quitDiagnostics.record('failed', { failedPhase: phase }, 'error')
     console.error(`[browser-shell] quit ${phase} failed`, error)
     // Only final cleanup runs after all native unload decisions accepted.
-    if (phase === 'cleaning') app.exit(0)
+    if (phase === 'cleaning') {
+      quitDiagnostics.finish('forced-exit')
+      void quitDiagnostics.flush().finally(() => app.exit(0))
+    }
   },
 })
 let updateRestartWindowCloseGuarded = false
@@ -1974,6 +1998,7 @@ type NativeNuxStartupState = {
 }
 
 initSentryMain()
+reportInterruptedQuit()
 startStartupReadinessDiagnostics()
 // Flushes fatal-signal-listener registrations the guard blocked during
 // startup (see the fatal-signal-guard-install import at the top of this
@@ -2766,7 +2791,7 @@ function refreshNewtabOverrideSessionRefreshListeners(): void {
 function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPreferences>): void {
   applyGeneralRuntimeSettings(updates)
   if ('appIcon' in updates) applySelectedAppIcon()
-  if ('spaceSwipeHaptics' in updates) publishNativeProfileSpaces()
+  if ('spaceSwipeHaptics' in updates || 'animatePaneInsertion' in updates) publishNativeProfileSpaces()
   if ('updateAutomatically' in updates) refreshAutomaticUpdateSettings()
   if ('disableExtensionNewtabOverrides' in updates) {
     registerExtensionWindowCreateHandlers()
@@ -4723,6 +4748,8 @@ function installBrowserShellWindowOpenRouting(window: BrowserWindow, profileId: 
 
 function installWindowQuitCancellationHandler(window: BrowserWindow): void {
   const cancelled = () => {
+    quitDiagnostics.record('window-veto', { windowId: window.id, lifecyclePhase: appQuitLifecycle.phase,
+      appQuitRequested, updateRestartWindowCloseGuarded })
     const cancelledQuit = appQuitLifecycle.cancel()
     if (!cancelledQuit && !updateRestartWindowCloseGuarded) return
     if (updateRestartWindowCloseGuarded) cancelBrowserShellUpdateRestart()
@@ -4769,6 +4796,7 @@ function installLastBrowserSurfaceCloseHandler(window: BrowserWindow): void {
     // Reuse normal quit confirmation, session flush and native unload voting
     // while every runtime is still alive. Other browser surfaces close normally.
     event.preventDefault()
+    quitDiagnostics.begin('last-browser-surface')
     app.quit()
   })
 }
@@ -7774,6 +7802,7 @@ app.whenReady().then(async () => {
     selectSpace: async (source, spaceId) => { await selectBrowserSpace(source, spaceId) },
     createSpace: async (source, input, draftId, signal) => { await createBrowserSpace(source, input, draftId, signal) },
     spaceSwipeHaptics: () => getNativeSettingsPreferences().spaceSwipeHaptics,
+    animatePaneInsertion: () => getNativeSettingsPreferences().animatePaneInsertion,
     spacesForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
       const activeId = window ? spaceForWindow(window)?.id ?? null : null
@@ -7912,29 +7941,9 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
-    async (event): Promise<BrowserShellPickProjectDirectoryResponse> => {
-      const sourceWindow = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
-      // Sheets belong to the visible host, not the retained Space runtime.
-      const window = sourceWindow ? profileSpaceHost(sourceWindow) : null
-      const result = window
-        ? await dialog.showOpenDialog(window, {
-            title: 'Choose Project for Chat',
-            buttonLabel: 'Open',
-            properties: ['openDirectory', 'createDirectory'],
-          })
-        : await dialog.showOpenDialog({
-            title: 'Choose Project for Chat',
-            buttonLabel: 'Open',
-            properties: ['openDirectory', 'createDirectory'],
-          })
-
-      if (result.canceled || result.filePaths.length === 0) {
-        return { success: false, path: null }
-      }
-
-      return { success: true, path: result.filePaths[0] }
-    },
+    (event): Promise<BrowserShellPickProjectDirectoryResponse> => pickProjectDirectory(event.sender),
   )
+  registerAddProjectHandlers()
   ipcMain.handle(
     CHAT_PICK_FILES_CHANNEL,
     async (event): Promise<BrowserShellPickFilesResponse> => {
@@ -8141,7 +8150,8 @@ app.whenReady().then(async () => {
       }
       try {
         const { SubagentStore } = await import('./lib/chat/subagent-store.ts')
-        return await new SubagentStore().readWithFallback(request.conversationId, request.threadId, async (threadId) => {
+        const store = new SubagentStore()
+        const response = await store.readWithFallback(request.conversationId, request.threadId, async (threadId) => {
           if (threadId.startsWith('claude:')) {
             const { getClaudeCodeSessionStore } = await import('./lib/claude-code/session-map.ts')
             const parentId = getClaudeCodeSessionStore().getClaudeSessionId(request.conversationId)
@@ -8162,11 +8172,39 @@ app.whenReady().then(async () => {
             return await readExistingSubagent(client, parentId, threadId)
           } finally { client.close() }
         })
+        if (response.detail) {
+          const parentBusy = chatTurnService.activeTurnForConversation({ conversationId: request.conversationId }).turnId
+          if (parentBusy || response.detail.status === 'running') response.detail.messaging = { supported: false, reason: 'Wait for the parent and child turns to finish before sending.' }
+          else if (response.detail.threadId.startsWith('claude:')) response.detail.messaging = claudeCodeSessionManager.subagentMessagingCapability(request.conversationId, response.detail.threadId)
+          else {
+            const { getCodexBridgeThreadStore } = await import('./lib/codex/thread-map.ts')
+            const { codexSubagentMessagingCapability } = await import('./lib/codex/subagent-messaging.ts')
+            response.detail.messaging = codexSubagentMessagingCapability(store, request.conversationId, getCodexBridgeThreadStore().getCodexThreadId(request.conversationId))
+          }
+        }
+        return response
       } catch (error) {
         return { ok: false, agents: [], error: error instanceof Error ? error.message : 'Could not load subagents.' }
       }
     },
   )
+  ipcMain.handle(CHAT_SUBAGENT_MESSAGE_SEND_CHANNEL, async (_event, request: BrowserShellSubagentMessageRequest) => {
+    try {
+      if (!request || ['conversationId', 'threadId', 'text', 'clientMessageId'].some(key =>
+        typeof request[key as keyof BrowserShellSubagentMessageRequest] !== 'string' || !request[key as keyof BrowserShellSubagentMessageRequest].trim())) {
+        return { ok: false, error: 'Invalid subagent message.' }
+      }
+      const { SubagentStore } = await import('./lib/chat/subagent-store.ts')
+      const store = new SubagentStore()
+      const committed = store.read(request.conversationId, request.threadId).detail?.userMessages?.find(message => message.id === request.clientMessageId)
+      if (committed) return committed.text === request.text ? { ok: true } : { ok: false, error: 'This message id was already used for different text.' }
+      if (chatTurnService.activeTurnForConversation({ conversationId: request.conversationId }).turnId) return { ok: false, error: 'Wait for the parent turn to finish before sending.' }
+      if (request.threadId.startsWith('claude:')) return await claudeCodeSessionManager.sendSubagentMessage(request)
+      const { getCodexBridgeThreadStore } = await import('./lib/codex/thread-map.ts')
+      const { sendCodexSubagentMessage } = await import('./lib/codex/subagent-messaging.ts')
+      return await sendCodexSubagentMessage(request, getCodexBridgeThreadStore().getCodexThreadId(request.conversationId), store)
+    } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) } }
+  })
   ipcMain.handle(
     CHAT_BACKGROUND_TASKS_GET_CHANNEL,
     async (_event, request: BrowserShellChatBackgroundTasksGetRequest): Promise<BrowserShellChatBackgroundTasksGetResponse> => {
@@ -8289,9 +8327,11 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     CHAT_PERMISSION_REPLY_CHANNEL,
-    (_event, payload: BrowserShellPermissionReplyPayload): Promise<BrowserShellPermissionReplyResponse> => (
-      replyToChatPermission(payload)
-    ),
+    async (_event, payload: BrowserShellPermissionReplyPayload): Promise<BrowserShellPermissionReplyResponse> => {
+      const { replyToSubagentPermission } = await import('./lib/chat/subagent-store.ts')
+      const child = replyToSubagentPermission(payload)
+      return child ? child.ok ? { ok: true } : { ok: false, error: child.error ?? 'Child permission was not accepted.' } : replyToChatPermission(payload)
+    },
   )
   ipcMain.handle(CHAT_QUESTION_RESOLVE_CHANNEL, (_event, payload: BrowserShellQuestionResolvePayload) => {
     return chatTurnService.resolveAsyncQuestion(payload)
@@ -8501,10 +8541,12 @@ app.on('window-all-closed', () => {
   startupDebug('main:window-all-closed:quit-request', {
     appQuitRequestedBeforeRequest: appQuitRequested,
   })
+  quitDiagnostics.begin('window-all-closed')
   app.quit()
 })
 
 async function prepareAppQuit(): Promise<void> {
+  quitDiagnostics.setPhase('saving')
   // Drain the existing native-session acknowledgement before any teardown can
   // destroy the renderer or cancel its debounced final tab/layout save.
   await flushBrowserSessionsBeforeQuit(BrowserWindow.getAllWindows(), {
@@ -8514,7 +8556,11 @@ async function prepareAppQuit(): Promise<void> {
       const profileId = profileWindowManager.getWindowProfileId(window.id)
       return Boolean(profileId && profileIdShouldPersistBrowserState(profileId))
     },
-    flush: window => flushTabSessionForWindow(window, 'quit'),
+    flush: window => quitDiagnostics.step(`session-flush:${window.id}`, async () => {
+      const flushed = await flushTabSessionForWindow(window, 'quit')
+      quitDiagnostics.record('session-flush', { windowId: window.id, flushed }, flushed ? 'info' : 'warn')
+      return flushed
+    }),
     failed: (window, error) => {
       // A flush that answered, declined or timed out has reported itself.
       if (error !== undefined) reportTabSessionFailure('flush', 'failed', { error, phase: 'quit:exception' })
@@ -8526,27 +8572,28 @@ async function prepareAppQuit(): Promise<void> {
   })
   // Renderer localStorage commits are batched for seconds; a quit that later
   // falls through to app.exit() would drop them. Flush first, synchronously.
-  flushSessionsStorage(liveWindowSessions())
+  quitDiagnostics.step('session-storage', () => flushSessionsStorage(liveWindowSessions()))
 }
 
 async function runAppQuitCleanup(): Promise<void> {
-  browserSync.stop()
-  browserShellTerminalService.stopAll()
-  shutdownProjectSettingsWatchers()
+  quitDiagnostics.setPhase('cleaning')
+  quitDiagnostics.step('browser-sync', () => browserSync.stop())
+  quitDiagnostics.step('terminals', () => browserShellTerminalService.stopAll())
+  quitDiagnostics.step('project-settings-watchers', () => shutdownProjectSettingsWatchers())
   const cleanup = Promise.allSettled([
-    Promise.resolve().then(() => stopRadiusAutomationServer()),
-    browserShellWorktreeSetupService.stopAll(),
-    waitForActiveWorktreeDeletions(),
-    shutdownSettingsRouter(),
-    closeAllProjectGitChangeWatches(),
+    quitDiagnostics.step('automation-server', () => Promise.resolve().then(() => stopRadiusAutomationServer())),
+    quitDiagnostics.step('worktree-setup', () => browserShellWorktreeSetupService.stopAll()),
+    quitDiagnostics.step('worktree-deletions', () => waitForActiveWorktreeDeletions()),
+    quitDiagnostics.step('settings-router', () => shutdownSettingsRouter()),
+    quitDiagnostics.step('git-watchers', () => closeAllProjectGitChangeWatches()),
     // Detach the browser harness's CDP sessions; Electron tears down the pages.
-    browserSessions.disposeAll('quit'),
+    quitDiagnostics.step('browser-harness', () => browserSessions.disposeAll('quit')),
     // Persistent Claude Code SDK sessions (and their background tasks) die with the app.
-    import('@main/lib/claude-code/session-manager.ts')
-      .then(({ closeAllClaudeCodeSessions }) => closeAllClaudeCodeSessions()),
+    quitDiagnostics.step('claude-sessions', () => import('@main/lib/claude-code/session-manager.ts')
+      .then(({ closeAllClaudeCodeSessions }) => closeAllClaudeCodeSessions())),
     // Let chat turns that are already being reported to the backend land.
-    import('@main/lib/observability/chat-telemetry/chat-turn-recorder.ts')
-      .then(({ chatTurnTelemetryRecorder }) => chatTurnTelemetryRecorder.flush(2_000)),
+    quitDiagnostics.step('chat-telemetry', () => import('@main/lib/observability/chat-telemetry/chat-turn-recorder.ts')
+      .then(({ chatTurnTelemetryRecorder }) => chatTurnTelemetryRecorder.flush(2_000))),
   ]).then((results) => {
     for (const result of results) {
       if (result.status === 'rejected') {
@@ -8565,12 +8612,17 @@ async function runAppQuitCleanup(): Promise<void> {
         }, APP_QUIT_CLEANUP_TIMEOUT_MS)
       }),
     ])
+    quitDiagnostics.setPhase('ready')
+    // The SDK drains normal exits in its final will-quit listener. Only the
+    // app.exit fallback needs our own bounded drain; do not delay healthy quits.
   } finally {
     if (timeout) clearTimeout(timeout)
   }
 }
 
 app.on('before-quit', (event) => {
+  if (appQuitLifecycle.phase === 'idle') quitDiagnostics.begin()
+  quitDiagnostics.record('before-quit', { lifecyclePhase: appQuitLifecycle.phase, defaultPrevented: event.defaultPrevented })
   startupDebug('main:before-quit', {
     appQuitRequestedBeforeEvent: appQuitRequested,
     quitPhase: appQuitLifecycle.phase,
@@ -8581,6 +8633,7 @@ app.on('before-quit', (event) => {
 })
 
 app.on('will-quit', (event) => {
+  quitDiagnostics.record('will-quit', { lifecyclePhase: appQuitLifecycle.phase, defaultPrevented: event.defaultPrevented })
   startupDebug('main:will-quit', {
     appQuitRequested,
     defaultPrevented: event.defaultPrevented,
@@ -8590,6 +8643,7 @@ app.on('will-quit', (event) => {
 })
 
 app.on('quit', (_event, exitCode) => {
+  quitDiagnostics.finish('exited', { exitCode })
   startupDebug('main:quit', {
     appQuitRequested,
     exitCode,
@@ -8598,6 +8652,7 @@ app.on('quit', (_event, exitCode) => {
 })
 
 function requestQuitFromSignal(signal: NodeJS.Signals): void {
+  quitDiagnostics.begin(signal)
   startupDebug('main:signal-quit', { signal })
   appQuitRequested = true
   if (app.isReady()) {

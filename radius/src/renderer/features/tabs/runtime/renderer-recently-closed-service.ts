@@ -20,8 +20,8 @@ import {
   tabSessionSnapshotForRecentlyClosedTabGroup,
 } from '@shared/tabs/recently-closed'
 import type { BrowserShellPersistedNavigationHistory } from '@shared/tabs/tab-session'
-import type { BrowserShellTabSessionSnapshot } from '@shared/tabs/tab-session'
-import type { TabGroup } from '../groups/tab-groups'
+import type { BrowserShellPersistedTabGroup, BrowserShellTabSessionSnapshot } from '@shared/tabs/tab-session'
+import { nativeMetadataForGroup, type TabGroup } from '../groups/tab-groups'
 import {
   recordBenchmarkDuration,
   recordBenchmarkEvent,
@@ -82,6 +82,22 @@ function createLiveRestoreToken(webContentsId: number): string {
   const uuid = globalThis.crypto?.randomUUID?.()
   const nonce = uuid || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   return `radius-live-restore:${webContentsId}:${nonce}`
+}
+
+function recentlyClosedGroupSnapshot(
+  group: TabGroup,
+  groups: readonly TabGroup[],
+): BrowserShellPersistedTabGroup {
+  return {
+    id: group.id,
+    name: group.name,
+    collapsed: group.collapsed,
+    createdAt: group.createdAt,
+    tabIds: ['tab-0'],
+    ...(group.color ? { color: group.color } : {}),
+    ...(group.savedGroupId ? { savedGroupId: group.savedGroupId } : {}),
+    metadata: nativeMetadataForGroup(group, groups),
+  }
 }
 
 function toUserFacingNavigationHistory(
@@ -184,9 +200,18 @@ export class RendererRecentlyClosedService {
         return result.restored
       }
 
+      const groups = current.getGroups()
+      const liveGroup = groups.find((group) => group.id === recentlyClosed.entry.groupId)
+      // Rejoin the current native group by durable identity, never by selection
+      // or a process-local id persisted by an earlier window/Space/session.
+      const group = liveGroup ? {
+        ...recentlyClosedGroupSnapshot(liveGroup, groups),
+        ...(liveGroup.tabIds.length > 0 && liveGroup.nativeGroupId
+          ? { nativeGroupId: liveGroup.nativeGroupId } : {}),
+      } : undefined
       const tabSessionSnapshot = recentlyClosed.type === 'tab'
-        ? tabSessionSnapshotForRecentlyClosedTab(recentlyClosed.entry)
-        : tabSessionSnapshotForRecentlyClosedTabGroup(recentlyClosed.entry)
+        ? tabSessionSnapshotForRecentlyClosedTab(recentlyClosed.entry, group)
+        : tabSessionSnapshotForRecentlyClosedTabGroup(recentlyClosed.entry, group)
       const restoredIds = await current.restoreTabSessionSnapshot(tabSessionSnapshot)
       if (restoredIds.length === 0) return false
 
@@ -252,9 +277,11 @@ export class RendererRecentlyClosedService {
       discarded?: boolean
       autoDiscardable?: boolean
     } | undefined
+    const groups = binding.getGroups()
     const groupId = options.groupId === undefined
-      ? binding.getGroups().find((group) => group.tabIds.includes(handle.id))?.id
+      ? groups.find((group) => group.tabIds.includes(handle.id))?.id
       : options.groupId ?? undefined
+    const group = groups.find((candidate) => candidate.id === groupId)
     const userFacingUrl = toUserFacingInternalPageUrl(observed?.url ?? handle.url) || 'about:blank'
     const title = observed?.title ?? handle.title ?? ''
     const cachedNavigationHistory = binding.getNavigationHistory(handle.id)
@@ -294,6 +321,12 @@ export class RendererRecentlyClosedService {
         ? { openerTabIndex: orderedTabIds.indexOf(typed.openerTabId) }
         : {}),
       ...(groupId ? { groupId } : {}),
+      ...(group?.tabIds.length === 1 ? { closingGroup: {
+        groupId: group.id,
+        title: group.name,
+        collapsed: group.collapsed,
+        ...(group.color ? { color: group.color } : {}),
+      } } : {}),
     }
     recordBenchmarkDuration('recentlyClosed.requestFromCache', startedAtMs, {
       historyEntryCount: navigationHistory?.entries.length ?? 0,
@@ -314,10 +347,10 @@ export class RendererRecentlyClosedService {
       title: group.name,
       collapsed: group.collapsed,
       ...(group.color ? { color: group.color } : {}),
-      tabs: handles.map((handle) => ({
-        ...this.prepareTab(handle, orderedTabIds.indexOf(handle.id), { groupId: group.id }),
-        groupId: group.id,
-      })),
+      tabs: handles.flatMap((handle) => {
+        const tab = this.prepareTab(handle, orderedTabIds.indexOf(handle.id), { groupId: group.id })
+        return tab ? [{ ...tab, groupId: group.id }] : []
+      }),
     }
   }
 
@@ -347,7 +380,15 @@ export class RendererRecentlyClosedService {
     const binding = this.binding
     if (!binding || binding.offTheRecord || !request) return
     try {
-      await binding.recordTab(request)
+      const { closingGroup, ...tab } = request
+      if (closingGroup) {
+        // Electron's durable recently-closed schema already owns complete
+        // groups. Preserve the final member there instead of adding a field
+        // to a single-tab record that native normalization would discard.
+        await binding.recordTabGroup({ ...closingGroup, tabs: [tab] })
+      } else {
+        await binding.recordTab(tab)
+      }
     } catch (error) {
       console.warn('[browser-shell] failed to record recently closed tab', error)
     }

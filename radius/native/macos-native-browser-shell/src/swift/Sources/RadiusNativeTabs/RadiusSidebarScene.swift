@@ -5,7 +5,6 @@ public enum RadiusSidebarChromeKind: String, Codable, Equatable, Sendable {
   case projectsEmpty
   case projectsBoundary
   case tabsHeader
-  case sectionHeader
   case newTab
 }
 
@@ -56,8 +55,6 @@ public enum RadiusSidebarSceneBuilder {
   ) -> RadiusSidebarScene {
     let metrics = style.metrics(sidebarWidth: state.sidebarWidth)
     let contentWidth = CGFloat(metrics.sidebarWidth)
-    // Without a group header, the retained selection needs a complete inset
-    // container rather than the expanded tree's deep leading indentation.
     // The sidebar supplies its own section geometry and group surfaces. Avoid
     // constructing the intermediate scene's unused primitives and surfaces.
     let baseRows = RadiusTabLayoutEngine.presentationItems(
@@ -139,8 +136,10 @@ public enum RadiusSidebarSceneBuilder {
 
     func appendRows(_ source: [RadiusTabPresentationItem]) {
       // A newly attached worktree can follow another project's group in the
-      // native strip. Lay out the complete space under its one header, keeping
-      // group order within each space and leaving native membership untouched.
+      // native strip. Keep a project's groups together, preserving group order
+      // within each project and leaving native membership untouched. Projects
+      // have no header row of their own: the root group's folder row carries
+      // the project menu.
       var rowsBySection: [String: [RadiusTabPresentationItem]] = [:]
       for item in source {
         if let groupId = item.groupId, let section = sectionsByGroupId[groupId] {
@@ -157,9 +156,6 @@ public enum RadiusSidebarSceneBuilder {
       }
       for item in sectionRows {
         var frame = item.frame
-        // Folder rows own project controls now. Ignore the retired section's
-        // persisted collapse bit so a previously hidden project stays reachable.
-        // Native group collapse and membership remain unchanged.
         frame.origin.y = y
         rows.append(item.withFrame(frame))
         y += item.frame.height + CGFloat(metrics.rowSpacing)
@@ -221,7 +217,6 @@ public enum RadiusSidebarSceneBuilder {
       guard groupsById[group.id] != nil else { return nil }
       let groupRows = rowsByGroupID[group.id] ?? []
       guard let first = groupRows.first, let last = groupRows.last else { return nil }
-      let topPadding: CGFloat = 0
       let bottomPadding =
         last.kind == .groupHeader
         ? 0
@@ -231,14 +226,14 @@ public enum RadiusSidebarSceneBuilder {
         groupId: group.id,
         frame: CGRect(
           x: CGFloat(metrics.normalLeftInset),
-          y: first.frame.minY - topPadding,
+          y: first.frame.minY,
           width: max(
             0,
             contentWidth
               - CGFloat(metrics.normalLeftInset)
               - CGFloat(metrics.groupHeaderRightInset)
           ),
-          height: last.frame.maxY - first.frame.minY + topPadding + bottomPadding
+          height: last.frame.maxY - first.frame.minY + bottomPadding
         ),
         active: group.tabIds.contains(state.activeTabId ?? -1)
       )
@@ -285,5 +280,26 @@ extension RadiusTabPresentationItem {
       groupFaviconPreview: groupFaviconPreview,
       frame: frame
     )
+  }
+}
+
+// Lives here, not beside the chrome type: the NUX preview compiles the
+// group header files without RadiusNativeBrowserShellState.
+extension RadiusNativeGroupHeaderChrome {
+  /// The folder row that carries each project's menu: the project's own
+  /// checkout when it is open, otherwise its first open group (a worktree).
+  static func projectMenuSectionIDs(state: RadiusNativeBrowserShellState) -> [String: String] {
+    let groupsByID = state.tabGroups.reduce(into: [String: RadiusNativeTabGroup]()) {
+      if $0[$1.id] == nil { $0[$1.id] = $1 }
+    }
+    var result: [String: String] = [:]
+    for section in state.tabSections {
+      let groups = section.groupIds.compactMap { groupsByID[$0] }
+        .filter { $0.projectId?.isEmpty == false && result[$0.id] == nil }
+      guard let owner = groups.first(where: { $0.workspaceKind != "worktree" }) ?? groups.first
+      else { continue }
+      result[owner.id] = section.id
+    }
+    return result
   }
 }

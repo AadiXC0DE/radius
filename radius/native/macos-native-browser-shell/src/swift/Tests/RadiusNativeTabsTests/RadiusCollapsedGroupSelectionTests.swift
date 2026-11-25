@@ -77,7 +77,7 @@ final class RadiusCollapsedGroupSelectionTests: XCTestCase {
       "group:empty", "group-empty:empty", "group-spacer:empty", "slot:tab:4"])
   }
 
-  func testCollapseRetainsTheActualRowFocusAndInterruptibleEightyMillisecondMotion() throws {
+  func testCollapseRetainsTheActualRowFocusAndInterruptibleDrawerMotion() throws {
     for reduced in [false, true] {
       let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 900, height: 650),
         styleMask: [.borderless], backing: .buffered, defer: false)
@@ -109,7 +109,7 @@ final class RadiusCollapsedGroupSelectionTests: XCTestCase {
       XCTAssertTrue(window.makeFirstResponder(input))
       let responder = window.firstResponder
       controller.update(state: state())
-      for delta in [0.0, 0.04, 0.041] {
+      for delta in [0.0, 0.09, 0.091] {
         time += delta; clock.advance(); canvas.layoutSubtreeIfNeeded()
         XCTAssertTrue(row("slot:tab:2") === selected)
         XCTAssertEqual(selected.alphaValue, 1)
@@ -123,7 +123,7 @@ final class RadiusCollapsedGroupSelectionTests: XCTestCase {
       controller.update(state: state(collapsed: false))
       time += 0.03; clock.advance()
       controller.update(state: state())
-      time += 0.081; clock.advance(); canvas.layoutSubtreeIfNeeded()
+      time += 0.181; clock.advance(); canvas.layoutSubtreeIfNeeded()
       XCTAssertTrue(row("slot:tab:2") === selected)
       XCTAssertEqual(selected.alphaValue, 1)
       XCTAssertEqual(clock.activeCount, 0)

@@ -415,6 +415,8 @@ import {
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
   CHAT_SUBAGENTS_GET_CHANNEL,
+  CHAT_SUBAGENT_MESSAGE_SEND_CHANNEL,
+  type SendSubagentMessage,
   type BrowserShellChatSubagentsGetRequest,
   type SubagentsResponse,
   CHAT_BACKGROUND_TASKS_GET_CHANNEL,
@@ -624,6 +626,7 @@ import {
   type BrowserShellWorktreeDeletionAcceptedPayload,
   type BrowserShellWorktreeCreationPreparedPayload,
 } from '@shared/worktrees/contracts'
+import { ADD_PROJECT_CHOOSE_CHANNEL, type BrowserShellChooseProjectResponse } from '@shared/workspaces/add-project'
 import {
   RECENT_WORKSPACES_CHANGED_EVENT,
   RECENT_WORKSPACES_CLEAR_CHANNEL,
@@ -888,6 +891,7 @@ import {
   agentHarnessApi,
   browserHarnessCursorApi,
   browserHarnessPaneApi,
+  browserHarnessPreviewApi,
   browserHarnessSyntheticInputApi,
 } from '@preload/features/browser-harness/api'
 import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
@@ -2925,6 +2929,7 @@ export const browserShell = {
   },
 
   browserHarnessCursor: browserHarnessCursorApi,
+  browserHarnessPreview: browserHarnessPreviewApi,
 
   browserHarnessPane: browserHarnessPaneApi,
 
@@ -3082,6 +3087,7 @@ export const browserShell = {
     return ipcRenderer.invoke(CHAT_SUBAGENTS_GET_CHANNEL, request) as Promise<SubagentsResponse>
   },
   chatInspector: (request: ChatInspectorRequest) => ipcRenderer.invoke(CHAT_INSPECTOR_CHANNEL, request) as Promise<ChatInspectorSnapshot>,
+  chatSubagentMessageSend: ((request) => ipcRenderer.invoke(CHAT_SUBAGENT_MESSAGE_SEND_CHANNEL, request)) as SendSubagentMessage,
   chatBackgroundTasksGet: (request: BrowserShellChatBackgroundTasksGetRequest) => {
     return ipcRenderer.invoke(CHAT_BACKGROUND_TASKS_GET_CHANNEL, request) as Promise<BrowserShellChatBackgroundTasksGetResponse>
   },
@@ -3105,6 +3111,9 @@ export const browserShell = {
   },
   pickAgentProjectDirectory: () => {
     return ipcRenderer.invoke(CHAT_PICK_PROJECT_DIRECTORY_CHANNEL) as Promise<BrowserShellPickProjectDirectoryResponse>
+  },
+  chooseProject: () => {
+    return ipcRenderer.invoke(ADD_PROJECT_CHOOSE_CHANNEL) as Promise<BrowserShellChooseProjectResponse>
   },
   pickAgentFiles: () => {
     return ipcRenderer.invoke(CHAT_PICK_FILES_CHANNEL) as Promise<BrowserShellPickFilesResponse>

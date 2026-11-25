@@ -187,6 +187,7 @@ import {
   type TurnWorktreeSnapshot,
 } from './turn-worktree-snapshot'
 import { buildPostTurnPlanResolutionEvent } from './plan-reply-persistence'
+import { remoteProjectOf } from '@main/lib/remote-macs/remote-project.ts'
 import { journalSafePermissionAnswers } from './permission-reply-persistence'
 import {
   harnessProviderForRuntimeModel,
@@ -1749,6 +1750,17 @@ export class ChatTurnService {
     }
     if (!this.activeByTurnId.has(active.turnId) || active.phase !== 'running') return
     const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
+    // A project on another Mac runs its chats there, and only some agents can: the others
+    // would work in the empty folder that stands for it on this Mac.
+    const elsewhere = remoteProjectOf(cwd)
+    if (elsewhere && extension?.rawAdapter !== 'codex' && extension?.rawAdapter !== 'claude-code') {
+      this.endTurn(active, {
+        ok: false,
+        reason: 'unsupported-runtime',
+        message: `This project is on ${elsewhere.host}. Only Claude Code and Codex chats can work on another Mac: choose one of them for this chat.`,
+      })
+      return
+    }
     if (extension) {
       await this.runRuntimeExtensionTurn(active, resolvedRequest, cwd, extension)
       return

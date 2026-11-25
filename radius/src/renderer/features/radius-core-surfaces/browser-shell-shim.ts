@@ -37,6 +37,11 @@ import {
   type CoronaSurfaceState,
   createCoronaLiveState,
 } from '@shared/radius-core-surfaces/corona-api'
+import type {
+  BrowserHarnessPreviewEnd,
+  BrowserHarnessPreviewFrame,
+  BrowserHarnessPreviewVisibility,
+} from '@shared/browser-harness/preview-contracts'
 
 const CHAT_SEND_DEBUG_ENABLED =
   import.meta.env?.VITE_INSPECTOR_CHAT_DEBUG === '1' ||
@@ -446,7 +451,7 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
       })
       lastError = serializeError(error)
       reject(error)
-    }, CORONA_REQUEST_TIMEOUT_MS)
+    }, path === 'agent.sendSubagentMessage' ? 330_000 : CORONA_REQUEST_TIMEOUT_MS)
     const retryTimeoutIds: number[] = []
     pendingRequests.set(requestId, {
       requestId,
@@ -738,6 +743,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     connectAuth: (request: unknown) => requestOne(client, 'agent.connectAuth', request),
     getSubagents: (request: unknown) => requestOne(client, 'agent.getSubagents', request),
     inspector: (request: unknown) => requestOne(client, 'agent.inspector', request),
+    sendSubagentMessage: (request: unknown) => requestOne(client, 'agent.sendSubagentMessage', request),
     getBackgroundTasks: (request: unknown) => requestOne(client, 'agent.getBackgroundTasks', request),
     stopBackgroundTask: (request: unknown) => requestOne(client, 'agent.stopBackgroundTask', request),
     replyToPermission: (request: unknown) => requestOne(client, 'agent.replyToPermission', request),
@@ -1007,6 +1013,17 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     // Full-page chat has no browser-shell preload; use the existing ContentView
     // request transport while preserving the direct preload on host surfaces.
     resolveChatApplicationIcon: existingBrowserShell.resolveChatApplicationIcon ?? agent.resolveApplicationIcon,
+    // Preview frames land in the host renderer, which forwards this chat's.
+    browserHarnessPreview: existingBrowserShell.browserHarnessPreview ?? {
+      onFrame: (callback: (frame: BrowserHarnessPreviewFrame) => void) =>
+        client.subscribe('agent.browserPreview', ['frame'], (payload) => callback(payload as BrowserHarnessPreviewFrame)),
+      onEnd: (callback: (event: BrowserHarnessPreviewEnd) => void) =>
+        client.subscribe('agent.browserPreview', ['end'], (payload) => callback(payload as BrowserHarnessPreviewEnd)),
+      onVisibility: (callback: (event: BrowserHarnessPreviewVisibility) => void) =>
+        client.subscribe('agent.browserPreview', ['visibility'], (payload) => callback(payload as BrowserHarnessPreviewVisibility)),
+      focusTarget: (webContentsId: number) =>
+        requestOne<boolean>(client, 'agent.focusBrowserPreviewTarget', { webContentsId }),
+    },
     debugLog: existingBrowserShell.debugLog ?? debugLog,
     writeClipboardText: existingBrowserShell.writeClipboardText ?? ((text: string) =>
       requestOne<boolean>(client, 'clipboard.writeText', { text })),

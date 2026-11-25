@@ -6,7 +6,7 @@
 import CoreGraphics
 
 enum RadiusNativeTabChromeGlyph: CaseIterable, Sendable {
-  case sidebarClose, ellipsis, chevronDown, folderOpen, folderClosed, squarePen, groupClose, worktreeSplit, addressSplit, addressBookmark, addressDownload, addressSearch, profileUserRound, addressSettings, privateHatGlasses
+  case sidebarClose, chevronDown, folderOpen, folderClosed, squarePen, groupClose, worktreeSplit, addressSplit, addressBookmark, addressDownload, addressSearch, profileUserRound, addressSettings, privateHatGlasses
   var viewBox: CGFloat {
     switch self { case .sidebarClose: 8; case .addressSettings: 256; default: 24 }
   }
@@ -28,19 +28,6 @@ enum RadiusNativeTabChromeGlyph: CaseIterable, Sendable {
       path.addLine(to: CGPoint(x: 6.15, y: 6.85))
       path.addArc(center: .zero, radius: 1, startAngle: 2.2142974355881826, endAngle: -0.6435011087932865, clockwise: true, transform: CGAffineTransform(a: 0.5, b: 0, c: 0, d: 0.5, tx: 6.45, ty: 6.45))
       path.addLine(to: CGPoint(x: 4.71, y: 4))
-      path.closeSubpath()
-    case .ellipsis:
-      path.move(to: CGPoint(x: 13, y: 12))
-      path.addArc(center: .zero, radius: 1, startAngle: 0, endAngle: 3.141592653589793, clockwise: false, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: 12, ty: 12))
-      path.addArc(center: .zero, radius: 1, startAngle: 3.141592653589793, endAngle: 6.283185307179586, clockwise: false, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: 12, ty: 12))
-      path.closeSubpath()
-      path.move(to: CGPoint(x: 20, y: 12))
-      path.addArc(center: .zero, radius: 1, startAngle: 0, endAngle: 3.141592653589793, clockwise: false, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: 19, ty: 12))
-      path.addArc(center: .zero, radius: 1, startAngle: 3.141592653589793, endAngle: 6.283185307179586, clockwise: false, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: 19, ty: 12))
-      path.closeSubpath()
-      path.move(to: CGPoint(x: 6, y: 12))
-      path.addArc(center: .zero, radius: 1, startAngle: 0, endAngle: 3.141592653589793, clockwise: false, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: 5, ty: 12))
-      path.addArc(center: .zero, radius: 1, startAngle: 3.141592653589793, endAngle: 6.283185307179586, clockwise: false, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: 5, ty: 12))
       path.closeSubpath()
     case .chevronDown:
       path.move(to: CGPoint(x: 6, y: 9))

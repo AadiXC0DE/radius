@@ -1,0 +1,27 @@
+<section id="sample-usage" data-viz-composition>
+  <div data-viz-container></div>
+  <script type="application/json" data-viz-chart>
+    {"id":"sample-usage","title":"Monthly sample usage (GB)","spec":{"type":"area","x":"month","y":"usage","yLabel":"GB","showValues":true},"columns":["month","usage"],"rows":[["Jan",12],["Feb",18],["Mar",31]]}
+  </script>
+</section>
+<script type="module">
+  import { mountChart } from 'https://persistent.oaistatic.com/plugins/visualize/charts/1.8.1/element.js';
+  const root = document.getElementById('sample-usage');
+  const config = JSON.parse(root.querySelector('[data-viz-chart]').textContent);
+  const chart = mountChart(root.querySelector('[data-viz-container]'), config);
+  let count = window.openai.widgetState?.modelContent?.count || 0;
+  const controls = document.createElement('p');
+  controls.innerHTML = '<button id="increment">Add 1 GB to March</button> <span id="value"></span> adjustments · <span id="status">Ready</span>';
+  root.appendChild(controls);
+  function update() {
+    document.getElementById('value').textContent = count;
+    chart.config = { ...config, rows: [['Jan', 12], ['Feb', 18], ['Mar', 31 + count]] };
+  }
+  update();
+  document.getElementById('increment').onclick = async () => {
+    count++;
+    update();
+    await window.openai.setWidgetState({ modelContent: { count }, privateContent: null });
+    document.getElementById('status').textContent = 'Saved';
+  };
+</script>

@@ -82,6 +82,12 @@ describe('SubagentTool cancellation fallback', () => {
     expect(container.textContent).not.toContain('stopped')
   })
 
+  it('fits the actual row instead of subtracting a second viewport gutter in split panes', async () => {
+    await render('started', true)
+    expect(container.innerHTML).not.toContain('100vw')
+    expect(container.querySelector('span.max-w-full.min-w-0')).not.toBeNull()
+  })
+
   it('renders stopped when the turn ended without completing the row', async () => {
     await render('started', false)
     expect(container.textContent).toContain('Running subagent: survey repo · stopped')

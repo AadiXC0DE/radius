@@ -4,8 +4,8 @@ export { VISUALIZATION_CSP } from '@inspector/chat-core/visualization'
 export interface VisualizationRuntimeAssets { css: string; kit: string; bridge: string; calendar: string; lucide: string; floatingCore: string; floatingDom: string }
 const script = (value: string) => `<script>${value.replace(/<\/script/gi, '<\\/script')}</script>`
 
-export function buildVisualizationDocument(snapshot: VisualizationSnapshot, assets: VisualizationRuntimeAssets, theme: 'light' | 'dark', interactionDurationMs = 80): string {
-  const initial = JSON.stringify({ widgetState: snapshot.widgetState, designState: snapshot.designState, theme }).replace(/</g, '\\u003c')
+export function buildVisualizationDocument(snapshot: VisualizationSnapshot, assets: VisualizationRuntimeAssets, theme: 'light' | 'dark', interactionDurationMs = 80, background?: string): string {
+  const initial = JSON.stringify({ widgetState: snapshot.widgetState, designState: snapshot.designState, theme, background }).replace(/</g, '\\u003c')
   const kit = assets.kit
     .replace(/<script\b[^>]*\bsrc="[^"]+"[^>]*><\/script>/g, '')
     .replace('<!--__INLINE_VISUALIZATION_FRAGMENT__-->', () => snapshot.html)

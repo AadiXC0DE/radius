@@ -1,28 +1,138 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { SubagentDetail, SubagentsResponse } from '@inspector/chat-core'
+import type { SendSubagentMessage, SubagentDetail, SubagentsResponse } from '@inspector/chat-core'
 import { radiusBrowserStatePath } from '../persistence/radius-browser-state.ts'
+import type { BrowserShellPermissionReplyPayload } from '@shared/chat/contracts'
+
+const childPermissionRoutes = new Map<string, { conversationId: string; reply: (payload: BrowserShellPermissionReplyPayload) => boolean }>()
+export function registerSubagentPermissionRoute(requestId: string, conversationId: string,
+  reply: (payload: BrowserShellPermissionReplyPayload) => boolean): () => void {
+  const route = { conversationId, reply }
+  childPermissionRoutes.set(requestId, route)
+  return () => { if (childPermissionRoutes.get(requestId) === route) childPermissionRoutes.delete(requestId) }
+}
+export function replyToSubagentPermission(payload: BrowserShellPermissionReplyPayload): { ok: boolean; error?: string } | undefined {
+  const route = childPermissionRoutes.get(payload.requestId)
+  if (!route) return undefined
+  if (payload.conversationId !== route.conversationId) return { ok: false, error: 'This permission belongs to another conversation.' }
+  return route.reply(payload) ? { ok: true } : { ok: false, error: 'This child permission is no longer awaiting a response.' }
+}
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const captureName = /^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.json$/
-type StoredChild = { version: 1; ownerPid: number; conversationId: string; parentRequestId: string; detail: SubagentDetail }
+const messageCaptureName = /^[a-f0-9]{64}-[a-f0-9]{64}\.message$/
+type StoredChild = {
+  version: 1; ownerPid: number; conversationId: string; parentRequestId: string; detail: SubagentDetail
+  runKeys?: string[]
+  message?: { clientMessageId: string; baseRunCount: number }
+}
+const runIdentity = (run: SubagentDetail['runs'][number]) => run.turnId ?? run.key
 const fallbackReads = new Map<string, { expiresAt: number; detail: Promise<SubagentDetail | undefined> }>()
 const FALLBACK_CACHE_LIMIT = 16
 const FALLBACK_CACHE_MS = 60_000
 
-function writeAtomic(file: string, value: unknown): void {
+function writeAtomic(file: string, value: unknown, durable = false): void {
   const temporary = `${file}.${randomUUID()}.tmp`
   try {
     writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: 'wx' })
+    if (durable) {
+      const fd = openSync(temporary, 'r')
+      try { fsyncSync(fd) } finally { closeSync(fd) }
+    }
     renameSync(temporary, file)
+    if (durable) {
+      const directory = openSync(path.dirname(file), 'r')
+      try { fsyncSync(directory) } finally { closeSync(directory) }
+    }
   } finally { rmSync(temporary, { force: true }) }
 }
 
 /** Separate from the parent event journal: child output never inflates its work log. */
 export class SubagentStore {
   constructor(private readonly root = radiusBrowserStatePath('codex-subagents')) {}
+  writeCodexContext(conversationId: string, context: CodexChildContext): void {
+    const dir = path.join(this.root, '.contexts')
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeAtomic(path.join(dir, hash(conversationId)), context)
+  }
+  readCodexContext(conversationId: string): CodexChildContext | undefined {
+    try {
+      const value = JSON.parse(readFileSync(path.join(this.root, '.contexts', hash(conversationId)), 'utf8')) as CodexChildContext
+      if (!value || typeof value.parentThreadId !== 'string' || !value.parentThreadId
+        || typeof value.cwd !== 'string' || !path.isAbsolute(value.cwd)
+        || typeof value.homePath !== 'string' || !path.isAbsolute(value.homePath)
+        || !['user', 'radius-chatgpt', 'radius-api-key'].includes(value.configMode)
+        || typeof value.remote !== 'boolean') return undefined
+      return value
+    } catch { return undefined }
+  }
   private dir(conversationId: string) { return path.join(this.root, hash(conversationId)) }
+  /** Shared by the main process and harness workers; no check-then-launch race. */
+  acquireConversation(conversationId: string): () => void {
+    const dir = path.join(this.root, '.leases', hash(conversationId))
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    // Each contender has an immutable unique path. Removing a dead contender
+    // cannot unlink a newer owner's lease (unlike read-pid/unlink on one path).
+    const name = `${process.pid}-${randomUUID()}`
+    const file = path.join(dir, name)
+    writeFileSync(file, '', { flag: 'wx', mode: 0o600 })
+    try {
+      for (const other of readdirSync(dir)) {
+        if (other === name) continue
+        const pid = Number(/^(\d+)-/.exec(other)?.[1])
+        if (Number.isSafeInteger(pid) && pid > 0) {
+          try { process.kill(pid, 0) } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ESRCH') { rmSync(path.join(dir, other), { force: true }); continue }
+          }
+        }
+        throw new Error('Wait for the parent or subagent turn to finish before sending.')
+      }
+    } catch (error) {
+      rmSync(file, { force: true })
+      throw error
+    }
+    return () => rmSync(file, { force: true })
+  }
+
+  captureOwner(conversationId: string, threadId: string): string | undefined {
+    if (this.isDeleted(conversationId)) return undefined
+    let latest: StoredChild | undefined
+    try {
+      for (const name of readdirSync(this.dir(conversationId))) {
+        if (!captureName.test(name)) continue
+        try {
+          const file = path.join(this.dir(conversationId), name)
+          const saved = JSON.parse(readFileSync(existsSync(`${file}.summary`) ? `${file}.summary` : file, 'utf8')) as StoredChild
+          if (saved.conversationId === conversationId && saved.detail.threadId === threadId
+            && !this.isDeleted(conversationId, saved.parentRequestId)
+            && (!latest || saved.detail.updatedAt >= latest.detail.updatedAt)) latest = saved
+        } catch { /* Corrupt captures are not authority. */ }
+      }
+    } catch { /* No captured owner. */ }
+    return latest?.parentRequestId
+  }
+
+  private attemptFile(request: SubagentMessageRequest) {
+    return path.join(this.dir(request.conversationId), `${hash(request.threadId)}-${hash(request.clientMessageId)}.input`)
+  }
+  messageBaseRunCount(request: SubagentMessageRequest, fallback: number): number {
+    try {
+      const saved = JSON.parse(readFileSync(path.join(this.dir(request.conversationId), `${hash(request.threadId)}-${hash(request.clientMessageId)}.message`), 'utf8')) as StoredChild
+      return saved.message?.baseRunCount ?? fallback
+    } catch { return fallback }
+  }
+  readAttempt(request: SubagentMessageRequest): { text: string; parentRequestId: string } | undefined {
+    try { return JSON.parse(readFileSync(this.attemptFile(request), 'utf8')) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      return undefined
+    }
+  }
+  recordAttempt(request: SubagentMessageRequest, parentRequestId: string): void {
+    if (this.isDeleted(request.conversationId, parentRequestId)) throw new Error('The child conversation was removed.')
+    mkdirSync(this.dir(request.conversationId), { recursive: true, mode: 0o700 })
+    writeAtomic(this.attemptFile(request), { text: request.text, parentRequestId }, true)
+  }
   private invalidationDir(conversationId: string) { return path.join(this.root, '.invalidated', hash(conversationId)) }
   private fallbackKeyPrefix(conversationId: string) { return `${this.root}\0${conversationId}\0` }
   private invalidationVersion(conversationId: string): string {
@@ -47,22 +157,33 @@ export class SubagentStore {
     }
   }
 
-  write(conversationId: string, parentRequestId: string, detail: SubagentDetail): void {
+  write(conversationId: string, parentRequestId: string, detail: SubagentDetail, durable = false, message?: StoredChild['message']): void {
     if (this.isDeleted(conversationId, parentRequestId)) {
       // A receipt may reach the worker after the parent was already pruned.
       this.invalidate(conversationId, [`child-${hash(detail.threadId)}`])
+      if (durable) throw new Error('The child conversation was removed before acceptance.')
       return
     }
     const dir = this.dir(conversationId)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     // Separate request files prevent an old worker's cleanup or late write from
     // replacing a newer parent's capture of the same native child.
-    const file = path.join(dir, `${hash(detail.threadId)}-${hash(parentRequestId)}.json`)
-    const saved = { version: 1, ownerPid: process.pid, conversationId, parentRequestId, detail } satisfies StoredChild
+    // Follow-ups have their own files. A delayed parent tracker in another
+    // process can never overwrite durable input or its scoped output projection.
+    const file = path.join(dir, message
+      ? `${hash(detail.threadId)}-${hash(message.clientMessageId)}.message`
+      : `${hash(detail.threadId)}-${hash(parentRequestId)}.json`)
+    const saved = { version: 1, ownerPid: process.pid, conversationId, parentRequestId, detail,
+      runKeys: detail.runs.map(runIdentity), ...(message ? { message } : {}),
+    } satisfies StoredChild
     try {
-      writeAtomic(file, saved)
+      writeAtomic(file, saved, durable)
       // The main process polls lightweight summaries, not every child's output.
-      writeAtomic(`${file}.summary`, { ...saved, detail: { ...detail, runs: [], error: undefined } })
+      try { writeAtomic(`${file}.summary`, { ...saved, detail: { ...detail, runs: [], error: undefined, userMessages: undefined } }) } catch (error) {
+        // Once the authoritative acceptance is durable, a lightweight summary
+        // failure must not turn it into a failed send or erase that receipt.
+        if (!durable) throw error
+      }
     } finally {
       // Deletion can race a synchronous write in another process. Readers also
       // check the marker, and the writer removes any files it just published.
@@ -72,17 +193,19 @@ export class SubagentStore {
         rmSync(`${file}.summary`, { force: true })
       }
     }
+    if (durable && this.isDeleted(conversationId, parentRequestId)) throw new Error('The child conversation was removed before acceptance.')
   }
 
   read(conversationId: string, threadId?: string): SubagentsResponse {
     const agents: SubagentsResponse['agents'] = []
     if (this.isDeleted(conversationId)) return { ok: true, agents }
-    const byThread = new Map<string, SubagentDetail>()
+    const byThread = new Map<string, StoredChild>()
+    const followups: StoredChild[] = []
     let detail: SubagentDetail | undefined
     let names: string[]
     try { names = readdirSync(this.dir(conversationId)) } catch { return { ok: true, agents } }
     for (const name of names) {
-      if (!captureName.test(name)) continue
+      if (!captureName.test(name) && !messageCaptureName.test(name)) continue
       try {
         const file = path.join(this.dir(conversationId), name)
         const selected = threadId && (name === `${hash(threadId)}.json` || name.startsWith(`${hash(threadId)}-`))
@@ -94,12 +217,37 @@ export class SubagentStore {
         if (child.status === 'running') {
           try { process.kill(saved.ownerPid, 0) } catch { child.status = 'interrupted' }
         }
+        if (saved.message) { followups.push(saved); continue }
         const prior = byThread.get(child.threadId)
-        if (!prior || child.updatedAt >= prior.updatedAt) byThread.set(child.threadId, child)
+        if (!prior || child.updatedAt >= prior.detail.updatedAt) byThread.set(child.threadId, saved)
       } catch { /* One incomplete/corrupt child does not hide the others. */ }
     }
-    for (const child of byThread.values()) {
-      const { runs: _runs, error: _error, ...summary } = child
+    for (const capture of byThread.values()) {
+      const child = capture.detail
+      for (const followup of followups.filter(entry => entry.detail.threadId === child.threadId).sort((a, b) => a.detail.updatedAt - b.detail.updatedAt)) {
+        const scoped = followup.detail
+        // Name/model/owner and genuinely newer native turns remain authoritative.
+        // Only the scoped turn's lifecycle wins over its original stale capture.
+        if (capture.parentRequestId === followup.parentRequestId
+          && (capture.runKeys ?? child.runs.map(runIdentity)).every(key => followup.runKeys?.includes(key))) {
+          child.status = scoped.status
+          child.error = scoped.error
+        }
+        child.updatedAt = Math.max(child.updatedAt, scoped.updatedAt)
+        if (child.threadId !== threadId || !followup.message) continue
+        for (const run of scoped.runs.slice(followup.message.baseRunCount)) {
+          const index = child.runs.findIndex(existing => runIdentity(existing) === runIdentity(run))
+          if (index >= 0) child.runs[index] = { ...run, turnIndex: index }
+          else child.runs.push({ ...run, turnIndex: child.runs.length })
+        }
+        const input = scoped.userMessages?.find(entry => entry.id === followup.message?.clientMessageId)
+        if (input && !child.userMessages?.some(entry => entry.id === input.id)) {
+          const target = scoped.runs[input.turnIndex]
+          const index = target ? child.runs.findIndex(run => runIdentity(run) === runIdentity(target)) : child.runs.length
+          child.userMessages = [...(child.userMessages ?? []), { ...input, turnIndex: index < 0 ? child.runs.length : index }]
+        }
+      }
+      const { runs: _runs, error: _error, userMessages: _messages, messaging: _messaging, ...summary } = child
       agents.push(summary)
       if (child.threadId === threadId) detail = child
     }
@@ -145,7 +293,14 @@ export class SubagentStore {
     this.invalidate(conversationId, [...[...requestIds].map(hash), ...[...childThreadIds].map(id => `child-${hash(id)}`)])
     try {
       for (const name of readdirSync(this.dir(conversationId))) {
-        if (!captureName.test(name)) continue
+        if (name.endsWith('.input')) {
+          const file = path.join(this.dir(conversationId), name)
+          try {
+            if (requestIds.has(JSON.parse(readFileSync(file, 'utf8')).parentRequestId)) rmSync(file, { force: true })
+          } catch { /* Best-effort retention cleanup. */ }
+          continue
+        }
+        if (!captureName.test(name) && !messageCaptureName.test(name)) continue
         const file = path.join(this.dir(conversationId), name)
         try {
           const saved = JSON.parse(readFileSync(file, 'utf8')) as StoredChild
@@ -162,5 +317,76 @@ export class SubagentStore {
   deleteConversation(conversationId: string): void {
     this.invalidate(conversationId, ['conversation'])
     rmSync(this.dir(conversationId), { recursive: true, force: true })
+    rmSync(path.join(this.root, '.contexts', hash(conversationId)), { force: true })
   }
+}
+
+export type CodexChildContext = { parentThreadId: string; cwd: string; homePath: string; configMode: string; remote: boolean }
+
+export type SubagentMessageRequest = Parameters<SendSubagentMessage>[0]
+export type SubagentMessageRun = {
+  detail: SubagentDetail
+  parentRequestId: string
+  /** A previous uncertain delivery must be reconciled, never blindly replayed. */
+  attempted: boolean
+  dispatch(): void
+  accept(turnIndex: number): void
+  save(): void
+}
+
+/** Accept only after the provider proves durable child input, then retain the lease through completion. */
+export async function sendStoredSubagentMessage(request: SubagentMessageRequest, store: SubagentStore,
+  execute: (run: SubagentMessageRun) => Promise<void>): ReturnType<SendSubagentMessage> {
+  if (!request || ['conversationId', 'threadId', 'clientMessageId', 'text'].some(key =>
+    typeof request[key as keyof SubagentMessageRequest] !== 'string' || !request[key as keyof SubagentMessageRequest].trim())
+    || request.text.length > 200_000 || request.clientMessageId.length > 200) return { ok: false, error: 'Invalid subagent message.' }
+  let release: (() => void) | undefined
+  try {
+    let detail = store.read(request.conversationId, request.threadId).detail
+    const existing = detail?.userMessages?.find(message => message.id === request.clientMessageId)
+    if (existing) return existing.text === request.text ? { ok: true } : { ok: false, error: 'This message id was already used for different text.' }
+    release = store.acquireConversation(request.conversationId)
+    detail = store.read(request.conversationId, request.threadId).detail
+    const committed = detail?.userMessages?.find(message => message.id === request.clientMessageId)
+    if (committed) return committed.text === request.text ? { ok: true } : { ok: false, error: 'This message id was already used for different text.' }
+    const parentRequestId = store.captureOwner(request.conversationId, request.threadId)
+    if (!detail || !parentRequestId) throw new Error('Reopen the parent conversation to reconnect this child before sending.')
+    const attempt = store.readAttempt(request)
+    if (attempt && attempt.text !== request.text) throw new Error('This message id was already used for different text.')
+    if (detail.status === 'running') throw new Error('Wait for this subagent to finish before sending.')
+    const baseRunCount = store.messageBaseRunCount(request, detail.runs.length)
+    const unlock = release
+    release = undefined
+    return await new Promise(resolve => {
+      let accepted = false
+      const save = (durable = false) => {
+        detail.updatedAt = Date.now()
+        store.write(request.conversationId, parentRequestId, detail, durable, { clientMessageId: request.clientMessageId, baseRunCount })
+      }
+      const run: SubagentMessageRun = { detail, parentRequestId, attempted: !!attempt,
+        dispatch() {
+          if (run.attempted) throw new Error('Delivery is unconfirmed. Retry this same message to check its native receipt; it will not be sent twice.')
+          store.recordAttempt(request, parentRequestId)
+          run.attempted = true
+        },
+        accept(turnIndex) {
+          if (accepted) return
+          detail.userMessages = [...(detail.userMessages ?? []), { id: request.clientMessageId, text: request.text, turnIndex: Math.min(turnIndex, baseRunCount) }]
+          try { save(true) } catch (error) { detail.userMessages.pop(); throw error }
+          accepted = true
+          resolve({ ok: true })
+        }, save,
+      }
+      void Promise.resolve().then(() => execute(run)).then(() => {
+        if (!accepted) throw new Error('The provider did not confirm input in this child. Your draft has been retained.')
+      }).catch(error => {
+        const message = error instanceof Error ? error.message : String(error)
+        detail.status = accepted ? 'failed' : 'interrupted'; detail.error = message
+        try { save() } catch { /* Do not resurrect deleted captures. */ }
+        resolve({ ok: false, error: message })
+      }).finally(unlock)
+    })
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  } finally { release?.() }
 }

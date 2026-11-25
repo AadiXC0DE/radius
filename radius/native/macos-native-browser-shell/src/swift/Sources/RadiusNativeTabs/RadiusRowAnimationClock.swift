@@ -16,6 +16,9 @@ final class RadiusRowAnimationClock {
   private var entries: [ObjectIdentifier: Entry] = [:]
   private var generation: UInt64 = 0
   private var driver: RadiusNativeDisplayDriver?
+  /// Runs at the end of every tick, inside its transaction, after all owners
+  /// have advanced. Presentation that depends on several rows reads here.
+  var afterAdvance: (() -> Void)?
 
   var activeCount: Int { entries.count }
 
@@ -57,5 +60,6 @@ final class RadiusRowAnimationClock {
       entries[id]?.lastTime = time
       entry.tick(time - entry.lastTime)
     }
+    afterAdvance?()
   }
 }

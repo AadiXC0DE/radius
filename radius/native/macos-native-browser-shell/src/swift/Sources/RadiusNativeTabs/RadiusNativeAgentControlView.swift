@@ -11,7 +11,7 @@ final class RadiusNativeAgentControlView: NSView {
   private let icon = NSImageView(frame: .zero)
   private let statusLabel = NSTextField(labelWithString: "Agent is browsing")
   private let separator = NSBox(frame: .zero)
-  private let takeControl = RadiusNativeAgentControlButton(title: "Take over", target: nil, action: nil)
+  private let takeControl = RadiusNativeAgentTakeControlButton(title: "Take over", target: nil, action: nil)
   private let stop = RadiusNativeAgentControlButton(title: "Stop", target: nil, action: nil)
 
   override var isFlipped: Bool { true }
@@ -38,8 +38,8 @@ final class RadiusNativeAgentControlView: NSView {
     separator.boxType = .separator
     separator.setAccessibilityElement(false)
     for view in [icon, statusLabel, separator, takeControl, stop] { bar.controls.addSubview(view) }
-    // Keep AppKit's bezel, text, hover, pressed, and focus rendering intact.
-    // A custom background/attributed title here suppresses the system styling.
+    // Keep AppKit's text, pressed, and focus rendering intact. The borderless
+    // secondary action supplies only its missing hover background.
     takeControl.bezelStyle = .texturedRounded
     takeControl.controlSize = .large
     takeControl.isBordered = false
@@ -186,6 +186,67 @@ private final class RadiusNativeAgentToolbarContent: NSView {
 private final class RadiusNativeAgentControlButton: NSButton {
   override var acceptsFirstResponder: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// A background-only affordance: AppKit still owns the action and button cell.
+final class RadiusNativeAgentTakeControlButton: NSButton {
+  static let hoverAnimationKey = "radius.agent-control.hover"
+  private var tracking: NSTrackingArea?
+  private var hovered = false
+  var interactionReducedMotion = false { didSet { updateHover(animated: false) } }
+  override var acceptsFirstResponder: Bool { true }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let rect = bounds.intersection(visibleRect)
+    let next = NSTrackingArea(rect: rect,
+      options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
+    addTrackingArea(next); tracking = next
+    hovered = window.map { rect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+    updateHover(animated: false)
+  }
+  override func mouseEntered(with event: NSEvent) { hovered = true; updateHover(animated: true) }
+  override func mouseExited(with event: NSEvent) { hovered = false; updateHover(animated: true) }
+  override var isEnabled: Bool { didSet { updateHover(animated: false) } }
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updateHover(animated: false)
+  }
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    hovered = false
+    updateHover(animated: false)
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  private func updateHover(animated: Bool) {
+    wantsLayer = true
+    guard let layer else { return }
+    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    let color = RadiusNativeURLBarTheme(dark: dark).hover.chromeCGColor
+    let target = hovered && isEnabled ? color : color.copy(alpha: 0)!
+    let reducedMotion = interactionReducedMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    guard layer.backgroundColor != target else {
+      if reducedMotion || !animated { layer.removeAnimation(forKey: Self.hoverAnimationKey) }
+      return
+    }
+    let from: Any = (layer.presentation()?.backgroundColor as Any?)
+      ?? (layer.animation(forKey: Self.hoverAnimationKey) as? CABasicAnimation)?.fromValue
+      ?? layer.backgroundColor ?? color.copy(alpha: 0)!
+    layer.removeAnimation(forKey: Self.hoverAnimationKey)
+    CATransaction.begin(); CATransaction.setDisableActions(true)
+    layer.cornerRadius = 6
+    layer.backgroundColor = target
+    CATransaction.commit()
+    if animated, !reducedMotion, window != nil {
+      let fade = CABasicAnimation(keyPath: "backgroundColor")
+      fade.fromValue = from; fade.toValue = target
+      fade.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+      fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      layer.add(fade, forKey: Self.hoverAnimationKey)
+    }
+  }
 }
 
 private final class RadiusNativeAgentWashView: NSView {

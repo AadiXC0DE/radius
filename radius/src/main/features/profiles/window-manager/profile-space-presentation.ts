@@ -26,6 +26,10 @@ export type SpaceWindowCloseStall = {
 export type BackingWindowExposure = {
   windowId: number
   hostWindowId: number
+  webContentsId: number
+  rendererPid: number
+  mainPid: number
+  visible: boolean
   activeSource: boolean
   focused: boolean
   hostVisible: boolean
@@ -116,12 +120,19 @@ export function installBackingWindowExposureGuard(
     const backing = presentation?.backing(window as SpacePresentationWindow)
     if (!backing || backing.host.isDestroyed()) return
     const exposure: BackingWindowExposure = { windowId: window.id, hostWindowId: backing.host.id,
+      webContentsId: window.webContents.id, rendererPid: 0, mainPid: process.pid, visible: window.isVisible(),
       activeSource: backing.active, focused: window.isFocused(), hostVisible: backing.host.isVisible(),
       hostFocused: backing.host.isFocused(), closing: backing.closing, msSincePresented: backing.msSincePresented }
     try {
       window.hide()
       // The empty window took the keyboard from the surface the user is using.
       if (exposure.focused && exposure.hostVisible) backing.host.focus()
+    } catch (error) { reportError(error) }
+    // Native show events may arrive asynchronously. Record physical visibility
+    // before recovery and renderer ownership, without delaying the hide or
+    // allowing a renderer that exits during recovery to prevent the report.
+    try {
+      if (!window.webContents.isDestroyed()) exposure.rendererPid = window.webContents.getOSProcessId()
     } catch (error) { reportError(error) }
     try { exposed(exposure) }
     catch (error) { reportError(error) }

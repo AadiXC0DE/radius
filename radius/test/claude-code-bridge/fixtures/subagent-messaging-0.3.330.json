@@ -1,0 +1,16 @@
+{
+  "sdkVersion": "0.3.330",
+  "platformPackage": "@anthropic-ai/claude-agent-sdk-darwin-arm64",
+  "nativeBinarySha512": "4M1nfaOz9iRZ8ldepDWd1JLo+iKlERVLWHK3Tm7NooDMHptDIn6d1M+UMrNhsj/vDcBK8yI11t8Mb3wqqTSjWQ==",
+  "verification": "Read-only extraction of the pinned public npm binary; checksum matches resources/agent-binaries.yaml. No provider run was performed.",
+  "schemaEvidence": {
+    "agentInputHasResume": false,
+    "sendMessageExample": { "to": "researcher", "summary": "assign task 1", "message": "start on task #1" },
+    "recipientByteOffset": 135355932,
+    "recipientDescription": "Recipient: a background agent's name or agentId, a teammate name, or \"main\"",
+    "resumeReceiptByteOffset": 134306808,
+    "resumeReceipt": "Resumed agent. Its final report is not in this message.",
+    "identityByteOffset": 139321552,
+    "identityDescription": "ID of the subagent that produced this message: the `task_id` of its task events, unchanged when the subagent is resumed."
+  }
+}

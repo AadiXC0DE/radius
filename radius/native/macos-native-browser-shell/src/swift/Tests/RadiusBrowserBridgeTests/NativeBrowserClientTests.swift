@@ -17,6 +17,7 @@ struct ReceivedCreation: Equatable {
 // authoritative model behavior belongs to fork integration tests, not this fake.
 final class FakeBrowser {
   let paneDrag = FakePaneDrag()
+  let paneTransition = FakePaneTransition()
   let restoration = FakeRestoration()
   let sessionCapture = FakeSessionCapture()
   let duplication = FakeDuplication()
@@ -189,7 +190,7 @@ final class FakeBrowser {
       restore_window: nil, restore_result_view: nil, release_restore_result: nil,
       copy_session: nil, session_view: nil, release_session: nil,
       read_viewport_v2: nil, present_viewports_v2: nil, move_pane: nil, present_pane_drag: nil,
-      observe_pane_colors: nil, read_pane_color_stats: nil)
+      observe_pane_colors: nil, read_pane_color_stats: nil, present_pane_transition: nil)
   }
 }
 

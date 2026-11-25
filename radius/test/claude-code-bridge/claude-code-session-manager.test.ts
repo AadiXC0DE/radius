@@ -17,6 +17,7 @@ import {
 } from '../../src/main/lib/claude-code/session-manager.ts'
 import { FakeSdkClient } from './fake-sdk-client.ts'
 import { ClaudeCodeRemoteSessions } from '../../src/main/lib/claude-code/remote-sessions.ts'
+import { ensureRemoteProjectFolder } from '../../src/main/lib/remote-macs/remote-project.ts'
 import { ClaudeCodeSessionStore } from '../../src/main/lib/claude-code/session-map.ts'
 import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
 import { SubagentStore } from '../../src/main/lib/chat/subagent-store.ts'
@@ -2765,3 +2766,42 @@ test('a conversation stopped while its session is starting at the destination do
   })
 })
 
+
+test('a chat in a project on another Mac starts its session there, and one that came home stays home', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-remote-project-session-'))
+  const previous = process.env.RADIUS_HOME
+  process.env.RADIUS_HOME = join(root, 'radius-home')
+  const db = openAgentChatDatabase({ dbPath: join(root, 'test.sqlite') })
+  const store = new ClaudeCodeSessionStore(db)
+  const { manager, clients, clientOptions } = managerWithFakes({ sessionStore: () => store, remoteSessions: movingRemote() })
+  t.after(async () => {
+    await manager.closeAll()
+    if (previous === undefined) delete process.env.RADIUS_HOME
+    else process.env.RADIUS_HOME = previous
+    await rm(root, { recursive: true, force: true })
+  })
+  const folder = ensureRemoteProjectFolder({ host: 'mini', cwd: '/Users/dev/app' })
+  const options = (index: number): MoveOptions => clientOptions[index] as unknown as MoveOptions
+
+  // No session yet: it is started on that Mac, in that folder, with nothing to resume.
+  const fresh = manager.startTurn({ ...turnOpts(startRequest({ conversationId: 'remote-project-fresh' }), recordingSink().sink), cwd: folder })
+  await waitUntil(() => clients.length === 1)
+  assert.equal(options(0).remote?.cwd, '/Users/dev/app')
+  assert.equal(options(0).sdkOptions.resume, undefined)
+  assert.deepEqual(store.getLocation('remote-project-fresh'), { host: 'mini', cwd: '/Users/dev/app' })
+
+  // A conversation whose session is on this Mac (it moved home) is not sent back by its project.
+  store.setClaudeSessionId('remote-project-home', '22222222-2222-4333-8444-555555555555')
+  const home = manager.startTurn({ ...turnOpts(startRequest({ conversationId: 'remote-project-home' }), recordingSink().sink), cwd: folder })
+  await waitUntil(() => clients.length === 2)
+  assert.equal(options(1).remote, undefined)
+  assert.equal(store.getLocation('remote-project-home'), null)
+
+  // A chat in a folder on this Mac is not touched.
+  const local = manager.startTurn({ ...turnOpts(startRequest({ conversationId: 'remote-project-local' }), recordingSink().sink), cwd: root })
+  await waitUntil(() => clients.length === 3)
+  assert.equal(options(2).remote, undefined)
+
+  await manager.closeAll()
+  await Promise.allSettled([fresh, home, local])
+})

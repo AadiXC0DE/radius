@@ -159,8 +159,6 @@ final class RadiusNativeUpdateControlTests: XCTestCase {
     XCTAssertFalse(control.isHidden)
     XCTAssertGreaterThan(control.frame.width, 0)
     XCTAssertTrue(control.superview!.bounds.contains(control.frame))
-    let downloads = try XCTUnwrap(control.superview?.subviews.compactMap { $0 as? RadiusNativeDownloadsControlView }.first)
-    XCTAssertTrue(downloads.isHidden)
     let updateFrame = control.frame
     let button = control.button
     let updateButtonSize = button.frame.size

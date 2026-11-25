@@ -52,19 +52,22 @@ final class RadiusNativeGroupHeaderSpacingTests: XCTestCase {
     let normalIcon = RadiusTabChromeLayoutEngine.layout(bounds: normal.bounds, variant: .normal).iconFrame
     XCTAssertEqual(folder.convert(folder.bounds, to: canvas).midX, normal.convert(normalIcon, to: canvas).midX)
     XCTAssertEqual(headerRect.maxX-child.convert(child.bounds, to: canvas).maxX, 6)
-    XCTAssertFalse(views.contains { $0.accessibilityIdentifier() == "radius.native-shell.section.section:project" })
-    let menu = try XCTUnwrap(header.accessibleControls.first {
-      $0.accessibilityIdentifier() == "radius.native-shell.group.aligned.project-menu"
+    // No section header row: the project's `…` menu sits in the folder row,
+    // one column left of New Chat, where the disclosure chevron used to be.
+    XCTAssertFalse(views.contains {
+      $0.accessibilityIdentifier() == "radius.native-shell.section.section:project.new-worktree"
     })
+    XCTAssertEqual(header.accessibleControls.count, 3)
+    let menu = try XCTUnwrap(header.accessibleControls[1] as? RadiusNativeSidebarActionButton)
+    XCTAssertTrue(menu === header.projectMenu)
+    XCTAssertEqual(menu.accessibilityLabel(), "Project settings for Radius")
     let newChat = try XCTUnwrap(header.accessibleControls.last)
     header.mouseEntered(with: NSEvent())
-    XCTAssertEqual(menu.frame.midY, newChat.frame.midY)
-    XCTAssertEqual(newChat.frame.minX - menu.frame.maxX, 2)
-    XCTAssertEqual(menu.accessibilityRole(), .button)
-    menu.performClick(nil)
-    XCTAssertEqual(commands.last?["action"] as? String, "open-section-context-menu")
-    XCTAssertEqual(commands.last?["sectionId"] as? String, "project")
+    XCTAssertEqual(newChat.convert(newChat.bounds, to: canvas).midX - menu.convert(menu.bounds, to: canvas).midX,
+      RadiusNativeProjectSectionControls.actionCenterSpacing, accuracy: 0.001)
+    XCTAssertEqual(newChat.convert(newChat.bounds, to: canvas).midX, headerRect.maxX - 18, accuracy: 0.001)
     XCTAssertEqual(newChat.frame.size, CGSize(width: 22, height: 22))
+    XCTAssertTrue(header.hitTest(menu.convert(.init(x: menu.bounds.midX, y: menu.bounds.midY), to: headerRow)) === menu)
     // Hit target moves with the glyph, and still dispatches the same command.
     XCTAssertTrue(header.hitTest(folder.convert(.init(x: folder.bounds.midX, y: folder.bounds.midY), to: headerRow)) === folder)
     if let directory = ProcessInfo.processInfo.environment["RADIUS_GROUP_EDGE_IMAGES"] {
@@ -81,6 +84,10 @@ final class RadiusNativeGroupHeaderSpacingTests: XCTestCase {
         try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("group-edges-\(scale)x.png"), options: .withoutOverwriting)
       }
     }
+    menu.performClick(nil)
+    XCTAssertEqual(commands.last?["action"] as? String, "open-section-context-menu")
+    XCTAssertEqual(commands.last?["sectionId"] as? String, "project")
+    XCTAssertEqual(commands.last?["collapsed"] as? Bool, false)
     folder.performClick(nil)
     XCTAssertEqual(commands.last?["action"] as? String, "group-command")
     XCTAssertEqual(commands.last?["command"] as? String, "toggle-collapsed")

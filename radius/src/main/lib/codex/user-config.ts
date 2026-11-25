@@ -15,6 +15,8 @@ export type CodexHomeMode = 'radius-chatgpt' | 'radius-api-key' | 'radius-other-
 export type CodexUserApiKeyProviderConfig = {
   configPath: string
   model?: string
+  /** `model_reasoning_effort` from config.toml, when it sets one. */
+  reasoningEffort?: string
   providerId: string
   providerLabel: string
   apiKeyEnvVar: string
@@ -35,7 +37,8 @@ export type CodexUserApiKeyAuthState = {
   configured: boolean
 }
 
-const CODEX_DEFAULT_MODEL_PROVIDER = 'openai'
+/** Codex's built-in provider: OpenAI's own models, signed in with a ChatGPT account or an OpenAI key. */
+export const CODEX_DEFAULT_MODEL_PROVIDER = 'openai'
 // Codex's built-in OpenAI provider authenticates through CODEX_API_KEY.
 // OPENAI_API_KEY is still stripped from isolated homes so ambient credentials
 // cannot silently override the Radius-managed setup lane.
@@ -233,6 +236,7 @@ export async function readUserCodexApiKeyProviderConfig(
   const configPath = getUserCodexConfigPath(env)
   let providerId = CODEX_DEFAULT_MODEL_PROVIDER
   let rootModel: string | null = null
+  let rootReasoningEffort: string | null = null
   let activeProfileId: string | null = null
   const providers: Record<string, Record<string, string>> = {}
   const profiles: Record<string, Record<string, string>> = {}
@@ -277,6 +281,8 @@ export async function readUserCodexApiKeyProviderConfig(
         providerId = parsedValue
       } else if (currentTable === 'root' && key === 'model') {
         rootModel = parsedValue
+      } else if (currentTable === 'root' && key === 'model_reasoning_effort') {
+        rootReasoningEffort = parsedValue
       } else if (currentTable === 'root' && key === 'profile') {
         activeProfileId = parsedValue
       }
@@ -291,10 +297,14 @@ export async function readUserCodexApiKeyProviderConfig(
   const model = activeProfileId
     ? profiles[activeProfileId]?.model?.trim() || rootModel?.trim()
     : rootModel?.trim()
+  const reasoningEffort = activeProfileId
+    ? profiles[activeProfileId]?.model_reasoning_effort?.trim() || rootReasoningEffort?.trim()
+    : rootReasoningEffort?.trim()
   const provider = providers[providerId] ?? {}
   return {
     configPath,
     ...(model ? { model } : {}),
+    ...(reasoningEffort ? { reasoningEffort } : {}),
     providerId,
     providerLabel: codexProviderLabel(providerId, provider),
     apiKeyEnvVar: defaultApiKeyEnvVarForProvider(providerId, provider),

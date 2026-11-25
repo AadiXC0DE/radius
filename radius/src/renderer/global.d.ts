@@ -216,6 +216,11 @@ import type {
   BrowserHarnessCursorNativeHideRequest,
   BrowserHarnessCursorNativeMoveRequest,
 } from '@shared/browser-harness/cursor-contracts'
+import type {
+  BrowserHarnessPreviewEnd,
+  BrowserHarnessPreviewFrame,
+  BrowserHarnessPreviewVisibility,
+} from '@shared/browser-harness/preview-contracts'
 import type { BrowserHarnessSyntheticInputEvent } from '@shared/browser-harness/synthetic-input-contracts'
 import type {
   AgentHarnessCreateSessionRequest,
@@ -277,6 +282,7 @@ import type {
   BrowserShellChatResumeAdviceResponse,
   BrowserShellChatSubagentsGetRequest,
   SubagentsResponse,
+  SendSubagentMessage,
   BrowserShellChatBackgroundTasksGetRequest,
   BrowserShellChatBackgroundTasksGetResponse,
   BrowserShellChatBackgroundTasksSnapshot,
@@ -2653,6 +2659,22 @@ declare global {
         hideNative: (request: BrowserHarnessCursorNativeHideRequest) => Promise<boolean>
       }
 
+      /** Downscaled frames of the tab a chat's agent is driving (see preview-contracts). */
+      browserHarnessPreview?: {
+        onFrame: (
+          callback: (event: BrowserHarnessPreviewFrame) => void,
+        ) => () => void
+        onEnd: (
+          callback: (event: BrowserHarnessPreviewEnd) => void,
+        ) => () => void
+        /** A previewed tab came on screen or left it between screenshots. */
+        onVisibility?: (
+          callback: (event: BrowserHarnessPreviewVisibility) => void,
+        ) => () => void
+        /** Full-page chat only: ask the host to bring the previewed tab to the front. */
+        focusTarget?: (webContentsId: number) => Promise<boolean>
+      }
+
       /** Shell reports a bound ContentView's on-screen pane size; see pane-contracts. */
       browserHarnessPane?: {
         notifyResized: (event: { webContentsId: number; width: number; height: number }) => void
@@ -2748,6 +2770,7 @@ declare global {
       chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => Promise<BrowserShellChatResumeWarningDismissResponse>
       chatSubagentsGet: (request: BrowserShellChatSubagentsGetRequest) => Promise<SubagentsResponse>
       chatInspector: ChatInspectorApi
+      chatSubagentMessageSend: SendSubagentMessage
       chatBackgroundTasksGet: (request: BrowserShellChatBackgroundTasksGetRequest) => Promise<BrowserShellChatBackgroundTasksGetResponse>
       chatBackgroundTaskStop: (request: BrowserShellChatBackgroundTaskStopRequest) => Promise<BrowserShellChatBackgroundTaskStopResponse>
       getChatBlob: (request: BrowserShellChatBlobGetRequest) => Promise<BrowserShellChatBlobGetResponse>
@@ -2756,6 +2779,8 @@ declare global {
       chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => Promise<BrowserShellChatTurnSteerResponse>
       chatPrewarm: (request: BrowserShellChatPrewarmRequest) => Promise<BrowserShellChatPrewarmResponse>
       pickAgentProjectDirectory: () => Promise<BrowserShellPickProjectDirectoryResponse>
+      /** Asks where a new project is: a folder on this Mac, or on one of the person's other Macs. */
+      chooseProject: () => Promise<import('@shared/workspaces/add-project').BrowserShellChooseProjectResponse>
       pickAgentFiles: () => Promise<BrowserShellPickFilesResponse>
       projectGit: {
         status: (request: ProjectGitStatusRequest) => Promise<ProjectGitStatusResponse>

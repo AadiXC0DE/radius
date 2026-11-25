@@ -60,10 +60,12 @@ async function harness() {
   const onChange = vi.fn()
   const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
-  window.browserShell = {
+  const authApi: Pick<Window['browserShell'], 'getAgentAuthStatuses' | 'onAgentAuthChanged'> = {
     getAgentAuthStatuses: vi.fn(() => { const read = deferred(); reads.push(read); return read.promise }),
     onAgentAuthChanged: (listener) => { pushAuth = listener; return unsubscribeAuth },
-  } as typeof window.browserShell
+  }
+  const authWindow: { browserShell: typeof authApi } = window
+  authWindow.browserShell = authApi
   settings.snapshot = { agentHarnessRuntimeCatalogs: {}, preferences: {} }
   authOwner.store = new RendererAgentAuthStatusStore()
   authOwner.store.start()

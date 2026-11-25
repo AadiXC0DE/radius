@@ -311,6 +311,7 @@ test('quit and update flush prepared Spaces so a pending background mutation can
   const restartPhases: string[] = []
   Object.assign(f.context, {
     recordUpdateRestartReadiness: (phase: string) => restartPhases.push(phase),
+    quitDiagnostics: { setPhase() {}, record() {}, step<T>(_name: string, work: () => T) { return work() } },
     flushTabSessionForWindow: async (window: { id: number }) => { flushed.push(window.id); return true },
     reportTabSessionFailure: (operation: string) => failures.push(operation),
     clearUpdateRestartRestoreIntent() {}, writeUpdateRestartRestoreIntent: () => true,

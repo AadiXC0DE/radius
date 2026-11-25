@@ -3,6 +3,7 @@ import { boundedVisualizationJson, normalizeVisualizationWidgetState, visualizat
 import { useToolHostContext } from '../tools/ToolHostContext';
 import { buildVisualizationDocument, VISUALIZATION_CSP } from './visualization-document';
 import { visualizationRuntimeAssets } from './runtime-assets';
+import { visualizationBackground } from './visualization-theme';
 import { parseDesignGroups, parseVisualizationAnnotations, visualizationFeedbackPrompt } from './design-controls';
 import { VisualizationDesignPanel } from './VisualizationDesignPanel';
 import './visualization.css';
@@ -98,7 +99,7 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }) {
                 ? result.designState.values : {};
             annotationsRef.current = notes;
             setAnnotations(notes);
-            docRef.current = buildVisualizationDocument(result, visualizationRuntimeAssets, themeNow(), service.interactionDurationMs);
+            docRef.current = buildVisualizationDocument(result, visualizationRuntimeAssets, themeNow(), service.interactionDurationMs, visualizationBackground(containerRef.current));
             if (service.prepareFrame) {
                 const url = await service.prepareFrame(result.artifactId, docRef.current);
                 if (cancelled) {
@@ -114,8 +115,12 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }) {
         return () => { cancelled = true; };
     }, [conversationId, sourceId, reference.path, retry, nearViewport, isStreaming]);
     React.useEffect(() => {
-        const observer = new MutationObserver(() => post({ type: 'theme', theme: themeNow() }));
-        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] });
+        const observer = new MutationObserver(() => post({ type: 'theme', theme: themeNow(), background: visualizationBackground(containerRef.current) }));
+        // Canvas colors can be supplied by a surface-local class/style, not only
+        // the document theme. Observe ancestors without watching transcript edits.
+        for (let node = containerRef.current; node; node = node.parentElement) {
+            observer.observe(node, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
+        }
         return () => observer.disconnect();
     }, [post]);
     React.useEffect(() => {
@@ -255,7 +260,7 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }) {
                 return;
             if (data.type === 'ready') {
                 setReady(true);
-                post({ type: 'theme', theme: themeNow() });
+                post({ type: 'theme', theme: themeNow(), background: visualizationBackground(containerRef.current) });
             }
             else if (data.type === 'height' && Number.isFinite(data.height))
                 setHeight(Math.max(80, Math.min(20000, Math.ceil(data.height))));

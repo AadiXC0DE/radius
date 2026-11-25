@@ -4,6 +4,7 @@ import '../styles/composer.css';
 import '../styles/t3-picker.css';
 import { defaultComposerKeybindings } from '@inspector/chat-core/composer-keybindings';
 import { T3RuntimePicker } from './t3-picker/T3RuntimePicker';
+import { ComposerControlTooltip } from './t3-picker/primitives';
 import { ArrowUp, Folder, Lightbulb, X, Zap, } from 'lucide-react';
 import { Button, Claude, Cursor, OpenAI, Radius, ZLM, cn, } from '@inspector/ui';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
@@ -101,16 +102,7 @@ function useFeatureMirroredValue(syncKey, next) {
     }
     return [value, setValue];
 }
-function RuntimeControlTooltip({ id, title, shortcut, className, shortcutClassName, }) {
-    return (<div id={id} role="tooltip" className={cn('chat-input-runtime-tooltip pointer-events-none absolute bottom-full left-1/2 z-[1000] mb-1.5 inline-flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-md border border-white/10 bg-black/90 px-2 py-1 text-[11px] font-medium leading-[14px] text-white opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-sm group-focus-within:opacity-100 group-hover:opacity-100', className)}>
-      <span>{title}</span>
-      {shortcut ? (<span className={cn('chat-input-runtime-tooltip-shortcut text-white/60', shortcutClassName)}>
-          {shortcut}
-        </span>) : null}
-    </div>);
-}
-function RuntimeSpeedToggle({ shortcut, value, options, disabled, onToggle, }) {
-    const tooltipId = React.useId();
+function RuntimeSpeedToggle({ shortcut, value, options, disabled, onToggle, side, }) {
     const enabledOptions = options.filter((option) => !option.disabled);
     const fastOption = enabledOptions.find((option) => option.id === 'fast');
     const standardOption = enabledOptions.find((option) => option.id !== fastOption?.id);
@@ -123,12 +115,12 @@ function RuntimeSpeedToggle({ shortcut, value, options, disabled, onToggle, }) {
     }, [fastEnabled]);
     if (!fastOption || !standardOption)
         return null;
-    return (<div className="group relative shrink-0">
+    return (<ComposerControlTooltip title="Adjust speed (fast costs 2x)" shortcut={shortcut ?? null} disabled={disabled} side={side}>
       <button type="button" disabled={disabled} onClick={() => {
             if (disabled)
                 return;
             onToggle?.();
-        }} className={cn('t3-composer-control t3-speed-trigger', disabled && 'cursor-not-allowed opacity-50')} aria-label="Fast" aria-pressed={fastEnabled} aria-describedby={tooltipId} title={undefined}>
+        }} className={cn('group t3-composer-control t3-speed-trigger', disabled && 'cursor-not-allowed opacity-50')} aria-label="Fast" aria-pressed={fastEnabled}>
         <span key={fastEnabled ? 'fast-on' : 'fast-off'} data-animate={animateIcon ? 'true' : 'false'} className="chat-input-speed-toggle-icon inline-flex size-4 shrink-0 items-center justify-center">
           <Zap className={cn('size-3.5 transition-[color,fill,stroke] duration-150 ease-out', fastEnabled
             ? 'fill-[var(--chat-input-send-bg)] text-[var(--chat-input-send-bg)]'
@@ -138,8 +130,7 @@ function RuntimeSpeedToggle({ shortcut, value, options, disabled, onToggle, }) {
           Fast
         </span>
       </button>
-      <RuntimeControlTooltip id={tooltipId} title="Adjust speed (fast costs 2x)" shortcut={shortcut ?? undefined} className="chat-input-speed-toggle-tooltip"/>
-    </div>);
+    </ComposerControlTooltip>);
 }
 const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
 function attachmentCountsForSubmit(item) {
@@ -545,6 +536,13 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
     const handleEditorKeyDown = (event) => {
         if (event.isComposing)
             return false;
+        // An approval can disappear between keydown and keyup. Never let a held
+        // approval/send key submit the draft after that card releases its scope.
+        if (event.key === 'Enter' && event.repeat && !event.shiftKey && !event.altKey) {
+            event.preventDefault();
+            event.stopPropagation();
+            return true;
+        }
         if (event.key === 'c' && event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && isStreaming && onStop && (keybindings.isMac || editorRef.current?.state.selection.empty !== false)) {
             event.preventDefault();
             onStop();
@@ -677,7 +675,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
         : 'chat-input-card rounded-[28px] border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-2 pb-2 shadow-[var(--chat-input-shadow)] transition-colors duration-[var(--interaction-duration,80ms)]';
     const runtimeControls = (<>
-      {groupedModelPicker && speedFeature ? (<RuntimeSpeedToggle shortcut={keybindings.label('speed-toggle')} value={speedValue} options={speedFeature.options} disabled={disabled} onToggle={toggleSpeed}/>) : null}
+      {groupedModelPicker && speedFeature ? (<RuntimeSpeedToggle shortcut={keybindings.label('speed-toggle')} value={speedValue} options={speedFeature.options} disabled={disabled} onToggle={toggleSpeed} side={modelFeature?.openDirection === 'down' ? 'bottom' : 'top'}/>) : null}
       {modelFeature && modelFeature.options.length >= 1 ? groupedModelPicker ? (<T3RuntimePicker keybindings={keybindings} onToggleSpeed={toggleSpeed} value={modelValue} groups={modelFeature.groups} defaultModel={modelFeature.defaultModel} favorites={modelFeature.favorites} effort={intelligenceFeature ? { ...intelligenceFeature, value: intelligenceValue,
                 onChange: (level) => handleIntelligenceChange(level, false) } : undefined} disabled={disabled} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused} openDirection={modelFeature.openDirection} onActivate={modelFeature.onActivate} onChange={(model, selection) => handleModelChange(model, selection, false)} onDefaultModelChange={modelFeature.onDefaultModelChange} onOpenSettings={modelFeature.onOpenSettings} settingsLabel={modelFeature.settingsLabel} onConnectProvider={modelFeature.onConnectProvider} onModelSelected={() => editorRef.current?.commands.focus()}/>) : (<div className="min-w-0 shrink">
           <ModelSelector value={modelValue} options={modelFeature.options} groups={modelFeature.groups} presentationPolicy={modelFeature.presentationPolicy} defaultModel={modelFeature.defaultModel} intelligence={intelligenceFeature && !groupedModelPicker

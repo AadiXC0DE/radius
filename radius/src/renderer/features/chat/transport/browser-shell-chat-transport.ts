@@ -478,7 +478,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
 
     const enqueueCanonicalEvents = (events: CanonicalRadiusAgentEvent[]) => {
       if (aborted || events.length === 0) return
-      processing = processing.then(() => processCanonicalEvents(events))
+      processing = processing.then(() => processCanonicalEvents(events)).catch(failEventProcessing)
     }
 
     const flushPendingEvents = (all = false) => {
@@ -591,6 +591,9 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       detachTurnListeners()
       flushPendingEvents(true)
       void processing.then(() => {
+        // A queued batch can fail after the backend end arrived. Do not turn
+        // that failed stream back into a successful completion.
+        if (aborted) return
         if (turnId) {
           browserShellRadiusTurnStore.endTurn({
             scopeId: context.identity.scopeId,
@@ -605,7 +608,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
         } else {
           queue.fail(new Error(payload.message ?? `Chat run ${payload.reason ?? 'failed'}`))
         }
-      })
+      }).catch(failEventProcessing)
     }
 
     const installTurnListeners = (id: string) => {
@@ -640,6 +643,52 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       })
       if (turnId) window.browserShell.chatTurnCancel({ turnId, requestId: activeRequestId })
       else window.browserShell.chatTurnCancel({ requestId: activeRequestId })
+    }
+
+    // A rejected gap replay (or reducer failure) must terminate the consumer,
+    // not poison `processing` forever. The streaming service then clears its
+    // busy state, surfaces the failure, and lets queued messages proceed.
+    // `finished` alone is not a guard: end delivery sets it before flushing
+    // the final batches, which can still reject.
+    function failEventProcessing(cause: unknown): void {
+      if (aborted) return
+      aborted = true
+      finished = true
+      pendingEvents = []
+      const error = cause instanceof Error ? cause : new Error(String(cause))
+      warnChatSend('chat-transport:event-processing-failed', {
+        requestId: activeRequestId,
+        turnId,
+        message: error.message,
+      })
+      try {
+        cancelTurn()
+      } catch (cancelError) {
+        warnChatSend('chat-transport:cancel-failed', {
+          requestId: activeRequestId,
+          turnId,
+          message: cancelError instanceof Error ? cancelError.message : String(cancelError),
+        })
+      }
+      try {
+        detachTurnListeners()
+        if (turnId && sessionId) {
+          browserShellRadiusTurnStore.endTurn({
+            scopeId: context.identity.scopeId,
+            sessionId,
+            turnId,
+            end: { ok: false, reason: 'error', message: error.message },
+          })
+        }
+      } catch (cleanupError) {
+        warnChatSend('chat-transport:event-processing-cleanup-failed', {
+          requestId: activeRequestId,
+          turnId,
+          message: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
+        })
+      } finally {
+        queue.fail(error)
+      }
     }
 
     const endAbortedTurnInStore = () => {
@@ -845,10 +894,13 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       elapsedMs: elapsedSince(turnContinueStartedAt),
       totalElapsedMs: elapsedSince(sendStartedAt),
     })
-    if (finished || options?.signal?.aborted) {
+    // A fast end (including a processing failure) may beat the continue ACK.
+    // Consume its terminal queue result instead of misclassifying completion
+    // as AbortError, which the session service deliberately ignores.
+    if (options?.signal?.aborted) {
       throw createAbortError()
     }
-    if (!continued.ok) {
+    if (!continued.ok && !finished) {
       detachTurnListeners()
       throw new Error(continued.error ?? 'Failed to continue chat turn')
     }

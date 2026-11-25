@@ -134,4 +134,67 @@ final class RadiusNativeAgentControlTests: XCTestCase {
     view.removeFromSuperview()
     XCTAssertNil(view.superview)
   }
+
+  @MainActor func testTakeOverHoverUsesChromeTokenWithoutChangingNativeActionOrGeometry() throws {
+    _ = NSApplication.shared
+    for dark in [false, true] {
+      let view = RadiusNativeAgentControlView(frame: .init(x: 0, y: 0, width: 800, height: 600))
+      view.update(title: "Synthetic page", favicon: nil, dark: dark)
+      view.layoutSubtreeIfNeeded()
+      let all = buttons(in: view)
+      let take = try XCTUnwrap(all.first as? RadiusNativeAgentTakeControlButton)
+      let stop = try XCTUnwrap(all.last)
+      let frames = all.map(\.frame), font = take.font
+      let event = NSEvent()
+      var actions: [Bool] = []
+      view.onAction = { actions.append($0) }
+      take.mouseEntered(with: event)
+      XCTAssertEqual(take.layer?.backgroundColor, RadiusNativeURLBarTheme(dark: dark).hover.chromeCGColor)
+      XCTAssertGreaterThan(take.layer?.backgroundColor?.alpha ?? 0, 0)
+      XCTAssertEqual(all.map(\.frame), frames)
+      XCTAssertEqual(take.font, font)
+      XCTAssertTrue(take.acceptsFirstResponder)
+      XCTAssertTrue(take.acceptsFirstMouse(for: nil))
+      XCTAssertTrue(actions.isEmpty, "Hover must not take over or stop a turn")
+      take.performClick(nil)
+      XCTAssertEqual(actions, [false])
+      take.mouseExited(with: event)
+      XCTAssertEqual(take.layer?.backgroundColor?.alpha, 0)
+      XCTAssertFalse(stop is RadiusNativeAgentTakeControlButton, "Primary Stop keeps its system glass rendering")
+      stop.performClick(nil)
+      XCTAssertEqual(actions, [false, true])
+    }
+  }
+
+  @MainActor func testTakeOverHoverRetargetsAndClearsOnDisableDetachAndReducedMotion() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 100, height: 100),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let take = RadiusNativeAgentTakeControlButton(frame: .init(x: 0, y: 0, width: 80, height: 36))
+    window.contentView!.addSubview(take)
+    let event = NSEvent(), key = RadiusNativeAgentTakeControlButton.hoverAnimationKey
+    take.mouseEntered(with: event)
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      XCTAssertEqual(take.layer?.animation(forKey: key)?.duration,
+        RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
+    }
+    take.mouseExited(with: event)
+    XCTAssertEqual(take.layer?.backgroundColor?.alpha, 0, "Exit commits immediately, even during a fade")
+    take.mouseEntered(with: event)
+    take.interactionReducedMotion = true
+    XCTAssertNil(take.layer?.animation(forKey: key))
+    take.mouseExited(with: event)
+    take.mouseEntered(with: event)
+    XCTAssertNil(take.layer?.animation(forKey: key))
+    take.isEnabled = false
+    XCTAssertEqual(take.layer?.backgroundColor?.alpha, 0)
+    take.isEnabled = true
+    take.mouseEntered(with: event)
+    take.removeFromSuperview()
+    XCTAssertEqual(take.layer?.backgroundColor?.alpha, 0)
+    XCTAssertNil(take.layer?.animation(forKey: key))
+    XCTAssertFalse(window.isVisible, "Tests never present host windows")
+  }
 }

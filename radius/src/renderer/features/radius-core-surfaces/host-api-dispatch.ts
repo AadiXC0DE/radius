@@ -25,6 +25,8 @@ import {
   attachBrowserShellChatTurnControl,
   observeBrowserShellChatTurn,
 } from '@renderer/features/chat/transport/browser-shell-chat-turn-subscription'
+import { agentBrowserPreviewStore, installAgentBrowserPreviewBridge } from '@renderer/features/browser-harness/agent-browser-preview-store'
+import { rendererAgentTabsBridgeService } from '@renderer/features/tabs/agent-tabs/renderer-agent-tabs-bridge-service'
 
 const runtimeMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('runtime'))
 const capabilityMethodPaths = new Set(getRadiusCoreHostApiRequestGroupPaths('capabilities'))
@@ -101,11 +103,13 @@ const chatConversationScopedPaths = new Set<string>([
   'agent.resumeAdvice',
   'agent.getSubagents',
   'agent.inspector',
+  'agent.sendSubagentMessage',
   'agent.getBackgroundTasks',
   'agent.stopBackgroundTask',
   'agent.replyToPermission',
   'agent.replyToPlan',
   'agent.resolveQuestion',
+  'agent.focusBrowserPreviewTarget',
 ])
 
 const currentWindowGroupKeys = new Map<string, number>()
@@ -753,6 +757,9 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
   if (path === 'agent.inspector') {
     return await browserShell.chatInspector(scopedArgs[0] as Parameters<typeof browserShell.chatInspector>[0])
   }
+  if (path === 'agent.sendSubagentMessage') {
+    return await browserShell.chatSubagentMessageSend(scopedArgs[0] as Parameters<typeof browserShell.chatSubagentMessageSend>[0])
+  }
   if (path === 'agent.getBackgroundTasks') {
     return await browserShell.chatBackgroundTasksGet(
       scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTasksGet>[0],
@@ -777,6 +784,14 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
     return await browserShell.chatPlanReply(
       scopedArgs[0] as Parameters<typeof browserShell.chatPlanReply>[0],
     )
+  }
+  if (path === 'agent.focusBrowserPreviewTarget') {
+    // Only the tab this chat's own preview shows, never an arbitrary tab id.
+    const request = toRecord(scopedArgs[0])
+    const webContentsId = toNumberValue(request.webContentsId)
+    const conversationId = toStringValue(request.conversationId)
+    if (webContentsId === null || !agentBrowserPreviewStore.showsTarget(conversationId, webContentsId)) return false
+    return await rendererAgentTabsBridgeService.focusTabByWebContentsId(webContentsId)
   }
   if (path === 'agent.resolveApplicationIcon') {
     // Historical tool rows can resolve icons without an active/bound turn.
@@ -1030,6 +1045,11 @@ export function subscribeRadiusCoreBrowserShellPath(
   args: unknown[],
   emit: (payload: unknown) => void,
   scope?: RadiusCoreSurfaceScope,
+  /**
+   * The surface's scope now, for subscriptions that outlive the conversation
+   * the surface showed when it subscribed. Host-derived, like `scope`.
+   */
+  currentScope?: () => RadiusCoreSurfaceScope | undefined,
 ): (() => void) | null {
   if (runtimeSubscriptionPaths.has(path)) {
     if (path === 'runtime.onSentryDiagnosticStateChanged') {
@@ -1072,6 +1092,25 @@ export function subscribeRadiusCoreBrowserShellPath(
       return window.browserShell.onChatBackgroundTasksChanged((payload) => {
         if (payload.conversationId === conversationId) emit(payload)
       })
+    }
+    if (path === 'agent.browserPreview') {
+      // Frames reach the host renderer (it owns turn control); forward this
+      // chat's frames to its full-page chat surface. The page subscribes once
+      // when it mounts, and a new chat has no conversation until its first
+      // message, so the conversation is read per event, never at subscribe time.
+      const preview = window.browserShell.browserHarnessPreview
+      if (!preview) return () => {}
+      installAgentBrowserPreviewBridge()
+      const isThisChat = (event: { conversationId: string | null }) => {
+        const conversationId = (currentScope ? currentScope() : scope)?.chatConversationId
+        return Boolean(conversationId) && event.conversationId === conversationId
+      }
+      const kind = toStringValue(args[0])
+      if (kind === 'end') return preview.onEnd((event) => { if (isThisChat(event)) emit(event) })
+      if (kind === 'visibility') {
+        return preview.onVisibility?.((event) => { if (isThisChat(event)) emit(event) }) ?? (() => {})
+      }
+      return preview.onFrame((frame) => { if (isThisChat(frame)) emit(frame) })
     }
     // Conversation-scoped (no turn id): fires when main starts a turn the
     // renderer didn't request, e.g. a background-task follow-up.

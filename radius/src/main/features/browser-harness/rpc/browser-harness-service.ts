@@ -9,6 +9,7 @@ import { getBrowserPageSession } from '../page-session/index.ts'
 import { captureFailureSnapshot } from '../user-runtime/failure-snapshot.ts'
 import { assertBrowserHarnessControlLeaseActive } from './browser-harness-control-lease.ts'
 import { withBrowserCursorActivity } from '../cursor/activity-scope.ts'
+import { scheduleAgentBrowserPreview } from '../preview/agent-browser-preview.ts'
 import { setBrowserHarnessCursorLabel, updateBrowserHarnessCursorActivity, shouldAnimateBrowserHarnessCursorInput } from '../cursor/browser-harness-cursor.ts'
 
 // Tool calls that resolve or inspect a target outside `browser_run`'s own
@@ -52,6 +53,9 @@ class BrowserHarnessService {
         // outer tool event. Only the start changes it, never input or completion.
         if (title?.trim()) setBrowserHarnessCursorLabel(context?.controlLease, title)
         return await withBrowserCursorActivity((targetId, activity) => {
+          // Each input inside one `browser_run` reports here, so the preview
+          // keeps up with long scripts instead of updating only when they end.
+          scheduleAgentBrowserPreview(context)
           return updateBrowserHarnessCursorActivity(context?.controlLease, targetId, activity, title)
         }, async () => {
           const page = browserSessions.peek(context)?.activePage
@@ -64,6 +68,9 @@ class BrowserHarnessService {
       } catch (error) {
         await this.snapshotRpcFailure(method, context, error)
         throw error
+      } finally {
+        // Failed calls can still change the page, so refresh the user's view either way.
+        scheduleAgentBrowserPreview(context)
       }
     })
   }

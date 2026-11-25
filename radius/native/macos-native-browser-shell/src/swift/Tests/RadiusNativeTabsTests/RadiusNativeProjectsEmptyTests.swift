@@ -40,8 +40,7 @@ final class RadiusNativeProjectsEmptyTests: XCTestCase {
     for collapsed in [false, true] {
       let scene = RadiusSidebarSceneBuilder.build(state: state(project: true, sectionCollapsed: collapsed), style: .sidebarBrowser)
       XCTAssertFalse(scene.chromeItems.contains { $0.kind == .projectsEmpty })
-      XCTAssertEqual(scene.chromeItems.filter { $0.kind == .sectionHeader }.count, 0)
-      XCTAssertTrue(scene.rows.contains { $0.kind == .groupHeader })
+      XCTAssertEqual(scene.rows.filter { $0.kind == .groupHeader }.count, 1)
     }
   }
 

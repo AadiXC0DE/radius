@@ -35,6 +35,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/radius-cli/src/protocol.ts",
+        "$TURBO_ROOT$/packages/chat-ui/src/visualization/**",
         ".env*",
         "$TURBO_ROOT$/website/src/lib/**",
         "$TURBO_ROOT$/website/src/app/api/analytics/**",
@@ -59,6 +60,7 @@
         "$TURBO_ROOT$/packages/ghostty-terminal/vendor/**",
         "$TURBO_ROOT$/release-kit/packages/desktop-updates/src/**",
         "$TURBO_ROOT$/tools/agent-harness/braintrust-custom-views/**",
+        "$TURBO_ROOT$/website/package.json",
         "$TURBO_ROOT$/website/src/lib/browser-sync-store.ts"
       ]
     }

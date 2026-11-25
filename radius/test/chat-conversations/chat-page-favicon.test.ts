@@ -12,10 +12,19 @@ import {
   RADIUS_INTERNAL_PAGE_DARK_FAVICON_DATA_URI,
   RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI,
   TERMINAL_PAGE_FAVICON_DATA_URI,
+  SUBAGENT_PAGE_FAVICON_DATA_URI,
   getBrowserTabFaviconsForUrl,
   getFilePageFaviconDataUri,
   isRadiusInternalPageFavicon,
 } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
+
+test('native child chats keep a distinct subagent icon regardless of parent activity or theme', () => {
+  for (const theme of ['light', 'dark'] as const) for (const status of [undefined, 'streaming', 'done'] as const) {
+    assert.deepEqual(getBrowserTabFaviconsForUrl('radius://chat/?id=parent&subagent=claude%3Asession%3Achild',
+      [], null, status, null, null, theme), [SUBAGENT_PAGE_FAVICON_DATA_URI])
+  }
+  assert.notEqual(SUBAGENT_PAGE_FAVICON_DATA_URI, CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI)
+})
 
 test('Radius internal page URLs use the full Radius logomark favicon', () => {
   for (const url of [

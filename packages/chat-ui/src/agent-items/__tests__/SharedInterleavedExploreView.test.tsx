@@ -10,8 +10,10 @@ import type { InterleavedExploreItem, ToolItem } from '@inspector/chat-core'
 vi.mock('@lobehub/icons', () => ({ Claude: () => null }))
 
 import { ToolHostProvider } from '../../tools/ToolHostContext'
+import { CommandOutputArchive } from '../../tools/CommandOutputArchive'
 import { SharedInterleavedExploreView } from '../SharedInterleavedExploreView'
 import { collectChatFileChanges } from '../../shells/ChatScrollableTranscript'
+import { toolTypographyFixture } from '../../../../../radius/test/chat-surface/fixtures/tool-typography.mjs'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true
@@ -89,6 +91,21 @@ function liveEditTool(linesAdded: number, linesRemoved: number, status: ToolItem
 }
 
 describe('SharedInterleavedExploreView', () => {
+  it('shows a Claude fetch as soon as its URL is known and constrains the text itself', async () => {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    const fetch = commandTool({toolName:'WebFetch',label:'Fetching page',tool:{kind:'browser',protocol:'native',isExploreLike:true},payload:{args:{url:'https://public-documentation-reference.example.org/reference'}}})
+    try {
+      await act(async () => root.render(<SharedInterleavedExploreView item={activeExploreItem(fetch)} isStreaming />))
+      const title = container.querySelector('[data-streaming-style-part="interleaved-title"]')
+      expect(title?.textContent).toBe('Fetching public-documentation-reference.example.org/reference')
+      expect(title?.classList.contains('truncate')).toBe(true)
+      expect(title?.classList.contains('min-w-0')).toBe(true)
+      expect(container.querySelector('[data-streaming-style-part="interleaved-header"]')?.className).not.toContain('100vw')
+      await act(async () => root.render(<SharedInterleavedExploreView item={activeExploreItem({...fetch,payload:{args:{}}})} isStreaming />))
+      expect(container.textContent).toBe('')
+    } finally { await act(async () => root.unmount()) }
+  })
   it('renders cua_repl as described computer activity with its application target', async () => {
     const computerUseTool = commandTool({
       callId: 'computer-use-preview',
@@ -235,7 +252,7 @@ describe('SharedInterleavedExploreView', () => {
     container.remove()
   })
 
-  it.each(['printf sample', 'cat sample.txt', 'rg sample .', 'ls .', 'find . -name sample'])('opens archived output from a collapsed command group: %s', async (command) => {
+  it.each(['printf sample', 'cat sample.txt', 'rg sample .', 'ls .', 'find . -name sample'])('opens archived output only inside expanded command output: %s', async (command) => {
     const openInEditor = vi.fn()
     const tool = commandTool({
       status: 'completed',
@@ -250,11 +267,65 @@ describe('SharedInterleavedExploreView', () => {
         <SharedInterleavedExploreView item={completedExploreItem([tool])} isStreaming={false} />
       </ToolHostProvider>)
     })
-    const link = container.querySelector<HTMLButtonElement>('[data-command-output-archive] button')
-    expect(link?.textContent).toBe('Open saved output (208 KiB)')
+    expect(container.querySelector('[data-command-output-archive]')).toBeNull()
     expect(container.querySelector('[data-streaming-style-part="interleaved-command-shell"]')).toBeNull()
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')!.click())
+    const detail = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-command-title"]')
+    if (detail) await act(async () => detail.click())
+    const link = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-command-shell"] [data-command-output-archive] button')
+    expect(link?.textContent).toBe('Open saved output (208 KiB)')
     await act(async () => { link?.click() })
     expect(openInEditor).toHaveBeenCalledWith('/tmp/saved-command-output.txt')
+  })
+
+  it.each(['light', 'dark'])('hides archive summary lines but preserves inspectable output in %s', async (theme) => {
+    container.className = theme
+    const fixture = toolTypographyFixture()
+    const openInEditor = vi.fn()
+    await act(async () => root.render(
+      <ToolHostProvider value={{ openInEditor }}>
+        <SharedInterleavedExploreView item={completedExploreItem(fixture.tools as ToolItem[])} isStreaming={false} />
+      </ToolHostProvider>,
+    ))
+    const summary = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')!
+    expect(summary.textContent).toBe(fixture.expectedSummary)
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('[data-command-output-archive]')).toBeNull()
+    await act(async () => summary.click())
+    expect(summary.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('[data-streaming-style-part="interleaved-body-wrapper"]')).not.toBeNull()
+    expect(container.querySelector('[data-command-output-archive]')).toBeNull()
+    const commands = container.querySelectorAll<HTMLButtonElement>('[data-streaming-style-part="interleaved-command-title"]')
+    await act(async () => commands[commands.length - 1].click())
+    const archive = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-command-shell"] [data-command-output-archive] button')!
+    expect(archive.textContent).toBe(fixture.expectedArchive)
+    await act(async () => archive.click())
+    expect(openInEditor).toHaveBeenCalledWith('/tmp/radius-tool-typography-fixture/output.txt')
+    await act(async () => summary.click())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)) })
+    expect(container.querySelector('[data-command-output-archive]')).toBeNull()
+  })
+
+  it('preserves standalone archive fallback and warning styles', async () => {
+    const payload = { result: { success: { outputArchive: { path: '/tmp/synthetic.txt', bytes: 1024 } } } }
+    await act(async () => root.render(<CommandOutputArchive payload={payload} />))
+    const archive = container.querySelector('[data-command-output-archive]')!
+    expect(archive.textContent).toBe('Saved output (1 KiB)')
+    expect(archive.classList.contains('text-xs')).toBe(true)
+    const className = archive.className
+    await act(async () => root.render(<CommandOutputArchive payload={{ result: { success: { outputArchiveUnavailable: true } } }} />))
+    expect(container.querySelector('p')?.className).toBe(className)
+  })
+
+  it('preserves the host-rendered archive action and its options', async () => {
+    const renderOpenInEditor = vi.fn((_path, options) => <button>{options.children}</button>)
+    await act(async () => root.render(
+      <ToolHostProvider value={{ renderOpenInEditor }}>
+        <CommandOutputArchive payload={{ result: { success: { outputArchive: { path: '/tmp/synthetic.txt', bytes: 1024 } } } }} />
+      </ToolHostProvider>,
+    ))
+    expect(renderOpenInEditor).toHaveBeenCalledWith('/tmp/synthetic.txt', { size: 'sm', showLabel: true, children: 'Open saved output (1 KiB)' })
+    expect(container.querySelector('[data-command-output-archive]')?.classList.contains('text-xs')).toBe(true)
   })
 
   it('renders individual creation subrows and panels while keeping the cumulative five-file summary', async () => {

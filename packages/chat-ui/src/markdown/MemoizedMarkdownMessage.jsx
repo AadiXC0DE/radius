@@ -5,7 +5,8 @@ import { cn } from '@inspector/ui';
 import { normalizeCodeFences } from './MarkdownMessage';
 import { rehypeStreamingTokens } from './rehypeStreamingTokens';
 import { VisualizationMarkdown } from '../visualization/VisualizationMarkdown';
-const remarkPlugins = [remarkGfm];
+import { remarkFileCitations } from './remarkFileCitations';
+const remarkPlugins = [remarkGfm, remarkFileCitations];
 // Pre-built plugin tuples avoid identity churn across renders.
 const streamingRehypePlugins = [
     [rehypeStreamingTokens, { enabled: true }],

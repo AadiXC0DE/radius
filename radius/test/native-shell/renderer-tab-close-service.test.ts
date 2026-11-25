@@ -167,6 +167,36 @@ function handle(id: number): WebContentsHandle {
   } as unknown as WebContentsHandle
 }
 
+for (const accepted of [[2, 3], [3, 2], [2], [3], []]) {
+  test(`close-other-tabs preserves each group record only when all members actually close: ${accepted}`, async () => {
+    const service = new RendererTabCloseService()
+    const group: TabGroup = { id: 'research', name: 'Research', color: 'blue',
+      collapsed: true, createdAt: 1, tabIds: [2, 3] }
+    const before = workspaceSnapshot([1, 2, 3], 7, [group])
+    const surviving = [1, 2, 3].filter(id => !accepted.includes(id))
+    const after = workspaceSnapshot(surviving, 8,
+      accepted.length === 2 ? [] : [{ ...group, tabIds: group.tabIds.filter(id => !accepted.includes(id)) }])
+    const records: Array<Parameters<RendererTabCloseRuntimeBinding['recordRecentlyClosed']>[0]> = []
+    const runtime = binding({
+      prepareRecentlyClosed: (tab, tabIndex) => ({ url: tab.url, tabIndex, groupId: group.id }),
+      recordRecentlyClosed: request => { records.push(request) },
+    })
+    runtime.workspaceModel.getLatest = () => before
+    runtime.workspaceModel.closeTabs = async () => closeOutcome(before, after, accepted)
+    service.bind({}, runtime)
+    await service.closeOtherTabs(1)
+    assert.equal(records.length, accepted.length)
+    assert.equal(records.filter(r => r?.closingGroup).length, accepted.length === 2 ? 2 : 0)
+    if (accepted.length === 2) {
+      for (const record of records) {
+        assert.deepEqual(record?.closingGroup, {
+          groupId: 'research', title: 'Research', color: 'blue', collapsed: true,
+        })
+      }
+    }
+  })
+}
+
 function binding(
   overrides: Partial<RendererTabCloseRuntimeBinding> = {},
 ): RendererTabCloseRuntimeBinding {

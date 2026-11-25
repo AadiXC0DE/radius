@@ -53,7 +53,9 @@ import { ClaudeCodeCanonicalEventNormalizer } from './claude-code-canonical-even
 import { recordNormalizer } from '@main/lib/agent-runtime/extensions/turn-recording.ts'
 import { ClaudeSubagentTracker } from './subagent-tracker.ts'
 import { ClaudeTaskRuns } from './task-runs.ts'
-import type { SubagentStore } from '../chat/subagent-store.ts'
+import { SubagentStore, sendStoredSubagentMessage, type SubagentMessageRequest } from '../chat/subagent-store.ts'
+import { ClaudeSubagentMessageTurn, claudeChildHistory } from './subagent-messaging.ts'
+import { parseClaudeSubagentId } from './subagent-tracker.ts'
 import { createClaudeCodeRuntimeConfiguration } from './runtime-extension.ts'
 import { getClaudeCodeSessionStore, type ClaudeCodePromptRecord } from './session-map.ts'
 import { forkClaudeSessionBeforePrompt } from './refusal-retry.ts'
@@ -83,6 +85,7 @@ import {
 } from './remote-sessions.ts'
 import { CLAUDE_CODE_WORKSPACE_MCP_SERVER, LOCAL_MACHINE_NAME, createClaudeCodeWorkspaceMcpServer } from './workspace-tools.ts'
 import { moveScheduledMessage, OTHER_MACS_OFF_MESSAGE } from '@main/lib/remote-macs/workspace-tool.ts'
+import { remoteProjectOf } from '@main/lib/remote-macs/remote-project.ts'
 import { resolveClaudeCodeNativeConfigForRequest } from './native-config.ts'
 import {
   debugHarnessRuntime,
@@ -160,6 +163,7 @@ interface TaskRegistryEntry {
 }
 
 interface ClaudeCodeSession {
+  scopedChild?: ClaudeSubagentMessageTurn
   runtimeVersion?: string
   conversationId: string
   cwd: string
@@ -241,6 +245,8 @@ export interface ClaudeCodeSdkClientLike {
 
 /** Test seams; production uses the defaults. */
 export interface ClaudeCodeSessionManagerHooks {
+  subagentMessageTimeoutMs?: number
+  subagentHistory?: ConstructorParameters<typeof ClaudeSubagentMessageTurn>[3]
   subagentStore?: SubagentStore
   createClient?: (options: ClaudeCodeSdkClientOptions) => ClaudeCodeSdkClientLike
   resolveNativeConfig?: typeof resolveClaudeCodeNativeConfigForRequest
@@ -610,6 +616,7 @@ function claudeNormalizer(
 }
 
 export class ClaudeCodeSessionManager {
+  private readonly parentLeases = new Map<string, { count: number; release: () => void }>()
   private readonly sessions = new Map<string, ClaudeCodeSession>()
   private readonly backgroundTaskListeners = new Set<(snapshot: BrowserShellChatBackgroundTasksSnapshot) => void>()
   private readonly prompts = new Map<string, ClaudeCodePromptRecord>()
@@ -617,6 +624,66 @@ export class ClaudeCodeSessionManager {
   private readonly conversationActivityVersions = new Map<string, number>()
 
   constructor(private readonly hooks: ClaudeCodeSessionManagerHooks = {}) {}
+
+  /** Downstream-client injection only; packaged test bridge still exercises the real send/receipt/permission path. */
+  configureTestHooks(hooks: ClaudeCodeSessionManagerHooks): void {
+    if (process.env.BSHELL_TEST_BRIDGE !== '1' || this.sessions.size) throw new Error('Claude test hooks require an idle test-bridge process.')
+    Object.assign(this.hooks, hooks)
+  }
+
+  subagentMessagingCapability(conversationId: string, threadId: string): { supported: boolean; reason?: string } {
+    const session = this.sessions.get(conversationId)
+    const child = parseClaudeSubagentId(threadId)
+    const reason = !child || child.sessionId !== this.store().getClaudeSessionId(conversationId)
+      ? 'This child is not attached to this parent session.'
+      : !session || session.closed ? 'Reopen the parent chat and send a message to reconnect its Claude session first.'
+      : session.remote || this.locationOf(conversationId) ? 'Messaging children on another Mac is not supported yet.'
+      : session.currentTurn || session.pendingTurns.length || session.scopedChild || this.runningTaskCount(session) > 0
+        ? 'Wait for the parent and its background tasks to finish before sending.'
+      : session.harnessContext.planMode ? 'Finish the parent plan before messaging a child.'
+      : undefined
+    return reason ? { supported: false, reason } : { supported: true }
+  }
+
+  async sendSubagentMessage(request: SubagentMessageRequest): Promise<{ ok: boolean; error?: string }> {
+    const store = this.hooks.subagentStore ?? new SubagentStore()
+    return sendStoredSubagentMessage(request, store, async run => {
+      const capability = this.subagentMessagingCapability(request.conversationId, request.threadId)
+      if (!capability.supported) throw new Error(capability.reason)
+      const session = this.sessions.get(request.conversationId)
+      const parentSessionId = this.store().getClaudeSessionId(request.conversationId)
+      if (!session || !parentSessionId) throw new Error('The parent Claude session is no longer connected.')
+      const scoped = new ClaudeSubagentMessageTurn(request, run, session.cwd, this.hooks.subagentHistory ?? claudeChildHistory(session.claudeHome))
+      const timeout = setTimeout(() => scoped.reject(new Error('The child follow-up exceeded its five-minute limit and was stopped. Your accepted messages are retained.')),
+        this.hooks.subagentMessageTimeoutMs ?? 5 * 60_000)
+      timeout.unref?.()
+      try {
+        await scoped.verifyOwner(parentSessionId)
+        if (await scoped.reconcile()) return
+        if (session.currentTurn || session.pendingTurns.length || session.closed || session.scopedChild
+          || this.runningTaskCount(session) > 0) throw new Error('The parent became active before this child could start.')
+        this.clearIdleTimer(session)
+        session.scopedChild = scoped
+        run.dispatch()
+        if (!session.client.sendUserMessage(scoped.prompt(), [], undefined, randomUUID())) throw new Error('Claude rejected the input stream; delivery was not confirmed.')
+        // The pinned runtime's SendMessage resumes the addressed native child.
+        // currentTurn, lastStartRequest, parent normalizer/sink and browser context stay untouched.
+        await scoped.done
+      } catch (error) {
+        if (session.scopedChild === scoped) {
+          // Stop uncertain orchestration before releasing the conversation lease.
+          await this.stopSession(request.conversationId, 'scoped-child-failed')
+        }
+        throw error
+      } finally {
+        clearTimeout(timeout)
+        try { scoped.close() } finally {
+          if (session.scopedChild === scoped) session.scopedChild = undefined
+          if (!session.closed) this.armIdleReaper(session)
+        }
+      }
+    })
+  }
 
   getBackgroundTasks(conversationId: string): BrowserShellChatBackgroundTask[] {
     const session = this.sessions.get(conversationId)
@@ -788,9 +855,19 @@ export class ClaudeCodeSessionManager {
   }
 
   async startTurn(opts: StartTurnOptions): Promise<void> {
+    const id = opts.request.conversationId
+    let lease = this.parentLeases.get(id)
     try {
+      if (!lease) {
+        lease = { count: 0, release: (this.hooks.subagentStore ?? new SubagentStore()).acquireConversation(id) }
+        this.parentLeases.set(id, lease)
+      }
+      lease.count++
       await this.runTurn(opts)
+    } catch (error) {
+      opts.sink.end({ ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) })
     } finally {
+      if (lease && --lease.count === 0) { this.parentLeases.delete(id); lease.release() }
       opts.onSessionReady?.()
     }
   }
@@ -1812,6 +1889,12 @@ export class ClaudeCodeSessionManager {
       // Read at call time so prompts and resolutions always track the
       // currently attached turn (the session variable is assigned below).
       getTurn: () => {
+        const scoped = session?.scopedChild
+        if (scoped && session) return {
+          requestId: scoped.requestId, runId: scoped.requestId, modelId: session.applied.modelId,
+          sink: { emitEvent() {}, emitCanonicalEvents: events => scoped.emit(events), end() {}, authFallback() {} },
+          autoApprove: false, planMode: false, permissionMode: session.lastStartRequest.context.runtime.permissionMode ?? 'default',
+        }
         const turn = session?.currentTurn
         if (!turn) return null
         return {
@@ -1824,14 +1907,17 @@ export class ClaudeCodeSessionManager {
           permissionMode: turn.permissionMode,
         }
       },
-      getNormalizer: () => session?.normalizer ?? null,
+      getNormalizer: () => session?.scopedChild?.normalizer ?? session?.normalizer ?? null,
       leavePlanMode: (mode, autoApprove) => {
         if (!session) return
         session.harnessContext.planMode = false
         session.applied.permissionMode = mode
         if (session.currentTurn) session.currentTurn.autoApprove = autoApprove
       },
-      getTaskDescription: (agentId) => session?.backgroundTasks.get(agentId)?.description,
+      getTaskDescription: (agentId) => {
+        const scoped = session?.scopedChild
+        return scoped?.child.agentId === agentId ? scoped.name : session?.backgroundTasks.get(agentId)?.description
+      },
       subagentPermissionTimeoutMs: this.hooks.subagentPermissionTimeoutMs,
     })
 
@@ -1841,6 +1927,12 @@ export class ClaudeCodeSessionManager {
       ? undefined
       : await ensureClaudeCodeExecutable()
     const claudeHome = getUserClaudeCodeHome(args.env ?? process.env)
+    // A project on another Mac: a conversation that has no session yet starts there.
+    // One that has a session is wherever its last turn left it, which may be home.
+    if (!existingSessionId && !this.locationOf(args.conversationId)) {
+      const project = remoteProjectOf(args.cwd)
+      if (project) this.setLocation(args.conversationId, project)
+    }
     const location = this.locationOf(args.conversationId)
     let remote: ClaudeCodeRemoteSpawnConfig | null = null
     let remoteState: RemoteSessionState | undefined
@@ -1891,6 +1983,11 @@ export class ClaudeCodeSessionManager {
       reportDiagnostic: (signal) => emitTurnDiagnostic(session?.currentTurn?.sink.reportDiagnostic, signal),
       sdkOptions: {
         ...args.options,
+        hooks: { ...args.options.hooks, PreToolUse: [
+          ...(args.options.hooks?.PreToolUse ?? []),
+          { hooks: [async (input, toolUseId, options) => session?.scopedChild
+            ? session.scopedChild.preToolUse(input, toolUseId, options) : {}] },
+        ] },
         ...(args.sdkModel ? { model: args.sdkModel } : {}),
         // "Use my Claude settings" names no model, so the process picks its own
         // default. On another Mac that is someone else's settings and can be a
@@ -2101,6 +2198,12 @@ export class ClaudeCodeSessionManager {
   }
 
   private async handleMessage(session: ClaudeCodeSession, message: SDKMessage): Promise<void> {
+    if (session.scopedChild) {
+      try { await session.scopedChild.observe(message) } catch (error) {
+        session.scopedChild.reject(error instanceof Error ? error : new Error(String(error)))
+      }
+      return
+    }
     const taskRun = session.taskRuns.accept(message)
     if (!taskRun.accepted) return
     for (const taskId of taskRun.restarted) {
@@ -2427,7 +2530,7 @@ export class ClaudeCodeSessionManager {
 
   private armIdleReaper(session: ClaudeCodeSession): void {
     this.clearIdleTimer(session)
-    if (session.closed) return
+    if (session.closed || session.scopedChild) return
     // Sessions with live background tasks are never idle-reaped; the reaper
     // re-arms after the follow-up turn for the last task completes.
     if (this.runningTaskCount(session) > 0) return
@@ -2468,6 +2571,7 @@ export class ClaudeCodeSessionManager {
   }
 
   private disposeSession(session: ClaudeCodeSession): void {
+    session.scopedChild?.reject(new Error('Claude closed before the child turn finished.'))
     const stopped = session.subagents.stop()
     if (session.currentTurn) emitCanonicalEvents(session.currentTurn.sink, stopped, session.currentTurn.modelId)
     session.subagents.close()

@@ -1,5 +1,6 @@
 import {
   normalizeBrowserShellNavigationHistory,
+  type BrowserShellPersistedTabGroup,
   type BrowserShellPersistedTabEntry,
   normalizeBrowserShellProfileTabSessionSnapshot,
   type BrowserShellTabSessionSnapshot,
@@ -60,6 +61,8 @@ export type BrowserShellRecentlyClosedTabEntry = {
 export type BrowserShellRecentlyClosedTabRecordRequest =
   Partial<BrowserShellRecentlyClosedTabEntry> & {
     url: string
+    /** Transient close context, converted to the native closed-group record. */
+    closingGroup?: Pick<BrowserShellRecentlyClosedTabGroupRecordRequest, 'groupId' | 'title' | 'color' | 'collapsed'>
   }
 
 export type BrowserShellRecentlyClosedTabGroupEntry = {
@@ -339,17 +342,19 @@ function recentlyClosedTabToPersistedTab(
 
 export function tabSessionSnapshotForRecentlyClosedTab(
   tab: BrowserShellRecentlyClosedTabEntry,
+  group?: BrowserShellPersistedTabGroup,
 ): BrowserShellTabSessionSnapshot {
   return {
     version: 2,
     tabs: [recentlyClosedTabToPersistedTab(tab)],
-    groups: [],
+    groups: group && group.id === tab.groupId ? [{ ...group, tabIds: ['tab-0'] }] : [],
     activeTabId: 'tab-0',
   }
 }
 
 export function tabSessionSnapshotForRecentlyClosedTabGroup(
   group: BrowserShellRecentlyClosedTabGroupEntry,
+  currentGroup?: BrowserShellPersistedTabGroup,
 ): BrowserShellTabSessionSnapshot {
   return {
     version: 2,
@@ -361,6 +366,17 @@ export function tabSessionSnapshotForRecentlyClosedTabGroup(
       ...(group.color ? { color: group.color } : {}),
       createdAt: group.closedAt,
       tabIds: group.tabs.map((_tab, index) => `tab-${index}`),
+      // Keep the durable Radius identity so earlier individual closes can
+      // rejoin this group after its final member has been restored.
+      metadata: { radius: { group: {
+        id: group.groupId,
+        name: group.title,
+        createdAt: group.closedAt,
+      } } },
+      ...(currentGroup?.id === group.groupId ? {
+        ...currentGroup,
+        tabIds: group.tabs.map((_tab, index) => `tab-${index}`),
+      } : {}),
     }],
     activeTabId: 'tab-0',
   }

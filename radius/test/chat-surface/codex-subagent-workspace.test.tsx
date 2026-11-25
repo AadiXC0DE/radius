@@ -19,6 +19,45 @@ const receipt = (activity: string, id = 'child'): ToolItem => ({ key: activity, 
   payload: { args: { activity, agentThreadId: id, agentPath: '/root/output_check', resolvedModel: 'gpt-6-astra', resolvedReasoningEffort: 'low' } } })
 const run = (items: ToolItem[]): AgentRunEntry => ({ key: 'r', runId: 'r', turnIndex: 0, items })
 
+it('hands a selected child to the normal chat adapter without bespoke headers or an event pane', async () => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  const summary = collectCodexSubagents([run([receipt('completed')])])[0]
+  const detail = { ...summary, runs: [run([receipt('completed')])] }
+  const renderDetail = vi.fn(child => <div data-host-chat>{child.threadId}</div>)
+  try {
+    await act(async () => root.render(<CodexSubagentWorkspace conversationId="parent" runs={[]} isStreaming={false}
+      read={async () => ({ ok: true, agents: [summary], detail })} page={{ threadId: 'child' }} renderDetail={renderDetail} />))
+    expect(renderDetail).toHaveBeenCalledWith(detail)
+    expect(container.querySelector('[data-host-chat]')?.textContent).toBe('child')
+    expect(container.querySelector('.codex-subagent-detail-header')).toBeNull()
+    expect(container.querySelector('.codex-subagent-pane-header')).toBeNull()
+    expect(container.querySelector('[data-child-transcript]')).toBeNull()
+  } finally { await act(async () => root.unmount()) }
+})
+
+it('keeps the child composer mounted through a failed poll and disables sends until recovery', async () => {
+  vi.useFakeTimers()
+  const container = document.createElement('div'); const root = createRoot(container)
+  const summary = collectCodexSubagents([run([receipt('completed')])])[0]
+  const detail = { ...summary, runs: [run([receipt('completed')])], messaging: { supported: true } }
+  const read = vi.fn(async () => ({ ok: true, agents: [summary], detail }))
+  try {
+    await act(async () => root.render(<CodexSubagentWorkspace conversationId="parent" runs={[]} isStreaming={false}
+      read={read} page={{ threadId: 'child' }} renderDetail={child => <div>
+        <input defaultValue="Keep child draft" /><button data-send disabled={!child.messaging?.supported}>Send</button>
+      </div>} />))
+    const input = container.querySelector('input')
+    read.mockRejectedValueOnce(new Error('Temporary failure'))
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    expect(container.querySelector('input')).toBe(input)
+    expect(input?.value).toBe('Keep child draft')
+    expect(container.querySelector<HTMLButtonElement>('[data-send]')?.disabled).toBe(true)
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    expect(container.querySelector('input')).toBe(input)
+    expect(container.querySelector<HTMLButtonElement>('[data-send]')?.disabled).toBe(false)
+  } finally { await act(async () => root.unmount()); vi.useRealTimers() }
+})
+
 it('keeps a new surface mounted through first acceptance without reading an unbound conversation', async () => {
   const container = document.createElement('div'); const root = createRoot(container)
   document.body.appendChild(container)

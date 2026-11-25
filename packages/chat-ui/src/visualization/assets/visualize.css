@@ -8,7 +8,7 @@
   /* Agent-facing contract; keep in sync with SKILL.md. */
   --background: var(
     --color-background-primary,
-    light-dark(rgb(255 255 255), rgb(24 24 24))
+    var(--radius-host-background, light-dark(rgb(255 255 255), rgb(24 24 24)))
   );
   --foreground: var(
     --color-text-primary,
@@ -138,6 +138,48 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+}
+
+/* Generated fragments often use semantic buttons without opting into .btn.
+   Keep these defaults below every unlayered artifact/component rule, so custom
+   controls retain their design while plain buttons match the surrounding UI. */
+@layer radius-visualization-defaults {
+  button {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 32px;
+    max-width: 100%;
+    padding: 4px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    font: inherit;
+    font-family: var(--font-sans);
+    font-size: var(--font-size-small);
+    line-height: var(--line-height-small);
+    vertical-align: middle;
+    cursor: var(--cursor-interaction, pointer);
+    transition: background-color var(--radius-interaction-duration) ease,
+      border-color var(--radius-interaction-duration) ease;
+  }
+
+  button:not(:disabled):hover {
+    background: color-mix(in srgb, var(--foreground) 8%, var(--background));
+  }
+
+  button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
 }
 
 * {

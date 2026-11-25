@@ -254,7 +254,7 @@ final class RadiusNativeSplitTitleHeader: NSView {
   /// Capture the real header once, in pane coordinates. Reusing AppKit's own
   /// layout/drawing preserves favicon, truncation, baseline and backing scale
   /// across the live-to-compositor handoff; never rasterize on pointer ticks.
-  func dragImage(in rect: CGRect, scale: CGFloat) -> CGImage? {
+  func dragImage(in rect: CGRect, scale: CGFloat, includingActions: Bool = false) -> CGImage? {
     guard !rect.isEmpty, scale.isFinite, scale > 0 else { return nil }
     layoutSubtreeIfNeeded()
     // Resolve the hover crossfade to its intended appearance, not two
@@ -264,7 +264,7 @@ final class RadiusNativeSplitTitleHeader: NSView {
     // The title travels with the retained page. Actions are projected separately
     // by makeDragActions(), so they remain anchored to the moving right edge.
     let capture = CGRect(x: rect.minX, y: rect.minY,
-      width: min(rect.width, max(1, titleDragRect.maxX - rect.minX)), height: rect.height)
+      width: includingActions ? rect.width : min(rect.width, max(1, titleDragRect.maxX - rect.minX)), height: rect.height)
     guard !capture.isEmpty else { return nil }
     guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
       pixelsWide: Int(ceil(capture.width * scale)), pixelsHigh: Int(ceil(capture.height * scale)),

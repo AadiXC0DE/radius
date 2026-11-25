@@ -1,0 +1,407 @@
+import * as React from 'react'
+import { Maximize2, Minimize2, X } from 'lucide-react'
+
+import type { BrowserHarnessPreviewFrame } from '@shared/browser-harness/preview-contracts'
+import { RADIUS_INTERACTION_DURATION_MS } from '@shared/ui-motion'
+import { rendererAgentTabsBridgeService } from '@renderer/features/tabs/agent-tabs/renderer-agent-tabs-bridge-service'
+
+import {
+  agentBrowserPreviewStore,
+  useAgentBrowserPreview,
+} from './agent-browser-preview-store'
+import {
+  PIP_DEFAULT_WIDTH_PX,
+  PIP_DRAG_THRESHOLD_PX,
+  PIP_LARGE_WIDTH_PX,
+  PIP_VELOCITY_WINDOW_MS,
+  PIP_FOLLOW_SPRING,
+  PIP_LEAD_SPRING,
+  clampPipWidth,
+  interiorCorner,
+  isPipCorner,
+  pipOrigin,
+  projectedPipCorner,
+  releaseVelocity,
+  type PipSample,
+  resizedPipWidth,
+  type PipCorner,
+  type PipPoint,
+  type PipSize,
+} from './agent-browser-pip-geometry'
+
+const PLACEMENT_STORAGE_KEY = 'radius.agentBrowserPip.placement'
+
+type Placement = { corner: PipCorner; width: number }
+
+function readPlacement(): Placement {
+  const fallback: Placement = { corner: 'bottom-right', width: PIP_DEFAULT_WIDTH_PX }
+  try {
+    const raw = window.localStorage.getItem(PLACEMENT_STORAGE_KEY)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw) as Partial<Placement>
+    return {
+      corner: isPipCorner(parsed.corner) ? parsed.corner : fallback.corner,
+      width: typeof parsed.width === 'number' && Number.isFinite(parsed.width) ? parsed.width : fallback.width,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+function writePlacement(placement: Placement): void {
+  try {
+    window.localStorage.setItem(PLACEMENT_STORAGE_KEY, JSON.stringify(placement))
+  } catch {
+    // Placement is a convenience; the window still works without storage.
+  }
+}
+
+function hostLabel(url: string): string {
+  try {
+    return new URL(url).host || url
+  } catch {
+    return url
+  }
+}
+
+type Gesture =
+  | { kind: 'drag'; pointerId: number; start: PipPoint; origin: PipPoint; moved: boolean; tileId: number | null }
+  | { kind: 'resize'; pointerId: number; start: PipPoint; startWidth: number }
+
+/** Codex's tile shadow: black at 16%, 6 px down, 10 px radius (CSS blur is twice the CA radius). */
+const TILE_SHADOW = '0 6px 20px rgba(0,0,0,0.16)'
+const TILE_SHADOW_LIFTED = '0 14px 32px rgba(0,0,0,0.24)'
+const TILE_RADIUS_PX = 10
+/** Codex cascades each tab behind the front one 28 px toward the middle, at full size. */
+const STACK_CASCADE_PX = 28
+/** The front tab plus at most this many behind it are drawn; more tabs wait hidden. */
+const STACK_VISIBLE_BEHIND = 2
+/** Codex's appear/disappear: scale from 0.72, fade, and an 18 px blur that clears. */
+const APPEAR_SCALE = 0.72
+const APPEAR_BLUR_PX = 18
+const APPEAR_MS = 300
+const GLASS = 'bg-black/45 text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.18)] backdrop-blur-md'
+
+/**
+ * Picture-in-picture view of the tabs this chat's agent is driving. Lives in
+ * the chat's transcript area. With several tabs they cascade behind the front
+ * one in the order the agent first touched them (like Codex's PiP stack), and
+ * clicking one moves it to the front. Drag or flick the stack to any corner (it springs into
+ * place), resize it from its inner corner or with the expand button, click the
+ * front tile to open its tab, or close it until the next browser turn.
+ */
+export function AgentBrowserPip({ conversationId }: { conversationId: string | null | undefined }) {
+  const { entry, dismissed } = useAgentBrowserPreview(conversationId)
+  const layerRef = React.useRef<HTMLDivElement | null>(null)
+  const samplesRef = React.useRef<PipSample[]>([])
+  const [layer, setLayer] = React.useState<PipSize>({ width: 0, height: 0 })
+  const [placement, setPlacement] = React.useState<Placement>(readPlacement)
+  const [gesture, setGesture] = React.useState<Gesture | null>(null)
+  const [dragOrigin, setDragOrigin] = React.useState<PipPoint | null>(null)
+  const [liveWidth, setLiveWidth] = React.useState<number | null>(null)
+  /** Tabs the user brought to the front, most recent first (Codex's move-to-front). */
+  const [leadIds, setLeadIds] = React.useState<number[]>([])
+  /** Tabs whose tile has painted once, so a new tab's tile can animate in. */
+  const [appearedIds, setAppearedIds] = React.useState<ReadonlySet<number>>(() => new Set())
+  const [phase, setPhase] = React.useState<'hidden' | 'entering' | 'shown' | 'leaving'>('hidden')
+  const lastShownRef = React.useRef<{ tiles: BrowserHarnessPreviewFrame[]; size: PipSize; origin: PipPoint } | null>(null)
+
+  React.useLayoutEffect(() => {
+    const element = layerRef.current
+    if (!element || typeof ResizeObserver === 'undefined') return undefined
+    const update = () => setLayer({ width: element.clientWidth, height: element.clientHeight })
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  // Tabs already on screen need no preview. The stack keeps the order the
+  // agent first touched tabs in; a tab the user brings forward moves to the
+  // front and the rest keep their order (Codex's promote-to-lead).
+  const shown = (entry?.tiles ?? []).filter((tile) => !tile.targetVisible)
+  const led = leadIds
+    .map((id) => shown.find((tile) => tile.targetWebContentsId === id))
+    .filter((tile): tile is BrowserHarnessPreviewFrame => Boolean(tile))
+  const tiles = [...led, ...shown.filter((tile) => !led.includes(tile))]
+  const frame = tiles[0] ?? null
+  const aspect = frame && frame.width > 0 ? frame.height / frame.width : 10 / 16
+  const width = clampPipWidth(liveWidth ?? placement.width, layer, aspect)
+  const size: PipSize = { width, height: Math.round(width * aspect) }
+  const restingOrigin = pipOrigin(placement.corner, layer, size)
+  const origin = dragOrigin ?? restingOrigin
+  const visible = Boolean(frame) && !dismissed && layer.width > 0 && size.width > 0
+  if (visible) lastShownRef.current = { tiles, size, origin }
+
+  // Presence: animate in on the first frame, out when the turn's stack goes
+  // away or is closed, keeping the last tiles on screen while they leave.
+  React.useEffect(() => {
+    if (visible) {
+      if (phase === 'hidden' || phase === 'leaving') {
+        setPhase('entering')
+        return undefined
+      }
+      if (phase !== 'entering') return undefined
+      // Paint once at the start state so the fade-in has something to animate from.
+      let inner = 0
+      const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => setPhase('shown')) })
+      return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner) }
+    }
+    if (phase === 'entering' || phase === 'shown') {
+      setPhase('leaving')
+      return undefined
+    }
+    if (phase !== 'leaving') return undefined
+    const timer = setTimeout(() => setPhase('hidden'), APPEAR_MS)
+    return () => clearTimeout(timer)
+  }, [visible, phase])
+
+  // Picks last for the turn; the next turn starts from the agent's order.
+  const turnId = entry?.frame.turnId
+  React.useEffect(() => { setLeadIds([]) }, [turnId])
+
+  // Let a new tab's tile paint once in its appear state, then animate it in.
+  const tileIds = tiles.map((tile) => tile.targetWebContentsId).join(',')
+  React.useEffect(() => {
+    const ids = tileIds ? tileIds.split(',').map(Number) : []
+    if (ids.every((id) => appearedIds.has(id))) return undefined
+    let inner = 0
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => setAppearedIds((prev) => new Set([...prev, ...ids])))
+    })
+    return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner) }
+  }, [tileIds, appearedIds])
+
+  const promote = (id: number) => setLeadIds((prev) => [id, ...prev.filter((other) => other !== id)])
+
+  const commitPlacement = React.useCallback((next: Placement) => {
+    setPlacement(next)
+    writePlacement(next)
+  }, [])
+
+  const focusTab = React.useCallback(() => {
+    if (!frame) return
+    const id = frame.targetWebContentsId
+    // Side chats share the host renderer that owns the tabs; full-page chats
+    // ask the host through their surface bridge.
+    void rendererAgentTabsBridgeService.focusTabByWebContentsId(id).then((focused) => (
+      focused ? true : window.browserShell.browserHarnessPreview?.focusTarget?.(id) ?? false
+    )).catch(() => false)
+  }, [frame])
+
+  const onCardPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || (event.target as HTMLElement).closest('[data-pip-control]')) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    samplesRef.current = [{ x: event.clientX, y: event.clientY, t: event.timeStamp }]
+    const tileId = Number((event.target as HTMLElement).closest<HTMLElement>('[data-pip-tile]')?.dataset.pipTile)
+    setGesture({
+      kind: 'drag',
+      pointerId: event.pointerId,
+      start: { x: event.clientX, y: event.clientY },
+      origin,
+      moved: false,
+      tileId: Number.isFinite(tileId) ? tileId : null,
+    })
+  }
+
+  const onResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.stopPropagation()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    setGesture({ kind: 'resize', pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, startWidth: width })
+  }
+
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!gesture || gesture.pointerId !== event.pointerId) return
+    const delta = { x: event.clientX - gesture.start.x, y: event.clientY - gesture.start.y }
+    if (gesture.kind === 'resize') {
+      setLiveWidth(clampPipWidth(resizedPipWidth(placement.corner, gesture.startWidth, delta, aspect), layer, aspect))
+      return
+    }
+    const samples = samplesRef.current
+    samples.push({ x: event.clientX, y: event.clientY, t: event.timeStamp })
+    while (samples.length > 2 && event.timeStamp - samples[0].t > PIP_VELOCITY_WINDOW_MS * 2) samples.shift()
+    if (!gesture.moved && Math.hypot(delta.x, delta.y) < PIP_DRAG_THRESHOLD_PX) return
+    if (!gesture.moved) setGesture({ ...gesture, moved: true })
+    // Follow the pointer, easing off past the layer's edges.
+    const maxX = Math.max(0, layer.width - size.width)
+    const maxY = Math.max(0, layer.height - size.height)
+    const rubber = (value: number, max: number) => (
+      value < 0 ? value / 3 : value > max ? max + (value - max) / 3 : value
+    )
+    setDragOrigin({ x: rubber(gesture.origin.x + delta.x, maxX), y: rubber(gesture.origin.y + delta.y, maxY) })
+  }
+
+  const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!gesture || gesture.pointerId !== event.pointerId) return
+    if (gesture.kind === 'resize') {
+      if (liveWidth !== null) commitPlacement({ ...placement, width: liveWidth })
+      setLiveWidth(null)
+    } else if (gesture.moved && dragOrigin) {
+      // Count the release itself, so pausing before letting go cancels a flick.
+      if (event.type === 'pointerup') samplesRef.current.push({ x: event.clientX, y: event.clientY, t: event.timeStamp })
+      const velocity = event.type === 'pointerup' ? releaseVelocity(samplesRef.current) : { x: 0, y: 0 }
+      commitPlacement({ ...placement, corner: projectedPipCorner(dragOrigin, velocity, size, layer) })
+      // Like Codex, the tile you grabbed leads once the drag ends.
+      if (gesture.tileId !== null && gesture.tileId !== frame?.targetWebContentsId) promote(gesture.tileId)
+    } else if (event.type === 'pointerup') {
+      // A click on a tab behind brings it to the front; on the front one opens it.
+      if (gesture.tileId !== null && gesture.tileId !== frame?.targetWebContentsId) promote(gesture.tileId)
+      else focusTab()
+    }
+    samplesRef.current = []
+    setDragOrigin(null)
+    setGesture(null)
+  }
+
+  const expanded = width >= PIP_LARGE_WIDTH_PX - 1
+  const toggleSize = () => commitPlacement({ ...placement, width: expanded ? PIP_DEFAULT_WIDTH_PX : PIP_LARGE_WIDTH_PX })
+  const handleCorner = interiorCorner(placement.corner)
+  const dragging = gesture?.kind === 'drag' && gesture.moved
+  const springing = gesture === null
+  const leadSpring = `${PIP_LEAD_SPRING.durationMs}ms ${PIP_LEAD_SPRING.easing}`
+  const followSpring = `${PIP_FOLLOW_SPRING.durationMs}ms ${PIP_FOLLOW_SPRING.easing}`
+  const quick = `${RADIUS_INTERACTION_DURATION_MS}ms ease-out`
+  const appear = `${APPEAR_MS}ms cubic-bezier(0.2, 0, 0, 1)`
+  const disappear = `${APPEAR_MS}ms cubic-bezier(0.4, 0, 1, 1)`
+  // Tabs behind cascade toward the middle of the chat.
+  const cascadeDirection = placement.corner.endsWith('right') ? -1 : 1
+  // Stay mounted through the exit: the first render after the stack goes away
+  // still has phase 'shown', and unmounting there would skip the fade.
+  const rendered = visible || phase !== 'hidden'
+  const leaving = !visible && rendered
+  const present = visible && phase === 'shown'
+  const snapshot = visible ? null : lastShownRef.current
+  const renderedTiles = snapshot?.tiles ?? tiles
+  const renderedFrame = renderedTiles[0] ?? null
+  const renderedSize = snapshot?.size ?? size
+  const renderedOrigin = snapshot?.origin ?? origin
+  // When the agent finishes, the tabs behind leave first, then the front one.
+  const finished = leaving || Boolean(entry?.ended)
+
+  return (
+    <div ref={layerRef} className="pointer-events-none absolute inset-0" data-agent-browser-pip-layer="">
+      {rendered && renderedFrame ? (
+        <div
+          role="group"
+          aria-label={`Agent browser preview: ${renderedFrame.title || hostLabel(renderedFrame.url)}`}
+          aria-hidden={leaving || undefined}
+          data-agent-browser-pip=""
+          data-corner={placement.corner}
+          tabIndex={0}
+          className="group absolute left-0 top-0 select-none outline-none focus-visible:ring-2 focus-visible:ring-blue-500/70 motion-reduce:!transition-none"
+          style={{
+            borderRadius: TILE_RADIUS_PX,
+            transform: `translate3d(${renderedOrigin.x}px, ${renderedOrigin.y}px, 0) scale(${present ? (dragging ? 1.025 : 1) : APPEAR_SCALE})`,
+            transformOrigin: placement.corner.replace('-', ' '),
+            width: renderedSize.width,
+            height: renderedSize.height,
+            cursor: dragging ? 'grabbing' : 'pointer',
+            opacity: present ? 1 : 0,
+            filter: present ? 'blur(0px)' : `blur(${APPEAR_BLUR_PX}px)`,
+            pointerEvents: leaving ? 'none' : 'auto',
+            // Snapping and size changes spring; following the pointer is 1:1.
+            transition: leaving
+              ? `transform ${disappear}, opacity ${disappear}, filter ${disappear}`
+              : springing
+                ? `transform ${leadSpring}, width ${leadSpring}, height ${leadSpring}, opacity ${appear}, filter ${appear}`
+                : 'none',
+          }}
+          onPointerDown={onCardPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onKeyDown={(event) => {
+            // Keys on the expand/close buttons belong to those buttons.
+            if (event.target !== event.currentTarget) return
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              focusTab()
+            } else if (event.key === 'Escape' && conversationId) {
+              agentBrowserPreviewStore.dismiss(conversationId)
+            }
+          }}
+        >
+          {renderedTiles.map((tile, depth) => {
+            const front = depth === 0
+            // Tabs past the visible limit wait hidden in the last visible slot,
+            // so bringing one forward animates it in from there.
+            const slot = Math.min(depth, STACK_VISIBLE_BEHIND)
+            const out = !appearedIds.has(tile.targetWebContentsId)
+              || depth > STACK_VISIBLE_BEHIND
+              || (finished && !front)
+            const shift = cascadeDirection * STACK_CASCADE_PX * slot
+            // The tile moving to the front leads; the ones making room follow.
+            const spring = front ? leadSpring : followSpring
+            return (
+              <div
+                key={tile.targetWebContentsId}
+                data-pip-tile={tile.targetWebContentsId}
+                aria-label={front ? undefined : `Show ${tile.title || hostLabel(tile.url)}`}
+                className="absolute inset-0 overflow-hidden bg-neutral-900"
+                style={{
+                  borderRadius: TILE_RADIUS_PX,
+                  zIndex: renderedTiles.length - depth,
+                  transform: `translateX(${shift}px) scale(${out ? APPEAR_SCALE : 1})`,
+                  boxShadow: front && dragging ? TILE_SHADOW_LIFTED : TILE_SHADOW,
+                  opacity: out ? 0 : 1,
+                  filter: out ? `blur(${APPEAR_BLUR_PX}px)` : 'blur(0px)',
+                  pointerEvents: out ? 'none' : undefined,
+                  transition: out
+                    ? `transform ${disappear}, opacity ${disappear}, filter ${disappear}`
+                    : `transform ${spring}, box-shadow ${quick}, opacity ${appear}, filter ${appear}`,
+                }}
+              >
+                <img
+                  src={tile.dataUrl}
+                  alt=""
+                  draggable={false}
+                  className="block h-full w-full object-cover object-top"
+                />
+              </div>
+            )
+          })}
+          <div
+            className="pointer-events-none absolute right-0 top-0 flex gap-1 p-2 opacity-0 transition-opacity duration-[var(--interaction-duration,80ms)] group-hover:opacity-100 group-focus-visible:opacity-100"
+            style={{ zIndex: renderedTiles.length + 1, display: finished ? 'none' : undefined }}
+          >
+            <span className="pointer-events-auto flex gap-1" data-pip-control="">
+              <button
+                type="button"
+                className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-black/70 ${GLASS}`}
+                aria-label={expanded ? 'Make preview smaller' : 'Make preview larger'}
+                onClick={toggleSize}
+              >
+                {expanded
+                  ? <Minimize2 className="h-3 w-3" strokeWidth={2.25} aria-hidden />
+                  : <Maximize2 className="h-3 w-3" strokeWidth={2.25} aria-hidden />}
+              </button>
+              <button
+                type="button"
+                className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-black/70 ${GLASS}`}
+                aria-label="Close browser preview"
+                onClick={() => conversationId && agentBrowserPreviewStore.dismiss(conversationId)}
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2.25} aria-hidden />
+              </button>
+            </span>
+          </div>
+          {/* Invisible grab area on the inner corner for resizing. */}
+          <div
+            aria-hidden
+            data-pip-control=""
+            data-pip-resize-handle=""
+            className="absolute z-50 h-6 w-6"
+            style={{
+              [handleCorner.startsWith('top') ? 'top' : 'bottom']: -6,
+              [handleCorner.endsWith('left') ? 'left' : 'right']: -6,
+              cursor: handleCorner === 'top-left' || handleCorner === 'bottom-right' ? 'nwse-resize' : 'nesw-resize',
+            }}
+            // Move/up events bubble to the card's handlers.
+            onPointerDown={onResizePointerDown}
+          />
+        </div>
+      ) : null}
+    </div>
+  )
+}

@@ -70,7 +70,8 @@ enum {
   ELECTRON_NATIVE_BROWSER_CAP_PANE_SIDEBAR = 1 << 23,
   ELECTRON_NATIVE_BROWSER_CAP_PANE_INSERTION = 1 << 24,
   ELECTRON_NATIVE_BROWSER_CAP_PANE_PREVIEWS = 1 << 25,
-  ELECTRON_NATIVE_BROWSER_CAP_PANE_COLORS = 1 << 26
+  ELECTRON_NATIVE_BROWSER_CAP_PANE_COLORS = 1 << 26,
+  ELECTRON_NATIVE_BROWSER_CAP_PANE_TRANSITION = 1 << 27
 };
 
 typedef struct ElectronNativeBrowserStateV1 {
@@ -681,6 +682,25 @@ typedef struct ElectronNativeBrowserPaneDragV1 {
   const ElectronNativeBrowserPaneFrameV1* frames;
 } ElectronNativeBrowserPaneDragV1;
 
+// Retargetable insertion presentation. Unlike a drag, phase 0 may add pane IDs
+// to the same owned session. Existing retained surfaces survive retargeting.
+// Frames are viewport rectangles; title height extends them upward. Content
+// dimensions are the final viewport size, never an intermediate animation size.
+typedef struct ElectronNativeBrowserPaneTransitionFrameV1 {
+  ElectronNativeBrowserPaneFrameV1 frame;
+  double opacity;
+  double content_width, content_height;
+  // Optional immutable AppKit canvas, only accepted for loaded about:blank.
+  // image_scale is shared with the title; the caller retains it during the call.
+  const void* native_content_image;
+  double trailing_actions_width;
+} ElectronNativeBrowserPaneTransitionFrameV1;
+typedef struct ElectronNativeBrowserPaneTransitionV1 {
+  uint64_t session_id, expected_model_revision, expected_layout_revision;
+  uint32_t phase, count; // 0 begin/retarget, 1 sample, 2 cancel, 3 finish, 4 ready.
+  const ElectronNativeBrowserPaneTransitionFrameV1* frames;
+} ElectronNativeBrowserPaneTransitionV1;
+
 // Paint-only observation; never advances model/layout revisions. Values are
 // borrowed during this UI-thread callback. valid=0 clears an old document.
 typedef struct ElectronNativeBrowserPaneColorV1 {
@@ -900,6 +920,8 @@ typedef struct ElectronNativeBrowserAPIv1 {
       ElectronNativeBrowserPaneColorObserverV1, void* context);
   ElectronNativeBrowserStatus (*read_pane_color_stats)(
       ElectronNativeBrowserHost*, ElectronNativeBrowserPaneColorStatsV1*);
+  ElectronNativeBrowserStatus (*present_pane_transition)(
+      ElectronNativeBrowserHost*, const ElectronNativeBrowserPaneTransitionV1*);
 } ElectronNativeBrowserAPIv1;
 
 typedef const ElectronNativeBrowserAPIv1* (*ElectronNativeBrowserGetAPIFn)(

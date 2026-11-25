@@ -36,7 +36,7 @@ const mockEditor = vi.hoisted(() => ({
   storage: {},
 }))
 
-const mockUseEditor = vi.hoisted(() => vi.fn(() => mockEditor))
+const mockUseEditor = vi.hoisted(() => vi.fn<(options: unknown) => typeof mockEditor>(() => mockEditor))
 
 vi.mock('@tiptap/react', () => ({
   EditorContent: () => null,
@@ -277,5 +277,43 @@ describe('TipTapEditor', () => {
 
     expect(firstReady).toHaveBeenCalledTimes(1)
     expect(secondReady).not.toHaveBeenCalled()
+  })
+
+  it('does not publish an empty editor when a restored draft mounts or editable state changes', async () => {
+    const onChange = vi.fn()
+    const onContentChange = vi.fn()
+    // Match TipTap's real default: setEditable emits update unless explicitly
+    // suppressed. The editor is still empty until the deferred prop sync.
+    mockEditor.setEditable.mockImplementation((_editable: boolean, emitUpdate = true) => {
+      if (emitUpdate) {
+        const options = mockUseEditor.mock.calls.at(-1)?.[0] as {
+          onUpdate: (event: { editor: typeof mockEditor }) => void
+        }
+        options.onUpdate({ editor: mockEditor })
+      }
+    })
+    for (const disabled of [false, true, false]) {
+      await act(async () => {
+        root.render(
+          <TipTapEditor
+            value="restored surface-local draft"
+            disabled={disabled}
+            onChange={onChange}
+            onContentChange={onContentChange}
+          />,
+        )
+      })
+      expect(mockEditor.setEditable).toHaveBeenLastCalledWith(!disabled, false)
+      expect(onChange).not.toHaveBeenCalled()
+      expect(onContentChange).not.toHaveBeenCalled()
+    }
+    // Content edits still flow through the normal update callback, including
+    // intentional clearing; do not fix this by ignoring empty user input.
+    const options = mockUseEditor.mock.calls.at(-1)?.[0] as {
+      onUpdate: (event: { editor: typeof mockEditor }) => void
+    }
+    options.onUpdate({ editor: mockEditor })
+    expect(onChange).toHaveBeenCalledWith('')
+    expect(onContentChange).toHaveBeenCalledWith({ text: '', html: '<p></p>' })
   })
 })

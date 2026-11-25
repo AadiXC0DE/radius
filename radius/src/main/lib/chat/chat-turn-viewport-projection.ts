@@ -35,7 +35,9 @@ export interface ChatTurnViewportProjection {
 // part of the completed Worked section.
 // Version 13 could spend the entire content budget on tools before the final
 // answer. Rebuild both rich projections and their compact restoration sources.
-export const CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION = 14
+// Version 15 keeps in-turn compaction pinned inside one work disclosure.
+// Rebuild cached two-header restoration geometry from the canonical journal.
+export const CHAT_TURN_VIEWPORT_PROJECTION_SCHEMA_VERSION = 15
 
 export function parseChatTurnViewportProjection(value: string): ChatTurnViewportProjection | null {
   try {

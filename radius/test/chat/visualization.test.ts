@@ -1,17 +1,104 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, symlinkSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import * as visualizationModule from '../../../packages/chat-core/src/visualization.ts'
-const { splitVisualizationMarkdown, normalizeVisualizationWidgetState, visualizationExternalUrl, VISUALIZATION_START, VISUALIZATION_END } = (Reflect.get(visualizationModule, 'default') ?? visualizationModule) as typeof visualizationModule
+const { splitVisualizationMarkdown, normalizeVisualizationWidgetState, visualizationExternalUrl, VISUALIZATION_START, VISUALIZATION_END, VISUALIZATION_CSP } = (Reflect.get(visualizationModule, 'default') ?? visualizationModule) as typeof visualizationModule
 import { ChatVisualizationStore, readVisualizationFragment } from '../../src/main/lib/chat/chat-visualization-store.ts'
 import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
 import { SqliteChatTurnJournal } from '../../src/main/lib/chat/chat-turn-journal.ts'
 import * as documentModule from '../../../packages/chat-ui/src/visualization/visualization-document.ts'
+import * as themeModule from '../../../packages/chat-ui/src/visualization/visualization-theme.ts'
+const { visualizationBackground } = (Reflect.get(themeModule, 'default') ?? themeModule) as typeof themeModule
 const { buildVisualizationDocument } = (Reflect.get(documentModule, 'default') ?? documentModule) as typeof documentModule
 
 const marker = (path: string) => `${VISUALIZATION_START}${JSON.stringify({ path, mode: 'wide' })}${VISUALIZATION_END}`
+
+test('visualization background follows the owning surface through transparent wrappers', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'getComputedStyle')
+  Object.defineProperty(globalThis, 'getComputedStyle', { configurable: true, value: (node: { color: string }) => ({ backgroundColor: node.color }) })
+  try {
+    const colors: Record<string, number[]> = { 'rgb(255, 255, 255)': [255,255,255,255], 'rgb(0, 0, 0)': [0,0,0,255], 'rgb(245, 243, 240)': [245,243,240,255], 'rgba(0, 0, 0, 0)': [0,0,0,0], transparent: [0,0,0,0], 'rgb(255 255 255 / 50%)': [255,255,255,128], 'color(srgb 0 0 0 / 0)': [0,0,0,0] }
+    const context = { fillStyle: '', clearRect() {}, fillRect() {}, getImageData() { return { data: colors[this.fillStyle] } } }
+    const ownerDocument = { createElement: () => ({ getContext: () => context }) }
+    const root = { color: 'rgb(255, 255, 255)', parentElement: null, ownerDocument }
+    const surface = { color: 'rgb(0, 0, 0)', parentElement: root, ownerDocument }
+    const wrapper = { color: 'rgba(0, 0, 0, 0)', parentElement: surface, ownerDocument }
+    assert.equal(visualizationBackground(wrapper as unknown as Element), 'rgb(0, 0, 0)')
+    surface.color = 'rgb(245, 243, 240)'
+    assert.equal(visualizationBackground(wrapper as unknown as Element), surface.color)
+    surface.color = 'transparent'
+    assert.equal(visualizationBackground(wrapper as unknown as Element), root.color)
+    wrapper.color = 'color(srgb 0 0 0 / 0)'
+    assert.equal(visualizationBackground(wrapper as unknown as Element), root.color)
+    surface.color = 'rgb(0, 0, 0)'
+    wrapper.color = 'rgb(255 255 255 / 50%)'
+    assert.equal(visualizationBackground(wrapper as unknown as Element), 'rgb(128, 128, 128)')
+    assert.equal(visualizationBackground(null), undefined)
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'getComputedStyle', original)
+    else Reflect.deleteProperty(globalThis, 'getComputedStyle')
+  }
+})
+
+test('host canvas color is transported as escaped data and remains an artifact-overridable fallback', () => {
+  const assets = { css: '', kit: '<main><!--__INLINE_VISUALIZATION_FRAGMENT__--></main>', bridge: '', calendar: '', lucide: '', floatingCore: '', floatingDom: '' }
+  const snapshot = { artifactId: 'canvas', html: '<button>Add</button>', widgetState: null, designState: {} }
+  const doc = buildVisualizationDocument(snapshot, assets, 'dark', 80, 'rgb(0, 0, 0)')
+  assert.ok(doc.includes('"background":"rgb(0, 0, 0)"'))
+  const escaped = buildVisualizationDocument(snapshot, assets, 'dark', 80, '</script><script>bad()</script>')
+  assert.ok(!escaped.includes('</script><script>bad()'))
+  const bridge = readFileSync(new URL('../../../packages/chat-ui/src/visualization/assets/frame-bridge.js.txt', import.meta.url), 'utf8')
+  assert.ok(bridge.includes("CSS.supports('color', background)"))
+  assert.ok(bridge.includes("setProperty('--radius-host-background', background)"))
+  assert.ok(!bridge.includes("setProperty('--background',"))
+})
+
+test('plain visualization buttons receive overridable theme-aware accessible defaults', () => {
+  const css = readFileSync(new URL('../../../packages/chat-ui/src/visualization/assets/visualize.css', import.meta.url), 'utf8')
+  const start = css.indexOf('@layer radius-visualization-defaults {')
+  assert.ok(start >= 0)
+  const defaults = css.slice(start, css.indexOf('\n* {', start))
+  for (const token of ['--border', '--radius-md', '--secondary', '--secondary-foreground', '--font-sans', '--ring', '--radius-interaction-duration']) {
+    assert.ok(defaults.includes(`var(${token})`), token)
+  }
+  assert.ok(defaults.includes('button:not(:disabled):hover'))
+  assert.ok(defaults.includes('button:focus-visible'))
+  assert.ok(defaults.includes('button:disabled'))
+  assert.ok(!defaults.includes('!important'))
+  const assets = { css, kit: '<main><!--__INLINE_VISUALIZATION_FRAGMENT__--></main>', bridge: '', calendar: '', lucide: '', floatingCore: '', floatingDom: '' }
+  for (const theme of ['light', 'dark'] as const) {
+    const document = buildVisualizationDocument({ artifactId: 'button', html: '<button>Add</button>', widgetState: null, designState: {} }, assets, theme)
+    assert.ok(document.includes(`data-theme="${theme}"`))
+    assert.ok(document.includes('--radius-interaction-duration: 80ms'))
+    assert.ok(document.includes('@media(prefers-reduced-motion:reduce)'))
+    assert.ok(document.includes('transition:none!important'))
+  }
+})
+
+test('component scripts and chart styles use the visualize CDN paths without expanding network capabilities', () => {
+  const directives = new Map(VISUALIZATION_CSP.split('; ').map(directive => {
+    const [name, ...sources] = directive.split(' ')
+    return [name, sources]
+  }))
+  const componentRoot = 'https://persistent.oaistatic.com/plugins/visualize/'
+  assert.ok(directives.get('script-src')?.includes(componentRoot))
+  assert.ok(directives.get('style-src')?.includes(`${componentRoot}charts/`))
+  assert.deepEqual(directives.get('connect-src'), ['blob:', 'data:'])
+  for (const name of ['default-src', 'frame-src', 'object-src', 'base-uri', 'form-action']) {
+    assert.deepEqual(directives.get(name), ["'none'"])
+  }
+  for (const [name, sources] of directives) {
+    assert.ok(!sources.includes('*') && !sources.includes('https://persistent.oaistatic.com'))
+    if (name !== 'script-src' && name !== 'style-src') {
+      assert.ok(sources.every(source => !source.includes('persistent.oaistatic.com')))
+    }
+  }
+  const assets = { css: '', kit: '<main><!--__INLINE_VISUALIZATION_FRAGMENT__--></main>', bridge: '', calendar: '', lucide: '', floatingCore: '', floatingDom: '' }
+  const document = buildVisualizationDocument({ artifactId: 'component', html: '<section></section>', widgetState: null, designState: {} }, assets, 'light')
+  assert.ok(document.includes(`<meta http-equiv="Content-Security-Policy" content="${VISUALIZATION_CSP}">`))
+})
 
 test('HTML and script replacement tokens are inserted verbatim into the runtime template', () => {
   const html = '<p>$$ $& $` $\'</p><script>const literal = "$$ $& $` $\'";</script>'
