@@ -74,10 +74,15 @@
     },
   };
   Object.defineProperty(window, 'openai', { value: Object.freeze(api), configurable: false });
-  function applyTheme(next) {
+  function applyTheme(next, background) {
     theme = next === 'dark' ? 'dark' : 'light';
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
+    // Set only a fallback token: explicit artifact --background declarations
+    // remain authoritative. Never interpolate bridge values into CSS text.
+    if (typeof background === 'string' && background.length <= 128 && CSS.supports('color', background)) {
+      document.documentElement.style.setProperty('--radius-host-background', background);
+    } else document.documentElement.style.removeProperty('--radius-host-background');
     dispatchGlobals();
   }
   let heightScheduled = false;
@@ -162,7 +167,7 @@
       if (data.type === 'result') {
         const item = pending.get(data.id);
         if (item) { pending.delete(data.id); clearTimeout(item.timer); data.ok ? item.resolve() : item.reject(new Error(data.error || 'The action was cancelled.')); }
-      } else if (data.type === 'theme') applyTheme(data.theme);
+      } else if (data.type === 'theme') applyTheme(data.theme, data.background);
       else if (data.type === 'widget-state') { state = jsonState(data.state); dispatchGlobals(); }
       else if (data.type === 'measure') measure();
       else if (data.type === 'annotate') { annotating = data.enabled === true; document.documentElement.classList.toggle('radius-annotating', annotating); }
@@ -198,6 +203,6 @@
   new ResizeObserver(measure).observe(document.body);
   new MutationObserver(() => { publishGroups(); measure(); }).observe(document.body, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
   window.addEventListener('load', measure);
-  applyTheme(theme);
+  applyTheme(theme, globals.background);
   document.currentScript?.remove();
 })();

@@ -7,9 +7,13 @@ export const VISUALIZATION_STATE_MAX_BYTES = 16 * 1024
 // metadata. Give it a separate budget while keeping widget state compact.
 export const VISUALIZATION_DESIGN_STATE_MAX_BYTES = 256 * 1024
 const VISUALIZATION_CDNS = 'https://cdnjs.cloudflare.com https://esm.sh https://cdn.jsdelivr.net https://unpkg.com https://fonts.googleapis.com https://fonts.gstatic.com https://fonts.bunny.net'
+// Current visualize fragments import pinned chart/widget modules from this
+// directory. Keep the grant path-scoped and resource-only: no API requests or
+// arbitrary content elsewhere on the host. Charts also load their own styles.
+const VISUALIZATION_COMPONENTS = 'https://persistent.oaistatic.com/plugins/visualize/'
 export const VISUALIZATION_CSP = [
-  "default-src 'none'", `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${VISUALIZATION_CDNS}`,
-  `style-src 'unsafe-inline' ${VISUALIZATION_CDNS}`, `img-src data: blob: ${VISUALIZATION_CDNS}`, `font-src data: ${VISUALIZATION_CDNS}`,
+  "default-src 'none'", `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' ${VISUALIZATION_CDNS} ${VISUALIZATION_COMPONENTS}`,
+  `style-src 'unsafe-inline' ${VISUALIZATION_CDNS} ${VISUALIZATION_COMPONENTS}charts/`, `img-src data: blob: ${VISUALIZATION_CDNS}`, `font-src data: ${VISUALIZATION_CDNS}`,
   `media-src data: blob: ${VISUALIZATION_CDNS}`, "connect-src blob: data:", "frame-src 'none'", "worker-src blob:",
   "object-src 'none'", "base-uri 'none'", "form-action 'none'",
 ].join('; ')
