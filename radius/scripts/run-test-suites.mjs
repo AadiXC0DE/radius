@@ -18,8 +18,8 @@ export const SUITES = [
   'sync', 'rampart:unit', 'dev-launch', 'content-blocking', 'bookmarks', 'passwords', 'pip', 'profiles',
   'replay', 'observability', 'process-env', 'settings', 'keybindings', 'updates', 'project-git',
   'file-viewer', 'worktrees', 'browser-harness', 'automation', 'browser-surfaces', 'native-shell',
-  'tab-layout', 'chat-streaming', 'chat-pages', 'chat-delivery', 'chat-blobs', 'last-turn-diffs',
-  'windows', 'extensions', 'release-packaging',
+  'tab-layout', 'chat-streaming', 'chat-pages', 'chat-delivery', 'chat-blobs', 'chat-inspector',
+  'last-turn-diffs', 'windows', 'extensions', 'release-packaging',
 ]
 
 /** The suites shard `index/count` runs: every count-th suite from index (1-based). */
