@@ -22,7 +22,7 @@ import { getCodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.t
 import { abortCodexBridgeRun, codexThreadLocationAtStart, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import { ensureRemoteProjectFolder, remoteProjectLabel, remoteProjectOf, remoteProjectPath, remoteProjectsRoot } from '../../src/main/lib/remote-macs/remote-project.ts'
 import { listFoldersOnHost, resolveProjectFolderOnHost } from '../../src/main/lib/remote-macs/destination.ts'
-import type { RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
+import { FOLDERS_IN_LIMIT, foldersIn, type RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
 
 const skip = process.platform !== 'darwin'
 const pinned: CodexRemoteSpawn['pinned'] = {
@@ -470,6 +470,21 @@ test('the folders on another Mac are listed for choosing one: as they are really
 
   assert.deepEqual(await listFoldersOnHost(host, '~/nope'), { ok: false, message: 'There is no folder ~/nope on mini that can be opened.' })
   assert.deepEqual(await listFoldersOnHost(host, '~/notes.txt'), { ok: false, message: 'There is no folder ~/notes.txt on mini that can be opened.' })
+  // A folder may be called anything: what the answer is marked with, a name with a line break in it.
+  const odd = join(home, 'odd')
+  for (const name of ['radius-folders-in', 'two\nlines', ' spaced ', 'plain']) mkdirSync(join(odd, name), { recursive: true })
+  assert.deepEqual(await listFoldersOnHost(host, odd), { ok: true, path: odd, names: [' spaced ', 'plain', 'radius-folders-in', 'two\nlines'] })
+  assert.deepEqual(await listFoldersOnHost(host, join(odd, 'two\nlines')), { ok: true, path: join(odd, 'two\nlines'), names: [] })
+  assert.deepEqual(await listFoldersOnHost(host, join(odd, 'radius-folders-in')), { ok: true, path: join(odd, 'radius-folders-in'), names: [] })
+
+  // No more than the limit is read out of a folder with more in it: the other Mac stops there, it is not cut down here.
+  const crowded = join(home, 'crowded')
+  mkdirSync(crowded)
+  for (let index = 0; index < FOLDERS_IN_LIMIT + 25; index += 1) mkdirSync(join(crowded, `f${String(index).padStart(5, '0')}`))
+  const many = await foldersIn(host, crowded)
+  assert.equal(many?.names.length, FOLDERS_IN_LIMIT)
+  assert.deepEqual([many?.names[0], many?.names.at(-1)], ['f00000', `f${String(FOLDERS_IN_LIMIT - 1).padStart(5, '0')}`])
+
   // A path that starts nowhere is not guessed at, and that Mac is not asked.
   let asked = 0
   const counted = { foldersIn: async () => { asked += 1; return null } }
