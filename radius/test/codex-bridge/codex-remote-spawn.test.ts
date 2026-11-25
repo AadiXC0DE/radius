@@ -16,7 +16,8 @@ import {
 import { CODEX_REMOTE_AUTH_MISSING_MESSAGE } from '../../src/main/lib/codex/remote-auth.ts'
 import { prepareCodexRemote } from '../../src/main/lib/codex/remote-runtime.ts'
 import { getCodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
-import { abortCodexBridgeRun, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
+import { abortCodexBridgeRun, codexThreadLocationAtStart, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
+import { ensureRemoteProjectFolder, remoteProjectLabel, remoteProjectOf, remoteProjectPath, remoteProjectsRoot } from '../../src/main/lib/remote-macs/remote-project.ts'
 import type { RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
 
 const skip = process.platform !== 'darwin'
@@ -324,4 +325,67 @@ test('a launcher that never says it is ready is given up on, with what it did sa
   const startedAt = Date.now()
   await assert.rejects(() => client.initialize(), /Codex could not start on mini: it did not answer in time \(loading a very slow profile\)\./)
   assert.ok(Date.now() - startedAt < 5_000, 'the wait has its own deadline')
+})
+
+test('a project on another Mac is a folder of Radius\'s own here, and names the Mac and the folder there', (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'radius-remote-project-')))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const env = { RADIUS_HOME: join(home, 'radius-home') }
+  const project = { host: 'mini', cwd: '/Users/dev/code/app' }
+
+  const folder = ensureRemoteProjectFolder(project, env)
+  assert.equal(folder, join(remoteProjectsRoot(env), 'mini', 'Users', 'm6', 'code', 'app'))
+  assert.equal(existsSync(folder), true)
+  assert.equal(ensureRemoteProjectFolder(project, env), folder, 'adding the same project again finds the same folder')
+  assert.deepEqual(remoteProjectOf(folder, env), project)
+  assert.deepEqual(remoteProjectOf(`${folder}/`, env), project)
+  assert.equal(remoteProjectLabel(project), 'app (mini)')
+  // That Mac's home folder, and the top of its disk.
+  assert.deepEqual(remoteProjectOf(remoteProjectPath({ host: 'mini', cwd: '/Users/dev' }, env), env), { host: 'mini', cwd: '/Users/dev' })
+  assert.deepEqual(remoteProjectOf(remoteProjectPath({ host: 'mini', cwd: '/' }, env), env), { host: 'mini', cwd: '/' })
+  assert.equal(remoteProjectLabel({ host: 'mini', cwd: '/' }), '/ (mini)')
+
+  // Every other folder is a folder on this Mac.
+  for (const path of [home, remoteProjectsRoot(env), join(home, 'radius-home'), '/Users/me/app', '', null, undefined, 'relative/path']) {
+    assert.equal(remoteProjectOf(path, env), null, String(path))
+  }
+  // A name or a path that would reach outside the folder kept for these is refused.
+  assert.throws(() => remoteProjectPath({ host: '../elsewhere', cwd: '/Users/dev' }, env), /cannot be used as the name of a Mac/)
+  assert.throws(() => remoteProjectPath({ host: 'mini', cwd: '/Users/dev/../../etc' }, env), /not an absolute path/)
+  assert.throws(() => remoteProjectPath({ host: 'mini', cwd: 'app' }, env), /not an absolute path/)
+})
+
+test('a chat in a project on another Mac starts its thread there, once', (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'radius-remote-project-thread-')))
+  const previous = process.env.RADIUS_HOME
+  process.env.RADIUS_HOME = join(home, 'radius-home')
+  t.after(() => {
+    if (previous === undefined) delete process.env.RADIUS_HOME
+    else process.env.RADIUS_HOME = previous
+    rmSync(home, { recursive: true, force: true })
+  })
+  const store = getCodexBridgeThreadStore()
+  const folder = ensureRemoteProjectFolder({ host: 'mini', cwd: '/Users/dev/app' })
+  const id = (name: string): string => `remote-project-${name}-${process.pid}-${Date.now()}`
+
+  // No thread yet: that Mac and folder, and no history file to resume from.
+  const fresh = id('fresh')
+  const started = { host: 'mini', cwd: '/Users/dev/app', rolloutPath: '', homeRolloutPath: null }
+  assert.deepEqual(codexThreadLocationAtStart(fresh, folder), started)
+  assert.deepEqual(store.getLocation(fresh), started, 'recorded, so a turn that failed before Codex started is tried there again')
+  // Codex there named the thread's history file: later turns resume from it.
+  store.setLocation(fresh, { ...started, rolloutPath: '/Users/dev/.radius/remote-codex/home/sessions/r.jsonl' })
+  store.setCodexThreadId(fresh, 'thread-fresh')
+  assert.equal(codexThreadLocationAtStart(fresh, folder)?.rolloutPath, '/Users/dev/.radius/remote-codex/home/sessions/r.jsonl')
+
+  // A thread that came home stays home: the project does not send it back.
+  const home_ = id('home')
+  store.setCodexThreadId(home_, 'thread-home')
+  assert.equal(codexThreadLocationAtStart(home_, folder), null)
+  assert.equal(store.getLocation(home_), null)
+
+  // A chat in a folder on this Mac is not touched.
+  const local = id('local')
+  assert.equal(codexThreadLocationAtStart(local, home), null)
+  assert.equal(store.getLocation(local), null)
 })

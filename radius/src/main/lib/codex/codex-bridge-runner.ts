@@ -70,6 +70,7 @@ import {
 import { codexWorkspaceMoveRow } from './codex-canonical-events.ts'
 import { findRemoteHost, listRemoteHosts, type RemoteHost } from '@main/lib/remote-macs/host.ts'
 import { LOCAL_MACHINE_NAME } from '@main/lib/remote-macs/workspace-tool.ts'
+import { remoteProjectOf } from '@main/lib/remote-macs/remote-project.ts'
 import { captureCodexPrompt } from './prompt-capture.ts'
 import { getRadiusSkillsDir } from '@main/lib/skills/skills-service.ts'
 import { RADIUS_BROWSER_USE_SKILL_ID } from '@main/lib/browser-use/skill-reference.ts'
@@ -941,6 +942,23 @@ async function ensureCodexThread(args: {
 }
 
 /**
+ * Where the conversation's thread runs when that is not this Mac. A project on
+ * another Mac starts its conversations there: one that has no thread yet is
+ * given that Mac and folder, with no history file to resume from. One that
+ * has a thread is wherever its last turn left it, which may be home.
+ */
+export function codexThreadLocationAtStart(conversationId: string, cwd: string): CodexThreadLocation | null {
+  const store = getCodexBridgeThreadStore()
+  const stored = store.getLocation(conversationId)
+  if (stored || store.getCodexThreadId(conversationId)) return stored
+  const project = remoteProjectOf(cwd)
+  if (!project) return null
+  const location: CodexThreadLocation = { host: project.host, cwd: project.cwd, rolloutPath: '', homeRolloutPath: null }
+  store.setLocation(conversationId, location)
+  return location
+}
+
+/**
  * Under the eval harness (or on request) let the Codex app-server log its
  * request lifecycle at info level; the runner forwards those stderr lines into
  * the Radius process log as `[first-turn:timing]` entries.
@@ -1026,7 +1044,7 @@ async function runCodexBridgeChatWithLease(opts: RunOptions, continuation?: Cont
     providerId: nativeConfig.providerId,
   })
   // A conversation that runs on another Mac: get that Mac ready before anything is started.
-  const storedLocation = getCodexBridgeThreadStore().getLocation(request.conversationId)
+  const storedLocation = codexThreadLocationAtStart(request.conversationId, cwd)
   const remoteLocation: CodexPlace = storedLocation ? { host: storedLocation.host, cwd: storedLocation.cwd } : null
   let remote: CodexRemoteSpawn | undefined
   if (remoteLocation) {
@@ -1406,7 +1424,11 @@ async function runCodexBridgeChatWithLease(opts: RunOptions, continuation?: Cont
       extraWorkspaceRoots: remote ? [] : turnInput.extraWorkspaceRoots,
     })
     active.threadId = thread.threadId
-    active.rolloutPath = stringFromUnknown(thread.thread?.path) ?? (remote ? storedLocation?.rolloutPath : undefined)
+    active.rolloutPath = stringFromUnknown(thread.thread?.path) || (remote ? storedLocation?.rolloutPath : undefined) || undefined
+    // A thread that began on another Mac has no history file on record until Codex there names it.
+    if (remote && storedLocation && !storedLocation.rolloutPath && active.rolloutPath) {
+      getCodexBridgeThreadStore().setLocation(request.conversationId, { ...storedLocation, rolloutPath: active.rolloutPath })
+    }
     modelId = thread.modelId
     threadReady = true
     continuation?.afterThreadReady()

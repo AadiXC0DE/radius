@@ -85,6 +85,7 @@ import {
 } from './remote-sessions.ts'
 import { CLAUDE_CODE_WORKSPACE_MCP_SERVER, LOCAL_MACHINE_NAME, createClaudeCodeWorkspaceMcpServer } from './workspace-tools.ts'
 import { moveScheduledMessage, OTHER_MACS_OFF_MESSAGE } from '@main/lib/remote-macs/workspace-tool.ts'
+import { remoteProjectOf } from '@main/lib/remote-macs/remote-project.ts'
 import { resolveClaudeCodeNativeConfigForRequest } from './native-config.ts'
 import {
   debugHarnessRuntime,
@@ -1926,6 +1927,12 @@ export class ClaudeCodeSessionManager {
       ? undefined
       : await ensureClaudeCodeExecutable()
     const claudeHome = getUserClaudeCodeHome(args.env ?? process.env)
+    // A project on another Mac: a conversation that has no session yet starts there.
+    // One that has a session is wherever its last turn left it, which may be home.
+    if (!existingSessionId && !this.locationOf(args.conversationId)) {
+      const project = remoteProjectOf(args.cwd)
+      if (project) this.setLocation(args.conversationId, project)
+    }
     const location = this.locationOf(args.conversationId)
     let remote: ClaudeCodeRemoteSpawnConfig | null = null
     let remoteState: RemoteSessionState | undefined
