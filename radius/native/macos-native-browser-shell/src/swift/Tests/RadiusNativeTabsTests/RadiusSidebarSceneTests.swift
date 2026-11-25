@@ -20,13 +20,12 @@ final class RadiusSidebarSceneTests: XCTestCase {
             RadiusNativeTabSection(id: "other", title: "Other", groupIds: ["other"]),
           ])
         let scene = RadiusSidebarSceneBuilder.build(state: state)
-        let headers = scene.chromeItems.filter { $0.kind == .sectionHeader }
-        XCTAssertEqual(headers.map(\.sectionId), ["repo", "other"])
         let worktreeRows = scene.rows.filter { $0.groupId == "worktree" }
         XCTAssertFalse(worktreeRows.isEmpty)
-        let otherHeader = try XCTUnwrap(headers.last)
+        let otherHeader = try XCTUnwrap(scene.rows.first { $0.kind == .groupHeader && $0.groupId == "other" })
         XCTAssertTrue(worktreeRows.allSatisfy { $0.frame.maxY < otherHeader.frame.minY })
-        XCTAssertEqual(scene.rows.filter { $0.kind == .tab }.flatMap(\.tabIds), collapsed ? [3, 2] : [1, 3, 2])
+        // A stale collapsed flag from an older build no longer hides a project.
+        XCTAssertEqual(scene.rows.filter { $0.kind == .tab }.flatMap(\.tabIds), [1, 3, 2])
         XCTAssertEqual(state.tabGroups.map(\.id), ["root", "other", "worktree"])
         XCTAssertEqual(state.tabs.map(\.tabId), [1, 2, 3])
       }
@@ -61,7 +60,7 @@ final class RadiusSidebarSceneTests: XCTestCase {
     XCTAssertEqual(scene.scrollContentHeight, 252)
   }
 
-  func testProjectSectionIsASeparatePrimitiveBeforeItsGroups() {
+  func testProjectSectionHasNoHeaderRowAboveItsGroups() {
     let tabs = (1...6).map { RadiusNativeTab(tabId: $0, title: "Tab \($0)", active: $0 == 1) }
     let projectGroup = RadiusNativeTabGroup(
       id: "project-group",
@@ -94,14 +93,13 @@ final class RadiusSidebarSceneTests: XCTestCase {
     let scene = RadiusSidebarSceneBuilder.build(state: state)
 
     XCTAssertEqual(scene.rows.first?.frame.origin.y, 172)
-    XCTAssertEqual(
-      scene.chromeItems.first(where: { $0.kind == .sectionHeader })?.frame.origin.y, 370)
-    XCTAssertEqual(scene.rows.first(where: { $0.id == "group:project-group" })?.frame.origin.y, 408)
-    XCTAssertEqual(scene.chromeItems.first(where: { $0.kind == .newTab })?.frame.origin.y, 530)
-    XCTAssertEqual(scene.scrollContentHeight, 572)
+    // The project's folder row takes the place the section header used to occupy.
+    XCTAssertEqual(scene.rows.first(where: { $0.id == "group:project-group" })?.frame.origin.y, 370)
+    XCTAssertEqual(scene.chromeItems.first(where: { $0.kind == .newTab })?.frame.origin.y, 492)
+    XCTAssertEqual(scene.scrollContentHeight, 534)
   }
 
-  func testCollapsedProjectSectionHidesItsGroupsWithoutMutatingTabState() {
+  func testStaleCollapsedProjectSectionStillShowsItsGroups() {
     let state = RadiusNativeBrowserShellState(
       shellId: "sidebar-collapsed",
       tabs: [RadiusNativeTab(tabId: 1, title: "One")],
@@ -127,8 +125,7 @@ final class RadiusSidebarSceneTests: XCTestCase {
 
     let scene = RadiusSidebarSceneBuilder.build(state: state)
 
-    XCTAssertEqual(scene.rows.count, 0)
-    XCTAssertEqual(scene.chromeItems.filter { $0.kind == .sectionHeader }.count, 1)
+    XCTAssertEqual(scene.rows.filter { $0.kind == .tab }.flatMap(\.tabIds), [1])
     XCTAssertEqual(scene.chromeItems.last?.kind, .newTab)
     XCTAssertEqual(state.tabs.map(\.tabId), [1])
   }

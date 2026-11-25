@@ -34,23 +34,13 @@ public struct RadiusNativeGroupFaviconPreview: Equatable, Sendable {
   }
 }
 
-/// Shared columns for section menu/plus and project disclosure/New Chat actions.
+/// Columns for the project row's `…` menu and New Chat actions (the columns the
+/// removed per-project section header used for its menu and plus).
 enum RadiusNativeProjectSectionControls {
   static let actionSize: CGFloat = 20
   static let actionRightInset: CGFloat = 8
   static let actionCenterSpacing: CGFloat = 24
   static var actionCenterRightInset: CGFloat { actionRightInset + actionSize / 2 }
-
-  static func actionFrame(in bounds: CGRect) -> CGRect {
-    CGRect(x: max(bounds.minX, bounds.maxX - actionRightInset - actionSize),
-      y: bounds.midY - actionSize / 2, width: actionSize, height: actionSize)
-  }
-
-  static func menuFrame(in bounds: CGRect) -> CGRect {
-    let action = actionFrame(in: bounds)
-    return CGRect(x: max(bounds.minX, action.minX - actionCenterSpacing),
-      y: action.minY, width: action.width, height: action.height)
-  }
 }
 
 struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
@@ -60,14 +50,23 @@ struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
   let project: Bool
   let worktree: Bool
   let preview: RadiusNativeGroupFaviconPreview
+  /// Set on the one folder row per project that carries the project's `…`
+  /// menu (New Worktree, Settings, Close Project). It replaces the disclosure
+  /// chevron there; the folder glyph still toggles collapse.
+  let projectMenuSectionID: String?
 
-  init(group: RadiusNativeTabGroup, collapsed: Bool, preview: RadiusNativeGroupFaviconPreview) {
+  init(group: RadiusNativeTabGroup, collapsed: Bool, preview: RadiusNativeGroupFaviconPreview,
+       projectMenuSectionID: String? = nil) {
     groupID = group.id; title = group.name; self.collapsed = collapsed
     // Match production exactly. Managed/kind flags do not establish a project.
     project = group.projectId?.isEmpty == false
     worktree = project && group.workspaceKind == "worktree"
     self.preview = preview
+    self.projectMenuSectionID = project ? projectMenuSectionID : nil
   }
+
+  var showsProjectMenu: Bool { projectMenuSectionID != nil }
+  var projectMenuLabel: String { "Project settings for \(title)" }
 
   var leadingGlyph: RadiusNativeTabChromeGlyph? {
     project ? (collapsed ? .folderClosed : .folderOpen) : collapsed ? nil : .chevronDown

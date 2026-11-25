@@ -38,7 +38,9 @@ final class RadiusSidebarGroupTransitionTests: XCTestCase {
     XCTAssertTrue(RadiusSidebarGroupTransition.isStructuralChange(from: grouped, to: plain))
     XCTAssertTrue(RadiusSidebarGroupTransition.isStructuralChange(from: grouped, to: project))
     XCTAssertTrue(RadiusSidebarGroupTransition.isStructuralChange(from: grouped, to: scene(state(group: "g", collapsed: true))))
-    XCTAssertTrue(RadiusSidebarGroupTransition.isStructuralChange(from: project, to: scene(state(group: "g", project: true, section: true))))
+    // Project sections no longer draw a header row, so section membership alone
+    // adds nothing to animate.
+    XCTAssertFalse(RadiusSidebarGroupTransition.isStructuralChange(from: project, to: scene(state(group: "g", project: true, section: true))))
     XCTAssertFalse(RadiusSidebarGroupTransition.isStructuralChange(from: grouped, to: scene(state(group: "g", title: "Updated title"))))
     XCTAssertFalse(RadiusSidebarGroupTransition.isStructuralChange(from: plain, to: scene(state(title: "Updated title"))))
     XCTAssertEqual(RadiusNativeMotionConfiguration.radiusDefaults.forTabRowTransitions.rowDurationMilliseconds, 80)

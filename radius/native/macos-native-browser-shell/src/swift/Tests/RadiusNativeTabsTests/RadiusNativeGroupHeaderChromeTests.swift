@@ -110,7 +110,7 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
     }
   }
 
-  func testProjectNewChatActionAlignsWithSectionPlusAcrossSidebarLayouts() throws {
+  func testProjectActionColumnsKeepTheRemovedSectionHeaderColumnsAcrossSidebarLayouts() throws {
     for width in [180.0, 220, 248, 266, 360] {
       for style: RadiusNativeTabStyle in [.radius, .sidebarBrowser] {
         for pinned in [false, true] {
@@ -121,19 +121,19 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
               tabs: [.init(tabId: 1, title: "New Chat")], tabGroups: [group],
               tabSections: [.init(id: "section", title: "Project", groupIds: [group.id])])
             let scene = RadiusSidebarSceneBuilder.build(state: state, style: style)
-            let section = try XCTUnwrap(scene.chromeItems.first { $0.kind == .sectionHeader })
             let header = try XCTUnwrap(scene.rows.first { $0.kind == .groupHeader })
+            // The removed section header spanned the row's normal insets; its plus
+            // and menu columns are where New Chat and the project menu now sit.
+            let metrics = style.metrics(sidebarWidth: width)
+            let sectionMaxX = CGFloat(metrics.sidebarWidth - metrics.normalRightInset)
             let chrome = RadiusNativeGroupHeaderChrome(group: group, collapsed: collapsed, preview: .init())
             let boxes = chrome.geometry(in: CGRect(origin: .zero, size: header.frame.size),
               metrics: style.metrics(sidebarWidth: width))
-            // The section plus has a 20-point target, inset 8 points from its right edge.
-            XCTAssertEqual(header.frame.minX + boxes.trailing.midX, section.frame.maxX - 18,
-              accuracy: 0.001, "New Chat must align with the section plus at width \(width)")
+            XCTAssertEqual(header.frame.minX + boxes.trailing.midX, sectionMaxX - 18,
+              accuracy: 0.001, "New Chat must keep the old section plus column at width \(width)")
             XCTAssertEqual(boxes.trailing.size, CGSize(width: 22, height: 22))
-            let menu = RadiusNativeProjectSectionControls.menuFrame(in: section.frame)
-            XCTAssertEqual(menu.midX, section.frame.maxX - 42, accuracy: 0.001)
-            XCTAssertEqual(header.frame.minX + boxes.disclosure.midX, menu.midX,
-              accuracy: 0.001, "Disclosure must align with the section menu at width \(width)")
+            XCTAssertEqual(header.frame.minX + boxes.disclosure.midX, sectionMaxX - 42,
+              accuracy: 0.001, "The project menu must keep the old section menu column at width \(width)")
             let plainGroup = RadiusNativeTabGroup(id: "plain", name: "Group", tabIds: [1])
             let plainBoxes = RadiusNativeGroupHeaderChrome(group: plainGroup, collapsed: collapsed, preview: .init())
               .geometry(in: CGRect(origin: .zero, size: header.frame.size),
@@ -144,6 +144,31 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
         }
       }
     }
+  }
+
+  func testEachProjectMenuSitsOnItsOwnCheckoutOrElseItsFirstOpenWorktree() {
+    let groups = [
+      RadiusNativeTabGroup(id: "wt", name: "feature", tabIds: [1], projectId: "repo-wt", workspaceKind: "worktree"),
+      RadiusNativeTabGroup(id: "root", name: "repo", tabIds: [2], projectId: "repo", workspaceKind: "project"),
+      RadiusNativeTabGroup(id: "only-wt", name: "fix", tabIds: [3], projectId: "other-wt", workspaceKind: "worktree"),
+      RadiusNativeTabGroup(id: "plain", name: "Plain", tabIds: [4]),
+    ]
+    let state = RadiusNativeBrowserShellState(shellId: "menus",
+      tabs: (1...4).map { RadiusNativeTab(tabId: $0, title: "\($0)") }, tabGroups: groups,
+      tabSections: [
+        .init(id: "repo", title: "repo", groupIds: ["wt", "root"]),
+        .init(id: "other", title: "other", groupIds: ["only-wt"]),
+        .init(id: "plain-section", title: "Plain", groupIds: ["plain"]),
+      ])
+    XCTAssertEqual(RadiusNativeGroupHeaderChrome.projectMenuSectionIDs(state: state),
+      ["root": "repo", "only-wt": "other"])
+    let root = RadiusNativeGroupHeaderChrome(group: groups[1], collapsed: false, preview: .init(),
+      projectMenuSectionID: "repo")
+    XCTAssertTrue(root.showsProjectMenu)
+    XCTAssertEqual(root.projectMenuLabel, "Project settings for repo")
+    // A non-project group never carries a project menu.
+    XCTAssertFalse(RadiusNativeGroupHeaderChrome(group: groups[3], collapsed: false, preview: .init(),
+      projectMenuSectionID: "plain-section").showsProjectMenu)
   }
 
   func testGroupOuterEdgesAndFolderTitleAlignWithOrdinaryTabs() throws {

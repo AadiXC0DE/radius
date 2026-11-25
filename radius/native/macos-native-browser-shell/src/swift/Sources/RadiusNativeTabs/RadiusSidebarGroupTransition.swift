@@ -15,15 +15,11 @@ enum RadiusSidebarGroupTransition {
       if old.pinned != new.pinned || old.collapsed != new.collapsed { return true }
     }
     let oldRows = Dictionary(uniqueKeysWithValues: before.map { ($0.id, $0) })
-    if after.contains(where: { item in
+    return after.contains { item in
       guard item.kind == .tab || item.kind == .pinnedTab,
         let old = oldRows[item.id] else { return false }
       return old.groupId != item.groupId
-    }) { return true }
-    let oldSections = previous.chromeItems.filter { $0.kind == .sectionHeader }
-    let newSections = next.chromeItems.filter { $0.kind == .sectionHeader }
-    return oldSections.map(\.id) != newSections.map(\.id)
-      || zip(oldSections, newSections).contains { $0.collapsed != $1.collapsed }
+    }
   }
 
   /// A new container grows from its existing member, not the document's (0,0).

@@ -32,9 +32,15 @@ final class RadiusNativeSidebarPreferencesTests: XCTestCase {
       ]
     )
 
+    // Per-project collapse is dropped: sections have no header row to expand from.
+    let migrated = RadiusNativeSidebarPresentationState(
+      sidebarCollapsed: true,
+      sidebarWidth: 248,
+      collapsedSectionIDs: [RadiusNativeSidebarPresentationState.projectsSectionID]
+    )
     XCTAssertEqual(
       store.load(seed: seed, minimumWidth: 212, maximumWidth: 360),
-      seed
+      migrated
     )
 
     let replacementSeed = RadiusNativeSidebarPresentationState(
@@ -43,7 +49,7 @@ final class RadiusNativeSidebarPreferencesTests: XCTestCase {
     )
     XCTAssertEqual(
       store.load(seed: replacementSeed, minimumWidth: 212, maximumWidth: 360),
-      seed
+      migrated
     )
   }
 
@@ -70,7 +76,7 @@ final class RadiusNativeSidebarPreferencesTests: XCTestCase {
     XCTAssertTrue(reloaded.sidebarCollapsed)
     XCTAssertEqual(
       reloaded.collapsedSectionIDs,
-      ["project:inspector", RadiusNativeSidebarPresentationState.projectsSectionID]
+      [RadiusNativeSidebarPresentationState.projectsSectionID]
     )
   }
 
@@ -105,7 +111,7 @@ final class RadiusNativeSidebarPreferencesTests: XCTestCase {
     XCTAssertEqual(resolved.sidebarWidth, 300)
     XCTAssertTrue(resolved.sidebarCollapsed)
     XCTAssertTrue(resolved.projectsCollapsed)
-    XCTAssertTrue(resolved.tabSections[0].collapsed)
+    XCTAssertFalse(resolved.tabSections[0].collapsed)
     XCTAssertEqual(resolved.tabs, state.tabs)
     XCTAssertEqual(resolved.tabGroups, state.tabGroups)
     XCTAssertEqual(resolved.splitLayout, state.splitLayout)
@@ -123,7 +129,7 @@ final class RadiusNativeSidebarPreferencesTests: XCTestCase {
     )
 
     XCTAssertEqual(state.sidebarWidth, 360)
-    XCTAssertEqual(state.collapsedSectionIDs, ["project:one"])
+    XCTAssertEqual(state.collapsedSectionIDs, [])
   }
 
   func testLayoutReservationRelayPublishesOnlyNativeWidthChanges() {

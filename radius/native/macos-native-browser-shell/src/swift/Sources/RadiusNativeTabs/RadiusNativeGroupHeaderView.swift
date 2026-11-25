@@ -7,6 +7,8 @@ final class RadiusNativeGroupHeaderView: NSView {
   private let leading = RadiusNativeTabChromeButton(glyph: .folderOpen, iconSize: 16, strokeWidth: 1.9)
   private let disclosure = RadiusNativeTabChromeButton(glyph: .chevronDown, iconSize: 15, strokeWidth: 2.3)
   private let trailing = RadiusNativeTabChromeButton(glyph: .squarePen, iconSize: 14, strokeWidth: 2.1)
+  /// The project's `…` menu, shown in the disclosure column of its root folder row.
+  let projectMenu = RadiusNativeSidebarActionButton()
   private let label = RadiusNativeTabLabel()
   private let worktree = RadiusNativeGroupWorktreeMark()
   private let folderIcon = RadiusNativeProjectFolderIconView(frame: .zero)
@@ -25,6 +27,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   private var metrics = RadiusNativeTabMetrics.radiusDefaults
   private var appearanceTokens = RadiusNativeTabAppearance.radiusDefaults
   var onCommand: ((RadiusNativeGroupCommand) -> Void)?
+  var onProjectMenu: ((String, NSView) -> Void)?
   var onInput: ((NSEvent) -> Void)?
 
   init(rasterizer: RadiusNativeGroupFaviconRasterizer) {
@@ -35,7 +38,18 @@ final class RadiusNativeGroupHeaderView: NSView {
     label.font = .systemFont(ofSize: 11.5, weight: .semibold)
     label.lineBreakMode = .byTruncatingTail
     label.setAccessibilityElement(false)
-    for view in [leading, label, worktree, disclosure, trailing] { addSubview(view) }
+    for view in [leading, label, worktree, disclosure, projectMenu, trailing] { addSubview(view) }
+    projectMenu.title = ""
+    projectMenu.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
+    projectMenu.imagePosition = .imageOnly
+    projectMenu.target = self
+    projectMenu.action = #selector(projectMenuPressed)
+    projectMenu.isHidden = true
+    projectMenu.alphaValue = 0
+    projectMenu.onFocusChanged = { [weak self] _ in
+      DispatchQueue.main.async { [weak self] in self?.refreshFocus() }
+    }
+    RadiusNativeTooltip.install(on: projectMenu, title: "Project settings")
     leading.addSubview(preview)
     leading.addSubview(folderIcon)
     folderIcon.isHidden = true
@@ -67,7 +81,10 @@ final class RadiusNativeGroupHeaderView: NSView {
     }
   }
 
-  var accessibleControls: [NSButton] { state?.project == true ? [leading, disclosure, trailing] : [leading, trailing] }
+  var accessibleControls: [NSButton] {
+    guard let state, state.project else { return [leading, trailing] }
+    return [leading, state.showsProjectMenu ? projectMenu : disclosure, trailing]
+  }
 
   func apply(_ next: RadiusNativeGroupHeaderChrome, dark: Bool, rowFocused: Bool,
              dragging: Bool, draggingFromThisGroup: Bool, reducedMotion: Bool, appearance: RadiusNativeTabAppearance,
@@ -96,7 +113,12 @@ final class RadiusNativeGroupHeaderView: NSView {
     leading.setAccessibilityExpanded(!next.collapsed)
     leading.setAccessibilityValue(next.collapsed ? 0 : 1)
     leading.toolTip = next.toggleLabel
-    disclosure.isHidden = !next.project
+    disclosure.isHidden = !next.project || next.showsProjectMenu
+    projectMenu.isHidden = !next.showsProjectMenu
+    projectMenu.update(dark: dark)
+    projectMenu.contentTintColor = NSColor(cgColor: RadiusNativeGroupHeaderPalette.foreground(dark: dark).withAlpha(0.75).chromeCGColor)
+    projectMenu.setAccessibilityLabel(next.projectMenuLabel)
+    projectMenu.setAccessibilityIdentifier("radius.native-shell.group.\(next.groupID).project-menu")
     disclosure.setAccessibilityLabel(next.toggleLabel)
     disclosure.setAccessibilityExpanded(!next.collapsed)
     disclosure.setAccessibilityValue(next.collapsed ? 0 : 1)
@@ -123,6 +145,7 @@ final class RadiusNativeGroupHeaderView: NSView {
     let boxes = state.geometry(in: bounds, metrics: metrics, appearance: appearanceTokens)
     leading.frame = boxes.leading; label.frame = boxes.title
     disclosure.frame = boxes.disclosure; trailing.frame = boxes.trailing; worktree.frame = boxes.worktree
+    projectMenu.frame = boxes.disclosure
     preview.frame = CGRect(x: 2, y: 1, width: 22, height: 22)
     // 20pt canvas / 17pt visible ink, centered on the existing favicon column.
     // The 26×24 disclosure hit target and title edge are unchanged.
@@ -142,6 +165,10 @@ final class RadiusNativeGroupHeaderView: NSView {
   @objc private func togglePressed(_ sender: RadiusNativeTabChromeButton) {
     guard let state, window != nil, sender.canActivate(identity: state.activationIdentity(for: .toggleCollapsed)) else { return }
     onCommand?(.toggleCollapsed)
+  }
+  @objc private func projectMenuPressed() {
+    guard let sectionID = state?.projectMenuSectionID, window != nil else { return }
+    onProjectMenu?(sectionID, projectMenu)
   }
   @objc private func trailingPressed(_ sender: RadiusNativeTabChromeButton) {
     guard let state, window != nil, sender.canActivate(identity: state.activationIdentity(for: state.trailingCommand)) else { return }
@@ -194,7 +221,7 @@ final class RadiusNativeGroupHeaderView: NSView {
       controlFocused: controlFocused, hovered: hovered, dragging: dragging)
     actionVisible = RadiusNativeGroupHeaderChrome.controlsVisible(rowFocused: parentFocused,
       controlFocused: controlFocused, hovered: hovered, dragging: dragging, sourceGroupHover: draggingFromThisGroup)
-    for button in [disclosure, trailing] {
+    for button in [disclosure, projectMenu, trailing] {
       let target: CGFloat = (button === trailing ? actionVisible : disclosureVisible) ? 1 : 0
       // Opacity-hidden controls remain keyboard/AX reachable, like production
       // buttons. Pointer hit testing is separately gated above.
