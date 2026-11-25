@@ -42,6 +42,8 @@ export class InspectorReadCache<T> {
   }
 }
 
+/** Prefix of the synced-thread marker while that thread runs on another Mac. */
+const AWAY_MARKER = 'away:'
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Inspector data unavailable.'
 export function unavailablePullRequest(identity: PullRequestIdentity, error: unknown): InspectorPullRequest {
   return { ...identity, title: `Pull request #${identity.number}`, state: 'open', checks: 'unknown', review: 'none', mergeability: 'unknown', mergeState: 'UNKNOWN', queued: false,
@@ -52,6 +54,8 @@ export interface ChatInspectorDependencies {
   store: InspectorAttachmentStore
   codex: Pick<CodexInspectorAttachments, 'add' | 'remove' | 'list' | 'close'>
   threadId: (conversationId: string) => string | null
+  /** Whether the conversation's Codex thread runs on another Mac right now. */
+  runsElsewhere: (conversationId: string) => boolean
   projectPath: (conversationId: string) => string | null
   readWorkspace: typeof readInspectorWorkspace
   discover: typeof discoverBranchPullRequests
@@ -66,6 +70,7 @@ export class ChatInspectorService {
     this.codex = overrides.codex ?? new CodexInspectorAttachments()
     this.dependencies = { store: this.store, codex: this.codex,
       threadId: id => getCodexBridgeThreadStore().getCodexThreadId(id),
+      runsElsewhere: id => getCodexBridgeThreadStore().getLocation(id) !== null,
       projectPath: id => getChatConversationIndexStore().getByConversationId(id)?.projectPath ?? null,
       readWorkspace: readInspectorWorkspace, discover: discoverBranchPullRequests, readPullRequest: readInspectorPullRequest, ...overrides }
   }
@@ -99,10 +104,20 @@ export class ChatInspectorService {
     if (cwd !== null && (typeof cwd !== 'string' || !path.isAbsolute(cwd))) throw new Error('Invalid workspace path.')
     const key = `${id}\0${cwd ?? ''}`
     const prior = this.snapshots.get(key)
-    const threadId = this.dependencies.threadId(id)
+    const conversationThreadId = this.dependencies.threadId(id)
+    // A thread on another Mac keeps its native metadata there, out of reach of
+    // this Mac's Codex home. Until it is back, the conversation's own copy is
+    // what the inspector reads and changes.
+    const away = conversationThreadId !== null && this.dependencies.runsElsewhere(id)
+    const threadId = away ? null : conversationThreadId
     if (request.action === 'get' && !request.refresh && prior && prior.threadId === threadId && prior.expires > Date.now()) return prior.value
     const prefs = this.store.preferences(id)
     let attachments = this.store.list(id)
+    const synced = this.store.syncedThread(id)
+    // Changes made while the thread is away are owed to that same native thread,
+    // removals included. A copy that never matched this thread is only replayed.
+    const owed = `${AWAY_MARKER}${conversationThreadId}`
+    const marker = away ? (synced === conversationThreadId || synced === owed ? owed : null) : threadId
     let metadataError: string | undefined
     if (threadId) {
       try {
@@ -110,10 +125,27 @@ export class ChatInspectorService {
         // On the same thread native storage is authoritative (external detaches must
         // not be resurrected). Commit the recovery copy and thread marker together
         // only after the entire migration and read have succeeded.
-        if (this.store.syncedThread(id) !== threadId) {
+        if (synced !== threadId) {
           for (const attachment of attachments) await this.codex.add(threadId, attachment)
         }
-        attachments = [...await this.codex.list(threadId)]
+        let native = [...await this.codex.list(threadId)]
+        if (synced === owed) {
+          for (const attachment of native) {
+            if (!attachments.some(a => a.kind === attachment.kind && a.key === attachment.key)) await this.codex.remove(threadId, attachment)
+          }
+          native = [...await this.codex.list(threadId)]
+        } else if (synced === threadId) {
+          // A PR removed in the native client must stay removed: without this,
+          // discovery below finds it missing and attaches it again.
+          const kept = new Set(native.flatMap(a => a.kind === 'pull_request' ? [parsePullRequestUrl(a.target)?.key] : []))
+          const removed = attachments.flatMap(a => { const key = a.kind === 'pull_request' ? parsePullRequestUrl(a.target)?.key : undefined; return key && !kept.has(key) ? [key] : [] })
+          if (removed.length) {
+            prefs.dismissed = [...new Set([...prefs.dismissed, ...removed])]
+            if (prefs.primary !== null && removed.includes(prefs.primary)) prefs.primary = null
+            this.store.setPreferences(id, prefs.primary, prefs.dismissed)
+          }
+        }
+        attachments = native
         this.store.saveSnapshot(id, attachments, threadId)
       } catch (error) {
         metadataError = errorMessage(error)
@@ -126,7 +158,7 @@ export class ChatInspectorService {
         if (threadId) await this.codex.add(threadId, attachment)
         else this.store.add(id, attachment)
         attachments.push(attachment)
-        this.store.saveSnapshot(id, attachments, threadId)
+        this.store.saveSnapshot(id, attachments, marker)
       }
       prefs.dismissed = prefs.dismissed.filter(key => key !== attachment.key)
     } else if (request.action === 'detach') {
@@ -135,7 +167,7 @@ export class ChatInspectorService {
       if (threadId) await this.codex.remove(threadId, attachment)
       else this.store.remove(id, attachment.kind, attachment.key)
       attachments = attachments.filter(a => a !== attachment)
-      this.store.saveSnapshot(id, attachments, threadId)
+      this.store.saveSnapshot(id, attachments, marker)
       const prKey = parsePullRequestUrl(attachment.target)?.key
       if (prKey) prefs.dismissed = [...new Set([...prefs.dismissed, prKey])]
       if (prefs.primary === prKey) prefs.primary = null
@@ -143,7 +175,11 @@ export class ChatInspectorService {
       if (request.key !== null && !attachments.some(a => a.kind === 'pull_request' && parsePullRequestUrl(a.target)?.key === request.key)) throw new Error('Attach this PR before making it primary.')
       prefs.primary = request.key
     }
-    if (request.action !== 'get') this.store.setPreferences(id, prefs.primary, prefs.dismissed)
+    if (request.action !== 'get') {
+      this.store.setPreferences(id, prefs.primary, prefs.dismissed)
+      // Another surface may read this chat without the panel's workspace path.
+      for (const other of this.snapshots.keys()) if (other !== key && other.startsWith(`${id}\0`)) this.snapshots.delete(other)
+    }
     const errors = metadataError ? [metadataError] : []
     let workspace: InspectorWorkspace | null = null
     try { workspace = await this.workspace.read(cwd ?? '', () => this.bounded(() => this.dependencies.readWorkspace(cwd)), request.action === 'get' && request.refresh) }
@@ -158,7 +194,7 @@ export class ChatInspectorService {
           if (threadId) await this.codex.add(threadId, attachment)
           else this.store.add(id, attachment)
           attachments.push(attachment)
-          this.store.saveSnapshot(id, attachments, threadId)
+          this.store.saveSnapshot(id, attachments, marker)
         }
       } catch (error) { errors.push(errorMessage(error)) }
     }

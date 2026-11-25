@@ -4,8 +4,22 @@ import type { ChatInspectorApi, ChatInspectorRequest, ChatInspectorSnapshot } fr
 export const readHostChatInspector: ChatInspectorApi = request => window.browserShell.chatInspector(request)
 export interface InspectorClientState { snapshot: ChatInspectorSnapshot | null; error: string | null; loading: boolean }
 const EMPTY: InspectorClientState = { snapshot: null, error: null, loading: false }
-type Entry = { state: InspectorClientState; listeners: Set<() => void>; pending?: Promise<void>; timer?: ReturnType<typeof setTimeout>; releaseFocus?: () => void }
+type Entry = { conversationId: string; state: InspectorClientState; listeners: Set<() => void>; pending?: Promise<void>; refresh?: () => Promise<void>; timer?: ReturnType<typeof setTimeout>; releaseFocus?: () => void }
 const clients = new WeakMap<ChatInspectorApi, Map<string, Entry>>()
+
+/**
+ * Re-read a chat in every client that is showing it. The panel and the sidebar
+ * badges key their clients differently (the panel knows the workspace path),
+ * and a chat page reaches the host through its own client, so a change made in
+ * one place is otherwise unseen by the others until their next poll.
+ */
+export function refreshChatInspector(api: ChatInspectorApi, conversationId: string, except?: object): void {
+  for (const entry of clients.get(api)?.values() ?? []) {
+    if (entry === except || entry.conversationId !== conversationId || !entry.listeners.size) continue
+    // A read already under way may have been answered before the change.
+    void Promise.resolve(entry.pending).then(() => entry.refresh?.())
+  }
+}
 
 export function inspectorClient(api: ChatInspectorApi, conversationId: string, workspacePath?: string | null) {
   let entries = clients.get(api)
@@ -20,7 +34,7 @@ export function inspectorClient(api: ChatInspectorApi, conversationId: string, w
       const idle = [...entries].find(([, value]) => !value.listeners.size && !value.pending)
       if (idle) entries.delete(idle[0])
     }
-    entry = { state: EMPTY, listeners: new Set() }; entries.set(key, entry)
+    entry = { conversationId, state: EMPTY, listeners: new Set() }; entries.set(key, entry)
   }
   const current = entry
   const publish = (state: InspectorClientState) => { current.state = state; current.listeners.forEach(listener => listener()) }
@@ -35,6 +49,7 @@ export function inspectorClient(api: ChatInspectorApi, conversationId: string, w
       .finally(() => { current.pending = undefined })
     return current.pending
   }
+  current.refresh = refresh
   return {
     getSnapshot: () => current.state,
     refresh,
@@ -62,6 +77,7 @@ export function inspectorClient(api: ChatInspectorApi, conversationId: string, w
       await current.pending
       const snapshot = await api({ ...action, conversationId, workspacePath })
       publish({ snapshot, loading: false, error: null })
+      refreshChatInspector(api, conversationId, current)
     },
   }
 }

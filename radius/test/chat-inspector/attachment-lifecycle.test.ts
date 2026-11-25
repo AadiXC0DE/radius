@@ -56,6 +56,97 @@ test('recovery copy survives restart and replacement threads without resurrectin
   } finally { service.close() }
 })
 
+function nativeFixture() {
+  const db = openAgentChatDatabase({ dbPath: ':memory:' })
+  const store = new InspectorAttachmentStore(db)
+  const threads = new Map<string, InspectorAttachment[]>()
+  const calls: string[] = []
+  const codex = {
+    list: async (id: string) => { calls.push(`list ${id}`); return threads.get(id) ?? [] },
+    add: async (id: string, value: InspectorAttachment) => {
+      calls.push(`add ${id}`)
+      const existing = threads.get(id) ?? []
+      if (!existing.some(a => a.key === value.key)) threads.set(id, [...existing, value])
+    },
+    remove: async (id: string, value: InspectorAttachment) => { calls.push(`remove ${id}`); threads.set(id, (threads.get(id) ?? []).filter(a => a.key !== value.key)) },
+    close() {},
+  }
+  return { store, threads, calls, codex }
+}
+
+test('a thread running on another Mac keeps its attachments in the conversation and settles them when it is back', async () => {
+  const f = nativeFixture()
+  let elsewhere = false
+  const service = new ChatInspectorService({ store: f.store, codex: f.codex, threadId: () => 'thread', runsElsewhere: () => elsewhere,
+    projectPath: () => null, readWorkspace: async () => null, discover: async () => [] })
+  const link = (name: string) => `https://example.test/${name}`
+  const targets = (list: InspectorAttachment[]) => list.map(a => a.target).sort()
+  try {
+    await service.request({ action: 'attach', conversationId: 'chat', kind: 'link', target: link('kept') })
+    await service.request({ action: 'attach', conversationId: 'chat', kind: 'link', target: link('dropped-while-away') })
+    assert.equal(f.threads.get('thread')?.length, 2)
+
+    // The thread moves to another Mac: this Mac's Codex home no longer holds it.
+    elsewhere = true; f.calls.length = 0
+    const away = await service.request({ action: 'get', conversationId: 'chat', refresh: true })
+    assert.deepEqual(targets(away.attachments), [link('dropped-while-away'), link('kept')])
+    assert.equal(away.error, undefined)
+    await service.request({ action: 'attach', conversationId: 'chat', kind: 'link', target: link('added-while-away') })
+    const detached = await service.request({ action: 'detach', conversationId: 'chat', kind: 'link', key: link('dropped-while-away') })
+    assert.deepEqual(targets(detached.attachments), [link('added-while-away'), link('kept')])
+    assert.deepEqual(f.calls, [], 'no request goes to the local Codex home for a thread that is not there')
+    assert.equal(f.threads.get('thread')?.length, 2)
+
+    // Back on this Mac, the same native thread gets what changed meanwhile, removals included.
+    elsewhere = false
+    const back = await service.request({ action: 'get', conversationId: 'chat', refresh: true })
+    assert.deepEqual(targets(back.attachments), [link('added-while-away'), link('kept')])
+    assert.deepEqual(targets(f.threads.get('thread')!), [link('added-while-away'), link('kept')])
+    assert.equal(f.store.syncedThread('chat'), 'thread')
+  } finally { service.close() }
+})
+
+test('a chat that began on another Mac only adds to the native thread it comes back to', async () => {
+  const f = nativeFixture()
+  let elsewhere = true
+  const service = new ChatInspectorService({ store: f.store, codex: f.codex, threadId: () => 'thread', runsElsewhere: () => elsewhere,
+    projectPath: () => null, readWorkspace: async () => null, discover: async () => [] })
+  try {
+    await service.request({ action: 'attach', conversationId: 'chat', kind: 'link', target: 'https://example.test/mine' })
+    f.threads.set('thread', [{ kind: 'link', key: 'https://example.test/native', target: 'https://example.test/native', label: 'native', createdAt: 1 }])
+    elsewhere = false
+    const back = await service.request({ action: 'get', conversationId: 'chat', refresh: true })
+    assert.deepEqual(back.attachments.map(a => a.target).sort(), ['https://example.test/mine', 'https://example.test/native'])
+    assert.ok(!f.calls.some(call => call.startsWith('remove')), 'attachments this copy never knew are not removed')
+  } finally { service.close() }
+})
+
+test('a pull request detached in the native Codex client is not attached again by discovery', async () => {
+  const f = nativeFixture()
+  const url = 'https://github.com/example/project/pull/42'
+  const key = 'github.com/example/project#42'
+  const workspace = { path: '/workspace', branch: 'feature', headSha: 'head', repository: 'github.com/example/project', isWorktree: true, changedFiles: 0, additions: 0, deletions: 0 }
+  const service = new ChatInspectorService({ store: f.store, codex: f.codex, threadId: () => 'thread', runsElsewhere: () => false,
+    projectPath: () => '/workspace', readWorkspace: async () => workspace,
+    discover: async () => [{ key, url, host: 'github.com', owner: 'example', repo: 'project', number: 42 }] as never,
+    readPullRequest: async identity => ({ ...identity, title: 'PR', state: 'open', checks: 'passed', review: 'approved', mergeability: 'mergeable', mergeState: 'CLEAN', queued: false,
+      headSha: 'head', baseSha: 'base', headBranch: 'feature', baseBranch: 'main', headRepository: 'github.com/example/project', additions: 1, deletions: 0, changedFiles: 1, fetchedAt: 1, stale: false }) as never })
+  try {
+    const discovered = await service.request({ action: 'get', conversationId: 'chat' })
+    assert.equal(discovered.pullRequests.length, 1)
+    await service.request({ action: 'primary', conversationId: 'chat', key })
+    f.threads.set('thread', []) // Detached in the native client, outside Radius.
+    const after = await service.request({ action: 'get', conversationId: 'chat', refresh: true })
+    assert.equal(after.pullRequests.length, 0)
+    assert.equal(f.threads.get('thread')?.length, 0, 'discovery leaves the native list as the person left it')
+    assert.deepEqual(f.store.preferences('chat'), { primary: null, dismissed: [key] })
+    // Attaching it again by hand is still the person's choice.
+    const again = await service.request({ action: 'attach', conversationId: 'chat', kind: 'pull_request', target: url })
+    assert.equal(again.pullRequests.length, 1)
+    assert.deepEqual(f.store.preferences('chat').dismissed, [])
+  } finally { service.close() }
+})
+
 test('metadata reconnects immediately after exit/error; old process events cannot close its successor', async () => {
   class Client extends EventEmitter {
     closed = false
